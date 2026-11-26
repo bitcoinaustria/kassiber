@@ -1613,16 +1613,23 @@ fn wallet_row(
         x
     };
     // Connection cell: `min-w-[260px] pr-6`, badge `mt-0.5`, name + metadata.
-    let mut name_col = col()
-        .shrink()
-        .grow(1.0)
-        // Names that differ only at the end ("Cold Storage", "Cold Storage 2024") stay told
-        // apart: the cut keeps both ends.
-        .child(
-            revealed(c.label.clone(), Cut::Middle)
-                .font(tk.tsm(500.0))
-                .color(tk.fg),
-        );
+    // Names that differ only at the end ("Cold Storage", "Cold Storage 2024") stay told
+    // apart: the cut keeps both ends.
+    let name = revealed(c.label.clone(), Cut::Middle)
+        .font(tk.tsm(500.0))
+        .color(tk.fg);
+    // A wallet whose latest reported balance differs from the book is marked beside its name.
+    let name = if crate::wallets::checks::differs(app, &c.id) {
+        row()
+            .min_w(0.0)
+            .gap(tk.r(0.375))
+            .center_y()
+            .child(name.min_w(0.0))
+            .child(crate::wallets::checks::mark(tk))
+    } else {
+        name
+    };
+    let mut name_col = col().shrink().grow(1.0).child(name);
     if let Some(e) = endpoint {
         name_col = name_col.child(
             revealed(e, Cut::Middle)
