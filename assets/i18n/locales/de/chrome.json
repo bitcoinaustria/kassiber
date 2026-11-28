@@ -388,7 +388,8 @@
         "title": "Wallet-Sync abgeschlossen",
         "rescanTitle": "Wallet-Rescan abgeschlossen",
         "imported_one": "{{count}} neue Transaktion",
-        "imported_other": "{{count}} neue Transaktionen"
+        "imported_other": "{{count}} neue Transaktionen",
+        "mergedInto": "zu {{wallet}} hinzugefügt"
       },
       "backupRestored": {
         "title": "Backup wiederhergestellt"

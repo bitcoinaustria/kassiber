@@ -87,6 +87,32 @@ pub fn changed_line(r: &Value) -> Option<String> {
     Some(tc(key, n as usize, &[]))
 }
 
+/// Where an import went when another wallet already held the account's rows (`merged_into`):
+/// that wallet, and the copies the named wallet still keeps.
+pub fn merged_lines(r: &Value) -> Vec<String> {
+    let Some(m) = r.get("merged_into").filter(|m| m.is_object()) else {
+        return vec![];
+    };
+    let (Some(wallet), Some(from)) = (m["wallet"].as_str(), m["requested_wallet"].as_str()) else {
+        return vec![];
+    };
+    let mut out = vec![tr(
+        "connections:add.summary.mergedInto",
+        &[("wallet", wallet)],
+    )];
+    let left = m["duplicates_left_in_requested_wallet"]
+        .as_u64()
+        .unwrap_or(0);
+    if left > 0 {
+        out.push(tc(
+            "connections:add.summary.mergedLeft",
+            left as usize,
+            &[("wallet", from)],
+        ));
+    }
+    out
+}
+
 /// The user's answer to a refusal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Answer {
@@ -241,6 +267,24 @@ pub fn toast_body(label: &str, r: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_merged_import_names_the_wallet_it_went_to_and_the_copies_left() {
+        assert!(merged_lines(&json!({"imported": 3})).is_empty());
+        let r = json!({"merged_into": {"wallet_id": "a", "wallet": "Kraken",
+            "requested_wallet": "Kraken 2023", "duplicates_left_in_requested_wallet": 0}});
+        let lines = merged_lines(&r);
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("Kraken"), "{lines:?}");
+        let mut r = r;
+        r["merged_into"]["duplicates_left_in_requested_wallet"] = json!(4);
+        let lines = merged_lines(&r);
+        assert_eq!(lines.len(), 2);
+        assert!(
+            lines[1].contains("Kraken 2023") && lines[1].contains('4'),
+            "{lines:?}"
+        );
+    }
 
     #[test]
     fn a_missing_updated_count_is_the_updated_records_not_zero() {

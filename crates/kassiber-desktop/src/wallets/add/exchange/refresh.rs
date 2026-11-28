@@ -142,7 +142,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             stm(app).refresh.synced = true;
             let imported = r.data["imported"].as_u64().unwrap_or(0) as usize;
             let title = t("chrome:notifications.result.connectionSynced.title");
-            let body = format!(
+            let mut body = format!(
                 "{label} · {}",
                 tc(
                     "chrome:notifications.result.connectionSynced.imported",
@@ -150,6 +150,14 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     &[]
                 )
             );
+            // The account's history was already in another wallet: the sync went there.
+            if let Some(home) = r.data["merged_into"]["wallet"].as_str() {
+                body.push_str(" · ");
+                body.push_str(&tr(
+                    "chrome:notifications.result.connectionSynced.mergedInto",
+                    &[("wallet", home)],
+                ));
+            }
             let clock = app.clock;
             app.shell
                 .note(&title, Some(body), ToastTone::Success, clock);
