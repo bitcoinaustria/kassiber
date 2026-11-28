@@ -1123,7 +1123,8 @@ wallet (`ui.connections.exchange.create` with `wallet`), which makes it a
 hybrid source. Rows deduplicate within one wallet by external ID and
 fingerprint, so CSV and API rows match only where both carry the same
 transaction ID scheme; an import or sync whose rows another wallet of the same
-exchange already holds is refused and names that wallet
+exchange already holds goes to that wallet and enriches it, and the import
+summary and the sync notification name it
 ([imports](imports.md#import-runs-and-rolling-one-back)).
 
 ### Refresh all and reports

@@ -546,39 +546,37 @@ fn bitstamp_crypto_scope_refuses_what_it_cannot_place() {
     }
 }
 
-/// One account in two wallets: the API sync in one and the export in another
-/// would book every shared row twice, so the second source is refused and
-/// names the wallet that already holds them, in either order. The same
-/// export into its own wallet stays allowed once the other wallet is gone.
+/// One account in two wallets: the second source goes to the wallet that
+/// already holds the account, in either order, so every row is stored once
+/// and the shared ones enrich the stored copies. A sync that lands there
+/// gives that wallet the key; the empty wallet it named keeps none.
 #[test]
-fn bitstamp_refuses_the_same_account_in_a_second_wallet() {
+fn bitstamp_sends_the_same_account_to_the_wallet_that_holds_it() {
     for csv_first in [true, false] {
         let (conn, fake) = (book(), serve_script(Script::new()).0);
         conn.execute_batch("INSERT INTO wallets(id,workspace_id,profile_id,account_id,label,kind,config_json,created_at) VALUES('w2','ws','p','treasury','Bitstamp 2023','bitstamp','{}','fixed');").unwrap();
-        let before = if csv_first {
+        let (home, other) = if csv_first { ("Bitstamp 2023", "Bitstamp") } else { ("Bitstamp", "Bitstamp 2023") };
+        let second = if csv_first {
             import_into(&conn, CSV, crate::file_import::Format::Bitstamp, "Bitstamp 2023").unwrap();
-            count(&conn, "SELECT count(*) FROM transactions")
+            sync_into(&conn, &fake)
         } else {
             sync_into(&conn, &fake);
-            count(&conn, "SELECT count(*) FROM transactions")
+            import_into(&conn, CSV, crate::file_import::Format::Bitstamp, "Bitstamp 2023").unwrap()
         };
-        let gate = Gate::new(|| kassiber_net::Offline::Online, kassiber_net::Ledger::default());
-        let consent = &mut |route: &Route| Some(Consent::explicit_trigger(route.request()));
-        let refused = if csv_first {
-            execute(&conn, "p", "", &backend("bitstamp", &fake.url), "bitstamp", &gate, "test", consent, None).unwrap_err()
-        } else {
-            import_into(&conn, CSV, crate::file_import::Format::Bitstamp, "Bitstamp 2023").unwrap_err()
-        };
-        assert_eq!(refused.code, "conflict", "csv first: {csv_first}");
-        assert_eq!(refused.message, "5 of these Bitstamp transactions are already in the wallet '".to_owned() + if csv_first { "Bitstamp 2023" } else { "Bitstamp" } + "'", "csv first: {csv_first}");
-        assert_eq!(count(&conn, "SELECT count(*) FROM transactions"), before, "csv first: {csv_first}");
-        // Excluding the other wallet's rows resolves it.
-        conn.execute_batch("UPDATE transactions SET excluded=1").unwrap();
+        let merged = at(&second, "merged_into");
+        assert_eq!((at(merged, "wallet"), at(merged, "requested_wallet")), (&Py::from(home), &Py::from(other)), "csv first: {csv_first}");
+        assert_eq!(at(merged, "duplicates_left_in_requested_wallet"), &Py::from(0), "csv first: {csv_first}");
+        assert_eq!(rows(&conn), expected(), "csv first: {csv_first}");
+        let held = |label: &str| count(&conn, &format!("SELECT count(*) FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE w.label='{label}'"));
+        assert_eq!((held(home), held(other)), (8, 0), "csv first: {csv_first}");
+        let backend = |label: &str| -> Option<String> { conn.query_row("SELECT json_extract(config_json,'$.backend') FROM wallets WHERE label=?", [label], |r| r.get(0)).unwrap() };
         if csv_first {
-            execute(&conn, "p", "", &backend("bitstamp", &fake.url), "bitstamp", &gate, "test", consent, None).unwrap();
-        } else {
-            import_into(&conn, CSV, crate::file_import::Format::Bitstamp, "Bitstamp 2023").unwrap();
+            assert_eq!((backend(home).is_some(), backend(other)), (true, None));
         }
+        // A sync or import again changes nothing.
+        let again = if csv_first { sync_into(&conn, &fake) } else { import_into(&conn, CSV, crate::file_import::Format::Bitstamp, "Bitstamp 2023").unwrap() };
+        assert_eq!(at(&again, "imported"), &Py::from(0), "csv first: {csv_first}");
+        assert_eq!(rows(&conn), expected(), "csv first: {csv_first}");
     }
 }
 

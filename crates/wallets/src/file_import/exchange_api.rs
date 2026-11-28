@@ -203,6 +203,38 @@ pub fn execute_recording(
         changed_rows,
     };
     kassiber_store::begin_write_savepoint(conn, "exchange_api_import").map_err(database_error)?;
+    let source = format!("{kind}:api:{}", lossy(&name));
+    // The account's rows already in another wallet: the sync goes there.
+    let merged = account_wallet(Format::Json, Some(&source), conn, profile, &wallet, &normalized)
+        .and_then(|merge| match merge {
+            Some(merge) => {
+                guard_api_wallet(conn, exchange, &merge.wallet.id)?;
+                move_backend(conn, &wallet.id, &merge.wallet.id, &lossy(&name))?;
+                Ok(Some(merge))
+            }
+            None => Ok(None),
+        });
+    let merged = match merged {
+        Ok(merged) => merged,
+        Err(error) => {
+            conn.execute_batch("ROLLBACK TO exchange_api_import;RELEASE exchange_api_import")
+                .map_err(database_error)?;
+            return Err(error);
+        }
+    };
+    let (wallet, request) = match &merged {
+        Some(merge) => {
+            *resolved_wallet = Some(merge.wallet.id.clone());
+            (
+                merge.wallet.clone(),
+                Request {
+                    wallet: merge.wallet.id.clone(),
+                    ..request
+                },
+            )
+        }
+        None => (wallet, request),
+    };
     let mut selected = vec![];
     let result = apply_records(
         conn,
@@ -212,7 +244,7 @@ pub fn execute_recording(
         &normalized,
         &mut ids,
         None,
-        Some(&format!("{kind}:api:{}", lossy(&name))),
+        Some(&source),
         None,
         &mut selected,
     )
@@ -252,6 +284,9 @@ pub fn execute_recording(
     }
     .map_err(database_error)?;
     let mut result = result?;
+    if let Some(merge) = &merged {
+        kassiber_envelope::set(&mut result, "merged_into", merge.envelope());
+    }
     let url = kassiber_setup::backends::redact_backend_url(at(&backend, "url"))?;
     for (key, item) in [
         ("backend", Py::Str(name)),
@@ -413,24 +448,30 @@ pub(super) fn guard_sources(
     }
 }
 
-/// Refuses an exchange import or sync whose rows another wallet of the book
-/// already holds under the same identity. Deduplication works inside one
-/// wallet (the fingerprint names it), so one account imported into two
-/// wallets, its API sync into one and its export into another, or the same
-/// export twice, would book every buy, sale and withdrawal twice. Only rows
-/// of the same exchange count (the other wallet is of its kind, or the row
-/// names it as counterparty) and only in the same direction and asset: a
-/// withdrawal's txid in the receiving wallet, or a move between two accounts
-/// of one exchange, is not a duplicate. An excluded row does not count.
-/// Runs inside the import's write, before any row is stored.
-pub(super) fn guard_other_wallets(
+/// Where an exchange import or sync goes when another wallet of the book
+/// already holds the account's rows: that wallet. Deduplication and
+/// enrichment work inside one wallet (the fingerprint names it), so the same
+/// account in two wallets, its API sync in one and its export in another, or
+/// one export imported twice, would book every buy, sale and withdrawal
+/// twice. Sent to the wallet that holds the account, a row it already has
+/// enriches the stored copy (what the other source lacks, such as a price,
+/// a fee or a txid) and a new row joins it.
+///
+/// A row is the account's when another wallet holds it under the same id,
+/// direction and asset, and that wallet is of the exchange's kind or the row
+/// names it as counterparty: a withdrawal's txid in the receiving wallet, or a
+/// move between two accounts of one exchange, is not the same row. Excluded
+/// rows do not count. None when the named wallet holds at least as many of
+/// the rows as any other. Two wallets with different asset scopes cannot be
+/// merged this way: the rows were read for the named wallet's scope.
+pub(super) fn account_wallet(
     format: Format,
     api_source: Option<&str>,
     conn: &Connection,
     profile: &str,
-    wallet: &str,
+    wallet: &crate::Wallet,
     records: &[Record],
-) -> Result<(), AppError> {
+) -> Result<Option<Merge>, AppError> {
     let exchange = match api_source {
         Some(source) => source
             .split_once(':')
@@ -444,64 +485,155 @@ pub(super) fn guard_other_wallets(
             }),
     };
     let Some(exchange) = exchange else {
-        return Ok(());
+        return Ok(None);
     };
-    let mut held = conn
+    let mut holders = conn
         .prepare(
-            "SELECT t.wallet_id,w.label FROM transactions t JOIN wallets w ON w.id=t.wallet_id \
-             WHERE t.profile_id=?1 AND t.external_id=?2 AND t.wallet_id<>?3 AND t.direction=?4 \
-             AND t.asset=?5 AND COALESCE(t.excluded,0)=0 \
-             AND (lower(trim(w.kind))=?6 OR t.counterparty=?7) LIMIT 1",
+            "SELECT DISTINCT t.wallet_id FROM transactions t JOIN wallets w ON w.id=t.wallet_id \
+             WHERE t.profile_id=?1 AND t.external_id=?2 AND t.direction=?3 AND t.asset=?4 \
+             AND COALESCE(t.excluded,0)=0 \
+             AND (t.wallet_id=?5 OR lower(trim(w.kind))=?6 OR t.counterparty=?7)",
         )
         .map_err(database_error)?;
-    let mut found: BTreeMap<(String, String), i64> = BTreeMap::new();
+    // Rows per wallet holding them, and rows the named wallet holds as well.
+    let mut held: BTreeMap<String, i64> = BTreeMap::new();
+    let mut shared: BTreeMap<String, i64> = BTreeMap::new();
     for record in records {
         let external = string(&record.fields, "external_id");
         if external.is_empty() {
             continue;
         }
-        let hit: Option<(String, String)> = held
-            .query_row(
+        let wallets = holders
+            .query_map(
                 kassiber_store::rusqlite::params![
                     profile,
                     external,
-                    wallet,
                     string(&record.fields, "direction"),
                     string(&record.fields, "asset"),
+                    wallet.id,
                     exchange.kind,
                     exchange.provider
                 ],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| r.get::<_, String>(0),
             )
-            .optional()
+            .map_err(database_error)?
+            .collect::<Result<Vec<_>, _>>()
             .map_err(database_error)?;
-        if let Some(hit) = hit {
-            *found.entry(hit).or_default() += 1;
+        let here = wallets.contains(&wallet.id);
+        for id in wallets {
+            if here && id != wallet.id {
+                *shared.entry(id.clone()).or_default() += 1;
+            }
+            *held.entry(id).or_default() += 1;
         }
     }
+    let own = held.get(&wallet.id).copied().unwrap_or(0);
     // The wallet holding most of them, then by id, so the answer is stable.
-    let Some(((id, label), count)) = found
+    let Some((home, count)) = held
         .into_iter()
-        .max_by(|(a, x), (b, y)| x.cmp(y).then_with(|| b.0.cmp(&a.0)))
+        .filter(|(id, _)| *id != wallet.id)
+        .max_by(|(a, x), (b, y)| x.cmp(y).then_with(|| b.cmp(a)))
     else {
-        return Ok(());
+        return Ok(None);
     };
-    Err(AppError::new(
-        "conflict",
-        format!(
-            "{count} of these {} transactions are already in the wallet '{label}'",
+    if count <= own {
+        return Ok(None);
+    }
+    let target = crate::resolve(conn, profile, &home)?;
+    if assets::Scope::of_wallet(conn, &home)? != assets::Scope::of_wallet(conn, &wallet.id)? {
+        return Err(AppError::new(
+            "conflict",
+            format!(
+                "{count} of these {} transactions are already in the wallet '{}', which tracks other assets than '{}'",
+                exchange.provider, target.label, wallet.label
+            ),
+        )
+        .with_hint(format!(
+            "One {} account belongs in one wallet: give both wallets the same asset scope, then import again.",
             exchange.provider
-        ),
+        ))
+        .with_details(dict([
+            ("wallet_id", s(target.id.as_str())),
+            ("wallet", s(target.label.as_str())),
+            ("duplicates", Py::from(count)),
+        ])));
+    }
+    Ok(Some(Merge {
+        left_behind: shared.get(&home).copied().unwrap_or(0),
+        from: wallet.label.clone(),
+        wallet: target,
+    }))
+}
+
+/// An import sent to the wallet that holds the account ([`account_wallet`]).
+pub(super) struct Merge {
+    pub wallet: crate::Wallet,
+    /// The wallet the import named.
+    pub from: String,
+    /// Rows both wallets already held before this import: the named wallet
+    /// keeps its copies, for the owner to exclude or remove.
+    pub left_behind: i64,
+}
+
+impl Merge {
+    /// The result's `merged_into`.
+    pub fn envelope(&self) -> Py {
+        dict([
+            ("wallet_id", s(self.wallet.id.as_str())),
+            ("wallet", s(self.wallet.label.as_str())),
+            ("requested_wallet", s(self.from.as_str())),
+            ("duplicates_left_in_requested_wallet", Py::from(self.left_behind)),
+        ])
+    }
+}
+
+/// A sync sent to the wallet holding the account also gives that wallet the
+/// key when it has none (as attaching a key to an exchange's file wallet
+/// does), so it shows as a live, hybrid source; the named wallet keeps the
+/// key only while it still holds transactions of its own.
+fn move_backend(conn: &Connection, from: &str, to: &str, backend: &str) -> Result<(), AppError> {
+    let config = |id: &str| -> Result<Json, AppError> {
+        let raw: Option<String> = conn
+            .query_row("SELECT config_json FROM wallets WHERE id=?", [id], |r| {
+                r.get(0)
+            })
+            .map_err(database_error)?;
+        Ok(raw
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .filter(Json::is_object)
+            .unwrap_or_else(|| json!({})))
+    };
+    let mut home = config(to)?;
+    let attached = home
+        .get("backend")
+        .and_then(Json::as_str)
+        .is_some_and(|name| !name.trim().is_empty());
+    if attached {
+        return Ok(());
+    }
+    home["backend"] = Json::from(backend);
+    conn.execute(
+        "UPDATE wallets SET config_json=? WHERE id=?",
+        kassiber_store::rusqlite::params![config::stored_json(&home), to],
     )
-    .with_hint(format!(
-        "One {} account belongs in one wallet, where its API sync and its exports deduplicate: import into '{label}' instead. A second wallet would count them twice.",
-        exchange.provider
-    ))
-    .with_details(dict([
-        ("wallet_id", s(id.as_str())),
-        ("wallet", s(label.as_str())),
-        ("duplicates", Py::from(count)),
-    ])))
+    .map_err(database_error)?;
+    let left: i64 = conn
+        .query_row("SELECT count(*) FROM transactions WHERE wallet_id=?", [from], |r| {
+            r.get(0)
+        })
+        .map_err(database_error)?;
+    if left == 0 {
+        let mut named = config(from)?;
+        if let Some(map) = named.as_object_mut() {
+            map.remove("backend");
+        }
+        conn.execute(
+            "UPDATE wallets SET config_json=? WHERE id=?",
+            kassiber_store::rusqlite::params![config::stored_json(&named), from],
+        )
+        .map_err(database_error)?;
+    }
+    Ok(())
 }
 
 /// Refuses a Binance supplemental CSV into a wallet that holds rows of

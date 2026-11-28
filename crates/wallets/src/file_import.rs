@@ -2614,6 +2614,16 @@ fn apply_records(
     selected: &mut Vec<Option<String>>,
 ) -> Result<Py, AppError> {
     let profile = &request.profile_id;
+    // The account's rows already in another wallet: the import goes there.
+    let merged = exchange_api::account_wallet(
+        request.format,
+        api_source,
+        conn,
+        profile,
+        wallet,
+        records,
+    )?;
+    let wallet = merged.as_ref().map_or(wallet, |merge| &merge.wallet);
     let (workspace, currency): (String, String) = conn
         .query_row(
             "SELECT workspace_id,fiat_currency FROM profiles WHERE id=?",
@@ -2631,14 +2641,6 @@ fn apply_records(
     let configuration = serde_json::from_str(&configuration).unwrap_or(Json::Null);
     exchange_api::guard_file_wallet(request.format, &configuration)?;
     exchange_api::guard_sources(request.format, api_source, conn, &wallet.id)?;
-    exchange_api::guard_other_wallets(
-        request.format,
-        api_source,
-        conn,
-        profile,
-        &wallet.id,
-        records,
-    )?;
     for r in records {
         let raw = serde_json::from_str(&string(&r.fields, "raw_json")).unwrap_or(Json::Null);
         network::guard_import(
@@ -2839,6 +2841,9 @@ fn apply_records(
     };
     // A `skip` answer stands while the run that recorded it is in the book.
     changed::remember(conn, &wallet.id, &answered, batch.as_deref())?;
+    if let Some(merge) = &merged {
+        result.push(("merged_into", merge.envelope()));
+    }
     if request.format.evidence() || request.format.active() {
         result.push((request.format.provider().2, Py::from(records.len() as i64)));
     }
