@@ -2631,6 +2631,14 @@ fn apply_records(
     let configuration = serde_json::from_str(&configuration).unwrap_or(Json::Null);
     exchange_api::guard_file_wallet(request.format, &configuration)?;
     exchange_api::guard_sources(request.format, api_source, conn, &wallet.id)?;
+    exchange_api::guard_other_wallets(
+        request.format,
+        api_source,
+        conn,
+        profile,
+        &wallet.id,
+        records,
+    )?;
     for r in records {
         let raw = serde_json::from_str(&string(&r.fields, "raw_json")).unwrap_or(Json::Null);
         network::guard_import(

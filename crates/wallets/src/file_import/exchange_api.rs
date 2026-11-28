@@ -413,6 +413,97 @@ pub(super) fn guard_sources(
     }
 }
 
+/// Refuses an exchange import or sync whose rows another wallet of the book
+/// already holds under the same identity. Deduplication works inside one
+/// wallet (the fingerprint names it), so one account imported into two
+/// wallets, its API sync into one and its export into another, or the same
+/// export twice, would book every buy, sale and withdrawal twice. Only rows
+/// of the same exchange count (the other wallet is of its kind, or the row
+/// names it as counterparty) and only in the same direction and asset: a
+/// withdrawal's txid in the receiving wallet, or a move between two accounts
+/// of one exchange, is not a duplicate. An excluded row does not count.
+/// Runs inside the import's write, before any row is stored.
+pub(super) fn guard_other_wallets(
+    format: Format,
+    api_source: Option<&str>,
+    conn: &Connection,
+    profile: &str,
+    wallet: &str,
+    records: &[Record],
+) -> Result<(), AppError> {
+    let exchange = match api_source {
+        Some(source) => source
+            .split_once(':')
+            .and_then(|(kind, _)| contract::registry::by_kind(kind)),
+        None => contract::registry::by_format(format)
+            .map(|(exchange, _)| exchange)
+            .or_else(|| {
+                (format == Format::Binance)
+                    .then(|| contract::registry::by_kind("binance"))
+                    .flatten()
+            }),
+    };
+    let Some(exchange) = exchange else {
+        return Ok(());
+    };
+    let mut held = conn
+        .prepare(
+            "SELECT t.wallet_id,w.label FROM transactions t JOIN wallets w ON w.id=t.wallet_id \
+             WHERE t.profile_id=?1 AND t.external_id=?2 AND t.wallet_id<>?3 AND t.direction=?4 \
+             AND t.asset=?5 AND COALESCE(t.excluded,0)=0 \
+             AND (lower(trim(w.kind))=?6 OR t.counterparty=?7) LIMIT 1",
+        )
+        .map_err(database_error)?;
+    let mut found: BTreeMap<(String, String), i64> = BTreeMap::new();
+    for record in records {
+        let external = string(&record.fields, "external_id");
+        if external.is_empty() {
+            continue;
+        }
+        let hit: Option<(String, String)> = held
+            .query_row(
+                kassiber_store::rusqlite::params![
+                    profile,
+                    external,
+                    wallet,
+                    string(&record.fields, "direction"),
+                    string(&record.fields, "asset"),
+                    exchange.kind,
+                    exchange.provider
+                ],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(database_error)?;
+        if let Some(hit) = hit {
+            *found.entry(hit).or_default() += 1;
+        }
+    }
+    // The wallet holding most of them, then by id, so the answer is stable.
+    let Some(((id, label), count)) = found
+        .into_iter()
+        .max_by(|(a, x), (b, y)| x.cmp(y).then_with(|| b.0.cmp(&a.0)))
+    else {
+        return Ok(());
+    };
+    Err(AppError::new(
+        "conflict",
+        format!(
+            "{count} of these {} transactions are already in the wallet '{label}'",
+            exchange.provider
+        ),
+    )
+    .with_hint(format!(
+        "One {} account belongs in one wallet, where its API sync and its exports deduplicate: import into '{label}' instead. A second wallet would count them twice.",
+        exchange.provider
+    ))
+    .with_details(dict([
+        ("wallet_id", s(id.as_str())),
+        ("wallet", s(label.as_str())),
+        ("duplicates", Py::from(count)),
+    ])))
+}
+
 /// Refuses a Binance supplemental CSV into a wallet that holds rows of
 /// Binance's Transaction History export: the history already contains the
 /// supplemental rewards and buys under other identities, so they would be

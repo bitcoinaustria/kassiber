@@ -545,3 +545,51 @@ fn bitstamp_crypto_scope_refuses_what_it_cannot_place() {
         assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 0);
     }
 }
+
+/// One account in two wallets: the API sync in one and the export in another
+/// would book every shared row twice, so the second source is refused and
+/// names the wallet that already holds them, in either order. The same
+/// export into its own wallet stays allowed once the other wallet is gone.
+#[test]
+fn bitstamp_refuses_the_same_account_in_a_second_wallet() {
+    for csv_first in [true, false] {
+        let (conn, fake) = (book(), serve_script(Script::new()).0);
+        conn.execute_batch("INSERT INTO wallets(id,workspace_id,profile_id,account_id,label,kind,config_json,created_at) VALUES('w2','ws','p','treasury','Bitstamp 2023','bitstamp','{}','fixed');").unwrap();
+        let before = if csv_first {
+            import_into(&conn, CSV, crate::file_import::Format::Bitstamp, "Bitstamp 2023").unwrap();
+            count(&conn, "SELECT count(*) FROM transactions")
+        } else {
+            sync_into(&conn, &fake);
+            count(&conn, "SELECT count(*) FROM transactions")
+        };
+        let gate = Gate::new(|| kassiber_net::Offline::Online, kassiber_net::Ledger::default());
+        let consent = &mut |route: &Route| Some(Consent::explicit_trigger(route.request()));
+        let refused = if csv_first {
+            execute(&conn, "p", "", &backend("bitstamp", &fake.url), "bitstamp", &gate, "test", consent, None).unwrap_err()
+        } else {
+            import_into(&conn, CSV, crate::file_import::Format::Bitstamp, "Bitstamp 2023").unwrap_err()
+        };
+        assert_eq!(refused.code, "conflict", "csv first: {csv_first}");
+        assert_eq!(refused.message, "5 of these Bitstamp transactions are already in the wallet '".to_owned() + if csv_first { "Bitstamp 2023" } else { "Bitstamp" } + "'", "csv first: {csv_first}");
+        assert_eq!(count(&conn, "SELECT count(*) FROM transactions"), before, "csv first: {csv_first}");
+        // Excluding the other wallet's rows resolves it.
+        conn.execute_batch("UPDATE transactions SET excluded=1").unwrap();
+        if csv_first {
+            execute(&conn, "p", "", &backend("bitstamp", &fake.url), "bitstamp", &gate, "test", consent, None).unwrap();
+        } else {
+            import_into(&conn, CSV, crate::file_import::Format::Bitstamp, "Bitstamp 2023").unwrap();
+        }
+    }
+}
+
+/// A row under the same id in a wallet of another kind that does not name
+/// the exchange (a receiving wallet holding a withdrawal's txid) is not one
+/// of the account's rows: the import goes ahead.
+#[test]
+fn bitstamp_ignores_the_same_id_in_another_kind_of_wallet() {
+    let conn = book();
+    conn.execute_batch("INSERT INTO wallets(id,workspace_id,profile_id,account_id,label,kind,config_json,created_at) VALUES('cold','ws','p','treasury','Cold','descriptor','{}','fixed');
+        INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,fingerprint,occurred_at,direction,asset,amount,created_at)
+        VALUES('t','ws','p','cold','bitstamp:00000000000000000004','fp','2024-01-04T12:30:45Z','outbound','BTC',400000000,'fixed');").unwrap();
+    import_into(&conn, CSV, crate::file_import::Format::Bitstamp, "").unwrap();
+}
