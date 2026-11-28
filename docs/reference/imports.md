@@ -942,6 +942,16 @@ so a rollback could not stick; their outcome is stored on the wallet instead.
 Rows deduplicate within one wallet by external ID and fingerprint, so a CSV
 and an API sync into the same exchange wallet match only where both carry the
 same transaction ID scheme.
+Because deduplication stays inside one wallet, an exchange import or API
+sync (Kraken, Coinbase, Binance, Bitpanda, Bitvavo, Bitstamp, Bitfinex,
+Bitcoin.de) is refused, before it stores anything, when another wallet of the
+book already holds the same rows of that exchange: the same external ID,
+direction and asset, in a wallet of the exchange's kind or a row naming the
+exchange as counterparty. Excluded rows do not count. The error (`conflict`)
+names that wallet (`details.wallet_id`, `wallet`, `duplicates`): import into
+it instead, or exclude the other copy. A receiving wallet that holds a
+withdrawal's txid, or a move between two accounts of one exchange (opposite
+directions), is not a duplicate.
 
 Wasabi bundle and document OCR imports currently return before recording a run
 and therefore have no batch rollback token; the
