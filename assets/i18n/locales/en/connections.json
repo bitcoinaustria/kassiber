@@ -1,6 +1,6 @@
 {
   "dashboard": {
-    "eyebrow": "Wallets and sources",
+    "eyebrow": "Wallets & sources",
     "title": "Wallets",
     "addWallet": "Add wallet"
   },
@@ -36,7 +36,7 @@
     "balanceNoMarketRate": "No market rate · fiat value unavailable"
   },
   "filters": {
-    "heading": "Wallets and sources",
+    "heading": "Wallets & sources",
     "menu": "Filters",
     "filterByStatus": "Filter by status",
     "filterByKind": "Filter by kind",

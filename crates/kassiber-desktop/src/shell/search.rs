@@ -301,7 +301,15 @@ fn page_synonyms(href: &str) -> (&'static str, &'static [&'static str]) {
         ),
         "/connections" => (
             "Wallets",
-            &["connections", "wallets", "xpub", "backend", "sync"],
+            &[
+                "connections",
+                "wallets",
+                "sources",
+                "exchange",
+                "xpub",
+                "backend",
+                "sync",
+            ],
         ),
         "/books" => (
             "Books",

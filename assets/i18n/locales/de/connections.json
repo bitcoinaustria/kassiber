@@ -1,6 +1,6 @@
 {
   "dashboard": {
-    "eyebrow": "Wallets und Quellen",
+    "eyebrow": "Wallets & Quellen",
     "title": "Wallets",
     "addWallet": "Wallet hinzufügen"
   },
@@ -36,7 +36,7 @@
     "balanceNoMarketRate": "Kein Marktkurs · Fiat-Wert nicht verfügbar"
   },
   "filters": {
-    "heading": "Wallets und Quellen",
+    "heading": "Wallets & Quellen",
     "menu": "Filter",
     "filterByStatus": "Nach Status filtern",
     "filterByKind": "Nach Typ filtern",
