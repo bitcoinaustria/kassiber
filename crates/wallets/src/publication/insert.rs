@@ -1011,6 +1011,60 @@ fn strict_enrichment(existing: &Value, incoming: &Value) -> bool {
     enriched
 }
 
+/// A Bitcoin Core receipt whose inputs Core has now valued from block undo
+/// data (`fetch::core::block_prevouts`): the same transaction and outputs,
+/// inputs spending the same coins, earlier input values kept, and every input
+/// now valued. Core graphs carry no `ownership_graph_version`, so
+/// `strict_enrichment` never applies to them; the fee and the observer's
+/// owned-script attestation follow from the valued graph.
+fn core_inputs_valued(existing: &Value, incoming: &Value) -> bool {
+    let (Some(old), Some(new)) = (raw_payload(existing), raw_payload(incoming)) else {
+        return false;
+    };
+    let core = Value::from("bitcoinrpc_gettransaction");
+    let same = |key: &str| match (get(&old, key), get(&new, key)) {
+        (Some(a), Some(b)) => py_eq(a, b),
+        _ => false,
+    };
+    if !get(&old, "source").is_some_and(|v| py_eq(v, &core))
+        || !same("source")
+        || !same("txid")
+        || !same("vout")
+    {
+        return false;
+    }
+    let prevout = |entry: &Value| match get(entry, "prevout") {
+        Some(found @ Value::Dict(_)) if truthy(found) => Some(found.clone()),
+        _ => None,
+    };
+    let (Some(Value::List(old_vin)), Some(Value::List(new_vin))) =
+        (get(&old, "vin"), get(&new, "vin"))
+    else {
+        return false;
+    };
+    if old_vin.is_empty()
+        || old_vin.len() != new_vin.len()
+        || !old_vin.iter().any(|entry| prevout(entry).is_none())
+    {
+        return false;
+    }
+    old_vin.iter().zip(new_vin).all(|(before, after)| {
+        let spent = |entry: &Value| {
+            (
+                get(entry, "txid").cloned().unwrap_or(Value::Null),
+                get(entry, "vout").cloned().unwrap_or(Value::Null),
+            )
+        };
+        let ((old_txid, old_vout), (new_txid, new_vout)) = (spent(before), spent(after));
+        let Some(valued) = prevout(after) else {
+            return false;
+        };
+        py_eq(&old_txid, &new_txid)
+            && py_eq(&old_vout, &new_vout)
+            && prevout(before).is_none_or(|known| py_eq(&known, &valued))
+    })
+}
+
 fn attestation_upgrade(existing: &Value, incoming: &Value) -> bool {
     let (Some(old), Some(new)) = (raw_payload(existing), raw_payload(incoming)) else {
         return false;
@@ -1386,7 +1440,8 @@ fn merge_updates(existing: &Value, normalized: &Value, fingerprint: &str) -> Res
         );
     }
     let graph_upgrade = graph_version(normalized) > graph_version(existing)
-        || strict_enrichment(existing, normalized);
+        || strict_enrichment(existing, normalized)
+        || core_inputs_valued(existing, normalized);
     let attestation = attestation_upgrade(existing, normalized);
     if (!updates.is_empty() || graph_upgrade || attestation)
         && truthy(n("raw_json"))

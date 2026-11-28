@@ -406,6 +406,151 @@ pub(super) struct Input<'a> {
     pub checkpoint: &'a Value,
     pub chain: &'a str,
     pub network: &'a str,
+    pub named: &'a Named,
+}
+
+/// Txids that another wallet's outbound row names: a Bark on-chain send's
+/// `transaction_hash`, a platform withdrawal's txid. Custody pairs such a
+/// send with this wallet's receipt automatically only when the receipt's
+/// graph values every input (custody-resolution.md, D2), which Core's wallet
+/// RPCs leave out for inputs the wallet never owned. For these receipts alone
+/// the sync asks Core for the inputs from the block's undo data.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Named {
+    pub txids: BTreeSet<String>,
+    /// Named receipts this wallet already stored without every input's script
+    /// and value; their history is replayed once to fill them in.
+    pub incomplete: BTreeSet<String>,
+}
+
+const BLOCK_PREVOUTS_UNAVAILABLE: &str = "bitcoinrpc_block_prevouts_unavailable";
+
+/// `Named` for `wallet_id`, captured with the fetch snapshot.
+pub(crate) fn named(
+    conn: &kassiber_store::rusqlite::Connection,
+    profile_id: &str,
+    wallet_id: &str,
+) -> Result<Named> {
+    let hex64 = |value: Option<String>| {
+        value
+            .map(|v| v.trim().to_lowercase())
+            .filter(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+    };
+    let mut txids = BTreeSet::new();
+    let mut statement = conn
+        .prepare(
+            "SELECT external_id,
+                CASE WHEN json_valid(raw_json) AND json_type(raw_json)='object' THEN json_extract(raw_json,'$.txid') END,
+                CASE WHEN json_valid(raw_json) AND json_type(raw_json)='object' THEN json_extract(raw_json,'$.transaction_hash') END
+             FROM transactions WHERE profile_id=? AND wallet_id<>? AND direction='outbound'",
+        )
+        .map_err(crate::database_error)?;
+    let rows = statement
+        .query_map([profile_id, wallet_id], |row| {
+            Ok([
+                row.get::<_, Option<String>>(0).ok().flatten(),
+                row.get::<_, Option<String>>(1).ok().flatten(),
+                row.get::<_, Option<String>>(2).ok().flatten(),
+            ])
+        })
+        .map_err(crate::database_error)?;
+    for row in rows {
+        txids.extend(
+            row.map_err(crate::database_error)?
+                .into_iter()
+                .filter_map(hex64),
+        );
+    }
+    let mut incomplete = BTreeSet::new();
+    if !txids.is_empty() {
+        let mut statement = conn
+            .prepare(
+                "SELECT external_id, raw_json FROM transactions
+                 WHERE profile_id=? AND wallet_id=? AND direction='inbound'",
+            )
+            .map_err(crate::database_error)?;
+        let rows = statement
+            .query_map([profile_id, wallet_id], |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                ))
+            })
+            .map_err(crate::database_error)?;
+        for row in rows {
+            let (external, raw) = row.map_err(crate::database_error)?;
+            let Some(txid) = hex64(external).filter(|t| txids.contains(t)) else {
+                continue;
+            };
+            let graph: Value = raw
+                .and_then(|raw| serde_json::from_str(&raw).ok())
+                .unwrap_or(Value::Null);
+            if !inputs_valued(&graph) {
+                incomplete.insert(txid);
+            }
+        }
+    }
+    Ok(Named { txids, incomplete })
+}
+
+/// Every input of a Core graph carries its previous output's script and value.
+fn inputs_valued(graph: &Value) -> bool {
+    graph["vin"].as_array().is_some_and(|inputs| {
+        !inputs.is_empty()
+            && inputs.iter().all(|entry| {
+                bitcoin_records::value_sats(&entry["prevout"])
+                    .ok()
+                    .flatten()
+                    .is_some()
+                    && !bitcoin_records::script(&entry["prevout"]).is_empty()
+            })
+    })
+}
+
+/// `graph` with every input valued from Core's block undo data
+/// (`getrawtransaction txid 2 blockhash`, which needs no transaction index).
+/// `None` when the receipt is unconfirmed or Core cannot supply the inputs,
+/// for example a pruned block.
+fn block_prevouts(node: &Node<'_>, txid: &str, graph: &Value, cache: &Cache) -> Option<Value> {
+    let inputs = graph["vin"].as_array()?;
+    let blockhash = cache
+        .get(txid)
+        .and_then(|payload| payload["blockhash"].as_str())
+        .filter(|hash| !hash.is_empty())?;
+    let raw = node
+        .call("getrawtransaction", json!([txid, 2, blockhash]), None)
+        .ok()?;
+    if !raw["txid"]
+        .as_str()
+        .is_some_and(|found| found.eq_ignore_ascii_case(txid))
+    {
+        return None;
+    }
+    let core = raw["vin"].as_array()?;
+    if core.len() != inputs.len() {
+        return None;
+    }
+    let mut valued = Vec::with_capacity(inputs.len());
+    for (entry, from_core) in inputs.iter().zip(core) {
+        let same = |key: &str| {
+            entry[key].as_str().map(str::to_lowercase)
+                == from_core[key].as_str().map(str::to_lowercase)
+                || (entry[key].is_u64() && entry[key] == from_core[key])
+        };
+        if !same("txid") || !same("vout") {
+            return None;
+        }
+        let prevout = prevout_of(&from_core["prevout"]);
+        if !prevout.contains_key("value") || !prevout.contains_key("scriptpubkey") {
+            return None;
+        }
+        let mut entry = entry.clone();
+        entry["prevout"] = Value::Object(prevout);
+        valued.push(entry);
+    }
+    let mut graph = graph.clone();
+    graph["vin"] = json!(valued);
+    Some(graph)
 }
 
 /// `bitcoinrpc_sync_adapter`: the records and adapter metadata.
@@ -466,7 +611,9 @@ pub(super) fn sync(node: &Node<'_>, input: &Input<'_>) -> Result<(Vec<Value>, Va
         .filter_map(|t| t["address"].as_str().filter(|a| !a.is_empty()))
         .map(str::to_owned)
         .collect();
-    let (records, mut meta, cache) = records(node, &wallet, imported, &checkpoint, &targets)?;
+    let (records, mut meta, cache) =
+        records(node, &wallet, imported, &checkpoint, &targets, input.named)?;
+    let prevouts_unavailable = meta.remove(BLOCK_PREVOUTS_UNAVAILABLE);
     let outputs = outputs(node, &wallet, &addresses, &targets, input, cache)?;
     meta.insert("utxos".into(), json!(outputs));
     meta.insert("observer_route".into(), json!("bitcoin_core_rpc"));
@@ -526,6 +673,14 @@ pub(super) fn sync(node: &Node<'_>, input: &Input<'_>) -> Result<(Vec<Value>, Va
             .filter(|v| descriptors::truthy(v))
         {
             next.insert("bitcoinrpc_last_block".into(), block.clone());
+        }
+        match prevouts_unavailable {
+            Some(Value::Array(txids)) if !txids.is_empty() => {
+                next.insert(BLOCK_PREVOUTS_UNAVAILABLE.into(), Value::Array(txids));
+            }
+            _ => {
+                next.remove(BLOCK_PREVOUTS_UNAVAILABLE);
+            }
         }
         if let Some(version) = meta
             .get("bitcoinrpc_graph_normalization_version")
@@ -1347,11 +1502,22 @@ fn records(
     imported: usize,
     checkpoint: &Value,
     targets: &[Value],
+    named: &Named,
 ) -> Result<(Vec<Value>, Map<String, Value>, Cache)> {
-    // Core's existing history is replayed once after normalization changes.
+    // Core's existing history is replayed once after normalization changes,
+    // and once to value the inputs of a stored receipt another wallet names.
     let current = checkpoint["bitcoinrpc_graph_normalization_version"].as_u64()
         == Some(GRAPH_NORMALIZATION_VERSION);
-    let since = (imported == 0 && current).then_some(checkpoint);
+    let skipped: BTreeSet<String> = checkpoint[BLOCK_PREVOUTS_UNAVAILABLE]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    let refill = named.incomplete.iter().any(|txid| !skipped.contains(txid));
+    let since = (imported == 0 && current && !refill).then_some(checkpoint);
+    let mut prevouts_unavailable = skipped;
     let (details, mut meta) = transactions(node, wallet, since)?;
     let mut grouped: Vec<(String, Vec<Value>)> = vec![];
     for detail in &details {
@@ -1409,6 +1575,21 @@ fn records(
                     }
                 }
             }
+            let key = txid.to_lowercase();
+            if let Some(found) = graph
+                .clone()
+                .filter(|g| named.txids.contains(&key) && !inputs_valued(g))
+            {
+                match block_prevouts(node, txid, &found, &cache) {
+                    Some(valued) => {
+                        prevouts_unavailable.remove(&key);
+                        graph = Some(valued);
+                    }
+                    None => {
+                        prevouts_unavailable.insert(key.clone());
+                    }
+                }
+            }
             match &graph {
                 Some(graph) => record_value = record(txid, list, &backend, Some(graph), &tracked)?,
                 None => {
@@ -1419,6 +1600,12 @@ fn records(
         if let Some(found) = record_value {
             records.push(found);
         }
+    }
+    if !prevouts_unavailable.is_empty() || checkpoint[BLOCK_PREVOUTS_UNAVAILABLE].is_array() {
+        meta.insert(
+            BLOCK_PREVOUTS_UNAVAILABLE.into(),
+            json!(prevouts_unavailable),
+        );
     }
     if unavailable.is_empty() {
         meta.insert(
@@ -1630,5 +1817,119 @@ mod range_tests {
         ] {
             assert_eq!(core_current_range(text), None, "{text}");
         }
+    }
+}
+
+#[cfg(test)]
+mod named_tests {
+    use super::*;
+    use kassiber_store::rusqlite::Connection;
+
+    const NAMED: &str = "4c2c835b985eb7a27619a898f1921b714b564910c2083fc07baa517b5256e7e6";
+    const OTHER: &str = "be393efd9958c0832e889fc9fb49e87339f00e56ba783a40e92b7bc8f14b5dc7";
+
+    fn book() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE transactions (profile_id TEXT, wallet_id TEXT, direction TEXT,
+                external_id TEXT, raw_json TEXT);",
+        )
+        .unwrap();
+        conn
+    }
+    fn row(conn: &Connection, wallet: &str, direction: &str, external: &str, raw: &Value) {
+        conn.execute(
+            "INSERT INTO transactions VALUES ('p', ?, ?, ?, ?)",
+            [wallet, direction, external, &raw.to_string()],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn named_receipts_come_from_other_wallets_sends_and_stored_unvalued_inputs() {
+        let conn = book();
+        // A Bark send names its transaction_hash; a platform withdrawal its txid.
+        row(
+            &conn,
+            "bark",
+            "outbound",
+            "btcpay-bark:s:5-1",
+            &json!({"source": "btcpay_bark_wallet", "transaction_hash": NAMED.to_uppercase()}),
+        );
+        row(&conn, "strike", "outbound", "w-1", &json!({"txid": OTHER}));
+        // Receipts in other wallets and this wallet's own sends name nothing.
+        row(
+            &conn,
+            "bark",
+            "inbound",
+            "btcpay-bark:s:6-1",
+            &json!({"transaction_hash": "11".repeat(32)}),
+        );
+        row(
+            &conn,
+            "core",
+            "outbound",
+            &"22".repeat(32),
+            &json!({"txid": "22".repeat(32)}),
+        );
+        row(
+            &conn,
+            "strike",
+            "outbound",
+            "w-2",
+            &json!(["not", "an", "object"]),
+        );
+        row(
+            &conn,
+            "strike",
+            "outbound",
+            "w-3",
+            &json!({"txid": "not-a-txid"}),
+        );
+        // This wallet stored the Bark receipt unvalued and the other valued.
+        row(
+            &conn,
+            "core",
+            "inbound",
+            NAMED,
+            &json!({"vin": [{"txid": "bb", "vout": 0}]}),
+        );
+        row(
+            &conn,
+            "core",
+            "inbound",
+            OTHER,
+            &json!({"vin": [{"txid": "bb", "vout": 1,
+            "prevout": {"scriptpubkey": "0014aa", "value": 5}}]}),
+        );
+        let named = named(&conn, "p", "core").unwrap();
+        assert_eq!(
+            named.txids,
+            BTreeSet::from([NAMED.to_owned(), OTHER.to_owned()])
+        );
+        assert_eq!(named.incomplete, BTreeSet::from([NAMED.to_owned()]));
+        // No send names anything: no extra Core request is ever planned.
+        let empty = book();
+        row(
+            &empty,
+            "core",
+            "inbound",
+            NAMED,
+            &json!({"vin": [{"txid": "bb", "vout": 0}]}),
+        );
+        let named = super::named(&empty, "p", "core").unwrap();
+        assert!(named.txids.is_empty() && named.incomplete.is_empty());
+    }
+
+    #[test]
+    fn only_every_input_valued_counts_as_valued() {
+        let valued = json!({"scriptpubkey": "0014aa", "value": 5});
+        assert!(inputs_valued(&json!({"vin": [{"prevout": valued}]})));
+        assert!(!inputs_valued(
+            &json!({"vin": [{"prevout": valued}, {"txid": "bb"}]})
+        ));
+        assert!(!inputs_valued(&json!({"vin": [{"prevout": {"value": 5}}]})));
+        assert!(!inputs_valued(&json!({"vin": []})));
+        assert!(!inputs_valued(&json!({})));
     }
 }

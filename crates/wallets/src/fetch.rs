@@ -120,6 +120,8 @@ pub struct Fetch {
     /// The widened gap limit of a negative-balance repair fetch.
     gap: Option<u32>,
     policy_asset: String,
+    /// Core only: receipts another wallet's send names (`core::Named`).
+    named: self::core::Named,
 }
 
 /// Revoking this grant also revokes every protocol stage of the fetch.
@@ -461,6 +463,7 @@ impl Fetch {
                 reason: "silent_payment",
                 gap,
                 policy_asset: String::new(),
+                named: Default::default(),
             });
         }
         if !matches!(
@@ -593,6 +596,7 @@ impl Fetch {
                 reason,
                 gap,
                 policy_asset,
+                named: Default::default(),
             });
         }
         if core {
@@ -623,6 +627,7 @@ impl Fetch {
                 reason,
                 gap,
                 policy_asset,
+                named: self::core::named(conn, profile_id, wallet_id)?,
             });
         }
         // Liquid takes LWK unless `lwk_compatibility_reason` names a route LWK
@@ -792,6 +797,7 @@ impl Fetch {
             reason,
             gap,
             policy_asset,
+            named: Default::default(),
         })
     }
     /// `_overlap_filtered_skip_outcome`: no target is left to fetch.
@@ -1077,6 +1083,7 @@ impl Fetch {
                     checkpoint: &self.checkpoint,
                     chain: &self.chain,
                     network: &self.network,
+                    named: &self.named,
                 },
             )?;
             records = found;
@@ -1673,6 +1680,7 @@ impl Fetch {
             reason: if core { "" } else { "address_list" },
             gap: None,
             policy_asset: String::new(),
+            named: Default::default(),
         })
     }
 }

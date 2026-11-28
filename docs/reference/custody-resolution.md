@@ -124,6 +124,8 @@ accounts when all of these hold:
   and satoshi value, and no evidence conflicts) with that txid, no input owned
   by the book, and exactly one output owned in that network, by the receiving
   wallet alone;
+  a Bitcoin Core receipt gets its input values from Core's block undo data
+  when such a send names it ([Core RPC](backends.md#bitcoin-core-rpc));
 - the platform or Bark row's principal equals that output's value in msat, by the
   source's convention below;
 - neither row is anchored by an authored custody component, and the pair has
