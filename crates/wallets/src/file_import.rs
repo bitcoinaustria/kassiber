@@ -2615,14 +2615,8 @@ fn apply_records(
 ) -> Result<Py, AppError> {
     let profile = &request.profile_id;
     // The account's rows already in another wallet: the import goes there.
-    let merged = exchange_api::account_wallet(
-        request.format,
-        api_source,
-        conn,
-        profile,
-        wallet,
-        records,
-    )?;
+    let merged =
+        exchange_api::account_wallet(request.format, api_source, conn, profile, wallet, records)?;
     let wallet = merged.as_ref().map_or(wallet, |merge| &merge.wallet);
     let (workspace, currency): (String, String) = conn
         .query_row(

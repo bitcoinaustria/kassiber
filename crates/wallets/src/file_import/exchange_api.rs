@@ -205,15 +205,22 @@ pub fn execute_recording(
     kassiber_store::begin_write_savepoint(conn, "exchange_api_import").map_err(database_error)?;
     let source = format!("{kind}:api:{}", lossy(&name));
     // The account's rows already in another wallet: the sync goes there.
-    let merged = account_wallet(Format::Json, Some(&source), conn, profile, &wallet, &normalized)
-        .and_then(|merge| match merge {
-            Some(merge) => {
-                guard_api_wallet(conn, exchange, &merge.wallet.id)?;
-                move_backend(conn, &wallet.id, &merge.wallet.id, &lossy(&name))?;
-                Ok(Some(merge))
-            }
-            None => Ok(None),
-        });
+    let merged = account_wallet(
+        Format::Json,
+        Some(&source),
+        conn,
+        profile,
+        &wallet,
+        &normalized,
+    )
+    .and_then(|merge| match merge {
+        Some(merge) => {
+            guard_api_wallet(conn, exchange, &merge.wallet.id)?;
+            move_backend(conn, &wallet.id, &merge.wallet.id, &lossy(&name))?;
+            Ok(Some(merge))
+        }
+        None => Ok(None),
+    });
     let merged = match merged {
         Ok(merged) => merged,
         Err(error) => {
@@ -582,7 +589,10 @@ impl Merge {
             ("wallet_id", s(self.wallet.id.as_str())),
             ("wallet", s(self.wallet.label.as_str())),
             ("requested_wallet", s(self.from.as_str())),
-            ("duplicates_left_in_requested_wallet", Py::from(self.left_behind)),
+            (
+                "duplicates_left_in_requested_wallet",
+                Py::from(self.left_behind),
+            ),
         ])
     }
 }
@@ -618,9 +628,11 @@ fn move_backend(conn: &Connection, from: &str, to: &str, backend: &str) -> Resul
     )
     .map_err(database_error)?;
     let left: i64 = conn
-        .query_row("SELECT count(*) FROM transactions WHERE wallet_id=?", [from], |r| {
-            r.get(0)
-        })
+        .query_row(
+            "SELECT count(*) FROM transactions WHERE wallet_id=?",
+            [from],
+            |r| r.get(0),
+        )
         .map_err(database_error)?;
     if left == 0 {
         let mut named = config(from)?;
