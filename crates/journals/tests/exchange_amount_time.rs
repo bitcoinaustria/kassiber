@@ -372,10 +372,73 @@ fn inexact_amount_or_time_stays_a_disposal() {
     }
 }
 
+/// A platform sale of 0.5 BTC and a receipt of exactly 0.5 BTC in wallet A
+/// the same hour stay a sale and an acquisition: only movement rows link.
+#[test]
+fn a_platform_sale_never_links() {
+    let conn = book();
+    insert_tx(
+        &conn,
+        "sell",
+        "w-x",
+        "bitstamp:sell",
+        false,
+        WITHDRAWN,
+        "outbound",
+        BTC / 2,
+        0,
+        "sell",
+        r#"{"type": "2"}"#,
+    );
+    receipt(
+        &conn,
+        "in-a",
+        "w-a",
+        ADDRESS_A,
+        TXID_A,
+        "2026-02-01T10:30:00Z",
+        BTC / 2,
+    );
+    run_journals(&conn);
+    assert!(held(&conn).is_empty(), "{:?}", held(&conn));
+    assert!(decisions(&conn).is_empty());
+}
+
 /// A Strike withdrawal naming the receipt's txid already links it; the
-/// Bitstamp withdrawal of the same amount does not take it again.
+/// Bitstamp withdrawal of the same amount does not take it again, and with a
+/// second matching receipt in B that one is its only candidate.
 #[test]
 fn a_receipt_an_exact_txid_move_links_is_not_reused() {
+    let conn = strike_pays_wallet_a();
+    run_journals(&conn);
+    assert!(held(&conn).is_empty(), "{:?}", held(&conn));
+    assert!(decisions(&conn).is_empty());
+    let exact: Vec<_> = rows(
+        &conn,
+        "SELECT source_transaction_id, target_transaction_id, 0 FROM journal_custody_decisions
+         WHERE reason = 'exchange_txid_exact'",
+    );
+    assert_eq!(exact, vec![e("strike-out", "in-a", 0)]);
+    assert!(entries(&conn).contains(&e("disposal", "w1", BTC / 2 + BTC / 10_000)));
+
+    let conn = strike_pays_wallet_a();
+    receipt(
+        &conn,
+        "in-b",
+        "w-b",
+        ADDRESS_B,
+        TXID_B,
+        "2026-02-01T11:00:00Z",
+        BTC / 2,
+    );
+    run_journals(&conn);
+    assert!(held(&conn).is_empty(), "{:?}", held(&conn));
+    assert_eq!(decisions(&conn), vec![e("w1", "in-b", 0)]);
+}
+
+/// A Strike withdrawal paying wallet A 0.5 BTC by txid, and a Bitstamp
+/// withdrawal (no txid) of 0.5 BTC at the same time.
+fn strike_pays_wallet_a() -> Connection {
     let conn = book();
     insert_wallet(
         &conn,
@@ -420,16 +483,7 @@ fn a_receipt_an_exact_txid_move_links_is_not_reused() {
         "2026-02-01T10:30:00Z",
         BTC / 2,
     );
-    run_journals(&conn);
-    assert!(held(&conn).is_empty(), "{:?}", held(&conn));
-    assert!(decisions(&conn).is_empty());
-    let exact: Vec<_> = rows(
-        &conn,
-        "SELECT source_transaction_id, target_transaction_id, 0 FROM journal_custody_decisions
-         WHERE reason = 'exchange_txid_exact'",
-    );
-    assert_eq!(exact, vec![e("strike-out", "in-a", 0)]);
-    assert!(entries(&conn).contains(&e("disposal", "w1", BTC / 2 + BTC / 10_000)));
+    conn
 }
 
 /// Undoing the automatic move (a pair dismissal) books the withdrawal as a

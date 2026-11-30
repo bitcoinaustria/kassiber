@@ -52,6 +52,22 @@ const PLATFORM_KINDS: [&str; 14] = [
     "strike",
 ];
 
+/// Row kinds of a movement in or out of the platform; a trade (`buy`,
+/// `sell`), fee, reward or any other kind never links.
+const MOVEMENT_KINDS: [&str; 11] = [
+    "",
+    "deposit",
+    "receive",
+    "received",
+    "send",
+    "sent",
+    "transfer",
+    "transfer_in",
+    "transfer_out",
+    "withdraw",
+    "withdrawal",
+];
+
 fn platform_kind<R: Fields + ?Sized>(row: &R) -> bool {
     PLATFORM_KINDS.contains(&text(row.at("wallet_kind")).py_strip().py_lower().as_str())
 }
@@ -72,6 +88,7 @@ fn when(observation: &Value) -> Option<i64> {
 /// positive principal, and for a deposit no fee of its own.
 fn platform_side<R: Row + ?Sized>(row: &R, observation: &Value) -> bool {
     platform_kind(row)
+        && MOVEMENT_KINDS.contains(&text(row.at("kind")).py_strip().py_lower().as_str())
         && row.onchain_scope().is_none()
         && !truth(&observation["authoritative_chain_observation"])
         && !chain_event(observation)

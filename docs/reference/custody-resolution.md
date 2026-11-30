@@ -247,7 +247,10 @@ candidate pair when all of these hold:
   (`21bitcoin`, `binance`, `bitcoinde`, `bitfinex`, `bitpanda`, `bitstamp`,
   `bitvavo`, `bullbitcoin`, `coinbase`, `coinfinity`, `kraken`,
   `pocketbitcoin`, `river`, `strike`) with no usable txid (no chain scope),
-  and a deposit row carries no fee of its own;
+  whose kind is a movement (empty, `deposit`, `receive`, `received`, `send`,
+  `sent`, `transfer`, `transfer_in`, `transfer_out`, `withdraw`,
+  `withdrawal`; never a trade, fee or reward), and a deposit row carries no
+  fee of its own;
 - the counterpart is a BTC row of another wallet on the same network with
   current observer authority;
 - **withdrawal:** the receipt equals the platform row's principal exactly in
