@@ -27,10 +27,12 @@ pub fn provider(c: &Conn) -> Option<&'static crate::overview::add_connection::So
     use crate::overview::catalog::SOURCES;
     use crate::wallets::add::meta::{meta, source};
     // A store's wallets, older wallets stored as kind `btcpay-csv`/`btcpay-json` (projected as
-    // `btcpay`), and JSON exports, which have no catalog source of their own.
+    // `btcpay`), and file wallets of JSON exports, which have no catalog source of their own. A
+    // descriptor or address wallet whose last import was a BTCPay export keeps its coin.
+    let file_wallet = matches!(c.kind.as_str(), "custom" | "csv");
     if c.sync_source.as_deref() == Some("btcpay")
         || c.kind == "btcpay"
-        || c.source_format.as_deref() == Some("btcpay_json")
+        || (file_wallet && c.source_format.as_deref() == Some("btcpay_json"))
     {
         return source("btcpay");
     }
@@ -268,6 +270,8 @@ mod tests {
             conn("descriptor", None, None),
             conn("address", None, None),
             conn("xpub", None, None),
+            conn("descriptor", None, Some("btcpay_json")),
+            conn("address", None, Some("btcpay_csv")),
             conn("silent-payment", None, None),
             conn("custom", None, Some("csv")),
             conn("custom", None, Some("generic_ledger")),
