@@ -47,6 +47,12 @@ fn open_book() -> Connection {
             }
         }
     }
+    seed_scope(&conn);
+    conn
+}
+
+/// Workspace `w`, profile `p`, both selected.
+fn seed_scope(conn: &Connection) {
     conn.execute_batch(
         "INSERT OR IGNORE INTO chain_index_clock(id, revision) VALUES(1, 0);
          INSERT INTO workspaces(id,label,created_at) VALUES('w','Home','2026-01-01T00:00:00Z');
@@ -54,12 +60,11 @@ fn open_book() -> Connection {
     )
     .unwrap();
     kassiber_setup::context::execute(
-        &conn,
+        conn,
         "context.set",
         &dict([("workspace", s("w")), ("profile", s("p"))]),
     )
     .unwrap();
-    conn
 }
 
 fn insert_wallet(conn: &Connection, id: &str, label: &str, kind: &str, config: Value) {
@@ -340,15 +345,22 @@ fn kraken_and_binance_payouts_to_an_owned_wallet_book_as_transfers() {
 /// fee apart, the txid stored as that platform's sync stores it) in a
 /// transaction that pays the owner's wallet A 0.5 BTC, processed.
 fn payout_to_wallet_a(kind: &str, amount: &str) -> Connection {
-    let script_a = kassiber_wallets::config::bitcoin_address_script(ADDRESS_A).unwrap();
     let conn = open_book();
+    seed_payout(&conn, kind, amount);
+    run_journals(&conn);
+    conn
+}
+
+/// `payout_to_wallet_a`'s rows, unprocessed.
+fn seed_payout(conn: &Connection, kind: &str, amount: &str) {
+    let script_a = kassiber_wallets::config::bitcoin_address_script(ADDRESS_A).unwrap();
     let chain = json!({"chain": "bitcoin", "network": "main"});
     let mut config = chain.clone();
     config["addresses"] = json!([ADDRESS_A]);
-    insert_wallet(&conn, "w-a", "Wallet A", "address", config);
-    insert_wallet(&conn, "w-x", kind, kind, chain);
+    insert_wallet(conn, "w-a", "Wallet A", "address", config);
+    insert_wallet(conn, "w-x", kind, kind, chain);
     insert_tx(
-        &conn,
+        conn,
         "deposit-fiat-buy",
         "w-x",
         &format!("{kind}:buy"),
@@ -375,7 +387,7 @@ fn payout_to_wallet_a(kind: &str, amount: &str) -> Connection {
         ),
     };
     insert_tx(
-        &conn,
+        conn,
         "payout",
         "w-x",
         &external_id,
@@ -399,7 +411,7 @@ fn payout_to_wallet_a(kind: &str, amount: &str) -> Connection {
     })
     .to_string();
     insert_tx(
-        &conn,
+        conn,
         "in-a",
         "w-a",
         TXID_PAYOUT,
@@ -411,10 +423,7 @@ fn payout_to_wallet_a(kind: &str, amount: &str) -> Connection {
         "deposit",
         &receipt,
     );
-    stamp(&conn, "in-a", "w-a", TXID_PAYOUT, BTC / 2, &receipt);
-
-    run_journals(&conn);
-    conn
+    stamp(conn, "in-a", "w-a", TXID_PAYOUT, BTC / 2, &receipt);
 }
 
 /// BTC text in msat.
@@ -448,4 +457,124 @@ fn kraken_payout_whose_amount_differs_from_the_receipt_is_held() {
          WHERE entry_type IN ('disposal', 'transfer_out', 'transfer_in')",
     );
     assert!(disposals.is_empty(), "{disposals:?}");
+}
+
+/// A book directory under the test's temp dir, removed when dropped.
+struct Scratch(std::path::PathBuf);
+
+impl Scratch {
+    fn new(tag: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!(
+            "kassiber-exchange-txid-{tag}-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Report readiness of the selected book, and its journals' status.
+fn readiness(conn: &Connection) -> (Py, Py) {
+    let (context, active) = kassiber_workspace::readiness::scope(conn, None).unwrap();
+    let health = kassiber_workspace::readiness::health(conn, &context, active.as_ref()).unwrap();
+    let coverage = kassiber_journals::report_blockers::rates_coverage(
+        conn,
+        &dict([("limit", Py::Int(10.into()))]),
+    )
+    .unwrap();
+    let journals = kassiber_envelope::get(&health, "journals")
+        .and_then(|j| kassiber_envelope::get(j, "status"))
+        .cloned()
+        .unwrap();
+    let snapshot = kassiber_journals::report_blockers::snapshot(conn, health, coverage).unwrap();
+    let ready = kassiber_envelope::get(&snapshot, "ready").cloned().unwrap();
+    (ready, journals)
+}
+
+/// A book an earlier build processed holds a Binance on-chain payout to the
+/// owner's wallet booked as a disposal, at the current semantics stamp.
+/// Opening it with this build invalidates it once (`binance-onchain-scope-v1`):
+/// reports are blocked until the rebuild, which books the transfer. A book
+/// this build processed stays current when reopened.
+#[test]
+fn upgrade_invalidates_a_processed_binance_book_until_it_is_rebuilt() {
+    let root = Scratch::new("upgrade");
+    {
+        let book = kassiber_store::Book::create(root.path(), None).unwrap();
+        let conn = book.connection();
+        seed_scope(conn);
+        seed_payout(conn, "binance", "0.5");
+        // Journals an earlier build wrote, stamped after the processing
+        // markers (`trg_journal_semantics_unstamped` clears a stamp set with
+        // them): current by every freshness check.
+        conn.execute(
+            "INSERT INTO journal_entries(id,workspace_id,profile_id,wallet_id,transaction_id,entry_type,occurred_at,asset,quantity,created_at)
+             VALUES('old-sale','w','p','w-x','payout','disposal','2026-02-01T10:00:00Z','BTC',-50010000000,'2026-11-12T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        let semantics = kassiber_store::semantics::JOURNAL_CALCULATION_SEMANTICS_VERSION;
+        conn.execute(
+            "UPDATE profiles SET last_processed_at='2026-11-12T00:00:00Z', last_processed_tx_count=3,
+             journal_input_version=1, last_processed_input_version=1 WHERE id='p'",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE profiles SET journal_semantics_version=?1,
+             required_journal_semantics_version=?1 WHERE id='p'",
+            [semantics],
+        )
+        .unwrap();
+        assert_eq!(readiness(conn).1, s("current"));
+    }
+    let open = || {
+        kassiber_store::Book::open_migrating(
+            root.path(),
+            kassiber_store::OpenOptions::default(),
+            true,
+        )
+        .unwrap()
+    };
+    {
+        let book = open();
+        assert_eq!(
+            readiness(book.connection()),
+            (Py::Bool(false), s("not_processed"))
+        );
+        run_journals(book.connection());
+        assert_eq!(readiness(book.connection()), (Py::Bool(true), s("current")));
+        let sold = rows(
+            book.connection(),
+            "SELECT entry_type, transaction_id, 0 FROM journal_entries WHERE entry_type='disposal'",
+        );
+        assert!(sold.is_empty(), "{sold:?}");
+    }
+    let book = open();
+    assert_eq!(readiness(book.connection()), (Py::Bool(true), s("current")));
+
+    // Processed by this build first: reopening keeps it current.
+    let fresh = Scratch::new("fresh");
+    {
+        let book = kassiber_store::Book::create(fresh.path(), None).unwrap();
+        seed_scope(book.connection());
+        seed_payout(book.connection(), "binance", "0.5");
+        run_journals(book.connection());
+    }
+    let book = kassiber_store::Book::open_migrating(
+        fresh.path(),
+        kassiber_store::OpenOptions::default(),
+        true,
+    )
+    .unwrap();
+    assert_eq!(readiness(book.connection()), (Py::Bool(true), s("current")));
 }

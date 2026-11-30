@@ -17,6 +17,7 @@ and asserts the resulting behavior, not merely that schema creation succeeds.
 | Journals that read a price as another currency | Not applicable | Not applicable | Tested in `test_price_currency_mismatch.py` | `price-currency-mismatch-hold-v1` invalidates, once, every processed book with an active priced transaction whose currency is not the book's, and requires calculation semantics version 10 of it, so the next rebuild holds those rows as `price_currency_mismatch` ([quarantines](tax.md#quarantines)). Other books keep their journals; the global version 10 still reports them stale until a rebuild. |
 | Journals built through RP2 | Not applicable | Not applicable | Tested in `test_wages_semantic_migration.py` | `kassiber-tax-engine-v1` marks every processed book stale once, so the next (automatic) rebuild uses Kassiber's own [tax engine](tax-engine.md) at one fixed decimal precision. Retained journals, evidence, and filed snapshots are unchanged until then. |
 | Pair components authored before observed-fee separation | Not applicable | Not applicable | Tested against an exact `c0a015de` book: the frozen Python migration in `crates/transfers/tests/legacy_migrations.rs` (plaintext and SQLCipher, interrupted invalidation and repeat opens) | `custody-legacy-pair-fee-review-v1` audits counts and marks affected journals stale once. A source below the complete observed debit with a `reviewed_residual:network_fee` allocation fails validation with `legacy_pair_fee_allocation_review_required`. The immutable component stays visible for revision; migration does not reinterpret its fee or suspense. Audit and invalidation roll back together. |
+| Binance BTC on-chain rows booked as a disposal and a new buy | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/journals/tests/exchange_split_payout.rs` | `binance-onchain-scope-v1` invalidates, once, every processed book with an active Binance BTC on-chain row, so the next rebuild books its [exact txid moves](custody-resolution.md#exchange-withdrawals-that-name-their-txid) and holds the rest; no audit row in other books and no semantics bump ([exact exchange withdrawals](#exact-exchange-withdrawals)). |
 | Journals built with a random same-time lot order | Not applicable | Not applicable | Tested in `test_lot_order_determinism.py` | `same-time-source-order-v1` requires calculation semantics version 8 of every processed book, once, so the next (automatic) rebuild orders same-time rows by the [source order](tax.md#same-time-order). Input markers, retained journals and filed snapshots are unchanged until then. |
 | Ancient REAL BTC to INTEGER msat rebuild | Tested with a focused legacy transaction/holdings fixture | Same migration path | Not applicable to a fresh current database | Amounts convert exactly and all later transaction metadata columns survive the rebuild. |
 | Credentials repeated in stored error text | Not applicable | Not applicable | Tested in `test_credential_echo.py` and `test_rust_store_migrations.py` | `stored-error-credentials-v1` withholds, once, every credential the book holds from the freshness, BTCPay store-sync, Lightning-sync and AI provider-check error columns; JSON columns are rewritten compactly. Python and the Rust store's migrating open produce the same bytes and audit. A credential no longer in the book cannot be recognized ([credential echoes](credential-echo.md)). |
@@ -226,24 +227,42 @@ row-matched pair, a payout to two owned outputs of one wallet likewise, and
 an exact payout split across two or more wallets was a recorded fan-out of
 a graphless source; each was held. A split whose platform row includes its
 fee in its amount formed no fan-out and is not promoted.
-
-Kraken and Binance rows (2026-11-30) are the exception: before, neither
-reached custody with a chain scope, so their payouts and deposits were
-booked as a disposal and a new acquisition rather than held. A Binance
-on-chain row is now scoped from the rail code it already stores, so the
-next rebuild of a book that holds the owner's matching wallet row books
-the exact case as a transfer and holds an inexact one
-(`recorded_transfer_authority_conflict`) for review. A Kraken row gains its
-txid only from a sync after this change, which writes `raw_json.txid` into
-the stored row (no schema change). An older build that opens such a book
-reads the txid too but does not know Kraken as a platform: it holds the
-pair (`recorded_transfer_authority_conflict`) instead of booking it.
 Books that held it book the move on their next journal rebuild; until then
 they keep that report-blocking hold, so a retained journal never carries a
 figure the new build would contradict. Books whose user already reviewed
 the pair keep their authored component unchanged. The calculation semantics
 version therefore stays as it is: a rebuild by an older writer re-creates
 the same hold, never a different number.
+
+Kraken and Binance rows (2026-11-30) are the exception: before, neither
+reached custody with a chain scope, so their payouts and deposits were
+booked as a disposal and a new acquisition rather than held.
+
+- **Binance.** An on-chain row (`network` `BTC`, `transferType` 0, a
+  64-character `txId`) is now scoped from the rail code it already stores,
+  so a rebuild books the exact case as a transfer and holds an inexact one
+  (`recorded_transfer_authority_conflict`) for review. Opening a processed
+  book that holds such an active row runs the one-time
+  `binance-onchain-scope-v1` invalidation (`crates/store/src/semantics.rs`,
+  via `Book::open_migrating`): its audit row and cleared processing markers
+  block reports until `journals process` rebuilds
+  (`upgrade_invalidates_a_processed_binance_book_until_it_is_rebuilt` in
+  `crates/journals/tests/exchange_split_payout.rs`). A book this build
+  processes records the audit itself, so reopening it changes nothing;
+  books without such a row are untouched and get no audit row. Older Rust
+  builds refuse a book with the audit row (`schema::verify`), so they cannot
+  rebuild it with the old figures; the released Python app (v0.22.78) opens
+  it and would, like every correction since its release. The calculation
+  semantics version is not bumped: a global bump re-stamps every processed
+  book and would change every recorded session that processes journals.
+- **Kraken.** A row gains its txid only from a sync after this change,
+  which writes `raw_json.txid` into the stored row (no schema change) and
+  so invalidates the book's journals like any import. A row an authored
+  custody component already anchors keeps its stored evidence instead, so
+  the review stays valid ([Kraken API](imports.md#kraken-api)). An older
+  build that opens such a book reads the txid too but does not know Kraken
+  as a platform: it holds the pair (`recorded_transfer_authority_conflict`)
+  instead of booking it, never a different number.
 
 ## BTCPay Bark on-chain settlements
 
