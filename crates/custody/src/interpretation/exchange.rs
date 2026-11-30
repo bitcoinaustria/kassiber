@@ -231,7 +231,10 @@ fn exact_nonneg_sats(value: &Py) -> bool {
 }
 
 /// Reject raw leg payloads where `stored::parse` silently dropped non-dict
-/// elements or truncated a fractional `value_sats` into an integer.
+/// elements or truncated a fractional `value_sats` into an integer. A float
+/// `value_sats` counts only as an exact copy of the entry's integer `value`
+/// (the compatibility Electrum graph keeps the decoder's float beside the
+/// normalized integer), so the amount is always that integer.
 fn valid_raw_legs(raw_json: &Value, expected_inputs: usize, expected_outputs: usize) -> bool {
     let raw = py::object(raw_json);
     let payload = [py::get(&raw, "ownership_graph"), py::get(&raw, "tx"), &raw]
@@ -260,6 +263,14 @@ fn valid_raw_legs(raw_json: &Value, expected_inputs: usize, expected_outputs: us
                 let trimmed = text.py_strip();
                 !trimmed.is_empty() && trimmed.bytes().all(|b| b.is_ascii_digit())
             }),
+            Py::Float(sats) => match py::get(entry, "value") {
+                Py::Int(exact) => {
+                    *exact >= BigInt::from(0)
+                        && *exact < BigInt::from(1_i64 << 53)
+                        && exact.to_string().parse::<f64>() == Ok(*sats)
+                }
+                _ => false,
+            },
             _ => false,
         }
     };
@@ -286,7 +297,9 @@ struct Legs {
 
 /// The row's graph, or `None` when it is not complete and fully valued:
 /// non-empty inputs and outputs, every leg with a valid script and an exact
-/// satoshi value, no evidence conflicts, and the scope's txid.
+/// satoshi value, no evidence conflicts, and the scope's txid: the graph's
+/// own, or, for a graph stored without one (compatibility Electrum verifies
+/// the fetched bytes against the txid it asked for), the row's typed txid.
 fn legs(row: &Value, scope: &TransferScope, index: Index<'_>) -> Result<Option<Legs>, String> {
     if index.0.is_none() {
         return Ok(None);
@@ -302,9 +315,14 @@ fn legs(row: &Value, scope: &TransferScope, index: Index<'_>) -> Result<Option<L
     {
         return Ok(None);
     }
-    if super::recorded::canonical_hash(&py::project(py::get(&graph, "txid"))).as_deref()
-        != Some(scope.2.as_str())
-    {
+    let named = if py::truth(py::get(&graph, "txid")) {
+        super::recorded::canonical_hash(&py::project(py::get(&graph, "txid")))
+    } else if row["external_id_kind"] == "txid" {
+        super::recorded::canonical_hash(&row["external_id"])
+    } else {
+        None
+    };
+    if named.as_deref() != Some(scope.2.as_str()) {
         return Ok(None);
     }
     let inputs = py::list(py::get(&graph, "inputs"));

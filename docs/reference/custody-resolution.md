@@ -128,7 +128,11 @@ between the owner's own accounts when all of these hold:
 - every receipt has a complete, fully valued graph (non-empty inputs with
   previous output scripts, every output with its script and satoshi value,
   and no evidence conflicts) with that txid, no input owned by the book, and
-  no output owned by two wallets; the receipts show the same owned outputs;
+  no output owned by two wallets; the receipts show the same owned outputs.
+  A graph stored without its own txid (compatibility Electrum verifies the
+  fetched bytes against the txid it asked for) is bound by the row's typed
+  txid, and a float `value_sats` counts only as an exact copy of the
+  output's integer `value`, so every backend books alike;
 - the wallets owning those outputs are exactly the receiving wallets, each
   receipt equals the sum of its own wallet's owned outputs in msat, and all
   owned outputs together equal the platform or Bark row's principal, by the
