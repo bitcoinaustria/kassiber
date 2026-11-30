@@ -958,12 +958,17 @@ book hold for the same account, so one account is never booked twice:
   external ID, direction and asset, and that wallet is of the exchange's kind
   or the row names the exchange as counterparty. Excluded rows do not count.
   A receiving wallet holding a withdrawal's txid, a move between two accounts
-  of one exchange (opposite directions), and an ID that is a chain transaction
-  hash (one batched transaction can pay several accounts) are not the same row.
+  of one exchange (opposite directions), an ID that is a chain transaction
+  hash (one batched transaction can pay several accounts), and an ID Kassiber
+  built from the row's content where the export has none (Binance's history
+  CSV, the Binance and Coinbase API fallbacks, Bitcoin.de statement rows) are
+  not the same row: two accounts can produce the same one.
 - An API sync that lands in a wallet of the exchange's kind without a key also
   gives that wallet the key, making it a hybrid source; the named wallet loses
   that key only when it holds no transactions. A generic file wallet holding
-  the account's rows gets the rows, not the key.
+  the account's rows gets the rows, not the key. `merged_into.key_moved` says
+  which happened, and the sync's outcome is recorded on the wallet that holds
+  the key afterwards, so its card shows it.
 - Two wallets with different asset scopes are not merged: the import is
   refused (`conflict`) until their scopes match. An API sync compares the
   scope it read the rows for.

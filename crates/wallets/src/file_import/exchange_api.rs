@@ -220,8 +220,11 @@ pub fn execute_recording(
     .and_then(|merge| match merge {
         Some(merge) => {
             guard_api_wallet(conn, exchange, &merge.wallet.id)?;
-            move_backend(conn, exchange, &wallet.id, &merge.wallet.id, &lossy(&name))?;
-            Ok(Some(merge))
+            let moved = move_backend(conn, exchange, &wallet.id, &merge.wallet.id, &lossy(&name))?;
+            Ok(Some(Merge {
+                key_moved: Some(moved),
+                ..merge
+            }))
         }
         None => Ok(None),
     });
@@ -235,7 +238,10 @@ pub fn execute_recording(
     };
     let (wallet, request) = match &merged {
         Some(merge) => {
-            *resolved_wallet = Some(merge.wallet.id.clone());
+            // The sync's outcome belongs to the wallet holding the key, so its card shows it.
+            if merge.key_moved == Some(true) {
+                *resolved_wallet = Some(merge.wallet.id.clone());
+            }
             (
                 merge.wallet.clone(),
                 Request {
@@ -542,6 +548,7 @@ pub(super) fn account_wallet(
         left_behind: shared.get(&home).copied().unwrap_or(0),
         from: wallet.label.clone(),
         wallet: target,
+        key_moved: None,
     }))
 }
 
@@ -571,10 +578,33 @@ fn chain_hash(id: &str) -> bool {
     hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
+/// An id Kassiber built from the row's content (its time, pair, amount or
+/// balances) where the export has none: Binance's history CSV, the Binance
+/// and Coinbase API fallbacks, Bitcoin.de's statement rows. Two accounts can
+/// produce the same one, so it never identifies the account either.
+fn derived_id(id: &str) -> bool {
+    let digits = |b: &[u8]| b.iter().all(u8::is_ascii_digit);
+    // `2024-01-04T…`, `2024-01-04 …`, or compact `:20240104T123045`.
+    let iso = |b: &[u8]| {
+        b.len() >= 11
+            && digits(&b[..4])
+            && b[4] == b'-'
+            && digits(&b[5..7])
+            && b[7] == b'-'
+            && digits(&b[8..10])
+            && matches!(b[10], b'T' | b' ')
+    };
+    let compact = |b: &[u8]| b.len() >= 15 && digits(&b[..8]) && b[8] == b'T' && digits(&b[9..15]);
+    let b = id.as_bytes();
+    id.starts_with("binance:csv:")
+        || (0..b.len()).any(|i| iso(&b[i..]) || (b[i] == b':' && compact(&b[i + 1..])))
+}
+
 /// The wallets holding `record` as one of the exchange account's rows: the
 /// same provider id, direction and asset, in `wallet`, in a wallet of the
-/// exchange's kind, or on a row naming the exchange. Excluded rows and chain
-/// hashes do not count. Ordered by wallet id.
+/// exchange's kind, or on a row naming the exchange. Excluded rows, chain
+/// hashes and ids built from the row's content do not count. Ordered by
+/// wallet id.
 pub(super) fn holding(
     conn: &Connection,
     profile: &str,
@@ -583,7 +613,7 @@ pub(super) fn holding(
     record: &Record,
 ) -> Result<Vec<String>, AppError> {
     let external = string(&record.fields, "external_id");
-    if external.is_empty() || chain_hash(&external) {
+    if external.is_empty() || chain_hash(&external) || derived_id(&external) {
         return Ok(vec![]);
     }
     let mut holders = conn
@@ -622,20 +652,28 @@ pub(super) struct Merge {
     /// Rows both wallets already held before this import: the named wallet
     /// keeps its copies, for the owner to exclude or remove.
     pub left_behind: i64,
+    /// An API sync: whether the wallet now syncs with the sync's key. None
+    /// for a file import.
+    pub key_moved: Option<bool>,
 }
 
 impl Merge {
     /// The result's `merged_into`.
     pub fn envelope(&self) -> Py {
-        dict([
-            ("wallet_id", s(self.wallet.id.as_str())),
-            ("wallet", s(self.wallet.label.as_str())),
-            ("requested_wallet", s(self.from.as_str())),
-            (
-                "duplicates_left_in_requested_wallet",
-                Py::from(self.left_behind),
-            ),
-        ])
+        dict(
+            [
+                ("wallet_id", s(self.wallet.id.as_str())),
+                ("wallet", s(self.wallet.label.as_str())),
+                ("requested_wallet", s(self.from.as_str())),
+                (
+                    "duplicates_left_in_requested_wallet",
+                    Py::from(self.left_behind),
+                ),
+            ]
+            .into_iter()
+            .chain(self.key_moved.map(|moved| ("key_moved", Py::from(moved))))
+            .collect::<Vec<_>>(),
+        )
     }
 }
 
@@ -645,18 +683,19 @@ impl Merge {
 /// key only while it still holds transactions of its own. Only a wallet of
 /// the exchange's kind can sync with the key: another wallet holding the
 /// account's rows (a generic file wallet) gets the rows but not the key.
+/// True when the destination syncs with this key afterwards.
 fn move_backend(
     conn: &Connection,
     exchange: &Descriptor,
     from: &str,
     to: &str,
     backend: &str,
-) -> Result<(), AppError> {
+) -> Result<bool, AppError> {
     let kind: String = conn
         .query_row("SELECT kind FROM wallets WHERE id=?", [to], |r| r.get(0))
         .map_err(database_error)?;
     if !kind.trim().eq_ignore_ascii_case(exchange.kind) {
-        return Ok(());
+        return Ok(false);
     }
     let config = |id: &str| -> Result<Json, AppError> {
         let raw: Option<String> = conn
@@ -670,12 +709,10 @@ fn move_backend(
             .unwrap_or_else(|| json!({})))
     };
     let mut home = config(to)?;
-    let attached = home
-        .get("backend")
-        .and_then(Json::as_str)
-        .is_some_and(|name| !name.trim().is_empty());
-    if attached {
-        return Ok(());
+    let attached = home.get("backend").and_then(Json::as_str).map(str::trim);
+    if let Some(name) = attached.filter(|name| !name.is_empty()) {
+        // Its own key: this sync's key stays where it is, unless it is the same one.
+        return Ok(name == backend);
     }
     home["backend"] = Json::from(backend);
     conn.execute(
@@ -703,7 +740,7 @@ fn move_backend(
         )
         .map_err(database_error)?;
     }
-    Ok(())
+    Ok(true)
 }
 
 /// Refuses a Binance supplemental CSV into a wallet that holds rows of

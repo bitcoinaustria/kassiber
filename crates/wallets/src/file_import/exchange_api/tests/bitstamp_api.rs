@@ -572,6 +572,7 @@ fn bitstamp_sends_the_same_account_to_the_wallet_that_holds_it() {
         let backend = |label: &str| -> Option<String> { conn.query_row("SELECT json_extract(config_json,'$.backend') FROM wallets WHERE label=?", [label], |r| r.get(0)).unwrap() };
         if csv_first {
             assert_eq!((backend(home).is_some(), backend(other)), (true, None));
+            assert_eq!(at(merged, "key_moved"), &Py::from(true));
         }
         // A sync or import again changes nothing.
         let again = if csv_first { sync_into(&conn, &fake) } else { import_into(&conn, CSV, crate::file_import::Format::Bitstamp, "Bitstamp 2023").unwrap() };
@@ -651,6 +652,29 @@ fn a_chain_hash_never_identifies_an_exchange_account() {
     }
 }
 
+/// Nor is an id built from the row's time, pair, amount or balances: two
+/// accounts can trade the same amount in the same second.
+#[test]
+fn an_id_built_from_the_rows_content_never_identifies_an_exchange_account() {
+    for id in [
+        "binance:csv:2024-01-02 10:00:00:Spot:BTC-EUR",
+        "binance:2024-01-02T10:00:00+00:00:BTC:0.01",
+        "coinbase:2024-01-02T10:00:00Z:BTC:0.01",
+        "bitcoinde:20240104T123045Z:1.5:1.4",
+    ] {
+        assert!(derived_id(id), "{id}");
+    }
+    for id in [
+        "bitstamp:00000000000000000004",
+        "coinbase:5f2b1c8e-2024-4a1b-9c3d-0123456789ab",
+        "kraken:LXXXXX-XXXXX-XXXXXX",
+        "bitfinex:trade:20240104",
+        "binance:convert:123456789",
+    ] {
+        assert!(!derived_id(id), "{id}");
+    }
+}
+
 /// The key moves only to a wallet of the exchange's kind, which can sync
 /// with it; a generic file wallet holding the account's rows gets the rows.
 #[test]
@@ -658,8 +682,15 @@ fn bitstamp_key_moves_only_to_a_wallet_that_can_sync_with_it() {
     let (conn, fake) = (book(), serve_script(Script::new()).0);
     conn.execute_batch("INSERT INTO wallets(id,workspace_id,profile_id,account_id,label,kind,config_json,created_at) VALUES('w2','ws','p','treasury','Bitstamp file','custom','{}','fixed');").unwrap();
     import_into(&conn, CSV, crate::file_import::Format::Bitstamp, "Bitstamp file").unwrap();
-    let result = sync_into(&conn, &fake);
-    assert_eq!(at(at(&result, "merged_into"), "wallet"), &Py::from("Bitstamp file"));
+    let gate = Gate::new(|| kassiber_net::Offline::Online, kassiber_net::Ledger::default());
+    let consent = &mut |route: &Route| Some(Consent::explicit_trigger(route.request()));
+    let mut recorded = None;
+    let result = execute_recording(&conn, "p", "", &backend("bitstamp", &fake.url), "bitstamp", &gate, "test", consent, None, None, None, &mut recorded).unwrap();
+    let merged = at(&result, "merged_into");
+    assert_eq!((at(merged, "wallet"), at(merged, "key_moved")), (&Py::from("Bitstamp file"), &Py::from(false)));
+    // The sync's outcome stays on the wallet holding the key, whose card shows it.
+    let keyed: String = conn.query_row("SELECT id FROM wallets WHERE label='Bitstamp'", [], |r| r.get(0)).unwrap();
+    assert_eq!(recorded, Some(keyed));
     let backend = |label: &str| -> Option<String> { conn.query_row("SELECT json_extract(config_json,'$.backend') FROM wallets WHERE label=?", [label], |r| r.get(0)).unwrap() };
     assert_eq!(backend("Bitstamp file"), None);
     assert!(backend("Bitstamp").is_some());

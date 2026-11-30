@@ -544,12 +544,13 @@ impl RealBook {
         );
         // `exchange_import` stores the outcome's counts on the wallet; what
         // the card shows besides them stays in this open book's memory, for
-        // that stored sync only (`last_sync`). A sync sent to the wallet
-        // holding the account stored them there.
+        // that stored sync only (`last_sync`). A sync whose key moved to the
+        // wallet holding the account stored them there.
         let synced = result
             .as_ref()
             .ok()
             .and_then(|payload| get(payload, "merged_into"))
+            .filter(|merged| get(merged, "key_moved").is_some_and(kassiber_envelope::truthy))
             .and_then(|merged| get(merged, "wallet_id"))
             .and_then(|id| match id {
                 Value::Str(id) => id.as_str().map(str::to_owned),
