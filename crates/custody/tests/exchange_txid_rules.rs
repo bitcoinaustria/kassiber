@@ -411,12 +411,14 @@ fn exchange_split_payout_whose_receipts_are_not_their_outputs_keeps_its_hold() {
 }
 
 #[test]
-fn exchange_split_payout_whose_receipts_exceed_the_row_keeps_today_s_result() {
-    // Exact outputs, but the platform row names less than they pay.
+fn exchange_split_payout_whose_receipts_exceed_the_row_keeps_its_hold() {
+    // Exact outputs, but the platform row names less than they pay: neither
+    // a move nor a disposal, but a report-blocking hold.
     let mut book = base();
     platform(&mut book, "strike", 500_000_000);
     let outcome = run(book);
     assert_eq!(outcome.moves, vec![]);
+    assert_eq!(outcome.holds, conflict(PLATFORM));
 }
 
 #[test]
@@ -518,9 +520,23 @@ fn exchange_deposit_credited_by_two_platform_rows_keeps_its_hold() {
         outcome.holds
     );
     // Two credits in one platform wallet are no fan-out either: neither
-    // pairs, as before.
+    // pairs, and both stay held.
     let outcome = run(deposit(&[(FOREIGN, 200_000)], &[100_000_000, 100_000_000]));
     assert!(outcome.moves.iter().all(|m| m.0 != "send-Cold"));
+    assert_eq!(
+        outcome.holds,
+        [conflict("deposit-0"), conflict("deposit-1")].concat()
+    );
+}
+
+#[test]
+fn exchange_deposit_whose_credits_do_not_add_up_keeps_its_hold() {
+    // Two credits in one platform wallet for less than the send: no move,
+    // no fan-out, and no disposal; the quantity check holds every row.
+    let outcome = run(deposit(&[(FOREIGN, 200_000)], &[100_000_000, 90_000_000]));
+    assert!(outcome.moves.iter().all(|m| m.0 != "send-Cold"));
+    let held: Vec<_> = outcome.holds.iter().map(|(_, id)| id.as_str()).collect();
+    assert_eq!(held, ["deposit-0", "deposit-1", "send-Cold"]);
 }
 
 #[test]

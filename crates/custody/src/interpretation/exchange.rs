@@ -559,6 +559,91 @@ fn split_payouts(
     Ok(pairs)
 }
 
+/// Same-txid groups of graphless platform rows and observed owned rows of the
+/// other direction that neither a row match nor an exact move covers: a
+/// split payout or a deposit whose amounts do not add up. Each gets one
+/// row-matched pair per (platform, observed) combination, so the pair
+/// compiler holds its platform rows with the report-blocking authority
+/// conflict instead of booking them as disposals or receipts. Where the
+/// recorded fan-out forms, it supersedes these pairs as before.
+fn inexact_groups(context: &Context, snapshot: &Snapshot, paired: &BTreeSet<String>) -> Vec<Value> {
+    let rows = &snapshot.transactions;
+    let platform_scopes: BTreeSet<_> = rows
+        .iter()
+        .filter(|row| {
+            WALLET_KINDS.contains(&text(row.at("wallet_kind")).py_strip().py_lower().as_str())
+        })
+        .filter_map(|row| row.onchain_scope())
+        .collect();
+    if platform_scopes.is_empty() {
+        return Vec::new();
+    }
+    let mut groups: Vec<(_, Vec<&crate::snapshot::Record>)> = Vec::new();
+    let mut grouped = crate::fxhash::HashMap::default();
+    for row in rows {
+        if let Some(scope) = row.onchain_scope().filter(|s| platform_scopes.contains(s)) {
+            crate::codec::push_grouped(&mut groups, &mut grouped, scope, row);
+        }
+    }
+    let mut pairs = Vec::new();
+    'groups: for (scope, group) in groups {
+        if group.len() < 3
+            || group
+                .iter()
+                .any(|row| super::holds::invalid_transfer_identity(*row))
+        {
+            continue;
+        }
+        let mut platform = Vec::new();
+        let mut observed = Vec::new();
+        for &row in &group {
+            let id = anchor(row);
+            let Some(observation) = context.observations.get(&id) else {
+                continue 'groups;
+            };
+            if paired.contains(&id) || context.excluded.contains(&id) {
+                continue 'groups;
+            }
+            if truth(&observation["authoritative_chain_observation"]) {
+                observed.push((row, observation));
+            } else if platform_kind(&row.json()) {
+                platform.push((row, observation));
+            } else {
+                continue 'groups;
+            }
+        }
+        let mut legs = Vec::new();
+        for (platform_row, platform_side) in &platform {
+            for (observed_row, observed_side) in &observed {
+                let (out, source, incoming, target) = if platform_side["direction"] == "outbound" {
+                    (platform_row, *platform_side, observed_row, *observed_side)
+                } else {
+                    (observed_row, *observed_side, platform_row, *platform_side)
+                };
+                if !same_event(source, target) || principal(source) <= 0 || principal(target) <= 0 {
+                    continue 'groups;
+                }
+                legs.push(json!({
+                    "out": out.json(),
+                    "in": incoming.json(),
+                    "source": "row_matched",
+                    "group_id": format!("exchange-txid-held:{}", scope.2),
+                }));
+            }
+        }
+        // One sender: a platform withdrawal to observed receipts, or an
+        // observed send to platform deposits.
+        let senders = group
+            .iter()
+            .filter(|row| row.at("direction") == "outbound")
+            .count();
+        if senders == 1 && !platform.is_empty() && !observed.is_empty() {
+            pairs.extend(legs);
+        }
+    }
+    pairs
+}
+
 /// Promote exact platform withdrawals and deposits among the same-txid
 /// candidates, and add exact split payouts. Anything less exact keeps its
 /// row-matched label (or its fan-out), and with it the authority-conflict
@@ -630,5 +715,10 @@ pub(super) fn promote(
         index,
         &mut proofs,
     )?);
+    let paired: BTreeSet<String> = promoted
+        .iter()
+        .flat_map(|pair| [anchor(&pair["out"]), anchor(&pair["in"])])
+        .collect();
+    promoted.extend(inexact_groups(context, snapshot, &paired));
     Ok((promoted, proofs))
 }
