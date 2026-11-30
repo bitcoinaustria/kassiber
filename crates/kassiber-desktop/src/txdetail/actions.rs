@@ -791,7 +791,7 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
                 }
             }
             match err {
-                Some(e) => app.toast(crate::app::ToastTone::Error, &e, None, Some("txd-err")),
+                Some(e) => toast_fail(app, "transactions:notification.pairRemoveFailed.title", &e),
                 None => {
                     toast_ok(
                         app,
@@ -810,7 +810,7 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
                     None => upsert(o, &r.data),
                 }
             } else if let Some(e) = &err {
-                app.toast(crate::app::ToastTone::Error, e, None, Some("txd-err"));
+                toast_fail(app, "transactions:notification.filesAttachFailed.title", e);
             }
             if err.is_none() {
                 toast_ok(
@@ -844,7 +844,7 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
                 }
                 None => {
                     if let Some(e) = &err {
-                        app.toast(crate::app::ToastTone::Error, e, None, Some("txd-err"));
+                        toast_fail(app, "transactions:notification.linksAttachFailed.title", e);
                     }
                     let more = app
                         .detail
@@ -892,7 +892,11 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
                     }
                 }
             } else if let Some(e) = &err {
-                app.toast(crate::app::ToastTone::Error, e, None, Some("txd-err"));
+                toast_fail(
+                    app,
+                    "transactions:notification.linkTextUpdateFailed.title",
+                    e,
+                );
             }
             if err.is_none() {
                 toast_ok(
@@ -903,7 +907,11 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
             }
         }
         "txd.remove" => match err {
-            Some(e) => app.toast(crate::app::ToastTone::Error, &e, None, Some("txd-err")),
+            Some(e) => toast_fail(
+                app,
+                "transactions:notification.attachmentRemoveFailed.title",
+                &e,
+            ),
             None => {
                 let rec = attachment_of(&r.data);
                 let is_url = is_url(&rec);
@@ -932,7 +940,11 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
             }
         },
         "txd.att_open" => match err {
-            Some(e) => app.toast(crate::app::ToastTone::Error, &e, None, Some("txd-err")),
+            Some(e) => toast_fail(
+                app,
+                "transactions:notification.attachmentOpenFailed.title",
+                &e,
+            ),
             None => {
                 // `onOpenAttachment`: a link through `openExternalUrl`, a file through
                 // `open_attachment_file`; each refuses what it may not open.
@@ -952,7 +964,11 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
                     _ => Ok(()),
                 };
                 if let Err(e) = result {
-                    app.toast(crate::app::ToastTone::Error, &e, None, Some("txd-err"));
+                    toast_fail(
+                        app,
+                        "transactions:notification.attachmentOpenFailed.title",
+                        &e,
+                    );
                 }
             }
         },
@@ -983,7 +999,11 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
                 }
             });
             match err {
-                Some(e) => app.toast(crate::app::ToastTone::Error, &e, None, Some("txd-err")),
+                Some(e) => toast_fail(
+                    app,
+                    "transactions:notification.evidenceReuseFailed.title",
+                    &e,
+                ),
                 None => {
                     toast_ok(
                         app,
@@ -1001,7 +1021,7 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
             }
         }
         "txd.revert" => match err {
-            Some(e) => app.toast(crate::app::ToastTone::Error, &e, None, Some("txd-err")),
+            Some(e) => toast_fail(app, "transactions:notification.editRevertFailed.title", &e),
             None => {
                 toast_ok(
                     app,
@@ -1027,9 +1047,11 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
                     }
                     app.refresh_reads();
                 }
-                Some(e) if shown.is_none() => {
-                    app.toast(crate::app::ToastTone::Error, &e, None, Some("txd-err"))
-                }
+                Some(e) if shown.is_none() => toast_fail(
+                    app,
+                    "transactions:notification.commercialReviewFailed.title",
+                    &e,
+                ),
                 Some(_) => {}
             }
         }
@@ -1085,7 +1107,7 @@ pub fn on_reply(app: &mut App, tag: &str, to: Option<Target>, r: &Reply) {
             match err {
                 None => app.process_journals(),
                 Some(e) if shown.is_none() => {
-                    app.toast(crate::app::ToastTone::Error, &e, None, Some("txd-err"))
+                    toast_fail(app, "transactions:notification.splitPayoutFailed.title", &e)
                 }
                 Some(_) => {}
             }
@@ -1106,13 +1128,23 @@ fn refresh_attachments(app: &mut App, to: Target) {
     );
 }
 
+/// An action's error toast: the translated title names what failed, the daemon's (English) error
+/// is the body (none when it is empty).
+fn toast_fail(app: &mut App, title_key: &str, e: &str) {
+    toast_err(app, title_key, Some(e.to_owned()).filter(|e| !e.is_empty()));
+}
+
 fn acq_fail(app: &mut App, to: &Target, e: String) {
     match panel_mut(app, to) {
         Some(o) => {
             o.busy.acq = false;
             o.acq_error = Some(e);
         }
-        None => app.toast(crate::app::ToastTone::Error, &e, None, Some("txd-err")),
+        None => toast_fail(
+            app,
+            "transactions:notification.acquisitionReviewFailed.title",
+            &e,
+        ),
     }
 }
 
@@ -1141,6 +1173,41 @@ fn upsert(o: &mut super::Open, data: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A failed action's toast names what failed in the UI language; the daemon's error is the
+    /// body, and the same failure again counts up instead of stacking.
+    #[test]
+    fn action_errors_toast_a_translated_title_with_the_error_as_body() {
+        let mut app = crate::app::tests::quiet_app();
+        let failed = |e: &str| Reply {
+            kind: "ui.transactions.pairs.remove".into(),
+            data: Value::Null,
+            error: Some(e.into()),
+            error_detail: Value::Null,
+            elapsed: std::time::Duration::ZERO,
+        };
+        on_reply(&mut app, "txd.unpair", None, &failed("pair not found"));
+        on_reply(&mut app, "txd.unpair", None, &failed("pair not found"));
+        assert_eq!(app.toasts.len(), 1);
+        let toast = &app.toasts[0];
+        assert_eq!(
+            toast.title,
+            t("transactions:notification.pairRemoveFailed.title")
+        );
+        assert_ne!(toast.title, "pair not found");
+        assert_eq!(toast.body.as_deref(), Some("pair not found"));
+        assert_eq!(toast.key, Some("txd-err"));
+        assert_eq!(toast.repeat, 2);
+
+        // An empty error leaves only the title.
+        on_reply(&mut app, "txd.revert", None, &failed(""));
+        let toast = app.toasts.last().unwrap();
+        assert_eq!(
+            toast.title,
+            t("transactions:notification.editRevertFailed.title")
+        );
+        assert_eq!(toast.body, None);
+    }
 
     #[test]
     fn links_validate_like_the_web() {

@@ -177,14 +177,14 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     } else {
                         e.clone()
                     }),
-                    None,
+                    Some("activity-revert"),
                 ),
                 None => {
                     app.toast(
                         ToastTone::Success,
                         &t("review:activity.revert.title"),
                         Some(t("review:activity.revert.body")),
-                        None,
+                        Some("activity-revert"),
                     );
                     // The persisted inputs changed: the book's reads (reports, overview,
                     // transactions) refresh, as the detail panel's revert does.

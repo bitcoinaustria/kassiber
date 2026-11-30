@@ -436,7 +436,7 @@ fn export_format(app: &mut App, tx: &mut Tx, format: &'static str) {
                     ToastTone::Error,
                     &t("review:logs.exportFailedTitle"),
                     Some(e),
-                    None,
+                    Some("logs-export"),
                 ),
             },
             Ok(None) => {}
@@ -444,7 +444,7 @@ fn export_format(app: &mut App, tx: &mut Tx, format: &'static str) {
                 ToastTone::Error,
                 &t("review:logs.exportFailedTitle"),
                 Some(e.to_string()),
-                None,
+                Some("logs-export"),
             ),
         },
     );
@@ -476,7 +476,7 @@ fn export_bundle(app: &mut App, tx: &mut Tx) {
             ToastTone::Warning,
             &t("review:logs.support.notExportedTitle"),
             Some(t("review:logs.support.notExportedBody")),
-            None,
+            Some("logs-support-export"),
         );
         return;
     }
@@ -499,7 +499,7 @@ fn export_bundle(app: &mut App, tx: &mut Tx) {
                     ToastTone::Error,
                     &t("review:logs.support.exportFailedTitle"),
                     Some(e),
-                    None,
+                    Some("logs-support-export"),
                 ),
             },
             Ok(None) => {}
@@ -507,7 +507,7 @@ fn export_bundle(app: &mut App, tx: &mut Tx) {
                 ToastTone::Error,
                 &t("review:logs.support.exportFailedTitle"),
                 Some(e.to_string()),
-                None,
+                Some("logs-support-export"),
             ),
         },
     );
@@ -531,7 +531,7 @@ fn copy_last(app: &mut App, tx: &mut Tx) {
             "review:logs.copyExcerptBody",
             &[("count", &n.to_string())],
         )),
-        None,
+        Some("logs-copy-excerpt"),
     );
 }
 

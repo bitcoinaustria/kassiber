@@ -508,14 +508,14 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                             "settings:defaultBackend.updatedBody",
                             &[("name", &display)],
                         )),
-                        None,
+                        Some("default-backend"),
                     );
                 }
                 Some(e) => app.toast(
                     ToastTone::Warning,
                     &t("settings:defaultBackend.failedTitle"),
                     Some(e.clone()),
-                    None,
+                    Some("default-backend"),
                 ),
             }
             refresh_backends(app);

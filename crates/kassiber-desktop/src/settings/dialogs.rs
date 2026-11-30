@@ -813,7 +813,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     ToastTone::Success,
                     &t("settings:resetBook.notifyTitle"),
                     Some(body),
-                    None,
+                    Some("book-reset"),
                 );
                 app.settings.dialog.reset_open = false;
                 app.refresh_reads();

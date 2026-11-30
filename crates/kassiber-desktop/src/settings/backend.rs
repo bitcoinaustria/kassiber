@@ -1000,7 +1000,7 @@ fn delete(app: &mut App) {
                 "settings:deleteBackend.walletWarning",
                 &[("wallets", &b.wallet_refs.join("\n- "))],
             )),
-            None,
+            Some("backend-delete"),
         );
         return;
     }
@@ -1089,7 +1089,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     ToastTone::Error,
                     &t("settings:deleteBackend.failedTitle"),
                     Some(e.clone()),
-                    None,
+                    Some("backend-delete"),
                 ),
                 None => {
                     app.settings.backend.open = false;

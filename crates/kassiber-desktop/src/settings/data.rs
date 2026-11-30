@@ -95,7 +95,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 r.error_detail["details"]["recovery_path"]
                     .as_str()
                     .map(|p| tr("settings:backup.recoverySaved", &[("path", p)])),
-                None,
+                Some("backup"),
             );
             super::close(app);
             crate::shell::overlays::lock(app);

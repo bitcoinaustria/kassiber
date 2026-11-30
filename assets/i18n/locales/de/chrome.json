@@ -109,7 +109,9 @@
   "projects": {
     "menuLabel": "Bücher-Sets",
     "switchFailedTitle": "Bücher-Set konnte nicht gewechselt werden",
-    "switchFailedBody": "Kassiber konnte dieses Bücher-Set nicht öffnen."
+    "switchFailedBody": "Kassiber konnte dieses Bücher-Set nicht öffnen.",
+    "approveFailedTitle": "Ordner des Bücher-Sets konnte nicht freigegeben werden",
+    "approveFailedBody": "Prüfe die Berechtigungen des Konfigurationsordners der App und wähle das Bücher-Set dann erneut aus."
   },
   "routeMeta": {
     "activity": {

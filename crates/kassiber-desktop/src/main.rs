@@ -652,13 +652,13 @@ static SCENES: &[crate::app::Scene] = &[
     ("toasts", |a| {
         a.toast(
             app::ToastTone::Success,
-            "BTC price refreshed",
+            &i18n::t("chrome:notifications.feedback.btcPriceRefreshed"),
             None,
             Some("market-rate-refresh"),
         );
         a.toast(
             app::ToastTone::Error,
-            "Could not refresh the BTC price",
+            &i18n::t("chrome:notifications.feedback.btcPriceFailed"),
             Some("The rate provider did not answer.".into()),
             Some("rate-error"),
         );
