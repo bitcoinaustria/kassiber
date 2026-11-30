@@ -803,6 +803,15 @@
     "region": "Messages ({hotkey})",
     "dismiss": "Dismiss"
   },
+  "starPrompt": {
+    "title": "Enjoying Kassiber?",
+    "body": "A star on GitHub helps more people find Kassiber.",
+    "open": "Star on GitHub",
+    "openName": "Star on GitHub: opens your browser, Kassiber itself sends nothing",
+    "never": "Don't ask again",
+    "thanksTitle": "Thanks for stopping by!",
+    "thanksBody": "GitHub is open in your browser. We won't ask again."
+  },
   "demo": {
     "badge": "Demo",
     "region": "Demo book",

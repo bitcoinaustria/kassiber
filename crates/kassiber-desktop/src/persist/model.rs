@@ -120,6 +120,9 @@ pub struct UiPrefs {
     pub identity: Option<crate::onboarding::model::Identity>,
     /// `firstSyncDone`: book identity key → its first sync finished.
     pub first_sync_done: BTreeMap<String, bool>,
+    /// Rune only (`githubStarPrompt`): launch days counted for the one-time star hint, and
+    /// whether it was shown (`crate::star`).
+    pub star_prompt: crate::star::Prompt,
 }
 
 pub const SIDE_PANEL_DEFAULT_WIDTH: f32 = 600.0;
@@ -169,6 +172,7 @@ impl Default for UiPrefs {
             last_route: None,
             identity: None,
             first_sync_done: BTreeMap::new(),
+            star_prompt: Default::default(),
         }
     }
 }
@@ -401,6 +405,7 @@ impl UiPrefs {
                 .map(|(k, _)| (k.clone(), true))
                 .take(MAX_BOOKS)
                 .collect(),
+            star_prompt: crate::star::Prompt::from_json(&ui["githubStarPrompt"]),
         }
     }
 
@@ -524,6 +529,7 @@ impl UiPrefs {
             self.identity.as_ref().map_or(Value::Null, |i| i.to_json()),
         );
         ui.insert("firstSyncDone".into(), json!(self.first_sync_done));
+        ui.insert("githubStarPrompt".into(), self.star_prompt.to_json());
         ui.insert("holdingsView".into(), self.holdings_view.to_json());
         ui.insert("overviewLayout".into(), self.overview_layout.to_json());
         doc.insert("ui".into(), Value::Object(ui));
@@ -761,6 +767,11 @@ mod tests {
                 ..Default::default()
             }),
             first_sync_done: [("id:My Books/Private".to_owned(), true)].into(),
+            star_prompt: crate::star::Prompt {
+                days: 6,
+                last_day: Some(20_419),
+                done: true,
+            },
         };
         p.table_sorts.insert(
             "wallets",

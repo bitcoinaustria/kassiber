@@ -1069,11 +1069,12 @@ pub fn toasts(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         .label(t("chrome:feedback.label"));
     let dismiss = t("chrome:feedback.dismiss");
     for toast in &app.toasts {
-        let (glyph, color) = match toast.tone {
-            ToastTone::Error => (&I::CIRCLE_ALERT, tk.alert.solid),
-            ToastTone::Warning => (&I::TRIANGLE_ALERT, tk.warn.solid),
-            ToastTone::Success => (&I::CIRCLE_CHECK, tk.good.solid),
-            ToastTone::Info => (&I::INFO, tk.muted_fg),
+        let (glyph, color) = match (toast.glyph, toast.tone) {
+            (Some((icon, color)), _) => (icon, color(tk)),
+            (None, ToastTone::Error) => (&I::CIRCLE_ALERT, tk.alert.solid),
+            (None, ToastTone::Warning) => (&I::TRIANGLE_ALERT, tk.warn.solid),
+            (None, ToastTone::Success) => (&I::CIRCLE_CHECK, tk.good.solid),
+            (None, ToastTone::Info) => (&I::INFO, tk.muted_fg),
         };
         let id = toast.id;
         let mut texts = col().grow(1.0).min_w(0.0).gap(tk.r(0.125)).child(
@@ -1101,10 +1102,16 @@ pub fn toasts(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                 tk.muted_fg,
                 tk.fg,
             );
+            // A filled button gets more room above it than a line of text links.
+            let gap = if toast.actions.iter().any(|a| a.look.is_button()) {
+                tk.r(0.75)
+            } else {
+                tk.r(0.375)
+            };
             texts = col()
                 .grow(1.0)
                 .min_w(0.0)
-                .gap(tk.r(0.375))
+                .gap(gap)
                 .child(texts.w_full().role("status"))
                 .child(links);
         }

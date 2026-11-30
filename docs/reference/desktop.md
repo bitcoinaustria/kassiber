@@ -876,6 +876,23 @@ Delivery adds no network request, poll, or probe; it only reacts to work that
 was already authorized. Headless runs record notifications instead of showing
 them.
 
+### GitHub star hint (Rune desktop)
+
+Once, Kassiber asks whether the user would like to star the project on GitHub
+(`src/star.rs`). The desktop preferences file counts the local calendar days the
+app was launched on (`githubStarPrompt`); only a launch with a preferences file
+counts, so tests, scenes, and other tooling runs never count or show it. From
+the fifth day on, the hint shows as a toast after 30 seconds without input while
+the window has focus. It never shows on Welcome, while locked, in the demo book,
+or while offline mode or `KASSIBER_NO_EGRESS` is on; an unknown offline state
+counts as offline. Showing it marks it done: closing it, **Don't ask again**,
+or leaving it open never brings it back.
+
+The hint makes no request. Kassiber does not ask GitHub whether the user has
+already starred the repository and has no GitHub sign-in to star it. **Star on
+GitHub**, the toast's button, hands `https://github.com/bitcoinaustria/kassiber` to the system
+browser, as the sidebar's support links do; starring happens there.
+
 ### Clipboard, screen sharing and OS backups (Rune desktop)
 
 The Rune desktop's handling lives in `crates/kassiber-desktop/src/osleaks/`. The
