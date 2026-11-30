@@ -1,0 +1,604 @@
+//! Exchange withdrawals and deposits without a usable txid, linked by exact
+//! amount and time through SQLite and journal processing
+//! (docs/reference/custody-resolution.md#exchange-movements-without-a-txid):
+//! one candidate books a transfer, several hold the platform row until the
+//! owner picks one, none leaves the presumed disposal as before.
+#[path = "support/exchange_book.rs"]
+mod book;
+
+use book::*;
+use kassiber_envelope::s;
+use kassiber_pyjson::Value as Py;
+use kassiber_store::rusqlite::{params, Connection};
+use serde_json::json;
+
+const TXID_A: &str = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
+const TXID_B: &str = "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2";
+const TXID_FUND: &str = "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3";
+const TXID_SEND: &str = "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4";
+const WITHDRAWN: &str = "2026-02-01T10:00:00Z";
+const SAT: i64 = 1_000;
+
+fn script(address: &str) -> String {
+    kassiber_wallets::config::bitcoin_address_script(address).unwrap()
+}
+
+/// A Bitstamp wallet that bought 1.001 BTC, and the owner's address wallets
+/// A and B.
+fn book() -> Connection {
+    let conn = open_book();
+    let chain = json!({"chain": "bitcoin", "network": "main"});
+    insert_wallet(&conn, "w-x", "Bitstamp", "bitstamp", chain.clone());
+    for (id, label, address) in [
+        ("w-a", "Wallet A", ADDRESS_A),
+        ("w-b", "Wallet B", ADDRESS_B),
+    ] {
+        let mut config = chain.clone();
+        config["addresses"] = json!([address]);
+        insert_wallet(&conn, id, label, "address", config);
+    }
+    insert_tx(
+        &conn,
+        "buy",
+        "w-x",
+        "bitstamp:buy",
+        false,
+        "2026-01-02T10:00:00Z",
+        "inbound",
+        BTC + BTC / 1000,
+        0,
+        "buy",
+        r#"{"type": "2"}"#,
+    );
+    conn
+}
+
+/// A Bitstamp withdrawal row (no txid), its 0.0001 BTC fee apart.
+fn withdrawal(conn: &Connection, id: &str, at: &str, amount_msat: i64) {
+    insert_tx(
+        conn,
+        id,
+        "w-x",
+        &format!("bitstamp:{id}"),
+        false,
+        at,
+        "outbound",
+        amount_msat,
+        BTC / 10_000,
+        "withdrawal",
+        &json!({"type": "1", "id": id}).to_string(),
+    );
+}
+
+/// A receipt in `wallet` (`address`) of `amount_msat` from a foreign input,
+/// observed by the wallet's own backend.
+fn receipt(
+    conn: &Connection,
+    id: &str,
+    wallet: &str,
+    address: &str,
+    txid: &str,
+    at: &str,
+    amount_msat: i64,
+) {
+    let raw = json!({
+        "txid": txid,
+        "status": {"confirmed": true, "block_height": 840000},
+        // Each receipt spends its own foreign coin.
+        "vin": [{"txid": txid.chars().rev().collect::<String>(), "vout": 0,
+                 "prevout": {"scriptpubkey": INPUT_SCRIPT, "value": 90_000_000}}],
+        "vout": [
+            {"scriptpubkey": script(address), "value": amount_msat / SAT},
+            {"scriptpubkey": FOREIGN_SCRIPT, "value": 1_000_000},
+        ]
+    })
+    .to_string();
+    insert_tx(
+        conn,
+        id,
+        wallet,
+        txid,
+        true,
+        at,
+        "inbound",
+        amount_msat,
+        0,
+        "deposit",
+        &raw,
+    );
+    stamp(conn, id, wallet, txid, amount_msat, &raw);
+}
+
+fn held(conn: &Connection) -> Vec<(String, String, i64)> {
+    rows(
+        conn,
+        "SELECT transaction_id, reason, 0 FROM journal_quarantines ORDER BY 1, 2",
+    )
+}
+
+/// Disposal, transfer and acquisition entries, platform buy aside.
+fn entries(conn: &Connection) -> Vec<(String, String, i64)> {
+    rows(
+        conn,
+        "SELECT entry_type, transaction_id, ABS(quantity) FROM journal_entries
+         WHERE entry_type IN ('disposal', 'transfer_out', 'transfer_in', 'transfer_fee', 'acquisition')
+           AND transaction_id != 'buy'
+         ORDER BY entry_type, transaction_id, ABS(quantity)",
+    )
+}
+
+fn decisions(conn: &Connection) -> Vec<(String, String, i64)> {
+    rows(
+        conn,
+        "SELECT source_transaction_id, target_transaction_id, 0 FROM journal_custody_decisions
+         WHERE state = 'internal_verified' AND reason = 'exchange_amount_time_unique' ORDER BY 1, 2",
+    )
+}
+
+fn e(kind: &str, id: &str, quantity: i64) -> (String, String, i64) {
+    (kind.to_owned(), id.to_owned(), quantity)
+}
+
+fn ambiguous_detail(conn: &Connection, id: &str) -> serde_json::Value {
+    let detail: String = conn
+        .query_row(
+            "SELECT detail_json FROM journal_quarantines WHERE transaction_id = ? AND reason = 'exchange_transfer_ambiguous'",
+            [id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    serde_json::from_str(&detail).unwrap()
+}
+
+/// One withdrawal, one receipt of exactly its amount 30 minutes later.
+#[test]
+fn unique_amount_time_withdrawal_books_a_transfer() {
+    let conn = book();
+    withdrawal(&conn, "w1", WITHDRAWN, BTC / 2);
+    receipt(
+        &conn,
+        "in-a",
+        "w-a",
+        ADDRESS_A,
+        TXID_A,
+        "2026-02-01T10:30:00Z",
+        BTC / 2,
+    );
+    run_journals(&conn);
+    assert!(held(&conn).is_empty(), "{:?}", held(&conn));
+    assert_eq!(decisions(&conn), vec![e("w1", "in-a", 0)]);
+    assert_eq!(
+        entries(&conn),
+        vec![
+            e("transfer_fee", "w1", BTC / 10_000),
+            e("transfer_in", "in-a", BTC / 2),
+            e("transfer_out", "w1", BTC / 2 + BTC / 10_000),
+        ]
+    );
+}
+
+/// The owner's wallet A sends 0.3 BTC, and the platform credits exactly
+/// that an hour later.
+#[test]
+fn unique_amount_time_deposit_books_a_transfer() {
+    let conn = book();
+    receipt(
+        &conn,
+        "fund",
+        "w-a",
+        ADDRESS_A,
+        TXID_FUND,
+        "2026-01-05T10:00:00Z",
+        BTC / 2,
+    );
+    let script_a = script(ADDRESS_A);
+    let raw = json!({
+        "txid": TXID_SEND,
+        "status": {"confirmed": true, "block_height": 840100},
+        "vin": [{"txid": TXID_FUND, "vout": 0,
+                 "prevout": {"scriptpubkey": script_a, "value": 50_000_000}}],
+        "vout": [
+            {"scriptpubkey": FOREIGN_SCRIPT, "value": 30_000_000},
+            {"scriptpubkey": script_a, "value": 19_990_000},
+        ]
+    })
+    .to_string();
+    let (sent, fee) = (3 * BTC / 10, 10_000 * SAT);
+    insert_tx(
+        &conn,
+        "send",
+        "w-a",
+        TXID_SEND,
+        true,
+        WITHDRAWN,
+        "outbound",
+        sent,
+        fee,
+        "withdrawal",
+        &raw,
+    );
+    stamp_observed(&conn, "send", "w-a", TXID_SEND, "outbound", sent, fee, &raw);
+    insert_tx(
+        &conn,
+        "dep",
+        "w-x",
+        "bitstamp:dep",
+        false,
+        "2026-02-01T11:00:00Z",
+        "inbound",
+        sent,
+        0,
+        "deposit",
+        r#"{"type": "0"}"#,
+    );
+    run_journals(&conn);
+    assert!(held(&conn).is_empty(), "{:?}", held(&conn));
+    assert_eq!(decisions(&conn), vec![e("send", "dep", 0)]);
+    let moved: Vec<_> = entries(&conn)
+        .into_iter()
+        .filter(|entry| entry.1 != "fund")
+        .collect();
+    assert_eq!(
+        moved,
+        vec![
+            e("transfer_fee", "send", fee),
+            e("transfer_in", "dep", sent),
+            e("transfer_out", "send", sent + fee),
+        ]
+    );
+}
+
+/// Two receipts of the withdrawal's amount, in A and B: the withdrawal is
+/// held (report-blocking) naming both, and nothing is disposed of.
+#[test]
+fn two_matching_receipts_hold_the_withdrawal() {
+    let conn = book();
+    withdrawal(&conn, "w1", WITHDRAWN, BTC / 4);
+    receipt(
+        &conn,
+        "in-a",
+        "w-a",
+        ADDRESS_A,
+        TXID_A,
+        "2026-02-01T10:30:00Z",
+        BTC / 4,
+    );
+    receipt(
+        &conn,
+        "in-b",
+        "w-b",
+        ADDRESS_B,
+        TXID_B,
+        "2026-02-02T10:00:00Z",
+        BTC / 4,
+    );
+    run_journals(&conn);
+    // The candidates wait downstream of the held withdrawal.
+    assert_eq!(
+        held(&conn),
+        vec![
+            e("in-a", "custody_basis_barrier", 0),
+            e("in-b", "custody_basis_barrier", 0),
+            e("w1", "exchange_transfer_ambiguous", 0)
+        ]
+    );
+    let detail = ambiguous_detail(&conn, "w1");
+    assert_eq!(detail["candidate_transaction_ids"], json!(["in-a", "in-b"]));
+    assert_eq!(detail["direction"], "withdrawal");
+    assert!(decisions(&conn).is_empty());
+    assert!(
+        entries(&conn).iter().all(|entry| entry.0 != "disposal"),
+        "{:?}",
+        entries(&conn)
+    );
+    assert_eq!(readiness(&conn).0, Py::Bool(false));
+
+    // The owner picks A; the hold resolves, B stays a receipt.
+    let scope = kassiber_transfers::Scope {
+        workspace_id: "w",
+        profile_id: "p",
+    };
+    kassiber_transfers::execute(
+        &conn,
+        &scope,
+        "transfers.pair",
+        &kassiber_envelope::dict([("tx_out", s("w1")), ("tx_in", s("in-a"))]),
+    )
+    .unwrap();
+    run_journals(&conn);
+    assert!(held(&conn).is_empty(), "{:?}", held(&conn));
+}
+
+/// Two withdrawals of one amount within the window and one receipt: both
+/// withdrawals are held.
+#[test]
+fn two_matching_withdrawals_hold_both() {
+    let conn = book();
+    withdrawal(&conn, "w1", WITHDRAWN, BTC / 4);
+    withdrawal(&conn, "w2", "2026-02-01T12:00:00Z", BTC / 4);
+    receipt(
+        &conn,
+        "in-a",
+        "w-a",
+        ADDRESS_A,
+        TXID_A,
+        "2026-02-01T13:00:00Z",
+        BTC / 4,
+    );
+    run_journals(&conn);
+    assert_eq!(
+        held(&conn),
+        vec![
+            e("in-a", "custody_basis_barrier", 0),
+            e("w1", "exchange_transfer_ambiguous", 0),
+            e("w2", "exchange_transfer_ambiguous", 0)
+        ]
+    );
+    assert_eq!(
+        ambiguous_detail(&conn, "w2")["candidate_transaction_ids"],
+        json!(["in-a"])
+    );
+    assert!(decisions(&conn).is_empty());
+}
+
+/// A receipt one satoshi short, or outside the window (2 hours before to 72
+/// hours after), is no candidate: the withdrawal stays a presumed disposal.
+#[test]
+fn inexact_amount_or_time_stays_a_disposal() {
+    for (amount, at) in [
+        (BTC / 2 - SAT, "2026-02-01T10:30:00Z"),
+        (BTC / 2, "2026-02-04T10:00:01Z"),
+        (BTC / 2, "2026-02-01T07:59:59Z"),
+    ] {
+        let conn = book();
+        withdrawal(&conn, "w1", WITHDRAWN, BTC / 2);
+        receipt(&conn, "in-a", "w-a", ADDRESS_A, TXID_A, at, amount);
+        run_journals(&conn);
+        assert!(held(&conn).is_empty(), "{at}: {:?}", held(&conn));
+        assert!(decisions(&conn).is_empty(), "{at}");
+        assert!(
+            entries(&conn).contains(&e("disposal", "w1", BTC / 2 + BTC / 10_000)),
+            "{at}: {:?}",
+            entries(&conn)
+        );
+    }
+    // The window's edges still match.
+    for at in ["2026-02-04T10:00:00Z", "2026-02-01T08:00:00Z"] {
+        let conn = book();
+        withdrawal(&conn, "w1", WITHDRAWN, BTC / 2);
+        receipt(&conn, "in-a", "w-a", ADDRESS_A, TXID_A, at, BTC / 2);
+        run_journals(&conn);
+        assert_eq!(decisions(&conn), vec![e("w1", "in-a", 0)], "{at}");
+    }
+}
+
+/// A Strike withdrawal naming the receipt's txid already links it; the
+/// Bitstamp withdrawal of the same amount does not take it again.
+#[test]
+fn a_receipt_an_exact_txid_move_links_is_not_reused() {
+    let conn = book();
+    insert_wallet(
+        &conn,
+        "w-strike",
+        "Strike",
+        "strike",
+        json!({"chain": "bitcoin", "network": "main"}),
+    );
+    insert_tx(
+        &conn,
+        "strike-buy",
+        "w-strike",
+        "strike:buy",
+        false,
+        "2026-01-02T10:00:00Z",
+        "inbound",
+        BTC,
+        0,
+        "buy",
+        r#"{"Transaction Type": "Buy"}"#,
+    );
+    insert_tx(
+        &conn,
+        "strike-out",
+        "w-strike",
+        TXID_A,
+        true,
+        WITHDRAWN,
+        "outbound",
+        BTC / 2,
+        0,
+        "withdrawal",
+        &json!({"Transaction Hash": TXID_A, "Transaction Type": "Send"}).to_string(),
+    );
+    withdrawal(&conn, "w1", WITHDRAWN, BTC / 2);
+    receipt(
+        &conn,
+        "in-a",
+        "w-a",
+        ADDRESS_A,
+        TXID_A,
+        "2026-02-01T10:30:00Z",
+        BTC / 2,
+    );
+    run_journals(&conn);
+    assert!(held(&conn).is_empty(), "{:?}", held(&conn));
+    assert!(decisions(&conn).is_empty());
+    let exact: Vec<_> = rows(
+        &conn,
+        "SELECT source_transaction_id, target_transaction_id, 0 FROM journal_custody_decisions
+         WHERE reason = 'exchange_txid_exact'",
+    );
+    assert_eq!(exact, vec![e("strike-out", "in-a", 0)]);
+    assert!(entries(&conn).contains(&e("disposal", "w1", BTC / 2 + BTC / 10_000)));
+}
+
+/// Undoing the automatic move (a pair dismissal) books the withdrawal as a
+/// presumed disposal again, and the move is not re-created.
+#[test]
+fn a_dismissal_undoes_the_move_for_good() {
+    let conn = book();
+    withdrawal(&conn, "w1", WITHDRAWN, BTC / 2);
+    receipt(
+        &conn,
+        "in-a",
+        "w-a",
+        ADDRESS_A,
+        TXID_A,
+        "2026-02-01T10:30:00Z",
+        BTC / 2,
+    );
+    run_journals(&conn);
+    assert_eq!(decisions(&conn), vec![e("w1", "in-a", 0)]);
+    conn.execute(
+        "INSERT INTO transaction_pair_dismissals(id,workspace_id,profile_id,out_transaction_id,in_transaction_id,reason,created_at,expires_at)
+         VALUES('d1','w','p','w1','in-a',?,'2026-11-30T12:00:00Z','2036-11-28T12:00:00Z')",
+        params!["Automatic pairing undone from custody lineage"],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE profiles SET journal_input_version = journal_input_version + 1 WHERE id = 'p'",
+        [],
+    )
+    .unwrap();
+    run_journals(&conn);
+    assert!(decisions(&conn).is_empty());
+    assert!(held(&conn).is_empty(), "{:?}", held(&conn));
+    assert!(entries(&conn).contains(&e("disposal", "w1", BTC / 2 + BTC / 10_000)));
+}
+
+/// The owner's example without any txid: 1 BTC bought, 0.5 BTC paid out to
+/// A and 0.25 BTC to B, then 0.25 BTC a month later to someone else. Two
+/// transfers and one 0.25 BTC disposal.
+#[test]
+fn owner_example_without_txids_books_two_transfers_and_one_disposal() {
+    let conn = book();
+    withdrawal(&conn, "w-half", WITHDRAWN, BTC / 2);
+    withdrawal(&conn, "w-quarter", "2026-02-01T12:00:00Z", BTC / 4);
+    withdrawal(&conn, "w-pay", "2026-03-01T10:00:00Z", BTC / 4 - BTC / 1000);
+    receipt(
+        &conn,
+        "in-a",
+        "w-a",
+        ADDRESS_A,
+        TXID_A,
+        "2026-02-01T10:40:00Z",
+        BTC / 2,
+    );
+    receipt(
+        &conn,
+        "in-b",
+        "w-b",
+        ADDRESS_B,
+        TXID_B,
+        "2026-02-01T12:20:00Z",
+        BTC / 4,
+    );
+    run_journals(&conn);
+    assert!(held(&conn).is_empty(), "{:?}", held(&conn));
+    assert_eq!(
+        decisions(&conn),
+        vec![e("w-half", "in-a", 0), e("w-quarter", "in-b", 0)]
+    );
+    let disposals: Vec<_> = entries(&conn)
+        .into_iter()
+        .filter(|entry| entry.0 == "disposal")
+        .collect();
+    assert_eq!(
+        disposals,
+        vec![e("disposal", "w-pay", BTC / 4 - BTC / 1000 + BTC / 10_000)]
+    );
+}
+
+/// A book an earlier build processed holds a Bitstamp withdrawal to the
+/// owner's wallet booked as a disposal. Opening it with this build
+/// invalidates it once (`exchange-amount-time-v1`); the rebuild books the
+/// transfer, and a book this build processed stays current when reopened.
+#[test]
+fn upgrade_invalidates_a_processed_book_with_platform_rows_until_rebuilt() {
+    let seed = |conn: &Connection| {
+        seed_scope(conn);
+        let chain = json!({"chain": "bitcoin", "network": "main"});
+        insert_wallet(conn, "w-x", "Bitstamp", "bitstamp", chain.clone());
+        let mut config = chain;
+        config["addresses"] = json!([ADDRESS_A]);
+        insert_wallet(conn, "w-a", "Wallet A", "address", config);
+        insert_tx(
+            conn,
+            "buy",
+            "w-x",
+            "bitstamp:buy",
+            false,
+            "2026-01-02T10:00:00Z",
+            "inbound",
+            BTC,
+            0,
+            "buy",
+            r#"{"type": "2"}"#,
+        );
+        withdrawal(conn, "w1", WITHDRAWN, BTC / 2);
+        receipt(
+            conn,
+            "in-a",
+            "w-a",
+            ADDRESS_A,
+            TXID_A,
+            "2026-02-01T10:30:00Z",
+            BTC / 2,
+        );
+    };
+    let root = Scratch::new("amount-time-upgrade");
+    {
+        let book = kassiber_store::Book::create(root.path(), None).unwrap();
+        let conn = book.connection();
+        seed(conn);
+        conn.execute(
+            "INSERT INTO journal_entries(id,workspace_id,profile_id,wallet_id,transaction_id,entry_type,occurred_at,asset,quantity,created_at)
+             VALUES('old-sale','w','p','w-x','w1','disposal','2026-02-01T10:00:00Z','BTC',-50010000000,'2026-11-12T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        let semantics = kassiber_store::semantics::JOURNAL_CALCULATION_SEMANTICS_VERSION;
+        conn.execute(
+            "UPDATE profiles SET last_processed_at='2026-11-12T00:00:00Z', last_processed_tx_count=3,
+             journal_input_version=1, last_processed_input_version=1 WHERE id='p'",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE profiles SET journal_semantics_version=?1,
+             required_journal_semantics_version=?1 WHERE id='p'",
+            [semantics],
+        )
+        .unwrap();
+        assert_eq!(readiness(conn).1, s("current"));
+    }
+    let open = |path: &std::path::Path| {
+        kassiber_store::Book::open_migrating(path, kassiber_store::OpenOptions::default(), true)
+            .unwrap()
+    };
+    {
+        let book = open(root.path());
+        assert_eq!(
+            readiness(book.connection()),
+            (Py::Bool(false), s("not_processed"))
+        );
+        run_journals(book.connection());
+        assert_eq!(readiness(book.connection()), (Py::Bool(true), s("current")));
+        assert_eq!(decisions(book.connection()), vec![e("w1", "in-a", 0)]);
+    }
+    assert_eq!(
+        readiness(open(root.path()).connection()),
+        (Py::Bool(true), s("current"))
+    );
+
+    let fresh = Scratch::new("amount-time-fresh");
+    {
+        let book = kassiber_store::Book::create(fresh.path(), None).unwrap();
+        seed(book.connection());
+        run_journals(book.connection());
+    }
+    assert_eq!(
+        readiness(open(fresh.path()).connection()),
+        (Py::Bool(true), s("current"))
+    );
+}

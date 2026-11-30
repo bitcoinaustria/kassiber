@@ -98,11 +98,13 @@ pub(super) enum ProofSource {
     #[default]
     Exchange,
     Bark,
+    /// A platform row without a usable txid, matched by amount and time.
+    AmountTime,
 }
 
 /// Which way the platform's coins moved.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-enum Direction {
+pub(super) enum Direction {
     #[default]
     Withdrawal,
     Deposit,
@@ -143,6 +145,24 @@ impl ExchangeTxidProof {
             total_msat: amount_msat,
         }
     }
+    /// A unique amount-and-time match bound to the observed side's outputs.
+    pub(super) fn amount_time(
+        direction: Direction,
+        source: &Value,
+        target: &Value,
+        txid: String,
+        outputs: Vec<Output>,
+    ) -> Self {
+        Self {
+            source: ProofSource::AmountTime,
+            direction,
+            source_quantity_hash: codec::text(&source["quantity_hash"]),
+            target_quantity_hash: codec::text(&target["quantity_hash"]),
+            txid,
+            outputs,
+            total_msat: principal(source),
+        }
+    }
     pub(super) fn validates_for(
         &self,
         expected: ProofSource,
@@ -165,9 +185,21 @@ impl ExchangeTxidProof {
                 }
                 super::bark::pair_id(&self.txid, &self.outputs[0].vout)
             }
+            ProofSource::AmountTime => {
+                let platform = match self.direction {
+                    Direction::Withdrawal => &pair["out"],
+                    Direction::Deposit => &pair["in"],
+                };
+                super::amount_time::pair_id(&super::anchor(platform), &self.txid, &self.outputs)
+            }
         };
         let paid: i128 = self.outputs.iter().map(|o| o.amount_msat).sum();
         let shaped = match self.direction {
+            _ if self.source == ProofSource::AmountTime => {
+                super::amount_time::shape(pair, source, target, self.direction)
+                    && principal(source) == paid
+                    && paid == self.total_msat
+            }
             Direction::Withdrawal => {
                 withdrawal_shape(source, target)
                     && principal(target) == paid
@@ -406,7 +438,7 @@ fn payout_outputs(
 
 /// The receipt's owned outputs, or `None` unless they are all the receiving
 /// wallet's alone and add up to exactly the receipt.
-fn receipt_outputs(
+pub(super) fn receipt_outputs(
     row: &Value,
     target: &Value,
     scope: &TransferScope,
@@ -443,7 +475,7 @@ pub(super) fn owned_output(
 /// The send's outputs to the platform, or `None` unless every input is the
 /// sending wallet's alone, every owned output is its change, and the other
 /// outputs add up to exactly the send.
-fn deposit_outputs(
+pub(super) fn deposit_outputs(
     row: &Value,
     source: &Value,
     scope: &TransferScope,

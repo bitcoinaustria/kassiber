@@ -1,7 +1,7 @@
 //! Composed comparison seam through privacy, raw holds and dependency closure.
 //! Native HTLC production is composed before graph derivation and reconciliation.
 use super::{
-    array, bark, channels, exchange,
+    amount_time, array, bark, channels, exchange,
     holds::{self, Ids},
     native, pairs, pipeline, privacy, reconciliation, recorded, samourai, Context,
 };
@@ -87,6 +87,27 @@ fn compose_impl(
             bark::promote(auto, context, snapshot, &native::dismissed(snapshot)?)?
         };
         exchange_proofs.extend(bark_proofs);
+        // Platform rows without a usable txid, by exact amount and time,
+        // among the rows no rule above claims.
+        let mut auto = auto;
+        let mut window = amount_time::Linked::default();
+        if amount_time::applies(snapshot) {
+            let mut taken: Ids = auto.iter().flat_map(holds::anchors).collect();
+            taken.extend(ids(&samourai["touched_ids"]));
+            taken.extend(channel_roles.keys().cloned());
+            taken.extend(array(&channel["pairs"]).iter().flat_map(holds::anchors));
+            taken.extend(
+                snapshot
+                    .loan_legs
+                    .iter()
+                    .filter_map(|leg| leg.get("transaction_id"))
+                    .filter(|&id| codec::truth(id))
+                    .map(codec::pystr),
+            );
+            window = amount_time::link(context, snapshot, &native::dismissed(snapshot)?, &taken)?;
+            auto.append(&mut window.pairs);
+            exchange_proofs.append(&mut window.proofs);
+        }
         let exchange_ids: Ids = exchange_proofs
             .keys()
             .flat_map(|(a, b)| [a.clone(), b.clone()])
@@ -96,6 +117,7 @@ fn compose_impl(
         occupied.extend(channel_roles.keys().cloned());
         occupied.extend(recorded::resolved_ids(&auto, context, true));
         occupied.extend(exchange_ids.iter().cloned());
+        occupied.extend(window.held.iter().cloned());
         occupied.extend(array(&channel["pairs"]).iter().flat_map(holds::anchors));
         occupied.extend(
             snapshot
@@ -116,6 +138,7 @@ fn compose_impl(
         let mut reserved = native_ids.clone();
         reserved.extend(native_blocked.iter().cloned());
         reserved.extend(exchange_ids.iter().cloned());
+        reserved.extend(window.held.iter().cloned());
         let mut prepared =
             pipeline::prepare_with_samourai(snapshot, context, rows, auto, &reserved, &samourai)?;
         prepared
@@ -171,6 +194,7 @@ fn compose_impl(
         other_blocked.extend(native_blocked);
         other_blocked.extend(ids(&privacy["blocked_transaction_ids"]));
         other_blocked.extend(ids(&samourai["blocked_transaction_ids"]));
+        other_blocked.extend(window.held.iter().cloned());
         let mut resolved = context.excluded.clone();
         resolved.extend(exchange_ids);
         resolved.extend(native_ids);
@@ -307,6 +331,7 @@ fn compose_impl(
         quarantines.extend(array(&samourai["quarantines"]).iter().cloned());
         quarantines.extend(native.quarantines);
         quarantines.extend(holds.quarantines.iter().cloned());
+        quarantines.append(&mut window.quarantines);
         let mut result = json!({"non_event_transaction_ids":non_events,"native_audits":pairs::native_audits(&derived,context)?,"blocked_transaction_ids":all_blocked,"transient_blocked_transaction_ids":transient});
         // The lists move into the result; `json!` would copy them.
         result["claims"] = Value::Array(claims);

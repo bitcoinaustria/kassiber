@@ -1,7 +1,7 @@
 //! Generic pair compilation. A source label never substitutes for endpoint
 //! authority. Native proof production supplies bound compiler-only proofs.
 use super::{
-    anchor, bark,
+    amount_time, anchor, bark,
     claims::{claim, principal, slice},
     exchange, recorded, Context,
 };
@@ -171,7 +171,12 @@ pub(super) fn detail_json(value: &Value) -> Result<String, String> {
     )
     .map_err(|e| e.to_string())
 }
-fn quarantine(row: &Value, id: &str, reason: &str, detail: &Value) -> Result<Value, String> {
+pub(super) fn quarantine(
+    row: &Value,
+    id: &str,
+    reason: &str,
+    detail: &Value,
+) -> Result<Value, String> {
     Ok(
         json!({"transaction_id":id,"workspace_id":row["workspace_id"],"profile_id":row["profile_id"],"reason":reason,"detail_json":detail_json(detail)?}),
     )
@@ -339,6 +344,13 @@ pub(super) fn compile_with_scopes(
                 .is_some_and(|p| {
                     p.validates_for(exchange::ProofSource::Bark, pair, source, target)
                 });
+        let exact_amount_time = name == amount_time::SOURCE
+            && !inconsistent.contains(&out_id)
+            && exchange_proofs
+                .get(&(out_id.clone(), in_id.clone()))
+                .is_some_and(|p| {
+                    p.validates_for(exchange::ProofSource::AmountTime, pair, source, target)
+                });
         let exact_native = recorded::exact_native(source, target);
         let exact_recorded = recorded::exact_recorded(pair, source, target);
         let exact_fanout = name == "recorded_fanout" && fanout.contains(&text(&pair["group_id"]));
@@ -422,6 +434,7 @@ pub(super) fn compile_with_scopes(
             && !exact_transition
             && !exact_exchange
             && !exact_bark
+            && !exact_amount_time
         {
             continue;
         }
