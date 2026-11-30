@@ -2,7 +2,7 @@
 # scripts/fetch-test-data.sh; never edit by hand (see
 # docs/reference/testing.md#generated-test-data). <git blob id> <path>
 branch t3code/test-data
-commit a69e11dc785201f41f5541ef06f38ae20342bfe6
+commit eaf54977c1216df283b42819f8a6ae2e233826d2
 ab2bfbb90cc8996dcee6933efaf1a0fd9ea88f89 crates/ai/tests/data/vectors.json
 b02df587ab3b14801a923c1049f1ce4062b1188e crates/chain/fixtures/python_btcpay.json
 76906734c1ea7bd4f09690ad90894cfcadf9f333 crates/chain/fixtures/python_cln.json
@@ -513,7 +513,7 @@ b13123ee67b9bd3b58542b528efa68a0cdfe808b tests/fixtures/custody_component_cases.
 456d241ed624d4e3122aebe86ac96cd5a42dffbc tests/fixtures/custody_consolidation_cases.json
 589051f409766d462f3ec93abe5a3620696e7a9b tests/fixtures/custody_consolidation_helpers.json
 3ec6150a811b41c27be3bf1fdf89f728e5c2e2b7 tests/fixtures/custody_evidence_cases.json
-bbc363da43227d4e5c011331dbb37a53c68f4e3f tests/fixtures/custody_exchange_txid_stage.json
+188d0ccc0363e893ec1b8bcaedc823dd09ecefd4 tests/fixtures/custody_exchange_txid_stage.json
 e75d8a2c5e0c75e995468591c27d7f9efaefc998 tests/fixtures/custody_fanout_cases.json
 f5efcd570f5651210d3942719c321e62d762e033 tests/fixtures/custody_fusion_builder.json
 d6f5f58eb5fc89874590fdc89e0ffabeb2076376 tests/fixtures/custody_gap_cases.json
