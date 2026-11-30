@@ -25,9 +25,14 @@ pub fn status_pill(tk: &Tk, status: &str, hide_when_synced: bool) -> Option<El> 
 /// descriptor, addresses, a generic file or ledger, a node), which shows its asset instead.
 pub fn provider(c: &Conn) -> Option<&'static crate::overview::add_connection::Source> {
     use crate::overview::catalog::SOURCES;
-    use crate::wallets::add::meta::meta;
-    if c.sync_source.as_deref() == Some("btcpay") {
-        return SOURCES.iter().find(|s| s.id == "btcpay");
+    use crate::wallets::add::meta::{meta, source};
+    // A store's wallets, older wallets stored as kind `btcpay-csv`/`btcpay-json` (projected as
+    // `btcpay`), and JSON exports, which have no catalog source of their own.
+    if c.sync_source.as_deref() == Some("btcpay")
+        || c.kind == "btcpay"
+        || c.source_format.as_deref() == Some("btcpay_json")
+    {
+        return source("btcpay");
     }
     // Kinds many sources share, or a node's (drawn on its brand tile below).
     const PLAIN: &[&str] = &[
@@ -248,6 +253,9 @@ mod tests {
             ),
             (conn("custom", Some("btcpay"), None), "btcpay"),
             (conn("custom", None, Some("btcpay_csv")), "btcpay-csv"),
+            (conn("custom", None, Some("btcpay_json")), "btcpay"),
+            (conn("btcpay", None, Some("btcpay_csv")), "btcpay"),
+            (conn("btcpay", None, None), "btcpay"),
             (conn("phoenix", None, Some("phoenix_csv")), "phoenix"),
         ] {
             assert_eq!(id(&c), Some(want), "{c:?}");
@@ -259,6 +267,8 @@ mod tests {
         for c in [
             conn("descriptor", None, None),
             conn("address", None, None),
+            conn("xpub", None, None),
+            conn("silent-payment", None, None),
             conn("custom", None, Some("csv")),
             conn("custom", None, Some("generic_ledger")),
             conn("custom", None, None),
