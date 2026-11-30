@@ -365,6 +365,22 @@ fn kraken_and_binance_withdrawals_naming_their_txid_move_exactly() {
 }
 
 #[test]
+fn kraken_withdrawal_whose_amount_is_not_the_receipt_is_held() {
+    // The funding status gives a Kraken row its txid by refid, without
+    // comparing amounts: a row that is gross (fee included) or short of
+    // what the owned receipt shows is held for review, never booked as a
+    // sale and a new purchase.
+    for amount in [610_000_000, 590_000_000] {
+        let mut book = base();
+        platform(&mut book, "kraken", amount);
+        single_receipt(&mut book);
+        let outcome = run(book);
+        assert_eq!(outcome.moves, vec![], "{amount}");
+        assert_eq!(outcome.holds, conflict(PLATFORM), "{amount}");
+    }
+}
+
+#[test]
 fn binance_internal_transfers_never_pair_by_txid() {
     // Another rail (`LIGHTNING`, a token network) never reaches custody: the
     // import refuses it as a contradicting network.

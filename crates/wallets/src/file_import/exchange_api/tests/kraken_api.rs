@@ -809,6 +809,7 @@ fn kraken_a_btc_fee_of_another_assets_trade_is_its_own_row_in_both_scopes() {
 const TX_OUT: &str = "AB01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01";
 const TX_IN: &str = "cd02cd02cd02cd02cd02cd02cd02cd02cd02cd02cd02cd02cd02cd02cd02cd02";
 const TX_LN: &str = "ef03ef03ef03ef03ef03ef03ef03ef03ef03ef03ef03ef03ef03ef03ef03ef03";
+const TX_GROSS: &str = "0a040a040a040a040a040a040a040a040a040a040a040a040a040a040a040a04";
 
 /// BTC deposits and withdrawals whose `refid` the funding status names.
 fn funded_ledger() -> Vec<(&'static str, J)> {
@@ -857,7 +858,14 @@ fn entry(method: &str, refid: &str, txid: &str, amount: &str, fee: &str) -> J {
 /// Kraken with `funded_ledger`, answering the funding status with `status`
 /// (`None`: Kraken's permission error).
 fn funded_kraken(status: Option<(J, Vec<J>)>) -> loopback::Fake {
-    let ledger = funded_ledger();
+    funded_kraken_with(funded_ledger(), status)
+}
+
+/// `funded_kraken` with another `ledger`.
+fn funded_kraken_with(
+    ledger: Vec<(&'static str, J)>,
+    status: Option<(J, Vec<J>)>,
+) -> loopback::Fake {
     let rows: serde_json::Map<String, J> = ledger
         .iter()
         .map(|(id, row)| ((*id).into(), row.clone()))
@@ -892,7 +900,7 @@ fn answered() -> (J, Vec<J>) {
     let withdrawals = J::Array(vec![
         entry("Bitcoin", "FW1", TX_OUT, "0.006", "0.0001"),
         lightning,
-        entry("Bitcoin", "FWG", TX_LN, "0.0029", "0.0001"),
+        entry("Bitcoin", "FWG", TX_GROSS, "0.0029", "0.0001"),
     ]);
     let deposits = vec![
         json!({"deposit": [], "next_cursor": "c+1/="}),
@@ -948,10 +956,12 @@ fn kraken_funding_status_gives_on_chain_btc_movements_their_txid_by_refid() {
     );
     assert_eq!(txid(&run.conn, "kraken:LW1"), Some(TX_OUT.to_lowercase()));
     assert_eq!(txid(&run.conn, "kraken:LD1"), Some(TX_IN.into()));
-    // A Lightning payout names no chain transaction, and an entry whose
-    // amount is not the ledger row's own is not trusted for its txid.
+    // A Lightning payout names no chain transaction. An entry whose amount
+    // is not the ledger row's own still names the row's txid: custody then
+    // finds the row's amount is not what the chain paid and holds the pair
+    // for review instead of booking a sale and a new purchase.
     assert_eq!(txid(&run.conn, "kraken:LWL"), None);
-    assert_eq!(txid(&run.conn, "kraken:LWG"), None);
+    assert_eq!(txid(&run.conn, "kraken:LWG"), Some(TX_GROSS.into()));
     // Nothing else of the rows changes.
     assert_eq!(
         stored(&run.conn, "kraken:LW1"),
@@ -1001,7 +1011,7 @@ fn kraken_sync_without_funding_permission_imports_every_row_and_says_why() {
     )
     .unwrap();
     assert_eq!(at(&again, "imported"), &Py::from(0), "{again:?}");
-    assert_eq!(at(&again, "updated"), &Py::from(2), "{again:?}");
+    assert_eq!(at(&again, "updated"), &Py::from(3), "{again:?}");
     assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 4);
     assert_eq!(txid(&run.conn, "kraken:LW1"), Some(TX_OUT.to_lowercase()));
     assert_eq!(txid(&run.conn, "kraken:LD1"), Some(TX_IN.into()));
@@ -1106,4 +1116,49 @@ fn kraken_funding_status_stops_at_the_row_cap_and_keeps_the_sync() {
         note.contains("could not read Kraken's deposit and withdrawal status"),
         "{note}"
     );
+}
+
+#[test]
+fn kraken_funding_direction_is_the_endpoint_that_listed_the_entry() {
+    // `DepositStatus` names the refid of a withdrawal that reads positive,
+    // and of a deposit whose `WithdrawStatus` twin also exists: neither
+    // gets a txid, whatever the amounts' signs say. A status without a fee
+    // still names a withdrawal's txid; custody compares the row's fee.
+    let ledger = vec![
+        (
+            "LWP",
+            row("withdrawal", "XXBT", "0.004", "0", "FWP", 1_700_000_000),
+        ),
+        (
+            "LDN",
+            row("deposit", "XXBT", "-0.005", "0", "FDN", 1_700_000_100),
+        ),
+        (
+            "LWF",
+            row(
+                "withdrawal",
+                "XXBT",
+                "-0.007",
+                "0.0002",
+                "FWF",
+                1_700_000_200,
+            ),
+        ),
+    ];
+    let mut feeless = entry("Bitcoin", "FWF", TX_GROSS, "0.007", "0");
+    feeless.as_object_mut().unwrap().remove("fee");
+    let status = (
+        J::Array(vec![entry("Bitcoin", "FDN", TX_OUT, "0.005", "0"), feeless]),
+        vec![
+            json!({"deposit": [entry("Bitcoin", "FWP", TX_IN, "0.004", "0")],
+            "next_cursor": null}),
+        ],
+    );
+    let fake = funded_kraken_with(ledger, Some(status));
+    let run = sync(&fake, "bitcoin");
+    let result = run.result.unwrap();
+    assert_eq!(at(&result, "imported"), &Py::from(3), "{result:?}");
+    assert_eq!(txid(&run.conn, "kraken:LWP"), None);
+    assert_eq!(txid(&run.conn, "kraken:LDN"), None);
+    assert_eq!(txid(&run.conn, "kraken:LWF"), Some(TX_GROSS.into()));
 }

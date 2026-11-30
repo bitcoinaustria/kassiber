@@ -432,9 +432,9 @@ fn single(
 ) -> Result<(), AppError> {
     let bitcoin = leg.class == Class::Bitcoin;
     match leg.token() {
-        "deposit" | "withdrawal" => {
+        token @ ("deposit" | "withdrawal") => {
             let txid = (leg.code == "BTC")
-                .then(|| funding.txid(leg.row, &leg.parsed.amount, &leg.parsed.fee))
+                .then(|| funding.txid(leg.row, token == "deposit", &leg.parsed.amount))
                 .flatten();
             mapper.push(movement(leg.parsed.clone(), leg.code.clone(), txid)?)
         }

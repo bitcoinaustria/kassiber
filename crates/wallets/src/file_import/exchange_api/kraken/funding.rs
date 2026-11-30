@@ -2,9 +2,11 @@
 //! txid of a BTC deposit or withdrawal, keyed by the `refid` its ledger row
 //! shares (docs/reference/imports.md#kraken-api). Read in the same sync the
 //! user started, after the ledger, and only when the ledger has such a row.
-//! The txid is kept only for an on-chain Bitcoin entry that settled and
-//! states exactly the ledger row's amount and fee, so a row Kraken words
-//! differently simply stays without one.
+//! The txid is kept for the one settled on-chain Bitcoin entry that shares
+//! the row's `refid` and direction (which endpoint listed it). Amounts are
+//! not compared here: custody books the pair only when the row's amount and
+//! fee are exactly what the chain shows and holds it for review otherwise,
+//! so a row Kraken words differently is held rather than sold and rebought.
 use super::*;
 
 /// A form field: name and value.
@@ -26,11 +28,9 @@ const READS: [(&str, bool, &[Field]); 2] = [
 /// One settled on-chain Bitcoin funding entry.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Entry {
+    /// Listed by `DepositStatus` (`WithdrawStatus`: false).
     inbound: bool,
     txid: String,
-    amount_msat: i64,
-    /// `None` when Kraken states no fee.
-    fee_msat: Option<i64>,
 }
 
 /// The settled on-chain BTC funding entries by `refid`.
@@ -38,26 +38,20 @@ struct Entry {
 pub(in crate::file_import::exchange_api) struct Funding(BTreeMap<String, Vec<Entry>>);
 
 impl Funding {
-    /// The txid of the deposit or withdrawal ledger `row` (with its parsed
-    /// `amount` and `fee`): its `refid` names exactly one entry of the same
-    /// direction, whose amount (and fee, when stated) is the row's own.
-    pub(super) fn txid(&self, row: &Py, amount: &PriceNumber, fee: &PriceNumber) -> Option<String> {
+    /// The txid of a ledger `row` of type `deposit` (`inbound`) or
+    /// `withdrawal` whose amount moves the same way: its `refid` names
+    /// exactly one entry, listed by the endpoint of that direction. The
+    /// entry's amount and fee are not compared; custody checks the row's
+    /// own against the chain and holds a pair that differs.
+    pub(super) fn txid(&self, row: &Py, inbound: bool, amount: &PriceNumber) -> Option<String> {
+        if at_least_zero(amount).ok()? != inbound {
+            return None;
+        }
         let refid = str_or_none(at(row, "refid"))?;
         let [entry] = self.0.get(&lossy(&refid))?.as_slice() else {
             return None;
         };
-        let inbound = at_least_zero(amount).ok()?;
-        let (Ok(PriceNumber::Finite(moved)), PriceNumber::Finite(fee)) = (abs(amount.clone()), fee)
-        else {
-            return None;
-        };
-        let moved = exact_msat(&moved)?;
-        (entry.inbound == inbound
-            && entry.amount_msat == moved
-            && entry
-                .fee_msat
-                .is_none_or(|stated| Some(stated) == exact_msat(fee)))
-        .then(|| entry.txid.clone())
+        (entry.inbound == inbound).then(|| entry.txid.clone())
     }
 }
 
@@ -152,24 +146,8 @@ fn onchain(entry: &Py, inbound: bool) -> Option<(String, Entry)> {
     if txid.len() != 64 || !txid.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
-    let msat = |key: &str| {
-        let value = str_or_none(at(entry, key))?;
-        exact_msat(&strict_decimal(&lossy(&value), false)?)
-    };
-    let fee_msat = match at(entry, "fee") {
-        Py::Null => None,
-        _ => Some(msat("fee")?),
-    };
     let refid = lossy(&str_or_none(at(entry, "refid"))?);
-    Some((
-        refid,
-        Entry {
-            inbound,
-            txid,
-            amount_msat: msat("amount")?,
-            fee_msat,
-        },
-    ))
+    Some((refid, Entry { inbound, txid }))
 }
 
 /// The sync's `next_step` when the status was not read: what the rows miss

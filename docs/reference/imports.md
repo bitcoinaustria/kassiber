@@ -2177,15 +2177,21 @@ deposit or withdrawal with a `refid`, the sync then reads Kraken's funding
 status for BTC: `WithdrawStatus` once (Kraken's recent withdrawals) and
 `DepositStatus` paged by cursor, both read-only (the key's "Query Ledger
 Entries" and "Query Funds" permissions). An entry gives its row the txid,
-stored lowercased in `raw_json.txid`, only when it shares the row's `refid`
-and direction, its method is on-chain `Bitcoin` (never `Bitcoin
-Lightning`), it settled (`Success` or `Settled`, no return, hold or
-sweep), and its amount and fee are exactly the row's own. With the txid,
-custody links the row to the owner's wallet that received or sent it
+stored lowercased in `raw_json.txid`, only when it is the one entry with the
+row's `refid`, its direction is the row's (the endpoint that listed it:
+`WithdrawStatus` for a `withdrawal` row with a negative amount,
+`DepositStatus` for a `deposit` row with a positive one; never the
+entry's sign), its method is on-chain `Bitcoin` (never `Bitcoin
+Lightning`), and it settled (`Success` or `Settled`, no return, hold or
+sweep). The entry's amount and fee are not compared: with the txid, custody
+links the row to the owner's wallet that received or sent it only when the
+row's own amount is exactly what the chain shows, and holds the pair for
+review (`recorded_transfer_authority_conflict`, which blocks reports)
+otherwise, rather than booking a sale and a new purchase
 ([exchange withdrawals](custody-resolution.md#exchange-withdrawals-that-name-their-txid)).
-A key without the permission, or a status Kassiber cannot read, never fails
-the sync: every row still imports without a txid and `assets.next_step`
-says so. Kraken may list only recent funding, so older rows can stay
+A key without the permission, a status Kassiber cannot read, or one longer
+than the [row cap](rust-exchange-sync.md) never fails the sync: every row
+still imports without a txid and `assets.next_step` says so. Kraken may list only recent funding, so older rows can stay
 without one. A later sync gives an already stored row the txid it has
 since learned, changing nothing else, and keeps one it already has.
 

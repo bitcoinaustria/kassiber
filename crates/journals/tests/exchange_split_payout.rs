@@ -298,82 +298,8 @@ fn exchange_payout_split_across_two_wallets_books_two_transfers_and_one_disposal
 /// new acquisition.
 #[test]
 fn kraken_and_binance_payouts_to_an_owned_wallet_book_as_transfers() {
-    let script_a = kassiber_wallets::config::bitcoin_address_script(ADDRESS_A).unwrap();
     for kind in ["kraken", "binance"] {
-        let conn = open_book();
-        let chain = json!({"chain": "bitcoin", "network": "main"});
-        let mut config = chain.clone();
-        config["addresses"] = json!([ADDRESS_A]);
-        insert_wallet(&conn, "w-a", "Wallet A", "address", config);
-        insert_wallet(&conn, "w-x", kind, kind, chain);
-        insert_tx(
-            &conn,
-            "deposit-fiat-buy",
-            "w-x",
-            &format!("{kind}:buy"),
-            false,
-            "2026-01-02T10:00:00Z",
-            "inbound",
-            BTC,
-            0,
-            "buy",
-            r#"{"type": "trade"}"#,
-        );
-        // 0.5 BTC paid out, the platform's 0.0001 BTC fee apart.
-        let (external_id, raw) = match kind {
-            "kraken" => (
-                "kraken:LW1".to_owned(),
-                json!({"ledger_id": "LW1", "refid": "FW1", "type": "withdrawal",
-                    "asset": "XXBT", "amount": "-0.5", "fee": "0.0001", "txid": TXID_PAYOUT}),
-            ),
-            _ => (
-                TXID_PAYOUT.to_owned(),
-                json!({"coin": "BTC", "network": "BTC", "status": 6, "amount": "0.5",
-                    "transactionFee": "0.0001", "transferType": 0, "id": "w1",
-                    "txId": TXID_PAYOUT}),
-            ),
-        };
-        insert_tx(
-            &conn,
-            "payout",
-            "w-x",
-            &external_id,
-            false,
-            "2026-02-01T10:00:00Z",
-            "outbound",
-            BTC / 2,
-            BTC / 10_000,
-            "withdrawal",
-            &raw.to_string(),
-        );
-        let receipt = json!({
-            "txid": TXID_PAYOUT,
-            "status": {"confirmed": true, "block_height": 840000},
-            "vin": [{"txid": "aa".repeat(32), "vout": 0,
-                     "prevout": {"scriptpubkey": INPUT_SCRIPT, "value": 90_000_000}}],
-            "vout": [
-                {"scriptpubkey": script_a, "value": 50_000_000},
-                {"scriptpubkey": FOREIGN_SCRIPT, "value": 39_000_000},
-            ]
-        })
-        .to_string();
-        insert_tx(
-            &conn,
-            "in-a",
-            "w-a",
-            TXID_PAYOUT,
-            true,
-            "2026-02-01T10:30:00Z",
-            "inbound",
-            BTC / 2,
-            0,
-            "deposit",
-            &receipt,
-        );
-        stamp(&conn, "in-a", "w-a", TXID_PAYOUT, BTC / 2, &receipt);
-
-        run_journals(&conn);
-
+        let conn = payout_to_wallet_a(kind, "0.5");
         let held = rows(
             &conn,
             "SELECT transaction_id, reason, 0 FROM journal_quarantines ORDER BY 1, 2",
@@ -408,4 +334,118 @@ fn kraken_and_binance_payouts_to_an_owned_wallet_book_as_transfers() {
         let pair = kassiber_pyjson::dumps(&pairs[0], &Default::default()).unwrap();
         assert!(pair.contains("exchange_txid_exact"), "{kind}: {pair}");
     }
+}
+
+/// A book whose `kind` platform row pays out `amount` BTC (its 0.0001 BTC
+/// fee apart, the txid stored as that platform's sync stores it) in a
+/// transaction that pays the owner's wallet A 0.5 BTC, processed.
+fn payout_to_wallet_a(kind: &str, amount: &str) -> Connection {
+    let script_a = kassiber_wallets::config::bitcoin_address_script(ADDRESS_A).unwrap();
+    let conn = open_book();
+    let chain = json!({"chain": "bitcoin", "network": "main"});
+    let mut config = chain.clone();
+    config["addresses"] = json!([ADDRESS_A]);
+    insert_wallet(&conn, "w-a", "Wallet A", "address", config);
+    insert_wallet(&conn, "w-x", kind, kind, chain);
+    insert_tx(
+        &conn,
+        "deposit-fiat-buy",
+        "w-x",
+        &format!("{kind}:buy"),
+        false,
+        "2026-01-02T10:00:00Z",
+        "inbound",
+        BTC,
+        0,
+        "buy",
+        r#"{"type": "trade"}"#,
+    );
+    // 0.5 BTC paid out, the platform's 0.0001 BTC fee apart.
+    let (external_id, raw) = match kind {
+        "kraken" => (
+            "kraken:LW1".to_owned(),
+            json!({"ledger_id": "LW1", "refid": "FW1", "type": "withdrawal",
+                "asset": "XXBT", "amount": format!("-{amount}"), "fee": "0.0001", "txid": TXID_PAYOUT}),
+        ),
+        _ => (
+            TXID_PAYOUT.to_owned(),
+            json!({"coin": "BTC", "network": "BTC", "status": 6, "amount": amount,
+                "transactionFee": "0.0001", "transferType": 0, "id": "w1",
+                "txId": TXID_PAYOUT}),
+        ),
+    };
+    insert_tx(
+        &conn,
+        "payout",
+        "w-x",
+        &external_id,
+        false,
+        "2026-02-01T10:00:00Z",
+        "outbound",
+        msat(amount),
+        BTC / 10_000,
+        "withdrawal",
+        &raw.to_string(),
+    );
+    let receipt = json!({
+        "txid": TXID_PAYOUT,
+        "status": {"confirmed": true, "block_height": 840000},
+        "vin": [{"txid": "aa".repeat(32), "vout": 0,
+                 "prevout": {"scriptpubkey": INPUT_SCRIPT, "value": 90_000_000}}],
+        "vout": [
+            {"scriptpubkey": script_a, "value": 50_000_000},
+            {"scriptpubkey": FOREIGN_SCRIPT, "value": 39_000_000},
+        ]
+    })
+    .to_string();
+    insert_tx(
+        &conn,
+        "in-a",
+        "w-a",
+        TXID_PAYOUT,
+        true,
+        "2026-02-01T10:30:00Z",
+        "inbound",
+        BTC / 2,
+        0,
+        "deposit",
+        &receipt,
+    );
+    stamp(&conn, "in-a", "w-a", TXID_PAYOUT, BTC / 2, &receipt);
+
+    run_journals(&conn);
+    conn
+}
+
+/// BTC text in msat.
+fn msat(btc: &str) -> i64 {
+    let (whole, frac) = btc.split_once('.').unwrap_or((btc, ""));
+    let frac = format!("{frac:0<11}");
+    whole.parse::<i64>().unwrap() * BTC + frac.parse::<i64>().unwrap()
+}
+
+/// A Kraken row whose funding status named its txid but whose amount is not
+/// what wallet A received (here gross, its fee included): held for review,
+/// which blocks reports, never booked as a sale and a new purchase.
+#[test]
+fn kraken_payout_whose_amount_differs_from_the_receipt_is_held() {
+    let conn = payout_to_wallet_a("kraken", "0.5001");
+    let held = rows(
+        &conn,
+        "SELECT transaction_id, reason, 0 FROM journal_quarantines ORDER BY 1, 2",
+    );
+    assert!(
+        held.contains(&(
+            "payout".into(),
+            "recorded_transfer_authority_conflict".into(),
+            0
+        )),
+        "{held:?}"
+    );
+    let disposals = rows(
+        &conn,
+        "SELECT entry_type, transaction_id, ABS(quantity) FROM journal_entries
+         WHERE entry_type IN ('disposal', 'transfer_out', 'transfer_in')",
+    );
+    assert!(disposals.is_empty(), "{disposals:?}");
 }

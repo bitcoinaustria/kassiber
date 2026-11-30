@@ -2259,8 +2259,8 @@ See [tax countries](docs/reference/tax-countries.md) and
   `network.transaction_fee`, which the importer drops; booking them exactly
   changes stored rows and needs owner sign-off (and the sync's legacy keys
   expired in February 2025). Confirm the Kraken ledger and Binance
-  withdrawal amount conventions with a real export: a gross row stays held,
-  a Kraken one simply gets no txid.
+  withdrawal amount conventions with a real export: a gross row of either
+  stays held.
 
 - [ ] Confirm the [Bisq](docs/exchanges/bisq.md) formats against a real
   Portfolio > History and Funds > Transactions export, then add Bisq Easy
