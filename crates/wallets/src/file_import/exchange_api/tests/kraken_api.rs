@@ -805,3 +805,277 @@ fn kraken_a_btc_fee_of_another_assets_trade_is_its_own_row_in_both_scopes() {
     assert_eq!(stored(&crypto.conn, "kraken:S3"), fee);
     assert_eq!(stored(&crypto.conn, "kraken:S2").0, "ETH");
 }
+
+const TX_OUT: &str = "AB01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01ab01";
+const TX_IN: &str = "cd02cd02cd02cd02cd02cd02cd02cd02cd02cd02cd02cd02cd02cd02cd02cd02";
+const TX_LN: &str = "ef03ef03ef03ef03ef03ef03ef03ef03ef03ef03ef03ef03ef03ef03ef03ef03";
+
+/// BTC deposits and withdrawals whose `refid` the funding status names.
+fn funded_ledger() -> Vec<(&'static str, J)> {
+    vec![
+        (
+            "LW1",
+            row(
+                "withdrawal",
+                "XXBT",
+                "-0.006",
+                "0.0001",
+                "FW1",
+                1_700_000_000,
+            ),
+        ),
+        (
+            "LD1",
+            row("deposit", "XXBT", "0.02", "0", "FD1", 1_700_000_100),
+        ),
+        // Paid over Lightning: the status lists a payment hash, not a txid.
+        (
+            "LWL",
+            row("withdrawal", "XXBT", "-0.001", "0", "FWL", 1_700_000_200),
+        ),
+        // The status words this one differently from the ledger.
+        (
+            "LWG",
+            row(
+                "withdrawal",
+                "XXBT",
+                "-0.003",
+                "0.0001",
+                "FWG",
+                1_700_000_300,
+            ),
+        ),
+    ]
+}
+
+fn entry(method: &str, refid: &str, txid: &str, amount: &str, fee: &str) -> J {
+    json!({"method": method, "aclass": "currency", "asset": "XXBT", "refid": refid,
+        "txid": txid, "info": "bc1q...", "amount": amount, "fee": fee,
+        "time": 1_700_000_000, "status": "Success"})
+}
+
+/// Kraken with `funded_ledger`, answering the funding status with `status`
+/// (`None`: Kraken's permission error).
+fn funded_kraken(status: Option<(J, Vec<J>)>) -> loopback::Fake {
+    let ledger = funded_ledger();
+    let rows: serde_json::Map<String, J> = ledger
+        .iter()
+        .map(|(id, row)| ((*id).into(), row.clone()))
+        .collect();
+    serve("kraken", move |_, _, target| {
+        let path = target.split('?').next().unwrap();
+        let result = match (path, &status) {
+            ("/0/private/TradesHistory", _) => json!({"trades": {}, "count": 0}),
+            ("/0/private/Ledgers", _) => json!({"ledger": rows, "count": rows.len()}),
+            (_, None) => {
+                return (
+                    200,
+                    json!({"error": ["EGeneral:Permission denied"]}).to_string(),
+                )
+            }
+            ("/0/private/WithdrawStatus", Some((withdrawals, _))) => withdrawals.clone(),
+            ("/0/private/DepositStatus", Some((_, pages))) => {
+                // Paged by cursor: `true` first, then the cursor the last
+                // page named.
+                let at = if target.contains("cursor=true") { 0 } else { 1 };
+                pages[at].clone()
+            }
+            _ => panic!("{target}"),
+        };
+        (200, json!({"error": [], "result": result}).to_string())
+    })
+}
+
+fn answered() -> (J, Vec<J>) {
+    let mut lightning = entry("Bitcoin Lightning", "FWL", TX_LN, "0.001", "0");
+    lightning["network"] = json!("Lightning");
+    let withdrawals = J::Array(vec![
+        entry("Bitcoin", "FW1", TX_OUT, "0.006", "0.0001"),
+        lightning,
+        entry("Bitcoin", "FWG", TX_LN, "0.0029", "0.0001"),
+    ]);
+    let deposits = vec![
+        json!({"deposit": [], "next_cursor": "c+1/="}),
+        json!({"deposit": [entry("Bitcoin", "FD1", TX_IN, "0.02", "0")], "next_cursor": null}),
+    ];
+    (withdrawals, deposits)
+}
+
+fn txid(conn: &Connection, id: &str) -> Option<String> {
+    let raw: String = conn
+        .query_row(
+            "SELECT raw_json FROM transactions WHERE external_id=?",
+            [id],
+            |r| r.get(0),
+        )
+        .unwrap_or_else(|e| panic!("{id}: {e}"));
+    serde_json::from_str::<J>(&raw).unwrap()["txid"]
+        .as_str()
+        .map(str::to_owned)
+}
+
+fn requests(fake: &loopback::Fake) -> Vec<String> {
+    let seen = fake.seen.lock().unwrap().clone();
+    assert!(seen.iter().all(|r| r.signed), "{seen:?}");
+    seen.iter()
+        .map(|r| {
+            let (path, body) = r.target.split_once('?').unwrap();
+            let form: Vec<&str> = body
+                .split('&')
+                .filter(|p| !p.starts_with("nonce="))
+                .collect();
+            format!("{path} {}", form.join("&"))
+        })
+        .collect()
+}
+
+#[test]
+fn kraken_funding_status_gives_on_chain_btc_movements_their_txid_by_refid() {
+    let fake = funded_kraken(Some(answered()));
+    let run = sync(&fake, "bitcoin");
+    let result = run.result.unwrap();
+    assert_eq!(at(&result, "imported"), &Py::from(4), "{result:?}");
+    // The status is read after the ledger, BTC only; deposits page by cursor.
+    assert_eq!(
+        requests(&fake),
+        [
+            "/0/private/TradesHistory ofs=0",
+            "/0/private/Ledgers ofs=0",
+            "/0/private/WithdrawStatus asset=XBT",
+            "/0/private/DepositStatus asset=XBT&cursor=true",
+            "/0/private/DepositStatus asset=XBT&cursor=c%2B1%2F%3D",
+        ]
+    );
+    assert_eq!(txid(&run.conn, "kraken:LW1"), Some(TX_OUT.to_lowercase()));
+    assert_eq!(txid(&run.conn, "kraken:LD1"), Some(TX_IN.into()));
+    // A Lightning payout names no chain transaction, and an entry whose
+    // amount is not the ledger row's own is not trusted for its txid.
+    assert_eq!(txid(&run.conn, "kraken:LWL"), None);
+    assert_eq!(txid(&run.conn, "kraken:LWG"), None);
+    // Nothing else of the rows changes.
+    assert_eq!(
+        stored(&run.conn, "kraken:LW1"),
+        (
+            "BTC".into(),
+            "outbound".into(),
+            "withdrawal".into(),
+            600_000_000,
+            10_000_000,
+            None
+        )
+    );
+    assert!(
+        get(at(&result, "assets"), "next_step").is_none(),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn kraken_sync_without_funding_permission_imports_every_row_and_says_why() {
+    let fake = funded_kraken(None);
+    let run = sync(&fake, "bitcoin");
+    let result = run.result.unwrap();
+    assert_eq!(at(&result, "imported"), &Py::from(4), "{result:?}");
+    for id in ["kraken:LW1", "kraken:LD1"] {
+        assert_eq!(txid(&run.conn, id), None);
+    }
+    let note = dumped(at(&result, "assets"));
+    assert!(
+        note.contains("Kraken refused the deposit and withdrawal status")
+            && note.contains("Query Funds"),
+        "{note}"
+    );
+    // Kraken's own error text is not repeated.
+    assert!(!note.contains("Permission denied"), "{note}");
+
+    // Once the key may read it, the next sync gives the stored rows their
+    // txid in place: no duplicate, nothing else rewritten.
+    let fixed = funded_kraken(Some(answered()));
+    let again = loopback::sync(
+        &run.conn,
+        &backend("kraken", &fixed.url),
+        "kraken",
+        "",
+        true,
+        online(),
+    )
+    .unwrap();
+    assert_eq!(at(&again, "imported"), &Py::from(0), "{again:?}");
+    assert_eq!(at(&again, "updated"), &Py::from(2), "{again:?}");
+    assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 4);
+    assert_eq!(txid(&run.conn, "kraken:LW1"), Some(TX_OUT.to_lowercase()));
+    assert_eq!(txid(&run.conn, "kraken:LD1"), Some(TX_IN.into()));
+
+    // A later sync that no longer gets the status keeps the txids.
+    let refused = funded_kraken(None);
+    let later = loopback::sync(
+        &run.conn,
+        &backend("kraken", &refused.url),
+        "kraken",
+        "",
+        true,
+        online(),
+    )
+    .unwrap();
+    assert_eq!(at(&later, "imported"), &Py::from(0), "{later:?}");
+    assert_eq!(txid(&run.conn, "kraken:LW1"), Some(TX_OUT.to_lowercase()));
+}
+
+#[test]
+fn kraken_funding_status_is_read_only_inside_the_consented_sync() {
+    // Without consent, offline, or in the desktop's key check, no status
+    // read is sent.
+    let fake = funded_kraken(Some(answered()));
+    let refused = loopback::run_prepared(
+        &backend("kraken", &fake.url),
+        "kraken",
+        "",
+        false,
+        online(),
+        &wallet("bitcoin"),
+    );
+    assert_eq!(refused.result.unwrap_err().code, "interaction_required");
+    let offline = Arc::new(AtomicBool::new(true));
+    let blocked = loopback::run_prepared(
+        &backend("kraken", &fake.url),
+        "kraken",
+        "",
+        true,
+        offline,
+        &wallet("bitcoin"),
+    );
+    assert!(blocked.result.is_err());
+    assert!(fake.seen.lock().unwrap().is_empty());
+
+    // Going offline after the ledger: the status reads are never sent, and
+    // the sync publishes nothing rather than a book without them.
+    let offline = online();
+    let flag = offline.clone();
+    let watched = serve("kraken", move |_, _, target| {
+        if target.starts_with("/0/private/Ledgers") {
+            flag.store(true, Ordering::SeqCst);
+        }
+        let path = target.split('?').next().unwrap();
+        let rows: serde_json::Map<String, J> = funded_ledger()
+            .into_iter()
+            .map(|(id, row)| (id.into(), row))
+            .collect();
+        let result = match path {
+            "/0/private/TradesHistory" => json!({"trades": {}, "count": 0}),
+            "/0/private/Ledgers" => json!({"ledger": rows, "count": rows.len()}),
+            other => panic!("{other} was sent offline"),
+        };
+        (200, json!({"error": [], "result": result}).to_string())
+    });
+    let run = loopback::run_prepared(
+        &backend("kraken", &watched.url),
+        "kraken",
+        "",
+        true,
+        offline,
+        &wallet("bitcoin"),
+    );
+    assert_eq!(run.result.unwrap_err().code, "network_egress_disabled");
+    assert_eq!(watched.seen.lock().unwrap().len(), 2);
+    assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 0);
+}

@@ -6,6 +6,9 @@ use super::*;
 use assets::{Class, Scope};
 use kassiber_pyjson::BigInt;
 
+mod funding;
+pub(super) use funding::Funding;
+
 pub(super) static EXCHANGE: Descriptor = Descriptor {
     kind: "kraken",
     provider: "Kraken",
@@ -27,10 +30,20 @@ fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, Ap
     let mut pages = 0;
     let trades = paginated(client, "/0/private/TradesHistory", "trades", &mut pages)?;
     let ledgers = paginated(client, "/0/private/Ledgers", "ledger", &mut pages)?;
+    let funding = if funded(&ledgers) {
+        // Without these reads a sync still imports every row; its BTC
+        // deposits and withdrawals just carry no txid to link by.
+        funding::read(client, &mut pages).unwrap_or_else(|error| {
+            mapper.notice(funding::unread(&error).into());
+            Funding::default()
+        })
+    } else {
+        Funding::default()
+    };
     // The reference's hint for a crypto-quoted trade sends the user to the
     // generic ledger, which refuses the other asset's leg; a sync knows the
     // wallet, so it names the scope command that imports both legs.
-    normalize(&ledgers, &trades, mapper).map_err(|error| {
+    normalize(&ledgers, &trades, &funding, mapper).map_err(|error| {
         if error.hint.as_deref() != Some(CROSS_ASSET) {
             return error;
         }
@@ -52,7 +65,10 @@ const CROSS_ASSET: &str =
 /// what else a key may do.
 fn probe(client: &Client<'_>) -> Result<Option<bool>, AppError> {
     for path in ["/0/private/TradesHistory", "/0/private/Ledgers"] {
-        if !matches!(at(&post(client, path, "0")?, "result"), Py::Dict(_)) {
+        if !matches!(
+            at(&post(client, path, &[("ofs", "0")])?, "result"),
+            Py::Dict(_)
+        ) {
             return Err(AppError::new(
                 "protocol_error",
                 "Kraken response was not a JSON result object",
@@ -78,7 +94,7 @@ fn paginated(
         if *pages > MAX_PAGES {
             return Err(limit());
         }
-        let payload = post(client, path, &offset.to_string())?;
+        let payload = post(client, path, &[("ofs", &offset.to_string())])?;
         let result = at(&payload, "result");
         if !matches!(result, Py::Dict(_)) {
             return Err(AppError::new(
@@ -144,9 +160,12 @@ fn integer(value: &Py) -> Result<Option<BigInt>, AppError> {
 }
 
 /// `_kraken_private_post`: one nonce-signed form POST and its error check.
-fn post(client: &Client<'_>, path: &str, offset: &str) -> Result<Py, AppError> {
+fn post(client: &Client<'_>, path: &str, form: &[(&str, &str)]) -> Result<Py, AppError> {
     let nonce = now()?.as_nanos().to_string();
-    let body = format!("nonce={nonce}&ofs={offset}");
+    let mut body = format!("nonce={nonce}");
+    for (name, value) in form {
+        body.push_str(&format!("&{name}={}", funding::form_value(value)));
+    }
     let mut secret = base64_decode(client.secret)
         .ok_or_else(|| AppError::new("config_error", "Kraken API secret must be base64 encoded"))?;
     let digest = sha256::Hash::hash(format!("{nonce}{body}").as_bytes());
@@ -271,7 +290,12 @@ fn mapping_rows(payload: &Py, keys: &[&str]) -> Vec<(PyStr, Py)> {
 /// `normalize_kraken_records(ledger_payload, trades_payload)` for every
 /// asset: each event's assets are read first, and only an event the wallet's
 /// scope keeps is read further, in ledger order.
-pub(super) fn normalize(ledgers: &Py, trades: &Py, mapper: &mut Mapper) -> Result<(), AppError> {
+pub(super) fn normalize(
+    ledgers: &Py,
+    trades: &Py,
+    funding: &Funding,
+    mapper: &mut Mapper,
+) -> Result<(), AppError> {
     let mut trade_rows = mapping_rows(trades, &["result", "trades"]);
     if trade_rows.is_empty() {
         trade_rows = mapping_rows(trades, &["trades"]);
@@ -337,7 +361,7 @@ pub(super) fn normalize(ledgers: &Py, trades: &Py, mapper: &mut Mapper) -> Resul
             .map(|&i| leg(&rows[i].0, &rows[i].1))
             .collect::<Result<Vec<_>, _>>()?;
         match legs.as_slice() {
-            [leg] => single(leg, &by_id, mapper)?,
+            [leg] => single(leg, &by_id, funding, mapper)?,
             legs => {
                 let group: Vec<&Leg> = legs.iter().collect();
                 let refid = text(at(group[0].row, "refid"));
@@ -348,6 +372,20 @@ pub(super) fn normalize(ledgers: &Py, trades: &Py, mapper: &mut Mapper) -> Resul
         }
     }
     Ok(())
+}
+
+/// Whether the ledger has a BTC deposit or withdrawal whose `refid` the
+/// funding status could name; only then does a sync read it.
+fn funded(ledgers: &Py) -> bool {
+    let mut rows = mapping_rows(ledgers, &["result", "ledger"]);
+    if rows.is_empty() {
+        rows = mapping_rows(ledgers, &["ledger"]);
+    }
+    rows.iter().any(|(_, row)| {
+        matches!(token(row).as_str(), "deposit" | "withdrawal")
+            && truthy(at(row, "refid"))
+            && head(row).0 == "BTC"
+    })
 }
 
 /// A row of a trade that moves no amount, only a fee: a fee in a third
@@ -386,11 +424,19 @@ fn head(row: &Py) -> (String, Class) {
 }
 
 /// One ledger row that is its own event.
-fn single(leg: &Leg, by_id: &[(PyStr, Py)], mapper: &mut Mapper) -> Result<(), AppError> {
+fn single(
+    leg: &Leg,
+    by_id: &[(PyStr, Py)],
+    funding: &Funding,
+    mapper: &mut Mapper,
+) -> Result<(), AppError> {
     let bitcoin = leg.class == Class::Bitcoin;
     match leg.token() {
         "deposit" | "withdrawal" => {
-            mapper.push(movement(leg.parsed.clone(), leg.code.clone())?)
+            let txid = (leg.code == "BTC")
+                .then(|| funding.txid(leg.row, &leg.parsed.amount, &leg.parsed.fee))
+                .flatten();
+            mapper.push(movement(leg.parsed.clone(), leg.code.clone(), txid)?)
         }
         // A BTC trade row the reference reads alone, priced from its
         // `TradesHistory` row.
@@ -511,9 +557,14 @@ fn aclass(row: &Py) -> Option<Option<assets::Class>> {
     }
 }
 
-/// A deposit or withdrawal: wallet movement, unpriced.
-fn movement(parsed: Parsed, currency: String) -> Result<Event, AppError> {
+/// A deposit or withdrawal: wallet movement, unpriced. A BTC one Kraken's
+/// funding status names on chain keeps that txid in `raw_json.txid`.
+fn movement(parsed: Parsed, currency: String, txid: Option<String>) -> Result<Event, AppError> {
     let inbound = at_least_zero(&parsed.amount)?;
+    let raw = match txid {
+        Some(txid) => merged(&[], &parsed.raw, &[("txid", s(txid))]),
+        None => parsed.raw,
+    };
     emit(Entry {
         provider: "Kraken",
         external_id: parsed.external_id,
@@ -523,7 +574,7 @@ fn movement(parsed: Parsed, currency: String) -> Result<Event, AppError> {
         amount: parsed.amount,
         fee: parsed.fee,
         kind: if inbound { "deposit" } else { "withdrawal" },
-        raw: parsed.raw,
+        raw,
         description: None,
         pricing: None,
     })

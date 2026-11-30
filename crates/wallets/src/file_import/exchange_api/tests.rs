@@ -256,9 +256,12 @@ fn normalizers_match_python_reference_vectors() {
         let exchange = contract::registry::by_kind(&exchange).expect("exchange");
         let mut mapper = Mapper::new(exchange, assets::Scope::Bitcoin, "W");
         let result = match exchange.kind {
-            "kraken" => {
-                kraken::normalize(at(payload, "ledgers"), at(payload, "trades"), &mut mapper)
-            }
+            "kraken" => kraken::normalize(
+                at(payload, "ledgers"),
+                at(payload, "trades"),
+                &kraken::Funding::default(),
+                &mut mapper,
+            ),
             "coinbase" => {
                 let Py::List(accounts) = payload else {
                     panic!("accounts")

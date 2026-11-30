@@ -1457,17 +1457,35 @@ fn merge(existing: &Fields, r: &Record, fp: &str, settlement: bool) -> Result<Fi
     };
     let bark_provenance_upgrade =
         r.bark_sync && !has_bark_provenance(&raw) && has_bark_provenance(&raw_incoming);
+    // A provider row that has since learned its on-chain txid (Kraken's
+    // funding status) takes it on a re-sync; one read after the provider
+    // stopped listing it keeps the txid it has.
+    let learned = txid_learned(&raw, &raw_incoming);
     // `_may_replace_observation_payload`: a native settlement keeps full power
     // over its own evidence. A file import must never forge or overwrite a
     // Bark-synced raw payload.
-    if (!updates.is_empty() || graph_upgrade || bark_provenance_upgrade)
+    if (!updates.is_empty() || graph_upgrade || bark_provenance_upgrade || learned)
         && (settlement || !committed && (graph_upgrade || !legs(&raw) || legs(&raw_incoming)))
         && (r.bark_sync || !(bark_payload(&raw) || bark_payload(&raw_incoming)))
+        && !txid_learned(&raw_incoming, &raw)
         && incoming["raw_json"] != existing["raw_json"]
     {
         updates.insert("raw_json".into(), incoming["raw_json"].clone());
     }
     Ok(updates)
+}
+/// Whether `incoming` is the `existing` raw object plus a top-level `txid`
+/// it did not have, and nothing else changed.
+fn txid_learned(existing: &Json, incoming: &Json) -> bool {
+    let (Some(old), Some(new)) = (existing.as_object(), incoming.as_object()) else {
+        return false;
+    };
+    if old.contains_key("txid") || !new.get("txid").is_some_and(Json::is_string) {
+        return false;
+    }
+    let mut stripped = new.clone();
+    stripped.remove("txid");
+    stripped == *old
 }
 /// Re-importing a Bull row whose transaction the book holds only from an
 /// earlier Bull export (never an observation, whose quantities win) keeps the

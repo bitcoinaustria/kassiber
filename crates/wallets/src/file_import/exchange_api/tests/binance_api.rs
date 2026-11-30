@@ -516,3 +516,64 @@ fn binance_paces_withdrawal_and_convert_reads_inside_the_minute_budget() {
         }
     }
 }
+
+/// A Binance BTC transfer that moved on chain names its txid in the book's
+/// network, so custody can link it to the owner's own wallet; a transfer
+/// between Binance accounts never does, even beside a txid-shaped id.
+#[test]
+fn binance_on_chain_transfers_carry_their_txid_and_internal_ones_do_not() {
+    let out = "ab".repeat(32);
+    let back = "cd".repeat(32);
+    let fake = binance(Histories {
+        deposits: vec![
+            json!({"coin": "BTC", "network": "BTC", "status": 1, "amount": "0.02", "insertTime": T,
+                "txId": back, "transferType": 0}),
+            json!({"coin": "BTC", "network": "BTC", "status": 1, "amount": "0.01", "insertTime": T + 1,
+                "txId": "Off-chain transfer 4711", "transferType": 1}),
+        ],
+        withdrawals: vec![
+            json!({"coin": "BTC", "network": "BTC", "status": 6, "amount": "0.005", "transactionFee": "0.0001",
+                "applyTime": T + 2, "id": "w-chain", "txId": out, "transferType": 0}),
+            json!({"coin": "BTC", "network": "BTC", "status": 6, "amount": "0.004", "transactionFee": "0",
+                "applyTime": T + 3, "id": "w-internal", "txId": "ef".repeat(32), "transferType": 1}),
+        ],
+        ..Histories::default()
+    });
+    let run = sync(&fake, "bitcoin", true);
+    run.result.unwrap();
+    let rows: Vec<(String, J)> = run
+        .conn
+        .prepare(
+            "SELECT t.external_id, t.asset, t.raw_json, t.external_id_kind, w.kind, w.config_json
+             FROM transactions t JOIN wallets w ON w.id=t.wallet_id ORDER BY t.external_id",
+        )
+        .unwrap()
+        .query_map([], |r| {
+            let row = json!({"asset": r.get::<_, String>(1)?, "raw_json": r.get::<_, String>(2)?,
+                "external_id": r.get::<_, String>(0)?, "external_id_kind": r.get::<_, Option<String>>(3)?,
+                "wallet_kind": r.get::<_, String>(4)?, "config_json": r.get::<_, String>(5)?});
+            Ok((r.get(0)?, row))
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let keys: Vec<(String, Option<String>)> = rows
+        .iter()
+        .map(|(id, row)| {
+            let key = kassiber_custody::evidence::event_key(row).ok();
+            let chain = key
+                .filter(|k| k.native_namespace == "chain" && k.network == "main")
+                .map(|k| k.native_event_id);
+            (id.clone(), chain)
+        })
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            ("Off-chain transfer 4711".into(), None),
+            (out.clone(), Some(out.clone())),
+            (back.clone(), Some(back.clone())),
+            ("ef".repeat(32), None),
+        ]
+    );
+}
