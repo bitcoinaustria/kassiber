@@ -52,8 +52,6 @@ pub struct AiUi {
 
 #[derive(Default)]
 pub struct Agents {
-    /// The MCP host the setup is shown for (`model::AGENT_HOSTS`; empty is Claude Code).
-    pub host: String,
     pub draft_grant: Option<String>,
     pub draft_access: Option<String>,
     pub next_live: f64,
@@ -1684,7 +1682,7 @@ fn agents(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .collect();
         // The demo's agents read the demo's own agent settings (`crate::demo`).
         let env = crate::demo::agent_env(app).unwrap_or(&[]);
-        let host = model::agent_host(&ag.host);
+        let host = app.settings.prefs.agent_host;
         let host_key = |h: &str| match h {
             "codex" => "Codex",
             "cursor" => "Cursor",
@@ -1707,7 +1705,7 @@ fn agents(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .collect(),
             true,
             None,
-            |a, v| a.settings.agents.host = v.to_owned(),
+            |a, v| a.settings.prefs.agent_host = model::agent_host(v),
         );
         g = g.row(srow(
             app,
@@ -1715,7 +1713,12 @@ fn agents(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             t("settings:ai.agentsHostLabel"),
             desc(
                 tk,
-                t(&format!("settings:ai.agentsHost{}Hint", host_key(host))),
+                // Windows terminals open PowerShell, which the command is quoted for.
+                t(&if model::agent_host_is_command(host) && cfg!(windows) {
+                    "settings:ai.agentsHostPowerShellHint".to_owned()
+                } else {
+                    format!("settings:ai.agentsHost{}Hint", host_key(host))
+                }),
             ),
             vec![host_sel],
         ));
@@ -1734,6 +1737,11 @@ fn agents(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .py(tk.r(0.75))
                 .child(code_block(app, tk, &key, &setup, copy_label)),
         );
+        if model::agent_host_expands(host, &launcher, &args, env) {
+            g = g.row(
+                para(tk, t("settings:ai.agentsHostDollarWarning"), tk.destructive).role("alert"),
+            );
+        }
         if let Some(note) = crate::demo::agents_note(app, tk) {
             g = g.row(note);
         }

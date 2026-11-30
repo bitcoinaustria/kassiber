@@ -104,7 +104,8 @@ still lists the tools of the recorded grant but every call returns
 - the desktop app: **Settings → Assistant → External agents**, which shows
   **Allow agents**, the grant (**Read**, **Read and operate**, **Accounting
   decisions**), a **Restrict results** switch, what the selected grant allows,
-  and then the command for the current book. A first enable preselects
+  and then the setup (a command or JSON config) for the host picked under
+  **Set up in**, pinned to the current book. A first enable preselects
   **Accounting decisions** with full access; a recorded choice is kept.
   Changing the grant while agents are on applies to the next call;
 - `kassiber mcp enable [--grant read|operator|accounting_decisions]
@@ -323,7 +324,11 @@ for the chosen host, pinned to the current book, with a copy button:
 
 Every setup uses the installed terminal command, or the app's own launcher
 with `--cli`, which forwards stdio to the bundled CLI. All of them start the
-same local stdio server; hosts that only take a remote URL cannot use it. By
+same local stdio server; hosts that only take a remote URL cannot use it. On
+Windows the commands are quoted for PowerShell. Gemini CLI expands `$VAR` and
+VS Code and Cursor substitute `${...}` in their config files with no escape,
+so when a path or name contains those the desktop warns that the JSON could
+start another folder and points to the command hosts or Claude Desktop. By
 hand, use absolute paths if `kassiber` is not on the host's `PATH`. Pinning
 the project and book is recommended:
 

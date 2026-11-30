@@ -179,6 +179,9 @@ pub struct LocalPrefs {
     pub closed_bar: &'static str,
     pub dock_position: &'static str,
     pub permission_mode: &'static str,
+    /// The MCP host External agents shows the setup for (`model::AGENT_HOSTS`). Kept here, not
+    /// in `ai::Agents`, so a lock or book switch does not reset it.
+    pub agent_host: &'static str,
     pub tool_profiles: HashMap<String, String>,
     pub explorer_fallbacks_allowed: bool,
 }
@@ -199,6 +202,7 @@ impl Default for LocalPrefs {
             closed_bar: "hidden",
             dock_position: "right",
             permission_mode: "auto",
+            agent_host: model::AGENT_HOSTS[0],
             tool_profiles: HashMap::new(),
             explorer_fallbacks_allowed: true,
         }
@@ -1485,7 +1489,7 @@ pub const SCENES: &[crate::app::Scene] = &[
     // book's agent preference has agents on (`KASSIBER_AGENT_ACCESS_FILE`).
     ("settings-ai-agents", |a| open_scene(a, AI)),
     ("settings-ai-agents-vscode", |a| {
-        a.settings.agents.host = "vscode".into();
+        a.settings.prefs.agent_host = "vscode";
         open_scene(a, AI);
     }),
     // The pages' Advanced folds opened (and the book-network connection list).

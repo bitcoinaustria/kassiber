@@ -505,6 +505,8 @@
     "agentsHostGemini": "Gemini CLI",
     "agentsHostOther": "Andere (JSON)",
     "agentsHostClaudeCodeHint": "Führe das in einem Terminal aus.",
+    "agentsHostPowerShellHint": "Führe das in PowerShell aus.",
+    "agentsHostDollarWarning": "Ein Pfad oder Name enthält „$“, das dieser Host als Variable liest. Er könnte Kassiber dann mit einem anderen Ordner starten. Richte es stattdessen in Claude Code, Codex oder Claude Desktop ein oder verwende Namen und Ordner ohne „$“.",
     "agentsHostCodexHint": "Führe das in einem Terminal aus.",
     "agentsHostCursorHint": "Füge den Eintrag kassiber in ~/.cursor/mcp.json ein oder in .cursor/mcp.json eines Projekts.",
     "agentsHostClaudeDesktopHint": "Öffne Settings → Developer → Edit Config, füge den Eintrag kassiber in claude_desktop_config.json ein und starte Claude Desktop neu.",

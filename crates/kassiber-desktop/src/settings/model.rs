@@ -1168,6 +1168,57 @@ pub fn agent_host_setup(
     args: &[String],
     env: &[(String, String)],
 ) -> String {
+    agent_host_setup_for(host, launcher, args, env, cfg!(windows))
+}
+
+/// PowerShell quoting (what a Windows terminal opens): single quotes, which keep `$` and
+/// backslashes literal, with every single-quote character PowerShell accepts doubled.
+fn powershell_quote(v: &str) -> String {
+    if !v.is_empty()
+        && v.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_./:=%+-\\".contains(c))
+    {
+        return v.to_owned();
+    }
+    let mut out = String::from("'");
+    for c in v.chars() {
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            out.push(c);
+        }
+        out.push(c);
+    }
+    out.push('\'');
+    out
+}
+
+/// Whether a JSON host would read part of the setup as a variable and change it: Gemini CLI
+/// expands `$VAR` and `${VAR}`, VS Code and Cursor substitute `${...}`, and none of them has an
+/// escape. The commands quote `$` literally; Claude Desktop and generic JSON take values as is.
+pub fn agent_host_expands(
+    host: &str,
+    launcher: &[String],
+    args: &[String],
+    env: &[(String, String)],
+) -> bool {
+    let needle = match agent_host(host) {
+        "gemini" => "$",
+        "vscode" | "cursor" => "${",
+        _ => return false,
+    };
+    launcher
+        .iter()
+        .chain(args)
+        .chain(env.iter().flat_map(|(k, v)| [k, v]))
+        .any(|v| v.contains(needle))
+}
+
+fn agent_host_setup_for(
+    host: &str,
+    launcher: &[String],
+    args: &[String],
+    env: &[(String, String)],
+    windows: bool,
+) -> String {
     let (cmd, rest) = launcher
         .split_first()
         .map(|(c, r)| (c.clone(), r.to_vec()))
@@ -1184,7 +1235,13 @@ pub fn agent_host_setup(
         parts.extend(args.iter().cloned());
         parts
             .iter()
-            .map(|s| shell_quote(s))
+            .map(|s| {
+                if windows {
+                    powershell_quote(s)
+                } else {
+                    shell_quote(s)
+                }
+            })
             .collect::<Vec<_>>()
             .join(" ")
     };
@@ -1535,5 +1592,44 @@ mod tests {
         );
         let v: Value = serde_json::from_str(&out).unwrap();
         assert_eq!(v["mcpServers"]["kassiber"]["args"][1], long[1].as_str());
+    }
+
+    #[test]
+    fn agent_commands_on_windows_quote_for_powershell() {
+        let launcher = [r"C:\Program Files\Kassiber\kassiber.exe".to_owned()];
+        let args = ["--data-root", r"C:\Users\O'Brien\$Books", "mcp", "serve"].map(String::from);
+        assert_eq!(
+            agent_host_setup_for("codex", &launcher, &args, &[], true),
+            r"codex mcp add kassiber -- 'C:\Program Files\Kassiber\kassiber.exe' --data-root 'C:\Users\O''Brien\$Books' mcp serve"
+        );
+        assert_eq!(powershell_quote("a\u{2019}b"), "'a\u{2019}\u{2019}b'");
+        assert_eq!(powershell_quote("@x"), "'@x'");
+        assert_eq!(powershell_quote(""), "''");
+        // POSIX elsewhere.
+        assert!(
+            agent_host_setup_for("codex", &launcher, &args, &[], false)
+                .contains(r"'C:\Users\O'\''Brien\$Books'")
+        );
+    }
+
+    #[test]
+    fn variable_expanding_hosts_are_flagged() {
+        let k = ["kassiber".to_owned()];
+        let plain = ["--data-root", "/d"].map(String::from);
+        let dollar = ["--data-root", "/books/$USER"].map(String::from);
+        let braces = ["--data-root", "/b/${workspaceFolder}"].map(String::from);
+        for host in AGENT_HOSTS {
+            assert!(!agent_host_expands(host, &k, &plain, &[]), "{host}");
+        }
+        assert!(agent_host_expands("gemini", &k, &dollar, &[]));
+        assert!(!agent_host_expands("vscode", &k, &dollar, &[]));
+        for host in ["gemini", "vscode", "cursor"] {
+            assert!(agent_host_expands(host, &k, &braces, &[]), "{host}");
+        }
+        for host in ["claude_code", "codex", "claude_desktop", "other"] {
+            assert!(!agent_host_expands(host, &k, &braces, &[]), "{host}");
+        }
+        let env = [("K".to_owned(), "/x/$HOME".to_owned())];
+        assert!(agent_host_expands("gemini", &k, &plain, &env));
     }
 }
