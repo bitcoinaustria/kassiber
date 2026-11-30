@@ -270,13 +270,20 @@ pub(crate) fn import_file(
     Ok(outcome)
 }
 
-/// `{"wallet": label, "status": "synced", **outcome}`.
+/// `{"wallet": label, "status": "synced", **outcome}`. An exchange file sent
+/// to the wallet holding the account keeps the synced wallet's label: the
+/// outcome names that other wallet in `merged_into`.
 pub(crate) fn synced(label: &Value, outcome: Value) -> Value {
     let mut result = dict([("wallet", label.clone()), ("status", s("synced"))]);
+    let merged = get(&outcome, "merged_into").is_some();
     if let Value::Dict(pairs) = outcome {
         for (key, value) in pairs {
             if let Key::Str(name) = &key {
-                set(&mut result, &py_str(&Value::Str(name.clone())), value);
+                let name = py_str(&Value::Str(name.clone()));
+                if merged && name == "wallet" {
+                    continue;
+                }
+                set(&mut result, &name, value);
             }
         }
     }
@@ -369,6 +376,15 @@ mod tests {
         assert_eq!(
             kassiber_pyjson::dumps(&result, &Default::default()).unwrap(),
             r#"{"wallet": "Inner", "status": "x", "source": "file:csv", "imported": 2}"#
+        );
+        // An exchange file sent to the wallet holding the account stays the synced wallet's.
+        let merged = synced(
+            &s("Outer"),
+            py(r#"{"wallet": "Home", "imported": 1, "merged_into": {"wallet": "Home"}}"#),
+        );
+        assert_eq!(
+            kassiber_pyjson::dumps(&merged, &Default::default()).unwrap(),
+            r#"{"wallet": "Outer", "status": "synced", "imported": 1, "merged_into": {"wallet": "Home"}}"#
         );
         let bare = synced(&s("Outer"), py(r#"{"imported": 0}"#));
         assert_eq!(

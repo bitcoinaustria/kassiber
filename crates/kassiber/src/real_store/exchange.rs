@@ -544,8 +544,19 @@ impl RealBook {
         );
         // `exchange_import` stores the outcome's counts on the wallet; what
         // the card shows besides them stays in this open book's memory, for
-        // that stored sync only (`last_sync`).
-        let at = stored_sync(self.conn()?, &target.id)?
+        // that stored sync only (`last_sync`). A sync sent to the wallet
+        // holding the account stored them there.
+        let synced = result
+            .as_ref()
+            .ok()
+            .and_then(|payload| get(payload, "merged_into"))
+            .and_then(|merged| get(merged, "wallet_id"))
+            .and_then(|id| match id {
+                Value::Str(id) => id.as_str().map(str::to_owned),
+                _ => None,
+            })
+            .unwrap_or_else(|| target.id.clone());
+        let at = stored_sync(self.conn()?, &synced)?
             .and_then(|record| get(&record, "at").cloned())
             .unwrap_or(Value::Null);
         let mut extras = vec![("at", at)];
@@ -559,7 +570,7 @@ impl RealBook {
             }
             Err(error) => extras.push(("error", kept_error(error))),
         }
-        self.exchange_syncs.insert(target.id.clone(), dict(extras));
+        self.exchange_syncs.insert(synced, dict(extras));
         result
     }
 }

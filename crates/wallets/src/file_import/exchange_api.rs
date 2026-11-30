@@ -27,6 +27,9 @@ pub mod desktop;
 mod kraken;
 use contract::Mapper;
 use contract::{Balance, Descriptor, Event, Kind};
+/// The registry exchange an import's rows come from ([`account`]).
+#[derive(Clone, Copy)]
+pub(super) struct Exchange(&'static Descriptor);
 #[cfg(test)]
 mod tests;
 
@@ -212,11 +215,12 @@ pub fn execute_recording(
         profile,
         &wallet,
         &normalized,
+        Some(scope),
     )
     .and_then(|merge| match merge {
         Some(merge) => {
             guard_api_wallet(conn, exchange, &merge.wallet.id)?;
-            move_backend(conn, &wallet.id, &merge.wallet.id, &lossy(&name))?;
+            move_backend(conn, exchange, &wallet.id, &merge.wallet.id, &lossy(&name))?;
             Ok(Some(merge))
         }
         None => Ok(None),
@@ -471,6 +475,7 @@ pub(super) fn guard_sources(
 /// rows do not count. None when the named wallet holds at least as many of
 /// the rows as any other. Two wallets with different asset scopes cannot be
 /// merged this way: the rows were read for the named wallet's scope.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn account_wallet(
     format: Format,
     api_source: Option<&str>,
@@ -478,54 +483,18 @@ pub(super) fn account_wallet(
     profile: &str,
     wallet: &crate::Wallet,
     records: &[Record],
+    // The scope the rows were read for; None reads the named wallet's.
+    scope: Option<assets::Scope>,
 ) -> Result<Option<Merge>, AppError> {
-    let exchange = match api_source {
-        Some(source) => source
-            .split_once(':')
-            .and_then(|(kind, _)| contract::registry::by_kind(kind)),
-        None => contract::registry::by_format(format)
-            .map(|(exchange, _)| exchange)
-            .or_else(|| {
-                (format == Format::Binance)
-                    .then(|| contract::registry::by_kind("binance"))
-                    .flatten()
-            }),
-    };
-    let Some(exchange) = exchange else {
+    let Some(account) = account(format, api_source) else {
         return Ok(None);
     };
-    let mut holders = conn
-        .prepare(
-            "SELECT DISTINCT t.wallet_id FROM transactions t JOIN wallets w ON w.id=t.wallet_id \
-             WHERE t.profile_id=?1 AND t.external_id=?2 AND t.direction=?3 AND t.asset=?4 \
-             AND COALESCE(t.excluded,0)=0 \
-             AND (t.wallet_id=?5 OR lower(trim(w.kind))=?6 OR t.counterparty=?7)",
-        )
-        .map_err(database_error)?;
+    let exchange = account.0;
     // Rows per wallet holding them, and rows the named wallet holds as well.
     let mut held: BTreeMap<String, i64> = BTreeMap::new();
     let mut shared: BTreeMap<String, i64> = BTreeMap::new();
     for record in records {
-        let external = string(&record.fields, "external_id");
-        if external.is_empty() {
-            continue;
-        }
-        let wallets = holders
-            .query_map(
-                kassiber_store::rusqlite::params![
-                    profile,
-                    external,
-                    string(&record.fields, "direction"),
-                    string(&record.fields, "asset"),
-                    wallet.id,
-                    exchange.kind,
-                    exchange.provider
-                ],
-                |r| r.get::<_, String>(0),
-            )
-            .map_err(database_error)?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(database_error)?;
+        let wallets = holding(conn, profile, account, &wallet.id, record)?;
         let here = wallets.contains(&wallet.id);
         for id in wallets {
             if here && id != wallet.id {
@@ -547,7 +516,11 @@ pub(super) fn account_wallet(
         return Ok(None);
     }
     let target = crate::resolve(conn, profile, &home)?;
-    if assets::Scope::of_wallet(conn, &home)? != assets::Scope::of_wallet(conn, &wallet.id)? {
+    let read_for = match scope {
+        Some(scope) => scope,
+        None => assets::Scope::of_wallet(conn, &wallet.id)?,
+    };
+    if assets::Scope::of_wallet(conn, &home)? != read_for {
         return Err(AppError::new(
             "conflict",
             format!(
@@ -570,6 +543,75 @@ pub(super) fn account_wallet(
         from: wallet.label.clone(),
         wallet: target,
     }))
+}
+
+/// The registry exchange an import's rows come from: the API sync's kind, or
+/// the file format's exchange (Binance's supplemental CSV included).
+pub(super) fn account(format: Format, api_source: Option<&str>) -> Option<Exchange> {
+    let exchange = match api_source {
+        Some(source) => source
+            .split_once(':')
+            .and_then(|(kind, _)| contract::registry::by_kind(kind)),
+        None => contract::registry::by_format(format)
+            .map(|(exchange, _)| exchange)
+            .or_else(|| {
+                (format == Format::Binance)
+                    .then(|| contract::registry::by_kind("binance"))
+                    .flatten()
+            }),
+    };
+    exchange.map(Exchange)
+}
+
+/// A chain transaction hash (bitcoin, or `0x`-prefixed EVM). Some exchanges
+/// store a deposit's or withdrawal's hash as its id; one batched transaction
+/// can pay several accounts, so a hash never identifies the account.
+fn chain_hash(id: &str) -> bool {
+    let hex = id.strip_prefix("0x").unwrap_or(id);
+    hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// The wallets holding `record` as one of the exchange account's rows: the
+/// same provider id, direction and asset, in `wallet`, in a wallet of the
+/// exchange's kind, or on a row naming the exchange. Excluded rows and chain
+/// hashes do not count. Ordered by wallet id.
+pub(super) fn holding(
+    conn: &Connection,
+    profile: &str,
+    Exchange(exchange): Exchange,
+    wallet: &str,
+    record: &Record,
+) -> Result<Vec<String>, AppError> {
+    let external = string(&record.fields, "external_id");
+    if external.is_empty() || chain_hash(&external) {
+        return Ok(vec![]);
+    }
+    let mut holders = conn
+        .prepare_cached(
+            "SELECT DISTINCT t.wallet_id FROM transactions t JOIN wallets w ON w.id=t.wallet_id \
+             WHERE t.profile_id=?1 AND t.external_id=?2 AND t.direction=?3 AND t.asset=?4 \
+             AND COALESCE(t.excluded,0)=0 \
+             AND (t.wallet_id=?5 OR lower(trim(w.kind))=?6 OR t.counterparty=?7) \
+             ORDER BY t.wallet_id",
+        )
+        .map_err(database_error)?;
+    let wallets = holders
+        .query_map(
+            kassiber_store::rusqlite::params![
+                profile,
+                external,
+                string(&record.fields, "direction"),
+                string(&record.fields, "asset"),
+                wallet,
+                exchange.kind,
+                exchange.provider
+            ],
+            |r| r.get::<_, String>(0),
+        )
+        .map_err(database_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(database_error);
+    wallets
 }
 
 /// An import sent to the wallet that holds the account ([`account_wallet`]).
@@ -600,8 +642,22 @@ impl Merge {
 /// A sync sent to the wallet holding the account also gives that wallet the
 /// key when it has none (as attaching a key to an exchange's file wallet
 /// does), so it shows as a live, hybrid source; the named wallet keeps the
-/// key only while it still holds transactions of its own.
-fn move_backend(conn: &Connection, from: &str, to: &str, backend: &str) -> Result<(), AppError> {
+/// key only while it still holds transactions of its own. Only a wallet of
+/// the exchange's kind can sync with the key: another wallet holding the
+/// account's rows (a generic file wallet) gets the rows but not the key.
+fn move_backend(
+    conn: &Connection,
+    exchange: &Descriptor,
+    from: &str,
+    to: &str,
+    backend: &str,
+) -> Result<(), AppError> {
+    let kind: String = conn
+        .query_row("SELECT kind FROM wallets WHERE id=?", [to], |r| r.get(0))
+        .map_err(database_error)?;
+    if !kind.trim().eq_ignore_ascii_case(exchange.kind) {
+        return Ok(());
+    }
     let config = |id: &str| -> Result<Json, AppError> {
         let raw: Option<String> = conn
             .query_row("SELECT config_json FROM wallets WHERE id=?", [id], |r| {
@@ -634,8 +690,10 @@ fn move_backend(conn: &Connection, from: &str, to: &str, backend: &str) -> Resul
             |r| r.get(0),
         )
         .map_err(database_error)?;
-    if left == 0 {
-        let mut named = config(from)?;
+    let mut named = config(from)?;
+    // The named wallet's own backend, not another one a CLI run named.
+    let same = named.get("backend").and_then(Json::as_str) == Some(backend);
+    if left == 0 && same {
         if let Some(map) = named.as_object_mut() {
             map.remove("backend");
         }
