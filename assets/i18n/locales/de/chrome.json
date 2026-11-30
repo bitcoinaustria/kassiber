@@ -123,7 +123,7 @@
     },
     "wallets": {
       "label": "Wallets durchsuchen",
-      "placeholder": "Wallets, Importe, Backends suchen…"
+      "placeholder": "Wallets, Börsen, Nodes, Dateien suchen…"
     },
     "booksOverview": {
       "title": "Bücher-Set-Übersicht",

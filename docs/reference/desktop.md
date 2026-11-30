@@ -402,7 +402,7 @@ manual/AI-consented Coinjoin links, can show the spent and received legs; the
 desktop preloads both safe graph payloads once the route is known so switching
 between legs is UI-only when the daemon data is already available.
 
-The Connections detail page for a wallet is the wallet's own record, not a
+The Wallets & sources detail page for a wallet is the wallet's own record, not a
 scoped Overview. Under the header row (refresh and edit/rescan/remove), one
 panel holds its balance, a short fact list (UTXOs, transactions with their
 date span, last sync and backend) and its monthly booked balance from
@@ -1043,13 +1043,13 @@ for a failed sync, `idle` otherwise). Write: `ui.sources.attest_coverage`
 (`wallet`, `kind`, `date`, `note`, or `clear`) and `wallets attest-coverage`,
 behind the assistant's consent gate like every mutating tool.
 
-### Connections list
+### Wallets & sources list
 
 The Coverage column replaces "Last activity", and the metric that counted
 wallets with any transaction as "Up to date" now counts current sources.
 
 ```
- Connections                                           [ + Add connection ]
+ Wallets & sources                                     [ + Add wallet ]    
  ┌───────────────┬───────────────┬────────────────┐
  │ Total balance │ Current       │ Needs action   │
  │ 1.2345 BTC    │ 4 of 6        │ 2              │

@@ -1139,6 +1139,22 @@ mod tests {
     }
 
     #[test]
+    fn the_wallets_page_answers_to_its_old_and_new_names() {
+        for lang in [Lang::En, Lang::De] {
+            set_lang(lang);
+            let f = page_fields(
+                "/connections",
+                &t("nav:book.wallets"),
+                page_subtitle("/connections").as_deref(),
+            );
+            for q in ["wallets", "open wallets", "sources", "exchange"] {
+                assert!(best_score(&f, &terms(q)) > 0, "{lang:?} {q}");
+            }
+        }
+        set_lang(Lang::En);
+    }
+
+    #[test]
     fn wallet_phrases_cover_kind_status_and_network() {
         set_lang(Lang::En);
         let c = crate::model::Connection {
