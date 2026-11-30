@@ -792,21 +792,6 @@ impl Transport {
         }
     }
 
-    fn should_update_timeout(cached: Option<Duration>, desired: Duration) -> bool {
-        match cached {
-            None => true,
-            Some(prev) if prev == desired => false,
-            Some(prev) => {
-                // Avoid per-read setsockopt storms when a monotonic deadline
-                // ticks down by microseconds, while still keeping the socket
-                // timeout tightly bounded to the deadline.
-                desired < Duration::from_millis(500)
-                    || desired > prev
-                    || prev.saturating_sub(desired) >= Duration::from_millis(250)
-            }
-        }
-    }
-
     fn prepare_read(&mut self) -> io::Result<()> {
         if !self.in_operation {
             self.route.check().map_err(io::Error::other)?;
@@ -814,7 +799,7 @@ impl Transport {
             return Err(io::Error::other(Error::ConsentRevoked));
         }
         let timeout = self.timeout()?;
-        if Self::should_update_timeout(self.read_timeout, timeout) {
+        if self.read_timeout != Some(timeout) {
             self.stream.set_read_timeout(Some(timeout))?;
             self.read_timeout = Some(timeout);
         }
@@ -825,7 +810,7 @@ impl Transport {
         // Every physical write checks current policy, even within a TLS read.
         self.route.check().map_err(io::Error::other)?;
         let timeout = self.timeout()?;
-        if Self::should_update_timeout(self.write_timeout, timeout) {
+        if self.write_timeout != Some(timeout) {
             self.stream.set_write_timeout(Some(timeout))?;
             self.write_timeout = Some(timeout);
         }

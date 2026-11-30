@@ -121,7 +121,7 @@ impl HttpClient {
         }
     }
     /// Reuse a caller-scoped keep-alive pool across phases of the same wallet
-    /// fetch action. Never share across wallets, books, or consents.
+    /// fetch action. Both phase grants use the same underlying transport consent.
     pub fn with_pool(mut self, pool: Arc<HttpPool>) -> Self {
         self.pool = pool;
         self
@@ -336,6 +336,20 @@ impl HttpClient {
             )
             .map_err(|e| refusal.take().unwrap_or_else(|| e.app_error()))
     }
+    fn request_limiter(&self, url: &str) -> Result<Arc<Limiter>> {
+        if let Some(limiter) = &self.limiter {
+            let backend = self.backend.url.trim_end_matches('/');
+            if url == self.backend.url
+                || url
+                    .strip_prefix(backend)
+                    .is_some_and(|path| path.starts_with('/'))
+            {
+                return Ok(limiter.clone());
+            }
+        }
+        host_limiter(url)
+    }
+
     pub(crate) fn retry(
         &self,
         url: &str,
@@ -363,10 +377,7 @@ impl HttpClient {
         self.gate
             .authorize(self.backend.request.clone(), consent.cloned())
             .map_err(|e| e.app_error())?;
-        let limiter = match &self.limiter {
-            Some(cached) if url.starts_with(&self.backend.url) => cached.clone(),
-            _ => host_limiter(url)?,
-        };
+        let limiter = self.request_limiter(url)?;
         let mut cumulative = Duration::ZERO;
         for attempt in 0..3 {
             check()?;
@@ -872,6 +883,25 @@ mod exchange_tests {
         // Unchanged bodies keep their bytes; a short credential leaves the code.
         let plain = r#"{"error":"denied","code":123}"#;
         assert_eq!(scrub(plain), plain);
+    }
+
+    #[test]
+    fn limiter_cache_respects_host_boundaries() {
+        let config = json!({"name":"fixture","url":"https://node.example"});
+        let gate = Gate::new(
+            || kassiber_net::Offline::Offline,
+            kassiber_net::Ledger::default(),
+        );
+        let client = HttpClient::new(Backend::new(&config, false).unwrap(), gate, "test");
+        let base = client.request_limiter("https://node.example").unwrap();
+        let child = client
+            .request_limiter("https://node.example/wallet/path")
+            .unwrap();
+        let other = client
+            .request_limiter("https://node.example.org/wallet/path")
+            .unwrap();
+        assert!(Arc::ptr_eq(&base, &child));
+        assert!(!Arc::ptr_eq(&base, &other));
     }
 
     /// One exchange read carrying `KEY` and `SIGNATURE` headers from a

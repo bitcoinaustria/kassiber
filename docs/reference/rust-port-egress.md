@@ -544,6 +544,11 @@ IDs. Core/Electrum methods that sign, spend or broadcast are not exposed.
 | Backend certificate fetch / trust (`kassiber_chain::certificates`) | `CertificateConsent::explicit(<backend>)` at the CLI command or one desktop request; the grant names one saved backend | `refusals_before_any_connection`, `fetch_refuses_plaintext_offline_and_missing_consent_before_any_attempt`; end to end `cli_shows_the_fingerprint_then_pins_only_the_confirmed_certificate`, `daemon_fetch_and_trust_and_a_changed_certificate_is_never_repinned_alone`, `offline_mode_refuses_the_fetch_before_any_connection` (reads, status and settings listings make no connection) |
 | Core detection candidates | explicit detect action, local candidates only | same grant test; `detect_candidates_ignore_remote_configuration_and_refs_exclude_secrets`; hybrid detection fixture |
 
+If an Electrum batch exceeds the reply size limit, the client discards the
+connection, rechecks authority, repeats the version handshake on a fresh
+connection to the same backend and retries the reads in two smaller batches.
+A single oversized reply ends the request.
+
 The hybrid offline regression supplies a configured local Core candidate and
 both HTTP and Electrum loopback fakes. All five native probe kinds refuse or
 return an empty discovery result with no fake-server hits. Unrepresentable

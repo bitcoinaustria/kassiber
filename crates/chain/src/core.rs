@@ -79,10 +79,7 @@ impl CoreClient {
         deadline: Instant,
         check: &dyn Fn() -> Result<()>,
     ) -> Result<Value> {
-        if watch_only_admin(method, params)? {
-            return self.request(method, params, wallet, consent, deadline, check);
-        }
-        if ![
+        let replay_safe = [
             "getblockchaininfo",
             "getnetworkinfo",
             "listwallets",
@@ -101,27 +98,14 @@ impl CoreClient {
             "listunspent",
             "getwalletinfo",
             "gettxout",
-            "scantxoutset",
         ]
-        .contains(&method)
-        {
+        .contains(&method);
+        if !replay_safe && method != "scantxoutset" && !watch_only_admin(method, params)? {
             return Err(AppError::new(
                 "validation",
                 "Unsupported watch-only Bitcoin Core RPC method",
             ));
         }
-        self.request(method, params, wallet, consent, deadline, check)
-    }
-
-    fn request(
-        &self,
-        method: &str,
-        params: Option<&Value>,
-        wallet: Option<&str>,
-        consent: Option<&Consent>,
-        deadline: Instant,
-        check: &dyn Fn() -> Result<()>,
-    ) -> Result<Value> {
         let backend = &self.http.backend;
         check()?;
         // Gate first: missing/offline consent cannot even cause credential reads.
@@ -153,10 +137,7 @@ impl CoreClient {
                     .and_then(|r| r.header("Authorization", &auth))
                     .map(|r| {
                         let request = r.body(payload_bytes.clone());
-                        if method.starts_with("get")
-                            || method.starts_with("list")
-                            || method == "decoderawtransaction"
-                        {
+                        if replay_safe {
                             request.retry_read_only_rpc()
                         } else {
                             request

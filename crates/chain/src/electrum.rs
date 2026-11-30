@@ -123,13 +123,9 @@ impl ElectrumClient {
         results: &mut Vec<Value>,
     ) -> Result<()> {
         check()?;
-        match self.batch_chunk(requests, deadline) {
-            Ok(values) => results.extend(values),
-            Err(error)
-                if requests.len() > 1
-                    && error.code == "protocol_error"
-                    && error.message == "Electrum response exceeds size limit" =>
-            {
+        match self.batch_chunk(requests, deadline)? {
+            Some(values) => results.extend(values),
+            None if requests.len() > 1 => {
                 // A size refusal leaves unread replies on the socket.
                 check()?;
                 *self = Self::connect_checked(
@@ -143,15 +139,21 @@ impl ElectrumClient {
                 self.batch_bounded(left, deadline, check, results)?;
                 self.batch_bounded(right, deadline, check, results)?;
             }
-            Err(error) => return Err(error),
+            None => {
+                return Err(AppError::new(
+                    "protocol_error",
+                    "Electrum response exceeds size limit",
+                ))
+            }
         }
         Ok(())
     }
+    /// A reply over the response budget must be retried in smaller batches.
     fn batch_chunk(
         &mut self,
         requests: &[(String, Value)],
         deadline: Instant,
-    ) -> Result<Vec<Value>> {
+    ) -> Result<Option<Vec<Value>>> {
         remaining(deadline)?;
         self.reader.get_mut().set_deadline(Some(deadline));
         let mut pending = BTreeMap::new();
@@ -204,10 +206,7 @@ impl ElectrumClient {
                 .map_err(io_error)?;
             consumed += count;
             if consumed > RESPONSE_LIMIT {
-                return Err(AppError::new(
-                    "protocol_error",
-                    "Electrum response exceeds size limit",
-                ));
+                return Ok(None);
             }
             if count == 0 {
                 return Err(app(format!(
@@ -253,7 +252,7 @@ impl ElectrumClient {
                 .and_then(|obj| obj.remove("result"))
                 .unwrap_or(Value::Null);
         }
-        Ok(results)
+        Ok(Some(results))
     }
     fn format_error(&self) -> AppError {
         app(format!("Backend '{}' did not respond with Electrum-format JSON",self.backend.name))
