@@ -62,9 +62,11 @@ impl Funding {
 }
 
 /// Both status reads. Any failure (a key without the permission, an answer
-/// Kassiber does not read) fails the whole enrichment, never the sync.
+/// Kassiber does not read, more than `MAX_ROWS` entries) fails the whole
+/// enrichment, never the sync.
 pub(super) fn read(client: &Client<'_>, pages: &mut usize) -> Result<Funding, AppError> {
     let mut funding = Funding::default();
+    let mut rows = 0usize;
     for (path, inbound, form) in READS {
         let mut cursor: Option<String> = None;
         loop {
@@ -79,6 +81,10 @@ pub(super) fn read(client: &Client<'_>, pages: &mut usize) -> Result<Funding, Ap
             }
             let payload = post(client, path, &fields)?;
             let (entries, next) = page(at(&payload, "result"), inbound)?;
+            rows += entries.len();
+            if rows > MAX_ROWS {
+                return Err(limit());
+            }
             for item in entries {
                 if let Some((refid, entry)) = onchain(item, inbound) {
                     funding.0.entry(refid).or_default().push(entry);

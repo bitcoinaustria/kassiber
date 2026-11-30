@@ -1079,3 +1079,31 @@ fn kraken_funding_status_is_read_only_inside_the_consented_sync() {
     assert_eq!(watched.seen.lock().unwrap().len(), 2);
     assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 0);
 }
+
+#[test]
+fn kraken_funding_status_stops_at_the_row_cap_and_keeps_the_sync() {
+    // More entries than one command reads (`MAX_ROWS`): the status read
+    // fails closed like every other reader, and the sync still imports
+    // every ledger row, without a txid and with the note.
+    let oversized = J::Array(vec![json!(0); super::super::MAX_ROWS + 1]);
+    let fake = funded_kraken(Some((oversized, vec![])));
+    let run = sync(&fake, "bitcoin");
+    let result = run.result.unwrap();
+    assert_eq!(at(&result, "imported"), &Py::from(4), "{result:?}");
+    assert_eq!(
+        requests(&fake),
+        [
+            "/0/private/TradesHistory ofs=0",
+            "/0/private/Ledgers ofs=0",
+            "/0/private/WithdrawStatus asset=XBT",
+        ]
+    );
+    for id in ["kraken:LW1", "kraken:LD1"] {
+        assert_eq!(txid(&run.conn, id), None);
+    }
+    let note = dumped(at(&result, "assets"));
+    assert!(
+        note.contains("could not read Kraken's deposit and withdrawal status"),
+        "{note}"
+    );
+}
