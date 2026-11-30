@@ -1172,6 +1172,7 @@ fn refresh_button(tk: &Tk, refreshing: bool) -> El {
         tk,
         row().key("pm-refresh").size(tk.r(2.0), tk.r(2.0)).center(),
         Variant::Ghost,
+        tk.r(2.0),
     )
     .role("button")
     .label(label.clone())

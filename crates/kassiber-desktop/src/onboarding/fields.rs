@@ -745,6 +745,7 @@ pub fn step_actions(
                     .gap(tk.r(0.5))
                     .center(),
                 Variant::Ghost,
+                tk.r(2.25),
             )
             .role("button")
             .label(back_label.clone())
@@ -769,6 +770,7 @@ pub fn step_actions(
             .gap(tk.r(0.5))
             .center(),
         Variant::Default,
+        tk.r(2.25),
     )
     .role("button")
     .label(text_label.clone())
@@ -916,25 +918,13 @@ pub fn error_banner(tk: &Tk, msg: &str) -> El {
         )
 }
 
-/// A small icon + text note (`flex items-start gap-2 text-xs leading-5 text-ink-3`).
+/// A small icon + text note in `text-ink-3` (`crate::ui::icon_note`).
 pub fn note(tk: &Tk, glyph: &'static rune::Icon, s: &str) -> El {
     let c = ink(tk).ink3;
-    row()
-        .w_full()
-        .gap(tk.r(0.5))
-        .items_start()
-        .child(ic(glyph, tk.r(0.875), c).mt(tk.r(0.125)))
-        .child(
-            text(s.to_owned())
-                .font(tk.txs(400.0).lh(tk.r(1.25)))
-                .color(c)
-                .wrap()
-                .grow(1.0)
-                .min_w(0.0),
-        )
+    crate::ui::icon_note(tk, glyph, c, c, s)
 }
 
-/// `Button size="lg"` (h-10, px-6 / px-4 with an icon).
+/// `Button size="lg"`: `crate::ui::button` at `Size::Lg`, with an optional trailing glyph.
 pub fn button_lg(
     tk: &Tk,
     key: &str,
@@ -944,40 +934,19 @@ pub fn button_lg(
     trailing: Option<&'static rune::Icon>,
     enabled: bool,
 ) -> El {
-    let fg = if variant == Variant::Default {
-        tk.primary_fg
-    } else {
-        tk.fg
-    };
-    let mut b = button_surface(
-        tk,
-        row()
-            .key(key.to_owned())
-            .h(tk.r(2.5))
-            .px(if glyph.is_some() {
-                tk.r(1.0)
-            } else {
-                tk.r(1.5)
-            })
-            .gap(tk.r(0.5))
-            .center(),
-        variant,
-    )
-    .role("button")
-    .label(label_text.to_owned())
-    .focusable(enabled)
-    .disabled(!enabled);
-    if !enabled {
-        b = b.opacity(0.5);
+    match trailing {
+        Some(g) => crate::ui::button::button_trailing(
+            tk,
+            key,
+            variant,
+            Size::Lg,
+            glyph,
+            label_text,
+            g,
+            enabled,
+        ),
+        None => crate::ui::button::button(tk, key, variant, Size::Lg, glyph, label_text, enabled),
     }
-    if let Some(g) = glyph {
-        b = b.child(ic(g, tk.r(1.0), fg));
-    }
-    b = b.child(text(label_text.to_owned()).font(tk.tsm(500.0)).color(fg));
-    if let Some(g) = trailing {
-        b = b.child(ic(g, tk.r(1.0), fg));
-    }
-    b
 }
 
 /// A plain shadcn button (re-export for the views).

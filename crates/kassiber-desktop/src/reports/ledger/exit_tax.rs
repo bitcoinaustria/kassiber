@@ -790,6 +790,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             .gap(tk.r(0.5))
             .center_y(),
         Variant::Outline,
+        tk.r(2.0),
     )
     .role("button")
     .label(format_display(&resolved, lang()))
@@ -1466,6 +1467,7 @@ fn handoff(app: &App, tk: &Tk, ui: &ExitUi, incomplete: bool) -> El {
                 .gap(tk.r(0.5))
                 .center(),
             variant,
+            tk.r(2.25),
         )
         .role("button")
         .label(label.to_owned())

@@ -6,14 +6,14 @@ use rune::{El, FileDialogOptions, TextEdit, Tx, col, row, text};
 use serde_json::{Value, json};
 
 use super::controls::{
-    Btn, PressIf, amber, btn, desc, emerald, error_line, group, input, opt, select, srow, srow_a,
-    switch,
+    Btn, PressIf, amber, btn, desc, emerald, group, input, opt, select, srow, srow_a, switch,
 };
 use super::model;
 use super::send;
 use crate::app::{App, Reply, ToastTone};
 use crate::i18n::{t, tc, tr};
 use crate::theme::Tk;
+use crate::ui::error_line;
 
 #[derive(Default)]
 pub struct Market {

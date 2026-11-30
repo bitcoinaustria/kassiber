@@ -9,7 +9,7 @@ use crate::app::App;
 use crate::i18n::t;
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant, button_surface, field, form_kit};
+use crate::txdetail::widgets::{Size, Variant, field, form_kit};
 use crate::ui::ic;
 
 /// One option of a `select`.
@@ -478,41 +478,20 @@ fn select_menu(
     );
 }
 
-/// The ghost copy button (`size="icon-sm"`, Copy → Check for 1.5 s).
+/// The ghost copy button (`size="icon-sm"`): `crate::ui::copy_button` keeping its check in
+/// `settings.copied`.
 pub fn copy_button(app: &App, tk: &Tk, key: &str, value: String, label: String) -> El {
-    let copied = app
-        .settings
-        .copied
-        .as_ref()
-        .is_some_and(|(k, until)| k == key && *until > app.clock);
     let k = key.to_owned();
-    let glyph = if copied {
-        ic(
-            &I::CHECK,
-            tk.r(0.875),
-            crate::settings::controls::emerald(tk),
-        )
-    } else {
-        ic(&I::COPY, tk.r(0.875), tk.fg)
-    };
-    button_surface(
+    crate::ui::copy_button(
         tk,
-        row()
-            .key(key.to_owned())
-            .size(tk.r(2.0), tk.r(2.0))
-            .center(),
+        key,
         Variant::Ghost,
+        tk.r(2.0),
+        label,
+        crate::ui::copied(&app.settings.copied, key, app.clock),
+        value,
+        move |a, until| a.settings.copied = Some((k.clone(), until)),
     )
-    .role("button")
-    .label(label)
-    .focusable(true)
-    .on_press_tx(move |a: &mut App, tx: &mut rune::Tx| {
-        // "Clear clipboard after copy" (30 s) applies to copied values, as `copyTextWithPolicy`.
-        super::effects::copy(a, tx, value.clone());
-        a.settings.copied = Some((k.clone(), a.clock + 1.5));
-        tx.wake_after(std::time::Duration::from_millis(1550));
-    })
-    .child(glyph)
 }
 
 /// `SettingsCopyRow`: the value in mono under its name, a copy button right.
@@ -839,28 +818,7 @@ pub fn dialog_title(tk: &Tk, s: impl Into<String>) -> El {
         .level(2)
 }
 
-/// A destructive error line.
-pub fn error_line(tk: &Tk, s: impl Into<String>) -> El {
-    text(s.into())
-        .font(tk.tsm(400.0))
-        .color(tk.destructive)
-        .wrap()
-        .role("alert")
-}
-
-/// A small inline icon + text note (`flex items-start gap-1.5 text-xs`).
+/// A small inline icon + text note in one ink (`crate::ui::icon_note`).
 pub fn note(tk: &Tk, glyph: &'static Icon, s: impl Into<String>, color: Color) -> El {
-    row()
-        .w_full()
-        .gap(tk.r(0.375))
-        .items_start()
-        .child(ic(glyph, tk.r(0.875), color).mt(1.0))
-        .child(
-            text(s.into())
-                .font(tk.txs(400.0))
-                .color(color)
-                .wrap()
-                .grow(1.0)
-                .min_w(0.0),
-        )
+    crate::ui::icon_note(tk, glyph, color, color, s)
 }

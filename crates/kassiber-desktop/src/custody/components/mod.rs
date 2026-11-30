@@ -472,17 +472,9 @@ pub fn issue_box(tk: &Tk, title: &str, lines: Vec<String>) -> El {
         .child(list)
 }
 
-/// A destructive box (`rounded-md border-destructive/40 bg-destructive/10 p-3 text-sm`).
+/// A failure box (`crate::ui::error_box`) under `key`.
 fn error_box(tk: &Tk, key: &str, s: String) -> El {
-    col()
-        .key(key.to_owned())
-        .w_full()
-        .padding(tk.r(0.75))
-        .radius(tk.r(0.375))
-        .border(1.0, tk.destructive.alpha(0.4))
-        .fill(tk.destructive.alpha(0.1))
-        .role("alert")
-        .child(text(s).font(tk.tsm(400.0)).color(tk.destructive).wrap())
+    crate::ui::error_box(tk, s).key(key.to_owned())
 }
 
 /// One component's row (`rounded-lg border p-4`).

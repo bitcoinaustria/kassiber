@@ -562,6 +562,7 @@ fn menu_button(
             tk,
             row().key(key).size(side, side).center(),
             Variant::Outline,
+            side,
         )
     };
     b = b

@@ -6,8 +6,8 @@ use rune::{Color, Cx, El, Span, TextEdit, TextStyle, Tx, col, el, rich, row, tex
 use serde_json::Value;
 
 use super::btcpay::form::{
-    Variant, badge, badge_secondary, button, error_line, input, notice, select_menu,
-    select_trigger, setup_field, xs,
+    Variant, badge, badge_secondary, button, input, notice, select_menu, select_trigger,
+    setup_field, xs,
 };
 use super::btcpay::model::Tone;
 use super::libs::{address_list, backend_rows, wallet_material};
@@ -18,6 +18,7 @@ use crate::app::App;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::field_error;
 use crate::ui::ic;
 
 type Access = fn(&mut App) -> &mut TextEdit;
@@ -1676,7 +1677,7 @@ fn silent_payment_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
         ));
     }
     if let Some(e) = err(app, "spAcknowledgeFullHistoryWarning") {
-        hist.push(error_line(tk, e, false));
+        hist.push(field_error(tk, e, false));
     }
     out.push(plain_box(tk, tk.r(0.5), hist));
     if f.sp_scan_mode == "server_assisted" {
@@ -1701,7 +1702,7 @@ fn silent_payment_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
                 },
             ));
         if let Some(e) = err(app, "spAcknowledgeServerWarning") {
-            c = c.child(error_line(tk, e, false));
+            c = c.child(field_error(tk, e, false));
         }
         out.push(c);
     }
@@ -2013,7 +2014,7 @@ fn wasabi_fields(app: &App, tk: &Tk) -> Vec<El> {
             .child(super::btcpay::form::label(tk, &name))
             .child(ta);
         match err(app, ek) {
-            Some(e) => field = field.child(error_line(tk, e, false)),
+            Some(e) => field = field.child(field_error(tk, e, false)),
             None => {
                 field = field.child(
                     col()
@@ -2049,7 +2050,7 @@ fn wasabi_fields(app: &App, tk: &Tk) -> Vec<El> {
         .child(super::btcpay::form::label(tk, &an))
         .child(ta);
     match err(app, "wasabiAdditional") {
-        Some(e) => field = field.child(error_line(tk, e, false)),
+        Some(e) => field = field.child(field_error(tk, e, false)),
         None => {
             field = field.child(code_text(
                 tk,
@@ -3109,14 +3110,16 @@ fn core_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
                         .wrap(),
                 );
             }
-            let b = crate::txdetail::widgets::button_surface(
+            // A multi-line card: the 0.5 rem corners of a full-height control.
+            let b = crate::ui::button::surface(
                 tk,
                 row()
                     .key(format!("add-core-candidate-{i}"))
                     .w_full()
                     .px(tk.r(1.0))
                     .py(tk.r(0.5))
-                    .items_start(),
+                    .items_start()
+                    .radius(tk.r(0.5)),
                 crate::txdetail::widgets::Variant::Outline,
             )
             .role("button")

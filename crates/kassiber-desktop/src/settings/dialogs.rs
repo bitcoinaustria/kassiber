@@ -5,13 +5,14 @@
 use rune::{El, TextEdit, col, row, text};
 use serde_json::{Value, json};
 
-use super::controls::{Btn, PressIf, btn_lg, checkbox, dialog, error_line, input, labelled, muted};
+use super::controls::{Btn, PressIf, btn_lg, checkbox, dialog, input, labelled, muted};
 use super::model::{PLAINTEXT_DELETE_ACK, WIPE_EVERYTHING_ACK, passphrase_issue};
 use super::send;
 use super::subpage::{Parts, cancel_button};
 use crate::app::{App, Reply, ToastTone};
 use crate::i18n::{t, tr};
 use crate::theme::Tk;
+use crate::ui::error_line;
 
 /// What a confirmation runs once accepted.
 #[derive(Clone, Debug, PartialEq)]

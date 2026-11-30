@@ -180,15 +180,7 @@ pub fn notice(tk: &Tk, hue: &Hue, text_l: Color, text_d: Color) -> (Color, Color
 
 /// A box in a notice tone: `rounded-md border px-3 py-2`.
 pub fn notice_box(tk: &Tk, tone: (Color, Color, Color)) -> El {
-    col()
-        .w_full()
-        .min_w(0.0)
-        .px(tk.r(0.75))
-        .py(tk.r(0.5))
-        .radius(tk.r(0.375))
-        .fill(tone.0)
-        .border(1.0, tone.1)
-        .border_layout()
+    crate::ui::tinted_box(tk, tone.0, tone.1)
 }
 
 pub fn button(

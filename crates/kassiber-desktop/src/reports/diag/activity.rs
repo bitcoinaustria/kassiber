@@ -542,6 +542,7 @@ fn filters_button(tk: &Tk, open: bool, count: usize) -> El {
             .gap(tk.r(0.5))
             .center(),
         Variant::Outline,
+        tk.r(2.25),
     )
     .role("button")
     .label(if count > 0 {
