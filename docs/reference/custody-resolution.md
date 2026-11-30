@@ -63,7 +63,7 @@ establish an external origin.
 | Situation | Result |
 | --- | --- |
 | Same scoped transaction observed by both own wallets, exact quantities | Automatic MOVE; no manual pairing required. |
-| A Strike, River, Bitfinex or Bitcoin.de withdrawal names the txid of owned wallets' observed receipts, and its amount is exactly their owned outputs (one or several, in one wallet or split across several) | Automatic MOVE per receiving wallet with the `exchange_txid_exact` evidence; see [exchange withdrawals](#exchange-withdrawals-that-name-their-txid). Anything less exact keeps today's hold or candidate. |
+| A Strike, River, Bitfinex, Bitcoin.de, Kraken or Binance withdrawal names the txid of owned wallets' observed receipts, and its amount is exactly their owned outputs (one or several, in one wallet or split across several) | Automatic MOVE per receiving wallet with the `exchange_txid_exact` evidence; see [exchange withdrawals](#exchange-withdrawals-that-name-their-txid). Anything less exact keeps today's hold or candidate. |
 | An owned wallet's observed send names the txid of one such platform's deposit row, and the deposit credits exactly everything the send moved out of the book | Automatic MOVE with the `exchange_txid_exact` evidence; see [exchange deposits](#exchange-deposits). Anything less exact keeps today's hold. |
 | A BTCPay Bark on-chain send (`send-onchain`, `offboard`, or `onchain-send`) names the txid of an owned wallet's observed receipt, and its principal is exactly that receipt's one owned output | Automatic MOVE with the `bark_txid_exact` evidence; see [exchange withdrawals and Bark sends](#exchange-withdrawals-that-name-their-txid). Anything less exact keeps today's hold or candidate. |
 | The recipient synced first and its native inputs imply a missing debit from another connected wallet | `ownership_transfer_source_missing` holds the receipt until the sender's history is available. It does not invent a new acquisition or an absent debit. |
@@ -110,8 +110,9 @@ the owner's wallets books as one transfer split across them when the owned
 outputs add up exactly to the platform row. The journal books a transfer
 between the owner's own accounts when all of these hold:
 
-- the platform wallet is a Strike, River, Bitfinex or Bitcoin.de wallet
-  (`WALLET_KINDS` in `crates/custody/src/interpretation/exchange.rs`),
+- the platform wallet is a Strike, River, Bitfinex, Bitcoin.de, Kraken or
+  Binance wallet (`WALLET_KINDS` in
+  `crates/custody/src/interpretation/exchange.rs`),
   or a BTCPay Bark wallet sync (`custom` wallet configured with
   `sync_source = btcpay`, `payment_method_id = BTC-ARK`, and matching
   `store_id`, outside file import batches, carrying row-bound Bark sync
@@ -176,9 +177,10 @@ deletes the dismissal (`ui.transfers.dismissals.delete`) and recalculates.
 | Bitfinex API and Reports CSV | movement `TRANSACTION ID`, lowercased into `raw_json.txid` | `AMOUNT` is what leaves on chain; `FEES` is Bitfinex's charge apart, cross-checked against the ledger's withdrawal and fee entries ([Bitfinex](bitfinex.md#mapping)). Deposit fees are refused at import. |
 | Bitcoin.de API and statement CSV | 64-hex payout or deposit reference, lowercased into `raw_json.txid` | The payout booking is what leaves on chain; the network-fee booking next to it becomes the fee ([Bitcoin.de](bitcoinde.md#mapping)). |
 | BTCPay Bark (`BTC-ARK`) | `transactionHash` (`send-onchain`, `offboard`, `onchain-send` principal rows only; never `ark-receive` VTXOs) | Principal (`-amount - fee`) is what leaves on chain; `fee` is the Ark server and miner fee on top. |
-| Coinbase API | `network.hash` | Not matched: the raw `network` object keeps the row unscoped, and the API's fee is not imported, so its convention is unverified. |
-| Binance API | `txId` | Not matched: whether `amount` excludes `transactionFee` is unverified, and the `network` rail code (`"BTC"`) is admission evidence only, not a matching scope. |
-| Kraken API, Bitpanda API, Bitvavo API and CSV | none | The ledger exports carry no txid. |
+| Kraken API | `WithdrawStatus`/`DepositStatus` `txid` by the ledger row's `refid`, lowercased into `raw_json.txid` (2026-11-30) | Kept only when the settled on-chain entry's `amount` (Kraken: the amount withdrawn, its `fee` apart) and `fee` are exactly the ledger row's. A row whose status is missing, older than Kraken lists, or worded differently has no txid and is not matched ([Kraken API](imports.md#kraken-api)). |
+| Binance API | `txId` (rail `network` `"BTC"`, `transferType` not 1; 2026-11-30) | `amount` with `transactionFee` apart. Binance does not document whether `amount` is net of the fee; a gross row does not equal the owned outputs and keeps the hold. Transfers between Binance accounts ("Off-chain transfer ...") are never scoped ([Binance API](imports.md#binance-api-and-supplemental-csv)). |
+| Coinbase API | `network.hash` (sends only) | Not matched: the raw `network` object keeps the row unscoped. Coinbase's own example shows a send's `amount` including `network.transaction_fee`, which the importer does not import; booking it exactly would change stored Coinbase rows, and the sync's legacy keys expired in February 2025. Deposits carry no hash. |
+| Bitpanda API, Bitvavo API and CSV | none | The ledger exports carry no txid. |
 | 21bitcoin, Pocket Bitcoin | none | Provider references only. |
 | Bull Bitcoin, Coinfinity orders | order payout txid | Order evidence that enriches the owned receipt; full-mode rows are excluded from accounting. |
 
@@ -199,8 +201,9 @@ is the owner's observed wallet row. They book as a transfer with the same
 `exchange_txid_exact` evidence when:
 
 - the deposit row is the only inbound row with the send's canonical scope,
-  from one of the platforms above, names that txid (Bitfinex and Bitcoin.de
-  through `raw_json.txid`, Strike and River through their txid columns), and
+  from one of the platforms above, names that txid (Bitfinex, Bitcoin.de and
+  Kraken through `raw_json.txid`, Binance through `txId`, Strike and River
+  through their txid columns), and
   carries no fee of its own;
 - the send has current observer authority and a complete, fully valued graph
   in which every input is the sending wallet's alone and every owned output
@@ -748,9 +751,11 @@ finalized projections the Python reference produced for them, now frozen
 goldens ([plan 22](../plan/22-python-removal.md#generators-become-frozen-goldens));
 the four split payouts (`*_two_outputs`, `*_two_wallets`) were rewritten
 when they began to book. `crates/custody/tests/exchange_txid_rules.rs`
-covers Bitfinex and Bitcoin.de rows, split payouts and deposits, and
+covers Bitfinex, Bitcoin.de, Kraken and Binance rows (Binance's internal
+transfers too), split payouts and deposits, and
 `crates/journals/tests/exchange_split_payout.rs` books the split-payout
-example above through journal processing. The Docker
+example above, and a Kraken and a Binance payout to an owned wallet, through
+journal processing. The Docker
 `demo-full` exchange book asserts the automatic `exchange_txid_exact` move;
 its fast CSV replay, whose imported rows prove no owned output, still reviews
 the withdrawal.

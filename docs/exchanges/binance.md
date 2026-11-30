@@ -18,7 +18,10 @@ separate reconciliation evidence.
 
 - API fiat-payment BTC buys: exact `exchange_execution` pricing.
 - API BTC deposits/withdrawals (settled statuses only, per direction):
-  wallet movement, no exact execution pricing.
+  wallet movement, no exact execution pricing. An on-chain one (rail `BTC`,
+  a 64-hex `txId`, not a transfer between Binance accounts) is scoped to its
+  transaction, so one that is exactly the owner's own outputs books as a
+  transfer ([custody](../reference/custody-resolution.md#exchange-withdrawals-that-name-their-txid)).
 - API BTC dividend/income rows: inbound income/mining, no exact execution
   pricing.
 - API Convert orders between BTC and fiat: a buy or sell priced at the fiat

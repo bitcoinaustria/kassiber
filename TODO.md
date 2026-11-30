@@ -2253,13 +2253,14 @@ See [tax countries](docs/reference/tax-countries.md) and
   (`crates/ai/src/data/catalog.json`), keeping sat/msat labels to Bitcoin.
 
 - [ ] Extend [exact exchange withdrawals and deposits](docs/reference/custody-resolution.md#exchange-withdrawals-that-name-their-txid)
-  past Strike, River, Bitfinex and Bitcoin.de (split payouts and exact
-  deposits book since 2026-11-30). Coinbase and Binance API rows name the
-  txid, but the raw `network` field leaves them unscoped, Coinbase drops the
-  withdrawal fee, and neither's amount convention is verified. Kraken would
-  need `WithdrawStatus` for a txid. Done when each source's convention is
-  pinned by a fixture from a real export and its kind joins `WALLET_KINDS` in
-  `crates/custody/src/interpretation/exchange.rs`.
+  past Strike, River, Bitfinex, Bitcoin.de, Kraken and Binance (Kraken's
+  funding-status txids and Binance's on-chain rows since 2026-11-30).
+  Coinbase sends name `network.hash` but their `amount` appears to include
+  `network.transaction_fee`, which the importer drops; booking them exactly
+  changes stored rows and needs owner sign-off (and the sync's legacy keys
+  expired in February 2025). Confirm the Kraken ledger and Binance
+  withdrawal amount conventions with a real export: a gross row stays held,
+  a Kraken one simply gets no txid.
 
 - [ ] Confirm the [Bisq](docs/exchanges/bisq.md) formats against a real
   Portfolio > History and Funds > Transactions export, then add Bisq Easy

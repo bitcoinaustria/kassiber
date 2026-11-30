@@ -226,6 +226,18 @@ row-matched pair, a payout to two owned outputs of one wallet likewise, and
 an exact payout split across two or more wallets was a recorded fan-out of
 a graphless source; each was held. A split whose platform row includes its
 fee in its amount formed no fan-out and is not promoted.
+
+Kraken and Binance rows (2026-11-30) are the exception: before, neither
+reached custody with a chain scope, so their payouts and deposits were
+booked as a disposal and a new acquisition rather than held. A Binance
+on-chain row is now scoped from the rail code it already stores, so the
+next rebuild of a book that holds the owner's matching wallet row books
+the exact case as a transfer and holds an inexact one
+(`recorded_transfer_authority_conflict`) for review. A Kraken row gains its
+txid only from a sync after this change, which writes `raw_json.txid` into
+the stored row (no schema change). An older build that opens such a book
+reads the txid too but does not know Kraken as a platform: it holds the
+pair (`recorded_transfer_authority_conflict`) instead of booking it.
 Books that held it book the move on their next journal rebuild; until then
 they keep that report-blocking hold, so a retained journal never carries a
 figure the new build would contradict. Books whose user already reviewed

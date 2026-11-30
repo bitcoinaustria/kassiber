@@ -317,7 +317,7 @@ typed physical `(chain, network, txid, asset identity)` and principal. A
 64-hex provider/order id is not a txid merely because it has the same shape;
 the transaction graph or an explicit txid-named import field must establish
 that type. Deterministic booked moves are kept out of review. A Strike,
-River, Bitfinex or Bitcoin.de withdrawal that names the txid of owned
+River, Bitfinex, Bitcoin.de, Kraken or Binance withdrawal that names the txid of owned
 wallets' receipts, for exactly their owned outputs (also split across
 several wallets), a deposit to one of them credited with everything an owned
 wallet's send moved out of the book, and a BTCPay Bark on-chain send

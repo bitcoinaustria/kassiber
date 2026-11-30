@@ -2171,6 +2171,24 @@ that was already stored. A BTC row of a type the table does not map is refused
 with the reference's own message (`Kraken BTC ledger row ... has unsupported
 type ...`).
 
+**On-chain txids (2026-11-30).** Kraken's ledger does not name the
+transaction a deposit or withdrawal moved in. When the ledger has a BTC
+deposit or withdrawal with a `refid`, the sync then reads Kraken's funding
+status for BTC: `WithdrawStatus` once (Kraken's recent withdrawals) and
+`DepositStatus` paged by cursor, both read-only (the key's "Query Ledger
+Entries" and "Query Funds" permissions). An entry gives its row the txid,
+stored lowercased in `raw_json.txid`, only when it shares the row's `refid`
+and direction, its method is on-chain `Bitcoin` (never `Bitcoin
+Lightning`), it settled (`Success` or `Settled`, no return, hold or
+sweep), and its amount and fee are exactly the row's own. With the txid,
+custody links the row to the owner's wallet that received or sent it
+([exchange withdrawals](custody-resolution.md#exchange-withdrawals-that-name-their-txid)).
+A key without the permission, or a status Kassiber cannot read, never fails
+the sync: every row still imports without a txid and `assets.next_step`
+says so. Kraken may list only recent funding, so older rows can stay
+without one. A later sync gives an already stored row the txid it has
+since learned, changing nothing else, and keeps one it already has.
+
 Kraken's asset codes are mapped exactly: the legacy codes `XXBT`/`XBT`
 (BTC), `XXDG`/`XDG` (DOGE), `XETH`, `XETC`, `XLTC`, `XXLM`, `XXMR`, `XXRP`,
 `XZEC`, `XREP`, `XMLN`, `XICN`, `XNMC`, `XXVN`, `XDAO`, and the fiat codes
@@ -2399,7 +2417,12 @@ chain and counts as mainnet evidence, since Binance runs on mainnet only: it
 imports into a mainnet or unbound book and is refused in a test, signet or
 regtest book. Any other rail, such as `LIGHTNING` or a token network like
 `BSC`, is refused as a contradicting network rather than guessed, and refuses
-the whole batch. The stored raw row keeps Binance's own value.
+the whole batch. The stored raw row keeps Binance's own value. For custody
+(2026-11-30), such a row with a 64-hex `txId` is Bitcoin on chain in that
+transaction, so a withdrawal or deposit that is exactly the owned outputs
+links to the owner's wallet ([exchange withdrawals](custody-resolution.md#exchange-withdrawals-that-name-their-txid));
+a transfer between Binance accounts (`transferType` 1, whose `txId` reads
+"Off-chain transfer ...") never does.
 
 ### Binance Transaction History CSV
 

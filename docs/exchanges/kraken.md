@@ -16,7 +16,11 @@ imports every crypto asset ([plan 24](../plan/24-crypto-assets.md)).
 
 ## Implemented rows
 
-- Private `Ledgers` deposit/withdrawal rows: wallet movement.
+- Private `Ledgers` deposit/withdrawal rows: wallet movement. A BTC row
+  takes its on-chain txid from `WithdrawStatus`/`DepositStatus` when the
+  settled on-chain entry with its `refid` states exactly its amount and fee,
+  so an exact payout to (or deposit from) the owner's own wallet books as a
+  transfer ([imports](../reference/imports.md#kraken-api)).
 - Private `Ledgers` trade rows paired to `TradesHistory`: fiat-quoted buys and
   sells with exact `exchange_execution` pricing.
 - Buy Crypto (`spend`/`receive`) as priced buys and sells; staking and earn
