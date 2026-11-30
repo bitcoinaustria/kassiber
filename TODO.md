@@ -2262,6 +2262,15 @@ See [tax countries](docs/reference/tax-countries.md) and
   withdrawal amount conventions with a real export: a gross row of either
   stays held.
 
+- [ ] Follow-ups to [exchange movements without a txid](docs/reference/custody-resolution.md#exchange-movements-without-a-txid)
+  (amount-and-time links, 2026-12-01): describe `exchange_amount_time_unique`
+  and `exchange_transfer_ambiguous` in the AI reference
+  `crates/ai/skill_references/journal-processing.md` with a reviewed
+  re-record of the sessions that pin it; let the desktop's ambiguity card
+  offer the named candidates directly instead of the generic matching tools;
+  split payouts without a txid (one withdrawal to several wallets) stay a
+  presumed disposal.
+
 - [ ] Confirm the [Bisq](docs/exchanges/bisq.md) formats against a real
   Portfolio > History and Funds > Transactions export, then add Bisq Easy
   (Bisq 2) closed trades as order evidence and a reviewed flow for mediated

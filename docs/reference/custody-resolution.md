@@ -65,6 +65,7 @@ establish an external origin.
 | Same scoped transaction observed by both own wallets, exact quantities | Automatic MOVE; no manual pairing required. |
 | A Strike, River, Bitfinex, Bitcoin.de, Kraken or Binance withdrawal names the txid of owned wallets' observed receipts, and its amount is exactly their owned outputs (one or several, in one wallet or split across several) | Automatic MOVE per receiving wallet with the `exchange_txid_exact` evidence; see [exchange withdrawals](#exchange-withdrawals-that-name-their-txid). Anything less exact keeps today's hold or candidate. |
 | An owned wallet's observed send names the txid of one such platform's deposit row, and the deposit credits exactly everything the send moved out of the book | Automatic MOVE with the `exchange_txid_exact` evidence; see [exchange deposits](#exchange-deposits). Anything less exact keeps today's hold. |
+| A custodial platform's withdrawal or deposit row names no usable txid, and exactly one owned observed row matches it by exact amount and time (and that row matches no other platform row) | Automatic MOVE with the `exchange_amount_time_unique` evidence; several candidates hold the platform row as `exchange_transfer_ambiguous`; none leaves today's presumed disposal or acquisition. See [exchange movements without a txid](#exchange-movements-without-a-txid). |
 | A BTCPay Bark on-chain send (`send-onchain`, `offboard`, or `onchain-send`) names the txid of an owned wallet's observed receipt, and its principal is exactly that receipt's one owned output | Automatic MOVE with the `bark_txid_exact` evidence; see [exchange withdrawals and Bark sends](#exchange-withdrawals-that-name-their-txid). Anything less exact keeps today's hold or candidate. |
 | The recipient synced first and its native inputs imply a missing debit from another connected wallet | `ownership_transfer_source_missing` holds the receipt until the sender's history is available. It does not invent a new acquisition or an absent debit. |
 | A collaborative transaction returns a wallet's entire contribution while another participant funds the recipient or pays the fee | Complete native wallet-net evidence rules out a missing debit. A proven zero-movement observer row is non-economic; foreign-paid fees are not attributed to the owner. |
@@ -231,6 +232,62 @@ than booked as receipts beside a disposal.
 
 Books processed before these rules keep their journals until the next rebuild
 (`journals process`, or any change that marks them stale).
+
+## Exchange movements without a txid
+
+Bitstamp, Bitpanda, Bitvavo, 21bitcoin, Pocket Bitcoin, Kraken rows older
+than its status window, and CSV imports without a txid column name no
+transaction, so the rules above cannot scope them. The owner decided
+(2026-11-30) that such a row links to the owner's own wallet when exactly
+one observed row fits it, is held when several do, and stays as before when
+none does (`crates/custody/src/interpretation/amount_time.rs`). A row is a
+candidate pair when all of these hold:
+
+- the platform row is a BTC row of a custodial platform or broker wallet
+  (`21bitcoin`, `binance`, `bitcoinde`, `bitfinex`, `bitpanda`, `bitstamp`,
+  `bitvavo`, `bullbitcoin`, `coinbase`, `coinfinity`, `kraken`,
+  `pocketbitcoin`, `river`, `strike`) with no usable txid (no chain scope),
+  and a deposit row carries no fee of its own;
+- the counterpart is a BTC row of another wallet on the same network with
+  current observer authority;
+- **withdrawal:** the receipt equals the platform row's principal exactly in
+  msat (the amount, or the amount less the fee when the row says
+  `amount_includes_fee`; the platform's fee is apart), and its complete,
+  fully valued graph has no input owned by the book and owned outputs only
+  of the receiving wallet, adding up to the receipt;
+- **deposit:** the platform row credits exactly the send's principal, and
+  the send's graph has every input the sending wallet's, every owned output
+  its change, and other outputs adding up exactly to the send: everything
+  that left the book went to the platform;
+- the credited side (the receipt, or the platform's deposit row) is dated
+  from 2 hours before (`BEFORE_SECONDS`, clock and time-zone differences of
+  imported files) to 72 hours after (`AFTER_SECONDS`) the sending side;
+- neither row is paired by another rule (same-txid moves and holds,
+  recorded fan-outs, Bark, Samourai, channels, loans), anchored by an
+  authored custody component, or excluded, and this pair has no active
+  dismissal.
+
+A pair books only when the platform row has exactly one candidate and that
+counterpart has exactly one candidate platform row. The decision is
+`internal_verified` with the reason `exchange_amount_time_unique` (pair id
+`exchange-amount-time:<platform row>:<txid>:<vouts>`), never a reviewed
+transfer; the platform fee books as the transfer fee, a deposit's network
+fee likewise. Its proof binds both quantities, the counterpart's outputs and
+the window, and the pair compiler revalidates it. Dismissing the pair (the
+desktop's "Undo pairing", or `transfers dismiss`) undoes it: the withdrawal
+books as a presumed disposal again and the receipt as an acquisition, and
+the move is not re-created while the dismissal is active.
+
+A platform row with several candidates, or whose candidate also fits
+another platform row (two withdrawals of one amount within the window), is
+held as `exchange_transfer_ambiguous` (report-blocking). Its detail names
+`candidate_transaction_ids`, the `direction` and the window; the candidates
+wait downstream (`custody_basis_barrier`). The quarantine action is
+`pair_transfer`: pairing the right one (`transfers pair --tx-out … --tx-in …`)
+or dismissing the wrong candidates resolves the hold; once one candidate is
+left, it links automatically. One withdrawal paid to several wallets
+without a txid matches no single receipt and stays a presumed disposal.
+
 
 ## CoinJoin, Payjoin and intermediate wallets
 
