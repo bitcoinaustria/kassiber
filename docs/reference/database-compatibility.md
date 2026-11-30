@@ -217,8 +217,15 @@ are not rewritten.
 ## Exact exchange withdrawals
 
 [Exact exchange withdrawals](custody-resolution.md#exchange-withdrawals-that-name-their-txid)
-add no schema, stored column or migration. Before them, the exact case was
-held as `recorded_transfer_authority_conflict`, which blocks every report.
+and [deposits](custody-resolution.md#exchange-deposits) add no schema,
+stored column or migration. Before them, the exact case was held as
+`recorded_transfer_authority_conflict`, which blocks every report. That holds
+for every case the later extensions book as well: a Bitfinex or Bitcoin.de
+withdrawal or any platform deposit with one same-txid wallet row was a
+row-matched pair, a payout to two owned outputs of one wallet likewise, and
+an exact payout split across two or more wallets was a recorded fan-out of
+a graphless source; each was held. A split whose platform row includes its
+fee in its amount formed no fan-out and is not promoted.
 Books that held it book the move on their next journal rebuild; until then
 they keep that report-blocking hold, so a retained journal never carries a
 figure the new build would contradict. Books whose user already reviewed

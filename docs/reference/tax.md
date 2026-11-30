@@ -316,11 +316,15 @@ Cross-wallet self-transfers are auto-detected when both legs share the same
 typed physical `(chain, network, txid, asset identity)` and principal. A
 64-hex provider/order id is not a txid merely because it has the same shape;
 the transaction graph or an explicit txid-named import field must establish
-that type. Deterministic booked moves are kept out of review. A Strike or
-River withdrawal, or a BTCPay Bark on-chain send (`send-onchain`, `offboard`,
-`onchain-send`), that names the txid of an owned wallet's receipt, for exactly
-its one owned output, books the same way with the `exchange_txid_exact` or
-`bark_txid_exact` evidence ([exchange withdrawals](custody-resolution.md#exchange-withdrawals-that-name-their-txid)).
+that type. Deterministic booked moves are kept out of review. A Strike,
+River, Bitfinex or Bitcoin.de withdrawal that names the txid of owned
+wallets' receipts, for exactly their owned outputs (also split across
+several wallets), a deposit to one of them credited with everything an owned
+wallet's send moved out of the book, and a BTCPay Bark on-chain send
+(`send-onchain`, `offboard`, `onchain-send`) for exactly its one owned
+output, book the same way with the `exchange_txid_exact` or
+`bark_txid_exact` evidence ([exchange withdrawals](custody-resolution.md#exchange-withdrawals-that-name-their-txid),
+[deposits](custody-resolution.md#exchange-deposits)).
 When the ownership graph proves a move but the journal declines to guess a
 destination or split, `transfers suggest` surfaces an `ownership_graph` card
 in the transfer tab instead of leaving the proof quarantine-only. It is exact

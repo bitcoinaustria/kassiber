@@ -63,7 +63,8 @@ establish an external origin.
 | Situation | Result |
 | --- | --- |
 | Same scoped transaction observed by both own wallets, exact quantities | Automatic MOVE; no manual pairing required. |
-| A Strike or River withdrawal names the txid of an owned wallet's observed receipt, and its amount is exactly that receipt's one owned output | Automatic MOVE with the `exchange_txid_exact` evidence; see [exchange withdrawals](#exchange-withdrawals-that-name-their-txid). Anything less exact keeps today's hold or candidate. |
+| A Strike, River, Bitfinex or Bitcoin.de withdrawal names the txid of owned wallets' observed receipts, and its amount is exactly their owned outputs (one or several, in one wallet or split across several) | Automatic MOVE per receiving wallet with the `exchange_txid_exact` evidence; see [exchange withdrawals](#exchange-withdrawals-that-name-their-txid). Anything less exact keeps today's hold or candidate. |
+| An owned wallet's observed send names the txid of one such platform's deposit row, and the deposit credits exactly everything the send moved out of the book | Automatic MOVE with the `exchange_txid_exact` evidence; see [exchange deposits](#exchange-deposits). Anything less exact keeps today's hold. |
 | A BTCPay Bark on-chain send (`send-onchain`, `offboard`, or `onchain-send`) names the txid of an owned wallet's observed receipt, and its principal is exactly that receipt's one owned output | Automatic MOVE with the `bark_txid_exact` evidence; see [exchange withdrawals and Bark sends](#exchange-withdrawals-that-name-their-txid). Anything less exact keeps today's hold or candidate. |
 | The recipient synced first and its native inputs imply a missing debit from another connected wallet | `ownership_transfer_source_missing` holds the receipt until the sender's history is available. It does not invent a new acquisition or an absent debit. |
 | A collaborative transaction returns a wallet's entire contribution while another participant funds the recipient or pays the fee | Complete native wallet-net evidence rules out a missing debit. A proven zero-movement observer row is non-economic; foreign-paid fees are not attributed to the owner. |
@@ -104,10 +105,13 @@ A custodial platform's withdrawal row is the platform's statement, not an
 observation, so on its own it never carries basis: a same-txid pair of that
 row and an observed receipt is held as `recorded_transfer_authority_conflict`.
 The owner decided (D2, 2026-11-09) that one statement is exact enough to
-book without review. The journal books a transfer between the owner's own
-accounts when all of these hold:
+book without review, and (2026-11-30) that one payout paying two or more of
+the owner's wallets books as one transfer split across them when the owned
+outputs add up exactly to the platform row. The journal books a transfer
+between the owner's own accounts when all of these hold:
 
-- the platform wallet is a Strike or River wallet (`EXCHANGE_TXID_WALLET_KINDS`),
+- the platform wallet is a Strike, River, Bitfinex or Bitcoin.de wallet
+  (`WALLET_KINDS` in `crates/custody/src/interpretation/exchange.rs`),
   or a BTCPay Bark wallet sync (`custom` wallet configured with
   `sync_source = btcpay`, `payment_method_id = BTC-ARK`, and matching
   `store_id`, outside file import batches, carrying row-bound Bark sync
@@ -116,27 +120,38 @@ accounts when all of these hold:
   `amount_includes_fee = false`; generic file imports cannot claim Bark
   authority);
 - its outbound row names a typed txid (or, for Bark on-chain sends, a valid
-  64-hex `transaction_hash`), and exactly one outbound and one
-  inbound row in the book share that canonical `(chain, network, txid,
-  asset)` scope, in two different wallets;
-- the receipt has current observer authority and a complete, fully valued graph
-  (non-empty inputs with previous output scripts, every output with its script
-  and satoshi value, and no evidence conflicts) with that txid, no input owned
-  by the book, and exactly one output owned in that network, by the receiving
-  wallet alone;
-- the platform or Bark row's principal equals that output's value in msat, by the
-  source's convention below;
-- neither row is anchored by an authored custody component, and the pair has
-  no active "not one movement" dismissal.
+  64-hex `transaction_hash`), and it is the only outbound row and the only
+  platform row in the book with that canonical `(chain, network, txid,
+  asset)` scope; every other row with that scope is an inbound receipt with
+  current observer authority, each in a different wallet other than the
+  platform's;
+- every receipt has a complete, fully valued graph (non-empty inputs with
+  previous output scripts, every output with its script and satoshi value,
+  and no evidence conflicts) with that txid, no input owned by the book, and
+  no output owned by two wallets; the receipts show the same owned outputs;
+- the wallets owning those outputs are exactly the receiving wallets, each
+  receipt equals the sum of its own wallet's owned outputs in msat, and all
+  owned outputs together equal the platform or Bark row's principal, by the
+  source's convention below (outputs the book does not own, such as other
+  customers' payouts in the platform's batch, are not counted);
+- a Bark send pays exactly one owned output in one receiving wallet;
+- no row is anchored by an authored custody component, and no leg has an
+  active "not one movement" dismissal.
 
 The decision is `internal_verified` with the reason `exchange_txid_exact` (for
-Strike/River) or `bark_txid_exact` (for BTCPay Bark); it
-is never presented as a reviewed (`internal_reviewed`) transfer. Its transient
-pair id `exchange-txid:<txid>:<vout>` or `bark-txid:<txid>:<vout>` names the matched output, the decision
-names the platform or Bark row and the receipt, and the withdrawal or Bark fee
-books as a transfer fee. Nothing is stored beyond the journal's own decision,
-so the next rebuild re-derives it from the rows. Dismissing the pair (`transfers
-dismiss --tx-out <withdrawal> --tx-in <receipt>`, or `ui.transfers.dismiss`)
+the exchanges) or `bark_txid_exact` (for BTCPay Bark); it
+is never presented as a reviewed (`internal_reviewed`) transfer. Each
+receiving wallet gets one move: its transient pair id
+`exchange-txid:<txid>:<vout>[,<vout>…]` or `bark-txid:<txid>:<vout>` names
+its matched outputs, the decision names the platform or Bark row and that
+receipt, and the moves of a split payout share one atomic group
+(`pair-group:exchange-txid:<txid>`), so a later hold on one leg leaves the
+platform row short and held rather than half booked. The withdrawal or Bark
+fee books once, as the transfer fee of one of the moves. Nothing is stored
+beyond the journal's own decision, so the next rebuild re-derives it from the
+rows. Dismissing the pair (`transfers
+dismiss --tx-out <withdrawal> --tx-in <receipt>`, or `ui.transfers.dismiss`;
+for a split payout, dismissing any one leg undoes every leg)
 undoes it like a native HTLC transition: the rows return to today's hold
 (`recorded_transfer_authority_conflict`, and for Bark the paired authoritative
 on-chain leg is also held as `transfer_pair_dependency_blocked` so neither leg
@@ -158,6 +173,8 @@ deletes the dismissal (`ui.transfers.dismissals.delete`) and recalculates.
 | --- | --- | --- |
 | Strike CSV | `Transaction Hash` | `Amount BTC` is what leaves on chain; `Fee BTC` is Strike's charge on top. |
 | River CSV | `Transaction ID` (Account Activity) | `Sent Amount` is what leaves on chain; `Fee Amount` is River's charge, and `Total Amount` is their sum. |
+| Bitfinex API and Reports CSV | movement `TRANSACTION ID`, lowercased into `raw_json.txid` | `AMOUNT` is what leaves on chain; `FEES` is Bitfinex's charge apart, cross-checked against the ledger's withdrawal and fee entries ([Bitfinex](bitfinex.md#mapping)). Deposit fees are refused at import. |
+| Bitcoin.de API and statement CSV | 64-hex payout or deposit reference, lowercased into `raw_json.txid` | The payout booking is what leaves on chain; the network-fee booking next to it becomes the fee ([Bitcoin.de](bitcoinde.md#mapping)). |
 | BTCPay Bark (`BTC-ARK`) | `transactionHash` (`send-onchain`, `offboard`, `onchain-send` principal rows only; never `ark-receive` VTXOs) | Principal (`-amount - fee`) is what leaves on chain; `fee` is the Ark server and miner fee on top. |
 | Coinbase API | `network.hash` | Not matched: the raw `network` object keeps the row unscoped, and the API's fee is not imported, so its convention is unverified. |
 | Binance API | `txId` | Not matched: whether `amount` excludes `transactionFee` is unverified, and the `network` rail code (`"BTC"`) is admission evidence only, not a matching scope. |
@@ -166,12 +183,40 @@ deletes the dismissal (`ui.transfers.dismissals.delete`) and recalculates.
 | Bull Bitcoin, Coinfinity orders | order payout txid | Order evidence that enriches the owned receipt; full-mode rows are excluded from accounting. |
 
 A gross amount (the platform's debit including its fee), a missing txid, a
-receipt whose output another wallet owns or that has an owned input, two owned
-outputs, two receiving wallets and two platform rows for one txid all keep
-their previous treatment. Deposits from an owned wallet to a platform are not
-covered and still need a review.
+receipt whose output another wallet owns or that has an owned input, owned
+outputs that do not add up exactly to the platform row (or a receipt that is
+not exactly its own outputs), a receiving wallet without its own observed
+receipt, and two platform rows for one txid all keep their previous
+treatment. For example, a 1 BTC purchase paid out as 0.5 BTC to wallet A and
+0.25 BTC to wallet B in one platform withdrawal of 0.75 BTC books two
+transfers; a separate 0.25 BTC withdrawal to someone else's address stays a
+disposal of that 0.25 BTC only.
 
-Books processed before this rule keep their journals until the next rebuild
+### Exchange deposits
+
+A deposit row is the platform's statement that it credited coins; the send
+is the owner's observed wallet row. They book as a transfer with the same
+`exchange_txid_exact` evidence when:
+
+- the deposit row is the only inbound row with the send's canonical scope,
+  from one of the platforms above, names that txid (Bitfinex and Bitcoin.de
+  through `raw_json.txid`, Strike and River through their txid columns), and
+  carries no fee of its own;
+- the send has current observer authority and a complete, fully valued graph
+  in which every input is the sending wallet's alone and every owned output
+  is the sending wallet's change;
+- the outputs the book does not own add up exactly to the send's principal,
+  and the deposit row credits exactly that principal: everything that left
+  the book in that transaction went to the platform;
+- neither row is anchored by an authored custody component, and the pair has
+  no active dismissal.
+
+The send's network fee books as the transfer fee. A send that also paid
+someone else, a deposit credited short (a platform deposit charge), a send
+funded by a second wallet, and one send credited by two deposit rows keep
+their previous treatment: the authority-conflict hold or a review.
+
+Books processed before these rules keep their journals until the next rebuild
 (`journals process`, or any change that marks them stale).
 
 ## CoinJoin, Payjoin and intermediate wallets
@@ -700,7 +745,12 @@ private book.
 Exact exchange withdrawals are pinned by 26 Strike and River books:
 `crates/custody/tests/exchange_txid.rs` compares the engine with the
 finalized projections the Python reference produced for them, now frozen
-goldens ([plan 22](../plan/22-python-removal.md#generators-become-frozen-goldens)). The Docker
+goldens ([plan 22](../plan/22-python-removal.md#generators-become-frozen-goldens));
+the four split payouts (`*_two_outputs`, `*_two_wallets`) were rewritten
+when they began to book. `crates/custody/tests/exchange_txid_rules.rs`
+covers Bitfinex and Bitcoin.de rows, split payouts and deposits, and
+`crates/journals/tests/exchange_split_payout.rs` books the split-payout
+example above through journal processing. The Docker
 `demo-full` exchange book asserts the automatic `exchange_txid_exact` move;
 its fast CSV replay, whose imported rows prove no owned output, still reviews
 the withdrawal.
