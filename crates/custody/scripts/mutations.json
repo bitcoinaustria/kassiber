@@ -25679,7 +25679,7 @@
     "find": "        if owners != wallets || paid != principal(source) {",
     "replace": "        if owners != wallets {",
     "expect_failing": [
-      "exchange_split_payout_whose_receipts_exceed_the_row_keeps_today_s_result"
+      "split_payout_producer_refuses_inexact_amounts"
     ],
     "rule": "A split payout's owned outputs must add up to exactly the platform row."
   },
@@ -25689,7 +25689,7 @@
     "find": "            if outputs.iter().map(|o| o.amount_msat).sum::<i128>() != principal(*target) {",
     "replace": "            if outputs.iter().map(|o| o.amount_msat).sum::<i128>() == -1 {",
     "expect_failing": [
-      "exchange_split_payout_whose_receipts_are_not_their_outputs_keeps_its_hold"
+      "split_payout_producer_refuses_inexact_amounts"
     ],
     "rule": "Each receipt of a split payout must be exactly its own owned outputs."
   },
@@ -25734,6 +25734,58 @@
       "exchange_txid_river_two_wallets"
     ],
     "rule": "A platform payout split exactly across owned wallets moves each receipt."
+  },
+  {
+    "id": "exchange-txid-group-total",
+    "file": "crates/custody/src/interpretation/exchange.rs",
+    "find": "            !agree || paid != first.total_msat",
+    "replace": "            !agree",
+    "expect_failing": [
+      "the_pair_compiler_refuses_split_proofs_that_do_not_add_up"
+    ],
+    "rule": "The pair compiler books a source's exchange legs only when their outputs add up to its total."
+  },
+  {
+    "id": "exchange-txid-group-outputs",
+    "file": "crates/custody/src/interpretation/exchange.rs",
+    "find": "                    && proof.outputs.iter().all(|o| vouts.insert(o.vout.as_str()))",
+    "replace": "",
+    "expect_failing": [
+      "the_pair_compiler_refuses_split_proofs_that_do_not_add_up"
+    ],
+    "rule": "Two legs of one exchange source never claim the same output."
+  },
+  {
+    "id": "exchange-txid-inexact-hold",
+    "file": "crates/custody/src/interpretation/exchange.rs",
+    "find": "        if senders == 1 && !platform.is_empty() && !observed.is_empty() {",
+    "replace": "        if false {",
+    "expect_failing": [
+      "exchange_split_payout_whose_receipts_exceed_the_row_keeps_its_hold",
+      "exchange_deposit_credited_by_two_platform_rows_keeps_its_hold"
+    ],
+    "rule": "An inexact platform payout or deposit group is held, never booked as a disposal."
+  },
+  {
+    "id": "exchange-txid-electrum-txid",
+    "file": "crates/custody/src/interpretation/exchange.rs",
+    "find": "    } else if row[\"external_id_kind\"] == \"txid\" {",
+    "replace": "    } else if false {",
+    "expect_failing": [
+      "compatibility_electrum_receipts_move_like_any_observer",
+      "compatibility_electrum_deposit_moves_like_any_observer"
+    ],
+    "rule": "A graph stored without its txid is bound by the row's typed txid."
+  },
+  {
+    "id": "exchange-txid-electrum-float",
+    "file": "crates/custody/src/interpretation/exchange.rs",
+    "find": "                        && exact.to_string().parse::<f64>() == Ok(*sats)",
+    "replace": "",
+    "expect_failing": [
+      "a_float_value_that_is_not_the_exact_integer_keeps_the_hold"
+    ],
+    "rule": "A float value_sats counts only as an exact copy of the integer value."
   },
   {
     "id": "evidence-network-python-str",

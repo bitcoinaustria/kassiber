@@ -193,7 +193,7 @@ pub(super) fn inconsistent_sources(proofs: &Proofs) -> BTreeSet<String> {
         .into_iter()
         .filter(|(_, group)| {
             let first = group[0];
-            let mut vouts = BTreeSet::new();
+            let mut vouts: BTreeSet<&str> = BTreeSet::new();
             let agree = group.iter().all(|proof| {
                 proof.source == first.source
                     && proof.direction == first.direction
@@ -816,6 +816,31 @@ mod tests {
             .map(|claim| claim.to_string())
             .filter(|claim| claim.contains(SOURCE))
             .collect()
+    }
+
+    /// The producer itself refuses inexact splits; the pair compiler's group
+    /// check is only the second line.
+    #[test]
+    fn split_payout_producer_refuses_inexact_amounts() {
+        let snapshot = book();
+        let proofs = |amounts: &[(&str, i64)]| {
+            let mut context = Context::load(&snapshot).unwrap();
+            for (id, msat) in amounts {
+                context.observations.get_mut(*id).unwrap().to_mut()["amount_msat"] = json!(msat);
+            }
+            let (pairs, proofs) =
+                promote(Vec::new(), &context, &snapshot, &BTreeSet::new()).unwrap();
+            assert!(pairs.iter().all(|p| p["source"] != SOURCE), "{pairs:?}");
+            proofs
+        };
+        // The owned outputs pay more than the platform row.
+        assert!(proofs(&[(PLATFORM, 500_000_000)]).is_empty());
+        // The receipts add up to the row, but neither is its own outputs.
+        assert!(proofs(&[
+            ("receipt-Cold", 400_000_000),
+            ("receipt-Savings", 200_000_000)
+        ])
+        .is_empty());
     }
 
     #[test]
