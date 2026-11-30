@@ -124,18 +124,27 @@ fn rust_only(got: String, expected: String) -> (String, String) {
     (collapse(&got), collapse(&expected))
 }
 
-/// `--changed-rows` (`spec::CHANGED_ROWS_LEAVES`) is a Rust-only flag: its
-/// usage and help are dropped from the Rust text, whitespace collapsed, and
-/// the rest must still match Python's.
+/// `--changed-rows` (`spec::CHANGED_ROWS_LEAVES`) and `backends create|update
+/// --parallel-wallets` are Rust-only flags: their usage and help, and the
+/// `parallel-wallets` `--clear` choice, are dropped from the Rust text,
+/// whitespace collapsed, and the rest must still match Python's.
 fn rust_only_flag(got: String, expected: String) -> (String, String) {
-    if !got.contains("--changed-rows") || expected.contains("--changed-rows") {
+    let flags = ["--changed-rows", "--parallel-wallets"];
+    if !flags
+        .iter()
+        .any(|flag| got.contains(flag) && !expected.contains(flag))
+    {
         return (got, expected);
     }
     let collapse = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let help = collapse(kassiber_cli::spec::CHANGED_ROWS_HELP);
+    let parallel = collapse(kassiber_cli::spec::PARALLEL_WALLETS_HELP);
     let got = collapse(&got)
         .replace(&format!(" --changed-rows {{skip,import}} {help}"), "")
-        .replace(" [--changed-rows {skip,import}]", "");
+        .replace(" [--changed-rows {skip,import}]", "")
+        .replace(&format!(" --parallel-wallets N {parallel}"), "")
+        .replace(" [--parallel-wallets N]", "")
+        .replace(",parallel-wallets,", ",");
     (got, collapse(&expected))
 }
 
@@ -245,12 +254,14 @@ fn matches_python_argparse() {
                                 .collect(),
                         );
                         let got = dumps(&dict, &Options::new().compact().sort_keys(true)).unwrap();
-                        // The Rust-only `--changed-rows` defaults to null.
-                        let got = if text(ok).contains("changed_rows") {
-                            got
-                        } else {
-                            got.replace("\"changed_rows\":null,", "")
-                        };
+                        // The Rust-only `--changed-rows` and
+                        // `--parallel-wallets` default to null.
+                        let mut got = got;
+                        for dest in ["changed_rows", "parallel_wallets"] {
+                            if !text(ok).contains(dest) {
+                                got = got.replace(&format!("\"{dest}\":null,"), "");
+                            }
+                        }
                         got == registry_default(&argv, &got, text(ok))
                     }
                     (Err(Stop::Error { parser, message }), _, Some(error), _) => {

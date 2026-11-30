@@ -338,7 +338,10 @@ scan. Ordinary refreshes reveal a complete unused gap beyond every known used
 index and use `start_sync_with_revealed_spks`; discovery widens and repeats the
 incremental request only when a newly revealed address is used. This prevents
 full descriptor rescans on every refresh without reintroducing a manual gap
-engine.
+engine. Within one refresh, widening at the same tip queries newly revealed
+scripts. A tip change also rechecks earlier scripts. A mempool transaction
+arriving after its script was read is picked up on the next sync even if the
+block tip stays the same.
 
 The exact 3.0.0 Python binding bundles an Electrum client from before the
 upstream stale-anchor rollback fix. Before an incremental Electrum sync,
@@ -474,9 +477,12 @@ Kassiber's HTTP transport before connection on both chains.
 Dependency-contract tests fail if an ordinary supported BDK route calls one of
 those adapters or retries through one after a BDK error.
 
-Multiple wallets can fetch in groups of up to six during an authorized sync.
-Each wallet keeps its own backend scope and consent. Freshness workers check
-live job authority with the database owner before continuing network work.
+Multiple wallets can fetch in waves during an authorized sync: up to six at
+once, and per backend host no more than its
+[parallel-wallet limit](backends.md#parallel-wallet-syncs), one by default on
+a public Electrum server. Each wallet keeps its own backend scope and
+consent. Freshness workers check live job authority with the database owner
+before continuing network work.
 Publication still runs in wallet order inside the caller's write transactions.
 
 ### Esplora and Electrum history checkpoints

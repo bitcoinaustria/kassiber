@@ -1297,6 +1297,10 @@ fn sync_service_parallel_multi_wallet_fetches_concurrently_without_skipping_and_
     let cancelled = Arc::new(AtomicBool::new(false));
     let requests_after_cancel = Arc::new(AtomicUsize::new(0));
 
+    let trip_offline = Arc::new(AtomicBool::new(false));
+    let live_offline = Arc::new(AtomicBool::new(false));
+    let switch = trip_offline.clone();
+    let offline = live_offline.clone();
     let peak = peak_in_flight.clone();
     let cancel_path = cancel_book.clone();
     let did_cancel = cancelled.clone();
@@ -1304,6 +1308,9 @@ fn sync_service_parallel_multi_wallet_fetches_concurrently_without_skipping_and_
     let server = FakeService::start_keep_alive(move |request| {
         let now = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
         peak.fetch_max(now, Ordering::SeqCst);
+        if switch.swap(false, Ordering::SeqCst) {
+            offline.store(true, Ordering::SeqCst);
+        }
         std::thread::sleep(Duration::from_millis(15));
         let path = request.target.as_str();
         if let Some(suffix) = path.strip_prefix(&first_script) {
@@ -1510,9 +1517,47 @@ fn sync_service_parallel_multi_wallet_fetches_concurrently_without_skipping_and_
         "offline mode must make zero network requests"
     );
 
+    // Change the live preference while the first round has outstanding requests.
+    let action = Sync::new(&conn, &req, |_, _| Ok(backend_cfg.clone())).unwrap();
+    let grant = SyncConsent::explicit_trigger(&action);
+    trip_offline.store(true, Ordering::SeqCst);
+    let status = live_offline.clone();
+    let gate = Gate::new(
+        move || {
+            if status.load(Ordering::SeqCst) {
+                Offline::Offline
+            } else {
+                Offline::Online
+            }
+        },
+        Ledger::default(),
+    );
+    let rows = action
+        .run(
+            &mut conn,
+            &gate,
+            Some(&grant),
+            &Cancellation::default(),
+            deadline(),
+            1_700_010_130,
+            &mut fixed(&case),
+            |_, _| Ok(backend_cfg.clone()),
+            None,
+        )
+        .unwrap();
+    assert!(live_offline.load(Ordering::SeqCst));
+    assert!(rows
+        .iter()
+        .all(|row| get(row, "status") == Some(&s("error"))));
+    let requests = server.requests();
+    let after_switch = &requests[reqs_before_offline..];
+    assert!(!after_switch.is_empty());
+    assert!(after_switch.iter().all(|r| r.target == "/blocks/tip/hash"));
+
     // Cancel a single queued job through another database connection while its
     // first history response is in flight. The other five jobs must finish.
     use crate::freshness::{execution, native, planning};
+    let _test = planning::TEST_EXECUTION.lock().unwrap();
     let mut conn = Connection::open(&path).unwrap();
     let request = planning::Request {
         scope: planning::Scope::ActiveProfile,
@@ -1523,6 +1568,61 @@ fn sync_service_parallel_multi_wallet_fetches_concurrently_without_skipping_and_
         auto_pair: false,
         wallets_sync: true,
     };
+    // A single queued wallet still has several independently checked Esplora
+    // requests in flight. Isolate its publication from the cancellation case.
+    let mut single = book(&case);
+    single
+        .execute_batch(
+            "DELETE FROM wallets;
+        INSERT INTO settings(key,value) VALUES ('context_workspace','w'),('context_profile','p')",
+        )
+        .unwrap();
+    let addresses: Vec<_> = targets.iter().map(|t| &t["address"]).collect();
+    let config =
+        json!({"backend":"fixture","chain":"bitcoin","network":"main","addresses":addresses});
+    single.execute("INSERT INTO wallets(id, workspace_id, profile_id, label, kind, config_json, created_at)
+        VALUES('single','w','p','Single','addresses',?,'fixed')", [config.to_string()]).unwrap();
+    let single_plan =
+        planning::Plan::new(&single, &request, "test", |_, _| Ok(backend_cfg.clone())).unwrap();
+    let single_consent = native::Consent::explicit_trigger(&single_plan);
+    peak_in_flight.store(0, Ordering::SeqCst);
+    let backend_settings = kassiber_setup::backends::Config::load_with_env(
+        &scratch.join("backends.json"),
+        &Default::default(),
+    )
+    .unwrap();
+    single_plan
+        .execute_native(
+            &mut single,
+            &execution::Options {
+                run: true,
+                limit: None,
+            },
+            &mut fixed(&case),
+            &mut |_| Ok(()),
+            &online(),
+            Some(&single_consent),
+            &Cancellation::default(),
+            deadline(),
+            1_700_010_180,
+            "test",
+            &backend_settings,
+            |_, _| Ok(backend_cfg.clone()),
+            None,
+        )
+        .unwrap();
+    assert!(peak_in_flight.load(Ordering::SeqCst) >= 2);
+    assert_eq!(
+        single
+            .query_row(
+                "SELECT COUNT(*) FROM transactions WHERE wallet_id='single' AND excluded=0",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+        6
+    );
+
     let plan =
         planning::Plan::new(&conn, &request, "test", |_, _| Ok(backend_cfg.clone())).unwrap();
     let proof = native::Consent::explicit_trigger(&plan);
@@ -1584,4 +1684,203 @@ fn sync_service_parallel_multi_wallet_fetches_concurrently_without_skipping_and_
     drop(conn);
     std::fs::remove_file(&path).unwrap();
     std::fs::remove_dir(&scratch).unwrap();
+}
+
+/// Two backend entries for one host share that host's parallel-wallet limit:
+/// the alias without a setting cannot lift the other's `parallel_wallets: 1`,
+/// so at most one wallet requests from the host at a time. Order and results
+/// are unchanged.
+#[test]
+fn sync_service_parallel_wallets_limit_holds_across_backend_aliases_of_one_host() {
+    use bitcoin::hex::FromHex;
+    use kassiber_net::test_support::{FakeService, Reply};
+    use sha2::{Digest, Sha256};
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    let plan = crate::descriptors::load(&json!({
+        "chain": "bitcoin",
+        "network": "main",
+        "descriptor": "wpkh(xpub661MyMwAqRbcFtXgS5sYJABqqG9YLmC4Q1Rdap9gSE8NqtwybGhePY2gZ29ESFjqJoCu1Rupje8YtGqsefD265TMg7usUDFdp6W1EGMcet8/0/*)",
+    }))
+    .map_err(|e| e.into_app())
+    .unwrap()
+    .unwrap();
+    let targets = plan
+        .derive(Some(0), 0, 4)
+        .map_err(|e| e.into_app())
+        .unwrap();
+    let wallet_of: HashMap<String, usize> = targets
+        .iter()
+        .enumerate()
+        .map(|(idx, target)| {
+            let script = Vec::<u8>::from_hex(target["script_pubkey"].as_str().unwrap()).unwrap();
+            let hash: String = Sha256::digest(script)
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            (hash, idx)
+        })
+        .collect();
+    let active = Arc::new(Mutex::new(HashMap::<usize, usize>::new()));
+    let peak_wallets = Arc::new(AtomicUsize::new(0));
+    let (busy, peak) = (active.clone(), peak_wallets.clone());
+    let server = FakeService::start_keep_alive(move |request| {
+        let path = request.target.as_str();
+        let wallet = path
+            .strip_prefix("/scripthash/")
+            .and_then(|rest| wallet_of.get(rest.split('/').next().unwrap()).copied());
+        if let Some(wallet) = wallet {
+            let mut busy = busy.lock().unwrap();
+            *busy.entry(wallet).or_default() += 1;
+            peak.fetch_max(busy.len(), Ordering::SeqCst);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        let reply = if path == "/blocks/tip/hash" {
+            Reply::raw(200, "text/plain", [b'0'; 64].as_slice())
+        } else if path == "/blocks/tip/height" {
+            Reply::raw(200, "text/plain", b"105")
+        } else if path.ends_with("/txs/chain")
+            || path.ends_with("/txs/mempool")
+            || path.ends_with("/utxo")
+        {
+            Reply::json(200, "[]")
+        } else if path.starts_with("/scripthash/") {
+            let zero = json!({"funded_txo_count": 0, "funded_txo_sum": 0, "spent_txo_count": 0,
+                "spent_txo_sum": 0, "tx_count": 0});
+            Reply::json(
+                200,
+                &json!({"chain_stats": zero, "mempool_stats": zero}).to_string(),
+            )
+        } else {
+            Reply::json(200, "{}")
+        };
+        if let Some(wallet) = wallet {
+            let mut busy = busy.lock().unwrap();
+            let count = busy.get_mut(&wallet).unwrap();
+            *count -= 1;
+            if *count == 0 {
+                busy.remove(&wallet);
+            }
+        }
+        reply
+    })
+    .unwrap();
+    let url = format!("http://127.0.0.1:{}", server.port());
+    let backend_of = move |name: &str| {
+        let mut backend = json!({"name": name, "kind": "esplora", "chain": "bitcoin",
+            "network": "main", "url": url, "batch_size": 4, "timeout": 5});
+        if name == "fixture" {
+            backend["parallel_wallets"] = json!(1);
+        }
+        Ok(backend)
+    };
+
+    let case = sample();
+    let wallet_book = || {
+        let conn = book(&case);
+        conn.execute_batch(
+            "DELETE FROM wallets;
+            INSERT INTO settings(key,value) VALUES ('context_workspace','w'),('context_profile','p')",
+        )
+        .unwrap();
+        for (idx, target) in targets.iter().enumerate() {
+            let cfg = json!({
+                "chain": "bitcoin",
+                "network": "main",
+                "backend": if idx % 2 == 0 { "fixture" } else { "alias" },
+                "addresses": [target["address"].as_str().unwrap()],
+            })
+            .to_string();
+            conn.execute(
+                "INSERT INTO wallets(id, workspace_id, profile_id, label, kind, config_json, created_at)
+                 VALUES(?, 'w', 'p', ?, 'addresses', ?, 'fixed')",
+                kassiber_store::rusqlite::params![format!("w{}", idx + 1), format!("W{}", idx + 1), cfg],
+            )
+            .unwrap();
+        }
+        conn
+    };
+    let mut conn = wallet_book();
+    let req = Request {
+        profile_id: "p",
+        wallet: None,
+        all: true,
+        force_full: false,
+        version: "test",
+    };
+    let action = Sync::new(&conn, &req, |_, name| backend_of(name)).unwrap();
+    let consent = SyncConsent::explicit_trigger(&action);
+    let results = action
+        .run(
+            &mut conn,
+            &online(),
+            Some(&consent),
+            &Cancellation::default(),
+            deadline(),
+            1_700_010_000,
+            &mut fixed(&case),
+            |_, name| backend_of(name),
+            None,
+        )
+        .unwrap();
+    let labels: Vec<String> = results
+        .iter()
+        .map(|row| py_str(get(row, "wallet").unwrap()))
+        .collect();
+    assert_eq!(labels, vec!["W1", "W2", "W3", "W4"]);
+    for row in &results {
+        assert_eq!(get(row, "status"), Some(&s("synced")), "{row:?}");
+    }
+    assert_eq!(peak_wallets.load(Ordering::SeqCst), 1);
+
+    // Background freshness prefetches through the same host limit.
+    use crate::freshness::{execution, native, planning};
+    let _test = planning::TEST_EXECUTION.lock().unwrap();
+    let mut conn = wallet_book();
+    let request = planning::Request {
+        scope: planning::Scope::ActiveProfile,
+        wallet: None,
+        rates: Some(false),
+        journals: Some(false),
+        force_full: false,
+        auto_pair: false,
+        wallets_sync: true,
+    };
+    let plan = planning::Plan::new(&conn, &request, "test", |_, name| backend_of(name)).unwrap();
+    let proof = native::Consent::explicit_trigger(&plan);
+    peak_wallets.store(0, Ordering::SeqCst);
+    plan.execute_native(
+        &mut conn,
+        &execution::Options {
+            run: true,
+            limit: None,
+        },
+        &mut fixed(&case),
+        &mut |_| Ok(()),
+        &online(),
+        Some(&proof),
+        &Cancellation::default(),
+        deadline(),
+        1_700_010_180,
+        "test",
+        &kassiber_setup::backends::Config::load_with_env(
+            &std::env::temp_dir().join("kassiber-absent-parallel-backends.env"),
+            &Default::default(),
+        )
+        .unwrap(),
+        |_, name| backend_of(name),
+        None,
+    )
+    .unwrap();
+    let synced: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM freshness_jobs WHERE job_type='onchain_wallet_history' AND status='done'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(synced, 4);
+    assert_eq!(peak_wallets.load(Ordering::SeqCst), 1);
 }

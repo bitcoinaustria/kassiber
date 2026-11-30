@@ -413,7 +413,7 @@
     "id": "anchor-electrum-version",
     "file": "crates/wallets/src/acquisition/cached.rs",
     "find": "let same_tip = same_tip && anchor_version(&c.checkpoint, 3.0);",
-    "replace": "let same_tip = same_tip && current_hashes;",
+    "replace": "let same_tip = same_tip;",
     "expect_failing": [
       "electrum_history_anchors_match_python_requests_and_checkpoints"
     ],

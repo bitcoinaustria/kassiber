@@ -179,6 +179,9 @@ pub const CHANGED_ROWS_LEAVES: &[&str] = &[
 ];
 /// The `--changed-rows` help.
 pub const CHANGED_ROWS_HELP: &str = "For rows that look like a stored row under another id, or under its id with another amount or fee: skip keeps the book's rows, import adds them as new transactions. Without it such an import refuses.";
+/// The Rust-only `--parallel-wallets` help of `backends create` and
+/// `backends update` (docs/reference/backends.md#parallel-wallet-syncs).
+pub const PARALLEL_WALLETS_HELP: &str = "Wallets one sync fetches from this backend's host at once (1-6). Default: 1 for a public Electrum server, 2 for a public Esplora server, 6 for a private host or Bitcoin Core.";
 /// Backend kinds only the Rust backend accepts, extra `--kind` choices of
 /// `backends create` and `backends update`.
 pub const RUST_ONLY_BACKEND_KINDS: &[&str] =

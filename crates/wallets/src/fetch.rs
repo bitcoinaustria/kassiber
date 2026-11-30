@@ -70,6 +70,8 @@ struct Observer {
 mod core;
 mod electrum;
 mod liquid;
+mod parallel;
+pub(crate) use parallel::waves as parallel_waves;
 mod silent;
 #[cfg(test)]
 mod tests;
@@ -295,7 +297,6 @@ impl Fetch {
             backend,
             force_full,
             version,
-            Preflight::Index,
             Overrides::default(),
         )
     }
@@ -311,7 +312,6 @@ impl Fetch {
             &self.given,
             true,
             &self.version,
-            Preflight::Index,
             Overrides {
                 gap: self.rescan_gap(),
                 history: Some(self.history.clone()),
@@ -334,7 +334,6 @@ impl Fetch {
             &self.given,
             true,
             &self.version,
-            Preflight::Index,
             Overrides {
                 gap: self.rescan_gap(),
                 history: Some(json!({})),
@@ -362,7 +361,7 @@ impl Fetch {
         backend: &Value,
         force_full: bool,
         version: &str,
-        preflight: Preflight,
+
         overrides: Overrides,
     ) -> Result<Self> {
         let Overrides {
@@ -509,7 +508,7 @@ impl Fetch {
                 config: &config,
                 given: resolved,
                 backend,
-                preflight,
+
                 scope,
                 captured_config,
                 checkpoint,
@@ -561,12 +560,9 @@ impl Fetch {
         let label = kassiber_envelope::py_str(field(&wallet, "label"));
         let overlap = Overlap::capture(conn, profile_id, wallet_id, &label, &kind, &config)?;
         // `_apply_source_overlap_preflight` with the operation's index.
-        let dropped = match preflight {
-            Preflight::Index => overlap.dropped(&targets, &plan.chain, &plan.network, true),
-            Preflight::Skipped => Default::default(),
-        };
+        let dropped = overlap.dropped(&targets, &plan.chain, &plan.network, true);
         let kept = source_overlap::keep(&targets, &dropped);
-        if preflight == Preflight::Skipped || (kept.is_empty() && !targets.is_empty()) {
+        if kept.is_empty() && !targets.is_empty() {
             return Ok(Self {
                 identity: Arc::new(()),
                 scope,
@@ -1614,16 +1610,6 @@ struct Overrides {
     in_savepoint: bool,
 }
 
-/// How preparation treats the profile's ownership evidence. Revalidation
-/// leaves the index out: Python re-checks ownership only when it publishes,
-/// and a fetch it skipped stays skipped, or keeps its prepared route.
-#[derive(Clone, Copy, PartialEq)]
-enum Preflight {
-    Index,
-    #[allow(dead_code)]
-    Skipped,
-}
-
 /// The target fields publication reads: the ownership re-check's, and the
 /// address an address-list outcome reports.
 fn target_summary(target: &Value) -> Value {
@@ -1637,7 +1623,7 @@ struct AddressList<'a> {
     config: &'a Value,
     given: &'a Value,
     backend: &'a Value,
-    preflight: Preflight,
+
     scope: Scope,
     captured_config: String,
     checkpoint: Value,
@@ -1657,7 +1643,7 @@ impl Fetch {
             config,
             given,
             backend,
-            preflight,
+
             scope,
             captured_config,
             checkpoint,
@@ -1700,13 +1686,9 @@ impl Fetch {
                     "script_pubkey":script}))
             })
             .collect::<Result<Vec<_>>>()?;
-        let dropped = match preflight {
-            Preflight::Index => overlap.dropped(&targets, &chain, &network, true),
-            Preflight::Skipped => Default::default(),
-        };
+        let dropped = overlap.dropped(&targets, &chain, &network, true);
         let kept = source_overlap::keep(&targets, &dropped);
-        let skip = (preflight == Preflight::Skipped || (kept.is_empty() && !targets.is_empty()))
-            .then_some(targets.len());
+        let skip = (kept.is_empty() && !targets.is_empty()).then_some(targets.len());
         Ok(Self {
             identity: Arc::new(()),
             scope,

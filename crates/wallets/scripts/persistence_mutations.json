@@ -1073,8 +1073,8 @@
   {
     "id": "fetch-overlap-skip",
     "file": "crates/wallets/src/fetch.rs",
-    "find": "if preflight == Preflight::Skipped || (kept.is_empty() && !targets.is_empty()) {",
-    "replace": "if preflight == Preflight::Skipped {",
+    "find": "if kept.is_empty() && !targets.is_empty() {",
+    "replace": "if false {",
     "expect_failing": [
       "fetch::tests::fetch_overlap_skip_makes_no_request_even_offline"
     ],

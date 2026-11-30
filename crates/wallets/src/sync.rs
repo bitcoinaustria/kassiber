@@ -602,47 +602,48 @@ impl Sync {
             parallel_start_time,
             runnable_count > 1 && !kassiber_net::is_taped(),
         ) {
-            // Prefetch up to 6 wallets concurrently per wave. Database
-            // authority, permission checks, and silent-progress emissions stay
-            // on the caller thread before/after each wave; each worker enforces
-            // its own cancellation, consent, and offline gate.
-            const MAX_CONCURRENT_WALLETS: usize = 6;
+            // Prefetch in waves: at most six wallets at once, and per backend
+            // host at most its parallel-wallet limit (`fetch::parallel_waves`).
+            // Database authority, permission checks, and silent-progress
+            // emissions stay on the caller thread before/after each wave; each
+            // worker enforces its own cancellation, consent, and offline gate.
             let pairs: Vec<_> = self.selected.iter().zip(&proof.grants).collect();
-            for wave in pairs.chunks(MAX_CONCURRENT_WALLETS) {
+            let mut results: Vec<Option<Result<Option<Json>>>> =
+                (0..pairs.len()).map(|_| None).collect();
+            let mut runnable = Vec::new();
+            for (index, (wallet, _)) in pairs.iter().enumerate() {
+                match &wallet.fetch {
+                    Ok(Some(action)) => runnable.push((index, action.parallel_lane())),
+                    Ok(None) => results[index] = Some(Ok(None)),
+                    Err(e) => results[index] = Some(Err(e.clone())),
+                }
+            }
+            let lanes: Vec<_> = runnable.iter().map(|(_, lane)| lane.clone()).collect();
+            for wave in crate::fetch::parallel_waves(&lanes) {
                 cancel.check(deadline)?;
                 self.validate(conn, backend, None)?;
-                enum Slot<'a> {
-                    Ready(&'a Fetch, &'a FetchConsent),
-                    Done(Result<Option<Json>>),
-                }
-                let mut slots = Vec::with_capacity(wave.len());
-                for &(wallet, grant) in wave {
-                    let slot = match &wallet.fetch {
-                        Ok(Some(action)) => {
-                            let grant = grant.as_ref().expect("matching service grant");
-                            match action.check_permission(gate, Some(grant)) {
-                                Ok(()) => {
-                                    Fetch::emit_silent_progress(action);
-                                    Slot::Ready(action, grant)
-                                }
-                                Err(err) => Slot::Done(Err(err)),
-                            }
-                        }
-                        Ok(None) => Slot::Done(Ok(None)),
-                        Err(e) => Slot::Done(Err(e.clone())),
+                let mut ready = Vec::with_capacity(wave.len());
+                for position in wave {
+                    let index = runnable[position].0;
+                    let (wallet, grant) = pairs[index];
+                    let Ok(Some(action)) = &wallet.fetch else {
+                        unreachable!("only runnable wallets are scheduled")
                     };
-                    slots.push(slot);
-                }
-                let wave_results: Vec<Result<Option<Json>>> = std::thread::scope(|threads| {
-                    enum Pending<'scope> {
-                        Worker(std::thread::ScopedJoinHandle<'scope, Result<Option<Json>>>),
-                        Done(Result<Option<Json>>),
+                    let grant = grant.as_ref().expect("matching service grant");
+                    match action.check_permission(gate, Some(grant)) {
+                        Ok(()) => {
+                            Fetch::emit_silent_progress(action);
+                            ready.push((index, action, grant));
+                        }
+                        Err(err) => results[index] = Some(Err(err)),
                     }
-                    let pending: Vec<Pending<'_>> = slots
-                        .into_iter()
-                        .map(|slot| match slot {
-                            Slot::Ready(action, grant) => {
-                                Pending::Worker(threads.spawn(move || {
+                }
+                let wave_results: Vec<(usize, Result<Option<Json>>)> =
+                    std::thread::scope(|threads| {
+                        let handles: Vec<_> = ready
+                            .into_iter()
+                            .map(|(index, action, grant)| {
+                                let handle = threads.spawn(move || {
                                     action
                                         .run(
                                             gate,
@@ -653,24 +654,30 @@ impl Sync {
                                             start_time,
                                         )
                                         .map(Some)
-                                }))
-                            }
-                            Slot::Done(res) => Pending::Done(res),
-                        })
-                        .collect();
-                    pending
-                        .into_iter()
-                        .map(|item| match item {
-                            Pending::Worker(handle) => handle
-                                .join()
-                                .unwrap_or_else(|p| std::panic::resume_unwind(p)),
-                            Pending::Done(res) => res,
-                        })
-                        .collect()
-                });
-                prepared.extend(wave_results);
+                                });
+                                (index, handle)
+                            })
+                            .collect();
+                        handles
+                            .into_iter()
+                            .map(|(index, handle)| {
+                                let result = handle
+                                    .join()
+                                    .unwrap_or_else(|p| std::panic::resume_unwind(p));
+                                (index, result)
+                            })
+                            .collect()
+                    });
+                for (index, result) in wave_results {
+                    results[index] = Some(result);
+                }
                 self.validate(conn, backend, None)?;
             }
+            prepared.extend(
+                results
+                    .into_iter()
+                    .map(|result| result.expect("every selected wallet has a result")),
+            );
         } else {
             for (wallet, grant) in self.selected.iter().zip(&proof.grants) {
                 cancel.check(deadline)?;

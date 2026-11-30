@@ -78,7 +78,8 @@ fn create(f: &Fixture, c: &mut Config, name: &str, kind: &str, chain: &str) -> V
 
 /// Python's answers with the Rust-only backend kinds ([`RUST_ONLY`])
 /// (docs/reference/rust-shell.md#rust-only-commands) where Python lists its
-/// kinds: the `backends kinds` catalog and the unsupported-kind hint.
+/// kinds: the `backends kinds` catalog and the unsupported-kind hint; and
+/// with the Rust-only `parallel-wallets` field in the `--clear` choices.
 /// The backend kinds only the Rust backend accepts, in catalog order; they
 /// sort right after `bitcoinrpc`.
 const RUST_ONLY: [&str; 4] = ["bitfinex", "bitpanda", "bitstamp", "bitvavo"];
@@ -103,6 +104,15 @@ fn with_rust_only_kinds(value: &mut Value) {
             .iter_mut()
             .for_each(|(_, item)| with_rust_only_kinds(item)),
         Value::Str(text) => {
+            // `parallel-wallets` is a Rust-only `--clear` field
+            // (docs/reference/backends.md#parallel-wallet-syncs).
+            if let Some(plain) = text.as_str() {
+                if plain.starts_with("Choose one of: ") && plain.contains("notes, password") {
+                    *text = plain
+                        .replace("notes, password", "notes, parallel-wallets, password")
+                        .into();
+                }
+            }
             if let Some(plain) = text.as_str() {
                 if plain.contains("binance, bitcoinrpc, btcpay") {
                     *text = plain
@@ -505,4 +515,85 @@ fn backend_update_clears_only_its_cached_inventory() {
             .unwrap(),
         1
     );
+}
+
+/// `parallel_wallets` is stored as a bounded integer in the backend's config,
+/// shown by the safe views only once set, cleared by `--clear`, and refused
+/// outside 1..=6 (docs/reference/backends.md#parallel-wallet-syncs).
+#[test]
+fn backend_parallel_wallets_is_bounded_shown_once_set_and_clearable() {
+    let f = Fixture::new();
+    let mut c = config(&f);
+    let created = create(&f, &mut c, "own", "electrum", "bitcoin");
+    assert_eq!(get(&created, "parallel_wallets"), None);
+    let stored = |f: &Fixture| {
+        f.book
+            .connection()
+            .query_row(
+                "SELECT config_json FROM backends WHERE name='own'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap()
+    };
+    let update = |value: Value| {
+        dict([
+            ("name", s("own")),
+            ("config", dict([("parallel_wallets", value)])),
+        ])
+    };
+    let updated = run(&f, &mut c, "backends.update", update(Value::Int(4.into())));
+    assert_eq!(
+        get(&updated, "parallel_wallets"),
+        Some(&Value::Int(4.into()))
+    );
+    assert!(
+        stored(&f).contains("\"parallel_wallets\": 4"),
+        "{}",
+        stored(&f)
+    );
+    // The desktop sends text as readily as a number; it is stored as one.
+    run(&f, &mut c, "ui.backends.update", update(s(" 3 ")));
+    assert!(
+        stored(&f).contains("\"parallel_wallets\": 3"),
+        "{}",
+        stored(&f)
+    );
+    for view in ["backends.get", "backends.list"] {
+        let out = canonical(&run(&f, &mut c, view, dict([("name", s("own"))])));
+        assert!(out.contains("\"parallel_wallets\": 3"), "{view}: {out}");
+    }
+    for invalid in [
+        Value::Int(0.into()),
+        Value::Int(7.into()),
+        s("many"),
+        Value::Bool(true),
+    ] {
+        c.merge(f.book.connection()).unwrap();
+        let error = c
+            .execute(
+                f.book.connection(),
+                "backends.update",
+                &update(invalid),
+                &f.sources,
+            )
+            .unwrap_err();
+        assert_eq!(error.code, "validation");
+        assert_eq!(
+            error.message,
+            "Backend parallel wallets must be a whole number from 1 to 6"
+        );
+    }
+    assert!(stored(&f).contains("\"parallel_wallets\": 3"));
+    let cleared = run(
+        &f,
+        &mut c,
+        "backends.update",
+        dict([
+            ("name", s("own")),
+            ("clear", Value::List(vec![s("parallel_wallets")])),
+        ]),
+    );
+    assert_eq!(get(&cleared, "parallel_wallets"), None);
+    assert!(!stored(&f).contains("parallel_wallets"));
 }

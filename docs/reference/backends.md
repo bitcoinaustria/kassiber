@@ -9,8 +9,8 @@ Backends are stored canonically in SQLite.
 - `<state-root>/projects/<project>/config/backends.env` or your chosen
   `--env-file` is still accepted as a project-local bootstrap / compatibility
   input for non-secret addressing fields (`KIND`, `URL`, `CHAIN`, `NETWORK`,
-  `BATCH_SIZE`, `TIMEOUT`, `INSECURE`, `CERTIFICATE`, `WALLETPREFIX`, `COOKIEFILE`,
-  `KASSIBER_DEFAULT_BACKEND`)
+  `BATCH_SIZE`, `TIMEOUT`, `PARALLEL_WALLETS`, `INSECURE`, `CERTIFICATE`,
+  `WALLETPREFIX`, `COOKIEFILE`, `KASSIBER_DEFAULT_BACKEND`)
 - the `backends` table in SQLite is the long-term source of truth, and
   it is the only place secret-bearing fields (`TOKEN`, `PASSWORD`,
   `USERNAME`, `AUTH_HEADER`, plus the RPC aliases `RPCUSER` /
@@ -75,6 +75,7 @@ Create and manage SQLite-backed backends:
 kassiber backends create myelectrum --kind electrum --url ssl://index.bitcoin-austria.at:50002
 kassiber backends update myelectrum --display-name "Home Fulcrum"
 kassiber backends update myelectrum --batch-size 50 --timeout 60
+kassiber backends update myelectrum --parallel-wallets 4
 kassiber backends update core --clear username --clear password --clear cookiefile
 kassiber backends create core --kind bitcoinrpc --url http://127.0.0.1:8332 --cookiefile ~/.bitcoin/.cookie --wallet-prefix kassiber
 kassiber backends set-default myelectrum
@@ -141,6 +142,46 @@ Important runtime rules:
 - process-level `KASSIBER_BACKEND_*` overrides still win for the current process even when a backend has already been imported into SQLite
 - config-backed auth fields can be scrubbed with `backends update --clear ...`; clearing removes the stored key from SQLite instead of leaving the old value behind
 
+## Parallel wallet syncs
+
+Syncing several wallets fetches them in waves. A wave runs at most six
+wallets, and at most the host's limit against any one backend host:
+
+| Backend | Default wallets at once per host |
+| --- | --- |
+| Electrum on a public host | 1 |
+| Esplora (including mempool and Liquid Esplora) on a public host | 2 |
+| Bitcoin Core RPC, or any backend on a private host | 6 |
+
+A private host is loopback, a private, link-local, unique-local or shared
+(CGNAT, tailnet) address, a single-label name, or a name ending in `.local`,
+`.localhost`, `.lan`, `.home.arpa` or `.internal`. Kassiber decides this from
+the configured host text and never resolves it. Every other host counts as
+public, including an onion service.
+
+Set `parallel_wallets` (1 to 6) on a backend to override its default:
+`backends create|update --parallel-wallets N`, `--clear parallel-wallets` to
+return to the default, `KASSIBER_BACKEND_<NAME>_PARALLEL_WALLETS` in an env
+file, or `config.parallel_wallets` in the daemon's `ui.backends.create` and
+`ui.backends.update`. Raise it for a server you run yourself or one whose
+operator allows it. A value outside 1 to 6 is refused when saved; one that
+reaches a sync another way (a hand-edited env file) counts as 1.
+
+The limit belongs to the host, not the backend entry. Backends that name the
+same host, through another name, kind, port or proxy, share one limit: the
+smallest among the wallets that use that host in this sync. Two different
+host names for one server (a DNS alias, or `localhost` beside `127.0.0.1`)
+are not recognized as the same host. Wallets on unrelated hosts share a wave
+up to the six-wallet bound, and each host's wallets keep their order.
+
+The limit holds within one sync run. Runs in separate processes, or for
+different books at the same time, are not counted against each other. Inside
+one process, Esplora and other HTTP reads also share a per-host cap of eight
+requests in flight, whichever sync or wallet sends them; Electrum connections
+have no process-wide cap. A single wallet's own requests are not limited by
+`parallel_wallets`: Esplora discovery runs up to `batch_size` requests at
+once, at most eight.
+
 ## Supported backend kinds
 
 Current backend kinds:
@@ -200,6 +241,7 @@ Common fields:
 - `KIND`
 - `URL`
 - `TIMEOUT`
+- `PARALLEL_WALLETS` ([parallel wallet syncs](#parallel-wallet-syncs))
 - `CHAIN`
 - `NETWORK`
 - `DISPLAY_NAME`

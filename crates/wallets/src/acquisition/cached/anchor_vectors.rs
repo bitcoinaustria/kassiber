@@ -219,6 +219,66 @@ fn esplora_history_anchors_match_python_requests_and_checkpoints() {
 }
 
 #[test]
+fn legacy_esplora_checkpoint_reloads_all_histories_without_retractions() {
+    let first = cases("esplora")
+        .into_iter()
+        .find(|c| c["name"] == "first_sync")
+        .unwrap();
+    // The old record already has the current tip and its height. The first
+    // request therefore needs only its hash before refreshing all scripts.
+    let requests = first["requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| (!matches!(i, 1 | 2)).then_some(r))
+        .collect::<Vec<_>>();
+    let server = FakeProvider::replies(
+        requests
+            .iter()
+            .map(|r| {
+                (
+                    r["status"].as_u64().unwrap() as u16,
+                    r["body"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect(),
+    )
+    .unwrap();
+    let mut legacy = rekey(
+        &first["freshness_checkpoint"],
+        &membership_key(PYTHON_URL),
+        &membership_key(server.base()),
+    );
+    // A prior membership that the new histories omit must not retract a
+    // transaction during the hash-order migration.
+    legacy["esplora_history_memberships"]["scripts"]
+        .as_object_mut()
+        .unwrap()
+        .values_mut()
+        .next()
+        .unwrap()["txids"] = json!(["ab".repeat(32)]);
+    let action = Acquisition::new_cached(
+        scope(),
+        &json!({"kind":"esplora","name":"fixture","url":server.base(),"batch_size":1}),
+        &targets(),
+        "fixture",
+        &legacy,
+        &json!({}),
+        "main",
+    )
+    .unwrap();
+    let actual = run(&action).unwrap();
+    assert_eq!(actual["observer_retracted_external_ids"], json!([]));
+    compare(&first, &actual, server.base());
+    let paths = server.requests();
+    for hash in legacy["esplora_scripthashes"].as_object().unwrap().keys() {
+        let path = format!("GET /scripthash/{}/txs/chain ", forward_hash(hash));
+        assert!(paths.iter().any(|request| request.starts_with(&path)));
+    }
+}
+
+#[test]
 fn electrum_history_anchors_match_python_requests_and_checkpoints() {
     let cases = cases("electrum");
     assert!(cases.len() >= 20);

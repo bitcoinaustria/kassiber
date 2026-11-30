@@ -742,6 +742,7 @@ fn bdk_widening_rechecks_earlier_scripts_after_a_tip_change() {
     struct Advancing {
         fake: Fake,
         subscriptions: usize,
+        advance_tip: bool,
         late_history: BTreeMap<String, Value>,
     }
     impl Rpc for Advancing {
@@ -749,7 +750,9 @@ fn bdk_widening_rechecks_earlier_scripts_after_a_tip_change() {
             if method == "blockchain.headers.subscribe" {
                 self.subscriptions += 1;
                 if self.subscriptions == 3 {
-                    self.fake.tip += 1;
+                    if self.advance_tip {
+                        self.fake.tip += 1;
+                    }
                     self.fake.history.append(&mut self.late_history);
                 }
             }
@@ -764,35 +767,48 @@ fn bdk_widening_rechecks_earlier_scripts_after_a_tip_change() {
         .execute(&mut empty, 100)
         .unwrap()
         .changeset();
-    let action = action(Some(&state));
-    let mut fake = Fake::new(&action, 2, false, false);
-    fake.header = empty.header;
-    let script = action
-        .wallet()
-        .unwrap()
-        .public_descriptor(KeychainKind::External)
-        .at_derivation_index(0)
-        .unwrap()
-        .script_pubkey();
-    let hash = crate::scan::script_hash(&script.to_hex_string()).unwrap();
-    let (mut parent, mut late) = fixture_tx(script, false);
-    parent.lock_time = absolute::LockTime::from_consensus(1);
-    late.input[0].previous_output = OutPoint::new(parent.compute_txid(), 0);
-    let id = late.compute_txid().to_string();
-    fake.txs.insert(
-        parent.compute_txid().to_string(),
-        consensus::encode::serialize_hex(&parent),
-    );
-    fake.txs
-        .insert(id.clone(), consensus::encode::serialize_hex(&late));
-    let mut backend = Advancing {
-        fake,
-        subscriptions: 0,
-        late_history: BTreeMap::from([(hash, json!([{"tx_hash":id,"height":0}]))]),
-    };
-    let result = action.execute(&mut backend, 200).unwrap();
-    assert_eq!(result.wallet.latest_checkpoint().height(), 13);
-    assert_eq!(result.wallet.transactions().count(), 2);
+    for advance_tip in [true, false] {
+        let current = action(Some(&state));
+        let mut fake = Fake::new(&current, 2, false, false);
+        fake.header = empty.header;
+        let script = current
+            .wallet()
+            .unwrap()
+            .public_descriptor(KeychainKind::External)
+            .at_derivation_index(0)
+            .unwrap()
+            .script_pubkey();
+        let hash = crate::scan::script_hash(&script.to_hex_string()).unwrap();
+        let (mut parent, mut late) = fixture_tx(script, false);
+        parent.lock_time = absolute::LockTime::from_consensus(1);
+        late.input[0].previous_output = OutPoint::new(parent.compute_txid(), 0);
+        let id = late.compute_txid().to_string();
+        fake.txs.insert(
+            parent.compute_txid().to_string(),
+            consensus::encode::serialize_hex(&parent),
+        );
+        fake.txs
+            .insert(id.clone(), consensus::encode::serialize_hex(&late));
+        let mut backend = Advancing {
+            fake,
+            subscriptions: 0,
+            advance_tip,
+            late_history: BTreeMap::from([(hash, json!([{"tx_hash":id,"height":0}]))]),
+        };
+        let result = current.execute(&mut backend, 200).unwrap();
+        if advance_tip {
+            assert_eq!(result.wallet.latest_checkpoint().height(), 13);
+            assert!(result.canonical_txids.contains(&id));
+        } else {
+            // A mempool arrival after this script was queried must be visible
+            // on the next explicit sync, even if the block tip is identical.
+            let next = action(Some(&result.changeset()))
+                .execute(&mut backend, 201)
+                .unwrap();
+            assert_eq!(next.wallet.latest_checkpoint().height(), 12);
+            assert!(next.canonical_txids.contains(&id));
+        }
+    }
 }
 
 #[test]

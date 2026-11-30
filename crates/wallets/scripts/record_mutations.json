@@ -563,7 +563,7 @@
     "id": "compose-retraction-dedup",
     "file": "crates/wallets/src/composition.rs",
     "find": "&& absent_set.insert(value.clone())",
-    "replace": "&& true",
+    "replace": "&& { absent_set.insert(value.clone()); true }",
     "expect_failing": [
       "observer_composition_matches_python_vectors"
     ],
