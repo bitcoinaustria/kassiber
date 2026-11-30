@@ -598,6 +598,9 @@ fn physical_scope<R: crate::fields::Fields + ?Sized>(row: &R) -> Scope {
     if ["core-ln", "core-lightning"].contains(&kind.as_str()) {
         kind = "coreln".into();
     }
+    if evidence::binance_internal(&kind, &raw) {
+        return None;
+    }
     if evidence::lightning(&kind)
         && !maps
             .iter()

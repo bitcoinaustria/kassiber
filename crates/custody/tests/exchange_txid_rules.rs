@@ -378,21 +378,41 @@ fn binance_internal_transfers_never_pair_by_txid() {
     // Binance's own reading of the same row: on chain, it pairs.
     let on_chain = json!({"coin": "BTC", "network": "BTC", "txId": TXID, "transferType": 0});
     assert_eq!(run(rewrite(on_chain.clone())).moves.len(), 1);
-    for (key, value) in [
-        // A transfer between Binance accounts, even naming a txid-shaped id.
-        ("transferType", json!(1)),
-        ("txId", json!(format!("Off-chain transfer {}", &TXID[..20]))),
-        ("transferType", json!("1")),
-    ] {
-        let mut raw = on_chain.clone();
-        raw[key] = value.clone();
-        let outcome = run(rewrite(raw));
-        assert_eq!(outcome.moves, vec![], "{key}={value}");
-        assert!(
-            !outcome.holds.contains(&conflict(PLATFORM)[0]),
-            "{key}={value}: {:?}",
-            outcome.holds
-        );
+    // The evidence scope reads the rail the same way: on chain is mainnet,
+    // an internal transfer naming the `BTC` rail stays unscoped.
+    let evidence = |raw: &Value| {
+        kassiber_custody::evidence::scope(&json!({"wallet_kind": "binance", "asset": "BTC",
+            "raw_json": raw.to_string()}))
+        .ok()
+    };
+    assert_eq!(evidence(&on_chain), Some(("bitcoin".into(), "main".into())));
+    let mut internal = on_chain.clone();
+    internal["transferType"] = json!(1);
+    assert_eq!(evidence(&internal), None);
+    // The rail check must not fall back to the generic scope: an internal
+    // transfer stays unscoped whether `network` is `BTC`, absent or `main`.
+    for network in [json!("BTC"), Value::Null, json!("main")] {
+        for (key, value) in [
+            // A transfer between Binance accounts, even naming a txid-shaped id.
+            ("transferType", json!(1)),
+            ("txId", json!(format!("Off-chain transfer {}", &TXID[..20]))),
+            ("transferType", json!("1")),
+        ] {
+            let mut raw = on_chain.clone();
+            raw[key] = value.clone();
+            if network.is_null() {
+                raw.as_object_mut().unwrap().remove("network");
+            } else {
+                raw["network"] = network.clone();
+            }
+            let outcome = run(rewrite(raw));
+            assert_eq!(outcome.moves, vec![], "network={network} {key}={value}");
+            assert!(
+                !outcome.holds.contains(&conflict(PLATFORM)[0]),
+                "network={network} {key}={value}: {:?}",
+                outcome.holds
+            );
+        }
     }
 }
 

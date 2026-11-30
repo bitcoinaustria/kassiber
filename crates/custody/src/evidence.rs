@@ -194,15 +194,22 @@ pub(crate) fn binance_on_chain(
     if kind != "binance" || asset != "BTC" {
         return false;
     }
-    let internal = match &*raw.field("transferType") {
-        Value::Number(n) => n.as_i64() != Some(0),
-        Value::String(s) => s.trim() != "0",
-        Value::Null => false,
-        _ => true,
-    };
     *raw.field("network") == "BTC"
-        && !internal
+        && !binance_internal(kind, raw)
         && crate::graph::strict_txid(&raw.field("txId")).is_some()
+}
+/// A Binance row moved between Binance accounts (`transferType` other than
+/// 0; its `txId` reads "Off-chain transfer ...", which is no txid). It is
+/// never on chain, so no `network` value (absent, `main`) and no txid-shaped
+/// id may give it a chain identity.
+pub(crate) fn binance_internal(kind: &str, raw: &crate::graph::TransferValue<'_>) -> bool {
+    kind == "binance"
+        && match &*raw.field("transferType") {
+            Value::Number(n) => n.as_i64() != Some(0),
+            Value::String(s) => s.trim() != "0",
+            Value::Null => false,
+            _ => true,
+        }
 }
 pub fn txid(value: &Value) -> Option<String> {
     let s = strip(&text(value)).py_lower();
