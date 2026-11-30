@@ -5268,5 +5268,115 @@
       "a_dismissal_matches_only_the_held_rows_exact_pair"
     ],
     "rule": "Restore pairing also reads the authority conflicts merged into additional_reasons, so undoing any split-payout leg offers it."
+  },
+  {
+    "id": "exchange-amount-time-unique-counterpart",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "if platform_degree[edge.platform] != 1 || observed_degree[edge.observed] != 1 {",
+    "replace": "if platform_degree[edge.platform] != 1 {",
+    "expect_failing": [
+      "two_matching_withdrawals_hold_both"
+    ],
+    "rule": "A receipt that fits two platform withdrawals links to neither; both are held."
+  },
+  {
+    "id": "exchange-amount-time-unique-row",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "if platform_degree[edge.platform] != 1 || observed_degree[edge.observed] != 1 {",
+    "replace": "if observed_degree[edge.observed] != 1 {",
+    "expect_failing": [
+      "two_matching_receipts_hold_the_withdrawal"
+    ],
+    "rule": "A withdrawal that fits two receipts links to neither and is held."
+  },
+  {
+    "id": "exchange-amount-time-window-before",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "credited >= sent - us(BEFORE_SECONDS)",
+    "replace": "credited >= sent - us(BEFORE_SECONDS) - 1_000_000",
+    "expect_failing": [
+      "inexact_amount_or_time_stays_a_disposal"
+    ],
+    "rule": "The credit may come at most 2 hours before the send."
+  },
+  {
+    "id": "exchange-amount-time-window-after",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "credited <= sent + us(AFTER_SECONDS)",
+    "replace": "credited <= sent + us(AFTER_SECONDS) + 1_000_000",
+    "expect_failing": [
+      "inexact_amount_or_time_stays_a_disposal"
+    ],
+    "rule": "The credit may come at most 72 hours after the send."
+  },
+  {
+    "id": "exchange-amount-time-dismissal",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "if dismissed.contains(&(out_id.clone(), in_id.clone()))",
+    "replace": "if false && dismissed.contains(&(out_id.clone(), in_id.clone()))",
+    "expect_failing": [
+      "a_dismissal_undoes_the_move_for_good"
+    ],
+    "rule": "A dismissed pair is no candidate, so undoing the move lasts."
+  },
+  {
+    "id": "exchange-amount-time-deposit-graph",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "Some(scope) => exchange::deposit_outputs(&json, other_obs, &scope, index)?,",
+    "replace": "Some(scope) => exchange::receipt_outputs(&json, other_obs, &scope, index)?,",
+    "expect_failing": [
+      "unique_amount_time_deposit_books_a_transfer"
+    ],
+    "rule": "A deposit's send must have moved everything out of the book to the platform."
+  },
+  {
+    "id": "exchange-amount-time-taken",
+    "file": "crates/custody/src/interpretation/safety.rs",
+    "find": "let mut taken: Ids = auto.iter().flat_map(holds::anchors).collect();",
+    "replace": "let mut taken = Ids::new();",
+    "expect_failing": [
+      "a_receipt_an_exact_txid_move_links_is_not_reused"
+    ],
+    "rule": "A receipt another rule already pairs is no candidate."
+  },
+  {
+    "id": "exchange-amount-time-hold-blocks",
+    "file": "crates/custody/src/interpretation/safety.rs",
+    "find": "        other_blocked.extend(window.held.iter().cloned());\n",
+    "replace": "",
+    "expect_failing": [
+      "two_matching_receipts_hold_the_withdrawal"
+    ],
+    "rule": "A held ambiguous platform row books neither a disposal nor a move."
+  },
+  {
+    "id": "exchange-amount-time-compiler",
+    "file": "crates/custody/src/interpretation/pairs.rs",
+    "find": "            && !exact_amount_time\n",
+    "replace": "",
+    "expect_failing": [
+      "unique_amount_time_withdrawal_books_a_transfer"
+    ],
+    "rule": "The pair compiler books a validated amount-and-time proof."
+  },
+  {
+    "id": "exchange-amount-time-upgrade",
+    "file": "crates/store/src/compat_ordered.rs",
+    "find": "    crate::semantics::exchange_amount_time(conn, observer)?;\n",
+    "replace": "",
+    "expect_failing": [
+      "upgrade_invalidates_a_processed_book_with_platform_rows_until_rebuilt"
+    ],
+    "rule": "Opening a processed book with platform rows without a txid invalidates it once."
+  },
+  {
+    "id": "exchange-amount-time-movement-kinds",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "        && MOVEMENT_KINDS.contains(&text(row.at(\"kind\")).py_strip().py_lower().as_str())\n",
+    "replace": "",
+    "expect_failing": [
+      "a_platform_sale_never_links"
+    ],
+    "rule": "Only a platform's deposit or withdrawal rows link by amount and time, never a trade."
   }
 ]
