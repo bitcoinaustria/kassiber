@@ -179,6 +179,40 @@ impl ExchangeTxidProof {
 
 pub(super) type Proofs = BTreeMap<(String, String), ExchangeTxidProof>;
 
+/// The sources whose bound proofs disagree as a group. Every proof of one
+/// source must name the same producer, direction, txid, source quantity and
+/// total; their outputs must be distinct and add up to exactly that total.
+/// A proof can pass alone (two 300,000 sat legs against a 500,000 sat row)
+/// while the group cannot, so the pair compiler books none of its legs.
+pub(super) fn inconsistent_sources(proofs: &Proofs) -> BTreeSet<String> {
+    let mut groups: BTreeMap<&str, Vec<&ExchangeTxidProof>> = BTreeMap::new();
+    for ((out_id, _), proof) in proofs {
+        groups.entry(out_id.as_str()).or_default().push(proof);
+    }
+    groups
+        .into_iter()
+        .filter(|(_, group)| {
+            let first = group[0];
+            let mut vouts = BTreeSet::new();
+            let agree = group.iter().all(|proof| {
+                proof.source == first.source
+                    && proof.direction == first.direction
+                    && proof.txid == first.txid
+                    && proof.source_quantity_hash == first.source_quantity_hash
+                    && proof.total_msat == first.total_msat
+                    && proof.outputs.iter().all(|o| vouts.insert(o.vout.as_str()))
+            });
+            let paid: i128 = group
+                .iter()
+                .flat_map(|proof| &proof.outputs)
+                .map(|o| o.amount_msat)
+                .sum();
+            !agree || paid != first.total_msat
+        })
+        .map(|(out_id, _)| out_id.to_owned())
+        .collect()
+}
+
 fn valid_script_hex(value: &Py) -> bool {
     let Py::Str(raw) = value else {
         return false;
@@ -721,4 +755,95 @@ pub(super) fn promote(
         .collect();
     promoted.extend(inexact_groups(context, snapshot, &paired));
     Ok((promoted, proofs))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PLATFORM: &str = "41bce75f-1313-5d40-b4fd-485cd3223b9d";
+
+    /// The frozen `strike_two_wallets` book: a 600,000 sat Strike withdrawal
+    /// paid as 300,000 sat each to Cold and Savings.
+    fn book() -> Snapshot {
+        let cases: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../../tests/fixtures/custody_exchange_txid_stage.json"
+        ))
+        .unwrap();
+        let input = cases
+            .into_iter()
+            .find(|case| case["case"] == "strike_two_wallets")
+            .unwrap()["input"]
+            .clone();
+        let snapshot: Snapshot = serde_json::from_value(input).unwrap();
+        snapshot.validate().unwrap();
+        snapshot
+    }
+
+    fn compile(pairs: &[Value], context: &Context, snapshot: &Snapshot, proofs: &Proofs) -> Value {
+        let pairs: Vec<&Value> = pairs.iter().collect();
+        super::super::pairs::compile_with_proofs(
+            &pairs,
+            context,
+            snapshot,
+            &BTreeMap::new(),
+            proofs,
+        )
+        .unwrap()
+    }
+
+    fn claimed(compiled: &Value) -> Vec<String> {
+        super::super::array(&compiled["claims"])
+            .iter()
+            .map(|claim| claim.to_string())
+            .filter(|claim| claim.contains(SOURCE))
+            .collect()
+    }
+
+    #[test]
+    fn the_pair_compiler_refuses_split_proofs_that_do_not_add_up() {
+        let snapshot = book();
+        let mut context = Context::load(&snapshot).unwrap();
+        let (pairs, mut proofs) =
+            promote(Vec::new(), &context, &snapshot, &BTreeSet::new()).unwrap();
+        assert_eq!(pairs.len(), 2);
+        let compiled = compile(&pairs, &context, &snapshot, &proofs);
+        assert_eq!(claimed(&compiled).len(), 2, "{compiled}");
+        assert!(inconsistent_sources(&proofs).is_empty());
+
+        // Each 300,000 sat leg passes alone against a 500,000 sat row; the
+        // group does not, so no leg books and the row stays held.
+        context.observations.get_mut(PLATFORM).unwrap().to_mut()["amount_msat"] =
+            json!(500_000_000);
+        for proof in proofs.values_mut() {
+            proof.total_msat = 500_000_000;
+        }
+        assert_eq!(
+            inconsistent_sources(&proofs),
+            BTreeSet::from([PLATFORM.to_owned()])
+        );
+        let compiled = compile(&pairs, &context, &snapshot, &proofs);
+        assert_eq!(claimed(&compiled), Vec::<String>::new(), "{compiled}");
+        assert!(super::super::array(&compiled["quarantines"])
+            .iter()
+            .any(|q| q["transaction_id"] == PLATFORM
+                && q["reason"] == "recorded_transfer_authority_conflict"));
+
+        // Two legs naming one output are no payout either.
+        let (_, mut proofs) = promote(
+            Vec::new(),
+            &Context::load(&snapshot).unwrap(),
+            &snapshot,
+            &BTreeSet::new(),
+        )
+        .unwrap();
+        let first = proofs.values().next().unwrap().outputs.clone();
+        for proof in proofs.values_mut() {
+            proof.outputs = first.clone();
+        }
+        assert_eq!(
+            inconsistent_sources(&proofs),
+            BTreeSet::from([PLATFORM.to_owned()])
+        );
+    }
 }
