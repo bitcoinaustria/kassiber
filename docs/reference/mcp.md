@@ -308,12 +308,24 @@ because its tool may write.
 
 ## Host configuration
 
-Once agents are enabled, the desktop shows a ready `claude mcp add` command
-for the current book and copies an equivalent JSON config for other hosts. Both
-use the installed terminal command, or the app's own launcher with `--cli`,
-which forwards stdio to the bundled CLI. By hand, use absolute paths if
-`kassiber` is not on the host's `PATH`. Pinning the project and book is
-recommended:
+Once agents are enabled, the desktop's **Set up in** picker shows the setup
+for the chosen host, pinned to the current book, with a copy button:
+
+| Host | Setup |
+| --- | --- |
+| Claude Code | `claude mcp add kassiber -- <launcher> mcp serve …` in a terminal |
+| Codex | `codex mcp add kassiber -- <launcher> mcp serve …` in a terminal |
+| Cursor | `mcpServers` entry for `~/.cursor/mcp.json` or a project's `.cursor/mcp.json` |
+| Claude Desktop | `mcpServers` entry for `claude_desktop_config.json` (Settings → Developer → Edit Config) |
+| VS Code | `servers` entry with `"type": "stdio"` for `.vscode/mcp.json` or the user configuration |
+| Gemini CLI | `mcpServers` entry for `~/.gemini/settings.json` |
+| Other (JSON) | the generic `mcpServers` entry most local MCP hosts accept |
+
+Every setup uses the installed terminal command, or the app's own launcher
+with `--cli`, which forwards stdio to the bundled CLI. All of them start the
+same local stdio server; hosts that only take a remote URL cannot use it. By
+hand, use absolute paths if `kassiber` is not on the host's `PATH`. Pinning
+the project and book is recommended:
 
 ```json
 {
@@ -328,12 +340,13 @@ recommended:
 ```
 
 For Claude Code: `claude mcp add kassiber -- kassiber mcp serve --workspace
-<book set> --profile <book>`. Claude Code and Codex use the legacy handshake
+<book set> --profile <book>`; Codex takes the same form with `codex mcp add`.
+Claude Code and Codex use the legacy handshake
 for local stdio servers by default and opt into `2026-07-28` separately; both
 eras work.
 
-The [demo book](demo.md) has its own agent setting: its command and JSON
-config carry `KASSIBER_AGENT_ACCESS_FILE` and `KASSIBER_OFFLINE_PREFERENCE_FILE`
+The [demo book](demo.md) has its own agent setting: every host's setup
+carries `KASSIBER_AGENT_ACCESS_FILE` and `KASSIBER_OFFLINE_PREFERENCE_FILE`
 for the demo copy, so enabling agents in the demo changes nothing for the
 user's books.
 

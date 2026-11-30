@@ -773,8 +773,11 @@ agents may do (**Read**, **Read and operate**, **Accounting decisions**) and a
 **Restrict results** switch, with copy saying what the selected grant allows; a first
 enable preselects accounting decisions with full access, and a recorded choice
 is kept. Turning it on records the switch and choice through
-`ui.agent_access.configure` and shows a `claude mcp add` command, plus a
-copyable JSON config, pinned to the current book. The desktop also mirrors the
+`ui.agent_access.configure` and shows the setup for the agent host picked
+under **Set up in** (Claude Code, Codex, Cursor, Claude Desktop, VS Code,
+Gemini CLI, or other hosts' JSON; the pick is remembered), pinned to the
+current book; see
+[MCP](mcp.md#host-configuration). The desktop also mirrors the
 AI features switch into that preference, writing only when it changed, so
 `kassiber mcp serve` refuses agents while AI is off; see [MCP](mcp.md).
 

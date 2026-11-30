@@ -175,6 +175,7 @@ fn apply(app: &mut App, p: &UiPrefs) {
     s.closed_bar = p.closed_bar;
     s.dock_position = p.dock_position;
     s.permission_mode = p.permission_mode;
+    app.settings.agents.host = p.agent_host.to_owned();
     s.tool_profiles = p
         .tool_profiles
         .iter()
@@ -377,6 +378,7 @@ fn capture(app: &App, store: &mut Store) -> UiPrefs {
             .width
             .clamp(model::SIDE_PANEL_MIN_WIDTH, model::SIDE_PANEL_MAX_WIDTH),
         permission_mode: s.permission_mode,
+        agent_host: crate::settings::model::agent_host(&app.settings.agents.host),
         tool_profiles: s
             .tool_profiles
             .iter()

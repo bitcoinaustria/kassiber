@@ -1131,27 +1131,99 @@ pub fn shell_quote(v: &str) -> String {
     }
 }
 
-pub fn claude_code_command(launcher: &[String], args: &[String]) -> String {
-    ["claude", "mcp", "add", "kassiber", "--"]
+/// The MCP hosts Settings → Assistant → External agents prepares a setup for, in picker order.
+pub const AGENT_HOSTS: [&str; 7] = [
+    "claude_code",
+    "codex",
+    "cursor",
+    "claude_desktop",
+    "vscode",
+    "gemini",
+    "other",
+];
+
+/// A known host id, or Claude Code for anything else.
+pub fn agent_host(id: &str) -> &'static str {
+    AGENT_HOSTS
         .iter()
-        .map(|s| s.to_string())
-        .chain(launcher.iter().cloned())
-        .chain(args.iter().cloned())
-        .map(|s| shell_quote(&s))
-        .collect::<Vec<_>>()
-        .join(" ")
+        .copied()
+        .find(|h| *h == id)
+        .unwrap_or(AGENT_HOSTS[0])
 }
 
-pub fn mcp_json_config(launcher: &[String], args: &[String]) -> String {
+/// Whether the host's setup is a terminal command rather than a config file to paste.
+pub fn agent_host_is_command(host: &str) -> bool {
+    matches!(host, "claude_code" | "codex")
+}
+
+/// The longest `"args": [...]` line kept on one line (past the indent), about what fits beside
+/// the copy button without wrapping.
+const ARGS_INLINE_MAX: usize = 72;
+
+/// The setup for one MCP host: a shell command (`claude mcp add`, `codex mcp add`) or the
+/// host's JSON config, launching `launcher` + `args` with `env` (the demo's preference files).
+pub fn agent_host_setup(
+    host: &str,
+    launcher: &[String],
+    args: &[String],
+    env: &[(String, String)],
+) -> String {
     let (cmd, rest) = launcher
         .split_first()
         .map(|(c, r)| (c.clone(), r.to_vec()))
         .unwrap_or(("kassiber".into(), vec![]));
-    let all: Vec<String> = rest.into_iter().chain(args.iter().cloned()).collect();
-    serde_json::to_string_pretty(
-        &json!({"mcpServers": {"kassiber": {"command": cmd, "args": all}}}),
-    )
-    .unwrap_or_default()
+    let shell = |program: &str, env_flag: &str| {
+        let mut parts: Vec<String> = vec![program.into(), "mcp".into(), "add".into()];
+        parts.push("kassiber".into());
+        for (k, v) in env {
+            parts.push(env_flag.into());
+            parts.push(format!("{k}={v}"));
+        }
+        parts.push("--".into());
+        parts.extend(launcher.iter().cloned());
+        parts.extend(args.iter().cloned());
+        parts
+            .iter()
+            .map(|s| shell_quote(s))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    // Written by hand in the order the hosts' own docs use (serde_json sorts object keys), with
+    // `args` on one line while it fits and one argument per line once real paths make it long.
+    let q = |v: &str| Value::String(v.to_owned()).to_string();
+    let all: Vec<String> = rest.iter().chain(args).map(|a| q(a)).collect();
+    let config = |root: &str, kind: Option<&str>| {
+        let mut lines: Vec<String> = Vec::new();
+        if let Some(kind) = kind {
+            lines.push(format!("\"type\": {}", q(kind)));
+        }
+        lines.push(format!("\"command\": {}", q(&cmd)));
+        let inline = format!("\"args\": [{}]", all.join(", "));
+        lines.push(if inline.len() <= ARGS_INLINE_MAX {
+            inline
+        } else {
+            let items: Vec<String> = all.iter().map(|a| format!("        {a}")).collect();
+            format!("\"args\": [\n{}\n      ]", items.join(",\n"))
+        });
+        if !env.is_empty() {
+            let vars: Vec<String> = env
+                .iter()
+                .map(|(k, v)| format!("        {}: {}", q(k), q(v)))
+                .collect();
+            lines.push(format!("\"env\": {{\n{}\n      }}", vars.join(",\n")));
+        }
+        let body: Vec<String> = lines.iter().map(|l| format!("      {l}")).collect();
+        format!(
+            "{{\n  \"{root}\": {{\n    \"kassiber\": {{\n{}\n    }}\n  }}\n}}",
+            body.join(",\n")
+        )
+    };
+    match agent_host(host) {
+        "claude_code" => shell("claude", "-e"),
+        "codex" => shell("codex", "--env"),
+        "vscode" => config("servers", Some("stdio")),
+        _ => config("mcpServers", None),
+    }
 }
 
 /// `databasePassphraseIssue`.
@@ -1366,5 +1438,102 @@ mod tests {
         assert_eq!(passphrase_issue("short", ""), Some("tooShort"));
         assert_eq!(shell_quote("a b"), "'a b'");
         assert_eq!(uuid_v4().len(), 36);
+    }
+
+    #[test]
+    fn agent_host_setups() {
+        let args: Vec<String> = ["--data-root", "/d/g/data", "mcp", "serve"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let env = vec![(
+            "KASSIBER_AGENT_ACCESS_FILE".to_owned(),
+            "/d/g/config/agent-access.json".to_owned(),
+        )];
+        let k = ["kassiber".to_owned()];
+        assert_eq!(
+            agent_host_setup("claude_code", &k, &args, &[]),
+            "claude mcp add kassiber -- kassiber --data-root /d/g/data mcp serve"
+        );
+        assert_eq!(
+            agent_host_setup("claude_code", &k, &args, &env),
+            "claude mcp add kassiber -e KASSIBER_AGENT_ACCESS_FILE=/d/g/config/agent-access.json -- kassiber --data-root /d/g/data mcp serve"
+        );
+        assert_eq!(
+            agent_host_setup(
+                "codex",
+                &["/A B/Kassiber".into(), "--cli".into()],
+                &args,
+                &env
+            ),
+            "codex mcp add kassiber --env KASSIBER_AGENT_ACCESS_FILE=/d/g/config/agent-access.json -- '/A B/Kassiber' --cli --data-root /d/g/data mcp serve"
+        );
+        // Unknown ids fall back to Claude Code.
+        assert_eq!(
+            agent_host_setup("nope", &k, &args, &[]),
+            agent_host_setup("claude_code", &k, &args, &[])
+        );
+        let app = ["/A/Kassiber".to_owned(), "--cli".to_owned()];
+        for host in ["cursor", "claude_desktop", "gemini", "other"] {
+            assert!(!agent_host_is_command(host));
+            let v: Value =
+                serde_json::from_str(&agent_host_setup(host, &app, &args, &env)).unwrap();
+            let s = &v["mcpServers"]["kassiber"];
+            assert_eq!(s["command"], "/A/Kassiber");
+            assert_eq!(s["args"][0], "--cli");
+            assert_eq!(s["args"][1], "--data-root");
+            assert_eq!(
+                s["env"]["KASSIBER_AGENT_ACCESS_FILE"],
+                "/d/g/config/agent-access.json"
+            );
+            let plain: Value =
+                serde_json::from_str(&agent_host_setup(host, &app, &args, &[])).unwrap();
+            assert!(plain["mcpServers"]["kassiber"].get("env").is_none());
+        }
+        let v: Value = serde_json::from_str(&agent_host_setup("vscode", &k, &args, &env)).unwrap();
+        let s = &v["servers"]["kassiber"];
+        assert_eq!(s["type"], "stdio");
+        assert_eq!(s["command"], "kassiber");
+        assert_eq!(s["args"][3], "serve");
+        assert_eq!(
+            s["env"]["KASSIBER_AGENT_ACCESS_FILE"],
+            "/d/g/config/agent-access.json"
+        );
+        assert!(agent_host_is_command("claude_code") && agent_host_is_command("codex"));
+        // The layout the hosts' docs show: type, command, args on one line, env.
+        assert_eq!(
+            agent_host_setup("vscode", &k, &args[2..], &env),
+            r#"{
+  "servers": {
+    "kassiber": {
+      "type": "stdio",
+      "command": "kassiber",
+      "args": ["mcp", "serve"],
+      "env": {
+        "KASSIBER_AGENT_ACCESS_FILE": "/d/g/config/agent-access.json"
+      }
+    }
+  }
+}"#
+        );
+        // Windows paths and quotes stay valid JSON.
+        let win = [r#"C:\Program Files\Kassiber "x"\kassiber.exe"#.to_owned()];
+        let v: Value = serde_json::from_str(&agent_host_setup("other", &win, &args, &[])).unwrap();
+        assert_eq!(v["mcpServers"]["kassiber"]["command"], win[0].as_str());
+        // A long argument list goes one per line and stays the same JSON.
+        let long = [
+            "--data-root",
+            "/Users/someone/Library/Application Support/Kassiber",
+        ]
+        .map(String::from);
+        let out = agent_host_setup("cursor", &k, &long, &[]);
+        assert!(
+            out.contains(
+                "\"args\": [\n        \"--data-root\",\n        \"/Users/someone/Library/Application Support/Kassiber\"\n      ]"
+            ),
+            "{out}"
+        );
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["mcpServers"]["kassiber"]["args"][1], long[1].as_str());
     }
 }

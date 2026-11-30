@@ -96,40 +96,6 @@ pub fn agent_env(app: &App) -> Option<&[(String, String)]> {
     app.demo.active.as_ref().map(|s| s.env.as_slice())
 }
 
-/// `claude mcp add … -e KEY=VALUE … -- <launcher> <args>`.
-pub fn claude_command(launcher: &[String], args: &[String], env: &[(String, String)]) -> String {
-    let q = crate::settings::model::shell_quote;
-    let mut parts: Vec<String> = ["claude", "mcp", "add", "kassiber"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-    for (k, v) in env {
-        parts.push("-e".into());
-        parts.push(format!("{k}={v}"));
-    }
-    parts.push("--".into());
-    parts.extend(launcher.iter().cloned());
-    parts.extend(args.iter().cloned());
-    parts.iter().map(|s| q(s)).collect::<Vec<_>>().join(" ")
-}
-
-/// The JSON host config with the demo's environment.
-pub fn json_config(launcher: &[String], args: &[String], env: &[(String, String)]) -> String {
-    let (cmd, rest) = launcher
-        .split_first()
-        .map(|(c, r)| (c.clone(), r.to_vec()))
-        .unwrap_or(("kassiber".into(), vec![]));
-    let all: Vec<String> = rest.into_iter().chain(args.iter().cloned()).collect();
-    let env: serde_json::Map<String, Value> = env
-        .iter()
-        .map(|(k, v)| (k.clone(), Value::String(v.clone())))
-        .collect();
-    serde_json::to_string_pretty(
-        &serde_json::json!({"mcpServers": {"kassiber": {"command": cmd, "args": all, "env": env}}}),
-    )
-    .unwrap_or_default()
-}
-
 // ---- Creating a copy ---------------------------------------------------------------------
 
 const TIMEOUT: Duration = Duration::from_secs(180);
@@ -680,35 +646,6 @@ mod tests {
         let err = parse(br#"{"kind":"error","error":{"message":"The demo path holds files that are not Kassiber demo copies"}}"#).unwrap_err();
         assert!(err.contains("not Kassiber demo copies"));
         assert!(parse(b"garbage").is_err());
-    }
-
-    #[test]
-    fn agent_commands_carry_the_demo_environment() {
-        let env = vec![(
-            "KASSIBER_AGENT_ACCESS_FILE".to_owned(),
-            "/d/g/config/agent-access.json".to_owned(),
-        )];
-        let args: Vec<String> = ["--data-root", "/d/g/data", "mcp", "serve"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        let cmd = claude_command(&["kassiber".into()], &args, &env);
-        assert_eq!(
-            cmd,
-            "claude mcp add kassiber -e KASSIBER_AGENT_ACCESS_FILE=/d/g/config/agent-access.json -- kassiber --data-root /d/g/data mcp serve"
-        );
-        let json: Value = serde_json::from_str(&json_config(
-            &["/A/Kassiber".into(), "--cli".into()],
-            &args,
-            &env,
-        ))
-        .unwrap();
-        assert_eq!(json["mcpServers"]["kassiber"]["command"], "/A/Kassiber");
-        assert_eq!(json["mcpServers"]["kassiber"]["args"][0], "--cli");
-        assert_eq!(
-            json["mcpServers"]["kassiber"]["env"]["KASSIBER_AGENT_ACCESS_FILE"],
-            "/d/g/config/agent-access.json"
-        );
     }
 
     #[test]

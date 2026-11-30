@@ -1481,6 +1481,13 @@ pub const SCENES: &[crate::app::Scene] = &[
         a.settings.open.insert("set-ai-card-ollama".into(), true);
         a.settings.open.insert("set-ai-notsetup".into(), true);
     }),
+    // External agents' host setup: a terminal command and a pasted config. They show while the
+    // book's agent preference has agents on (`KASSIBER_AGENT_ACCESS_FILE`).
+    ("settings-ai-agents", |a| open_scene(a, AI)),
+    ("settings-ai-agents-vscode", |a| {
+        a.settings.agents.host = "vscode".into();
+        open_scene(a, AI);
+    }),
     // The pages' Advanced folds opened (and the book-network connection list).
     ("settings-market-advanced", |a| {
         open_scene(a, MARKET);
