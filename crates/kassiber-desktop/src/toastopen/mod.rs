@@ -633,7 +633,77 @@ pub const SCENES: &[crate::app::Scene] = &[
             (act.run)(a);
         }
     }),
+    // Every toast form side by side, over the demo book, for one look at their consistency.
+    ("toast-gallery", gallery_tones),
+    ("toast-gallery-forms", gallery_forms),
+    ("toast-gallery-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        crate::i18n::set_lang(crate::i18n::Lang::De);
+        gallery_forms(a);
+    }),
+    ("toast-gallery-light", |a| {
+        a.prefs.theme = crate::app::ThemeMode::Light;
+        gallery_forms(a);
+    }),
 ];
+
+/// The four tones: a title alone and titles with a body.
+fn gallery_tones(a: &mut App) {
+    crate::star::backdrop(a);
+    a.toasts.clear();
+    a.toast(
+        ToastTone::Info,
+        &t("chrome:demo.opened"),
+        None,
+        Some("g-info"),
+    );
+    a.toast(
+        ToastTone::Success,
+        &t("review:activity.revert.title"),
+        Some(t("review:activity.revert.body")),
+        Some("g-ok"),
+    );
+    a.toast(
+        ToastTone::Warning,
+        &t("settings:marketData.openLinkErrorTitle"),
+        Some(t("settings:marketData.openLinkErrorBody")),
+        Some("g-warn"),
+    );
+    a.toast(
+        ToastTone::Error,
+        &t("transactions:dashboard.export.failed"),
+        Some(t("settings:marketData.openLinkErrorBody")),
+        Some("g-err"),
+    );
+    hold(a);
+}
+
+/// The forms: a repeat (×3), text actions (a saved file), a button that stays (`star`), and
+/// the transfers page's note with its undo (drawn in the same stack).
+fn gallery_forms(a: &mut App) {
+    crate::star::backdrop(a);
+    a.navigate("/transfers");
+    crate::custody::page::inject_note(a, false);
+    a.toasts.clear();
+    for _ in 0..3 {
+        a.toast(
+            ToastTone::Error,
+            &t("transactions:dashboard.export.failed"),
+            None,
+            Some("g-err"),
+        );
+    }
+    scene_saved(a);
+    crate::star::show(a);
+    hold(a);
+}
+
+/// A snapshot is one frame: nothing should time out of it.
+fn hold(a: &mut App) {
+    for x in &mut a.toasts {
+        x.until = f64::INFINITY;
+    }
+}
 
 #[cfg(test)]
 mod tests {

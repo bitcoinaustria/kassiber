@@ -66,6 +66,9 @@ pub struct Recent {
     pub book: String,
 }
 
+/// How many Recent entries each book keeps ([`ShellUi::note`]).
+pub const RECENT_PER_BOOK: usize = 20;
+
 pub struct ShellUi {
     pub popup: Option<Popup>,
     /// The sync card is in the foreground (not "Continue in background").
@@ -179,17 +182,27 @@ impl ShellUi {
         let Some(book) = self.book.clone() else {
             return;
         };
+        // The same secret floor as toasts and the RAM log.
+        let floor = crate::reports::diag::redact::secret_floor_text;
         self.recent.insert(
             0,
             Recent {
-                title: title.to_owned(),
-                body,
+                title: floor(title),
+                body: body.map(|b| floor(&b)),
                 tone,
                 at,
-                book,
+                book: book.clone(),
             },
         );
-        self.recent.truncate(20);
+        // Twenty per book: a busy book does not push out another's history.
+        let mut kept = 0;
+        self.recent.retain(|r| {
+            if r.book != book {
+                return true;
+            }
+            kept += 1;
+            kept <= RECENT_PER_BOOK
+        });
     }
 
     /// The open book's Recent entries.

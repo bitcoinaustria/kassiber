@@ -11,7 +11,7 @@ use crate::i18n::t;
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::txdetail::widgets::{field, form_kit};
-use crate::ui::{ic, outline_button};
+use crate::ui::ic;
 
 /// The lock screen's state (LockScreen.tsx); reset by every lock and unlock.
 pub struct LockUi {
@@ -1077,19 +1077,20 @@ pub fn toasts(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             (None, ToastTone::Info) => (&I::INFO, tk.muted_fg),
         };
         let id = toast.id;
+        // An error interrupts a screen reader; the other tones wait their turn.
+        let live = if toast.tone == ToastTone::Error {
+            "alert"
+        } else {
+            "status"
+        };
         let mut texts = col().grow(1.0).min_w(0.0).gap(tk.r(0.125)).child(
             text(toast.title.clone())
                 .font(tk.tsm(500.0))
                 .color(tk.fg)
                 .wrap(),
         );
-        if let Some(b) = &toast.body {
-            texts = texts.child(
-                text(b.clone())
-                    .font(tk.txs(400.0))
-                    .color(tk.muted_fg)
-                    .wrap(),
-            );
+        if let Some(b) = toast.shown_body(&app.prefs) {
+            texts = texts.child(text(b).font(tk.txs(400.0)).color(tk.muted_fg).wrap());
         }
         // `toastopen`: text actions on one line under the body. The announcement (the status
         // region) stays the title and body alone; the actions follow it.
@@ -1112,7 +1113,7 @@ pub fn toasts(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(gap)
-                .child(texts.w_full().role("status"))
+                .child(texts.w_full().role(live))
                 .child(links);
         }
         let mut r = row()
@@ -1124,7 +1125,7 @@ pub fn toasts(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             .child(ic(glyph, tk.r(1.0), color))
             .child(texts);
         if !acted {
-            r = r.role("status");
+            r = r.role(live);
         } else {
             r = r.on_hover_change(move |s: &mut App, inside: bool, _tx: &mut rune::Tx| {
                 if let Some(t) = s.toasts.iter_mut().find(|t| t.id == id) {
@@ -1160,6 +1161,9 @@ pub fn toasts(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         );
         stack = stack.child(glass(tk, r));
     }
+    // The transfers page's note (its undo) keeps its own state on the page and joins the stack.
+    if let Some(card) = crate::custody::page::toast_card(app, tk) {
+        stack = stack.child(glass(tk, card));
+    }
     layer.push(stack.pin(None, None, Some(tk.r(1.0)), Some(tk.r(1.0))));
-    let _ = outline_button;
 }
