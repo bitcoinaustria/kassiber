@@ -1147,7 +1147,13 @@ mod tests {
                 &t("nav:book.wallets"),
                 page_subtitle("/connections").as_deref(),
             );
-            for q in ["wallets", "open wallets", "sources", "exchange"] {
+            for q in [
+                "wallets",
+                "open wallets",
+                "connections",
+                "sources",
+                "exchange",
+            ] {
                 assert!(best_score(&f, &terms(q)) > 0, "{lang:?} {q}");
             }
         }

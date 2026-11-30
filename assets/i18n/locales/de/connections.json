@@ -1468,9 +1468,9 @@
     },
     "dismissed": {
       "scanStoppedTitle": "Verbindung gespeichert; Scan gestoppt",
-      "savedScanStopped": "{{label}} wurde gespeichert. Der Scan wurde gestoppt – du kannst die Verbindung später unter Verbindungen synchronisieren.",
+      "savedScanStopped": "{{label}} wurde gespeichert. Der Scan wurde gestoppt – du kannst sie später unter Wallets & Quellen synchronisieren.",
       "savedScanSkippedTitle": "Verbindung gespeichert; Scan übersprungen",
-      "savedScanSkippedBody": "{{label}} wurde im Hintergrund gespeichert. Der erste Scan wurde übersprungen, weil der Dialog geschlossen wurde – du kannst die Verbindung unter Verbindungen synchronisieren.",
+      "savedScanSkippedBody": "{{label}} wurde im Hintergrund gespeichert. Der erste Scan wurde übersprungen, weil der Dialog geschlossen wurde – du kannst sie unter Wallets & Quellen synchronisieren.",
       "failedTitle": "Verbindungseinrichtung fehlgeschlagen",
       "failedBody": "Einrichtung von {{label}} konnte nicht abgeschlossen werden: {{error}}",
       "bisqHeldTitle": "Mit zurückgehaltenen Bisq-Trades importiert",
@@ -1689,7 +1689,7 @@
     "report": {
       "title": "Quellen im Rückstand für diesen Zeitraum",
       "body": "Diese Quellen reichen nicht bis zum Periodenende, daher ist dieser Bericht vorläufig:",
-      "action": "Verbindungen öffnen",
+      "action": "Wallets & Quellen öffnen",
       "unknownTitle": "Abdeckung der Quellen unbekannt",
       "unknownBody": "Kassiber konnte nicht lesen, wie weit die Quellen für diesen Zeitraum reichen; dieser Bericht ist daher möglicherweise vorläufig."
     },

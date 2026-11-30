@@ -1049,7 +1049,7 @@ The Coverage column replaces "Last activity", and the metric that counted
 wallets with any transaction as "Up to date" now counts current sources.
 
 ```
- Wallets & sources                                     [ + Add wallet ]    
+ Wallets & sources                                     [ + Add wallet ]
  ┌───────────────┬───────────────┬────────────────┐
  │ Total balance │ Current       │ Needs action   │
  │ 1.2345 BTC    │ 4 of 6        │ 2              │
