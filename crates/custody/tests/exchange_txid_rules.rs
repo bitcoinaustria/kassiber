@@ -71,6 +71,36 @@ fn graph(txid: &str, inputs: &[(&str, i64)], outputs: &[(&str, i64)]) -> String 
     graph_from(txid, &"aa".repeat(32), inputs, outputs)
 }
 
+/// `graph` as compatibility Electrum stores it
+/// (`wallets::acquisition::decode_transaction`, `normalize_graph`, then
+/// `bitcoin_records::from_electrum_history`): no txid or chain in the graph
+/// (the row's typed txid names it), and each output's decoder `value_sats` a
+/// float beside the normalized integer `value`.
+fn electrum(raw: &str) -> String {
+    let graph: Value = serde_json::from_str(raw).unwrap();
+    let vout: Vec<Value> = graph["vout"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|o| {
+            let sats = o["value"].as_i64().unwrap();
+            json!({"n": o["n"], "script_hex": o["scriptpubkey"], "scriptpubkey": o["scriptpubkey"],
+                   "value": sats, "value_sats": sats as f64})
+        })
+        .collect();
+    let vin: Vec<Value> = graph["vin"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| json!({"prevout": i["prevout"], "sequence": 4294967293_u32, "txid": i["txid"], "vout": i["vout"]}))
+        .collect();
+    let total: i64 = vout.iter().map(|o| o["value"].as_i64().unwrap()).sum();
+    json!({"_kassiber_electrum_graph": {"kind": "bitcoin_electrum", "version": 2},
+           "locktime": 0, "status": {"confirmed": true}, "total_output_sats": total as f64,
+           "version": 2, "vin": vin, "vout": vout})
+    .to_string()
+}
+
 /// A receipt (or send) row observed by the wallet's own backend.
 fn observed<'a>(
     book: &'a mut Value,
@@ -520,12 +550,14 @@ fn exchange_split_payout_whose_receipts_are_not_their_outputs_keeps_its_hold() {
 }
 
 #[test]
-fn exchange_split_payout_whose_receipts_exceed_the_row_keeps_today_s_result() {
-    // Exact outputs, but the platform row names less than they pay.
+fn exchange_split_payout_whose_receipts_exceed_the_row_keeps_its_hold() {
+    // Exact outputs, but the platform row names less than they pay: neither
+    // a move nor a disposal, but a report-blocking hold.
     let mut book = base();
     platform(&mut book, "strike", 500_000_000);
     let outcome = run(book);
     assert_eq!(outcome.moves, vec![]);
+    assert_eq!(outcome.holds, conflict(PLATFORM));
 }
 
 #[test]
@@ -627,9 +659,23 @@ fn exchange_deposit_credited_by_two_platform_rows_keeps_its_hold() {
         outcome.holds
     );
     // Two credits in one platform wallet are no fan-out either: neither
-    // pairs, as before.
+    // pairs, and both stay held.
     let outcome = run(deposit(&[(FOREIGN, 200_000)], &[100_000_000, 100_000_000]));
     assert!(outcome.moves.iter().all(|m| m.0 != "send-Cold"));
+    assert_eq!(
+        outcome.holds,
+        [conflict("deposit-0"), conflict("deposit-1")].concat()
+    );
+}
+
+#[test]
+fn exchange_deposit_whose_credits_do_not_add_up_keeps_its_hold() {
+    // Two credits in one platform wallet for less than the send: no move,
+    // no fan-out, and no disposal; the quantity check holds every row.
+    let outcome = run(deposit(&[(FOREIGN, 200_000)], &[100_000_000, 90_000_000]));
+    assert!(outcome.moves.iter().all(|m| m.0 != "send-Cold"));
+    let held: Vec<_> = outcome.holds.iter().map(|(_, id)| id.as_str()).collect();
+    assert_eq!(held, ["deposit-0", "deposit-1", "send-Cold"]);
 }
 
 #[test]
@@ -639,4 +685,96 @@ fn undoing_an_exchange_deposit_restores_its_hold() {
     let outcome = run(book);
     assert!(outcome.moves.iter().all(|m| m.0 != "send-Cold"));
     assert_eq!(outcome.holds, conflict("deposit-0"));
+}
+
+/// Every receipt and send below is a compatibility Electrum row; the owner's
+/// rule is that every way of adding a wallet books the same.
+fn electrum_rows(book: &mut Value, ids: &[&str]) {
+    for id in ids {
+        let r = row(book, id);
+        let raw = electrum(r["raw_json"].as_str().unwrap());
+        r["raw_json"] = json!(raw);
+        r["observation_observer_kinds_json"] = json!("[\"electrum\"]");
+    }
+}
+
+#[test]
+fn compatibility_electrum_receipts_move_like_any_observer() {
+    // One Strike withdrawal to one receipt.
+    let mut book = base();
+    platform(&mut book, "strike", 600_000_000);
+    single_receipt(&mut book);
+    electrum_rows(&mut book, &["receipt-Cold"]);
+    let outcome = run(book);
+    assert_eq!(
+        outcome.moves,
+        vec![(
+            PLATFORM.into(),
+            "receipt-Cold".into(),
+            600_000_000,
+            10_000_000
+        )]
+    );
+    assert_eq!(outcome.holds, vec![]);
+
+    // A split payout to two wallets.
+    let mut book = base();
+    platform(&mut book, "bitfinex", 750_000_000);
+    let raw = graph(
+        TXID,
+        &[(FOREIGN, 10_000_000)],
+        &[(COLD, 500_000), (SAVINGS, 250_000), (OTHER, 1_000_000)],
+    );
+    row(&mut book, "receipt-Cold")["amount"] = json!(500_000_000);
+    row(&mut book, "receipt-Cold")["raw_json"] = json!(raw);
+    row(&mut book, "receipt-Savings")["amount"] = json!(250_000_000);
+    row(&mut book, "receipt-Savings")["raw_json"] = json!(raw);
+    electrum_rows(&mut book, &["receipt-Cold", "receipt-Savings"]);
+    let outcome = run(book);
+    assert_eq!(
+        outcome.moves,
+        vec![
+            (
+                PLATFORM.into(),
+                "receipt-Cold".into(),
+                500_000_000,
+                10_000_000
+            ),
+            (PLATFORM.into(), "receipt-Savings".into(), 250_000_000, 0),
+        ]
+    );
+    assert_eq!(outcome.holds, vec![]);
+}
+
+#[test]
+fn compatibility_electrum_deposit_moves_like_any_observer() {
+    let mut book = deposit(&[(FOREIGN, 200_000)], &[200_000_000]);
+    electrum_rows(&mut book, &["send-Cold"]);
+    let outcome = run(book);
+    assert!(
+        outcome.moves.contains(&(
+            "send-Cold".into(),
+            "deposit-0".into(),
+            200_000_000,
+            1_000_000
+        )),
+        "{:?}",
+        outcome.moves
+    );
+    assert_eq!(outcome.holds, vec![]);
+}
+
+#[test]
+fn a_float_value_that_is_not_the_exact_integer_keeps_the_hold() {
+    let mut book = base();
+    platform(&mut book, "strike", 600_000_000);
+    single_receipt(&mut book);
+    electrum_rows(&mut book, &["receipt-Cold"]);
+    let r = row(&mut book, "receipt-Cold");
+    let mut raw: Value = serde_json::from_str(r["raw_json"].as_str().unwrap()).unwrap();
+    raw["vout"][0]["value_sats"] = json!(600_000.5);
+    r["raw_json"] = json!(raw.to_string());
+    let outcome = run(book);
+    assert_eq!(outcome.moves, vec![]);
+    assert_eq!(outcome.holds, conflict(PLATFORM));
 }

@@ -189,6 +189,40 @@ impl ExchangeTxidProof {
 
 pub(super) type Proofs = BTreeMap<(String, String), ExchangeTxidProof>;
 
+/// The sources whose bound proofs disagree as a group. Every proof of one
+/// source must name the same producer, direction, txid, source quantity and
+/// total; their outputs must be distinct and add up to exactly that total.
+/// A proof can pass alone (two 300,000 sat legs against a 500,000 sat row)
+/// while the group cannot, so the pair compiler books none of its legs.
+pub(super) fn inconsistent_sources(proofs: &Proofs) -> BTreeSet<String> {
+    let mut groups: BTreeMap<&str, Vec<&ExchangeTxidProof>> = BTreeMap::new();
+    for ((out_id, _), proof) in proofs {
+        groups.entry(out_id.as_str()).or_default().push(proof);
+    }
+    groups
+        .into_iter()
+        .filter(|(_, group)| {
+            let first = group[0];
+            let mut vouts: BTreeSet<&str> = BTreeSet::new();
+            let agree = group.iter().all(|proof| {
+                proof.source == first.source
+                    && proof.direction == first.direction
+                    && proof.txid == first.txid
+                    && proof.source_quantity_hash == first.source_quantity_hash
+                    && proof.total_msat == first.total_msat
+                    && proof.outputs.iter().all(|o| vouts.insert(o.vout.as_str()))
+            });
+            let paid: i128 = group
+                .iter()
+                .flat_map(|proof| &proof.outputs)
+                .map(|o| o.amount_msat)
+                .sum();
+            !agree || paid != first.total_msat
+        })
+        .map(|(out_id, _)| out_id.to_owned())
+        .collect()
+}
+
 fn valid_script_hex(value: &Py) -> bool {
     let Py::Str(raw) = value else {
         return false;
@@ -207,7 +241,10 @@ fn exact_nonneg_sats(value: &Py) -> bool {
 }
 
 /// Reject raw leg payloads where `stored::parse` silently dropped non-dict
-/// elements or truncated a fractional `value_sats` into an integer.
+/// elements or truncated a fractional `value_sats` into an integer. A float
+/// `value_sats` counts only as an exact copy of the entry's integer `value`
+/// (the compatibility Electrum graph keeps the decoder's float beside the
+/// normalized integer), so the amount is always that integer.
 fn valid_raw_legs(raw_json: &Value, expected_inputs: usize, expected_outputs: usize) -> bool {
     let raw = py::object(raw_json);
     let payload = [py::get(&raw, "ownership_graph"), py::get(&raw, "tx"), &raw]
@@ -236,6 +273,14 @@ fn valid_raw_legs(raw_json: &Value, expected_inputs: usize, expected_outputs: us
                 let trimmed = text.py_strip();
                 !trimmed.is_empty() && trimmed.bytes().all(|b| b.is_ascii_digit())
             }),
+            Py::Float(sats) => match py::get(entry, "value") {
+                Py::Int(exact) => {
+                    *exact >= BigInt::from(0)
+                        && *exact < BigInt::from(1_i64 << 53)
+                        && exact.to_string().parse::<f64>() == Ok(*sats)
+                }
+                _ => false,
+            },
             _ => false,
         }
     };
@@ -262,7 +307,9 @@ struct Legs {
 
 /// The row's graph, or `None` when it is not complete and fully valued:
 /// non-empty inputs and outputs, every leg with a valid script and an exact
-/// satoshi value, no evidence conflicts, and the scope's txid.
+/// satoshi value, no evidence conflicts, and the scope's txid: the graph's
+/// own, or, for a graph stored without one (compatibility Electrum verifies
+/// the fetched bytes against the txid it asked for), the row's typed txid.
 fn legs(row: &Value, scope: &TransferScope, index: Index<'_>) -> Result<Option<Legs>, String> {
     if index.0.is_none() {
         return Ok(None);
@@ -278,9 +325,14 @@ fn legs(row: &Value, scope: &TransferScope, index: Index<'_>) -> Result<Option<L
     {
         return Ok(None);
     }
-    if super::recorded::canonical_hash(&py::project(py::get(&graph, "txid"))).as_deref()
-        != Some(scope.2.as_str())
-    {
+    let named = if py::truth(py::get(&graph, "txid")) {
+        super::recorded::canonical_hash(&py::project(py::get(&graph, "txid")))
+    } else if row["external_id_kind"] == "txid" {
+        super::recorded::canonical_hash(&row["external_id"])
+    } else {
+        None
+    };
+    if named.as_deref() != Some(scope.2.as_str()) {
         return Ok(None);
     }
     let inputs = py::list(py::get(&graph, "inputs"));
@@ -569,6 +621,91 @@ fn split_payouts(
     Ok(pairs)
 }
 
+/// Same-txid groups of graphless platform rows and observed owned rows of the
+/// other direction that neither a row match nor an exact move covers: a
+/// split payout or a deposit whose amounts do not add up. Each gets one
+/// row-matched pair per (platform, observed) combination, so the pair
+/// compiler holds its platform rows with the report-blocking authority
+/// conflict instead of booking them as disposals or receipts. Where the
+/// recorded fan-out forms, it supersedes these pairs as before.
+fn inexact_groups(context: &Context, snapshot: &Snapshot, paired: &BTreeSet<String>) -> Vec<Value> {
+    let rows = &snapshot.transactions;
+    let platform_scopes: BTreeSet<_> = rows
+        .iter()
+        .filter(|row| {
+            WALLET_KINDS.contains(&text(row.at("wallet_kind")).py_strip().py_lower().as_str())
+        })
+        .filter_map(|row| row.onchain_scope())
+        .collect();
+    if platform_scopes.is_empty() {
+        return Vec::new();
+    }
+    let mut groups: Vec<(_, Vec<&crate::snapshot::Record>)> = Vec::new();
+    let mut grouped = crate::fxhash::HashMap::default();
+    for row in rows {
+        if let Some(scope) = row.onchain_scope().filter(|s| platform_scopes.contains(s)) {
+            crate::codec::push_grouped(&mut groups, &mut grouped, scope, row);
+        }
+    }
+    let mut pairs = Vec::new();
+    'groups: for (scope, group) in groups {
+        if group.len() < 3
+            || group
+                .iter()
+                .any(|row| super::holds::invalid_transfer_identity(*row))
+        {
+            continue;
+        }
+        let mut platform = Vec::new();
+        let mut observed = Vec::new();
+        for &row in &group {
+            let id = anchor(row);
+            let Some(observation) = context.observations.get(&id) else {
+                continue 'groups;
+            };
+            if paired.contains(&id) || context.excluded.contains(&id) {
+                continue 'groups;
+            }
+            if truth(&observation["authoritative_chain_observation"]) {
+                observed.push((row, observation));
+            } else if platform_kind(&row.json()) {
+                platform.push((row, observation));
+            } else {
+                continue 'groups;
+            }
+        }
+        let mut legs = Vec::new();
+        for (platform_row, platform_side) in &platform {
+            for (observed_row, observed_side) in &observed {
+                let (out, source, incoming, target) = if platform_side["direction"] == "outbound" {
+                    (platform_row, *platform_side, observed_row, *observed_side)
+                } else {
+                    (observed_row, *observed_side, platform_row, *platform_side)
+                };
+                if !same_event(source, target) || principal(source) <= 0 || principal(target) <= 0 {
+                    continue 'groups;
+                }
+                legs.push(json!({
+                    "out": out.json(),
+                    "in": incoming.json(),
+                    "source": "row_matched",
+                    "group_id": format!("exchange-txid-held:{}", scope.2),
+                }));
+            }
+        }
+        // One sender: a platform withdrawal to observed receipts, or an
+        // observed send to platform deposits.
+        let senders = group
+            .iter()
+            .filter(|row| row.at("direction") == "outbound")
+            .count();
+        if senders == 1 && !platform.is_empty() && !observed.is_empty() {
+            pairs.extend(legs);
+        }
+    }
+    pairs
+}
+
 /// Promote exact platform withdrawals and deposits among the same-txid
 /// candidates, and add exact split payouts. Anything less exact keeps its
 /// row-matched label (or its fan-out), and with it the authority-conflict
@@ -640,5 +777,126 @@ pub(super) fn promote(
         index,
         &mut proofs,
     )?);
+    let paired: BTreeSet<String> = promoted
+        .iter()
+        .flat_map(|pair| [anchor(&pair["out"]), anchor(&pair["in"])])
+        .collect();
+    promoted.extend(inexact_groups(context, snapshot, &paired));
     Ok((promoted, proofs))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PLATFORM: &str = "41bce75f-1313-5d40-b4fd-485cd3223b9d";
+
+    /// The frozen `strike_two_wallets` book: a 600,000 sat Strike withdrawal
+    /// paid as 300,000 sat each to Cold and Savings.
+    fn book() -> Snapshot {
+        let cases: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../../tests/fixtures/custody_exchange_txid_stage.json"
+        ))
+        .unwrap();
+        let input = cases
+            .into_iter()
+            .find(|case| case["case"] == "strike_two_wallets")
+            .unwrap()["input"]
+            .clone();
+        let snapshot: Snapshot = serde_json::from_value(input).unwrap();
+        snapshot.validate().unwrap();
+        snapshot
+    }
+
+    fn compile(pairs: &[Value], context: &Context, snapshot: &Snapshot, proofs: &Proofs) -> Value {
+        let pairs: Vec<&Value> = pairs.iter().collect();
+        super::super::pairs::compile_with_proofs(
+            &pairs,
+            context,
+            snapshot,
+            &BTreeMap::new(),
+            proofs,
+        )
+        .unwrap()
+    }
+
+    fn claimed(compiled: &Value) -> Vec<String> {
+        super::super::array(&compiled["claims"])
+            .iter()
+            .map(|claim| claim.to_string())
+            .filter(|claim| claim.contains(SOURCE))
+            .collect()
+    }
+
+    /// The producer itself refuses inexact splits; the pair compiler's group
+    /// check is only the second line.
+    #[test]
+    fn split_payout_producer_refuses_inexact_amounts() {
+        let snapshot = book();
+        let proofs = |amounts: &[(&str, i64)]| {
+            let mut context = Context::load(&snapshot).unwrap();
+            for (id, msat) in amounts {
+                context.observations.get_mut(*id).unwrap().to_mut()["amount_msat"] = json!(msat);
+            }
+            let (pairs, proofs) =
+                promote(Vec::new(), &context, &snapshot, &BTreeSet::new()).unwrap();
+            assert!(pairs.iter().all(|p| p["source"] != SOURCE), "{pairs:?}");
+            proofs
+        };
+        // The owned outputs pay more than the platform row.
+        assert!(proofs(&[(PLATFORM, 500_000_000)]).is_empty());
+        // The receipts add up to the row, but neither is its own outputs.
+        assert!(proofs(&[
+            ("receipt-Cold", 400_000_000),
+            ("receipt-Savings", 200_000_000)
+        ])
+        .is_empty());
+    }
+
+    #[test]
+    fn the_pair_compiler_refuses_split_proofs_that_do_not_add_up() {
+        let snapshot = book();
+        let mut context = Context::load(&snapshot).unwrap();
+        let (pairs, mut proofs) =
+            promote(Vec::new(), &context, &snapshot, &BTreeSet::new()).unwrap();
+        assert_eq!(pairs.len(), 2);
+        let compiled = compile(&pairs, &context, &snapshot, &proofs);
+        assert_eq!(claimed(&compiled).len(), 2, "{compiled}");
+        assert!(inconsistent_sources(&proofs).is_empty());
+
+        // Each 300,000 sat leg passes alone against a 500,000 sat row; the
+        // group does not, so no leg books and the row stays held.
+        context.observations.get_mut(PLATFORM).unwrap().to_mut()["amount_msat"] =
+            json!(500_000_000);
+        for proof in proofs.values_mut() {
+            proof.total_msat = 500_000_000;
+        }
+        assert_eq!(
+            inconsistent_sources(&proofs),
+            BTreeSet::from([PLATFORM.to_owned()])
+        );
+        let compiled = compile(&pairs, &context, &snapshot, &proofs);
+        assert_eq!(claimed(&compiled), Vec::<String>::new(), "{compiled}");
+        assert!(super::super::array(&compiled["quarantines"])
+            .iter()
+            .any(|q| q["transaction_id"] == PLATFORM
+                && q["reason"] == "recorded_transfer_authority_conflict"));
+
+        // Two legs naming one output are no payout either.
+        let (_, mut proofs) = promote(
+            Vec::new(),
+            &Context::load(&snapshot).unwrap(),
+            &snapshot,
+            &BTreeSet::new(),
+        )
+        .unwrap();
+        let first = proofs.values().next().unwrap().outputs.clone();
+        for proof in proofs.values_mut() {
+            proof.outputs = first.clone();
+        }
+        assert_eq!(
+            inconsistent_sources(&proofs),
+            BTreeSet::from([PLATFORM.to_owned()])
+        );
+    }
 }

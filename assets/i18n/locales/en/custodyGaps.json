@@ -30,7 +30,7 @@
       "multiSourceConsolidation": "Several of your wallets paid into one transaction",
       "rowMatched": "Both wallets saw the same transaction",
       "nativeTransfer": "The same transaction in both wallets",
-      "exchangeTxid": "Exchange withdrawal names this transaction",
+      "exchangeTxid": "Exchange withdrawal or deposit names this transaction",
       "barkTxid": "Bark send names this transaction",
       "reviewedTransfer": "You linked these",
       "reviewedGapBridge": "You confirmed a route through a missing wallet",

@@ -279,6 +279,7 @@ pub(super) fn compile_with_scopes(
 ) -> Result<Value, String> {
     let _span = crate::timing::span("interpretation.pairs");
     let fanout = exact_fanout(pairs, context, scopes)?;
+    let inconsistent = exchange::inconsistent_sources(exchange_proofs);
     let mut ordered: Vec<&Value> = pairs.to_vec();
     ordered.sort_by_key(|p| {
         (
@@ -325,12 +326,14 @@ pub(super) fn compile_with_scopes(
                 .get(&(out_id.clone(), in_id.clone()))
                 .is_some_and(|p| p.validates(pair, source, target));
         let exact_exchange = name == exchange::SOURCE
+            && !inconsistent.contains(&out_id)
             && exchange_proofs
                 .get(&(out_id.clone(), in_id.clone()))
                 .is_some_and(|p| {
                     p.validates_for(exchange::ProofSource::Exchange, pair, source, target)
                 });
         let exact_bark = name == bark::SOURCE
+            && !inconsistent.contains(&out_id)
             && exchange_proofs
                 .get(&(out_id.clone(), in_id.clone()))
                 .is_some_and(|p| {
@@ -339,7 +342,10 @@ pub(super) fn compile_with_scopes(
         let exact_native = recorded::exact_native(source, target);
         let exact_recorded = recorded::exact_recorded(pair, source, target);
         let exact_fanout = name == "recorded_fanout" && fanout.contains(&text(&pair["group_id"]));
-        let chain_candidate = matches!(name.as_str(), "row_matched" | "recorded_fanout")
+        // An exchange move whose proof fails, alone or as a group, keeps the
+        // hold of the row match it was promoted from.
+        let chain_candidate = (matches!(name.as_str(), "row_matched" | "recorded_fanout")
+            || (name == exchange::SOURCE && !exact_exchange))
             && source["event_key"] == target["event_key"]
             && source["event_key"]["native_namespace"] == "chain"
             && matches!(

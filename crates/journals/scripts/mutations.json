@@ -5258,5 +5258,15 @@
       "rate_rows_leave_out_prices_in_another_currency"
     ],
     "rule": "The journal snapshot's rate rows leave out prices in another currency."
+  },
+  {
+    "id": "quarantine-restore-pairing-merged-conflicts",
+    "file": "crates/journals/src/quarantine.rs",
+    "find": "        .chain(merged)\n",
+    "replace": "        .chain(merged.into_iter().take(0))\n",
+    "expect_failing": [
+      "a_dismissal_matches_only_the_held_rows_exact_pair"
+    ],
+    "rule": "Restore pairing also reads the authority conflicts merged into additional_reasons, so undoing any split-payout leg offers it."
   }
 ]

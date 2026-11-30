@@ -129,7 +129,11 @@ between the owner's own accounts when all of these hold:
 - every receipt has a complete, fully valued graph (non-empty inputs with
   previous output scripts, every output with its script and satoshi value,
   and no evidence conflicts) with that txid, no input owned by the book, and
-  no output owned by two wallets; the receipts show the same owned outputs;
+  no output owned by two wallets; the receipts show the same owned outputs.
+  A graph stored without its own txid (compatibility Electrum verifies the
+  fetched bytes against the txid it asked for) is bound by the row's typed
+  txid, and a float `value_sats` counts only as an exact copy of the
+  output's integer `value`, so every backend books alike;
 - the wallets owning those outputs are exactly the receiving wallets, each
   receipt equals the sum of its own wallet's owned outputs in msat, and all
   owned outputs together equal the platform or Bark row's principal, by the
@@ -189,7 +193,10 @@ receipt whose output another wallet owns or that has an owned input, owned
 outputs that do not add up exactly to the platform row (or a receipt that is
 not exactly its own outputs), a receiving wallet without its own observed
 receipt, and two platform rows for one txid all keep their previous
-treatment. For example, a 1 BTC purchase paid out as 0.5 BTC to wallet A and
+treatment. A single platform withdrawal whose observed receipts in two or
+more wallets do not add up to it never books as a disposal: its row is held
+as `recorded_transfer_authority_conflict`, like a one-receipt mismatch. For
+example, a 1 BTC purchase paid out as 0.5 BTC to wallet A and
 0.25 BTC to wallet B in one platform withdrawal of 0.75 BTC books two
 transfers; a separate 0.25 BTC withdrawal to someone else's address stays a
 disposal of that 0.25 BTC only.
@@ -217,7 +224,10 @@ is the owner's observed wallet row. They book as a transfer with the same
 The send's network fee books as the transfer fee. A send that also paid
 someone else, a deposit credited short (a platform deposit charge), a send
 funded by a second wallet, and one send credited by two deposit rows keep
-their previous treatment: the authority-conflict hold or a review.
+their previous treatment: the authority-conflict hold or a review. Two or
+more deposit rows for one send that do not form an exact fan-out (both in
+one platform wallet, or not adding up) are each held the same way rather
+than booked as receipts beside a disposal.
 
 Books processed before these rules keep their journals until the next rebuild
 (`journals process`, or any change that marks them stale).
