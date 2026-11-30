@@ -151,12 +151,16 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 )
             );
             // The account's history was already in another wallet: the sync went there.
+            let mut toast = label.clone();
             if let Some(home) = r.data["merged_into"]["wallet"].as_str() {
-                body.push_str(" · ");
-                body.push_str(&tr(
+                let into = tr(
                     "chrome:notifications.result.connectionSynced.mergedInto",
                     &[("wallet", home)],
-                ));
+                );
+                body.push_str(" · ");
+                body.push_str(&into);
+                toast.push_str(" · ");
+                toast.push_str(&into);
             }
             let clock = app.clock;
             app.shell
@@ -164,7 +168,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             app.toast(
                 ToastTone::Success,
                 &title,
-                Some(label),
+                Some(toast),
                 Some("exchange-sync"),
             );
         }

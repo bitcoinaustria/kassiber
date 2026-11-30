@@ -1456,6 +1456,8 @@
       "mergedInto": "Added to “{{wallet}}”: it already holds this account's history, so shared rows enrich it instead of counting twice.",
       "mergedLeft_one": "“{{wallet}}” still holds {{count}} of the same row; exclude it there.",
       "mergedLeft_other": "“{{wallet}}” still holds {{count}} of the same rows; exclude them there.",
+      "inOtherWallets_one": "{{count}} row was already in another wallet of this account and was filled in there.",
+      "inOtherWallets_other": "{{count}} rows were already in other wallets of this account and were filled in there.",
       "changedMetadata": "Changed metadata",
       "moreUpdated_one": "{{count}} more updated transaction",
       "moreUpdated_other": "{{count}} more updated transactions",
