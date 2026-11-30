@@ -1200,7 +1200,28 @@ fn integer_or_zero(value: Option<&Sql>) -> i64 {
     }
 }
 
-fn merge(existing: &Fields, r: &Record, fp: &str, settlement: bool) -> Result<Fields, AppError> {
+/// Whether an authored-active custody component anchors the stored row
+/// `id`: its review committed the row's evidence as it stood.
+fn reviewed(conn: &Connection, id: &str) -> Result<bool, AppError> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM custody_component_legs l
+             JOIN custody_components c ON c.id = l.component_id
+             WHERE c.state = 'active' AND ?1 IN (l.transaction_id, l.anchor_transaction_id))",
+        [id],
+        |r| r.get(0),
+    )
+    .map_err(database_error)
+}
+
+/// `reviewed` reads whether a custody review anchors the stored row; it is
+/// asked only when the incoming row would add a learned txid.
+fn merge(
+    existing: &Fields,
+    r: &Record,
+    fp: &str,
+    settlement: bool,
+    reviewed: &dyn Fn() -> Result<bool, AppError>,
+) -> Result<Fields, AppError> {
     let mut updates = Fields::new();
     let incoming = &r.fields;
     let stored: Json = Json::Object(
@@ -1459,8 +1480,10 @@ fn merge(existing: &Fields, r: &Record, fp: &str, settlement: bool) -> Result<Fi
         r.bark_sync && !has_bark_provenance(&raw) && has_bark_provenance(&raw_incoming);
     // A provider row that has since learned its on-chain txid (Kraken's
     // funding status) takes it on a re-sync; one read after the provider
-    // stopped listing it keeps the txid it has.
-    let learned = txid_learned(&raw, &raw_incoming);
+    // stopped listing it keeps the txid it has. A row a custody review
+    // already anchors keeps its stored evidence: the txid would re-key its
+    // canonical event and turn the user's review back into a draft.
+    let learned = txid_learned(&raw, &raw_incoming) && !reviewed()?;
     // `_may_replace_observation_payload`: a native settlement keeps full power
     // over its own evidence. A file import must never forge or overwrite a
     // Bark-synced raw payload.
@@ -2386,7 +2409,9 @@ fn insert_settled_records(
             let changes = if r.bull.as_ref().is_some_and(Bull::negative) {
                 Fields::new()
             } else {
-                merge(&existing, r, &fp, settlement)?
+                merge(&existing, r, &fp, settlement, &|| {
+                    reviewed(conn, &string(&existing, "id"))
+                })?
             };
             if screen.is_some() {
                 corrections.extend(changed::ignored(&existing, r, Some(&changes)));

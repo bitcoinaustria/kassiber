@@ -1162,3 +1162,40 @@ fn kraken_funding_direction_is_the_endpoint_that_listed_the_entry() {
     assert_eq!(txid(&run.conn, "kraken:LDN"), None);
     assert_eq!(txid(&run.conn, "kraken:LWF"), Some(TX_GROSS.into()));
 }
+
+#[test]
+fn kraken_resync_keeps_a_reviewed_row_without_the_txid_it_learns() {
+    // The user reviewed LW1 (an authored-active custody component anchors
+    // it) before the key could read the funding status. The txid would
+    // re-key the row's canonical event and turn that review back into a
+    // draft, so the row keeps its stored evidence; the unreviewed rows
+    // learn theirs.
+    let fake = funded_kraken(None);
+    let run = sync(&fake, "bitcoin");
+    run.result.unwrap();
+    run.conn
+        .execute_batch(
+            "INSERT INTO custody_components(id,lineage_id,workspace_id,profile_id,revision,component_type,state,created_at)
+               SELECT 'c1','l1',workspace_id,profile_id,1,'manual_bridge','draft','2026-11-30T00:00:00Z'
+               FROM transactions WHERE external_id='kraken:LW1';
+             INSERT INTO custody_component_legs(id,component_id,workspace_id,profile_id,ordinal,role,rail,asset,exposure,conservation_unit,amount_msat,transaction_id,anchor_transaction_id,created_at)
+               SELECT 'leg1','c1',workspace_id,profile_id,0,'source','bitcoin','BTC','bitcoin','msat',amount,id,id,'2026-11-30T00:00:00Z'
+               FROM transactions WHERE external_id='kraken:LW1';
+             UPDATE custody_components SET state='active' WHERE id='c1';",
+        )
+        .unwrap();
+    let fixed = funded_kraken(Some(answered()));
+    let again = loopback::sync(
+        &run.conn,
+        &backend("kraken", &fixed.url),
+        "kraken",
+        "",
+        true,
+        online(),
+    )
+    .unwrap();
+    assert_eq!(at(&again, "updated"), &Py::from(2), "{again:?}");
+    assert_eq!(txid(&run.conn, "kraken:LW1"), None);
+    assert_eq!(txid(&run.conn, "kraken:LD1"), Some(TX_IN.into()));
+    assert_eq!(txid(&run.conn, "kraken:LWG"), Some(TX_GROSS.into()));
+}

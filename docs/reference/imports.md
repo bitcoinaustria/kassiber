@@ -2191,9 +2191,14 @@ otherwise, rather than booking a sale and a new purchase
 ([exchange withdrawals](custody-resolution.md#exchange-withdrawals-that-name-their-txid)).
 A key without the permission, a status Kassiber cannot read, or one longer
 than the [row cap](rust-exchange-sync.md) never fails the sync: every row
-still imports without a txid and `assets.next_step` says so. Kraken may list only recent funding, so older rows can stay
-without one. A later sync gives an already stored row the txid it has
-since learned, changing nothing else, and keeps one it already has.
+still imports without a txid and `assets.next_step` says so. Kraken may
+list only recent funding, so older rows can stay without one. A later sync
+gives an already stored row the txid it has since learned, changing nothing
+else, and keeps one it already has. A row a custody review already anchors
+(an authored-active component) keeps its stored evidence instead: the txid
+would re-key its canonical event, so the review's evidence commitment would
+no longer match and the reviewed transfer would fall back to a draft that
+blocks reports.
 
 Kraken's asset codes are mapped exactly: the legacy codes `XXBT`/`XBT`
 (BTC), `XXDG`/`XDG` (DOGE), `XETH`, `XETC`, `XLTC`, `XXLM`, `XXMR`, `XXRP`,

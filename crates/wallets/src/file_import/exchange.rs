@@ -350,7 +350,13 @@ pub(super) fn enrich(
         if let Some(existing) = existing {
             matched += 1;
             validate_price(&currency, &r)?;
-            let changes = merge(&existing, &r, &string(&existing, "fingerprint"), false)?;
+            let changes = merge(
+                &existing,
+                &r,
+                &string(&existing, "fingerprint"),
+                false,
+                &|| reviewed(conn, &string(&existing, "id")),
+            )?;
             if changes.is_empty() {
                 unchanged += 1;
             } else {
