@@ -11,8 +11,8 @@ use rune::{Color, El, col, el, row, text};
 use serde_json::{Value, json};
 
 use super::controls::{
-    Btn, PressIf, amber, amber_soft, btn, command_line, copy_button, desc, emerald, group, opt,
-    para, select, srow, srow_a, switch,
+    Btn, PressIf, amber, amber_soft, btn, code_block, desc, emerald, group, opt, para, select,
+    srow, srow_a, switch,
 };
 use super::model::{self, is_native_locator};
 use super::send;
@@ -1681,43 +1681,67 @@ fn agents(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .map(|s| s.to_string())
         .collect();
         // The demo's agents read the demo's own agent settings (`crate::demo`).
-        let (agent_cmd, agent_json) = match crate::demo::agent_env(app) {
-            Some(env) => (
-                crate::demo::claude_command(&launcher, &args, env),
-                crate::demo::json_config(&launcher, &args, env),
-            ),
-            None => (
-                model::claude_code_command(&launcher, &args),
-                model::mcp_json_config(&launcher, &args),
-            ),
+        let env = crate::demo::agent_env(app).unwrap_or(&[]);
+        let host = app.settings.prefs.agent_host;
+        let host_key = |h: &str| match h {
+            "codex" => "Codex",
+            "cursor" => "Cursor",
+            "claude_desktop" => "ClaudeDesktop",
+            "vscode" => "VsCode",
+            "gemini" => "Gemini",
+            "other" => "Other",
+            _ => "ClaudeCode",
         };
+        let host_sel = select(
+            app,
+            tk,
+            layer,
+            "set-agents-host",
+            &t("settings:ai.agentsHostLabel"),
+            host,
+            model::AGENT_HOSTS
+                .iter()
+                .map(|h| opt(*h, t(&format!("settings:ai.agentsHost{}", host_key(h)))))
+                .collect(),
+            true,
+            None,
+            |a, v| a.settings.prefs.agent_host = model::agent_host(v),
+        );
+        g = g.row(srow(
+            app,
+            tk,
+            t("settings:ai.agentsHostLabel"),
+            desc(
+                tk,
+                // Windows terminals open PowerShell, which the command is quoted for.
+                t(&if model::agent_host_is_command(host) && cfg!(windows) {
+                    "settings:ai.agentsHostPowerShellHint".to_owned()
+                } else {
+                    format!("settings:ai.agentsHost{}Hint", host_key(host))
+                }),
+            ),
+            vec![host_sel],
+        ));
+        let setup = model::agent_host_setup(host, &launcher, &args, env);
+        let key = format!("set-agents-setup-{host}");
+        // Wrapped, not truncated: the launcher path is absolute, and what is copied stays visible.
+        let copy_label = t(if model::agent_host_is_command(host) {
+            "settings:ai.agentsCopyCommand"
+        } else {
+            "settings:ai.agentsCopyConfig"
+        });
         g = g.row(
             row()
                 .w_full()
                 .px(tk.r(1.0))
                 .py(tk.r(0.75))
-                .gap(tk.r(0.5))
-                .center_y()
-                .child(col().grow(1.0).min_w(0.0).child(command_line(
-                    app,
-                    tk,
-                    "set-agents-cmd",
-                    &agent_cmd,
-                )))
-                .child(
-                    row()
-                        .gap(tk.r(0.125))
-                        .center_y()
-                        .child(text("JSON").font(tk.txs(400.0)).color(tk.muted_fg))
-                        .child(copy_button(
-                            app,
-                            tk,
-                            "set-agents-json",
-                            agent_json,
-                            t("settings:ai.agentsCopyJson"),
-                        )),
-                ),
+                .child(code_block(app, tk, &key, &setup, copy_label)),
         );
+        if model::agent_host_expands(host, &launcher, &args, env) {
+            g = g.row(
+                para(tk, t("settings:ai.agentsHostDollarWarning"), tk.destructive).role("alert"),
+            );
+        }
         if let Some(note) = crate::demo::agents_note(app, tk) {
             g = g.row(note);
         }

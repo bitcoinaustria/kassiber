@@ -175,6 +175,7 @@ fn apply(app: &mut App, p: &UiPrefs) {
     s.closed_bar = p.closed_bar;
     s.dock_position = p.dock_position;
     s.permission_mode = p.permission_mode;
+    s.agent_host = p.agent_host;
     s.tool_profiles = p
         .tool_profiles
         .iter()
@@ -377,6 +378,7 @@ fn capture(app: &App, store: &mut Store) -> UiPrefs {
             .width
             .clamp(model::SIDE_PANEL_MIN_WIDTH, model::SIDE_PANEL_MAX_WIDTH),
         permission_mode: s.permission_mode,
+        agent_host: s.agent_host,
         tool_profiles: s
             .tool_profiles
             .iter()
@@ -530,6 +532,22 @@ mod tests {
     use super::*;
     use crate::transactions::model::{Period, Range};
     use std::path::Path;
+
+    #[test]
+    fn the_agent_host_survives_a_book_reset() {
+        let mut app = crate::app::tests::quiet_app();
+        let mut store = Store::default();
+        apply(
+            &mut app,
+            &UiPrefs {
+                agent_host: "vscode",
+                ..UiPrefs::default()
+            },
+        );
+        // A lock, unlock or book switch resets the book's state; the pick is not the book's.
+        app.reset_book_state();
+        assert_eq!(capture(&app, &mut store).agent_host, "vscode");
+    }
 
     #[test]
     fn the_period_is_filed_under_the_book_that_is_open() {

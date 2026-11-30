@@ -538,33 +538,29 @@ pub fn copy_row(
     srow_a(app, tk, label, Some(d), controls, anchor)
 }
 
-/// `CommandLine`: a mono command in a muted box with its copy button.
-pub fn command_line(app: &App, tk: &Tk, key: &str, command: &str) -> El {
+/// A mono snippet (a command or a config file) in a muted box, wrapped, with its copy button.
+pub fn code_block(app: &App, tk: &Tk, key: &str, code: &str, copy_label: String) -> El {
     row()
         .w_full()
         .gap(tk.r(0.5))
-        .center_y()
         .radius(tk.r(0.375))
         .border(1.0, tk.border)
         .border_layout()
         .fill(tk.muted.alpha(0.4))
         .px(tk.r(0.75))
-        .py(tk.r(0.375))
+        .py(tk.r(0.5))
         .child(
-            text(command.to_owned())
+            // A word joiner after each hyphen keeps `--workspace` and `kassiber-desktop` whole
+            // (a break there reads as `-- workspace`); overlong tokens still break anywhere.
+            // The copy button copies `code` itself.
+            text(code.replace('-', "-\u{2060}"))
                 .font(tk.txs(400.0).mono())
                 .color(tk.fg)
-                .truncate()
+                .wrap_anywhere()
                 .grow(1.0)
                 .min_w(0.0),
         )
-        .child(copy_button(
-            app,
-            tk,
-            key,
-            command.to_owned(),
-            format!("Copy \"{command}\""),
-        ))
+        .child(copy_button(app, tk, key, code.to_owned(), copy_label))
 }
 
 /// `SettingsDisclosure`: a folded group box (`<details>`), chevron rotating when open.
