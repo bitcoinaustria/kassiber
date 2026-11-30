@@ -291,3 +291,121 @@ fn exchange_payout_split_across_two_wallets_books_two_transfers_and_one_disposal
         "{entries:?}"
     );
 }
+
+/// A Kraken withdrawal whose funding status named its txid, and a Binance
+/// on-chain withdrawal, each paying the owner's wallet A: stored as their
+/// API syncs store them, each books as a transfer, not a disposal and a
+/// new acquisition.
+#[test]
+fn kraken_and_binance_payouts_to_an_owned_wallet_book_as_transfers() {
+    let script_a = kassiber_wallets::config::bitcoin_address_script(ADDRESS_A).unwrap();
+    for kind in ["kraken", "binance"] {
+        let conn = open_book();
+        let chain = json!({"chain": "bitcoin", "network": "main"});
+        let mut config = chain.clone();
+        config["addresses"] = json!([ADDRESS_A]);
+        insert_wallet(&conn, "w-a", "Wallet A", "address", config);
+        insert_wallet(&conn, "w-x", kind, kind, chain);
+        insert_tx(
+            &conn,
+            "deposit-fiat-buy",
+            "w-x",
+            &format!("{kind}:buy"),
+            false,
+            "2026-01-02T10:00:00Z",
+            "inbound",
+            BTC,
+            0,
+            "buy",
+            r#"{"type": "trade"}"#,
+        );
+        // 0.5 BTC paid out, the platform's 0.0001 BTC fee apart.
+        let (external_id, raw) = match kind {
+            "kraken" => (
+                "kraken:LW1".to_owned(),
+                json!({"ledger_id": "LW1", "refid": "FW1", "type": "withdrawal",
+                    "asset": "XXBT", "amount": "-0.5", "fee": "0.0001", "txid": TXID_PAYOUT}),
+            ),
+            _ => (
+                TXID_PAYOUT.to_owned(),
+                json!({"coin": "BTC", "network": "BTC", "status": 6, "amount": "0.5",
+                    "transactionFee": "0.0001", "transferType": 0, "id": "w1",
+                    "txId": TXID_PAYOUT}),
+            ),
+        };
+        insert_tx(
+            &conn,
+            "payout",
+            "w-x",
+            &external_id,
+            false,
+            "2026-02-01T10:00:00Z",
+            "outbound",
+            BTC / 2,
+            BTC / 10_000,
+            "withdrawal",
+            &raw.to_string(),
+        );
+        let receipt = json!({
+            "txid": TXID_PAYOUT,
+            "status": {"confirmed": true, "block_height": 840000},
+            "vin": [{"txid": "aa".repeat(32), "vout": 0,
+                     "prevout": {"scriptpubkey": INPUT_SCRIPT, "value": 90_000_000}}],
+            "vout": [
+                {"scriptpubkey": script_a, "value": 50_000_000},
+                {"scriptpubkey": FOREIGN_SCRIPT, "value": 39_000_000},
+            ]
+        })
+        .to_string();
+        insert_tx(
+            &conn,
+            "in-a",
+            "w-a",
+            TXID_PAYOUT,
+            true,
+            "2026-02-01T10:30:00Z",
+            "inbound",
+            BTC / 2,
+            0,
+            "deposit",
+            &receipt,
+        );
+        stamp(&conn, "in-a", "w-a", TXID_PAYOUT, BTC / 2, &receipt);
+
+        run_journals(&conn);
+
+        let held = rows(
+            &conn,
+            "SELECT transaction_id, reason, 0 FROM journal_quarantines ORDER BY 1, 2",
+        );
+        assert!(held.is_empty(), "{kind}: {held:?}");
+        let entries = rows(
+            &conn,
+            "SELECT entry_type, transaction_id, ABS(quantity) FROM journal_entries
+             WHERE entry_type IN ('disposal', 'transfer_out', 'transfer_in', 'transfer_fee', 'acquisition')
+             ORDER BY entry_type, transaction_id, ABS(quantity)",
+        );
+        let moved: Vec<_> = entries
+            .iter()
+            .filter(|e| e.0 != "acquisition" || e.1 != "deposit-fiat-buy")
+            .map(|e| (e.0.as_str(), e.1.as_str(), e.2))
+            .collect();
+        assert_eq!(
+            moved,
+            vec![
+                ("transfer_fee", "payout", BTC / 10_000),
+                ("transfer_in", "in-a", BTC / 2),
+                // What left the platform: the payout and its fee.
+                ("transfer_out", "payout", BTC / 2 + BTC / 10_000),
+            ],
+            "{kind}: {entries:?}"
+        );
+        let transfers = views::execute(&conn, "ui.journals.transfers.list", None).unwrap();
+        let Some(Py::List(pairs)) = kassiber_envelope::get(&transfers, "pairs") else {
+            panic!("{transfers:?}")
+        };
+        assert_eq!(pairs.len(), 1, "{kind}: {transfers:?}");
+        let pair = kassiber_pyjson::dumps(&pairs[0], &Default::default()).unwrap();
+        assert!(pair.contains("exchange_txid_exact"), "{kind}: {pair}");
+    }
+}
