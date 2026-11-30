@@ -630,8 +630,12 @@ fn physical_scope<R: crate::fields::Fields + ?Sized>(row: &R) -> Scope {
     if (asset == "BTC" && chain != "bitcoin") || (asset == "LBTC" && chain != "liquid") {
         return None;
     }
+    // Binance's `network` names a transfer rail; `evidence::scope` reads it.
+    let rail = evidence::binance_on_chain(&kind, &asset, &raw);
     for payload in maps.iter().copied().chain(std::iter::once(&*config)) {
-        if !text(&payload["network"]).py_strip().is_empty() {
+        if rail && payload["network"] == "BTC" {
+            networks.insert("main".into());
+        } else if !text(&payload["network"]).py_strip().is_empty() {
             networks.insert(evidence::network(&chain, &payload["network"]).ok()?);
         }
     }

@@ -167,7 +167,10 @@ fn scope_with<'a>(
         &selected
     })?;
     let raw_network = raw.field("network");
-    let n = if truth(&raw_network) {
+    let main = Value::String("main".into());
+    let n = if binance_on_chain(&kind, &asset, &raw) {
+        &main
+    } else if truth(&raw_network) {
         &*raw_network
     } else if truth(row("network")) {
         row("network")
@@ -176,6 +179,30 @@ fn scope_with<'a>(
     };
     let normalized = network(&chain, n)?;
     Ok((chain, normalized))
+}
+/// A Binance deposit or withdrawal row that moved on chain: Binance names
+/// the coin's transfer rail in `network`, and `"BTC"` is Bitcoin on chain on
+/// mainnet, the only network Binance runs. An internal transfer between
+/// Binance accounts (`transferType` 1, whose `txId` reads "Off-chain
+/// transfer ...") and a row without a real txid stay unscoped, as does any
+/// other rail (Lightning, a token network).
+pub(crate) fn binance_on_chain(
+    kind: &str,
+    asset: &str,
+    raw: &crate::graph::TransferValue<'_>,
+) -> bool {
+    if kind != "binance" || asset != "BTC" {
+        return false;
+    }
+    let internal = match &*raw.field("transferType") {
+        Value::Number(n) => n.as_i64() != Some(0),
+        Value::String(s) => s.trim() != "0",
+        Value::Null => false,
+        _ => true,
+    };
+    *raw.field("network") == "BTC"
+        && !internal
+        && crate::graph::strict_txid(&raw.field("txId")).is_some()
 }
 pub fn txid(value: &Value) -> Option<String> {
     let s = strip(&text(value)).py_lower();

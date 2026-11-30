@@ -25,7 +25,17 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) const SOURCE: &str = "exchange_txid_exact";
 /// Custodial platforms whose withdrawal and deposit exports name the on-chain
 /// txid and report the amount sent on chain apart from the platform's fee.
-const WALLET_KINDS: [&str; 4] = ["bitcoinde", "bitfinex", "river", "strike"];
+/// Kraken's rows name it only once its funding status confirmed their amount
+/// and fee; Binance's only for an on-chain BTC row (`evidence::scope`). A
+/// row that turns out gross still fails the exact-amount checks and is held.
+const WALLET_KINDS: [&str; 6] = [
+    "binance",
+    "bitcoinde",
+    "bitfinex",
+    "kraken",
+    "river",
+    "strike",
+];
 
 /// One matched output: its index in the transaction and its value in msat.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

@@ -137,6 +137,26 @@ fn platform(book: &mut Value, kind: &str, amount_msat: i64) {
             r["external_id_kind"] = Value::Null;
             r["raw_json"] = json!(json!({"txid": TXID, "ledger": {"type": "payout"}}).to_string());
         }
+        // `exchange_api/kraken.rs`: the ledger row is the identity; the
+        // txid its funding status confirmed travels in raw_json.
+        "kraken" => {
+            r["external_id"] = json!("kraken:LWD1");
+            r["external_id_kind"] = Value::Null;
+            r["raw_json"] = json!(json!({"ledger_id": "LWD1", "refid": "FWD1",
+                "type": "withdrawal", "asset": "XXBT", "amount": "-0.006",
+                "fee": "0.0001", "txid": TXID})
+            .to_string());
+        }
+        // `exchange_api/binance.rs`: the txId is the identity and the raw
+        // row names the transfer rail.
+        "binance" => {
+            r["external_id"] = json!(TXID);
+            r["external_id_kind"] = Value::Null;
+            r["raw_json"] = json!(json!({"coin": "BTC", "network": "BTC", "status": 6,
+                "amount": "0.006", "transactionFee": "0.0001", "transferType": 0,
+                "txId": TXID})
+            .to_string());
+        }
         _ => {}
     }
 }
@@ -321,6 +341,59 @@ fn bitcoinde_withdrawal_naming_its_txid_moves_exactly() {
         )]
     );
     assert_eq!(outcome.holds, vec![]);
+}
+
+#[test]
+fn kraken_and_binance_withdrawals_naming_their_txid_move_exactly() {
+    for kind in ["kraken", "binance"] {
+        let mut book = base();
+        platform(&mut book, kind, 600_000_000);
+        single_receipt(&mut book);
+        let outcome = run(book);
+        assert_eq!(
+            outcome.moves,
+            vec![(
+                PLATFORM.into(),
+                "receipt-Cold".into(),
+                600_000_000,
+                10_000_000
+            )],
+            "{kind}"
+        );
+        assert_eq!(outcome.holds, vec![], "{kind}");
+    }
+}
+
+#[test]
+fn binance_internal_transfers_never_pair_by_txid() {
+    // Another rail (`LIGHTNING`, a token network) never reaches custody: the
+    // import refuses it as a contradicting network.
+    let rewrite = |raw: Value| {
+        let mut book = base();
+        platform(&mut book, "binance", 600_000_000);
+        single_receipt(&mut book);
+        row(&mut book, PLATFORM)["raw_json"] = json!(raw.to_string());
+        book
+    };
+    // Binance's own reading of the same row: on chain, it pairs.
+    let on_chain = json!({"coin": "BTC", "network": "BTC", "txId": TXID, "transferType": 0});
+    assert_eq!(run(rewrite(on_chain.clone())).moves.len(), 1);
+    for (key, value) in [
+        // A transfer between Binance accounts, even naming a txid-shaped id.
+        ("transferType", json!(1)),
+        ("txId", json!(format!("Off-chain transfer {}", &TXID[..20]))),
+        ("transferType", json!("1")),
+    ] {
+        let mut raw = on_chain.clone();
+        raw[key] = value.clone();
+        let outcome = run(rewrite(raw));
+        assert_eq!(outcome.moves, vec![], "{key}={value}");
+        assert!(
+            !outcome.holds.contains(&conflict(PLATFORM)[0]),
+            "{key}={value}: {:?}",
+            outcome.holds
+        );
+    }
 }
 
 #[test]
