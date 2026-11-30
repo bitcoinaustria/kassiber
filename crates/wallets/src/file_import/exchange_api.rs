@@ -237,19 +237,13 @@ pub fn execute_recording(
         }
     };
     let (wallet, request) = match &merged {
-        Some(merge) => {
-            // The sync's outcome belongs to the wallet holding the key, so its card shows it.
-            if merge.key_moved == Some(true) {
-                *resolved_wallet = Some(merge.wallet.id.clone());
-            }
-            (
-                merge.wallet.clone(),
-                Request {
-                    wallet: merge.wallet.id.clone(),
-                    ..request
-                },
-            )
-        }
+        Some(merge) => (
+            merge.wallet.clone(),
+            Request {
+                wallet: merge.wallet.id.clone(),
+                ..request
+            },
+        ),
         None => (wallet, request),
     };
     let mut selected = vec![];
@@ -302,6 +296,11 @@ pub fn execute_recording(
     .map_err(database_error)?;
     let mut result = result?;
     if let Some(merge) = &merged {
+        // The sync's outcome belongs to the wallet holding the key, so its card
+        // shows it; a failed run rolled the key move back and stays on the named wallet.
+        if merge.key_moved == Some(true) {
+            *resolved_wallet = Some(merge.wallet.id.clone());
+        }
         kassiber_envelope::set(&mut result, "merged_into", merge.envelope());
     }
     let url = kassiber_setup::backends::redact_backend_url(at(&backend, "url"))?;
@@ -553,7 +552,7 @@ pub(super) fn account_wallet(
 }
 
 /// The registry exchange an import's rows come from: the API sync's kind, or
-/// the file format's exchange (Binance's supplemental CSV included).
+/// the file format's exchange, when its ids identify one account's rows.
 pub(super) fn account(format: Format, api_source: Option<&str>) -> Option<Exchange> {
     let exchange = match api_source {
         Some(source) => source
@@ -567,7 +566,12 @@ pub(super) fn account(format: Format, api_source: Option<&str>) -> Option<Exchan
                     .flatten()
             }),
     };
-    exchange.map(Exchange)
+    // An exchange whose sources do not share one id scheme (Binance: its
+    // history CSV, supplemental CSV hashes and API fallbacks build ids from
+    // row content) cannot tell one account's row from another's.
+    exchange
+        .filter(|exchange| exchange.shared_ids)
+        .map(Exchange)
 }
 
 /// A chain transaction hash (bitcoin, or `0x`-prefixed EVM). Some exchanges
@@ -579,9 +583,10 @@ fn chain_hash(id: &str) -> bool {
 }
 
 /// An id Kassiber built from the row's content (its time, pair, amount or
-/// balances) where the export has none: Binance's history CSV, the Binance
-/// and Coinbase API fallbacks, Bitcoin.de's statement rows. Two accounts can
-/// produce the same one, so it never identifies the account either.
+/// balances) where the export has none: the Coinbase API fallback (also
+/// without a time) and Bitcoin.de's statement rows. Two accounts can produce
+/// the same one, so it never identifies the account either. (Binance, whose
+/// ids are mostly built this way, takes no part at all: [`account`].)
 fn derived_id(id: &str) -> bool {
     let digits = |b: &[u8]| b.iter().all(u8::is_ascii_digit);
     // `2024-01-04T…`, `2024-01-04 …`, or compact `:20240104T123045`.
@@ -597,6 +602,8 @@ fn derived_id(id: &str) -> bool {
     let compact = |b: &[u8]| b.len() >= 15 && digits(&b[..8]) && b[8] == b'T' && digits(&b[9..15]);
     let b = id.as_bytes();
     id.starts_with("binance:csv:")
+        || id.contains(":economic:")
+        || id.split(':').any(|part| part == "None")
         || (0..b.len()).any(|i| iso(&b[i..]) || (b[i] == b':' && compact(&b[i + 1..])))
 }
 
@@ -712,7 +719,7 @@ fn move_backend(
     let attached = home.get("backend").and_then(Json::as_str).map(str::trim);
     if let Some(name) = attached.filter(|name| !name.is_empty()) {
         // Its own key: this sync's key stays where it is, unless it is the same one.
-        return Ok(name == backend);
+        return Ok(name == backend.trim());
     }
     home["backend"] = Json::from(backend);
     conn.execute(
@@ -729,7 +736,7 @@ fn move_backend(
         .map_err(database_error)?;
     let mut named = config(from)?;
     // The named wallet's own backend, not another one a CLI run named.
-    let same = named.get("backend").and_then(Json::as_str) == Some(backend);
+    let same = named.get("backend").and_then(Json::as_str).map(str::trim) == Some(backend.trim());
     if left == 0 && same {
         if let Some(map) = named.as_object_mut() {
             map.remove("backend");

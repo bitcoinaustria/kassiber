@@ -661,9 +661,16 @@ fn an_id_built_from_the_rows_content_never_identifies_an_exchange_account() {
         "binance:2024-01-02T10:00:00+00:00:BTC:0.01",
         "coinbase:2024-01-02T10:00:00Z:BTC:0.01",
         "bitcoinde:20240104T123045Z:1.5:1.4",
+        "coinbase:None:BTC:0.01",
+        "binance-supplemental:autoinvest:economic:00ff:1",
     ] {
         assert!(derived_id(id), "{id}");
     }
+    // Binance builds most of its ids from row content (a dividend's bare
+    // epoch looks like any id), so it never matches across wallets.
+    assert!(account(crate::file_import::Format::Binance, None).is_none());
+    assert!(account(crate::file_import::Format::Json, Some("binance:api:b")).is_none());
+    assert!(account(crate::file_import::Format::Json, Some("bitstamp:api:b")).is_some());
     for id in [
         "bitstamp:00000000000000000004",
         "coinbase:5f2b1c8e-2024-4a1b-9c3d-0123456789ab",
