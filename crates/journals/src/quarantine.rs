@@ -134,6 +134,9 @@ fn reason(reason: &str) -> Info {
         | "at_swap_price_required"
         | "price_currency_mismatch" => info("missing_price", &["set_price"]),
         "split_payout_requires_review" => info("needs_decision", &["pair_transfer"]),
+        // A platform row without a txid that several owned rows match by
+        // amount and time; pairing (or dismissing) the right one resolves it.
+        "exchange_transfer_ambiguous" => info("needs_decision", &["pair_transfer"]),
         // A Bisq trade the importer could not shape; a custody review of
         // each named transaction resolves it.
         "bisq_trade_review_required" => info("needs_decision", &["pair_transfer"]),

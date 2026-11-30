@@ -31,6 +31,7 @@
       "rowMatched": "Both wallets saw the same transaction",
       "nativeTransfer": "The same transaction in both wallets",
       "exchangeTxid": "Exchange withdrawal or deposit names this transaction",
+      "exchangeAmountTime": "Only matching amount and time for an exchange withdrawal or deposit",
       "barkTxid": "Bark send names this transaction",
       "reviewedTransfer": "You linked these",
       "reviewedGapBridge": "You confirmed a route through a missing wallet",

@@ -387,7 +387,7 @@ pub fn can_undo_automatic(item: &Lineage) -> bool {
     item.custody_state == "internal_verified"
         && matches!(
             item.evidence_reason.as_str(),
-            "exchange_txid_exact" | "bark_txid_exact"
+            "exchange_txid_exact" | "exchange_amount_time_unique" | "bark_txid_exact"
         )
 }
 
@@ -960,7 +960,7 @@ pub fn automatic_link_kind(evidence: Option<&str>) -> &'static str {
         "recorded_fanout" => "fanout",
         "multi_source_consolidation" => "consolidation",
         "channel_lifecycle" => "channel",
-        "exchange_txid_exact" => "exchange",
+        "exchange_txid_exact" | "exchange_amount_time_unique" => "exchange",
         "bark_txid_exact" => "bark",
         _ => "chain",
     }
@@ -993,6 +993,7 @@ pub fn lineage_evidence_key(evidence: &str, custody_state: &str) -> &'static str
         "row_matched" => "custodyGaps:lineage.evidence.rowMatched",
         "verified_native_transfer" => "custodyGaps:lineage.evidence.nativeTransfer",
         "exchange_txid_exact" => "custodyGaps:lineage.evidence.exchangeTxid",
+        "exchange_amount_time_unique" => "custodyGaps:lineage.evidence.exchangeAmountTime",
         "bark_txid_exact" => "custodyGaps:lineage.evidence.barkTxid",
         "reviewed_transfer_pair" | "manual" | "bulk_exact" | "bulk_selected" | "rule_auto" => {
             "custodyGaps:lineage.evidence.reviewedTransfer"
@@ -1098,6 +1099,18 @@ mod tests {
             "bark_txid_exact",
             "internal_verified"
         )));
+        assert!(can_undo_automatic(&lineage(
+            "exchange_amount_time_unique",
+            "internal_verified"
+        )));
+        assert_eq!(
+            automatic_link_kind(Some("exchange_amount_time_unique")),
+            "exchange"
+        );
+        assert_eq!(
+            lineage_evidence_key("exchange_amount_time_unique", "internal_verified"),
+            "custodyGaps:lineage.evidence.exchangeAmountTime"
+        );
         assert!(!can_undo_automatic(&lineage(
             "row_matched",
             "internal_verified"
