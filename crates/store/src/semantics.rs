@@ -30,6 +30,41 @@ const BINANCE_ONCHAIN_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions t \
       AND json_extract(t.raw_json, '$.network') = 'BTC' \
       AND trim(coalesce(CAST(json_extract(t.raw_json, '$.transferType') AS TEXT), '0')) = '0' \
       AND length(trim(coalesce(json_extract(t.raw_json, '$.txId'), ''))) = 64)";
+const EXCHANGE_AMOUNT_TIME: &str = "exchange-amount-time-v1";
+/// Custodial platform kinds whose rows custody links by amount and time
+/// (`kassiber_custody` `amount_time::PLATFORM_KINDS`).
+macro_rules! platform_kinds {
+    () => {
+        "('21bitcoin','binance','bitcoinde','bitfinex','bitpanda','bitstamp','bitvavo','bullbitcoin','coinbase','coinfinity','kraken','pocketbitcoin','river','strike')"
+    };
+}
+/// Profile `?1` holds an active BTC row of a custodial platform without a
+/// txid (no typed txid, no 64-character `txid` or `txId` in its raw JSON)
+/// and an active BTC row of another kind of wallet: since 2026-12-01
+/// custody may link the two by exact amount and time, where earlier builds
+/// booked a disposal and a new acquisition.
+const EXCHANGE_AMOUNT_TIME_ROW_SQL: &str = concat!(
+    "(EXISTS (SELECT 1 FROM transactions t \
+    JOIN wallets w ON w.id = t.wallet_id \
+    WHERE t.profile_id = ?1 \
+      AND t.excluded = 0 \
+      AND lower(trim(coalesce(w.kind, ''))) IN ",
+    platform_kinds!(),
+    " AND upper(trim(coalesce(t.asset, ''))) = 'BTC' \
+      AND lower(trim(coalesce(t.external_id_kind, ''))) != 'txid' \
+      AND (NOT json_valid(t.raw_json) \
+        OR json_type(t.raw_json) != 'object' \
+        OR (length(trim(coalesce(json_extract(t.raw_json, '$.txid'), ''))) != 64 \
+          AND length(trim(coalesce(json_extract(t.raw_json, '$.txId'), ''))) != 64))) \
+    AND EXISTS (SELECT 1 FROM transactions o \
+    JOIN wallets ow ON ow.id = o.wallet_id \
+    WHERE o.profile_id = ?1 \
+      AND o.excluded = 0 \
+      AND upper(trim(coalesce(o.asset, ''))) = 'BTC' \
+      AND lower(trim(coalesce(ow.kind, ''))) NOT IN ",
+    platform_kinds!(),
+    "))"
+);
 const BARK_ACTIVE_ONCHAIN_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions t \
     WHERE t.profile_id = ?1 \
       AND t.excluded = 0 \
@@ -106,6 +141,7 @@ pub(crate) fn migrate_with_observer(
     price_currency(conn, observer)?;
     bark_onchain_settlement(conn, observer)?;
     binance_onchain_scope(conn, observer)?;
+    exchange_amount_time(conn, observer)?;
     crate::stored_errors::migrate(conn, observer)
 }
 
@@ -566,6 +602,29 @@ pub fn mark_bark_onchain_settlement_current(conn: &Connection, profile_id: &str)
     Ok(inserted != 0)
 }
 
+/// A one-time invalidation of the processed books whose rows `row_sql`
+/// selects (`?1` the profile id), recorded by its audit row `name`.
+struct OneTime {
+    name: &'static str,
+    row_sql: &'static str,
+    explanation: &'static str,
+    current_explanation: &'static str,
+}
+
+const BINANCE_ONCHAIN: OneTime = OneTime {
+    name: BINANCE_ONCHAIN_SCOPE,
+    row_sql: BINANCE_ONCHAIN_ROW_SQL,
+    explanation: "Marks previously processed books with active Binance BTC on-chain rows stale so journals rebuild with their on-chain scope: exact payouts and deposits become transfers, inexact ones holds.",
+    current_explanation: "Recorded after rebuilding journals with the Binance BTC on-chain scope.",
+};
+
+const EXCHANGE_AMOUNT_TIME_LINKS: OneTime = OneTime {
+    name: EXCHANGE_AMOUNT_TIME,
+    row_sql: EXCHANGE_AMOUNT_TIME_ROW_SQL,
+    explanation: "Marks previously processed books with active platform BTC rows without a txid and an own wallet stale so journals rebuild with amount-and-time exchange links: a unique match becomes a transfer, several candidates a hold.",
+    current_explanation: "Recorded after rebuilding journals with amount-and-time exchange links.",
+};
+
 /// One-time invalidation for previously processed books holding an active
 /// Binance BTC on-chain row (`BINANCE_ONCHAIN_ROW_SQL`). Earlier builds gave
 /// those rows no chain scope, so a payout to (or deposit from) the owner's
@@ -578,16 +637,38 @@ pub(crate) fn binance_onchain_scope(
     conn: &mut Connection,
     observer: &mut impl FnMut(&str) -> Result<()>,
 ) -> Result<()> {
+    invalidate_once(conn, observer, &BINANCE_ONCHAIN)
+}
+
+/// One-time invalidation for previously processed books holding an active
+/// platform BTC row without a txid beside an own wallet
+/// (`EXCHANGE_AMOUNT_TIME_ROW_SQL`). Earlier builds booked such a payout to
+/// (or deposit from) the owner's wallet as a disposal and a new acquisition;
+/// this build links a unique amount-and-time match as a transfer and holds
+/// several candidates. Like `binance_onchain_scope`.
+pub(crate) fn exchange_amount_time(
+    conn: &mut Connection,
+    observer: &mut impl FnMut(&str) -> Result<()>,
+) -> Result<()> {
+    invalidate_once(conn, observer, &EXCHANGE_AMOUNT_TIME_LINKS)
+}
+
+fn invalidate_once(
+    conn: &mut Connection,
+    observer: &mut impl FnMut(&str) -> Result<()>,
+    once: &OneTime,
+) -> Result<()> {
+    let name = once.name;
     let applied = "SELECT EXISTS(SELECT 1 FROM schema_migration_audits WHERE migration_name=?)";
     if conn
-        .query_row(applied, [BINANCE_ONCHAIN_SCOPE], |r| r.get::<_, bool>(0))
+        .query_row(applied, [name], |r| r.get::<_, bool>(0))
         .map_err(map_sqlite_error)?
     {
         return Ok(());
     }
     let affected = format!(
         "(last_processed_at IS NOT NULL OR EXISTS (\n        SELECT 1 FROM journal_entries WHERE profile_id = profiles.id))\n        AND {}",
-        BINANCE_ONCHAIN_ROW_SQL.replace("?1", "profiles.id")
+        once.row_sql.replace("?1", "profiles.id")
     );
     let count_sql = format!("SELECT COUNT(*) FROM profiles WHERE {affected}");
     if conn
@@ -601,7 +682,7 @@ pub(crate) fn binance_onchain_scope(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(map_sqlite_error)?;
     if tx
-        .query_row(applied, [BINANCE_ONCHAIN_SCOPE], |r| r.get::<_, bool>(0))
+        .query_row(applied, [name], |r| r.get::<_, bool>(0))
         .map_err(map_sqlite_error)?
     {
         return Ok(());
@@ -614,19 +695,19 @@ pub(crate) fn binance_onchain_scope(
     }
     let impact = python_value(&serde_json::json!({
         "schema_version": 1,
-        "migration": BINANCE_ONCHAIN_SCOPE,
+        "migration": name,
         "affected_profile_count": count,
-        "explanation": "Marks previously processed books with active Binance BTC on-chain rows stale so journals rebuild with their on-chain scope: exact payouts and deposits become transfers, inexact ones holds.",
+        "explanation": once.explanation,
     }));
     let impact = dumps(&impact, &Options::default().sort_keys(true))
         .map_err(|_| Error::new(ErrorKind::Validation, "invalid migration audit JSON"))?;
-    observer(&format!("{BINANCE_ONCHAIN_SCOPE}.before_audit"))?;
+    observer(&format!("{name}.before_audit"))?;
     tx.execute(
         "INSERT INTO schema_migration_audits(id,migration_name,schema_version,impact_json,created_at) VALUES(?1,?1,1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
-        [BINANCE_ONCHAIN_SCOPE, &impact],
+        [name, &impact],
     )
     .map_err(map_sqlite_error)?;
-    observer(&format!("{BINANCE_ONCHAIN_SCOPE}.after_audit"))?;
+    observer(&format!("{name}.after_audit"))?;
     tx.execute(
         &format!(
             "UPDATE profiles SET last_processed_at = NULL,\n        last_processed_tx_count = 0, journal_input_version = journal_input_version + 1,\n        ownership_review_counts_json = NULL\n        WHERE {affected}"
@@ -634,9 +715,9 @@ pub(crate) fn binance_onchain_scope(
         [],
     )
     .map_err(map_sqlite_error)?;
-    observer(&format!("{BINANCE_ONCHAIN_SCOPE}.before_commit"))?;
+    observer(&format!("{name}.before_commit"))?;
     tx.commit().map_err(map_sqlite_error)?;
-    observer(&format!("{BINANCE_ONCHAIN_SCOPE}.after_commit"))
+    observer(&format!("{name}.after_commit"))
 }
 
 /// Record `binance-onchain-scope-v1` when a current build finishes processing
@@ -644,39 +725,48 @@ pub(crate) fn binance_onchain_scope(
 /// does not invalidate journals this build already wrote. Returns `true` when
 /// the audit row was newly inserted.
 pub fn mark_binance_onchain_scope_current(conn: &Connection, profile_id: &str) -> Result<bool> {
+    mark_current(conn, profile_id, &BINANCE_ONCHAIN)
+}
+
+/// Record `exchange-amount-time-v1` when a current build finishes processing
+/// a profile it selects, like `mark_binance_onchain_scope_current`.
+pub fn mark_exchange_amount_time_current(conn: &Connection, profile_id: &str) -> Result<bool> {
+    mark_current(conn, profile_id, &EXCHANGE_AMOUNT_TIME_LINKS)
+}
+
+fn mark_current(conn: &Connection, profile_id: &str, once: &OneTime) -> Result<bool> {
+    let name = once.name;
     let present = |sql: &str| -> Result<bool> {
         conn.query_row(sql, [], |r| r.get(0))
             .map_err(map_sqlite_error)
     };
     if !present("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migration_audits')")?
         || present(&format!(
-            "SELECT EXISTS(SELECT 1 FROM schema_migration_audits WHERE migration_name='{BINANCE_ONCHAIN_SCOPE}')"
+            "SELECT EXISTS(SELECT 1 FROM schema_migration_audits WHERE migration_name='{name}')"
         ))?
     {
         return Ok(false);
     }
     let has_rows: bool = conn
-        .query_row(
-            &format!("SELECT {BINANCE_ONCHAIN_ROW_SQL}"),
-            [profile_id],
-            |r| r.get(0),
-        )
+        .query_row(&format!("SELECT {}", once.row_sql), [profile_id], |r| {
+            r.get(0)
+        })
         .map_err(map_sqlite_error)?;
     if !has_rows {
         return Ok(false);
     }
     let impact = python_value(&serde_json::json!({
         "schema_version": 1,
-        "migration": BINANCE_ONCHAIN_SCOPE,
+        "migration": name,
         "affected_profile_count": 0,
-        "explanation": "Recorded after rebuilding journals with the Binance BTC on-chain scope.",
+        "explanation": once.current_explanation,
     }));
     let impact = dumps(&impact, &Options::default().sort_keys(true))
         .map_err(|_| Error::new(ErrorKind::Validation, "invalid migration audit JSON"))?;
     let inserted = conn
         .execute(
             "INSERT OR IGNORE INTO schema_migration_audits(id,migration_name,schema_version,impact_json,created_at) VALUES(?1,?1,1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
-            [BINANCE_ONCHAIN_SCOPE, &impact],
+            [name, &impact],
         )
         .map_err(map_sqlite_error)?;
     Ok(inserted != 0)
