@@ -25588,8 +25588,8 @@
   {
     "id": "exchange-txid-amount",
     "file": "crates/custody/src/interpretation/exchange.rs",
-    "find": "        && principal(source) == principal(target)\n}",
-    "replace": "        && principal(source) > -1\n}",
+    "find": "    withdrawal_shape(source, target) && principal(source) == principal(target)\n}",
+    "replace": "    withdrawal_shape(source, target)\n}",
     "expect_failing": [
       "exchange_txid_strike_gross",
       "exchange_txid_river_gross"
@@ -25599,8 +25599,8 @@
   {
     "id": "exchange-txid-owned-input",
     "file": "crates/custody/src/interpretation/exchange.rs",
-    "find": "        if !index\n            .input_owners(&py::project(entry), &physical)?\n            .is_empty()\n        {",
-    "replace": "        if index\n            .input_owners(&py::project(entry), &physical)?\n            .is_empty()\n            && false\n        {",
+    "find": "    if legs.inputs.iter().any(|owners| !owners.is_empty()) {",
+    "replace": "    if legs.inputs.iter().any(|owners| !owners.is_empty()) && false {",
     "expect_failing": [
       "exchange_txid_strike_owned_input",
       "exchange_txid_river_owned_input"
@@ -25610,8 +25610,8 @@
   {
     "id": "exchange-txid-owner-alone",
     "file": "crates/custody/src/interpretation/exchange.rs",
-    "find": "    if *owners != BTreeSet::from([text(&target[\"wallet_id\"])]) {",
-    "replace": "    if owners.is_empty() {",
+    "find": "    if owned.iter().any(|(_, owner)| *owner != wallet) {",
+    "replace": "    if owned.is_empty() {",
     "expect_failing": [
       "exchange_txid_strike_foreign_owner",
       "exchange_txid_river_foreign_owner"
@@ -25621,13 +25621,13 @@
   {
     "id": "exchange-txid-output-value",
     "file": "crates/custody/src/interpretation/exchange.rs",
-    "find": "    if value.clone() * BigInt::from(1000) != BigInt::from(principal(target)) {",
-    "replace": "    if value.clone() * BigInt::from(1000) == BigInt::from(-1) {",
+    "find": "    Ok((paid == principal(target)).then_some(outputs))",
+    "replace": "    Ok(Some(outputs))",
     "expect_failing": [
       "exchange_txid_strike_short_receipt",
       "exchange_txid_river_short_receipt"
     ],
-    "rule": "The owned output must be exactly the receipt row's amount."
+    "rule": "The owned outputs must be exactly the receipt row's amount."
   },
   {
     "id": "exchange-txid-dismissed",
@@ -25643,13 +25643,13 @@
   {
     "id": "exchange-txid-wallet-kind",
     "file": "crates/custody/src/interpretation/exchange.rs",
-    "find": "            || !WALLET_KINDS.contains(&kind.as_str())\n",
-    "replace": "",
+    "find": "fn platform_kind(row: &Value) -> bool {\n    WALLET_KINDS.contains(",
+    "replace": "fn platform_kind(row: &Value) -> bool {\n    true || WALLET_KINDS.contains(",
     "expect_failing": [
       "exchange_txid_strike_other_kind",
       "exchange_txid_river_other_kind"
     ],
-    "rule": "Only a Strike or River wallet's withdrawal is platform evidence."
+    "rule": "Only a supported platform wallet's row is platform evidence."
   },
   {
     "id": "exchange-txid-pair-gate",
@@ -25672,6 +25672,68 @@
       "exchange_txid_river_exact"
     ],
     "rule": "Same-txid platform withdrawals are promoted before the pair compiler runs."
+  },
+  {
+    "id": "exchange-txid-split-sum",
+    "file": "crates/custody/src/interpretation/exchange.rs",
+    "find": "        if owners != wallets || paid != principal(source) {",
+    "replace": "        if owners != wallets {",
+    "expect_failing": [
+      "exchange_split_payout_whose_receipts_exceed_the_row_keeps_today_s_result"
+    ],
+    "rule": "A split payout's owned outputs must add up to exactly the platform row."
+  },
+  {
+    "id": "exchange-txid-split-leg",
+    "file": "crates/custody/src/interpretation/exchange.rs",
+    "find": "            if outputs.iter().map(|o| o.amount_msat).sum::<i128>() != principal(*target) {",
+    "replace": "            if outputs.iter().map(|o| o.amount_msat).sum::<i128>() == -1 {",
+    "expect_failing": [
+      "exchange_split_payout_whose_receipts_are_not_their_outputs_keeps_its_hold"
+    ],
+    "rule": "Each receipt of a split payout must be exactly its own owned outputs."
+  },
+  {
+    "id": "exchange-txid-split-dismissed",
+    "file": "crates/custody/src/interpretation/exchange.rs",
+    "find": "                dismissed.contains(&(out_id.clone(), in_id.clone()))\n                    || !withdrawal_shape(source, target)",
+    "replace": "                !withdrawal_shape(source, target)",
+    "expect_failing": [
+      "undoing_one_leg_of_a_split_payout_restores_the_hold"
+    ],
+    "rule": "Undoing one leg of a split payout undoes the whole automatic payout."
+  },
+  {
+    "id": "exchange-txid-deposit-amount",
+    "file": "crates/custody/src/interpretation/exchange.rs",
+    "find": "        && principal(source) == principal(target)\n        && target[\"fee_msat\"].as_i64() == Some(0)",
+    "replace": "        && target[\"fee_msat\"].as_i64() == Some(0)",
+    "expect_failing": [
+      "exchange_deposit_beside_another_payment_keeps_its_hold"
+    ],
+    "rule": "A deposit must credit everything the owned send moved out of the book."
+  },
+  {
+    "id": "exchange-txid-deposit-promote",
+    "file": "crates/custody/src/interpretation/exchange.rs",
+    "find": "        let deposit = platform_kind(&pair[\"in\"]) && deposit_shape(source, target);",
+    "replace": "        let deposit = false;",
+    "expect_failing": [
+      "exchange_deposit_crediting_all_of_an_owned_send_moves_exactly"
+    ],
+    "rule": "An owned send credited exactly by one platform deposit row moves without review."
+  },
+  {
+    "id": "exchange-txid-split-promote",
+    "file": "crates/custody/src/interpretation/exchange.rs",
+    "find": "    promoted.extend(split_payouts(",
+    "replace": "    std::mem::drop(split_payouts(",
+    "expect_failing": [
+      "exchange_split_payout_to_two_wallets_moves_each_receipt_and_the_fee_once",
+      "exchange_txid_strike_two_wallets",
+      "exchange_txid_river_two_wallets"
+    ],
+    "rule": "A platform payout split exactly across owned wallets moves each receipt."
   },
   {
     "id": "evidence-network-python-str",

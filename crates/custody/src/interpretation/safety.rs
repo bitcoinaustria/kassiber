@@ -74,7 +74,9 @@ fn compose_impl(
         } else {
             Vec::new()
         };
-        let (auto, mut exchange_proofs) = if auto.is_empty() {
+        // Split exchange payouts are not row-matched pairs, so a book with
+        // platform rows is searched even without same-txid candidates.
+        let (auto, mut exchange_proofs) = if !exchange::applies(&auto, snapshot) {
             (auto, exchange::Proofs::new())
         } else {
             exchange::promote(auto, context, snapshot, &native::dismissed(snapshot)?)?
