@@ -1240,6 +1240,73 @@ mod tests {
         assert!(!mark_binance_onchain_scope_current(&book.connection, "affected").unwrap());
     }
 
+    /// Only processed books holding an active platform BTC row without a
+    /// txid beside another wallet's BTC row are invalidated, once.
+    #[test]
+    fn exchange_amount_time_invalidates_books_with_platform_rows_without_txid_once() {
+        let current = JOURNAL_CALCULATION_SEMANTICS_VERSION;
+        let txid = "b".repeat(64);
+        let (_root, mut book) = book();
+        let mut sql = format!(
+            "INSERT INTO workspaces VALUES('ws','synthetic','fixed');
+             INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,gains_algorithm,last_processed_at,last_processed_tx_count,journal_semantics_version,required_journal_semantics_version,created_at) VALUES
+               ('affected','ws','A','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+               ('typed','ws','T','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+               ('raw','ws','R','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+               ('alone','ws','L','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+               ('excluded','ws','E','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+               ('unprocessed','ws','U','EUR','generic','FIFO',NULL,0,0,0,'fixed');"
+        );
+        // (profile, platform row raw_json, its external_id_kind, excluded,
+        // whether the profile also has an own wallet row)
+        for (profile, raw, kind, excluded, own) in [
+            ("affected", "{\"type\":\"1\"}", "", 0, true),
+            ("typed", "{}", "txid", 0, true),
+            ("raw", &*format!("{{\"txid\":\"{txid}\"}}"), "", 0, true),
+            ("alone", "{}", "", 0, false),
+            ("excluded", "{}", "", 1, true),
+            ("unprocessed", "not json", "", 0, true),
+        ] {
+            sql.push_str(&format!(
+                "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('x-{profile}','ws','{profile}','Bitstamp','bitstamp','fixed');
+                 INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,raw_json,external_id_kind,excluded,created_at) VALUES('tx-{profile}','ws','{profile}','x-{profile}','fx-{profile}','fixed','outbound','BTC',1,'{raw}',NULLIF('{kind}',''),{excluded},'fixed');"
+            ));
+            if own {
+                sql.push_str(&format!(
+                    "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('o-{profile}','ws','{profile}','Cold','address','fixed');
+                     INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,excluded,created_at) VALUES('to-{profile}','ws','{profile}','o-{profile}','fo-{profile}','fixed','inbound','BTC',1,0,'fixed');"
+                ));
+            }
+        }
+        book.connection.execute_batch(&sql).unwrap();
+        exchange_amount_time(&mut book.connection, &mut |_| Ok(())).unwrap();
+        let after_first = book.connection.total_changes();
+        exchange_amount_time(&mut book.connection, &mut |_| Ok(())).unwrap();
+        assert_eq!(book.connection.total_changes(), after_first);
+        let profiles: Vec<(String, Option<String>, i64)> = book
+            .connection
+            .prepare("SELECT id,last_processed_at,journal_input_version FROM profiles ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        let kept = |id: &str| (id.to_owned(), Some("fixed".to_owned()), 0);
+        assert_eq!(
+            profiles,
+            [
+                ("affected".to_owned(), None, 1),
+                kept("alone"),
+                kept("excluded"),
+                kept("raw"),
+                kept("typed"),
+                ("unprocessed".to_owned(), None, 0),
+            ]
+        );
+        crate::schema::verify(&book.connection).unwrap();
+        assert!(!mark_exchange_amount_time_current(&book.connection, "affected").unwrap());
+    }
+
     #[test]
     fn binance_onchain_scope_leaves_books_without_on_chain_rows_untouched() {
         let (_root, mut book) = book();
