@@ -405,6 +405,21 @@ pub(super) fn ignored(stored: &Fields, r: &Record, changes: Option<&Fields>) -> 
     if !old.is_empty() && !new.is_empty() && old != new && !written("kind") {
         out.push(entry(stored, "kind", old, new));
     }
+    // A fee-inclusive send the stored row keeps with its fee on top.
+    let flag = |fields: &Fields| integer_or_zero(fields.get("amount_includes_fee")) != 0;
+    if changes.is_some()
+        && r.fee_inclusive_repair
+        && flag(incoming)
+        && !flag(stored)
+        && !written("amount_includes_fee")
+    {
+        out.push(entry(
+            stored,
+            "amount_includes_fee",
+            "false".into(),
+            "true".into(),
+        ));
+    }
     out
 }
 

@@ -52,7 +52,26 @@ fn record(row: csv::Row) -> Result<csv::Row, AppError> {
     };
     let mining_fee = integer(&row, "mining_fee_sat")? * 1000;
     let service_fee = integer(&row, "service_fee_msat")?;
-    let fee = btc(&(mining_fee + service_fee))?;
+    let fee_msat = mining_fee + service_fee;
+    // Phoenix writes lightning-kmp's `amount`: for a payment out, what left
+    // the wallet, fees included (a Lightning send's routing fee, a splice's or
+    // channel close's mining fee, a fee bump or liquidity purchase that is
+    // only fees); for a payment in, what arrived after its fees. A send keeps
+    // the debit as its amount and is marked fee-inclusive, so its principal
+    // is the amount less the fee; a receipt's fees were never in the wallet.
+    let includes_fee = direction == "outbound" && fee_msat > 0.into();
+    if includes_fee && fee_msat > amount_signed.clone() * -1 {
+        return Err(AppError::new(
+            "validation",
+            format!(
+                "Phoenix payment {} ({kind}) sends {} msat with a larger fee of {fee_msat} msat",
+                text(&row, "id"),
+                amount_signed.clone() * -1
+            ),
+        )
+        .with_hint("Phoenix's amount for a payment out already includes its fees, so the fees cannot be larger. Check the export."));
+    }
+    let fee = btc(&fee_msat)?;
     let value = optional(&row, "amount_fiat")
         .map(|value| {
             let first = value
@@ -94,6 +113,7 @@ fn record(row: csv::Row) -> Result<csv::Row, AppError> {
         data: json!({
             "txid":row.get("id"),"occurred_at":row.get("date"),"direction":direction,"asset":"BTC",
             "amount":amount.to_string(),"fee":fee.to_string(),
+            "amount_includes_fee":if includes_fee {"true"} else {""},FEE_INCLUSIVE_REPAIR:includes_fee,
             "fiat_rate":rate.as_ref().map(PriceNumber::exact).transpose()?,"fiat_value":value.as_ref().map(PriceNumber::exact).transpose()?,
             "kind":kind,"description":description,"counterparty":optional(&row,"destination"),
             "payment_hash":payment_hash,"payment_hash_source":payment_hash.as_ref().map(|_|"importer"),
