@@ -1361,6 +1361,51 @@ fn kraken_reversed_funding_still_validates_both_rows() {
 }
 
 #[test]
+fn kraken_funding_direction_is_the_endpoint_that_listed_the_entry() {
+    // `DepositStatus` names the refid of a withdrawal that reads positive,
+    // and of a deposit whose `WithdrawStatus` twin also exists: neither
+    // gets a txid, whatever the amounts' signs say. A status without a fee
+    // still names a withdrawal's txid; custody compares the row's fee.
+    let ledger = vec![
+        (
+            "LWP",
+            row("withdrawal", "XXBT", "0.004", "0", "FWP", 1_700_000_000),
+        ),
+        (
+            "LDN",
+            row("deposit", "XXBT", "-0.005", "0", "FDN", 1_700_000_100),
+        ),
+        (
+            "LWF",
+            row(
+                "withdrawal",
+                "XXBT",
+                "-0.007",
+                "0.0002",
+                "FWF",
+                1_700_000_200,
+            ),
+        ),
+    ];
+    let mut feeless = entry("Bitcoin", "FWF", TX_GROSS, "0.007", "0");
+    feeless.as_object_mut().unwrap().remove("fee");
+    let status = (
+        J::Array(vec![entry("Bitcoin", "FDN", TX_OUT, "0.005", "0"), feeless]),
+        vec![
+            json!({"deposit": [entry("Bitcoin", "FWP", TX_IN, "0.004", "0")],
+            "next_cursor": null}),
+        ],
+    );
+    let fake = funded_kraken_with(ledger, Some(status));
+    let run = sync(&fake, "bitcoin");
+    let result = run.result.unwrap();
+    assert_eq!(at(&result, "imported"), &Py::from(3), "{result:?}");
+    assert_eq!(txid(&run.conn, "kraken:LWP"), None);
+    assert_eq!(txid(&run.conn, "kraken:LDN"), None);
+    assert_eq!(txid(&run.conn, "kraken:LWF"), Some(TX_GROSS.into()));
+}
+
+#[test]
 fn kraken_withdrawal_a_later_sync_finds_reversed_is_excluded() {
     // The first sync stores LWX as a withdrawal; Kraken books it back
     // afterwards. The next sync excludes the stored row (and so invalidates
