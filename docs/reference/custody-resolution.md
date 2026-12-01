@@ -260,7 +260,8 @@ candidate pair when all of these hold:
 - the platform row is a BTC row of a custodial platform or broker wallet
   (`21bitcoin`, `binance`, `bitcoinde`, `bitfinex`, `bitpanda`, `bitstamp`,
   `bitvavo`, `bullbitcoin`, `coinbase`, `coinfinity`, `kraken`,
-  `pocketbitcoin`, `river`, `strike`) that names no txid at all (no typed
+  `pocketbitcoin`, `river`, `strike`), or of a generic or migration wallet
+  [bound to one](#platform-bindings), that names no txid at all (no typed
   or txid-shaped external id, no `txid` or `txId` in its raw row: a
   malformed or internal id such as Binance's "Off-chain transfer ..." keeps
   the row as before), whose kind is a movement (empty, `deposit`, `receive`,
@@ -417,6 +418,35 @@ naming one txid (or a payout split across two file wallets), two receipts
 of the amount in the window, or two deposits in other exchange accounts.
 A withdrawal and a deposit of the same platform wallet never link, and a
 payment to someone else (no exact record of the owner's) stays a disposal.
+
+### Platform bindings
+
+The rules above recognize a platform by its wallet kind. A platform
+account's rows imported through a generic import (a `custom` wallet: generic
+CSV/JSON or the generic ledger's `Platform` column) or a tax-tool migration
+(`cointracking`, `blockpit`) keep that wallet's kind, so none of them would
+ever count. The owner binds such a wallet to the platform its rows come from
+(2026-12-01) with the wallet config's `platform`:
+
+```bash
+kassiber wallets update --wallet "Kraken (generic)" --config '{"platform": "kraken"}'
+kassiber wallets update --wallet "Kraken (generic)" --clear platform
+```
+
+`platform` is one of the platform kinds above; only `custom`,
+`cointracking` and `blockpit` wallets take one (the update refuses any other
+kind, and a platform's own wallet kind already is one). Every row of a bound
+wallet then counts as that platform's for the txid, amount-and-time and
+recorded-counterpart rules; the provider-specific fields those rules read
+(Binance `transferType`, Coinbase `to`, River `Method`, Strike, Bitstamp
+types) stay with the wallet kinds whose importers write them, so a bound row
+is held to the shared markers only. CoinTracking and Blockpit files mix every
+account the user had: bind a migration wallet only when it holds one
+platform account's rows (import each account into its own wallet). A
+counterparty, `Exchange` or `Integration Name` column naming a platform never
+binds anything. Changing or clearing the binding marks the book's journals
+stale, like any wallet update; the binding is configuration the user sets,
+never inferred from rows.
 
 
 ## CoinJoin, Payjoin and intermediate wallets

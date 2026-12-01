@@ -50,8 +50,9 @@ Unknown schema versions and operations are refused.
 | `gap_worklist` | `large_book` and ordered raw rows selected by existing gap SQL. Small books carry the complete active worklist; large books retain the bounded structured/high-value source and amount-range return selection |
 
 Configuration JSON is reduced to `chain`, `network`, `bitcoin_network`,
-`chain_network`, `chain_instance_id`, and the Samourai block's `role`, `group_id`
-and `section`. `config_text_mentions_samourai` preserves the old substring gate
+`chain_network`, `chain_instance_id`, the owner's
+[platform binding](custody-resolution.md#platform-bindings) `platform`, and the
+Samourai block's `role`, `group_id` and `section`. `config_text_mentions_samourai` preserves the old substring gate
 without retaining its text. All row copies and Rust responses obey this same
 boundary, including finalized rows and intra pairs. Component `location_ref`
 remains a validation input, but is omitted from materialized components as before.

@@ -313,7 +313,7 @@ fn safe_row(mut row: Value, configs: &mut HashMap<String, (String, bool)>) -> Re
                 };
                 let mapping = matches!(&value, Value::Dict(_));
                 let mut facts = if let Value::Dict(values) = value {
-                    Value::Dict(values.into_iter().filter(|(key,_)| matches!(key,Key::Str(key) if ["chain","network","samourai","chain_instance_id","bitcoin_network","chain_network"].iter().any(|name|key.is(name)))).collect())
+                    Value::Dict(values.into_iter().filter(|(key,_)| matches!(key,Key::Str(key) if ["chain","network","samourai","chain_instance_id","bitcoin_network","chain_network","platform"].iter().any(|name|key.is(name)))).collect())
                 } else {
                     dict([])
                 };

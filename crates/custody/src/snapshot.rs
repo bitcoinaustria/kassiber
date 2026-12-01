@@ -246,6 +246,7 @@ impl StageSnapshot {
                     "chain_network",
                     "chain_instance_id",
                     "samourai",
+                    "platform",
                 ]
                 .contains(&key.as_str())
             }) {

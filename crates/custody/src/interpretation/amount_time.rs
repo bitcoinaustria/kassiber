@@ -43,7 +43,7 @@ pub(super) const BEFORE_SECONDS: i64 = 2 * 3600;
 /// How long after the send the receipt (or the platform's credit) may come.
 pub(super) const AFTER_SECONDS: i64 = 72 * 3600;
 pub(super) fn platform_kind<R: Fields + ?Sized>(row: &R) -> bool {
-    platforms::platform(row.at("wallet_kind"))
+    platforms::row(row)
 }
 
 /// Whether the owner decided anything about the row itself: a kind of

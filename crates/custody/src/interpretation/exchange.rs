@@ -46,7 +46,7 @@ pub(super) fn pair_id(txid: &str, outputs: &[Output]) -> String {
 /// fee, Binance's only for an on-chain BTC row (`evidence::scope`); a row that
 /// turns out gross fails the exact-amount checks and is held.
 fn platform_kind(row: &Value) -> bool {
-    super::platforms::platform(&row["wallet_kind"])
+    super::platforms::row(row)
 }
 
 /// The same Bitcoin event in two wallets, one graphless platform row and one
@@ -634,7 +634,7 @@ fn has_platform_rows(snapshot: &Snapshot) -> bool {
     snapshot
         .transactions
         .iter()
-        .any(|row| super::platforms::platform(row.at("wallet_kind")))
+        .any(super::platforms::row)
 }
 
 /// Whether the promotion step has anything to look at.
@@ -657,9 +657,7 @@ fn split_payouts(
     let rows = &snapshot.transactions;
     let platform_scopes: BTreeSet<_> = rows
         .iter()
-        .filter(|row| {
-            row.at("direction") == "outbound" && super::platforms::platform(row.at("wallet_kind"))
-        })
+        .filter(|row| row.at("direction") == "outbound" && super::platforms::row(*row))
         .filter_map(|row| row.onchain_scope())
         .collect();
     if platform_scopes.is_empty() {
@@ -775,7 +773,7 @@ fn inexact_groups(context: &Context, snapshot: &Snapshot, paired: &BTreeSet<Stri
     let rows = &snapshot.transactions;
     let platform_scopes: BTreeSet<_> = rows
         .iter()
-        .filter(|row| super::platforms::platform(row.at("wallet_kind")))
+        .filter(|row| super::platforms::row(*row))
         .filter_map(|row| row.onchain_scope())
         .collect();
     if platform_scopes.is_empty() {

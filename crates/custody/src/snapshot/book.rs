@@ -311,6 +311,7 @@ impl BookSnapshot {
                     "chain_network",
                     "chain_instance_id",
                     "samourai",
+                    "platform",
                 ]
                 .contains(&k.as_str())
             }) {
