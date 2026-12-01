@@ -145,8 +145,9 @@ between the owner's own accounts when all of these hold:
 - when the platform row names the address it paid (the importers' shared
   `_kassiber_address` marker, or a provider column holding a Bitcoin
   address: Binance and Bitvavo `address`, Bitcoin.de `BTC-Adresse`, Strike
-  and River `Destination`, Coinbase `to.address`), every matched owned
-  output pays that address's script on the book's network. A marker that is
+  and River `Destination`, Coinbase `to.address`), one of the matched owned
+  outputs pays that address's script on the book's network (they add up to
+  exactly the row, so the row's whole amount still reached the owner). A marker that is
   no address, an address of another network, or two different addresses
   contradict every output, so the pair keeps its hold; a row naming no
   address is matched as before (2026-12-01);
@@ -322,7 +323,7 @@ candidate pair when all of these hold:
   before the day to 2 hours after its end;
 - when the platform row names an address (the shared `_kassiber_address`
   marker or a provider column, as [above](#exchange-withdrawals-that-name-their-txid)),
-  a withdrawal's matched owned outputs all pay it and a deposit's send
+  one of a withdrawal's matched owned outputs pays it and a deposit's send
   paid or spent it; a contradiction removes that candidate (an equal
   receipt in another wallet is then not counted against the named one);
 - neither row is paired by another rule (same-txid moves and holds,

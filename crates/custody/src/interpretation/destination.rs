@@ -109,11 +109,14 @@ pub(super) fn named<R: Fields + ?Sized>(row: &R, network_name: &str, withdrawal:
     script.map_or(Named::Nothing, Named::Script)
 }
 
-/// Whether a withdrawal's matched owned outputs all pay the named address.
+/// Whether the named address is among a withdrawal's matched owned
+/// outputs. The outputs already add up to exactly the row, so a further
+/// owned output (a payout to two of the wallet's addresses) is still all of
+/// the row; a row naming an address none of them pays went elsewhere.
 pub(super) fn pays(named: &Named, outputs: &[Output]) -> bool {
     match named {
         Named::Nothing => true,
-        Named::Script(script) => outputs.iter().all(|o| o.script == *script),
+        Named::Script(script) => outputs.iter().any(|o| o.script == *script),
         Named::Contradiction => false,
     }
 }
