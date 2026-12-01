@@ -357,6 +357,12 @@ pub(crate) fn event_key_of<F: Fields + ?Sized>(row: &F) -> Result<EventKey, Erro
             row.at("external_id").clone(),
         ]);
     }
+    // A transfer between Binance accounts is never on chain: no txid-shaped
+    // id gives it a chain identity, as the graph refuses it too.
+    let wallet_kind = text_ref(row.at("wallet_kind"));
+    if binance_internal(&crate::python_text::lower(strip(&wallet_kind)), raw()) {
+        candidates.clear();
+    }
     let physical = candidates.iter().find_map(txid);
     let (namespace, id) = if let Some(physical) =
         physical.filter(|_| ["bitcoin", "liquid"].contains(&chain.as_str()))

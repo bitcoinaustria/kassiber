@@ -580,7 +580,7 @@ const SAMOURAI: Schema = &[
 
 /// The on-chain and Lightning payload fields the graph, confirmation,
 /// network and channel interpreters read from `raw_json`.
-static RAW_FIELDS: [(&str, F); 94] = [
+static RAW_FIELDS: [(&str, F); 95] = [
     ("txid", F::External),
     ("hash", F::External),
     ("tx_hash", F::External),
@@ -677,19 +677,22 @@ static RAW_FIELDS: [(&str, F); 94] = [
     ("history", F::Obj(ELECTRUM_HISTORY)),
     ("_kassiber_electrum_graph", F::Obj(ELECTRUM_GRAPH)),
     ("custody_native_fee_normalized", F::Bool),
-    // Exchange rows' rail and timing markers the automatic exchange links
-    // read (custody/src/interpretation/amount_time.rs, destination.rs):
-    // Strike's Lightning flag, the importers' shared rail, fee, time
-    // precision and address markers, and Coinbase's `to`/`from` email.
+    // The platform rail markers the amount-and-time links read
+    // (custody/src/interpretation/amount_time.rs `off_chain`): any rail
+    // other than `bitcoin` (a pseudonymous label included) is off chain,
+    // and a Coinbase send to an email address stays inside Coinbase.
     ("_strike_lightning", F::Bool),
     (
         "normalized_network",
-        F::Enum(&["bitcoin", "lightning", "internal", "liquid"]),
+        F::Enum(&["bitcoin", "lightning", "liquid", "internal"]),
     ),
+    ("to", F::Or(&F::Text, COUNTERPARTY)),
+    ("from", F::Or(&F::Text, COUNTERPARTY)),
+    // The importers' shared fee, time precision and address markers the
+    // hardened links read (amount_time.rs, destination.rs).
     ("_kassiber_fee_included", F::Bool),
     ("_kassiber_time_precision", F::Enum(&["day"])),
     ("_kassiber_address", F::External),
-    ("email", F::External),
     ("chain", F::Enum(CHAINS)),
     ("network", F::Enum(NETWORKS)),
     ("asset", F::Enum(ASSETS)),
@@ -698,6 +701,10 @@ static RAW_FIELDS: [(&str, F); 94] = [
     ("part", F::Enum(&["principal", "fee"])),
 ];
 const RAW: Schema = &RAW_FIELDS;
+/// A Coinbase transaction's `to`/`from` party: whether it names an email
+/// address, and the Bitcoin address a send paid (custody's named-address
+/// veto).
+const COUNTERPARTY: Schema = &[("email", F::Text), ("address", F::External)];
 const ELECTRUM_HISTORY: Schema = &[("height", F::Int)];
 const ELECTRUM_GRAPH: Schema = &[
     ("kind", F::Enum(&["bitcoin_electrum"])),
