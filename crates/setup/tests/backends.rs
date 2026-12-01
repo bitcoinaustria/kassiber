@@ -552,6 +552,8 @@ fn backend_parallel_wallets_is_bounded_shown_once_set_and_clearable() {
         "{}",
         stored(&f)
     );
+    run(&f, &mut c, "backends.update", update(Value::Int(21.into())));
+    assert!(stored(&f).contains("\"parallel_wallets\": 21"));
     // The desktop sends text as readily as a number; it is stored as one.
     run(&f, &mut c, "ui.backends.update", update(s(" 3 ")));
     assert!(
@@ -565,7 +567,7 @@ fn backend_parallel_wallets_is_bounded_shown_once_set_and_clearable() {
     }
     for invalid in [
         Value::Int(0.into()),
-        Value::Int(7.into()),
+        Value::Int(22.into()),
         s("many"),
         Value::Bool(true),
     ] {
@@ -581,7 +583,7 @@ fn backend_parallel_wallets_is_bounded_shown_once_set_and_clearable() {
         assert_eq!(error.code, "validation");
         assert_eq!(
             error.message,
-            "Backend parallel wallets must be a whole number from 1 to 6"
+            "Backend parallel wallets must be a whole number from 1 to 21"
         );
     }
     assert!(stored(&f).contains("\"parallel_wallets\": 3"));

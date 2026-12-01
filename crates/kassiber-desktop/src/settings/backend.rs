@@ -220,6 +220,12 @@ fn type_for(b: &Backend) -> &'static str {
     }
 }
 
+/// The **Wallets at once** choice that keeps the daemon's per-host default.
+const PARALLEL_AUTO: &str = "auto";
+/// The daemon's bound for `parallel_wallets` (`kassiber_setup::backends::MAX_PARALLEL_WALLETS`);
+/// it refuses a larger value on save.
+const PARALLEL_MAX: u32 = 21;
+
 #[derive(Default)]
 pub struct BackendForm {
     pub open: bool,
@@ -248,6 +254,8 @@ pub struct BackendForm {
     pub ln_cli: TextEdit,
     pub ln_dir: TextEdit,
     pub rpc_file: TextEdit,
+    /// `parallel_wallets`: "auto" or a whole number from 1 to 21.
+    pub parallel: String,
     /// "idle" | "testing" | "ok" | "fail".
     pub test: &'static str,
     pub test_log: String,
@@ -436,6 +444,9 @@ pub fn open_edit(app: &mut App, b: &Backend) {
             .map(|p| p.port)
             .as_deref()
             .unwrap_or("")),
+        parallel: b
+            .parallel_wallets
+            .map_or_else(|| PARALLEL_AUTO.to_owned(), |n| n.to_string()),
         test: if b.on { "ok" } else { "idle" },
         ..BackendForm::default()
     };
@@ -963,6 +974,7 @@ fn save_now(app: &mut App) {
             .then(|| f.sp_file.text.trim().to_owned()),
         sp_scan_path: (btc && f.sp && !f.sp_path.text.trim().is_empty())
             .then(|| f.sp_path.text.trim().to_owned()),
+        parallel_wallets: f.parallel.parse().ok(),
         proxy: if d.proxy_capable {
             Some(d.proxy_value.as_ref().map(|_| Proxy {
                 host: f.proxy_host.text.trim().to_owned(),
@@ -1621,6 +1633,43 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                     t("settings:backendModal.infraOwnerLabel"),
                     Some(muted(tk, t("settings:backendModal.infraOwnerHint"))),
                     vec![owner_sel],
+                ))
+                .build(app, tk),
+        );
+    }
+
+    if model::PARALLEL_KINDS.contains(&d.kind.to_lowercase().as_str()) {
+        let current = if f.parallel.is_empty() {
+            PARALLEL_AUTO
+        } else {
+            f.parallel.as_str()
+        };
+        let parallel_sel = select(
+            app,
+            tk,
+            overlays,
+            "set-be-parallel",
+            &t("settings:backendModal.parallelWalletsLabel"),
+            current,
+            std::iter::once(opt(
+                PARALLEL_AUTO,
+                t("settings:backendModal.parallelWalletsAuto"),
+            ))
+            .chain((1..=PARALLEL_MAX).map(|n| opt(n.to_string(), n.to_string())))
+            .collect(),
+            true,
+            None,
+            |a, v| a.settings.backend.parallel = v.to_owned(),
+        );
+        body = body.child(
+            group()
+                .title(t("settings:backendModal.syncGroupTitle"))
+                .row(srow(
+                    app,
+                    tk,
+                    t("settings:backendModal.parallelWalletsLabel"),
+                    Some(muted(tk, t("settings:backendModal.parallelWalletsHint"))),
+                    vec![parallel_sel],
                 ))
                 .build(app, tk),
         );

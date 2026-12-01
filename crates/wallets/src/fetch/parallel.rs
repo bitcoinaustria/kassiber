@@ -21,6 +21,8 @@ use std::collections::BTreeMap;
 const PUBLIC_ELECTRUM: usize = 1;
 /// A public Esplora host also shares the process-wide in-flight request cap.
 const PUBLIC_ESPLORA: usize = 2;
+/// The user's own node, unless its `parallel_wallets` setting raises it.
+const OWN_NODE: usize = 6;
 
 /// The backend host a fetch connects to and how many wallets may fetch from
 /// it at once.
@@ -53,7 +55,7 @@ fn host_key(host: &str) -> String {
 }
 
 /// The backend's `parallel_wallets`, as a database row's config or an env
-/// file's string carries it. A value outside 1..=6 that bypassed the
+/// file's string carries it. A value outside 1..=21 that bypassed the
 /// configuration surfaces (a hand-edited env file) falls back to one wallet.
 fn configured(backend: &Value) -> Option<usize> {
     let raw = [
@@ -79,7 +81,7 @@ fn configured(backend: &Value) -> Option<usize> {
 fn default_limit(kind: &str, host: &str) -> usize {
     // Bitcoin Core is always the user's own node, as is a private host.
     if kind == "bitcoinrpc" || private_host(host) {
-        MAX_PARALLEL_WALLETS
+        OWN_NODE
     } else if kind == "electrum" {
         PUBLIC_ELECTRUM
     } else {
@@ -206,7 +208,7 @@ mod tests {
         assert_eq!(configured(&json!({"parallel_wallets": ""})), None);
         assert_eq!(configured(&json!({"parallel_wallets": null})), None);
         assert_eq!(configured(&json!({})), None);
-        for invalid in [json!(0), json!(7), json!("many"), json!(-1), json!(2.5)] {
+        for invalid in [json!(0), json!(22), json!("many"), json!(-1), json!(2.5)] {
             assert_eq!(configured(&json!({"parallel_wallets": invalid})), Some(1));
         }
     }
@@ -236,6 +238,16 @@ mod tests {
         assert_eq!(waves(&lanes), vec![vec![0, 2, 3, 4, 5, 7], vec![1, 6]]);
         let local: Vec<_> = (0..8).map(|_| lane("127.0.0.1", 6)).collect();
         assert_eq!(waves(&local), vec![vec![0, 1, 2, 3, 4, 5], vec![6, 7]]);
+        let raised: Vec<_> = (0..23).map(|_| lane("127.0.0.1", 21)).collect();
+        assert_eq!(
+            waves(&raised),
+            vec![(0..21).collect::<Vec<_>>(), vec![21, 22]]
+        );
+        let hosts: Vec<_> = (0..23).map(|i| lane(&format!("h{i}"), 6)).collect();
+        assert_eq!(
+            waves(&hosts),
+            vec![(0..21).collect::<Vec<_>>(), vec![21, 22]]
+        );
     }
 
     /// Two backend entries for one host do not double its allowance: the

@@ -28,7 +28,7 @@ kassiber backends set-default my-esplora
 
 During one sync, public Electrum hosts default to one wallet at a time,
 public Esplora hosts to two, and private hosts or Bitcoin Core to six.
-Use `backends create` or `backends update` with `--parallel-wallets N` (1 to 6)
+Use `backends create` or `backends update` with `--parallel-wallets N` (1 to 21)
 to override the limit for a backend. Entries on the same host share the
 lowest participating limit. Use `backends update NAME --clear parallel-wallets`
 to restore the default.
