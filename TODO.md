@@ -2277,6 +2277,15 @@ See [tax countries](docs/reference/tax-countries.md) and
   drops the funding method, so its rows without a txid cannot be told from
   Lightning fundings (store the method to refuse those).
 
+- [ ] Follow-ups to [recorded counterparts](docs/reference/custody-resolution.md#recorded-counterparts)
+  (2026-12-01): describe `exchange_recorded_counterpart` in the AI reference
+  `crates/ai/skill_references/journal-processing.md` with the same reviewed
+  re-record; a recorded counterpart has no outputs, so a well-formed address
+  the platform row names cannot veto it (compare it with an address the
+  file row itself names, where an importer keeps one); Wasabi stores a
+  send's balance change with zero fee, so a fee-bearing send is never the
+  exact counterpart of the platform's credit (recover the fee first).
+
 - [ ] Confirm the [Bisq](docs/exchanges/bisq.md) formats against a real
   Portfolio > History and Funds > Transactions export, then add Bisq Easy
   (Bisq 2) closed trades as order evidence and a reviewed flow for mediated

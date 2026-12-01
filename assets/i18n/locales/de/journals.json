@@ -513,7 +513,7 @@
       },
       "exchangeTransferAmbiguous": {
         "title": "Mehrere deiner Transaktionen passen zu dieser Börsenbewegung",
-        "why": "Der Börseneintrag nennt keine Transaktions-ID, und sein genauer Betrag und Zeitpunkt passen zu mehr als einer Verknüpfung mit Transaktionen in deinen Wallets (oder ein anderer Börseneintrag passt zur selben Transaktion). Kassiber rät nicht, welche es war; Steuerberichte warten, bis du wählst.",
+        "why": "Der Börseneintrag nennt keine Transaktions-ID oder eine, die mehrere deiner Einträge nennen, und sein genauer Betrag und Zeitpunkt passen zu mehr als einer Verknüpfung mit Transaktionen in deinen Wallets oder anderen Börsenkonten (oder ein anderer Börseneintrag passt zur selben Transaktion). Kassiber rät nicht, welche es war; Steuerberichte warten, bis du wählst.",
         "provide": "Verknüpfe sie in den Abgleich-Werkzeugen mit der richtigen Transaktion. Passt keine, verwirf die Vorschläge."
       }
     },

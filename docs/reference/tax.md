@@ -338,6 +338,14 @@ disposal ([exchange movements without a txid](custody-resolution.md#exchange-mov
 Either rule refuses a counterpart whose outputs contradict the address the
 platform row names, so a payment to someone else's address stays a
 disposal even beside an equal receipt of the owner's.
+Without an observed counterpart, a platform row also books as a transfer
+with the `exchange_recorded_counterpart` evidence when its counterpart is
+a record of the owner's (2026-12-01): an own wallet's file-imported row that
+names a valid txid, or another platform wallet's movement row. Both name the
+same txid and the exact principal, or the platform row names none and that
+record is its only exact amount-and-time candidate, as above; several hold
+the row, and a file row without a txid never counts
+([recorded counterparts](custody-resolution.md#recorded-counterparts)).
 When the ownership graph proves a move but the journal declines to guess a
 destination or split, `transfers suggest` surfaces an `ownership_graph` card
 in the transfer tab instead of leaving the proof quarantine-only. It is exact

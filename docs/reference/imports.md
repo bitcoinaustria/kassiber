@@ -2094,6 +2094,15 @@ export does not say which asset pays it (a token's fee is paid in its
 chain's coin). Unsupported Ledger operation types fail with `AppError`
 instead of being guessed.
 
+Such file-only history (Ledger Live, Wasabi `gethistory`, BTCPay wallet
+exports, Bull wallet CSV, generic CSV/JSON/ledger) has no observer
+provenance. Since 2026-12-01 a row of it that names a valid txid (Ledger
+Live's operation hash) can still be the counterpart of an exchange
+withdrawal or deposit, by the txid both name or by exact amount and time;
+a row without a txid never is ([recorded
+counterparts](custody-resolution.md#recorded-counterparts)). Syncing the
+wallet's descriptor gives it observed rows, which take precedence.
+
 ## DALI/RP2-Inspired Exchange Imports
 
 Kassiber ports the useful BTC-focused DALI/RP2 row taxonomy natively instead of

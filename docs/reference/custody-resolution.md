@@ -66,6 +66,7 @@ establish an external origin.
 | A Strike, River, Bitfinex, Bitcoin.de, Kraken or Binance withdrawal names the txid of owned wallets' observed receipts, and its amount is exactly their owned outputs (one or several, in one wallet or split across several) | Automatic MOVE per receiving wallet with the `exchange_txid_exact` evidence; see [exchange withdrawals](#exchange-withdrawals-that-name-their-txid). Anything less exact keeps today's hold or candidate. |
 | An owned wallet's observed send names the txid of one such platform's deposit row, and the deposit credits exactly everything the send moved out of the book | Automatic MOVE with the `exchange_txid_exact` evidence; see [exchange deposits](#exchange-deposits). Anything less exact keeps today's hold. |
 | A custodial platform's withdrawal or deposit row names no usable txid, and exactly one owned observed row matches it by exact amount and time (and that row matches no other platform row) | Automatic MOVE with the `exchange_amount_time_unique` evidence; several candidates hold the platform row as `exchange_transfer_ambiguous`; none leaves today's presumed disposal or acquisition. See [exchange movements without a txid](#exchange-movements-without-a-txid). |
+| A platform row's counterpart is a record, not an observation: an own wallet's file-imported row (Ledger Live, Wasabi, BTCPay export, Bull wallet, generic import) naming a valid txid, or another platform wallet's movement row; both name the same txid and the exact principal, or the platform row names none and the record is its only exact amount-and-time candidate | Automatic MOVE with the `exchange_recorded_counterpart` evidence, after the observer-backed rules and only among the rows they left free; several candidates hold as `exchange_transfer_ambiguous`. See [recorded counterparts](#recorded-counterparts). |
 | A BTCPay Bark on-chain send (`send-onchain`, `offboard`, or `onchain-send`) names the txid of an owned wallet's observed receipt, and its principal is exactly that receipt's one owned output | Automatic MOVE with the `bark_txid_exact` evidence; see [exchange withdrawals and Bark sends](#exchange-withdrawals-that-name-their-txid). Anything less exact keeps today's hold or candidate. |
 | The recipient synced first and its native inputs imply a missing debit from another connected wallet | `ownership_transfer_source_missing` holds the receipt until the sender's history is available. It does not invent a new acquisition or an absent debit. |
 | A collaborative transaction returns a wallet's entire contribution while another participant funds the recipient or pays the fee | Complete native wallet-net evidence rules out a missing debit. A proven zero-movement observer row is non-economic; foreign-paid fees are not attributed to the owner. |
@@ -359,6 +360,63 @@ split candidate. A deposit funded by sends from several owned wallets in
 one transaction is not matched (each send must have moved everything out
 of the book), and a fee-inclusive row naming a txid keeps the exact-txid
 rule's hold.
+
+### Recorded counterparts
+
+Both rules above need a counterpart its wallet's own backend observed. A
+wallet whose history came only from a file (Ledger Live, Wasabi
+`gethistory`, a BTCPay CSV/JSON export or Greenfield wallet-history
+fallback, a Bull wallet CSV, a generic CSV/JSON/ledger import) has no
+observer provenance, and neither has a second exchange account. The owner
+decided (2026-12-01) that such a record is the counterpart of a platform row
+too (`crates/custody/src/interpretation/counterpart.rs`):
+
+- a **recorded counterpart** is a BTC movement row on Bitcoin without
+  observer authority, of positive principal, carrying no decision of the
+  owner's, that is either an own wallet's row that never had observer
+  provenance (`provenance_missing`) and names a valid txid (typed, or
+  txid-shaped as above), or another platform wallet's movement row (two of
+  the owner's exchange accounts: a Kraken withdrawal to Binance) that its
+  typed data does not mark off chain. A Bark row keeps its own rule; a file
+  row without a txid never counts;
+- **same txid:** a platform row and one recorded counterpart of the other
+  direction in another wallet both name one transaction, and nothing else in
+  the book names it, with exactly the same principal (the withdrawal's
+  principal is what the receipt or the other platform's deposit credits; a
+  platform deposit carries no fee of its own);
+- **amount and time:** a platform row naming no txid (as in [exchange
+  movements without a txid](#exchange-movements-without-a-txid)) and a
+  recorded counterpart of the other direction in another wallet, of exactly
+  its principal, within the same window (the whole UTC day for a row known
+  only to the day). A file row or a platform row naming a txid counts only
+  when no other row of the book names that txid; two platform rows naming
+  none find each other once. The pair books only when both of its sides
+  have exactly one candidate;
+- a platform row whose named address is a contradiction (a malformed
+  marker, an address of another network) is no side. A recorded
+  counterpart has no outputs, so a well-formed named address cannot be
+  checked against it and does not veto it.
+
+The rule runs after the observer-backed rules and only over the rows they
+left free: an observed counterpart always wins, and a platform row with an
+observed candidate is never paired with a record. The decision is
+`internal_verified` with the reason `exchange_recorded_counterpart` (pair id
+`exchange-recorded:<out row>:<in row>`), so reports and the desktop tell it
+from an observer-proven link; the withdrawal fee books as the transfer fee.
+Its proof binds both quantities and the txid, and the pair compiler
+revalidates the sides, the principal and the txid or window. The record
+proves only that the coins arrived in a wallet the user added; it grants no
+ownership beyond that wallet's own. Dismissing the pair undoes it like the
+other exchange moves.
+
+Several candidates hold the platform row as `exchange_transfer_ambiguous`
+(its detail adds `"counterpart_evidence": "recorded"`), every other
+platform row among them likewise, and each file row as
+`transfer_pair_dependency_blocked`: two file rows of different wallets
+naming one txid (or a payout split across two file wallets), two receipts
+of the amount in the window, or two deposits in other exchange accounts.
+A withdrawal and a deposit of the same platform wallet never link, and a
+payment to someone else (no exact record of the owner's) stays a disposal.
 
 
 ## CoinJoin, Payjoin and intermediate wallets
