@@ -168,7 +168,9 @@ fn scope_with<'a>(
     })?;
     let raw_network = raw.field("network");
     let main = Value::String("main".into());
-    let n = if binance_bitcoin_rail(&kind, &asset, &raw) {
+    let n = if binance_bitcoin_rail(&kind, &asset, &raw)
+        || coinbase_bitcoin_rail(&kind, &asset, &raw)
+    {
         &main
     } else if truth(&raw_network) {
         &*raw_network
@@ -217,6 +219,63 @@ pub(crate) fn binance_internal(kind: &str, raw: &crate::graph::TransferValue<'_>
             Value::Null => false,
             _ => true,
         }
+}
+/// A Coinbase BTC row whose `network` object names the `bitcoin` network
+/// (`name`, or `network_name`; every name it gives says `bitcoin`). The
+/// object holds Coinbase's settlement data (status, hash, fee), never a
+/// main/test declaration, and Coinbase runs Bitcoin on mainnet only: such a
+/// row books on mainnet, on chain or inside Coinbase (`coinbase_internal`).
+/// Any other or no name (Lightning, another chain) stays unscoped.
+pub(crate) fn coinbase_bitcoin_rail(
+    kind: &str,
+    asset: &str,
+    raw: &crate::graph::TransferValue<'_>,
+) -> bool {
+    if kind != "coinbase" || asset != "BTC" {
+        return false;
+    }
+    let network = raw.field("network");
+    let names: Vec<String> = ["name", "network_name"]
+        .iter()
+        .filter(|key| !network[**key].is_null())
+        .map(|key| strip(&text(&network[*key])).py_lower())
+        .collect();
+    network.is_object() && !names.is_empty() && names.iter().all(|name| name == "bitcoin")
+}
+/// A Coinbase row Coinbase states stayed inside Coinbase: `network.status`
+/// `off_blockchain`, a counterparty (`to`/`from`) that is a Coinbase user,
+/// account or email address, or the importer's `normalized_network` marker
+/// other than `bitcoin`. It is never on chain, so no hash gives it a chain
+/// identity.
+pub(crate) fn coinbase_internal(kind: &str, raw: &crate::graph::TransferValue<'_>) -> bool {
+    if kind != "coinbase" {
+        return false;
+    }
+    let lower = |value: &Value| strip(&text(value)).py_lower();
+    let rail = lower(&raw.field("normalized_network"));
+    (!rail.is_empty() && rail != "bitcoin")
+        || lower(&raw.field("network")["status"]) == "off_blockchain"
+        || ["to", "from"].iter().any(|side| {
+            let side = raw.field(side);
+            truth(&side["email"])
+                || matches!(
+                    lower(&side["resource"]).as_str(),
+                    "user" | "account" | "email"
+                )
+        })
+}
+/// The chain transaction of a Coinbase BTC row on the bitcoin network that
+/// did not stay inside Coinbase: its `network.hash`, when that is a txid.
+/// Builds before 2026-12-01 also stored it as the row's external id.
+pub(crate) fn coinbase_on_chain(
+    kind: &str,
+    asset: &str,
+    raw: &crate::graph::TransferValue<'_>,
+) -> Option<String> {
+    if !coinbase_bitcoin_rail(kind, asset, raw) || coinbase_internal(kind, raw) {
+        return None;
+    }
+    crate::graph::strict_txid(&raw.field("network")["hash"])
 }
 pub fn txid(value: &Value) -> Option<String> {
     let s = strip(&text(value)).py_lower();

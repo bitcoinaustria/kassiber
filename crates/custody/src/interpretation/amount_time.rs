@@ -92,8 +92,8 @@ fn decided<R: Fields + ?Sized>(row: &R) -> bool {
 }
 
 /// Whether the platform row names a transaction id, well-formed or not: a
-/// typed or txid-shaped external id, or a `txid`/`txId` in its raw object.
-/// Such a row is not one without a txid; when its id gives it no chain
+/// typed or txid-shaped external id, a `txid`/`txId` in its raw object, or
+/// a Coinbase `network.hash`. Such a row is not one without a txid; when its id gives it no chain
 /// scope (an internal transfer's "Off-chain transfer ...", a malformed id)
 /// it stays as before rather than being matched by amount.
 fn names_txid<R: Fields + ?Sized>(row: &R) -> bool {
@@ -106,6 +106,8 @@ fn names_txid<R: Fields + ?Sized>(row: &R) -> bool {
     ["txid", "txId"]
         .iter()
         .any(|key| !text(&raw.field(key)).py_strip().is_empty())
+        || (text(row.at("wallet_kind")).py_strip().py_lower() == "coinbase"
+            && !text(&raw.field("network")["hash"]).py_strip().is_empty())
 }
 
 /// Whether the platform row's own data says it did not move on chain: a
@@ -114,10 +116,10 @@ fn names_txid<R: Fields + ?Sized>(row: &R) -> bool {
 /// `normalized_network` other than `bitcoin`), or a move inside the
 /// platform (Bitstamp sub-account and inter-account transfers, types 14 and
 /// 35; a Binance `transferType` other than 0 or a rail other than `BTC`;
-/// Coinbase moves other than a send or receive, or to an email address).
-/// Such a row never matches by amount. (A Coinbase row keeping its
-/// `network` object, or a Binance internal transfer naming the `BTC` rail,
-/// has no evidence scope and is held before it gets here.)
+/// Coinbase moves other than a send or receive, or inside Coinbase:
+/// `evidence::coinbase_internal`). Such a row never matches by amount. (A
+/// Coinbase row whose `network` object names no `bitcoin` network has no
+/// evidence scope and is held before it gets here.)
 fn off_chain<R: Fields + ?Sized>(row: &R) -> bool {
     if !text(row.at("payment_hash")).py_strip().is_empty() {
         return true;
@@ -152,9 +154,7 @@ fn off_chain<R: Fields + ?Sized>(row: &R) -> bool {
         }
         "coinbase" => {
             !matches!(lower(&raw.field("type")).as_str(), "send" | "receive")
-                || ["to", "from"]
-                    .iter()
-                    .any(|side| truth(&raw.field(side)["email"]))
+                || crate::evidence::coinbase_internal(&kind, &raw)
         }
         _ => false,
     }

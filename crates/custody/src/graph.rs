@@ -502,7 +502,11 @@ fn physical_scope<R: crate::fields::Fields + ?Sized>(row: &R) -> Scope {
                 strict_txid(&txid)?;
             } else if has_bark_hash {
                 strict_txid(&bark_hash)?;
-            } else if strict_txid(row.at("external_id")).is_none() {
+            } else if strict_txid(row.at("external_id")).is_none()
+                && text(row.at("wallet_kind")).py_strip().py_lower() != "coinbase"
+            {
+                // A Coinbase row names its hash in its `network` object,
+                // which the full reading below checks.
                 return None;
             }
         }
@@ -542,6 +546,14 @@ fn physical_scope<R: crate::fields::Fields + ?Sized>(row: &R) -> Scope {
         ) {
             txids.insert(strict_txid(hash)?);
         }
+    }
+    // Coinbase names a send's chain transaction in `network.hash`.
+    if let Some(hash) = evidence::coinbase_on_chain(
+        &text(row.at("wallet_kind")).py_strip().py_lower(),
+        &text(row.at("asset")).py_strip().py_upper(),
+        &raw,
+    ) {
+        txids.insert(hash);
     }
     if txids.len() > 1 {
         return None;
@@ -634,9 +646,11 @@ fn physical_scope<R: crate::fields::Fields + ?Sized>(row: &R) -> Scope {
         return None;
     }
     // Binance's `network` names a transfer rail; `evidence::scope` reads it.
+    // Coinbase's is an object of settlement data naming the network.
     let rail = evidence::binance_on_chain(&kind, &asset, &raw);
+    let coinbase = evidence::coinbase_bitcoin_rail(&kind, &asset, &raw);
     for payload in maps.iter().copied().chain(std::iter::once(&*config)) {
-        if rail && payload["network"] == "BTC" {
+        if rail && payload["network"] == "BTC" || coinbase && payload["network"].is_object() {
             networks.insert("main".into());
         } else if !text(&payload["network"]).py_strip().is_empty() {
             networks.insert(evidence::network(&chain, &payload["network"]).ok()?);

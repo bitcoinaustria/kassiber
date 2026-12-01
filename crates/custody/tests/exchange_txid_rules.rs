@@ -787,3 +787,86 @@ fn a_float_value_that_is_not_the_exact_integer_keeps_the_hold() {
     assert_eq!(outcome.moves, vec![]);
     assert_eq!(outcome.holds, conflict(PLATFORM));
 }
+
+/// Coinbase's `network` object is settlement data: a BTC row naming the
+/// `bitcoin` network books on mainnet, and one that did not stay inside
+/// Coinbase takes its `network.hash` as its chain transaction, keyed by
+/// Coinbase's id (this build) or by the hash (earlier builds). Another or no
+/// network name stays unscoped; a move inside Coinbase has no chain identity.
+#[test]
+fn coinbase_network_objects_scope_and_name_their_chain_transaction() {
+    let row = |external_id: &str, raw: &Value| {
+        json!({"wallet_kind": "coinbase", "asset": "BTC", "external_id": external_id,
+            "raw_json": raw.to_string()})
+    };
+    let evidence = |raw: &Value| evidence::scope(&row("coinbase:s-1", raw)).ok();
+    let chain = |external_id: &str, raw: &Value| {
+        kassiber_custody::journal_support::onchain_scope(&row(external_id, raw))
+    };
+    let main = Some(("bitcoin".into(), "main".into()));
+    let identity = Some((
+        "bitcoin".to_owned(),
+        "main".to_owned(),
+        TXID.to_owned(),
+        "BTC".to_owned(),
+    ));
+    let on_chain = json!({"type": "send", "status": "completed",
+        "network": {"status": "confirmed", "name": "bitcoin", "hash": TXID.to_uppercase()},
+        "to": {"resource": "bitcoin_address"}});
+    assert_eq!(evidence(&on_chain), main);
+    assert_eq!(chain("coinbase:s-1", &on_chain), identity);
+    assert_eq!(chain(TXID, &on_chain), identity);
+    // A receive names its hash the same way.
+    let mut receive = on_chain.clone();
+    receive.as_object_mut().unwrap().remove("to");
+    receive["from"] = json!({"resource": "bitcoin_network"});
+    assert_eq!(chain("coinbase:r-1", &receive), identity);
+    let mut network_name = on_chain.clone();
+    network_name["network"] = json!({"network_name": " Bitcoin ", "hash": TXID});
+    assert_eq!(evidence(&network_name), main);
+    assert_eq!(chain("coinbase:s-1", &network_name), identity);
+    // Without a hash the row is scoped but has no chain transaction.
+    let mut hashless = on_chain.clone();
+    hashless["network"].as_object_mut().unwrap().remove("hash");
+    assert_eq!(evidence(&hashless), main);
+    assert_eq!(chain("coinbase:s-1", &hashless), None);
+    // Inside Coinbase: scoped, never on chain, whatever hash it names.
+    for (key, value) in [
+        (
+            "network",
+            json!({"status": "off_blockchain", "name": "bitcoin", "hash": TXID}),
+        ),
+        ("to", json!({"resource": "user", "id": "u"})),
+        ("to", json!({"resource": "Account"})),
+        ("from", json!({"resource": "email"})),
+        ("to", json!({"email": "a@example.org"})),
+        ("normalized_network", json!("internal")),
+    ] {
+        let mut raw = on_chain.clone();
+        raw[key] = value.clone();
+        assert_eq!(evidence(&raw), main, "{key}={value}");
+        assert_eq!(chain("coinbase:s-1", &raw), None, "{key}={value}");
+        assert_eq!(chain(TXID, &raw), None, "{key}={value}");
+    }
+    // Another network, none, or names that disagree: unscoped.
+    for network in [
+        json!({"name": "lightning", "hash": TXID}),
+        json!({"status": "confirmed", "hash": TXID}),
+        json!({"name": "bitcoin", "network_name": "ethereum", "hash": TXID}),
+    ] {
+        let mut raw = on_chain.clone();
+        raw["network"] = network.clone();
+        assert_eq!(evidence(&raw), None, "{network}");
+        assert_eq!(chain("coinbase:s-1", &raw), None, "{network}");
+    }
+    // Only a Coinbase BTC row reads the object.
+    let mut other = row("coinbase:s-1", &on_chain);
+    other["wallet_kind"] = json!("kraken");
+    assert_eq!(evidence::scope(&other).ok(), None);
+    other["wallet_kind"] = json!("coinbase");
+    other["asset"] = json!("ETH");
+    assert_eq!(
+        kassiber_custody::journal_support::onchain_scope(&other),
+        None
+    );
+}
