@@ -1038,7 +1038,7 @@
     "exportLabel": "Encrypted backup",
     "exportDescription": "An encrypted copy of everything, protected by its own passphrase.",
     "restoreLabel": "Restore from a backup",
-    "restoreDescription": "Replaces everything here. You need the backup passphrase and the database passphrase from when the backup was made.",
+    "restoreDescription": "Replaces everything here. Needs the backup passphrase and the database passphrase it was made with.",
     "export": "Export encrypted backup",
     "restore": "Restore backup",
     "choose": "Choose a Kassiber backup",

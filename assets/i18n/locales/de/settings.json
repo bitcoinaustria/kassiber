@@ -1038,7 +1038,7 @@
     "exportLabel": "Verschlüsseltes Backup",
     "exportDescription": "Eine verschlüsselte Kopie von allem, geschützt durch eine eigene Passphrase.",
     "restoreLabel": "Aus einem Backup wiederherstellen",
-    "restoreDescription": "Ersetzt alles hier. Du brauchst die Backup-Passphrase und die Datenbank-Passphrase vom Zeitpunkt des Backups.",
+    "restoreDescription": "Ersetzt alles hier. Braucht die Backup-Passphrase und die Datenbank-Passphrase von damals.",
     "export": "Verschlüsseltes Backup exportieren",
     "restore": "Backup wiederherstellen",
     "choose": "Kassiber-Backup auswählen",
