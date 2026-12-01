@@ -111,9 +111,11 @@ the owner's wallets books as one transfer split across them when the owned
 outputs add up exactly to the platform row. The journal books a transfer
 between the owner's own accounts when all of these hold:
 
-- the platform wallet is a Strike, River, Bitfinex, Bitcoin.de, Kraken or
-  Binance wallet (`WALLET_KINDS` in
-  `crates/custody/src/interpretation/exchange.rs`),
+- the platform wallet is a custodial platform or broker wallet, the same
+  kinds [without a txid](#exchange-movements-without-a-txid) links (`KINDS`
+  in `crates/custody/src/interpretation/platforms.rs`, one registry for both
+  rules since 2026-12-01, so a Bitstamp or Bitvavo row naming a valid txid,
+  such as a generic import's, books like a Strike row instead of being held),
   or a BTCPay Bark wallet sync (`custom` wallet configured with
   `sync_source = btcpay`, `payment_method_id = BTC-ARK`, and matching
   `store_id`, outside file import batches, carrying row-bound Bark sync
@@ -140,6 +142,14 @@ between the owner's own accounts when all of these hold:
   owned outputs together equal the platform or Bark row's principal, by the
   source's convention below (outputs the book does not own, such as other
   customers' payouts in the platform's batch, are not counted);
+- when the platform row names the address it paid (the importers' shared
+  `_kassiber_address` marker, or a provider column holding a Bitcoin
+  address: Binance and Bitvavo `address`, Bitcoin.de `BTC-Adresse`, Strike
+  and River `Destination`, Coinbase `to.address`), every matched owned
+  output pays that address's script on the book's network. A marker that is
+  no address, an address of another network, or two different addresses
+  contradict every output, so the pair keeps its hold; a row naming no
+  address is matched as before (2026-12-01);
 - a Bark send pays exactly one owned output in one receiving wallet;
 - no row is anchored by an authored custody component, and no leg has an
   active "not one movement" dismissal.
@@ -187,6 +197,7 @@ deletes the dismissal (`ui.transfers.dismissals.delete`) and recalculates.
 | Coinbase API | `network.hash` (sends only) | Not matched: the raw `network` object keeps the row unscoped. Coinbase's own example shows a send's `amount` including `network.transaction_fee`, which the importer does not import; booking it exactly would change stored Coinbase rows, and the sync's legacy keys expired in February 2025. Deposits carry no hash. |
 | Bitpanda API, Bitvavo API and CSV | none | The ledger exports carry no txid. |
 | 21bitcoin, Pocket Bitcoin | none | Provider references only. |
+| Any other platform kind (Bitstamp, Bitpanda, Bitvavo, Coinfinity, ...) | a typed txid, as a generic import into that platform's wallet stores it (2026-12-01) | Exact only when the row's amount is what left on chain; a gross row keeps the hold. |
 | Bull Bitcoin, Coinfinity orders | order payout txid | Order evidence that enriches the owned receipt; full-mode rows are excluded from accounting. |
 
 A gross amount (the platform's debit including its fee), a missing txid, a
@@ -211,8 +222,9 @@ is the owner's observed wallet row. They book as a transfer with the same
 - the deposit row is the only inbound row with the send's canonical scope,
   from one of the platforms above, names that txid (Bitfinex, Bitcoin.de and
   Kraken through `raw_json.txid`, Binance through `txId`, Strike and River
-  through their txid columns), and
-  carries no fee of its own;
+  through their txid columns, other platforms through a typed txid), and
+  carries no fee of its own; an address it names (as above, River's
+  `Source` for a deposit) is one the send paid or spent;
 - the send has current observer authority and a complete, fully valued graph
   in which every input is the sending wallet's alone and every owned output
   is the sending wallet's change;
@@ -253,18 +265,26 @@ candidate pair when all of these hold:
   `received`, `send`, `sent`, `transfer`, `transfer_in`, `transfer_out`,
   `withdraw`, `withdrawal`; never a trade, fee or reward), and a deposit row
   carries no fee of its own;
-- the platform row's own data does not say it stayed off chain: no payment
-  hash, Strike `_strike_lightning`, Lightning rail or invoice in its raw
-  fields or description, `chain` or `normalized_network` other than
-  `bitcoin`, Bitstamp sub-account or inter-account transfer (types 14 and
+- the platform row's typed data does not say it stayed off chain: no
+  payment hash, Strike `_strike_lightning`, Lightning invoice, LNURL or
+  `lightning:` URI in a destination field (`_kassiber_address`,
+  `Destination`, `Source`, `address`, Coinbase `to`/`from.address`), River
+  `Method` naming Lightning, the importers' shared `normalized_network`
+  marker other than `bitcoin` (`lightning`, `internal`, `liquid`, a token
+  network), Bitstamp sub-account or inter-account transfer (types 14 and
   35), Binance `transferType` other than 0 or a rail other than `BTC`, or
-  Coinbase move other than a send or receive or to an email address.
-  Kraken's ledger does not store whether a funding was Lightning, so its
-  rows without a txid can still match;
+  Coinbase move other than a send or receive or to an email address. A
+  free-text note or description never decides (2026-12-01): "fund
+  Lightning node" on an on-chain send does not drop its match. Kraken's
+  ledger does not store whether a funding was Lightning, so its rows
+  without a txid can still match;
 - the counterpart is a BTC row of another wallet on the same network with
   current observer authority, not a transaction a confirmed
   conflicting spend replaced (a fee bump's original; its replacement is the
-  candidate);
+  candidate). A replaced transaction is removed before candidates are
+  counted, even when it is the only one: the platform row then has no
+  candidate and stays as before instead of pairing with it and being held
+  for it;
 - neither row carries a decision of the owner's: a kind of their own
   (`kind_override`, such as income), a taxability, Austrian regime or
   category override, or an applied commercial document;
@@ -279,7 +299,17 @@ candidate pair when all of these hold:
   that left the book went to the platform;
 - the credited side (the receipt, or the platform's deposit row) is dated
   from 2 hours before (`BEFORE_SECONDS`, clock and time-zone differences of
-  imported files) to 72 hours after (`AFTER_SECONDS`) the sending side;
+  imported files) to 72 hours after (`AFTER_SECONDS`) the sending side. A
+  platform row whose importer marks its time as known only to the day
+  (`"_kassiber_time_precision": "day"`, stored at midnight UTC) is taken
+  anywhere in that UTC day: a withdrawal's receipt may come from 2 hours
+  before the day to 72 hours after its end, a deposit's send from 72 hours
+  before the day to 2 hours after its end;
+- when the platform row names an address (the shared `_kassiber_address`
+  marker or a provider column, as [above](#exchange-withdrawals-that-name-their-txid)),
+  a withdrawal's matched owned outputs all pay it and a deposit's send
+  paid or spent it; a contradiction removes that candidate (an equal
+  receipt in another wallet is then not counted against the named one);
 - neither row is paired by another rule (same-txid moves and holds,
   recorded fan-outs, Bark, Samourai, channels, loans), anchored by an
   authored custody component, or excluded, and this pair has no active

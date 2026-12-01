@@ -316,8 +316,8 @@ Cross-wallet self-transfers are auto-detected when both legs share the same
 typed physical `(chain, network, txid, asset identity)` and principal. A
 64-hex provider/order id is not a txid merely because it has the same shape;
 the transaction graph or an explicit txid-named import field must establish
-that type. Deterministic booked moves are kept out of review. A Strike,
-River, Bitfinex, Bitcoin.de, Kraken or Binance withdrawal that names the txid of owned
+that type. Deterministic booked moves are kept out of review. A custodial
+platform's withdrawal (any kind the amount-and-time rule knows) that names the txid of owned
 wallets' receipts, for exactly their owned outputs (also split across
 several wallets), a deposit to one of them credited with everything an owned
 wallet's send moved out of the book, and a BTCPay Bark on-chain send
@@ -327,10 +327,14 @@ output, book the same way with the `exchange_txid_exact` or
 [deposits](custody-resolution.md#exchange-deposits)).
 A platform row that names no txid books as a transfer only when exactly one
 owned observed row matches it by exact amount within 2 hours before to 72
-hours after, and that row matches no other platform row
-(`exchange_amount_time_unique`); several candidates hold the row as
-`exchange_transfer_ambiguous`, and each candidate as a dependent hold, until
-the owner picks one, and none leaves the presumed disposal ([exchange movements without a txid](custody-resolution.md#exchange-movements-without-a-txid)).
+hours after (the whole UTC day for a row known only to the day), and that
+row matches no other platform row (`exchange_amount_time_unique`); several
+candidates hold the row as `exchange_transfer_ambiguous`, and each candidate
+as a dependent hold, until the owner picks one, and none leaves the presumed
+disposal ([exchange movements without a txid](custody-resolution.md#exchange-movements-without-a-txid)).
+Either rule refuses a counterpart whose outputs contradict the address the
+platform row names, so a payment to someone else's address stays a
+disposal even beside an equal receipt of the owner's.
 When the ownership graph proves a move but the journal declines to guess a
 destination or split, `transfers suggest` surfaces an `ownership_graph` card
 in the transfer tab instead of leaving the proof quarantine-only. It is exact

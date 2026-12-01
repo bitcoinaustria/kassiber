@@ -2272,9 +2272,7 @@ See [tax countries](docs/reference/tax-countries.md) and
   presumed disposal. From the PR #883 review: prove one ambiguous book
   across CLI, daemon, desktop and AI projections, and carry the candidate
   ids into the quarantine's normalized `evidence`, not only `detail`
-  (R1-STD-04); derive the store's `exchange-amount-time-v1` platform and
-  movement kind lists from custody's instead of repeating them in SQL
-  (R1-STD-05); Kraken's importer
+  (R1-STD-04); Kraken's importer
   drops the funding method, so its rows without a txid cannot be told from
   Lightning fundings (store the method to refuse those).
 
