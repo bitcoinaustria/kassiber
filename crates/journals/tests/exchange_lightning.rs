@@ -640,12 +640,31 @@ fn upgrade_invalidates_a_processed_book_with_a_shared_hash_until_rebuilt() {
         let conn = book.connection();
         seed(conn);
         conn.execute(
+            "INSERT INTO journal_entries(id,workspace_id,profile_id,wallet_id,transaction_id,entry_type,occurred_at,asset,quantity,created_at)
+             VALUES('old-sale','w','p','w-x','w1','disposal','2026-02-01T10:00:00Z','BTC',-500100000,'2026-11-12T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
             "UPDATE profiles SET last_processed_at='2026-11-12T00:00:00Z', last_processed_tx_count=3,
-             journal_input_version=1, last_processed_input_version=1,
-             journal_semantics_version=?1, required_journal_semantics_version=?1 WHERE id='p'",
+             journal_input_version=1, last_processed_input_version=1 WHERE id='p'",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE profiles SET journal_semantics_version=?1,
+             required_journal_semantics_version=?1 WHERE id='p'",
             [kassiber_store::semantics::JOURNAL_CALCULATION_SEMANTICS_VERSION],
         )
         .unwrap();
+        let status: (i64, i64, i64) = conn
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM transactions WHERE excluded = 0), journal_input_version, last_processed_input_version FROM profiles WHERE id='p'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(status, (3, 1, 1));
         assert_eq!(readiness(conn).1, s("current"));
     }
     {
