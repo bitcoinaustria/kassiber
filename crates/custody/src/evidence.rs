@@ -273,15 +273,16 @@ pub(crate) fn coinbase_internal(kind: &str, raw: &crate::graph::TransferValue<'_
                 )
         })
 }
-/// The chain transaction of a Coinbase BTC row on the bitcoin network that
-/// did not stay inside Coinbase: its `network.hash`, when that is a txid.
-/// Builds before 2026-12-01 also stored it as the row's external id.
+/// The chain transaction a Coinbase BTC row on the bitcoin network names:
+/// its `network.hash`, when that is a txid. Builds before 2026-12-01 also
+/// stored it as the row's external id. The physical scope refuses a move
+/// inside Coinbase (`coinbase_internal`) whatever it names.
 pub(crate) fn coinbase_on_chain(
     kind: &str,
     asset: &str,
     raw: &crate::graph::TransferValue<'_>,
 ) -> Option<String> {
-    if !coinbase_bitcoin_rail(kind, asset, raw) || coinbase_internal(kind, raw) {
+    if !coinbase_bitcoin_rail(kind, asset, raw) {
         return None;
     }
     crate::graph::strict_txid(&raw.field("network")["hash"])

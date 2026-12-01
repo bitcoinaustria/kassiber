@@ -455,6 +455,14 @@ fn binance_internal_transfers_never_pair_by_txid() {
     };
     assert_eq!(namespace(&on_chain), "chain");
     assert_ne!(namespace(&internal), "chain");
+    // Nor does the physical scope give it one; the on-chain row has it.
+    let physical = |raw: &Value| {
+        kassiber_custody::journal_support::onchain_scope(&json!({"wallet_kind": "binance",
+            "asset": "BTC", "external_id": TXID, "external_id_kind": "txid",
+            "raw_json": raw.to_string()}))
+    };
+    assert!(physical(&on_chain).is_some());
+    assert_eq!(physical(&internal), None);
     // An internal transfer never pairs by txid, whether `network` is `BTC`,
     // absent or `main`.
     for network in [json!("BTC"), Value::Null, json!("main")] {
@@ -869,6 +877,12 @@ fn coinbase_network_objects_scope_and_name_their_chain_transaction() {
     keyed["wallet_id"] = json!("wallet-cb");
     let key = kassiber_custody::evidence::event_key(&keyed).unwrap();
     assert_ne!(key.native_namespace, "chain", "{key:?}");
+    // An empty object never scopes a row, not even one naming a txid.
+    let mut empty = on_chain.clone();
+    empty["network"] = json!({});
+    empty["txid"] = json!(TXID);
+    assert_eq!(evidence(&empty), None);
+    assert_eq!(chain("coinbase:s-1", &empty), None);
     // Another network, none, names that disagree, or an empty object:
     // unscoped.
     for network in [

@@ -25837,16 +25837,6 @@
     "rule": "The importer's normalized_network marker keeps a Coinbase move off chain."
   },
   {
-    "id": "evidence-coinbase-on-chain-internal",
-    "file": "crates/custody/src/evidence.rs",
-    "find": "    if !coinbase_bitcoin_rail(kind, asset, raw) || coinbase_internal(kind, raw) {",
-    "replace": "    if !coinbase_bitcoin_rail(kind, asset, raw) {",
-    "expect_failing": [
-      "coinbase_network_objects_scope_and_name_their_chain_transaction"
-    ],
-    "rule": "A Coinbase move inside Coinbase never takes its hash as chain identity."
-  },
-  {
     "id": "graph-coinbase-fast-path",
     "file": "crates/custody/src/graph.rs",
     "find": "                && text(row.at(\"wallet_kind\")).py_strip().py_lower() != \"coinbase\"\n",
