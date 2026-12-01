@@ -5273,7 +5273,7 @@
     "id": "exchange-amount-time-unique-counterpart",
     "file": "crates/custody/src/interpretation/amount_time.rs",
     "find": "            || edge.legs.iter().any(|(c, _)| observed_degree[*c] != 1)\n",
-    "replace": "",
+    "replace": "            || edge.legs.iter().any(|(c, _)| observed_degree[*c] > usize::MAX - 1)\n",
     "expect_failing": [
       "two_matching_withdrawals_hold_both"
     ],

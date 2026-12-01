@@ -1624,7 +1624,8 @@ fn a_withdrawal_split_across_two_wallets_books_both_legs() {
 
 /// Two transactions in the window each pay A and B 0.75 BTC together: the
 /// withdrawal is held naming all four receipts. Receipts that do not add up
-/// to it leave it a presumed disposal.
+/// to it (by one satoshi) leave it a presumed disposal, and beside an exact
+/// receipt they are no second candidate.
 #[test]
 fn a_split_withdrawal_holds_with_two_fitting_transactions_and_stays_with_none() {
     let conn = book();
@@ -1650,4 +1651,27 @@ fn a_split_withdrawal_holds_with_two_fitting_transactions_and_stays_with_none() 
     assert!(decisions(&conn).is_empty());
     assert!(held(&conn).is_empty(), "{:?}", held(&conn));
     assert!(entries(&conn).contains(&e("disposal", "w1", 3 * BTC / 4 + BTC / 10_000)));
+
+    // That near miss is no candidate beside an exact receipt either: the
+    // exact one links alone, nothing is held as ambiguous.
+    let conn = book();
+    withdrawal(&conn, "w1", WITHDRAWN, 3 * BTC / 4);
+    split_receipt(
+        &conn,
+        TXID_A,
+        "2026-02-01T10:30:00Z",
+        (BTC / 2, BTC / 4 - SAT),
+    );
+    receipt(
+        &conn,
+        "in-x",
+        "w-a",
+        ADDRESS_A,
+        TXID_B,
+        "2026-02-01T11:00:00Z",
+        3 * BTC / 4,
+    );
+    run_journals(&conn);
+    assert!(held(&conn).is_empty(), "{:?}", held(&conn));
+    assert_eq!(decisions(&conn), vec![e("w1", "in-x", 0)]);
 }
