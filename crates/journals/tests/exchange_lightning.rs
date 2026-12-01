@@ -386,13 +386,16 @@ fn two_owned_receipts_of_one_hash_hold_the_withdrawal() {
     assert!(decisions(&conn).is_empty());
 }
 
+/// A named variant and the rows it adds to the book.
+type Case = (&'static str, fn(&Connection));
+
 /// Rows that are not one exact payment between the platform and the owner
 /// stay as before: a principal one satoshi short, the same direction, a
 /// hash only generic imports report on both sides, another wallet's hash,
-/// a row the owner classified.
+/// a platform deposit with a fee of its own, a row the owner classified.
 #[test]
 fn inexact_or_self_reported_hashes_stay_a_disposal() {
-    let cases: [(&str, fn(&Connection)); 6] = [
+    let cases: [Case; 6] = [
         ("short", |conn| {
             strike_withdrawal(conn, "w1", BTC / 200, HASH, "importer");
             phoenix_receipt(conn, "ph-in", "w-ph", BTC / 200 - SAT, HASH);
