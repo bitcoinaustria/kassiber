@@ -54,14 +54,16 @@ pub const EXCHANGE_PLATFORM_KINDS_SQL: &str = platform_kinds!();
 pub const EXCHANGE_MOVEMENT_KINDS_SQL: &str = movement_kinds!();
 /// Profile `?1` holds an active BTC movement row (deposit, withdrawal, send,
 /// receive, transfer, or no kind) of a custodial platform, with or without a
-/// txid, and an active BTC row of any wallet that its wallet's own backend
-/// observed: since 2026-12-01 custody may link the two, by exact amount and
-/// time without a txid, and by the txid a row names for every platform kind
-/// (earlier builds held a txid naming row of a platform outside the txid
-/// list), vetoing a candidate whose outputs contradict the address the row
-/// names. Earlier builds booked a disposal and a new acquisition, or held
-/// the platform row. The selection is wider than the matcher; a book it
-/// selects without a matching pair only rebuilds once.
+/// txid, and an active BTC row of another wallet: since 2026-12-01 custody
+/// may link the two, by exact amount and time without a txid, and by the
+/// txid a row names for every platform kind (earlier builds held a txid
+/// naming row of a platform outside the txid list), vetoing a candidate
+/// whose outputs contradict the address the row names; the counterpart may
+/// be observed by its wallet's own backend, a file-imported row naming its
+/// txid, or another platform's movement row (recorded counterparts).
+/// Earlier builds booked a disposal and a new acquisition, or held the
+/// platform row. The selection is wider than the matcher; a book it selects
+/// without a matching pair only rebuilds once.
 const EXCHANGE_AMOUNT_TIME_ROW_SQL: &str = concat!(
     "(EXISTS (SELECT 1 FROM transactions t \
     JOIN wallets w ON w.id = t.wallet_id \
@@ -72,13 +74,11 @@ const EXCHANGE_AMOUNT_TIME_ROW_SQL: &str = concat!(
     " AND upper(trim(coalesce(t.asset, ''))) = 'BTC' \
       AND lower(trim(coalesce(t.kind, ''))) IN ",
     movement_kinds!(),
-    ") \
-    AND EXISTS (SELECT 1 FROM chain_observation_provenance c \
-    JOIN transactions o ON o.id = c.transaction_id \
-    WHERE c.profile_id = ?1 \
-      AND o.profile_id = ?1 \
+    " AND EXISTS (SELECT 1 FROM transactions o \
+    WHERE o.profile_id = ?1 \
+      AND o.wallet_id != t.wallet_id \
       AND o.excluded = 0 \
-      AND upper(trim(coalesce(o.asset, ''))) = 'BTC'))"
+      AND upper(trim(coalesce(o.asset, ''))) = 'BTC')))"
 );
 const BARK_ACTIVE_ONCHAIN_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions t \
     WHERE t.profile_id = ?1 \
@@ -639,9 +639,9 @@ const BINANCE_ONCHAIN: OneTime = OneTime {
 
 const EXCHANGE_AMOUNT_TIME_LINKS: OneTime = OneTime {
     name: EXCHANGE_AMOUNT_TIME,
-    requires: Some("chain_observation_provenance"),
+    requires: None,
     row_sql: EXCHANGE_AMOUNT_TIME_ROW_SQL,
-    explanation: "Marks previously processed books with active platform BTC movement rows and an observed own wallet stale so journals rebuild with automatic exchange links: a unique amount-and-time match or an exact txid match of any platform becomes a transfer, several candidates a hold, and a named address that contradicts the outputs vetoes a match.",
+    explanation: "Marks previously processed books with active platform BTC movement rows and another wallet's BTC rows stale so journals rebuild with automatic exchange links: a unique amount-and-time match or an exact txid match of any platform, against an observed own wallet, a file-imported own-wallet row naming its txid, or another platform's row, becomes a transfer, several candidates a hold, and a named address that contradicts the outputs vetoes a match.",
     current_explanation: "Recorded after rebuilding journals with amount-and-time exchange links.",
 };
 
@@ -1309,7 +1309,9 @@ mod tests {
         // excluded, whether the profile also has an own wallet row and
         // whether its backend observed it). A row naming a txid, well-formed
         // or not, is selected too: every platform kind's txid row may link
-        // exactly, and a named address may veto a match.
+        // exactly, and a named address may veto a match. An own row without
+        // observer provenance (a file import, another platform's row) may
+        // be a recorded counterpart, so it selects the book too.
         for (profile, raw, kind, row_kind, excluded, own, observed) in [
             (
                 "affected",
@@ -1386,7 +1388,7 @@ mod tests {
                 ("raw".to_owned(), None, 1),
                 kept("sale"),
                 ("typed".to_owned(), None, 1),
-                kept("unobserved"),
+                ("unobserved".to_owned(), None, 1),
                 ("unprocessed".to_owned(), None, 0),
             ]
         );
