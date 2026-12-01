@@ -130,10 +130,20 @@ fn entry(item: &Py, inbound: bool) -> Option<Entry> {
     })
 }
 
-/// A BTC deposit or withdrawal of the user transactions: its direction,
-/// the amount its crypto transaction states, and its Unix time. Moves
-/// between Bitstamp accounts (types 14 and 35) never touch the chain.
-fn movement(event: &Event) -> Option<(bool, i64, i64)> {
+/// A BTC deposit or withdrawal of the user transactions, as its crypto
+/// transaction would state it. Moves between Bitstamp accounts (types 14
+/// and 35) never touch the chain.
+#[derive(Clone, Copy, Debug)]
+struct Movement {
+    inbound: bool,
+    /// The amount the crypto transaction states: a deposit's amount, a
+    /// withdrawal's amount plus its fee.
+    msat: i64,
+    /// Unix seconds.
+    time: i64,
+}
+
+fn movement(event: &Event) -> Option<Movement> {
     let inbound = match event.code? {
         0 => true,
         1 => false,
@@ -147,43 +157,86 @@ fn movement(event: &Event) -> Option<(bool, i64, i64)> {
     }
     let principal = exact_msat(&leg.amount.copy_abs())?;
     let fee = exact_msat(event.fee.as_ref()?)?;
-    let stated = match inbound {
+    let msat = match inbound {
         true if fee == 0 => principal,
         true => return None,
         false => principal.checked_add(fee)?,
     };
-    let time = event.occurred_us.div_euclid(1_000_000) - 719_162 * 86_400;
-    Some((inbound, stated, time))
+    let time = event
+        .occurred_us
+        .div_euclid(1_000_000)
+        .checked_sub(719_162 * 86_400)?;
+    Some(Movement {
+        inbound,
+        msat,
+        time,
+    })
+}
+
+/// The positions of `items` (sorted by time) dated within the hour around
+/// `time`. The bounds saturate, so no provider value overflows into the
+/// window.
+fn around<T>(items: &[(i64, T)], time: i64) -> &[(i64, T)] {
+    let earliest = time.saturating_sub(TOLERANCE_SECONDS);
+    let latest = time.saturating_add(TOLERANCE_SECONDS);
+    let from = items.partition_point(|(at, _)| *at < earliest);
+    let to = items.partition_point(|(at, _)| *at <= latest);
+    &items[from..to.max(from)]
+}
+
+/// `(time, position)` pairs by direction and amount, each sorted by time:
+/// two records can fit only within one such bucket.
+type Buckets = BTreeMap<(bool, i64), Vec<(i64, usize)>>;
+
+/// The bucket of `side` for one direction and amount (empty when none).
+fn bucket(side: &Buckets, inbound: bool, msat: i64) -> &[(i64, usize)] {
+    side.get(&(inbound, msat)).map_or(&[], Vec::as_slice)
+}
+
+fn buckets(items: impl Iterator<Item = (usize, bool, i64, i64)>) -> Buckets {
+    let mut buckets = Buckets::new();
+    for (position, inbound, msat, time) in items {
+        buckets
+            .entry((inbound, msat))
+            .or_default()
+            .push((time, position));
+    }
+    for bucket in buckets.values_mut() {
+        bucket.sort_unstable();
+    }
+    buckets
 }
 
 impl Funding {
     /// Gives each BTC deposit or withdrawal of `events` that correlates one
     /// to one with an entry that entry's txid (`raw.txid`) and a
-    /// withdrawal its destination (`raw._kassiber_address`).
+    /// withdrawal its destination (`raw._kassiber_address`). Both sides are
+    /// indexed by direction and amount and searched by time, so a large
+    /// history costs `O(n log n)`, never a scan of one side per row.
     pub(super) fn enrich(&self, events: &mut [Event]) {
-        let fits = |movement: (bool, i64, i64), entry: &Entry| {
-            let (inbound, msat, time) = movement;
-            entry.inbound == inbound
-                && entry.msat == msat
-                && (entry.at - time).abs() <= TOLERANCE_SECONDS
-        };
-        let movements: Vec<Option<(bool, i64, i64)>> = events.iter().map(movement).collect();
-        let entries_of = |movement: (bool, i64, i64)| -> Vec<usize> {
-            let fitting = self.0.iter().enumerate();
-            fitting
-                .filter(|(_, entry)| fits(movement, entry))
-                .map(|(index, _)| index)
-                .collect()
-        };
+        let movements: Vec<Option<Movement>> = events.iter().map(movement).collect();
+        let entries = buckets(
+            self.0
+                .iter()
+                .enumerate()
+                .map(|(i, entry)| (i, entry.inbound, entry.msat, entry.at)),
+        );
+        let rows = buckets(
+            movements
+                .iter()
+                .enumerate()
+                .filter_map(|(i, movement)| movement.map(|m| (i, m.inbound, m.msat, m.time))),
+        );
         for (event, movement) in events.iter_mut().zip(&movements) {
             let Some(movement) = *movement else { continue };
-            let [index] = entries_of(movement)[..] else {
+            let candidates = bucket(&entries, movement.inbound, movement.msat);
+            let [(_, index)] = *around(candidates, movement.time) else {
                 continue;
             };
             let entry = &self.0[index];
             // The entry must fit no other ledger row either.
-            let rows = movements.iter().flatten();
-            if rows.filter(|other| fits(**other, entry)).count() != 1 {
+            let rivals = bucket(&rows, entry.inbound, entry.msat);
+            if around(rivals, entry.at).len() != 1 {
                 continue;
             }
             let mut learned = vec![("txid", s(entry.txid.as_str()))];
