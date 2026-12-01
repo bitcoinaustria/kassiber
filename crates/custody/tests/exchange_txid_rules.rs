@@ -433,7 +433,9 @@ fn binance_internal_transfers_never_pair_by_txid() {
     };
     // Binance's own reading of the same row: on chain, it pairs, on its
     // former native-segwit rail too.
-    let on_chain = json!({"coin": "BTC", "network": "BTC", "txId": TXID, "transferType": 0});
+    // As the importer stores it: the txid also as `raw_json.txid`.
+    let on_chain =
+        json!({"coin": "BTC", "network": "BTC", "txId": TXID, "txid": TXID, "transferType": 0});
     assert_eq!(run(rewrite(on_chain.clone())).moves.len(), 1);
     let mut segwit = on_chain.clone();
     segwit["network"] = json!("SEGWITBTC");
@@ -462,7 +464,7 @@ fn binance_internal_transfers_never_pair_by_txid() {
     lightning["network"] = json!("LIGHTNING");
     lightning["normalized_network"] = json!("lightning");
     assert_eq!(evidence(&lightning), main);
-    let outcome = run(rewrite(lightning));
+    let outcome = run(rewrite(lightning.clone()));
     assert_eq!(outcome.moves, vec![]);
     assert!(
         !outcome.holds.contains(&conflict(PLATFORM)[0]),
@@ -472,6 +474,18 @@ fn binance_internal_transfers_never_pair_by_txid() {
     let mut token = on_chain.clone();
     token["network"] = json!("BSC");
     assert_eq!(evidence(&token), None);
+    // Scoped on mainnet, an internal transfer still takes no chain identity
+    // from a txid-shaped id; the on-chain row does.
+    let namespace = |raw: &Value| {
+        kassiber_custody::evidence::event_key(&json!({"wallet_kind": "binance", "asset": "BTC",
+            "wallet_id": "w-binance", "external_id": TXID, "external_id_kind": "txid",
+            "raw_json": raw.to_string()}))
+        .unwrap()
+        .native_namespace
+    };
+    assert_eq!(namespace(&on_chain), "chain");
+    assert_ne!(namespace(&internal), "chain");
+    assert_ne!(namespace(&lightning), "chain");
     // An internal transfer never pairs by txid, whether `network` is `BTC`,
     // absent or `main`.
     for network in [json!("BTC"), Value::Null, json!("main")] {
@@ -483,6 +497,10 @@ fn binance_internal_transfers_never_pair_by_txid() {
         ] {
             let mut raw = on_chain.clone();
             raw[key] = value.clone();
+            if key == "txId" {
+                // The importer copies only a real txid into `txid`.
+                raw.as_object_mut().unwrap().remove("txid");
+            }
             if network.is_null() {
                 raw.as_object_mut().unwrap().remove("network");
             } else {
