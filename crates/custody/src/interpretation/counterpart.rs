@@ -62,8 +62,8 @@ fn side<R: Row + ?Sized>(row: &R, observation: &Value) -> Option<Side> {
         return None;
     }
     if amount_time::platform_kind(row) {
-        let credited_fee = observation["direction"] == "inbound"
-            && observation["fee_msat"].as_i64() != Some(0);
+        let credited_fee =
+            observation["direction"] == "inbound" && observation["fee_msat"].as_i64() != Some(0);
         let named = destination::named(
             row,
             observation["event_key"]["network"]
@@ -106,8 +106,7 @@ pub(super) fn shape(pair: &Value, source: &Value, target: &Value) -> bool {
     let (Some(from), Some(to)) = (side(out, source), side(incoming, target)) else {
         return false;
     };
-    let same_event = source["event_key"] == target["event_key"]
-        && amount_time::chain_event(source);
+    let same_event = source["event_key"] == target["event_key"] && amount_time::chain_event(source);
     let window = ((from == Side::Platform && txidless(out))
         || (to == Side::Platform && txidless(incoming)))
         && amount_time::paired(source, target, day(out, incoming));
@@ -224,7 +223,9 @@ pub(super) fn link(
                 .map(|(other, _)| other.as_str())
                 .filter(|other| other != id)
                 .collect();
-            linked.quarantines.push(hold(context, row, id, *side, &others, &platform)?);
+            linked
+                .quarantines
+                .push(hold(context, row, id, *side, &others, &platform)?);
             linked.held.insert(id.clone());
         }
     }
@@ -305,11 +306,15 @@ fn window(
         let Some(side) = side(row, observation) else {
             continue;
         };
-        let open = side == Side::Platform
-            && txidless(row)
-            && amount_time::platform_side(row, observation);
+        let open =
+            side == Side::Platform && txidless(row) && amount_time::platform_side(row, observation);
         if open || singles.contains(&id) {
-            nodes.push(Node { id, row, side, open });
+            nodes.push(Node {
+                id,
+                row,
+                side,
+                open,
+            });
         }
     }
     if !nodes.iter().any(|node| node.open) {
@@ -321,7 +326,10 @@ fn window(
         let observation = &context.observations[&node.id];
         if let Some(at) = amount_time::when(observation) {
             by_amount
-                .entry((observation["direction"] == "inbound", principal(&**observation)))
+                .entry((
+                    observation["direction"] == "inbound",
+                    principal(&**observation),
+                ))
                 .or_default()
                 .push((at, n));
         }
@@ -349,7 +357,11 @@ fn window(
             if other.open && c < p {
                 continue;
             }
-            let (out, incoming) = if withdrawal { (node, other) } else { (other, node) };
+            let (out, incoming) = if withdrawal {
+                (node, other)
+            } else {
+                (other, node)
+            };
             let (source, target) = (
                 &context.observations[&out.id],
                 &context.observations[&incoming.id],

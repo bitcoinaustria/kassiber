@@ -183,7 +183,16 @@ fn a_file_receipt_naming_its_txid_is_the_withdrawal_s_counterpart() {
     assert_eq!(entries(&conn), transfer("kw", "fa", BTC / 2, FEE));
 
     let conn = book();
-    platform(&conn, "xw", "w-x", None, WITHDRAWN, "outbound", BTC / 2, FEE);
+    platform(
+        &conn,
+        "xw",
+        "w-x",
+        None,
+        WITHDRAWN,
+        "outbound",
+        BTC / 2,
+        FEE,
+    );
     file_row(&conn, "fa", "w-f", Some(TXID_A), LATER, "inbound", BTC / 2);
     run_journals(&conn);
     assert!(held(&conn).is_empty(), "{:?}", held(&conn));
@@ -196,8 +205,24 @@ fn a_file_receipt_naming_its_txid_is_the_withdrawal_s_counterpart() {
 #[test]
 fn a_file_send_is_the_deposit_s_counterpart() {
     let conn = book();
-    file_row(&conn, "fund", "w-f", Some(TXID_B), "2026-01-05T10:00:00Z", "inbound", BTC);
-    file_row(&conn, "fs", "w-f", Some(TXID_A), WITHDRAWN, "outbound", 3 * BTC / 10);
+    file_row(
+        &conn,
+        "fund",
+        "w-f",
+        Some(TXID_B),
+        "2026-01-05T10:00:00Z",
+        "inbound",
+        BTC,
+    );
+    file_row(
+        &conn,
+        "fs",
+        "w-f",
+        Some(TXID_A),
+        WITHDRAWN,
+        "outbound",
+        3 * BTC / 10,
+    );
     platform(&conn, "xd", "w-x", None, LATER, "inbound", 3 * BTC / 10, 0);
     run_journals(&conn);
     assert!(held(&conn).is_empty(), "{:?}", held(&conn));
@@ -220,18 +245,42 @@ fn a_file_row_without_a_txid_or_exact_amount_never_counts() {
         (Some(TXID_A), BTC / 2, "2026-02-05T11:00:00Z"),
     ] {
         let conn = book();
-        platform(&conn, "xw", "w-x", None, WITHDRAWN, "outbound", BTC / 2, FEE);
+        platform(
+            &conn,
+            "xw",
+            "w-x",
+            None,
+            WITHDRAWN,
+            "outbound",
+            BTC / 2,
+            FEE,
+        );
         file_row(&conn, "fa", "w-f", txid, at, "inbound", amount);
         run_journals(&conn);
         assert!(held(&conn).is_empty(), "{:?}", held(&conn));
         assert!(decisions(&conn).is_empty(), "{txid:?} {amount} {at}");
         let entries = entries(&conn);
-        assert!(entries.contains(&e("disposal", "xw", BTC / 2 + FEE)), "{entries:?}");
-        assert!(entries.contains(&e("acquisition", "fa", amount)), "{entries:?}");
+        assert!(
+            entries.contains(&e("disposal", "xw", BTC / 2 + FEE)),
+            "{entries:?}"
+        );
+        assert!(
+            entries.contains(&e("acquisition", "fa", amount)),
+            "{entries:?}"
+        );
     }
     // The same txid with another principal stays apart too.
     let conn = book();
-    platform(&conn, "kw", "w-k", Some(TXID_A), WITHDRAWN, "outbound", BTC / 2, FEE);
+    platform(
+        &conn,
+        "kw",
+        "w-k",
+        Some(TXID_A),
+        WITHDRAWN,
+        "outbound",
+        BTC / 2,
+        FEE,
+    );
     file_row(&conn, "fa", "w-f", Some(TXID_A), LATER, "inbound", BTC / 4);
     run_journals(&conn);
     assert!(decisions(&conn).is_empty());
@@ -239,7 +288,16 @@ fn a_file_row_without_a_txid_or_exact_amount_never_counts() {
     // A row its backend observed differently (a stale observation) is no
     // record of the owner's to rely on.
     let conn = book();
-    platform(&conn, "xw", "w-x", None, WITHDRAWN, "outbound", BTC / 2, FEE);
+    platform(
+        &conn,
+        "xw",
+        "w-x",
+        None,
+        WITHDRAWN,
+        "outbound",
+        BTC / 2,
+        FEE,
+    );
     file_row(&conn, "fa", "w-f", Some(TXID_A), LATER, "inbound", BTC / 2);
     stamp(&conn, "fa", "w-f", TXID_A, BTC / 4, "{}");
     run_journals(&conn);
@@ -247,7 +305,15 @@ fn a_file_row_without_a_txid_or_exact_amount_never_counts() {
     assert!(entries(&conn).contains(&e("disposal", "xw", BTC / 2 + FEE)));
     // Two file rows naming one txid are no exchange move.
     let conn = book();
-    file_row(&conn, "fs", "w-f", Some(TXID_A), WITHDRAWN, "outbound", BTC / 2);
+    file_row(
+        &conn,
+        "fs",
+        "w-f",
+        Some(TXID_A),
+        WITHDRAWN,
+        "outbound",
+        BTC / 2,
+    );
     file_row(&conn, "ga", "w-g", Some(TXID_A), LATER, "inbound", BTC / 2);
     run_journals(&conn);
     assert!(decisions(&conn).is_empty());
@@ -259,7 +325,16 @@ fn a_file_row_without_a_txid_or_exact_amount_never_counts() {
 #[test]
 fn two_file_candidates_hold_the_withdrawal() {
     let conn = book();
-    platform(&conn, "xw", "w-x", None, WITHDRAWN, "outbound", BTC / 4, FEE);
+    platform(
+        &conn,
+        "xw",
+        "w-x",
+        None,
+        WITHDRAWN,
+        "outbound",
+        BTC / 4,
+        FEE,
+    );
     file_row(&conn, "fa", "w-f", Some(TXID_A), LATER, "inbound", BTC / 4);
     file_row(&conn, "gb", "w-g", Some(TXID_B), LATER, "inbound", BTC / 4);
     run_journals(&conn);
@@ -274,7 +349,16 @@ fn two_file_candidates_hold_the_withdrawal() {
     );
 
     let conn = book();
-    platform(&conn, "kw", "w-k", Some(TXID_A), WITHDRAWN, "outbound", BTC / 2, FEE);
+    platform(
+        &conn,
+        "kw",
+        "w-k",
+        Some(TXID_A),
+        WITHDRAWN,
+        "outbound",
+        BTC / 2,
+        FEE,
+    );
     file_row(&conn, "fa", "w-f", Some(TXID_A), LATER, "inbound", BTC / 4);
     file_row(&conn, "ga", "w-g", Some(TXID_A), LATER, "inbound", BTC / 4);
     run_journals(&conn);
@@ -296,7 +380,16 @@ fn an_observed_counterpart_is_never_displaced() {
     let conn = book();
     let chain = json!({"chain": "bitcoin", "network": "main", "addresses": [ADDRESS_A]});
     insert_wallet(&conn, "w-a", "Wallet A", "address", chain);
-    platform(&conn, "xw", "w-x", None, WITHDRAWN, "outbound", BTC / 2, FEE);
+    platform(
+        &conn,
+        "xw",
+        "w-x",
+        None,
+        WITHDRAWN,
+        "outbound",
+        BTC / 2,
+        FEE,
+    );
     file_row(&conn, "fa", "w-f", Some(TXID_B), LATER, "inbound", BTC / 2);
     let script = kassiber_wallets::config::bitcoin_address_script(ADDRESS_A).unwrap();
     let raw = json!({
@@ -310,7 +403,19 @@ fn an_observed_counterpart_is_never_displaced() {
         ]
     })
     .to_string();
-    insert_tx(&conn, "in-a", "w-a", TXID_A, true, LATER, "inbound", BTC / 2, 0, "deposit", &raw);
+    insert_tx(
+        &conn,
+        "in-a",
+        "w-a",
+        TXID_A,
+        true,
+        LATER,
+        "inbound",
+        BTC / 2,
+        0,
+        "deposit",
+        &raw,
+    );
     stamp(&conn, "in-a", "w-a", TXID_A, BTC / 2, &raw);
     run_journals(&conn);
     assert!(held(&conn).is_empty(), "{:?}", held(&conn));
@@ -331,7 +436,16 @@ fn an_observed_counterpart_is_never_displaced() {
 fn two_exchange_accounts_link_by_txid_or_amount_and_time() {
     for txid in [Some(TXID_A), None] {
         let conn = book();
-        platform(&conn, "kw", "w-k", txid, WITHDRAWN, "outbound", BTC / 2, FEE);
+        platform(
+            &conn,
+            "kw",
+            "w-k",
+            txid,
+            WITHDRAWN,
+            "outbound",
+            BTC / 2,
+            FEE,
+        );
         platform(&conn, "xd", "w-x", txid, LATER, "inbound", BTC / 2, 0);
         run_journals(&conn);
         assert!(held(&conn).is_empty(), "{:?}", held(&conn));
@@ -340,7 +454,16 @@ fn two_exchange_accounts_link_by_txid_or_amount_and_time() {
     }
     // The withdrawal names its txid, the deposit none.
     let conn = book();
-    platform(&conn, "kw", "w-k", Some(TXID_A), WITHDRAWN, "outbound", BTC / 2, FEE);
+    platform(
+        &conn,
+        "kw",
+        "w-k",
+        Some(TXID_A),
+        WITHDRAWN,
+        "outbound",
+        BTC / 2,
+        FEE,
+    );
     platform(&conn, "xd", "w-x", None, LATER, "inbound", BTC / 2, 0);
     run_journals(&conn);
     assert_eq!(decisions(&conn), vec![e("kw", "xd", 0)]);
@@ -359,7 +482,16 @@ fn two_exchange_deposits_hold_and_one_account_never_links_itself() {
         "river",
         json!({"chain": "bitcoin", "network": "main"}),
     );
-    platform(&conn, "kw", "w-k", None, WITHDRAWN, "outbound", BTC / 2, FEE);
+    platform(
+        &conn,
+        "kw",
+        "w-k",
+        None,
+        WITHDRAWN,
+        "outbound",
+        BTC / 2,
+        FEE,
+    );
     platform(&conn, "xd", "w-x", None, LATER, "inbound", BTC / 2, 0);
     platform(&conn, "rd", "w-r", None, LATER, "inbound", BTC / 2, 0);
     run_journals(&conn);
@@ -374,15 +506,42 @@ fn two_exchange_deposits_hold_and_one_account_never_links_itself() {
     );
 
     let conn = book();
-    platform(&conn, "kw", "w-k", None, WITHDRAWN, "outbound", BTC / 2, FEE);
+    platform(
+        &conn,
+        "kw",
+        "w-k",
+        None,
+        WITHDRAWN,
+        "outbound",
+        BTC / 2,
+        FEE,
+    );
     platform(&conn, "kd", "w-k", None, LATER, "inbound", BTC / 2, 0);
     run_journals(&conn);
     assert!(decisions(&conn).is_empty());
     assert!(held(&conn).is_empty(), "{:?}", held(&conn));
 
     let conn = book();
-    platform(&conn, "kw", "w-k", Some(TXID_A), WITHDRAWN, "outbound", BTC / 2, FEE);
-    platform(&conn, "xd", "w-x", Some(TXID_A), LATER, "inbound", BTC / 2, FEE);
+    platform(
+        &conn,
+        "kw",
+        "w-k",
+        Some(TXID_A),
+        WITHDRAWN,
+        "outbound",
+        BTC / 2,
+        FEE,
+    );
+    platform(
+        &conn,
+        "xd",
+        "w-x",
+        Some(TXID_A),
+        LATER,
+        "inbound",
+        BTC / 2,
+        FEE,
+    );
     run_journals(&conn);
     assert!(decisions(&conn).is_empty());
 }
@@ -392,7 +551,16 @@ fn two_exchange_deposits_hold_and_one_account_never_links_itself() {
 #[test]
 fn a_dismissal_undoes_the_recorded_move() {
     let conn = book();
-    platform(&conn, "xw", "w-x", None, WITHDRAWN, "outbound", BTC / 2, FEE);
+    platform(
+        &conn,
+        "xw",
+        "w-x",
+        None,
+        WITHDRAWN,
+        "outbound",
+        BTC / 2,
+        FEE,
+    );
     file_row(&conn, "fa", "w-f", Some(TXID_A), LATER, "inbound", BTC / 2);
     run_journals(&conn);
     assert_eq!(decisions(&conn), vec![e("xw", "fa", 0)]);
