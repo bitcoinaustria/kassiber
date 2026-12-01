@@ -335,7 +335,7 @@
     "encrypted": "Encrypted",
     "notEncrypted": "Not encrypted",
     "encryptedDetail": "Locking closes your books; unlocking needs the passphrase.",
-    "notEncryptedDetail": "Anyone with access to this device can read these books. Locking hides the app but does not protect the files.",
+    "notEncryptedDetail": "Anyone with access to this device can read them. Locking only hides the app.",
     "lockNow": "Lock now",
     "changePassphrase": "Change passphrase",
     "passphraseLabel": "Passphrase",
@@ -351,7 +351,6 @@
     "requireOnLaunchEncrypted": "Always on for encrypted books.",
     "requireOnLaunchPlaintext": "Show the lock screen whenever Kassiber opens.",
     "lockOnCloseLabel": "Lock on window close",
-    "lockOnCloseDescription": "Lock when you close the window.",
     "biometricHeading": "Biometric unlock",
     "biometricChecking": "Checking…",
     "biometricEnrolled": "On",
@@ -372,8 +371,7 @@
     "savedUnlockLabel": "Saved unlock methods",
     "forgetAll": "Forget all",
     "forgetAllDescription": "Removes Touch ID and the CLI's saved unlock for these books, including entries from older versions.",
-    "biometricRecheckLabel": "Check Touch ID status",
-    "biometricRecheckDescription": "Reads the saved entry from the macOS Keychain again."
+    "biometricRecheckLabel": "Check Touch ID status"
   },
   "privacy": {
     "exposure": {

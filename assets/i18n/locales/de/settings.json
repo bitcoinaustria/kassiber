@@ -335,7 +335,7 @@
     "encrypted": "Verschlüsselt",
     "notEncrypted": "Nicht verschlüsselt",
     "encryptedDetail": "Sperren schließt deine Bücher; zum Entsperren brauchst du die Passphrase.",
-    "notEncryptedDetail": "Jeder mit Zugriff auf dieses Gerät kann diese Bücher lesen. Sperren verbirgt die App, schützt aber nicht die Dateien.",
+    "notEncryptedDetail": "Jeder mit Zugriff auf dieses Gerät kann sie lesen. Sperren verbirgt nur die App.",
     "lockNow": "Jetzt sperren",
     "changePassphrase": "Passphrase ändern",
     "passphraseLabel": "Passphrase",
@@ -351,7 +351,6 @@
     "requireOnLaunchEncrypted": "Bei verschlüsselten Büchern immer an.",
     "requireOnLaunchPlaintext": "Bei jedem Start von Kassiber den Sperrbildschirm zeigen.",
     "lockOnCloseLabel": "Beim Schließen des Fensters sperren",
-    "lockOnCloseDescription": "Sperren, wenn du das Fenster schließt.",
     "biometricHeading": "Biometrisches Entsperren",
     "biometricChecking": "Wird geprüft…",
     "biometricEnrolled": "An",
@@ -372,8 +371,7 @@
     "savedUnlockLabel": "Gespeicherte Entsperrmethoden",
     "forgetAll": "Alle entfernen",
     "forgetAllDescription": "Entfernt Touch ID und das gespeicherte Entsperren der CLI für diese Bücher, auch Einträge älterer Versionen.",
-    "biometricRecheckLabel": "Touch-ID-Status prüfen",
-    "biometricRecheckDescription": "Liest den gespeicherten Eintrag erneut aus dem macOS-Schlüsselbund."
+    "biometricRecheckLabel": "Touch-ID-Status prüfen"
   },
   "privacy": {
     "exposure": {
