@@ -327,8 +327,11 @@ output, book the same way with the `exchange_txid_exact` or
 [deposits](custody-resolution.md#exchange-deposits)).
 A platform row that names no txid books as a transfer only when exactly one
 owned observed row matches it by exact amount within 2 hours before to 72
-hours after (the whole UTC day for a row known only to the day), and that
-row matches no other platform row (`exchange_amount_time_unique`); several
+hours after (the whole UTC day for a row known only to the day; a receipt
+short of a fee-inclusive withdrawal by at most 1 % or 100,000 sat, the
+difference booking as its fee; or one transaction's receipts in several
+owned wallets adding up to it exactly), and that row matches no other
+platform row (`exchange_amount_time_unique`); several
 candidates hold the row as `exchange_transfer_ambiguous`, and each candidate
 as a dependent hold, until the owner picks one, and none leaves the presumed
 disposal ([exchange movements without a txid](custody-resolution.md#exchange-movements-without-a-txid)).

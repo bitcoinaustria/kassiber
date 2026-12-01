@@ -2268,8 +2268,9 @@ See [tax countries](docs/reference/tax-countries.md) and
   `crates/ai/skill_references/journal-processing.md` with a reviewed
   re-record of the sessions that pin it; let the desktop's ambiguity card
   offer the named candidates directly instead of the generic matching tools;
-  split payouts without a txid (one withdrawal to several wallets) stay a
-  presumed disposal. From the PR #883 review: prove one ambiguous book
+  a deposit funded by sends from several owned wallets in one transaction
+  stays unmatched, and the exact-txid rule ignores `_kassiber_fee_included`
+  (such a row keeps its hold). From the PR #883 review: prove one ambiguous book
   across CLI, daemon, desktop and AI projections, and carry the candidate
   ids into the quarantine's normalized `evidence`, not only `detail`
   (R1-STD-04); Kraken's importer

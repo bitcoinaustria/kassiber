@@ -293,6 +293,21 @@ candidate pair when all of these hold:
   `amount_includes_fee`; the platform's fee is apart), and its complete,
   fully valued graph has no input owned by the book and owned outputs only
   of the receiving wallet, adding up to the receipt;
+- **fee-inclusive withdrawal** (2026-12-01): a row whose importer marks its
+  amount as the gross debit including a fee the source does not state
+  (`"_kassiber_fee_included": true`, fee stored as 0) also matches a receipt
+  of principal `p` with `0 < amount - p <= min(amount / 100, 100,000 sat)`;
+  the move claims the whole amount, so `amount - p` books as the
+  withdrawal's transfer fee, exact because both amounts are. An exact
+  receipt is a candidate too, and two candidates hold the row as below;
+- **split withdrawal** (2026-12-01): one observed transaction whose
+  receipts, two or more in different owned wallets, are all free and
+  observed, has no input owned by the book, each receipt exactly its own
+  wallet's owned outputs (one owner each), and those outputs add up to
+  exactly the row's principal. It is one candidate whose receipts each book
+  one leg of the move, in one atomic group
+  (`pair-group:exchange-amount-time:<platform row>:<txid>`); the platform
+  fee books once. Independent transactions are never combined;
 - **deposit:** the platform row credits exactly the send's principal, and
   the send's graph has every input the sending wallet's, every owned output
   its change, and other outputs adding up exactly to the send: everything
@@ -337,8 +352,12 @@ it could settle (`blocked_by_transaction_ids`, `blocked_by_reason`
 acquisition or report figure before the owner picks. The quarantine action is
 `pair_transfer`: pairing the right one (`transfers pair --tx-out … --tx-in …`)
 or dismissing the wrong candidates resolves the hold; once one candidate is
-left, it links automatically. One withdrawal paid to several wallets
-without a txid matches no single receipt and stays a presumed disposal.
+left, it links automatically. A split candidate counts once, but each of
+its receipts is held and named; dismissing any one leg removes the whole
+split candidate. A deposit funded by sends from several owned wallets in
+one transaction is not matched (each send must have moved everything out
+of the book), and a fee-inclusive row naming a txid keeps the exact-txid
+rule's hold.
 
 
 ## CoinJoin, Payjoin and intermediate wallets
