@@ -960,7 +960,8 @@ pub fn automatic_link_kind(evidence: Option<&str>) -> &'static str {
         "recorded_fanout" => "fanout",
         "multi_source_consolidation" => "consolidation",
         "channel_lifecycle" => "channel",
-        "exchange_txid_exact" | "exchange_amount_time_unique" => "exchange",
+        "exchange_txid_exact" => "exchange",
+        "exchange_amount_time_unique" => "exchangeAmountTime",
         "bark_txid_exact" => "bark",
         _ => "chain",
     }
@@ -969,7 +970,7 @@ pub fn automatic_link_kind(evidence: Option<&str>) -> &'static str {
 /// `fixedLinkKind`.
 pub fn fixed_link_kind(evidence: Option<&str>) -> &'static str {
     match automatic_link_kind(evidence) {
-        "exchange" | "bark" => "chain",
+        "exchange" | "exchangeAmountTime" | "bark" => "chain",
         k => k,
     }
 }
@@ -1105,7 +1106,11 @@ mod tests {
         )));
         assert_eq!(
             automatic_link_kind(Some("exchange_amount_time_unique")),
-            "exchange"
+            "exchangeAmountTime"
+        );
+        assert_eq!(
+            fixed_link_kind(Some("exchange_amount_time_unique")),
+            "chain"
         );
         assert_eq!(
             lineage_evidence_key("exchange_amount_time_unique", "internal_verified"),
