@@ -29,6 +29,19 @@ struct Histories {
     no_total: bool,
 }
 
+/// Milliseconds since the epoch as Binance's `YYYY-MM-DD HH:MM:SS` UTC text.
+fn utc_text(ms: u64) -> String {
+    let seconds = (ms / 1000) as i64;
+    let (year, month, day) = kassiber_pytext::zone::civil_from_days(seconds.div_euclid(86_400));
+    let second = seconds.rem_euclid(86_400);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}",
+        second / 3600,
+        second / 60 % 60,
+        second % 60
+    )
+}
+
 fn param(target: &str, key: &str) -> Option<u64> {
     target
         .split(['?', '&'])
@@ -45,7 +58,7 @@ fn binance(histories: Histories) -> loopback::Fake {
         );
         let within = |rows: &[J], key: &str| -> Vec<J> {
             rows.iter()
-                .filter(|row| (start..=end).contains(&row[key].as_u64().unwrap()))
+                .filter(|row| row[key].as_u64().is_none_or(|t| (start..=end).contains(&t)))
                 .cloned()
                 .collect()
         };
@@ -79,7 +92,19 @@ fn binance(histories: Histories) -> loopback::Fake {
                 J::Array(paged(within(&histories.deposits, "insertTime")))
             }
             "/sapi/v1/capital/withdraw/history" => {
-                J::Array(paged(within(&histories.withdrawals, "applyTime")))
+                // Binance answers `applyTime` as UTC text to the second; a
+                // row given as text is answered in every window, as given.
+                let rows = paged(within(&histories.withdrawals, "applyTime"));
+                J::Array(
+                    rows.into_iter()
+                        .map(|mut row| {
+                            if let Some(ms) = row["applyTime"].as_u64() {
+                                row["applyTime"] = json!(utc_text(ms));
+                            }
+                            row
+                        })
+                        .collect(),
+                )
             }
             "/sapi/v1/asset/assetDividend" => {
                 // One page of at most `limit` rows, as Binance answers.
@@ -514,6 +539,45 @@ fn binance_paces_withdrawal_and_convert_reads_inside_the_minute_budget() {
                 "{path}: {in_minute} reads within a minute from {first:?}"
             );
         }
+    }
+}
+
+/// Binance's withdraw history names `applyTime` as UTC text, which the sync
+/// books to the second; text that is no such time refuses the sync.
+#[test]
+fn binance_reads_withdrawal_apply_time_as_utc_text() {
+    let fake = binance(Histories {
+        withdrawals: vec![
+            json!({"coin": "BTC", "network": "BTC", "status": 6, "amount": "0.005", "transactionFee": "0.0001", "applyTime": T + 2 * DAY + 999, "id": "w-1"}),
+        ],
+        ..Histories::default()
+    });
+    let run = sync(&fake, "bitcoin", true);
+    run.result.unwrap();
+    let at: String = run
+        .conn
+        .query_row("SELECT occurred_at FROM transactions", [], |r| r.get(0))
+        .unwrap();
+    // T + 2 days is 2023-11-16 22:13:20 UTC; the milliseconds Binance drops.
+    assert_eq!(at, "2023-11-16T22:13:20Z");
+    for text in [
+        "2023-02-29 10:00:00",
+        "2023-11-16 24:00:00",
+        "2023-11-16T22:13:20",
+        "2023-11-16 22:13",
+        "16.11.2023 22:13:20",
+    ] {
+        let run = sync(
+            &binance(Histories {
+                withdrawals: vec![
+                    json!({"coin": "BTC", "status": 6, "amount": "0.005", "transactionFee": "0.0001", "applyTime": text, "id": "w-1"}),
+                ],
+                ..Histories::default()
+            }),
+            "bitcoin",
+            true,
+        );
+        assert!(run.result.is_err(), "{text}");
     }
 }
 

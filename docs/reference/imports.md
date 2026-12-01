@@ -2404,7 +2404,10 @@ was not completed (0 to 5, including 1: cancelled) are left out, and a status
 Binance does not document refuses the sync, naming the transfer. The Python
 reference's words keep their reading where they name a settled transfer
 (`success`, `completed`, and `credited` for a deposit), and so does a row
-without a status. A Convert between BTC and another
+without a status. A deposit is dated by its `insertTime` in milliseconds and a
+withdrawal by its `applyTime`, which Binance sends as `YYYY-MM-DD HH:MM:SS` UTC
+text (a number of milliseconds is read too); any other text refuses the sync.
+A Convert between BTC and another
 coin is refused in either scope, naming the order: the API never books the
 other coin, so the BTC leg alone would be a fiat-priced sale or purchase of a
 swap. Import the Transaction History CSV into a `crypto`-scope wallet instead.
