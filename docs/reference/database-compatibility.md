@@ -18,7 +18,8 @@ and asserts the resulting behavior, not merely that schema creation succeeds.
 | Journals built through RP2 | Not applicable | Not applicable | Tested in `test_wages_semantic_migration.py` | `kassiber-tax-engine-v1` marks every processed book stale once, so the next (automatic) rebuild uses Kassiber's own [tax engine](tax-engine.md) at one fixed decimal precision. Retained journals, evidence, and filed snapshots are unchanged until then. |
 | Pair components authored before observed-fee separation | Not applicable | Not applicable | Tested against an exact `c0a015de` book: the frozen Python migration in `crates/transfers/tests/legacy_migrations.rs` (plaintext and SQLCipher, interrupted invalidation and repeat opens) | `custody-legacy-pair-fee-review-v1` audits counts and marks affected journals stale once. A source below the complete observed debit with a `reviewed_residual:network_fee` allocation fails validation with `legacy_pair_fee_allocation_review_required`. The immutable component stays visible for revision; migration does not reinterpret its fee or suspense. Audit and invalidation roll back together. |
 | Binance BTC rows on the `BTC` rail booked as a disposal and a new buy, or held | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/journals/tests/exchange_split_payout.rs` | `binance-onchain-scope-v1` invalidates, once, every processed book with an active Binance BTC row on the `BTC` rail, so the next rebuild books its [exact txid moves](custody-resolution.md#exchange-withdrawals-that-name-their-txid) and holds the rest; no audit row in other books and no semantics bump ([exact exchange withdrawals](#exact-exchange-withdrawals)). |
-| Platform rows without a txid booked as a disposal and a new buy; txid rows of platforms outside the txid list held | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/journals/tests/exchange_amount_time.rs` | `exchange-amount-time-v1` invalidates, once, every processed book with an active platform BTC movement row, with or without a txid, beside an observed BTC row of another wallet, so the next rebuild applies the [amount-and-time links](custody-resolution.md#exchange-movements-without-a-txid), the shared platform registry of the [txid links](custody-resolution.md#exchange-withdrawals-that-name-their-txid) and the named-address veto; no audit row in other books and no semantics bump ([exchange movements without a txid](#exchange-movements-without-a-txid)). |
+| Platform rows without a txid booked as a disposal and a new buy | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/journals/tests/exchange_amount_time.rs` | `exchange-amount-time-v1` invalidates, once, every processed book with an active platform BTC movement row without a txid beside an observed BTC row of another wallet, so the next rebuild applies the [amount-and-time links](custody-resolution.md#exchange-movements-without-a-txid); no audit row in other books and no semantics bump ([exchange movements without a txid](#exchange-movements-without-a-txid)). |
+| Exchange links before the hardening (txid rows of platforms outside the txid list held, notes deciding the rail, no named-address veto) | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/journals/tests/exchange_amount_time.rs` | `exchange-link-hardening-v1` invalidates, once, every processed book with an active platform BTC row beside an observed BTC row of another wallet, also one `exchange-amount-time-v1` already rebuilt; no audit row in other books and no semantics bump ([exchange link hardening](#exchange-link-hardening)). |
 | Journals built with a random same-time lot order | Not applicable | Not applicable | Tested in `test_lot_order_determinism.py` | `same-time-source-order-v1` requires calculation semantics version 8 of every processed book, once, so the next (automatic) rebuild orders same-time rows by the [source order](tax.md#same-time-order). Input markers, retained journals and filed snapshots are unchanged until then. |
 | Ancient REAL BTC to INTEGER msat rebuild | Tested with a focused legacy transaction/holdings fixture | Same migration path | Not applicable to a fresh current database | Amounts convert exactly and all later transaction metadata columns survive the rebuild. |
 | Credentials repeated in stored error text | Not applicable | Not applicable | Tested in `test_credential_echo.py` and `test_rust_store_migrations.py` | `stored-error-credentials-v1` withholds, once, every credential the book holds from the freshness, BTCPay store-sync, Lightning-sync and AI provider-check error columns; JSON columns are rewritten compactly. Python and the Rust store's migrating open produce the same bytes and audit. A credential no longer in the book cannot be recognized ([credential echoes](credential-echo.md)). |
@@ -281,20 +282,14 @@ txid](custody-resolution.md#exchange-movements-without-a-txid)).
 Opening a processed book runs the one-time `exchange-amount-time-v1`
 invalidation (`crates/store/src/semantics.rs`, via `Book::open_migrating`)
 when it holds an active BTC movement row (kind empty, deposit, withdrawal,
-send, receive or transfer) of a platform wallet kind, with or without a
-txid, and an active BTC row of any wallet that its backend observed
-(`chain_observation_provenance`). The same build also books a row naming a
-valid txid for every platform kind (earlier builds held one of a platform
-outside the txid list as `recorded_transfer_authority_conflict`), refuses a
-counterpart contradicting the address a row names, ignores free-text notes
-for the off-chain test, never pairs a replaced receipt, and widens the
-window of a row known only to the day, so the selection takes every
-platform movement row. Its kind lists are custody's registry
-(`crates/custody/src/interpretation/platforms.rs`; the journals test
-`the_invalidation_selects_custody_s_platform_and_movement_kinds` fails when
-they drift). The selection is still wider than the rows the rules link
-(amounts, times and txids are not compared), so some books merely rebuild
-to the same figures. Its audit row and cleared processing markers
+send, receive or transfer) of a platform wallet kind without a typed txid
+or a 64-character `txid`/`txId` in its raw JSON, and an active BTC row of
+any wallet that its backend observed
+(`chain_observation_provenance`); only such rows can pair (custody refuses
+every row naming a txid, well-formed or not, so a malformed typed id or a
+64-character `txId` that is no hex is neither selected nor matched). The selection is
+still wider than the rows the rule links (amounts and times are not
+compared), so some books merely rebuild to the same figures. Its audit row and cleared processing markers
 block reports until `journals process` rebuilds
 (`upgrade_invalidates_a_processed_book_with_platform_rows_until_rebuilt` in
 `crates/journals/tests/exchange_amount_time.rs`); a book this build
@@ -304,6 +299,41 @@ row (`schema::verify`); the released Python app (v0.22.78) opens it and
 would rebuild it with the old figures, like every correction since its
 release. The calculation semantics version is not bumped, for the reason
 given for `binance-onchain-scope-v1` above.
+
+## Exchange link hardening
+
+The [exchange links](custody-resolution.md#exchange-withdrawals-that-name-their-txid)
+changed again on 2026-12-01: both rules share one platform registry (a
+platform row naming a valid txid of any of the 14 platform kinds links
+exactly, where earlier builds held one outside the six-kind txid list),
+exact links are gated by movement kind and typed rail, a counterpart
+contradicting the address a row names is refused (a payout a foreign output
+of the batch provably received is a plain disposal), a free-text note no
+longer decides the rail, a replaced receipt is never paired, a row known
+only to the day is matched across that day, and fee-inclusive and split
+withdrawals without a txid link. A book that the build carrying
+`exchange-amount-time-v1` already rebuilt and audited would pass freshness
+checks with the older figures, so this is a separate one-time invalidation.
+
+Opening a processed book runs `exchange-link-hardening-v1`
+(`crates/store/src/semantics.rs`, via `Book::open_migrating`, after
+`exchange-amount-time-v1`) when it holds an active BTC row of a platform
+wallet kind, of any kind and with or without a txid, and an active BTC row
+of any wallet that its backend observed (`chain_observation_provenance`).
+The selection is wider than the rows the rules link, so some books merely
+rebuild to the same figures. The platform kind list is custody's registry
+written out again in SQL (`crates/custody/src/interpretation/platforms.rs`);
+the journals test `the_invalidation_selects_custody_s_platform_and_movement_kinds`
+fails when they drift. Its audit row and cleared processing markers block
+reports until `journals process` rebuilds
+(`upgrade_invalidates_a_processed_book_with_platform_rows_until_rebuilt`,
+which also reopens a book carrying the earlier audit); a book this build
+processes records the audit itself, and other books get no audit row. Older
+Rust builds refuse a book with the audit row (`schema::verify`); the
+released Python app (v0.22.78) opens it and would rebuild it with the old
+figures, like every correction since its release. The calculation semantics
+version is not bumped, for the reason given for `binance-onchain-scope-v1`
+above.
 
 ## BTCPay Bark on-chain settlements
 
