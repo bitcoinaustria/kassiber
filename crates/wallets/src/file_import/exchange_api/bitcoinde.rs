@@ -79,6 +79,7 @@ pub(super) static EXCHANGE: Descriptor = Descriptor {
     after_insert: None,
     before_insert: Some(bind),
     after_sync: Some(record_run),
+    stored_ids: None,
 };
 
 /// The BTC statement and the BTC/EUR trades, in either asset scope: they

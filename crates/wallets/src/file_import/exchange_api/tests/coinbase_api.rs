@@ -446,14 +446,6 @@ fn coinbase_crypto_scope_maps_every_row_kind_and_pairs_swaps_once() {
         rows(&conn),
         [
             row(
-                "0xabc",
-                "ETH",
-                "outbound",
-                "withdrawal",
-                1_000_000_000,
-                None
-            ),
-            row(
                 "coinbase:b-eth",
                 "ETH",
                 "inbound",
@@ -556,6 +548,14 @@ fn coinbase_crypto_scope_maps_every_row_kind_and_pairs_swaps_once() {
                 "inbound",
                 "interest",
                 25_000_000_000,
+                None
+            ),
+            row(
+                "coinbase:o-eth",
+                "ETH",
+                "outbound",
+                "withdrawal",
+                1_000_000_000,
                 None
             ),
             row(
@@ -1008,4 +1008,259 @@ fn coinbase_pairs_fills_sharing_a_time_and_price_by_size() {
 
 fn at_key(value: &Py, key: &str) -> Py {
     at(value, key).clone()
+}
+
+/// A BTC send as Coinbase documents it: `amount` includes the network fee.
+fn send(id: &str, status: &str, network: J) -> J {
+    let mut row = with(
+        tx(id, "send", "2025-03-01T10:00:00Z", "-0.00133", "BTC", None),
+        "network",
+        network,
+    );
+    row["status"] = json!(status);
+    row["to"] = json!({"resource": "bitcoin_address", "address": "bc1q"});
+    row
+}
+fn on_chain(hash: &str) -> J {
+    json!({"status": "confirmed", "name": "bitcoin", "hash": hash,
+        "transaction_fee": money("0.00033", "BTC"),
+        "transaction_amount": money("0.001", "BTC")})
+}
+fn btc_history(rows: Vec<J>) -> loopback::Fake {
+    serve_accounts(vec![account("btc", "BTC", "crypto")], vec![("btc", rows)])
+}
+type Stored = (String, String, i64, i64, String);
+fn stored(conn: &Connection) -> Vec<Stored> {
+    let mut statement = conn
+        .prepare("SELECT external_id, direction, amount, fee, raw_json FROM transactions ORDER BY external_id")
+        .unwrap();
+    statement
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+/// A completed send is what it sent with the network fee apart, keyed by
+/// Coinbase's id; its hash stays in the stored row for custody.
+#[test]
+fn coinbase_send_books_what_it_sent_and_its_network_fee() {
+    let hash = "ab".repeat(32);
+    let fake = btc_history(vec![send("s-1", "completed", on_chain(&hash))]);
+    let conn = book("bitcoin");
+    sync(&conn, &fake.url).unwrap();
+    let rows = stored(&conn);
+    assert_eq!(rows.len(), 1);
+    let (id, direction, amount, fee, raw) = &rows[0];
+    assert_eq!(
+        (id.as_str(), direction.as_str(), *amount, *fee),
+        ("coinbase:s-1", "outbound", 100_000_000, 33_000_000)
+    );
+    let raw: J = serde_json::from_str(raw).unwrap();
+    assert_eq!(raw["network"]["hash"], json!(hash));
+    assert!(raw.get("normalized_network").is_none());
+}
+
+/// Only completed movements are booked; the others are counted, one with a
+/// status Coinbase does not document refuses the sync, and one without any
+/// is read as earlier builds read it.
+#[test]
+fn coinbase_books_only_completed_movements() {
+    let mut receive = tx("r-1", "receive", "2025-03-02T10:00:00Z", "0.1", "BTC", None);
+    receive["status"] = json!("pending");
+    let fake = btc_history(vec![
+        send("s-1", "pending", json!({"status": "pending"})),
+        send("s-2", "canceled", json!({"status": "pending"})),
+        send("s-3", "expired", json!({"status": "pending"})),
+        send("s-4", "failed", json!({"status": "pending"})),
+        send("s-5", "waiting_for_signature", json!({"status": "pending"})),
+        send("s-6", " Completed ", on_chain(&"cd".repeat(32))),
+        receive,
+    ]);
+    let conn = book("bitcoin");
+    let result = sync(&conn, &fake.url).unwrap();
+    assert_eq!(
+        dump(at(&result, "skipped")),
+        r#"{"unsettled_movements": 6}"#
+    );
+    let ids: Vec<String> = stored(&conn).into_iter().map(|r| r.0).collect();
+    assert_eq!(ids, ["coinbase:s-6"]);
+
+    for status in [json!("settled"), json!(""), json!(1)] {
+        let mut row = send("s-1", "completed", on_chain(&"ab".repeat(32)));
+        row["status"] = status.clone();
+        let fake = btc_history(vec![row]);
+        let conn = book("bitcoin");
+        let error = sync(&conn, &fake.url).unwrap_err();
+        assert!(
+            error
+                .message
+                .starts_with("Coinbase BTC send 's-1' has status '"),
+            "{status}: {}",
+            error.message
+        );
+        assert_eq!(count(&conn, "SELECT count(*) FROM transactions"), 0);
+    }
+    let mut row = send("s-1", "completed", on_chain(&"ab".repeat(32)));
+    row.as_object_mut().unwrap().remove("status");
+    let fake = btc_history(vec![row]);
+    let conn = book("bitcoin");
+    sync(&conn, &fake.url).unwrap();
+    assert_eq!(stored(&conn).len(), 1);
+}
+
+/// A send synced while pending is booked under the same id once it
+/// completes, whatever hash it then names.
+#[test]
+fn coinbase_send_keeps_its_id_from_pending_to_completed() {
+    let conn = book("bitcoin");
+    let pending = btc_history(vec![send("s-1", "pending", json!({"status": "pending"}))]);
+    sync(&conn, &pending.url).unwrap();
+    assert!(stored(&conn).is_empty());
+    let done = btc_history(vec![send("s-1", "completed", on_chain(&"ab".repeat(32)))]);
+    sync(&conn, &done.url).unwrap();
+    sync(&conn, &done.url).unwrap();
+    let ids: Vec<String> = stored(&conn).into_iter().map(|r| r.0).collect();
+    assert_eq!(ids, ["coinbase:s-1"]);
+}
+
+/// A fee that is not exactly in the send's asset, one on a deposit, one not
+/// less than the send, or one that does not add up with the stated amount
+/// sent refuses the sync.
+#[test]
+fn coinbase_refuses_a_network_fee_it_cannot_book_exactly() {
+    let hash = "ab".repeat(32);
+    let fee = |amount: &str, currency: &str| {
+        let mut network = on_chain(&hash);
+        network["transaction_fee"] = money(amount, currency);
+        network
+            .as_object_mut()
+            .unwrap()
+            .remove("transaction_amount");
+        network
+    };
+    let mut sent = on_chain(&hash);
+    sent["transaction_amount"] = money("0.0011", "BTC");
+    let mut deposit = with(
+        tx("r-1", "send", "2025-03-02T10:00:00Z", "0.1", "BTC", None),
+        "network",
+        fee("0.0001", "BTC"),
+    );
+    deposit["from"] = json!({"resource": "bitcoin_network"});
+    for (row, message) in [
+        (send("s-1", "completed", fee("0.00033", "ETH")), "Coinbase BTC send 's-1' states its network fee in ETH"),
+        (send("s-1", "completed", fee("-0.00033", "BTC")), "Coinbase BTC send 's-1' states a network fee of -0.00033"),
+        (send("s-1", "completed", fee("0.00133", "BTC")), "Coinbase BTC send 's-1' states a network fee of 0.00133, not less than its amount 0.00133"),
+        (send("s-1", "completed", fee("0.000000000001", "BTC")), "Coinbase BTC send 's-1' pays a network fee of 1E-12, finer than 1 msat"),
+        (send("s-1", "completed", sent), "Coinbase BTC send 's-1' sent 0.0011 with a network fee of 0.00033, which does not add up to its amount 0.00133"),
+        (deposit, "Coinbase BTC send 'r-1' arrives with a network fee of 0.0001"),
+    ] {
+        let fake = btc_history(vec![row]);
+        let conn = book("bitcoin");
+        let error = sync(&conn, &fake.url).unwrap_err();
+        assert_eq!(error.message, message);
+        assert_eq!(count(&conn, "SELECT count(*) FROM transactions"), 0);
+    }
+    // A zero fee, in any spelling, leaves the amount as it is.
+    let fake = btc_history(vec![send("s-1", "completed", fee("0", "BTC"))]);
+    let conn = book("bitcoin");
+    sync(&conn, &fake.url).unwrap();
+    assert_eq!(stored(&conn)[0].2, 133_000_000);
+}
+
+/// A move Coinbase states stayed inside Coinbase is marked off chain.
+#[test]
+fn coinbase_marks_moves_inside_coinbase() {
+    let mut user = send(
+        "s-1",
+        "completed",
+        json!({"status": "off_blockchain", "name": "bitcoin"}),
+    );
+    user["to"] = json!({"id": "u", "resource": "user"});
+    let mut account = send(
+        "s-2",
+        "completed",
+        json!({"status": "confirmed", "name": "bitcoin"}),
+    );
+    account["to"] = json!({"resource": "account"});
+    let mut email = send("s-3", "completed", json!({"status": "pending"}));
+    email["status"] = json!("completed");
+    email["to"] = json!({"resource": "email", "email": "a@example.org"});
+    let chain = send("s-4", "completed", on_chain(&"ab".repeat(32)));
+    let fake = btc_history(vec![user, account, email, chain]);
+    let conn = book("bitcoin");
+    sync(&conn, &fake.url).unwrap();
+    let marks: Vec<(String, J)> = stored(&conn)
+        .into_iter()
+        .map(|r| {
+            let raw: J = serde_json::from_str(&r.4).unwrap();
+            (r.0, raw["normalized_network"].clone())
+        })
+        .collect();
+    assert_eq!(
+        marks,
+        [
+            ("coinbase:s-1", json!("internal")),
+            ("coinbase:s-2", json!("internal")),
+            ("coinbase:s-3", json!("internal")),
+            ("coinbase:s-4", J::Null),
+        ]
+        .map(|(id, mark)| (id.to_owned(), mark))
+    );
+}
+
+/// A movement an earlier build stored under its chain hash keeps that id
+/// on a re-sync instead of being stored twice: a fee-free one matches, a
+/// fee-bearing one is a changed row the user decides about.
+#[test]
+fn coinbase_resync_finds_movements_stored_under_their_hash() {
+    let hash = "ab".repeat(32);
+    let conn = book("bitcoin");
+    let receive = with(
+        with(
+            tx("r-1", "send", "2025-03-02T10:00:00Z", "0.1", "BTC", None),
+            "network",
+            json!({"status": "confirmed", "name": "bitcoin", "hash": hash.to_uppercase()}),
+        ),
+        "from",
+        json!({"resource": "bitcoin_network"}),
+    );
+    let old_send = send("s-1", "completed", on_chain(&"cd".repeat(32)));
+    // What an earlier build stored: the hash as id, the whole debit, no fee.
+    for (id, external, direction, amount, row) in [
+        ("t-r", hash.clone(), "inbound", 10_000_000_000_i64, &receive),
+        ("t-s", "cd".repeat(32), "outbound", 133_000_000, &old_send),
+    ] {
+        conn.execute(
+            "INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,external_id,occurred_at,direction,asset,amount,fee,kind,raw_json,created_at)
+             VALUES(?1,'ws','p','cb',?1,?2,?3,?4,'BTC',?5,0,?6,?7,'2025-04-01')",
+            params![
+                id,
+                external,
+                row["created_at"].as_str().unwrap(),
+                direction,
+                amount,
+                if direction == "inbound" { "deposit" } else { "withdrawal" },
+                row.to_string()
+            ],
+        )
+        .unwrap();
+    }
+    let fake = btc_history(vec![receive.clone()]);
+    let result = sync(&conn, &fake.url).unwrap();
+    assert_eq!(at(&result, "imported"), &Py::from(0), "{result:?}");
+    assert_eq!(count(&conn, "SELECT count(*) FROM transactions"), 2);
+
+    let fake = btc_history(vec![receive, old_send]);
+    let error = sync(&conn, &fake.url).unwrap_err();
+    assert_eq!(
+        error.message,
+        format!(
+            "1 row has the id of a stored row with another amount or fee; first '{}': amount 0.00133 in the book, 0.001 in the file",
+            "cd".repeat(32)
+        )
+    );
+    assert_eq!(count(&conn, "SELECT count(*) FROM transactions"), 2);
 }

@@ -930,7 +930,8 @@ fn coinbase_signs_pages_follows_its_collection_and_keeps_coinbase_network_metada
             .unwrap()
             .unwrap_or_default()
     };
-    // Commission is added to a buy's cost only; a send keys on its hash.
+    // Commission is added to a buy's cost only; a send keys on Coinbase's
+    // id, its hash kept in the stored row.
     assert!(
         value("coinbase:b1").starts_with("401.5"),
         "{}",
@@ -944,7 +945,8 @@ fn coinbase_signs_pages_follows_its_collection_and_keeps_coinbase_network_metada
     assert_eq!(
         count(
             &run.conn,
-            "SELECT count(*) FROM transactions WHERE external_id='tx-hash'"
+            "SELECT count(*) FROM transactions WHERE external_id='coinbase:s1'
+             AND json_extract(raw_json, '$.network.hash')='tx-hash'"
         ),
         1
     );

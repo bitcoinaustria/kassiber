@@ -179,10 +179,13 @@ pub fn execute_recording(
     let balance =
         (exchange.fetch)(&client, &mut mapper).map_err(|error| leaving(error, &client))?;
     let contract::Mapped {
-        records,
+        mut records,
         tally,
         skipped,
     } = mapper.finish();
+    if let Some(stored_ids) = exchange.stored_ids {
+        stored_ids(conn, &wallet.id, &mut records)?;
+    }
     if client.http.echoed() {
         return Err(echo_refusal(label));
     }
