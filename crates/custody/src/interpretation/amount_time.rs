@@ -142,7 +142,7 @@ pub(super) fn pair_id(platform: &str, txid: &str, outputs: &[exchange::Output]) 
 
 /// Whether any row is a platform row.
 pub(super) fn applies(snapshot: &Snapshot) -> bool {
-    snapshot.transactions.iter().any(|row| platform_kind(row))
+    snapshot.transactions.iter().any(platform_kind)
 }
 
 /// Automatic moves and the holds of platform rows with several candidates.
@@ -239,18 +239,20 @@ pub(super) fn link(
             if dismissed.contains(&(out_id.clone(), in_id.clone())) || !matched(source, target) {
                 continue;
             }
-            if !outputs.contains_key(&c) {
-                let json = other.row.json();
-                let found = match other.row.onchain_scope() {
-                    None => None,
-                    Some(scope) if withdrawal => {
-                        exchange::receipt_outputs(&json, other_obs, &scope, index)?
-                    }
-                    Some(scope) => exchange::deposit_outputs(&json, other_obs, &scope, index)?,
-                };
-                outputs.insert(c, found);
-            }
-            if let Some(Some(found)) = outputs.get(&c) {
+            let found = match outputs.entry(c) {
+                std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    let json = other.row.json();
+                    entry.insert(match other.row.onchain_scope() {
+                        None => None,
+                        Some(scope) if withdrawal => {
+                            exchange::receipt_outputs(&json, other_obs, &scope, index)?
+                        }
+                        Some(scope) => exchange::deposit_outputs(&json, other_obs, &scope, index)?,
+                    })
+                }
+            };
+            if let Some(found) = found {
                 edges.push(Edge {
                     platform: p,
                     observed: c,
