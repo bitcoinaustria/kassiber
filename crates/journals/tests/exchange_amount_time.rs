@@ -924,14 +924,24 @@ fn off_chain_platform_movements_never_match() {
     )
     .unwrap();
     assert_unlinked(&conn, "payment hash");
-    // So does a Lightning description.
-    let conn = platform_withdrawal("21bitcoin", "21bitcoin:1", false, "{}");
-    conn.execute(
-        "UPDATE transactions SET description = 'Lightning withdrawal' WHERE id = 'p-out'",
-        [],
-    )
-    .unwrap();
-    assert_unlinked(&conn, "description");
+    // So do the importers' shared rail marker and an invoice or LNURL in a
+    // destination field.
+    for (kind, raw) in [
+        ("21bitcoin", r#"{"normalized_network": "lightning"}"#),
+        ("bitvavo", r#"{"normalized_network": "internal"}"#),
+        (
+            "strike",
+            r#"{"Destination": "lnbc2500u1pvjluezfakeinvoice"}"#,
+        ),
+        ("kraken", r#"{"_kassiber_address": "LNURL1DP68GURN8GHJ7"}"#),
+        (
+            "coinbase",
+            r#"{"type": "send", "to": {"address": "lightning:lnbc1fake"}}"#,
+        ),
+    ] {
+        let conn = platform_withdrawal(kind, &format!("{kind}:3"), false, raw);
+        assert_unlinked(&conn, raw);
+    }
     // Without a marker, each platform's row links.
     for (kind, raw) in [
         (
@@ -949,11 +959,30 @@ fn off_chain_platform_movements_never_match() {
         ),
         ("coinbase", r#"{"type": "send"}"#),
         ("kraken", "{}"),
+        // A note naming Lightning on an on-chain send decides nothing.
+        (
+            "strike",
+            r#"{"Transaction Type": "Send", "_strike_lightning": false, "Note": "fund Lightning node", "Destination": "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"}"#,
+        ),
+        (
+            "river",
+            r#"{"Tag": "Withdrawal", "Method": "Bitcoin", "Destination": "Lightning node wallet"}"#,
+        ),
+        ("21bitcoin", r#"{"notes": "Lightning channel top-up"}"#),
     ] {
         let conn = platform_withdrawal(kind, &format!("{kind}:2"), false, raw);
         run_journals(&conn);
         assert_eq!(decisions(&conn), vec![e("p-out", "in-a", 0)], "{raw}");
     }
+    // Nor does a description.
+    let conn = platform_withdrawal("21bitcoin", "21bitcoin:1", false, "{}");
+    conn.execute(
+        "UPDATE transactions SET description = 'Lightning withdrawal' WHERE id = 'p-out'",
+        [],
+    )
+    .unwrap();
+    run_journals(&conn);
+    assert_eq!(decisions(&conn), vec![e("p-out", "in-a", 0)], "description");
 }
 
 /// A platform row naming a txid it cannot be scoped by (malformed, typed or
@@ -1058,4 +1087,261 @@ fn a_replaced_receipt_is_no_candidate() {
     run_journals(&conn);
     assert!(held(&conn).is_empty(), "{:?}", held(&conn));
     assert_eq!(decisions(&conn), vec![e("w1", "in-new", 0)]);
+}
+
+/// The fee-bumped receipt's original is the only row of the withdrawal's
+/// amount: the replacement paid wallet A less. The original never settled,
+/// so it is no candidate even alone; the withdrawal stays a presumed
+/// disposal instead of pairing with it and then being held for it.
+#[test]
+fn a_replaced_receipt_is_no_candidate_even_alone() {
+    let conn = book();
+    withdrawal(&conn, "w1", WITHDRAWN, BTC / 2);
+    let spent = "e5".repeat(32);
+    for (id, txid, status, owned) in [
+        ("in-old", TXID_A, json!({"confirmed": false}), BTC / 2),
+        (
+            "in-new",
+            TXID_B,
+            json!({"confirmed": true, "block_height": 840000}),
+            BTC / 2 - 10_000 * SAT,
+        ),
+    ] {
+        let raw = json!({
+            "txid": txid,
+            "status": status,
+            "vin": [{"txid": spent, "vout": 0,
+                     "prevout": {"scriptpubkey": INPUT_SCRIPT, "value": 90_000_000}}],
+            "vout": [
+                {"scriptpubkey": script(ADDRESS_A), "value": owned / SAT},
+                {"scriptpubkey": FOREIGN_SCRIPT, "value": 1_000_000},
+            ]
+        })
+        .to_string();
+        insert_tx(
+            &conn,
+            id,
+            "w-a",
+            txid,
+            true,
+            "2026-02-01T10:30:00Z",
+            "inbound",
+            owned,
+            0,
+            "deposit",
+            &raw,
+        );
+        stamp(&conn, id, "w-a", txid, owned, &raw);
+    }
+    run_journals(&conn);
+    assert!(decisions(&conn).is_empty());
+    assert!(
+        held(&conn).iter().all(|hold| hold.0 != "w1"),
+        "{:?}",
+        held(&conn)
+    );
+    assert!(
+        entries(&conn).contains(&e("disposal", "w1", BTC / 2 + BTC / 10_000)),
+        "{:?}",
+        entries(&conn)
+    );
+}
+
+/// A withdrawal row naming its destination address: the receipt paying it
+/// links, one paying another address does not (the payment went to someone
+/// else), and of two equal receipts only the named one is a candidate.
+#[test]
+fn a_named_withdrawal_address_picks_or_vetoes_the_receipt() {
+    let named = |address: &str| {
+        let conn = book();
+        insert_tx(
+            &conn,
+            "w1",
+            "w-x",
+            "bitstamp:w1",
+            false,
+            WITHDRAWN,
+            "outbound",
+            BTC / 2,
+            BTC / 10_000,
+            "withdrawal",
+            &json!({"type": "1", "_kassiber_address": address}).to_string(),
+        );
+        receipt(
+            &conn,
+            "in-a",
+            "w-a",
+            ADDRESS_A,
+            TXID_A,
+            "2026-02-01T10:30:00Z",
+            BTC / 2,
+        );
+        conn
+    };
+    let conn = named(ADDRESS_A);
+    run_journals(&conn);
+    assert_eq!(decisions(&conn), vec![e("w1", "in-a", 0)]);
+
+    let conn = named(ADDRESS_B);
+    run_journals(&conn);
+    assert!(decisions(&conn).is_empty());
+    assert!(held(&conn).is_empty(), "{:?}", held(&conn));
+    assert!(entries(&conn).contains(&e("disposal", "w1", BTC / 2 + BTC / 10_000)));
+
+    // Two receipts of the amount; the address names B's.
+    let conn = named(ADDRESS_B);
+    receipt(
+        &conn,
+        "in-b",
+        "w-b",
+        ADDRESS_B,
+        TXID_B,
+        "2026-02-01T11:00:00Z",
+        BTC / 2,
+    );
+    run_journals(&conn);
+    assert!(held(&conn).is_empty(), "{:?}", held(&conn));
+    assert_eq!(decisions(&conn), vec![e("w1", "in-b", 0)]);
+}
+
+/// A platform deposit row of `sent` dated `at` (`raw` its raw object), and
+/// wallet A's send of 0.3 BTC at `sent_at`.
+fn deposit_after_send(sent_at: &str, at: &str, raw: serde_json::Value) -> Connection {
+    let conn = book();
+    funded_send(
+        &conn,
+        "fund",
+        TXID_FUND,
+        "send",
+        "w-a",
+        ADDRESS_A,
+        TXID_SEND,
+        sent_at,
+        3 * BTC / 10,
+    );
+    insert_tx(
+        &conn,
+        "dep",
+        "w-x",
+        "bitstamp:dep",
+        false,
+        at,
+        "inbound",
+        3 * BTC / 10,
+        0,
+        "deposit",
+        &raw.to_string(),
+    );
+    conn
+}
+
+/// A deposit row naming the address the coins came from (wallet A's, which
+/// the send spent) links; one naming an address the send neither spent nor
+/// paid does not.
+#[test]
+fn a_named_deposit_address_must_agree_with_the_send() {
+    let conn = deposit_after_send(
+        "2026-11-10T10:00:00Z",
+        "2026-11-10T11:00:00Z",
+        json!({"type": "0", "_kassiber_address": ADDRESS_A}),
+    );
+    run_journals(&conn);
+    assert_eq!(decisions(&conn), vec![e("send", "dep", 0)]);
+    let conn = deposit_after_send(
+        "2026-11-10T10:00:00Z",
+        "2026-11-10T11:00:00Z",
+        json!({"type": "0", "_kassiber_address": ADDRESS_B}),
+    );
+    run_journals(&conn);
+    assert!(decisions(&conn).is_empty());
+    assert!(held(&conn).is_empty(), "{:?}", held(&conn));
+}
+
+/// A platform credit known only to the day (stored at midnight UTC) of a
+/// send at 15:00 that day: with `_kassiber_time_precision` `day` the window
+/// covers the whole day and the pair links; without it the credit looks 15
+/// hours early and nothing links. The day's end plus the 2 hour margin
+/// still bounds it.
+#[test]
+fn a_day_only_deposit_covers_its_whole_day() {
+    let day = json!({"type": "0", "_kassiber_time_precision": "day"});
+    for (sent_at, raw, links) in [
+        ("2026-11-10T15:00:00Z", day.clone(), true),
+        ("2026-11-10T15:00:00Z", json!({"type": "0"}), false),
+        ("2026-11-11T01:59:59Z", day.clone(), true),
+        ("2026-11-11T02:00:00Z", day.clone(), false),
+        // Three days before the day still counts (the usual 72 hours).
+        ("2026-11-07T00:00:00Z", day.clone(), true),
+        ("2026-11-06T23:59:59Z", day.clone(), false),
+    ] {
+        let conn = deposit_after_send(sent_at, "2026-11-10T00:00:00Z", raw.clone());
+        run_journals(&conn);
+        let expected = if links {
+            vec![e("send", "dep", 0)]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(decisions(&conn), expected, "{sent_at} {raw}");
+    }
+}
+
+/// A withdrawal known only to the day: its receipt may come up to 72 hours
+/// after the day's end, not only after its midnight.
+#[test]
+fn a_day_only_withdrawal_covers_its_whole_day() {
+    for (received, marked, links) in [
+        ("2026-02-04T20:00:00Z", true, true),
+        ("2026-02-04T20:00:00Z", false, false),
+        ("2026-02-04T23:59:59Z", true, true),
+        ("2026-02-05T00:00:00Z", true, false),
+        ("2026-01-31T22:00:00Z", true, true),
+        ("2026-01-31T21:59:59Z", true, false),
+    ] {
+        let conn = book();
+        let raw = if marked {
+            json!({"type": "1", "_kassiber_time_precision": "day"})
+        } else {
+            json!({"type": "1"})
+        };
+        insert_tx(
+            &conn,
+            "w1",
+            "w-x",
+            "bitstamp:w1",
+            false,
+            "2026-02-01T00:00:00Z",
+            "outbound",
+            BTC / 2,
+            BTC / 10_000,
+            "withdrawal",
+            &raw.to_string(),
+        );
+        receipt(&conn, "in-a", "w-a", ADDRESS_A, TXID_A, received, BTC / 2);
+        run_journals(&conn);
+        let expected = if links {
+            vec![e("w1", "in-a", 0)]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(decisions(&conn), expected, "{received} {marked}");
+    }
+}
+
+/// The store's `exchange-amount-time-v1` selection names the same platform
+/// and movement kinds as custody's registry.
+#[test]
+fn the_invalidation_selects_custody_s_platform_and_movement_kinds() {
+    use kassiber_custody::interpretation::platforms;
+    let sql = |kinds: &[&str], separator: &str| {
+        let quoted: Vec<String> = kinds.iter().map(|kind| format!("'{kind}'")).collect();
+        format!("({})", quoted.join(separator))
+    };
+    assert_eq!(
+        kassiber_store::semantics::EXCHANGE_PLATFORM_KINDS_SQL,
+        sql(&platforms::KINDS, ",")
+    );
+    assert_eq!(
+        kassiber_store::semantics::EXCHANGE_MOVEMENT_KINDS_SQL,
+        sql(&platforms::MOVEMENT_KINDS, ", ")
+    );
 }

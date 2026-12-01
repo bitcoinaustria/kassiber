@@ -6,8 +6,10 @@
 //!   credits exactly everything the send moved out of the book.
 //!
 //! Each same-txid candidate is promoted only with a proof bound to both
-//! quantities and the matched outputs; the pair compiler revalidates it.
-use super::{anchor, claims::principal, pairs::source_name, Context};
+//! quantities and the matched outputs; the pair compiler revalidates it. A
+//! candidate whose outputs contradict the address the platform row names
+//! (`destination`) is not promoted and keeps its hold.
+use super::{anchor, claims::principal, destination, pairs::source_name, Context};
 use crate::{
     codec::{self, text, truth},
     fields::{Fields, Row},
@@ -23,25 +25,15 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const SOURCE: &str = "exchange_txid_exact";
-/// Custodial platforms whose withdrawal and deposit exports name the on-chain
-/// txid and report the amount sent on chain apart from the platform's fee.
-/// Kraken's rows name it only once its funding status confirmed their amount
-/// and fee; Binance's only for an on-chain BTC row (`evidence::scope`). A
-/// row that turns out gross still fails the exact-amount checks and is held.
-const WALLET_KINDS: [&str; 6] = [
-    "binance",
-    "bitcoinde",
-    "bitfinex",
-    "kraken",
-    "river",
-    "strike",
-];
 
-/// One matched output: its index in the transaction and its value in msat.
+/// One matched output: its index in the transaction, its value in msat and
+/// the script it pays (held to the address a platform row names).
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct Output {
     vout: String,
     amount_msat: i128,
+    #[serde(skip)]
+    pub(super) script: String,
 }
 
 pub(super) fn pair_id(txid: &str, outputs: &[Output]) -> String {
@@ -49,8 +41,12 @@ pub(super) fn pair_id(txid: &str, outputs: &[Output]) -> String {
     format!("exchange-txid:{txid}:{}", vouts.join(","))
 }
 
+/// Whether the row is a custodial platform's (`platforms::KINDS`). Kraken's
+/// rows name a txid only once its funding status confirmed their amount and
+/// fee, Binance's only for an on-chain BTC row (`evidence::scope`); a row that
+/// turns out gross fails the exact-amount checks and is held.
 fn platform_kind(row: &Value) -> bool {
-    WALLET_KINDS.contains(&text(&row["wallet_kind"]).py_strip().py_lower().as_str())
+    super::platforms::platform(&row["wallet_kind"])
 }
 
 /// The same Bitcoin event in two wallets, one graphless platform row and one
@@ -141,7 +137,11 @@ impl ExchangeTxidProof {
             source_quantity_hash,
             target_quantity_hash,
             txid,
-            outputs: vec![Output { vout, amount_msat }],
+            outputs: vec![Output {
+                vout,
+                amount_msat,
+                script: String::new(),
+            }],
             total_msat: amount_msat,
         }
     }
@@ -332,6 +332,8 @@ fn valid_raw_legs(raw_json: &Value, expected_inputs: usize, expected_outputs: us
 struct Legs {
     /// The book wallets owning each input.
     inputs: Vec<BTreeSet<String>>,
+    /// Each input's previous output script.
+    spent: Vec<String>,
     /// Each output (`None` without an integer index) and the book wallets
     /// owning it.
     outputs: Vec<(Option<Output>, BTreeSet<String>)>,
@@ -384,12 +386,20 @@ fn legs(row: &Value, scope: &TransferScope, index: Index<'_>) -> Result<Option<L
     }
     let physical: PhysicalScope = (scope.0.clone(), scope.1.clone());
     let mut owned_inputs = Vec::with_capacity(inputs.len());
+    let mut spent = Vec::with_capacity(inputs.len());
     for entry in inputs {
         owned_inputs.push(index.input_owners(&py::project(entry), &physical)?);
+        spent.push(
+            text(&py::project(py::get(entry, "script")))
+                .py_strip()
+                .py_lower(),
+        );
     }
     let mut legs = Vec::with_capacity(outputs.len());
     for output in outputs {
-        let owners = index.script_owners(&py::project(py::get(output, "script")), &physical)?;
+        let script = py::project(py::get(output, "script"));
+        let owners = index.script_owners(&script, &physical)?;
+        let script = text(&script).py_strip().py_lower();
         let leg = match (py::get(output, "value_sats"), py::get(output, "n")) {
             (Py::Int(value), Py::Int(vout)) => (value.clone() * BigInt::from(1000))
                 .to_string()
@@ -398,6 +408,7 @@ fn legs(row: &Value, scope: &TransferScope, index: Index<'_>) -> Result<Option<L
                 .map(|amount_msat| Output {
                     vout: vout.to_string(),
                     amount_msat,
+                    script,
                 }),
             _ => None,
         };
@@ -405,6 +416,7 @@ fn legs(row: &Value, scope: &TransferScope, index: Index<'_>) -> Result<Option<L
     }
     Ok(Some(Legs {
         inputs: owned_inputs,
+        spent,
         outputs: legs,
     }))
 }
@@ -472,15 +484,15 @@ pub(super) fn owned_output(
     })
 }
 
-/// The send's outputs to the platform, or `None` unless every input is the
-/// sending wallet's alone, every owned output is its change, and the other
-/// outputs add up to exactly the send.
+/// The send's outputs to the platform and the scripts it spent, or `None`
+/// unless every input is the sending wallet's alone, every owned output is
+/// its change, and the other outputs add up to exactly the send.
 pub(super) fn deposit_outputs(
     row: &Value,
     source: &Value,
     scope: &TransferScope,
     index: Index<'_>,
-) -> Result<Option<Vec<Output>>, String> {
+) -> Result<Option<(Vec<Output>, Vec<String>)>, String> {
     let Some(legs) = legs(row, scope, index)? else {
         return Ok(None);
     };
@@ -500,14 +512,15 @@ pub(super) fn deposit_outputs(
         }
     }
     let total: i128 = paid.iter().map(|o| o.amount_msat).sum();
-    Ok((!paid.is_empty() && total == principal(source)).then_some(paid))
+    Ok((!paid.is_empty() && total == principal(source)).then_some((paid, legs.spent)))
 }
 
 /// Whether any row is a platform row that could name a split payout.
 fn has_platform_rows(snapshot: &Snapshot) -> bool {
-    snapshot.transactions.iter().any(|row| {
-        WALLET_KINDS.contains(&text(row.at("wallet_kind")).py_strip().py_lower().as_str())
-    })
+    snapshot
+        .transactions
+        .iter()
+        .any(|row| super::platforms::platform(row.at("wallet_kind")))
 }
 
 /// Whether the promotion step has anything to look at.
@@ -531,9 +544,7 @@ fn split_payouts(
     let platform_scopes: BTreeSet<_> = rows
         .iter()
         .filter(|row| {
-            row.at("direction") == "outbound"
-                && WALLET_KINDS
-                    .contains(&text(row.at("wallet_kind")).py_strip().py_lower().as_str())
+            row.at("direction") == "outbound" && super::platforms::platform(row.at("wallet_kind"))
         })
         .filter_map(|row| row.onchain_scope())
         .collect();
@@ -611,7 +622,11 @@ fn split_payouts(
         let owned = owned.expect("two or more receipts");
         let owners: BTreeSet<String> = owned.iter().map(|(_, owner)| owner.clone()).collect();
         let paid: i128 = owned.iter().map(|(output, _)| output.amount_msat).sum();
-        if owners != wallets || paid != principal(source) {
+        let all: Vec<Output> = owned.iter().map(|(output, _)| output.clone()).collect();
+        if owners != wallets
+            || paid != principal(source)
+            || !destination::pays(&destination::named(&out, &scope.1, true), &all)
+        {
             continue;
         }
         let mut legs = Vec::with_capacity(receipts.len());
@@ -664,9 +679,7 @@ fn inexact_groups(context: &Context, snapshot: &Snapshot, paired: &BTreeSet<Stri
     let rows = &snapshot.transactions;
     let platform_scopes: BTreeSet<_> = rows
         .iter()
-        .filter(|row| {
-            WALLET_KINDS.contains(&text(row.at("wallet_kind")).py_strip().py_lower().as_str())
-        })
+        .filter(|row| super::platforms::platform(row.at("wallet_kind")))
         .filter_map(|row| row.onchain_scope())
         .collect();
     if platform_scopes.is_empty() {
@@ -772,12 +785,18 @@ pub(super) fn promote(
         }
         let withdrawal = platform_kind(&pair["out"]) && shape(source, target);
         let deposit = platform_kind(&pair["in"]) && deposit_shape(source, target);
+        // A receipt (or send) the platform row's named address contradicts
+        // is not its counterpart, even with the txid and amount agreeing.
         let matched = if withdrawal {
+            let named = destination::named(&pair["out"], &scope.1, true);
             receipt_outputs(&pair["in"], target, &scope, index)?
+                .filter(|outputs| destination::pays(&named, outputs))
                 .map(|outputs| (Direction::Withdrawal, outputs))
         } else if deposit {
+            let named = destination::named(&pair["in"], &scope.1, false);
             deposit_outputs(&pair["out"], source, &scope, index)?
-                .map(|outputs| (Direction::Deposit, outputs))
+                .filter(|(paid, spent)| destination::deposit_agrees(&named, paid, spent))
+                .map(|(paid, _)| (Direction::Deposit, paid))
         } else {
             None
         };

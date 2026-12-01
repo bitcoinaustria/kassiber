@@ -5,18 +5,22 @@
 //! - an owned wallet's observed send whose whole principal left the book and
 //!   a platform deposit row crediting exactly that, without a fee.
 //!
-//! The chain side falls within `BEFORE` to `AFTER` of the earlier side. A
-//! pair books only when both of its sides have exactly one candidate; a
-//! platform row with several candidates is held with every candidate, and
-//! one with none stays as before (a presumed external disposal or an
-//! acquisition). Rows naming a txid, rows marked off chain, rows the owner
-//! classified and replaced transactions never match.
+//! The chain side falls within `BEFORE` to `AFTER` of the earlier side (of
+//! the platform row's whole UTC day when its time is known only to the
+//! day). A pair books only when both of its sides have exactly one
+//! candidate; a platform row with several candidates is held with every
+//! candidate, and one with none stays as before (a presumed external
+//! disposal or an acquisition). Rows naming a txid, rows whose typed data
+//! marks them off chain, rows the owner classified, replaced transactions
+//! and counterparts contradicting the address the platform row names never
+//! match.
 use super::{
     anchor,
     claims::principal,
+    destination,
     exchange::{self, Direction, ExchangeTxidProof, Proofs},
     holds::{invalid_transfer_identity, Ids},
-    pairs, Context,
+    pairs, platforms, Context,
 };
 use crate::{
     codec::{text, truth},
@@ -38,42 +42,8 @@ const DEPENDENT: &str = "transfer_pair_dependency_blocked";
 pub(super) const BEFORE_SECONDS: i64 = 2 * 3600;
 /// How long after the send the receipt (or the platform's credit) may come.
 pub(super) const AFTER_SECONDS: i64 = 72 * 3600;
-/// Custodial platforms and brokers whose exports may name no txid.
-const PLATFORM_KINDS: [&str; 14] = [
-    "21bitcoin",
-    "binance",
-    "bitcoinde",
-    "bitfinex",
-    "bitpanda",
-    "bitstamp",
-    "bitvavo",
-    "bullbitcoin",
-    "coinbase",
-    "coinfinity",
-    "kraken",
-    "pocketbitcoin",
-    "river",
-    "strike",
-];
-
-/// Row kinds of a movement in or out of the platform; a trade (`buy`,
-/// `sell`), fee, reward or any other kind never links.
-const MOVEMENT_KINDS: [&str; 11] = [
-    "",
-    "deposit",
-    "receive",
-    "received",
-    "send",
-    "sent",
-    "transfer",
-    "transfer_in",
-    "transfer_out",
-    "withdraw",
-    "withdrawal",
-];
-
 fn platform_kind<R: Fields + ?Sized>(row: &R) -> bool {
-    PLATFORM_KINDS.contains(&text(row.at("wallet_kind")).py_strip().py_lower().as_str())
+    platforms::platform(row.at("wallet_kind"))
 }
 
 /// Whether the owner decided anything about the row itself: a kind of
@@ -108,16 +78,38 @@ fn names_txid<R: Fields + ?Sized>(row: &R) -> bool {
         .any(|key| !text(&raw.field(key)).py_strip().is_empty())
 }
 
-/// Whether the platform row's own data says it did not move on chain: a
-/// Lightning payment (a payment hash, Strike's `_strike_lightning`, a
-/// Lightning invoice or rail in the raw row or description, a Bull Bitcoin
-/// `normalized_network` other than `bitcoin`), or a move inside the
+/// Raw fields naming where a platform row's coins went (or came from):
+/// shared importer marker, River's and Strike's columns, Coinbase's `to`.
+const DESTINATION_FIELDS: [&str; 4] = ["_kassiber_address", "Destination", "Source", "address"];
+
+/// Whether `value` is a Lightning invoice, LNURL or `lightning:` URI.
+fn invoice(value: &str) -> bool {
+    let value = value.py_strip().py_lower();
+    [
+        "lnbc",
+        "lntb",
+        "lnbcrt",
+        "lntbs",
+        "lnsb",
+        "lnurl",
+        "lightning:",
+    ]
+    .iter()
+    .any(|prefix| value.starts_with(prefix))
+}
+
+/// Whether the platform row's typed data says it did not move on chain: a
+/// Lightning payment (a payment hash, Strike's `_strike_lightning`, an
+/// invoice or LNURL in a destination field, River's `Method`, the shared
+/// `normalized_network` marker other than `bitcoin`), or a move inside the
 /// platform (Bitstamp sub-account and inter-account transfers, types 14 and
 /// 35; a Binance `transferType` other than 0 or a rail other than `BTC`;
 /// Coinbase moves other than a send or receive, or to an email address).
-/// Such a row never matches by amount. (A Coinbase row keeping its
-/// `network` object, or a Binance internal transfer naming the `BTC` rail,
-/// has no evidence scope and is held before it gets here.)
+/// A free-text note or description never decides: "fund Lightning node" on
+/// an on-chain send is not a Lightning payment. Such a row never matches by
+/// amount. (A Coinbase row keeping its `network` object, or a Binance
+/// internal transfer naming the `BTC` rail, has no evidence scope and is
+/// held before it gets here.)
 fn off_chain<R: Fields + ?Sized>(row: &R) -> bool {
     if !text(row.at("payment_hash")).py_strip().is_empty() {
         return true;
@@ -125,18 +117,14 @@ fn off_chain<R: Fields + ?Sized>(row: &R) -> bool {
     let raw = graph::transfer_object_ref(row.at("raw_json"));
     let lower = |value: &Value| text(value).py_strip().py_lower();
     let kind = lower(row.at("wallet_kind"));
-    let lightning = |value: &Value| {
-        let value = lower(value);
-        value.contains("lightning")
-            || ["lnbc", "lntb", "lnbcrt", "lntbs"]
-                .iter()
-                .any(|prefix| value.starts_with(prefix))
-    };
+    let names_invoice = |value: &Value| value.as_str().is_some_and(invoice);
     if truth(&raw.field("_strike_lightning"))
-        || lightning(row.at("description"))
-        || raw
-            .as_object()
-            .is_some_and(|fields| fields.values().any(|v| v.is_string() && lightning(v)))
+        || DESTINATION_FIELDS
+            .iter()
+            .any(|key| names_invoice(&raw.field(key)))
+        || ["to", "from"]
+            .iter()
+            .any(|side| names_invoice(&raw.field(side)["address"]))
     {
         return true;
     }
@@ -145,6 +133,7 @@ fn off_chain<R: Fields + ?Sized>(row: &R) -> bool {
         return true;
     }
     match kind.as_str() {
+        "river" => lower(&raw.field("Method")).contains("lightning"),
         "bitstamp" => matches!(lower(&raw.field("type")).as_str(), "14" | "35"),
         "binance" => {
             crate::evidence::binance_internal(&kind, &raw)
@@ -176,7 +165,7 @@ fn when(observation: &Value) -> Option<i64> {
 /// positive principal, and for a deposit no fee of its own.
 fn platform_side<R: Row + ?Sized>(row: &R, observation: &Value) -> bool {
     platform_kind(row)
-        && MOVEMENT_KINDS.contains(&text(row.at("kind")).py_strip().py_lower().as_str())
+        && platforms::movement(row.at("kind"))
         && row.onchain_scope().is_none()
         && !truth(&observation["authoritative_chain_observation"])
         && !chain_event(observation)
@@ -193,15 +182,60 @@ fn chain_side(observation: &Value) -> bool {
         && principal(observation) > 0
 }
 
+const fn us(seconds: i64) -> i64 {
+    seconds * 1_000_000
+}
+
+/// One UTC day in microseconds.
+const DAY: i64 = us(86_400);
+
+/// Which side of a candidate pair is a platform row whose time is known
+/// only to the UTC day (`"_kassiber_time_precision": "day"`): the window
+/// then covers that whole day.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DayOnly {
+    Neither,
+    /// A withdrawal row, sent some time that day.
+    Source,
+    /// A deposit row, credited some time that day.
+    Target,
+}
+
+/// Whether the platform row says its time is known only to the day.
+fn day_only<R: Fields + ?Sized>(row: &R) -> bool {
+    let raw = graph::transfer_object_ref(row.at("raw_json"));
+    text(&raw.field("_kassiber_time_precision"))
+        .py_strip()
+        .py_lower()
+        == "day"
+}
+
+/// Whether the credit falls from `BEFORE_SECONDS` before to `AFTER_SECONDS`
+/// after the send, either taken anywhere in its UTC day when it is known
+/// only to the day.
+fn in_window(sent: i64, credited: i64, day: DayOnly) -> bool {
+    let start = |at: i64| at.div_euclid(DAY) * DAY;
+    match day {
+        DayOnly::Neither => {
+            credited >= sent - us(BEFORE_SECONDS) && credited <= sent + us(AFTER_SECONDS)
+        }
+        DayOnly::Source => {
+            let day = start(sent);
+            credited >= day - us(BEFORE_SECONDS) && credited < day + DAY + us(AFTER_SECONDS)
+        }
+        DayOnly::Target => {
+            let day = start(credited);
+            day <= sent + us(AFTER_SECONDS) && day + DAY > sent - us(BEFORE_SECONDS)
+        }
+    }
+}
+
 /// Two sides of one candidate move: different wallets on one network, the
 /// same principal, and the later side within the window of the earlier.
-fn matched(source: &Value, target: &Value) -> bool {
+fn matched(source: &Value, target: &Value, day: DayOnly) -> bool {
     let window = when(source)
         .zip(when(target))
-        .is_some_and(|(sent, credited)| {
-            let us = |seconds: i64| seconds * 1_000_000;
-            credited >= sent - us(BEFORE_SECONDS) && credited <= sent + us(AFTER_SECONDS)
-        });
+        .is_some_and(|(sent, credited)| in_window(sent, credited, day));
     source["direction"] == "outbound"
         && target["direction"] == "inbound"
         && source["wallet_id"] != target["wallet_id"]
@@ -212,11 +246,17 @@ fn matched(source: &Value, target: &Value) -> bool {
 
 /// The pair compiler's recheck of a bound amount-and-time proof's sides.
 pub(super) fn shape(pair: &Value, source: &Value, target: &Value, direction: Direction) -> bool {
-    let sides = match direction {
-        Direction::Withdrawal => platform_side(&pair["out"], source) && chain_side(target),
-        Direction::Deposit => chain_side(source) && platform_side(&pair["in"], target),
+    let (sides, day) = match direction {
+        Direction::Withdrawal => (
+            platform_side(&pair["out"], source) && chain_side(target),
+            day_only(&pair["out"]).then_some(DayOnly::Source),
+        ),
+        Direction::Deposit => (
+            chain_side(source) && platform_side(&pair["in"], target),
+            day_only(&pair["in"]).then_some(DayOnly::Target),
+        ),
     };
-    sides && matched(source, target)
+    sides && matched(source, target, day.unwrap_or(DayOnly::Neither))
 }
 
 pub(super) fn pair_id(platform: &str, txid: &str, outputs: &[exchange::Output]) -> String {
@@ -322,9 +362,11 @@ pub(super) fn link(
     for bucket in by_amount.values_mut() {
         bucket.sort_unstable();
     }
-    let us = |seconds: i64| seconds * 1_000_000;
     let index = Index(snapshot.owned_index.as_ref());
-    let mut outputs: BTreeMap<usize, Option<Vec<exchange::Output>>> = BTreeMap::new();
+    // Each observed row's matched outputs (and, for a send, the scripts it
+    // spent), looked up once.
+    type Found = Option<(Vec<exchange::Output>, Vec<String>)>;
+    let mut outputs: BTreeMap<usize, Found> = BTreeMap::new();
     let mut edges = Vec::new();
     for (p, side) in platform.iter().enumerate() {
         let platform_obs = &context.observations[&side.id];
@@ -333,9 +375,22 @@ pub(super) fn link(
         let (Some(bucket), Some(at)) = (by_amount.get(&key), when(platform_obs)) else {
             continue;
         };
+        let day = match (day_only(side.row), withdrawal) {
+            (false, _) => DayOnly::Neither,
+            (true, true) => DayOnly::Source,
+            (true, false) => DayOnly::Target,
+        };
+        let named = destination::named(
+            side.row,
+            platform_obs["event_key"]["network"]
+                .as_str()
+                .unwrap_or_default(),
+            withdrawal,
+        );
         // Only rows near the platform row's time can match; `matched`
         // decides the exact window for either direction.
-        let span = us(BEFORE_SECONDS + AFTER_SECONDS);
+        let span =
+            us(BEFORE_SECONDS + AFTER_SECONDS) + if day == DayOnly::Neither { 0 } else { DAY };
         let start = bucket.partition_point(|(t, _)| *t < at - span);
         let end = bucket.partition_point(|(t, _)| *t <= at + span);
         let mut window: Vec<usize> = bucket[start..end].iter().map(|(_, c)| *c).collect();
@@ -348,7 +403,8 @@ pub(super) fn link(
             } else {
                 (&other.id, &side.id, other_obs, platform_obs)
             };
-            if dismissed.contains(&(out_id.clone(), in_id.clone())) || !matched(source, target) {
+            if dismissed.contains(&(out_id.clone(), in_id.clone())) || !matched(source, target, day)
+            {
                 continue;
             }
             let found = match outputs.entry(c) {
@@ -359,16 +415,26 @@ pub(super) fn link(
                         None => None,
                         Some(scope) if withdrawal => {
                             exchange::receipt_outputs(&json, other_obs, &scope, index)?
+                                .map(|outputs| (outputs, Vec::new()))
                         }
                         Some(scope) => exchange::deposit_outputs(&json, other_obs, &scope, index)?,
                     })
                 }
             };
-            if let Some(found) = found {
+            // A counterpart the platform row's named address contradicts
+            // is no candidate.
+            let agrees = |(paid, spent): &(Vec<exchange::Output>, Vec<String>)| {
+                if withdrawal {
+                    destination::pays(&named, paid)
+                } else {
+                    destination::deposit_agrees(&named, paid, spent)
+                }
+            };
+            if let Some(found) = found.as_ref().filter(|found| agrees(found)) {
                 edges.push(Edge {
                     platform: p,
                     observed: c,
-                    outputs: found.clone(),
+                    outputs: found.0.clone(),
                 });
             }
         }
@@ -382,19 +448,14 @@ pub(super) fn link(
         }
         (platform_degree, observed_degree)
     };
-    let (mut platform_degree, mut observed_degree) = degrees(&edges);
     // A transaction a confirmed conflicting spend replaced (a fee bump's
-    // original) never settled, so it is no candidate; only its replacement
-    // is. Looked up only when a platform row has several candidates.
-    if platform_degree
-        .iter()
-        .chain(&observed_degree)
-        .any(|degree| *degree > 1)
-    {
+    // original) never settled, so it is no candidate, even the only one; its
+    // replacement is. Removed before candidates are counted.
+    if !edges.is_empty() {
         let replaced = super::holds::replaced_transaction_ids(rows)?;
         edges.retain(|edge| !replaced.contains(&observed[edge.observed].id));
-        (platform_degree, observed_degree) = degrees(&edges);
     }
+    let (platform_degree, observed_degree) = degrees(&edges);
     let mut linked = Linked::default();
     let mut candidates: BTreeMap<usize, BTreeSet<&str>> = BTreeMap::new();
     let mut roots: BTreeMap<usize, BTreeSet<&str>> = BTreeMap::new();

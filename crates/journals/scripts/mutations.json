@@ -5323,7 +5323,7 @@
     "id": "exchange-amount-time-deposit-graph",
     "file": "crates/custody/src/interpretation/amount_time.rs",
     "find": "Some(scope) => exchange::deposit_outputs(&json, other_obs, &scope, index)?,",
-    "replace": "Some(scope) => exchange::receipt_outputs(&json, other_obs, &scope, index)?,",
+    "replace": "Some(scope) => exchange::receipt_outputs(&json, other_obs, &scope, index)?.map(|o| (o, Vec::new())),",
     "expect_failing": [
       "unique_amount_time_deposit_books_a_transfer"
     ],
@@ -5372,7 +5372,7 @@
   {
     "id": "exchange-amount-time-movement-kinds",
     "file": "crates/custody/src/interpretation/amount_time.rs",
-    "find": "        && MOVEMENT_KINDS.contains(&text(row.at(\"kind\")).py_strip().py_lower().as_str())\n",
+    "find": "        && platforms::movement(row.at(\"kind\"))\n",
     "replace": "",
     "expect_failing": [
       "a_platform_sale_never_links"
@@ -5518,5 +5518,127 @@
       "unique_amount_time_deposit_books_a_transfer"
     ],
     "rule": "The time search reaches sends before a deposit."
+  },
+  {
+    "id": "exchange-amount-time-replaced-alone",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "    if !edges.is_empty() {\n        let replaced",
+    "replace": "    if edges.len() > 1 {\n        let replaced",
+    "expect_failing": [
+      "a_replaced_receipt_is_no_candidate_even_alone"
+    ],
+    "rule": "A replaced transaction is no candidate even when it is the only one."
+  },
+  {
+    "id": "exchange-amount-time-note-not-lightning",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "    if truth(&raw.field(\"_strike_lightning\"))\n",
+    "replace": "    if truth(&raw.field(\"_strike_lightning\")) || text(row.at(\"description\")).py_lower().contains(\"lightning\") || raw.as_object().is_some_and(|o| o.values().any(|v| v.as_str().is_some_and(|v| v.to_lowercase().contains(\"lightning\"))))\n",
+    "expect_failing": [
+      "off_chain_platform_movements_never_match"
+    ],
+    "rule": "A note or description naming Lightning never decides that a platform row stayed off chain."
+  },
+  {
+    "id": "exchange-amount-time-invoice-destination",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "        || DESTINATION_FIELDS\n",
+    "replace": "        || DESTINATION_FIELDS[..0]\n",
+    "expect_failing": [
+      "off_chain_platform_movements_never_match"
+    ],
+    "rule": "A Lightning invoice or LNURL in a platform row's destination field marks it off chain."
+  },
+  {
+    "id": "exchange-amount-time-river-method",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "        \"river\" => lower(&raw.field(\"Method\")).contains(\"lightning\"),\n",
+    "replace": "",
+    "expect_failing": [
+      "off_chain_platform_movements_never_match"
+    ],
+    "rule": "A River row whose Method is Lightning never matches by amount."
+  },
+  {
+    "id": "exchange-amount-time-named-address",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "            if let Some(found) = found.as_ref().filter(|found| agrees(found)) {",
+    "replace": "            if let Some(found) = found.as_ref() {",
+    "expect_failing": [
+      "a_named_withdrawal_address_picks_or_vetoes_the_receipt",
+      "a_named_deposit_address_must_agree_with_the_send"
+    ],
+    "rule": "A counterpart contradicting the address the platform row names is no candidate."
+  },
+  {
+    "id": "exchange-amount-time-day-source",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "credited >= day - us(BEFORE_SECONDS) && credited < day + DAY + us(AFTER_SECONDS)",
+    "replace": "credited >= day - us(BEFORE_SECONDS) && credited < day + us(AFTER_SECONDS)",
+    "expect_failing": [
+      "a_day_only_withdrawal_covers_its_whole_day"
+    ],
+    "rule": "A withdrawal known only to the day may be received up to 72 hours after the day's end."
+  },
+  {
+    "id": "exchange-amount-time-day-target",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "day <= sent + us(AFTER_SECONDS) && day + DAY > sent - us(BEFORE_SECONDS)",
+    "replace": "day <= sent + us(AFTER_SECONDS) && day > sent - us(BEFORE_SECONDS)",
+    "expect_failing": [
+      "a_day_only_deposit_covers_its_whole_day"
+    ],
+    "rule": "A deposit known only to the day may be credited any time that day."
+  },
+  {
+    "id": "exchange-amount-time-day-marker",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "        == \"day\"\n",
+    "replace": "        == \"never\"\n",
+    "expect_failing": [
+      "a_day_only_deposit_covers_its_whole_day",
+      "a_day_only_withdrawal_covers_its_whole_day"
+    ],
+    "rule": "The importers' day-precision marker widens the window to the whole day."
+  },
+  {
+    "id": "exchange-amount-time-day-span",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "+ if day == DayOnly::Neither { 0 } else { DAY };",
+    "replace": "+ 0;",
+    "expect_failing": [
+      "a_day_only_withdrawal_covers_its_whole_day"
+    ],
+    "rule": "The time search reaches a day-only row's whole window."
+  },
+  {
+    "id": "exchange-platform-registry-drift",
+    "file": "crates/store/src/semantics.rs",
+    "find": "'pocketbitcoin','river','strike')\"",
+    "replace": "'pocketbitcoin','river')\"",
+    "expect_failing": [
+      "the_invalidation_selects_custody_s_platform_and_movement_kinds"
+    ],
+    "rule": "The store's invalidation selects every platform kind custody links."
+  },
+  {
+    "id": "exchange-txid-every-platform",
+    "file": "crates/custody/src/interpretation/platforms.rs",
+    "find": "    \"bitstamp\",\n",
+    "replace": "    \"bitstamp-retired\",\n",
+    "expect_failing": [
+      "every_platform_kind_books_a_payout_naming_its_txid"
+    ],
+    "rule": "Every custodial platform's row naming a valid txid links exactly."
+  },
+  {
+    "id": "exchange-txid-named-address",
+    "file": "crates/custody/src/interpretation/exchange.rs",
+    "find": "                .filter(|outputs| destination::pays(&named, outputs))\n",
+    "replace": "",
+    "expect_failing": [
+      "a_named_payout_address_must_be_the_receipt_s"
+    ],
+    "rule": "A same-txid receipt contradicting the payout address the platform row names is not its counterpart."
   }
 ]

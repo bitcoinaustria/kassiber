@@ -31,21 +31,37 @@ const BINANCE_ONCHAIN_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions t \
       AND json_type(t.raw_json) = 'object' \
       AND json_extract(t.raw_json, '$.network') = 'BTC')";
 const EXCHANGE_AMOUNT_TIME: &str = "exchange-amount-time-v1";
-/// Custodial platform kinds whose rows custody links by amount and time
-/// (`kassiber_custody` `amount_time::PLATFORM_KINDS`).
+/// Custodial platform kinds whose movement rows custody links to the
+/// owner's wallets (`kassiber_custody::interpretation::platforms::KINDS`; a
+/// journals test fails when the lists drift apart).
 macro_rules! platform_kinds {
     () => {
         "('21bitcoin','binance','bitcoinde','bitfinex','bitpanda','bitstamp','bitvavo','bullbitcoin','coinbase','coinfinity','kraken','pocketbitcoin','river','strike')"
     };
 }
+/// Movement row kinds (`platforms::MOVEMENT_KINDS`), drift-tested the same
+/// way.
+macro_rules! movement_kinds {
+    () => {
+        "('', 'deposit', 'receive', 'received', 'send', 'sent', 'transfer', 'transfer_in', 'transfer_out', 'withdraw', 'withdrawal')"
+    };
+}
+/// The SQL list of platform kinds `exchange-amount-time-v1` selects.
+#[doc(hidden)]
+pub const EXCHANGE_PLATFORM_KINDS_SQL: &str = platform_kinds!();
+/// The SQL list of movement kinds `exchange-amount-time-v1` selects.
+#[doc(hidden)]
+pub const EXCHANGE_MOVEMENT_KINDS_SQL: &str = movement_kinds!();
 /// Profile `?1` holds an active BTC movement row (deposit, withdrawal, send,
-/// receive, transfer, or no kind) of a custodial platform without a txid (no
-/// typed txid, no 64-character `txid` or `txId` in its raw JSON; custody's
-/// `amount_time::names_txid` refuses every row naming one, well-formed or
-/// not, so this selection stays at least as wide as the matcher) and an
-/// active BTC row of any wallet that its wallet's own backend observed:
-/// since 2026-12-01 custody may link the two by exact amount and
-/// time, where earlier builds booked a disposal and a new acquisition.
+/// receive, transfer, or no kind) of a custodial platform, with or without a
+/// txid, and an active BTC row of any wallet that its wallet's own backend
+/// observed: since 2026-12-01 custody may link the two, by exact amount and
+/// time without a txid, and by the txid a row names for every platform kind
+/// (earlier builds held a txid naming row of a platform outside the txid
+/// list), vetoing a candidate whose outputs contradict the address the row
+/// names. Earlier builds booked a disposal and a new acquisition, or held
+/// the platform row. The selection is wider than the matcher; a book it
+/// selects without a matching pair only rebuilds once.
 const EXCHANGE_AMOUNT_TIME_ROW_SQL: &str = concat!(
     "(EXISTS (SELECT 1 FROM transactions t \
     JOIN wallets w ON w.id = t.wallet_id \
@@ -54,12 +70,9 @@ const EXCHANGE_AMOUNT_TIME_ROW_SQL: &str = concat!(
       AND lower(trim(coalesce(w.kind, ''))) IN ",
     platform_kinds!(),
     " AND upper(trim(coalesce(t.asset, ''))) = 'BTC' \
-      AND lower(trim(coalesce(t.kind, ''))) IN ('', 'deposit', 'receive', 'received', 'send', 'sent', 'transfer', 'transfer_in', 'transfer_out', 'withdraw', 'withdrawal') \
-      AND lower(trim(coalesce(t.external_id_kind, ''))) != 'txid' \
-      AND (NOT json_valid(t.raw_json) \
-        OR json_type(t.raw_json) != 'object' \
-        OR (length(trim(coalesce(json_extract(t.raw_json, '$.txid'), ''))) != 64 \
-          AND length(trim(coalesce(json_extract(t.raw_json, '$.txId'), ''))) != 64))) \
+      AND lower(trim(coalesce(t.kind, ''))) IN ",
+    movement_kinds!(),
+    ") \
     AND EXISTS (SELECT 1 FROM chain_observation_provenance c \
     JOIN transactions o ON o.id = c.transaction_id \
     WHERE c.profile_id = ?1 \
@@ -628,7 +641,7 @@ const EXCHANGE_AMOUNT_TIME_LINKS: OneTime = OneTime {
     name: EXCHANGE_AMOUNT_TIME,
     requires: Some("chain_observation_provenance"),
     row_sql: EXCHANGE_AMOUNT_TIME_ROW_SQL,
-    explanation: "Marks previously processed books with active platform BTC movement rows without a txid and an observed own wallet stale so journals rebuild with amount-and-time exchange links: a unique match becomes a transfer, several candidates a hold.",
+    explanation: "Marks previously processed books with active platform BTC movement rows and an observed own wallet stale so journals rebuild with automatic exchange links: a unique amount-and-time match or an exact txid match of any platform becomes a transfer, several candidates a hold, and a named address that contradicts the outputs vetoes a match.",
     current_explanation: "Recorded after rebuilding journals with amount-and-time exchange links.",
 };
 
@@ -649,11 +662,13 @@ pub(crate) fn binance_onchain_scope(
 }
 
 /// One-time invalidation for previously processed books holding an active
-/// platform BTC row without a txid beside an own wallet
+/// platform BTC movement row beside an own wallet
 /// (`EXCHANGE_AMOUNT_TIME_ROW_SQL`). Earlier builds booked such a payout to
-/// (or deposit from) the owner's wallet as a disposal and a new acquisition;
-/// this build links a unique amount-and-time match as a transfer and holds
-/// several candidates. Like `binance_onchain_scope`.
+/// (or deposit from) the owner's wallet without a txid as a disposal and a
+/// new acquisition, and held one naming its txid on a platform outside the
+/// txid list; this build links a unique amount-and-time match or an exact
+/// txid match as a transfer and holds several candidates. Like
+/// `binance_onchain_scope`.
 pub(crate) fn exchange_amount_time(
     conn: &mut Connection,
     observer: &mut impl FnMut(&str) -> Result<()>,
@@ -1269,10 +1284,11 @@ mod tests {
         assert!(!mark_binance_onchain_scope_current(&book.connection, "affected").unwrap());
     }
 
-    /// Only processed books holding an active platform BTC row without a
-    /// txid beside another wallet's BTC row are invalidated, once.
+    /// Only processed books holding an active platform BTC movement row,
+    /// with or without a txid, beside another wallet's observed BTC row are
+    /// invalidated, once.
     #[test]
-    fn exchange_amount_time_invalidates_books_with_platform_rows_without_txid_once() {
+    fn exchange_amount_time_invalidates_books_with_platform_movement_rows_once() {
         let current = JOURNAL_CALCULATION_SEMANTICS_VERSION;
         let txid = "b".repeat(64);
         let (_root, mut book) = book();
@@ -1291,9 +1307,9 @@ mod tests {
         );
         // (profile, platform row raw_json, its external_id_kind, its kind,
         // excluded, whether the profile also has an own wallet row and
-        // whether its backend observed it). A row naming a txid, typed
-        // without a usable id or a 64-character `txId` that is no hex, is
-        // left out: custody never matches it by amount (`names_txid`).
+        // whether its backend observed it). A row naming a txid, well-formed
+        // or not, is selected too: every platform kind's txid row may link
+        // exactly, and a named address may veto a match.
         for (profile, raw, kind, row_kind, excluded, own, observed) in [
             (
                 "affected",
@@ -1366,10 +1382,10 @@ mod tests {
                 ("affected".to_owned(), None, 1),
                 kept("alone"),
                 kept("excluded"),
-                kept("nonhex"),
-                kept("raw"),
+                ("nonhex".to_owned(), None, 1),
+                ("raw".to_owned(), None, 1),
                 kept("sale"),
-                kept("typed"),
+                ("typed".to_owned(), None, 1),
                 kept("unobserved"),
                 ("unprocessed".to_owned(), None, 0),
             ]
