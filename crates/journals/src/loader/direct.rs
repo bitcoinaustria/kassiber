@@ -633,6 +633,15 @@ pub fn load_read_snapshot(
         snapshot.bark_sync_provenance = Some(native_rows(records.clone())?);
         reader.gate.ordered.insert("bark_sync_provenance", records);
     }
+    let hash_provenance = payment_hash_provenance(conn, &profile_id)?;
+    if !hash_provenance.is_empty() {
+        let records = Value::List(hash_provenance);
+        snapshot.payment_hash_provenance = Some(native_rows(records.clone())?);
+        reader
+            .gate
+            .ordered
+            .insert("payment_hash_provenance", records);
+    }
     snapshot.gap_reviews = gap_reviews;
     snapshot.pair_dismissals = reader.rows(
         conn,
@@ -669,6 +678,68 @@ pub fn load_read_snapshot(
         snapshot,
         gate: reader.gate,
     })
+}
+
+/// Where each active row naming a payment hash came from, as custody must
+/// trust it: the format of every file import that created the row, or
+/// `btcpay_sync` for a row of a BTCPay-synced wallet no file import created.
+/// A row's `payment_hash_source` is text a generic file may write; this is
+/// not.
+fn payment_hash_provenance(conn: &Connection, profile_id: &str) -> Result<Vec<Value>> {
+    let batches = table_exists(conn, "import_batch_transactions")?;
+    let formats = if batches {
+        "(SELECT group_concat(b.source_format, char(31)) FROM import_batch_transactions ibt \
+         JOIN import_batches b ON b.id = ibt.batch_id WHERE ibt.transaction_id = t.id)"
+    } else {
+        "NULL"
+    };
+    let mut statement = conn.prepare(&format!(
+        "SELECT t.id, {formats}, w.config_json FROM transactions t \
+         JOIN wallets w ON w.id = t.wallet_id \
+         WHERE t.profile_id = ? AND t.excluded = 0 \
+           AND t.payment_hash IS NOT NULL AND t.payment_hash != '' \
+         ORDER BY t.id"
+    ))?;
+    let rows = statement
+        .query_map([profile_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        })?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let mut out = Vec::new();
+    for (id, formats, config) in rows {
+        let mut sources: Vec<String> = match formats {
+            Some(formats) => formats.split('\u{1f}').map(str::to_owned).collect(),
+            None => {
+                let synced = config
+                    .and_then(|config| serde_json::from_str::<J>(&config).ok())
+                    .and_then(|config| {
+                        config
+                            .get("sync_source")
+                            .and_then(J::as_str)
+                            .map(|s| s.trim().eq_ignore_ascii_case("btcpay"))
+                    })
+                    .unwrap_or(false);
+                if synced {
+                    vec!["btcpay_sync".to_owned()]
+                } else {
+                    Vec::new()
+                }
+            }
+        };
+        sources.sort();
+        sources.dedup();
+        for source in sources {
+            out.push(dict([
+                ("transaction_id", Value::from(id.clone())),
+                ("source", Value::from(source)),
+            ]));
+        }
+    }
+    Ok(out)
 }
 
 fn bark_sync_provenance(conn: &Connection, profile_id: &str) -> Result<Vec<Value>> {

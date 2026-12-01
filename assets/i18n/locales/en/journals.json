@@ -511,6 +511,11 @@
         "why": "The Bisq import held trade {{trade}}: {{holdReason}}. Kassiber does not book the transactions Bisq names for it, so a security deposit cannot count as a disposal.",
         "provide": "Record what the trade actually moved: review this transaction with a custody component or link, or exclude it if it is not yours."
       },
+      "exchangeLightningHashAmbiguous": {
+        "title": "Several rows share this exchange payment's hash",
+        "why": "The exchange's Lightning payment names a payment hash that more than one other row in your book also names. One payment links exactly two rows, so Kassiber does not guess which one it was; tax reports wait until you choose.",
+        "provide": "Link it to the right transaction in the matching tools. If a row is a duplicate import, exclude it; if none of them is it, dismiss the suggestions."
+      },
       "exchangeTransferAmbiguous": {
         "title": "Several of your transactions match this exchange transfer",
         "why": "The exchange row names no transaction id, and its exact amount and time fit more than one pairing with transactions in your wallets (or another exchange row fits the same transaction). Kassiber does not guess which one it was, so tax reports wait until you choose.",

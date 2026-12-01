@@ -86,6 +86,12 @@ pub struct StageSnapshot {
     /// holds synced Bark sends outside file import batches.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bark_sync_provenance: Option<Vec<Record>>,
+    /// The file import formats of active rows naming a payment hash
+    /// (`{"transaction_id", "source_format"}`, one record per import batch);
+    /// present only while such a row came from a file import. A row without
+    /// one was written by a sync, not by a file the user can edit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payment_hash_provenance: Option<Vec<Record>>,
     pub gap_reviews: Vec<Record>,
     pub pair_dismissals: Vec<Record>,
     pub gap_worklist: GapWorklist,
@@ -120,6 +126,7 @@ impl StageSnapshot {
             .chain(self.reset_hold_quarantines.iter_mut())
             .chain(self.provider_hold_quarantines.iter_mut())
             .chain(self.bark_sync_provenance.iter_mut())
+            .chain(self.payment_hash_provenance.iter_mut())
         {
             rows.iter_mut().for_each(Record::escape_wire_tags);
         }

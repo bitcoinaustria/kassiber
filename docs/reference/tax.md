@@ -334,8 +334,9 @@ the owner picks one, and none leaves the presumed disposal ([exchange movements 
 A platform's Lightning payout or deposit and one of the owner's Lightning
 wallet rows (LND, Core Lightning, Phoenix, NWC, BTCPay Lightning ledger,
 Bark) naming the same settled payment hash book as a transfer at carrying
-value when the recipient's principal equals the payer's exactly and the
-hash names no other row (`exchange_lightning_hash`); the payer's fee stays
+value when the recipient's principal equals the payer's exactly, the
+hash names no other row, and at least one side's hash comes from one of
+Kassiber's own adapters rather than a generic file (`exchange_lightning_hash`); the payer's fee stays
 the payer's fee, a hash naming more rows holds them, and a principal that
 differs leaves the presumed disposal ([exchange Lightning payments](custody-resolution.md#exchange-lightning-payments)).
 When the ownership graph proves a move but the journal declines to guess a

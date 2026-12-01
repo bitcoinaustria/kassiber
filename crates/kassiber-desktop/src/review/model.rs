@@ -427,6 +427,7 @@ fn reason_cause(reason: &str) -> Option<&'static str> {
         "synthetic_import_duplicate_review_required" => "importDuplicate",
         "bisq_trade_review_required" => "bisqTradeHold",
         "exchange_transfer_ambiguous" => "exchangeTransferAmbiguous",
+        "exchange_lightning_hash_ambiguous" => "exchangeLightningHashAmbiguous",
         "book_reset_decision_held" => "resetDecisionHeld",
         "custody_basis_barrier" => "basisBarrier",
         "transfer_pair_dependency_blocked" => "pairDependency",
@@ -750,6 +751,7 @@ pub fn sheet_tab(reason: &str, category: &str, evidence: &Value) -> &'static str
                 | "ownedFanout"
                 | "pairAmbiguous"
                 | "exchangeTransferAmbiguous"
+                | "exchangeLightningHashAmbiguous"
         )
     ) {
         return "linked";

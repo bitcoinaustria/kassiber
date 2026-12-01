@@ -5532,8 +5532,8 @@
   {
     "id": "exchange-lightning-revalidate",
     "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "            name == exchange_lightning::SOURCE && exchange_lightning::exact(pair, source, target);",
-    "replace": "            false;",
+    "find": "            && exchange_lightning::exact(pair, source, target, imports);\n",
+    "replace": "            && false;\n",
     "expect_failing": [
       "strike_lightning_withdrawal_to_phoenix_books_a_transfer"
     ],
@@ -5602,12 +5602,12 @@
   {
     "id": "exchange-lightning-wallet-adapters",
     "file": "crates/custody/src/interpretation/exchange_lightning.rs",
-    "find": "    if matches!(source.as_str(), \"btcpay\" | \"btcpay_bark\") {",
-    "replace": "    if false {",
+    "find": "        \"btcpay\" | \"btcpay_bark\" => only(&[BTCPAY_SYNC]),\n",
+    "replace": "        \"btcpay\" | \"btcpay_bark\" => true,\n",
     "expect_failing": [
-      "every_lightning_wallet_adapter_receives_a_platform_payout"
+      "inexact_or_self_reported_hashes_stay_a_disposal"
     ],
-    "rule": "BTCPay Lightning ledger and Bark Lightning rows are the owner's Lightning wallet rows."
+    "rule": "A btcpay or btcpay_bark hash counts as the BTCPay sync's only from a synced row no file import created."
   },
   {
     "id": "exchange-lightning-unique-hash",
@@ -5622,7 +5622,7 @@
   {
     "id": "exchange-lightning-ambiguous-hold",
     "file": "crates/custody/src/interpretation/exchange_lightning.rs",
-    "find": "                        AMBIGUOUS,\n",
+    "find": "                        AMBIGUOUS_HASH,\n",
     "replace": "                        DEPENDENT,\n",
     "expect_failing": [
       "two_owned_receipts_of_one_hash_hold_the_withdrawal"
@@ -5648,5 +5648,16 @@
       "upgrade_invalidates_a_processed_book_with_a_shared_hash_until_rebuilt"
     ],
     "rule": "Opening a processed book whose platform row shares a payment hash with another wallet invalidates it once."
+  },
+  {
+    "id": "exchange-lightning-importer-authority",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "        \"importer\" => only(&IMPORTER_FORMATS),\n",
+    "replace": "        \"importer\" => true,\n",
+    "expect_failing": [
+      "a_generic_file_claiming_importer_is_self_reported",
+      "inexact_or_self_reported_hashes_stay_a_disposal"
+    ],
+    "rule": "An importer hash counts as an adapter's only from that importer's own file format, never from a generic file's label."
   }
 ]

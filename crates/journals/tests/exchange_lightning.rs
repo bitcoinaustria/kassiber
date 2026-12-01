@@ -3,9 +3,9 @@
 //! processing (docs/reference/custody-resolution.md#exchange-lightning-payments):
 //! one platform row and one owned Lightning row naming the hash, in opposite
 //! directions for exactly one principal, book a transfer; several hold; a
-//! hash only generic imports report, or a principal that differs, leaves the
-//! rows as before. Native HTLC proofs reserve their rows before an
-//! amount-and-time match.
+//! hash only generic imports report (whatever source label the file gives
+//! it), or a principal that differs, leaves the rows as before. Native HTLC
+//! proofs reserve their rows before an amount-and-time match.
 #[path = "support/exchange_book.rs"]
 mod book;
 
@@ -51,6 +51,25 @@ fn hashed(conn: &Connection, id: &str, hash: &str, source: &str) {
     conn.execute(
         "UPDATE transactions SET payment_hash = ?, payment_hash_source = ? WHERE id = ?",
         params![hash, source, id],
+    )
+    .unwrap();
+}
+
+/// The row came from a file import of `format`, as the importer records it.
+fn imported(conn: &Connection, id: &str, format: &str) {
+    conn.execute(
+        "INSERT OR IGNORE INTO import_batches(id,workspace_id,profile_id,source_format,imported_at) VALUES(?1,'w','p',?2,'2026-11-30T12:00:00Z')",
+        params![format!("batch-{format}"), format],
+    )
+    .unwrap();
+    conn.execute(
+        "DELETE FROM import_batch_transactions WHERE transaction_id = ?",
+        [id],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO import_batch_transactions(batch_id,transaction_id) VALUES(?,?)",
+        params![format!("batch-{format}"), id],
     )
     .unwrap();
 }
@@ -101,6 +120,17 @@ fn strike_withdrawal(conn: &Connection, id: &str, amount_msat: i64, hash: &str, 
         hash,
         source,
     );
+    // Strike's importer writes `importer`; anything else came from a
+    // generic file.
+    imported(
+        conn,
+        id,
+        if source == "importer" {
+            "strike_csv"
+        } else {
+            "generic_ledger"
+        },
+    );
 }
 
 /// A Phoenix receipt of `amount_msat`.
@@ -118,6 +148,7 @@ fn phoenix_receipt(conn: &Connection, id: &str, wallet: &str, amount_msat: i64, 
         hash,
         "importer",
     );
+    imported(conn, id, "phoenix_csv");
 }
 
 fn held(conn: &Connection) -> Vec<(String, String, i64)> {
@@ -232,6 +263,13 @@ fn phoenix_payment_to_a_strike_deposit_books_a_transfer() {
         HASH,
         "importer",
     );
+    for (id, format) in [
+        ("fund", "phoenix_csv"),
+        ("ph-out", "phoenix_csv"),
+        ("dep", "strike_csv"),
+    ] {
+        imported(&conn, id, format);
+    }
     run_journals(&conn);
     assert!(held(&conn).is_empty(), "{:?}", held(&conn));
     assert_eq!(decisions(&conn), linked("ph-out", "dep"));
@@ -246,20 +284,22 @@ fn phoenix_payment_to_a_strike_deposit_books_a_transfer() {
 }
 
 /// Every owned Lightning wallet adapter counts: a stamped LND invoice, a
-/// BTCPay Lightning ledger payment, a Bark Lightning receipt.
+/// BTCPay Lightning ledger payment and a Bark Lightning receipt the BTCPay
+/// sync wrote into its synced wallet.
 #[test]
 fn every_lightning_wallet_adapter_receives_a_platform_payout() {
     let lnd = r#"{"chain": "lightning", "network": "main", "_kassiber_provenance": {"import_source": "lnd"}}"#;
     let btcpay = r#"{"source": "btcpay_payment_ledger", "record_type": "payment"}"#;
     let bark =
         r#"{"source": "btcpay_bark_wallet", "part": "principal", "kind": "lightning-receive"}"#;
-    for (wallet_kind, row_kind, raw, source) in [
-        ("lnd", "lnd_invoice", lnd, "lnd"),
-        ("custom", "deposit", btcpay, "btcpay"),
-        ("custom", "deposit", bark, "btcpay_bark"),
+    let synced = json!({"sync_source": "btcpay"});
+    for (wallet_kind, config, row_kind, raw, source) in [
+        ("lnd", json!({}), "lnd_invoice", lnd, "lnd"),
+        ("custom", synced.clone(), "deposit", btcpay, "btcpay"),
+        ("custom", synced.clone(), "deposit", bark, "btcpay_bark"),
     ] {
         let conn = book();
-        insert_wallet(&conn, "w-own", "Own", wallet_kind, json!({}));
+        insert_wallet(&conn, "w-own", "Own", wallet_kind, config);
         strike_withdrawal(&conn, "w1", BTC / 200, HASH, "importer");
         lightning(
             &conn,
@@ -280,8 +320,8 @@ fn every_lightning_wallet_adapter_receives_a_platform_payout() {
     }
 }
 
-/// A Kraken or Binance row the importer marks as a Lightning movement links
-/// once it names the payment hash.
+/// A Kraken or Binance row naming a payment hash (no importer writes one
+/// yet, so it counts as self-reported) links with an adapter's receipt.
 #[test]
 fn a_lightning_marked_exchange_row_with_a_hash_links() {
     for kind in ["kraken", "binance"] {
@@ -350,7 +390,7 @@ fn a_hash_naming_a_third_row_holds_the_pair() {
             .collect::<Vec<_>>(),
         vec![
             ("ph-in".into(), "transfer_pair_dependency_blocked".into(), 0),
-            ("w1".into(), "exchange_transfer_ambiguous".into(), 0),
+            ("w1".into(), "exchange_lightning_hash_ambiguous".into(), 0),
         ]
     );
 }
@@ -370,7 +410,7 @@ fn two_owned_receipts_of_one_hash_hold_the_withdrawal() {
         vec![
             ("ph-a".into(), "transfer_pair_dependency_blocked".into(), 0),
             ("ph-b".into(), "transfer_pair_dependency_blocked".into(), 0),
-            ("w1".into(), "exchange_transfer_ambiguous".into(), 0),
+            ("w1".into(), "exchange_lightning_hash_ambiguous".into(), 0),
         ]
     );
     let detail: String = conn
@@ -392,10 +432,11 @@ type Case = (&'static str, fn(&Connection));
 /// Rows that are not one exact payment between the platform and the owner
 /// stay as before: a principal one satoshi short, the same direction, a
 /// hash only generic imports report on both sides, another wallet's hash,
-/// a platform deposit with a fee of its own, a row the owner classified.
+/// a platform deposit with a fee of its own, a row the owner classified, and
+/// generic files claiming the `importer` or `btcpay` source.
 #[test]
 fn inexact_or_self_reported_hashes_stay_a_disposal() {
-    let cases: [Case; 6] = [
+    let cases: [Case; 8] = [
         ("short", |conn| {
             strike_withdrawal(conn, "w1", BTC / 200, HASH, "importer");
             phoenix_receipt(conn, "ph-in", "w-ph", BTC / 200 - SAT, HASH);
@@ -413,6 +454,13 @@ fn inexact_or_self_reported_hashes_stay_a_disposal() {
             strike_withdrawal(conn, "w1", BTC / 200, HASH, "generic_ledger");
             phoenix_receipt(conn, "ph-in", "w-ph", BTC / 200, HASH);
             hashed(conn, "ph-in", HASH, "generic_ledger");
+            imported(conn, "ph-in", "generic_ledger");
+        }),
+        ("generic files claiming importer", |conn| {
+            strike_withdrawal(conn, "w1", BTC / 200, HASH, "importer");
+            phoenix_receipt(conn, "ph-in", "w-ph", BTC / 200, HASH);
+            imported(conn, "w1", "generic_ledger");
+            imported(conn, "ph-in", "json");
         }),
         ("other hash", |conn| {
             strike_withdrawal(conn, "w1", BTC / 200, HASH, "importer");
@@ -445,6 +493,32 @@ fn inexact_or_self_reported_hashes_stay_a_disposal() {
                 HASH,
                 "importer",
             );
+            imported(conn, "ph-out", "phoenix_csv");
+            imported(conn, "dep", "strike_csv");
+        }),
+        ("generic file claiming btcpay", |conn| {
+            strike_withdrawal(conn, "w1", BTC / 200, HASH, "generic_ledger");
+            insert_wallet(
+                conn,
+                "w-pay",
+                "Shop",
+                "custom",
+                json!({"sync_source": "btcpay"}),
+            );
+            lightning(
+                conn,
+                "pay-in",
+                "w-pay",
+                SETTLED,
+                "inbound",
+                BTC / 200,
+                0,
+                "deposit",
+                "{}",
+                HASH,
+                "btcpay",
+            );
+            imported(conn, "pay-in", "csv");
         }),
         ("classified", |conn| {
             strike_withdrawal(conn, "w1", BTC / 200, HASH, "importer");
@@ -474,7 +548,7 @@ fn inexact_or_self_reported_hashes_stay_a_disposal() {
         assert!(
             !held(&conn)
                 .iter()
-                .any(|h| h.1 == "exchange_transfer_ambiguous"),
+                .any(|h| h.1 == "exchange_lightning_hash_ambiguous"),
             "{case}: {:?}",
             held(&conn)
         );
@@ -497,6 +571,123 @@ fn a_self_reported_hash_links_with_an_adapter_hash() {
     phoenix_receipt(&conn, "ph-in", "w-ph", BTC / 200, HASH);
     run_journals(&conn);
     assert_eq!(decisions(&conn), linked("w1", "ph-in"));
+}
+
+/// The linked pair's journals, decisions and lineage ids never carry the
+/// payment hash: lineage reaches AI providers.
+#[test]
+fn no_journal_table_stores_the_payment_hash() {
+    let conn = book();
+    strike_withdrawal(&conn, "w1", BTC / 200, HASH, "importer");
+    phoenix_receipt(&conn, "ph-in", "w-ph", BTC / 200, HASH);
+    run_journals(&conn);
+    assert_eq!(decisions(&conn), linked("w1", "ph-in"));
+    let tables: Vec<String> = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'journal%'")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    for table in tables {
+        let mut stmt = conn.prepare(&format!("SELECT * FROM \"{table}\"")).unwrap();
+        let columns = stmt.column_count();
+        let mut rows = stmt.query([]).unwrap();
+        while let Some(row) = rows.next().unwrap() {
+            for i in 0..columns {
+                if let Ok(Some(text)) = row.get::<_, Option<String>>(i) {
+                    assert!(
+                        !text.contains(HASH),
+                        "{table} stores the payment hash: {text}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Through the real importers: a generic JSON file may label its hash
+/// `importer`, but only Phoenix's own CSV import makes its hash an
+/// adapter's, so two generic files never link and one links with Phoenix.
+#[test]
+fn a_generic_file_claiming_importer_is_self_reported() {
+    let scratch = Scratch::new("lightning-generic");
+    let generic = |conn: &Connection, wallet: &str, name: &str, record: serde_json::Value| {
+        let path = scratch.path().join(name);
+        std::fs::write(&path, json!([record]).to_string()).unwrap();
+        file_import(
+            conn,
+            wallet,
+            &path,
+            kassiber_wallets::file_import::Format::Json,
+        );
+    };
+    let withdrawal = json!({
+        "id": "strike:w1", "occurred_at": PAID, "confirmed_at": PAID,
+        "direction": "outbound", "asset": "BTC", "amount": "0.005", "fee": "0.000001",
+        "kind": "withdrawal", "fiat_currency": "EUR", "fiat_rate": "50000",
+        "payment_hash": HASH, "payment_hash_source": "importer", "raw_json": {},
+    });
+    let receipt = json!({
+        "id": "phoenix:in", "occurred_at": SETTLED, "confirmed_at": SETTLED,
+        "direction": "inbound", "asset": "BTC", "amount": "0.005", "fee": "0",
+        "kind": "lightning_received", "fiat_currency": "EUR", "fiat_rate": "50000",
+        "payment_hash": HASH, "payment_hash_source": "importer", "raw_json": {},
+    });
+    let hash_links = |conn: &Connection| -> i64 {
+        conn.query_row(
+            "SELECT COUNT(*) FROM journal_custody_decisions WHERE reason = 'exchange_lightning_hash'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    // Both sides generic: no link, the withdrawal stays a disposal.
+    let conn = book();
+    generic(&conn, "Strike", "w.json", withdrawal.clone());
+    generic(&conn, "Phoenix", "r.json", receipt);
+    run_journals(&conn);
+    assert_eq!(hash_links(&conn), 0);
+    // The receipt from Phoenix's own export: one self-reported side links.
+    let conn = book();
+    generic(&conn, "Strike", "w.json", withdrawal);
+    let csv = scratch.path().join("phoenix.csv");
+    std::fs::write(
+        &csv,
+        format!("date,id,type,amount_msat,mining_fee_sat,service_fee_msat,payment_hash\n{SETTLED},in,lightning_received,500000000,0,0,{HASH}\n"),
+    )
+    .unwrap();
+    file_import(
+        &conn,
+        "Phoenix",
+        &csv,
+        kassiber_wallets::file_import::Format::Phoenix,
+    );
+    run_journals(&conn);
+    assert_eq!(hash_links(&conn), 1);
+}
+
+fn file_import(
+    conn: &Connection,
+    wallet: &str,
+    path: &std::path::Path,
+    format: kassiber_wallets::file_import::Format,
+) {
+    kassiber_wallets::file_import::execute(
+        conn,
+        kassiber_wallets::file_import::Request {
+            profile_id: "p".into(),
+            wallet: wallet.into(),
+            file: path.to_string_lossy().into_owned(),
+            format,
+            mode: None,
+            companion: None,
+            timezone: None,
+            changed_rows: None,
+        },
+        None,
+    )
+    .unwrap();
 }
 
 /// The owner's observed wallet A claims a reverse swap's HTLC (bitcoinrpc
@@ -584,7 +775,9 @@ fn a_native_htlc_claim_outranks_an_amount_time_match() {
         "w-x",
         "strike:w1",
         false,
-        PAID,
+        // A minute before the LND payment, so with the reservation gone the
+        // amount-and-time pair would compile first and take the claim.
+        "2026-02-01T09:59:00Z",
         "outbound",
         claimed,
         100 * SAT,

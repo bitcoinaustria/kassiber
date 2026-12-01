@@ -308,7 +308,7 @@ stamped LND or Core Lightning records, so a Strike payout to Phoenix booked
 as a presumed disposal and the receipt as a new acquisition, and those
 journals passed freshness checks. This build links one exact payment by
 its settled payment hash (`exchange_lightning_hash`) and holds a hash naming
-more rows as `exchange_transfer_ambiguous` ([exchange Lightning
+more rows as `exchange_lightning_hash_ambiguous` ([exchange Lightning
 payments](custody-resolution.md#exchange-lightning-payments)).
 
 Opening a processed book runs the one-time `exchange-lightning-hash-v1`

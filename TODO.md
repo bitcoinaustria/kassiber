@@ -2279,14 +2279,19 @@ See [tax countries](docs/reference/tax-countries.md) and
   Lightning fundings (store the method to refuse those).
 
 - [ ] Follow-ups to [exchange Lightning payments](docs/reference/custody-resolution.md#exchange-lightning-payments)
-  (payment-hash links, 2026-12-01): describe `exchange_lightning_hash` in the
-  AI reference with a reviewed re-record of the sessions that pin it; Phoenix
-  outgoing payments link only once its importer stores the net amount (a
-  separate fix; earlier imports refresh on re-import); a generic ledger's
-  `Payment Hash Source` is free text, so a generic row claiming `importer`
-  reads as an adapter row (tag generic rows by their import format to
-  close it); Bull Bitcoin's self-custodial wallet and 21bitcoin carry no
-  hash the rule reads yet.
+  (payment-hash links, 2026-12-01): describe `exchange_lightning_hash` and
+  `exchange_lightning_hash_ambiguous` in the AI reference with a reviewed
+  re-record of the sessions that pin it; Phoenix outgoing payments link only
+  once its importer stores the net amount (#894; add a real-format Phoenix
+  send integration test, one transfer plus one payer fee, once both are
+  stacked); Kraken and Binance importers write no payment hash or
+  `normalized_network` today, and 21bitcoin none either; rows imported
+  before import batches were recorded read as self-reported; share one
+  constructor for the ambiguity and dependency hold payloads of the
+  amount-and-time and payment-hash rules (PR #888 R1-STD-05); the
+  `exchange-lightning-hash-v1` selection compares `lower(trim(...))` hashes,
+  which the raw `payment_hash` index cannot serve, and a book it does not
+  select runs it again on every open (R1-BUG-01).
 
 - [ ] Confirm the [Bisq](docs/exchanges/bisq.md) formats against a real
   Portfolio > History and Funds > Transactions export, then add Bisq Easy

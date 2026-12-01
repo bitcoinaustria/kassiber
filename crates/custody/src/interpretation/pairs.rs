@@ -248,6 +248,7 @@ pub(super) fn compile_with_proofs(
             &BTreeMap::new(),
             proofs,
             exchange_proofs,
+            &BTreeMap::new(),
         );
     }
     let endpoints: BTreeSet<_> = pairs
@@ -272,6 +273,7 @@ pub(super) fn compile_with_proofs(
         &scopes,
         proofs,
         exchange_proofs,
+        &exchange_lightning::imports(snapshot),
     )
 }
 pub(super) fn compile_with_scopes(
@@ -281,6 +283,7 @@ pub(super) fn compile_with_scopes(
     scopes: &BTreeMap<String, (String, String, String, String)>,
     proofs: &BTreeMap<(String, String), NativeTransitionProof>,
     exchange_proofs: &exchange::Proofs,
+    imports: &exchange_lightning::Imports,
 ) -> Result<Value, String> {
     let _span = crate::timing::span("interpretation.pairs");
     let fanout = exact_fanout(pairs, context, scopes)?;
@@ -351,8 +354,8 @@ pub(super) fn compile_with_scopes(
                 .is_some_and(|p| {
                     p.validates_for(exchange::ProofSource::AmountTime, pair, source, target)
                 });
-        let exact_lightning =
-            name == exchange_lightning::SOURCE && exchange_lightning::exact(pair, source, target);
+        let exact_lightning = name == exchange_lightning::SOURCE
+            && exchange_lightning::exact(pair, source, target, imports);
         let exact_native = recorded::exact_native(source, target);
         let exact_recorded = recorded::exact_recorded(pair, source, target);
         let exact_fanout = name == "recorded_fanout" && fanout.contains(&text(&pair["group_id"]));
@@ -741,6 +744,7 @@ mod tests {
             &wallets,
             &scopes,
             &proofs,
+            &BTreeMap::new(),
             &BTreeMap::new(),
         )
         .unwrap_or_else(|code| json!({"error_code":code}));

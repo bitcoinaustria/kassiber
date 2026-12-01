@@ -137,6 +137,9 @@ fn reason(reason: &str) -> Info {
         // A platform row without a txid that several owned rows match by
         // amount and time; pairing (or dismissing) the right one resolves it.
         "exchange_transfer_ambiguous" => info("needs_decision", &["pair_transfer"]),
+        // A platform row whose payment hash more than one other row names;
+        // pairing (or dismissing) the right one resolves it.
+        "exchange_lightning_hash_ambiguous" => info("needs_decision", &["pair_transfer"]),
         // A Bisq trade the importer could not shape; a custody review of
         // each named transaction resolves it.
         "bisq_trade_review_required" => info("needs_decision", &["pair_transfer"]),

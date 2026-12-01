@@ -215,6 +215,10 @@ const WALLET_KINDS: &[&str] = &[
     "bullbitcoin",
     "coinfinity",
     "21bitcoin",
+    "bitcoinde",
+    "bitfinex",
+    "bitstamp",
+    "bitvavo",
     "pocketbitcoin",
     "strike",
     "ledgerlive",
@@ -1144,6 +1148,23 @@ const OWNED_MATCH: Schema = &[
     ("branch_label", F::Text),
 ];
 
+/// The payment hash provenance custody reads: the file import formats
+/// (`kassiber_wallets::file_import::Format`) and the BTCPay sync. Any other
+/// format reads as a generic import, so it projects as a label.
+const HASH_PROVENANCE_SOURCES: &[&str] = &[
+    "bullbitcoin_wallet_csv",
+    "phoenix_csv",
+    "river_csv",
+    "strike_csv",
+    "btcpay_sync",
+    "generic_ledger",
+    "csv",
+    "json",
+];
+const PAYMENT_HASH_PROVENANCE: Schema = &[
+    ("transaction_id", F::Row),
+    ("source", F::Enum(HASH_PROVENANCE_SOURCES)),
+];
 const BARK_SYNC_PROVENANCE: Schema = &[
     ("transaction_id", F::Row),
     ("observed_hash", F::Digest),
@@ -1164,6 +1185,7 @@ pub const SECTIONS: &[(&str, Schema)] = &[
     ("loan_legs", LOAN_LEG),
     ("evidence_snapshots", EVIDENCE_SNAPSHOT),
     ("bark_sync_provenance", BARK_SYNC_PROVENANCE),
+    ("payment_hash_provenance", PAYMENT_HASH_PROVENANCE),
     ("migration_issues", MIGRATION_ISSUE),
     ("import_duplicate_quarantines", QUARANTINE),
     ("reset_hold_quarantines", QUARANTINE),
@@ -1244,8 +1266,12 @@ pub const ENGINE_CONSTANTS: &[(&str, &[&str], &[&str], &str)] = &[
         "custody/src/interpretation/recorded.rs"),
     ("transactions", &["payment_hash_source"], &["chain_script_unique_outpoint", "chain_script", "boltz", "boltz-regtest", "bullbitcoin", "generic_ledger", "importer", "importer_backfill"],
         "custody/src/interpretation/matcher.rs"),
-    ("transactions", &["payment_hash_source"], &["importer", "generic_ledger", "importer_backfill", "btcpay", "btcpay_bark"],
+    ("transactions", &["payment_hash_source"], &["importer", "btcpay", "btcpay_bark"],
         "custody/src/interpretation/exchange_lightning.rs"),
+    ("payment_hash_provenance", &["source"], &["bullbitcoin_wallet_csv", "phoenix_csv", "river_csv", "strike_csv", "btcpay_sync"],
+        "custody/src/interpretation/exchange_lightning.rs"),
+    ("transactions", &["wallet_kind"], &["21bitcoin", "binance", "bitcoinde", "bitfinex", "bitpanda", "bitstamp", "bitvavo", "bullbitcoin", "coinbase", "coinfinity", "kraken", "pocketbitcoin", "river", "strike"],
+        "custody/src/interpretation/amount_time.rs"),
     ("transactions", &["kind"], &["lnd_invoice", "lnd_pay", "cln_invoice", "cln_pay", "ln_invoice", "ln_pay"],
         "custody/src/interpretation/recorded.rs"),
     ("transactions", &["kind"], &["samourai_deposit", "samourai_tx0", "samourai_premix", "samourai_postmix", "samourai_badbank", "whirlpool_tx0", "whirlpool_mix", "premix", "postmix", "badbank", "coinjoin"],

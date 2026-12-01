@@ -14,11 +14,12 @@
 //! routing or platform fee apart. The pair books only when the hash names
 //! exactly those two rows among the active rows; one platform row with
 //! several owned counterparts (or one counterpart with several platform rows)
-//! holds them all. A hash a generic import reports for itself counts on one
-//! side only; two such rows never link. Rows the owner decided, rows another
-//! rule pairs or holds, and rows with an on-chain scope never match.
+//! holds them all. A hash counts as an adapter's only from provenance a file
+//! cannot carry (`origin`); any other hash counts on one side only, and two
+//! such rows never link. Rows the owner decided, rows another rule pairs or
+//! holds, and rows with an on-chain scope never match.
 use super::{
-    amount_time::{self, AMBIGUOUS, DEPENDENT},
+    amount_time::{self, DEPENDENT},
     anchor,
     claims::principal,
     holds::{invalid_transfer_identity, Ids},
@@ -35,26 +36,77 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const SOURCE: &str = "exchange_lightning_hash";
+/// The hold of a platform row whose payment hash several rows name.
+pub(super) const AMBIGUOUS_HASH: &str = "exchange_lightning_hash_ambiguous";
+/// File import formats whose importer writes the `importer` hash source.
+const IMPORTER_FORMATS: [&str; 4] = [
+    "bullbitcoin_wallet_csv",
+    "phoenix_csv",
+    "river_csv",
+    "strike_csv",
+];
+
+/// A BTCPay-synced wallet's row no file import created.
+const BTCPAY_SYNC: &str = "btcpay_sync";
 
 /// Where a row's payment hash came from.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Origin {
     /// Written by one of Kassiber's own platform or wallet adapters.
     Adapter,
-    /// Reported by a generic import for itself.
+    /// Anything else: a generic file's own text, or no provable writer.
     SelfReported,
+}
+
+/// Where each row naming a payment hash came from (the loader's
+/// `payment_hash_provenance`): the formats of the file imports that created
+/// it, or `btcpay_sync`, by row id.
+pub(super) type Imports = BTreeMap<String, BTreeSet<String>>;
+
+pub(super) fn imports(snapshot: &Snapshot) -> Imports {
+    let mut imports = Imports::new();
+    for record in snapshot.payment_hash_provenance.iter().flatten() {
+        if let (Some(id), Some(source)) = (record.get("transaction_id"), record.get("source")) {
+            imports
+                .entry(text(id))
+                .or_default()
+                .insert(text(source).py_strip().py_lower());
+        }
+    }
+    imports
 }
 
 fn hash_source<R: Fields + ?Sized>(row: &R) -> String {
     text(row.at("payment_hash_source")).py_strip().py_lower()
 }
 
-/// The origin of a hash a file importer wrote, or a generic import reported.
-fn imported(source: &str) -> Option<Origin> {
-    match source {
-        "importer" => Some(Origin::Adapter),
-        "generic_ledger" | "importer_backfill" => Some(Origin::SelfReported),
-        _ => None,
+/// Where the row's hash came from. The `payment_hash_source` text alone is
+/// never authority: a generic ledger or JSON file may write any label. An
+/// `importer` hash counts only from a platform or wallet importer's own file
+/// format; a `btcpay` or `btcpay_bark` hash only from the BTCPay sync (a
+/// synced wallet's row no file import created); a stamped LND or Core
+/// Lightning record carries provenance no file import keeps.
+fn origin<R: Row + ?Sized>(row: &R, imports: &Imports) -> Origin {
+    if recorded::lightning_row(row) {
+        return Origin::Adapter;
+    }
+    let sources = imports.get(&anchor(row));
+    let only = |allowed: &[&str]| {
+        sources.is_some_and(|sources| {
+            sources
+                .iter()
+                .all(|source| allowed.contains(&source.as_str()))
+        })
+    };
+    let adapter = match hash_source(row).as_str() {
+        "importer" => only(&IMPORTER_FORMATS),
+        "btcpay" | "btcpay_bark" => only(&[BTCPAY_SYNC]),
+        _ => false,
+    };
+    if adapter {
+        Origin::Adapter
+    } else {
+        Origin::SelfReported
     }
 }
 
@@ -67,29 +119,22 @@ fn linkable<R: Row + ?Sized>(row: &R) -> bool {
 }
 
 /// A platform movement row naming a settled payment hash.
-fn platform<R: Row + ?Sized>(row: &R) -> Option<Origin> {
-    if !amount_time::platform_kind(row)
-        || !amount_time::MOVEMENT_KINDS
+fn platform<R: Row + ?Sized>(row: &R, imports: &Imports) -> Option<Origin> {
+    (amount_time::platform_kind(row)
+        && amount_time::MOVEMENT_KINDS
             .contains(&text(row.at("kind")).py_strip().py_lower().as_str())
-        || !linkable(row)
-    {
-        return None;
-    }
-    imported(&hash_source(row))
+        && linkable(row))
+    .then(|| origin(row, imports))
 }
 
-/// A row of one of the owner's Lightning wallets naming a payment hash.
-fn wallet<R: Row + ?Sized>(row: &R) -> Option<Origin> {
+/// A row of one of the owner's Lightning wallets naming a payment hash: a
+/// row of a Lightning wallet kind, or a row the BTCPay sync or a node
+/// adapter provably wrote.
+fn wallet<R: Row + ?Sized>(row: &R, imports: &Imports) -> Option<Origin> {
     if amount_time::platform_kind(row) || !linkable(row) {
         return None;
     }
-    if recorded::lightning_row(row) {
-        return Some(Origin::Adapter);
-    }
-    let source = hash_source(row);
-    if matches!(source.as_str(), "btcpay" | "btcpay_bark") {
-        return Some(Origin::Adapter);
-    }
+    let origin = origin(row, imports);
     let kind = text(row.at("wallet_kind"))
         .py_strip()
         .py_lower()
@@ -98,9 +143,7 @@ fn wallet<R: Row + ?Sized>(row: &R) -> Option<Origin> {
         "core-ln" | "core-lightning" => "coreln",
         kind => kind,
     };
-    evidence::lightning(kind)
-        .then(|| imported(&source))
-        .flatten()
+    (evidence::lightning(kind) || origin == Origin::Adapter).then_some(origin)
 }
 
 /// A side's own observation: BTC, graphless, a positive principal.
@@ -134,27 +177,29 @@ fn matched(platform: &Value, wallet: &Value) -> bool {
         && principal(platform) == principal(wallet)
 }
 
-fn pair_id(platform: &str, hash: &str) -> String {
-    format!("exchange-lightning:{platform}:{hash}")
+/// The pair id: the two rows, never the payment hash, which journals,
+/// lineage and AI projections would otherwise carry.
+fn pair_id(platform: &str, wallet: &str) -> String {
+    format!("exchange-lightning:{platform}:{wallet}")
 }
 
-/// The pair compiler's recheck of a linked pair: both rows' own facts, the
-/// one hash they share, and the pair id naming the platform row and hash.
-pub(super) fn exact(pair: &Value, source: &Value, target: &Value) -> bool {
+/// The pair compiler's recheck of a linked pair: both rows' own facts and
+/// hash provenance, the one hash they share, and the pair id naming them.
+pub(super) fn exact(pair: &Value, source: &Value, target: &Value, imports: &Imports) -> bool {
     let (out, incoming) = (&pair["out"], &pair["in"]);
-    let (platform_row, wallet_row, platform_obs, wallet_obs) = if platform(out).is_some() {
+    let (platform_row, wallet_row, platform_obs, wallet_obs) = if platform(out, imports).is_some() {
         (out, incoming, source, target)
     } else {
         (incoming, out, target, source)
     };
-    let (Some(a), Some(b)) = (platform(platform_row), wallet(wallet_row)) else {
+    let (Some(a), Some(b)) = (platform(platform_row, imports), wallet(wallet_row, imports)) else {
         return false;
     };
     let hash = recorded::canonical_hash(platform_row.at("payment_hash"));
     hash.is_some()
         && hash == recorded::canonical_hash(wallet_row.at("payment_hash"))
         && (a, b) != (Origin::SelfReported, Origin::SelfReported)
-        && pair["pair_id"] == pair_id(&anchor(platform_row), hash.as_deref().unwrap_or_default())
+        && pair["pair_id"] == pair_id(&anchor(platform_row), &anchor(wallet_row))
         && matched(platform_obs, wallet_obs)
 }
 
@@ -198,17 +243,18 @@ pub(super) fn link(
                 .push(i);
         }
     }
+    let imports = imports(snapshot);
     let mut linked = Linked::default();
-    for ((hash, _), members) in groups {
+    for members in groups.into_values() {
         if members.len() < 2 {
             continue;
         }
         let free = |i: &usize| !taken.contains(&anchor(&rows[*i]));
-        let sides = |side: fn(&Record) -> Option<Origin>| {
+        let sides = |side: fn(&Record, &Imports) -> Option<Origin>| {
             members
                 .iter()
                 .filter(|i| free(i))
-                .filter_map(|i| Some((*i, side(&rows[*i])?)))
+                .filter_map(|i| Some((*i, side(&rows[*i], &imports)?)))
                 .collect::<Vec<_>>()
         };
         let platforms = sides(platform::<Record>);
@@ -244,7 +290,7 @@ pub(super) fn link(
                     "out": out_row.json(),
                     "in": in_row.json(),
                     "source": SOURCE,
-                    "pair_id": pair_id(&anchor(&rows[*p]), &hash),
+                    "pair_id": pair_id(&anchor(&rows[*p]), &anchor(&rows[*w])),
                 }));
             }
             // The hash names more rows than one payment between the platform
@@ -263,7 +309,7 @@ pub(super) fn link(
                     linked.quarantines.push(pairs::quarantine(
                         &row.json(),
                         &id,
-                        AMBIGUOUS,
+                        AMBIGUOUS_HASH,
                         &json!({
                             "direction": if withdrawal { "withdrawal" } else { "deposit" },
                             "matched_by": "payment_hash",
@@ -282,7 +328,7 @@ pub(super) fn link(
                         DEPENDENT,
                         &json!({
                             "blocked_by_transaction_ids": ids,
-                            "blocked_by_reason": AMBIGUOUS,
+                            "blocked_by_reason": AMBIGUOUS_HASH,
                             "required_for": "complete_transfer_component",
                         }),
                     )?);
