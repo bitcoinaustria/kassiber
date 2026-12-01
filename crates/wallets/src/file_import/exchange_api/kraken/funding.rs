@@ -198,7 +198,7 @@ fn bitcoin(entry: &Py, inbound: bool) -> Option<(String, Entry)> {
         return None;
     }
     let refid = lossy(&str_or_none(at(entry, "refid"))?);
-    let method = folded("method")?;
+    let method = folded("method").unwrap_or_default();
     let network = folded("network");
     // Lightning shares the list as `Bitcoin Lightning` (network
     // `Lightning`): never a chain transaction, settled or not.
