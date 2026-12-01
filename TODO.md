@@ -837,10 +837,11 @@ projections stay Python. Progress and remaining work for this slice:
   `_exchange_evidence_match_by_economics`) with typed fields where no stored
   identity moves; name the Binance Transaction History import in the
   assistant's `wallets-backends` reference.
-- [ ] Map Binance's `network: "BTC"` rail on stored rows in
-  `network::guard_history` as `guard_import` does on import, so a wallet
-  update (an `asset_scope` change) is not refused by its own Binance API rows
-  (on main before the exchange contract).
+- [ ] Read Binance's funding export (Deposit/Withdraw history: `Network`,
+  `Amount`, `Fee`, `Address`, `TXID`) beside the Transaction History CSV, so
+  a statement deposit or withdrawal with a plain remark gets its rail,
+  principal and fee instead of being read as an on-chain movement
+  ([imports](docs/reference/imports.md#binance-transaction-history-csv)).
 - [ ] Exchange error display: a very short request credential (a one- to
   three-character proxy password) is withheld wherever it occurs, Kassiber's
   own message text included, which garbles the error; consider refusing such

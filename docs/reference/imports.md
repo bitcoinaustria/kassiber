@@ -2426,20 +2426,42 @@ without BTC is counted per coin in `assets.unread`. The deposit and withdrawal
 reads name BTC, so other coins' transfers are not requested.
 
 Binance deposit and withdraw history rows name the coin's transfer rail in
-`network`. On a BTC row in a Binance wallet, `"BTC"` (exact case) is Bitcoin on
-chain and counts as mainnet evidence, since Binance runs on mainnet only: it
-imports into a mainnet or unbound book and is refused in a test, signet or
-regtest book. Any other rail, such as `LIGHTNING` or a token network like
-`BSC`, is refused as a contradicting network rather than guessed, and refuses
-the whole batch. The stored raw row keeps Binance's own value. For custody
-(2026-11-30), such a row with a 64-hex `txId` is Bitcoin on chain in that
+`network` (exact case). On a BTC row in a Binance wallet:
+
+- `"BTC"`, and `"SEGWITBTC"` (Binance's former native-segwit rail), is
+  Bitcoin on chain;
+- `"LIGHTNING"` is bitcoin off chain: the row imports marked
+  `"normalized_network": "lightning"` and never links to an on-chain
+  receipt (2026-12-01);
+- any other rail (a token network such as `BSC` or `ETH`, where BTC is a
+  token of that chain) is not bitcoin: the row is left out, counted per
+  network in `assets.next_step` (the BTC still left or entered the account,
+  so record it yourself and compare `provider_balance`), and the other rows
+  import (2026-12-01; earlier builds refused the whole sync).
+
+Every bitcoin rail counts as mainnet evidence, since Binance runs on mainnet
+only: such a row imports into a mainnet or unbound book and is refused in a
+test, signet or regtest book; a wallet update rechecks stored rows the same
+way. The stored raw row keeps Binance's own value. For custody (2026-11-30),
+an on-chain row with a 64-hex `txId` is Bitcoin on chain in that
 transaction, so a withdrawal or deposit that is exactly the owned outputs
 links to the owner's wallet ([exchange withdrawals](custody-resolution.md#exchange-withdrawals-that-name-their-txid));
 a transfer between Binance accounts (`transferType` 1, whose `txId` reads
-"Off-chain transfer ...") never does. Every row on the `BTC` rail books on
-mainnet, so a row without a txid is no longer held for its network: it
-[links by amount and time](custody-resolution.md#exchange-movements-without-a-txid)
+"Off-chain transfer ...") never does. Every row on a bitcoin rail books on
+mainnet, so an on-chain row without a txid is no longer held for its
+network: it [links by amount and time](custody-resolution.md#exchange-movements-without-a-txid)
 or books as a presumed disposal or acquisition.
+
+A deposit or withdrawal is stored under Binance's own movement `id`, as
+rotki reads it, and an on-chain one also names its txid as `raw_json.txid`
+(2026-12-01): two movements Binance paid out (or credited) in one
+transaction are two rows. Earlier builds stored a movement under its `txId`,
+so two equal movements of one transaction became one row. A sync keeps a
+row stored that way under its txid when its raw row holds the same movement
+`id` (checked inside the sync's write), learning `raw_json.txid` unless a
+custody review anchors it, and stores the other movement of the
+transaction, which the book never held, under its own id. A row without an
+`id` keeps its `txId` identity.
 
 ### Binance Transaction History CSV
 
@@ -2465,7 +2487,7 @@ wallet; it is counted in `assets.skipped`.
 | Operations | Imported as |
 | --- | --- |
 | `Buy`, `Sell`, `Transaction Buy/Spend/Revenue/Sold/Related`, `Binance Convert`, `Large OTC trading`, `Small Assets Exchange BNB`, with `Fee`/`Transaction Fee` rows | one trade per second and account (several fills of one side of one pair summed): against fiat a buy valued at the fiat spent plus a fiat fee, or a sale valued at the fiat received net of it; between two coins two `swap` legs sharing a `swap_ref`; a fee in the received coin is netted from what arrived; a fee in a third coin is its own fee-only row where the scope keeps that coin and counted in `assets.skipped` where not. The scope filters a trade by the coins it trades, never by its fee: a BTC trade that pays its fee in BNB imports in the `bitcoin` scope with the BNB counted, and another coin's trade that pays its fee in BTC books only that BTC fee-only row there, the same row the `crypto` scope books next to the trade |
-| `Deposit`, `Withdraw` | wallet movements (a withdrawal's change is what left the account) |
+| `Deposit`, `Withdraw` | wallet movements (a withdrawal's change is what left the account); a BTC row's `Remark` marks it, below |
 | Simple Earn, savings, staking, Launchpool, airdrop, distribution, referral and cashback credits | `income` (`Super BNB Mining`, `Pool Distribution`: `mining`), unpriced |
 | moves between Binance wallets and into or out of Earn, savings and staking | skipped when each debit has a credit of the same user, coin, second and amount in the export (the coin stays the user's); a side without its match refuses by name |
 | `Fiat Deposit`, `Fiat Withdraw` | skipped: fiat is not a holding |
@@ -2486,6 +2508,29 @@ API or holds rows of another Binance source (an API sync, also one run with
 an explicit `--backend` that left the wallet's configuration empty, or a
 supplemental CSV), and an API sync in a wallet that holds the export's rows.
 The check reads the wallet's stored rows inside the import's write.
+
+The export has no rail, fee or address column, only a free `Remark`. A BTC
+`Deposit` or `Withdraw` takes the shared row markers custody reads from its
+remark (2026-12-01):
+
+- a withdrawal remarked "Withdraw fee is included" (Binance's wording, any
+  case; rotki's and BittyTax's fixtures use it) debited the gross amount
+  with no fee row: `"_kassiber_fee_included": true`, the amount stored as
+  the gross debit and the fee as 0, for custody to take the fee from the
+  receipt it matches;
+- a remark naming Lightning (`"normalized_network": "lightning"`), a move
+  inside Binance ("Internal transfer", "Off-chain transfer", "Binance Pay":
+  `"internal"`), or a token standard (BEP20 or BSC: `"bsc"`, BEP2: `"bnb"`,
+  ERC20: `"eth"`) moved no bitcoin on chain and never links to an on-chain
+  receipt.
+
+A row with a plain remark stays unmarked and is read as an on-chain
+movement: the statement cannot tell a Lightning, token or internal payment
+whose remark names none of these from one on chain, so such a row can
+still link to an unrelated on-chain receipt of exactly its amount and time.
+Binance's funding export (with `Network` and `TXID`) is not read yet.
+Importing the export again marks the rows an earlier build stored without
+the markers, unless a custody review anchors them.
 
 Supplemental Binance CSV import currently supports:
 

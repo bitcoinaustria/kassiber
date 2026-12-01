@@ -183,7 +183,7 @@ deletes the dismissal (`ui.transfers.dismissals.delete`) and recalculates.
 | Bitcoin.de API and statement CSV | 64-hex payout or deposit reference, lowercased into `raw_json.txid` | The payout booking is what leaves on chain; the network-fee booking next to it becomes the fee ([Bitcoin.de](bitcoinde.md#mapping)). |
 | BTCPay Bark (`BTC-ARK`) | `transactionHash` (`send-onchain`, `offboard`, `onchain-send` principal rows only; never `ark-receive` VTXOs) | Principal (`-amount - fee`) is what leaves on chain; `fee` is the Ark server and miner fee on top. |
 | Kraken API | `WithdrawStatus`/`DepositStatus` `txid` by the ledger row's `refid`, lowercased into `raw_json.txid` (2026-11-30) | The ledger row's `amount` with its `fee` apart, as rotki's importer reads it. The txid comes from the one settled on-chain entry with the row's `refid` listed by the endpoint of the row's direction; its amounts are not compared, so a row that is not exactly the owned outputs keeps the hold. A row whose status is missing or older than Kraken lists has no txid and is not matched ([Kraken API](imports.md#kraken-api)). |
-| Binance API | `txId` (rail `network` `"BTC"`, `transferType` not 1; 2026-11-30) | `amount` with `transactionFee` apart. Binance does not document whether `amount` is net of the fee; rotki's importer reads it the same way (amount moved, fee apart), and a gross row does not equal the owned outputs and keeps the hold. Every row on the `BTC` rail books on mainnet; transfers between Binance accounts (`transferType` other than 0, or a `txId` "Off-chain transfer ...") never get a chain identity, whatever their `network` (absent, `main`) or id says, and a row without a txid [links by amount and time](#exchange-movements-without-a-txid) ([Binance API](imports.md#binance-api-and-supplemental-csv)). |
+| Binance API | `txId`, also stored as `raw_json.txid` beside Binance's movement id since 2026-12-01 (rail `network` `"BTC"` or `"SEGWITBTC"`, `transferType` not 1; 2026-11-30) | `amount` with `transactionFee` apart. Binance does not document whether `amount` is net of the fee; rotki's importer reads it the same way (amount moved, fee apart), and a gross row does not equal the owned outputs and keeps the hold. Every row on a bitcoin rail (`BTC`, `SEGWITBTC`, `LIGHTNING`) books on mainnet, a `LIGHTNING` row never with a chain identity; transfers between Binance accounts (`transferType` other than 0, or a `txId` "Off-chain transfer ...") never get a chain identity, whatever their `network` (absent, `main`) or id says, and a row without a txid [links by amount and time](#exchange-movements-without-a-txid) ([Binance API](imports.md#binance-api-and-supplemental-csv)). |
 | Coinbase API | `network.hash` (sends only) | Not matched: the raw `network` object keeps the row unscoped. Coinbase's own example shows a send's `amount` including `network.transaction_fee`, which the importer does not import; booking it exactly would change stored Coinbase rows, and the sync's legacy keys expired in February 2025. Deposits carry no hash. |
 | Bitpanda API, Bitvavo API and CSV | none | The ledger exports carry no txid. |
 | 21bitcoin, Pocket Bitcoin | none | Provider references only. |
@@ -257,7 +257,9 @@ candidate pair when all of these hold:
   hash, Strike `_strike_lightning`, Lightning rail or invoice in its raw
   fields or description, `chain` or `normalized_network` other than
   `bitcoin`, Bitstamp sub-account or inter-account transfer (types 14 and
-  35), Binance `transferType` other than 0 or a rail other than `BTC`, or
+  35), Binance `transferType` other than 0 or a rail other than `BTC` or
+  `SEGWITBTC`, a Binance statement row whose remark names an off-chain rail
+  ([imports](imports.md#binance-transaction-history-csv)), or
   Coinbase move other than a send or receive or to an email address.
   Kraken's ledger does not store whether a funding was Lightning, so its
   rows without a txid can still match;
