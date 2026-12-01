@@ -109,7 +109,8 @@ fn boolean(v: &Value) -> Result<Value> {
         )),
     }
 }
-/// Maximum simultaneous wallet fetches per sync and largest per-host override.
+/// Shared bound for backend config validation and the wallet fetch scheduler:
+/// simultaneous wallets per sync and the largest per-host override.
 pub const MAX_PARALLEL_WALLETS: usize = 6;
 fn parallel_wallets(v: &Value) -> Result<Value> {
     let parsed = match v {

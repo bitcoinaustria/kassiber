@@ -1697,7 +1697,7 @@ fn sync_service_parallel_wallets_limit_holds_across_backend_aliases_of_one_host(
     use sha2::{Digest, Sha256};
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex};
+    use std::sync::{Arc, Condvar, Mutex};
 
     let plan = crate::descriptors::load(&json!({
         "chain": "bitcoin",
@@ -1723,7 +1723,13 @@ fn sync_service_parallel_wallets_limit_holds_across_backend_aliases_of_one_host(
             (hash, idx)
         })
         .collect();
-    let active = Arc::new(Mutex::new(HashMap::<usize, usize>::new()));
+    #[derive(Default)]
+    struct Activity {
+        requests: HashMap<usize, usize>,
+        hold_first_until_failure: bool,
+    }
+
+    let active = Arc::new((Mutex::new(Activity::default()), Condvar::new()));
     let peak_wallets = Arc::new(AtomicUsize::new(0));
     let (busy, peak) = (active.clone(), peak_wallets.clone());
     let server = FakeService::start_keep_alive(move |request| {
@@ -1732,9 +1738,23 @@ fn sync_service_parallel_wallets_limit_holds_across_backend_aliases_of_one_host(
             .strip_prefix("/scripthash/")
             .and_then(|rest| wallet_of.get(rest.split('/').next().unwrap()).copied());
         if let Some(wallet) = wallet {
-            let mut busy = busy.lock().unwrap();
-            *busy.entry(wallet).or_default() += 1;
-            peak.fetch_max(busy.len(), Ordering::SeqCst);
+            let (activity, changed) = &*busy;
+            let mut running = activity.lock().unwrap();
+            *running.requests.entry(wallet).or_default() += 1;
+            peak.fetch_max(running.requests.len(), Ordering::SeqCst);
+            // In the two-wallet case W2 can receive its stats as soon as W1
+            // is in flight. Keep W1's request open until W2 reports failure.
+            if running.hold_first_until_failure && wallet < 2 {
+                changed.notify_all();
+                drop(
+                    changed
+                        .wait_timeout_while(running, Duration::from_secs(5), |state| {
+                            state.hold_first_until_failure
+                                && (wallet == 0 || !state.requests.contains_key(&0))
+                        })
+                        .unwrap(),
+                );
+            }
         }
         std::thread::sleep(Duration::from_millis(20));
         let reply = if path == "/blocks/tip/hash" {
@@ -1757,22 +1777,22 @@ fn sync_service_parallel_wallets_limit_holds_across_backend_aliases_of_one_host(
             Reply::json(200, "{}")
         };
         if let Some(wallet) = wallet {
-            let mut busy = busy.lock().unwrap();
-            let count = busy.get_mut(&wallet).unwrap();
+            let mut running = busy.0.lock().unwrap();
+            let count = running.requests.get_mut(&wallet).unwrap();
             *count -= 1;
             if *count == 0 {
-                busy.remove(&wallet);
+                running.requests.remove(&wallet);
             }
         }
         reply
     })
     .unwrap();
     let url = format!("http://127.0.0.1:{}", server.port());
-    let backend_of = move |name: &str| {
+    let backend_of = move |name: &str, limit: usize| {
         let mut backend = json!({"name": name, "kind": "esplora", "chain": "bitcoin",
             "network": "main", "url": url, "batch_size": 4, "timeout": 5});
         if name == "fixture" {
-            backend["parallel_wallets"] = json!(1);
+            backend["parallel_wallets"] = json!(limit);
         }
         Ok(backend)
     };
@@ -1810,7 +1830,7 @@ fn sync_service_parallel_wallets_limit_holds_across_backend_aliases_of_one_host(
         force_full: false,
         version: "test",
     };
-    let action = Sync::new(&conn, &req, |_, name| backend_of(name)).unwrap();
+    let action = Sync::new(&conn, &req, |_, name| backend_of(name, 1)).unwrap();
     let consent = SyncConsent::explicit_trigger(&action);
     let results = action
         .run(
@@ -1821,7 +1841,7 @@ fn sync_service_parallel_wallets_limit_holds_across_backend_aliases_of_one_host(
             deadline(),
             1_700_010_000,
             &mut fixed(&case),
-            |_, name| backend_of(name),
+            |_, name| backend_of(name, 1),
             None,
         )
         .unwrap();
@@ -1843,9 +1863,9 @@ fn sync_service_parallel_wallets_limit_holds_across_backend_aliases_of_one_host(
     assert!(!path.exists());
     let config =
         kassiber_setup::backends::Config::load_with_env(&path, &Default::default()).unwrap();
-    // W2 occupies the second wave. Its observer can fail while earlier and
-    // later wallets still publish their own results.
-    for fail_second in [false, true] {
+    // Fail W2 once in its own wave and once while W1 is still fetching.
+    for (limit, fail_second) in [(1, false), (1, true), (2, true)] {
+        active.0.lock().unwrap().hold_first_until_failure = limit == 2;
         let mut injected = false;
         let mut conn = wallet_book();
         let request = planning::Request {
@@ -1857,8 +1877,8 @@ fn sync_service_parallel_wallets_limit_holds_across_backend_aliases_of_one_host(
             auto_pair: false,
             wallets_sync: true,
         };
-        let plan =
-            planning::Plan::new(&conn, &request, "test", |_, name| backend_of(name)).unwrap();
+        let plan = planning::Plan::new(&conn, &request, "test", |_, name| backend_of(name, limit))
+            .unwrap();
         let proof = native::Consent::explicit_trigger(&plan);
         peak_wallets.store(0, Ordering::SeqCst);
         plan.execute_native(
@@ -1875,6 +1895,15 @@ fn sync_service_parallel_wallets_limit_holds_across_backend_aliases_of_one_host(
                     && get(event, "wallet") == Some(&s("W2"))
                     && get(event, "targets_checked").is_some()
                 {
+                    if limit == 2 {
+                        let mut running = active.0.lock().unwrap();
+                        assert!(
+                            running.requests.contains_key(&0),
+                            "W1 must still be fetching"
+                        );
+                        running.hold_first_until_failure = false;
+                        active.1.notify_all();
+                    }
                     injected = true;
                     return Err(AppError::new("progress_failure", "W2 progress failed"));
                 }
@@ -1887,33 +1916,33 @@ fn sync_service_parallel_wallets_limit_holds_across_backend_aliases_of_one_host(
             1_700_010_180,
             "test",
             &config,
-            |_, name| backend_of(name),
+            |_, name| backend_of(name, limit),
             None,
         )
         .unwrap();
         assert_eq!(injected, fail_second);
         let mut query = conn
             .prepare(
-                "SELECT source_key, status FROM freshness_jobs
+                "SELECT source_key, status, json_extract(error_json, '$.code') FROM freshness_jobs
                       WHERE job_type='onchain_wallet_history' ORDER BY source_key",
             )
             .unwrap();
-        let outcomes: Vec<(String, String)> = query
-            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        let outcomes: Vec<(String, String, Option<String>)> = query
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
             .unwrap()
             .collect::<std::result::Result<_, _>>()
             .unwrap();
         let expected: Vec<_> = (1..=4)
             .map(|id| {
-                let status = if id == 2 && fail_second {
-                    "error"
+                let (status, error) = if id == 2 && fail_second {
+                    ("error", Some("progress_failure".to_owned()))
                 } else {
-                    "done"
+                    ("done", None)
                 };
-                (format!("onchain_wallet:w{id}"), status.to_owned())
+                (format!("onchain_wallet:w{id}"), status.to_owned(), error)
             })
             .collect();
         assert_eq!(outcomes, expected);
-        assert_eq!(peak_wallets.load(Ordering::SeqCst), 1);
+        assert_eq!(peak_wallets.load(Ordering::SeqCst), limit);
     }
 }

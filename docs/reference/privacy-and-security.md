@@ -148,8 +148,9 @@ HTTP request or Electrum batch, including active-book prefetch. Network workers
 wait for that check on the thread owning the book's SQLite connection.
 Each multi-wallet sync limits simultaneous wallet fetches per configured host.
 The public defaults are one Electrum wallet and two Esplora wallets. See
-[parallel wallet syncs](backends.md#parallel-wallet-syncs) for overrides and scope. The transport reads the live
-offline preference before sending a request, including on pooled HTTP sockets.
+[parallel wallet syncs](backends.md#parallel-wallet-syncs) for overrides and scope.
+The transport reads the live offline preference before sending a request,
+including on pooled HTTP sockets.
 HTTP retry backoff with an active cancellation check sleeps in at most 100 ms
 slices and rechecks between slices; it keeps the same retry and total-wait caps.
 Native BDK/LWK Electrum observers check before opening connections, between
