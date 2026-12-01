@@ -208,7 +208,7 @@ const TX_KINDS: &[&str] = &[
     "exchange_buy",
     "customer_payment",
 ];
-const WALLET_KINDS: &[&str] = &[
+pub const WALLET_KINDS: &[&str] = &[
     "descriptor",
     "xpub",
     "address",
@@ -241,6 +241,12 @@ const WALLET_KINDS: &[&str] = &[
     "lightning",
     "samourai-whirlpool",
     "whirlpool",
+    // The custodial platforms custody's exchange links know
+    // (`kassiber_custody::interpretation::platforms::KINDS`).
+    "bitcoinde",
+    "bitfinex",
+    "bitstamp",
+    "bitvavo",
 ];
 const EXTERNAL_ID_KINDS: &[&str] = &[
     "txid",
