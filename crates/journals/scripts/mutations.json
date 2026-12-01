@@ -5772,15 +5772,5 @@
       "upgrade_invalidates_a_processed_book_with_platform_rows_until_rebuilt"
     ],
     "rule": "A book an earlier build rebuilt for amount-and-time links rebuilds once more for the hardened links."
-  },
-  {
-    "id": "exchange-amount-time-split-placeholder",
-    "file": "crates/custody/src/interpretation/amount_time.rs",
-    "find": "        if let Some(scope) = scope.filter(|_| !placeholder()) {\n",
-    "replace": "        if let Some(scope) = scope.filter(|_| placeholder() || true) {\n",
-    "expect_failing": [
-      "a_withdrawal_split_across_two_wallets_books_both_legs"
-    ],
-    "rule": "A zero-value placeholder receipt of the transaction does not compete with the split's receipts."
   }
 ]

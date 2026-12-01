@@ -2294,7 +2294,12 @@ See [tax countries](docs/reference/tax-countries.md) and
   split across CLI, daemon, desktop and AI projections (R1-STD-04); name
   the (row, observation) receipt pair instead of a tuple (R1-STD-05); verify
   the Binance statement importer's `_kassiber_fee_included` rows end to end
-  once that branch lands (R1-SPEC-04).
+  once that branch lands (R1-SPEC-04); a third wallet's zero-value row
+  carrying the split payout's graph holds every receipt of it as
+  `canonical_event_leg_invalid` (quantity stage, report-blocking) before
+  any link forms, while the withdrawal books a presumed disposal beside
+  them: hold the withdrawal too, or let such a placeholder not invalidate
+  the event (R1-SPEC-03).
 
 - [ ] Confirm the [Bisq](docs/exchanges/bisq.md) formats against a real
   Portfolio > History and Funds > Transactions export, then add Bisq Easy

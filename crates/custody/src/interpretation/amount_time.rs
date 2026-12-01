@@ -400,17 +400,7 @@ pub(super) fn link(
             observed.push(Side { id, row });
             inbound.then_some(observed.len() - 1)
         });
-        // A zero-value placeholder receipt of the transaction (a wallet
-        // that saw it without being paid) does not compete with the
-        // positive receipts; a wallet owning one of its outputs still fails
-        // the split's owner check.
-        let placeholder = || {
-            context
-                .observations
-                .get(&anchor(row))
-                .is_some_and(|o| o["direction"] == "inbound" && principal(&**o) == 0)
-        };
-        if let Some(scope) = scope.filter(|_| !placeholder()) {
+        if let Some(scope) = scope {
             scopes.entry(scope).or_default().push(member.flatten());
         }
     }
