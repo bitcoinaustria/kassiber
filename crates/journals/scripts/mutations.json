@@ -5552,8 +5552,8 @@
   {
     "id": "exchange-amount-time-river-method",
     "file": "crates/custody/src/interpretation/amount_time.rs",
-    "find": "        \"river\" => lower(&raw.field(\"Method\")).contains(\"lightning\"),\n",
-    "replace": "",
+    "find": "            .any(|method| lower(method).contains(\"lightning\")),\n",
+    "replace": "            .any(|method| lower(method).contains(\"never-a-rail\")),\n",
     "expect_failing": [
       "off_chain_platform_movements_never_match"
     ],
@@ -5721,5 +5721,56 @@
       "a_withdrawal_split_across_two_wallets_books_both_legs"
     ],
     "rule": "The legs of a split payout share one atomic group."
+  },
+  {
+    "id": "exchange-txid-movement-gate",
+    "file": "crates/custody/src/interpretation/exchange.rs",
+    "find": "        && super::platforms::movement(&row[\"kind\"])\n",
+    "replace": "",
+    "expect_failing": [
+      "an_exact_txid_row_that_is_no_on_chain_movement_never_links"
+    ],
+    "rule": "An exact-txid platform row links only as a movement, never as a trade."
+  },
+  {
+    "id": "exchange-txid-off-chain-gate",
+    "file": "crates/custody/src/interpretation/exchange.rs",
+    "find": "        && !super::amount_time::off_chain(row)\n",
+    "replace": "",
+    "expect_failing": [
+      "an_exact_txid_row_that_is_no_on_chain_movement_never_links"
+    ],
+    "rule": "An exact-txid platform row its typed data marks off chain never links."
+  },
+  {
+    "id": "exchange-txid-foreign-named-payout",
+    "file": "crates/custody/src/interpretation/exchange.rs",
+    "find": "                    foreign.insert(out_id);\n                    continue;\n",
+    "replace": "                    foreign.insert(out_id.clone());\n",
+    "expect_failing": [
+      "a_payout_whose_named_address_a_foreign_output_pays_is_a_disposal"
+    ],
+    "rule": "A payout whose named address a foreign output of the batch receives is a plain disposal, not a hold."
+  },
+  {
+    "id": "exchange-river-any-case",
+    "file": "crates/custody/src/interpretation/platforms.rs",
+    "find": "        .filter(|(key, _)| fold(key) == name)\n",
+    "replace": "        .filter(|(key, _)| key.as_str() == name)\n",
+    "expect_failing": [
+      "off_chain_platform_movements_never_match",
+      "a_named_withdrawal_address_picks_or_vetoes_the_receipt"
+    ],
+    "rule": "River's columns are read in any case its importer accepts."
+  },
+  {
+    "id": "exchange-link-hardening-upgrade",
+    "file": "crates/store/src/compat_ordered.rs",
+    "find": "    crate::semantics::exchange_link_hardening(conn, observer)?;\n",
+    "replace": "",
+    "expect_failing": [
+      "upgrade_invalidates_a_processed_book_with_platform_rows_until_rebuilt"
+    ],
+    "rule": "A book an earlier build rebuilt for amount-and-time links rebuilds once more for the hardened links."
   }
 ]

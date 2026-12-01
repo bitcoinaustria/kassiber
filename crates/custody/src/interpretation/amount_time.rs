@@ -82,22 +82,6 @@ fn names_txid<R: Fields + ?Sized>(row: &R) -> bool {
 /// shared importer marker, River's and Strike's columns, Coinbase's `to`.
 const DESTINATION_FIELDS: [&str; 4] = ["_kassiber_address", "Destination", "Source", "address"];
 
-/// Whether `value` is a Lightning invoice, LNURL or `lightning:` URI.
-fn invoice(value: &str) -> bool {
-    let value = value.py_strip().py_lower();
-    [
-        "lnbc",
-        "lntb",
-        "lnbcrt",
-        "lntbs",
-        "lnsb",
-        "lnurl",
-        "lightning:",
-    ]
-    .iter()
-    .any(|prefix| value.starts_with(prefix))
-}
-
 /// Whether the platform row's typed data says it did not move on chain: a
 /// Lightning payment (a payment hash, Strike's `_strike_lightning`, an
 /// invoice or LNURL in a destination field, River's `Method`, the shared
@@ -110,14 +94,14 @@ fn invoice(value: &str) -> bool {
 /// amount. (A Coinbase row keeping its `network` object, or a Binance
 /// internal transfer naming the `BTC` rail, has no evidence scope and is
 /// held before it gets here.)
-fn off_chain<R: Fields + ?Sized>(row: &R) -> bool {
+pub(super) fn off_chain<R: Fields + ?Sized>(row: &R) -> bool {
     if !text(row.at("payment_hash")).py_strip().is_empty() {
         return true;
     }
     let raw = graph::transfer_object_ref(row.at("raw_json"));
     let lower = |value: &Value| text(value).py_strip().py_lower();
     let kind = lower(row.at("wallet_kind"));
-    let names_invoice = |value: &Value| value.as_str().is_some_and(invoice);
+    let names_invoice = |value: &Value| value.as_str().is_some_and(destination::invoice);
     if truth(&raw.field("_strike_lightning"))
         || DESTINATION_FIELDS
             .iter()
@@ -125,6 +109,11 @@ fn off_chain<R: Fields + ?Sized>(row: &R) -> bool {
         || ["to", "from"]
             .iter()
             .any(|side| names_invoice(&raw.field(side)["address"]))
+        || (kind == "river"
+            && ["destination", "source"]
+                .iter()
+                .flat_map(|name| platforms::river_columns(&raw, name))
+                .any(names_invoice))
     {
         return true;
     }
@@ -133,7 +122,10 @@ fn off_chain<R: Fields + ?Sized>(row: &R) -> bool {
         return true;
     }
     match kind.as_str() {
-        "river" => lower(&raw.field("Method")).contains("lightning"),
+        // Its importer reads `Method` in any case (`method`, `METHOD`).
+        "river" => platforms::river_columns(&raw, "method")
+            .into_iter()
+            .any(|method| lower(method).contains("lightning")),
         "bitstamp" => matches!(lower(&raw.field("type")).as_str(), "14" | "35"),
         "binance" => {
             crate::evidence::binance_internal(&kind, &raw)

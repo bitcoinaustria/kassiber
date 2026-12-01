@@ -49,6 +49,16 @@ fn platform_kind(row: &Value) -> bool {
     super::platforms::platform(&row["wallet_kind"])
 }
 
+/// Whether the platform row may move to or from the owner's wallet at all:
+/// a movement kind (never a trade, fee or reward) whose typed data does not
+/// say it stayed off chain (Lightning, an internal platform transfer). The
+/// same gates as the amount-and-time rule's.
+fn linkable(row: &Value) -> bool {
+    platform_kind(row)
+        && super::platforms::movement(&row["kind"])
+        && !super::amount_time::off_chain(row)
+}
+
 /// The same Bitcoin event in two wallets, one graphless platform row and one
 /// observed wallet row.
 fn same_event(source: &Value, target: &Value) -> bool {
@@ -510,6 +520,31 @@ pub(super) fn owned_output(
 /// spent.
 pub(super) type Deposit = (Vec<Output>, Vec<String>);
 
+/// Whether the transaction pays `script` exactly `amount_msat` in an output
+/// the book does not own while also paying the book: the payout a platform
+/// row names went to someone else, so an equal owned receipt in the same
+/// batch is not its counterpart. A receipt the book owns no output of
+/// proves nothing and keeps its hold.
+fn pays_foreign(
+    row: &Value,
+    scope: &TransferScope,
+    index: Index<'_>,
+    script: &str,
+    amount_msat: i128,
+) -> Result<bool, String> {
+    let Some(legs) = legs(row, scope, index)? else {
+        return Ok(false);
+    };
+    let owned = legs.outputs.iter().any(|(_, owners)| !owners.is_empty());
+    Ok(owned
+        && legs.outputs.iter().any(|(output, owners)| {
+            owners.is_empty()
+                && output
+                    .as_ref()
+                    .is_some_and(|o| o.script == script && o.amount_msat == amount_msat)
+        }))
+}
+
 /// The send's outputs to the platform and the scripts it spent, or `None`
 /// unless every input is the sending wallet's alone, every owned output is
 /// its change, and the other outputs add up to exactly the send.
@@ -668,7 +703,7 @@ fn split_payouts(
         let out = out_row.json().into_owned();
         // A row whose amount includes its fee never formed the fan-out
         // that held such a payout before; it stays as it was.
-        if !platform_kind(&out)
+        if !linkable(&out)
             || source["amount_includes_fee"] == true
             || receipts.iter().any(|(in_id, _, target)| {
                 dismissed.contains(&(out_id.clone(), in_id.clone()))
@@ -820,6 +855,10 @@ pub(super) fn promote(
     let index = Index(snapshot.owned_index.as_ref());
     let mut promoted = Vec::with_capacity(pairs.len());
     let mut proofs = Proofs::new();
+    // Platform withdrawals whose named address a foreign output of the
+    // shared transaction pays: plain presumed disposals, neither moves nor
+    // holds.
+    let mut foreign: BTreeSet<String> = BTreeSet::new();
     for mut pair in pairs {
         let (out_id, in_id) = (anchor(&pair["out"]), anchor(&pair["in"]));
         let scope = crate::graph::onchain_scope(&pair["in"]);
@@ -839,8 +878,18 @@ pub(super) fn promote(
             promoted.push(pair);
             continue;
         }
-        let withdrawal = platform_kind(&pair["out"]) && shape(source, target);
-        let deposit = platform_kind(&pair["in"]) && deposit_shape(source, target);
+        if linkable(&pair["out"]) && withdrawal_shape(source, target) {
+            if let destination::Named::Script(script) =
+                destination::named(&pair["out"], &scope.1, true)
+            {
+                if pays_foreign(&pair["in"], &scope, index, &script, principal(source))? {
+                    foreign.insert(out_id);
+                    continue;
+                }
+            }
+        }
+        let withdrawal = linkable(&pair["out"]) && shape(source, target);
+        let deposit = linkable(&pair["in"]) && deposit_shape(source, target);
         // A receipt (or send) the platform row's named address contradicts
         // is not its counterpart, even with the txid and amount agreeing.
         let matched = if withdrawal {
@@ -888,6 +937,7 @@ pub(super) fn promote(
     let paired: BTreeSet<String> = promoted
         .iter()
         .flat_map(|pair| [anchor(&pair["out"]), anchor(&pair["in"])])
+        .chain(foreign)
         .collect();
     promoted.extend(inexact_groups(context, snapshot, &paired));
     Ok((promoted, proofs))

@@ -25716,7 +25716,7 @@
   {
     "id": "exchange-txid-deposit-promote",
     "file": "crates/custody/src/interpretation/exchange.rs",
-    "find": "        let deposit = platform_kind(&pair[\"in\"]) && deposit_shape(source, target);",
+    "find": "        let deposit = linkable(&pair[\"in\"]) && deposit_shape(source, target);",
     "replace": "        let deposit = false;",
     "expect_failing": [
       "exchange_deposit_crediting_all_of_an_owned_send_moves_exactly"

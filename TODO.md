@@ -2276,6 +2276,17 @@ See [tax countries](docs/reference/tax-countries.md) and
   (R1-STD-04); Kraken's importer
   drops the funding method, so its rows without a txid cannot be told from
   Lightning fundings (store the method to refuse those).
+  From the PR #891 review (exchange link hardening): generate the store's
+  SQL platform and movement kind lists from custody's registry instead of
+  pinning the written-out copy with a drift test (R1-STD-03); describe the
+  shared registry, the named-address veto and the day window in the AI
+  reference with a reviewed re-record, and prove one book across CLI,
+  daemon, desktop and AI projections (R1-STD-04); give the receipt/deposit
+  match a named type instead of `(outputs, spent scripts)` (R1-STD-05); the
+  replay projection keeps River's columns only in their usual spellings
+  (`Method`, `Destination`/`destination`, `Source`; lowercase `method` is a
+  computed matcher key and lowercase `source` a swap provider), so another spelling makes a bundle
+  unfaithful and export refuses it.
 
 - [ ] Confirm the [Bisq](docs/exchanges/bisq.md) formats against a real
   Portfolio > History and Funds > Transactions export, then add Bisq Easy
