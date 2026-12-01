@@ -580,7 +580,7 @@ const SAMOURAI: Schema = &[
 
 /// The on-chain and Lightning payload fields the graph, confirmation,
 /// network and channel interpreters read from `raw_json`.
-static RAW_FIELDS: [(&str, F); 88] = [
+static RAW_FIELDS: [(&str, F); 94] = [
     ("txid", F::External),
     ("hash", F::External),
     ("tx_hash", F::External),
@@ -677,6 +677,19 @@ static RAW_FIELDS: [(&str, F); 88] = [
     ("history", F::Obj(ELECTRUM_HISTORY)),
     ("_kassiber_electrum_graph", F::Obj(ELECTRUM_GRAPH)),
     ("custody_native_fee_normalized", F::Bool),
+    // Exchange rows' rail and timing markers the automatic exchange links
+    // read (custody/src/interpretation/amount_time.rs, destination.rs):
+    // Strike's Lightning flag, the importers' shared rail, fee, time
+    // precision and address markers, and Coinbase's `to`/`from` email.
+    ("_strike_lightning", F::Bool),
+    (
+        "normalized_network",
+        F::Enum(&["bitcoin", "lightning", "internal", "liquid"]),
+    ),
+    ("_kassiber_fee_included", F::Bool),
+    ("_kassiber_time_precision", F::Enum(&["day"])),
+    ("_kassiber_address", F::External),
+    ("email", F::External),
     ("chain", F::Enum(CHAINS)),
     ("network", F::Enum(NETWORKS)),
     ("asset", F::Enum(ASSETS)),
