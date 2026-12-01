@@ -428,3 +428,77 @@ fn binance_supplemental_refuses_a_wallet_holding_transaction_history_rows() {
     );
     assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 1);
 }
+
+/// What a BTC deposit or withdrawal row's remark states becomes the shared
+/// row markers: a withdrawal whose fee is included (its amount the gross
+/// debit, no fee stated) and a rail that moved no bitcoin on chain. A plain
+/// remark marks nothing. Importing the export again marks the rows an
+/// earlier build stored without them.
+#[test]
+fn binance_history_marks_fee_included_withdrawals_and_off_chain_rails() {
+    let rows = "\
+1,2025-02-06 10:00:00,Spot,Withdraw,BTC,-0.0006,Lightning withdrawal
+1,2025-02-05 10:00:00,Spot,Deposit,BTC,0.0005,Internal transfer
+1,2025-02-04 10:00:00,Spot,Withdraw,BTC,-0.0004,BEP20
+1,2025-02-03 10:00:00,Spot,Withdraw,BTC,-0.0003,
+1,2025-02-02 10:00:00,Spot,Deposit,BTC,0.0002,Fee is included
+1,2025-02-01 10:00:00,Spot,Withdraw,BTC,-0.0101,Withdraw fee is included
+1,2025-01-31 10:00:00,Spot,Deposit,BTC,0.02,
+";
+    let conn = fixture();
+    conn.execute_batch("UPDATE profiles SET fiat_currency='EUR' WHERE id='p'")
+        .unwrap();
+    let file = std::env::temp_dir().join(format!(
+        "kassiber-binance-markers-{}-{:?}.csv",
+        std::process::id(),
+        std::thread::current().id()
+    ));
+    std::fs::write(&file, format!("{HEADER}{rows}")).unwrap();
+    let request = || Request {
+        profile_id: "p".into(),
+        wallet: "Source".into(),
+        file: file.to_str().unwrap().into(),
+        format: Format::BinanceHistory,
+        mode: None,
+        companion: None,
+        timezone: None,
+        changed_rows: None,
+    };
+    let marked = |conn: &Connection| -> Vec<String> {
+        conn.prepare(
+            "SELECT direction||' '||amount||' fee='||fee||' '||coalesce(json_extract(raw_json,'$._kassiber_fee_included'),'-')||' '||coalesce(json_extract(raw_json,'$.normalized_network'),'-')
+             FROM transactions ORDER BY occurred_at",
+        )
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+    };
+    let expected = [
+        "inbound 2000000000 fee=0 - -",
+        // The gross debit, fee included; custody takes the fee from the
+        // receipt it matches.
+        "outbound 1010000000 fee=0 1 -",
+        // Only a withdrawal includes a fee.
+        "inbound 20000000 fee=0 - -",
+        "outbound 30000000 fee=0 - -",
+        "outbound 40000000 fee=0 - bsc",
+        "inbound 50000000 fee=0 - internal",
+        "outbound 60000000 fee=0 - lightning",
+    ];
+    execute(&conn, request(), None).unwrap();
+    assert_eq!(marked(&conn), expected);
+    // Rows an earlier build stored without the markers take them.
+    conn.execute_batch(
+        "UPDATE transactions SET raw_json=json_remove(raw_json,'$._kassiber_fee_included','$.normalized_network')",
+    )
+    .unwrap();
+    let again = execute(&conn, request(), None).unwrap();
+    std::fs::remove_file(file).unwrap();
+    assert_eq!(
+        kassiber_envelope::get(&again, "imported"),
+        Some(&Py::from(0))
+    );
+    assert_eq!(marked(&conn), expected);
+}

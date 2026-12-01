@@ -1483,7 +1483,8 @@ fn merge(
     // stopped listing it keeps the txid it has. A row a custody review
     // already anchors keeps its stored evidence: the txid would re-key its
     // canonical event and turn the user's review back into a draft.
-    let learned = txid_learned(&raw, &raw_incoming) && !reviewed()?;
+    let learned =
+        (txid_learned(&raw, &raw_incoming) || markers_learned(&raw, &raw_incoming)) && !reviewed()?;
     // `_may_replace_observation_payload`: a native settlement keeps full power
     // over its own evidence. A file import must never forge or overwrite a
     // Bark-synced raw payload.
@@ -1509,6 +1510,25 @@ fn txid_learned(existing: &Json, incoming: &Json) -> bool {
     let mut stripped = new.clone();
     stripped.remove("txid");
     stripped == *old
+}
+/// Row markers an importer sets from what the source states (a fee the
+/// withdrawal includes, an off-chain rail); docs/reference/imports.md.
+const LEARNED_MARKERS: [&str; 2] = ["_kassiber_fee_included", "normalized_network"];
+/// Whether `incoming` is the `existing` raw object plus row markers it did
+/// not have, and nothing else changed: a re-import of an export a newer
+/// build marks (a Binance statement row's remark) takes them.
+fn markers_learned(existing: &Json, incoming: &Json) -> bool {
+    let (Some(old), Some(new)) = (existing.as_object(), incoming.as_object()) else {
+        return false;
+    };
+    let mut stripped = new.clone();
+    let mut learned = false;
+    for key in LEARNED_MARKERS {
+        if !old.contains_key(key) && stripped.remove(key).is_some() {
+            learned = true;
+        }
+    }
+    learned && stripped == *old
 }
 /// Re-importing a Bull row whose transaction the book holds only from an
 /// earlier Bull export (never an observation, whose quantities win) keeps the
