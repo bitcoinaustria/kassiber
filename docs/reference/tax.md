@@ -329,8 +329,8 @@ A platform row that names no txid books as a transfer only when exactly one
 owned observed row matches it by exact amount within 2 hours before to 72
 hours after, and that row matches no other platform row
 (`exchange_amount_time_unique`); several candidates hold the row as
-`exchange_transfer_ambiguous` until the owner picks one, and none leaves the
-presumed disposal ([exchange movements without a txid](custody-resolution.md#exchange-movements-without-a-txid)).
+`exchange_transfer_ambiguous`, and each candidate as a dependent hold, until
+the owner picks one, and none leaves the presumed disposal ([exchange movements without a txid](custody-resolution.md#exchange-movements-without-a-txid)).
 When the ownership graph proves a move but the journal declines to guess a
 destination or split, `transfers suggest` surfaces an `ownership_graph` card
 in the transfer tab instead of leaving the proof quarantine-only. It is exact

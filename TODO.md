@@ -2269,7 +2269,17 @@ See [tax countries](docs/reference/tax-countries.md) and
   re-record of the sessions that pin it; let the desktop's ambiguity card
   offer the named candidates directly instead of the generic matching tools;
   split payouts without a txid (one withdrawal to several wallets) stay a
-  presumed disposal.
+  presumed disposal. From the PR #883 review: prove one ambiguous book
+  across CLI, daemon, desktop and AI projections, and carry the candidate
+  ids into the quarantine's normalized `evidence`, not only `detail`
+  (R1-STD-04); derive the store's `exchange-amount-time-v1` platform and
+  movement kind lists from custody's instead of repeating them in SQL
+  (R1-STD-05); a Binance BTC row with `network: "BTC"` but no `txId` has no
+  evidence scope and stays held (`custody_quantity_unresolved`) instead of
+  reaching the matcher, and scoping it would turn unmatched ones into
+  presumed disposals, an owner decision (R1-SPEC-6); Kraken's importer
+  drops the funding method, so its rows without a txid cannot be told from
+  Lightning fundings (store the method to refuse those).
 
 - [ ] Confirm the [Bisq](docs/exchanges/bisq.md) formats against a real
   Portfolio > History and Funds > Transactions export, then add Bisq Easy

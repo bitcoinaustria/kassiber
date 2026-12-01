@@ -280,9 +280,11 @@ Opening a processed book runs the one-time `exchange-amount-time-v1`
 invalidation (`crates/store/src/semantics.rs`, via `Book::open_migrating`)
 when it holds an active BTC movement row (kind empty, deposit, withdrawal,
 send, receive or transfer) of a platform wallet kind without a typed txid
-or a 64-character `txid`/`txId` in its raw JSON, and an active BTC row of a
-wallet of another kind that its backend observed
-(`chain_observation_provenance`); only such rows can pair. The selection is
+or a 64-character `txid`/`txId` in its raw JSON, and an active BTC row of
+any wallet that its backend observed
+(`chain_observation_provenance`); only such rows can pair (custody refuses
+every row naming a txid, well-formed or not, so a malformed typed id or a
+64-character `txId` that is no hex is neither selected nor matched). The selection is
 still wider than the rows the rule links (amounts and times are not
 compared), so some books merely rebuild to the same figures. Its audit row and cleared processing markers
 block reports until `journals process` rebuilds

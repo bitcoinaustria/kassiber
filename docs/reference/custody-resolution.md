@@ -246,13 +246,28 @@ candidate pair when all of these hold:
 - the platform row is a BTC row of a custodial platform or broker wallet
   (`21bitcoin`, `binance`, `bitcoinde`, `bitfinex`, `bitpanda`, `bitstamp`,
   `bitvavo`, `bullbitcoin`, `coinbase`, `coinfinity`, `kraken`,
-  `pocketbitcoin`, `river`, `strike`) with no usable txid (no chain scope),
-  whose kind is a movement (empty, `deposit`, `receive`, `received`, `send`,
-  `sent`, `transfer`, `transfer_in`, `transfer_out`, `withdraw`,
-  `withdrawal`; never a trade, fee or reward), and a deposit row carries no
-  fee of its own;
+  `pocketbitcoin`, `river`, `strike`) that names no txid at all (no typed
+  or txid-shaped external id, no `txid` or `txId` in its raw row: a
+  malformed or internal id such as Binance's "Off-chain transfer ..." keeps
+  the row as before), whose kind is a movement (empty, `deposit`, `receive`,
+  `received`, `send`, `sent`, `transfer`, `transfer_in`, `transfer_out`,
+  `withdraw`, `withdrawal`; never a trade, fee or reward), and a deposit row
+  carries no fee of its own;
+- the platform row's own data does not say it stayed off chain: no payment
+  hash, Strike `_strike_lightning`, Lightning rail or invoice in its raw
+  fields or description, `chain` or `normalized_network` other than
+  `bitcoin`, Bitstamp sub-account or inter-account transfer (types 14 and
+  35), Binance `transferType` other than 0 or a rail other than `BTC`, or
+  Coinbase move other than a send or receive or to an email address.
+  Kraken's ledger does not store whether a funding was Lightning, so its
+  rows without a txid can still match;
 - the counterpart is a BTC row of another wallet on the same network with
-  current observer authority;
+  current observer authority, not a transaction a confirmed
+  conflicting spend replaced (a fee bump's original; its replacement is the
+  candidate);
+- neither row carries a decision of the owner's: a kind of their own
+  (`kind_override`, such as income), a taxability, Austrian regime or
+  category override, or an applied commercial document;
 - **withdrawal:** the receipt equals the platform row's principal exactly in
   msat (the amount, or the amount less the fee when the row says
   `amount_includes_fee`; the platform's fee is apart), and its complete,
@@ -284,8 +299,12 @@ the move is not re-created while the dismissal is active.
 A platform row with several candidates, or whose candidate also fits
 another platform row (two withdrawals of one amount within the window), is
 held as `exchange_transfer_ambiguous` (report-blocking). Its detail names
-`candidate_transaction_ids`, the `direction` and the window; the candidates
-wait downstream (`custody_basis_barrier`). The quarantine action is
+`candidate_transaction_ids`, the `direction` and the window. Every candidate
+is held too, as `transfer_pair_dependency_blocked` naming the platform rows
+it could settle (`blocked_by_transaction_ids`, `blocked_by_reason`
+`exchange_transfer_ambiguous`), so neither a send dated before the deposit
+(a December send for a January credit) nor a receipt books a disposal,
+acquisition or report figure before the owner picks. The quarantine action is
 `pair_transfer`: pairing the right one (`transfers pair --tx-out … --tx-in …`)
 or dismissing the wrong candidates resolves the hold; once one candidate is
 left, it links automatically. One withdrawal paid to several wallets
