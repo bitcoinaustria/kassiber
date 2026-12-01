@@ -811,6 +811,127 @@ fn upgrade_invalidates_a_processed_book_with_platform_rows_until_rebuilt() {
     );
 }
 
+/// A book an earlier build processed holds a Coinbase send keeping its
+/// network object, which that build held for its unscoped network. Opening
+/// it with this build invalidates it once (`coinbase-network-scope-v1`;
+/// `exchange-amount-time-v1` already ran); the rebuild links the send, and a
+/// book this build processed stays current when reopened.
+#[test]
+fn upgrade_invalidates_a_processed_coinbase_book_until_rebuilt() {
+    let raw = r#"{"type": "send", "status": "completed", "network": {"status": "confirmed", "name": "bitcoin"}}"#;
+    let seed = |conn: &Connection| {
+        seed_scope(conn);
+        let chain = json!({"chain": "bitcoin", "network": "main"});
+        insert_wallet(conn, "w-p", "Coinbase", "coinbase", chain.clone());
+        let mut config = chain;
+        config["addresses"] = json!([ADDRESS_A]);
+        insert_wallet(conn, "w-a", "Wallet A", "address", config);
+        for (id, external_id, at, direction, kind, raw) in [
+            (
+                "p-buy",
+                "coinbase:buy",
+                "2026-01-02T10:00:00Z",
+                "inbound",
+                "buy",
+                "{}",
+            ),
+            (
+                "p-out",
+                "coinbase:2",
+                WITHDRAWN,
+                "outbound",
+                "withdrawal",
+                raw,
+            ),
+        ] {
+            let amount = if kind == "buy" { BTC } else { BTC / 2 };
+            insert_tx(
+                conn,
+                id,
+                "w-p",
+                external_id,
+                false,
+                at,
+                direction,
+                amount,
+                0,
+                kind,
+                raw,
+            );
+        }
+        receipt(
+            conn,
+            "in-a",
+            "w-a",
+            ADDRESS_A,
+            TXID_A,
+            "2026-02-01T10:30:00Z",
+            BTC / 2,
+        );
+    };
+    let root = Scratch::new("coinbase-network-upgrade");
+    {
+        let book = kassiber_store::Book::create(root.path(), None).unwrap();
+        let conn = book.connection();
+        seed(conn);
+        conn.execute(
+            "INSERT INTO journal_entries(id,workspace_id,profile_id,wallet_id,transaction_id,entry_type,occurred_at,asset,quantity,created_at)
+             VALUES('old-buy','w','p','w-p','p-buy','acquisition','2026-01-02T10:00:00Z','BTC',100000000000,'2026-11-12T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO schema_migration_audits(id,migration_name,schema_version,impact_json,created_at)
+             VALUES('exchange-amount-time-v1','exchange-amount-time-v1',1,'{}','2026-11-12T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        let semantics = kassiber_store::semantics::JOURNAL_CALCULATION_SEMANTICS_VERSION;
+        conn.execute(
+            "UPDATE profiles SET last_processed_at='2026-11-12T00:00:00Z', last_processed_tx_count=3,
+             journal_input_version=1, last_processed_input_version=1 WHERE id='p'",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE profiles SET journal_semantics_version=?1,
+             required_journal_semantics_version=?1 WHERE id='p'",
+            [semantics],
+        )
+        .unwrap();
+        assert_eq!(readiness(conn).1, s("current"));
+    }
+    let open = |path: &std::path::Path| {
+        kassiber_store::Book::open_migrating(path, kassiber_store::OpenOptions::default(), true)
+            .unwrap()
+    };
+    {
+        let book = open(root.path());
+        assert_eq!(
+            readiness(book.connection()),
+            (Py::Bool(false), s("not_processed"))
+        );
+        run_journals(book.connection());
+        assert_eq!(readiness(book.connection()), (Py::Bool(true), s("current")));
+        assert_eq!(decisions(book.connection()), vec![e("p-out", "in-a", 0)]);
+    }
+    assert_eq!(
+        readiness(open(root.path()).connection()),
+        (Py::Bool(true), s("current"))
+    );
+
+    let fresh = Scratch::new("coinbase-network-fresh");
+    {
+        let book = kassiber_store::Book::create(fresh.path(), None).unwrap();
+        seed(book.connection());
+        run_journals(book.connection());
+    }
+    assert_eq!(
+        readiness(open(fresh.path()).connection()),
+        (Py::Bool(true), s("current"))
+    );
+}
+
 /// A platform wallet of `kind` that bought 1 BTC, a 0.5 BTC withdrawal row
 /// (`external_id`, typed as a txid or not, `raw`) and the receipt of exactly
 /// 0.5 BTC in wallet A 30 minutes later.
@@ -876,7 +997,7 @@ fn assert_unlinked(conn: &Connection, case: &str) {
 /// hold.
 #[test]
 fn off_chain_platform_movements_never_match() {
-    let cases: [(&str, &str, &str); 10] = [
+    let cases: [(&str, &str, &str); 13] = [
         (
             "strike",
             "strike:ref-1",
@@ -906,6 +1027,23 @@ fn off_chain_platform_movements_never_match() {
             r#"{"type": "send", "to": {"email": "friend@example.org"}}"#,
         ),
         ("coinbase", "coinbase:2", r#"{"type": "pro_withdrawal"}"#),
+        // Coinbase's own off-chain example: the network object names bitcoin
+        // (mainnet scope), its status says the move stayed inside Coinbase.
+        (
+            "coinbase",
+            "coinbase:3",
+            r#"{"type": "send", "network": {"status": "off_blockchain", "name": "bitcoin"}, "to": {"id": "u", "resource": "user"}}"#,
+        ),
+        (
+            "coinbase",
+            "coinbase:4",
+            r#"{"type": "send", "to": {"resource": "account"}}"#,
+        ),
+        (
+            "coinbase",
+            "coinbase:5",
+            r#"{"type": "send", "normalized_network": "internal"}"#,
+        ),
         (
             "bullbitcoin",
             "bull:1",
@@ -948,6 +1086,12 @@ fn off_chain_platform_movements_never_match() {
             r#"{"coin": "BTC", "network": "BTC", "transferType": 0, "id": "w-1"}"#,
         ),
         ("coinbase", r#"{"type": "send"}"#),
+        // Coinbase's network object names the bitcoin network: mainnet,
+        // where earlier builds held the row for its unscoped network.
+        (
+            "coinbase",
+            r#"{"type": "send", "status": "completed", "network": {"status": "confirmed", "name": "bitcoin", "transaction_fee": {"amount": "0.0001", "currency": "BTC"}}, "to": {"resource": "bitcoin_address"}}"#,
+        ),
         ("kraken", "{}"),
     ] {
         let conn = platform_withdrawal(kind, &format!("{kind}:2"), false, raw);
@@ -973,6 +1117,50 @@ fn a_platform_row_naming_an_unusable_txid_never_matches() {
     ] {
         let conn = platform_withdrawal("binance", external_id, typed, &raw);
         assert_unlinked(&conn, &raw);
+    }
+}
+
+/// A Coinbase row whose network object names no bitcoin network (another
+/// name, none, or two that disagree) stays unscoped and is held, never
+/// matched by amount and time.
+#[test]
+fn a_coinbase_row_naming_no_bitcoin_network_is_held() {
+    for raw in [
+        r#"{"type": "send", "network": {"status": "confirmed", "name": "lightning"}}"#,
+        r#"{"type": "send", "network": {"status": "confirmed"}}"#,
+        r#"{"type": "send", "network": {"name": "bitcoin", "network_name": "ethereum"}}"#,
+    ] {
+        let conn = platform_withdrawal("coinbase", "coinbase:2", false, raw);
+        run_journals(&conn);
+        assert!(decisions(&conn).is_empty(), "{raw}");
+        assert!(
+            held(&conn).iter().any(|(id, _, _)| id == "p-out"),
+            "{raw}: {:?}",
+            held(&conn)
+        );
+    }
+}
+
+/// A Coinbase send naming its chain hash, keyed by Coinbase's id (this
+/// build) or by the hash (earlier builds), has the hash as its chain
+/// identity: it is never matched by amount and time, and is not held for
+/// its network either.
+#[test]
+fn a_coinbase_send_naming_its_hash_is_not_matched_by_amount() {
+    let raw = json!({"type": "send", "status": "completed",
+        "network": {"status": "confirmed", "name": "bitcoin", "hash": TXID_A}})
+    .to_string();
+    for external_id in ["coinbase:s-1", TXID_A] {
+        let conn = platform_withdrawal("coinbase", external_id, false, &raw);
+        run_journals(&conn);
+        assert!(decisions(&conn).is_empty(), "{external_id}");
+        assert!(
+            !held(&conn)
+                .iter()
+                .any(|(_, reason, _)| reason.contains("scope")),
+            "{external_id}: {:?}",
+            held(&conn)
+        );
     }
 }
 
