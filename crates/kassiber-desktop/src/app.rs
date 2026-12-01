@@ -134,10 +134,28 @@ pub struct Toast {
     pub hovered: bool,
     /// An icon (and its colour) other than the tone's ([`ToastOptions::glyph`]).
     pub glyph: Option<ToastGlyph>,
+    /// [`ToastOptions::plain_body`].
+    pub plain_body: bool,
+}
+
+impl Toast {
+    /// The body as shown: under privacy mode a body may name amounts, files or labels, so it is
+    /// withheld (as in the notification center's Recent list) unless it is fixed app text.
+    pub fn shown_body(&self, prefs: &Prefs) -> Option<String> {
+        let b = self.body.as_ref()?;
+        Some(if prefs.hide_sensitive() && !self.plain_body {
+            crate::i18n::t("chrome:notifications.withheld")
+        } else {
+            b.clone()
+        })
+    }
 }
 
 /// A toast's own icon and the theme colour it is drawn in.
 pub type ToastGlyph = (&'static rune::Icon, fn(&crate::theme::Tk) -> rune::Color);
+
+/// How many toasts the stack shows at once ([`App::toast_opts`] drops the oldest).
+pub const MAX_TOASTS: usize = 4;
 
 /// What a toast shows beyond its tone, title, body and actions ([`App::toast_opts`]).
 #[derive(Clone, Copy, Default)]
@@ -146,6 +164,8 @@ pub struct ToastOptions {
     pub glyph: Option<ToastGlyph>,
     /// No timer: it stays until the user closes it or acts on it.
     pub sticky: bool,
+    /// The body is fixed app text, never user data, so privacy mode shows it.
+    pub plain_body: bool,
 }
 
 /// A caller's claim on the answer to one request ([`App::send_ticket`]).
@@ -1271,6 +1291,8 @@ impl App {
         self.lock = Default::default();
         self.reset_book_state();
         self.toasts.clear();
+        // What happened while unlocked is screen state too: the lock shows none of it after.
+        self.shell.recent.clear();
         if send_lock {
             self.send("daemon.lock", Value::Null, "app.lock");
         }
@@ -1704,18 +1726,21 @@ impl App {
         } else {
             crate::toastopen::ACTION_LIFE
         };
+        // Toasts show OS and process errors verbatim: the same secret floor as the RAM log.
+        let title = crate::reports::diag::redact::secret_floor_text(title);
+        let body = body.map(|b| crate::reports::diag::redact::secret_floor_text(&b));
         if let Some(k) = key {
             if let Some(t) = self
                 .toasts
                 .iter_mut()
                 .find(|t| t.key == Some(k) && t.title == title)
             {
+                // A repeat counts and shows what is newest (the latest error, the latest file).
                 t.repeat += 1;
                 t.until = self.clock + life;
-                if !actions.is_empty() || !t.actions.is_empty() {
-                    t.body = body;
-                    t.actions = actions;
-                }
+                t.tone = tone;
+                t.body = body;
+                t.actions = actions;
                 return;
             }
             self.toasts.retain(|t| t.key != Some(k));
@@ -1724,7 +1749,7 @@ impl App {
         self.toasts.push(Toast {
             id: self.next_toast,
             key,
-            title: title.to_owned(),
+            title,
             body,
             tone,
             repeat: 1,
@@ -1732,7 +1757,18 @@ impl App {
             actions,
             hovered: false,
             glyph: opts.glyph,
+            plain_body: opts.plain_body,
         });
+        // A burst of failures must not climb up the window: the oldest timed toast makes room
+        // (one that stays until closed goes last).
+        while self.toasts.len() > MAX_TOASTS {
+            let i = self
+                .toasts
+                .iter()
+                .position(|t| t.until.is_finite())
+                .unwrap_or(0);
+            self.toasts.remove(i);
+        }
     }
 
     // ---- Shared actions ----
@@ -2479,5 +2515,132 @@ pub(crate) mod tests {
         app.navigate("/assistant");
         app.go_back();
         assert_eq!(app.route.path(), "/logs");
+    }
+
+    // ---- Toasts ----
+
+    #[test]
+    fn a_repeated_toast_counts_and_shows_the_newest() {
+        let mut app = quiet_app();
+        app.toast(
+            ToastTone::Warning,
+            "Export failed",
+            Some("first".into()),
+            Some("t-exp"),
+        );
+        app.toast(
+            ToastTone::Error,
+            "Export failed",
+            Some("second".into()),
+            Some("t-exp"),
+        );
+        assert_eq!(app.toasts.len(), 1);
+        let t = &app.toasts[0];
+        assert_eq!(
+            (t.repeat, t.tone, t.body.as_deref()),
+            (2, ToastTone::Error, Some("second"))
+        );
+    }
+
+    #[test]
+    fn the_stack_keeps_the_newest_and_what_stays_until_closed() {
+        let mut app = quiet_app();
+        let sticky = ToastOptions {
+            sticky: true,
+            ..Default::default()
+        };
+        app.toast_opts(
+            ToastTone::Info,
+            "hint",
+            None,
+            Some("t-hint"),
+            vec![],
+            sticky,
+        );
+        for i in 0..6 {
+            app.toast(ToastTone::Warning, &format!("w{i}"), None, None);
+        }
+        let titles: Vec<&str> = app.toasts.iter().map(|t| t.title.as_str()).collect();
+        assert_eq!(titles, ["hint", "w3", "w4", "w5"]);
+    }
+
+    #[test]
+    fn toasts_and_recent_never_hold_a_secret() {
+        let mut app = quiet_app();
+        app.shell.book = Some("b".into());
+        let secret = format!("nsec1{}", "q".repeat(58));
+        let title = format!("bad key {secret}");
+        app.toast(ToastTone::Warning, &title, Some(secret.clone()), None);
+        app.shell
+            .note(&title, Some(secret.clone()), ToastTone::Warning, 0.0);
+        let t = &app.toasts[0];
+        let r = &app.shell.recent[0];
+        for shown in [
+            &t.title,
+            t.body.as_ref().unwrap(),
+            &r.title,
+            r.body.as_ref().unwrap(),
+        ] {
+            assert!(!shown.contains(&secret), "{shown}");
+        }
+    }
+
+    #[test]
+    fn privacy_mode_withholds_toast_bodies_but_not_fixed_text() {
+        let mut app = quiet_app();
+        app.toast(
+            ToastTone::Success,
+            "Exported",
+            Some("wages.pdf".into()),
+            Some("t-a"),
+        );
+        let plain = ToastOptions {
+            plain_body: true,
+            ..Default::default()
+        };
+        app.toast_opts(
+            ToastTone::Info,
+            "Hint",
+            Some("Fixed".into()),
+            Some("t-b"),
+            vec![],
+            plain,
+        );
+        let shown = |app: &App| -> Vec<Option<String>> {
+            app.toasts
+                .iter()
+                .map(|t| t.shown_body(&app.prefs))
+                .collect()
+        };
+        assert_eq!(
+            shown(&app),
+            [Some("wages.pdf".into()), Some("Fixed".into())]
+        );
+        app.prefs.privacy = Privacy::HideAmounts;
+        let withheld = crate::i18n::t("chrome:notifications.withheld");
+        assert_eq!(shown(&app), [Some(withheld), Some("Fixed".into())]);
+    }
+
+    #[test]
+    fn locking_forgets_recent() {
+        let mut app = quiet_app();
+        app.shell.book = Some("b".into());
+        app.shell.note("Synced", None, ToastTone::Success, 0.0);
+        app.lock_session(false);
+        assert!(app.shell.recent.is_empty());
+    }
+
+    #[test]
+    fn recent_keeps_its_cap_per_book() {
+        let mut app = quiet_app();
+        app.shell.book = Some("a".into());
+        app.shell.note("a0", None, ToastTone::Info, 0.0);
+        app.shell.book = Some("b".into());
+        for i in 0..crate::shell::RECENT_PER_BOOK + 5 {
+            app.shell.note(&format!("b{i}"), None, ToastTone::Info, 0.0);
+        }
+        let in_b = app.shell.recent.iter().filter(|r| r.book == "b").count();
+        assert_eq!(in_b, crate::shell::RECENT_PER_BOOK);
+        assert!(app.shell.recent.iter().any(|r| r.title == "a0"));
     }
 }

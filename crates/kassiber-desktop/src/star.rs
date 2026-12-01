@@ -174,6 +174,7 @@ pub fn show(app: &mut App) {
         ToastOptions {
             glyph: Some((&crate::icons::STAR, |tk| tk.warn.solid)),
             sticky: true,
+            plain_body: true,
         },
     );
 }
@@ -200,7 +201,7 @@ fn open_repo(app: &mut App) {
 
 /// SYNTHETIC backdrop for the scenes: the live demo book's Overview when `KASSIBER_DEMO_ROOT` is
 /// set (the hint itself never shows in the demo), else whatever the launch book shows.
-fn backdrop(a: &mut App) {
+pub(crate) fn backdrop(a: &mut App) {
     if let Some((_, live)) = crate::demo::SCENES.iter().find(|(n, _)| *n == "demo-live") {
         live(a);
     }
