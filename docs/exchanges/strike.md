@@ -87,7 +87,9 @@ sign of `Amount BTC`.
   (Lightning / no hash).
 - **On-chain txid column / Lightning hash column:** `Transaction Hash`; Lightning
   rows (detected from type/`Destination` `lnbc…`) preserve a 64-hex
-  `payment_hash`.
+  `payment_hash`, which links a Lightning withdrawal or deposit to the
+  owner's Lightning wallet row naming the same hash
+  ([exchange Lightning payments](../reference/custody-resolution.md#exchange-lightning-payments)).
 - **Fee columns (BTC fee, fiat fee):** `Fee BTC`; fiat fee column folded into
   cost basis / proceeds.
 

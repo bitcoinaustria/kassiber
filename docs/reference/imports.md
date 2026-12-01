@@ -1544,6 +1544,10 @@ Behavior:
 - `fiat_rate` is derived from value divided by amount
 - `description` becomes the note if the note is empty
 - Phoenix payment `type` becomes a Kassiber tag
+- a Lightning payment's 64-character `payment_hash` is kept; a payment to or
+  from a platform row naming the same hash (a Strike or River Lightning
+  withdrawal or deposit) links as an own-account transfer when the
+  principals match exactly ([exchange Lightning payments](custody-resolution.md#exchange-lightning-payments))
 
 You can also create a wallet whose source file is a Phoenix export:
 
@@ -1583,6 +1587,9 @@ Behavior:
   `river` wallet it books as an
   [automatic own-account transfer](custody-resolution.md#exchange-withdrawals-that-name-their-txid)
   when it is exactly an owned wallet's observed output
+- a `Payment Hash` is kept as the row's `payment_hash`; a Lightning
+  withdrawal or deposit links to the owner's Lightning wallet row naming the
+  same hash ([exchange Lightning payments](custody-resolution.md#exchange-lightning-payments))
 - `Transaction Type` / `Tag` becomes the transaction kind and a `river:*` tag
 - `Method`, `Source`, and `Destination` are preserved in the description/note
 - machine output includes inserted/updated transaction summaries so desktop
@@ -2037,6 +2044,9 @@ Behavior:
   includes `BTC Price` or fiat amount columns
 - Lightning invoice rows use a provider-scoped id (`strike:<Reference>`) and
   preserve the exported 64-character hash as `payment_hash` when present
+- a Lightning withdrawal or deposit links to the owner's Lightning wallet
+  row naming the same hash for exactly its principal, Strike's fee apart
+  ([exchange Lightning payments](custody-resolution.md#exchange-lightning-payments))
 - on-chain rows use `Transaction Hash` as the transaction id when Strike
   provides one
 - `Amount BTC` is the amount sent on chain and `Fee BTC` Strike's charge on

@@ -331,6 +331,13 @@ hours after, and that row matches no other platform row
 (`exchange_amount_time_unique`); several candidates hold the row as
 `exchange_transfer_ambiguous`, and each candidate as a dependent hold, until
 the owner picks one, and none leaves the presumed disposal ([exchange movements without a txid](custody-resolution.md#exchange-movements-without-a-txid)).
+A platform's Lightning payout or deposit and one of the owner's Lightning
+wallet rows (LND, Core Lightning, Phoenix, NWC, BTCPay Lightning ledger,
+Bark) naming the same settled payment hash book as a transfer at carrying
+value when the recipient's principal equals the payer's exactly and the
+hash names no other row (`exchange_lightning_hash`); the payer's fee stays
+the payer's fee, a hash naming more rows holds them, and a principal that
+differs leaves the presumed disposal ([exchange Lightning payments](custody-resolution.md#exchange-lightning-payments)).
 When the ownership graph proves a move but the journal declines to guess a
 destination or split, `transfers suggest` surfaces an `ownership_graph` card
 in the transfer tab instead of leaving the proof quarantine-only. It is exact
