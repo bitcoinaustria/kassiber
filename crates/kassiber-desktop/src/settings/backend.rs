@@ -1440,7 +1440,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
         body = body.child(g.build(app, tk));
     }
 
-    // Connection: name, then the endpoint; the stable id as a muted detail.
+    // Connection: name, then the endpoint.
     let locked = f.source == "preset" && !d.editing;
     let mut fields = col()
         .w_full()
@@ -1511,22 +1511,9 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
         ))
     };
     fields = fields.child(endpoint);
-    if d.tp.net_kind != Net::Ln && d.explorer_api {
+    // A new backend learns what an Explorer API adds; an edited one already chose.
+    if d.tp.net_kind != Net::Ln && d.explorer_api && !d.editing {
         fields = fields.child(muted(tk, t("settings:backendModal.explorerApiNote")));
-    }
-    if d.editing {
-        fields = fields.child(
-            text(tr(
-                "settings:backendModal.displayNameStableHint",
-                &[(
-                    "id",
-                    &f.initial.as_ref().map(|b| b.id.clone()).unwrap_or_default(),
-                )],
-            ))
-            .font(tk.txs(400.0).mono())
-            .color(tk.muted_fg)
-            .wrap_anywhere(),
-        );
     }
     body = body.child(
         group()
@@ -1535,8 +1522,9 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
             .build(app, tk),
     );
 
-    // Silent Payments (a toggle that reveals its scanner fields), then who runs the server; the
-    // privacy classification it yields sits in the side rail.
+    // Options in one group: who runs the server (the privacy classification it yields sits in
+    // the side rail), how many wallets one sync fetches from it, and Silent Payments (a toggle
+    // that reveals its scanner fields).
     let owner = if d.tp.net_kind == Net::Ln {
         None
     } else {
@@ -1548,28 +1536,89 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
         Some(&d.kind),
         owner,
     );
+    let mut opts = group().title(t("settings:backendModal.optionsTitle"));
+    let mut has_opts = false;
+    if d.tp.net_kind != Net::Ln {
+        let owner_sel = select(
+            app,
+            tk,
+            overlays,
+            "set-be-owner",
+            &t("settings:backendModal.infraOwnerLabel"),
+            f.owner.unwrap_or(Owner::ThirdParty).wire(),
+            vec![
+                opt("self", t("settings:backendModal.infraOwnerMine")),
+                opt(
+                    "third_party",
+                    t("settings:backendModal.infraOwnerThirdParty"),
+                ),
+            ],
+            true,
+            None,
+            |a, v| a.settings.backend.owner = Owner::parse(v),
+        );
+        opts = opts.row(srow(
+            app,
+            tk,
+            t("settings:backendModal.infraOwnerLabel"),
+            Some(muted(tk, t("settings:backendModal.infraOwnerHint"))),
+            vec![owner_sel],
+        ));
+        has_opts = true;
+    }
+    if model::PARALLEL_KINDS.contains(&d.kind.to_lowercase().as_str()) {
+        let current = if f.parallel.is_empty() {
+            PARALLEL_AUTO
+        } else {
+            f.parallel.as_str()
+        };
+        let parallel_sel = select(
+            app,
+            tk,
+            overlays,
+            "set-be-parallel",
+            &t("settings:backendModal.parallelWalletsLabel"),
+            current,
+            std::iter::once(opt(
+                PARALLEL_AUTO,
+                t("settings:backendModal.parallelWalletsAuto"),
+            ))
+            .chain((1..=PARALLEL_MAX).map(|n| opt(n.to_string(), n.to_string())))
+            .collect(),
+            true,
+            None,
+            |a, v| a.settings.backend.parallel = v.to_owned(),
+        );
+        opts = opts.row(srow(
+            app,
+            tk,
+            t("settings:backendModal.parallelWalletsLabel"),
+            Some(muted(tk, t("settings:backendModal.parallelWalletsHint"))),
+            vec![parallel_sel],
+        ));
+        has_opts = true;
+    }
     if d.tp.net_kind == Net::Btc {
-        let mut g = group()
-            .title(t("settings:networkLayer.silentPayments"))
-            .row(srow(
-                app,
+        opts = opts.row(srow(
+            app,
+            tk,
+            t("settings:backendModal.silentPaymentsLabel"),
+            Some(muted(tk, t("settings:backendModal.silentPaymentsHint"))),
+            vec![switch(
                 tk,
-                t("settings:backendModal.silentPaymentsLabel"),
-                Some(muted(tk, t("settings:backendModal.silentPaymentsHint"))),
-                vec![switch(
-                    tk,
-                    "set-be-sp",
-                    f.sp,
-                    &t("settings:backendModal.silentPaymentsLabel"),
-                    true,
-                    |a, v| {
-                        a.settings.backend.sp = v;
-                        reset_test(&mut a.settings.backend);
-                    },
-                )],
-            ));
+                "set-be-sp",
+                f.sp,
+                &t("settings:backendModal.silentPaymentsLabel"),
+                true,
+                |a, v| {
+                    a.settings.backend.sp = v;
+                    reset_test(&mut a.settings.backend);
+                },
+            )],
+        ));
+        has_opts = true;
         if f.sp {
-            g = g.row(
+            opts = opts.row(
                 col()
                     .w_full()
                     .px(tk.r(1.0))
@@ -1603,76 +1652,9 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                     )),
             );
         }
-        body = body.child(g.build(app, tk));
     }
-    if d.tp.net_kind != Net::Ln {
-        let owner_sel = select(
-            app,
-            tk,
-            overlays,
-            "set-be-owner",
-            &t("settings:backendModal.infraOwnerLabel"),
-            f.owner.unwrap_or(Owner::ThirdParty).wire(),
-            vec![
-                opt("self", t("settings:backendModal.infraOwnerMine")),
-                opt(
-                    "third_party",
-                    t("settings:backendModal.infraOwnerThirdParty"),
-                ),
-            ],
-            true,
-            None,
-            |a, v| a.settings.backend.owner = Owner::parse(v),
-        );
-        body = body.child(
-            group()
-                .title(t("settings:nav.section.privacy.label"))
-                .row(srow(
-                    app,
-                    tk,
-                    t("settings:backendModal.infraOwnerLabel"),
-                    Some(muted(tk, t("settings:backendModal.infraOwnerHint"))),
-                    vec![owner_sel],
-                ))
-                .build(app, tk),
-        );
-    }
-
-    if model::PARALLEL_KINDS.contains(&d.kind.to_lowercase().as_str()) {
-        let current = if f.parallel.is_empty() {
-            PARALLEL_AUTO
-        } else {
-            f.parallel.as_str()
-        };
-        let parallel_sel = select(
-            app,
-            tk,
-            overlays,
-            "set-be-parallel",
-            &t("settings:backendModal.parallelWalletsLabel"),
-            current,
-            std::iter::once(opt(
-                PARALLEL_AUTO,
-                t("settings:backendModal.parallelWalletsAuto"),
-            ))
-            .chain((1..=PARALLEL_MAX).map(|n| opt(n.to_string(), n.to_string())))
-            .collect(),
-            true,
-            None,
-            |a, v| a.settings.backend.parallel = v.to_owned(),
-        );
-        body = body.child(
-            group()
-                .title(t("settings:backendModal.syncGroupTitle"))
-                .row(srow(
-                    app,
-                    tk,
-                    t("settings:backendModal.parallelWalletsLabel"),
-                    Some(muted(tk, t("settings:backendModal.parallelWalletsHint"))),
-                    vec![parallel_sel],
-                ))
-                .build(app, tk),
-        );
+    if has_opts {
+        body = body.child(opts.build(app, tk));
     }
 
     // Core Lightning local access.
@@ -2260,7 +2242,40 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
         .label(del_label.clone())
         .help(del_label)
         .press_if(f.deleting.is_none(), delete);
-        side.push(row().w_full().child(del));
+        let mut actions = row().w_full().gap(tk.r(0.5)).flex_wrap();
+        // The list's state, not the form's copy: a default set here shows at once.
+        let is_default = model::backends(app.read("ui.backends.settings.list"), None)
+            .iter()
+            .find(|x| x.id == b.id)
+            .map_or(b.is_default, |x| x.is_default);
+        if !is_default && b.net_kind != Net::Fx {
+            let pending = app.settings.setting_default.as_deref() == Some(b.id.as_str());
+            let enabled = app.settings.setting_default.is_none();
+            let id = b.id.clone();
+            actions = actions.child(
+                btn(
+                    tk,
+                    "set-be-default",
+                    &t(if pending {
+                        "settings:networkLayer.settingDefault"
+                    } else {
+                        "settings:networkLayer.setDefault"
+                    }),
+                    Btn::Outline,
+                    enabled,
+                )
+                .press_if(enabled, move |a| {
+                    a.settings.setting_default = Some(id.clone());
+                    send(
+                        a,
+                        "ui.backends.set_default",
+                        json!({"name": id}),
+                        "settings.set_default",
+                    );
+                }),
+            );
+        }
+        side.push(actions.child(del));
     }
     certtrust::mount(app, tk, overlays, &CERT_HOST);
 
@@ -2285,7 +2300,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                 "{} · {}",
                 d.preset
                     .map(|p| p.label.to_owned())
-                    .unwrap_or_else(|| d.kind.clone()),
+                    .unwrap_or_else(|| model::protocol_label(b).to_owned()),
                 d.tp.label
             ),
         ),
