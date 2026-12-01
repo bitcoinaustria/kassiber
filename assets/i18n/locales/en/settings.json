@@ -216,7 +216,7 @@
     "removedBodyFallback": "The command",
     "removeError": "Could not remove the terminal command.",
     "inspectError": "Could not check the terminal command.",
-    "intro": "Lets you run <0>kassiber</0> in any new terminal. Installs a launcher for your user account only; no administrator rights needed, and nothing runs in the background.",
+    "intro": "Installs a <0>kassiber</0> launcher for your user account only. No administrator rights, nothing in the background.",
     "statusLabel": "Terminal command",
     "repairAction": "Repair command",
     "reinstallAction": "Reinstall command",
@@ -619,7 +619,6 @@
     "clearStored": "Delete all"
   },
   "developer": {
-    "intro": "Features still being built stay out of the way until you turn them on. Your choice is kept across updates.",
     "enableLabel": "Show early-stage features",
     "enableOn": "Early-stage pages are visible in the side nav, in Settings, and in search.",
     "enableOff": "Early-stage pages are hidden or greyed out.",
@@ -627,7 +626,7 @@
     "alphaBannerDescription": "The red Alpha label in the title bar. Hiding it doesn't make Kassiber any less alpha.",
     "openLogs": "Open Logs",
     "bufferHeading": "Logs",
-    "bufferDescription": "Logs stay in memory on this device: {{retained}} now, at most {{records}} records or {{bytes}}. Closing or refreshing the app clears them unless you export them first."
+    "bufferDescription": "In memory only: {{retained}} now, at most {{records}} records or {{bytes}}. Closing the app clears them unless you export them."
   },
   "aiProvider": {
     "kindHint": {

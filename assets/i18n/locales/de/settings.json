@@ -216,7 +216,7 @@
     "removedBodyFallback": "Der Befehl",
     "removeError": "Der Terminal-Befehl konnte nicht entfernt werden.",
     "inspectError": "Der Terminal-Befehl konnte nicht geprüft werden.",
-    "intro": "Damit läuft <0>kassiber</0> in jedem neuen Terminal. Installiert einen Starter nur für dein Benutzerkonto; keine Administratorrechte nötig, und nichts läuft im Hintergrund.",
+    "intro": "Installiert einen <0>kassiber</0>-Starter nur für dein Benutzerkonto. Keine Administratorrechte, nichts im Hintergrund.",
     "statusLabel": "Terminal-Befehl",
     "repairAction": "Befehl reparieren",
     "reinstallAction": "Befehl neu installieren",
@@ -619,7 +619,6 @@
     "clearStored": "Alle löschen"
   },
   "developer": {
-    "intro": "Funktionen im Aufbau halten sich raus, bis du sie einschaltest. Deine Wahl bleibt über Updates erhalten.",
     "enableLabel": "Funktionen im Aufbau anzeigen",
     "enableOn": "Seiten im Aufbau sind in der Seitenleiste, in den Einstellungen und in der Suche sichtbar.",
     "enableOff": "Seiten im Aufbau sind ausgeblendet oder ausgegraut.",
@@ -627,7 +626,7 @@
     "alphaBannerDescription": "Das rote Alpha-Label in der Titelleiste. Ausblenden macht Kassiber nicht weniger Alpha.",
     "openLogs": "Logs öffnen",
     "bufferHeading": "Logs",
-    "bufferDescription": "Logs bleiben im Arbeitsspeicher dieses Geräts: derzeit {{retained}}, höchstens {{records}} Einträge oder {{bytes}}. Schließen oder Neuladen der App leert sie, sofern du sie nicht zuerst exportierst."
+    "bufferDescription": "Nur im Arbeitsspeicher: derzeit {{retained}}, höchstens {{records}} Einträge oder {{bytes}}. Schließen der App leert sie, sofern du sie nicht exportierst."
   },
   "aiProvider": {
     "kindHint": {
