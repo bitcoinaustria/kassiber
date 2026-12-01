@@ -568,6 +568,10 @@ struct Record {
     bull: Option<Bull>,
     /// True only for rows normalized inside BTCPay Bark sync (`import_records`).
     bark_sync: bool,
+    /// The ledger row that books this provider movement back, set only by
+    /// the Kraken API sync (`exchange_api::reversed`); the marker of any
+    /// other input is stripped (`generic_json::REVERSED_BY`).
+    reversed_by: Option<String>,
 }
 /// How a Bull Bitcoin wallet-history row books: it matches a transaction of
 /// the wallet by txid whatever its amounts, because an observation's own
@@ -993,6 +997,7 @@ fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> 
         deferred,
         bull: Bull::from_row(row),
         bark_sync: label.starts_with("btcpay-bark:"),
+        reversed_by: None,
     })
 }
 /// `_validate_import_price_currency(profile, normalized)`.
@@ -1514,7 +1519,7 @@ fn merge(
     if let Some(text) = written {
         // A movement the provider has since booked back (Kraken's reversed
         // funding) leaves accounting, as its first import would have.
-        let learned_reversal = !reviewed && added.contains(&REVERSED_BY);
+        let learned_reversal = r.reversed_by.is_some() && !reviewed && added.contains(&REVERSED_BY);
         if learned_reversal && integer_or_zero(existing.get("excluded")) == 0 {
             updates.insert("excluded".into(), Sql::Integer(1));
         }
@@ -1522,9 +1527,7 @@ fn merge(
     }
     Ok(updates)
 }
-/// The raw marker of a provider movement the provider booked back, naming
-/// the row that reverses it (Kraken's failed or returned funding).
-const REVERSED_BY: &str = "_kassiber_reversed_by";
+use generic_json::REVERSED_BY;
 /// The top-level raw fields a provider row learns from a later read: the
 /// chain txid, the rail (`normalized_network`), the destination address
 /// (`_kassiber_address`) and a reversal ([`REVERSED_BY`]).
@@ -1574,14 +1577,20 @@ fn with_learned(
     generic_json::dump(&raw)
 }
 
-/// Whether a record's raw row says the provider booked it back.
-fn reversed(fields: &Fields) -> bool {
-    let raw = string(fields, "raw_json");
-    raw.contains(REVERSED_BY)
-        && serde_json::from_str::<Json>(&raw)
-            .ok()
-            .and_then(|raw| raw.get(REVERSED_BY).cloned())
-            .is_some_and(|value| value.is_string())
+/// Marks a record of the Kraken API sync as booked back by the ledger row
+/// `by`: the flag its import honours, and the raw marker `normalize`
+/// stripped from every input.
+fn mark_reversed(record: &mut Record, by: &str) -> Result<(), AppError> {
+    let source = json!({ REVERSED_BY: by });
+    let raw = with_learned(
+        &string(&record.fields, "raw_json"),
+        &source,
+        &[REVERSED_BY],
+        &[],
+    )?;
+    record.fields.insert("raw_json".into(), Sql::Text(raw));
+    record.reversed_by = Some(by.to_owned());
+    Ok(())
 }
 /// Re-importing a Bull row whose transaction the book holds only from an
 /// earlier Bull export (never an observation, whose quantities win) keeps the
@@ -2275,6 +2284,7 @@ fn lookup(
         deferred: None,
         bull: None,
         bark_sync: r.bark_sync,
+        reversed_by: r.reversed_by.clone(),
     };
     idless
         .fields
@@ -2591,7 +2601,7 @@ fn insert_settled_records(
                 fields.insert("fiat_currency".into(), Sql::Text(currency.clone()));
             }
             let review = r.bull.as_ref().and_then(|b| b.review.as_deref());
-            let booked_back = reversed(&r.fields);
+            let booked_back = r.reversed_by.is_some();
             if review.is_some() || booked_back {
                 fields.insert("excluded".into(), Sql::Integer(1));
             }
