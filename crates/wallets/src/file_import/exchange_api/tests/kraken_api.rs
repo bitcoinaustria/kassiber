@@ -1016,7 +1016,7 @@ fn kraken_sync_without_funding_permission_imports_every_row_and_says_why() {
     let note = dumped(at(&result, "assets"));
     assert!(
         note.contains("Kraken refused the deposit and withdrawal status")
-            && note.contains("Query Funds"),
+            && note.contains("Query funds"),
         "{note}"
     );
     // Kraken's own error text is not repeated.
@@ -1208,13 +1208,32 @@ fn kraken_withdrawal_status_pages_by_cursor_and_survives_a_refused_deposit_read(
     );
 }
 
-#[test]
-fn kraken_reversed_funding_books_neither_row() {
-    // A failed BTC withdrawal: Kraken books it, then books it back under
-    // the same refid with the amount and fee reversed. Neither row is
-    // stored and the note names both. A pair that does not cancel exactly
-    // (another fee, a third row of the refid) books as before.
-    let ledger = vec![
+/// The stored row's `excluded` flag.
+fn excluded(conn: &Connection, id: &str) -> bool {
+    conn.query_row(
+        "SELECT excluded FROM transactions WHERE external_id=?",
+        [id],
+        |r| r.get::<_, i64>(0),
+    )
+    .unwrap_or_else(|e| panic!("{id}: {e}"))
+        != 0
+}
+
+/// Whether the stored row carries the reversed-funding review tag.
+fn tagged_reversed(conn: &Connection, id: &str) -> bool {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM transaction_tags x JOIN tags g ON g.id=x.tag_id
+           JOIN transactions t ON t.id=x.transaction_id
+           WHERE t.external_id=? AND g.code='exchange-funding-reversed')",
+        [id],
+        |r| r.get(0),
+    )
+    .unwrap()
+}
+
+/// A failed BTC withdrawal (LWX) and the row booking it back (LWR).
+fn reversed_pair() -> Vec<(&'static str, J)> {
+    vec![
         (
             "LWX",
             row(
@@ -1237,6 +1256,18 @@ fn kraken_reversed_funding_books_neither_row() {
                 1_700_090_000,
             ),
         ),
+    ]
+}
+
+#[test]
+fn kraken_reversed_funding_books_neither_row() {
+    // A failed BTC withdrawal: Kraken books it, then books it back under
+    // the same refid with the amount and fee reversed. Both rows are stored
+    // excluded from accounting, each naming the other, and tagged; the note
+    // names both. A pair that does not cancel exactly (another fee, a third
+    // row of the refid) books as before.
+    let mut ledger = reversed_pair();
+    ledger.extend([
         (
             "LWA",
             row(
@@ -1256,79 +1287,249 @@ fn kraken_reversed_funding_books_neither_row() {
             "LD1",
             row("deposit", "XXBT", "0.02", "0", "FD1", 1_700_000_200),
         ),
-    ];
+    ]);
     let fake = funded_kraken_with(ledger, Some(answered()));
     let run = sync(&fake, "bitcoin");
     let result = run.result.unwrap();
-    assert_eq!(at(&result, "imported"), &Py::from(3), "{result:?}");
-    let ids: Vec<String> = run
-        .conn
-        .prepare("SELECT external_id FROM transactions ORDER BY external_id")
-        .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    assert_eq!(ids, ["kraken:LD1", "kraken:LWA", "kraken:LWB"]);
-    assert_eq!(
-        at(&result, "skipped"),
-        &dict([
-            ("fiat_only_entries", Py::from(0)),
-            ("other_asset_entries", Py::from(0)),
-            ("internal_moves", Py::from(1)),
-        ]),
-        "{result:?}"
-    );
+    assert_eq!(at(&result, "imported"), &Py::from(5), "{result:?}");
+    for (id, other) in [("kraken:LWX", "LWR"), ("kraken:LWR", "LWX")] {
+        assert!(excluded(&run.conn, id), "{id}");
+        assert!(tagged_reversed(&run.conn, id), "{id}");
+        assert_eq!(
+            raw(&run.conn, id)["_kassiber_reversed_by"],
+            json!(other),
+            "{id}"
+        );
+    }
+    for id in ["kraken:LWA", "kraken:LWB", "kraken:LD1"] {
+        assert!(!excluded(&run.conn, id), "{id}");
+        assert_eq!(
+            raw(&run.conn, id).get("_kassiber_reversed_by"),
+            None,
+            "{id}"
+        );
+    }
     let note = dumped(at(&result, "assets"));
     assert!(
-        note.contains("Kraken reversed ledger row 'LWX' with 'LWR' (a failed or returned withdrawal); neither is booked"),
+        note.contains("Kraken reversed ledger row 'LWX' with 'LWR' (a failed or returned withdrawal): both are stored excluded from accounting"),
         "{note}"
     );
 }
 
 #[test]
-fn kraken_funding_direction_is_the_endpoint_that_listed_the_entry() {
-    // `DepositStatus` names the refid of a withdrawal that reads positive,
-    // and of a deposit whose `WithdrawStatus` twin also exists: neither
-    // gets a txid, whatever the amounts' signs say. A status without a fee
-    // still names a withdrawal's txid; custody compares the row's fee.
-    let ledger = vec![
+fn kraken_reversed_funding_still_validates_both_rows() {
+    // A cancelling pair is read like any movement first: an amount finer
+    // than the asset's units (an ETH pair in the `crypto` scope; a BTC row
+    // keeps the reference's msat reading either way) or a time Kassiber
+    // cannot read refuses the sync instead of being dropped as a reversal.
+    let finer = vec![
         (
-            "LWP",
-            row("withdrawal", "XXBT", "0.004", "0", "FWP", 1_700_000_000),
-        ),
-        (
-            "LDN",
-            row("deposit", "XXBT", "-0.005", "0", "FDN", 1_700_000_100),
-        ),
-        (
-            "LWF",
+            "LWX",
             row(
                 "withdrawal",
-                "XXBT",
-                "-0.007",
-                "0.0002",
-                "FWF",
-                1_700_000_200,
+                "XETH",
+                "-0.000000000001",
+                "0",
+                "FWX",
+                1_700_000_000,
+            ),
+        ),
+        (
+            "LWR",
+            row(
+                "withdrawal",
+                "XETH",
+                "0.000000000001",
+                "0",
+                "FWX",
+                1_700_090_000,
             ),
         ),
     ];
-    let mut feeless = entry("Bitcoin", "FWF", TX_GROSS, "0.007", "0");
-    feeless.as_object_mut().unwrap().remove("fee");
-    let status = (
-        J::Array(vec![entry("Bitcoin", "FDN", TX_OUT, "0.005", "0"), feeless]),
-        vec![
-            json!({"deposit": [entry("Bitcoin", "FWP", TX_IN, "0.004", "0")],
-            "next_cursor": null}),
-        ],
+    let mut untimed = reversed_pair();
+    untimed[1].1["time"] = json!("yesterday");
+    for (case, ledger, scope) in [("finer", finer, "crypto"), ("untimed", untimed, "bitcoin")] {
+        let fake = funded_kraken_with(ledger, Some(answered()));
+        let run = sync(&fake, scope);
+        assert!(run.result.is_err(), "{case}");
+        assert_eq!(
+            count(&run.conn, "SELECT count(*) FROM transactions"),
+            0,
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn kraken_withdrawal_a_later_sync_finds_reversed_is_excluded() {
+    // The first sync stores LWX as a withdrawal; Kraken books it back
+    // afterwards. The next sync excludes the stored row (and so invalidates
+    // the journals), tags it and stores the reversal excluded too. A row a
+    // custody review anchors keeps its evidence and stays booked.
+    for reviewed in [false, true] {
+        let first = funded_kraken_with(reversed_pair()[..1].to_vec(), Some(answered()));
+        let run = sync(&first, "bitcoin");
+        run.result.unwrap();
+        assert!(!excluded(&run.conn, "kraken:LWX"));
+        if reviewed {
+            run.conn
+                .execute_batch(
+                    "INSERT INTO custody_components(id,lineage_id,workspace_id,profile_id,revision,component_type,state,created_at)
+                       SELECT 'c1','l1',workspace_id,profile_id,1,'manual_bridge','draft','2026-11-30T00:00:00Z'
+                       FROM transactions WHERE external_id='kraken:LWX';
+                     INSERT INTO custody_component_legs(id,component_id,workspace_id,profile_id,ordinal,role,rail,asset,exposure,conservation_unit,amount_msat,transaction_id,anchor_transaction_id,created_at)
+                       SELECT 'leg1','c1',workspace_id,profile_id,0,'source','bitcoin','BTC','bitcoin','msat',amount,id,id,'2026-11-30T00:00:00Z'
+                       FROM transactions WHERE external_id='kraken:LWX';
+                     UPDATE custody_components SET state='active' WHERE id='c1';",
+                )
+                .unwrap();
+        }
+        let second = funded_kraken_with(reversed_pair(), Some(answered()));
+        let again = loopback::sync(
+            &run.conn,
+            &backend("kraken", &second.url),
+            "kraken",
+            "",
+            true,
+            online(),
+        )
+        .unwrap();
+        assert_eq!(at(&again, "imported"), &Py::from(1), "{again:?}");
+        assert!(excluded(&run.conn, "kraken:LWR"));
+        assert_eq!(
+            excluded(&run.conn, "kraken:LWX"),
+            !reviewed,
+            "reviewed: {reviewed}"
+        );
+        assert_eq!(tagged_reversed(&run.conn, "kraken:LWX"), !reviewed);
+        assert_eq!(
+            raw(&run.conn, "kraken:LWX")
+                .get("_kassiber_reversed_by")
+                .is_some(),
+            !reviewed
+        );
+        assert_eq!(
+            at(&again, "journal_invalidated"),
+            &Py::Bool(true),
+            "{again:?}"
+        );
+        if !reviewed {
+            let changed = dumped(at(&again, "updated_records"));
+            assert!(changed.contains(r#""excluded", "raw_json""#), "{changed}");
+        }
+    }
+}
+
+/// Kraken answering `WithdrawStatus` with `pages` (by cursor: `true` first,
+/// then `w2`, `w3`), `DepositStatus` with no entries, and `funded_ledger`.
+fn paged_withdrawals(pages: Vec<(u16, J)>) -> loopback::Fake {
+    let rows: serde_json::Map<String, J> = funded_ledger()
+        .into_iter()
+        .map(|(id, row)| (id.into(), row))
+        .collect();
+    serve("kraken", move |_, _, target| {
+        let path = target.split('?').next().unwrap();
+        let result = match path {
+            "/0/private/TradesHistory" => json!({"trades": {}, "count": 0}),
+            "/0/private/Ledgers" => json!({"ledger": rows, "count": rows.len()}),
+            "/0/private/DepositStatus" => json!({"deposit": [], "next_cursor": null}),
+            _ => {
+                let at = if target.contains("cursor=true") {
+                    0
+                } else if target.contains("cursor=w2") {
+                    1
+                } else {
+                    2
+                };
+                let (status, page) = pages[at].clone();
+                if status != 200 {
+                    return (200, page.to_string());
+                }
+                page
+            }
+        };
+        (200, json!({"error": [], "result": result}).to_string())
+    })
+}
+
+#[test]
+fn kraken_withdrawal_status_read_in_part_names_no_txid_but_keeps_lightning() {
+    // The first page lists LW1 on chain and LWL over Lightning. When a
+    // later page fails, the cursor repeats, or the cursor is no string, the
+    // direction is unread: LW1 gets no txid (that page alone cannot show it
+    // is the only entry of its refid), LWL stays marked Lightning, and the
+    // note says the withdrawal status could not be read.
+    let first = json!({"withdrawals": [entry("Bitcoin", "FW1", TX_OUT, "0.006", "0.0001"),
+        {"method": "Bitcoin Lightning", "aclass": "currency", "asset": "XXBT", "refid": "FWL",
+         "txid": TX_LN, "amount": "0.001", "fee": "0", "time": 1_700_000_200, "status": "Success"}],
+        "next_cursor": "w2"});
+    let refused = (200, json!({"error": ["EGeneral:Internal error"]}));
+    let repeated = (200, json!({"withdrawals": [], "next_cursor": "w2"}));
+    let cases = [
+        (
+            "later page fails",
+            vec![
+                (200, first.clone()),
+                (500, refused.1.clone()),
+                (200, J::Null),
+            ],
+            true,
+        ),
+        (
+            "cursor repeats",
+            vec![(200, first.clone()), repeated, (200, J::Null)],
+            true,
+        ),
+        (
+            "cursor not a string",
+            vec![
+                (200, {
+                    let mut page = first.clone();
+                    page["next_cursor"] = json!(5);
+                    page
+                }),
+                (200, J::Null),
+                (200, J::Null),
+            ],
+            false,
+        ),
+    ];
+    for (case, pages, lightning) in cases {
+        let fake = paged_withdrawals(pages);
+        let run = sync(&fake, "bitcoin");
+        let result = run.result.unwrap();
+        assert_eq!(at(&result, "imported"), &Py::from(4), "{case}: {result:?}");
+        assert_eq!(txid(&run.conn, "kraken:LW1"), None, "{case}");
+        let expected = lightning.then(|| "lightning".to_owned());
+        assert_eq!(rail(&run.conn, "kraken:LWL"), expected, "{case}");
+        let note = dumped(at(&result, "assets"));
+        assert!(
+            note.contains("could not read Kraken's withdrawal status"),
+            "{case}: {note}"
+        );
+    }
+}
+
+#[test]
+fn kraken_setup_preview_reads_no_funding_status() {
+    // The desktop's setup preview reads the two histories only; the status
+    // reads belong to the sync the user starts.
+    let fake = funded_kraken(Some(answered()));
+    let gate = Gate::new(
+        || kassiber_net::Offline::Online,
+        kassiber_net::Ledger::default(),
     );
-    let fake = funded_kraken_with(ledger, Some(status));
-    let run = sync(&fake, "bitcoin");
-    let result = run.result.unwrap();
-    assert_eq!(at(&result, "imported"), &Py::from(3), "{result:?}");
-    assert_eq!(txid(&run.conn, "kraken:LWP"), None);
-    assert_eq!(txid(&run.conn, "kraken:LDN"), None);
-    assert_eq!(txid(&run.conn, "kraken:LWF"), Some(TX_GROSS.into()));
+    let conn = crate::file_import::tests::fixture();
+    let consent = &mut |route: &Route| Some(Consent::explicit_trigger(route.request()));
+    desktop::preview(&conn, &backend("kraken", &fake.url), &gate, "test", consent).unwrap();
+    let sent = requests(&fake);
+    assert!(!sent.is_empty());
+    assert!(
+        sent.iter()
+            .all(|r| r.starts_with("/0/private/TradesHistory")
+                || r.starts_with("/0/private/Ledgers")),
+        "{sent:?}"
+    );
 }
 
 #[test]

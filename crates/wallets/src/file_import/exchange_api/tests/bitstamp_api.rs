@@ -50,15 +50,17 @@ struct Script {
     rows: Vec<J>,
     /// Replies served instead of the scripted one, by request ordinal.
     faults: Vec<(usize, u16, String)>,
-    /// The crypto transactions' one page.
+    /// The crypto transactions' first page.
     crypto: J,
+    /// Their later pages, by `offset` / 1,000 (empty past the last).
+    crypto_later: Vec<J>,
 }
 impl Script {
     fn new() -> Self {
         Self::with(history())
     }
     fn with(rows: Vec<J>) -> Self {
-        Self { rows, faults: vec![], crypto: json!({"deposits": [], "withdrawals": [], "ripple_iou_transactions": []}) }
+        Self { rows, faults: vec![], crypto: json!({"deposits": [], "withdrawals": [], "ripple_iou_transactions": []}), crypto_later: vec![] }
     }
     fn reply(&self, ordinal: usize, target: &str) -> (u16, String) {
         if let Some((_, status, body)) = self.faults.iter().find(|(at, _, _)| *at == ordinal) {
@@ -75,7 +77,14 @@ impl Script {
                 (200, J::Array(page).to_string())
             }
             "/api/v2/account_balances/btc/" => (200, BALANCE.into()),
-            "/api/v2/crypto-transactions/" => (200, self.crypto.to_string()),
+            "/api/v2/crypto-transactions/" => {
+                // Each offset its own page, so a second-page read is proven.
+                let page = match param("offset").unwrap() as usize / 1000 {
+                    0 => self.crypto.clone(),
+                    n => self.crypto_later.get(n - 1).cloned().unwrap_or_else(|| json!({"deposits": [], "withdrawals": []})),
+                };
+                (200, page.to_string())
+            }
             _ => (404, r#"{"status": "error", "reason": "Not found"}"#.into()),
         }
     }
@@ -690,4 +699,100 @@ fn bitstamp_crypto_transactions_are_read_only_inside_the_consented_sync() {
     assert_eq!(run.result.unwrap_err().code, "network_egress_disabled");
     assert_eq!(watched.seen.lock().unwrap().len(), 2);
     assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 0);
+}
+
+/// The crypto transactions page by `offset`: a full first page of other
+/// entries (an ETH withdrawal, a BTC one of another amount), then the page
+/// with the history's own deposit and withdrawal, whose rows learn their
+/// txids; then a short page ends the read.
+#[test]
+fn bitstamp_crypto_transactions_page_by_offset() {
+    let other = |n: i64| json!({"currency": "ETH", "network": "ethereum", "destinationAddress": "0xabc", "txid": format!("{n:064x}"), "amount": 1, "datetime": 1_704_371_400_i64});
+    let mut script = Script::new();
+    script.crypto = crypto(vec![], (0..1000).map(other).collect());
+    script.crypto_later = vec![crypto(vec![crypto_deposit()], vec![crypto_withdrawal()])];
+    let (fake, conn) = (serve_script(script).0, book());
+    sync_into(&conn, &fake);
+    let crypto_reads: Vec<String> = targets(&fake).into_iter().filter(|t| t.starts_with("/api/v2/crypto-transactions/")).collect();
+    assert_eq!(crypto_reads, ["/api/v2/crypto-transactions/?limit=1000&offset=0", "/api/v2/crypto-transactions/?limit=1000&offset=1000"]);
+    assert_eq!(raw_of(&conn, 4)["txid"].as_str(), Some(TX_PAYOUT));
+    assert_eq!(raw_of(&conn, 3)["txid"].as_str(), Some(TX_DEPOSIT.to_lowercase().as_str()));
+}
+
+/// A provider time at the ends of the integer range never overflows into
+/// the hour around a row: the row stays as the ledger states it.
+#[test]
+fn bitstamp_crypto_transactions_at_extreme_times_name_no_txid() {
+    for time in [i64::MIN, i64::MIN + 1, i64::MAX, -1_704_240_600] {
+        let mut deposit = crypto_deposit();
+        deposit["datetime"] = json!(time);
+        let mut withdrawal = crypto_withdrawal();
+        withdrawal["datetime"] = json!(time);
+        let mut script = Script::new();
+        script.crypto = crypto(vec![deposit], vec![withdrawal]);
+        let (fake, conn) = (serve_script(script).0, book());
+        sync_into(&conn, &fake);
+        for id in [3, 4] {
+            assert_eq!(raw_of(&conn, id).get("txid"), None, "{time}: {id}");
+        }
+    }
+}
+
+/// A book that first imported Bitstamp's CSV holds those rows under the
+/// CSV's own raw row; a later API sync gives them the txid and destination
+/// it learns, keeping one row each. A row a custody review anchors keeps
+/// its stored evidence.
+#[test]
+fn bitstamp_csv_rows_learn_txids_from_a_later_sync() {
+    for reviewed in [false, true] {
+        let conn = book();
+        import_into(&conn, CSV, crate::file_import::Format::Bitstamp, "").unwrap();
+        let before = raw_of(&conn, 4);
+        assert_eq!(before.get("txid"), None);
+        if reviewed {
+            conn.execute_batch(
+                "INSERT INTO custody_components(id,lineage_id,workspace_id,profile_id,revision,component_type,state,created_at)
+                   SELECT 'c1','l1',workspace_id,profile_id,1,'manual_bridge','draft','2026-11-30T00:00:00Z'
+                   FROM transactions WHERE external_id='bitstamp:00000000000000000004';
+                 INSERT INTO custody_component_legs(id,component_id,workspace_id,profile_id,ordinal,role,rail,asset,exposure,conservation_unit,amount_msat,transaction_id,anchor_transaction_id,created_at)
+                   SELECT 'leg1','c1',workspace_id,profile_id,0,'source','bitcoin','BTC','bitcoin','msat',amount,id,id,'2026-11-30T00:00:00Z'
+                   FROM transactions WHERE external_id='bitstamp:00000000000000000004';
+                 UPDATE custody_components SET state='active' WHERE id='c1';").unwrap();
+        }
+        let mut script = Script::new();
+        script.crypto = crypto(vec![crypto_deposit()], vec![crypto_withdrawal()]);
+        let fake = serve_script(script).0;
+        sync_into(&conn, &fake);
+        assert_eq!(rows(&conn), expected(), "{reviewed}");
+        let deposit = raw_of(&conn, 3);
+        assert_eq!(deposit["txid"].as_str(), Some(TX_DEPOSIT.to_lowercase().as_str()), "{reviewed}");
+        let payout = raw_of(&conn, 4);
+        if reviewed {
+            assert_eq!(payout, before);
+        } else {
+            assert_eq!((payout["txid"].as_str(), payout["_kassiber_address"].as_str()), (Some(TX_PAYOUT), Some(PAYOUT_TO)));
+            // Everything else of the CSV's raw row stays.
+            let mut stripped = payout.clone();
+            for key in ["txid", "_kassiber_address"] {
+                stripped.as_object_mut().unwrap().remove(key);
+            }
+            assert_eq!(stripped, before);
+        }
+        // A later CSV import keeps what the row learned.
+        import_into(&conn, CSV, crate::file_import::Format::Bitstamp, "").unwrap();
+        assert_eq!(raw_of(&conn, 3)["txid"].as_str(), Some(TX_DEPOSIT.to_lowercase().as_str()), "{reviewed}");
+    }
+}
+
+/// The desktop's setup preview reads the history and the balance only;
+/// the crypto transactions belong to the sync the user starts.
+#[test]
+fn bitstamp_setup_preview_reads_no_crypto_transactions() {
+    let (fake, _) = serve_script(Script::new());
+    let gate = Gate::new(|| kassiber_net::Offline::Online, kassiber_net::Ledger::default());
+    let consent = &mut |route: &Route| Some(Consent::explicit_trigger(route.request()));
+    desktop::preview(&book(), &backend("bitstamp", &fake.url), &gate, "test", consent).unwrap();
+    let sent = targets(&fake);
+    assert!(!sent.is_empty());
+    assert!(sent.iter().all(|t| !t.starts_with("/api/v2/crypto-transactions/")), "{sent:?}");
 }
