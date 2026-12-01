@@ -792,10 +792,9 @@ projections stay Python. Progress and remaining work for this slice:
   transaction's withdrawal `amount` is the user transaction's amount plus
   its fee (rotki's pairing; otherwise no row learns its txid) and that the
   `User transactions` permission reads it.
-- [ ] Kraken reversed funding: a withdrawal an earlier sync stored before
-  Kraken booked it back stays stored (the sync's note asks the user to
-  exclude it); exclude or hold it automatically once a real ledger pins the
-  reversal shape for BTC (rotki's regression uses EUR).
+- [ ] Kraken reversed funding: confirm with a real ledger that Kraken books
+  a failed BTC withdrawal back as rotki reads it (its regression uses EUR);
+  Kassiber already stores such a pair excluded.
 - [ ] Bitvavo follow-ups: confirm with a real account that the CSV
   `Transaction ID` is the API `transactionId`, that the API withdrawal
   `sentAmount` excludes the fee and how trades state their quote amount

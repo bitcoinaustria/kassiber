@@ -102,8 +102,14 @@ no txid. The row's id stays `bitstamp:<id>`. A key Bitstamp refuses them (a
 sub-account key), an answer Kassiber cannot read, or more entries than the
 [row cap](rust-exchange-sync.md) never fails the sync: every row imports
 and `assets.next_step` says what the rows miss. A later sync gives a stored
-row the txid and destination it has since learned, changing nothing else,
-unless a custody review already anchors it. A deposit's addresses are not
+row the txid and destination it has since learned, also a row the CSV
+stored first (its own raw row keeps every column and gains the two fields),
+changing nothing else, unless a custody review already anchors it. Both
+sides are indexed by direction and amount and searched by time, so the
+correlation stays `O(n log n)` for a history at the row cap; a provider time
+at the ends of the integer range never reaches the hour around a row. The
+desktop's setup preview never reads the crypto transactions; only the sync
+does. A deposit's addresses are not
 stored as `_kassiber_address`: `destinationAddress` is Bitstamp's own, and
 `originator_address` is what the depositor declared.
 
@@ -165,8 +171,10 @@ import adds into a second that already holds an order-sensitive row (the
 other direction, or the same direction at another unit cost or fee per
 unit) from an earlier import (either route) is tagged
 `same-second-order-uncertain`,
-as for [Bitvavo](bitvavo.md). Kassiber never reads `crypto-transactions`, so
-records carry no txid; pairing with on-chain wallets uses amount and time.
+as for [Bitvavo](bitvavo.md). The API sync takes a BTC deposit's or
+withdrawal's txid from the [crypto transactions](#crypto-transactions) when
+exactly one entry fits it; the CSV and the rows they do not name carry no
+txid, and pairing those with on-chain wallets uses amount and time.
 
 Bitstamp rate-limits per key: two syncs running at once with the same key
 (two books, or the desktop and the CLI) may fail `rate_limited`; sync again

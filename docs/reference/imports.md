@@ -2176,7 +2176,9 @@ transaction a deposit or withdrawal moved in. When the ledger has a BTC
 deposit or withdrawal with a `refid`, the sync then reads Kraken's funding
 status for BTC: `WithdrawStatus` and `DepositStatus`, each paged by cursor
 (`asset=XBT&cursor=true`, then the cursor Kraken names, sent alone), both
-read-only (the key's "Query Ledger Entries" and "Query Funds" permissions).
+read-only (the key's "Query ledger entries" and "Query funds" permissions;
+the desktop setup guide names both). The desktop's setup preview never
+reads them; only the sync does.
 An entry gives its row the txid,
 stored lowercased in `raw_json.txid`, only when it is the one entry with the
 row's `refid`, its direction is the row's (the endpoint that listed it:
@@ -2196,9 +2198,11 @@ gets no txid and is marked `raw_json.normalized_network = "lightning"`
 (2026-12-01), so custody never pairs it with an on-chain receipt of the same
 amount and time.
 Each direction is read on its own: a key without the permission, a status
-Kassiber cannot read, or one longer than the [row cap](rust-exchange-sync.md)
-never fails the sync, and leaves only that direction's rows without a txid
-or rail (the other direction's answer is still used); every row still
+Kassiber cannot read (a cursor that repeats or is no string included), or
+one longer than the [row cap](rust-exchange-sync.md) never fails the sync,
+and leaves only that direction's rows without a txid (the other direction's
+answer is still used); the Lightning entries a direction read before it
+failed still mark their rows; every row still
 imports and `assets.next_step` names the direction. Such a row, and one
 older than Kraken lists, can still link to the owner's wallet [by amount
 and time](custody-resolution.md#exchange-movements-without-a-txid), and
@@ -2213,11 +2217,17 @@ blocks reports.
 **Reversed funding (2026-12-01).** A failed or returned withdrawal (or
 deposit) appears in the ledger as the original row and a second row of the
 same type, subtype, asset and `refid` with the opposite amount and the
-opposite fee, as rotki reads Kraken's ledger. Such an exact pair books
-neither row: it is counted in `skipped.internal_moves` and `next_step` names
-both ledger ids. A pair that does not cancel exactly (another fee, a third
-row with the `refid`) books as before. A row an earlier sync stored before
-Kraken reversed it stays stored; the note says to exclude it.
+opposite fee, as rotki reads Kraken's ledger. Both rows of such an exact pair
+are read and checked like any movement (asset, exact units, time: one that
+fails refuses the sync), then stored excluded from accounting, each naming
+the other in `raw_json._kassiber_reversed_by` and tagged
+`exchange-funding-reversed`; `next_step` names both ledger ids. A row an
+earlier sync stored and booked before Kraken reversed it learns the marker
+on the next sync and is excluded and tagged the same way, which invalidates
+the book's journals; one a custody review already anchors keeps its
+evidence and stays booked, and the note names it. A pair that does not
+cancel exactly (another fee, a third row with the `refid`) books as
+before.
 
 Kraken's asset codes are mapped exactly: the legacy codes `XXBT`/`XBT`
 (BTC), `XXDG`/`XDG` (DOGE), `XETH`, `XETC`, `XLTC`, `XXLM`, `XXMR`, `XXRP`,
