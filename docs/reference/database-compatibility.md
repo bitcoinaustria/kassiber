@@ -393,20 +393,45 @@ with other assets.
 
 Ledger Live's Bitcoin `OUT` rows and Phoenix's payments out now store
 `amount_includes_fee = 1` (the existing column; no schema change), because
-both exports state the wallet debit with the fee in it. Rows earlier builds
-stored keep `0` and so count their fee twice until the export is imported
-again: the re-import marks a matched send with the same amount and fee that
-an earlier run of the same format stored, and invalidates the journals like
-any updated row ([re-importing](imports.md#re-importing-a-newer-export)).
-Nothing rewrites stored rows on open and the calculation semantics version
-is not bumped: the stored rows book as before until the user re-imports, and
-an older writer reads the repaired flag the same way this build does (the
-column predates the Rust port). A row an authored custody review anchors is
-not repaired and is reported in `corrections_ignored`.
+both exports state the wallet debit with the fee in it. Earlier builds
+stored them with `0`, so every such send counted its fee twice, and read any
+non-empty generic `amount_includes_fee` text (`"false"`, `"0"`, `" "`) as
+true. JSON `true`/`false` and `1`/`0` were read correctly.
 
-The generic CSV/JSON `amount_includes_fee` now accepts only an explicit true
-or false; a file that wrote `false` or `0` (stored as true by earlier
-builds) must be re-imported after rolling back that run to correct its rows.
+Opening a book runs the one-time `fee-inclusive-sends-v1` repair
+(`crates/store/src/fee_reading.rs`, via `Book::open_migrating`). This is the
+one approved exception to never rewriting stored rows: it is deterministic,
+proven per row, audited and documented. A row is repaired only when its
+stored raw record proves the old reading:
+
+- a Ledger Live operation record (`Operation Type` `OUT`/`send`/`sent`)
+  whose `Operation Amount` and `Operation Fees` reproduce the stored amount
+  and fee exactly (msat, as the importer rounds), with the fee not above the
+  amount: `amount_includes_fee` becomes 1;
+- a Phoenix payment record whose negative `amount_msat` and non-negative
+  `mining_fee_sat * 1000 + service_fee_msat` reproduce the stored amount and
+  fee: the same;
+- a generic row whose record holds the file's `amount_includes_fee` text: the
+  flag becomes that text read as today's importer reads it.
+
+Amount, fee, id and fingerprint stay as stored. A row an active authored
+custody component anchors keeps its committed evidence, and a row its record
+cannot prove (another record shape, a Ledger Live or Phoenix import run
+without the record, a generic value that is neither true nor false) is not
+changed. Both are held: journal processing quarantines each active one as
+`fee_reading_needs_reimport`, which blocks reports until a re-import of its
+export repairs it, the user reverts the review and re-imports, or excludes
+it. The hold is derived from the rows on every build, so a rebuild alone
+never clears it. The migration records one `schema_migration_audits` row
+with the repaired counts per source and the held count, and invalidates the
+journals of every processed book with a repaired or held row once; a book
+without such rows is untouched and gets no audit row
+(`fee_reading::tests`, `crates/journals/tests/fee_reading_upgrade.rs`). The
+calculation semantics version is not bumped. Older Rust builds refuse a book
+with the audit row (`schema::verify`); the released Python app (v0.22.78)
+opens it and reads the repaired flag as this build does, but would import
+these exports with the old reading again, like every correction since its
+release.
 
 ## Remembered re-import answers
 

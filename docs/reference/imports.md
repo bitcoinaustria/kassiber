@@ -1009,15 +1009,19 @@ description or counterparty, and counts it in `updated` (every format names
 
 Ledger Live and Phoenix exports state a send's amount as the wallet debit,
 fee included; earlier builds stored that amount with the fee on top, so every
-such send counted its fee twice. Re-importing the export repairs those rows:
-a matched send with the same amount and fee that an earlier run of the same
-format stored becomes fee-inclusive (`amount_includes_fee`), is counted in
-`updated` and invalidates the journals, so the next `journals process` books
-the send's principal as the amount less the fee. Amount, fee and id stay as
-stored. A row another format stored, or one an authored custody review
-anchors (its review committed the old quantity), keeps its value and is
-reported in `corrections_ignored` (`field` `amount_includes_fee`); revert the
-review first to repair it.
+such send counted its fee twice. Opening the book repairs every send whose
+stored export row proves it ([database compatibility](database-compatibility.md#fee-inclusive-ledger-live-and-phoenix-sends))
+and holds the rest (`fee_reading_needs_reimport`, which blocks reports).
+Re-importing the export repairs a held send too: a matched send with the same
+amount and fee that this importer stored (an import run of the format, or its
+own stored export row for rows from before runs were recorded; a hash-less
+Ledger Live row also under its older positional id) becomes fee-inclusive
+(`amount_includes_fee`), is counted in `updated` and invalidates the
+journals, so the next `journals process` books the send's principal as the
+amount less the fee. Amount, fee and id stay as stored. A row another format
+stored, or one an authored custody review anchors (its review committed the
+old quantity), keeps its value and is reported in `corrections_ignored`
+(`field` `amount_includes_fee`); revert the review first to repair it.
 
 Two kinds of rows match nothing but look like a stored row. Kassiber does not
 guess which one the export means, so the import **refuses**, writes nothing,
@@ -1563,7 +1567,9 @@ Behavior:
   amount less those fees. That covers `lightning_sent` (routing fee),
   `swap_out` and `channel_close` (mining fee), `legacy_swap_out` (swap-out
   fee) and `fee_bumping` and `liquidity_purchase` (fees only, principal
-  zero). A payment out whose fees exceed its amount is refused
+  zero). A payment out whose fees exceed its amount, a negative fee field,
+  and a fee bump or liquidity purchase whose amount is not exactly its fees
+  are refused
 - a payment in (`lightning_received`, `swap_in`, `legacy_swap_in`,
   `legacy_pay_to_open`) is what arrived after its fees; the fees are kept as
   the row's fee but never leave the wallet a second time

@@ -2279,16 +2279,17 @@ See [tax countries](docs/reference/tax-countries.md) and
   Lightning fundings (store the method to refuse those).
 
 - [ ] Follow-ups to fee-inclusive Ledger Live and Phoenix sends
-  ([re-importing](docs/reference/imports.md#re-importing-a-newer-export),
-  2026-12-01): rows earlier builds stored keep the fee on top until the
-  export is re-imported; tell such books (a readiness notice for outbound
-  `ledgerlive_csv`/`phoenix_csv` rows with a fee and `amount_includes_fee`
-  0) instead of relying on the user to re-import, and likewise for generic
-  CSV/JSON rows whose `amount_includes_fee` read `false`/`0` as true
-  (only the stored `raw_json` can tell them). Phoenix does not export a
-  `legacy_swap_out`'s routing fee or a liquidity-buying splice-out's
-  service fee, so those stay in the principal. A hash-less Ledger Live row
-  matched to a stored row under an older positional id is not repaired.
+  ([database compatibility](docs/reference/database-compatibility.md#fee-inclusive-ledger-live-and-phoenix-sends),
+  2026-12-01): Phoenix does not export a `legacy_swap_out`'s routing fee or
+  a liquidity-buying splice-out's service fee, so those stay in the
+  principal. Ledger Live has no Liquid accounts; confirm whether an `LBTC`
+  row's amount follows the Bitcoin debit convention or restrict the reading
+  to `BTC` (PR #894 R1-SPEC-4). A fee repair on re-import shows in the
+  immediate `updated` count but the stored run records `rows_updated` 0 for
+  these formats, so `imports list` and its AI projection miss it
+  (R1-BUG-1). Describe `fee_reading_needs_reimport` in the AI reference
+  `crates/ai/skill_references/journal-processing.md` with a reviewed
+  re-record of the sessions that pin it.
 
 - [ ] Confirm the [Bisq](docs/exchanges/bisq.md) formats against a real
   Portfolio > History and Funds > Transactions export, then add Bisq Easy
