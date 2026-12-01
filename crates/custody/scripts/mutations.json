@@ -25747,6 +25747,16 @@
     "rule": "A Binance BTC row's BTC rail code scopes it to Bitcoin mainnet, txid or not."
   },
   {
+    "id": "evidence-binance-internal-event-key",
+    "file": "crates/custody/src/evidence.rs",
+    "find": "        candidates.clear();\n",
+    "replace": "",
+    "expect_failing": [
+      "binance_internal_transfers_never_pair_by_txid"
+    ],
+    "rule": "A transfer between Binance accounts takes no chain event identity from a txid-shaped id."
+  },
+  {
     "id": "graph-binance-internal-transfer",
     "file": "crates/custody/src/graph.rs",
     "find": "    if evidence::binance_internal(&kind, &raw) {\n        return None;\n    }\n",
