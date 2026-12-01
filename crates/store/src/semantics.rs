@@ -38,11 +38,12 @@ macro_rules! platform_kinds {
         "('21bitcoin','binance','bitcoinde','bitfinex','bitpanda','bitstamp','bitvavo','bullbitcoin','coinbase','coinfinity','kraken','pocketbitcoin','river','strike')"
     };
 }
-/// Profile `?1` holds an active BTC row of a custodial platform without a
-/// txid (no typed txid, no 64-character `txid` or `txId` in its raw JSON)
-/// and an active BTC row of another kind of wallet: since 2026-12-01
-/// custody may link the two by exact amount and time, where earlier builds
-/// booked a disposal and a new acquisition.
+/// Profile `?1` holds an active BTC movement row (deposit, withdrawal, send,
+/// receive, transfer, or no kind) of a custodial platform without a txid (no
+/// typed txid, no 64-character `txid` or `txId` in its raw JSON) and an
+/// active BTC row of another kind of wallet that its wallet's own backend
+/// observed: since 2026-12-01 custody may link the two by exact amount and
+/// time, where earlier builds booked a disposal and a new acquisition.
 const EXCHANGE_AMOUNT_TIME_ROW_SQL: &str = concat!(
     "(EXISTS (SELECT 1 FROM transactions t \
     JOIN wallets w ON w.id = t.wallet_id \
@@ -51,14 +52,17 @@ const EXCHANGE_AMOUNT_TIME_ROW_SQL: &str = concat!(
       AND lower(trim(coalesce(w.kind, ''))) IN ",
     platform_kinds!(),
     " AND upper(trim(coalesce(t.asset, ''))) = 'BTC' \
+      AND lower(trim(coalesce(t.kind, ''))) IN ('', 'deposit', 'receive', 'received', 'send', 'sent', 'transfer', 'transfer_in', 'transfer_out', 'withdraw', 'withdrawal') \
       AND lower(trim(coalesce(t.external_id_kind, ''))) != 'txid' \
       AND (NOT json_valid(t.raw_json) \
         OR json_type(t.raw_json) != 'object' \
         OR (length(trim(coalesce(json_extract(t.raw_json, '$.txid'), ''))) != 64 \
           AND length(trim(coalesce(json_extract(t.raw_json, '$.txId'), ''))) != 64))) \
-    AND EXISTS (SELECT 1 FROM transactions o \
+    AND EXISTS (SELECT 1 FROM chain_observation_provenance c \
+    JOIN transactions o ON o.id = c.transaction_id \
     JOIN wallets ow ON ow.id = o.wallet_id \
-    WHERE o.profile_id = ?1 \
+    WHERE c.profile_id = ?1 \
+      AND o.profile_id = ?1 \
       AND o.excluded = 0 \
       AND upper(trim(coalesce(o.asset, ''))) = 'BTC' \
       AND lower(trim(coalesce(ow.kind, ''))) NOT IN ",
@@ -606,6 +610,9 @@ pub fn mark_bark_onchain_settlement_current(conn: &Connection, profile_id: &str)
 /// selects (`?1` the profile id), recorded by its audit row `name`.
 struct OneTime {
     name: &'static str,
+    /// A table `row_sql` reads beyond `transactions` and `wallets`; a book
+    /// without it has no affected rows.
+    requires: Option<&'static str>,
     row_sql: &'static str,
     explanation: &'static str,
     current_explanation: &'static str,
@@ -613,6 +620,7 @@ struct OneTime {
 
 const BINANCE_ONCHAIN: OneTime = OneTime {
     name: BINANCE_ONCHAIN_SCOPE,
+    requires: None,
     row_sql: BINANCE_ONCHAIN_ROW_SQL,
     explanation: "Marks previously processed books with active Binance BTC on-chain rows stale so journals rebuild with their on-chain scope: exact payouts and deposits become transfers, inexact ones holds.",
     current_explanation: "Recorded after rebuilding journals with the Binance BTC on-chain scope.",
@@ -620,8 +628,9 @@ const BINANCE_ONCHAIN: OneTime = OneTime {
 
 const EXCHANGE_AMOUNT_TIME_LINKS: OneTime = OneTime {
     name: EXCHANGE_AMOUNT_TIME,
+    requires: Some("chain_observation_provenance"),
     row_sql: EXCHANGE_AMOUNT_TIME_ROW_SQL,
-    explanation: "Marks previously processed books with active platform BTC rows without a txid and an own wallet stale so journals rebuild with amount-and-time exchange links: a unique match becomes a transfer, several candidates a hold.",
+    explanation: "Marks previously processed books with active platform BTC movement rows without a txid and an observed own wallet stale so journals rebuild with amount-and-time exchange links: a unique match becomes a transfer, several candidates a hold.",
     current_explanation: "Recorded after rebuilding journals with amount-and-time exchange links.",
 };
 
@@ -663,6 +672,7 @@ fn invalidate_once(
     if conn
         .query_row(applied, [name], |r| r.get::<_, bool>(0))
         .map_err(map_sqlite_error)?
+        || !has_required_table(conn, once)?
     {
         return Ok(());
     }
@@ -734,6 +744,18 @@ pub fn mark_exchange_amount_time_current(conn: &Connection, profile_id: &str) ->
     mark_current(conn, profile_id, &EXCHANGE_AMOUNT_TIME_LINKS)
 }
 
+fn has_required_table(conn: &Connection, once: &OneTime) -> Result<bool> {
+    let Some(table) = once.requires else {
+        return Ok(true);
+    };
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)",
+        [table],
+        |r| r.get(0),
+    )
+    .map_err(map_sqlite_error)
+}
+
 fn mark_current(conn: &Connection, profile_id: &str, once: &OneTime) -> Result<bool> {
     let name = once.name;
     let present = |sql: &str| -> Result<bool> {
@@ -741,6 +763,7 @@ fn mark_current(conn: &Connection, profile_id: &str, once: &OneTime) -> Result<b
             .map_err(map_sqlite_error)
     };
     if !present("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migration_audits')")?
+        || !has_required_table(conn, once)?
         || present(&format!(
             "SELECT EXISTS(SELECT 1 FROM schema_migration_audits WHERE migration_name='{name}')"
         ))?
@@ -1255,26 +1278,53 @@ mod tests {
                ('raw','ws','R','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
                ('alone','ws','L','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
                ('excluded','ws','E','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+               ('sale','ws','S','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+               ('unobserved','ws','O','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
                ('unprocessed','ws','U','EUR','generic','FIFO',NULL,0,0,0,'fixed');"
         );
-        // (profile, platform row raw_json, its external_id_kind, excluded,
-        // whether the profile also has an own wallet row)
-        for (profile, raw, kind, excluded, own) in [
-            ("affected", "{\"type\":\"1\"}", "", 0, true),
-            ("typed", "{}", "txid", 0, true),
-            ("raw", &*format!("{{\"txid\":\"{txid}\"}}"), "", 0, true),
-            ("alone", "{}", "", 0, false),
-            ("excluded", "{}", "", 1, true),
-            ("unprocessed", "not json", "", 0, true),
+        // (profile, platform row raw_json, its external_id_kind, its kind,
+        // excluded, whether the profile also has an own wallet row and
+        // whether its backend observed it)
+        for (profile, raw, kind, row_kind, excluded, own, observed) in [
+            (
+                "affected",
+                "{\"type\":\"1\"}",
+                "",
+                "withdrawal",
+                0,
+                true,
+                true,
+            ),
+            ("typed", "{}", "txid", "withdrawal", 0, true, true),
+            (
+                "raw",
+                &*format!("{{\"txid\":\"{txid}\"}}"),
+                "",
+                "",
+                0,
+                true,
+                true,
+            ),
+            ("alone", "{}", "", "", 0, false, false),
+            ("excluded", "{}", "", "", 1, true, true),
+            ("sale", "{}", "", "sell", 0, true, true),
+            ("unobserved", "{}", "", "", 0, true, false),
+            ("unprocessed", "not json", "", "", 0, true, true),
         ] {
             sql.push_str(&format!(
                 "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('x-{profile}','ws','{profile}','Bitstamp','bitstamp','fixed');
-                 INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,raw_json,external_id_kind,excluded,created_at) VALUES('tx-{profile}','ws','{profile}','x-{profile}','fx-{profile}','fixed','outbound','BTC',1,'{raw}',NULLIF('{kind}',''),{excluded},'fixed');"
+                 INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,raw_json,external_id_kind,kind,excluded,created_at) VALUES('tx-{profile}','ws','{profile}','x-{profile}','fx-{profile}','fixed','outbound','BTC',1,'{raw}',NULLIF('{kind}',''),NULLIF('{row_kind}',''),{excluded},'fixed');"
             ));
             if own {
                 sql.push_str(&format!(
                     "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('o-{profile}','ws','{profile}','Cold','address','fixed');
                      INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,excluded,created_at) VALUES('to-{profile}','ws','{profile}','o-{profile}','fo-{profile}','fixed','inbound','BTC',1,0,'fixed');"
+                ));
+            }
+            if observed {
+                let hash = "c".repeat(64);
+                sql.push_str(&format!(
+                    "INSERT INTO chain_observation_provenance(transaction_id,workspace_id,profile_id,wallet_id,authority_version,observer_ids_json,observer_kinds_json,chain,network,application_revision,graph_hash,quantity_hash,fee_attribution,observed_at,updated_at) VALUES('to-{profile}','ws','{profile}','o-{profile}',1,'[\"o\"]','[\"esplora\"]','bitcoin','main','r','{hash}','{hash}','exact','fixed','fixed');"
                 ));
             }
         }
@@ -1299,7 +1349,9 @@ mod tests {
                 kept("alone"),
                 kept("excluded"),
                 kept("raw"),
+                kept("sale"),
                 kept("typed"),
+                kept("unobserved"),
                 ("unprocessed".to_owned(), None, 0),
             ]
         );
