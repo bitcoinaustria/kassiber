@@ -238,12 +238,12 @@
     "priceSourceLabel": "Kursquelle",
     "priceSourceHint": "Wird nur verwendet, solange Live-Kurse an sind.",
     "autoRefreshLabel": "Live-Kurse abrufen",
-    "autoRefreshHint": "Kassiber fragt {{provider}} nach aktuellen BTC-Kursen und nach fehlenden Kursen zu deinen Transaktionszeitpunkten. {{provider}} sieht das Währungspaar und die Zeitfenster, nie Adressen oder Transaktions-IDs.",
+    "autoRefreshHint": "{{provider}} sieht das Währungspaar und die Zeitfenster, nie Adressen oder Transaktions-IDs.",
     "providersHeading": "Kurs-Anbieter",
     "primary": "Primär",
     "fallback": "Ausweich",
     "rebuildHeading": "Kurs-Cache neu aufbauen",
-    "rebuildDescription": "Löscht die zwischengespeicherten Kurse dieses Anbieters und die daraus berechneten Transaktionspreise und ruft dann neue {{pair}}-Kurse ab.",
+    "rebuildDescription": "Ruft neue {{pair}}-Kurse ab und bewertet die Transaktionen neu, die die alten verwendet haben.",
     "rebuildButton": "Cache neu aufbauen",
     "rebuildingTitle": "Kurse werden neu aufgebaut",
     "rebuildingCounting": "Transaktionspreise werden gezählt…",
@@ -260,15 +260,13 @@
     "krakenMinuteDescription": "Importiere Krakens herunterladbare BTC-EUR- und BTC-USD-Minutenkurse für exakte Transaktionspreise.",
     "krakenPathPlaceholder": "~/Downloads/Kraken_OHLCVT.zip, CSV oder entpackter Ordner",
     "krakenPathAria": "Pfad zu Kraken-CSV, -ZIP oder -Ordner",
-    "chooseFile": "Datei",
-    "chooseFolder": "Ordner",
     "chooseFileTitle": "CSV oder ZIP wählen",
     "chooseFolderTitle": "Entpackten Ordner wählen",
     "filePickerUnavailable": "Verwende im Browser-Modus das Pfadfeld",
     "fullMinuteHistory": "Ganze Historie importieren",
     "incrementalMinuteUpdate": "Update importieren",
     "bundledHeading": "Mitgelieferte Stundenkurse",
-    "bundledDescription": "BTC-EUR- und BTC-USD-Stundenkurse bis 2011 zurück, mit Kassiber ausgeliefert. Vor Krakens eigener Historie sind sie aus Tageskursen abgeleitet. Es wird nichts heruntergeladen.",
+    "bundledDescription": "Stündliche BTC-EUR- und BTC-USD-Kurse bis 2011, mit Kassiber ausgeliefert; frühe Jahre stammen aus Tageskursen.",
     "importDailyValues": "Stundenkurse importieren",
     "importing": "Wird importiert…",
     "importedTotals": "{{rows}} Zeilen über {{pairs}} Paare",
@@ -302,7 +300,7 @@
     "rebuildDialogDescription": "Kassiber löscht die zwischengespeicherten {{provider}}-Kurse und ruft die {{pair}}-Kurse erneut bei {{provider}} ab.",
     "rebuildDialogWarningTitle": "Bei großen Büchern kann das dauern.",
     "rebuildDialogWarningBody": "Aus diesen Kursen berechnete Transaktionspreise werden gelöscht und die Journale neu verarbeitet. Von Hand gesetzte Preise und importierte Handelspreise bleiben.",
-    "rebuildOptInRequired": "Schalte Live-Kurse ein, um bei einem Anbieter neu aufzubauen. Mitgelieferte und Kraken-Kurse funktionieren auch ohne.",
+    "rebuildOptInRequired": "Braucht Live-Kurse. Mitgelieferte und Kraken-Kurse funktionieren auch ohne.",
     "rebuildDialogPending": "Wird neu aufgebaut…",
     "rebuildDialogSubmit": "Neu aufbauen",
     "coarse": {
@@ -316,7 +314,7 @@
       "countNotice_other": "{{count}} Transaktionen sind aus Tageskursen bewertet",
       "countDescription": "Tageskurse sind steuerlich zulässig, daher sind diese berichtsbereit. Für Preise zum exakten Zeitpunkt baue den Kurs-Cache neu auf.",
       "reviewToggleLabel": "Preise aus Tageskursen prüfen",
-      "reviewToggleDescription": "An: Transaktionen, die nur über einen Tageskurs bewertet sind, warten in Quarantäne, bis du sie bestätigst oder einen exakten Preis abrufst. Aus (Standard): Sie werden zum Tageskurs gebucht und markiert."
+      "reviewToggleDescription": "Nur über einen Tageskurs bewertete Transaktionen warten in Quarantäne, bis du sie bestätigst. Aus (Standard): gebucht und markiert."
     },
     "bitcoinRails": {
       "enabledTitle": "Tausch zwischen BTC und L-BTC übernimmt Anschaffungskosten",
@@ -326,7 +324,7 @@
       "errorTitle": "Behandlung von BTC und L-BTC konnte nicht geändert werden",
       "errorBody": "Die Einstellung wurde nicht gespeichert. Versuche es erneut.",
       "toggleLabel": "Anschaffungskosten zwischen BTC und L-BTC übernehmen",
-      "toggleDescription": "An (Standard): Bewegungen zwischen deinen eigenen BTC und L-BTC werden mit Buchwertfortführung vorgeschlagen, nicht als Verkauf. Aus: Sie werden als steuerpflichtig vorgeschlagen. Deine Entscheidung bei einem Paar hat immer Vorrang."
+      "toggleDescription": "An (Standard): Bewegungen zwischen deinen eigenen BTC und L-BTC werden mit Buchwertfortführung vorgeschlagen, aus als steuerpflichtig. Die Wahl bei einem Paar hat Vorrang."
     }
   },
   "security": {

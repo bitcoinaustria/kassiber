@@ -238,12 +238,12 @@
     "priceSourceLabel": "Rate source",
     "priceSourceHint": "Used only while live rates are on.",
     "autoRefreshLabel": "Fetch live rates",
-    "autoRefreshHint": "Kassiber asks {{provider}} for current BTC rates and for missing rates at your transaction times. {{provider}} sees the currency pair and time windows, never addresses or transaction IDs.",
+    "autoRefreshHint": "{{provider}} sees the currency pair and time windows, never addresses or transaction IDs.",
     "providersHeading": "Rate providers",
     "primary": "Primary",
     "fallback": "Fallback",
     "rebuildHeading": "Rebuild rate cache",
-    "rebuildDescription": "Deletes this provider's cached rates and the transaction prices made from them, then fetches fresh {{pair}} rates.",
+    "rebuildDescription": "Fetches fresh {{pair}} rates and reprices the transactions that used the old ones.",
     "rebuildButton": "Rebuild cache",
     "rebuildingTitle": "Rebuilding rates",
     "rebuildingCounting": "Counting transaction prices…",
@@ -260,15 +260,13 @@
     "krakenMinuteDescription": "Import Kraken's downloadable BTC-EUR and BTC-USD minute rates for exact transaction prices.",
     "krakenPathPlaceholder": "~/Downloads/Kraken_OHLCVT.zip, CSV, or extracted folder",
     "krakenPathAria": "Kraken CSV, ZIP, or folder path",
-    "chooseFile": "File",
-    "chooseFolder": "Folder",
     "chooseFileTitle": "Choose CSV or ZIP",
     "chooseFolderTitle": "Choose extracted folder",
     "filePickerUnavailable": "Use the path field in browser mode",
     "fullMinuteHistory": "Import full history",
     "incrementalMinuteUpdate": "Import update",
     "bundledHeading": "Built-in hourly rates",
-    "bundledDescription": "BTC-EUR and BTC-USD hourly rates back to 2011, shipped with Kassiber. Before Kraken's own history they are derived from daily rates. Nothing is downloaded.",
+    "bundledDescription": "Hourly BTC-EUR and BTC-USD back to 2011, shipped with Kassiber; early years come from daily rates.",
     "importDailyValues": "Import hourly rates",
     "importing": "Importing…",
     "importedTotals": "{{rows}} rows across {{pairs}} pairs",
@@ -302,7 +300,7 @@
     "rebuildDialogDescription": "Kassiber deletes the cached {{provider}} rates and fetches {{pair}} rates again from {{provider}}.",
     "rebuildDialogWarningTitle": "This can take a while for large books.",
     "rebuildDialogWarningBody": "Transaction prices made from these rates are cleared and journals are reprocessed. Prices you set by hand and imported trade prices are kept.",
-    "rebuildOptInRequired": "Turn on live rates to rebuild from a provider. Built-in and Kraken rates work without it.",
+    "rebuildOptInRequired": "Needs live rates. Built-in and Kraken rates work without them.",
     "rebuildDialogPending": "Rebuilding…",
     "rebuildDialogSubmit": "Rebuild",
     "coarse": {
@@ -316,7 +314,7 @@
       "countNotice_other": "{{count}} transactions are priced from daily rates",
       "countDescription": "Daily rates are accepted for tax, so these are report-ready. To price them at the exact time instead, rebuild the rate cache.",
       "reviewToggleLabel": "Review daily-rate prices",
-      "reviewToggleDescription": "On: transactions priced only from a daily rate wait in quarantine until you confirm them or fetch an exact price. Off (default): they are booked at the daily rate and flagged."
+      "reviewToggleDescription": "Transactions priced only from a daily rate wait in quarantine until you confirm them. Off (default): booked and flagged."
     },
     "bitcoinRails": {
       "enabledTitle": "BTC and L-BTC swaps carry cost basis",
@@ -326,7 +324,7 @@
       "errorTitle": "Could not change BTC and L-BTC treatment",
       "errorBody": "The setting was not saved. Try again.",
       "toggleLabel": "Carry cost basis between BTC and L-BTC",
-      "toggleDescription": "On (default): moves between your own BTC and L-BTC are suggested as carrying value, not a sale. Off: they are suggested as taxable. A choice you make on a pair always wins."
+      "toggleDescription": "On (default): moves between your own BTC and L-BTC are suggested as carrying value; off, as taxable. A pair's own choice wins."
     }
   },
   "security": {
