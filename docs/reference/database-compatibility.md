@@ -17,7 +17,8 @@ and asserts the resulting behavior, not merely that schema creation succeeds.
 | Journals that read a price as another currency | Not applicable | Not applicable | Tested in `test_price_currency_mismatch.py` | `price-currency-mismatch-hold-v1` invalidates, once, every processed book with an active priced transaction whose currency is not the book's, and requires calculation semantics version 10 of it, so the next rebuild holds those rows as `price_currency_mismatch` ([quarantines](tax.md#quarantines)). Other books keep their journals; the global version 10 still reports them stale until a rebuild. |
 | Journals built through RP2 | Not applicable | Not applicable | Tested in `test_wages_semantic_migration.py` | `kassiber-tax-engine-v1` marks every processed book stale once, so the next (automatic) rebuild uses Kassiber's own [tax engine](tax-engine.md) at one fixed decimal precision. Retained journals, evidence, and filed snapshots are unchanged until then. |
 | Pair components authored before observed-fee separation | Not applicable | Not applicable | Tested against an exact `c0a015de` book: the frozen Python migration in `crates/transfers/tests/legacy_migrations.rs` (plaintext and SQLCipher, interrupted invalidation and repeat opens) | `custody-legacy-pair-fee-review-v1` audits counts and marks affected journals stale once. A source below the complete observed debit with a `reviewed_residual:network_fee` allocation fails validation with `legacy_pair_fee_allocation_review_required`. The immutable component stays visible for revision; migration does not reinterpret its fee or suspense. Audit and invalidation roll back together. |
-| Binance BTC rows on a bitcoin rail (`BTC`, `SEGWITBTC`, `LIGHTNING`) booked as a disposal and a new buy, or held | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/journals/tests/exchange_split_payout.rs` | `binance-onchain-scope-v1` invalidates, once, every processed book with an active Binance BTC row on a bitcoin rail, so the next rebuild books its [exact txid moves](custody-resolution.md#exchange-withdrawals-that-name-their-txid) and holds the rest; no audit row in other books and no semantics bump ([exact exchange withdrawals](#exact-exchange-withdrawals)). |
+| Binance BTC rows on the `BTC` rail booked as a disposal and a new buy, or held | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/journals/tests/exchange_split_payout.rs` | `binance-onchain-scope-v1` invalidates, once, every processed book with an active Binance BTC row on the `BTC` rail, so the next rebuild books its [exact txid moves](custody-resolution.md#exchange-withdrawals-that-name-their-txid) and holds the rest; no audit row in other books and no semantics bump ([exact exchange withdrawals](#exact-exchange-withdrawals)). |
+| Binance BTC rows on the `SEGWITBTC` or `LIGHTNING` rail held, or rows naming no rail given a chain identity | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` | `binance-bitcoin-rails-v1` invalidates, once and under its own name (so a book `binance-onchain-scope-v1` already rebuilt rebuilds again), every processed book with such an active Binance BTC row; no audit row in other books and no semantics bump ([exact exchange withdrawals](#exact-exchange-withdrawals)). |
 | Platform rows without a txid booked as a disposal and a new buy | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/journals/tests/exchange_amount_time.rs` | `exchange-amount-time-v1` invalidates, once, every processed book with an active platform BTC movement row without a txid beside an observed BTC row of another wallet, so the next rebuild applies the [amount-and-time links](custody-resolution.md#exchange-movements-without-a-txid); no audit row in other books and no semantics bump ([exchange movements without a txid](#exchange-movements-without-a-txid)). |
 | Journals built with a random same-time lot order | Not applicable | Not applicable | Tested in `test_lot_order_determinism.py` | `same-time-source-order-v1` requires calculation semantics version 8 of every processed book, once, so the next (automatic) rebuild orders same-time rows by the [source order](tax.md#same-time-order). Input markers, retained journals and filed snapshots are unchanged until then. |
 | Ancient REAL BTC to INTEGER msat rebuild | Tested with a focused legacy transaction/holdings fixture | Same migration path | Not applicable to a fresh current database | Amounts convert exactly and all later transaction metadata columns survive the rebuild. |
@@ -239,10 +240,8 @@ Kraken and Binance rows (2026-11-30) are the exception: before, neither
 reached custody with a chain scope, so their payouts and deposits were
 booked as a disposal and a new acquisition rather than held.
 
-- **Binance.** A row on a bitcoin rail (`network` `BTC`; since 2026-12-01
-  also `SEGWITBTC` and `LIGHTNING`, which earlier builds held or refused) is
-  now scoped to mainnet from the rail code it already stores; a `LIGHTNING`
-  row never gets a chain identity. An on-chain one
+- **Binance.** A row on the `BTC` rail (`network` `BTC`) is now scoped to
+  mainnet from the rail code it already stores. An on-chain one
   (`transferType` 0, a 64-character `txId`) books as a transfer when exact
   and holds when inexact (`recorded_transfer_authority_conflict`); one
   without a txid, which earlier builds held for its network, links by
@@ -260,6 +259,13 @@ booked as a disposal and a new acquisition rather than held.
   it and would, like every correction since its release. The calculation
   semantics version is not bumped: a global bump re-stamps every processed
   book and would change every recorded session that processes journals.
+  Since 2026-12-01 a row on the `SEGWITBTC` rail books like one on `BTC`, a
+  `LIGHTNING` row books on mainnet without a chain identity (earlier builds
+  held both), and a row naming no rail takes no chain identity from its
+  `txId`. Those rows rebuild through `binance-bitcoin-rails-v1`, the same
+  one-time invalidation under a new name, so a book that already carries the
+  `binance-onchain-scope-v1` audit is still rebuilt; the audit's own
+  selection stays the `BTC` rail.
 - **Kraken.** A row gains its txid only from a sync after this change,
   which writes `raw_json.txid` into the stored row (no schema change) and
   so invalidates the book's journals like any import. A row an authored

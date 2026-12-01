@@ -86,7 +86,7 @@ fn evidence(row: &Value) -> (Option<String>, Option<String>, bool) {
     // Binance's bitcoin rails, as `gates/network.rs` reads them.
     if row["wallet_kind"] == "binance"
         && row["asset"] == "BTC"
-        && ["BTC", "SEGWITBTC", "LIGHTNING"]
+        && crate::evidence::BINANCE_BITCOIN_RAILS
             .iter()
             .any(|rail| raw["network"] == *rail)
     {

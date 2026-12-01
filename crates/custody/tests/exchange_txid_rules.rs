@@ -486,6 +486,15 @@ fn binance_internal_transfers_never_pair_by_txid() {
     assert_eq!(namespace(&on_chain), "chain");
     assert_ne!(namespace(&internal), "chain");
     assert_ne!(namespace(&lightning), "chain");
+    // A row naming no rail is not known to be on chain: a legacy row stored
+    // under its typed txid takes no chain identity either (2026-12-01).
+    let mut unnamed = on_chain.clone();
+    unnamed.as_object_mut().unwrap().remove("network");
+    assert_ne!(namespace(&unnamed), "chain");
+    assert_eq!(run(rewrite(unnamed)).moves, vec![]);
+    let mut segwit = on_chain.clone();
+    segwit["network"] = json!("SEGWITBTC");
+    assert_eq!(namespace(&segwit), "chain");
     // An internal transfer never pairs by txid, whether `network` is `BTC`,
     // absent or `main`.
     for network in [json!("BTC"), Value::Null, json!("main")] {

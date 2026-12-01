@@ -25757,14 +25757,34 @@
     "rule": "A transfer between Binance accounts takes no chain event identity from a txid-shaped id."
   },
   {
-    "id": "graph-binance-internal-transfer",
-    "file": "crates/custody/src/graph.rs",
-    "find": "    if evidence::binance_internal(&kind, &raw) {\n        return None;\n    }\n",
+    "id": "evidence-binance-unnamed-rail-event-key",
+    "file": "crates/custody/src/evidence.rs",
+    "find": "        || (wallet_kind == \"binance\" && !binance_chain_rail(&raw().field(\"network\")))\n",
     "replace": "",
     "expect_failing": [
       "binance_internal_transfers_never_pair_by_txid"
     ],
+    "rule": "A Binance row naming no on-chain rail takes no chain event identity from its txid."
+  },
+  {
+    "id": "graph-binance-internal-transfer",
+    "file": "crates/custody/src/graph.rs",
+    "find": "    if evidence::binance_internal(&kind, &raw)\n        ||",
+    "replace": "    if false\n        ||",
+    "expect_failing": [
+      "binance_internal_transfers_never_pair_by_txid"
+    ],
     "rule": "A Binance internal transfer takes no physical scope whatever its network."
+  },
+  {
+    "id": "graph-binance-unnamed-rail",
+    "file": "crates/custody/src/graph.rs",
+    "find": "        || kind == \"binance\" && !evidence::binance_chain_rail(&raw.field(\"network\"))\n",
+    "replace": "",
+    "expect_failing": [
+      "binance_rows_take_a_physical_scope_only_on_the_chain_rail"
+    ],
+    "rule": "A Binance row naming no on-chain rail takes no physical scope."
   },
   {
     "id": "graph-binance-rail-network",
@@ -25779,8 +25799,8 @@
   {
     "id": "evidence-binance-lightning-rail",
     "file": "crates/custody/src/evidence.rs",
-    "find": "        && (binance_chain_rail(&raw.field(\"network\")) || *raw.field(\"network\") == \"LIGHTNING\")",
-    "replace": "        && binance_chain_rail(&raw.field(\"network\"))",
+    "find": "        && BINANCE_BITCOIN_RAILS\n",
+    "replace": "        && [\"BTC\", \"SEGWITBTC\"]\n",
     "expect_failing": [
       "binance_internal_transfers_never_pair_by_txid"
     ],

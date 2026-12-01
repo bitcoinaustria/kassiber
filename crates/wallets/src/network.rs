@@ -214,7 +214,7 @@ fn binance_rail(kind: &str, raw: &mut Value, asset: &str) {
         && raw
             .get("network")
             .and_then(Value::as_str)
-            .is_some_and(|rail| ["BTC", "SEGWITBTC", "LIGHTNING"].contains(&rail))
+            .is_some_and(|rail| kassiber_custody::evidence::BINANCE_BITCOIN_RAILS.contains(&rail))
     {
         raw["network"] = json!("main");
     }

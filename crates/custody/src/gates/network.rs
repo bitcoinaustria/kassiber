@@ -168,10 +168,10 @@ fn evidence_with(row: &NetworkRow, configs: &mut Configs) -> Evidence {
     // unsupported evidence.
     if row.wallet_kind.value().as_str() == Some("binance")
         && row.asset.value().as_str() == Some("BTC")
-        && matches!(
-            raw.network.as_str(),
-            Some("BTC" | "SEGWITBTC" | "LIGHTNING")
-        )
+        && raw
+            .network
+            .as_str()
+            .is_some_and(|rail| crate::evidence::BINANCE_BITCOIN_RAILS.contains(&rail))
     {
         raw.network = SqlValue::Text("main".into());
     }

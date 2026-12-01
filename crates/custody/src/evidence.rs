@@ -195,8 +195,15 @@ pub(crate) fn binance_bitcoin_rail(
 ) -> bool {
     kind == "binance"
         && asset == "BTC"
-        && (binance_chain_rail(&raw.field("network")) || *raw.field("network") == "LIGHTNING")
+        && BINANCE_BITCOIN_RAILS
+            .iter()
+            .any(|rail| *raw.field("network") == *rail)
 }
+/// Binance's names of its bitcoin rails: on chain `BTC` and `SEGWITBTC`,
+/// off chain `LIGHTNING`. Every reader of a Binance rail (custody's scope and
+/// gates, the wallets import and update guards, book network planning)
+/// shares this list.
+pub const BINANCE_BITCOIN_RAILS: [&str; 3] = ["BTC", "SEGWITBTC", "LIGHTNING"];
 /// Binance's names of the on-chain Bitcoin rail.
 pub(crate) fn binance_chain_rail(network: &Value) -> bool {
     *network == "BTC" || *network == "SEGWITBTC"
@@ -367,13 +374,14 @@ pub(crate) fn event_key_of<F: Fields + ?Sized>(row: &F) -> Result<EventKey, Erro
             row.at("external_id").clone(),
         ]);
     }
-    // A transfer between Binance accounts, or a Binance Lightning payment
-    // (whose 64-hex id is a payment hash), is never on chain: no
-    // txid-shaped id gives it a chain identity, as the graph refuses it too.
+    // A transfer between Binance accounts, a Binance Lightning payment
+    // (whose 64-hex id is a payment hash), or a Binance row naming no
+    // on-chain rail is never on chain: no txid-shaped id gives it a chain
+    // identity, as the graph refuses it too.
     let wallet_kind = text_ref(row.at("wallet_kind"));
     let wallet_kind = crate::python_text::lower(strip(&wallet_kind));
     if binance_internal(&wallet_kind, raw())
-        || (wallet_kind == "binance" && *raw().field("network") == "LIGHTNING")
+        || (wallet_kind == "binance" && !binance_chain_rail(&raw().field("network")))
     {
         candidates.clear();
     }
