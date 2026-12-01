@@ -3379,8 +3379,8 @@
   {
     "id": "bitstamp-crypto-within-an-hour",
     "file": "crates/wallets/src/file_import/exchange_api/bitstamp/funding.rs",
-    "find": "    let latest = time.saturating_add(TOLERANCE_SECONDS);",
-    "replace": "    let latest = i64::MAX;",
+    "find": "    let earliest = time.saturating_sub(TOLERANCE_SECONDS);\n    let latest = time.saturating_add(TOLERANCE_SECONDS);",
+    "replace": "    let earliest = i64::MIN.max(time.saturating_sub(i64::MAX));\n    let latest = i64::MAX;",
     "expect_failing": [
       "bitstamp_crypto_transactions_name_a_txid_only_on_a_unique_settled_match",
       "bitstamp_crypto_transactions_at_extreme_times_name_no_txid"
