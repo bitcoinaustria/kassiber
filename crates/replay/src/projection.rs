@@ -580,7 +580,7 @@ const SAMOURAI: Schema = &[
 
 /// The on-chain and Lightning payload fields the graph, confirmation,
 /// network and channel interpreters read from `raw_json`.
-static RAW_FIELDS: [(&str, F); 88] = [
+static RAW_FIELDS: [(&str, F); 92] = [
     ("txid", F::External),
     ("hash", F::External),
     ("tx_hash", F::External),
@@ -683,6 +683,14 @@ static RAW_FIELDS: [(&str, F); 88] = [
     ("direction", F::Enum(DIRECTIONS)),
     ("tag", F::Enum(CHANNEL_TAGS)),
     ("part", F::Enum(&["principal", "fee"])),
+    // A Coinbase counterparty (`to`/`from`) that keeps a move inside
+    // Coinbase (custody/src/evidence.rs `coinbase_internal`).
+    ("email", F::External),
+    ("resource", F::External),
+    // Off-chain markers the amount-and-time links read
+    // (custody/src/interpretation/amount_time.rs `off_chain`).
+    ("_strike_lightning", F::Bool),
+    ("normalized_network", F::External),
 ];
 const RAW: Schema = &RAW_FIELDS;
 const ELECTRUM_HISTORY: Schema = &[("height", F::Int)];
