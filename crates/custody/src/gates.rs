@@ -83,7 +83,13 @@ fn evidence(row: &Value) -> (Option<String>, Option<String>, bool) {
     {
         raw.as_object_mut().unwrap().remove("network");
     }
-    if row["wallet_kind"] == "binance" && row["asset"] == "BTC" && raw["network"] == "BTC" {
+    // Binance's bitcoin rails, as `gates/network.rs` reads them.
+    if row["wallet_kind"] == "binance"
+        && row["asset"] == "BTC"
+        && ["BTC", "SEGWITBTC", "LIGHTNING"]
+            .iter()
+            .any(|rail| raw["network"] == *rail)
+    {
         raw["network"] = "main".into();
     }
     let (mut environment, mut valid) = domain_evidence(&raw, &config, &row["asset"]);

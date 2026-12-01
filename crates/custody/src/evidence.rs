@@ -367,10 +367,14 @@ pub(crate) fn event_key_of<F: Fields + ?Sized>(row: &F) -> Result<EventKey, Erro
             row.at("external_id").clone(),
         ]);
     }
-    // A transfer between Binance accounts is never on chain: no txid-shaped
-    // id gives it a chain identity, as the graph refuses it too.
+    // A transfer between Binance accounts, or a Binance Lightning payment
+    // (whose 64-hex id is a payment hash), is never on chain: no
+    // txid-shaped id gives it a chain identity, as the graph refuses it too.
     let wallet_kind = text_ref(row.at("wallet_kind"));
-    if binance_internal(&crate::python_text::lower(strip(&wallet_kind)), raw()) {
+    let wallet_kind = crate::python_text::lower(strip(&wallet_kind));
+    if binance_internal(&wallet_kind, raw())
+        || (wallet_kind == "binance" && *raw().field("network") == "LIGHTNING")
+    {
         candidates.clear();
     }
     let physical = candidates.iter().find_map(txid);
