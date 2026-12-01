@@ -444,6 +444,17 @@ fn binance_internal_transfers_never_pair_by_txid() {
     let mut lightning = on_chain.clone();
     lightning["network"] = json!("LIGHTNING");
     assert_eq!(evidence(&lightning), None);
+    // Scoped on mainnet, an internal transfer still takes no chain identity
+    // from a txid-shaped id; the on-chain row does.
+    let namespace = |raw: &Value| {
+        kassiber_custody::evidence::event_key(&json!({"wallet_kind": "binance", "asset": "BTC",
+            "wallet_id": "w-binance", "external_id": TXID, "external_id_kind": "txid",
+            "raw_json": raw.to_string()}))
+        .unwrap()
+        .native_namespace
+    };
+    assert_eq!(namespace(&on_chain), "chain");
+    assert_ne!(namespace(&internal), "chain");
     // An internal transfer never pairs by txid, whether `network` is `BTC`,
     // absent or `main`.
     for network in [json!("BTC"), Value::Null, json!("main")] {

@@ -582,7 +582,7 @@ const SAMOURAI: Schema = &[
 
 /// The on-chain and Lightning payload fields the graph, confirmation,
 /// network and channel interpreters read from `raw_json`.
-static RAW_FIELDS: [(&str, F); 88] = [
+static RAW_FIELDS: [(&str, F); 92] = [
     ("txid", F::External),
     ("hash", F::External),
     ("tx_hash", F::External),
@@ -679,6 +679,17 @@ static RAW_FIELDS: [(&str, F); 88] = [
     ("history", F::Obj(ELECTRUM_HISTORY)),
     ("_kassiber_electrum_graph", F::Obj(ELECTRUM_GRAPH)),
     ("custody_native_fee_normalized", F::Bool),
+    // The platform rail markers the amount-and-time links read
+    // (custody/src/interpretation/amount_time.rs `off_chain`): any rail
+    // other than `bitcoin` (a pseudonymous label included) is off chain,
+    // and a Coinbase send to an email address stays inside Coinbase.
+    ("_strike_lightning", F::Bool),
+    (
+        "normalized_network",
+        F::Enum(&["bitcoin", "lightning", "liquid", "internal"]),
+    ),
+    ("to", F::Or(&F::Text, COUNTERPARTY)),
+    ("from", F::Or(&F::Text, COUNTERPARTY)),
     ("chain", F::Enum(CHAINS)),
     ("network", F::Enum(NETWORKS)),
     ("asset", F::Enum(ASSETS)),
@@ -687,6 +698,9 @@ static RAW_FIELDS: [(&str, F); 88] = [
     ("part", F::Enum(&["principal", "fee"])),
 ];
 const RAW: Schema = &RAW_FIELDS;
+/// A Coinbase transaction's `to`/`from` party: only whether it names an
+/// email address matters.
+const COUNTERPARTY: Schema = &[("email", F::Text)];
 const ELECTRUM_HISTORY: Schema = &[("height", F::Int)];
 const ELECTRUM_GRAPH: Schema = &[
     ("kind", F::Enum(&["bitcoin_electrum"])),
