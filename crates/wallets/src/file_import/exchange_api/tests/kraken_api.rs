@@ -1158,9 +1158,11 @@ fn kraken_withdrawal_status_pages_by_cursor_and_survives_a_refused_deposit_read(
     let pages = [
         json!({"withdrawals": [entry("Bitcoin", "FW1", TX_OUT, "0.006", "0.0001")],
             "next_cursor": "w2"}),
-        json!({"withdrawals": [{"method": "Bitcoin Lightning", "network": "Lightning",
+        // Named Lightning by its method alone, and not settled: the row
+        // still never moved on chain.
+        json!({"withdrawals": [{"method": "Bitcoin Lightning",
             "aclass": "currency", "asset": "XXBT", "refid": "FWL", "txid": TX_LN,
-            "amount": "0.001", "fee": "0", "time": 1_700_000_200, "status": "Settled"}],
+            "amount": "0.001", "fee": "0", "time": 1_700_000_200, "status": "Pending"}],
             "next_cursor": null}),
     ];
     let rows: serde_json::Map<String, J> = funded_ledger()
