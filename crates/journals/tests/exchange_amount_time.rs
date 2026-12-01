@@ -890,7 +890,7 @@ fn assert_unlinked(conn: &Connection, case: &str) {
 /// hold.
 #[test]
 fn off_chain_platform_movements_never_match() {
-    let cases: [(&str, &str, &str); 12] = [
+    let cases: [(&str, &str, &str); 13] = [
         (
             "strike",
             "strike:ref-1",
@@ -906,6 +906,11 @@ fn off_chain_platform_movements_never_match() {
             "river",
             "river:5",
             r#"{"tag": "withdrawal", "method": "lightning"}"#,
+        ),
+        (
+            "river",
+            "river:7",
+            r#"{"Tag": "Withdrawal", " METHOD ": "Lightning"}"#,
         ),
         (
             "river",
@@ -1213,7 +1218,7 @@ fn a_named_withdrawal_address_picks_or_vetoes_the_receipt() {
     assert!(held(&conn).is_empty(), "{:?}", held(&conn));
     assert!(entries(&conn).contains(&e("disposal", "w1", BTC / 2 + BTC / 10_000)));
 
-    // River's lowercase `destination` names it as well.
+    // River's `DESTINATION` (any case its importer accepts) names it as well.
     let conn = book();
     insert_wallet(
         &conn,
@@ -1246,7 +1251,7 @@ fn a_named_withdrawal_address_picks_or_vetoes_the_receipt() {
         BTC / 2,
         0,
         "withdrawal",
-        &json!({"tag": "withdrawal", "method": "on-chain", "destination": ADDRESS_B}).to_string(),
+        &json!({"tag": "withdrawal", "method": "on-chain", "DESTINATION": ADDRESS_B}).to_string(),
     );
     receipt(
         &conn,
