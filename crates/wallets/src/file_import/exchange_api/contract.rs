@@ -168,6 +168,10 @@ pub(super) struct Mapper {
     /// The exchange's own `skipped` counts, where they are not the shared
     /// three (Bitfinex counts canceled and unfinished movements).
     counted: Option<Py>,
+    /// Whether the fetch may read the provider's funding evidence (Kraken's
+    /// funding status, Bitstamp's crypto transactions): only inside the
+    /// user-triggered sync, never in the desktop's setup preview.
+    enriches: bool,
 }
 
 impl Mapper {
@@ -194,7 +198,20 @@ impl Mapper {
             other: 0,
             internal: 0,
             counted: None,
+            enriches: true,
         }
+    }
+
+    /// The desktop's setup preview: the fetch reads the histories only,
+    /// none of the funding evidence a sync adds.
+    pub fn previewing(mut self) -> Self {
+        self.enriches = false;
+        self
+    }
+
+    /// Whether the fetch may read funding evidence (see [`Self::previewing`]).
+    pub fn enriches(&self) -> bool {
+        self.enriches
     }
 
     /// Whether an event moving `assets` (canonical codes; blank codes are

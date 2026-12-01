@@ -68,7 +68,7 @@ fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, Ap
         .collect::<Result<Vec<_>, _>>()?;
     // The chain txid of a BTC deposit or withdrawal is only in the crypto
     // transactions. Without them a sync still imports every row.
-    if funding::funded(&events) {
+    if mapper.enriches() && funding::funded(&events) {
         match funding::read(client) {
             Ok(funding) => funding.enrich(&mut events),
             Err(error) => mapper.notice(funding::unread_note(&error)),
