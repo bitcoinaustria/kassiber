@@ -1575,14 +1575,57 @@ fn split_receipt(conn: &Connection, txid: &str, at: &str, amounts: (i64, i64)) {
 }
 
 /// One 0.75 BTC withdrawal without a txid, paid in one transaction as 0.5
-/// BTC to A and 0.25 BTC to B: each receipt books one leg of the move, and
-/// the withdrawal's fee books once.
+/// BTC to A and 0.25 BTC to B: each receipt books one leg of the move, in
+/// one atomic group, and the withdrawal's fee books once. A third wallet's
+/// zero-value placeholder for the same transaction does not compete.
 #[test]
 fn a_withdrawal_split_across_two_wallets_books_both_legs() {
+    for placeholder in [false, true] {
+        split_across_two_wallets(placeholder);
+    }
+}
+
+fn split_across_two_wallets(placeholder: bool) {
     let conn = book();
     withdrawal(&conn, "w1", WITHDRAWN, 3 * BTC / 4);
     split_receipt(&conn, TXID_A, "2026-02-01T10:30:00Z", (BTC / 2, BTC / 4));
+    if placeholder {
+        let mut config = json!({"chain": "bitcoin", "network": "main"});
+        config["addresses"] = json!(["bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq"]);
+        insert_wallet(&conn, "w-c", "Wallet C", "address", config);
+        let raw: String = conn
+            .query_row(
+                "SELECT raw_json FROM transactions WHERE id = 'in-a-a1a1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        insert_tx(
+            &conn,
+            "in-c",
+            "w-c",
+            TXID_A,
+            true,
+            "2026-02-01T10:30:00Z",
+            "inbound",
+            0,
+            0,
+            "deposit",
+            &raw,
+        );
+        stamp(&conn, "in-c", "w-c", TXID_A, 0, &raw);
+    }
     run_journals(&conn);
+    let groups: (String, String, i64) = conn
+        .query_row(
+            "SELECT COUNT(DISTINCT atomic_group_id), MIN(atomic_group_id), COUNT(*)
+             FROM journal_custody_decisions WHERE reason = 'exchange_amount_time_unique'",
+            [],
+            |r| Ok((r.get::<_, i64>(0)?.to_string(), r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!((groups.0.as_str(), groups.2), ("1", 2), "{groups:?}");
+    assert!(!groups.1.is_empty(), "{groups:?}");
     assert!(held(&conn).is_empty(), "{:?}", held(&conn));
     assert_eq!(
         decisions(&conn),

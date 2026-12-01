@@ -2287,6 +2287,14 @@ See [tax countries](docs/reference/tax-countries.md) and
   (`Method`, `Destination`/`destination`, `Source`; lowercase `method` is a
   computed matcher key and lowercase `source` a swap provider), so another spelling makes a bundle
   unfaithful and export refuses it.
+  From the PR #893 review: describe fee-inclusive and split withdrawals
+  without a txid (the lower of 1 % and 100,000 sat; dismissing one split
+  leg removes the candidate) in the AI reference with a reviewed re-record
+  (R1-STD-03); prove a linked fee-inclusive withdrawal and an ambiguous
+  split across CLI, daemon, desktop and AI projections (R1-STD-04); name
+  the (row, observation) receipt pair instead of a tuple (R1-STD-05); verify
+  the Binance statement importer's `_kassiber_fee_included` rows end to end
+  once that branch lands (R1-SPEC-04).
 
 - [ ] Confirm the [Bisq](docs/exchanges/bisq.md) formats against a real
   Portfolio > History and Funds > Transactions export, then add Bisq Easy

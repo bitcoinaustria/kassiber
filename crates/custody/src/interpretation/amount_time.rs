@@ -400,7 +400,17 @@ pub(super) fn link(
             observed.push(Side { id, row });
             inbound.then_some(observed.len() - 1)
         });
-        if let Some(scope) = scope {
+        // A zero-value placeholder receipt of the transaction (a wallet
+        // that saw it without being paid) does not compete with the
+        // positive receipts; a wallet owning one of its outputs still fails
+        // the split's owner check.
+        let placeholder = || {
+            context
+                .observations
+                .get(&anchor(row))
+                .is_some_and(|o| o["direction"] == "inbound" && principal(&**o) == 0)
+        };
+        if let Some(scope) = scope.filter(|_| !placeholder()) {
             scopes.entry(scope).or_default().push(member.flatten());
         }
     }
@@ -538,10 +548,10 @@ pub(super) fn link(
             let Some(split) = exchange::split_outputs(&receipts, scope, index)? else {
                 continue;
             };
+            // The group's receipts add up to the row (`by_total`) and each
+            // is exactly its own wallet's outputs, so the outputs do too.
             let all: Vec<exchange::Output> = split.iter().flatten().cloned().collect();
-            if all.iter().map(|o| o.amount_msat).sum::<i128>() != gross
-                || !destination::pays(&named, &all)
-            {
+            if !destination::pays(&named, &all) {
                 continue;
             }
             edges.push(Edge {

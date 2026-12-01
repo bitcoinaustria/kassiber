@@ -1011,6 +1011,24 @@ mod tests {
         .is_empty());
     }
 
+    /// One leg of a split payout whose pair fails validation (here its pair
+    /// id) takes its sibling with it: neither moves alone.
+    #[test]
+    fn the_pair_compiler_drops_a_split_payout_when_one_leg_fails() {
+        let snapshot = book();
+        let context = Context::load(&snapshot).unwrap();
+        let (mut pairs, proofs) =
+            promote(Vec::new(), &context, &snapshot, &BTreeSet::new()).unwrap();
+        assert_eq!(pairs.len(), 2);
+        assert_eq!(
+            claimed(&compile(&pairs, &context, &snapshot, &proofs)).len(),
+            2
+        );
+        pairs[1]["pair_id"] = json!("exchange-txid:tampered");
+        let compiled = compile(&pairs, &context, &snapshot, &proofs);
+        assert_eq!(claimed(&compiled), Vec::<String>::new(), "{compiled}");
+    }
+
     #[test]
     fn the_pair_compiler_refuses_split_proofs_that_do_not_add_up() {
         let snapshot = book();
