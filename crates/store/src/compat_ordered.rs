@@ -249,6 +249,7 @@ fn ensure_schema_compat(
     crate::semantics::bark_onchain_settlement(conn, observer)?;
     crate::semantics::binance_onchain_scope(conn, observer)?;
     crate::semantics::exchange_amount_time(conn, observer)?;
+    crate::fee_reading::migrate(conn, observer)?;
     transaction_page_index(conn, observer)?;
     // Import-run coverage metadata (docs/reference/imports.md#import-runs):
     // additive and NULL for runs recorded before it.

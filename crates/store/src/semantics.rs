@@ -144,6 +144,7 @@ pub(crate) fn migrate_with_observer(
     bark_onchain_settlement(conn, observer)?;
     binance_onchain_scope(conn, observer)?;
     exchange_amount_time(conn, observer)?;
+    crate::fee_reading::migrate(conn, observer)?;
     crate::stored_errors::migrate(conn, observer)
 }
 

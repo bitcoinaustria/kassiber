@@ -14,6 +14,10 @@ pub(crate) mod csv;
 pub mod document;
 pub mod document_chat;
 mod exchange;
+mod fee_reading;
+pub use fee_reading::{
+    quarantines as fee_reading_quarantines, HOLD_REASON as FEE_READING_HOLD_REASON,
+};
 pub mod exchange_api;
 mod generic_json;
 pub mod ledger;
@@ -1239,19 +1243,68 @@ fn reviewed(conn: &Connection, id: &str) -> Result<bool, AppError> {
     .map_err(database_error)
 }
 
-/// Whether an import run of `format` stored transaction `id`.
-fn stored_by_format(conn: &Connection, id: &str, format: Option<&str>) -> Result<bool, AppError> {
+/// Whether the `format` importer stored transaction `id`: an import run of
+/// that format recorded it, or (for rows from before import runs were
+/// recorded) its stored raw record is that importer's own
+/// (`kassiber_store::fee_reading::record_of`).
+fn stored_by_importer(conn: &Connection, id: &str, format: Option<&str>) -> Result<bool, AppError> {
     let Some(format) = format else {
         return Ok(false);
     };
-    conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM import_batch_transactions t
-             JOIN import_batches b ON b.id = t.batch_id
-             WHERE t.transaction_id = ?1 AND b.source_format = ?2)",
-        [id, format],
-        |r| r.get(0),
-    )
-    .map_err(database_error)
+    let (batched, raw): (bool, Option<String>) = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM import_batch_transactions t
+                 JOIN import_batches b ON b.id = t.batch_id
+                 WHERE t.transaction_id = ?1 AND b.source_format = ?2),
+                 (SELECT raw_json FROM transactions WHERE id = ?1)",
+            [id, format],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(database_error)?;
+    Ok(batched || raw.is_some_and(|raw| kassiber_store::fee_reading::record_of(&raw, format)))
+}
+
+/// Stored transaction `id` as `find` reads it.
+fn stored_row(conn: &Connection, id: &str) -> Result<Option<Fields>, AppError> {
+    let mut statement = conn
+        .prepare("SELECT * FROM transactions WHERE id=?")
+        .map_err(database_error)?;
+    let columns = statement
+        .column_names()
+        .iter()
+        .map(|v| v.to_string())
+        .collect::<Vec<_>>();
+    statement
+        .query_row([id], |row| {
+            columns
+                .iter()
+                .enumerate()
+                .map(|(i, k)| Ok((k.clone(), row.get(i)?)))
+                .collect()
+        })
+        .optional()
+        .map_err(database_error)
+}
+
+/// Whether a stored send `existing` takes the fee inclusion of the incoming
+/// `r` (`FEE_INCLUSIVE_REPAIR`): same direction, amount and fee, stored by
+/// this importer, and not anchored by an authored custody review.
+fn repairs_fee_inclusion(
+    existing: &Fields,
+    r: &Record,
+    stored_by_importer: &dyn Fn() -> Result<bool, AppError>,
+    reviewed: &dyn Fn() -> Result<bool, AppError>,
+) -> Result<bool, AppError> {
+    let incoming = &r.fields;
+    Ok(r.fee_inclusive_repair
+        && string(existing, "direction") == "outbound"
+        && integer_or_zero(existing.get("amount_includes_fee")) == 0
+        && integer_or_zero(incoming.get("amount_includes_fee")) == 1
+        && ["amount", "fee"]
+            .iter()
+            .all(|key| integer_or_zero(existing.get(*key)) == integer_or_zero(incoming.get(*key)))
+        && stored_by_importer()?
+        && !reviewed()?)
 }
 
 /// `reviewed` reads whether a custody review anchors the stored row; it is
@@ -1262,7 +1315,7 @@ fn merge(
     fp: &str,
     settlement: bool,
     reviewed: &dyn Fn() -> Result<bool, AppError>,
-    same_format: &dyn Fn() -> Result<bool, AppError>,
+    stored_by_importer: &dyn Fn() -> Result<bool, AppError>,
 ) -> Result<Fields, AppError> {
     let mut updates = Fields::new();
     let incoming = &r.fields;
@@ -1355,16 +1408,7 @@ fn merge(
     // fee stay as stored; only rows that format wrote are touched, and a row
     // an authored custody review anchors keeps the evidence it committed
     // (reported in `corrections_ignored`).
-    if r.fee_inclusive_repair
-        && string(existing, "direction") == "outbound"
-        && integer_or_zero(existing.get("amount_includes_fee")) == 0
-        && integer_or_zero(incoming.get("amount_includes_fee")) == 1
-        && ["amount", "fee"]
-            .iter()
-            .all(|key| integer_or_zero(existing.get(*key)) == integer_or_zero(incoming.get(*key)))
-        && same_format()?
-        && !reviewed()?
-    {
+    if repairs_fee_inclusion(existing, r, stored_by_importer, reviewed)? {
         updates.insert("amount_includes_fee".into(), Sql::Integer(1));
     }
     // A Bull row matched by txid keeps the stored quantities unless it just
@@ -2387,10 +2431,39 @@ fn insert_settled_records(
     for (index, (r, slot)) in records.iter().zip(&slots).enumerate() {
         let position = index;
         let index = index + 1;
-        if slot.is_some() {
+        if let Some(id) = slot {
+            // A hash-less row matched to the row an earlier export stored
+            // under its old positional id still takes the fee inclusion.
+            let mut repaired = false;
+            if r.fee_inclusive_repair {
+                if let Some(existing) = stored_row(conn, id)? {
+                    let format = screen.and_then(|screen| screen.format);
+                    if repairs_fee_inclusion(
+                        &existing,
+                        r,
+                        &|| stored_by_importer(conn, id, format),
+                        &|| reviewed(conn, id),
+                    )? {
+                        let changes =
+                            Fields::from([("amount_includes_fee".into(), Sql::Integer(1))]);
+                        update(conn, "transactions", id, &changes)?;
+                        updated.push(change(
+                            id,
+                            &wallet.label,
+                            r,
+                            vec!["amount_includes_fee".into()],
+                        ));
+                        repaired = true;
+                    } else if screen.is_some() {
+                        corrections.extend(changed::fee_flag_kept(&existing, r));
+                    }
+                }
+            }
             selected.push(slot.clone());
             skipped += 1;
-            unchanged += 1;
+            if !repaired {
+                unchanged += 1;
+            }
             if index % 200 == 0 || index == total {
                 import_progress(&wallet.label, index, total, Some((imported.len(), skipped)));
             }
@@ -2476,7 +2549,7 @@ fn insert_settled_records(
                     settlement,
                     &|| reviewed(conn, &string(&existing, "id")),
                     &|| {
-                        stored_by_format(
+                        stored_by_importer(
                             conn,
                             &string(&existing, "id"),
                             screen.and_then(|screen| screen.format),
