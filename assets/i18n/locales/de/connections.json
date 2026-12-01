@@ -2224,6 +2224,8 @@
     "excluded_other": "Nicht importiert: {{tickers}} ({{rows}} Einträge). Aktien, ETFs und Edelmetalle bleiben außerhalb des Buchs.",
     "unread_one": "Nicht importiert: {{tickers}} ({{rows}} Eintrag). Kassiber liest von dieser Börse nur Bitcoin; andere Coins erfasst du selbst mit einem allgemeinen CSV- oder JSON-Import.",
     "unread_other": "Nicht importiert: {{tickers}} ({{rows}} Einträge). Kassiber liest von dieser Börse nur Bitcoin; andere Coins erfasst du selbst mit einem allgemeinen CSV- oder JSON-Import.",
+    "otherNetwork_one": "Nicht importiert: {{rows}} BTC-Ein- oder -Auszahlung über ein anderes Netzwerk, auf dem BTC ein Token und kein Bitcoin ist. Sie hat trotzdem BTC auf das Konto oder davon bewegt; erfasse sie selbst mit einem allgemeinen CSV- oder JSON-Import.",
+    "otherNetwork_other": "Nicht importiert: {{rows}} BTC-Ein- und -Auszahlungen über ein anderes Netzwerk, auf dem BTC ein Token und kein Bitcoin ist. Sie haben trotzdem BTC auf das Konto oder davon bewegt; erfasse sie selbst mit einem allgemeinen CSV- oder JSON-Import.",
     "swapPairs_one": "Krypto-zu-Krypto-Tausch: {{pairs}} Paar verknüpft",
     "swapPairs_other": "Krypto-zu-Krypto-Tausch: {{pairs}} Paare verknüpft",
     "confirm": {
