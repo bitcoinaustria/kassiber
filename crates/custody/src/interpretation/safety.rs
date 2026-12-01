@@ -101,7 +101,7 @@ fn compose_impl(
                     .loan_legs
                     .iter()
                     .filter_map(|leg| leg.get("transaction_id"))
-                    .filter(|&id| codec::truth(id))
+                    .filter(|id| !id.is_null() && codec::truth(id))
                     .map(codec::pystr),
             );
             window = amount_time::link(context, snapshot, &native::dismissed(snapshot)?, &taken)?;
