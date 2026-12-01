@@ -673,9 +673,9 @@
         },
         "rates_cache": {
          "upsert_digest": {
-          "rows": 255181,
-          "fnv64": "ea0e4f7d51a3af63",
-          "len": 81858126
+          "rows": 263965,
+          "fnv64": "c264d76ceb12f26a",
+          "len": 84711212
          }
         }
        }

@@ -762,7 +762,7 @@ fn bundled_daily_seed_is_embedded_and_idempotent() {
     let Value::List(first) = ensure_bundled_seed(c, Some("BTC-EUR"), false).unwrap() else {
         panic!()
     };
-    assert_eq!(get(&first[0], "samples"), Some(&Value::from(5565)));
+    assert_eq!(get(&first[0], "samples"), Some(&Value::from(5748)));
     assert_eq!(get(&first[0], "already_seeded"), Some(&Value::Bool(false)));
     let Value::List(second) = ensure_bundled_seed(c, Some("BTC-EUR"), false).unwrap() else {
         panic!()
