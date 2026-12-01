@@ -1068,6 +1068,78 @@ exchange price lets differ, a moved date or another kind under the same id,
 and the amount and fee of each corrected row the user chose to skip. Both
 keys appear only when there is something to report.
 
+## Exchange wallets and transfer markers
+
+The automatic links between an exchange's deposits and withdrawals and the
+owner's own wallets ([custody resolution](custody-resolution.md#exchange-movements-without-a-txid))
+read the wallet's kind and a few facts the importer copies from the export.
+
+### Provider wallet kind
+
+An exchange API sync (`wallets sync-<exchange>`) and a platform file import
+(`import-21bitcoin`, `import-strike`, `import-bisq`, `import-bitvavo`,
+`import-bitstamp`, `import-bitfinex`, `import-bitcoinde`, `import-river`,
+`import-binance-history`, and the full-mode `import-bull`,
+`import-coinfinity`, `import-pocket` and `import-binance-supplemental`) store
+their rows only in a wallet of the provider's kind. A `--wallet` of another
+kind is refused, and so is a wallet of another kind that merely carries the
+provider's label (`Kraken`, `21bitcoin`, ...) when no `--wallet` is given:
+
+```text
+21bitcoin rows import into a 21bitcoin wallet; '21bitcoin' is a custom wallet
+```
+
+Name a wallet of the right kind, create one
+(`wallets create --label <label> --kind <kind>`), or rename the other wallet
+(`wallets update --wallet <wallet> --label <new label>`) so the import creates
+the provider's wallet. Kassiber never changes a wallet's kind and never picks
+a second wallet on its own: the same export imported into two wallets would
+store every row twice.
+
+Books that already hold such rows in a wallet of another kind (a `custom`
+wallet labelled `Kraken`, say) keep them as they are; they book as before and
+never link automatically. To move them, roll the file import back
+(`imports rollback --batch <id> --confirm`, see
+[import runs](#import-runs-and-rolling-one-back)) or, for API-synced rows,
+delete that wallet (`wallets delete --wallet <wallet> --cascade`), then import
+or sync again into the provider's wallet. Notes, tags and attachments on the
+removed rows go with them; export them first if they matter.
+
+### Transfer markers
+
+File imports add these keys to the stored raw object of a row in a wallet
+of a custodial platform or broker kind (the kinds the amount-and-time links
+read; rows of other wallets get none). They state what the export says; the
+custody rules decide what follows.
+
+| Key | Set by | Meaning |
+| --- | --- | --- |
+| `_kassiber_time_precision: "day"` | every file import whose date has no clock (generic CSV, JSON and ledger rows imported into an exchange's wallet, River ISO dates), 21bitcoin rows without a time | The row's `occurred_at` is midnight UTC of a day the source names without a time. |
+| `_kassiber_address` | Strike `Destination`, River `Destination` (withdrawals only), Bitcoin.de `BTC-Adresse` (payouts only) | The Bitcoin address the platform paid, as given. Kept only when it is an address of the book's network (mainnet when the book has no network binding). |
+| `normalized_network: "lightning"` | Strike and River rows whose destination (or River deposit source) is a Lightning address, LNURL or invoice and that no other mark names off chain | The movement stayed off chain. |
+| `normalized_network: "internal"` | Strike withdrawals to anything other than a Bitcoin address or a Lightning destination (a Strike username), without a txid | A transfer inside Strike. |
+
+A deposit's address is not stored: the address a platform shows for a
+deposit is usually its own deposit address, not the sender's.
+
+Times without a zone are read as follows; a zone-less clock stays as given
+and is not marked:
+
+| Source | Zone of a time without an offset |
+| --- | --- |
+| Generic CSV, JSON and ledger | UTC |
+| River | UTC (the export names no zone) |
+| 21bitcoin | UTC (the export names no zone) |
+| Strike | UTC (`Date & Time (UTC)`) |
+| CoinTracking, Blockpit | UTC (`Date (UTC)`) |
+| Bitcoin.de CSV | Europe/Berlin; a time the clock change skips or repeats is refused |
+| Bitvavo CSV | Europe/Amsterdam or UTC as the export states |
+| Bisq | the `--timezone` given at import |
+
+Rows imported before these markers keep their stored raw object: a
+re-import of the same file does not rewrite it. Roll the import back and
+import the file again to give existing rows the markers.
+
 ## Onboarding an unsupported exchange with the assistant
 
 For an exchange, broker, or platform with no predefined importer, the assistant
@@ -1585,6 +1657,15 @@ Behavior:
   when it is exactly an owned wallet's observed output
 - `Transaction Type` / `Tag` becomes the transaction kind and a `river:*` tag
 - `Method`, `Source`, and `Destination` are preserved in the description/note
+- a Bitcoin Activity row without `Tag` or `Transaction Type` is a `withdrawal`
+  when it sends BTC to a Bitcoin address in `Destination`, a `deposit` when it
+  receives BTC from one in `Source`; any other untagged row stays
+  `river_activity`, which never links automatically
+- a withdrawal's Bitcoin `Destination` is kept as `_kassiber_address`, a
+  Lightning address, LNURL or invoice as `normalized_network: "lightning"`,
+  and a date without a time as known only to the day
+  ([transfer markers](#transfer-markers)); River names no time zone, so a
+  time without an offset is read as UTC
 - machine output includes inserted/updated transaction summaries so desktop
   imports can show what changed
 - rows without a `Transaction ID` are identified by their date, direction,
@@ -1928,10 +2009,16 @@ The import loads every normalized BTC-side row into the selected custodial
 wallet, or into a default `21bitcoin` wallet when no wallet is supplied.
 Imported rows are included in accounting. Buy/sell rows carry the exact
 execution value from the CSV. BTC deposits and withdrawals intentionally do
-not invent a fiat price. Kassiber proposes nearby opposite-direction wallet
-movements with compatible amounts as `strong` custody-transfer candidates;
-they require review because amount and time are not physical identity. Once a
-pair is confirmed, the tax engine carries the original basis between the
+not invent a fiat price. The export names no txid, so in a `21bitcoin` wallet
+a deposit or withdrawal is linked by
+[amount and time](custody-resolution.md#exchange-movements-without-a-txid):
+exactly one fitting movement of an owned wallet books it as an automatic
+own-account transfer; several fitting movements hold the row and each
+candidate (`exchange_transfer_ambiguous`) until the owner pairs the right one;
+with none, the row keeps its own treatment (a withdrawal books as a presumed
+disposal). A row dated without a time is marked as known only to the day
+(`_kassiber_time_precision`, [transfer markers](#transfer-markers)). Once
+rows are paired, the tax engine carries the original basis between the
 custodial and self-custody wallets. If only part of the 21bitcoin balance is
 withdrawn, the engine consumes only the withdrawn lots according to the book's
 accounting method and leaves the remaining custodial balance with its original
@@ -1949,8 +2036,9 @@ Behavior:
   reduced a second time
 - fiat proceeds and costs are stored as exact `exchange_execution` pricing from
   provider `21bitcoin`
-- custody movements retain no fiat execution price and require reviewed pairing
-  when the export has no txid
+- custody movements retain no fiat execution price; without a txid they link
+  only through a unique amount-and-time match, and otherwise wait for a
+  reviewed pairing
 
 Reimports clear legacy 21bitcoin reconciliation tags and reactivate the
 corresponding excluded rows. Reactivation invalidates journals once even when
@@ -2046,6 +2134,11 @@ Behavior:
 - `BTC Price` is used as the exact CSV rate when present; fiat amount columns
   and buy-row cost basis can fill pricing when Strike does not export a price
 - fiat-only deposit and reversal rows are ignored by the importer
+- a withdrawal's Bitcoin `Destination` is kept as `_kassiber_address`; a row
+  without a `Transaction Hash` whose `Destination` is a Lightning address,
+  LNURL or invoice is marked `normalized_network: "lightning"`, and a send to
+  anything else (a Strike username) `"internal"`, so neither links to an
+  on-chain receipt by amount and time ([transfer markers](#transfer-markers))
 
 ## Bisq
 

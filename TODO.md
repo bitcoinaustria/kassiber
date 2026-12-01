@@ -2277,6 +2277,14 @@ See [tax countries](docs/reference/tax-countries.md) and
   (R1-STD-05); Kraken's importer
   drops the funding method, so its rows without a txid cannot be told from
   Lightning fundings (store the method to refuse those).
+- [ ] Follow-ups to the [transfer markers](docs/reference/imports.md#transfer-markers)
+  (2026-12-01): pass Bitvavo's CSV `Address` and Bitfinex's `DESCRIPTION`
+  through as `_kassiber_address` (both are preserved but unmarked); confirm
+  how Strike exports a Strike-to-Strike username send and River an untagged
+  Bitcoin Activity movement against real exports (both are read from
+  source and audit only); let a re-import add markers to stored rows instead
+  of requiring a rollback; desktop wording for the provider-wallet-kind
+  refusal (it shows the CLI hint today).
 
 - [ ] Confirm the [Bisq](docs/exchanges/bisq.md) formats against a real
   Portfolio > History and Funds > Transactions export, then add Bisq Easy
