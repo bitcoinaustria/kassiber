@@ -49,7 +49,7 @@ const BINANCE_BITCOIN_RAILS_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions 
       AND json_valid(t.raw_json) \
       AND json_type(t.raw_json) = 'object' \
       AND (json_extract(t.raw_json, '$.network') IN ('SEGWITBTC', 'LIGHTNING') \
-        OR (json_type(t.raw_json, '$.network') IS NULL \
+        OR (coalesce(json_extract(t.raw_json, '$.network'), '') = '' \
           AND json_type(t.raw_json, '$.txId') IS NOT NULL)))";
 const EXCHANGE_AMOUNT_TIME: &str = "exchange-amount-time-v1";
 /// Custodial platform kinds whose rows custody links by amount and time
@@ -1237,11 +1237,22 @@ mod tests {
     fn binance_bitcoin_rails_invalidates_books_the_btc_rail_migration_already_rebuilt() {
         let current = JOURNAL_CALCULATION_SEMANTICS_VERSION;
         let (_root, mut book) = book();
-        let profiles = ["segwit", "lightning", "norail", "buy", "btc", "token"];
+        let profiles = [
+            "segwit",
+            "lightning",
+            "norail",
+            "nullrail",
+            "emptyrail",
+            "buy",
+            "btc",
+            "token",
+        ];
         let rows = [
             r#"{"coin":"BTC","network":"SEGWITBTC","txId":"t"}"#,
             r#"{"coin":"BTC","network":"LIGHTNING","txId":"t"}"#,
             r#"{"coin":"BTC","txId":"t"}"#,
+            r#"{"coin":"BTC","network":null,"txId":"t"}"#,
+            r#"{"coin":"BTC","network":"","txId":"t"}"#,
             r#"{"orderNo":"o"}"#,
             r#"{"coin":"BTC","network":"BTC","txId":"t"}"#,
             r#"{"coin":"BTC","network":"BSC","txId":"t"}"#,
@@ -1275,7 +1286,10 @@ mod tests {
             .unwrap()
             .collect::<std::result::Result<_, _>>()
             .unwrap();
-        assert_eq!(stale, ["lightning", "norail", "segwit"]);
+        assert_eq!(
+            stale,
+            ["emptyrail", "lightning", "norail", "nullrail", "segwit"]
+        );
         let audit: String = book
             .connection
             .query_row(
@@ -1284,7 +1298,7 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert!(audit.contains(r#""affected_profile_count": 3"#), "{audit}");
+        assert!(audit.contains(r#""affected_profile_count": 5"#), "{audit}");
         crate::schema::verify(&book.connection).unwrap();
         assert!(!mark_binance_bitcoin_rails_current(&book.connection, "segwit").unwrap());
     }

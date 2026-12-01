@@ -817,6 +817,15 @@ fn transfer(
     }))
 }
 
+/// Two Binance `amount` values are the same number, whatever their spelling
+/// (`0.005`, `"0.00500000"`); an unreadable value matches nothing.
+fn same_amount(stored: &Py, fetched: &Py) -> bool {
+    match (decimal(stored, ""), decimal(fetched, "")) {
+        (Ok(PriceNumber::Finite(a)), Ok(PriceNumber::Finite(b))) => a == b,
+        _ => false,
+    }
+}
+
 /// Earlier builds stored a Binance deposit or withdrawal under its `txId`
 /// rather than its own `id`. A fetched movement whose stored row in `wallet`
 /// (that txid, direction and asset) is the same movement keeps the stored
@@ -878,7 +887,10 @@ pub(super) fn stored_ids(
             match str_or_none(at(&stored_raw, "id")) {
                 Some(stored_id) if Some(&stored_id) == id.as_ref() => same.push(row),
                 Some(_) => {}
-                None if at(&stored_raw, "amount") == at(&raw, "amount") => idless.push(row),
+                // The same amount by value: `0.005` is `0.00500000`.
+                None if same_amount(at(&stored_raw, "amount"), at(&raw, "amount")) => {
+                    idless.push(row)
+                }
                 None => {}
             }
         }
