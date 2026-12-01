@@ -2258,9 +2258,9 @@ See [tax countries](docs/reference/tax-countries.md) and
   Coinbase sends name `network.hash` but their `amount` appears to include
   `network.transaction_fee`, which the importer drops; booking them exactly
   changes stored rows and needs owner sign-off (and the sync's legacy keys
-  expired in February 2025). Confirm the Kraken ledger and Binance
-  withdrawal amount conventions with a real export: a gross row of either
-  stays held.
+  expired in February 2025). rotki's importers read the Kraken ledger and
+  Binance withdrawal amounts the same way (amount moved, fee apart); a
+  gross row of either would still stay held.
 
 - [ ] Follow-ups to [exchange movements without a txid](docs/reference/custody-resolution.md#exchange-movements-without-a-txid)
   (amount-and-time links, 2026-12-01): describe `exchange_amount_time_unique`
@@ -2274,10 +2274,7 @@ See [tax countries](docs/reference/tax-countries.md) and
   ids into the quarantine's normalized `evidence`, not only `detail`
   (R1-STD-04); derive the store's `exchange-amount-time-v1` platform and
   movement kind lists from custody's instead of repeating them in SQL
-  (R1-STD-05); a Binance BTC row with `network: "BTC"` but no `txId` has no
-  evidence scope and stays held (`custody_quantity_unresolved`) instead of
-  reaching the matcher, and scoping it would turn unmatched ones into
-  presumed disposals, an owner decision (R1-SPEC-6); Kraken's importer
+  (R1-STD-05); Kraken's importer
   drops the funding method, so its rows without a txid cannot be told from
   Lightning fundings (store the method to refuse those).
 

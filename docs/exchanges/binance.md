@@ -22,6 +22,8 @@ separate reconciliation evidence.
   a 64-hex `txId`, not a transfer between Binance accounts) is scoped to its
   transaction, so one that is exactly the owner's own outputs books as a
   transfer ([custody](../reference/custody-resolution.md#exchange-withdrawals-that-name-their-txid)).
+  One without a txid links by exact amount and time
+  ([custody](../reference/custody-resolution.md#exchange-movements-without-a-txid)).
 - API BTC dividend/income rows: inbound income/mining, no exact execution
   pricing.
 - API Convert orders between BTC and fiat: a buy or sell priced at the fiat

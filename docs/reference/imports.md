@@ -2433,7 +2433,10 @@ the whole batch. The stored raw row keeps Binance's own value. For custody
 transaction, so a withdrawal or deposit that is exactly the owned outputs
 links to the owner's wallet ([exchange withdrawals](custody-resolution.md#exchange-withdrawals-that-name-their-txid));
 a transfer between Binance accounts (`transferType` 1, whose `txId` reads
-"Off-chain transfer ...") never does.
+"Off-chain transfer ...") never does. Every row on the `BTC` rail books on
+mainnet, so a row without a txid is no longer held for its network: it
+[links by amount and time](custody-resolution.md#exchange-movements-without-a-txid)
+or books as a presumed disposal or acquisition.
 
 ### Binance Transaction History CSV
 
