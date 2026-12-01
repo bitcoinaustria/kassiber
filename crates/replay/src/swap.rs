@@ -53,6 +53,15 @@ const FLOWS: &[&str] = &[
     "offboard",
     "onchain-send",
     "onchain-receive",
+    // Coinbase's deposit and withdrawal types, which custody reads for its
+    // off-chain moves and stored-row repairs (amount_time.rs).
+    "send",
+    "receive",
+    "exchange_deposit",
+    "exchange_withdrawal",
+    "pro_deposit",
+    "pro_withdrawal",
+    "prime_withdrawal",
 ];
 
 /// Swap statuses: Boltz's event names and the generic ones providers use.
