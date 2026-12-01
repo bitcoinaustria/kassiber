@@ -1,23 +1,35 @@
 //! Kraken's funding status (`WithdrawStatus`, `DepositStatus`): the on-chain
-//! txid of a BTC deposit or withdrawal, keyed by the `refid` its ledger row
-//! shares (docs/reference/imports.md#kraken-api). Read in the same sync the
-//! user started, after the ledger, and only when the ledger has such a row.
+//! txid of a BTC deposit or withdrawal, or that it moved over Lightning,
+//! keyed by the `refid` its ledger row shares
+//! (docs/reference/imports.md#kraken-api). Read in the same sync the user
+//! started, after the ledger, and only when the ledger has such a row. Each
+//! direction is read on its own: one Kraken refuses or Kassiber cannot read
+//! leaves the other's answer in use.
 //! The txid is kept for the one settled on-chain Bitcoin entry that shares
 //! the row's `refid` and direction (which endpoint listed it). Amounts are
 //! not compared here: custody books the pair only when the row's amount and
 //! fee are exactly what the chain shows and holds it for review otherwise,
 //! so a row Kraken words differently is held rather than sold and rebought.
+//! A row whose `refid` the same endpoint lists as `Bitcoin Lightning` is
+//! marked `normalized_network: "lightning"`, so custody never pairs it with
+//! an on-chain receipt of the same amount.
 use super::*;
 
 /// A form field: name and value.
 type Field = (&'static str, &'static str);
 
-/// The two status reads: path, whether it lists deposits, and its form.
+/// The two status reads: path, whether it lists deposits, and the form of
+/// the first page. Both page by cursor (`true` first, then the cursor the
+/// last page named); a later page sends the cursor alone, as Kraken refuses
+/// a cursor sent with the first page's filters.
 const READS: [(&str, bool, &[Field]); 2] = [
-    // One unpaged answer: Kraken's most recent withdrawals (up to its
-    // default page of 500).
-    ("/0/private/WithdrawStatus", false, &[("asset", "XBT")]),
-    // Deposits page by cursor (25 a page by default).
+    // 500 a page by default.
+    (
+        "/0/private/WithdrawStatus",
+        false,
+        &[("asset", "XBT"), ("cursor", "true")],
+    ),
+    // 25 a page by default.
     (
         "/0/private/DepositStatus",
         true,
@@ -25,76 +37,125 @@ const READS: [(&str, bool, &[Field]); 2] = [
     ),
 ];
 
-/// One settled on-chain Bitcoin funding entry.
+/// How a funding entry moved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Rail {
+    /// A settled on-chain Bitcoin transaction.
+    Chain(String),
+    /// Kraken's `Bitcoin Lightning` method, whatever its status.
+    Lightning,
+}
+
+/// One BTC funding entry Kassiber reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Entry {
     /// Listed by `DepositStatus` (`WithdrawStatus`: false).
     inbound: bool,
-    txid: String,
+    rail: Rail,
 }
 
-/// The settled on-chain BTC funding entries by `refid`.
+/// What the status says of one ledger row.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Proof {
+    /// Its on-chain txid.
+    Txid(String),
+    /// It moved over Lightning, not on chain.
+    Lightning,
+}
+
+/// The BTC funding entries by `refid`.
 #[derive(Debug, Default)]
 pub(in crate::file_import::exchange_api) struct Funding(BTreeMap<String, Vec<Entry>>);
 
 impl Funding {
-    /// The txid of a ledger `row` of type `deposit` (`inbound`) or
-    /// `withdrawal` whose amount moves the same way: its `refid` names
-    /// exactly one entry, listed by the endpoint of that direction. The
-    /// entry's amount and fee are not compared; custody checks the row's
-    /// own against the chain and holds a pair that differs.
-    pub(super) fn txid(&self, row: &Py, inbound: bool, amount: &PriceNumber) -> Option<String> {
+    /// What the status says of a ledger `row` of type `deposit` (`inbound`)
+    /// or `withdrawal` whose amount moves the same way. Lightning when the
+    /// endpoint of that direction lists its `refid` as a Lightning entry
+    /// (one is enough: a row it names never pairs on chain); its txid when
+    /// its `refid` names exactly one entry, a settled on-chain one listed
+    /// by that endpoint. The entry's amount and fee are not compared;
+    /// custody checks the row's own against the chain and holds a pair
+    /// that differs.
+    pub(super) fn proof(&self, row: &Py, inbound: bool, amount: &PriceNumber) -> Option<Proof> {
         if at_least_zero(amount).ok()? != inbound {
             return None;
         }
         let refid = str_or_none(at(row, "refid"))?;
-        let [entry] = self.0.get(&lossy(&refid))?.as_slice() else {
-            return None;
-        };
-        (entry.inbound == inbound).then(|| entry.txid.clone())
+        let entries = self.0.get(&lossy(&refid))?;
+        if entries
+            .iter()
+            .any(|entry| entry.inbound == inbound && entry.rail == Rail::Lightning)
+        {
+            return Some(Proof::Lightning);
+        }
+        match entries.as_slice() {
+            [Entry {
+                inbound: listed,
+                rail: Rail::Chain(txid),
+            }] if *listed == inbound => Some(Proof::Txid(txid.clone())),
+            _ => None,
+        }
     }
 }
 
-/// Both status reads. Any failure (a key without the permission, an answer
-/// Kassiber does not read, more than `MAX_ROWS` entries) fails the whole
-/// enrichment, never the sync.
-pub(super) fn read(client: &Client<'_>, pages: &mut usize) -> Result<Funding, AppError> {
+/// Both status reads, each on its own: the entries of every direction read
+/// in full, and the error of each direction that was not (a key without
+/// the permission, an answer Kassiber does not read, more than `MAX_ROWS`
+/// entries). A failure never fails the sync, and a direction read only in
+/// part keeps none of its entries.
+pub(super) fn read(client: &Client<'_>, pages: &mut usize) -> (Funding, Vec<(bool, AppError)>) {
     let mut funding = Funding::default();
-    let mut rows = 0usize;
+    let mut failed = vec![];
     for (path, inbound, form) in READS {
-        let mut cursor: Option<String> = None;
-        loop {
-            *pages += 1;
-            if *pages > MAX_PAGES {
-                return Err(limit());
-            }
-            let mut fields: Vec<(&str, &str)> = form.to_vec();
-            if let Some(next) = cursor.as_deref() {
-                fields.retain(|(name, _)| *name != "cursor");
-                fields.push(("cursor", next));
-            }
-            let payload = post(client, path, &fields)?;
-            let (entries, next) = page(at(&payload, "result"), inbound)?;
-            rows += entries.len();
-            if rows > MAX_ROWS {
-                return Err(limit());
-            }
-            for item in entries {
-                if let Some((refid, entry)) = onchain(item, inbound) {
+        match direction(client, path, inbound, form, pages) {
+            Ok(entries) => {
+                for (refid, entry) in entries {
                     funding.0.entry(refid).or_default().push(entry);
                 }
             }
-            match next {
-                Some(next) if cursor.as_ref() != Some(&next) => cursor = Some(next),
-                _ => break,
-            }
+            Err(error) => failed.push((inbound, error)),
         }
     }
-    Ok(funding)
+    (funding, failed)
+}
+
+/// Every page of one status read.
+fn direction(
+    client: &Client<'_>,
+    path: &str,
+    inbound: bool,
+    form: &[Field],
+    pages: &mut usize,
+) -> Result<Vec<(String, Entry)>, AppError> {
+    let mut found = vec![];
+    let mut rows = 0usize;
+    let mut cursor: Option<String> = None;
+    loop {
+        *pages += 1;
+        if *pages > MAX_PAGES {
+            return Err(limit());
+        }
+        let fields: Vec<(&str, &str)> = match cursor.as_deref() {
+            Some(next) => vec![("cursor", next)],
+            None => form.to_vec(),
+        };
+        let payload = post(client, path, &fields)?;
+        let (entries, next) = page(at(&payload, "result"), inbound)?;
+        rows += entries.len();
+        if rows > MAX_ROWS {
+            return Err(limit());
+        }
+        found.extend(entries.iter().filter_map(|item| bitcoin(item, inbound)));
+        match next {
+            Some(next) if cursor.as_ref() != Some(&next) => cursor = Some(next),
+            _ => return Ok(found),
+        }
+    }
 }
 
 /// The entries of one answer and the cursor of the next page: an unpaged
-/// answer is a list, a paged one `{"deposit": [...], "next_cursor": ...}`.
+/// answer is a list, a paged one `{"deposit": [...], "next_cursor": ...}`
+/// (`deposits`; `withdrawals` or `withdrawal`).
 fn page(result: &Py, inbound: bool) -> Result<(&[Py], Option<String>), AppError> {
     let unread = || {
         AppError::new(
@@ -122,18 +183,35 @@ fn page(result: &Py, inbound: bool) -> Result<(&[Py], Option<String>), AppError>
     }
 }
 
-/// `entry` as a settled on-chain Bitcoin funding entry, with its `refid`.
-fn onchain(entry: &Py, inbound: bool) -> Option<(String, Entry)> {
+/// `entry` as a BTC funding entry Kassiber reads, with its `refid`: a
+/// Lightning one whatever its status, or a settled on-chain Bitcoin one
+/// with its txid.
+fn bitcoin(entry: &Py, inbound: bool) -> Option<(String, Entry)> {
     if !matches!(entry, Py::Dict(_)) {
         return None;
     }
     let folded = |key: &str| str_or_none(at(entry, key)).map(|value| lossy(&lower(&value)));
     let asset = folded("asset")?;
-    let on_chain = matches!(asset.as_str(), "xxbt" | "xbt")
-        && folded("aclass").is_none_or(|class| class == "currency")
-        // Lightning shares the list as `Bitcoin Lightning`.
-        && folded("method")? == "bitcoin"
-        && folded("network").is_none_or(|network| network == "bitcoin")
+    if !matches!(asset.as_str(), "xxbt" | "xbt")
+        || !folded("aclass").is_none_or(|class| class == "currency")
+    {
+        return None;
+    }
+    let refid = lossy(&str_or_none(at(entry, "refid"))?);
+    let method = folded("method")?;
+    let network = folded("network");
+    // Lightning shares the list as `Bitcoin Lightning` (network
+    // `Lightning`): never a chain transaction, settled or not.
+    if method.contains("lightning")
+        || network
+            .as_deref()
+            .is_some_and(|network| network.contains("lightning"))
+    {
+        let rail = Rail::Lightning;
+        return Some((refid, Entry { inbound, rail }));
+    }
+    let on_chain = method == "bitcoin"
+        && network.is_none_or(|network| network == "bitcoin")
         && matches!(folded("status")?.as_str(), "success" | "settled")
         // A return, a hold or a cancellation is not the payout it names.
         && !truthy(at(entry, "status-prop"))
@@ -146,18 +224,38 @@ fn onchain(entry: &Py, inbound: bool) -> Option<(String, Entry)> {
     if txid.len() != 64 || !txid.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
-    let refid = lossy(&str_or_none(at(entry, "refid"))?);
-    Some((refid, Entry { inbound, txid }))
+    let rail = Rail::Chain(txid);
+    Some((refid, Entry { inbound, rail }))
 }
 
-/// The sync's `next_step` when the status was not read: what the rows miss
-/// and how to get it, never Kraken's own words.
-pub(super) fn unread(error: &AppError) -> &'static str {
-    if error.code == "auth_error" {
-        "Kraken refused the deposit and withdrawal status for this API key, so its BTC deposits and withdrawals carry no on-chain txid and are not linked to your own wallets automatically; allow the key \"Query Funds\" and \"Query Ledger Entries\" and sync again"
-    } else {
-        "Kassiber could not read Kraken's deposit and withdrawal status, so this sync's BTC deposits and withdrawals carry no on-chain txid and are not linked to your own wallets automatically; sync again later"
-    }
+/// The sync's `next_step` for the status reads that `failed` (by
+/// direction): what the rows miss and how to get it, never Kraken's own
+/// words. Without the txid a row can still link to your own wallet by
+/// amount and time when exactly one receipt fits.
+pub(super) fn unread(failed: &[(bool, AppError)]) -> Option<String> {
+    let which = match failed {
+        [] => return None,
+        [(true, _)] => "deposit",
+        [(false, _)] => "withdrawal",
+        _ => "deposit and withdrawal",
+    };
+    let rows = match failed {
+        [(true, _)] => "deposits",
+        [(false, _)] => "withdrawals",
+        _ => "deposits and withdrawals",
+    };
+    let missing = "carry no on-chain txid and are not told apart from Lightning payments; Kassiber links them to your own wallets only when exactly one receipt matches their amount and time";
+    Some(
+        if failed.iter().all(|(_, error)| error.code == "auth_error") {
+            format!(
+            "Kraken refused the {which} status for this API key, so its BTC {rows} {missing}; allow the key \"Query Funds\" and \"Query Ledger Entries\" and sync again"
+        )
+        } else {
+            format!(
+            "Kassiber could not read Kraken's {which} status, so this sync's BTC {rows} {missing}; sync again later"
+        )
+        },
+    )
 }
 
 /// A form value as `application/x-www-form-urlencoded` writes it.

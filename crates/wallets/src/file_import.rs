@@ -1478,36 +1478,48 @@ fn merge(
     };
     let bark_provenance_upgrade =
         r.bark_sync && !has_bark_provenance(&raw) && has_bark_provenance(&raw_incoming);
-    // A provider row that has since learned its on-chain txid (Kraken's
-    // funding status) takes it on a re-sync; one read after the provider
-    // stopped listing it keeps the txid it has. A row a custody review
-    // already anchors keeps its stored evidence: the txid would re-key its
-    // canonical event and turn the user's review back into a draft.
-    let learned = txid_learned(&raw, &raw_incoming) && !reviewed()?;
+    // A provider row that has since learned its on-chain txid, rail or
+    // destination (Kraken's funding status, Bitstamp's crypto transactions)
+    // takes it on a re-sync; one read after the provider stopped listing it
+    // keeps what it has. A row a custody review already anchors keeps its
+    // stored evidence: the txid would re-key its canonical event and turn
+    // the user's review back into a draft.
+    let learned = evidence_learned(&raw, &raw_incoming) && !reviewed()?;
     // `_may_replace_observation_payload`: a native settlement keeps full power
     // over its own evidence. A file import must never forge or overwrite a
     // Bark-synced raw payload.
     if (!updates.is_empty() || graph_upgrade || bark_provenance_upgrade || learned)
         && (settlement || !committed && (graph_upgrade || !legs(&raw) || legs(&raw_incoming)))
         && (r.bark_sync || !(bark_payload(&raw) || bark_payload(&raw_incoming)))
-        && !txid_learned(&raw_incoming, &raw)
+        && !evidence_learned(&raw_incoming, &raw)
         && incoming["raw_json"] != existing["raw_json"]
     {
         updates.insert("raw_json".into(), incoming["raw_json"].clone());
     }
     Ok(updates)
 }
-/// Whether `incoming` is the `existing` raw object plus a top-level `txid`
-/// it did not have, and nothing else changed.
-fn txid_learned(existing: &Json, incoming: &Json) -> bool {
+/// The top-level raw fields a provider row learns from a later read of its
+/// funding status: the chain txid, the rail (`normalized_network`) and the
+/// destination address (`_kassiber_address`).
+const LEARNED: [&str; 3] = ["txid", "normalized_network", "_kassiber_address"];
+
+/// Whether `incoming` is the `existing` raw object plus at least one
+/// top-level [`LEARNED`] string it did not have, and nothing else changed.
+fn evidence_learned(existing: &Json, incoming: &Json) -> bool {
     let (Some(old), Some(new)) = (existing.as_object(), incoming.as_object()) else {
         return false;
     };
-    if old.contains_key("txid") || !new.get("txid").is_some_and(Json::is_string) {
+    let added: Vec<&str> = LEARNED
+        .into_iter()
+        .filter(|key| !old.contains_key(*key) && new.get(*key).is_some_and(Json::is_string))
+        .collect();
+    if added.is_empty() {
         return false;
     }
     let mut stripped = new.clone();
-    stripped.remove("txid");
+    for key in added {
+        stripped.remove(key);
+    }
     stripped == *old
 }
 /// Re-importing a Bull row whose transaction the book holds only from an
