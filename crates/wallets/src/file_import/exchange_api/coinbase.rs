@@ -112,56 +112,90 @@ fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, Ap
 /// Gives a deposit or withdrawal the id an earlier build stored it under in
 /// this wallet. Builds before 2026-12-01 keyed a movement naming
 /// `network.hash` by that hash; this one keys every row `coinbase:<id>`, so
-/// a re-sync would otherwise store the same movement twice. A stored row
-/// counts only when its own provider row has the same Coinbase id and its
-/// id is that row's hash; the stored row is never rewritten, and the ordinary
-/// re-sync rules then match it or report it changed.
-fn stored_ids(conn: &Connection, wallet: &str, records: &mut [Py]) -> Result<(), AppError> {
-    let mut statement = conn
+/// a re-sync would otherwise store the same movement twice. It runs inside
+/// the sync's write reservation. A stored row counts when it is active, its
+/// own provider row has the same Coinbase id and its id is that row's hash
+/// (copies the owner imported as corrections share that id); failing that,
+/// a "Reset book data" reservation of this wallet under the record's hash
+/// keeps the reset's decisions bound. The stored row is never rewritten,
+/// and the ordinary re-sync rules then match it or report it changed.
+fn stored_ids(conn: &Connection, wallet: &str, records: &mut [Record]) -> Result<(), AppError> {
+    let mut live = conn
         .prepare(
-            "SELECT external_id FROM transactions
-             WHERE wallet_id=?1 AND direction=?2 AND asset=?3 AND external_id IS NOT NULL
-               AND external_id!=?4 AND json_valid(raw_json)
+            "SELECT DISTINCT external_id FROM transactions
+             WHERE wallet_id=?1 AND direction=?2 AND asset=?3 AND excluded=0
+               AND external_id IS NOT NULL AND external_id!=?4 AND json_valid(raw_json)
                AND json_extract(raw_json,'$.id')=?5
                AND json_type(raw_json,'$.network')='object'
                AND lower(trim(external_id))=lower(trim(json_extract(raw_json,'$.network.hash')))",
         )
         .map_err(database_error)?;
+    let reset: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='book_reset_transactions')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(database_error)?;
     for record in records.iter_mut() {
-        let raw = kassiber_pytext::loads(&lossy(&text(at(record, "raw_json")))).unwrap_or(Py::Null);
+        let raw = kassiber_pytext::loads(&string(&record.fields, "raw_json")).unwrap_or(Py::Null);
         let Py::Str(id) = at(&raw, "id") else {
             continue;
         };
         if !MOVEMENTS.contains(&kind(&raw).as_str().unwrap_or("")) {
             continue;
         }
-        let current = lossy(&text(at(record, "txid")));
-        let stored: Vec<String> = statement
+        let current = string(&record.fields, "external_id");
+        let (direction, asset) = (
+            string(&record.fields, "direction"),
+            string(&record.fields, "asset"),
+        );
+        let mut stored: Vec<String> = live
             .query_map(
-                params![
-                    wallet,
-                    lossy(&text(at(record, "direction"))),
-                    lossy(&text(at(record, "asset"))),
-                    current,
-                    lossy(id),
-                ],
+                params![wallet, direction, asset, current, lossy(id)],
                 |row| row.get(0),
             )
             .and_then(|rows| rows.collect())
             .map_err(database_error)?;
+        let network = at(&raw, "network");
+        let hash = match network {
+            Py::Dict(_) => str_or_none(at(network, "hash"))
+                .map(|hash| kassiber_pytext::lower(kassiber_pytext::strip(&lossy(&hash))))
+                .filter(|hash| !hash.is_empty()),
+            _ => None,
+        };
+        if let (true, true, Some(hash)) = (stored.is_empty(), reset, hash) {
+            stored = conn
+                .prepare_cached(
+                    "SELECT DISTINCT r.external_id FROM book_reset_transactions r
+                     WHERE r.wallet_id=?1 AND r.direction=?2 AND r.asset=?3 AND r.state='pending'
+                       AND lower(trim(r.external_id))=?4
+                       AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.id=r.transaction_id)",
+                )
+                .and_then(|mut statement| {
+                    statement
+                        .query_map(params![wallet, direction, asset, hash], |row| row.get(0))?
+                        .collect()
+                })
+                .map_err(database_error)?;
+        }
         match stored.as_slice() {
             [] => {}
-            [stored] => kassiber_envelope::set(record, "txid", s(stored.as_str())),
+            [stored] => {
+                record
+                    .fields
+                    .insert("external_id".into(), Sql::Text(stored.clone()));
+            }
             _ => {
+                // Never the provider's id or hash: an error leaves the sync.
                 return Err(AppError::new(
                     "validation",
                     format!(
-                        "Coinbase transaction '{}' is stored {} times in this wallet under its chain hash",
-                        lossy(id),
+                        "A Coinbase movement is stored under {} different chain-hash ids in this wallet",
                         stored.len()
                     ),
                 )
-                .with_hint("Kassiber does not pick one of several stored rows for one Coinbase transaction; exclude the extra copies (kassiber metadata records excluded set) and sync again."))
+                .with_hint("Kassiber does not pick one of several stored rows for one Coinbase transaction; exclude the extra copies (kassiber metadata records excluded set) and sync again."));
             }
         }
     }
@@ -962,6 +996,11 @@ fn normalize(tx: &Py, currency: &str, unsettled: &mut i64) -> Result<Option<Even
         let mut raw = raw;
         if off_chain(tx) {
             kassiber_envelope::set(&mut raw, "normalized_network", s("internal"));
+        } else if let Some(address) = named_address(tx, inbound) {
+            // The address Coinbase names for the send (or a deposit's
+            // source), which custody's address veto compares with the
+            // matched owned output.
+            kassiber_envelope::set(&mut raw, "_kassiber_address", s(address.as_str()));
         }
         let kind = Kind::Movement(if inbound { "deposit" } else { "withdrawal" });
         return Ok(Some(Event {
@@ -991,13 +1030,13 @@ fn normalize(tx: &Py, currency: &str, unsettled: &mut i64) -> Result<Option<Even
 /// Whether a deposit or withdrawal is settled: Coinbase states `completed`.
 /// One it has not finished (`pending`, the vault's `waiting_for_*`) or never
 /// will (`canceled`, `expired`, `failed`) moved nothing yet and is left out;
-/// a later sync books it once it completes, under the same id. A status
-/// Coinbase does not document refuses the sync. Coinbase documents the
-/// field as required; a row without one (only synthetic histories, such as
-/// the Python reference vectors) is read as earlier builds read it.
+/// a later sync books it once it completes, under the same id. Coinbase
+/// documents the field as required: a row without one, or with a null one,
+/// proves no settlement and is left out the same way. A status Coinbase
+/// does not document refuses the sync.
 fn settled(tx: &Py, what: &dyn Fn() -> String) -> Result<bool, AppError> {
     let status = match at(tx, "status") {
-        Py::Null => return Ok(true),
+        Py::Null => return Ok(false),
         Py::Str(text) => kassiber_pytext::lower(kassiber_pytext::strip(&lossy(text))),
         _ => String::new(),
     };
@@ -1039,6 +1078,11 @@ fn network_fee(
     if !matches!(network, Py::Dict(_)) || matches!(at(network, "transaction_fee"), Py::Null) {
         return Ok((amount.clone(), zero));
     }
+    // A fee object stating no amount is no zero fee.
+    let stated_fee = at(network, "transaction_fee");
+    if matches!(stated_fee, Py::Dict(_)) && !truthy(at(stated_fee, "amount")) {
+        return Err(refused("states a network fee without an amount".into()));
+    }
     let (fee, fee_currency) = money(network, "transaction_fee")?;
     if fee_currency.as_deref() != Some(currency) {
         return Err(refused(format!(
@@ -1070,6 +1114,19 @@ fn network_fee(
         })?;
     }
     let principal = arithmetic(&abs(amount.clone())?, &fee, '-')?;
+    // What was sent must be exact too: a principal finer than 1 msat would
+    // be stored rounded.
+    if let PriceNumber::Finite(value) = &principal {
+        if kassiber_store::assets::is_bitcoin(currency)
+            && crate::file_import::assets::exact_units("BTC", "amount", value).is_err()
+        {
+            return Err(refused(format!(
+                "sent {}, finer than 1 msat, after its network fee of {}",
+                repr(&principal),
+                repr(&fee)
+            )));
+        }
+    }
     if !positive(&principal)? {
         return Err(refused(format!(
             "states a network fee of {}, not less than its amount {}",
@@ -1089,6 +1146,19 @@ fn network_fee(
         )));
     }
     Ok((principal, fee))
+}
+
+/// The chain address Coinbase names for a send (`to.address`) or a
+/// deposit's source (`from.address`), as given.
+fn named_address(tx: &Py, inbound: bool) -> Option<String> {
+    let side = at(tx, if inbound { "from" } else { "to" });
+    if !matches!(side, Py::Dict(_)) {
+        return None;
+    }
+    match at(side, "address") {
+        Py::Str(text) if !kassiber_pytext::strip(&lossy(text)).is_empty() => Some(lossy(text)),
+        _ => None,
+    }
 }
 
 /// Whether Coinbase states the movement stayed inside Coinbase: its network

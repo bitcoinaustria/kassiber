@@ -903,7 +903,7 @@ fn coinbase_signs_pages_follows_its_collection_and_keeps_coinbase_network_metada
                 r#"{"data":[{"id":"b1","type":"buy","created_at":"2024-01-02T03:04:05Z","amount":{"amount":"0.01","currency":"BTC"},"native_amount":{"amount":"-400","currency":"EUR"},"buy":{"commission":"1.5"}}],"pagination":{"next_uri":"/v2/accounts/btc%201/transactions?starting_after=b1"}}"#
             }
             _ => {
-                r#"{"data":[{"id":"s1","type":"send","created_at":"2024-01-03T03:04:05Z","amount":{"amount":"-0.001","currency":"BTC"},"network":{"hash":"tx-hash","status":"confirmed"}},{"id":"x","type":"sell","created_at":"2024-01-04T00:00:00Z","amount":{"amount":"-0.002","currency":"BTC"},"native_amount":{"amount":"-80","currency":"EUR"},"sell":{"commission":"2"}}],"pagination":{"next_uri":null}}"#
+                r#"{"data":[{"id":"s1","type":"send","status":"completed","created_at":"2024-01-03T03:04:05Z","amount":{"amount":"-0.001","currency":"BTC"},"network":{"hash":"tx-hash","status":"confirmed"}},{"id":"x","type":"sell","created_at":"2024-01-04T00:00:00Z","amount":{"amount":"-0.002","currency":"BTC"},"native_amount":{"amount":"-80","currency":"EUR"},"sell":{"commission":"2"}}],"pagination":{"next_uri":null}}"#
             }
         };
         (200, body.into())

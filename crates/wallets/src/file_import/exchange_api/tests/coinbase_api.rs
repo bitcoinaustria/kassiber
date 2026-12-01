@@ -1103,12 +1103,20 @@ fn coinbase_books_only_completed_movements() {
         );
         assert_eq!(count(&conn, "SELECT count(*) FROM transactions"), 0);
     }
-    let mut row = send("s-1", "completed", on_chain(&"ab".repeat(32)));
-    row.as_object_mut().unwrap().remove("status");
-    let fake = btc_history(vec![row]);
+    // Coinbase documents the status as required: none, or null, proves no
+    // settlement, so the row is left out like a pending one.
+    let mut missing = send("s-1", "completed", on_chain(&"ab".repeat(32)));
+    missing.as_object_mut().unwrap().remove("status");
+    let mut null = send("s-2", "completed", on_chain(&"cd".repeat(32)));
+    null["status"] = J::Null;
+    let fake = btc_history(vec![missing, null]);
     let conn = book("bitcoin");
-    sync(&conn, &fake.url).unwrap();
-    assert_eq!(stored(&conn).len(), 1);
+    let result = sync(&conn, &fake.url).unwrap();
+    assert_eq!(
+        dump(at(&result, "skipped")),
+        r#"{"unsettled_movements": 2}"#
+    );
+    assert!(stored(&conn).is_empty());
 }
 
 /// A send synced while pending is booked under the same id once it
@@ -1149,7 +1157,17 @@ fn coinbase_refuses_a_network_fee_it_cannot_book_exactly() {
         fee("0.0001", "BTC"),
     );
     deposit["from"] = json!({"resource": "bitcoin_network"});
+    let mut unstated = on_chain(&hash);
+    unstated["transaction_fee"] = json!({"currency": "BTC"});
+    unstated
+        .as_object_mut()
+        .unwrap()
+        .remove("transaction_amount");
+    let mut finer = send("s-1", "completed", fee("0.00033", "BTC"));
+    finer["amount"] = money("-0.001330000005", "BTC");
     for (row, message) in [
+        (send("s-1", "completed", unstated), "Coinbase BTC send 's-1' states a network fee without an amount"),
+        (finer, "Coinbase BTC send 's-1' sent 0.001000000005, finer than 1 msat, after its network fee of 0.00033"),
         (send("s-1", "completed", fee("0.00033", "ETH")), "Coinbase BTC send 's-1' states its network fee in ETH"),
         (send("s-1", "completed", fee("-0.00033", "BTC")), "Coinbase BTC send 's-1' states a network fee of -0.00033"),
         (send("s-1", "completed", fee("0.00133", "BTC")), "Coinbase BTC send 's-1' states a network fee of 0.00133, not less than its amount 0.00133"),
@@ -1192,22 +1210,27 @@ fn coinbase_marks_moves_inside_coinbase() {
     let fake = btc_history(vec![user, account, email, chain]);
     let conn = book("bitcoin");
     sync(&conn, &fake.url).unwrap();
-    let marks: Vec<(String, J)> = stored(&conn)
+    let marks: Vec<(String, J, J)> = stored(&conn)
         .into_iter()
         .map(|r| {
             let raw: J = serde_json::from_str(&r.4).unwrap();
-            (r.0, raw["normalized_network"].clone())
+            (
+                r.0,
+                raw["normalized_network"].clone(),
+                raw["_kassiber_address"].clone(),
+            )
         })
         .collect();
+    // A send on chain names its destination for custody's address veto.
     assert_eq!(
         marks,
         [
-            ("coinbase:s-1", json!("internal")),
-            ("coinbase:s-2", json!("internal")),
-            ("coinbase:s-3", json!("internal")),
-            ("coinbase:s-4", J::Null),
+            ("coinbase:s-1", json!("internal"), J::Null),
+            ("coinbase:s-2", json!("internal"), J::Null),
+            ("coinbase:s-3", json!("internal"), J::Null),
+            ("coinbase:s-4", J::Null, json!("bc1q")),
         ]
-        .map(|(id, mark)| (id.to_owned(), mark))
+        .map(|(id, mark, address)| (id.to_owned(), mark, address))
     );
 }
 
@@ -1263,4 +1286,191 @@ fn coinbase_resync_finds_movements_stored_under_their_hash() {
         )
     );
     assert_eq!(count(&conn, "SELECT count(*) FROM transactions"), 2);
+}
+
+/// One legacy row as an earlier build stored it: the hash as id.
+fn store_legacy(conn: &Connection, id: &str, external: &str, row: &J, amount: i64, excluded: bool) {
+    let direction = if row["amount"]["amount"].as_str().unwrap().starts_with('-') {
+        "outbound"
+    } else {
+        "inbound"
+    };
+    conn.execute(
+        "INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,external_id,occurred_at,direction,asset,amount,fee,kind,raw_json,excluded,created_at)
+         VALUES(?1,'ws','p','cb',?1,?2,?3,?4,'BTC',?5,0,?6,?7,?8,'2025-04-01')",
+        params![
+            id,
+            external,
+            row["created_at"].as_str().unwrap(),
+            direction,
+            amount,
+            if direction == "inbound" { "deposit" } else { "withdrawal" },
+            row.to_string(),
+            excluded as i64,
+        ],
+    )
+    .unwrap();
+}
+
+/// The documented repair of a legacy fee-bearing send converges: once the
+/// owner imported Coinbase's values as a correction and excluded the
+/// stored gross row, the next sync matches the correction; excluding the
+/// gross row alone lets the sync store the movement under its Coinbase id.
+#[test]
+fn coinbase_legacy_repair_by_correction_or_exclusion_converges() {
+    let hash = "cd".repeat(32);
+    let old_send = send("s-1", "completed", on_chain(&hash));
+    let conn = book("bitcoin");
+    store_legacy(&conn, "t-s", &hash, &old_send, 133_000_000, false);
+    let fake = btc_history(vec![old_send.clone()]);
+    let gate = Gate::new(
+        || kassiber_net::Offline::Online,
+        kassiber_net::Ledger::default(),
+    );
+    execute_with(
+        &conn,
+        "p",
+        "",
+        &backend("coinbase", &fake.url),
+        "coinbase",
+        &gate,
+        "test",
+        &mut |route| Some(Consent::explicit_trigger(route.request())),
+        None,
+        Some(ChangedRows::Import),
+        None,
+    )
+    .unwrap();
+    conn.execute("UPDATE transactions SET excluded=1 WHERE id='t-s'", [])
+        .unwrap();
+    let result = sync(&conn, &fake.url).unwrap();
+    assert_eq!(at(&result, "imported"), &Py::from(0), "{result:?}");
+    let active: Vec<(String, i64, i64)> = conn
+        .prepare("SELECT external_id, amount, fee FROM transactions WHERE excluded=0")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(active, [(hash.clone(), 100_000_000, 33_000_000)]);
+
+    let conn = book("bitcoin");
+    store_legacy(&conn, "t-s", &hash, &old_send, 133_000_000, true);
+    sync(&conn, &fake.url).unwrap();
+    let active: Vec<String> = conn
+        .prepare("SELECT external_id FROM transactions WHERE excluded=0")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(active, ["coinbase:s-1"]);
+}
+
+/// Two stored rows under different spellings of one movement's hash refuse
+/// the sync without naming Coinbase's id or the hash, and a response that
+/// echoes the key is refused before any stored id is read.
+#[test]
+fn coinbase_stored_id_refusals_name_no_provider_value() {
+    let hash = "ab".repeat(32);
+    let receive = with(
+        with(
+            tx("r-1", "send", "2025-03-02T10:00:00Z", "0.1", "BTC", None),
+            "network",
+            json!({"status": "confirmed", "name": "bitcoin", "hash": hash}),
+        ),
+        "from",
+        json!({"resource": "bitcoin_network"}),
+    );
+    let conn = book("bitcoin");
+    store_legacy(&conn, "t-1", &hash, &receive, 10_000_000_000, false);
+    store_legacy(
+        &conn,
+        "t-2",
+        &hash.to_uppercase(),
+        &receive,
+        10_000_000_000,
+        false,
+    );
+    let fake = btc_history(vec![receive.clone()]);
+    let error = sync(&conn, &fake.url).unwrap_err();
+    let text = format!("{} {:?} {:?}", error.message, error.hint, error.details);
+    assert!(
+        error.message.contains("2 different chain-hash ids"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("r-1") && !text.to_lowercase().contains(&hash),
+        "{text}"
+    );
+
+    let mut echoed = receive;
+    echoed["description"] = json!(loopback::KEY);
+    let fake = btc_history(vec![echoed]);
+    let error = sync(&conn, &fake.url).unwrap_err();
+    assert_eq!(error.code.as_str(), "credential_echo", "{}", error.message);
+    assert!(!format!("{error:?}").contains(loopback::KEY));
+}
+
+/// A legacy movement "Reset book data" kept takes its old transaction id
+/// back on the re-sync, so the decisions kept with it bind again.
+#[test]
+fn coinbase_resync_after_a_reset_reclaims_the_legacy_id() {
+    let hash = "ab".repeat(32);
+    let receive = with(
+        with(
+            tx("r-1", "send", "2025-03-02T10:00:00Z", "0.1", "BTC", None),
+            "network",
+            json!({"status": "confirmed", "name": "bitcoin", "hash": hash}),
+        ),
+        "from",
+        json!({"resource": "bitcoin_network"}),
+    );
+    let conn = book("bitcoin");
+    conn.execute(
+        "INSERT INTO book_reset_transactions(transaction_id,workspace_id,profile_id,wallet_id,fingerprint,external_id,occurred_at,direction,asset,amount,fee,amount_includes_fee,created_at)
+         VALUES('t-old','ws','p','cb','fp-old',?1,'2025-03-02T10:00:00Z','inbound','BTC',10000000000,0,0,'2025-04-01')",
+        [&hash],
+    )
+    .unwrap();
+    let fake = btc_history(vec![receive]);
+    sync(&conn, &fake.url).unwrap();
+    let rows: Vec<(String, String)> = conn
+        .prepare("SELECT id, external_id FROM transactions")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(rows, [("t-old".to_owned(), hash)]);
+}
+
+/// The import guard reads Coinbase's network object as custody does: a BTC
+/// send naming the bitcoin network is mainnet evidence, refused in a book
+/// bound to testnet; an object naming no network declares nothing.
+#[test]
+fn coinbase_bitcoin_network_objects_are_mainnet_evidence_at_import() {
+    let testnet = |conn: &Connection| {
+        conn.execute_batch(
+            "INSERT INTO book_network_bindings(profile_id,environment_id,environment,chain_instance_id,domains_json,acknowledgements_json,inventory_digest,created_at) VALUES('p','env','test',NULL,'[{\"chain\":\"bitcoin\",\"network\":\"test\",\"domain_id\":\"bound-test\",\"chain_instance_id\":null}]','[]','d','fixed');",
+        )
+        .unwrap();
+    };
+    let conn = book("bitcoin");
+    testnet(&conn);
+    let fake = btc_history(vec![send("s-1", "completed", on_chain(&"ab".repeat(32)))]);
+    let error = sync(&conn, &fake.url).unwrap_err();
+    assert_eq!(
+        error.message, "Observation belongs to a different book environment",
+        "{error:?}"
+    );
+    assert_eq!(count(&conn, "SELECT count(*) FROM transactions"), 0);
+
+    let conn = book("bitcoin");
+    testnet(&conn);
+    let mut unnamed = on_chain(&"ab".repeat(32));
+    unnamed.as_object_mut().unwrap().remove("name");
+    let fake = btc_history(vec![send("s-1", "completed", unnamed)]);
+    sync(&conn, &fake.url).unwrap();
+    assert_eq!(count(&conn, "SELECT count(*) FROM transactions"), 1);
 }

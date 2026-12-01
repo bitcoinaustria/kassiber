@@ -179,18 +179,15 @@ pub fn execute_recording(
     let balance =
         (exchange.fetch)(&client, &mut mapper).map_err(|error| leaving(error, &client))?;
     let contract::Mapped {
-        mut records,
+        records,
         tally,
         skipped,
     } = mapper.finish();
-    if let Some(stored_ids) = exchange.stored_ids {
-        stored_ids(conn, &wallet.id, &mut records)?;
-    }
     if client.http.echoed() {
         return Err(echo_refusal(label));
     }
     let fetched = records.len();
-    let (rows, normalized) = normalized_rows(records)?;
+    let (rows, mut normalized) = normalized_rows(records)?;
     // The history the user answered the asset question for, or nothing.
     if let Some(token) = preview_token {
         check_history(&book, &kind, &normalized, scope, token)?;
@@ -207,18 +204,28 @@ pub fn execute_recording(
     };
     kassiber_store::begin_write_savepoint(conn, "exchange_api_import").map_err(database_error)?;
     let mut selected = vec![];
-    let result = apply_records(
-        conn,
-        &request,
-        &wallet,
-        &rows,
-        &normalized,
-        &mut ids,
-        None,
-        Some(&format!("{kind}:api:{}", lossy(&name))),
-        None,
-        &mut selected,
-    )
+    // Inside the write reservation, so no other writer changes the stored
+    // ids it reads before the records publish; its errors leave scrubbed.
+    let result = match exchange.stored_ids {
+        Some(stored_ids) => {
+            stored_ids(conn, &wallet.id, &mut normalized).map_err(|error| leaving(error, &client))
+        }
+        None => Ok(()),
+    }
+    .and_then(|()| {
+        apply_records(
+            conn,
+            &request,
+            &wallet,
+            &rows,
+            &normalized,
+            &mut ids,
+            None,
+            Some(&format!("{kind}:api:{}", lossy(&name))),
+            None,
+            &mut selected,
+        )
+    })
     .and_then(|result| {
         if exchange.same_second_tags {
             let inserted: Vec<String> = match at(&result, "inserted_records") {
