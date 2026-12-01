@@ -82,6 +82,7 @@ pub fn verify(conn: &Connection) -> Result<()> {
                     "bark-onchain-settlement-v1",
                     "binance-onchain-scope-v1",
                     "exchange-amount-time-v1",
+                    "exchange-lightning-hash-v1",
                 ]
                 .contains(&id.as_str()))
         {
