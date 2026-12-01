@@ -5378,5 +5378,145 @@
       "a_platform_sale_never_links"
     ],
     "rule": "Only a platform's deposit or withdrawal rows link by amount and time, never a trade."
+  },
+  {
+    "id": "exchange-amount-time-hold-candidates",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "        linked.held.insert(other.id.clone());\n",
+    "replace": "",
+    "expect_failing": [
+      "two_matching_sends_hold_the_deposit_and_both_sends_across_the_year_end"
+    ],
+    "rule": "Every candidate of an ambiguous platform row is held, so a send dated before the deposit books no disposal."
+  },
+  {
+    "id": "exchange-amount-time-candidate-root",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "            DEPENDENT,\n",
+    "replace": "            AMBIGUOUS,\n",
+    "expect_failing": [
+      "two_matching_receipts_hold_the_withdrawal"
+    ],
+    "rule": "A held candidate names the ambiguous platform row it waits on."
+  },
+  {
+    "id": "exchange-amount-time-decided-platform",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "                && !decided(side.row)\n",
+    "replace": "",
+    "expect_failing": [
+      "a_reviewed_row_is_never_taken_over"
+    ],
+    "rule": "A platform row the owner classified is never taken over by an automatic link."
+  },
+  {
+    "id": "exchange-amount-time-decided-observed",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "            && !decided(row)\n",
+    "replace": "",
+    "expect_failing": [
+      "a_reviewed_row_is_never_taken_over"
+    ],
+    "rule": "A receipt the owner classified (income) is never taken over by an automatic link."
+  },
+  {
+    "id": "exchange-amount-time-names-txid",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "                && !names_txid(side.row)\n",
+    "replace": "",
+    "expect_failing": [
+      "a_platform_row_naming_an_unusable_txid_never_matches"
+    ],
+    "rule": "A platform row naming a txid it cannot be scoped by never matches by amount."
+  },
+  {
+    "id": "exchange-amount-time-off-chain",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "                && !off_chain(side.row)\n",
+    "replace": "",
+    "expect_failing": [
+      "off_chain_platform_movements_never_match"
+    ],
+    "rule": "A platform row its own data marks as Lightning or internal never matches by amount."
+  },
+  {
+    "id": "exchange-amount-time-strike-lightning",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "    if truth(&raw.field(\"_strike_lightning\"))\n",
+    "replace": "    if false\n",
+    "expect_failing": [
+      "off_chain_platform_movements_never_match"
+    ],
+    "rule": "A Strike row marked Lightning never matches by amount."
+  },
+  {
+    "id": "exchange-amount-time-bitstamp-internal",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "\"bitstamp\" => matches!(lower(&raw.field(\"type\")).as_str(), \"14\" | \"35\"),",
+    "replace": "\"bitstamp\" => matches!(lower(&raw.field(\"type\")).as_str(), \"14\"),",
+    "expect_failing": [
+      "off_chain_platform_movements_never_match"
+    ],
+    "rule": "Bitstamp sub-account and inter-account transfers never match by amount."
+  },
+  {
+    "id": "exchange-amount-time-binance-internal",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "            crate::evidence::binance_internal(&kind, &raw)\n                ||",
+    "replace": "            false\n                ||",
+    "expect_failing": [
+      "off_chain_platform_movements_never_match"
+    ],
+    "rule": "A Binance internal transfer never matches by amount."
+  },
+  {
+    "id": "exchange-amount-time-coinbase-email",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "                || [\"to\", \"from\"]\n",
+    "replace": "                || [\"none\"]\n",
+    "expect_failing": [
+      "off_chain_platform_movements_never_match"
+    ],
+    "rule": "A Coinbase send to an email address never matches by amount."
+  },
+  {
+    "id": "exchange-amount-time-payment-hash",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "    if !text(row.at(\"payment_hash\")).py_strip().is_empty() {\n        return true;\n    }\n",
+    "replace": "",
+    "expect_failing": [
+      "off_chain_platform_movements_never_match"
+    ],
+    "rule": "A platform row with a Lightning payment hash never matches by amount."
+  },
+  {
+    "id": "exchange-amount-time-replaced",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "        edges.retain(|edge| !replaced.contains(&observed[edge.observed].id));\n",
+    "replace": "",
+    "expect_failing": [
+      "a_replaced_receipt_is_no_candidate"
+    ],
+    "rule": "A transaction a confirmed conflicting spend replaced is no candidate; its replacement is."
+  },
+  {
+    "id": "exchange-amount-time-search-after",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "bucket.partition_point(|(t, _)| *t <= at + span)",
+    "replace": "bucket.partition_point(|(t, _)| *t <= at)",
+    "expect_failing": [
+      "unique_amount_time_withdrawal_books_a_transfer"
+    ],
+    "rule": "The time search reaches receipts after a withdrawal."
+  },
+  {
+    "id": "exchange-amount-time-search-before",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "bucket.partition_point(|(t, _)| *t < at - span)",
+    "replace": "bucket.partition_point(|(t, _)| *t < at)",
+    "expect_failing": [
+      "unique_amount_time_deposit_books_a_transfer"
+    ],
+    "rule": "The time search reaches sends before a deposit."
   }
 ]
