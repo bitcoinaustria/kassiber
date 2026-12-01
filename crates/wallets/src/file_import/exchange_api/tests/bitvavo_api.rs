@@ -270,6 +270,9 @@ fn bitvavo_preview_counts_other_assets_before_a_wallet_exists() {
         r#"{"bitcoin_only": true, "choice": true, "exchange": "bitvavo", "excluded": {}, "other_assets": {"ETH": 1}, "unread": {}}"#
     );
     assert!(fake.seen.lock().unwrap().iter().all(|r| r.signed));
+    // The preview needs no txid: it never reads the funding histories, which
+    // only the user's sync does (the script holds a BTC deposit and withdrawal).
+    assert!(targets(&fake).iter().all(|t| !t.contains("History")), "{:?}", targets(&fake));
     assert_eq!(count(&conn, "SELECT count(*) FROM wallets") + count(&conn, "SELECT count(*) FROM transactions"), before);
     let quiet = serve_script(Script::new());
     let bitfinex = desktop::preview(&conn, &backend("bitfinex", &quiet.url), &gate, "test", consent).unwrap();
@@ -636,7 +639,7 @@ fn bitvavo_crypto_scope_maps_trades_swaps_fees_and_movements_of_every_asset() {
     let result = run.result.unwrap();
     assert_eq!(dumped(at_key(&result, "assets")), r#"{"scope": "crypto", "skipped": {}, "excluded": {}}"#);
     assert_eq!(at_key(&result, "swap_pairs"), &Py::from(2));
-    assert_eq!(dumped(at_key(&result, "skipped")), r#"{"fiat_only_transactions": 1, "non_btc_transactions": 0}"#);
+    assert_eq!(dumped(at_key(&result, "skipped")), r#"{"fiat_only_transactions": 1, "non_btc_transactions": 0, "cancelled_withdrawals": 0}"#);
     assert_eq!(stored(&run.conn), [
         // The API's EUR amount is before the fee: the cost adds it.
         row("buy-eth", "ETH", "inbound", "buy", 4_000_000_000, 0, Some("100.25")),
@@ -798,8 +801,10 @@ fn bitvavo_cancelled_withdrawal_already_stored_waits_for_its_exclusion() {
     let consent = &mut |route: &Route| Some(Consent::explicit_trigger(route.request()));
     let backend = backend("bitvavo", &fake.url);
     let error = execute(&conn, "p", "", &backend, "bitvavo", &gate, "test", consent, None).unwrap_err();
-    assert_eq!(error.message, "Bitvavo cancelled transaction 'bitvavo:wd-later', which this wallet already stores from an earlier sync");
     let id: String = conn.query_row("SELECT id FROM transactions WHERE external_id='bitvavo:wd-later'", [], |r| r.get(0)).unwrap();
+    // Kassiber's own id only: no provider text after the credential scrub.
+    assert_eq!(error.message, format!("This wallet stores 1 transaction(s) the exchange has since cancelled (first: {id})"));
+    assert!(!format!("{error:?}").contains("wd-later"));
     assert!(error.hint.as_deref().unwrap().contains(&format!("--transaction {id} ")), "{:?}", error.hint);
     conn.execute("UPDATE transactions SET excluded=1 WHERE id=?", [&id]).unwrap();
     let result = execute(&conn, "p", "", &backend, "bitvavo", &gate, "test", consent, None).unwrap();
@@ -857,7 +862,7 @@ const WD_MS: i64 = 1_720_182_645_999;
 fn bitvavo_funding_history_gives_a_unique_row_its_txid_and_address() {
     let mut script = Script::new();
     // Documented shapes, the deposit's txId with its trailing newline.
-    script.deposits = vec![json!({"timestamp": DEP_MS + 60_000, "symbol": "BTC", "amount": "0.005", "address": "bc1qbitvavodeposit", "txId": format!("{TX_A}\n"), "fee": "0.000063"})];
+    script.deposits = vec![json!({"timestamp": DEP_MS + 60_000, "symbol": "BTC", "amount": "0.005", "address": "bc1qbitvavodeposit", "txId": format!("{TX_A}\n"), "fee": "0.000063", "status": "completed"})];
     script.withdrawals = vec![json!({"timestamp": WD_MS - 5_000, "symbol": "BTC", "amount": "0.004", "address": "bc1qpayout", "txId": TX_B, "fee": "0.0001", "status": "completed"})];
     let (_, run) = sync(script.clone());
     run.result.unwrap();
@@ -869,8 +874,13 @@ fn bitvavo_funding_history_gives_a_unique_row_its_txid_and_address() {
     assert_eq!((payout["txid"].as_str(), payout["_kassiber_address"].as_str()), (Some(TX_B), Some("bc1qpayout")));
     // A second fitting entry, an unsettled status, another fee or address,
     // or a time a day away correlates nothing.
-    let changes: [fn(&mut Script); 5] = [
-        |s| s.deposits.push(json!({"timestamp": DEP_MS - 60_000, "symbol": "BTC", "amount": "0.005", "txId": TX_B, "fee": "0"})),
+    let changes: [fn(&mut Script); 8] = [
+        |s| s.deposits.push(json!({"timestamp": DEP_MS - 60_000, "symbol": "BTC", "amount": "0.005", "txId": TX_B, "fee": "0", "status": "completed"})),
+        // Only a completed entry supplies a txid; none or null never does.
+        |s| { s.deposits[0].as_object_mut().unwrap().remove("status"); },
+        |s| s.withdrawals[0]["status"] = J::Null,
+        // An extreme time neither panics nor matches.
+        |s| s.withdrawals[0]["timestamp"] = json!(i64::MIN),
         |s| s.withdrawals[0]["status"] = json!("sending"),
         |s| s.withdrawals[0]["fee"] = json!("0.0002"),
         |s| s.withdrawals[0]["timestamp"] = json!(WD_MS + 86_400_001),
@@ -903,7 +913,7 @@ fn bitvavo_funding_history_gives_a_unique_row_its_txid_and_address() {
 #[test]
 fn bitvavo_funding_history_needs_the_sync_consent() {
     let mut script = Script::new();
-    script.deposits = vec![json!({"timestamp": DEP_MS, "symbol": "BTC", "amount": "0.005", "txId": TX_A, "fee": "0"})];
+    script.deposits = vec![json!({"timestamp": DEP_MS, "symbol": "BTC", "amount": "0.005", "txId": TX_A, "fee": "0", "status": "completed"})];
     let fake = serve_script(script.clone());
     let refused = run(&backend("bitvavo", &fake.url), "bitvavo", "", false, online());
     assert_eq!(refused.result.unwrap_err().code, "interaction_required");
@@ -924,4 +934,59 @@ fn bitvavo_csv_payout_address_is_the_shared_marker() {
     import_into(&conn, CSV, crate::file_import::Format::Bitvavo, "").unwrap();
     assert_eq!(raw_of(&conn, "bitvavo:wd-btc")["_kassiber_address"], "bc1qwithdrawalsynthetic");
     assert!(raw_of(&conn, "bitvavo:dep-btc").get("_kassiber_address").is_none());
+}
+
+/// Funding histories are BTC only: an LBTC row of the same amount and time
+/// never takes a BTC txid, nor makes the BTC match ambiguous.
+#[test]
+fn bitvavo_funding_history_matches_the_ledger_asset() {
+    let mut script = Script::new();
+    script.history.push(item("dep-lbtc", "deposit", "2024-01-03T00:00:00.000Z", &[("received", "LBTC", "0.005")]));
+    script.deposits = vec![json!({"timestamp": DEP_MS, "symbol": "BTC", "amount": "0.005", "txId": TX_A, "fee": "0", "status": "completed"})];
+    let (_, run) = sync(script);
+    run.result.unwrap();
+    assert_eq!(raw_of(&run.conn, "bitvavo:dep-btc")["txid"].as_str(), Some(TX_A.to_lowercase().as_str()));
+    assert!(raw_of(&run.conn, "bitvavo:dep-lbtc").get("txid").is_none());
+}
+
+/// Amounts are read exactly before a reversal pairs them away, and a
+/// withdrawal that states no fee pairs with its full refund.
+#[test]
+fn bitvavo_cancellation_reads_amounts_exactly_first() {
+    let mut script = Script::new();
+    script.history.extend([
+        withdrawal("fine", WD_AT, "0.003000000000001", "0.0001"),
+        credit("back", BACK_AT, "0.003100000000001"),
+    ]);
+    assert_eq!(refusal(script).message, "Bitvavo transaction 'fine' (type 'withdrawal') has a BTC amount that is not a whole number of millisatoshi");
+    let mut script = Script::new();
+    script.history.extend([
+        item("nofee", "withdrawal", WD_AT, &[("sent", "BTC", "0.003")]),
+        credit("back", BACK_AT, "0.003"),
+    ]);
+    let (_, run) = sync(script);
+    run.result.unwrap();
+    assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions WHERE external_id='bitvavo:nofee'"), 0);
+}
+
+/// The export pairs a reversal too: with a completed withdrawal, or with
+/// one it lists as `Canceled`. A re-import that newly shows the reversal
+/// waits for the stored withdrawal's exclusion, checked under the import's
+/// write lock.
+#[test]
+fn bitvavo_csv_pairs_reversals_and_guards_stored_withdrawals() {
+    let header = CSV.lines().next().unwrap();
+    let debit = "Europe/Amsterdam,2024-08-01,10:00:00,withdrawal,BTC,-0.0031,,,,,BTC,0.0001,Completed,wd-x,bc1qx";
+    let back = "Europe/Amsterdam,2024-08-02,10:00:00,withdrawal_cancelled,BTC,0.0031,,,,,,,Completed,back-x,";
+    let canceled = "Europe/Amsterdam,2024-08-03,10:00:00,withdrawal,BTC,-0.0021,,,,,BTC,0.0001,Canceled,wd-y,bc1qy";
+    let back_y = "Europe/Amsterdam,2024-08-04,10:00:00,withdrawal_cancelled,BTC,0.0021,,,,,,,Completed,back-y,";
+    let conn = book();
+    import_into(&conn, &format!("{header}\n{debit}\n{back}\n{canceled}\n{back_y}\n"), crate::file_import::Format::Bitvavo, "").unwrap();
+    assert_eq!(count(&conn, "SELECT count(*) FROM transactions"), 0);
+    let conn = book();
+    import_into(&conn, &format!("{header}\n{debit}\n"), crate::file_import::Format::Bitvavo, "").unwrap();
+    let error = import_into(&conn, &format!("{header}\n{debit}\n{back}\n"), crate::file_import::Format::Bitvavo, "").unwrap_err();
+    assert!(error.message.starts_with("This wallet stores 1 transaction(s) the exchange has since cancelled"), "{}", error.message);
+    conn.execute("UPDATE transactions SET excluded=1 WHERE external_id='bitvavo:wd-x'", []).unwrap();
+    import_into(&conn, &format!("{header}\n{debit}\n{back}\n"), crate::file_import::Format::Bitvavo, "").unwrap();
 }

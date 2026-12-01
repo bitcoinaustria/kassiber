@@ -86,17 +86,35 @@ fn event(columns: &exchange::Columns) -> Result<Option<Event>, AppError> {
     }
     let bad = |what: &str| malformed(PROVIDER, &id, what);
     let status = text("Status");
+    let kind = kassiber_pytext::lower(&text("Type"));
     match kassiber_pytext::lower(&status).as_str() {
-        "completed" | "distributed" => {}
-        "pending" | "canceled" | "cancelled" => return Ok(None),
+        "completed" | "distributed" => built(columns, &id, kind, false),
+        // A `Canceled` withdrawal never books, but its reversal credit, if
+        // the export lists one, pairs with it; one Kassiber cannot read is
+        // left out as before.
+        "canceled" | "cancelled" if kind == "withdrawal" => {
+            Ok(built(columns, &id, kind, true).ok().flatten())
+        }
+        "pending" | "canceled" | "cancelled" => Ok(None),
         _ => {
             let status: String = status.chars().take(40).collect();
-            return Err(bad(&format!(
+            Err(bad(&format!(
                 "status '{status}', which Kassiber does not know"
-            )));
+            )))
         }
     }
-    let kind = kassiber_pytext::lower(&text("Type"));
+}
+
+/// A row Kassiber reads as a transaction (`cancelled`: a `Canceled`
+/// withdrawal, which only pairs with its reversal).
+fn built(
+    columns: &exchange::Columns,
+    id: &str,
+    kind: String,
+    cancelled: bool,
+) -> Result<Option<Event>, AppError> {
+    let text = |name: &str| columns.opt(&[name]).unwrap_or_default();
+    let bad = |what: &str| malformed(PROVIDER, id, what);
     let at = contract::wall_time(&text("Timezone"), &text("Date"), &text("Time"))
         .map_err(|what| bad(&what))?;
     // A currency and a signed amount, both present or both blank.
@@ -141,7 +159,7 @@ fn event(columns: &exchange::Columns) -> Result<Option<Event>, AppError> {
         counter => (counter.map(as_leg), Some(as_leg(main))),
     };
     Ok(Some(Event {
-        id: id.as_str().into(),
+        id: id.into(),
         kind: s(kind.as_str()),
         at,
         sent,
@@ -150,6 +168,7 @@ fn event(columns: &exchange::Columns) -> Result<Option<Event>, AppError> {
         price: price.map(as_leg),
         // The export's withdrawal Amount is everything that left, fee included.
         fee_included: kind == "withdrawal",
+        cancelled,
         raw: kassiber_pytext::loads(&columns.json().to_string())
             .map_err(|e| AppError::new("internal_error", e.to_string()))?,
     }))

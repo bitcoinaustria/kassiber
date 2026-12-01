@@ -48,16 +48,19 @@ URL's own path, `/v2` and the query; re-signed on every retry):
 2. `/v2/balance?symbol=BTC`: the envelope's `reported_balance`, scope
    `spot_available_plus_in_order` (`available` + `inOrder`, each whole msat
    by its own digits). Staking and other products are not in it.
-3. Only when the mapped history has a BTC deposit (withdrawal), and only
-   after every refusal: `/v2/depositHistory` (`/v2/withdrawalHistory`)
+3. Only in the user's own sync (never the desktop's asset preview or key
+   check), only when the mapped history has a BTC deposit (withdrawal), and
+   only after every refusal: `/v2/depositHistory` (`/v2/withdrawalHistory`)
    `?symbol=BTC&limit=1000&start=0&end=<the history's end>`, paged by `end`
    = the oldest `timestamp` read (inclusive, identical repeats collapse; a
    full page that adds nothing fails `protocol_error`). These name the
    chain `txId` and address the ledger lacks. A ledger row gains
    `raw_json.txid` (stripped, lowercased, 64 hex) only from the one entry
-   that fits it while fitting no other row: same amount (a withdrawal's
-   with or without its fee, and the same fee), at most a day apart, a
-   withdrawal `completed`, no other address. A withdrawal also gains the
+   that fits it while fitting no other row: an entry whose `status` is
+   `completed` (none, null or any other status never supplies a txid), the
+   same amount in whole msat (a withdrawal's with or without its fee, and
+   the same fee), at most a day apart, no other address. Only a `BTC` ledger
+   row correlates; an `LBTC` row never does. A withdrawal also gains the
    entry's address as `_kassiber_address` when its own row names none. An
    unreadable BTC entry correlates nothing; nothing else refuses. Rows an
    earlier sync stored keep their evidence: a sync never rewrites a stored
@@ -120,12 +123,17 @@ that turns the `crypto` scope on in `next_step`) and their swaps in
 
 A `withdrawal_cancelled` credit pairs with the one earlier `withdrawal` of
 its asset from the 14 days before it whose whole debit (or amount without
-the fee) it returns, naming the same address where both name one. A credit
-that fits none, or several, refuses the import. When an earlier sync already
-stored the cancelled withdrawal, the sync refuses (naming it and the
-`metadata records excluded set` command) until the user excludes that row:
-it would otherwise stay a payment or an automatic transfer link, and a sync
-never rewrites a stored row.
+the fee) it returns, naming the same address where both name one; a
+withdrawal stating no fee counts as fee zero. Every amount is read exactly
+first: a BTC amount finer than a millisatoshi refuses even when a reversal
+would pair it. In the CSV a withdrawal with status `Canceled` is never
+booked but still pairs with its reversal credit (whole debit only). A credit
+that fits none, or several, refuses the import. When an earlier sync or
+import already stored the cancelled withdrawal, the sync or import refuses,
+naming Kassiber's own transaction id and the `metadata records excluded set`
+command, until the user excludes that row: it would otherwise stay a payment
+or an automatic transfer link, and an import never rewrites a stored row.
+The check runs under the import's write lock.
 
 A fee in a third crypto asset (`crypto` scope) is its own fee-only row
 `bitvavo:<id>:fee`. A swap's fee in a traded asset is placed only from the

@@ -805,6 +805,11 @@ projections stay Python. Progress and remaining work for this slice:
   txid rule's wallet kinds (`custody/src/interpretation/exchange.rs`) so
   they link by txid. Rows an earlier sync stored keep their evidence
   without the txid or address.
+- [ ] Update the in-product AI reference `crates/ai/skill_references/wallets-backends.md`
+  for Bitvavo (cancelled withdrawals and transfers, funding-history txids)
+  and Bitfinex (funding-wallet deposits and withdrawals, Lightning rows,
+  equal withdrawal fees) in a change that re-records the sessions pinning
+  its text.
 - [x] Add the Rust-only, read-only Bitfinex API sync (`wallets sync-bitfinex`,
   write-permission refusal, signed paged reads, the exchange and funding wallets' BTC as
   `reported_balance`) and Reports CSV/zip import (`wallets import-bitfinex`)
