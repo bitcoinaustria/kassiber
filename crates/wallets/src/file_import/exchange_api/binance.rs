@@ -662,10 +662,11 @@ fn transfer(row: &Py, inbound: bool, mapper: &mut Mapper) -> Result<Option<Event
     }
     let amount = decimal(at(row, "amount"), "0")?;
     let fee = decimal(either(row, &["transactionFee", "fee"]), "0")?;
-    let occurred_at = epoch(
-        either(row, &["insertTime", "applyTime", "successTime"]),
-        true,
-    )?;
+    let time = either(row, &["insertTime", "applyTime", "successTime"]);
+    let occurred_at = match utc_text(time) {
+        Some(seconds) => Some(utc_iso(seconds as f64)?.into()),
+        None => epoch(time, true)?,
+    };
     let external_id =
         str_or_none(either(row, &["txId", "id", "withdrawOrderId"])).unwrap_or_else(|| {
             concat(&[
@@ -689,6 +690,40 @@ fn transfer(row: &Py, inbound: bool, mapper: &mut Mapper) -> Result<Option<Event
         description: Some(description.into()),
         ..Event::one(external_id, Kind::Movement(kind), inbound, currency, amount)
     }))
+}
+
+/// Seconds since the epoch of Binance's withdraw-history `applyTime`, a
+/// `YYYY-MM-DD HH:MM:SS` UTC string (the deposit history's `insertTime` is
+/// milliseconds). Anything else, an impossible date included, is `None` and
+/// left to `epoch`, which refuses it.
+fn utc_text(value: &Py) -> Option<i64> {
+    let Py::Str(text) = value else {
+        return None;
+    };
+    let text = text.as_str()?.as_bytes();
+    let shape = b"dddd-dd-dd dd:dd:dd";
+    if text.len() != shape.len()
+        || !text.iter().zip(shape).all(|(c, s)| match s {
+            b'd' => c.is_ascii_digit(),
+            s => c == s,
+        })
+    {
+        return None;
+    }
+    let number = |range: std::ops::Range<usize>| {
+        text[range]
+            .iter()
+            .fold(0_i64, |n, c| n * 10 + i64::from(c - b'0'))
+    };
+    let (year, month, day) = (number(0..4), number(5..7), number(8..10));
+    let (hour, minute, second) = (number(11..13), number(14..16), number(17..19));
+    let days = kassiber_pytext::zone::days_from_civil(year, month, day);
+    (kassiber_pytext::zone::civil_from_days(days) == (year, month, day)
+        && (1..=12).contains(&month)
+        && hour < 24
+        && minute < 60
+        && second < 60)
+        .then_some(days * 86_400 + hour * 3_600 + minute * 60 + second)
 }
 
 /// `normalize_binance_dividend(row)`.
