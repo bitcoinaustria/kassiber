@@ -484,6 +484,10 @@ pub(super) fn owned_output(
     })
 }
 
+/// A deposit's send: the outputs it paid the platform and the scripts it
+/// spent.
+pub(super) type Deposit = (Vec<Output>, Vec<String>);
+
 /// The send's outputs to the platform and the scripts it spent, or `None`
 /// unless every input is the sending wallet's alone, every owned output is
 /// its change, and the other outputs add up to exactly the send.
@@ -492,7 +496,7 @@ pub(super) fn deposit_outputs(
     source: &Value,
     scope: &TransferScope,
     index: Index<'_>,
-) -> Result<Option<(Vec<Output>, Vec<String>)>, String> {
+) -> Result<Option<Deposit>, String> {
     let Some(legs) = legs(row, scope, index)? else {
         return Ok(None);
     };

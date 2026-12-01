@@ -365,7 +365,7 @@ pub(super) fn link(
     let index = Index(snapshot.owned_index.as_ref());
     // Each observed row's matched outputs (and, for a send, the scripts it
     // spent), looked up once.
-    type Found = Option<(Vec<exchange::Output>, Vec<String>)>;
+    type Found = Option<exchange::Deposit>;
     let mut outputs: BTreeMap<usize, Found> = BTreeMap::new();
     let mut edges = Vec::new();
     for (p, side) in platform.iter().enumerate() {
@@ -423,7 +423,7 @@ pub(super) fn link(
             };
             // A counterpart the platform row's named address contradicts
             // is no candidate.
-            let agrees = |(paid, spent): &(Vec<exchange::Output>, Vec<String>)| {
+            let agrees = |(paid, spent): &exchange::Deposit| {
                 if withdrawal {
                     destination::pays(&named, paid)
                 } else {
