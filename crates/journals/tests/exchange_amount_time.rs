@@ -871,11 +871,12 @@ fn assert_unlinked(conn: &Connection, case: &str) {
 
 /// Movements the platform's own data marks as off chain (Lightning, or
 /// inside the platform) never match an equal on-chain receipt; the same row
-/// without the marker does. (A Binance internal transfer naming the `BTC`
-/// rail has no evidence scope and is held before matching.)
+/// without the marker does. A Binance row on the `BTC` rail books on
+/// mainnet, so an internal transfer naming it is a presumed disposal, not a
+/// hold.
 #[test]
 fn off_chain_platform_movements_never_match() {
-    let cases: [(&str, &str, &str); 9] = [
+    let cases: [(&str, &str, &str); 10] = [
         (
             "strike",
             "strike:ref-1",
@@ -894,6 +895,11 @@ fn off_chain_platform_movements_never_match() {
             r#"{"transferType": "1", "network": "main"}"#,
         ),
         ("binance", "binance:3", r#"{"transferType": 1}"#),
+        (
+            "binance",
+            "binance:5",
+            r#"{"transferType": 1, "network": "BTC"}"#,
+        ),
         (
             "coinbase",
             "coinbase:1",
@@ -935,6 +941,12 @@ fn off_chain_platform_movements_never_match() {
         ("river", r#"{"Tag": "Withdrawal", "Method": "Bitcoin"}"#),
         ("bitstamp", r#"{"type": "1"}"#),
         ("binance", r#"{"transferType": 0}"#),
+        // Binance's API names the rail on every row; without a txid the row
+        // still links by amount and time.
+        (
+            "binance",
+            r#"{"coin": "BTC", "network": "BTC", "transferType": 0, "id": "w-1"}"#,
+        ),
         ("coinbase", r#"{"type": "send"}"#),
         ("kraken", "{}"),
     ] {

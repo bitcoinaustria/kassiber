@@ -168,7 +168,7 @@ fn scope_with<'a>(
     })?;
     let raw_network = raw.field("network");
     let main = Value::String("main".into());
-    let n = if binance_on_chain(&kind, &asset, &raw) {
+    let n = if binance_bitcoin_rail(&kind, &asset, &raw) {
         &main
     } else if truth(&raw_network) {
         &*raw_network
@@ -180,22 +180,29 @@ fn scope_with<'a>(
     let normalized = network(&chain, n)?;
     Ok((chain, normalized))
 }
-/// A Binance deposit or withdrawal row that moved on chain: Binance names
-/// the coin's transfer rail in `network`, and `"BTC"` is Bitcoin on chain on
-/// mainnet, the only network Binance runs. An internal transfer between
-/// Binance accounts (`transferType` 1, whose `txId` reads "Off-chain
-/// transfer ...") and a row without a real txid stay unscoped, as does any
-/// other rail (Lightning, a token network).
+/// A Binance BTC deposit or withdrawal on the `BTC` rail: Binance names the
+/// coin's transfer rail in `network`, and `"BTC"` is Bitcoin on mainnet, the
+/// only network Binance runs. Every such row books on mainnet, whether it
+/// names a txid or not and whether it moved between Binance accounts; only
+/// `binance_on_chain` gives it a chain identity. Any other rail (Lightning,
+/// a token network) stays unscoped.
+pub(crate) fn binance_bitcoin_rail(
+    kind: &str,
+    asset: &str,
+    raw: &crate::graph::TransferValue<'_>,
+) -> bool {
+    kind == "binance" && asset == "BTC" && *raw.field("network") == "BTC"
+}
+/// A Binance BTC row on the `BTC` rail that names its txid in `txId`. The
+/// graph reads its chain identity only after refusing an internal transfer
+/// between Binance accounts (`binance_internal`, whose `txId` reads
+/// "Off-chain transfer ..."); a row without a real txid has none.
 pub(crate) fn binance_on_chain(
     kind: &str,
     asset: &str,
     raw: &crate::graph::TransferValue<'_>,
 ) -> bool {
-    if kind != "binance" || asset != "BTC" {
-        return false;
-    }
-    *raw.field("network") == "BTC"
-        && !binance_internal(kind, raw)
+    binance_bitcoin_rail(kind, asset, raw)
         && crate::graph::strict_txid(&raw.field("txId")).is_some()
 }
 /// A Binance row moved between Binance accounts (`transferType` other than

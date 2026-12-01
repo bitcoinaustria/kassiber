@@ -25738,22 +25738,13 @@
   {
     "id": "evidence-binance-rail-scope",
     "file": "crates/custody/src/evidence.rs",
-    "find": "    let n = if binance_on_chain(&kind, &asset, &raw) {",
+    "find": "    let n = if binance_bitcoin_rail(&kind, &asset, &raw) {",
     "replace": "    let n = if false {",
     "expect_failing": [
-      "kraken_and_binance_withdrawals_naming_their_txid_move_exactly"
-    ],
-    "rule": "A Binance on-chain BTC row's rail code scopes it to Bitcoin mainnet."
-  },
-  {
-    "id": "evidence-binance-internal-transfer",
-    "file": "crates/custody/src/evidence.rs",
-    "find": "        && !binance_internal(kind, raw)\n",
-    "replace": "",
-    "expect_failing": [
+      "kraken_and_binance_withdrawals_naming_their_txid_move_exactly",
       "binance_internal_transfers_never_pair_by_txid"
     ],
-    "rule": "A transfer between Binance accounts never takes a chain scope."
+    "rule": "A Binance BTC row's BTC rail code scopes it to Bitcoin mainnet, txid or not."
   },
   {
     "id": "graph-binance-internal-transfer",
