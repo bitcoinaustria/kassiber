@@ -1076,3 +1076,32 @@ fn a_replaced_receipt_is_no_candidate() {
     assert!(held(&conn).is_empty(), "{:?}", held(&conn));
     assert_eq!(decisions(&conn), vec![e("w1", "in-new", 0)]);
 }
+
+/// A Binance withdrawal naming a txid but no rail takes no chain identity
+/// from it, so it is matched like a row without a txid: an exact receipt in
+/// the window links it instead of leaving it unlinked and unheld.
+#[test]
+fn a_binance_row_with_a_txid_but_no_rail_links_by_amount_and_time() {
+    let txid = "c".repeat(64);
+    for (external_id, typed, raw) in [
+        (
+            txid.as_str(),
+            true,
+            json!({"transferType": 0, "txId": txid}).to_string(),
+        ),
+        (
+            "w-9",
+            false,
+            json!({"transferType": 0, "txId": txid, "network": null}).to_string(),
+        ),
+        (
+            "w-9",
+            false,
+            json!({"transferType": 0, "txId": txid, "network": ""}).to_string(),
+        ),
+    ] {
+        let conn = platform_withdrawal("binance", external_id, typed, &raw);
+        run_journals(&conn);
+        assert_eq!(decisions(&conn), vec![e("p-out", "in-a", 0)], "{raw}");
+    }
+}

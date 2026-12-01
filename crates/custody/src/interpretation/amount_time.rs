@@ -97,12 +97,28 @@ fn decided<R: Fields + ?Sized>(row: &R) -> bool {
 /// scope (an internal transfer's "Off-chain transfer ...", a malformed id)
 /// it stays as before rather than being matched by amount.
 fn names_txid<R: Fields + ?Sized>(row: &R) -> bool {
+    let raw = graph::transfer_object_ref(row.at("raw_json"));
+    // A Binance row naming no rail takes no chain identity from a
+    // well-formed `txId` (`evidence::event_key_of`, `graph`), so that txid
+    // names nothing custody can scope: the row is matched like a row without
+    // a txid, never left unlinked and unheld. A malformed id still keeps it
+    // out, as for every platform.
+    let well_formed =
+        |value: &Value| text(value).py_strip().is_empty() || graph::strict_txid(value).is_some();
+    if text(row.at("wallet_kind")).py_strip().py_lower() == "binance"
+        && text(&raw.field("network")).py_strip().is_empty()
+        && graph::strict_txid(&raw.field("txId")).is_some()
+        && well_formed(&raw.field("txid"))
+        && (text(row.at("external_id_kind")).py_strip().py_lower() != "txid"
+            || graph::strict_txid(row.at("external_id")).is_some())
+    {
+        return false;
+    }
     if text(row.at("external_id_kind")).py_strip().py_lower() == "txid"
         || graph::strict_txid(row.at("external_id")).is_some()
     {
         return true;
     }
-    let raw = graph::transfer_object_ref(row.at("raw_json"));
     ["txid", "txId"]
         .iter()
         .any(|key| !text(&raw.field(key)).py_strip().is_empty())
