@@ -5819,7 +5819,7 @@
     "find": "                || !amount_time::paired(source, target, day(out.row, incoming.row))\n",
     "replace": "",
     "expect_failing": [
-      "a_file_row_without_a_txid_or_exact_amount_never_counts"
+      "a_receipt_outside_the_window_is_no_second_candidate"
     ],
     "rule": "A recorded counterpart without a shared txid falls within the amount-and-time window."
   },

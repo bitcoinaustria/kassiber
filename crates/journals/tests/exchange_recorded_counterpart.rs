@@ -320,6 +320,38 @@ fn a_file_row_without_a_txid_or_exact_amount_never_counts() {
 }
 
 /// Two file receipts fit one withdrawal: by amount and time (two
+/// A receipt just outside the window is no rival: the one inside links.
+#[test]
+fn a_receipt_outside_the_window_is_no_second_candidate() {
+    let conn = book();
+    platform(
+        &conn,
+        "xw",
+        "w-x",
+        None,
+        WITHDRAWN,
+        "outbound",
+        BTC / 4,
+        FEE,
+    );
+    file_row(&conn, "fa", "w-f", Some(TXID_A), LATER, "inbound", BTC / 4);
+    // 73 hours after the withdrawal: past the 72-hour window.
+    file_row(
+        &conn,
+        "gb",
+        "w-g",
+        Some(TXID_B),
+        "2026-02-04T11:00:00Z",
+        "inbound",
+        BTC / 4,
+    );
+    run_journals(&conn);
+    assert!(held(&conn).is_empty(), "{:?}", held(&conn));
+    assert_eq!(decisions(&conn), vec![e("xw", "fa", 0)]);
+    assert!(entries(&conn).contains(&e("acquisition", "gb", BTC / 4)));
+}
+
+/// Two file receipts fit one withdrawal: by amount and time (two
 /// transactions in F and G), or by one txid both name. The withdrawal is
 /// held naming both, and both wait on it.
 #[test]
