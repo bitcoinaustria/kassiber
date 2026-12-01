@@ -31,7 +31,7 @@ pub(super) const SOURCE: &str = "exchange_txid_exact";
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(super) struct Output {
     vout: String,
-    amount_msat: i128,
+    pub(super) amount_msat: i128,
     #[serde(skip)]
     pub(super) script: String,
 }
@@ -122,6 +122,10 @@ pub(super) struct ExchangeTxidProof {
     outputs: Vec<Output>,
     /// The source's whole principal; a split payout's legs add up to it.
     total_msat: i128,
+    /// The fee a fee-inclusive withdrawal row left of its amount (amount and
+    /// time only): the legs and it add up to the total.
+    #[serde(default)]
+    fee_msat: i128,
 }
 impl ExchangeTxidProof {
     pub(super) fn bark(
@@ -143,15 +147,19 @@ impl ExchangeTxidProof {
                 script: String::new(),
             }],
             total_msat: amount_msat,
+            fee_msat: 0,
         }
     }
-    /// A unique amount-and-time match bound to the observed side's outputs.
+    /// A unique amount-and-time match bound to the observed side's outputs
+    /// (one leg of a split payout), with the fee a fee-inclusive withdrawal
+    /// left.
     pub(super) fn amount_time(
         direction: Direction,
         source: &Value,
         target: &Value,
         txid: String,
         outputs: Vec<Output>,
+        fee_msat: i128,
     ) -> Self {
         Self {
             source: ProofSource::AmountTime,
@@ -161,6 +169,7 @@ impl ExchangeTxidProof {
             txid,
             outputs,
             total_msat: principal(source),
+            fee_msat,
         }
     }
     pub(super) fn validates_for(
@@ -196,9 +205,21 @@ impl ExchangeTxidProof {
         let paid: i128 = self.outputs.iter().map(|o| o.amount_msat).sum();
         let shaped = match self.direction {
             _ if self.source == ProofSource::AmountTime => {
-                super::amount_time::shape(pair, source, target, self.direction)
-                    && principal(source) == paid
-                    && paid == self.total_msat
+                super::amount_time::shape(pair, source, target, self.direction, self.fee_msat)
+                    && match self.direction {
+                        // One receipt, or one leg of a split payout; the
+                        // group check adds the legs and the fee up.
+                        Direction::Withdrawal => {
+                            principal(target) == paid
+                                && principal(source) == self.total_msat
+                                && paid + self.fee_msat <= self.total_msat
+                        }
+                        Direction::Deposit => {
+                            self.fee_msat == 0
+                                && principal(source) == paid
+                                && paid == self.total_msat
+                        }
+                    }
             }
             Direction::Withdrawal => {
                 withdrawal_shape(source, target)
@@ -242,6 +263,7 @@ pub(super) fn inconsistent_sources(proofs: &Proofs) -> BTreeSet<String> {
                     && proof.txid == first.txid
                     && proof.source_quantity_hash == first.source_quantity_hash
                     && proof.total_msat == first.total_msat
+                    && proof.fee_msat == first.fee_msat
                     && proof.outputs.iter().all(|o| vouts.insert(o.vout.as_str()))
             });
             let paid: i128 = group
@@ -249,7 +271,7 @@ pub(super) fn inconsistent_sources(proofs: &Proofs) -> BTreeSet<String> {
                 .flat_map(|proof| &proof.outputs)
                 .map(|o| o.amount_msat)
                 .sum();
-            !agree || paid != first.total_msat
+            !agree || paid + first.fee_msat != first.total_msat
         })
         .map(|(out_id, _)| out_id.to_owned())
         .collect()
@@ -519,6 +541,54 @@ pub(super) fn deposit_outputs(
     Ok((!paid.is_empty() && total == principal(source)).then_some((paid, legs.spent)))
 }
 
+/// The owned outputs of one transaction's payout split across several
+/// receipts (row, observation), one list per receipt in their order, or
+/// `None` unless every receipt shows the same owned outputs with one owner
+/// each and no owned input, the owners are exactly the receipts' wallets
+/// (each once), and each receipt is exactly its own wallet's outputs.
+pub(super) fn split_outputs(
+    receipts: &[(&Value, &Value)],
+    scope: &TransferScope,
+    index: Index<'_>,
+) -> Result<Option<Vec<Vec<Output>>>, String> {
+    let wallets: BTreeSet<String> = receipts
+        .iter()
+        .map(|(_, target)| text(&target["wallet_id"]))
+        .collect();
+    if receipts.len() < 2 || wallets.len() != receipts.len() {
+        return Ok(None);
+    }
+    // Every receipt carries the same transaction; each must show the same
+    // owned outputs.
+    let mut owned = None;
+    for (row, _) in receipts {
+        let found = payout_outputs(row, scope, index)?;
+        if found.is_none() || (owned.is_some() && owned != found) {
+            return Ok(None);
+        }
+        owned = found;
+    }
+    let owned = owned.expect("two or more receipts");
+    let owners: BTreeSet<String> = owned.iter().map(|(_, owner)| owner.clone()).collect();
+    if owners != wallets {
+        return Ok(None);
+    }
+    let mut legs = Vec::with_capacity(receipts.len());
+    for (_, target) in receipts {
+        let wallet = text(&target["wallet_id"]);
+        let outputs: Vec<Output> = owned
+            .iter()
+            .filter(|(_, owner)| *owner == wallet)
+            .map(|(output, _)| output.clone())
+            .collect();
+        if outputs.iter().map(|o| o.amount_msat).sum::<i128>() != principal(*target) {
+            return Ok(None);
+        }
+        legs.push(outputs);
+    }
+    Ok(Some(legs))
+}
+
 /// Whether any row is a platform row that could name a split payout.
 fn has_platform_rows(snapshot: &Snapshot) -> bool {
     snapshot
@@ -596,16 +666,10 @@ fn split_payouts(
             continue;
         };
         let out = out_row.json().into_owned();
-        let wallets: BTreeSet<String> = receipts
-            .iter()
-            .map(|(_, _, target)| text(&target["wallet_id"]))
-            .collect();
         // A row whose amount includes its fee never formed the fan-out
         // that held such a payout before; it stays as it was.
         if !platform_kind(&out)
             || source["amount_includes_fee"] == true
-            || receipts.len() < 2
-            || wallets.len() != receipts.len()
             || receipts.iter().any(|(in_id, _, target)| {
                 dismissed.contains(&(out_id.clone(), in_id.clone()))
                     || !withdrawal_shape(source, target)
@@ -613,39 +677,26 @@ fn split_payouts(
         {
             continue;
         }
-        // Every receipt carries the same transaction; each must show the
-        // same owned outputs.
-        let mut owned = None;
-        for (_, row, _) in &receipts {
-            let found = payout_outputs(&row.json(), &scope, index)?;
-            if found.is_none() || (owned.is_some() && owned != found) {
-                continue 'groups;
-            }
-            owned = found;
-        }
-        let owned = owned.expect("two or more receipts");
-        let owners: BTreeSet<String> = owned.iter().map(|(_, owner)| owner.clone()).collect();
-        let paid: i128 = owned.iter().map(|(output, _)| output.amount_msat).sum();
-        let all: Vec<Output> = owned.iter().map(|(output, _)| output.clone()).collect();
-        if owners != wallets
-            || paid != principal(source)
+        let jsons: Vec<_> = receipts.iter().map(|(_, row, _)| row.json()).collect();
+        let pairs_of: Vec<(&Value, &Value)> = jsons
+            .iter()
+            .zip(&receipts)
+            .map(|(json, (_, _, target))| (&**json, &***target))
+            .collect();
+        let Some(split) = split_outputs(&pairs_of, &scope, index)? else {
+            continue;
+        };
+        let all: Vec<Output> = split.iter().flatten().cloned().collect();
+        if all.iter().map(|o| o.amount_msat).sum::<i128>() != principal(source)
             || !destination::pays(&destination::named(&out, &scope.1, true), &all)
         {
             continue;
         }
-        let mut legs = Vec::with_capacity(receipts.len());
-        for (in_id, row, target) in &receipts {
-            let wallet = text(&target["wallet_id"]);
-            let outputs: Vec<Output> = owned
-                .iter()
-                .filter(|(_, owner)| *owner == wallet)
-                .map(|(output, _)| output.clone())
-                .collect();
-            if outputs.iter().map(|o| o.amount_msat).sum::<i128>() != principal(*target) {
-                continue 'groups;
-            }
-            legs.push((in_id.clone(), *row, *target, outputs));
-        }
+        let legs: Vec<_> = receipts
+            .iter()
+            .zip(split)
+            .map(|((in_id, row, target), outputs)| (in_id.clone(), *row, *target, outputs))
+            .collect();
         for (in_id, row, target, outputs) in legs {
             let id = pair_id(&scope.2, &outputs);
             proofs.insert(
@@ -658,6 +709,7 @@ fn split_payouts(
                     txid: scope.2.clone(),
                     outputs,
                     total_msat: principal(source),
+                    fee_msat: 0,
                 },
             );
             pairs.push(json!({
@@ -819,6 +871,7 @@ pub(super) fn promote(
                 txid: scope.2.clone(),
                 outputs,
                 total_msat: principal(source),
+                fee_msat: 0,
             },
         );
         pair["source"] = json!(SOURCE);

@@ -1345,3 +1345,221 @@ fn the_invalidation_selects_custody_s_platform_and_movement_kinds() {
         sql(&platforms::MOVEMENT_KINDS, ", ")
     );
 }
+
+/// A Binance-style withdrawal whose stated 0.0101 BTC includes the
+/// platform's unstated fee (`_kassiber_fee_included`, fee stored as 0).
+fn fee_inclusive(conn: &Connection, gross: i64) {
+    insert_tx(
+        conn,
+        "w1",
+        "w-x",
+        "bitstamp:w1",
+        false,
+        WITHDRAWN,
+        "outbound",
+        gross,
+        0,
+        "withdrawal",
+        &json!({"type": "1", "_kassiber_fee_included": true}).to_string(),
+    );
+}
+
+/// The receipt of 0.01 BTC leaves 0.0001 BTC of the 0.0101 BTC debit: one
+/// such receipt links and books that difference as the withdrawal's fee,
+/// exactly, from the two exact amounts.
+#[test]
+fn a_fee_inclusive_withdrawal_books_the_difference_as_its_fee() {
+    let conn = book();
+    fee_inclusive(&conn, 101 * BTC / 10_000);
+    receipt(
+        &conn,
+        "in-a",
+        "w-a",
+        ADDRESS_A,
+        TXID_A,
+        "2026-02-01T10:30:00Z",
+        BTC / 100,
+    );
+    run_journals(&conn);
+    assert!(held(&conn).is_empty(), "{:?}", held(&conn));
+    assert_eq!(decisions(&conn), vec![e("w1", "in-a", 0)]);
+    assert_eq!(
+        entries(&conn),
+        vec![
+            e("transfer_fee", "w1", BTC / 10_000),
+            e("transfer_in", "in-a", BTC / 100),
+            e("transfer_out", "w1", 101 * BTC / 10_000),
+        ]
+    );
+}
+
+/// Two receipts both within the fee allowance hold the withdrawal; a
+/// receipt leaving more than 1 % (or 100,000 sat) is no candidate, and the
+/// same row without the marker needs the exact amount.
+#[test]
+fn a_fee_inclusive_withdrawal_holds_or_stays_without_one_fitting_receipt() {
+    let conn = book();
+    fee_inclusive(&conn, 101 * BTC / 10_000);
+    receipt(
+        &conn,
+        "in-a",
+        "w-a",
+        ADDRESS_A,
+        TXID_A,
+        "2026-02-01T10:30:00Z",
+        BTC / 100,
+    );
+    receipt(
+        &conn,
+        "in-b",
+        "w-b",
+        ADDRESS_B,
+        TXID_B,
+        "2026-02-01T11:00:00Z",
+        BTC / 100 + 5_000 * SAT,
+    );
+    run_journals(&conn);
+    assert_eq!(
+        ambiguous_detail(&conn, "w1")["candidate_transaction_ids"],
+        json!(["in-a", "in-b"])
+    );
+    assert!(decisions(&conn).is_empty());
+
+    // 0.0002 BTC of 0.0101 BTC is more than 1 %.
+    let conn = book();
+    fee_inclusive(&conn, 101 * BTC / 10_000);
+    receipt(
+        &conn,
+        "in-a",
+        "w-a",
+        ADDRESS_A,
+        TXID_A,
+        "2026-02-01T10:30:00Z",
+        99 * BTC / 10_000,
+    );
+    run_journals(&conn);
+    assert!(decisions(&conn).is_empty());
+    assert!(held(&conn).is_empty(), "{:?}", held(&conn));
+    assert!(entries(&conn).contains(&e("disposal", "w1", 101 * BTC / 10_000)));
+
+    // 100,000 sat is the ceiling even below 1 % of a large withdrawal.
+    for (left, links) in [(100_000 * SAT, true), (100_001 * SAT, false)] {
+        let conn = book();
+        fee_inclusive(&conn, BTC / 2);
+        receipt(
+            &conn,
+            "in-a",
+            "w-a",
+            ADDRESS_A,
+            TXID_A,
+            "2026-02-01T10:30:00Z",
+            BTC / 2 - left,
+        );
+        run_journals(&conn);
+        assert_eq!(!decisions(&conn).is_empty(), links, "{left}");
+    }
+
+    // Without the marker the row needs the exact amount.
+    let conn = book();
+    withdrawal(&conn, "w1", WITHDRAWN, 101 * BTC / 10_000);
+    receipt(
+        &conn,
+        "in-a",
+        "w-a",
+        ADDRESS_A,
+        TXID_A,
+        "2026-02-01T10:30:00Z",
+        BTC / 100,
+    );
+    run_journals(&conn);
+    assert!(decisions(&conn).is_empty());
+}
+
+/// One transaction paying `amounts` to wallets A and B (`txid`, at `at`),
+/// each observed by its wallet's own backend.
+fn split_receipt(conn: &Connection, txid: &str, at: &str, amounts: (i64, i64)) {
+    let suffix = &txid[..4];
+    let raw = json!({
+        "txid": txid,
+        "status": {"confirmed": true, "block_height": 840000},
+        "vin": [{"txid": txid.chars().rev().collect::<String>(), "vout": 0,
+                 "prevout": {"scriptpubkey": INPUT_SCRIPT, "value": 90_000_000}}],
+        "vout": [
+            {"scriptpubkey": script(ADDRESS_A), "value": amounts.0 / SAT},
+            {"scriptpubkey": FOREIGN_SCRIPT, "value": 1_000_000},
+            {"scriptpubkey": script(ADDRESS_B), "value": amounts.1 / SAT},
+        ]
+    })
+    .to_string();
+    for (id, wallet, amount) in [
+        (format!("in-a-{suffix}"), "w-a", amounts.0),
+        (format!("in-b-{suffix}"), "w-b", amounts.1),
+    ] {
+        insert_tx(
+            conn, &id, wallet, txid, true, at, "inbound", amount, 0, "deposit", &raw,
+        );
+        stamp(conn, &id, wallet, txid, amount, &raw);
+    }
+}
+
+/// One 0.75 BTC withdrawal without a txid, paid in one transaction as 0.5
+/// BTC to A and 0.25 BTC to B: each receipt books one leg of the move, and
+/// the withdrawal's fee books once.
+#[test]
+fn a_withdrawal_split_across_two_wallets_books_both_legs() {
+    let conn = book();
+    withdrawal(&conn, "w1", WITHDRAWN, 3 * BTC / 4);
+    split_receipt(&conn, TXID_A, "2026-02-01T10:30:00Z", (BTC / 2, BTC / 4));
+    run_journals(&conn);
+    assert!(held(&conn).is_empty(), "{:?}", held(&conn));
+    assert_eq!(
+        decisions(&conn),
+        vec![e("w1", "in-a-a1a1", 0), e("w1", "in-b-a1a1", 0)]
+    );
+    let entries = entries(&conn);
+    assert!(entries.iter().all(|e| e.0 != "disposal"), "{entries:?}");
+    let fees: i64 = entries
+        .iter()
+        .filter(|e| e.0 == "transfer_fee")
+        .map(|e| e.2)
+        .sum();
+    assert_eq!(fees, BTC / 10_000, "{entries:?}");
+    let received: Vec<_> = entries.iter().filter(|e| e.0 == "transfer_in").collect();
+    assert_eq!(
+        received,
+        vec![
+            &e("transfer_in", "in-a-a1a1", BTC / 2),
+            &e("transfer_in", "in-b-a1a1", BTC / 4)
+        ]
+    );
+}
+
+/// Two transactions in the window each pay A and B 0.75 BTC together: the
+/// withdrawal is held naming all four receipts. Receipts that do not add up
+/// to it leave it a presumed disposal.
+#[test]
+fn a_split_withdrawal_holds_with_two_fitting_transactions_and_stays_with_none() {
+    let conn = book();
+    withdrawal(&conn, "w1", WITHDRAWN, 3 * BTC / 4);
+    split_receipt(&conn, TXID_A, "2026-02-01T10:30:00Z", (BTC / 2, BTC / 4));
+    split_receipt(&conn, TXID_B, "2026-02-01T12:30:00Z", (BTC / 4, BTC / 2));
+    run_journals(&conn);
+    assert_eq!(
+        ambiguous_detail(&conn, "w1")["candidate_transaction_ids"],
+        json!(["in-a-a1a1", "in-a-b2b2", "in-b-a1a1", "in-b-b2b2"])
+    );
+    assert!(decisions(&conn).is_empty());
+
+    let conn = book();
+    withdrawal(&conn, "w1", WITHDRAWN, 3 * BTC / 4);
+    split_receipt(
+        &conn,
+        TXID_A,
+        "2026-02-01T10:30:00Z",
+        (BTC / 2, BTC / 4 - SAT),
+    );
+    run_journals(&conn);
+    assert!(decisions(&conn).is_empty());
+    assert!(held(&conn).is_empty(), "{:?}", held(&conn));
+    assert!(entries(&conn).contains(&e("disposal", "w1", 3 * BTC / 4 + BTC / 10_000)));
+}

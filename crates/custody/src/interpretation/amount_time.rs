@@ -230,9 +230,10 @@ fn in_window(sent: i64, credited: i64, day: DayOnly) -> bool {
     }
 }
 
-/// Two sides of one candidate move: different wallets on one network, the
-/// same principal, and the later side within the window of the earlier.
-fn matched(source: &Value, target: &Value, day: DayOnly) -> bool {
+/// Two sides of one candidate move: different wallets on one network, and
+/// the later side within the window of the earlier. Amounts are compared
+/// by the caller.
+fn paired(source: &Value, target: &Value, day: DayOnly) -> bool {
     let window = when(source)
         .zip(when(target))
         .is_some_and(|(sent, credited)| in_window(sent, credited, day));
@@ -240,23 +241,65 @@ fn matched(source: &Value, target: &Value, day: DayOnly) -> bool {
         && target["direction"] == "inbound"
         && source["wallet_id"] != target["wallet_id"]
         && source["event_key"]["network"] == target["event_key"]["network"]
-        && principal(source) == principal(target)
         && window
 }
 
-/// The pair compiler's recheck of a bound amount-and-time proof's sides.
-pub(super) fn shape(pair: &Value, source: &Value, target: &Value, direction: Direction) -> bool {
-    let (sides, day) = match direction {
+/// Whether the withdrawal row says its amount includes a platform fee the
+/// source does not state (`"_kassiber_fee_included": true`, the fee stored
+/// as 0).
+fn fee_included<R: Fields + ?Sized>(row: &R) -> bool {
+    let raw = graph::transfer_object_ref(row.at("raw_json"));
+    raw.field("_kassiber_fee_included").as_bool() == Some(true)
+}
+
+/// The most a fee folded into a withdrawal of `gross` may be: 1 % of it, at
+/// most 100,000 sat.
+fn fee_ceiling(gross: i128) -> i128 {
+    (gross / 100).min(100_000_000)
+}
+
+/// The largest fee a candidate receipt may leave of the platform row: the
+/// fee ceiling for a fee-inclusive withdrawal stored without a fee, else 0
+/// (the receipt is exactly the row).
+fn fee_room<R: Fields + ?Sized>(row: &R, observation: &Value) -> i128 {
+    if observation["direction"] == "outbound"
+        && observation["fee_msat"].as_i64() == Some(0)
+        && fee_included(row)
+    {
+        fee_ceiling(principal(observation))
+    } else {
+        0
+    }
+}
+
+/// The pair compiler's recheck of a bound amount-and-time proof's sides:
+/// the window, and a fee only where the withdrawal row folds one into its
+/// amount and the pair claims the row's whole amount.
+pub(super) fn shape(
+    pair: &Value,
+    source: &Value,
+    target: &Value,
+    direction: Direction,
+    fee: i128,
+) -> bool {
+    let (sides, day, room) = match direction {
         Direction::Withdrawal => (
             platform_side(&pair["out"], source) && chain_side(target),
             day_only(&pair["out"]).then_some(DayOnly::Source),
+            fee_room(&pair["out"], source),
         ),
         Direction::Deposit => (
             chain_side(source) && platform_side(&pair["in"], target),
             day_only(&pair["in"]).then_some(DayOnly::Target),
+            0,
         ),
     };
-    sides && matched(source, target, day.unwrap_or(DayOnly::Neither))
+    let fee_ok = fee == 0
+        || (fee <= room
+            && principal(target) == principal(source) - fee
+            && i64::try_from(principal(source))
+                .is_ok_and(|gross| pair["out_amount_msat"].as_i64() == Some(gross)));
+    sides && fee >= 0 && fee_ok && paired(source, target, day.unwrap_or(DayOnly::Neither))
 }
 
 pub(super) fn pair_id(platform: &str, txid: &str, outputs: &[exchange::Output]) -> String {
@@ -287,11 +330,14 @@ struct Side<'a> {
     row: &'a Record,
 }
 
-/// One candidate: the platform row, the observed row and its bound outputs.
+/// One candidate: the platform row and the observed rows on the other side
+/// with their bound outputs (one, or for a withdrawal paid in one
+/// transaction to several wallets, one per receiving wallet), and the fee a
+/// fee-inclusive withdrawal leaves.
 struct Edge {
     platform: usize,
-    observed: usize,
-    outputs: Vec<exchange::Output>,
+    legs: Vec<(usize, Vec<exchange::Output>)>,
+    fee: i128,
 }
 
 /// Link platform rows without a usable txid to owned observed rows. `taken`
@@ -330,36 +376,64 @@ pub(super) fn link(
     if platform.is_empty() {
         return Ok(Linked::default());
     }
-    let amounts: BTreeSet<(bool, i128)> = platform
+    let withdrawals = platform
         .iter()
-        .map(|side| {
-            let o = &context.observations[&side.id];
-            (o["direction"] == "outbound", principal(&**o))
-        })
-        .collect();
+        .any(|side| context.observations[&side.id]["direction"] == "outbound");
     // Observed rows by (direction is inbound, principal), each bucket in time
     // order: the counterpart of a withdrawal is inbound, of a deposit
-    // outbound. A row without a time matches nothing.
+    // outbound. A row without a time matches nothing. Receipts sharing one
+    // transaction, all of them free, are also grouped by their total: one
+    // withdrawal may have paid them all.
     let mut observed: Vec<Side> = Vec::new();
     let mut by_amount: BTreeMap<(bool, i128), Vec<(i64, usize)>> = BTreeMap::new();
+    let mut scopes: BTreeMap<graph::ownership::TransferScope, Vec<Option<usize>>> = BTreeMap::new();
     for row in rows {
-        let Some(id) = free(row) else { continue };
-        let Some(o) = context.observations.get(&id) else {
-            continue;
+        let scope = if withdrawals {
+            row.onchain_scope()
+        } else {
+            None
         };
-        let key = (o["direction"] == "inbound", principal(&**o));
-        if chain_side(o)
-            && amounts.contains(&key)
-            && !decided(row)
-            && !invalid_transfer_identity(row)
-        {
-            if let Some(at) = when(o) {
-                by_amount.entry(key).or_default().push((at, observed.len()));
-                observed.push(Side { id, row });
-            }
+        let eligible = free(row).and_then(|id| {
+            let o = context.observations.get(&id)?;
+            let at = when(o)?;
+            (chain_side(o) && !decided(row) && !invalid_transfer_identity(row))
+                .then_some((id, o, at))
+        });
+        let member = eligible.map(|(id, o, at)| {
+            let inbound = o["direction"] == "inbound";
+            by_amount
+                .entry((inbound, principal(&**o)))
+                .or_default()
+                .push((at, observed.len()));
+            observed.push(Side { id, row });
+            inbound.then_some(observed.len() - 1)
+        });
+        if let Some(scope) = scope {
+            scopes.entry(scope).or_default().push(member.flatten());
         }
     }
     for bucket in by_amount.values_mut() {
+        bucket.sort_unstable();
+    }
+    let groups: Vec<(graph::ownership::TransferScope, Vec<usize>)> = scopes
+        .into_iter()
+        .filter(|(_, members)| members.len() > 1)
+        .filter_map(|(scope, members)| Some((scope, members.into_iter().collect::<Option<_>>()?)))
+        .collect();
+    let mut by_total: BTreeMap<i128, Vec<(i64, usize)>> = BTreeMap::new();
+    for (g, (_, members)) in groups.iter().enumerate() {
+        let total = members
+            .iter()
+            .map(|c| principal(&*context.observations[&observed[*c].id]))
+            .sum();
+        let at = members
+            .iter()
+            .filter_map(|c| when(&context.observations[&observed[*c].id]))
+            .min()
+            .expect("timed members");
+        by_total.entry(total).or_default().push((at, g));
+    }
+    for bucket in by_total.values_mut() {
         bucket.sort_unstable();
     }
     let index = Index(snapshot.owned_index.as_ref());
@@ -371,10 +445,11 @@ pub(super) fn link(
     for (p, side) in platform.iter().enumerate() {
         let platform_obs = &context.observations[&side.id];
         let withdrawal = platform_obs["direction"] == "outbound";
-        let key = (withdrawal, principal(&**platform_obs));
-        let (Some(bucket), Some(at)) = (by_amount.get(&key), when(platform_obs)) else {
+        let Some(at) = when(platform_obs) else {
             continue;
         };
+        let gross = principal(&**platform_obs);
+        let room = fee_room(side.row, platform_obs);
         let day = match (day_only(side.row), withdrawal) {
             (false, _) => DayOnly::Neither,
             (true, true) => DayOnly::Source,
@@ -387,13 +462,22 @@ pub(super) fn link(
                 .unwrap_or_default(),
             withdrawal,
         );
-        // Only rows near the platform row's time can match; `matched`
+        // Only rows near the platform row's time can match; `paired`
         // decides the exact window for either direction.
         let span =
             us(BEFORE_SECONDS + AFTER_SECONDS) + if day == DayOnly::Neither { 0 } else { DAY };
-        let start = bucket.partition_point(|(t, _)| *t < at - span);
-        let end = bucket.partition_point(|(t, _)| *t <= at + span);
-        let mut window: Vec<usize> = bucket[start..end].iter().map(|(_, c)| *c).collect();
+        let near = |bucket: &[(i64, usize)]| {
+            let start = bucket.partition_point(|(t, _)| *t < at - span);
+            let end = bucket.partition_point(|(t, _)| *t <= at + span);
+            bucket[start..end]
+                .iter()
+                .map(|(_, c)| *c)
+                .collect::<Vec<_>>()
+        };
+        let mut window: Vec<usize> = by_amount
+            .range((withdrawal, gross - room)..=(withdrawal, gross))
+            .flat_map(|(_, bucket)| near(bucket))
+            .collect();
         window.sort_unstable();
         for c in window {
             let other = &observed[c];
@@ -403,7 +487,7 @@ pub(super) fn link(
             } else {
                 (&other.id, &side.id, other_obs, platform_obs)
             };
-            if dismissed.contains(&(out_id.clone(), in_id.clone())) || !matched(source, target, day)
+            if dismissed.contains(&(out_id.clone(), in_id.clone())) || !paired(source, target, day)
             {
                 continue;
             }
@@ -433,10 +517,46 @@ pub(super) fn link(
             if let Some(found) = found.as_ref().filter(|found| agrees(found)) {
                 edges.push(Edge {
                     platform: p,
-                    observed: c,
-                    outputs: found.0.clone(),
+                    legs: vec![(c, found.0.clone())],
+                    fee: gross - principal(&**other_obs),
                 });
             }
+        }
+        // One withdrawal paid in one transaction to two or more of the
+        // owner's wallets: their receipts add up to exactly the row.
+        if !withdrawal {
+            continue;
+        }
+        let mut split = by_total.get(&gross).map(|b| near(b)).unwrap_or_default();
+        split.sort_unstable();
+        for g in split {
+            let (scope, members) = &groups[g];
+            let jsons: Vec<_> = members.iter().map(|c| observed[*c].row.json()).collect();
+            let receipts: Vec<(&Value, &Value)> = members
+                .iter()
+                .zip(&jsons)
+                .map(|(c, json)| (&**json, &*context.observations[&observed[*c].id]))
+                .collect();
+            if members.iter().zip(&receipts).any(|(c, (_, receipt))| {
+                dismissed.contains(&(side.id.clone(), observed[*c].id.clone()))
+                    || !paired(platform_obs, receipt, day)
+            }) {
+                continue;
+            }
+            let Some(split) = exchange::split_outputs(&receipts, scope, index)? else {
+                continue;
+            };
+            let all: Vec<exchange::Output> = split.iter().flatten().cloned().collect();
+            if all.iter().map(|o| o.amount_msat).sum::<i128>() != gross
+                || !destination::pays(&named, &all)
+            {
+                continue;
+            }
+            edges.push(Edge {
+                platform: p,
+                legs: members.iter().copied().zip(split).collect(),
+                fee: 0,
+            });
         }
     }
     let degrees = |edges: &[Edge]| {
@@ -444,7 +564,9 @@ pub(super) fn link(
         let mut observed_degree = vec![0usize; observed.len()];
         for edge in edges {
             platform_degree[edge.platform] += 1;
-            observed_degree[edge.observed] += 1;
+            for (c, _) in &edge.legs {
+                observed_degree[*c] += 1;
+            }
         }
         (platform_degree, observed_degree)
     };
@@ -453,45 +575,72 @@ pub(super) fn link(
     // replacement is. Removed before candidates are counted.
     if !edges.is_empty() {
         let replaced = super::holds::replaced_transaction_ids(rows)?;
-        edges.retain(|edge| !replaced.contains(&observed[edge.observed].id));
+        edges.retain(|edge| {
+            edge.legs
+                .iter()
+                .all(|(c, _)| !replaced.contains(&observed[*c].id))
+        });
     }
     let (platform_degree, observed_degree) = degrees(&edges);
     let mut linked = Linked::default();
     let mut candidates: BTreeMap<usize, BTreeSet<&str>> = BTreeMap::new();
     let mut roots: BTreeMap<usize, BTreeSet<&str>> = BTreeMap::new();
     for edge in edges {
-        let (side, other) = (&platform[edge.platform], &observed[edge.observed]);
-        if platform_degree[edge.platform] != 1 || observed_degree[edge.observed] != 1 {
-            candidates
-                .entry(edge.platform)
-                .or_default()
-                .insert(other.id.as_str());
-            roots
-                .entry(edge.observed)
-                .or_default()
-                .insert(side.id.as_str());
+        let side = &platform[edge.platform];
+        if platform_degree[edge.platform] != 1
+            || edge.legs.iter().any(|(c, _)| observed_degree[*c] != 1)
+        {
+            for (c, _) in &edge.legs {
+                candidates
+                    .entry(edge.platform)
+                    .or_default()
+                    .insert(observed[*c].id.as_str());
+                roots.entry(*c).or_default().insert(side.id.as_str());
+            }
             continue;
         }
         let platform_obs = &context.observations[&side.id];
-        let other_obs = &context.observations[&other.id];
         let withdrawal = platform_obs["direction"] == "outbound";
-        let (direction, out, incoming, source, target) = if withdrawal {
-            (Direction::Withdrawal, side, other, platform_obs, other_obs)
-        } else {
-            (Direction::Deposit, other, side, other_obs, platform_obs)
-        };
-        let txid = other.row.onchain_scope().expect("scoped observed row").2;
-        let id = pair_id(&side.id, &txid, &edge.outputs);
-        linked.proofs.insert(
-            (out.id.clone(), incoming.id.clone()),
-            ExchangeTxidProof::amount_time(direction, source, target, txid, edge.outputs),
-        );
-        linked.pairs.push(json!({
-            "out": out.row.json(),
-            "in": incoming.row.json(),
-            "source": SOURCE,
-            "pair_id": id,
-        }));
+        let split = edge.legs.len() > 1;
+        for (c, outputs) in edge.legs {
+            let other = &observed[c];
+            let other_obs = &context.observations[&other.id];
+            let (direction, out, incoming, source, target) = if withdrawal {
+                (Direction::Withdrawal, side, other, platform_obs, other_obs)
+            } else {
+                (Direction::Deposit, other, side, other_obs, platform_obs)
+            };
+            let txid = other.row.onchain_scope().expect("scoped observed row").2;
+            let id = pair_id(&side.id, &txid, &outputs);
+            linked.proofs.insert(
+                (out.id.clone(), incoming.id.clone()),
+                ExchangeTxidProof::amount_time(
+                    direction,
+                    source,
+                    target,
+                    txid.clone(),
+                    outputs,
+                    edge.fee,
+                ),
+            );
+            let mut pair = json!({
+                "out": out.row.json(),
+                "in": incoming.row.json(),
+                "source": SOURCE,
+                "pair_id": id,
+            });
+            // The fee folded into the withdrawal's amount books as the
+            // transfer fee: the move claims the row's whole amount.
+            if edge.fee > 0 {
+                pair["out_amount_msat"] = json!(i64::try_from(principal(&**platform_obs))
+                    .map_err(|_| "amount out of range".to_owned())?);
+            }
+            // The legs of one split payout book together or not at all.
+            if split {
+                pair["group_id"] = json!(format!("exchange-amount-time:{}:{txid}", side.id));
+            }
+            linked.pairs.push(pair);
+        }
     }
     for (p, ids) in candidates {
         let side = &platform[p];

@@ -25676,8 +25676,8 @@
   {
     "id": "exchange-txid-split-sum",
     "file": "crates/custody/src/interpretation/exchange.rs",
-    "find": "        if owners != wallets\n            || paid != principal(source)\n",
-    "replace": "        if owners != wallets\n",
+    "find": "        if all.iter().map(|o| o.amount_msat).sum::<i128>() != principal(source)\n",
+    "replace": "        if false\n",
     "expect_failing": [
       "split_payout_producer_refuses_inexact_amounts"
     ],
@@ -25686,8 +25686,8 @@
   {
     "id": "exchange-txid-split-leg",
     "file": "crates/custody/src/interpretation/exchange.rs",
-    "find": "            if outputs.iter().map(|o| o.amount_msat).sum::<i128>() != principal(*target) {",
-    "replace": "            if outputs.iter().map(|o| o.amount_msat).sum::<i128>() == -1 {",
+    "find": "        if outputs.iter().map(|o| o.amount_msat).sum::<i128>() != principal(*target) {",
+    "replace": "        if outputs.iter().map(|o| o.amount_msat).sum::<i128>() == -1 {",
     "expect_failing": [
       "split_payout_producer_refuses_inexact_amounts"
     ],
@@ -25769,7 +25769,7 @@
   {
     "id": "exchange-txid-group-total",
     "file": "crates/custody/src/interpretation/exchange.rs",
-    "find": "            !agree || paid != first.total_msat",
+    "find": "            !agree || paid + first.fee_msat != first.total_msat",
     "replace": "            !agree",
     "expect_failing": [
       "the_pair_compiler_refuses_split_proofs_that_do_not_add_up"

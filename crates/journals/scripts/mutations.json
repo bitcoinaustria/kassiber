@@ -5272,8 +5272,8 @@
   {
     "id": "exchange-amount-time-unique-counterpart",
     "file": "crates/custody/src/interpretation/amount_time.rs",
-    "find": "if platform_degree[edge.platform] != 1 || observed_degree[edge.observed] != 1 {",
-    "replace": "if platform_degree[edge.platform] != 1 {",
+    "find": "            || edge.legs.iter().any(|(c, _)| observed_degree[*c] != 1)\n",
+    "replace": "",
     "expect_failing": [
       "two_matching_withdrawals_hold_both"
     ],
@@ -5282,8 +5282,8 @@
   {
     "id": "exchange-amount-time-unique-row",
     "file": "crates/custody/src/interpretation/amount_time.rs",
-    "find": "if platform_degree[edge.platform] != 1 || observed_degree[edge.observed] != 1 {",
-    "replace": "if observed_degree[edge.observed] != 1 {",
+    "find": "        if platform_degree[edge.platform] != 1\n",
+    "replace": "        if false\n",
     "expect_failing": [
       "two_matching_receipts_hold_the_withdrawal"
     ],
@@ -5412,8 +5412,8 @@
   {
     "id": "exchange-amount-time-decided-observed",
     "file": "crates/custody/src/interpretation/amount_time.rs",
-    "find": "            && !decided(row)\n",
-    "replace": "",
+    "find": "(chain_side(o) && !decided(row) && ",
+    "replace": "(chain_side(o) && ",
     "expect_failing": [
       "a_reviewed_row_is_never_taken_over"
     ],
@@ -5492,8 +5492,8 @@
   {
     "id": "exchange-amount-time-replaced",
     "file": "crates/custody/src/interpretation/amount_time.rs",
-    "find": "        edges.retain(|edge| !replaced.contains(&observed[edge.observed].id));\n",
-    "replace": "",
+    "find": "                .all(|(c, _)| !replaced.contains(&observed[*c].id))\n",
+    "replace": "                .all(|(c, _)| c == c)\n",
     "expect_failing": [
       "a_replaced_receipt_is_no_candidate"
     ],
@@ -5640,5 +5640,86 @@
       "a_named_payout_address_must_be_the_receipt_s"
     ],
     "rule": "A same-txid receipt contradicting the payout address the platform row names is not its counterpart."
+  },
+  {
+    "id": "exchange-amount-time-fee-room",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "        fee_ceiling(principal(observation))\n",
+    "replace": "        0\n",
+    "expect_failing": [
+      "a_fee_inclusive_withdrawal_books_the_difference_as_its_fee"
+    ],
+    "rule": "A fee-inclusive withdrawal links a receipt that leaves at most its fee ceiling."
+  },
+  {
+    "id": "exchange-amount-time-fee-ceiling-percent",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "    (gross / 100).min(100_000_000)\n",
+    "replace": "    (gross / 50).min(100_000_000)\n",
+    "expect_failing": [
+      "a_fee_inclusive_withdrawal_holds_or_stays_without_one_fitting_receipt"
+    ],
+    "rule": "The fee folded into a withdrawal is at most 1 % of it."
+  },
+  {
+    "id": "exchange-amount-time-fee-ceiling-sats",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "    (gross / 100).min(100_000_000)\n",
+    "replace": "    (gross / 100).min(100_001_000)\n",
+    "expect_failing": [
+      "a_fee_inclusive_withdrawal_holds_or_stays_without_one_fitting_receipt"
+    ],
+    "rule": "The fee folded into a withdrawal is at most 100,000 sat."
+  },
+  {
+    "id": "exchange-amount-time-fee-marker",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "    raw.field(\"_kassiber_fee_included\").as_bool() == Some(true)\n",
+    "replace": "    true\n",
+    "expect_failing": [
+      "a_fee_inclusive_withdrawal_holds_or_stays_without_one_fitting_receipt"
+    ],
+    "rule": "Only a withdrawal marked fee-inclusive may leave a fee for the receipt."
+  },
+  {
+    "id": "exchange-amount-time-fee-books",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "            if edge.fee > 0 {\n",
+    "replace": "            if edge.fee < 0 {\n",
+    "expect_failing": [
+      "a_fee_inclusive_withdrawal_books_the_difference_as_its_fee"
+    ],
+    "rule": "The move of a fee-inclusive withdrawal claims its whole amount, so the difference books as its fee."
+  },
+  {
+    "id": "exchange-amount-time-split",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "            edges.push(Edge {\n                platform: p,\n                legs: members.iter().copied().zip(split).collect(),\n",
+    "replace": "            std::mem::drop(Edge {\n                platform: p,\n                legs: members.iter().copied().zip(split).collect(),\n",
+    "expect_failing": [
+      "a_withdrawal_split_across_two_wallets_books_both_legs",
+      "a_split_withdrawal_holds_with_two_fitting_transactions_and_stays_with_none"
+    ],
+    "rule": "A withdrawal without a txid paid in one transaction to several owned wallets is a candidate."
+  },
+  {
+    "id": "exchange-amount-time-split-total",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "            if all.iter().map(|o| o.amount_msat).sum::<i128>() != gross\n",
+    "replace": "            if false\n",
+    "expect_failing": [
+      "a_split_withdrawal_holds_with_two_fitting_transactions_and_stays_with_none"
+    ],
+    "rule": "A split payout's owned outputs add up to exactly the withdrawal."
+  },
+  {
+    "id": "exchange-amount-time-split-group",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "            if split {\n",
+    "replace": "            if false {\n",
+    "expect_failing": [
+      "a_withdrawal_split_across_two_wallets_books_both_legs"
+    ],
+    "rule": "The legs of a split payout share one atomic group."
   }
 ]
