@@ -1,7 +1,7 @@
 //! Composed comparison seam through privacy, raw holds and dependency closure.
 //! Native HTLC production is composed before graph derivation and reconciliation.
 use super::{
-    amount_time, array, bark, channels, exchange,
+    amount_time, array, bark, channels, exchange, exchange_lightning,
     holds::{self, Ids},
     native, pairs, pipeline, privacy, reconciliation, recorded, samourai, Context,
 };
@@ -87,54 +87,77 @@ fn compose_impl(
             bark::promote(auto, context, snapshot, &native::dismissed(snapshot)?)?
         };
         exchange_proofs.extend(bark_proofs);
-        // Platform rows without a usable txid, by exact amount and time,
-        // among the rows no rule above claims.
         let mut auto = auto;
-        let mut window = amount_time::Linked::default();
-        if amount_time::applies(snapshot) {
-            let mut taken: Ids = auto.iter().flat_map(holds::anchors).collect();
-            taken.extend(ids(&samourai["touched_ids"]));
-            taken.extend(channel_roles.keys().cloned());
-            taken.extend(array(&channel["pairs"]).iter().flat_map(holds::anchors));
-            taken.extend(
-                snapshot
-                    .loan_legs
-                    .iter()
-                    .filter_map(|leg| leg.get("transaction_id"))
-                    .filter(|id| !id.is_null() && codec::truth(id))
-                    .map(codec::pystr),
-            );
-            window = amount_time::link(context, snapshot, &native::dismissed(snapshot)?, &taken)?;
-            auto.append(&mut window.pairs);
-            exchange_proofs.append(&mut window.proofs);
-        }
-        let exchange_ids: Ids = exchange_proofs
-            .keys()
-            .flat_map(|(a, b)| [a.clone(), b.clone()])
-            .collect();
-        let mut occupied = context.excluded.clone();
-        occupied.extend(ids(&samourai["touched_ids"]));
-        occupied.extend(channel_roles.keys().cloned());
-        occupied.extend(recorded::resolved_ids(&auto, context, true));
-        occupied.extend(exchange_ids.iter().cloned());
-        occupied.extend(window.held.iter().cloned());
-        occupied.extend(array(&channel["pairs"]).iter().flat_map(holds::anchors));
-        occupied.extend(
+        let loan_ids = || {
             snapshot
                 .loan_legs
                 .iter()
                 .filter_map(|leg| leg.get("transaction_id"))
                 .filter(|&id| codec::truth(id))
-                .map(codec::pystr),
-        );
+                .map(codec::pystr)
+        };
+        // Rows another rule pairs, holds or covers; the exchange rules below
+        // take none of them.
+        let platforms = amount_time::applies(snapshot);
+        let mut taken: Ids = Ids::new();
+        if platforms {
+            taken.extend(auto.iter().flat_map(holds::anchors));
+            taken.extend(ids(&samourai["touched_ids"]));
+            taken.extend(channel_roles.keys().cloned());
+            taken.extend(array(&channel["pairs"]).iter().flat_map(holds::anchors));
+            taken.extend(loan_ids());
+        }
+        // A platform's Lightning payout or deposit and the owner's Lightning
+        // wallet naming one settled payment hash.
+        let mut lightning = exchange_lightning::Linked::default();
+        if platforms && has_hashes {
+            lightning =
+                exchange_lightning::link(context, snapshot, &native::dismissed(snapshot)?, &taken)?;
+            taken.extend(lightning.linked.iter().cloned());
+            taken.extend(lightning.held.iter().cloned());
+            auto.append(&mut lightning.pairs);
+        }
+        let mut exchange_ids: Ids = exchange_proofs
+            .keys()
+            .flat_map(|(a, b)| [a.clone(), b.clone()])
+            .collect();
+        exchange_ids.extend(lightning.linked.iter().cloned());
+        // Native HTLC proofs bind a payment hash to both legs; they reserve
+        // their rows before an amount-and-time match could take one.
+        let mut occupied = context.excluded.clone();
+        occupied.extend(ids(&samourai["touched_ids"]));
+        occupied.extend(channel_roles.keys().cloned());
+        occupied.extend(recorded::resolved_ids(&auto, context, true));
+        occupied.extend(exchange_ids.iter().cloned());
+        occupied.extend(lightning.held.iter().cloned());
+        occupied.extend(array(&channel["pairs"]).iter().flat_map(holds::anchors));
+        occupied.extend(loan_ids());
         let native = native::compute(snapshot, context, &occupied)?;
-        let native_trace = diagnostics.then(|| json!({"occupied_ids":occupied,"pairs":native.pairs,"proofs":native.proof_values,"quarantines":native.quarantines}));
         let native_ids: Ids = native
             .proofs
             .keys()
             .flat_map(|(a, b)| [a.clone(), b.clone()])
             .collect();
         let native_blocked = blocked(&native.quarantines);
+        // Platform rows without a usable txid, by exact amount and time,
+        // among the rows no rule above claims.
+        let mut window = amount_time::Linked::default();
+        if platforms {
+            taken.extend(native_ids.iter().cloned());
+            taken.extend(native_blocked.iter().cloned());
+            window = amount_time::link(context, snapshot, &native::dismissed(snapshot)?, &taken)?;
+            auto.append(&mut window.pairs);
+            exchange_ids.extend(
+                window
+                    .proofs
+                    .keys()
+                    .flat_map(|(a, b)| [a.clone(), b.clone()]),
+            );
+            exchange_proofs.append(&mut window.proofs);
+        }
+        window.held.extend(lightning.held);
+        window.quarantines.append(&mut lightning.quarantines);
+        let native_trace = diagnostics.then(|| json!({"occupied_ids":occupied,"pairs":native.pairs,"proofs":native.proof_values,"quarantines":native.quarantines}));
         let mut reserved = native_ids.clone();
         reserved.extend(native_blocked.iter().cloned());
         reserved.extend(exchange_ids.iter().cloned());

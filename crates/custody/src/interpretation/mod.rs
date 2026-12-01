@@ -7,6 +7,7 @@ mod chronology;
 mod claims;
 mod consolidation;
 mod exchange;
+mod exchange_lightning;
 mod fanout;
 mod fifo;
 mod holds;

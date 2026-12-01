@@ -388,6 +388,8 @@ const PAYMENT_HASH_SOURCES: &[&str] = &[
     "generic_ledger",
     "importer",
     "importer_backfill",
+    "btcpay",
+    "btcpay_bark",
 ];
 const ACCOUNT_CODES: &[&str] = &["treasury"];
 const FEE_ATTRIBUTIONS: &[&str] = &[
@@ -1228,6 +1230,8 @@ pub const ENGINE_CONSTANTS: &[(&str, &[&str], &[&str], &str)] = &[
         "custody/src/interpretation/recorded.rs"),
     ("transactions", &["payment_hash_source"], &["chain_script_unique_outpoint", "chain_script", "boltz", "boltz-regtest", "bullbitcoin", "generic_ledger", "importer", "importer_backfill"],
         "custody/src/interpretation/matcher.rs"),
+    ("transactions", &["payment_hash_source"], &["importer", "generic_ledger", "importer_backfill", "btcpay", "btcpay_bark"],
+        "custody/src/interpretation/exchange_lightning.rs"),
     ("transactions", &["kind"], &["lnd_invoice", "lnd_pay", "cln_invoice", "cln_pay", "ln_invoice", "ln_pay"],
         "custody/src/interpretation/recorded.rs"),
     ("transactions", &["kind"], &["samourai_deposit", "samourai_tx0", "samourai_premix", "samourai_postmix", "samourai_badbank", "whirlpool_tx0", "whirlpool_mix", "premix", "postmix", "badbank", "coinjoin"],

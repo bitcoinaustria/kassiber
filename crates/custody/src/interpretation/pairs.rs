@@ -3,7 +3,7 @@
 use super::{
     amount_time, anchor, bark,
     claims::{claim, principal, slice},
-    exchange, recorded, Context,
+    exchange, exchange_lightning, recorded, Context,
 };
 use crate::{
     codec::{self, text, truth},
@@ -351,6 +351,8 @@ pub(super) fn compile_with_scopes(
                 .is_some_and(|p| {
                     p.validates_for(exchange::ProofSource::AmountTime, pair, source, target)
                 });
+        let exact_lightning =
+            name == exchange_lightning::SOURCE && exchange_lightning::exact(pair, source, target);
         let exact_native = recorded::exact_native(source, target);
         let exact_recorded = recorded::exact_recorded(pair, source, target);
         let exact_fanout = name == "recorded_fanout" && fanout.contains(&text(&pair["group_id"]));
@@ -435,6 +437,7 @@ pub(super) fn compile_with_scopes(
             && !exact_exchange
             && !exact_bark
             && !exact_amount_time
+            && !exact_lightning
         {
             continue;
         }
@@ -511,7 +514,13 @@ pub(super) fn compile_with_scopes(
             continue;
         }
         let cross_rail = source["event_key"]["chain"] != target["event_key"]["chain"];
-        if cross_rail && text(&pair["policy"]) != "carrying-value" && !exact_transition {
+        // A platform row reads as Bitcoin, the owner's Lightning wallet as
+        // Lightning: one payment on one rail, booked at carrying value.
+        if cross_rail
+            && text(&pair["policy"]) != "carrying-value"
+            && !exact_transition
+            && !exact_lightning
+        {
             continue;
         }
         let fee = (requested.min(available_source) - amount).max(0);

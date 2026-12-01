@@ -2343,8 +2343,8 @@
   {
     "id": "J-pair-rail",
     "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "if cross_rail && text(&pair[\"policy\"]) != \"carrying-value\" && !exact_transition {",
-    "replace": "if false {",
+    "find": "        if cross_rail\n            && text(&pair[\"policy\"]) != \"carrying-value\"\n",
+    "replace": "        if false\n            && text(&pair[\"policy\"]) != \"carrying-value\"\n",
     "expect_failing": [
       "pair_cross_rail_unreviewed"
     ],

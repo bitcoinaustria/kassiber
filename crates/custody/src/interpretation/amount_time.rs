@@ -32,7 +32,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) const SOURCE: &str = "exchange_amount_time_unique";
 pub(super) const AMBIGUOUS: &str = "exchange_transfer_ambiguous";
 /// The hold of each candidate of an ambiguous platform row, naming it.
-const DEPENDENT: &str = "transfer_pair_dependency_blocked";
+pub(super) const DEPENDENT: &str = "transfer_pair_dependency_blocked";
 /// How long the chain side may come before the platform row (clock and time
 /// zone differences of imported files).
 pub(super) const BEFORE_SECONDS: i64 = 2 * 3600;
@@ -58,7 +58,7 @@ const PLATFORM_KINDS: [&str; 14] = [
 
 /// Row kinds of a movement in or out of the platform; a trade (`buy`,
 /// `sell`), fee, reward or any other kind never links.
-const MOVEMENT_KINDS: [&str; 11] = [
+pub(super) const MOVEMENT_KINDS: [&str; 11] = [
     "",
     "deposit",
     "receive",
@@ -72,14 +72,14 @@ const MOVEMENT_KINDS: [&str; 11] = [
     "withdrawal",
 ];
 
-fn platform_kind<R: Fields + ?Sized>(row: &R) -> bool {
+pub(super) fn platform_kind<R: Fields + ?Sized>(row: &R) -> bool {
     PLATFORM_KINDS.contains(&text(row.at("wallet_kind")).py_strip().py_lower().as_str())
 }
 
 /// Whether the owner decided anything about the row itself: a kind of
 /// their own (income, a gift), a taxability, Austrian regime or category,
 /// or an applied commercial document. An automatic link never overrides it.
-fn decided<R: Fields + ?Sized>(row: &R) -> bool {
+pub(super) fn decided<R: Fields + ?Sized>(row: &R) -> bool {
     !row.at("taxability_override").is_null()
         || [
             "kind_override",
