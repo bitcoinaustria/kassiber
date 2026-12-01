@@ -2647,7 +2647,7 @@
     "expect_failing": [
       "storage_encodings_and_markers_match_python"
     ],
-    "rule": "UUID hex retains each digest byte\u2019s high nibble."
+    "rule": "UUID hex retains each digest byte’s high nibble."
   },
   {
     "id": "JP-uuid-low-digit",
@@ -2657,7 +2657,7 @@
     "expect_failing": [
       "storage_encodings_and_markers_match_python"
     ],
-    "rule": "UUID hex retains each digest byte\u2019s low nibble."
+    "rule": "UUID hex retains each digest byte’s low nibble."
   },
   {
     "id": "JP-padding-shortcut-negative-limit",
@@ -5472,12 +5472,42 @@
   {
     "id": "exchange-amount-time-coinbase-email",
     "file": "crates/custody/src/interpretation/amount_time.rs",
-    "find": "                || [\"to\", \"from\"]\n",
-    "replace": "                || [\"none\"]\n",
+    "find": "                || crate::evidence::coinbase_internal(&kind, &raw)\n",
+    "replace": "",
     "expect_failing": [
       "off_chain_platform_movements_never_match"
     ],
-    "rule": "A Coinbase send to an email address never matches by amount."
+    "rule": "A Coinbase move inside Coinbase (to an email address, a user or an account, or off_blockchain) never matches by amount."
+  },
+  {
+    "id": "exchange-amount-time-coinbase-repair-status",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "        problems.push(\"status_not_completed\");\n",
+    "replace": "",
+    "expect_failing": [
+      "a_known_wrong_coinbase_movement_is_held_for_repair"
+    ],
+    "rule": "A Coinbase movement stored without a completed status is held for repair."
+  },
+  {
+    "id": "exchange-amount-time-coinbase-repair-fee",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "        problems.push(\"network_fee_included\");\n",
+    "replace": "",
+    "expect_failing": [
+      "a_known_wrong_coinbase_movement_is_held_for_repair"
+    ],
+    "rule": "A Coinbase send stored with its stated network fee inside its amount is held for repair."
+  },
+  {
+    "id": "exchange-amount-time-coinbase-repair-unmatched",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "            !linked.held.contains(&side.id)\n                && ",
+    "replace": "            ",
+    "expect_failing": [
+      "a_known_wrong_coinbase_movement_is_held_for_repair"
+    ],
+    "rule": "A Coinbase movement held for repair never links by amount and time."
   },
   {
     "id": "exchange-amount-time-payment-hash",

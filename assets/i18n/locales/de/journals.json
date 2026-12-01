@@ -515,6 +515,11 @@
         "title": "Mehrere deiner Transaktionen passen zu dieser Börsenbewegung",
         "why": "Der Börseneintrag nennt keine Transaktions-ID, und sein genauer Betrag und Zeitpunkt passen zu mehr als einer Verknüpfung mit Transaktionen in deinen Wallets (oder ein anderer Börseneintrag passt zur selben Transaktion). Kassiber rät nicht, welche es war; Steuerberichte warten, bis du wählst.",
         "provide": "Verknüpfe sie in den Abgleich-Werkzeugen mit der richtigen Transaktion. Passt keine, verwirf die Vorschläge."
+      },
+      "coinbaseMovementRepair": {
+        "title": "Diese Coinbase-Bewegung hat eine frühere Version falsch gespeichert",
+        "why": "Eine frühere Kassiber-Version hat diese Coinbase-Einzahlung oder -Auszahlung gespeichert, bevor Coinbase sie abgeschlossen hatte, oder eine Auszahlung mit der Netzwerkgebühr im Betrag. Kassiber bucht sie nicht; Steuerberichte warten, bis sie korrigiert ist.",
+        "provide": "Synchronisiere die Coinbase-Wallet erneut, um sie zu korrigieren. Hat Coinbase sie nie abgeschlossen, schließe diese Transaktion aus."
       }
     },
     "category": {

@@ -515,6 +515,11 @@
         "title": "Several of your transactions match this exchange transfer",
         "why": "The exchange row names no transaction id, and its exact amount and time fit more than one pairing with transactions in your wallets (or another exchange row fits the same transaction). Kassiber does not guess which one it was, so tax reports wait until you choose.",
         "provide": "Link it to the right transaction in the matching tools. If none of them is it, dismiss the suggestions."
+      },
+      "coinbaseMovementRepair": {
+        "title": "This Coinbase transfer was stored wrongly by an earlier version",
+        "why": "An earlier Kassiber version stored this Coinbase deposit or withdrawal before Coinbase had completed it, or stored a send with its network fee still inside the amount. Kassiber does not book it, so tax reports wait until it is corrected.",
+        "provide": "Sync the Coinbase wallet again to correct it. If Coinbase never completed it, exclude this transaction."
       }
     },
     "category": {

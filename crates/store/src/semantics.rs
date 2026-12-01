@@ -40,18 +40,26 @@ const COINBASE_NETWORK_SCOPE: &str = "coinbase-network-scope-v1";
 /// transaction from `network.hash` (`coinbase_on_chain`), and treats a move
 /// inside Coinbase as off chain (`coinbase_internal`). Earlier builds held
 /// every row keeping the object for its unscoped network and let a send to
-/// another Coinbase user match a chain receipt by amount and time.
+/// another Coinbase user match a chain receipt by amount and time. It also
+/// selects every active Coinbase deposit or withdrawal (any asset) whose
+/// stored `status` is not `completed` or that states a network fee: custody
+/// holds a row an earlier build stored unsettled or with its fee inside the
+/// amount (`coinbase_movement_repair_required`) until a re-sync or an
+/// exclusion, where those builds booked it.
 const COINBASE_NETWORK_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions t \
     JOIN wallets w ON w.id = t.wallet_id \
     WHERE t.profile_id = ?1 \
       AND t.excluded = 0 \
       AND lower(trim(coalesce(w.kind, ''))) = 'coinbase' \
-      AND upper(trim(coalesce(t.asset, ''))) = 'BTC' \
       AND json_valid(t.raw_json) \
       AND json_type(t.raw_json) = 'object' \
-      AND (json_type(t.raw_json, '$.network') = 'object' \
-        OR lower(trim(coalesce(json_extract(t.raw_json, '$.to.resource'), ''))) IN ('user', 'account', 'email') \
-        OR lower(trim(coalesce(json_extract(t.raw_json, '$.from.resource'), ''))) IN ('user', 'account', 'email')))";
+      AND ((upper(trim(coalesce(t.asset, ''))) = 'BTC' \
+          AND (json_type(t.raw_json, '$.network') = 'object' \
+            OR lower(trim(coalesce(json_extract(t.raw_json, '$.to.resource'), ''))) IN ('user', 'account', 'email') \
+            OR lower(trim(coalesce(json_extract(t.raw_json, '$.from.resource'), ''))) IN ('user', 'account', 'email'))) \
+        OR (lower(trim(coalesce(json_extract(t.raw_json, '$.type'), ''))) IN ('send', 'receive', 'exchange_deposit', 'exchange_withdrawal', 'pro_deposit', 'pro_withdrawal', 'prime_withdrawal') \
+          AND (lower(trim(coalesce(json_extract(t.raw_json, '$.status'), ''))) != 'completed' \
+            OR json_type(t.raw_json, '$.network.transaction_fee') = 'object'))))";
 /// Custodial platform kinds whose rows custody links by amount and time
 /// (`kassiber_custody` `amount_time::PLATFORM_KINDS`).
 macro_rules! platform_kinds {
@@ -658,7 +666,7 @@ const COINBASE_NETWORK: OneTime = OneTime {
     name: COINBASE_NETWORK_SCOPE,
     requires: None,
     row_sql: COINBASE_NETWORK_ROW_SQL,
-    explanation: "Marks previously processed books with active Coinbase BTC rows keeping Coinbase's network object or naming a Coinbase user, account or email stale so journals rebuild with their mainnet scope: exact sends and receives naming their chain hash can become transfers, inexact ones holds, and moves inside Coinbase never match a chain transaction.",
+    explanation: "Marks previously processed books with active Coinbase BTC rows keeping Coinbase's network object or naming a Coinbase user, account or email, or Coinbase movements stored unsettled or with a stated network fee, stale so journals rebuild with their mainnet scope: exact sends and receives naming their chain hash can become transfers, inexact ones holds, moves inside Coinbase never match a chain transaction, and a movement stored unsettled or with its fee inside its amount is held until a re-sync or an exclusion.",
     current_explanation: "Recorded after rebuilding journals with the Coinbase network scope.",
 };
 

@@ -31,6 +31,20 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const SOURCE: &str = "exchange_amount_time_unique";
 pub(super) const AMBIGUOUS: &str = "exchange_transfer_ambiguous";
+/// A Coinbase deposit or withdrawal an earlier build stored wrongly
+/// (`coinbase_repair`): held until a re-sync corrects it or the owner
+/// excludes it.
+pub(super) const REPAIR: &str = "coinbase_movement_repair_required";
+/// Coinbase's deposit and withdrawal types (the importer's movements).
+const COINBASE_MOVEMENTS: [&str; 7] = [
+    "send",
+    "receive",
+    "exchange_deposit",
+    "exchange_withdrawal",
+    "pro_deposit",
+    "pro_withdrawal",
+    "prime_withdrawal",
+];
 /// The hold of each candidate of an ambiguous platform row, naming it.
 const DEPENDENT: &str = "transfer_pair_dependency_blocked";
 /// How long the chain side may come before the platform row (clock and time
@@ -160,6 +174,36 @@ fn off_chain<R: Fields + ?Sized>(row: &R) -> bool {
     }
 }
 
+/// Why a stored Coinbase deposit or withdrawal is known to be wrong:
+/// Coinbase had not completed it when an earlier build stored it (its
+/// stored `status` is not `completed`, or it has none), or it is a send
+/// whose stored amount still includes the `network.transaction_fee` an
+/// earlier build did not book apart (a nonzero stated fee, no stored fee).
+/// Such a row never links and never books until the owner re-syncs or
+/// excludes it.
+fn coinbase_repair<R: Fields + ?Sized>(row: &R) -> Vec<&'static str> {
+    let lower = |value: &Value| text(value).py_strip().py_lower();
+    if lower(row.at("wallet_kind")) != "coinbase" {
+        return Vec::new();
+    }
+    let raw = graph::transfer_object_ref(row.at("raw_json"));
+    if !COINBASE_MOVEMENTS.contains(&lower(&raw.field("type")).as_str()) {
+        return Vec::new();
+    }
+    let mut problems = Vec::new();
+    if lower(&raw.field("status")) != "completed" {
+        problems.push("status_not_completed");
+    }
+    let fee = &raw.field("network")["transaction_fee"]["amount"];
+    if lower(row.at("direction")) == "outbound"
+        && text(fee).chars().any(|c| ('1'..='9').contains(&c))
+        && !truth(row.at("fee"))
+    {
+        problems.push("network_fee_included");
+    }
+    problems
+}
+
 fn bitcoin(observation: &Value) -> bool {
     observation["asset"] == "BTC" && observation["event_key"]["chain"] == "bitcoin"
 }
@@ -267,6 +311,23 @@ pub(super) fn link(
         let id = anchor(row);
         (!id.is_empty() && !taken.contains(&id) && !context.excluded.contains(&id)).then_some(id)
     };
+    let mut linked = Linked::default();
+    for row in rows {
+        let problems = coinbase_repair(row);
+        let Some(id) = free(row).filter(|_| !problems.is_empty()) else {
+            continue;
+        };
+        linked.quarantines.push(pairs::quarantine(
+            &row.json(),
+            &id,
+            REPAIR,
+            &json!({
+                "problems": problems,
+                "required_for": "coinbase_resync_or_exclude",
+            }),
+        )?);
+        linked.held.insert(id);
+    }
     let platform: Vec<Side> = rows
         .iter()
         .filter(|row| platform_kind(*row))
@@ -277,7 +338,8 @@ pub(super) fn link(
             })
         })
         .filter(|side| {
-            !invalid_transfer_identity(side.row)
+            !linked.held.contains(&side.id)
+                && !invalid_transfer_identity(side.row)
                 && !decided(side.row)
                 && !names_txid(side.row)
                 && !off_chain(side.row)
@@ -288,7 +350,7 @@ pub(super) fn link(
         })
         .collect();
     if platform.is_empty() {
-        return Ok(Linked::default());
+        return Ok(linked);
     }
     let amounts: BTreeSet<(bool, i128)> = platform
         .iter()
@@ -395,7 +457,6 @@ pub(super) fn link(
         edges.retain(|edge| !replaced.contains(&observed[edge.observed].id));
         (platform_degree, observed_degree) = degrees(&edges);
     }
-    let mut linked = Linked::default();
     let mut candidates: BTreeMap<usize, BTreeSet<&str>> = BTreeMap::new();
     let mut roots: BTreeMap<usize, BTreeSet<&str>> = BTreeMap::new();
     for edge in edges {
