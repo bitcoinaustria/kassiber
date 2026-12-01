@@ -1,7 +1,7 @@
 //! Composed comparison seam through privacy, raw holds and dependency closure.
 //! Native HTLC production is composed before graph derivation and reconciliation.
 use super::{
-    amount_time, array, bark, channels, exchange,
+    amount_time, array, bark, channels, counterpart, exchange,
     holds::{self, Ids},
     native, pairs, pipeline, privacy, reconciliation, recorded, samourai, Context,
 };
@@ -107,6 +107,23 @@ fn compose_impl(
             window = amount_time::link(context, snapshot, &native::dismissed(snapshot)?, &taken)?;
             auto.append(&mut window.pairs);
             exchange_proofs.append(&mut window.proofs);
+            // Recorded counterparts (a file-imported own-wallet row naming
+            // its txid, another platform's row), among the rows the
+            // observer-backed rules above left free.
+            if counterpart::applies(snapshot) {
+                taken.extend(window.held.iter().cloned());
+                let mut recorded = counterpart::link(
+                    context,
+                    snapshot,
+                    &native::dismissed(snapshot)?,
+                    &mut auto,
+                    &taken,
+                )?;
+                auto.append(&mut recorded.pairs);
+                exchange_proofs.append(&mut recorded.proofs);
+                window.quarantines.append(&mut recorded.quarantines);
+                window.held.append(&mut recorded.held);
+            }
         }
         let exchange_ids: Ids = exchange_proofs
             .keys()

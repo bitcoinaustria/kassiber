@@ -5721,5 +5721,106 @@
       "a_withdrawal_split_across_two_wallets_books_both_legs"
     ],
     "rule": "The legs of a split payout share one atomic group."
+  },
+  {
+    "id": "exchange-recorded-principal",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "        && principal(source) == principal(target)\n        && (same_event || window)",
+    "replace": "        && (same_event || window)",
+    "expect_failing": [
+      "a_file_row_without_a_txid_or_exact_amount_never_counts"
+    ],
+    "rule": "A recorded counterpart carries exactly the platform row's principal."
+  },
+  {
+    "id": "exchange-recorded-platform-side",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "    (from == Side::Platform || to == Side::Platform)\n",
+    "replace": "    true\n",
+    "expect_failing": [
+      "a_file_row_without_a_txid_or_exact_amount_never_counts"
+    ],
+    "rule": "A recorded move has a platform row on one side; two file rows naming one txid are no exchange move."
+  },
+  {
+    "id": "exchange-recorded-provenance",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "    (observation[\"observation_authority_reason\"] == \"provenance_missing\"\n",
+    "replace": "    (true\n",
+    "expect_failing": [
+      "a_file_row_without_a_txid_or_exact_amount_never_counts"
+    ],
+    "rule": "Only a row that never had observer provenance is a file record; a stale observation is not."
+  },
+  {
+    "id": "exchange-recorded-credited-fee",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "        return (!credited_fee\n",
+    "replace": "        return (true\n",
+    "expect_failing": [
+      "two_exchange_deposits_hold_and_one_account_never_links_itself"
+    ],
+    "rule": "A platform deposit with a fee of its own is no recorded counterpart."
+  },
+  {
+    "id": "exchange-recorded-window",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "                || !amount_time::paired(source, target, day(out.row, incoming.row))\n",
+    "replace": "",
+    "expect_failing": [
+      "a_file_row_without_a_txid_or_exact_amount_never_counts"
+    ],
+    "rule": "A recorded counterpart without a shared txid falls within the amount-and-time window."
+  },
+  {
+    "id": "exchange-recorded-dismissal",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "            if dismissed.contains(&(out.id.clone(), incoming.id.clone()))\n                || !amount_time",
+    "replace": "            if false\n                || !amount_time",
+    "expect_failing": [
+      "a_dismissal_undoes_the_recorded_move"
+    ],
+    "rule": "A dismissed recorded move is not re-created."
+  },
+  {
+    "id": "exchange-recorded-unique",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "        if degree[a] != 1 || degree[b] != 1 {",
+    "replace": "        if false {",
+    "expect_failing": [
+      "two_file_candidates_hold_the_withdrawal",
+      "two_exchange_deposits_hold_and_one_account_never_links_itself"
+    ],
+    "rule": "A recorded move books only when both sides have exactly one candidate; several hold."
+  },
+  {
+    "id": "exchange-recorded-txid-group-hold",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "        if directions.len() != 2\n",
+    "replace": "        if true\n",
+    "expect_failing": [
+      "two_file_candidates_hold_the_withdrawal"
+    ],
+    "rule": "Two file rows naming one platform row's txid hold it."
+  },
+  {
+    "id": "exchange-recorded-after-observers",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "    taken.extend(auto.iter().flat_map(super::holds::anchors));\n",
+    "replace": "",
+    "expect_failing": [
+      "an_observed_counterpart_is_never_displaced"
+    ],
+    "rule": "An observer-backed link is never displaced by a recorded counterpart."
+  },
+  {
+    "id": "exchange-recorded-compiled",
+    "file": "crates/custody/src/interpretation/pairs.rs",
+    "find": "            && !exact_amount_time\n            && !exact_counterpart\n",
+    "replace": "            && !exact_amount_time\n",
+    "expect_failing": [
+      "a_file_receipt_naming_its_txid_is_the_withdrawal_s_counterpart"
+    ],
+    "rule": "Only a revalidated recorded proof books the recorded move."
   }
 ]

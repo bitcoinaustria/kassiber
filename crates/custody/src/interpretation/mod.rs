@@ -6,6 +6,7 @@ pub(crate) mod channels;
 mod chronology;
 mod claims;
 mod consolidation;
+mod counterpart;
 mod destination;
 mod exchange;
 mod fanout;
