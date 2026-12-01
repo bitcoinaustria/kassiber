@@ -1198,6 +1198,15 @@ pub const SCENES: &[crate::app::Scene] = &[
         }
         prime(a);
     }),
+    ("settings-page-backend-parallel-select", |a| {
+        open_scene(a, BITCOIN);
+        let list = model::backends(a.read("ui.backends.settings.list"), None);
+        if let Some(b) = list.into_iter().find(|b| b.id == "bitcoin-mempool-regtest") {
+            backend::open_edit(a, &b);
+        }
+        prime(a);
+        a.settings.select = Some("set-be-parallel".into());
+    }),
     ("settings-page-backend-privacy", |a| {
         open_scene(a, PRIVACY);
         let list = model::backends(a.read("ui.backends.settings.list"), None);
