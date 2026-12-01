@@ -2239,10 +2239,13 @@ counted in `skipped.unsettled_movements`), keyed `coinbase:<id>`, with a
 send's `network.transaction_fee` booked apart from what was sent.
 Unsupported row types raise validation errors rather than guessing.
 A row's `network` is an object (`name`, `hash`, `status`, and fee fields),
-not a network declaration, so the book-network check ignores it for
-Coinbase wallets; custody scopes a row whose object names `bitcoin` to
-mainnet and reads its chain transaction from `network.hash`
+not a network declaration: on a BTC row one naming `bitcoin` is mainnet
+evidence for the book-network check (a testnet book refuses it) and for
+custody, which reads its chain transaction from `network.hash`; any other
+object declares nothing and stays unscoped
 ([Coinbase custody scope](../exchanges/coinbase.md#custody-scope)).
+Movements without a status, or with a null one, are left out like pending
+ones.
 
 Other crypto assets follow the wallet's `asset_scope`
 ([plan 24](../plan/24-crypto-assets.md)) as a filter

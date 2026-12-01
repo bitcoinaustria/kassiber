@@ -331,6 +331,10 @@ hours after, and that row matches no other platform row
 (`exchange_amount_time_unique`); several candidates hold the row as
 `exchange_transfer_ambiguous`, and each candidate as a dependent hold, until
 the owner picks one, and none leaves the presumed disposal ([exchange movements without a txid](custody-resolution.md#exchange-movements-without-a-txid)).
+A Coinbase deposit or withdrawal an earlier build stored though Coinbase had
+not completed it, or as a send with its network fee inside its amount, is
+held as `coinbase_movement_repair_required` until a re-sync corrects it or
+the owner excludes it ([Coinbase](../exchanges/coinbase.md#custody-scope)).
 When the ownership graph proves a move but the journal declines to guess a
 destination or split, `transfers suggest` surfaces an `ownership_graph` card
 in the transfer tab instead of leaving the proof quarantine-only. It is exact

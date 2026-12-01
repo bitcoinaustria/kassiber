@@ -2236,9 +2236,12 @@ See [tax countries](docs/reference/tax-countries.md) and
   the desktop key guide. See [Coinbase](docs/exchanges/coinbase.md).
 - [ ] Coinbase follow-ups (2026-12-01, [Coinbase](docs/exchanges/coinbase.md#known-gaps)):
   admit Coinbase to the exact txid rule's platform kinds; check the status
-  of buys, sells and converts as well as movements; let a re-sync name the
-  stored movements Coinbase now reports as never completed (earlier builds
-  booked them), so the user can exclude them.
+  of buys, sells and converts as well as movements; share one predicate for
+  "inside Coinbase" between the importer and custody (both read
+  `off_blockchain` and the user/account/email counterparty today, review
+  R1-STD-07); index the re-sync's stored-id lookup (`json_extract(raw_json,
+  '$.id')` per movement scans the wallet's rows; benchmark a large wallet,
+  R1-BUG-03).
 - [ ] Price provider-reported crypto-to-crypto swaps without a Bitcoin leg.
   Bitpanda, Kraken, CoinTracking and Blockpit state no fiat value for a swap;
   a swap with a Bitcoin leg is now valued from the cached BTC rate
