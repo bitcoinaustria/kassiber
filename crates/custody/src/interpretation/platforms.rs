@@ -61,6 +61,31 @@ pub const MOVEMENT_KINDS: [&str; 11] = [
 /// a counterparty label on a row never binds.
 pub const BINDABLE: [&str; 3] = ["blockpit", "cointracking", "custom"];
 
+/// The values of every key of `raw` that River's importer would read as the
+/// column `name` (lowercase): it strips keys and compares them casefolded
+/// (`file_import::river::column`), so `Method`, `method` and `METHOD` are one
+/// column. All spellings are returned; a row rarely carries two.
+pub(super) fn river_columns<'a>(raw: &'a Value, name: &str) -> Vec<&'a Value> {
+    let fold = |key: &str| {
+        key.py_strip()
+            .py_lower()
+            .replace('ſ', "s")
+            .replace('ß', "ss")
+            .replace('ﬀ', "ff")
+            .replace('ﬁ', "fi")
+            .replace('ﬂ', "fl")
+            .replace('ﬃ', "ffi")
+            .replace('ﬄ', "ffl")
+            .replace(['ﬅ', 'ﬆ'], "st")
+    };
+    raw.as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(key, _)| fold(key) == name)
+        .map(|(_, value)| value)
+        .collect()
+}
+
 /// Whether a stored `wallet_kind` names a custodial platform.
 fn platform(wallet_kind: &Value) -> bool {
     KINDS.contains(&text(wallet_kind).py_strip().py_lower().as_str())

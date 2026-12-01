@@ -28,34 +28,96 @@ pub(super) enum Named {
 /// Provider columns that name a BTC movement's address when their value is
 /// a Bitcoin address (anything else in them, a Lightning invoice or a
 /// label, is ignored): `(wallet kind, withdrawal fields, deposit fields)`.
-const PROVIDER_FIELDS: [(&str, &[&str], &[&str]); 5] = [
+const PROVIDER_FIELDS: [(&str, &[&str], &[&str]); 4] = [
     ("binance", &["address"], &["address"]),
     ("bitvavo", &["address"], &["address"]),
     ("bitcoinde", &["BTC-Adresse"], &["BTC-Adresse"]),
     ("strike", &["Destination"], &[]),
-    ("river", &["Destination"], &["Source"]),
 ];
 
-fn network(name: &str) -> Option<Network> {
-    Some(match name {
-        "main" => Network::Bitcoin,
-        "test" => Network::Testnet,
-        "signet" => Network::Signet,
-        "regtest" => Network::Regtest,
-        _ => return None,
-    })
+/// The book networks an address can belong to, by `event_key.network`.
+const NETWORKS: [(&str, Network); 4] = [
+    ("main", Network::Bitcoin),
+    ("test", Network::Testnet),
+    ("signet", Network::Signet),
+    ("regtest", Network::Regtest),
+];
+
+/// How a replay bundle spells a named address
+/// (docs/reference/replay-bundle.md): the networks it is valid for and its
+/// output script, pseudonymized like every other script of the bundle, so
+/// the veto decides exactly as on the book. Importers never write it.
+pub const SCRIPT_REFERENCE: &str = "kassiber-script:";
+
+/// A named value read as an address.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Resolved {
+    /// The book networks it is valid for (`main`, `test`, `signet`,
+    /// `regtest`).
+    pub networks: Vec<&'static str>,
+    /// Its output script, lowercase hex.
+    pub script: String,
 }
 
-/// The address in `value`: stripped, without a `bitcoin:` URI scheme or
-/// query.
-fn parse(value: &str) -> Option<Address<NetworkUnchecked>> {
+/// `value` as an address: stripped, without a `bitcoin:` URI scheme or
+/// query, or in the replay bundle's `kassiber-script:` spelling. `None`
+/// when it is neither.
+pub fn resolve(value: &str) -> Option<Resolved> {
     let value = value.py_strip();
+    if let Some(rest) = value.strip_prefix(SCRIPT_REFERENCE) {
+        let (networks, script) = rest.split_once(':')?;
+        let networks = networks
+            .split('+')
+            .map(|name| {
+                NETWORKS
+                    .iter()
+                    .find(|(known, _)| *known == name)
+                    .map(|(n, _)| *n)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let hex = !script.is_empty()
+            && script.len().is_multiple_of(2)
+            && script.bytes().all(|b| b.is_ascii_hexdigit());
+        return hex.then(|| Resolved {
+            networks,
+            script: script.to_ascii_lowercase(),
+        });
+    }
     let value = match value.get(..8) {
         Some(scheme) if scheme.eq_ignore_ascii_case("bitcoin:") => &value[8..],
         _ => value,
     };
     let value = value.split('?').next().unwrap_or_default();
-    Address::from_str(value).ok()
+    let address: Address<NetworkUnchecked> = Address::from_str(value).ok()?;
+    let networks: Vec<&'static str> = NETWORKS
+        .iter()
+        .filter(|(_, network)| address.is_valid_for_network(*network))
+        .map(|(name, _)| *name)
+        .collect();
+    let script = address.assume_checked().script_pubkey().to_hex_string();
+    (!networks.is_empty()).then_some(Resolved { networks, script })
+}
+
+/// The replay bundle's spelling of a resolved address whose script is
+/// `script` (already pseudonymized).
+pub fn reference(networks: &[&str], script: &str) -> String {
+    format!("{SCRIPT_REFERENCE}{}:{script}", networks.join("+"))
+}
+
+/// Whether `value` is a Lightning invoice, LNURL or `lightning:` URI.
+pub fn invoice(value: &str) -> bool {
+    let value = value.py_strip().py_lower();
+    [
+        "lnbc",
+        "lntb",
+        "lnbcrt",
+        "lntbs",
+        "lnsb",
+        "lnurl",
+        "lightning:",
+    ]
+    .iter()
+    .any(|prefix| value.starts_with(prefix))
 }
 
 /// The address the platform row names, held to the book's `network` (the
@@ -82,25 +144,33 @@ pub(super) fn named<R: Fields + ?Sized>(row: &R, network_name: &str, withdrawal:
             }
         }
     }
+    // River's importer reads its columns in any case (`destination`).
+    if kind == "river" {
+        let column = if withdrawal { "destination" } else { "source" };
+        for value in super::platforms::river_columns(&raw, column) {
+            if let Some(value) = value.as_str() {
+                given.push((value.to_owned(), false));
+            }
+        }
+    }
     if kind == "coinbase" {
         let side = if withdrawal { "to" } else { "from" };
         if let Some(value) = raw.field(side)["address"].as_str() {
             given.push((value.to_owned(), false));
         }
     }
-    let network = network(network_name);
     let mut script: Option<String> = None;
     for (value, required) in given {
-        let Some(address) = parse(&value) else {
+        let Some(resolved) = resolve(&value) else {
             if required {
                 return Named::Contradiction;
             }
             continue;
         };
-        let Some(checked) = network.and_then(|n| address.require_network(n).ok()) else {
+        if !resolved.networks.contains(&network_name) {
             return Named::Contradiction;
-        };
-        let found = checked.script_pubkey().to_hex_string();
+        }
+        let found = resolved.script;
         match &script {
             Some(seen) if *seen != found => return Named::Contradiction,
             _ => script = Some(found),
@@ -162,6 +232,20 @@ mod tests {
         let river = row("river", json!({"Destination": MAIN}));
         assert_eq!(named(&river, "main", true), script);
         assert_eq!(named(&river, "main", false), Named::Nothing);
+        // In any case its importer accepts.
+        let river = row("river", json!({"destination": MAIN}));
+        assert_eq!(named(&river, "main", true), script);
+        let river = row("river", json!({" SOURCE ": MAIN}));
+        assert_eq!(named(&river, "main", false), script);
+        // A replay bundle's spelling decides alike.
+        let resolved = resolve(MAIN).unwrap();
+        assert_eq!(resolved.networks, vec!["main"]);
+        let bundle = row(
+            "kraken",
+            json!({MARKER: reference(&resolved.networks, MAIN_SCRIPT)}),
+        );
+        assert_eq!(named(&bundle, "main", true), script);
+        assert_eq!(named(&bundle, "regtest", true), Named::Contradiction);
         let coinbase = row("coinbase", json!({"to": {"address": MAIN}}));
         assert_eq!(named(&coinbase, "main", true), script);
         // Agreeing fields are one address.

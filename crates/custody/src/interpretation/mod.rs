@@ -7,7 +7,7 @@ mod chronology;
 mod claims;
 mod consolidation;
 mod counterpart;
-mod destination;
+pub mod destination;
 mod exchange;
 mod fanout;
 mod fifo;
