@@ -523,13 +523,6 @@
     "importRootOpening": "Kassiber is still opening the selected local books folder.",
     "passphraseRequiredError": "Enter your passphrase.",
     "touchIdNotFound": "No passphrase is saved for Touch ID. Unlock once with the passphrase to save it again.",
-    "title": "Unlock your books",
-    "sessionTitle": "Your books are locked",
-    "lead": {
-      "encrypted": "Enter the passphrase to decrypt them on this device.",
-      "daemon-auth": "Enter the passphrase again to show them.",
-      "session": "Nothing from your books shows while Kassiber is locked."
-    },
     "passphrase": "Passphrase",
     "touchIdUnavailableReason": "Touch ID unlock is unavailable: {{reason}}",
     "touchIdUnavailable": "Touch ID unlock is not available right now.",
@@ -538,7 +531,6 @@
     "useTouchIdNextTime": "Use Touch ID next time",
     "useTouchIdNextTimeBody": "Saves your passphrase in the macOS Keychain for this app, readable only after Touch ID. The CLI's saved unlock is separate.",
     "waitingForTouchId": "Waiting for Touch ID…",
-    "touchIdLead": "Confirm with Touch ID in the macOS prompt.",
     "unlockWithTouchId": "Unlock with Touch ID",
     "unlocking": "Unlocking…",
     "unlock": "Unlock",

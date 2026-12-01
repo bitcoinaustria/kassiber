@@ -495,14 +495,6 @@ pub fn is_book_refresh_event(env: &Value) -> bool {
     }
 }
 
-/// Why the lock screen is up (`LockReason`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LockReason {
-    Encrypted,
-    DaemonAuth,
-    Session,
-}
-
 /// The lock screen's words for a refused unlock (`unlockFailureKey` + `formatDaemonEnvelopeError`).
 pub fn unlock_failure(r: &Reply) -> String {
     match r.error_detail["code"].as_str() {
@@ -1262,17 +1254,7 @@ impl App {
 
     // ---- Lock ----
 
-    /// The lock screen's reason and whether it asks for a passphrase (`lockScreenConfig`).
-    pub fn lock_reason(&self) -> LockReason {
-        if self.daemon_auth_required {
-            LockReason::DaemonAuth
-        } else if self.encrypted {
-            LockReason::Encrypted
-        } else {
-            LockReason::Session
-        }
-    }
-
+    /// Whether the lock screen asks for a passphrase (`lockScreenConfig`).
     pub fn passphrase_required(&self) -> bool {
         self.encrypted || self.daemon_auth_required
     }
