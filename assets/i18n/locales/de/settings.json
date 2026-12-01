@@ -866,7 +866,6 @@
     "endpointTypeHint": "Was dein Server spricht: eine Explorer API (Esplora) über HTTP oder Electrum / Fulcrum über TCP/SSL.",
     "displayNameLabel": "Anzeigename",
     "displayNamePlaceholder": "Mein Heim-Node",
-    "displayNameStableHint": "ID: {{id}}",
     "hostLabel": "Host",
     "hostPlaceholderLiquid": "liquid-electrum.example oder abc…onion",
     "hostPlaceholderBitcoin": "index.bitcoin-austria.at oder abc…onion",
@@ -884,9 +883,9 @@
     "infraOwnerHint": "Ändert nur, wie die Privatsphäre-Übersicht es kennzeichnet.",
     "infraOwnerMine": "Ich",
     "infraOwnerThirdParty": "Jemand anderes",
-    "syncGroupTitle": "Sync",
+    "optionsTitle": "Optionen",
     "parallelWalletsLabel": "Wallets gleichzeitig",
-    "parallelWalletsHint": "Wie viele Wallets ein Sync gleichzeitig von diesem Server lädt. Automatisch: 1 bei einem öffentlichen Electrum-Server, 2 bei einem öffentlichen Esplora-Server, 6 bei deinem eigenen Node. Erhöhe den Wert nur für deinen eigenen Server oder wenn der Betreiber es erlaubt.",
+    "parallelWalletsHint": "Automatisch: 1 bei öffentlichem Electrum, 2 bei öffentlichem Esplora, 6 beim eigenen Node.",
     "parallelWalletsAuto": "Automatisch",
     "corelnAccessLabel": "Core-Lightning-Zugriff",
     "corelnAccessHint": "Kassiber ruft lightning-cli auf diesem Rechner auf. Gib das Lightning-Verzeichnis oder die RPC-Datei des Nodes an, oder einen lightning-cli-Wrapper, den du kontrollierst (etwa für einen Container).",
@@ -954,19 +953,16 @@
     "bitcoin": {
       "heading": "Backends",
       "add": "Bitcoin-Backend hinzufügen",
-      "blurb": "Deine Bitcoin-Wallets synchronisieren von diesen Servern. Silent-Payments-Wallets brauchen ein Backend, das als unterstützend markiert ist.",
       "empty": "Keine Bitcoin-Backends. Füge eines hinzu, damit deine Wallets synchronisieren können."
     },
     "lightning": {
       "heading": "Nodes",
       "add": "Lightning-Node hinzufügen",
-      "blurb": "Lesezugriff auf deinen LND- oder Core-Lightning-Node für Kanalbuchhaltung und Berichte.",
       "empty": "Keine Lightning-Nodes. Füge LND oder Core Lightning mit Lesezugriff hinzu."
     },
     "liquid": {
       "heading": "Backends",
       "add": "Liquid-Backend hinzufügen",
-      "blurb": "Deine Liquid-Wallets (L-BTC) synchronisieren von diesen Servern.",
       "empty": "Keine Liquid-Backends. Füge eines hinzu, damit deine L-BTC-Wallets synchronisieren können."
     },
     "readOnly": "Identitätsdaten des Nodes (Operator-Pubkey, Channel-Points, Peer-Aliase und Short Channel IDs) bleiben auf diesem Gerät.",
