@@ -418,7 +418,7 @@
     "expect_failing": [
       "fetch_trimmed_electrum_descriptor_takes_the_compatibility_route"
     ],
-    "rule": "Revalidation keeps the route the ownership index chose."
+    "rule": "A compatibility fetch without BDK observers still passes revalidation when its scope and checkpoint match."
   },
   {
     "id": "fetch-network-check-compares-scope",

@@ -1835,52 +1835,85 @@ fn sync_service_parallel_wallets_limit_holds_across_backend_aliases_of_one_host(
     }
     assert_eq!(peak_wallets.load(Ordering::SeqCst), 1);
 
-    // Background freshness prefetches through the same host limit.
+    // Explicit freshness prefetches through the same host limit.
     use crate::freshness::{execution, native, planning};
     let _test = planning::TEST_EXECUTION.lock().unwrap();
-    let mut conn = wallet_book();
-    let request = planning::Request {
-        scope: planning::Scope::ActiveProfile,
-        wallet: None,
-        rates: Some(false),
-        journals: Some(false),
-        force_full: false,
-        auto_pair: false,
-        wallets_sync: true,
-    };
-    let plan = planning::Plan::new(&conn, &request, "test", |_, name| backend_of(name)).unwrap();
-    let proof = native::Consent::explicit_trigger(&plan);
-    peak_wallets.store(0, Ordering::SeqCst);
-    plan.execute_native(
-        &mut conn,
-        &execution::Options {
-            run: true,
-            limit: None,
-        },
-        &mut fixed(&case),
-        &mut |_| Ok(()),
-        &online(),
-        Some(&proof),
-        &Cancellation::default(),
-        deadline(),
-        1_700_010_180,
-        "test",
-        &kassiber_setup::backends::Config::load_with_env(
-            &std::env::temp_dir().join("kassiber-absent-parallel-backends.env"),
-            &Default::default(),
-        )
-        .unwrap(),
-        |_, name| backend_of(name),
-        None,
-    )
-    .unwrap();
-    let synced: i64 = conn
-        .query_row(
-            "SELECT COUNT(*) FROM freshness_jobs WHERE job_type='onchain_wallet_history' AND status='done'",
-            [],
-            |r| r.get(0),
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/vectors/sync-service-missing.env");
+    assert!(!path.exists());
+    let config =
+        kassiber_setup::backends::Config::load_with_env(&path, &Default::default()).unwrap();
+    // W2 occupies the second wave. Its observer can fail while earlier and
+    // later wallets still publish their own results.
+    for fail_second in [false, true] {
+        let mut injected = false;
+        let mut conn = wallet_book();
+        let request = planning::Request {
+            scope: planning::Scope::ActiveProfile,
+            wallet: None,
+            rates: Some(false),
+            journals: Some(false),
+            force_full: false,
+            auto_pair: false,
+            wallets_sync: true,
+        };
+        let plan =
+            planning::Plan::new(&conn, &request, "test", |_, name| backend_of(name)).unwrap();
+        let proof = native::Consent::explicit_trigger(&plan);
+        peak_wallets.store(0, Ordering::SeqCst);
+        plan.execute_native(
+            &mut conn,
+            &execution::Options {
+                run: true,
+                limit: None,
+            },
+            &mut fixed(&case),
+            &mut |event| {
+                if fail_second
+                    && !injected
+                    && get(event, "phase") == Some(&s("backend_fetch"))
+                    && get(event, "wallet") == Some(&s("W2"))
+                    && get(event, "targets_checked").is_some()
+                {
+                    injected = true;
+                    return Err(AppError::new("progress_failure", "W2 progress failed"));
+                }
+                Ok(())
+            },
+            &online(),
+            Some(&proof),
+            &Cancellation::default(),
+            deadline(),
+            1_700_010_180,
+            "test",
+            &config,
+            |_, name| backend_of(name),
+            None,
         )
         .unwrap();
-    assert_eq!(synced, 4);
-    assert_eq!(peak_wallets.load(Ordering::SeqCst), 1);
+        assert_eq!(injected, fail_second);
+        let mut query = conn
+            .prepare(
+                "SELECT source_key, status FROM freshness_jobs
+                      WHERE job_type='onchain_wallet_history' ORDER BY source_key",
+            )
+            .unwrap();
+        let outcomes: Vec<(String, String)> = query
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        let expected: Vec<_> = (1..=4)
+            .map(|id| {
+                let status = if id == 2 && fail_second {
+                    "error"
+                } else {
+                    "done"
+                };
+                (format!("onchain_wallet:w{id}"), status.to_owned())
+            })
+            .collect();
+        assert_eq!(outcomes, expected);
+        assert_eq!(peak_wallets.load(Ordering::SeqCst), 1);
+    }
 }

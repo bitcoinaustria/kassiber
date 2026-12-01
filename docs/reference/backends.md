@@ -151,6 +151,7 @@ wallets, and at most the host's limit against any one backend host:
 | --- | --- |
 | Electrum on a public host | 1 |
 | Esplora (including mempool and Liquid Esplora) on a public host | 2 |
+| Server-assisted Silent Payments on a public `custom` HTTP backend | 2 |
 | Bitcoin Core RPC, or any backend on a private host | 6 |
 
 A private host is loopback, a private, link-local, unique-local or shared
@@ -169,7 +170,8 @@ reaches a sync another way (a hand-edited env file) counts as 1.
 
 The limit belongs to the host, not the backend entry. Backends that name the
 same host, through another name, kind, port or proxy, share one limit: the
-smallest among the wallets that use that host in this sync. Two different
+smallest among the wallets that use that host in this sync. Equivalent IP
+address spellings share a limit. Reading a local scanner file uses no host slot. Two different
 host names for one server (a DNS alias, or `localhost` beside `127.0.0.1`)
 are not recognized as the same host. Wallets on unrelated hosts share a wave
 up to the six-wallet bound, and each host's wallets keep their order.

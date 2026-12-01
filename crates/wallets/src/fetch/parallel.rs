@@ -13,13 +13,10 @@
 //! are not coordinated with each other; the process-wide cap of in-flight
 //! HTTP requests per host in `kassiber-chain` still applies to Esplora reads.
 use super::Fetch;
+use kassiber_setup::backends::MAX_PARALLEL_WALLETS;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// Wallets one sync run fetches at once across all hosts, and the largest
-/// `parallel_wallets` a backend accepts. `kassiber-setup` validates the
-/// setting against the same bound.
-pub(crate) const MAX_PARALLEL_WALLETS: usize = 6;
 /// A public Electrum server holds one wallet's subscriptions at a time.
 const PUBLIC_ELECTRUM: usize = 1;
 /// A public Esplora host also shares the process-wide in-flight request cap.
@@ -41,11 +38,18 @@ impl Fetch {
             return None;
         }
         let transport = self.transport.as_ref()?;
-        let host = transport.request().endpoint().host().to_owned();
+        let host = host_key(transport.request().endpoint().host());
         let kind = self.backend["kind"].as_str().unwrap_or_default();
         let limit = configured(&self.backend).unwrap_or_else(|| default_limit(kind, &host));
         Some(Lane { host, limit })
     }
+}
+
+/// Endpoint already canonicalizes DNS names. Group equivalent IP literals
+/// without changing the address bound into the transport consent.
+fn host_key(host: &str) -> String {
+    host.parse::<std::net::IpAddr>()
+        .map_or_else(|_| host.to_owned(), |ip| ip.to_canonical().to_string())
 }
 
 /// The backend's `parallel_wallets`, as a database row's config or an env
@@ -159,7 +163,7 @@ mod tests {
 
     fn lane(host: &str, limit: usize) -> Option<Lane> {
         Some(Lane {
-            host: host.into(),
+            host: host_key(host),
             limit,
         })
     }
@@ -250,6 +254,17 @@ mod tests {
             lane("h.example", 3),
         ];
         assert_eq!(waves(&lanes), vec![vec![0, 1], vec![2]]);
+    }
+
+    #[test]
+    fn equivalent_ip_literals_share_one_limit() {
+        let lanes = [
+            lane("0:0:0:0:0:0:0:1", 1),
+            lane("::1", 6),
+            lane("::ffff:127.0.0.1", 1),
+            lane("127.0.0.1", 6),
+        ];
+        assert_eq!(waves(&lanes), vec![vec![0, 2], vec![1, 3]]);
     }
 
     /// A full host keeps its order: no later wallet of it joins the wave.

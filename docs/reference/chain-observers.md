@@ -637,6 +637,9 @@ or network access:
 - BSMS descriptor records via `parse_bsms_descriptor_record`.
 - Bare xpub/tpub plus explicit script types and SLIP-132 ypub/zpub/upub/vpub
   compatibility input.
+  When the user requests script-type detection for a bare xpub, Esplora probes
+  one script type at a time. A failed probe stops detection and returns the
+  manual fallback with its reason.
 - Samourai/Whirlpool public source sets via
   `core.samourai.import_samourai_wallet_group`, explicit descriptor sources,
   and account-xpub rendering.

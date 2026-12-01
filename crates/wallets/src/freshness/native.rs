@@ -474,7 +474,7 @@ impl<'a, B: FnMut(&Connection, &str) -> Result<Json>> Native<'a, B> {
                 grant,
             };
             return self
-                .fetch_wave(conn, &[job], emit)?
+                .fetch_wave(conn, &[job], emit)
                 .pop()
                 .expect("one fetch result");
         }
@@ -511,7 +511,7 @@ impl<'a, B: FnMut(&Connection, &str) -> Result<Json>> Native<'a, B> {
         conn: &Connection,
         jobs: &[FetchJob<'_>],
         observer: &mut dyn FnMut(&Value) -> Result<()>,
-    ) -> Result<Vec<Result<Json>>> {
+    ) -> Vec<Result<Json>> {
         let gate = self.gate;
         let cancel = self.cancel;
         let deadline = self.deadline;
@@ -543,35 +543,29 @@ impl<'a, B: FnMut(&Connection, &str) -> Result<Json>> Native<'a, B> {
                 .collect();
             drop(coordinator);
             let mut stamps = vec![None; jobs.len()];
-            let mut observer_error: Option<AppError> = None;
             for (job, message, reply) in requests {
                 let found = &jobs[job];
-                let checked = if let Some(error) = &observer_error {
-                    Err(error.clone())
-                } else {
-                    match message {
-                        FetchMessage::Check => self.check_source_state(
-                            conn,
-                            found.id,
-                            found.selected,
-                            found.action,
-                            &mut stamps[job],
-                        ),
-                        FetchMessage::Progress(event) => {
-                            let label = field(&found.selected.wallet, "label");
-                            emit_wallet_progress(&event, label, observer).inspect_err(|error| {
-                                observer_error = Some(error.clone());
-                            })
-                        }
+                let checked = match message {
+                    FetchMessage::Check => self.check_source_state(
+                        conn,
+                        found.id,
+                        found.selected,
+                        found.action,
+                        &mut stamps[job],
+                    ),
+                    FetchMessage::Progress(event) => {
+                        let label = field(&found.selected.wallet, "label");
+                        emit_wallet_progress(&event, label, observer)
                     }
                 };
+                // The worker propagates its callback failure through its own
+                // fetch result, just as a sequential fetch does.
                 let _ = reply.send(checked);
             }
-            let results = handles
+            handles
                 .into_iter()
                 .map(|h| h.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
-                .collect::<Vec<_>>();
-            observer_error.map_or(Ok(results), Err)
+                .collect()
         })
     }
 }
@@ -812,7 +806,7 @@ impl<B: FnMut(&Connection, &str) -> Result<Json>> Handler for Native<'_, B> {
                         grant: &found.grant,
                     })
                     .collect();
-                let wave_results = self.fetch_wave(conn, &jobs, observer)?;
+                let wave_results = self.fetch_wave(conn, &jobs, observer);
                 for ((idx, id, found), res) in runnable.into_iter().zip(wave_results) {
                     let outcome = res.and_then(|fetch| {
                         self.check_source_state(

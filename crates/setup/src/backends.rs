@@ -109,14 +109,12 @@ fn boolean(v: &Value) -> Result<Value> {
         )),
     }
 }
-/// Wallets one sync may fetch from a backend's host at once. The bound is
-/// `kassiber_wallets::fetch::parallel::MAX_PARALLEL_WALLETS`, which runs the
-/// scheduling; see `docs/reference/backends.md#parallel-wallet-syncs`.
-const MAX_PARALLEL_WALLETS: i64 = 6;
+/// Maximum simultaneous wallet fetches per sync and largest per-host override.
+pub const MAX_PARALLEL_WALLETS: usize = 6;
 fn parallel_wallets(v: &Value) -> Result<Value> {
     let parsed = match v {
-        Value::Int(n) => i64::try_from(n).ok(),
-        Value::Str(_) => string(v).and_then(|t| t.parse::<i64>().ok()),
+        Value::Int(n) => usize::try_from(n).ok(),
+        Value::Str(_) => string(v).and_then(|t| t.parse::<usize>().ok()),
         _ => None,
     };
     match parsed {

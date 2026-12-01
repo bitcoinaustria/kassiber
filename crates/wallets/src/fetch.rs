@@ -361,7 +361,6 @@ impl Fetch {
         backend: &Value,
         force_full: bool,
         version: &str,
-
         overrides: Overrides,
     ) -> Result<Self> {
         let Overrides {
@@ -1623,7 +1622,6 @@ struct AddressList<'a> {
     config: &'a Value,
     given: &'a Value,
     backend: &'a Value,
-
     scope: Scope,
     captured_config: String,
     checkpoint: Value,
@@ -1643,7 +1641,6 @@ impl Fetch {
             config,
             given,
             backend,
-
             scope,
             captured_config,
             checkpoint,

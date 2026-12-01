@@ -212,8 +212,8 @@ impl Detection {
                 .collect::<Vec<_>>()
         } else {
             let client = HttpClient::new(self.backend.clone(), gate, env!("CARGO_PKG_VERSION"));
-            let workers = self.backend.batch_size().clamp(1, 8);
-            let probe = |hash: &String| -> Result<bool> {
+            let mut used = vec![];
+            for hash in &hashes {
                 let stats = client.get_json(
                     &format!("scripthash/{hash}"),
                     Some(&grant.transport),
@@ -229,29 +229,12 @@ impl Detection {
                         Ok(kassiber_pyjson::BigInt::default())
                     }
                 };
-                Ok(count("chain_stats")? + count("mempool_stats")?
-                    > kassiber_pyjson::BigInt::default())
-            };
-            if workers > 1 && hashes.len() > 1 {
-                let mut used = Vec::with_capacity(hashes.len());
-                for chunk in hashes.chunks(workers) {
-                    let results: Vec<bool> = std::thread::scope(|threads| {
-                        let handles: Vec<_> = chunk
-                            .iter()
-                            .map(|hash| threads.spawn(move || probe(hash)))
-                            .collect();
-                        let joined: Vec<Result<bool>> = handles
-                            .into_iter()
-                            .map(|h| h.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
-                            .collect();
-                        joined.into_iter().collect::<Result<Vec<_>>>()
-                    })?;
-                    used.extend(results);
-                }
-                used
-            } else {
-                hashes.iter().map(probe).collect::<Result<Vec<_>>>()?
+                used.push(
+                    count("chain_stats")? + count("mempool_stats")?
+                        > kassiber_pyjson::BigInt::default(),
+                );
             }
+            used
         };
         let mut detected = vec![];
         let mut active = vec![];
@@ -364,6 +347,22 @@ mod tests {
             )
             .is_err());
         assert_eq!(server.requests().len(), requests);
+    }
+
+    #[test]
+    fn detection_stops_probing_on_the_first_invalid_response() {
+        let server = FakeProvider::new("invalid JSON").unwrap();
+        let config =
+            json!({"name": "fake", "kind": "esplora", "url": server.base(), "batch_size": 8});
+        let action = Detection::new(XPUB, "bitcoin", None, &config).unwrap();
+        assert!(action
+            .run(
+                Some(&Grant::explicit(&action)),
+                gate(Offline::Online),
+                deadline()
+            )
+            .is_err());
+        assert_eq!(server.requests().len(), 1);
     }
 
     #[test]

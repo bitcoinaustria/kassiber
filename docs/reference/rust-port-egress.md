@@ -273,7 +273,8 @@ separately from endpoint metadata and are redacted from Debug.
 
 Blocking I/O fits the existing gate and the binary's worker-thread model.
 Async callers must dispatch it on a blocking worker. A client can opt into a
-request-scoped HTTP keep-alive pool. Reuse rechecks the route and its consent.
+caller-owned HTTP keep-alive pool. Wallet discovery and acquisition can share
+one pool during a single wallet fetch. Reuse rechecks the route and its consent.
 A replay-safe request can retry a stale pooled connection once on a fresh
 socket. Other requests start on a fresh socket. The pool opens no connections
 on its own and has no idle task or cookie jar.
@@ -585,7 +586,9 @@ the action includes the backend route/trust/proxy, descriptor, checkpoint and
 database/profile/wallet/environment/source scope. A different action or changed
 current scope refuses before network access. Saving a backend or pending job
 never grants consent. Discovery starts only from an authorized action. HTTP
-requests can reuse a connection within the same client and route scope.
+requests can reuse a connection within the same wallet fetch and authorized
+route. Each sync also limits simultaneous wallet fetches per host under the
+[backend concurrency policy](backends.md#parallel-wallet-syncs).
 
 | Preparation path | Exact authority | Regression |
 | --- | --- | --- |
