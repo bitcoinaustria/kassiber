@@ -806,12 +806,12 @@
     },
     "addBitcoin": {
       "title": "Add Bitcoin backend",
-      "description": "A server your Bitcoin wallets sync from: Explorer API (Esplora), Electrum / Fulcrum or Bitcoin Core RPC, over clearnet or Tor.",
+      "description": "A server your Bitcoin wallets sync from, over clearnet or Tor.",
       "selectorLabel": "Network"
     },
     "addLiquid": {
       "title": "Add Liquid backend",
-      "description": "A server your Liquid wallets sync from: Explorer API (Esplora) or Electrum / Fulcrum, over clearnet or Tor.",
+      "description": "A server your Liquid wallets sync from, over clearnet or Tor.",
       "selectorLabel": "Network"
     },
     "addLightning": {
@@ -954,7 +954,7 @@
       "add": "Add Liquid backend",
       "empty": "No Liquid backends. Add one so your L-BTC wallets can sync."
     },
-    "readOnly": "Node identity details (operator pubkey, channel points, peer aliases and short channel ids) stay on this machine.",
+    "readOnly": "Node pubkeys, channel points and peer aliases stay on this machine.",
     "explorerLinks": "Transaction links open on {{host}}.",
     "publicLinks": "Transaction links open on the public site {{host}} until you add an Explorer API backend.",
     "noPublicLinks": "No transaction links. Add an Explorer API backend to get them.",

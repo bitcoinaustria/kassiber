@@ -459,13 +459,9 @@ fn book_network(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             None,
             |a, v| a.settings.bn.env = Some(v.to_owned()),
         );
-        g = g.row(srow(
-            app,
-            tk,
-            t("settings:bookNetwork.environment"),
-            None,
-            vec![env_sel],
-        ));
+        // The environment row is placed once the rows under it are known: alone, it also
+        // carries Review binding instead of a row holding only that button.
+        let env_at = g.rows.len();
         if env == "regtest" {
             let field = input(
                 tk,
@@ -621,29 +617,23 @@ fn book_network(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         }
         let busy =
             app.settings.is_busy("settings.bn_plan") || app.settings.is_busy("settings.bn_bind");
-        let mut actions = row()
-            .w_full()
-            .px(tk.r(1.0))
-            .py(tk.r(0.75))
-            .gap(tk.r(0.5))
-            .justify_end()
-            .child(
-                btn(
-                    tk,
-                    "set-bn-preview",
-                    &t("settings:bookNetwork.preview"),
-                    Btn::Outline,
-                    !busy,
-                )
-                .press_if(!busy, |a| {
-                    a.settings.bn.error = None;
-                    let r = recipe(a);
-                    send(a, "ui.networks.plan", r, "settings.bn_plan");
-                }),
-            );
+        let mut actions = vec![
+            btn(
+                tk,
+                "set-bn-preview",
+                &t("settings:bookNetwork.preview"),
+                Btn::Outline,
+                !busy,
+            )
+            .press_if(!busy, |a| {
+                a.settings.bn.error = None;
+                let r = recipe(a);
+                send(a, "ui.networks.plan", r, "settings.bn_plan");
+            }),
+        ];
         if can_apply {
             let bind_busy = app.settings.is_busy("settings.bn_bind");
-            actions = actions.child(
+            actions.push(
                 btn(
                     tk,
                     "set-bn-bind",
@@ -663,7 +653,24 @@ fn book_network(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 }),
             );
         }
-        g = g.row(actions);
+        let env_label = t("settings:bookNetwork.environment");
+        if g.rows.len() == env_at {
+            let mut controls = vec![env_sel];
+            controls.extend(actions);
+            g.rows.push(srow(app, tk, env_label, None, controls));
+        } else {
+            g.rows
+                .insert(env_at, srow(app, tk, env_label, None, vec![env_sel]));
+            g = g.row(
+                row()
+                    .w_full()
+                    .px(tk.r(1.0))
+                    .py(tk.r(0.75))
+                    .gap(tk.r(0.5))
+                    .justify_end()
+                    .children(actions),
+            );
+        }
     }
     if let Some(e) = &bn.error {
         g = g.row(
