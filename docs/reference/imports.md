@@ -1090,7 +1090,9 @@ provider's label (`Kraken`, `21bitcoin`, ...) when no `--wallet` is given:
 ```
 
 The error code is `wallet_kind_mismatch` (details `wallet`, `wallet_kind`,
-`required_kind`); the desktop shows its own copy for it. A refused sync
+`required_kind`); the desktop shows its own copy for it. A file import checks
+the kind once it has read the file's rows, so a file the importer cannot read
+refuses with its own error first; an API sync checks before any request. A refused sync
 records no outcome on the wallet it was refused for, which keeps its own
 last sync result.
 

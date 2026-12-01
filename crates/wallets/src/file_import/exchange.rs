@@ -207,9 +207,7 @@ pub(super) fn wallet(
 ) -> Result<crate::Wallet, AppError> {
     let (label, kind, _) = request.format.provider();
     if !request.wallet.is_empty() {
-        let wallet = resolve(conn, &request.profile_id, &request.wallet)?;
-        require_kind(conn, &wallet, label, kind)?;
-        return Ok(wallet);
+        return resolve(conn, &request.profile_id, &request.wallet);
     }
     let existing: Option<String> = conn
         .query_row(
@@ -219,10 +217,10 @@ pub(super) fn wallet(
         )
         .optional()
         .map_err(database_error)?;
+    // A wallet found here is checked for the provider's kind once the
+    // file's rows are read (`require_kind`, in `file_import::run`).
     if let Some(id) = existing {
-        let wallet = resolve(conn, &request.profile_id, &id)?;
-        require_kind(conn, &wallet, label, kind)?;
-        return Ok(wallet);
+        return resolve(conn, &request.profile_id, &id);
     }
     let workspace: String = conn
         .query_row(

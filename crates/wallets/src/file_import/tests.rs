@@ -1620,8 +1620,9 @@ fn bull_default_wallet_admission_precedes_entropy_and_commits_before_file_read()
         ),
         1
     );
-    // A wallet with the default label but another kind is never reused,
-    // and nothing is created beside it.
+    // A wallet with the default label but another kind is found as before;
+    // an unreadable file refuses first (its kind is checked once the rows
+    // are read), and nothing is created beside it.
     conn.execute(
         "UPDATE wallets SET label='bull bitcoin',kind='custom' WHERE id='auto-wallet'",
         [],
@@ -1632,11 +1633,8 @@ fn bull_default_wallet_admission_precedes_entropy_and_commits_before_file_read()
         timestamp: "2025-01-01T00:00:00Z".into(),
     };
     let error = execute(&conn, request(), Some(&identity)).unwrap_err();
-    assert_eq!(error.code, "wallet_kind_mismatch");
-    assert!(
-        error.message.ends_with("'bull bitcoin' is a custom wallet"),
-        "{error:?}"
-    );
+    assert_eq!(error.code, "not_found");
+    assert!(error.message.contains("Import file not found"));
     assert_eq!(scalar(&conn, "SELECT count(*) FROM wallets"), 2);
 }
 
@@ -2084,8 +2082,9 @@ fn coinfinity_default_wallet_admission_precedes_entropy_and_commits_before_file_
         ),
         1
     );
-    // A wallet with the default label but another kind is never reused,
-    // and nothing is created beside it.
+    // A wallet with the default label but another kind is found as before;
+    // an unreadable file refuses first (its kind is checked once the rows
+    // are read), and nothing is created beside it.
     conn.execute(
         "UPDATE wallets SET label='coinfinity',kind='custom' WHERE id='auto-wallet'",
         [],
@@ -2096,11 +2095,8 @@ fn coinfinity_default_wallet_admission_precedes_entropy_and_commits_before_file_
         timestamp: "2025-01-01T00:00:00Z".into(),
     };
     let error = execute(&conn, request(), Some(&identity)).unwrap_err();
-    assert_eq!(error.code, "wallet_kind_mismatch");
-    assert!(
-        error.message.ends_with("'coinfinity' is a custom wallet"),
-        "{error:?}"
-    );
+    assert_eq!(error.code, "not_found");
+    assert!(error.message.contains("Import file not found"));
     assert_eq!(scalar(&conn, "SELECT count(*) FROM wallets"), 2);
 }
 

@@ -38,11 +38,21 @@ fn bind(conn: &Connection, environment: &str) {
 /// A provider's rows never land in a wallet of another kind: not one named
 /// with `--wallet`, not one that only carries the provider's label. Nothing
 /// is written; once the label is free the import creates the provider's
-/// wallet.
+/// wallet. A file the importer cannot read refuses first, as the reference
+/// did; the kind is checked once the rows are read.
 #[test]
 fn provider_rows_refuse_a_wallet_of_another_kind() {
     let conn = book();
     conn.execute_batch("INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('labelled','ws','p','21bitcoin','custom','{}','2025-01-01');").unwrap();
+    for wallet in ["", "21bitcoin"] {
+        let error = import_into(&conn, "id,note\nx,y\n", Format::TwentyOne, wallet).unwrap_err();
+        assert!(
+            error
+                .message
+                .starts_with("21bitcoin CSV is missing required columns"),
+            "{error:?}"
+        );
+    }
     for wallet in ["", "21bitcoin"] {
         let error = import_into(&conn, TWENTYONE, Format::TwentyOne, wallet).unwrap_err();
         assert_eq!(

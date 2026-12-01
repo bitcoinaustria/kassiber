@@ -1816,14 +1816,7 @@ fn run(
     let wallet = if mode == Some("full") {
         Some(exchange::wallet(conn, &request, &mut ids)?)
     } else if mode.is_none() || !request.wallet.is_empty() {
-        let wallet = resolve(conn, &request.profile_id, &request.wallet)?;
-        // River's and Binance's histories book as that platform's movements
-        // only in a wallet of its kind (`exchange::require_kind`).
-        if matches!(request.format, Format::River | Format::BinanceHistory) {
-            let (label, kind, _) = request.format.provider();
-            exchange::require_kind(conn, &wallet, label, kind)?;
-        }
-        Some(wallet)
+        Some(resolve(conn, &request.profile_id, &request.wallet)?)
     } else {
         None
     };
@@ -1941,6 +1934,17 @@ fn run(
             kassiber_store::WriteLock::begin(conn, "wallet_file_import").map_err(database_error)?
         }
     };
+    // A provider's rows book as that platform's movements only in a wallet
+    // of its kind (`exchange::require_kind`). Checked once the file's rows
+    // are read, as the reference refused an unreadable file first, and
+    // before anything is written.
+    if let Some(wallet) = &wallet {
+        if mode == Some("full") || matches!(request.format, Format::River | Format::BinanceHistory)
+        {
+            let (label, kind, _) = request.format.provider();
+            exchange::require_kind(&lock, wallet, label, kind)?;
+        }
+    }
     // Under the lock: the book's network the addresses are checked against
     // cannot change before the rows are stored.
     if let Some(wallet) = &wallet {
