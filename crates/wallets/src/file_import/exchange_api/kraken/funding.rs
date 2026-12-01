@@ -100,35 +100,38 @@ impl Funding {
 
 /// Both status reads, each on its own: the entries of every direction read
 /// in full, and the error of each direction that was not (a key without
-/// the permission, an answer Kassiber does not read, more than `MAX_ROWS`
-/// entries). A failure never fails the sync, and a direction read only in
-/// part keeps none of its entries.
+/// the permission, an answer Kassiber does not read, a cursor that repeats,
+/// more than `MAX_ROWS` entries). A failure never fails the sync. A
+/// direction read only in part names no txid (its entries are incomplete,
+/// so none is known to be the only one of its `refid`) but keeps the
+/// Lightning entries it read: those rows never moved on chain whatever the
+/// rest says.
 pub(super) fn read(client: &Client<'_>, pages: &mut usize) -> (Funding, Vec<(bool, AppError)>) {
     let mut funding = Funding::default();
     let mut failed = vec![];
     for (path, inbound, form) in READS {
-        match direction(client, path, inbound, form, pages) {
-            Ok(entries) => {
-                for (refid, entry) in entries {
-                    funding.0.entry(refid).or_default().push(entry);
-                }
-            }
-            Err(error) => failed.push((inbound, error)),
+        let mut found = vec![];
+        let result = direction(client, (path, inbound, form), pages, &mut found);
+        if let Err(error) = result {
+            found.retain(|(_, entry)| entry.rail == Rail::Lightning);
+            failed.push((inbound, error));
+        }
+        for (refid, entry) in found {
+            funding.0.entry(refid).or_default().push(entry);
         }
     }
     (funding, failed)
 }
 
-/// Every page of one status read.
+/// Every page of one status read, into `found` as they arrive.
 fn direction(
     client: &Client<'_>,
-    path: &str,
-    inbound: bool,
-    form: &[Field],
+    (path, inbound, form): (&str, bool, &[Field]),
     pages: &mut usize,
-) -> Result<Vec<(String, Entry)>, AppError> {
-    let mut found = vec![];
+    found: &mut Vec<(String, Entry)>,
+) -> Result<(), AppError> {
     let mut rows = 0usize;
+    let mut seen = std::collections::BTreeSet::<String>::new();
     let mut cursor: Option<String> = None;
     loop {
         *pages += 1;
@@ -146,10 +149,17 @@ fn direction(
             return Err(limit());
         }
         found.extend(entries.iter().filter_map(|item| bitcoin(item, inbound)));
-        match next {
-            Some(next) if cursor.as_ref() != Some(&next) => cursor = Some(next),
-            _ => return Ok(found),
+        let Some(next) = next else {
+            return Ok(());
+        };
+        // A cursor Kraken names twice would page forever or skip the rest.
+        if !seen.insert(next.clone()) {
+            return Err(AppError::new(
+                "protocol_error",
+                "Kraken funding status repeated a page cursor",
+            ));
         }
+        cursor = Some(next);
     }
 }
 
@@ -174,9 +184,16 @@ fn page(result: &Py, inbound: bool) -> Result<(&[Py], Option<String>), AppError>
             let Some(Py::List(items)) = names.iter().find_map(|name| get(result, name)) else {
                 return Err(unread());
             };
-            let next = str_or_none(at(result, "next_cursor"))
-                .map(|next| lossy(&next))
-                .filter(|next| !next.is_empty() && next != "false");
+            // The last page names no cursor (absent, null, false or empty);
+            // any other value than a string is an answer Kassiber cannot
+            // read, never the end of the list.
+            let next = match at(result, "next_cursor") {
+                Py::Null | Py::Bool(false) => None,
+                Py::Str(next) => {
+                    Some(lossy(next)).filter(|next| !next.is_empty() && next != "false")
+                }
+                _ => return Err(unread()),
+            };
             Ok((items, next))
         }
         _ => Err(unread()),
@@ -248,7 +265,7 @@ pub(super) fn unread(failed: &[(bool, AppError)]) -> Option<String> {
     Some(
         if failed.iter().all(|(_, error)| error.code == "auth_error") {
             format!(
-            "Kraken refused the {which} status for this API key, so its BTC {rows} {missing}; allow the key \"Query Funds\" and \"Query Ledger Entries\" and sync again"
+            "Kraken refused the {which} status for this API key, so its BTC {rows} {missing}; allow the key \"Query funds\" and \"Query ledger entries\" and sync again"
         )
         } else {
             format!(
