@@ -272,7 +272,9 @@ fn seed_payout_paying(
         _ => (
             TXID_PAYOUT.to_owned(),
             true,
-            json!({"type": "withdrawal", "txid": TXID_PAYOUT}),
+            // Coinbase's own send type; any other is off its chain rail.
+            json!({"type": if kind == "coinbase" { "send" } else { "withdrawal" },
+                "txid": TXID_PAYOUT}),
         ),
     };
     for (key, value) in extra.as_object().into_iter().flatten() {

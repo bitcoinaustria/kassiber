@@ -516,3 +516,14 @@ fn every_key_the_interpreters_read_is_classified_or_computed() {
         );
     }
 }
+
+/// Every custodial platform kind the exchange links know survives the
+/// projection, so a bundle links (and vetoes) exchange rows as the book did.
+#[test]
+fn every_exchange_platform_kind_is_a_kept_wallet_kind() {
+    let missing: Vec<&str> = kassiber_custody::interpretation::platforms::KINDS
+        .into_iter()
+        .filter(|kind| !kassiber_replay::projection::WALLET_KINDS.contains(kind))
+        .collect();
+    assert!(missing.is_empty(), "{missing:?}");
+}

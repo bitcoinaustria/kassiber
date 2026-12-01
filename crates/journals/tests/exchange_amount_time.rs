@@ -756,6 +756,10 @@ fn upgrade_invalidates_a_processed_book_with_platform_rows_until_rebuilt() {
             BTC / 2,
         );
     };
+    let open = |path: &std::path::Path| {
+        kassiber_store::Book::open_migrating(path, kassiber_store::OpenOptions::default(), true)
+            .unwrap()
+    };
     for audited in [false, true] {
         let root = Scratch::new(&format!("amount-time-upgrade-{audited}"));
         {
@@ -793,10 +797,6 @@ fn upgrade_invalidates_a_processed_book_with_platform_rows_until_rebuilt() {
             }
             assert_eq!(readiness(conn).1, s("current"));
         }
-        let open = |path: &std::path::Path| {
-            kassiber_store::Book::open_migrating(path, kassiber_store::OpenOptions::default(), true)
-                .unwrap()
-        };
         {
             let book = open(root.path());
             assert_eq!(
