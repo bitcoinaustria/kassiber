@@ -661,6 +661,7 @@ fn exchange(kind: &str) -> Result<&'static Descriptor, AppError> {
 
 /// `_get_or_create_exchange_api_wallet`: an explicit reference, else the
 /// provider's default label, else a new wallet (Python commits it at once).
+/// A found wallet must have the exchange's kind (`exchange::require_kind`).
 fn wallet(
     conn: &Connection,
     profile: &str,
@@ -669,20 +670,23 @@ fn wallet(
     backend: &PyStr,
     ids: &mut Ids<'_>,
 ) -> Result<crate::Wallet, AppError> {
-    if !reference.is_empty() {
-        return resolve(conn, profile, reference);
-    }
     let label = exchange(kind)?.provider;
-    let existing: Option<String> = conn
-        .query_row(
+    let existing: Option<String> = if reference.is_empty() {
+        conn.query_row(
             "SELECT id FROM wallets WHERE profile_id=? AND lower(label)=lower(?) LIMIT 1",
             [profile, label],
             |r| r.get(0),
         )
         .optional()
-        .map_err(database_error)?;
+        .map_err(database_error)?
+    } else {
+        Some(reference.to_owned())
+    };
     if let Some(id) = existing {
-        return resolve(conn, profile, &id);
+        // Never a wallet of another kind: its rows would not link.
+        let wallet = resolve(conn, profile, &id)?;
+        exchange::require_kind(conn, &wallet, label, kind)?;
+        return Ok(wallet);
     }
     create_wallet(conn, profile, label, kind, &lossy(backend), None, ids)
 }

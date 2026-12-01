@@ -283,6 +283,8 @@ impl Format {
             Self::TwentyOne => ("21bitcoin", "21bitcoin", "twentyonebitcoin_rows"),
             Self::Strike => ("Strike", "strike", "strike_rows"),
             Self::Bisq => ("Bisq", "bisq", "bisq_rows"),
+            Self::River => ("River", "river", "river_rows"),
+            Self::BinanceHistory => ("Binance", "binance", "binance_rows"),
             _ => ("Bull Bitcoin", "bullbitcoin", "bullbitcoin_rows"),
         }
     }
@@ -1809,7 +1811,14 @@ fn run(
     let wallet = if mode == Some("full") {
         Some(exchange::wallet(conn, &request, &mut ids)?)
     } else if mode.is_none() || !request.wallet.is_empty() {
-        Some(resolve(conn, &request.profile_id, &request.wallet)?)
+        let wallet = resolve(conn, &request.profile_id, &request.wallet)?;
+        // River's and Binance's histories book as that platform's movements
+        // only in a wallet of its kind (`exchange::require_kind`).
+        if matches!(request.format, Format::River | Format::BinanceHistory) {
+            let (label, kind, _) = request.format.provider();
+            exchange::require_kind(conn, &wallet, label, kind)?;
+        }
+        Some(wallet)
     } else {
         None
     };
@@ -1852,25 +1861,9 @@ fn run(
     } else if request.format == Format::BullWallet {
         (bull_wallet::parse_all(csv::load(&request.file)?)?, None)
     } else if request.format == Format::Bisq {
+        // `exchange::wallet` resolved a bisq wallet: the escrow ledger and
+        // its held trades belong to a dedicated one.
         let wallet = wallet.as_ref().expect("bisq escrow wallet");
-        // The escrow ledger and its held trades belong to a dedicated wallet.
-        let kind: String = conn
-            .query_row("SELECT kind FROM wallets WHERE id=?", [&wallet.id], |r| {
-                r.get(0)
-            })
-            .map_err(database_error)?;
-        if kind != "bisq" {
-            return Err(AppError::new(
-                "validation",
-                format!(
-                    "Bisq trades import into a bisq wallet; '{}' is a {kind} wallet",
-                    wallet.label
-                ),
-            )
-            .with_hint(
-                "Omit --wallet to use the default Bisq wallet, or create one with `wallets create --kind bisq`.",
-            ));
-        }
         let held =
             kassiber_store::WriteLock::begin(conn, "wallet_file_import").map_err(database_error)?;
         let mut parsed = bisq::read(

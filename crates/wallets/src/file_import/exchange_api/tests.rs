@@ -607,6 +607,12 @@ mod loopback {
         conn.execute_batch("UPDATE profiles SET fiat_currency='EUR';
             INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,asset,created_at) VALUES('treasury','ws','p','treasury','Treasury','asset','BTC','fixed');").unwrap();
         prepare(&conn);
+        if wallet == "Source" {
+            // The fixture's wallet takes the exchange's kind
+            // (`exchange::require_kind`).
+            conn.execute("UPDATE wallets SET kind=? WHERE label='Source'", [expected])
+                .unwrap();
+        }
         let result = sync(&conn, backend, expected, wallet, consent, offline);
         Run { result, conn }
     }

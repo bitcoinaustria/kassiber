@@ -20,6 +20,9 @@ fn run(format: Format, scope: &str, content: &str) -> Result<Py, AppError> {
     ));
     std::fs::write(&file, content).unwrap();
     let mode = matches!(format, Format::Binance | Format::Coinfinity).then(|| "full".into());
+    if mode.is_some() {
+        provider_source(&conn, format);
+    }
     let result = execute(
         &conn,
         Request {
