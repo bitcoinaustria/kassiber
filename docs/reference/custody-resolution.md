@@ -184,7 +184,7 @@ deletes the dismissal (`ui.transfers.dismissals.delete`) and recalculates.
 | BTCPay Bark (`BTC-ARK`) | `transactionHash` (`send-onchain`, `offboard`, `onchain-send` principal rows only; never `ark-receive` VTXOs) | Principal (`-amount - fee`) is what leaves on chain; `fee` is the Ark server and miner fee on top. |
 | Kraken API | `WithdrawStatus`/`DepositStatus` `txid` by the ledger row's `refid`, lowercased into `raw_json.txid` (2026-11-30) | The ledger row's `amount` with its `fee` apart, as rotki's importer reads it. The txid comes from the one settled on-chain entry with the row's `refid` listed by the endpoint of the row's direction; its amounts are not compared, so a row that is not exactly the owned outputs keeps the hold. A row whose status is missing or older than Kraken lists has no txid and is not matched ([Kraken API](imports.md#kraken-api)). |
 | Binance API | `txId` (rail `network` `"BTC"`, `transferType` not 1; 2026-11-30) | `amount` with `transactionFee` apart. Binance does not document whether `amount` is net of the fee; rotki's importer reads it the same way (amount moved, fee apart), and a gross row does not equal the owned outputs and keeps the hold. Every row on the `BTC` rail books on mainnet; transfers between Binance accounts (`transferType` other than 0, or a `txId` "Off-chain transfer ...") never get a chain identity, whatever their `network` (absent, `main`) or id says, and a row without a txid [links by amount and time](#exchange-movements-without-a-txid) ([Binance API](imports.md#binance-api-and-supplemental-csv)). |
-| Coinbase API | `network.hash` (sends only) | Not matched: the raw `network` object keeps the row unscoped. Coinbase's own example shows a send's `amount` including `network.transaction_fee`, which the importer does not import; booking it exactly would change stored Coinbase rows, and the sync's legacy keys expired in February 2025. Deposits carry no hash. |
+| Coinbase API | `network.hash` of a row whose `network` names `bitcoin` and that did not stay inside Coinbase (sends and receives; 2026-12-01) | Since 2026-12-01 a send stores what was sent with `network.transaction_fee` apart (its `amount` includes the fee); earlier syncs stored the whole debit with no fee, which does not equal the owned outputs and keeps the hold. Every row naming `bitcoin` books on mainnet; a move inside Coinbase (`network.status` `off_blockchain`, a `user`, `account` or `email` counterparty) never gets a chain identity. Not yet matched: Coinbase is not among the exact rule's platform kinds ([Coinbase](../exchanges/coinbase.md#custody-scope)). |
 | Bitpanda API, Bitvavo API and CSV | none | The ledger exports carry no txid. |
 | 21bitcoin, Pocket Bitcoin | none | Provider references only. |
 | Bull Bitcoin, Coinfinity orders | order payout txid | Order evidence that enriches the owned receipt; full-mode rows are excluded from accounting. |
@@ -247,7 +247,8 @@ candidate pair when all of these hold:
   (`21bitcoin`, `binance`, `bitcoinde`, `bitfinex`, `bitpanda`, `bitstamp`,
   `bitvavo`, `bullbitcoin`, `coinbase`, `coinfinity`, `kraken`,
   `pocketbitcoin`, `river`, `strike`) that names no txid at all (no typed
-  or txid-shaped external id, no `txid` or `txId` in its raw row: a
+  or txid-shaped external id, no `txid` or `txId` in its raw row, no
+  Coinbase `network.hash`: a
   malformed or internal id such as Binance's "Off-chain transfer ..." keeps
   the row as before), whose kind is a movement (empty, `deposit`, `receive`,
   `received`, `send`, `sent`, `transfer`, `transfer_in`, `transfer_out`,
@@ -258,7 +259,9 @@ candidate pair when all of these hold:
   fields or description, `chain` or `normalized_network` other than
   `bitcoin`, Bitstamp sub-account or inter-account transfer (types 14 and
   35), Binance `transferType` other than 0 or a rail other than `BTC`, or
-  Coinbase move other than a send or receive or to an email address.
+  Coinbase move other than a send or receive or inside Coinbase
+  (`network.status` `off_blockchain`, or a `user`, `account` or `email`
+  counterparty).
   Kraken's ledger does not store whether a funding was Lightning, so its
   rows without a txid can still match;
 - the counterpart is a BTC row of another wallet on the same network with

@@ -18,6 +18,7 @@ and asserts the resulting behavior, not merely that schema creation succeeds.
 | Journals built through RP2 | Not applicable | Not applicable | Tested in `test_wages_semantic_migration.py` | `kassiber-tax-engine-v1` marks every processed book stale once, so the next (automatic) rebuild uses Kassiber's own [tax engine](tax-engine.md) at one fixed decimal precision. Retained journals, evidence, and filed snapshots are unchanged until then. |
 | Pair components authored before observed-fee separation | Not applicable | Not applicable | Tested against an exact `c0a015de` book: the frozen Python migration in `crates/transfers/tests/legacy_migrations.rs` (plaintext and SQLCipher, interrupted invalidation and repeat opens) | `custody-legacy-pair-fee-review-v1` audits counts and marks affected journals stale once. A source below the complete observed debit with a `reviewed_residual:network_fee` allocation fails validation with `legacy_pair_fee_allocation_review_required`. The immutable component stays visible for revision; migration does not reinterpret its fee or suspense. Audit and invalidation roll back together. |
 | Binance BTC rows on the `BTC` rail booked as a disposal and a new buy, or held | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/journals/tests/exchange_split_payout.rs` | `binance-onchain-scope-v1` invalidates, once, every processed book with an active Binance BTC row on the `BTC` rail, so the next rebuild books its [exact txid moves](custody-resolution.md#exchange-withdrawals-that-name-their-txid) and holds the rest; no audit row in other books and no semantics bump ([exact exchange withdrawals](#exact-exchange-withdrawals)). |
+| Coinbase BTC rows held for their `network` object | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/journals/tests/exchange_amount_time.rs` | `coinbase-network-scope-v1` invalidates, once, every processed book with an active Coinbase BTC row keeping Coinbase's `network` object or naming a Coinbase user, account or email, so the next rebuild scopes it to mainnet and keeps moves inside Coinbase off chain; no audit row in other books and no semantics bump ([Coinbase network objects](#coinbase-network-objects)). |
 | Platform rows without a txid booked as a disposal and a new buy | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/journals/tests/exchange_amount_time.rs` | `exchange-amount-time-v1` invalidates, once, every processed book with an active platform BTC movement row without a txid beside an observed BTC row of another wallet, so the next rebuild applies the [amount-and-time links](custody-resolution.md#exchange-movements-without-a-txid); no audit row in other books and no semantics bump ([exchange movements without a txid](#exchange-movements-without-a-txid)). |
 | Journals built with a random same-time lot order | Not applicable | Not applicable | Tested in `test_lot_order_determinism.py` | `same-time-source-order-v1` requires calculation semantics version 8 of every processed book, once, so the next (automatic) rebuild orders same-time rows by the [source order](tax.md#same-time-order). Input markers, retained journals and filed snapshots are unchanged until then. |
 | Ancient REAL BTC to INTEGER msat rebuild | Tested with a focused legacy transaction/holdings fixture | Same migration path | Not applicable to a fresh current database | Amounts convert exactly and all later transaction metadata columns survive the rebuild. |
@@ -298,6 +299,43 @@ row (`schema::verify`); the released Python app (v0.22.78) opens it and
 would rebuild it with the old figures, like every correction since its
 release. The calculation semantics version is not bumped, for the reason
 given for `binance-onchain-scope-v1` above.
+
+## Coinbase network objects
+
+Coinbase's transaction resource carries a `network` object (`name`,
+`status`, `hash`, `transaction_fee`), never a main/test declaration. Before
+2026-12-01 custody read the object as a network name, failed to scope the
+row and held it; a send to another Coinbase user without the object could
+match a chain receipt by amount and time. This build scopes a BTC row whose
+object names `bitcoin` to mainnet, reads its chain transaction from
+`network.hash` unless it stayed inside Coinbase, and never matches a move
+inside Coinbase (`network.status` `off_blockchain`, a `user`, `account` or
+`email` counterparty) by amount and time
+([Coinbase custody scope](../exchanges/coinbase.md#custody-scope)). The
+stored rows themselves are not rewritten: rows earlier builds keyed by the
+hash keep that id, and the chain identity reads the same hash.
+
+Opening a processed book that holds such an active row runs the one-time
+`coinbase-network-scope-v1` invalidation (`crates/store/src/semantics.rs`,
+via `Book::open_migrating`): its audit row and cleared processing markers
+block reports until `journals process` rebuilds
+(`upgrade_invalidates_a_processed_coinbase_book_until_rebuilt` in
+`crates/journals/tests/exchange_amount_time.rs`). A book this build
+processes records the audit itself, so reopening it changes nothing; other
+books get no audit row. Older Rust builds refuse a book with the audit row
+(`schema::verify`); the released Python app (v0.22.78) opens it and would
+rebuild it with the old figures, like every correction since its release.
+The calculation semantics version is not bumped, for the reason given for
+`binance-onchain-scope-v1` above.
+
+Stored amounts are not repaired in place. A send synced before this change
+holds its whole debit with no fee, and a movement Coinbase had not
+completed was booked anyway. A re-sync (once CDP keys are supported; the
+legacy keys expired in February 2025) gives a movement stored under its
+hash that id again instead of storing it twice; a fee-bearing send then
+differs from the stored row and is reported as a changed row, and the user
+chooses (`--changed-rows`). A stored movement Coinbase never completed
+stays until the user excludes it.
 
 ## BTCPay Bark on-chain settlements
 

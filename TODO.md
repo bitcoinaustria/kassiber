@@ -2234,6 +2234,11 @@ See [tax countries](docs/reference/tax-countries.md) and
   cannot authenticate against real Coinbase today, BTC-only included. Add CDP
   key auth (likely a signing dependency, with a license review) and update
   the desktop key guide. See [Coinbase](docs/exchanges/coinbase.md).
+- [ ] Coinbase follow-ups (2026-12-01, [Coinbase](docs/exchanges/coinbase.md#known-gaps)):
+  admit Coinbase to the exact txid rule's platform kinds; check the status
+  of buys, sells and converts as well as movements; let a re-sync name the
+  stored movements Coinbase now reports as never completed (earlier builds
+  booked them), so the user can exclude them.
 - [ ] Price provider-reported crypto-to-crypto swaps without a Bitcoin leg.
   Bitpanda, Kraken, CoinTracking and Blockpit state no fiat value for a swap;
   a swap with a Bitcoin leg is now valued from the cached BTC rate
@@ -2255,10 +2260,8 @@ See [tax countries](docs/reference/tax-countries.md) and
 - [ ] Extend [exact exchange withdrawals and deposits](docs/reference/custody-resolution.md#exchange-withdrawals-that-name-their-txid)
   past Strike, River, Bitfinex, Bitcoin.de, Kraken and Binance (Kraken's
   funding-status txids and Binance's on-chain rows since 2026-11-30).
-  Coinbase sends name `network.hash` but their `amount` appears to include
-  `network.transaction_fee`, which the importer drops; booking them exactly
-  changes stored rows and needs owner sign-off (and the sync's legacy keys
-  expired in February 2025). rotki's importers read the Kraken ledger and
+  Coinbase rows have a chain identity from `network.hash` since 2026-12-01
+  but wait for Coinbase to join the exact rule's platform kinds. rotki's importers read the Kraken ledger and
   Binance withdrawal amounts the same way (amount moved, fee apart); a
   gross row of either would still stay held.
 

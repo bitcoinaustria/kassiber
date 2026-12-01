@@ -85,7 +85,12 @@ with a backend, and a sync in a wallet that holds `<kind>:csv:` rows.
 ## Stored identities
 
 Each exchange builds its events' identities itself, exactly as books already
-store them (`kraken:<ledger id>`, Coinbase's transaction id or chain hash,
-Binance's BTC transfer txId, `bitpanda:<transaction id>`); the contract never
-rewrites one. Kraken, Coinbase and Binance keep the Python reference's reading
-of their BTC rows, pinned by `crates/wallets/tests/vectors/python_exchange_api.json`.
+store them (`kraken:<ledger id>`, `coinbase:<transaction id>`, Binance's BTC
+transfer txId, `bitpanda:<transaction id>`); the contract never rewrites one.
+An exchange whose earlier builds keyed rows otherwise names a `stored_ids`
+step that gives a sync's record the id the wallet already stores it under
+(Coinbase movements earlier builds keyed by their chain hash), so a re-sync
+matches the stored row instead of storing it twice. Kraken, Coinbase and
+Binance keep the Python reference's reading of their BTC rows, pinned by
+`crates/wallets/tests/vectors/python_exchange_api.json`, except where
+`python_exchange_api_departures.json` records a deliberate change.
