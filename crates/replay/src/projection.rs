@@ -694,19 +694,18 @@ static RAW_FIELDS: [(&str, F); 92] = [
     ("direction", F::Enum(DIRECTIONS)),
     ("tag", F::Enum(CHANNEL_TAGS)),
     ("part", F::Enum(&["principal", "fee"])),
-    // A Coinbase counterparty (`to`/`from`) that keeps a move inside
-    // Coinbase (custody/src/evidence.rs `coinbase_internal`).
-    ("email", F::External),
-    ("resource", F::External),
-    // Off-chain markers the amount-and-time links read
-    // (custody/src/interpretation/amount_time.rs `off_chain`).
-    ("_strike_lightning", F::Bool),
-    ("normalized_network", F::External),
 ];
 const RAW: Schema = &RAW_FIELDS;
-/// A Coinbase transaction's `to`/`from` party: only whether it names an
-/// email address matters.
-const COUNTERPARTY: Schema = &[("email", F::Text)];
+/// A Coinbase transaction's `to`/`from` party: whether it names an email
+/// address, and its resource kind, keep a move inside Coinbase
+/// (custody/src/evidence.rs `coinbase_internal`).
+const COUNTERPARTY: Schema = &[
+    ("email", F::Text),
+    (
+        "resource",
+        F::Enum(&["user", "account", "email", "address", "bitcoin_address"]),
+    ),
+];
 const ELECTRUM_HISTORY: Schema = &[("height", F::Int)];
 const ELECTRUM_GRAPH: Schema = &[
     ("kind", F::Enum(&["bitcoin_electrum"])),
