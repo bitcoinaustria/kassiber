@@ -119,7 +119,16 @@ fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, Ap
 /// a "Reset book data" reservation of this wallet under the record's hash
 /// keeps the reset's decisions bound. The stored row is never rewritten,
 /// and the ordinary re-sync rules then match it or report it changed.
-fn stored_ids(conn: &Connection, wallet: &str, records: &mut [Record]) -> Result<(), AppError> {
+///
+/// A movement an earlier build stored before Coinbase completed it is
+/// refreshed by the ordinary re-sync (`settled_since`); one a reviewed
+/// custody component anchors keeps its stored evidence, stays held, and is
+/// named in the envelope's `coinbase_repair_kept`.
+fn stored_ids(
+    conn: &Connection,
+    wallet: &str,
+    records: &mut [Record],
+) -> Result<Option<(&'static str, Py)>, AppError> {
     let mut live = conn
         .prepare(
             "SELECT DISTINCT external_id FROM transactions
@@ -130,6 +139,19 @@ fn stored_ids(conn: &Connection, wallet: &str, records: &mut [Record]) -> Result
                AND lower(trim(external_id))=lower(trim(json_extract(raw_json,'$.network.hash')))",
         )
         .map_err(database_error)?;
+    let mut reviewed = conn
+        .prepare(
+            "SELECT t.id FROM transactions t
+             WHERE t.wallet_id=?1 AND t.external_id=?2 AND t.direction=?3 AND t.asset=?4
+               AND json_valid(t.raw_json)
+               AND lower(trim(coalesce(json_extract(t.raw_json,'$.status'),''))) != 'completed'
+               AND EXISTS (SELECT 1 FROM custody_component_legs l
+                   JOIN custody_components c ON c.id = l.component_id
+                   WHERE c.state = 'active' AND t.id IN (l.transaction_id, l.anchor_transaction_id))
+             ORDER BY t.id",
+        )
+        .map_err(database_error)?;
+    let mut kept: Vec<Py> = Vec::new();
     let reset: bool = conn
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='book_reset_transactions')",
@@ -198,8 +220,39 @@ fn stored_ids(conn: &Connection, wallet: &str, records: &mut [Record]) -> Result
                 .with_hint("Kassiber does not pick one of several stored rows for one Coinbase transaction; exclude the extra copies (kassiber metadata records excluded set) and sync again."));
             }
         }
+        let id = string(&record.fields, "external_id");
+        let rows: Vec<String> = reviewed
+            .query_map(params![wallet, id, direction, asset], |row| row.get(0))
+            .and_then(|rows| rows.collect())
+            .map_err(database_error)?;
+        kept.extend(rows.into_iter().map(|row| s(row.as_str())));
     }
-    Ok(())
+    Ok((!kept.is_empty()).then_some(("coinbase_repair_kept", Py::List(kept))))
+}
+
+/// Whether a stored Coinbase deposit or withdrawal (`existing`, its raw
+/// row) that an earlier build stored before Coinbase completed it (its
+/// status other than `completed`, or none) is the movement the sync now
+/// reads `completed` (`incoming`): the same Coinbase id and type. The
+/// ordinary re-sync then refreshes the stored row's raw evidence and
+/// includes it again if the owner excluded it while it was unsettled
+/// (`file_import::merge`), unless a custody review anchors it.
+pub(in crate::file_import) fn settled_since(
+    existing: &serde_json::Value,
+    incoming: &serde_json::Value,
+) -> bool {
+    let folded = |raw: &serde_json::Value, key: &str| {
+        raw.get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(|text| kassiber_pytext::lower(kassiber_pytext::strip(text)))
+    };
+    let movement = folded(incoming, "type").is_some_and(|kind| MOVEMENTS.contains(&kind.as_str()));
+    movement
+        && folded(existing, "type") == folded(incoming, "type")
+        && existing.get("id").is_some_and(|id| id.is_string())
+        && existing.get("id") == incoming.get("id")
+        && folded(incoming, "status").as_deref() == Some("completed")
+        && folded(existing, "status").as_deref() != Some("completed")
 }
 
 /// An account's class from Coinbase's own currency type: `crypto` or `fiat`,

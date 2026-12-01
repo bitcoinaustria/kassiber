@@ -341,8 +341,14 @@ stored under its hash that id again instead of storing it twice, also
 when "Reset book data" kept it; a fee-bearing send then differs from the
 stored row and is reported as a changed row, and the user chooses
 (`--changed-rows`): imported as a correction beside an excluded gross
-row, or the gross row excluded alone, the next sync converges. A stored
-movement Coinbase never completed stays held until the user excludes it.
+row, or the gross row excluded alone, the next sync converges. A
+movement stored before Coinbase completed it is refreshed by the re-sync
+that reads it completed (same id, amount and fee): its stored raw status
+becomes `completed`, which clears the hold, and a row the owner excluded
+while it was unsettled comes back into the book once. A row an active
+custody review anchors keeps its stored evidence and stays held
+(`coinbase_repair_kept`). A movement Coinbase never completed stays held
+until the user excludes it.
 
 ## BTCPay Bark on-chain settlements
 

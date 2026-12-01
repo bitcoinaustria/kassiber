@@ -333,8 +333,10 @@ hours after, and that row matches no other platform row
 the owner picks one, and none leaves the presumed disposal ([exchange movements without a txid](custody-resolution.md#exchange-movements-without-a-txid)).
 A Coinbase deposit or withdrawal an earlier build stored though Coinbase had
 not completed it, or as a send with its network fee inside its amount, is
-held as `coinbase_movement_repair_required` until a re-sync corrects it or
-the owner excludes it ([Coinbase](../exchanges/coinbase.md#custody-scope)).
+held as `coinbase_movement_repair_required`: a re-sync that reads it
+completed clears a status hold (unless a custody review anchors the row),
+and only the owner's exclusion clears a gross-fee hold or a movement
+Coinbase never completed ([Coinbase](../exchanges/coinbase.md#custody-scope)).
 When the ownership graph proves a move but the journal declines to guess a
 destination or split, `transfers suggest` surfaces an `ownership_graph` card
 in the transfer tab instead of leaving the proof quarantine-only. It is exact

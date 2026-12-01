@@ -1474,3 +1474,99 @@ fn coinbase_bitcoin_network_objects_are_mainnet_evidence_at_import() {
     sync(&conn, &fake.url).unwrap();
     assert_eq!(count(&conn, "SELECT count(*) FROM transactions"), 1);
 }
+
+/// A deposit an earlier build stored as `coinbase:r-1` while Coinbase still
+/// had it pending, and the same deposit as Coinbase reads it once
+/// completed.
+fn pending_then_completed() -> (J, J) {
+    let completed = with(
+        with(
+            tx("r-1", "send", "2025-03-02T10:00:00Z", "0.1", "BTC", None),
+            "network",
+            json!({"status": "confirmed", "name": "bitcoin"}),
+        ),
+        "from",
+        json!({"resource": "bitcoin_network"}),
+    );
+    let mut pending = completed.clone();
+    pending["status"] = json!("pending");
+    pending["network"]["status"] = json!("pending");
+    (pending, completed)
+}
+
+fn stored_status(conn: &Connection) -> Vec<(String, J, i64)> {
+    conn.prepare("SELECT id, raw_json, excluded FROM transactions ORDER BY id")
+        .unwrap()
+        .query_map([], |r| {
+            let raw: String = r.get(1)?;
+            let raw: J = serde_json::from_str(&raw).unwrap();
+            Ok((r.get(0)?, raw["status"].clone(), r.get(2)?))
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+/// The re-sync of a movement stored unsettled refreshes its stored evidence
+/// once Coinbase completed it, which clears custody's repair hold (custody
+/// reads the stored status); excluded while unsettled, it comes back into
+/// the book once, as the same row.
+#[test]
+fn coinbase_resync_settles_a_movement_stored_unsettled() {
+    for excluded in [false, true] {
+        let (pending, completed) = pending_then_completed();
+        let conn = book("bitcoin");
+        store_legacy(
+            &conn,
+            "t-r",
+            "coinbase:r-1",
+            &pending,
+            10_000_000_000,
+            excluded,
+        );
+        let fake = btc_history(vec![completed]);
+        let result = sync(&conn, &fake.url).unwrap();
+        assert_eq!(at(&result, "imported"), &Py::from(0), "{result:?}");
+        assert_eq!(at(&result, "updated"), &Py::from(1), "{result:?}");
+        assert_eq!(
+            stored_status(&conn),
+            [("t-r".to_owned(), json!("completed"), 0)],
+            "excluded={excluded}"
+        );
+        // Settled once: the next sync changes nothing.
+        let again = sync(&conn, &fake.url).unwrap();
+        assert_eq!(at(&again, "imported"), &Py::from(0), "{again:?}");
+        assert_eq!(count(&conn, "SELECT count(*) FROM transactions"), 1);
+    }
+}
+
+/// A movement stored unsettled that a custody review anchors keeps its
+/// stored evidence (and so its repair hold); the sync names it.
+#[test]
+fn coinbase_resync_keeps_a_reviewed_unsettled_movement() {
+    let (pending, completed) = pending_then_completed();
+    let conn = book("bitcoin");
+    store_legacy(
+        &conn,
+        "t-r",
+        "coinbase:r-1",
+        &pending,
+        10_000_000_000,
+        false,
+    );
+    conn.execute_batch(
+        "INSERT INTO custody_components(id,lineage_id,workspace_id,profile_id,revision,component_type,state,created_at)
+           VALUES('c1','l1','ws','p',1,'manual_bridge','draft','2026-11-30T00:00:00Z');
+         INSERT INTO custody_component_legs(id,component_id,workspace_id,profile_id,ordinal,role,rail,asset,exposure,conservation_unit,amount_msat,transaction_id,anchor_transaction_id,created_at)
+           VALUES('leg1','c1','ws','p',0,'destination','bitcoin','BTC','bitcoin','msat',10000000000,'t-r','t-r','2026-11-30T00:00:00Z');
+         UPDATE custody_components SET state='active' WHERE id='c1';",
+    )
+    .unwrap();
+    let fake = btc_history(vec![completed]);
+    let result = sync(&conn, &fake.url).unwrap();
+    assert_eq!(dump(at(&result, "coinbase_repair_kept")), r#"["t-r"]"#);
+    assert_eq!(
+        stored_status(&conn),
+        [("t-r".to_owned(), json!("pending"), 0)]
+    );
+}

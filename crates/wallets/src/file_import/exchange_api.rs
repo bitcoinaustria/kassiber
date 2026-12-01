@@ -22,6 +22,7 @@ mod bitpanda;
 pub(super) mod bitstamp;
 pub(super) mod bitvavo;
 mod coinbase;
+pub(super) use coinbase::settled_since as coinbase_settled_since;
 mod contract;
 pub mod desktop;
 mod kraken;
@@ -210,10 +211,10 @@ pub fn execute_recording(
         Some(stored_ids) => {
             stored_ids(conn, &wallet.id, &mut normalized).map_err(|error| leaving(error, &client))
         }
-        None => Ok(()),
+        None => Ok(None),
     }
-    .and_then(|()| {
-        apply_records(
+    .and_then(|kept| {
+        let mut result = apply_records(
             conn,
             &request,
             &wallet,
@@ -224,7 +225,11 @@ pub fn execute_recording(
             Some(&format!("{kind}:api:{}", lossy(&name))),
             None,
             &mut selected,
-        )
+        )?;
+        if let Some((key, rows)) = kept {
+            kassiber_envelope::set(&mut result, key, rows);
+        }
+        Ok(result)
     })
     .and_then(|result| {
         if exchange.same_second_tags {

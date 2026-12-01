@@ -95,7 +95,22 @@ completed it (its stored `status` is not `completed`, or it has none), or a
 send whose stored amount still includes the network fee Coinbase states
 (a nonzero `network.transaction_fee` and no stored fee), is held as
 `coinbase_movement_repair_required`: it never links or books, and reports
-wait, until a re-sync corrects it or the owner excludes it.
+wait. What clears it:
+
+- **Status hold.** A re-sync that reads the movement `completed` (same
+  Coinbase id, same amount and fee) refreshes the stored row's raw
+  evidence, so the hold clears; a row the owner excluded while it was
+  unsettled comes back into the book, once, as the same row (the sync
+  lists it in `updated_records` with `excluded` among its changed fields).
+  A row an active custody review anchors keeps its stored evidence and
+  stays held; the sync names it in `coinbase_repair_kept`. Excluding the
+  row also clears the hold (for a movement Coinbase never completed, that
+  is the answer).
+- **Fee hold.** The stored gross amount is never rewritten, so only the
+  owner's answer clears it: a re-sync reports the send as a changed row;
+  `--changed-rows import` stores Coinbase's values, and excluding the gross
+  row then clears the hold. A pending send stored gross needs the same
+  answer once Coinbase completed it.
 
 ## Safety decisions
 
@@ -149,7 +164,8 @@ wait, until a re-sync corrects it or the owner excludes it.
   Coinbase's values beside the gross row, and once the owner excludes the
   gross row the next sync matches the correction; excluding the gross row
   alone lets the next sync store the movement under `coinbase:<id>`. A
-  stored movement Coinbase never completed stays held until excluded.
+  stored movement Coinbase never completed stays held until excluded; one
+  it completed since is refreshed by the re-sync (above).
 - Only deposits and withdrawals are checked for their status; a buy, sell
   or convert is booked whatever its status.
 - A wallet synced before the `bitcoin` scope refused converts may hold a

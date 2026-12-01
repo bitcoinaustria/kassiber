@@ -60,9 +60,10 @@ pub(in crate::file_import) struct Descriptor {
 }
 
 /// The wallet's stored ids for a sync's records: the connection (inside the
-/// sync's write reservation), the wallet and the records.
+/// sync's write reservation), the wallet and the records; and an envelope
+/// entry naming stored rows the sync left as they are, if any.
 pub(in crate::file_import) type StoredIds =
-    fn(&Connection, &str, &mut [Record]) -> Result<(), AppError>;
+    fn(&Connection, &str, &mut [Record]) -> Result<Option<(&'static str, Py)>, AppError>;
 
 /// A check of an import's records against the wallet's stored rows: the
 /// connection, the wallet and the records.

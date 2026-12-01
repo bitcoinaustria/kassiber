@@ -1214,7 +1214,8 @@ fn reviewed(conn: &Connection, id: &str) -> Result<bool, AppError> {
 }
 
 /// `reviewed` reads whether a custody review anchors the stored row; it is
-/// asked only when the incoming row would add a learned txid.
+/// asked only when the incoming row would add a learned txid or settle a
+/// Coinbase movement stored unsettled.
 fn merge(
     existing: &Fields,
     r: &Record,
@@ -1484,13 +1485,23 @@ fn merge(
     // already anchors keeps its stored evidence: the txid would re-key its
     // canonical event and turn the user's review back into a draft.
     let learned = txid_learned(&raw, &raw_incoming) && !reviewed()?;
+    // A Coinbase movement an earlier build stored before Coinbase completed
+    // it takes the completed row's evidence (its status) on a re-sync, and
+    // comes back into the book if the owner excluded it while it was
+    // unsettled; a row a custody review anchors keeps its stored evidence.
+    let settling = exchange_api::coinbase_settled_since(&raw, &raw_incoming);
+    let settled = settling && !reviewed()?;
+    if settled && truthy(existing.get("excluded")) {
+        updates.insert("excluded".into(), Sql::Integer(0));
+    }
     // `_may_replace_observation_payload`: a native settlement keeps full power
     // over its own evidence. A file import must never forge or overwrite a
     // Bark-synced raw payload.
-    if (!updates.is_empty() || graph_upgrade || bark_provenance_upgrade || learned)
+    if (!updates.is_empty() || graph_upgrade || bark_provenance_upgrade || learned || settled)
         && (settlement || !committed && (graph_upgrade || !legs(&raw) || legs(&raw_incoming)))
         && (r.bark_sync || !(bark_payload(&raw) || bark_payload(&raw_incoming)))
         && !txid_learned(&raw_incoming, &raw)
+        && !(settling && !settled)
         && incoming["raw_json"] != existing["raw_json"]
     {
         updates.insert("raw_json".into(), incoming["raw_json"].clone());

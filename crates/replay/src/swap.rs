@@ -116,12 +116,34 @@ pub fn provider(text: &str) -> Option<String> {
     known(PROVIDERS, text)
 }
 
+/// Coinbase's movement types and settled status, which custody reads
+/// stripped and lowercased (amount_time.rs `coinbase_repair`, the
+/// `off_chain` Coinbase arm): any spelling of them projects to the value
+/// custody compares, so the bundle decides as the book did.
+const COINBASE_FLOWS: &[&str] = &[
+    "send",
+    "receive",
+    "exchange_deposit",
+    "exchange_withdrawal",
+    "pro_deposit",
+    "pro_withdrawal",
+    "prime_withdrawal",
+];
+
+fn folded(values: &[&str], text: &str) -> Option<String> {
+    let text = text.trim().to_lowercase();
+    values
+        .iter()
+        .find(|value| **value == text)
+        .map(|value| (*value).to_owned())
+}
+
 pub fn flow(text: &str) -> Option<String> {
-    known(FLOWS, text)
+    known(FLOWS, text).or_else(|| folded(COINBASE_FLOWS, text))
 }
 
 pub fn status(text: &str) -> Option<String> {
-    known(STATUSES, text)
+    known(STATUSES, text).or_else(|| folded(&["completed"], text))
 }
 
 #[cfg(test)]
@@ -132,6 +154,10 @@ mod tests {
     fn known_spellings_are_printed_again_and_nothing_else_parses() {
         assert_eq!(provider("BOLTZ").as_deref(), Some("BOLTZ"));
         assert_eq!(flow("Reverse_Swap"), None);
+        // Coinbase's types and settled status, as custody folds them.
+        assert_eq!(flow(" Send ").as_deref(), Some("send"));
+        assert_eq!(status(" Completed").as_deref(), Some("completed"));
+        assert_eq!(status(" Pending"), None);
         assert_eq!(flow("reverse_swap").as_deref(), Some("reverse_swap"));
         assert_eq!(
             status("transaction.claimed").as_deref(),
