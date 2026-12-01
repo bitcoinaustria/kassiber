@@ -1552,6 +1552,8 @@
       "http": "{{provider}} answered with an error.",
       "conflict": "A wallet with this name already exists in this book. Choose another name.",
       "needsRust": "Exchange connections need a newer Kassiber version. Update Kassiber, or sync from the command line.",
+      "walletKind": "The chosen wallet is not a {{provider}} wallet, so its rows would never be linked to your own wallets. Nothing was imported. Pick a {{provider}} connection, or rename the other wallet so Kassiber can create one.",
+      "walletKindImport": "“{{wallet}}” is a {{actual}} wallet, but these rows belong in a {{kind}} wallet, where they can be linked to your own wallets. Nothing was imported. Import into a {{kind}} wallet, or rename “{{wallet}}” so Kassiber can create one.",
       "unknown": "The request failed.",
       "permissions": "Permissions still on: {{list}}",
       "serverSaid": "Details: {{message}}"

@@ -242,6 +242,7 @@ pub fn error_kind(code: Option<&str>) -> &'static str {
         "network_error" | "network_proxy_required" | "network_proxy_unsupported" => "network",
         "app_error" => "http",
         "conflict" => "conflict",
+        "wallet_kind_mismatch" => "walletKind",
         // A daemon without these kinds: an older build.
         "daemon_unavailable" | "unsupported_kind" | "kind_not_allowed" | "not_implemented" => {
             "needsRust"
@@ -407,6 +408,7 @@ mod tests {
         assert_eq!(error_kind(Some("network_egress_disabled")), "offline");
         assert_eq!(error_kind(Some("unsupported_kind")), "needsRust");
         assert_eq!(error_kind(Some("network_proxy_required")), "network");
+        assert_eq!(error_kind(Some("wallet_kind_mismatch")), "walletKind");
         assert_eq!(error_kind(None), "unknown");
         let info = ErrorInfo::from_reply(
             &json!({"code": "validation", "message": "refused", "hint": "", "details": {"permissions": ["enableWithdrawals", 3]}}),
