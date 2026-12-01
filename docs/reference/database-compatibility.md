@@ -389,6 +389,25 @@ This is display only. Stored rows, pairs and journals are unaffected, and the
 current build reads them correctly again. Use the current build for any book
 with other assets.
 
+## Fee-inclusive Ledger Live and Phoenix sends
+
+Ledger Live's Bitcoin `OUT` rows and Phoenix's payments out now store
+`amount_includes_fee = 1` (the existing column; no schema change), because
+both exports state the wallet debit with the fee in it. Rows earlier builds
+stored keep `0` and so count their fee twice until the export is imported
+again: the re-import marks a matched send with the same amount and fee that
+an earlier run of the same format stored, and invalidates the journals like
+any updated row ([re-importing](imports.md#re-importing-a-newer-export)).
+Nothing rewrites stored rows on open and the calculation semantics version
+is not bumped: the stored rows book as before until the user re-imports, and
+an older writer reads the repaired flag the same way this build does (the
+column predates the Rust port). A row an authored custody review anchors is
+not repaired and is reported in `corrections_ignored`.
+
+The generic CSV/JSON `amount_includes_fee` now accepts only an explicit true
+or false; a file that wrote `false` or `0` (stored as true by earlier
+builds) must be re-imported after rolling back that run to correct its rows.
+
 ## Remembered re-import answers
 
 A `--changed-rows skip` answer ([re-importing a newer export](imports.md#re-importing-a-newer-export))

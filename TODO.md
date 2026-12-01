@@ -2278,6 +2278,18 @@ See [tax countries](docs/reference/tax-countries.md) and
   drops the funding method, so its rows without a txid cannot be told from
   Lightning fundings (store the method to refuse those).
 
+- [ ] Follow-ups to fee-inclusive Ledger Live and Phoenix sends
+  ([re-importing](docs/reference/imports.md#re-importing-a-newer-export),
+  2026-12-01): rows earlier builds stored keep the fee on top until the
+  export is re-imported; tell such books (a readiness notice for outbound
+  `ledgerlive_csv`/`phoenix_csv` rows with a fee and `amount_includes_fee`
+  0) instead of relying on the user to re-import, and likewise for generic
+  CSV/JSON rows whose `amount_includes_fee` read `false`/`0` as true
+  (only the stored `raw_json` can tell them). Phoenix does not export a
+  `legacy_swap_out`'s routing fee or a liquidity-buying splice-out's
+  service fee, so those stay in the principal. A hash-less Ledger Live row
+  matched to a stored row under an older positional id is not repaired.
+
 - [ ] Confirm the [Bisq](docs/exchanges/bisq.md) formats against a real
   Portfolio > History and Funds > Transactions export, then add Bisq Easy
   (Bisq 2) closed trades as order evidence and a reviewed flow for mediated
