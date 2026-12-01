@@ -19,7 +19,7 @@ const TRADE_WINDOW: i64 = 60;
 /// A withdrawal fee entry lies between a day before the withdrawal started
 /// and a day after it completed.
 const FEE_WINDOW: i64 = 86_400;
-const REVIEW: &str = "Kassiber imports only BTC spot trades against USD, EUR, GBP or JPY and BTC deposits and withdrawals of the Bitfinex exchange wallet (no margin, funding, derivatives or other coins); record this entry yourself (generic ledger import) after checking it in Bitfinex.";
+const REVIEW: &str = "Kassiber imports only BTC spot trades against USD, EUR, GBP or JPY, BTC deposits and withdrawals of the Bitfinex exchange and funding wallets, and margin funding payments (no margin trading, derivatives or other coins); record this entry yourself (generic ledger import) after checking it in Bitfinex.";
 const COMPLETE: &str = "Import the Bitfinex Reports trades, movements and ledgers exports together (one Reports zip), or sync with a read-only API key.";
 
 /// One trade (`/v2/auth/r/trades/hist` or a Reports trades row).
@@ -50,6 +50,8 @@ pub(in crate::file_import::exchange_api) struct Movement {
     pub amount: Decimal,
     pub fees: Decimal,
     pub transaction: String,
+    /// Where it went (`DESTINATION_ADDRESS`, the Reports `DESCRIPTION`).
+    pub destination: String,
     pub raw: Py,
 }
 /// One ledger entry (API or Reports ledgers row).
@@ -115,7 +117,9 @@ pub(in crate::file_import::exchange_api) fn read_trade(f: &impl Fields) -> Resul
     })
 }
 /// `[ID, CURRENCY, CURRENCY_NAME, _, _, MTS_STARTED, MTS_UPDATED, _, _,
-/// STATUS, _, _, AMOUNT, FEES, ..., TRANSACTION_ID (20)]`.
+/// STATUS, _, _, AMOUNT, FEES, _, _, DESTINATION_ADDRESS (16), ...,
+/// TRANSACTION_ID (20)]`; the Reports CSV writes the destination as
+/// `DESCRIPTION`.
 pub(in crate::file_import::exchange_api) fn read_movement(
     f: &impl Fields,
 ) -> Result<Movement, AppError> {
@@ -130,6 +134,7 @@ pub(in crate::file_import::exchange_api) fn read_movement(
         amount: f.number((12, "AMOUNT"), false)?,
         fees: f.number((13, "FEES"), true)?,
         transaction: f.text((20, "TRANSACTION ID")),
+        destination: f.text((16, "DESCRIPTION")),
         raw: f.raw(),
     })
 }
@@ -306,8 +311,17 @@ fn movement(row: &Movement, unchecked: bool) -> Result<Event, AppError> {
     }
     let mut raw = vec![("movement", row.raw.clone())];
     let hash = row.transaction.trim();
-    if hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+    let destination = row.destination.trim();
+    if lightning(row) {
+        // Never on chain: no Bitcoin receipt may match it by amount.
+        raw.push(("normalized_network", s("lightning")));
+    } else if hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
         raw.push(("txid", s(hash.to_ascii_lowercase())));
+    }
+    // A payout's destination as Bitfinex names it; a deposit's is Bitfinex's
+    // own deposit address, not the sender's.
+    if !inbound && !lightning(row) && address_shaped(destination) {
+        raw.push(("_kassiber_address", s(destination)));
     }
     Ok(Event::from_entry(Entry {
         provider: "Bitfinex",
@@ -325,6 +339,30 @@ fn movement(row: &Movement, unchecked: bool) -> Result<Event, AppError> {
         }),
         pricing: None,
     }))
+}
+
+/// Bitfinex's rail name for Lightning BTC (`CURRENCY_NAME`).
+const LIGHTNING_RAIL: &str = "LNX";
+/// A movement over Lightning: the Lightning rail, or a Lightning invoice as
+/// its destination or transaction reference.
+fn lightning(row: &Movement) -> bool {
+    let invoice = |text: &str| {
+        let text = text.trim().to_ascii_lowercase();
+        let text = text.strip_prefix("lightning:").unwrap_or(&text);
+        ["lnbc", "lntb", "lntbs", "lnbcrt"]
+            .iter()
+            .any(|p| text.starts_with(p))
+    };
+    row.rail
+        .as_deref()
+        .is_some_and(|r| r.trim().eq_ignore_ascii_case(LIGHTNING_RAIL))
+        || invoice(&row.destination)
+        || invoice(&row.transaction)
+}
+/// Text shaped like a Bitcoin address: one word of letters and digits.
+/// Custody compares it with the matched output's script.
+fn address_shaped(text: &str) -> bool {
+    (14..=100).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
 /// A margin funding payment: BTC interest credited to the funding wallet.
@@ -501,6 +539,134 @@ fn book(entry: &LedgerEntry, fits: Vec<Slot>, none: &str) -> Result<(), AppError
     }
 }
 
+/// Books each withdrawal fee entry to the completed withdrawal it charges:
+/// one with that fee whose request-to-completion span, a day wider each
+/// way, holds the entry. Where fee entries and withdrawals fit only one
+/// another, one-to-one, the entry is that withdrawal's. Where several
+/// entries of one fee each fit several withdrawals of that fee, the group
+/// is reconciled as a whole when it holds as many entries as withdrawals
+/// and each entry can take a withdrawal of its own: every allocation then
+/// charges each withdrawal the same fee and the ledger the same total, so
+/// none is a guess. Any other group refuses the import.
+fn allocate_fees(
+    fees: &[(&LedgerEntry, Decimal)],
+    completed: &mut [(&Movement, Option<String>)],
+) -> Result<(), AppError> {
+    let fits = |at: i64, charged: &Decimal, m: &Movement| {
+        let window = seconds(&m.started) - FEE_WINDOW..=seconds(&m.at) + FEE_WINDOW;
+        m.amount.is_negative() && m.fees.copy_abs() == *charged && window.contains(&at)
+    };
+    // The withdrawals each entry fits.
+    let edges: Vec<Vec<usize>> = fees
+        .iter()
+        .map(|(entry, charged)| {
+            let at = seconds(&entry.at);
+            (0..completed.len())
+                .filter(|&w| fits(at, charged, completed[w].0))
+                .collect()
+        })
+        .collect();
+    let refused = |entry: &LedgerEntry, reason: String| {
+        refuse("ledger entry", &entry.id, &entry.description, reason)
+    };
+    // Groups: entries joined by a withdrawal they both fit.
+    let mut group: Vec<usize> = (0..fees.len()).collect();
+    fn root(group: &mut [usize], mut at: usize) -> usize {
+        while group[at] != at {
+            group[at] = group[group[at]];
+            at = group[at];
+        }
+        at
+    }
+    let mut owner: BTreeMap<usize, usize> = BTreeMap::new();
+    for (entry, withdrawals) in edges.iter().enumerate() {
+        if withdrawals.is_empty() {
+            let reason = "fits no completed withdrawal with that fee".to_owned();
+            return Err(refused(fees[entry].0, reason));
+        }
+        for &w in withdrawals {
+            if let Some(&other) = owner.get(&w) {
+                let (a, b) = (root(&mut group, entry), root(&mut group, other));
+                group[a] = b;
+            } else {
+                owner.insert(w, entry);
+            }
+        }
+    }
+    let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for entry in 0..fees.len() {
+        groups
+            .entry(root(&mut group, entry))
+            .or_default()
+            .push(entry);
+    }
+    for entries in groups.values() {
+        let mut withdrawals: Vec<usize> = entries.iter().flat_map(|&e| edges[e].clone()).collect();
+        withdrawals.sort_unstable();
+        withdrawals.dedup();
+        let first = fees[entries[0]].0;
+        let ids: Vec<&str> = withdrawals
+            .iter()
+            .map(|&w| completed[w].0.id.as_str())
+            .collect();
+        let ids = ids.join(", ");
+        let matched = match entries.len().cmp(&withdrawals.len()) {
+            std::cmp::Ordering::Equal => matching(entries, &edges),
+            _ => None,
+        };
+        let Some(matched) = matched else {
+            let reason = match entries.len() > withdrawals.len() {
+                true => format!(
+                    "is one of {} fee entries for {} withdrawals ({ids}) with that fee",
+                    entries.len(),
+                    withdrawals.len()
+                ),
+                false => format!(
+                    "fits {} ({ids}); Kassiber cannot tell which",
+                    withdrawals.len()
+                ),
+            };
+            return Err(refused(first, reason));
+        };
+        for (entry, w) in matched {
+            completed[w].1 = Some(fees[entry].0.id.clone());
+        }
+    }
+    Ok(())
+}
+
+/// A withdrawal for every entry of `entries`, none twice (augmenting paths),
+/// or `None` when no such assignment exists.
+fn matching(entries: &[usize], edges: &[Vec<usize>]) -> Option<Vec<(usize, usize)>> {
+    fn augment(
+        entry: usize,
+        edges: &[Vec<usize>],
+        taken: &mut BTreeMap<usize, usize>,
+        seen: &mut std::collections::BTreeSet<usize>,
+    ) -> bool {
+        for &w in &edges[entry] {
+            if seen.insert(w) {
+                let free = match taken.get(&w).copied() {
+                    None => true,
+                    Some(other) => augment(other, edges, taken, seen),
+                };
+                if free {
+                    taken.insert(w, entry);
+                    return true;
+                }
+            }
+        }
+        false
+    }
+    let mut taken = BTreeMap::new();
+    for &entry in entries {
+        if !augment(entry, edges, &mut taken, &mut Default::default()) {
+            return None;
+        }
+    }
+    Some(taken.into_iter().map(|(w, entry)| (entry, w)).collect())
+}
+
 /// Every source's events after the ledger cross-check, oldest first, to the
 /// mapper, with what was skipped, by reason; the other assets are counted.
 pub(in crate::file_import::exchange_api) fn map(
@@ -535,7 +701,9 @@ pub(in crate::file_import::exchange_api) fn map(
             continue;
         }
         let rail = row.rail.as_deref().map(str::trim);
-        if let Some(rail) = rail.filter(|r| !r.eq_ignore_ascii_case("BITCOIN")) {
+        let known =
+            |r: &&str| r.eq_ignore_ascii_case("BITCOIN") || r.eq_ignore_ascii_case(LIGHTNING_RAIL);
+        if let Some(rail) = rail.filter(|r| !known(r)) {
             let reason = format!("moves BTC over '{}', not the Bitcoin network", shown(rail));
             return Err(refuse("movement", &row.id, "movement", reason));
         }
@@ -552,6 +720,8 @@ pub(in crate::file_import::exchange_api) fn map(
     // Transfer legs between the exchange and funding wallets: the entry, its
     // (amount, from, to) and, for an incoming leg, the outgoing one it pairs.
     let mut legs: Vec<Leg> = vec![];
+    // Withdrawal fee entries and what each charged, allocated after the read.
+    let mut fees: Vec<(&LedgerEntry, Decimal)> = vec![];
     // The first and last date the ledger read covers.
     let times = sources.ledger.unwrap_or(&[]).iter().map(|r| seconds(&r.at));
     let (first, last) = (times.clone().min(), times.max());
@@ -575,12 +745,16 @@ pub(in crate::file_import::exchange_api) fn map(
             not_btc += 1;
             continue;
         }
-        // The funding wallet only earns interest and moves BTC to and from
-        // the exchange wallet; anything else there, and every other wallet,
-        // is refused.
+        // The funding wallet earns interest, moves BTC to and from the
+        // exchange wallet, and takes deposits and withdrawals of its own,
+        // each proven by its movement as in the exchange wallet; anything
+        // else there, and every other wallet, is refused.
         let funding = matches!(
             described,
-            Described::FundingPayment | Described::Transfer(..)
+            Described::FundingPayment
+                | Described::Transfer(..)
+                | Described::Movement(_)
+                | Described::WithdrawalFee
         );
         if wallet != "exchange" && !(wallet == "funding" && funding) {
             return Err(refused(format!("is in the '{}' wallet", shown(&wallet))));
@@ -622,12 +796,7 @@ pub(in crate::file_import::exchange_api) fn map(
             }
             Described::WithdrawalFee if row.amount.is_negative() => {
                 needs("movements", sources.movements.is_some())?;
-                let fits = completed.iter_mut().filter(|(m, _)| {
-                    let window = seconds(&m.started) - FEE_WINDOW..=seconds(&m.at) + FEE_WINDOW;
-                    m.amount.is_negative() && m.fees.copy_abs() == charged && window.contains(&at)
-                });
-                let fits = fits.map(|(m, slot)| (m.id.as_str(), slot)).collect();
-                book(row, fits, "fits no completed withdrawal with that fee")?;
+                fees.push((row, charged));
             }
             Described::FundingPayment if wallet == "funding" && row.amount.is_positive() => {
                 records.push(((row.at.clone(), row.ms), interest(row)?));
@@ -645,6 +814,7 @@ pub(in crate::file_import::exchange_api) fn map(
             _ => return Err(refused("has a description Kassiber does not map".into())),
         }
     }
+    allocate_fees(&fees, &mut completed)?;
     // Each outgoing transfer leg pairs one-to-one with its incoming leg:
     // the same amount between the same wallets within 60 s.
     for out in legs.iter().map(|l| (l.0, l.1.clone())).collect::<Vec<_>>() {
