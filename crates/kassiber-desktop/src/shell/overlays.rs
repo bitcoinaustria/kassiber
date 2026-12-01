@@ -84,20 +84,10 @@ fn ink2(tk: &Tk) -> Color {
     rune::color::hex(if tk.dark { "#c7c7c9" } else { "#3f3f46" }).expect("hex")
 }
 
-/// The lock screen's split layout widths (inner, form column, artwork) when the window holds
-/// the chain beside the form; None: the centred stack.
-fn lock_split(app: &App, tk: &Tk) -> Option<(f32, f32, f32)> {
-    let panel_w = app.shell.window_w - 2.0 * tk.r(0.375) - 2.0;
-    let inner_w = panel_w.min(tk.r(80.0)) - 2.0 * tk.r(2.5);
-    let gap = tk.r(3.0);
-    let left_w = tk.r(24.0).max((inner_w - gap) * 0.38);
-    let art_w = inner_w - left_w - gap;
-    (art_w >= tk.r(22.0)).then_some((inner_w, left_w, art_w))
-}
-
 /// The lock screen (LockScreen.tsx's `LockedFrame` + form) inside the page panel, which the
-/// shell already draws full width with the sidebar gone: the wordmark, the title and lead, the
-/// passphrase field (or "Open books" for a plaintext book), the error line, and the way out.
+/// shell already draws full width with the sidebar gone: the wordmark, the passphrase field (or
+/// "Open books" for a plaintext book), the error line, Touch ID, and a ruled footer with the
+/// ways out.
 pub fn lock_screen(app: &App, tk: &Tk) -> El {
     /// `WORDMARK_COLUMNS * MARK_CELL`: the form is exactly the wordmark's width.
     const MARK_CELL: f32 = 4.0;
@@ -105,16 +95,6 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
     let required = app.passphrase_required();
     let l = &app.lock;
     let busy = l.submitting || l.touch_submitting;
-    let reason = match app.lock_reason() {
-        crate::app::LockReason::Encrypted => "encrypted",
-        crate::app::LockReason::DaemonAuth => "daemon-auth",
-        crate::app::LockReason::Session => "session",
-    };
-    let title = t(if required {
-        "chrome:lock.title"
-    } else {
-        "chrome:lock.sessionTitle"
-    });
     let unlock_label = t(if l.submitting {
         "chrome:lock.unlocking"
     } else if required {
@@ -231,14 +211,7 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
         form = form.child(open);
     }
     // A line stays reserved for the error, so a refusal does not jolt the form.
-    let err_line = row().key("sh-lock-error").w_full().min_h(tk.r(1.25));
-    // Under the field it belongs to: left in the split layout, centred in the stack.
-    let split_at = lock_split(app, tk);
-    let mut err_line = if split_at.is_some() {
-        err_line
-    } else {
-        err_line.justify_center()
-    };
+    let mut err_line = row().key("sh-lock-error").w_full().min_h(tk.r(1.25));
     if let Some(e) = &l.error {
         err_line = err_line.child(
             row()
@@ -279,56 +252,6 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
         form
     };
 
-    let lead_key = if l.touch_submitting {
-        "chrome:lock.touchIdLead".to_owned()
-    } else {
-        format!("chrome:lock.lead.{reason}")
-    };
-    // The split layout's header: the same lines, left-aligned beside the artwork.
-    let header_left = col()
-        .w_full()
-        .gap(tk.r(0.75))
-        .child(
-            text(title.clone())
-                .font(
-                    TextStyle::new(tk.r(2.25), 600.0)
-                        .lh(tk.r(2.5))
-                        .tracking(-tk.r(2.25) * 0.025),
-                )
-                .color(tk.fg)
-                .role("heading")
-                .level(1)
-                .wrap(),
-        )
-        .child(
-            text(t(&lead_key))
-                .font(tk.tsm(400.0).lh(tk.r(1.4219)))
-                .color(ink2(tk))
-                .wrap(),
-        );
-    let header = col()
-        .items_center()
-        .gap(tk.r(0.75))
-        .child(
-            text(title)
-                .font(
-                    TextStyle::new(tk.r(1.5), 600.0)
-                        .lh(tk.r(1.875))
-                        .tracking(-tk.r(1.5) * 0.025),
-                )
-                .color(tk.fg)
-                .role("heading")
-                .level(1)
-                .wrap()
-                .align(rune::Align::Center),
-        )
-        .child(
-            text(t(&lead_key))
-                .font(tk.tsm(400.0).lh(tk.r(1.4219)))
-                .color(ink2(tk))
-                .wrap()
-                .align(rune::Align::Center),
-        );
     let mark = {
         // The pre-alpha chip sits by the wordmark here too (an owner request).
         let mark =
@@ -346,43 +269,14 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
             mark
         }
     };
-    let art_busy = l.submitting || l.touch_submitting;
-    let stack = |mark: El, art_el: Option<El>| {
-        col()
-            .key("sh-lock-center")
-            .w_full()
-            .max_w(tk.r(28.0))
-            .items_center()
-            .gap(tk.r(2.5))
-            .py(tk.r(3.0))
-            .child(mark)
-            .children(art_el)
-    };
-    // The split layout, as the start page's: the form on the left, the encrypted
-    // chain filling the right, a ruled footer. Narrow windows keep the centred stack.
-    let pad = tk.r(2.5);
-    let gap = tk.r(3.0);
-    let (inner_w, left_w, art_w) = split_at.unwrap_or_default();
-    let (center, body) = match split_at {
-        Some(_) => {
-            let mode = crate::art::calm::Mode::Locked { busy: art_busy };
-            let left = col()
-                .key("sh-lock-center")
-                .w(left_w)
-                .items_start()
-                .gap(tk.r(2.0))
-                .child(mark)
-                .child(header_left)
-                .child(form);
-            let art_h = tk.r(30.0).min(app.shell.window_h * 0.6);
-            let art = crate::art::calm::draw(tk, app.clock, art_w, art_h, mode);
-            (
-                None,
-                Some(row().w(inner_w).gap(gap).center_y().child(left).child(art)),
-            )
-        }
-        None => (Some(stack(mark, None).child(header).child(form)), None),
-    };
+    let center = col()
+        .key("sh-lock-center")
+        .w(MARK_WIDTH)
+        .items_start()
+        .gap(tk.r(2.0))
+        .py(tk.r(3.0))
+        .child(mark)
+        .child(form);
     let footer_label = t("chrome:lock.openOtherBooks");
     let footer = row()
         .key("sh-lock-other")
@@ -435,45 +329,27 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
     } else {
         footer
     };
-    if let Some(body) = body {
-        return col()
-            .key("sh-lock-screen")
-            .w_full()
-            .h(panel_h)
-            .px(pad)
-            .items_center()
-            .child(el().grow(1.0))
-            .child(body)
-            .child(el().grow(1.0))
-            .child(
-                row()
-                    .w(inner_w)
-                    .center_y()
-                    .justify_between()
-                    .pt(tk.r(1.5))
-                    .mb(tk.r(2.0))
-                    .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
-                    .border_layout()
-                    .child(footer)
-                    .children(demo),
-            );
-    }
-    let center = center.unwrap_or_else(el);
+    let pad = tk.r(2.5);
+    let panel_w = app.shell.window_w - 2.0 * tk.r(0.375) - 2.0;
+    let inner_w = (panel_w.min(tk.r(80.0)) - 2.0 * pad).max(MARK_WIDTH);
     col()
         .key("sh-lock-screen")
         .w_full()
         .h(panel_h)
-        .px(tk.r(1.5))
+        .px(pad)
         .items_center()
         .child(el().grow(1.0))
         .child(center)
         .child(el().grow(1.0))
         .child(
             row()
-                .w_full()
-                .justify_center()
-                .pb(tk.r(1.5))
-                .gap(tk.r(1.5))
+                .w(inner_w)
+                .center_y()
+                .justify_between()
+                .pt(tk.r(1.5))
+                .mb(tk.r(2.0))
+                .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
+                .border_layout()
                 .child(footer)
                 .children(demo),
         )

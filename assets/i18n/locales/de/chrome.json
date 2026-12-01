@@ -523,13 +523,6 @@
     "importRootOpening": "Kassiber öffnet noch den ausgewählten Ordner mit lokalen Büchern.",
     "passphraseRequiredError": "Gib deine Passphrase ein.",
     "touchIdNotFound": "Für Touch ID ist keine Passphrase gespeichert. Entsperre einmal mit der Passphrase, um sie erneut zu speichern.",
-    "title": "Bücher entsperren",
-    "sessionTitle": "Deine Bücher sind gesperrt",
-    "lead": {
-      "encrypted": "Gib die Passphrase ein, um deine Bücher auf diesem Gerät zu entschlüsseln.",
-      "daemon-auth": "Gib die Passphrase erneut ein, um sie anzuzeigen.",
-      "session": "Solange Kassiber gesperrt ist, wird nichts aus deinen Büchern angezeigt."
-    },
     "passphrase": "Passphrase",
     "touchIdUnavailableReason": "Touch-ID-Entsperrung ist nicht verfügbar: {{reason}}",
     "touchIdUnavailable": "Entsperren mit Touch ID ist gerade nicht verfügbar.",
@@ -538,7 +531,6 @@
     "useTouchIdNextTime": "Beim nächsten Mal Touch ID verwenden",
     "useTouchIdNextTimeBody": "Speichert deine Passphrase für diese App im macOS-Schlüsselbund, lesbar erst nach Touch ID. Das gespeicherte Entsperren der CLI ist davon getrennt.",
     "waitingForTouchId": "Warten auf Touch ID…",
-    "touchIdLead": "Bestätige mit Touch ID im macOS-Dialog.",
     "unlockWithTouchId": "Mit Touch ID entsperren",
     "unlocking": "Wird entsperrt…",
     "unlock": "Entsperren",
