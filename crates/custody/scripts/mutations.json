@@ -25716,7 +25716,7 @@
   {
     "id": "exchange-txid-deposit-promote",
     "file": "crates/custody/src/interpretation/exchange.rs",
-    "find": "        let deposit = platform_kind(&pair[\"in\"]) && deposit_shape(source, target);",
+    "find": "        let deposit = linkable(&pair[\"in\"]) && deposit_shape(source, target);",
     "replace": "        let deposit = false;",
     "expect_failing": [
       "exchange_deposit_crediting_all_of_an_owned_send_moves_exactly"
@@ -25937,5 +25937,15 @@
       "the_book_currency_is_the_countrys_else_the_profiles"
     ],
     "rule": "A country with its own currency fixes the book's currency over the profile's."
+  },
+  {
+    "id": "exchange-split-group-atomic",
+    "file": "crates/custody/src/interpretation/pairs.rs",
+    "find": "            (!valid).then_some(out_id)\n",
+    "replace": "            (false && !valid).then_some(out_id)\n",
+    "expect_failing": [
+      "the_pair_compiler_drops_a_split_payout_when_one_leg_fails"
+    ],
+    "rule": "A leg of a split payout never books alone when its sibling's pair fails validation."
   }
 ]

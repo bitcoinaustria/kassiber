@@ -63,7 +63,7 @@ establish an external origin.
 | Situation | Result |
 | --- | --- |
 | Same scoped transaction observed by both own wallets, exact quantities | Automatic MOVE; no manual pairing required. |
-| A Strike, River, Bitfinex, Bitcoin.de, Kraken or Binance withdrawal names the txid of owned wallets' observed receipts, and its amount is exactly their owned outputs (one or several, in one wallet or split across several) | Automatic MOVE per receiving wallet with the `exchange_txid_exact` evidence; see [exchange withdrawals](#exchange-withdrawals-that-name-their-txid). Anything less exact keeps today's hold or candidate. |
+| A custodial platform's movement row (21bitcoin, Binance, Bitcoin.de, Bitfinex, Bitpanda, Bitstamp, Bitvavo, Bull Bitcoin, Coinbase, Coinfinity, Kraken, Pocket Bitcoin, River or Strike; never a trade or a row its typed data marks off chain) names the txid of owned wallets' observed receipts, and its amount is exactly their owned outputs (one or several, in one wallet or split across several) | Automatic MOVE per receiving wallet with the `exchange_txid_exact` evidence; see [exchange withdrawals](#exchange-withdrawals-that-name-their-txid). Anything less exact keeps today's hold or candidate. |
 | An owned wallet's observed send names the txid of one such platform's deposit row, and the deposit credits exactly everything the send moved out of the book | Automatic MOVE with the `exchange_txid_exact` evidence; see [exchange deposits](#exchange-deposits). Anything less exact keeps today's hold. |
 | A custodial platform's withdrawal or deposit row names no usable txid, and exactly one owned observed row matches it by exact amount and time (and that row matches no other platform row) | Automatic MOVE with the `exchange_amount_time_unique` evidence; several candidates hold the platform row as `exchange_transfer_ambiguous`; none leaves today's presumed disposal or acquisition. See [exchange movements without a txid](#exchange-movements-without-a-txid). |
 | A platform row's counterpart is a record, not an observation: an own wallet's file-imported row (Ledger Live, Wasabi, BTCPay export, Bull wallet, generic import) naming a valid txid, or another platform wallet's movement row; both name the same txid and the exact principal, or the platform row names none and the record is its only exact amount-and-time candidate | Automatic MOVE with the `exchange_recorded_counterpart` evidence, after the observer-backed rules and only among the rows they left free; several candidates hold as `exchange_transfer_ambiguous`. See [recorded counterparts](#recorded-counterparts). |
@@ -117,6 +117,9 @@ between the owner's own accounts when all of these hold:
   in `crates/custody/src/interpretation/platforms.rs`, one registry for both
   rules since 2026-12-01, so a Bitstamp or Bitvavo row naming a valid txid,
   such as a generic import's, books like a Strike row instead of being held),
+  whose row is a movement (the amount-and-time rule's kinds below, never a
+  trade or fee) and whose typed data does not mark it off chain (the same
+  Lightning, internal-transfer and rail markers as below),
   or a BTCPay Bark wallet sync (`custom` wallet configured with
   `sync_source = btcpay`, `payment_method_id = BTC-ARK`, and matching
   `store_id`, outside file import batches, carrying row-bound Bark sync
@@ -151,7 +154,10 @@ between the owner's own accounts when all of these hold:
   exactly the row, so the row's whole amount still reached the owner). A marker that is
   no address, an address of another network, or two different addresses
   contradict every output, so the pair keeps its hold; a row naming no
-  address is matched as before (2026-12-01);
+  address is matched as before (2026-12-01). When a foreign output of that
+  transaction pays the named address exactly the row's amount, the payout
+  provably went to someone else: the row is a plain presumed disposal and
+  the owned receipt its own, with no hold;
 - a Bark send pays exactly one owned output in one receiving wallet;
 - no row is anchored by an authored custody component, and no leg has an
   active "not one movement" dismissal.

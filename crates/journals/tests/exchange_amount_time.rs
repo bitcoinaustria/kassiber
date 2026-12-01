@@ -719,8 +719,10 @@ fn owner_example_without_txids_books_two_transfers_and_one_disposal() {
 
 /// A book an earlier build processed holds a Bitstamp withdrawal to the
 /// owner's wallet booked as a disposal. Opening it with this build
-/// invalidates it once (`exchange-amount-time-v1`); the rebuild books the
-/// transfer, and a book this build processed stays current when reopened.
+/// invalidates it once (`exchange-amount-time-v1`, and
+/// `exchange-link-hardening-v1` even when a build that already wrote the
+/// first audit processed it); the rebuild books the transfer, and a book
+/// this build processed stays current when reopened.
 #[test]
 fn upgrade_invalidates_a_processed_book_with_platform_rows_until_rebuilt() {
     let seed = |conn: &Connection| {
@@ -754,50 +756,62 @@ fn upgrade_invalidates_a_processed_book_with_platform_rows_until_rebuilt() {
             BTC / 2,
         );
     };
-    let root = Scratch::new("amount-time-upgrade");
-    {
-        let book = kassiber_store::Book::create(root.path(), None).unwrap();
-        let conn = book.connection();
-        seed(conn);
-        conn.execute(
+    let open = |path: &std::path::Path| {
+        kassiber_store::Book::open_migrating(path, kassiber_store::OpenOptions::default(), true)
+            .unwrap()
+    };
+    for audited in [false, true] {
+        let root = Scratch::new(&format!("amount-time-upgrade-{audited}"));
+        {
+            let book = kassiber_store::Book::create(root.path(), None).unwrap();
+            let conn = book.connection();
+            seed(conn);
+            conn.execute(
             "INSERT INTO journal_entries(id,workspace_id,profile_id,wallet_id,transaction_id,entry_type,occurred_at,asset,quantity,created_at)
              VALUES('old-sale','w','p','w-x','w1','disposal','2026-02-01T10:00:00Z','BTC',-50010000000,'2026-11-12T00:00:00Z')",
             [],
         )
         .unwrap();
-        let semantics = kassiber_store::semantics::JOURNAL_CALCULATION_SEMANTICS_VERSION;
-        conn.execute(
+            let semantics = kassiber_store::semantics::JOURNAL_CALCULATION_SEMANTICS_VERSION;
+            conn.execute(
             "UPDATE profiles SET last_processed_at='2026-11-12T00:00:00Z', last_processed_tx_count=3,
              journal_input_version=1, last_processed_input_version=1 WHERE id='p'",
             [],
         )
         .unwrap();
-        conn.execute(
-            "UPDATE profiles SET journal_semantics_version=?1,
+            conn.execute(
+                "UPDATE profiles SET journal_semantics_version=?1,
              required_journal_semantics_version=?1 WHERE id='p'",
-            [semantics],
-        )
-        .unwrap();
-        assert_eq!(readiness(conn).1, s("current"));
-    }
-    let open = |path: &std::path::Path| {
-        kassiber_store::Book::open_migrating(path, kassiber_store::OpenOptions::default(), true)
-            .unwrap()
-    };
-    {
-        let book = open(root.path());
+                [semantics],
+            )
+            .unwrap();
+            if audited {
+                conn.execute(
+                "INSERT INTO schema_migration_audits(id,migration_name,schema_version,impact_json,created_at)
+                 VALUES('exchange-amount-time-v1','exchange-amount-time-v1',1,
+                 '{\"affected_profile_count\": 0, \"explanation\": \"Recorded after rebuilding journals with amount-and-time exchange links.\", \"migration\": \"exchange-amount-time-v1\", \"schema_version\": 1}',
+                 '2026-12-01T00:00:00Z')",
+                [],
+            )
+            .unwrap();
+            }
+            assert_eq!(readiness(conn).1, s("current"));
+        }
+        {
+            let book = open(root.path());
+            assert_eq!(
+                readiness(book.connection()),
+                (Py::Bool(false), s("not_processed"))
+            );
+            run_journals(book.connection());
+            assert_eq!(readiness(book.connection()), (Py::Bool(true), s("current")));
+            assert_eq!(decisions(book.connection()), vec![e("w1", "in-a", 0)]);
+        }
         assert_eq!(
-            readiness(book.connection()),
-            (Py::Bool(false), s("not_processed"))
+            readiness(open(root.path()).connection()),
+            (Py::Bool(true), s("current"))
         );
-        run_journals(book.connection());
-        assert_eq!(readiness(book.connection()), (Py::Bool(true), s("current")));
-        assert_eq!(decisions(book.connection()), vec![e("w1", "in-a", 0)]);
     }
-    assert_eq!(
-        readiness(open(root.path()).connection()),
-        (Py::Bool(true), s("current"))
-    );
 
     let fresh = Scratch::new("amount-time-fresh");
     {
@@ -876,7 +890,7 @@ fn assert_unlinked(conn: &Connection, case: &str) {
 /// hold.
 #[test]
 fn off_chain_platform_movements_never_match() {
-    let cases: [(&str, &str, &str); 10] = [
+    let cases: [(&str, &str, &str); 13] = [
         (
             "strike",
             "strike:ref-1",
@@ -886,6 +900,22 @@ fn off_chain_platform_movements_never_match() {
             "river",
             "river:1",
             r#"{"Tag": "Withdrawal", "Method": "Lightning"}"#,
+        ),
+        // River's importer accepts its columns in any case.
+        (
+            "river",
+            "river:5",
+            r#"{"tag": "withdrawal", "method": "lightning"}"#,
+        ),
+        (
+            "river",
+            "river:7",
+            r#"{"Tag": "Withdrawal", " METHOD ": "Lightning"}"#,
+        ),
+        (
+            "river",
+            "river:6",
+            r#"{"Tag": "Withdrawal", "destination": "lnbc2500u1pvjluezfakeinvoice"}"#,
         ),
         ("bitstamp", "bitstamp:14", r#"{"type": "14"}"#),
         ("bitstamp", "bitstamp:35", r#"{"type": 35}"#),
@@ -1187,6 +1217,53 @@ fn a_named_withdrawal_address_picks_or_vetoes_the_receipt() {
     assert!(decisions(&conn).is_empty());
     assert!(held(&conn).is_empty(), "{:?}", held(&conn));
     assert!(entries(&conn).contains(&e("disposal", "w1", BTC / 2 + BTC / 10_000)));
+
+    // River's `DESTINATION` (any case its importer accepts) names it as well.
+    let conn = book();
+    insert_wallet(
+        &conn,
+        "w-r",
+        "River",
+        "river",
+        json!({"chain": "bitcoin", "network": "main"}),
+    );
+    insert_tx(
+        &conn,
+        "r-buy",
+        "w-r",
+        "river:buy",
+        false,
+        "2026-01-02T10:00:00Z",
+        "inbound",
+        BTC,
+        0,
+        "buy",
+        "{}",
+    );
+    insert_tx(
+        &conn,
+        "r1",
+        "w-r",
+        "river:r1",
+        false,
+        WITHDRAWN,
+        "outbound",
+        BTC / 2,
+        0,
+        "withdrawal",
+        &json!({"tag": "withdrawal", "method": "on-chain", "DESTINATION": ADDRESS_B}).to_string(),
+    );
+    receipt(
+        &conn,
+        "in-a",
+        "w-a",
+        ADDRESS_A,
+        TXID_A,
+        "2026-02-01T10:30:00Z",
+        BTC / 2,
+    );
+    run_journals(&conn);
+    assert!(decisions(&conn).is_empty());
 
     // Two receipts of the amount; the address names B's.
     let conn = named(ADDRESS_B);
@@ -1503,14 +1580,25 @@ fn split_receipt(conn: &Connection, txid: &str, at: &str, amounts: (i64, i64)) {
 }
 
 /// One 0.75 BTC withdrawal without a txid, paid in one transaction as 0.5
-/// BTC to A and 0.25 BTC to B: each receipt books one leg of the move, and
-/// the withdrawal's fee books once.
+/// BTC to A and 0.25 BTC to B: each receipt books one leg of the move, in
+/// one atomic group, and the withdrawal's fee books once.
 #[test]
 fn a_withdrawal_split_across_two_wallets_books_both_legs() {
     let conn = book();
     withdrawal(&conn, "w1", WITHDRAWN, 3 * BTC / 4);
     split_receipt(&conn, TXID_A, "2026-02-01T10:30:00Z", (BTC / 2, BTC / 4));
     run_journals(&conn);
+    let groups: Vec<(String, String, i64)> = rows(
+        &conn,
+        "SELECT source_transaction_id || '>' || target_transaction_id,
+                coalesce(atomic_group_id, ''), 0
+         FROM journal_custody_decisions WHERE reason = 'exchange_amount_time_unique' ORDER BY 1",
+    );
+    assert_eq!(groups.len(), 2, "{groups:?} held {:?}", held(&conn));
+    assert!(
+        !groups[0].1.is_empty() && groups[0].1 == groups[1].1,
+        "{groups:?}"
+    );
     assert!(held(&conn).is_empty(), "{:?}", held(&conn));
     assert_eq!(
         decisions(&conn),
@@ -1536,7 +1624,8 @@ fn a_withdrawal_split_across_two_wallets_books_both_legs() {
 
 /// Two transactions in the window each pay A and B 0.75 BTC together: the
 /// withdrawal is held naming all four receipts. Receipts that do not add up
-/// to it leave it a presumed disposal.
+/// to it (by one satoshi) leave it a presumed disposal, and beside an exact
+/// receipt they are no second candidate.
 #[test]
 fn a_split_withdrawal_holds_with_two_fitting_transactions_and_stays_with_none() {
     let conn = book();
@@ -1562,4 +1651,27 @@ fn a_split_withdrawal_holds_with_two_fitting_transactions_and_stays_with_none() 
     assert!(decisions(&conn).is_empty());
     assert!(held(&conn).is_empty(), "{:?}", held(&conn));
     assert!(entries(&conn).contains(&e("disposal", "w1", 3 * BTC / 4 + BTC / 10_000)));
+
+    // That near miss is no candidate beside an exact receipt either: the
+    // exact one links alone, nothing is held as ambiguous.
+    let conn = book();
+    withdrawal(&conn, "w1", WITHDRAWN, 3 * BTC / 4);
+    split_receipt(
+        &conn,
+        TXID_A,
+        "2026-02-01T10:30:00Z",
+        (BTC / 2, BTC / 4 - SAT),
+    );
+    receipt(
+        &conn,
+        "in-x",
+        "w-a",
+        ADDRESS_A,
+        TXID_B,
+        "2026-02-01T11:00:00Z",
+        3 * BTC / 4,
+    );
+    run_journals(&conn);
+    assert!(held(&conn).is_empty(), "{:?}", held(&conn));
+    assert_eq!(decisions(&conn), vec![e("w1", "in-x", 0)]);
 }

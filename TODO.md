@@ -2276,6 +2276,30 @@ See [tax countries](docs/reference/tax-countries.md) and
   (R1-STD-04); Kraken's importer
   drops the funding method, so its rows without a txid cannot be told from
   Lightning fundings (store the method to refuse those).
+  From the PR #891 review (exchange link hardening): generate the store's
+  SQL platform and movement kind lists from custody's registry instead of
+  pinning the written-out copy with a drift test (R1-STD-03); describe the
+  shared registry, the named-address veto and the day window in the AI
+  reference with a reviewed re-record, and prove one book across CLI,
+  daemon, desktop and AI projections (R1-STD-04); give the receipt/deposit
+  match a named type instead of `(outputs, spent scripts)` (R1-STD-05); the
+  replay projection keeps River's columns only in their usual spellings
+  (`Method`, `Destination`/`destination`, `Source`; lowercase `method` is a
+  computed matcher key and lowercase `source` a swap provider), so another spelling makes a bundle
+  unfaithful and export refuses it.
+  From the PR #893 review: describe fee-inclusive and split withdrawals
+  without a txid (the lower of 1 % and 100,000 sat; dismissing one split
+  leg removes the candidate) in the AI reference with a reviewed re-record
+  (R1-STD-03); prove a linked fee-inclusive withdrawal and an ambiguous
+  split across CLI, daemon, desktop and AI projections (R1-STD-04); name
+  the (row, observation) receipt pair instead of a tuple (R1-STD-05); verify
+  the Binance statement importer's `_kassiber_fee_included` rows end to end
+  once that branch lands (R1-SPEC-04); a third wallet's zero-value row
+  carrying the split payout's graph holds every receipt of it as
+  `canonical_event_leg_invalid` (quantity stage, report-blocking) before
+  any link forms, while the withdrawal books a presumed disposal beside
+  them: hold the withdrawal too, or let such a placeholder not invalidate
+  the event (R1-SPEC-03).
 
 - [ ] Follow-ups to [recorded counterparts](docs/reference/custody-resolution.md#recorded-counterparts)
   (2026-12-01): describe `exchange_recorded_counterpart` in the AI reference

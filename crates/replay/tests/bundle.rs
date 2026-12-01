@@ -887,3 +887,102 @@ fn projected_ids_keep_the_original_order() {
     drop(book);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+/// A Bitstamp withdrawal without a txid naming `named` as its address, and
+/// wallet A's observed receipt of exactly its amount 30 minutes later, paid
+/// to `ADDRESS`: SQL to add to a frozen book.
+fn exchange_rows(named: &str) -> String {
+    let script = kassiber_custody::interpretation::destination::resolve(ADDRESS)
+        .unwrap()
+        .script;
+    let txid = "e7".repeat(32);
+    let raw = serde_json::json!({
+        "txid": txid,
+        "status": {"confirmed": true, "block_height": 840000},
+        "vin": [{"txid": "e8".repeat(32), "vout": 0,
+                 "prevout": {"scriptpubkey": "0014eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "value": 90_000_000}}],
+        "vout": [
+            {"scriptpubkey": script, "value": 50_000_000},
+            {"scriptpubkey": "0014ffffffffffffffffffffffffffffffffffffffff", "value": 39_000_000},
+        ]
+    })
+    .to_string();
+    let row = serde_json::json!({
+        "wallet_id": "w-a", "external_id": txid, "direction": "inbound", "asset": "BTC",
+        "amount": 50_000_000_000_i64, "fee": 0, "amount_includes_fee": false, "raw_json": raw,
+    });
+    let graph = kassiber_custody::evidence::graph_hash(&row["raw_json"])
+        .unwrap()
+        .0;
+    let quantity = kassiber_custody::evidence::observed_hash(&row).unwrap().0;
+    let platform = if named.is_empty() {
+        serde_json::json!({"type": "1"}).to_string()
+    } else {
+        serde_json::json!({"type": "1", "_kassiber_address": named}).to_string()
+    };
+    let columns = "id,workspace_id,profile_id,wallet_id,external_id,external_id_kind,fingerprint,occurred_at,confirmed_at,direction,asset,amount,fee,amount_includes_fee,fiat_currency,fiat_rate,fiat_value,fiat_price_source,fiat_rate_exact,fiat_value_exact,kind,raw_json,created_at";
+    format!(
+        "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES
+           ('w-x','w','p','Bitstamp','bitstamp','{{\"chain\": \"bitcoin\", \"network\": \"main\"}}','2020'),
+           ('w-a','w','p','Wallet A','address','{{\"chain\": \"bitcoin\", \"network\": \"main\", \"addresses\": [\"{ADDRESS}\"]}}','2020');
+         INSERT INTO transactions({columns}) VALUES
+           ('x-buy','w','p','w-x','bitstamp:buy',NULL,'fp-x-buy','2026-01-02T10:00:00Z','2026-01-02T10:00:00Z','inbound','BTC',100100000000,0,0,'EUR',50000.0,50050.0,'manual','50000','50050.00000000','buy','{{\"type\": \"2\"}}','2020'),
+           ('x-out','w','p','w-x','bitstamp:out',NULL,'fp-x-out','2026-02-01T10:00:00Z','2026-02-01T10:00:00Z','outbound','BTC',50000000000,10000000,0,'EUR',50000.0,25000.0,'manual','50000','25000.00000000','withdrawal','{platform}','2020'),
+           ('a-in','w','p','w-a','{txid}','txid','fp-a-in','2026-02-01T10:30:00Z','2026-02-01T10:30:00Z','inbound','BTC',50000000000,0,0,'EUR',50000.0,25000.0,'manual','50000','25000.00000000','deposit','{raw}','2020');
+         INSERT INTO chain_observation_provenance(transaction_id,workspace_id,profile_id,wallet_id,authority_version,observer_ids_json,observer_kinds_json,chain,network,application_revision,graph_hash,quantity_hash,fee_attribution,observed_at,updated_at) VALUES('a-in','w','p','w-a',1,'[\"obs-1\"]','[\"esplora\"]','bitcoin','main','test-rev','{graph}','{quantity}','exact','2026-11-30T12:00:00Z','2026-11-30T12:00:00Z');
+         UPDATE profiles SET journal_input_version = journal_input_version + 1;"
+    )
+}
+
+/// The named-address veto decides on the projected bundle exactly as on the
+/// book: a marker naming the receipt's address links (the address and the
+/// output script map to one pseudonym), one naming another address does
+/// not, and both bundles reproduce the book's own outputs.
+#[test]
+fn a_named_address_decides_alike_in_the_bundle() {
+    let other = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
+    for (named, links) in [
+        ("", true),
+        (ADDRESS, true),
+        (other, false),
+        ("not an address", false),
+    ] {
+        let (root, book) = book("plain-unchanged", &exchange_rows(named));
+        let linked: i64 = book
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM journal_custody_decisions WHERE reason = 'exchange_amount_time_unique'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(linked == 1, links, "{named}");
+        let exported = kassiber_replay::export(
+            book.connection(),
+            None,
+            None,
+            PASSPHRASE,
+            "2026-11-12T00:00:00+00:00",
+            "0.0.0-test",
+            &kassiber_transfers::SystemSources,
+        )
+        .unwrap_or_else(|error| panic!("{named}: {error:?}"));
+        let manifest = &exported.manifest;
+        assert_eq!(
+            manifest["pseudonymization"]["faithful"], true,
+            "{named}: {manifest:#}"
+        );
+        assert_eq!(manifest["stored_check"]["status"], "identical", "{named}");
+        let document = open(&exported.sealed);
+        let inputs = document["parts"]["inputs"].as_str().unwrap();
+        assert!(
+            !inputs.contains(ADDRESS) && !inputs.contains(other),
+            "{named}"
+        );
+        if named == ADDRESS {
+            assert!(inputs.contains("kassiber-script:main:"), "{named}");
+        }
+        drop(book);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}

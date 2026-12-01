@@ -100,6 +100,12 @@ pub enum F {
     /// A scalar of one class here, a nested object there (a swap provider's
     /// `status` text beside an Esplora `status` object).
     Or(&'static F, &'static [(&'static str, F)]),
+    /// An address a platform row names: written as the bundle's script
+    /// reference to its pseudonymized output script (custody's
+    /// `destination::reference`), so the named-address veto decides as on
+    /// the book; a Lightning invoice stays recognizable as one, anything
+    /// else is authored text.
+    Destination,
 }
 
 type Schema = &'static [(&'static str, F)];
@@ -202,7 +208,7 @@ const TX_KINDS: &[&str] = &[
     "exchange_buy",
     "customer_payment",
 ];
-const WALLET_KINDS: &[&str] = &[
+pub const WALLET_KINDS: &[&str] = &[
     "descriptor",
     "xpub",
     "address",
@@ -235,6 +241,12 @@ const WALLET_KINDS: &[&str] = &[
     "lightning",
     "samourai-whirlpool",
     "whirlpool",
+    // The custodial platforms custody's exchange links know
+    // (`kassiber_custody::interpretation::platforms::KINDS`).
+    "bitcoinde",
+    "bitfinex",
+    "bitstamp",
+    "bitvavo",
 ];
 const EXTERNAL_ID_KINDS: &[&str] = &[
     "txid",
@@ -580,7 +592,7 @@ const SAMOURAI: Schema = &[
 
 /// The on-chain and Lightning payload fields the graph, confirmation,
 /// network and channel interpreters read from `raw_json`.
-static RAW_FIELDS: [(&str, F); 95] = [
+static RAW_FIELDS: [(&str, F); 100] = [
     ("txid", F::External),
     ("hash", F::External),
     ("tx_hash", F::External),
@@ -590,7 +602,7 @@ static RAW_FIELDS: [(&str, F); 95] = [
     ("sweep_txid", F::External),
     ("outpoint", F::External),
     ("funding_outpoint", F::External),
-    ("address", F::External),
+    ("address", F::Destination),
     ("scriptpubkey", F::External),
     ("script_pubkey", F::External),
     ("scriptpubkey_address", F::External),
@@ -692,7 +704,15 @@ static RAW_FIELDS: [(&str, F); 95] = [
     // hardened links read (amount_time.rs, destination.rs).
     ("_kassiber_fee_included", F::Bool),
     ("_kassiber_time_precision", F::Enum(&["day"])),
-    ("_kassiber_address", F::External),
+    ("_kassiber_address", F::Destination),
+    // River's, Strike's and Bitcoin.de's address columns and River's rail
+    // (custody/src/interpretation/destination.rs, amount_time.rs); River's
+    // importer reads them in any case, the usual spellings are kept here.
+    ("Destination", F::Destination),
+    ("destination", F::Destination),
+    ("Source", F::Destination),
+    ("BTC-Adresse", F::Destination),
+    ("Method", F::Parsed(river_method)),
     ("chain", F::Enum(CHAINS)),
     ("network", F::Enum(NETWORKS)),
     ("asset", F::Enum(ASSETS)),
@@ -701,10 +721,20 @@ static RAW_FIELDS: [(&str, F); 95] = [
     ("part", F::Enum(&["principal", "fee"])),
 ];
 const RAW: Schema = &RAW_FIELDS;
+/// River's `Method`: only whether it names Lightning matters
+/// (`amount_time::off_chain`).
+fn river_method(text: &str) -> Option<String> {
+    Some(if kassiber_pytext::lower(text).contains("lightning") {
+        "Lightning".to_owned()
+    } else {
+        "on-chain".to_owned()
+    })
+}
+
 /// A Coinbase transaction's `to`/`from` party: whether it names an email
 /// address, and the Bitcoin address a send paid (custody's named-address
 /// veto).
-const COUNTERPARTY: Schema = &[("email", F::Text), ("address", F::External)];
+const COUNTERPARTY: Schema = &[("email", F::Text), ("address", F::Destination)];
 const ELECTRUM_HISTORY: Schema = &[("height", F::Int)];
 const ELECTRUM_GRAPH: Schema = &[
     ("kind", F::Enum(&["bitcoin_electrum"])),
@@ -1642,6 +1672,16 @@ impl<'a> Projection<'a> {
         }
         match class {
             F::Row | F::External | F::Digest => self.id(text),
+            F::Destination => {
+                use kassiber_custody::interpretation::destination;
+                match destination::resolve(text) {
+                    Some(resolved) => {
+                        destination::reference(&resolved.networks, &self.id(&resolved.script))
+                    }
+                    None if destination::invoice(text) => format!("lightning:{}", self.id(text)),
+                    None => self.text(text),
+                }
+            }
             F::LocationRef => match text.split_once(':') {
                 Some((prefix, rest)) => match LOCAL_REFS.iter().find(|p| **p == prefix) {
                     Some(prefix) => format!("{prefix}:{}", self.id(rest)),
@@ -2110,6 +2150,7 @@ mod tests {
             F::LocationRef,
             F::DocList(&ITEM),
             F::Or(&SWAP_STATUS, RAW),
+            F::Destination,
         ];
         for class in &classes {
             match class {
@@ -2130,7 +2171,8 @@ mod tests {
                 | F::IntOr(_)
                 | F::LocationRef
                 | F::DocList(_)
-                | F::Or(_, _) => {}
+                | F::Or(_, _)
+                | F::Destination => {}
             }
         }
         classes
