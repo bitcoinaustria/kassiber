@@ -701,8 +701,9 @@ static RAW_FIELDS: [(&str, F); 95] = [
     ("part", F::Enum(&["principal", "fee"])),
 ];
 const RAW: Schema = &RAW_FIELDS;
-/// A Coinbase transaction's `to`/`from` party: only whether it names an
-/// email address matters.
+/// A Coinbase transaction's `to`/`from` party: whether it names an email
+/// address, and the Bitcoin address a send paid (custody's named-address
+/// veto).
 const COUNTERPARTY: Schema = &[("email", F::Text), ("address", F::External)];
 const ELECTRUM_HISTORY: Schema = &[("height", F::Int)];
 const ELECTRUM_GRAPH: Schema = &[
