@@ -309,10 +309,18 @@ fn movement(row: &Movement, unchecked: bool) -> Result<Event, AppError> {
     if inbound && !row.fees.is_zero() {
         return Err(refuse("movement", &row.id, kind, "charges a deposit fee"));
     }
-    let mut raw = vec![("movement", row.raw.clone())];
+    let lightning = lightning(row);
+    // A Lightning invoice carries its payment secret and the payee's route
+    // hints: the stored evidence drops it and keeps only the off-chain marker
+    // (docs/reference/lightning-opsec.md).
+    let evidence = match lightning {
+        true => without_invoices(&row.raw),
+        false => row.raw.clone(),
+    };
+    let mut raw = vec![("movement", evidence)];
     let hash = row.transaction.trim();
     let destination = row.destination.trim();
-    if lightning(row) {
+    if lightning {
         // Never on chain: no Bitcoin receipt may match it by amount.
         raw.push(("normalized_network", s("lightning")));
     } else if hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -320,7 +328,7 @@ fn movement(row: &Movement, unchecked: bool) -> Result<Event, AppError> {
     }
     // A payout's destination as Bitfinex names it; a deposit's is Bitfinex's
     // own deposit address, not the sender's.
-    if !inbound && !lightning(row) && address_shaped(destination) {
+    if !inbound && !lightning && address_shaped(destination) {
         raw.push(("_kassiber_address", s(destination)));
     }
     Ok(Event::from_entry(Entry {
@@ -346,18 +354,33 @@ const LIGHTNING_RAIL: &str = "LNX";
 /// A movement over Lightning: the Lightning rail, or a Lightning invoice as
 /// its destination or transaction reference.
 fn lightning(row: &Movement) -> bool {
-    let invoice = |text: &str| {
-        let text = text.trim().to_ascii_lowercase();
-        let text = text.strip_prefix("lightning:").unwrap_or(&text);
-        ["lnbc", "lntb", "lntbs", "lnbcrt"]
-            .iter()
-            .any(|p| text.starts_with(p))
-    };
     row.rail
         .as_deref()
         .is_some_and(|r| r.trim().eq_ignore_ascii_case(LIGHTNING_RAIL))
         || invoice(&row.destination)
         || invoice(&row.transaction)
+}
+/// A BOLT 11 invoice, bare or as a `lightning:` URI.
+fn invoice(text: &str) -> bool {
+    let text = text.trim().to_ascii_lowercase();
+    let text = text.strip_prefix("lightning:").unwrap_or(&text);
+    ["lnbc", "lntb", "lntbs", "lnbcrt"]
+        .iter()
+        .any(|p| text.starts_with(p))
+}
+/// The provider's row with every invoice-shaped text nulled.
+fn without_invoices(raw: &Py) -> Py {
+    match raw {
+        Py::Str(text) if invoice(&lossy(text)) => Py::Null,
+        Py::List(items) => Py::List(items.iter().map(without_invoices).collect()),
+        Py::Dict(pairs) => Py::Dict(
+            pairs
+                .iter()
+                .map(|(key, value)| (key.clone(), without_invoices(value)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
 }
 /// Text shaped like a Bitcoin address: one word of letters and digits.
 /// Custody compares it with the matched output's script.
@@ -551,24 +574,46 @@ fn book(entry: &LedgerEntry, fits: Vec<Slot>, none: &str) -> Result<(), AppError
 fn allocate_fees(
     fees: &[(&LedgerEntry, Decimal)],
     completed: &mut [(&Movement, Option<String>)],
+    wallets: &BTreeMap<String, String>,
 ) -> Result<(), AppError> {
-    let fits = |at: i64, charged: &Decimal, m: &Movement| {
-        let window = seconds(&m.started) - FEE_WINDOW..=seconds(&m.at) + FEE_WINDOW;
-        m.amount.is_negative() && m.fees.copy_abs() == *charged && window.contains(&at)
-    };
-    // The withdrawals each entry fits.
-    let edges: Vec<Vec<usize>> = fees
-        .iter()
-        .map(|(entry, charged)| {
-            let at = seconds(&entry.at);
-            (0..completed.len())
-                .filter(|&w| fits(at, charged, completed[w].0))
-                .collect()
-        })
-        .collect();
     let refused = |entry: &LedgerEntry, reason: String| {
         refuse("ledger entry", &entry.id, &entry.description, reason)
     };
+    // Completed withdrawals by fee in msat, so an entry reads only its own.
+    let mut by_fee: BTreeMap<i64, Vec<usize>> = BTreeMap::new();
+    for (w, (m, _)) in completed.iter().enumerate() {
+        if let (true, Some(fee)) = (m.amount.is_negative(), exact_msat(&m.fees.copy_abs())) {
+            by_fee.entry(fee).or_default().push(w);
+        }
+    }
+    // A fee entry charges a withdrawal booked in its own wallet: one the
+    // ledger shows no entries for counts as the exchange wallet's, so a
+    // funding-wallet entry never proves an exchange-wallet withdrawal.
+    let fits = |entry: &LedgerEntry, m: &Movement| {
+        let at = seconds(&entry.at);
+        let from = seconds(&m.started).saturating_sub(FEE_WINDOW);
+        let to = seconds(&m.at).saturating_add(FEE_WINDOW);
+        let wallet = wallets.get(&m.id).map_or("exchange", String::as_str);
+        (from..=to).contains(&at) && entry.wallet.trim().eq_ignore_ascii_case(wallet)
+    };
+    // The withdrawals each entry fits; past [`FEE_GROUP_LIMIT`] Kassiber
+    // does not try to tell them apart.
+    let mut edges: Vec<Vec<usize>> = Vec::with_capacity(fees.len());
+    for (entry, charged) in fees {
+        let bucket = exact_msat(charged).and_then(|fee| by_fee.get(&fee));
+        let fit: Vec<usize> = bucket
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|&w| fits(entry, completed[w].0))
+            .take(FEE_GROUP_LIMIT + 1)
+            .collect();
+        if fit.len() > FEE_GROUP_LIMIT {
+            let reason = format!("fits more than {FEE_GROUP_LIMIT} withdrawals with that fee; Kassiber cannot tell which");
+            return Err(refused(entry, reason));
+        }
+        edges.push(fit);
+    }
     // Groups: entries joined by a withdrawal they both fit.
     let mut group: Vec<usize> = (0..fees.len()).collect();
     fn root(group: &mut [usize], mut at: usize) -> usize {
@@ -601,14 +646,19 @@ fn allocate_fees(
             .push(entry);
     }
     for entries in groups.values() {
+        if entries.len() > FEE_GROUP_LIMIT {
+            let reason = format!("is one of more than {FEE_GROUP_LIMIT} equal withdrawal fee entries; Kassiber cannot tell them apart");
+            return Err(refused(fees[entries[0]].0, reason));
+        }
         let mut withdrawals: Vec<usize> = entries.iter().flat_map(|&e| edges[e].clone()).collect();
         withdrawals.sort_unstable();
         withdrawals.dedup();
         let first = fees[entries[0]].0;
-        let ids: Vec<&str> = withdrawals
+        let mut ids: Vec<&str> = withdrawals
             .iter()
             .map(|&w| completed[w].0.id.as_str())
             .collect();
+        ids.sort_unstable();
         let ids = ids.join(", ");
         let matched = match entries.len().cmp(&withdrawals.len()) {
             std::cmp::Ordering::Equal => matching(entries, &edges),
@@ -634,6 +684,10 @@ fn allocate_fees(
     }
     Ok(())
 }
+
+/// The most equal withdrawal fee entries, or withdrawals one entry fits,
+/// that one reconciliation takes on.
+const FEE_GROUP_LIMIT: usize = 256;
 
 /// A withdrawal for every entry of `entries`, none twice (augmenting paths),
 /// or `None` when no such assignment exists.
@@ -717,6 +771,8 @@ pub(in crate::file_import::exchange_api) fn map(
     }
     // Per movement id: the sum its entries book and the first entry.
     let mut evidence: BTreeMap<String, (Decimal, &str)> = BTreeMap::new();
+    // Per movement id: the one wallet its entries book in.
+    let mut wallets: BTreeMap<String, String> = BTreeMap::new();
     // Transfer legs between the exchange and funding wallets: the entry, its
     // (amount, from, to) and, for an incoming leg, the outgoing one it pairs.
     let mut legs: Vec<Leg> = vec![];
@@ -791,6 +847,11 @@ pub(in crate::file_import::exchange_api) fn map(
             }
             Described::Movement(id) => {
                 needs("movements", sources.movements.is_some())?;
+                if wallets.get(&id).is_some_and(|w| *w != wallet) {
+                    let reason = format!("books movement #{} in a second wallet", shown(&id));
+                    return Err(refused(reason));
+                }
+                wallets.insert(id.clone(), wallet.clone());
                 let entry = evidence.entry(id).or_insert((Decimal::zero(), &row.id));
                 entry.0 = entry.0.add(&row.amount, &EXACT).map_err(decimal_error)?;
             }
@@ -814,7 +875,7 @@ pub(in crate::file_import::exchange_api) fn map(
             _ => return Err(refused("has a description Kassiber does not map".into())),
         }
     }
-    allocate_fees(&fees, &mut completed)?;
+    allocate_fees(&fees, &mut completed, &wallets)?;
     // Each outgoing transfer leg pairs one-to-one with its incoming leg:
     // the same amount between the same wallets within 60 s.
     for out in legs.iter().map(|l| (l.0, l.1.clone())).collect::<Vec<_>>() {

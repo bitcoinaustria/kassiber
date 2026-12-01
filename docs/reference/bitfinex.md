@@ -99,21 +99,24 @@ is refused in either scope, naming the row ([exchange contract](exchange-contrac
 | Trade of BTC against USD, EUR, GBP or JPY (API order type `EXCHANGE …`) | `buy`/`sell`, `pricing_method` `bitfinex_trade`, exact value amount × price without rounding: a buy's fiat fee raises the cost, a BTC fee leaves fewer coins for the same cost; a sale's fiat fee lowers the proceeds, a BTC fee leaves besides the coins sold |
 | Completed BTC deposit, to the exchange or the funding wallet | `deposit`, unpriced; a 64-hex `TRANSACTION_ID` lowercased into `raw_json.txid` for transfer pairing |
 | Completed BTC withdrawal, from either wallet | `withdrawal`: `AMOUNT` sent, `FEES` apart (see below when the ledger does not reach its date); its destination (`DESTINATION_ADDRESS`, the Reports `DESCRIPTION`), when it is one word of 14–100 letters and digits, in `raw_json._kassiber_address`, which custody compares with the matched receipt's output |
-| Completed BTC movement over Lightning: the `LNX` rail, or a Lightning invoice (`lnbc…`, `lntb…`) as its destination or transaction id | as above, with `raw_json.normalized_network` `lightning` and no txid or address: no Bitcoin receipt matches it by amount |
+| Completed BTC movement over Lightning: the `LNX` rail, or a Lightning invoice (`lnbc…`, `lntb…`) as its destination or transaction id | as above, with `raw_json.normalized_network` `lightning` and no txid or address: no Bitcoin receipt matches it by amount. Every invoice-shaped text in the stored movement is nulled (an invoice carries its payment secret and the payee's route hints; [Lightning discard policy](lightning-opsec.md)) |
 | `Margin Funding Payment`, a credit in the funding wallet | `lending_interest`, id `bitfinex:ledger:<ID>`, unpriced (`journals process` holds it until priced) |
 
 Every other BTC ledger entry must be in the exchange wallet and one of these
 descriptions (lowercased, ending `on wallet <its wallet>`), paired
 **one-to-one**. The funding wallet takes the same movement and withdrawal-fee
 entries (Bitfinex gives it its own deposit addresses), its interest and
-its transfers:
+its transfers. A movement's entries are in one wallet, and a withdrawal fee
+entry charges only a withdrawal whose own entries are in its wallet (one
+without entries counts as the exchange wallet's), so a funding-wallet entry
+never proves an exchange-wallet withdrawal:
 
 | Description | Pairs with |
 | --- | --- |
 | `Exchange <amount> BTC for <FIAT> @ <price>` (another base in the BTC ledger refuses) | the one trade with that quote, price and signed amount within 60 s |
 | `Trading fees for <amount> BTC (BTC<FIAT>) @ <price> …`, a debit | the one such trade whose BTC fee equals the debit |
 | `Deposit [(<NAME>)] #<id>`, `<Name> Withdrawal #<id>`, `Cancel… #<id>` | movement `<id>`: its entries add up to the amount when completed, to zero when canceled |
-| `<Name> Withdrawal [express] fee`, a debit | a completed withdrawal with that fee between a day before it started and a day after it completed: the one it fits, or, where several such entries each fit several such withdrawals, one each when the group holds as many entries as withdrawals and each entry can take its own (every allocation charges each withdrawal the same fee and the ledger the same total) |
+| `<Name> Withdrawal [express] fee`, a debit | a completed withdrawal with that fee between a day before it started and a day after it completed: the one it fits, or, where several such entries each fit several such withdrawals, one each when the group holds as many entries as withdrawals and each entry can take its own (every allocation charges each withdrawal the same fee and the ledger the same total); more than 256 such entries in one group, or withdrawals one entry fits, refuse |
 | `Transfer of <amount> BTC from wallet <A> to <B>`, A and B the exchange and funding wallets (either side) | the one other leg: the same amount the other way within 60 s; both legs are skipped, the account's BTC does not change |
 
 A trade booked in the ledger with a BTC fee needs its fee entry, and a

@@ -710,6 +710,9 @@ fn bitfinex_marks_lightning_movements_and_payout_addresses() {
     assert_eq!((deposit["normalized_network"].as_str(), deposit.get("txid"), deposit.get("_kassiber_address")), (Some("lightning"), None, None));
     let invoice = raw_of(&run.conn, "bitfinex:movement:303");
     assert_eq!((invoice["normalized_network"].as_str(), invoice.get("_kassiber_address")), (Some("lightning"), None));
+    // The invoice (its payment secret, the payee's route hints) is not kept.
+    assert!(!invoice.to_string().to_lowercase().contains("lnbc"), "{invoice}");
+    assert_eq!(invoice["movement"][16], J::Null);
     let payout = raw_of(&run.conn, "bitfinex:movement:302");
     assert_eq!((payout.get("normalized_network"), payout["_kassiber_address"].as_str()), (None, Some("bc1qsyntheticdestination")));
     // The Reports export writes the destination as DESCRIPTION.
@@ -720,5 +723,23 @@ fn bitfinex_marks_lightning_movements_and_payout_addresses() {
     let lightning = MOVEMENTS_CSV.replace("-0.001,0,bc1qsyntheticdestination", "-0.001,0,LNBC10U1PSYNTHETICINVOICE");
     let conn = usd_book();
     import(&conn, &zip(&[("t.csv", TRADES_CSV), ("m.csv", &lightning), ("l.csv", LEDGERS_CSV)])).unwrap();
-    assert_eq!(raw_of(&conn, "bitfinex:movement:303")["normalized_network"], "lightning");
+    let invoice = raw_of(&conn, "bitfinex:movement:303");
+    assert_eq!(invoice["normalized_network"], "lightning");
+    assert!(!invoice.to_string().to_lowercase().contains("lnbc"), "{invoice}");
+}
+
+/// A funding-wallet entry never proves an exchange-wallet withdrawal: its
+/// fee entry charges only a withdrawal whose own entries are in its wallet,
+/// and one movement's entries stay in one wallet.
+#[test]
+fn bitfinex_funding_wallet_entries_never_prove_an_exchange_withdrawal() {
+    let mut script = Script::new();
+    // 302's own fee entry moves to the funding wallet.
+    script.ledger[8] = ledger(9, "funding", JAN1 + 4 * DAY, "-0.0004", "Crypto Withdrawal fee on wallet funding");
+    let error = refusal(script);
+    assert!(error.message.contains("'ledger entry 9'") && error.message.contains("fits no completed withdrawal with that fee"), "{}", error.message);
+    let mut script = Script::new();
+    script.ledger.push(ledger(30, "funding", JAN1 + 4 * DAY, "0", "Bitcoin Withdrawal #302 on wallet funding"));
+    let error = refusal(script);
+    assert!(error.message.contains("books movement #302 in a second wallet"), "{}", error.message);
 }
