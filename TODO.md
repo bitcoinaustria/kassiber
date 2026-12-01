@@ -2283,8 +2283,13 @@ See [tax countries](docs/reference/tax-countries.md) and
   how Strike exports a Strike-to-Strike username send and River an untagged
   Bitcoin Activity movement against real exports (both are read from
   source and audit only); let a re-import add markers to stored rows instead
-  of requiring a rollback; desktop wording for the provider-wallet-kind
-  refusal (it shows the CLI hint today).
+  of requiring a rollback, and a later Bitcoin.de CSV add `BTC-Adresse` to
+  payouts the API sync stored (PR #885 review R1-SPEC-03); name the
+  provider-kind requirement in the AI reference
+  `crates/ai/skill_references/wallets-backends.md` with a reviewed
+  re-record of the sessions that pin its text (R1-STD-04); prove the
+  wallet-kind refusal across the daemon, desktop and AI projections, beyond
+  the wallets crate's file and API tests (R1-STD-06).
 
 - [ ] Confirm the [Bisq](docs/exchanges/bisq.md) formats against a real
   Portfolio > History and Funds > Transactions export, then add Bisq Easy

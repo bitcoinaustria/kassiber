@@ -1089,6 +1089,11 @@ provider's label (`Kraken`, `21bitcoin`, ...) when no `--wallet` is given:
 21bitcoin rows import into a 21bitcoin wallet; '21bitcoin' is a custom wallet
 ```
 
+The error code is `wallet_kind_mismatch` (details `wallet`, `wallet_kind`,
+`required_kind`); the desktop shows its own copy for it. A refused sync
+records no outcome on the wallet it was refused for, which keeps its own
+last sync result.
+
 Name a wallet of the right kind, create one
 (`wallets create --label <label> --kind <kind>`), or rename the other wallet
 (`wallets update --wallet <wallet> --label <new label>`) so the import creates
@@ -1114,8 +1119,8 @@ custody rules decide what follows.
 
 | Key | Set by | Meaning |
 | --- | --- | --- |
-| `_kassiber_time_precision: "day"` | every file import whose date has no clock (generic CSV, JSON and ledger rows imported into an exchange's wallet, River ISO dates), 21bitcoin rows without a time | The row's `occurred_at` is midnight UTC of a day the source names without a time. |
-| `_kassiber_address` | Strike `Destination`, River `Destination` (withdrawals only), Bitcoin.de `BTC-Adresse` (payouts only) | The Bitcoin address the platform paid, as given. Kept only when it is an address of the book's network (mainnet when the book has no network binding). |
+| `_kassiber_time_precision: "day"` | every file import whose date has no clock (generic CSV, JSON and ledger rows imported into an exchange's wallet, a JSON integer date such as `20250115` included, River ISO dates), 21bitcoin rows without a time | The row's `occurred_at` is midnight UTC of a day the source names without a time. A clockless row whose `raw_json` is not an object cannot carry the marker and is refused. Custody reads the whole day once its day-precision rule lands; until then it reads the midnight instant. |
+| `_kassiber_address` | Strike `Destination`, River `Destination` (withdrawals only), Bitcoin.de `BTC-Adresse` (payouts only, CSV) | The Bitcoin address the platform paid, as given. Kept only when it is an address of the book's network (mainnet when the book has no network binding), checked under the import's write lock. |
 | `normalized_network: "lightning"` | Strike and River rows whose destination (or River deposit source) is a Lightning address, LNURL or invoice and that no other mark names off chain | The movement stayed off chain. |
 | `normalized_network: "internal"` | Strike withdrawals to anything other than a Bitcoin address or a Lightning destination (a Strike username), without a txid | A transfer inside Strike. |
 
@@ -1136,9 +1141,13 @@ and is not marked:
 | Bitvavo CSV | Europe/Amsterdam or UTC as the export states |
 | Bisq | the `--timezone` given at import |
 
-Rows imported before these markers keep their stored raw object: a
-re-import of the same file does not rewrite it. Roll the import back and
-import the file again to give existing rows the markers.
+Rows imported before these markers do not gain them from a plain
+re-import: a re-import rewrites a stored row's raw object only when it
+updates the row for another reason (a better price, a learned txid), and
+then with the new markers. Bitcoin.de payouts stored by the API sync keep
+the API's evidence, which names no address, also when the CSV is imported
+later. Roll the import back and import the file again to give existing rows
+the markers.
 
 ## Onboarding an unsupported exchange with the assistant
 
@@ -1657,9 +1666,11 @@ Behavior:
   when it is exactly an owned wallet's observed output
 - `Transaction Type` / `Tag` becomes the transaction kind and a `river:*` tag
 - `Method`, `Source`, and `Destination` are preserved in the description/note
-- a Bitcoin Activity row without `Tag` or `Transaction Type` is a `withdrawal`
-  when it sends BTC to a Bitcoin address in `Destination`, a `deposit` when it
-  receives BTC from one in `Source`; any other untagged row stays
+- a Bitcoin Activity row without `Tag` or `Transaction Type` and with a
+  single BTC leg is a `withdrawal` when it sends BTC to a Bitcoin address of
+  the book's network (mainnet in a book without a network binding) in
+  `Destination`, a `deposit` when it receives BTC from one in `Source`; any
+  other untagged row, one with both BTC legs included, stays
   `river_activity`, which never links automatically
 - a withdrawal's Bitcoin `Destination` is kept as `_kassiber_address`, a
   Lightning address, LNURL or invoice as `normalized_network: "lightning"`,
@@ -2037,8 +2048,9 @@ Behavior:
 - fiat proceeds and costs are stored as exact `exchange_execution` pricing from
   provider `21bitcoin`
 - custody movements retain no fiat execution price; without a txid they link
-  only through a unique amount-and-time match, and otherwise wait for a
-  reviewed pairing
+  only through a unique amount-and-time match; several matches hold the row
+  until the owner pairs one, and without a match a withdrawal books as a
+  presumed disposal unless the owner pairs it
 
 Reimports clear legacy 21bitcoin reconciliation tags and reactivate the
 corresponding excluded rows. Reactivation invalidates journals once even when
