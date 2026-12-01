@@ -2311,1216 +2311,271 @@
     "name": "phoenix:direction-lightning_received-0",
     "format": "phoenix_csv",
     "text": "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,amount_fiat,description,destination,payment_hash\n2025-01-01,id,lightning_received,0,-2,500,0.01 USD, note , destination ,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
-    "records": [
-      {
-        "fields": {
-          "external_id": "id",
-          "external_id_kind": null,
-          "occurred_at": "2025-01-01T00:00:00Z",
-          "confirmed_at": null,
-          "direction": "inbound",
-          "asset": "BTC",
-          "amount": 0,
-          "fee": 1500,
-          "amount_includes_fee": 0,
-          "fiat_currency": "",
-          "fiat_rate": null,
-          "fiat_value": 0.01,
-          "fiat_rate_exact": null,
-          "fiat_value_exact": "0.01",
-          "fiat_price_source": "import",
-          "pricing_source_kind": "generic_import",
-          "pricing_provider": null,
-          "pricing_pair": null,
-          "pricing_timestamp": "2025-01-01T00:00:00Z",
-          "pricing_fetched_at": null,
-          "pricing_granularity": null,
-          "pricing_method": null,
-          "pricing_external_ref": null,
-          "pricing_quality": "provider_sample",
-          "kind": "lightning_received",
-          "privacy_boundary": null,
-          "description": "note",
-          "counterparty": "destination",
-          "payment_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "payment_hash_source": "importer",
-          "swap_refund_funding_txid": null,
-          "swap_refund_funding_vout": null,
-          "raw_json": "{\"amount_fiat\": \"0.01 USD\", \"amount_msat\": \"0\", \"date\": \"2025-01-01\", \"description\": \" note \", \"destination\": \" destination \", \"id\": \"id\", \"mining_fee_sat\": \"-2\", \"payment_hash\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"service_fee_msat\": \"500\", \"type\": \"lightning_received\"}"
-        },
-        "fingerprint": "9f37185712624bf9d631cb9cf537c48871ac87c3fd0393cc61feba40ff5391e9"
-      }
-    ]
+    "error": {
+      "code": "validation",
+      "hint": "Phoenix exports never write a negative fee, and a fee bump or liquidity purchase moves exactly its fees. Check the export.",
+      "message": "Phoenix payment id (lightning_received) has a negative mining_fee_sat"
+    }
   },
   {
     "name": "phoenix:direction-lightning_received--1",
     "format": "phoenix_csv",
     "text": "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,amount_fiat,description,destination,payment_hash\n2025-01-01,id,lightning_received,-1,-2,500,0.01 USD, note , destination ,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
-    "records": [
-      {
-        "fields": {
-          "external_id": "id",
-          "external_id_kind": null,
-          "occurred_at": "2025-01-01T00:00:00Z",
-          "confirmed_at": null,
-          "direction": "outbound",
-          "asset": "BTC",
-          "amount": 1,
-          "fee": 1500,
-          "amount_includes_fee": 0,
-          "fiat_currency": "",
-          "fiat_rate": 1000000000.0,
-          "fiat_value": 0.01,
-          "fiat_rate_exact": "1000000000",
-          "fiat_value_exact": "0.01",
-          "fiat_price_source": "import",
-          "pricing_source_kind": "generic_import",
-          "pricing_provider": null,
-          "pricing_pair": null,
-          "pricing_timestamp": "2025-01-01T00:00:00Z",
-          "pricing_fetched_at": null,
-          "pricing_granularity": null,
-          "pricing_method": null,
-          "pricing_external_ref": null,
-          "pricing_quality": "provider_sample",
-          "kind": "lightning_received",
-          "privacy_boundary": null,
-          "description": "note",
-          "counterparty": "destination",
-          "payment_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "payment_hash_source": "importer",
-          "swap_refund_funding_txid": null,
-          "swap_refund_funding_vout": null,
-          "raw_json": "{\"amount_fiat\": \"0.01 USD\", \"amount_msat\": \"-1\", \"date\": \"2025-01-01\", \"description\": \" note \", \"destination\": \" destination \", \"id\": \"id\", \"mining_fee_sat\": \"-2\", \"payment_hash\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"service_fee_msat\": \"500\", \"type\": \"lightning_received\"}"
-        },
-        "fingerprint": "de6f46a73b95cdd25365c9bce228a9c620052014945ad6446a7e2859767812f1"
-      }
-    ]
+    "error": {
+      "code": "validation",
+      "hint": "Phoenix exports never write a negative fee, and a fee bump or liquidity purchase moves exactly its fees. Check the export.",
+      "message": "Phoenix payment id (lightning_received) has a negative mining_fee_sat"
+    }
   },
   {
     "name": "phoenix:direction-lightning_received-1",
     "format": "phoenix_csv",
     "text": "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,amount_fiat,description,destination,payment_hash\n2025-01-01,id,lightning_received,1,-2,500,0.01 USD, note , destination ,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
-    "records": [
-      {
-        "fields": {
-          "external_id": "id",
-          "external_id_kind": null,
-          "occurred_at": "2025-01-01T00:00:00Z",
-          "confirmed_at": null,
-          "direction": "inbound",
-          "asset": "BTC",
-          "amount": 1,
-          "fee": 1500,
-          "amount_includes_fee": 0,
-          "fiat_currency": "",
-          "fiat_rate": 1000000000.0,
-          "fiat_value": 0.01,
-          "fiat_rate_exact": "1000000000",
-          "fiat_value_exact": "0.01",
-          "fiat_price_source": "import",
-          "pricing_source_kind": "generic_import",
-          "pricing_provider": null,
-          "pricing_pair": null,
-          "pricing_timestamp": "2025-01-01T00:00:00Z",
-          "pricing_fetched_at": null,
-          "pricing_granularity": null,
-          "pricing_method": null,
-          "pricing_external_ref": null,
-          "pricing_quality": "provider_sample",
-          "kind": "lightning_received",
-          "privacy_boundary": null,
-          "description": "note",
-          "counterparty": "destination",
-          "payment_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "payment_hash_source": "importer",
-          "swap_refund_funding_txid": null,
-          "swap_refund_funding_vout": null,
-          "raw_json": "{\"amount_fiat\": \"0.01 USD\", \"amount_msat\": \"1\", \"date\": \"2025-01-01\", \"description\": \" note \", \"destination\": \" destination \", \"id\": \"id\", \"mining_fee_sat\": \"-2\", \"payment_hash\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"service_fee_msat\": \"500\", \"type\": \"lightning_received\"}"
-        },
-        "fingerprint": "5837e5876c8a2f449cf246655bf1831c3bf3271f254cc84c5838bc5477cc95d3"
-      }
-    ]
+    "error": {
+      "code": "validation",
+      "hint": "Phoenix exports never write a negative fee, and a fee bump or liquidity purchase moves exactly its fees. Check the export.",
+      "message": "Phoenix payment id (lightning_received) has a negative mining_fee_sat"
+    }
   },
   {
     "name": "phoenix:direction-swap_in-0",
     "format": "phoenix_csv",
     "text": "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,amount_fiat,description,destination,payment_hash\n2025-01-01,id,swap_in,0,-2,500,0.01 USD, note , destination ,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
-    "records": [
-      {
-        "fields": {
-          "external_id": "id",
-          "external_id_kind": null,
-          "occurred_at": "2025-01-01T00:00:00Z",
-          "confirmed_at": null,
-          "direction": "inbound",
-          "asset": "BTC",
-          "amount": 0,
-          "fee": 1500,
-          "amount_includes_fee": 0,
-          "fiat_currency": "",
-          "fiat_rate": null,
-          "fiat_value": 0.01,
-          "fiat_rate_exact": null,
-          "fiat_value_exact": "0.01",
-          "fiat_price_source": "import",
-          "pricing_source_kind": "generic_import",
-          "pricing_provider": null,
-          "pricing_pair": null,
-          "pricing_timestamp": "2025-01-01T00:00:00Z",
-          "pricing_fetched_at": null,
-          "pricing_granularity": null,
-          "pricing_method": null,
-          "pricing_external_ref": null,
-          "pricing_quality": "provider_sample",
-          "kind": "swap_in",
-          "privacy_boundary": null,
-          "description": "note",
-          "counterparty": "destination",
-          "payment_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "payment_hash_source": "importer",
-          "swap_refund_funding_txid": null,
-          "swap_refund_funding_vout": null,
-          "raw_json": "{\"amount_fiat\": \"0.01 USD\", \"amount_msat\": \"0\", \"date\": \"2025-01-01\", \"description\": \" note \", \"destination\": \" destination \", \"id\": \"id\", \"mining_fee_sat\": \"-2\", \"payment_hash\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"service_fee_msat\": \"500\", \"type\": \"swap_in\"}"
-        },
-        "fingerprint": "9f37185712624bf9d631cb9cf537c48871ac87c3fd0393cc61feba40ff5391e9"
-      }
-    ]
+    "error": {
+      "code": "validation",
+      "hint": "Phoenix exports never write a negative fee, and a fee bump or liquidity purchase moves exactly its fees. Check the export.",
+      "message": "Phoenix payment id (swap_in) has a negative mining_fee_sat"
+    }
   },
   {
     "name": "phoenix:direction-swap_in--1",
     "format": "phoenix_csv",
     "text": "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,amount_fiat,description,destination,payment_hash\n2025-01-01,id,swap_in,-1,-2,500,0.01 USD, note , destination ,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
-    "records": [
-      {
-        "fields": {
-          "external_id": "id",
-          "external_id_kind": null,
-          "occurred_at": "2025-01-01T00:00:00Z",
-          "confirmed_at": null,
-          "direction": "outbound",
-          "asset": "BTC",
-          "amount": 1,
-          "fee": 1500,
-          "amount_includes_fee": 0,
-          "fiat_currency": "",
-          "fiat_rate": 1000000000.0,
-          "fiat_value": 0.01,
-          "fiat_rate_exact": "1000000000",
-          "fiat_value_exact": "0.01",
-          "fiat_price_source": "import",
-          "pricing_source_kind": "generic_import",
-          "pricing_provider": null,
-          "pricing_pair": null,
-          "pricing_timestamp": "2025-01-01T00:00:00Z",
-          "pricing_fetched_at": null,
-          "pricing_granularity": null,
-          "pricing_method": null,
-          "pricing_external_ref": null,
-          "pricing_quality": "provider_sample",
-          "kind": "swap_in",
-          "privacy_boundary": null,
-          "description": "note",
-          "counterparty": "destination",
-          "payment_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "payment_hash_source": "importer",
-          "swap_refund_funding_txid": null,
-          "swap_refund_funding_vout": null,
-          "raw_json": "{\"amount_fiat\": \"0.01 USD\", \"amount_msat\": \"-1\", \"date\": \"2025-01-01\", \"description\": \" note \", \"destination\": \" destination \", \"id\": \"id\", \"mining_fee_sat\": \"-2\", \"payment_hash\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"service_fee_msat\": \"500\", \"type\": \"swap_in\"}"
-        },
-        "fingerprint": "de6f46a73b95cdd25365c9bce228a9c620052014945ad6446a7e2859767812f1"
-      }
-    ]
+    "error": {
+      "code": "validation",
+      "hint": "Phoenix exports never write a negative fee, and a fee bump or liquidity purchase moves exactly its fees. Check the export.",
+      "message": "Phoenix payment id (swap_in) has a negative mining_fee_sat"
+    }
   },
   {
     "name": "phoenix:direction-swap_in-1",
     "format": "phoenix_csv",
     "text": "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,amount_fiat,description,destination,payment_hash\n2025-01-01,id,swap_in,1,-2,500,0.01 USD, note , destination ,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
-    "records": [
-      {
-        "fields": {
-          "external_id": "id",
-          "external_id_kind": null,
-          "occurred_at": "2025-01-01T00:00:00Z",
-          "confirmed_at": null,
-          "direction": "inbound",
-          "asset": "BTC",
-          "amount": 1,
-          "fee": 1500,
-          "amount_includes_fee": 0,
-          "fiat_currency": "",
-          "fiat_rate": 1000000000.0,
-          "fiat_value": 0.01,
-          "fiat_rate_exact": "1000000000",
-          "fiat_value_exact": "0.01",
-          "fiat_price_source": "import",
-          "pricing_source_kind": "generic_import",
-          "pricing_provider": null,
-          "pricing_pair": null,
-          "pricing_timestamp": "2025-01-01T00:00:00Z",
-          "pricing_fetched_at": null,
-          "pricing_granularity": null,
-          "pricing_method": null,
-          "pricing_external_ref": null,
-          "pricing_quality": "provider_sample",
-          "kind": "swap_in",
-          "privacy_boundary": null,
-          "description": "note",
-          "counterparty": "destination",
-          "payment_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "payment_hash_source": "importer",
-          "swap_refund_funding_txid": null,
-          "swap_refund_funding_vout": null,
-          "raw_json": "{\"amount_fiat\": \"0.01 USD\", \"amount_msat\": \"1\", \"date\": \"2025-01-01\", \"description\": \" note \", \"destination\": \" destination \", \"id\": \"id\", \"mining_fee_sat\": \"-2\", \"payment_hash\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"service_fee_msat\": \"500\", \"type\": \"swap_in\"}"
-        },
-        "fingerprint": "5837e5876c8a2f449cf246655bf1831c3bf3271f254cc84c5838bc5477cc95d3"
-      }
-    ]
+    "error": {
+      "code": "validation",
+      "hint": "Phoenix exports never write a negative fee, and a fee bump or liquidity purchase moves exactly its fees. Check the export.",
+      "message": "Phoenix payment id (swap_in) has a negative mining_fee_sat"
+    }
   },
   {
     "name": "phoenix:direction-legacy_swap_in-0",
     "format": "phoenix_csv",
     "text": "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,amount_fiat,description,destination,payment_hash\n2025-01-01,id,legacy_swap_in,0,-2,500,0.01 USD, note , destination ,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
-    "records": [
-      {
-        "fields": {
-          "external_id": "id",
-          "external_id_kind": null,
-          "occurred_at": "2025-01-01T00:00:00Z",
-          "confirmed_at": null,
-          "direction": "inbound",
-          "asset": "BTC",
-          "amount": 0,
-          "fee": 1500,
-          "amount_includes_fee": 0,
-          "fiat_currency": "",
-          "fiat_rate": null,
-          "fiat_value": 0.01,
-          "fiat_rate_exact": null,
-          "fiat_value_exact": "0.01",
-          "fiat_price_source": "import",
-          "pricing_source_kind": "generic_import",
-          "pricing_provider": null,
-          "pricing_pair": null,
-          "pricing_timestamp": "2025-01-01T00:00:00Z",
-          "pricing_fetched_at": null,
-          "pricing_granularity": null,
-          "pricing_method": null,
-          "pricing_external_ref": null,
-          "pricing_quality": "provider_sample",
-          "kind": "legacy_swap_in",
-          "privacy_boundary": null,
-          "description": "note",
-          "counterparty": "destination",
-          "payment_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "payment_hash_source": "importer",
-          "swap_refund_funding_txid": null,
-          "swap_refund_funding_vout": null,
-          "raw_json": "{\"amount_fiat\": \"0.01 USD\", \"amount_msat\": \"0\", \"date\": \"2025-01-01\", \"description\": \" note \", \"destination\": \" destination \", \"id\": \"id\", \"mining_fee_sat\": \"-2\", \"payment_hash\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"service_fee_msat\": \"500\", \"type\": \"legacy_swap_in\"}"
-        },
-        "fingerprint": "9f37185712624bf9d631cb9cf537c48871ac87c3fd0393cc61feba40ff5391e9"
-      }
-    ]
+    "error": {
+      "code": "validation",
+      "hint": "Phoenix exports never write a negative fee, and a fee bump or liquidity purchase moves exactly its fees. Check the export.",
+      "message": "Phoenix payment id (legacy_swap_in) has a negative mining_fee_sat"
+    }
   },
   {
     "name": "phoenix:direction-legacy_swap_in--1",
     "format": "phoenix_csv",
     "text": "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,amount_fiat,description,destination,payment_hash\n2025-01-01,id,legacy_swap_in,-1,-2,500,0.01 USD, note , destination ,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
-    "records": [
-      {
-        "fields": {
-          "external_id": "id",
-          "external_id_kind": null,
-          "occurred_at": "2025-01-01T00:00:00Z",
-          "confirmed_at": null,
-          "direction": "outbound",
-          "asset": "BTC",
-          "amount": 1,
-          "fee": 1500,
-          "amount_includes_fee": 0,
-          "fiat_currency": "",
-          "fiat_rate": 1000000000.0,
-          "fiat_value": 0.01,
-          "fiat_rate_exact": "1000000000",
-          "fiat_value_exact": "0.01",
-          "fiat_price_source": "import",
-          "pricing_source_kind": "generic_import",
-          "pricing_provider": null,
-          "pricing_pair": null,
-          "pricing_timestamp": "2025-01-01T00:00:00Z",
-          "pricing_fetched_at": null,
-          "pricing_granularity": null,
-          "pricing_method": null,
-          "pricing_external_ref": null,
-          "pricing_quality": "provider_sample",
-          "kind": "legacy_swap_in",
-          "privacy_boundary": null,
-          "description": "note",
-          "counterparty": "destination",
-          "payment_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "payment_hash_source": "importer",
-          "swap_refund_funding_txid": null,
-          "swap_refund_funding_vout": null,
-          "raw_json": "{\"amount_fiat\": \"0.01 USD\", \"amount_msat\": \"-1\", \"date\": \"2025-01-01\", \"description\": \" note \", \"destination\": \" destination \", \"id\": \"id\", \"mining_fee_sat\": \"-2\", \"payment_hash\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"service_fee_msat\": \"500\", \"type\": \"legacy_swap_in\"}"
-        },
-        "fingerprint": "de6f46a73b95cdd25365c9bce228a9c620052014945ad6446a7e2859767812f1"
-      }
-    ]
+    "error": {
+      "code": "validation",
+      "hint": "Phoenix exports never write a negative fee, and a fee bump or liquidity purchase moves exactly its fees. Check the export.",
+      "message": "Phoenix payment id (legacy_swap_in) has a negative mining_fee_sat"
+    }
   },
   {
     "name": "phoenix:direction-legacy_swap_in-1",
     "format": "phoenix_csv",
     "text": "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,amount_fiat,description,destination,payment_hash\n2025-01-01,id,legacy_swap_in,1,-2,500,0.01 USD, note , destination ,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
-    "records": [
-      {
-        "fields": {
-          "external_id": "id",
-          "external_id_kind": null,
-          "occurred_at": "2025-01-01T00:00:00Z",
-          "confirmed_at": null,
-          "direction": "inbound",
-          "asset": "BTC",
-          "amount": 1,
-          "fee": 1500,
-          "amount_includes_fee": 0,
-          "fiat_currency": "",
-          "fiat_rate": 1000000000.0,
-          "fiat_value": 0.01,
-          "fiat_rate_exact": "1000000000",
-          "fiat_value_exact": "0.01",
-          "fiat_price_source": "import",
-          "pricing_source_kind": "generic_import",
-          "pricing_provider": null,
-          "pricing_pair": null,
-          "pricing_timestamp": "2025-01-01T00:00:00Z",
-          "pricing_fetched_at": null,
-          "pricing_granularity": null,
-          "pricing_method": null,
-          "pricing_external_ref": null,
-          "pricing_quality": "provider_sample",
-          "kind": "legacy_swap_in",
-          "privacy_boundary": null,
-          "description": "note",
-          "counterparty": "destination",
-          "payment_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "payment_hash_source": "importer",
-          "swap_refund_funding_txid": null,
-          "swap_refund_funding_vout": null,
-          "raw_json": "{\"amount_fiat\": \"0.01 USD\", \"amount_msat\": \"1\", \"date\": \"2025-01-01\", \"description\": \" note \", \"destination\": \" destination \", \"id\": \"id\", \"mining_fee_sat\": \"-2\", \"payment_hash\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"service_fee_msat\": \"500\", \"type\": \"legacy_swap_in\"}"
-        },
-        "fingerprint": "5837e5876c8a2f449cf246655bf1831c3bf3271f254cc84c5838bc5477cc95d3"
-      }
-    ]
+    "error": {
+      "code": "validation",
+      "hint": "Phoenix exports never write a negative fee, and a fee bump or liquidity purchase moves exactly its fees. Check the export.",
+      "message": "Phoenix payment id (legacy_swap_in) has a negative mining_fee_sat"
+    }
   },
   {
     "name": "phoenix:direction-legacy_pay_to_open-0",
     "format": "phoenix_csv",
     "text": "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,amount_fiat,description,destination,payment_hash\n2025-01-01,id,legacy_pay_to_open,0,-2,500,0.01 USD, note , destination ,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
-    "records": [
-      {
-        "fields": {
-          "external_id": "id",
-          "external_id_kind": null,
-          "occurred_at": "2025-01-01T00:00:00Z",
-          "confirmed_at": null,
-          "direction": "inbound",
-          "asset": "BTC",
-          "amount": 0,
-          "fee": 1500,
-          "amount_includes_fee": 0,
-          "fiat_currency": "",
-          "fiat_rate": null,
-          "fiat_value": 0.01,
-          "fiat_rate_exact": null,
-          "fiat_value_exact": "0.01",
-          "fiat_price_source": "import",
-          "pricing_source_kind": "generic_import",
-          "pricing_provider": null,
-          "pricing_pair": null,
-          "pricing_timestamp": "2025-01-01T00:00:00Z",
-          "pricing_fetched_at": null,
-          "pricing_granularity": null,
-          "pricing_method": null,
-          "pricing_external_ref": null,
-          "pricing_quality": "provider_sample",
-          "kind": "legacy_pay_to_open",
-          "privacy_boundary": null,
-          "description": "note",
-          "counterparty": "destination",
-          "payment_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "payment_hash_source": "importer",
-          "swap_refund_funding_txid": null,
-          "swap_refund_funding_vout": null,
-          "raw_json": "{\"amount_fiat\": \"0.01 USD\", \"amount_msat\": \"0\", \"date\": \"2025-01-01\", \"description\": \" note \", \"destination\": \" destination \", \"id\": \"id\", \"mining_fee_sat\": \"-2\", \"payment_hash\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"service_fee_msat\": \"500\", \"type\": \"legacy_pay_to_open\"}"
-        },
-        "fingerprint": "9f37185712624bf9d631cb9cf537c48871ac87c3fd0393cc61feba40ff5391e9"
-      }
-    ]
+    "error": {
+      "code": "validation",
+      "hint": "Phoenix exports never write a negative fee, and a fee bump or liquidity purchase moves exactly its fees. Check the export.",
+      "message": "Phoenix payment id (legacy_pay_to_open) has a negative mining_fee_sat"
+    }
   },
   {
     "name": "phoenix:direction-legacy_pay_to_open--1",
     "format": "phoenix_csv",
     "text": "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,amount_fiat,description,destination,payment_hash\n2025-01-01,id,legacy_pay_to_open,-1,-2,500,0.01 USD, note , destination ,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
-    "records": [
-      {
-        "fields": {
-          "external_id": "id",
-          "external_id_kind": null,
-          "occurred_at": "2025-01-01T00:00:00Z",
-          "confirmed_at": null,
-          "direction": "outbound",
-          "asset": "BTC",
-          "amount": 1,
-          "fee": 1500,
-          "amount_includes_fee": 0,
-          "fiat_currency": "",
-          "fiat_rate": 1000000000.0,
-          "fiat_value": 0.01,
-          "fiat_rate_exact": "1000000000",
-          "fiat_value_exact": "0.01",
-          "fiat_price_source": "import",
-          "pricing_source_kind": "generic_import",
-          "pricing_provider": null,
-          "pricing_pair": null,
-          "pricing_timestamp": "2025-01-01T00:00:00Z",
-          "pricing_fetched_at": null,
-          "pricing_granularity": null,
-          "pricing_method": null,
-          "pricing_external_ref": null,
-          "pricing_quality": "provider_sample",
-          "kind": "legacy_pay_to_open",
-          "privacy_boundary": null,
-          "description": "note",
-          "counterparty": "destination",
-          "payment_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "payment_hash_source": "importer",
-          "swap_refund_funding_txid": null,
-          "swap_refund_funding_vout": null,
-          "raw_json": "{\"amount_fiat\": \"0.01 USD\", \"amount_msat\": \"-1\", \"date\": \"2025-01-01\", \"description\": \" note \", \"destination\": \" destination \", \"id\": \"id\", \"mining_fee_sat\": \"-2\", \"payment_hash\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"service_fee_msat\": \"500\", \"type\": \"legacy_pay_to_open\"}"
-        },
-        "fingerprint": "de6f46a73b95cdd25365c9bce228a9c620052014945ad6446a7e2859767812f1"
-      }
-    ]
+    "error": {
+      "code": "validation",
+      "hint": "Phoenix exports never write a negative fee, and a fee bump or liquidity purchase moves exactly its fees. Check the export.",
+      "message": "Phoenix payment id (legacy_pay_to_open) has a negative mining_fee_sat"
+    }
   },
   {
     "name": "phoenix:direction-legacy_pay_to_open-1",
     "format": "phoenix_csv",
     "text": "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,amount_fiat,description,destination,payment_hash\n2025-01-01,id,legacy_pay_to_open,1,-2,500,0.01 USD, note , destination ,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
-    "records": [
-      {
-        "fields": {
-          "external_id": "id",
-          "external_id_kind": null,
-          "occurred_at": "2025-01-01T00:00:00Z",
-          "confirmed_at": null,
-          "direction": "inbound",
-          "asset": "BTC",
-          "amount": 1,
-          "fee": 1500,
-          "amount_includes_fee": 0,
-          "fiat_currency": "",
-          "fiat_rate": 1000000000.0,
-          "fiat_value": 0.01,
-          "fiat_rate_exact": "1000000000",
-          "fiat_value_exact": "0.01",
-          "fiat_price_source": "import",
-          "pricing_source_kind": "generic_import",
-          "pricing_provider": null,
-          "pricing_pair": null,
-          "pricing_timestamp": "2025-01-01T00:00:00Z",
-          "pricing_fetched_at": null,
-          "pricing_granularity": null,
-          "pricing_method": null,
-          "pricing_external_ref": null,
-          "pricing_quality": "provider_sample",
-          "kind": "legacy_pay_to_open",
-          "privacy_boundary": null,
-          "description": "note",
-          "counterparty": "destination",
-          "payment_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "payment_hash_source": "importer",
-          "swap_refund_funding_txid": null,
-          "swap_refund_funding_vout": null,
-          "raw_json": "{\"amount_fiat\": \"0.01 USD\", \"amount_msat\": \"1\", \"date\": \"2025-01-01\", \"description\": \" note \", \"destination\": \" destination \", \"id\": \"id\", \"mining_fee_sat\": \"-2\", \"payment_hash\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"service_fee_msat\": \"500\", \"type\": \"legacy_pay_to_open\"}"
-        },
-        "fingerprint": "5837e5876c8a2f449cf246655bf1831c3bf3271f254cc84c5838bc5477cc95d3"
-      }
-    ]
+    "error": {
+      "code": "validation",
+      "hint": "Phoenix exports never write a negative fee, and a fee bump or liquidity purchase moves exactly its fees. Check the export.",
+      "message": "Phoenix payment id (legacy_pay_to_open) has a negative mining_fee_sat"
+    }
   },
   {
     "name": "phoenix:direction-lightning_sent-0",
     "format": "phoenix_csv",
     "text": "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,amount_fiat,description,destination,payment_hash\n2025-01-01,id,lightning_sent,0,-2,500,0.01 USD, note , destination ,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
-    "records": [
-      {
-        "fields": {
-          "external_id": "id",
-          "external_id_kind": null,
-          "occurred_at": "2025-01-01T00:00:00Z",
-          "confirmed_at": null,
-          "direction": "outbound",
-          "asset": "BTC",
-          "amount": 0,
-          "fee": 1500,
-          "amount_includes_fee": 0,
-          "fiat_currency": "",
-          "fiat_rate": null,
-          "fiat_value": 0.01,
-          "fiat_rate_exact": null,
-          "fiat_value_exact": "0.01",
-          "fiat_price_source": "import",
-          "pricing_source_kind": "generic_import",
-          "pricing_provider": null,
-          "pricing_pair": null,
-          "pricing_timestamp": "2025-01-01T00:00:00Z",
-          "pricing_fetched_at": null,
-          "pricing_granularity": null,
-          "pricing_method": null,
-          "pricing_external_ref": null,
-          "pricing_quality": "provider_sample",
-          "kind": "lightning_sent",
-          "privacy_boundary": null,
-          "description": "note",
-          "counterparty": "destination",
-          "payment_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "payment_hash_source": "importer",
-          "swap_refund_funding_txid": null,
-          "swap_refund_funding_vout": null,
-          "raw_json": "{\"amount_fiat\": \"0.01 USD\", \"amount_msat\": \"0\", \"date\": \"2025-01-01\", \"description\": \" note \", \"destination\": \" destination \", \"id\": \"id\", \"mining_fee_sat\": \"-2\", \"payment_hash\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"service_fee_msat\": \"500\", \"type\": \"lightning_sent\"}"
-        },
-        "fingerprint": "1b22d99281e116082638f776de35507f2c09e11bb119a291130bd342abde8fcb"
-      }
-    ]
+    "error": {
+      "code": "validation",
+      "hint": "Phoenix exports never write a negative fee, and a fee bump or liquidity purchase moves exactly its fees. Check the export.",
+      "message": "Phoenix payment id (lightning_sent) has a negative mining_fee_sat"
+    }
   },
   {
     "name": "phoenix:direction-lightning_sent--1",
     "format": "phoenix_csv",
     "text": "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,amount_fiat,description,destination,payment_hash\n2025-01-01,id,lightning_sent,-1,-2,500,0.01 USD, note , destination ,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
-    "records": [
-      {
-        "fields": {
-          "external_id": "id",
-          "external_id_kind": null,
-          "occurred_at": "2025-01-01T00:00:00Z",
-          "confirmed_at": null,
-          "direction": "outbound",
-          "asset": "BTC",
-          "amount": 1,
-          "fee": 1500,
-          "amount_includes_fee": 0,
-          "fiat_currency": "",
-          "fiat_rate": 1000000000.0,
-          "fiat_value": 0.01,
-          "fiat_rate_exact": "1000000000",
-          "fiat_value_exact": "0.01",
-          "fiat_price_source": "import",
-          "pricing_source_kind": "generic_import",
-          "pricing_provider": null,
-          "pricing_pair": null,
-          "pricing_timestamp": "2025-01-01T00:00:00Z",
-          "pricing_fetched_at": null,
-          "pricing_granularity": null,
-          "pricing_method": null,
-          "pricing_external_ref": null,
-          "pricing_quality": "provider_sample",
-          "kind": "lightning_sent",
-          "privacy_boundary": null,
-          "description": "note",
-          "counterparty": "destination",
-          "payment_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "payment_hash_source": "importer",
-          "swap_refund_funding_txid": null,
-          "swap_refund_funding_vout": null,
-          "raw_json": "{\"amount_fiat\": \"0.01 USD\", \"amount_msat\": \"-1\", \"date\": \"2025-01-01\", \"description\": \" note \", \"destination\": \" destination \", \"id\": \"id\", \"mining_fee_sat\": \"-2\", \"payment_hash\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"service_fee_msat\": \"500\", \"type\": \"lightning_sent\"}"
-        },
-        "fingerprint": "de6f46a73b95cdd25365c9bce228a9c620052014945ad6446a7e2859767812f1"
-      }
-    ]
+    "error": {
+      "code": "validation",
+      "hint": "Phoenix exports never write a negative fee, and a fee bump or liquidity purchase moves exactly its fees. Check the export.",
+      "message": "Phoenix payment id (lightning_sent) has a negative mining_fee_sat"
+    }
   },
   {
     "name": "phoenix:direction-lightning_sent-1",
     "format": "phoenix_csv",
     "text": "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,amount_fiat,description,destination,payment_hash\n2025-01-01,id,lightning_sent,1,-2,500,0.01 USD, note , destination ,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
-    "records": [
-      {
-        "fields": {
-          "external_id": "id",
-          "external_id_kind": null,
-          "occurred_at": "2025-01-01T00:00:00Z",
-          "confirmed_at": null,
-          "direction": "inbound",
-          "asset": "BTC",
-          "amount": 1,
-          "fee": 1500,
-          "amount_includes_fee": 0,
-          "fiat_currency": "",
-          "fiat_rate": 1000000000.0,
-          "fiat_value": 0.01,
-          "fiat_rate_exact": "1000000000",
-          "fiat_value_exact": "0.01",
-          "fiat_price_source": "import",
-          "pricing_source_kind": "generic_import",
-          "pricing_provider": null,
-          "pricing_pair": null,
-          "pricing_timestamp": "2025-01-01T00:00:00Z",
-          "pricing_fetched_at": null,
-          "pricing_granularity": null,
-          "pricing_method": null,
-          "pricing_external_ref": null,
-          "pricing_quality": "provider_sample",
-          "kind": "lightning_sent",
-          "privacy_boundary": null,
-          "description": "note",
-          "counterparty": "destination",
-          "payment_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "payment_hash_source": "importer",
-          "swap_refund_funding_txid": null,
-          "swap_refund_funding_vout": null,
-          "raw_json": "{\"amount_fiat\": \"0.01 USD\", \"amount_msat\": \"1\", \"date\": \"2025-01-01\", \"description\": \" note \", \"destination\": \" destination \", \"id\": \"id\", \"mining_fee_sat\": \"-2\", \"payment_hash\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"service_fee_msat\": \"500\", \"type\": \"lightning_sent\"}"
-        },
-        "fingerprint": "5837e5876c8a2f449cf246655bf1831c3bf3271f254cc84c5838bc5477cc95d3"
-      }
-    ]
+    "error": {
+      "code": "validation",
+      "hint": "Phoenix exports never write a negative fee, and a fee bump or liquidity purchase moves exactly its fees. Check the export.",
+      "message": "Phoenix payment id (lightning_sent) has a negative mining_fee_sat"
+    }
   },
   {
     "name": "phoenix:direction-channel_close-0",
     "format": "phoenix_csv",
     "text": "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,amount_fiat,description,destination,payment_hash\n2025-01-01,id,channel_close,0,-2,500,0.01 USD, note , destination ,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
-    "records": [
-      {
-        "fields": {
-          "external_id": "id",
-          "external_id_kind": null,
-          "occurred_at": "2025-01-01T00:00:00Z",
-          "confirmed_at": null,
-          "direction": "outbound",
-          "asset": "BTC",
-          "amount": 0,
-          "fee": 1500,
-          "amount_includes_fee": 0,
-          "fiat_currency": "",
-          "fiat_rate": null,
-          "fiat_value": 0.01,
-          "fiat_rate_exact": null,
-          "fiat_value_exact": "0.01",
-          "fiat_price_source": "import",
-          "pricing_source_kind": "generic_import",
-          "pricing_provider": null,
-          "pricing_pair": null,
-          "pricing_timestamp": "2025-01-01T00:00:00Z",
-          "pricing_fetched_at": null,
-          "pricing_granularity": null,
-          "pricing_method": null,
-          "pricing_external_ref": null,
-          "pricing_quality": "provider_sample",
-          "kind": "channel_close",
-          "privacy_boundary": null,
-          "description": "note",
-          "counterparty": "destination",
-          "payment_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "payment_hash_source": "importer",
-          "swap_refund_funding_txid": null,
-          "swap_refund_funding_vout": null,
-          "raw_json": "{\"amount_fiat\": \"0.01 USD\", \"amount_msat\": \"0\", \"date\": \"2025-01-01\", \"description\": \" note \", \"destination\": \" destination \", \"id\": \"id\", \"mining_fee_sat\": \"-2\", \"payment_hash\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"service_fee_msat\": \"500\", \"type\": \"channel_close\"}"
-        },
-        "fingerprint": "1b22d99281e116082638f776de35507f2c09e11bb119a291130bd342abde8fcb"
-      }
-    ]
+    "error": {
+      "code": "validation",
+      "hint": "Phoenix exports never write a negative fee, and a fee bump or liquidity purchase moves exactly its fees. Check the export.",
+      "message": "Phoenix payment id (channel_close) has a negative mining_fee_sat"
+    }
   },
   {
     "name": "phoenix:direction-channel_close--1",
     "format": "phoenix_csv",
     "text": "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,amount_fiat,description,destination,payment_hash\n2025-01-01,id,channel_close,-1,-2,500,0.01 USD, note , destination ,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
-    "records": [
-      {
-        "fields": {
-          "external_id": "id",
-          "external_id_kind": null,
-          "occurred_at": "2025-01-01T00:00:00Z",
-          "confirmed_at": null,
-          "direction": "outbound",
-          "asset": "BTC",
-          "amount": 1,
-          "fee": 1500,
-          "amount_includes_fee": 0,
-          "fiat_currency": "",
-          "fiat_rate": 1000000000.0,
-          "fiat_value": 0.01,
-          "fiat_rate_exact": "1000000000",
-          "fiat_value_exact": "0.01",
-          "fiat_price_source": "import",
-          "pricing_source_kind": "generic_import",
-          "pricing_provider": null,
-          "pricing_pair": null,
-          "pricing_timestamp": "2025-01-01T00:00:00Z",
-          "pricing_fetched_at": null,
-          "pricing_granularity": null,
-          "pricing_method": null,
-          "pricing_external_ref": null,
-          "pricing_quality": "provider_sample",
-          "kind": "channel_close",
-          "privacy_boundary": null,
-          "description": "note",
-          "counterparty": "destination",
-          "payment_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "payment_hash_source": "importer",
-          "swap_refund_funding_txid": null,
-          "swap_refund_funding_vout": null,
-          "raw_json": "{\"amount_fiat\": \"0.01 USD\", \"amount_msat\": \"-1\", \"date\": \"2025-01-01\", \"description\": \" note \", \"destination\": \" destination \", \"id\": \"id\", \"mining_fee_sat\": \"-2\", \"payment_hash\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"service_fee_msat\": \"500\", \"type\": \"channel_close\"}"
-        },
-        "fingerprint": "de6f46a73b95cdd25365c9bce228a9c620052014945ad6446a7e2859767812f1"
-      }
-    ]
+    "error": {
+      "code": "validation",
+      "hint": "Phoenix exports never write a negative fee, and a fee bump or liquidity purchase moves exactly its fees. Check the export.",
+      "message": "Phoenix payment id (channel_close) has a negative mining_fee_sat"
+    }
   },
   {
     "name": "phoenix:direction-channel_close-1",
     "format": "phoenix_csv",
     "text": "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,amount_fiat,description,destination,payment_hash\n2025-01-01,id,channel_close,1,-2,500,0.01 USD, note , destination ,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
-    "records": [
-      {
-        "fields": {
-          "external_id": "id",
-          "external_id_kind": null,
-          "occurred_at": "2025-01-01T00:00:00Z",
-          "confirmed_at": null,
-          "direction": "inbound",
-          "asset": "BTC",
-          "amount": 1,
-          "fee": 1500,
-          "amount_includes_fee": 0,
-          "fiat_currency": "",
-          "fiat_rate": 1000000000.0,
-          "fiat_value": 0.01,
-          "fiat_rate_exact": "1000000000",
-          "fiat_value_exact": "0.01",
-          "fiat_price_source": "import",
-          "pricing_source_kind": "generic_import",
-          "pricing_provider": null,
-          "pricing_pair": null,
-          "pricing_timestamp": "2025-01-01T00:00:00Z",
-          "pricing_fetched_at": null,
-          "pricing_granularity": null,
-          "pricing_method": null,
-          "pricing_external_ref": null,
-          "pricing_quality": "provider_sample",
-          "kind": "channel_close",
-          "privacy_boundary": null,
-          "description": "note",
-          "counterparty": "destination",
-          "payment_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "payment_hash_source": "importer",
-          "swap_refund_funding_txid": null,
-          "swap_refund_funding_vout": null,
-          "raw_json": "{\"amount_fiat\": \"0.01 USD\", \"amount_msat\": \"1\", \"date\": \"2025-01-01\", \"description\": \" note \", \"destination\": \" destination \", \"id\": \"id\", \"mining_fee_sat\": \"-2\", \"payment_hash\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"service_fee_msat\": \"500\", \"type\": \"channel_close\"}"
-        },
-        "fingerprint": "5837e5876c8a2f449cf246655bf1831c3bf3271f254cc84c5838bc5477cc95d3"
-      }
-    ]
+    "error": {
+      "code": "validation",
+      "hint": "Phoenix exports never write a negative fee, and a fee bump or liquidity purchase moves exactly its fees. Check the export.",
+      "message": "Phoenix payment id (channel_close) has a negative mining_fee_sat"
+    }
   },
   {
     "name": "phoenix:direction-liquidity_purchase-0",
     "format": "phoenix_csv",
     "text": "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,amount_fiat,description,destination,payment_hash\n2025-01-01,id,liquidity_purchase,0,-2,500,0.01 USD, note , destination ,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
-    "records": [
-      {
-        "fields": {
-          "external_id": "id",
-          "external_id_kind": null,
-          "occurred_at": "2025-01-01T00:00:00Z",
-          "confirmed_at": null,
-          "direction": "outbound",
-          "asset": "BTC",
-          "amount": 0,
-          "fee": 1500,
-          "amount_includes_fee": 0,
-          "fiat_currency": "",
-          "fiat_rate": null,
-          "fiat_value": 0.01,
-          "fiat_rate_exact": null,
-          "fiat_value_exact": "0.01",
-          "fiat_price_source": "import",
-          "pricing_source_kind": "generic_import",
-          "pricing_provider": null,
-          "pricing_pair": null,
-          "pricing_timestamp": "2025-01-01T00:00:00Z",
-          "pricing_fetched_at": null,
-          "pricing_granularity": null,
-          "pricing_method": null,
-          "pricing_external_ref": null,
-          "pricing_quality": "provider_sample",
-          "kind": "liquidity_purchase",
-          "privacy_boundary": null,
-          "description": "note",
-          "counterparty": "destination",
-          "payment_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "payment_hash_source": "importer",
-          "swap_refund_funding_txid": null,
-          "swap_refund_funding_vout": null,
-          "raw_json": "{\"amount_fiat\": \"0.01 USD\", \"amount_msat\": \"0\", \"date\": \"2025-01-01\", \"description\": \" note \", \"destination\": \" destination \", \"id\": \"id\", \"mining_fee_sat\": \"-2\", \"payment_hash\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"service_fee_msat\": \"500\", \"type\": \"liquidity_purchase\"}"
-        },
-        "fingerprint": "1b22d99281e116082638f776de35507f2c09e11bb119a291130bd342abde8fcb"
-      }
-    ]
+    "error": {
+      "code": "validation",
+      "hint": "Phoenix exports never write a negative fee, and a fee bump or liquidity purchase moves exactly its fees. Check the export.",
+      "message": "Phoenix payment id (liquidity_purchase) has a negative mining_fee_sat"
+    }
   },
   {
     "name": "phoenix:direction-liquidity_purchase--1",
     "format": "phoenix_csv",
     "text": "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,amount_fiat,description,destination,payment_hash\n2025-01-01,id,liquidity_purchase,-1,-2,500,0.01 USD, note , destination ,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
-    "records": [
-      {
-        "fields": {
-          "external_id": "id",
-          "external_id_kind": null,
-          "occurred_at": "2025-01-01T00:00:00Z",
-          "confirmed_at": null,
-          "direction": "outbound",
-          "asset": "BTC",
-          "amount": 1,
-          "fee": 1500,
-          "amount_includes_fee": 0,
-          "fiat_currency": "",
-          "fiat_rate": 1000000000.0,
-          "fiat_value": 0.01,
-          "fiat_rate_exact": "1000000000",
-          "fiat_value_exact": "0.01",
-          "fiat_price_source": "import",
-          "pricing_source_kind": "generic_import",
-          "pricing_provider": null,
-          "pricing_pair": null,
-          "pricing_timestamp": "2025-01-01T00:00:00Z",
-          "pricing_fetched_at": null,
-          "pricing_granularity": null,
-          "pricing_method": null,
-          "pricing_external_ref": null,
-          "pricing_quality": "provider_sample",
-          "kind": "liquidity_purchase",
-          "privacy_boundary": null,
-          "description": "note",
-          "counterparty": "destination",
-          "payment_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "payment_hash_source": "importer",
-          "swap_refund_funding_txid": null,
-          "swap_refund_funding_vout": null,
-          "raw_json": "{\"amount_fiat\": \"0.01 USD\", \"amount_msat\": \"-1\", \"date\": \"2025-01-01\", \"description\": \" note \", \"destination\": \" destination \", \"id\": \"id\", \"mining_fee_sat\": \"-2\", \"payment_hash\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"service_fee_msat\": \"500\", \"type\": \"liquidity_purchase\"}"
-        },
-        "fingerprint": "de6f46a73b95cdd25365c9bce228a9c620052014945ad6446a7e2859767812f1"
-      }
-    ]
+    "error": {
+      "code": "validation",
+      "hint": "Phoenix exports never write a negative fee, and a fee bump or liquidity purchase moves exactly its fees. Check the export.",
+      "message": "Phoenix payment id (liquidity_purchase) has a negative mining_fee_sat"
+    }
   },
   {
     "name": "phoenix:direction-liquidity_purchase-1",
     "format": "phoenix_csv",
     "text": "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,amount_fiat,description,destination,payment_hash\n2025-01-01,id,liquidity_purchase,1,-2,500,0.01 USD, note , destination ,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
-    "records": [
-      {
-        "fields": {
-          "external_id": "id",
-          "external_id_kind": null,
-          "occurred_at": "2025-01-01T00:00:00Z",
-          "confirmed_at": null,
-          "direction": "inbound",
-          "asset": "BTC",
-          "amount": 1,
-          "fee": 1500,
-          "amount_includes_fee": 0,
-          "fiat_currency": "",
-          "fiat_rate": 1000000000.0,
-          "fiat_value": 0.01,
-          "fiat_rate_exact": "1000000000",
-          "fiat_value_exact": "0.01",
-          "fiat_price_source": "import",
-          "pricing_source_kind": "generic_import",
-          "pricing_provider": null,
-          "pricing_pair": null,
-          "pricing_timestamp": "2025-01-01T00:00:00Z",
-          "pricing_fetched_at": null,
-          "pricing_granularity": null,
-          "pricing_method": null,
-          "pricing_external_ref": null,
-          "pricing_quality": "provider_sample",
-          "kind": "liquidity_purchase",
-          "privacy_boundary": null,
-          "description": "note",
-          "counterparty": "destination",
-          "payment_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "payment_hash_source": "importer",
-          "swap_refund_funding_txid": null,
-          "swap_refund_funding_vout": null,
-          "raw_json": "{\"amount_fiat\": \"0.01 USD\", \"amount_msat\": \"1\", \"date\": \"2025-01-01\", \"description\": \" note \", \"destination\": \" destination \", \"id\": \"id\", \"mining_fee_sat\": \"-2\", \"payment_hash\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"service_fee_msat\": \"500\", \"type\": \"liquidity_purchase\"}"
-        },
-        "fingerprint": "5837e5876c8a2f449cf246655bf1831c3bf3271f254cc84c5838bc5477cc95d3"
-      }
-    ]
+    "error": {
+      "code": "validation",
+      "hint": "Phoenix exports never write a negative fee, and a fee bump or liquidity purchase moves exactly its fees. Check the export.",
+      "message": "Phoenix payment id (liquidity_purchase) has a negative mining_fee_sat"
+    }
   },
   {
     "name": "phoenix:direction-unknown-0",
     "format": "phoenix_csv",
     "text": "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,amount_fiat,description,destination,payment_hash\n2025-01-01,id,unknown,0,-2,500,0.01 USD, note , destination ,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
-    "records": [
-      {
-        "fields": {
-          "external_id": "id",
-          "external_id_kind": null,
-          "occurred_at": "2025-01-01T00:00:00Z",
-          "confirmed_at": null,
-          "direction": "outbound",
-          "asset": "BTC",
-          "amount": 0,
-          "fee": 1500,
-          "amount_includes_fee": 0,
-          "fiat_currency": "",
-          "fiat_rate": null,
-          "fiat_value": 0.01,
-          "fiat_rate_exact": null,
-          "fiat_value_exact": "0.01",
-          "fiat_price_source": "import",
-          "pricing_source_kind": "generic_import",
-          "pricing_provider": null,
-          "pricing_pair": null,
-          "pricing_timestamp": "2025-01-01T00:00:00Z",
-          "pricing_fetched_at": null,
-          "pricing_granularity": null,
-          "pricing_method": null,
-          "pricing_external_ref": null,
-          "pricing_quality": "provider_sample",
-          "kind": "unknown",
-          "privacy_boundary": null,
-          "description": "note",
-          "counterparty": "destination",
-          "payment_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "payment_hash_source": "importer",
-          "swap_refund_funding_txid": null,
-          "swap_refund_funding_vout": null,
-          "raw_json": "{\"amount_fiat\": \"0.01 USD\", \"amount_msat\": \"0\", \"date\": \"2025-01-01\", \"description\": \" note \", \"destination\": \" destination \", \"id\": \"id\", \"mining_fee_sat\": \"-2\", \"payment_hash\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"service_fee_msat\": \"500\", \"type\": \"unknown\"}"
-        },
-        "fingerprint": "1b22d99281e116082638f776de35507f2c09e11bb119a291130bd342abde8fcb"
-      }
-    ]
+    "error": {
+      "code": "validation",
+      "hint": "Phoenix exports never write a negative fee, and a fee bump or liquidity purchase moves exactly its fees. Check the export.",
+      "message": "Phoenix payment id (unknown) has a negative mining_fee_sat"
+    }
   },
   {
     "name": "phoenix:direction-unknown--1",
     "format": "phoenix_csv",
     "text": "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,amount_fiat,description,destination,payment_hash\n2025-01-01,id,unknown,-1,-2,500,0.01 USD, note , destination ,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
-    "records": [
-      {
-        "fields": {
-          "external_id": "id",
-          "external_id_kind": null,
-          "occurred_at": "2025-01-01T00:00:00Z",
-          "confirmed_at": null,
-          "direction": "outbound",
-          "asset": "BTC",
-          "amount": 1,
-          "fee": 1500,
-          "amount_includes_fee": 0,
-          "fiat_currency": "",
-          "fiat_rate": 1000000000.0,
-          "fiat_value": 0.01,
-          "fiat_rate_exact": "1000000000",
-          "fiat_value_exact": "0.01",
-          "fiat_price_source": "import",
-          "pricing_source_kind": "generic_import",
-          "pricing_provider": null,
-          "pricing_pair": null,
-          "pricing_timestamp": "2025-01-01T00:00:00Z",
-          "pricing_fetched_at": null,
-          "pricing_granularity": null,
-          "pricing_method": null,
-          "pricing_external_ref": null,
-          "pricing_quality": "provider_sample",
-          "kind": "unknown",
-          "privacy_boundary": null,
-          "description": "note",
-          "counterparty": "destination",
-          "payment_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "payment_hash_source": "importer",
-          "swap_refund_funding_txid": null,
-          "swap_refund_funding_vout": null,
-          "raw_json": "{\"amount_fiat\": \"0.01 USD\", \"amount_msat\": \"-1\", \"date\": \"2025-01-01\", \"description\": \" note \", \"destination\": \" destination \", \"id\": \"id\", \"mining_fee_sat\": \"-2\", \"payment_hash\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"service_fee_msat\": \"500\", \"type\": \"unknown\"}"
-        },
-        "fingerprint": "de6f46a73b95cdd25365c9bce228a9c620052014945ad6446a7e2859767812f1"
-      }
-    ]
+    "error": {
+      "code": "validation",
+      "hint": "Phoenix exports never write a negative fee, and a fee bump or liquidity purchase moves exactly its fees. Check the export.",
+      "message": "Phoenix payment id (unknown) has a negative mining_fee_sat"
+    }
   },
   {
     "name": "phoenix:direction-unknown-1",
     "format": "phoenix_csv",
     "text": "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,amount_fiat,description,destination,payment_hash\n2025-01-01,id,unknown,1,-2,500,0.01 USD, note , destination ,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
-    "records": [
-      {
-        "fields": {
-          "external_id": "id",
-          "external_id_kind": null,
-          "occurred_at": "2025-01-01T00:00:00Z",
-          "confirmed_at": null,
-          "direction": "inbound",
-          "asset": "BTC",
-          "amount": 1,
-          "fee": 1500,
-          "amount_includes_fee": 0,
-          "fiat_currency": "",
-          "fiat_rate": 1000000000.0,
-          "fiat_value": 0.01,
-          "fiat_rate_exact": "1000000000",
-          "fiat_value_exact": "0.01",
-          "fiat_price_source": "import",
-          "pricing_source_kind": "generic_import",
-          "pricing_provider": null,
-          "pricing_pair": null,
-          "pricing_timestamp": "2025-01-01T00:00:00Z",
-          "pricing_fetched_at": null,
-          "pricing_granularity": null,
-          "pricing_method": null,
-          "pricing_external_ref": null,
-          "pricing_quality": "provider_sample",
-          "kind": "unknown",
-          "privacy_boundary": null,
-          "description": "note",
-          "counterparty": "destination",
-          "payment_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "payment_hash_source": "importer",
-          "swap_refund_funding_txid": null,
-          "swap_refund_funding_vout": null,
-          "raw_json": "{\"amount_fiat\": \"0.01 USD\", \"amount_msat\": \"1\", \"date\": \"2025-01-01\", \"description\": \" note \", \"destination\": \" destination \", \"id\": \"id\", \"mining_fee_sat\": \"-2\", \"payment_hash\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"service_fee_msat\": \"500\", \"type\": \"unknown\"}"
-        },
-        "fingerprint": "5837e5876c8a2f449cf246655bf1831c3bf3271f254cc84c5838bc5477cc95d3"
-      }
-    ]
+    "error": {
+      "code": "validation",
+      "hint": "Phoenix exports never write a negative fee, and a fee bump or liquidity purchase moves exactly its fees. Check the export.",
+      "message": "Phoenix payment id (unknown) has a negative mining_fee_sat"
+    }
   },
   {
     "name": "phoenix:direction--0",
     "format": "phoenix_csv",
     "text": "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,amount_fiat,description,destination,payment_hash\n2025-01-01,id,,0,-2,500,0.01 USD, note , destination ,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
-    "records": [
-      {
-        "fields": {
-          "external_id": "id",
-          "external_id_kind": null,
-          "occurred_at": "2025-01-01T00:00:00Z",
-          "confirmed_at": null,
-          "direction": "outbound",
-          "asset": "BTC",
-          "amount": 0,
-          "fee": 1500,
-          "amount_includes_fee": 0,
-          "fiat_currency": "",
-          "fiat_rate": null,
-          "fiat_value": 0.01,
-          "fiat_rate_exact": null,
-          "fiat_value_exact": "0.01",
-          "fiat_price_source": "import",
-          "pricing_source_kind": "generic_import",
-          "pricing_provider": null,
-          "pricing_pair": null,
-          "pricing_timestamp": "2025-01-01T00:00:00Z",
-          "pricing_fetched_at": null,
-          "pricing_granularity": null,
-          "pricing_method": null,
-          "pricing_external_ref": null,
-          "pricing_quality": "provider_sample",
-          "kind": "unknown",
-          "privacy_boundary": null,
-          "description": "note",
-          "counterparty": "destination",
-          "payment_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "payment_hash_source": "importer",
-          "swap_refund_funding_txid": null,
-          "swap_refund_funding_vout": null,
-          "raw_json": "{\"amount_fiat\": \"0.01 USD\", \"amount_msat\": \"0\", \"date\": \"2025-01-01\", \"description\": \" note \", \"destination\": \" destination \", \"id\": \"id\", \"mining_fee_sat\": \"-2\", \"payment_hash\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"service_fee_msat\": \"500\", \"type\": \"\"}"
-        },
-        "fingerprint": "1b22d99281e116082638f776de35507f2c09e11bb119a291130bd342abde8fcb"
-      }
-    ]
+    "error": {
+      "code": "validation",
+      "hint": "Phoenix exports never write a negative fee, and a fee bump or liquidity purchase moves exactly its fees. Check the export.",
+      "message": "Phoenix payment id (unknown) has a negative mining_fee_sat"
+    }
   },
   {
     "name": "phoenix:direction---1",
     "format": "phoenix_csv",
     "text": "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,amount_fiat,description,destination,payment_hash\n2025-01-01,id,,-1,-2,500,0.01 USD, note , destination ,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
-    "records": [
-      {
-        "fields": {
-          "external_id": "id",
-          "external_id_kind": null,
-          "occurred_at": "2025-01-01T00:00:00Z",
-          "confirmed_at": null,
-          "direction": "outbound",
-          "asset": "BTC",
-          "amount": 1,
-          "fee": 1500,
-          "amount_includes_fee": 0,
-          "fiat_currency": "",
-          "fiat_rate": 1000000000.0,
-          "fiat_value": 0.01,
-          "fiat_rate_exact": "1000000000",
-          "fiat_value_exact": "0.01",
-          "fiat_price_source": "import",
-          "pricing_source_kind": "generic_import",
-          "pricing_provider": null,
-          "pricing_pair": null,
-          "pricing_timestamp": "2025-01-01T00:00:00Z",
-          "pricing_fetched_at": null,
-          "pricing_granularity": null,
-          "pricing_method": null,
-          "pricing_external_ref": null,
-          "pricing_quality": "provider_sample",
-          "kind": "unknown",
-          "privacy_boundary": null,
-          "description": "note",
-          "counterparty": "destination",
-          "payment_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "payment_hash_source": "importer",
-          "swap_refund_funding_txid": null,
-          "swap_refund_funding_vout": null,
-          "raw_json": "{\"amount_fiat\": \"0.01 USD\", \"amount_msat\": \"-1\", \"date\": \"2025-01-01\", \"description\": \" note \", \"destination\": \" destination \", \"id\": \"id\", \"mining_fee_sat\": \"-2\", \"payment_hash\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"service_fee_msat\": \"500\", \"type\": \"\"}"
-        },
-        "fingerprint": "de6f46a73b95cdd25365c9bce228a9c620052014945ad6446a7e2859767812f1"
-      }
-    ]
+    "error": {
+      "code": "validation",
+      "hint": "Phoenix exports never write a negative fee, and a fee bump or liquidity purchase moves exactly its fees. Check the export.",
+      "message": "Phoenix payment id (unknown) has a negative mining_fee_sat"
+    }
   },
   {
     "name": "phoenix:direction--1",
     "format": "phoenix_csv",
     "text": "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,amount_fiat,description,destination,payment_hash\n2025-01-01,id,,1,-2,500,0.01 USD, note , destination ,AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n",
-    "records": [
-      {
-        "fields": {
-          "external_id": "id",
-          "external_id_kind": null,
-          "occurred_at": "2025-01-01T00:00:00Z",
-          "confirmed_at": null,
-          "direction": "inbound",
-          "asset": "BTC",
-          "amount": 1,
-          "fee": 1500,
-          "amount_includes_fee": 0,
-          "fiat_currency": "",
-          "fiat_rate": 1000000000.0,
-          "fiat_value": 0.01,
-          "fiat_rate_exact": "1000000000",
-          "fiat_value_exact": "0.01",
-          "fiat_price_source": "import",
-          "pricing_source_kind": "generic_import",
-          "pricing_provider": null,
-          "pricing_pair": null,
-          "pricing_timestamp": "2025-01-01T00:00:00Z",
-          "pricing_fetched_at": null,
-          "pricing_granularity": null,
-          "pricing_method": null,
-          "pricing_external_ref": null,
-          "pricing_quality": "provider_sample",
-          "kind": "unknown",
-          "privacy_boundary": null,
-          "description": "note",
-          "counterparty": "destination",
-          "payment_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "payment_hash_source": "importer",
-          "swap_refund_funding_txid": null,
-          "swap_refund_funding_vout": null,
-          "raw_json": "{\"amount_fiat\": \"0.01 USD\", \"amount_msat\": \"1\", \"date\": \"2025-01-01\", \"description\": \" note \", \"destination\": \" destination \", \"id\": \"id\", \"mining_fee_sat\": \"-2\", \"payment_hash\": \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\", \"service_fee_msat\": \"500\", \"type\": \"\"}"
-        },
-        "fingerprint": "5837e5876c8a2f449cf246655bf1831c3bf3271f254cc84c5838bc5477cc95d3"
-      }
-    ]
+    "error": {
+      "code": "validation",
+      "hint": "Phoenix exports never write a negative fee, and a fee bump or liquidity purchase moves exactly its fees. Check the export.",
+      "message": "Phoenix payment id (unknown) has a negative mining_fee_sat"
+    }
   },
   {
     "name": "phoenix:integer-amount_msat-",
@@ -3891,46 +2946,11 @@
     "name": "phoenix:integer-mining_fee_sat--2",
     "format": "phoenix_csv",
     "text": "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,amount_fiat,description,destination,payment_hash\r\n2025-01-01,id,lightning_received,3,-2,,,,,\r\n",
-    "records": [
-      {
-        "fields": {
-          "external_id": "id",
-          "external_id_kind": null,
-          "occurred_at": "2025-01-01T00:00:00Z",
-          "confirmed_at": null,
-          "direction": "inbound",
-          "asset": "BTC",
-          "amount": 3,
-          "fee": 2000,
-          "amount_includes_fee": 0,
-          "fiat_currency": "",
-          "fiat_rate": null,
-          "fiat_value": null,
-          "fiat_rate_exact": null,
-          "fiat_value_exact": null,
-          "fiat_price_source": null,
-          "pricing_source_kind": null,
-          "pricing_provider": null,
-          "pricing_pair": null,
-          "pricing_timestamp": null,
-          "pricing_fetched_at": null,
-          "pricing_granularity": null,
-          "pricing_method": null,
-          "pricing_external_ref": null,
-          "pricing_quality": "missing",
-          "kind": "lightning_received",
-          "privacy_boundary": null,
-          "description": null,
-          "counterparty": null,
-          "payment_hash": null,
-          "payment_hash_source": null,
-          "swap_refund_funding_txid": null,
-          "swap_refund_funding_vout": null,
-          "raw_json": "{\"amount_fiat\": \"\", \"amount_msat\": \"3\", \"date\": \"2025-01-01\", \"description\": \"\", \"destination\": \"\", \"id\": \"id\", \"mining_fee_sat\": \"-2\", \"payment_hash\": \"\", \"service_fee_msat\": \"\", \"type\": \"lightning_received\"}"
-        },
-        "fingerprint": "dc78610e3e215bdd8b99124c8f40bc9d3d05c6685bb49b1857e4675e6162ba67"
-      }
-    ]
+    "error": {
+      "code": "validation",
+      "hint": "Phoenix exports never write a negative fee, and a fee bump or liquidity purchase moves exactly its fees. Check the export.",
+      "message": "Phoenix payment id (lightning_received) has a negative mining_fee_sat"
+    }
   },
   {
     "name": "phoenix:integer-mining_fee_sat-99999999999999999999999999999999999999999999999999",
@@ -4101,46 +3121,11 @@
     "name": "phoenix:integer-service_fee_msat--2",
     "format": "phoenix_csv",
     "text": "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,amount_fiat,description,destination,payment_hash\r\n2025-01-01,id,lightning_received,3,,-2,,,,\r\n",
-    "records": [
-      {
-        "fields": {
-          "external_id": "id",
-          "external_id_kind": null,
-          "occurred_at": "2025-01-01T00:00:00Z",
-          "confirmed_at": null,
-          "direction": "inbound",
-          "asset": "BTC",
-          "amount": 3,
-          "fee": 2,
-          "amount_includes_fee": 0,
-          "fiat_currency": "",
-          "fiat_rate": null,
-          "fiat_value": null,
-          "fiat_rate_exact": null,
-          "fiat_value_exact": null,
-          "fiat_price_source": null,
-          "pricing_source_kind": null,
-          "pricing_provider": null,
-          "pricing_pair": null,
-          "pricing_timestamp": null,
-          "pricing_fetched_at": null,
-          "pricing_granularity": null,
-          "pricing_method": null,
-          "pricing_external_ref": null,
-          "pricing_quality": "missing",
-          "kind": "lightning_received",
-          "privacy_boundary": null,
-          "description": null,
-          "counterparty": null,
-          "payment_hash": null,
-          "payment_hash_source": null,
-          "swap_refund_funding_txid": null,
-          "swap_refund_funding_vout": null,
-          "raw_json": "{\"amount_fiat\": \"\", \"amount_msat\": \"3\", \"date\": \"2025-01-01\", \"description\": \"\", \"destination\": \"\", \"id\": \"id\", \"mining_fee_sat\": \"\", \"payment_hash\": \"\", \"service_fee_msat\": \"-2\", \"type\": \"lightning_received\"}"
-        },
-        "fingerprint": "156a21b088fc78aac7e33980b35d14487a2a91276c964a410a749838323de38c"
-      }
-    ]
+    "error": {
+      "code": "validation",
+      "hint": "Phoenix exports never write a negative fee, and a fee bump or liquidity purchase moves exactly its fees. Check the export.",
+      "message": "Phoenix payment id (lightning_received) has a negative service_fee_msat"
+    }
   },
   {
     "name": "phoenix:integer-service_fee_msat-99999999999999999999999999999999999999999999999999",
