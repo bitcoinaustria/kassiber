@@ -2426,26 +2426,37 @@ without BTC is counted per coin in `assets.unread`. The deposit and withdrawal
 reads name BTC, so other coins' transfers are not requested.
 
 Binance deposit and withdraw history rows name the coin's transfer rail in
-`network` (exact case). On a BTC row in a Binance wallet:
+`network` (exact case; Binance sends it on every deposit and withdrawal). On
+a BTC row in a Binance wallet:
 
 - `"BTC"`, and `"SEGWITBTC"` (Binance's former native-segwit rail), is
-  Bitcoin on chain;
+  Bitcoin on chain; a withdrawal names its destination as
+  `raw_json._kassiber_address` when Binance's `address` is a mainnet
+  address;
 - `"LIGHTNING"` is bitcoin off chain: the row imports marked
-  `"normalized_network": "lightning"` and never links to an on-chain
-  receipt (2026-12-01);
+  `"normalized_network": "lightning"`, never links to an on-chain receipt,
+  and its `address` and `addressTag` (the invoice, with its payment secret)
+  are not stored (2026-12-01; [Lightning discard policy](lightning-opsec.md));
+- a row naming no rail (an older payload) imports under its `txId` as
+  earlier builds stored it, but nothing says it moved on chain: it gets no
+  `raw_json.txid`, and custody gives it no chain identity, whatever its
+  stored id type says;
 - any other rail (a token network such as `BSC` or `ETH`, where BTC is a
-  token of that chain) is not bitcoin: the row is left out, counted per
-  network in `assets.next_step` (the BTC still left or entered the account,
-  so record it yourself and compare `provider_balance`), and the other rows
-  import (2026-12-01; earlier builds refused the whole sync).
+  token of that chain) is not bitcoin: the row is left out and counted in
+  `assets.other_network` and `assets.next_step` (the BTC still left or
+  entered the account, so record it yourself and compare
+  `provider_balance`; the desktop says so on the wallet), and the other rows
+  import (2026-12-01; earlier builds refused the whole sync). Only the count
+  is reported, never Binance's network text.
 
 Every bitcoin rail counts as mainnet evidence, since Binance runs on mainnet
 only: such a row imports into a mainnet or unbound book and is refused in a
-test, signet or regtest book; a wallet update rechecks stored rows the same
-way. The stored raw row keeps Binance's own value. For custody (2026-11-30),
-an on-chain row with a 64-hex `txId` is Bitcoin on chain in that
-transaction, so a withdrawal or deposit that is exactly the owned outputs
-links to the owner's wallet ([exchange withdrawals](custody-resolution.md#exchange-withdrawals-that-name-their-txid));
+test, signet or regtest book; a wallet update and a book network plan read
+stored rows the same way ([book networks](book-networks.md)). The stored raw
+row keeps Binance's own value. For custody (2026-11-30), an on-chain row with
+a 64-hex `txId` is Bitcoin on chain in that transaction, so a withdrawal or
+deposit that is exactly the owned outputs links to the owner's wallet
+([exchange withdrawals](custody-resolution.md#exchange-withdrawals-that-name-their-txid));
 a transfer between Binance accounts (`transferType` 1, whose `txId` reads
 "Off-chain transfer ...") never does. Every row on a bitcoin rail books on
 mainnet, so an on-chain row without a txid is no longer held for its
@@ -2455,13 +2466,17 @@ or books as a presumed disposal or acquisition.
 A deposit or withdrawal is stored under Binance's own movement `id`, as
 rotki reads it, and an on-chain one also names its txid as `raw_json.txid`
 (2026-12-01): two movements Binance paid out (or credited) in one
-transaction are two rows. Earlier builds stored a movement under its `txId`,
-so two equal movements of one transaction became one row. A sync keeps a
-row stored that way under its txid when its raw row holds the same movement
-`id` (checked inside the sync's write), learning `raw_json.txid` unless a
-custody review anchors it, and stores the other movement of the
-transaction, which the book never held, under its own id. A row without an
-`id` keeps its `txId` identity.
+transaction are two rows. Without an `id`, a row is stored under its
+`txId`; a txid-shaped one of a Lightning row is stored as `binance:<txId>`,
+so a Lightning payment hash is never stored as a txid. Earlier builds stored a movement under its
+`txId`, so two equal movements of one transaction became one row. Inside the
+sync's write, a fetched movement keeps the identity of a row stored that way
+(same txid, direction and asset) whose raw row names the same movement `id`,
+or, stored without one, the same `amount`, when exactly one such row could
+be it; two such rows refuse the sync, naming the transaction, rather than
+guess, and a stored row answers for one movement only. The row learns
+`raw_json.txid` unless a custody review anchors it; the other movement of
+the transaction, which the book never held, is stored under its own id.
 
 ### Binance Transaction History CSV
 

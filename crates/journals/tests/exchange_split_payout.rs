@@ -385,3 +385,93 @@ fn upgrade_invalidates_a_processed_binance_book_until_it_is_rebuilt() {
     .unwrap();
     assert_eq!(readiness(book.connection()), (Py::Bool(true), s("current")));
 }
+
+/// Two Binance withdrawals Binance paid out in one transaction, stored as
+/// the importer stores them (each under its own movement id, both naming the
+/// txid): 0.3 BTC to the owner's wallet A and 0.2 BTC to someone else. The
+/// receipt never books as a new acquisition while the payouts book as
+/// disposals: the transaction's rows are held for review.
+#[test]
+fn two_binance_withdrawals_sharing_a_txid_are_held() {
+    let conn = open_book();
+    let script_a = kassiber_wallets::config::bitcoin_address_script(ADDRESS_A).unwrap();
+    let chain = json!({"chain": "bitcoin", "network": "main"});
+    let mut config = chain.clone();
+    config["addresses"] = json!([ADDRESS_A]);
+    insert_wallet(&conn, "w-a", "Wallet A", "address", config);
+    insert_wallet(&conn, "w-x", "Binance", "binance", chain);
+    insert_tx(
+        &conn,
+        "buy",
+        "w-x",
+        "binance:buy",
+        false,
+        "2026-01-02T10:00:00Z",
+        "inbound",
+        BTC,
+        0,
+        "buy",
+        r#"{"type": "trade"}"#,
+    );
+    for (id, amount) in [("w-1", "0.3"), ("w-2", "0.2")] {
+        insert_tx(
+            &conn,
+            &format!("payout-{id}"),
+            "w-x",
+            id,
+            false,
+            "2026-02-01T10:00:00Z",
+            "outbound",
+            msat(amount),
+            BTC / 10_000,
+            "withdrawal",
+            &json!({"coin": "BTC", "network": "BTC", "status": 6, "amount": amount,
+                "transactionFee": "0.0001", "transferType": 0, "id": id,
+                "txId": TXID_PAYOUT, "txid": TXID_PAYOUT})
+            .to_string(),
+        );
+    }
+    let receipt = json!({
+        "txid": TXID_PAYOUT,
+        "status": {"confirmed": true, "block_height": 840000},
+        "vin": [{"txid": "aa".repeat(32), "vout": 0,
+                 "prevout": {"scriptpubkey": INPUT_SCRIPT, "value": 60_000_000}}],
+        "vout": [
+            {"scriptpubkey": script_a, "value": 30_000_000},
+            {"scriptpubkey": FOREIGN_SCRIPT, "value": 20_000_000},
+        ]
+    })
+    .to_string();
+    insert_tx(
+        &conn,
+        "in-a",
+        "w-a",
+        TXID_PAYOUT,
+        true,
+        "2026-02-01T10:30:00Z",
+        "inbound",
+        3 * BTC / 10,
+        0,
+        "deposit",
+        &receipt,
+    );
+    stamp(&conn, "in-a", "w-a", TXID_PAYOUT, 3 * BTC / 10, &receipt);
+    run_journals(&conn);
+    let held: Vec<String> = rows(
+        &conn,
+        "SELECT DISTINCT transaction_id, '', 0 FROM journal_quarantines ORDER BY 1",
+    )
+    .into_iter()
+    .map(|r| r.0)
+    .collect();
+    let entries = rows(
+        &conn,
+        "SELECT entry_type, transaction_id, ABS(quantity) FROM journal_entries
+         WHERE transaction_id != 'buy' ORDER BY entry_type, transaction_id",
+    );
+    // Custody does not split one transaction between two platform rows:
+    // the receipt and both payouts are held for review together, and
+    // nothing books, neither a disposal nor a new acquisition.
+    assert_eq!(held, ["in-a", "payout-w-1", "payout-w-2"], "{entries:?}");
+    assert_eq!(entries, vec![], "{held:?}");
+}

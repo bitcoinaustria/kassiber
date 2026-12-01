@@ -837,6 +837,10 @@ projections stay Python. Progress and remaining work for this slice:
   `_exchange_evidence_match_by_economics`) with typed fields where no stored
   identity moves; name the Binance Transaction History import in the
   assistant's `wallets-backends` reference.
+- [ ] Move the sync's recognition of Binance rows stored under their txid
+  (`exchange_api::stored_ids`, the one caller that matches an exchange's
+  name) into a `Descriptor` hook, so the exchange contract holds it
+  ([exchange contract](docs/reference/exchange-contract.md)).
 - [ ] Read Binance's funding export (Deposit/Withdraw history: `Network`,
   `Amount`, `Fee`, `Address`, `TXID`) beside the Transaction History CSV, so
   a statement deposit or withdrawal with a plain remark gets its rail,

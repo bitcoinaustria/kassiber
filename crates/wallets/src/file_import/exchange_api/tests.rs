@@ -1180,16 +1180,21 @@ fn binance_btc_rails_import_and_token_rails_are_left_out() {
         );
     }
     // On a token network BTC is not bitcoin: those rows are left out and
-    // named, and the on-chain deposit beside them imports.
-    for rail in ["BSC", "ETH", "btc"] {
+    // counted, and the on-chain deposit beside them imports. The envelope
+    // carries the count only, never the provider's network text.
+    for rail in ["BSC", "ETH", "btc", "SECRET-a b/+"] {
         let run = binance_rail_run(rail, None);
         let result = run.result.unwrap();
         assert_eq!(at(&result, "imported"), &Py::from(1), "{rail}");
-        let step = lossy(&text(at(at(&result, "assets"), "next_step")));
+        let assets = at(&result, "assets");
+        assert_eq!(at(assets, "other_network"), &Py::from(2), "{rail}");
+        let step = lossy(&text(at(assets, "next_step")));
         assert!(
-            step.contains(&format!("on another network, where BTC is a token of that chain and not bitcoin: {rail} (2)")),
+            step.contains("left out 2 Binance BTC deposit or withdrawal row(s) on another network"),
             "{rail}: {step}"
         );
+        let dumped = kassiber_pyjson::dumps(&result, &Default::default()).unwrap();
+        assert!(!dumped.contains("SECRET"), "{rail}: {dumped}");
         assert_eq!(
             count(
                 &run.conn,

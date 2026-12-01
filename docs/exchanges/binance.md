@@ -25,8 +25,10 @@ separate reconciliation evidence.
   ([custody](../reference/custody-resolution.md#exchange-withdrawals-that-name-their-txid)).
   One without a txid links by exact amount and time
   ([custody](../reference/custody-resolution.md#exchange-movements-without-a-txid)).
-  A Lightning one imports as an off-chain movement; one on a token network
-  (`BSC`, `ETH`, ...) is left out and counted
+  An on-chain withdrawal names its mainnet destination address. A Lightning
+  one imports as an off-chain movement without its invoice; one naming no
+  rail imports without a chain identity; one on a token network (`BSC`,
+  `ETH`, ...) is left out and counted
   ([imports](../reference/imports.md#binance-api-and-supplemental-csv)).
 - API BTC dividend/income rows: inbound income/mining, no exact execution
   pricing.
