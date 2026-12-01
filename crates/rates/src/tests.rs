@@ -813,3 +813,73 @@ fn retryable_statuses_remain_bounded_and_typed() {
     assert_eq!(server.requests().len(), 3);
     assert!(!error.message.contains("sensitive"));
 }
+/// A ZIP with uncompressed (stored) members, enough for the archive reader.
+fn stored_zip(members: &[(&str, &str)]) -> Vec<u8> {
+    fn crc32(bytes: &[u8]) -> u32 {
+        let mut crc = 0xffff_ffffu32;
+        for b in bytes {
+            crc ^= u32::from(*b);
+            for _ in 0..8 {
+                crc = (crc >> 1) ^ (0xedb8_8320u32.wrapping_mul(crc & 1));
+            }
+        }
+        !crc
+    }
+    let (mut out, mut central) = (Vec::new(), Vec::new());
+    for (name, body) in members {
+        let (offset, crc, len) = (out.len() as u32, crc32(body.as_bytes()), body.len() as u32);
+        let common = |v: &mut Vec<u8>| {
+            v.extend([20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            v.extend(crc.to_le_bytes());
+            v.extend(len.to_le_bytes());
+            v.extend(len.to_le_bytes());
+            v.extend((name.len() as u16).to_le_bytes());
+            v.extend([0, 0]);
+        };
+        out.extend(b"PK\x03\x04");
+        common(&mut out);
+        out.extend(name.as_bytes());
+        out.extend(body.as_bytes());
+        central.extend(b"PK\x01\x02\x14\x00");
+        common(&mut central);
+        central.extend([0; 10]);
+        central.extend(offset.to_le_bytes());
+        central.extend(name.as_bytes());
+    }
+    let (cd_offset, cd_len, count) = (out.len() as u32, central.len() as u32, members.len() as u16);
+    out.extend(central);
+    out.extend(b"PK\x05\x06\0\0\0\0");
+    out.extend(count.to_le_bytes());
+    out.extend(count.to_le_bytes());
+    out.extend(cd_len.to_le_bytes());
+    out.extend(cd_offset.to_le_bytes());
+    out.extend([0, 0]);
+    out
+}
+#[test]
+fn archive_member_reader_matches_file_names_and_refuses_duplicates() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Kraken_OHLCVT_2026Q2.zip");
+    let row = "1775001600,59000.1,59100.0,58900.0,59050.5,12.5,321\n";
+    std::fs::write(
+        &path,
+        stored_zip(&[("Kraken/XBTEUR_60.csv", row), ("XBTUSD_60.csv", "x\n")]),
+    )
+    .unwrap();
+    assert_eq!(
+        read_kraken_archive_member(&path, "XBTEUR_60.csv")
+            .unwrap()
+            .as_deref(),
+        Some(row)
+    );
+    assert_eq!(
+        read_kraken_archive_member(&path, "XBTEUR_1440.csv").unwrap(),
+        None
+    );
+    std::fs::write(
+        &path,
+        stored_zip(&[("a/XBTEUR_60.csv", row), ("b/XBTEUR_60.csv", row)]),
+    )
+    .unwrap();
+    assert!(read_kraken_archive_member(&path, "XBTEUR_60.csv").is_err());
+}
