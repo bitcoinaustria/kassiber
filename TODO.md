@@ -788,7 +788,14 @@ projections stay Python. Progress and remaining work for this slice:
   the API id, that a withdrawal's fee is charged on top and the API fee is in
   the trade's quote currency (also for crypto-quoted swaps); map further
   types (staking 25-27, unknown CSV types such as `Deposit reverted`) once a
-  real export pins them.
+  real export pins them. Confirm with a real account that a crypto
+  transaction's withdrawal `amount` is the user transaction's amount plus
+  its fee (rotki's pairing; otherwise no row learns its txid) and that the
+  `User transactions` permission reads it.
+- [ ] Kraken reversed funding: a withdrawal an earlier sync stored before
+  Kraken booked it back stays stored (the sync's note asks the user to
+  exclude it); exclude or hold it automatically once a real ledger pins the
+  reversal shape for BTC (rotki's regression uses EUR).
 - [ ] Bitvavo follow-ups: confirm with a real account that the CSV
   `Transaction ID` is the API `transactionId`, that the API withdrawal
   `sentAmount` excludes the fee and how trades state their quote amount
@@ -2274,9 +2281,8 @@ See [tax countries](docs/reference/tax-countries.md) and
   ids into the quarantine's normalized `evidence`, not only `detail`
   (R1-STD-04); derive the store's `exchange-amount-time-v1` platform and
   movement kind lists from custody's instead of repeating them in SQL
-  (R1-STD-05); Kraken's importer
-  drops the funding method, so its rows without a txid cannot be told from
-  Lightning fundings (store the method to refuse those).
+  (R1-STD-05). A Kraken row whose funding status was not read still cannot
+  be told from a Lightning funding (marked only when the status lists it).
 
 - [ ] Confirm the [Bisq](docs/exchanges/bisq.md) formats against a real
   Portfolio > History and Funds > Transactions export, then add Bisq Easy

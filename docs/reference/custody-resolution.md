@@ -182,9 +182,10 @@ deletes the dismissal (`ui.transfers.dismissals.delete`) and recalculates.
 | Bitfinex API and Reports CSV | movement `TRANSACTION ID`, lowercased into `raw_json.txid` | `AMOUNT` is what leaves on chain; `FEES` is Bitfinex's charge apart, cross-checked against the ledger's withdrawal and fee entries ([Bitfinex](bitfinex.md#mapping)). Deposit fees are refused at import. |
 | Bitcoin.de API and statement CSV | 64-hex payout or deposit reference, lowercased into `raw_json.txid` | The payout booking is what leaves on chain; the network-fee booking next to it becomes the fee ([Bitcoin.de](bitcoinde.md#mapping)). |
 | BTCPay Bark (`BTC-ARK`) | `transactionHash` (`send-onchain`, `offboard`, `onchain-send` principal rows only; never `ark-receive` VTXOs) | Principal (`-amount - fee`) is what leaves on chain; `fee` is the Ark server and miner fee on top. |
-| Kraken API | `WithdrawStatus`/`DepositStatus` `txid` by the ledger row's `refid`, lowercased into `raw_json.txid` (2026-11-30) | The ledger row's `amount` with its `fee` apart, as rotki's importer reads it. The txid comes from the one settled on-chain entry with the row's `refid` listed by the endpoint of the row's direction; its amounts are not compared, so a row that is not exactly the owned outputs keeps the hold. A row whose status is missing or older than Kraken lists has no txid and is not matched ([Kraken API](imports.md#kraken-api)). |
+| Kraken API | `WithdrawStatus`/`DepositStatus` `txid` by the ledger row's `refid`, lowercased into `raw_json.txid` (2026-11-30) | The ledger row's `amount` with its `fee` apart, as rotki's importer reads it. The txid comes from the one settled on-chain entry with the row's `refid` listed by the endpoint of the row's direction; its amounts are not compared, so a row that is not exactly the owned outputs keeps the hold. A row whose status was not read or is older than Kraken lists has no txid and [links by amount and time](#exchange-movements-without-a-txid); one the status lists as `Bitcoin Lightning` is marked `normalized_network: "lightning"` and never matches ([Kraken API](imports.md#kraken-api)). |
 | Binance API | `txId` (rail `network` `"BTC"`, `transferType` not 1; 2026-11-30) | `amount` with `transactionFee` apart. Binance does not document whether `amount` is net of the fee; rotki's importer reads it the same way (amount moved, fee apart), and a gross row does not equal the owned outputs and keeps the hold. Every row on the `BTC` rail books on mainnet; transfers between Binance accounts (`transferType` other than 0, or a `txId` "Off-chain transfer ...") never get a chain identity, whatever their `network` (absent, `main`) or id says, and a row without a txid [links by amount and time](#exchange-movements-without-a-txid) ([Binance API](imports.md#binance-api-and-supplemental-csv)). |
 | Coinbase API | `network.hash` (sends only) | Not matched: the raw `network` object keeps the row unscoped. Coinbase's own example shows a send's `amount` including `network.transaction_fee`, which the importer does not import; booking it exactly would change stored Coinbase rows, and the sync's legacy keys expired in February 2025. Deposits carry no hash. |
+| Bitstamp API | crypto transactions `txid` when exactly one settled Bitcoin entry fits the row and no other, lowercased into `raw_json.txid`; a withdrawal's `destinationAddress` in `raw_json._kassiber_address` (2026-12-01) | The user transaction's amount with its fee apart, as rotki reads it; the crypto transaction states a withdrawal's amount plus fee ([Bitstamp](bitstamp.md#crypto-transactions)). A row with a txid no longer links by amount and time, and links by its txid only once `bitstamp` is admitted to the exact rule above; the CSV and rows the crypto transactions do not name carry no txid. |
 | Bitpanda API, Bitvavo API and CSV | none | The ledger exports carry no txid. |
 | 21bitcoin, Pocket Bitcoin | none | Provider references only. |
 | Bull Bitcoin, Coinfinity orders | order payout txid | Order evidence that enriches the owned receipt; full-mode rows are excluded from accounting. |
@@ -235,7 +236,8 @@ Books processed before these rules keep their journals until the next rebuild
 
 ## Exchange movements without a txid
 
-Bitstamp, Bitpanda, Bitvavo, 21bitcoin, Pocket Bitcoin, Kraken rows older
+Bitstamp rows its crypto transactions do not name, Bitpanda, Bitvavo,
+21bitcoin, Pocket Bitcoin, Kraken rows older
 than its status window, and CSV imports without a txid column name no
 transaction, so the rules above cannot scope them. The owner decided
 (2026-11-30) that such a row links to the owner's own wallet when exactly
@@ -259,8 +261,9 @@ candidate pair when all of these hold:
   `bitcoin`, Bitstamp sub-account or inter-account transfer (types 14 and
   35), Binance `transferType` other than 0 or a rail other than `BTC`, or
   Coinbase move other than a send or receive or to an email address.
-  Kraken's ledger does not store whether a funding was Lightning, so its
-  rows without a txid can still match;
+  A Kraken row whose funding status lists it as `Bitcoin Lightning` is
+  marked `normalized_network: "lightning"` (2026-12-01); one whose status
+  was not read carries no rail and can still match;
 - the counterpart is a BTC row of another wallet on the same network with
   current observer authority, not a transaction a confirmed
   conflicting spend replaced (a fee bump's original; its replacement is the
