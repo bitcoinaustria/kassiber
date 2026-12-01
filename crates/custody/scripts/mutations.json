@@ -25759,12 +25759,32 @@
   {
     "id": "graph-binance-rail-network",
     "file": "crates/custody/src/graph.rs",
-    "find": "        if rail && payload[\"network\"] == \"BTC\" {",
+    "find": "        if rail && evidence::binance_chain_rail(&payload[\"network\"]) {",
     "replace": "        if false {",
     "expect_failing": [
       "kraken_and_binance_withdrawals_naming_their_txid_move_exactly"
     ],
     "rule": "The physical scope reads Binance's rail code as the evidence scope does."
+  },
+  {
+    "id": "evidence-binance-lightning-rail",
+    "file": "crates/custody/src/evidence.rs",
+    "find": "        && (binance_chain_rail(&raw.field(\"network\")) || *raw.field(\"network\") == \"LIGHTNING\")",
+    "replace": "        && binance_chain_rail(&raw.field(\"network\"))",
+    "expect_failing": [
+      "binance_internal_transfers_never_pair_by_txid"
+    ],
+    "rule": "A Binance BTC row on the LIGHTNING rail books on mainnet, off chain."
+  },
+  {
+    "id": "evidence-binance-segwit-rail",
+    "file": "crates/custody/src/evidence.rs",
+    "find": "    *network == \"BTC\" || *network == \"SEGWITBTC\"",
+    "replace": "    *network == \"BTC\"",
+    "expect_failing": [
+      "binance_internal_transfers_never_pair_by_txid"
+    ],
+    "rule": "Binance's SEGWITBTC rail is Bitcoin on chain, like BTC."
   },
   {
     "id": "exchange-txid-group-total",

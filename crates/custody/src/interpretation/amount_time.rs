@@ -113,7 +113,8 @@ fn names_txid<R: Fields + ?Sized>(row: &R) -> bool {
 /// Lightning invoice or rail in the raw row or description, a Bull Bitcoin
 /// `normalized_network` other than `bitcoin`), or a move inside the
 /// platform (Bitstamp sub-account and inter-account transfers, types 14 and
-/// 35; a Binance `transferType` other than 0 or a rail other than `BTC`;
+/// 35; a Binance `transferType` other than 0 or a rail other than `BTC`
+/// or `SEGWITBTC`;
 /// Coinbase moves other than a send or receive, or to an email address).
 /// Such a row never matches by amount. (A Coinbase row keeping its
 /// `network` object, or a Binance internal transfer naming the `BTC` rail,
@@ -148,7 +149,10 @@ fn off_chain<R: Fields + ?Sized>(row: &R) -> bool {
         "bitstamp" => matches!(lower(&raw.field("type")).as_str(), "14" | "35"),
         "binance" => {
             crate::evidence::binance_internal(&kind, &raw)
-                || !matches!(lower(&raw.field("network")).as_str(), "" | "btc")
+                || !matches!(
+                    lower(&raw.field("network")).as_str(),
+                    "" | "btc" | "segwitbtc"
+                )
         }
         "coinbase" => {
             !matches!(lower(&raw.field("type")).as_str(), "send" | "receive")

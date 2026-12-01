@@ -187,7 +187,7 @@ pub fn execute_recording(
         return Err(echo_refusal(label));
     }
     let fetched = records.len();
-    let (rows, normalized) = normalized_rows(records)?;
+    let (mut rows, mut normalized) = normalized_rows(records)?;
     // The history the user answered the asset question for, or nothing.
     if let Some(token) = preview_token {
         check_history(&book, &kind, &normalized, scope, token)?;
@@ -204,48 +204,51 @@ pub fn execute_recording(
     };
     kassiber_store::begin_write_savepoint(conn, "exchange_api_import").map_err(database_error)?;
     let mut selected = vec![];
-    let result = apply_records(
-        conn,
-        &request,
-        &wallet,
-        &rows,
-        &normalized,
-        &mut ids,
-        None,
-        Some(&format!("{kind}:api:{}", lossy(&name))),
-        None,
-        &mut selected,
-    )
-    .and_then(|result| {
-        if exchange.same_second_tags {
-            let inserted: Vec<String> = match at(&result, "inserted_records") {
-                Py::List(items) => items
-                    .iter()
-                    .map(|item| lossy(&text(at(item, "transaction_id"))))
-                    .collect(),
-                _ => vec![],
-            };
-            tag_same_second(conn, profile, &wallet.id, &inserted, true, &mut ids)?;
-        }
-        if let Some(after_insert) = exchange.after_insert {
-            after_insert(conn, profile, &wallet.id, &rows, &mut ids)?;
-        }
-        Ok(result)
-    })
-    .and_then(|mut result| match exchange.after_sync {
-        Some(after_sync) => {
-            after_sync(conn, profile, &wallet.id, &mut result, &mut ids).map(|()| result)
-        }
-        None => Ok(result),
-    })
-    // A revoked or offline route never publishes a book.
-    // Both legs of each swap are stored now; pair them in the same write.
-    .and_then(|mut result| {
-        let pairs = swaps::pair(conn, profile, &rows, &normalized, &selected)?;
-        kassiber_envelope::set(&mut result, "swap_pairs", Py::from(pairs.unwrap_or(0)));
-        Ok(result)
-    })
-    .and_then(|result| client.authorize().map(|()| result));
+    let result = stored_ids(exchange, conn, &wallet.id, &mut rows, &mut normalized)
+        .and_then(|()| {
+            apply_records(
+                conn,
+                &request,
+                &wallet,
+                &rows,
+                &normalized,
+                &mut ids,
+                None,
+                Some(&format!("{kind}:api:{}", lossy(&name))),
+                None,
+                &mut selected,
+            )
+        })
+        .and_then(|result| {
+            if exchange.same_second_tags {
+                let inserted: Vec<String> = match at(&result, "inserted_records") {
+                    Py::List(items) => items
+                        .iter()
+                        .map(|item| lossy(&text(at(item, "transaction_id"))))
+                        .collect(),
+                    _ => vec![],
+                };
+                tag_same_second(conn, profile, &wallet.id, &inserted, true, &mut ids)?;
+            }
+            if let Some(after_insert) = exchange.after_insert {
+                after_insert(conn, profile, &wallet.id, &rows, &mut ids)?;
+            }
+            Ok(result)
+        })
+        .and_then(|mut result| match exchange.after_sync {
+            Some(after_sync) => {
+                after_sync(conn, profile, &wallet.id, &mut result, &mut ids).map(|()| result)
+            }
+            None => Ok(result),
+        })
+        // A revoked or offline route never publishes a book.
+        // Both legs of each swap are stored now; pair them in the same write.
+        .and_then(|mut result| {
+            let pairs = swaps::pair(conn, profile, &rows, &normalized, &selected)?;
+            kassiber_envelope::set(&mut result, "swap_pairs", Py::from(pairs.unwrap_or(0)));
+            Ok(result)
+        })
+        .and_then(|result| client.authorize().map(|()| result));
     match &result {
         Ok(_) => conn.execute_batch("RELEASE exchange_api_import"),
         Err(_) => conn.execute_batch("ROLLBACK TO exchange_api_import;RELEASE exchange_api_import"),
@@ -685,6 +688,30 @@ fn wallet(
         return resolve(conn, profile, &id);
     }
     create_wallet(conn, profile, label, kind, &lossy(backend), None, ids)
+}
+
+/// The exchange's settlement of fetched records with the rows the wallet
+/// already stores under another identity (Binance's movements stored under
+/// their txid by earlier builds): the records it changes are normalized
+/// again. Runs inside the sync's write.
+fn stored_ids(
+    exchange: &Descriptor,
+    conn: &Connection,
+    wallet: &str,
+    rows: &mut Vec<csv::Row>,
+    normalized: &mut Vec<Record>,
+) -> Result<(), AppError> {
+    if exchange.kind != binance::EXCHANGE.kind {
+        return Ok(());
+    }
+    let mut records: Vec<Py> = rows
+        .iter()
+        .map(|row| row.original.clone().unwrap_or(Py::Null))
+        .collect();
+    if binance::stored_ids(conn, wallet, &mut records)? {
+        (*rows, *normalized) = normalized_rows(records)?;
+    }
+    Ok(())
 }
 
 /// Fetched records as import rows and normalized records.

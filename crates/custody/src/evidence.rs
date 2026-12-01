@@ -180,23 +180,33 @@ fn scope_with<'a>(
     let normalized = network(&chain, n)?;
     Ok((chain, normalized))
 }
-/// A Binance BTC deposit or withdrawal on the `BTC` rail: Binance names the
-/// coin's transfer rail in `network`, and `"BTC"` is Bitcoin on mainnet, the
-/// only network Binance runs. Every such row books on mainnet, whether it
-/// names a txid or not and whether it moved between Binance accounts; only
-/// `binance_on_chain` gives it a chain identity. Any other rail (Lightning,
-/// a token network) stays unscoped.
+/// A Binance BTC deposit or withdrawal on a bitcoin rail: Binance names the
+/// coin's transfer rail in `network`; `"BTC"` (and `"SEGWITBTC"`, its former
+/// native-segwit rail) is Bitcoin on chain and `"LIGHTNING"` bitcoin off
+/// chain, both on mainnet, the only network Binance runs. Every such row
+/// books on mainnet, whether it names a txid or not and whether it moved
+/// between Binance accounts; only `binance_on_chain` gives it a chain
+/// identity. Any other rail (a token network) stays unscoped; the importer
+/// leaves such rows out.
 pub(crate) fn binance_bitcoin_rail(
     kind: &str,
     asset: &str,
     raw: &crate::graph::TransferValue<'_>,
 ) -> bool {
-    kind == "binance" && asset == "BTC" && *raw.field("network") == "BTC"
+    kind == "binance"
+        && asset == "BTC"
+        && (binance_chain_rail(&raw.field("network")) || *raw.field("network") == "LIGHTNING")
 }
-/// A Binance BTC row on the `BTC` rail that names its txid in `txId`. The
+/// Binance's names of the on-chain Bitcoin rail.
+pub(crate) fn binance_chain_rail(network: &Value) -> bool {
+    *network == "BTC" || *network == "SEGWITBTC"
+}
+/// A Binance BTC row on a bitcoin rail that names its txid in `txId`. The
 /// graph reads its chain identity only after refusing an internal transfer
 /// between Binance accounts (`binance_internal`, whose `txId` reads
-/// "Off-chain transfer ..."); a row without a real txid has none.
+/// "Off-chain transfer ..."), and only on the on-chain rail
+/// (`binance_chain_rail`; `LIGHTNING` is no chain network); a row without a
+/// real txid has none.
 pub(crate) fn binance_on_chain(
     kind: &str,
     asset: &str,

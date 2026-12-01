@@ -201,12 +201,23 @@ pub fn guard_import(
             .expect("network implies object")
             .remove("network");
     }
-    if kind == "binance" && asset == "BTC" && raw.get("network") == Some(&json!("BTC")) {
-        // Binance names the coin's transfer rail; "BTC" is Bitcoin on chain,
-        // and Binance runs on mainnet only. Other rails stay unsupported.
+    binance_rail(kind, &mut raw, asset);
+    guard_evidence(conn, profile, evidence(config, &raw, asset), "import")
+}
+/// Binance names a coin's transfer rail in `network`: on a BTC row "BTC" and
+/// "SEGWITBTC" are Bitcoin on chain, "LIGHTNING" bitcoin off chain, and
+/// Binance runs on mainnet only. The importer leaves token rails out; any
+/// other rail stays unsupported.
+fn binance_rail(kind: &str, raw: &mut Value, asset: &str) {
+    if kind == "binance"
+        && asset == "BTC"
+        && raw
+            .get("network")
+            .and_then(Value::as_str)
+            .is_some_and(|rail| ["BTC", "SEGWITBTC", "LIGHTNING"].contains(&rail))
+    {
         raw["network"] = json!("main");
     }
-    guard_evidence(conn, profile, evidence(config, &raw, asset), "import")
 }
 pub fn guard_history(
     conn: &Connection,
@@ -214,6 +225,15 @@ pub fn guard_history(
     wallet: &str,
     config: &Value,
 ) -> Result<(), AppError> {
+    let kind: String = conn
+        .query_row(
+            "SELECT coalesce(kind,'') FROM wallets WHERE id=?",
+            [wallet],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(database_error)?
+        .unwrap_or_default();
     let mut stmt = conn
         .prepare("SELECT asset,raw_json FROM transactions WHERE wallet_id=?")
         .map_err(database_error)?;
@@ -224,9 +244,10 @@ pub fn guard_history(
         .map_err(database_error)?;
     for row in rows {
         let (asset, raw) = row.map_err(database_error)?;
-        let raw = raw
+        let mut raw = raw
             .and_then(|r| serde_json::from_str(&r).ok())
             .unwrap_or(Value::Null);
+        binance_rail(&kind, &mut raw, &asset);
         guard_evidence(
             conn,
             profile,

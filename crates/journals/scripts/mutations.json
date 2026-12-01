@@ -5470,6 +5470,16 @@
     "rule": "A Binance internal transfer never matches by amount."
   },
   {
+    "id": "exchange-amount-time-binance-segwit-rail",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "                    \"\" | \"btc\" | \"segwitbtc\"\n",
+    "replace": "                    \"\" | \"btc\"\n",
+    "expect_failing": [
+      "off_chain_platform_movements_never_match"
+    ],
+    "rule": "A Binance row on the SEGWITBTC rail is on chain and matches by amount."
+  },
+  {
     "id": "exchange-amount-time-coinbase-email",
     "file": "crates/custody/src/interpretation/amount_time.rs",
     "find": "                || [\"to\", \"from\"]\n",

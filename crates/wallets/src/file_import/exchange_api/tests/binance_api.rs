@@ -635,9 +635,94 @@ fn binance_on_chain_transfers_carry_their_txid_and_internal_ones_do_not() {
         keys,
         [
             ("Off-chain transfer 4711".into(), None),
-            (out.clone(), Some(out.clone())),
             (back.clone(), Some(back.clone())),
-            ("ef".repeat(32), None),
+            // A movement Binance names by its own id keeps the txid apart.
+            ("w-chain".into(), Some(out.clone())),
+            ("w-internal".into(), None),
         ]
     );
+}
+
+/// Two Binance withdrawals paid out in one transaction are two movements:
+/// each is stored under Binance's own id, and each names the txid. A book
+/// an earlier build synced holds the first under the txid; a re-sync
+/// recognises it by its id, keeps it, and stores only the second.
+#[test]
+fn binance_movements_sharing_a_txid_stay_apart_and_rows_stored_under_the_txid_are_kept() {
+    let txid = "ab".repeat(32);
+    let withdrawal = |id: &str, at: u64| {
+        json!({"coin": "BTC", "network": "BTC", "status": 6, "amount": "0.005",
+            "transactionFee": "0.0001", "applyTime": at, "id": id, "txId": txid, "transferType": 0})
+    };
+    let fake = binance(Histories {
+        withdrawals: vec![withdrawal("w-1", T), withdrawal("w-2", T)],
+        ..Histories::default()
+    });
+    let stored = |conn: &Connection| -> Vec<(String, String)> {
+        conn.prepare(
+            "SELECT external_id, coalesce(json_extract(raw_json,'$.txid'),'') FROM transactions ORDER BY external_id",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+    };
+    let run = sync(&fake, "bitcoin", true);
+    run.result.unwrap();
+    assert_eq!(
+        stored(&run.conn),
+        [("w-1".into(), txid.clone()), ("w-2".into(), txid.clone())]
+    );
+
+    // An earlier build stored one movement under the txid, without the
+    // second movement of its transaction.
+    let run = sync(&fake, "bitcoin", true);
+    run.result.unwrap();
+    run.conn
+        .execute_batch(&format!(
+            "DELETE FROM transactions WHERE external_id='w-2';
+             UPDATE transactions SET external_id='{txid}', external_id_kind='txid',
+               raw_json=json_remove(raw_json,'$.txid') WHERE external_id='w-1';"
+        ))
+        .unwrap();
+    let legacy: String = run
+        .conn
+        .query_row("SELECT id FROM transactions", [], |r| r.get(0))
+        .unwrap();
+    let result = loopback::sync(
+        &run.conn,
+        &backend("binance", &fake.url),
+        "binance",
+        "",
+        true,
+        online(),
+    )
+    .unwrap();
+    assert_eq!(at(&result, "imported"), &Py::from(1), "{}", dumped(&result));
+    assert_eq!(
+        stored(&run.conn),
+        [(txid.clone(), txid.clone()), ("w-2".into(), txid.clone())]
+    );
+    let kept: String = run
+        .conn
+        .query_row(
+            "SELECT id FROM transactions WHERE external_id=?",
+            [&txid],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(kept, legacy);
+    // Synced again, nothing changes.
+    let again = loopback::sync(
+        &run.conn,
+        &backend("binance", &fake.url),
+        "binance",
+        "",
+        true,
+        online(),
+    )
+    .unwrap();
+    assert_eq!(at(&again, "imported"), &Py::from(0), "{}", dumped(&again));
+    assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 2);
 }

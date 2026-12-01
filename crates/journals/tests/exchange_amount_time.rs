@@ -876,7 +876,7 @@ fn assert_unlinked(conn: &Connection, case: &str) {
 /// hold.
 #[test]
 fn off_chain_platform_movements_never_match() {
-    let cases: [(&str, &str, &str); 10] = [
+    let cases: [(&str, &str, &str); 12] = [
         (
             "strike",
             "strike:ref-1",
@@ -899,6 +899,18 @@ fn off_chain_platform_movements_never_match() {
             "binance",
             "binance:5",
             r#"{"transferType": 1, "network": "BTC"}"#,
+        ),
+        // A Binance Lightning row, as the API sync and a statement remark
+        // mark it.
+        (
+            "binance",
+            "binance:6",
+            r#"{"transferType": 0, "network": "LIGHTNING", "normalized_network": "lightning"}"#,
+        ),
+        (
+            "binance",
+            "binance:7",
+            r#"{"Operation": "Withdraw", "Remark": "Internal transfer", "normalized_network": "internal"}"#,
         ),
         (
             "coinbase",
@@ -946,6 +958,11 @@ fn off_chain_platform_movements_never_match() {
         (
             "binance",
             r#"{"coin": "BTC", "network": "BTC", "transferType": 0, "id": "w-1"}"#,
+        ),
+        // Binance's former native-segwit rail is on chain too.
+        (
+            "binance",
+            r#"{"coin": "BTC", "network": "SEGWITBTC", "transferType": 0, "id": "w-1"}"#,
         ),
         ("coinbase", r#"{"type": "send"}"#),
         ("kraken", "{}"),

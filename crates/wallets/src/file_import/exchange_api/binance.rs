@@ -521,6 +521,8 @@ enum History {
 /// `normalize_binance_records(payload)`: each history's rows in order, as
 /// `for row in payload.get(key, []) or []` iterates them.
 fn normalize(payload: &[(History, Py)], mapper: &mut Mapper) -> Result<(), AppError> {
+    // Settled BTC transfers on a token network, per network.
+    let mut rails: BTreeMap<String, i64> = BTreeMap::new();
     for (kind, rows) in payload {
         let rows = match rows {
             Py::List(rows) => rows.as_slice(),
@@ -540,8 +542,8 @@ fn normalize(payload: &[(History, Py)], mapper: &mut Mapper) -> Result<(), AppEr
         for row in rows.iter().filter(|row| matches!(row, Py::Dict(_))) {
             let event = match kind {
                 History::Fiat => fiat_payment(row, mapper)?,
-                History::Deposit => transfer(row, true, mapper)?,
-                History::Withdrawal => transfer(row, false, mapper)?,
+                History::Deposit => transfer(row, true, mapper, &mut rails)?,
+                History::Withdrawal => transfer(row, false, mapper, &mut rails)?,
                 History::Dividend => dividend(row, mapper)?,
                 History::Convert => convert(row, mapper)?,
             };
@@ -550,7 +552,56 @@ fn normalize(payload: &[(History, Py)], mapper: &mut Mapper) -> Result<(), AppEr
             }
         }
     }
+    if !rails.is_empty() {
+        let rails: Vec<String> = rails
+            .iter()
+            .map(|(rail, n)| format!("{rail} ({n})"))
+            .collect();
+        mapper.notice(format!(
+            "Kassiber left out Binance BTC deposits and withdrawals on another network, where BTC is a token of that chain and not bitcoin: {}. They still moved BTC into or out of the Binance account; record them yourself (generic CSV/JSON import) and compare provider_balance",
+            rails.join(", ")
+        ));
+    }
     Ok(())
+}
+
+/// The rail a Binance BTC transfer moved on, from its `network`.
+enum Rail {
+    /// Bitcoin on chain: `BTC`, `SEGWITBTC` (Binance's former native-segwit
+    /// rail), or no network named.
+    Chain,
+    /// `LIGHTNING`: bitcoin, off chain.
+    Lightning,
+    /// Any other network (`BSC`, `ETH`, ...), where BTC is a token.
+    Token(String),
+}
+
+fn rail(row: &Py) -> Rail {
+    let network = at(row, "network");
+    if !truthy(network) {
+        return Rail::Chain;
+    }
+    let name = lossy(&text(network));
+    match name.as_str() {
+        "BTC" | "SEGWITBTC" => Rail::Chain,
+        "LIGHTNING" => Rail::Lightning,
+        _ => Rail::Token(name),
+    }
+}
+
+/// The on-chain txid a Binance BTC transfer on the chain rail names in
+/// `txId`, unless it moved between Binance accounts (`transferType` other
+/// than 0, whose `txId` reads "Off-chain transfer ...").
+fn chain_txid(row: &Py) -> Option<PyStr> {
+    let internal = match at(row, "transferType") {
+        Py::Null => false,
+        Py::Int(n) => n.to_string() != "0",
+        Py::Str(s) => lossy(s).trim() != "0",
+        _ => true,
+    };
+    let txid = str_or_none(at(row, "txId"))?;
+    let hex = lossy(&txid);
+    (!internal && hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())).then_some(txid)
 }
 
 /// `str(value or "").strip().casefold()`.
@@ -637,7 +688,12 @@ fn settled(inbound: bool, status: &Py) -> Option<bool> {
 /// `normalize_binance_transfer(row, inbound=...)`: a settled deposit or
 /// withdrawal; one Binance has not settled is left out, and one whose
 /// status Binance does not document refuses the sync.
-fn transfer(row: &Py, inbound: bool, mapper: &mut Mapper) -> Result<Option<Event>, AppError> {
+fn transfer(
+    row: &Py,
+    inbound: bool,
+    mapper: &mut Mapper,
+    rails: &mut BTreeMap<String, i64>,
+) -> Result<Option<Event>, AppError> {
     let currency = asset(either(row, &["coin", "asset"]));
     if !mapper.admit(&[&currency]) {
         return Ok(None);
@@ -660,6 +716,26 @@ fn transfer(row: &Py, inbound: bool, mapper: &mut Mapper) -> Result<Option<Event
             .with_hint("Nothing was imported. Check the transfer in Binance and record it yourself with the generic CSV/JSON import if it settled."));
         }
     }
+    // A BTC row names its rail: on chain it names the txid custody links
+    // by, on Lightning it never moved on chain, and on a token network it
+    // is not bitcoin and is left out, counted by network.
+    let mut raw = row.clone();
+    if currency == "BTC" {
+        match rail(row) {
+            Rail::Token(name) => {
+                *rails.entry(name).or_default() += 1;
+                return Ok(None);
+            }
+            Rail::Lightning => {
+                kassiber_envelope::set(&mut raw, "normalized_network", s("lightning"))
+            }
+            Rail::Chain => {
+                if let Some(txid) = chain_txid(row) {
+                    kassiber_envelope::set(&mut raw, "txid", Py::Str(txid));
+                }
+            }
+        }
+    }
     let amount = decimal(at(row, "amount"), "0")?;
     let fee = decimal(either(row, &["transactionFee", "fee"]), "0")?;
     let time = either(row, &["insertTime", "applyTime", "successTime"]);
@@ -667,8 +743,11 @@ fn transfer(row: &Py, inbound: bool, mapper: &mut Mapper) -> Result<Option<Event
         Some(seconds) => Some(utc_iso(seconds as f64)?.into()),
         None => epoch(time, true)?,
     };
+    // Binance's own id of the movement: two movements of one batch share
+    // the txid (kept apart above). Rows stored under the txid before keep
+    // it (`stored_ids`).
     let external_id =
-        str_or_none(either(row, &["txId", "id", "withdrawOrderId"])).unwrap_or_else(|| {
+        str_or_none(either(row, &["id", "txId", "withdrawOrderId"])).unwrap_or_else(|| {
             concat(&[
                 "binance:".into(),
                 occurred_at.clone().unwrap_or_else(|| "None".into()),
@@ -686,10 +765,71 @@ fn transfer(row: &Py, inbound: bool, mapper: &mut Mapper) -> Result<Option<Event
         } else {
             fee
         },
-        raw: row.clone(),
+        raw,
         description: Some(description.into()),
         ..Event::one(external_id, Kind::Movement(kind), inbound, currency, amount)
     }))
+}
+
+/// Earlier builds stored a Binance deposit or withdrawal under its `txId`
+/// rather than its own `id`. A fetched one whose stored row in `wallet`
+/// (that txid, direction and asset) holds the same movement (the same `id`
+/// in its raw row) keeps the stored external id, so a sync enriches the row
+/// instead of storing the movement twice; another movement of the same
+/// transaction, which earlier builds never stored, keeps its own id.
+/// Whether any record changed. Runs inside the sync's write.
+pub(super) fn stored_ids(
+    conn: &Connection,
+    wallet: &str,
+    records: &mut [Py],
+) -> Result<bool, AppError> {
+    let mut changed = false;
+    let mut statement = conn
+        .prepare(
+            "SELECT raw_json FROM transactions WHERE wallet_id=?1 AND external_id=?2 AND direction=?3 AND asset=?4",
+        )
+        .map_err(database_error)?;
+    for record in records.iter_mut() {
+        if !matches!(
+            lossy(&text(at(record, "kind"))).as_str(),
+            "deposit" | "withdrawal"
+        ) {
+            continue;
+        }
+        let raw = kassiber_pytext::loads(&lossy(&text(at(record, "raw_json")))).unwrap_or(Py::Null);
+        let (Some(id), Some(legacy)) = (
+            str_or_none(at(&raw, "id")),
+            str_or_none(either(&raw, &["txId", "id", "withdrawOrderId"])),
+        ) else {
+            continue;
+        };
+        if legacy == id || text(at(record, "txid")) != id {
+            continue;
+        }
+        let stored: Vec<Option<String>> = statement
+            .query_map(
+                [
+                    wallet.to_owned(),
+                    lossy(&legacy),
+                    lossy(&text(at(record, "direction"))),
+                    lossy(&text(at(record, "asset"))),
+                ],
+                |r| r.get(0),
+            )
+            .and_then(|rows| rows.collect())
+            .map_err(database_error)?;
+        let same = stored.iter().flatten().any(|stored| {
+            kassiber_pytext::loads(stored)
+                .ok()
+                .and_then(|stored| str_or_none(at(&stored, "id")))
+                .is_some_and(|stored| stored == id)
+        });
+        if same {
+            kassiber_envelope::set(record, "txid", Py::Str(legacy));
+            changed = true;
+        }
+    }
+    Ok(changed)
 }
 
 /// Seconds since the epoch of Binance's withdraw-history `applyTime`, a
