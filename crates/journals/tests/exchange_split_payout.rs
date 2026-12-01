@@ -298,9 +298,11 @@ fn seed_payout_with(conn: &Connection, kind: &str, amount: &str, extra: serde_js
     stamp(conn, "in-a", "w-a", TXID_PAYOUT, BTC / 2, &receipt);
 }
 
+type Rows = Vec<(String, String, i64)>;
+
 /// The payout's held rows and its disposal, transfer and acquisition
 /// entries (the platform's buy aside).
-fn outcome(conn: &Connection) -> (Vec<(String, String, i64)>, Vec<(String, String, i64)>) {
+fn outcome(conn: &Connection) -> (Rows, Rows) {
     let held = rows(
         conn,
         "SELECT transaction_id, reason, 0 FROM journal_quarantines ORDER BY 1, 2",
