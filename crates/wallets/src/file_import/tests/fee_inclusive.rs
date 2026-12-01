@@ -282,3 +282,98 @@ fn amount_includes_fee_is_an_explicit_true_or_false_in_csv_and_json() {
         }
     }
 }
+
+#[test]
+fn ledgerlive_reimport_repairs_a_hashless_send_stored_under_its_old_positional_id() {
+    let conn = fixture();
+    let row = "2025-01-02T01:02:03+01:00,BTC,OUT,-0.00200000,0.00001000,,Bitcoin,,,\n";
+    let file = format!("{LEDGERLIVE_HEADER}{row}");
+    import_kind(&conn, &file, Format::LedgerLive).unwrap();
+    // What an older build stored: a positional id and the fee on top.
+    conn.execute(
+        "UPDATE transactions SET external_id='ledgerlive:2025-01-02T01:02:03+01:00:OUT:BTC:-0.00200000:1', fingerprint='old', amount_includes_fee=0",
+        [],
+    )
+    .unwrap();
+    let id: String = conn
+        .query_row("SELECT id FROM transactions", [], |r| r.get(0))
+        .unwrap();
+    let before = input_version(&conn);
+    let result = import_kind(&conn, &file, Format::LedgerLive).unwrap();
+    assert_eq!(
+        kassiber_envelope::get(&result, "journal_invalidated"),
+        Some(&Py::Bool(true))
+    );
+    assert_eq!(input_version(&conn), before + 1);
+    let stored: (String, i64, i64) = conn
+        .query_row(
+            "SELECT id, amount_includes_fee, (SELECT count(*) FROM transactions) FROM transactions",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(stored, (id, 1, 1));
+}
+
+#[test]
+fn ledgerlive_reimport_repairs_a_send_stored_before_import_runs_were_recorded() {
+    let conn = fixture();
+    let file = format!("{LEDGERLIVE_HEADER}{LEDGERLIVE_OUT}");
+    import_kind(&conn, &file, Format::LedgerLive).unwrap();
+    conn.execute_batch(
+        "UPDATE transactions SET amount_includes_fee=0; DELETE FROM import_batch_transactions; DELETE FROM import_batches;",
+    )
+    .unwrap();
+    import_kind(&conn, &file, Format::LedgerLive).unwrap();
+    // The stored row is Ledger Live's own operation record.
+    assert_eq!(flag(&conn, "ledger-out"), 1);
+}
+
+#[test]
+fn phoenix_refuses_negative_fees_and_fee_only_payments_with_a_principal() {
+    for (row, needle) in [
+        (
+            "2025-01-01T00:00:00Z,neg,lightning_sent,-1000,,0,0,,-2000,,,,,,\n",
+            "negative service_fee_msat",
+        ),
+        (
+            "2025-01-01T00:00:00Z,neg,swap_in,1000,,0,-1,,0,,,,,,\n",
+            "negative mining_fee_sat",
+        ),
+        (
+            "2025-01-01T00:00:00Z,bump,fee_bumping,-150000,,0,100,,0,,,,,,\n",
+            "states 100000 msat of fees",
+        ),
+        (
+            "2025-01-01T00:00:00Z,buy,liquidity_purchase,-1300000,,0,300,,0,,,,,,\n",
+            "states 300000 msat of fees",
+        ),
+    ] {
+        let conn = fixture();
+        let error = import_format(&conn, &format!("{PHOENIX_HEADER}{row}"), true).unwrap_err();
+        assert_eq!(error.code, "validation", "{row}");
+        assert!(error.message.contains(needle), "{}", error.message);
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 0);
+    }
+}
+
+#[test]
+fn phoenix_signed_amount_and_zero_amount_type_decide_direction() {
+    for (kind, amount, direction) in [
+        ("lightning_received", "0", "inbound"),
+        ("legacy_pay_to_open", "0", "inbound"),
+        ("swap_in", "0", "inbound"),
+        ("unknown", "0", "outbound"),
+        ("lightning_sent", "0", "outbound"),
+        ("lightning_received", "-1", "outbound"),
+        ("lightning_sent", "1", "inbound"),
+    ] {
+        let conn = fixture();
+        let row = format!("2025-01-01T00:00:00Z,p,{kind},{amount},,0,0,,0,,,,,,\n");
+        import_format(&conn, &format!("{PHOENIX_HEADER}{row}"), true).unwrap();
+        let stored: String = conn
+            .query_row("SELECT direction FROM transactions", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(stored, direction, "{kind} {amount}");
+    }
+}

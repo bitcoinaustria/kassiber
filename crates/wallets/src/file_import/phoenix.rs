@@ -52,7 +52,36 @@ fn record(row: csv::Row) -> Result<csv::Row, AppError> {
     };
     let mining_fee = integer(&row, "mining_fee_sat")? * 1000;
     let service_fee = integer(&row, "service_fee_msat")?;
+    // A negative fee field would turn into a fee on top once the row's
+    // magnitudes are taken: refused, like any fee Phoenix's own types cannot
+    // produce.
+    let refuse = |message: String| {
+        Err(AppError::new("validation", message)
+            .with_hint("Phoenix exports never write a negative fee, and a fee bump or liquidity purchase moves exactly its fees. Check the export."))
+    };
+    for (key, value) in [
+        ("mining_fee_sat", &mining_fee),
+        ("service_fee_msat", &service_fee),
+    ] {
+        if *value < 0.into() {
+            return refuse(format!(
+                "Phoenix payment {} ({kind}) has a negative {key}",
+                text(&row, "id")
+            ));
+        }
+    }
     let fee_msat = mining_fee + service_fee;
+    // A fee bump or a liquidity purchase is only fees: its debit is exactly
+    // the fees it states.
+    if ["fee_bumping", "liquidity_purchase"].contains(&kind.as_str())
+        && fee_msat.clone() != amount_signed.clone() * -1
+    {
+        return refuse(format!(
+            "Phoenix payment {} ({kind}) moves {} msat but states {fee_msat} msat of fees",
+            text(&row, "id"),
+            amount_signed.clone() * -1
+        ));
+    }
     // Phoenix writes lightning-kmp's `amount`: for a payment out, what left
     // the wallet, fees included (a Lightning send's routing fee, a splice's or
     // channel close's mining fee, a fee bump or liquidity purchase that is
