@@ -70,7 +70,7 @@ pub(super) fn projection(value: &Py) -> Json {
         ),
     }
 }
-fn dump(value: &Py) -> Result<String, AppError> {
+pub(super) fn dump(value: &Py) -> Result<String, AppError> {
     kassiber_pyjson::dumps(
         value,
         &Options {

@@ -30,7 +30,7 @@ fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, Ap
     let mut pages = 0;
     let trades = paginated(client, "/0/private/TradesHistory", "trades", &mut pages)?;
     let ledgers = paginated(client, "/0/private/Ledgers", "ledger", &mut pages)?;
-    let funding = if funded(&ledgers) {
+    let funding = if mapper.enriches() && funded(&ledgers) {
         // Without these reads a sync still imports every row; its BTC
         // deposits and withdrawals just carry no txid to link by.
         let (funding, failed) = funding::read(client, &mut pages);
@@ -364,26 +364,7 @@ pub(super) fn normalize(
             continue;
         };
         if reversed.contains_key(&event[0]) {
-            // A failed or returned movement: Kraken books it, then books it
-            // back. The account's holdings never changed, so neither row is
-            // stored, and the note names both.
-            // The original moves the way its type does; Kraken lists the
-            // newest row first.
-            let kind = token(&rows[event[0]].1);
-            let inbound = |i: usize| {
-                decimal(at(&rows[i].1, "amount"), "0")
-                    .and_then(|amount| at_least_zero(&amount))
-                    .unwrap_or(false)
-            };
-            let (original, reversal) = match inbound(event[0]) == (kind == "deposit") {
-                true => (event[0], event[1]),
-                false => (event[1], event[0]),
-            };
-            let [original, reversal] = [original, reversal].map(|i| lossy(&rows[i].0));
-            mapper.notice(format!(
-                "Kraken reversed ledger row '{original}' with '{reversal}' (a failed or returned {kind}); neither is booked. If an earlier sync stored '{original}' before Kraken reversed it, exclude that row"
-            ));
-            mapper.internal();
+            reversal(&rows, [event[0], event[1]], mapper)?;
             continue;
         }
         let legs = event
@@ -404,7 +385,38 @@ pub(super) fn normalize(
     Ok(())
 }
 
-/// The deposit and withdrawal rows a second row of the same `refid` books
+/// A failed or returned movement: Kraken books it, then books it back
+/// (`rows[pair]`, in ledger order). Both rows are read and checked as any
+/// movement is (asset, exact units, time), then stored excluded from
+/// accounting, each naming the other in `raw_json._kassiber_reversed_by`:
+/// the account's holdings never changed. A row an earlier sync stored
+/// before Kraken reversed it learns the marker on this sync and is excluded
+/// the same way (`file_import::merge`).
+fn reversal(rows: &[(PyStr, Py)], pair: [usize; 2], mapper: &mut Mapper) -> Result<(), AppError> {
+    let legs = pair.map(|i| leg(&rows[i].0, &rows[i].1));
+    let [first, second] = legs;
+    let legs = [first?, second?];
+    let kind = legs[0].token().to_owned();
+    // The original moves the way its type does; Kraken lists the newest
+    // row first.
+    let original = match at_least_zero(&legs[0].parsed.amount)? == (kind == "deposit") {
+        true => 0,
+        false => 1,
+    };
+    for (index, leg) in legs.iter().enumerate() {
+        let other = lossy(&legs[1 - index].parsed.ledger_id);
+        let mut parsed = leg.parsed.clone();
+        parsed.raw = merged(&[], &parsed.raw, &[("_kassiber_reversed_by", s(other))]);
+        mapper.push(movement(parsed, leg.code.clone(), None)?)?;
+    }
+    let [original, reversal] = [original, 1 - original].map(|i| lossy(&legs[i].parsed.ledger_id));
+    mapper.notice(format!(
+        "Kraken reversed ledger row '{original}' with '{reversal}' (a failed or returned {kind}): both are stored excluded from accounting, and a sync that stored '{original}' before is excluded now unless a custody review anchors it"
+    ));
+    Ok(())
+}
+
+/// The deposit and withdrawal rows a second row of the same `refid` books/// The deposit and withdrawal rows a second row of the same `refid` books
 /// back (a failed or returned withdrawal, as rotki reads Kraken's ledger),
 /// by position: the first row's and its reversal's. Only an exact pair
 /// cancels: the only two funding rows of that `refid`, of one type,
