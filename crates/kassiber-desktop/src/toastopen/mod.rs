@@ -57,6 +57,23 @@ pub struct ToastAction {
     /// The accessible name (names the file, so two toasts' actions stay distinct).
     pub name: String,
     pub run: Rc<dyn Fn(&mut App)>,
+    pub look: ActionLook,
+}
+
+/// How a toast action is drawn. Text is the default; a button suits an action the toast exists
+/// for (`star`'s "Star on GitHub").
+#[derive(Clone, Copy, Default)]
+pub enum ActionLook {
+    #[default]
+    Link,
+    /// The filled primary button (`Xs`), with an optional leading icon.
+    Primary(Option<&'static rune::Icon>),
+}
+
+impl ActionLook {
+    pub fn is_button(self) -> bool {
+        !matches!(self, ActionLook::Link)
+    }
 }
 
 impl std::fmt::Debug for ToastAction {
@@ -183,6 +200,7 @@ pub fn actions(saved: Option<Saved>) -> Vec<ToastAction> {
                 &[("name", &file)],
             ),
             run: Rc::new(move |a: &mut App| run(a, &target, Act::Open)),
+            look: ActionLook::Link,
         });
     }
     let target = s;
@@ -191,6 +209,7 @@ pub fn actions(saved: Option<Saved>) -> Vec<ToastAction> {
         label: reveal_label(os),
         name: reveal_name(os, &file),
         run: Rc::new(move |a: &mut App| run(a, &target, Act::Reveal)),
+        look: ActionLook::Link,
     });
     out
 }
@@ -500,8 +519,8 @@ pub fn toast_key(action: &ToastAction, toast_id: u64) -> String {
     format!("sh-toast-{}-{toast_id}", action.id)
 }
 
-/// The actions as plain text controls on one line: `rest` colour, `hover` colour while the
-/// pointer or keyboard focus is on one. No button chrome, no icons.
+/// The actions on one line: text controls in the `rest` colour (`hover` while the pointer or
+/// keyboard focus is on one), or buttons for an [`ActionLook`] that asks for one.
 pub fn links(
     tk: &Tk,
     actions: &[ToastAction],
@@ -512,6 +531,30 @@ pub fn links(
     let mut r = row().gap(tk.r(0.75)).center_y();
     for a in actions.iter().take(2) {
         let run = a.run.clone();
+        let button = match a.look {
+            ActionLook::Link => None,
+            ActionLook::Primary(icon) => Some((crate::ui::button::Variant::Default, icon)),
+        };
+        if let Some((variant, icon)) = button {
+            let mut b = crate::ui::button::button(
+                tk,
+                key(a),
+                variant,
+                crate::ui::button::Size::Xs,
+                icon,
+                &a.label,
+                true,
+            )
+            .label(a.name.clone())
+            .cursor(rune::Cursor::Pointer)
+            .on_press(move |s: &mut App| run(s));
+            // A name that says more than the label (where the button leads) is its tooltip.
+            if a.name != a.label {
+                b = b.help(a.name.clone());
+            }
+            r = r.child(b);
+            continue;
+        }
         r = r.child(
             row()
                 .key(key(a))

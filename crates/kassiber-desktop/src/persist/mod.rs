@@ -120,6 +120,11 @@ pub fn restore(app: &mut App) {
         }
         store.written = Some(Value::Object(doc));
     }
+    // A launch that can remember counts toward the one-time star hint (after `written`, so the
+    // new count is saved). Tooling runs and tests have no file and never count.
+    if l.path.is_some() && !l.read_only {
+        crate::star::count_launch(app);
+    }
     app.persist = store;
 }
 
@@ -209,6 +214,7 @@ fn apply(app: &mut App, p: &UiPrefs) {
     }
     app.ov.holdings = p.holdings_view.clone();
     app.ov.layout = p.overview_layout.clone();
+    app.star.prompt = p.star_prompt.clone();
 }
 
 fn apply_sort(app: &mut App, table: &str, sort: Option<&Sort>) {
@@ -410,6 +416,7 @@ fn capture(app: &App, store: &mut Store) -> UiPrefs {
             }
             m
         },
+        star_prompt: app.star.prompt.clone(),
     }
 }
 

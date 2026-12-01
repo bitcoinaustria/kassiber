@@ -132,6 +132,20 @@ pub struct Toast {
     pub actions: Vec<crate::toastopen::ToastAction>,
     /// The pointer is over it: `toastopen::poll` holds it.
     pub hovered: bool,
+    /// An icon (and its colour) other than the tone's ([`ToastOptions::glyph`]).
+    pub glyph: Option<ToastGlyph>,
+}
+
+/// A toast's own icon and the theme colour it is drawn in.
+pub type ToastGlyph = (&'static rune::Icon, fn(&crate::theme::Tk) -> rune::Color);
+
+/// What a toast shows beyond its tone, title, body and actions ([`App::toast_opts`]).
+#[derive(Clone, Copy, Default)]
+pub struct ToastOptions {
+    /// An icon (and its colour) other than the tone's.
+    pub glyph: Option<ToastGlyph>,
+    /// No timer: it stays until the user closes it or acts on it.
+    pub sticky: bool,
 }
 
 /// A caller's claim on the answer to one request ([`App::send_ticket`]).
@@ -230,6 +244,8 @@ pub struct App {
     pub clock: f64,
     /// When the artwork variant on screen next changes (`crate::art::poll`).
     pub art_due: f64,
+    /// The one-time GitHub star hint (`crate::star`).
+    pub star: crate::star::State,
     /// Whether `cx.system_dark()` said dark at the last view (for ThemeMode::System).
     pub system_dark: bool,
     pub locked: bool,
@@ -520,6 +536,7 @@ impl App {
             next_toast: 0,
             clock: 0.0,
             art_due: 0.0,
+            star: Default::default(),
             system_dark: true,
             locked: false,
             timings: VecDeque::new(),
@@ -1660,13 +1677,29 @@ impl App {
         title: &str,
         body: Option<String>,
         key: Option<&'static str>,
+        actions: Vec<crate::toastopen::ToastAction>,
+    ) {
+        self.toast_opts(tone, title, body, key, actions, ToastOptions::default());
+    }
+
+    /// [`Self::toast_with`] with the rarer [`ToastOptions`]: its own icon, or staying until
+    /// closed.
+    pub fn toast_opts(
+        &mut self,
+        tone: ToastTone,
+        title: &str,
+        body: Option<String>,
+        key: Option<&'static str>,
         mut actions: Vec<crate::toastopen::ToastAction>,
+        opts: ToastOptions,
     ) {
         if self.quiet_errors && tone == ToastTone::Error {
             return;
         }
         actions.truncate(2);
-        let life = if actions.is_empty() {
+        let life = if opts.sticky {
+            f64::INFINITY
+        } else if actions.is_empty() {
             6.0
         } else {
             crate::toastopen::ACTION_LIFE
@@ -1698,6 +1731,7 @@ impl App {
             until: self.clock + life,
             actions,
             hovered: false,
+            glyph: opts.glyph,
         });
     }
 
