@@ -1,0 +1,225 @@
+//! The provider wallet kind and the shared transfer markers importers store
+//! for the exchange-transfer links (docs/reference/imports.md#exchange-wallets-and-transfer-markers).
+use super::*;
+use crate::file_import::markers;
+
+const MAIN: &str = "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq";
+const REGTEST: &str = "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080";
+const TWENTYONE: &str = "id,transaction_date,buy_asset,buy_amount,sell_asset,sell_amount,fee_asset,fee_amount,transaction_type,note\nout,02.01.2022,,,BTC,0.001,BTC,0.00001,withdrawal,send\n";
+const STRIKE: &str = "Reference,Date & Time (UTC),Transaction Type,Amount BTC,Fee BTC,Destination,Transaction Hash\n";
+const RIVER: &str =
+    "Date,Sent Amount,Sent Currency,Received Amount,Received Currency,Destination,Source\n";
+
+/// Each stored row's raw object, by external id.
+fn raws(conn: &Connection) -> BTreeMap<String, Json> {
+    conn.prepare("SELECT external_id, raw_json FROM transactions")
+        .unwrap()
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .unwrap()
+        .map(|row| {
+            let (id, raw) = row.unwrap();
+            (id, serde_json::from_str(&raw).unwrap())
+        })
+        .collect()
+}
+
+/// The fixture with the account a created provider wallet joins.
+fn book() -> Connection {
+    let conn = fixture();
+    conn.execute_batch("UPDATE profiles SET fiat_currency='EUR';
+        INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,asset,created_at) VALUES('treasury','ws','p','treasury','Treasury','asset','BTC','fixed');").unwrap();
+    conn
+}
+
+fn bind(conn: &Connection, environment: &str) {
+    conn.execute("INSERT INTO book_network_bindings(profile_id,environment_id,environment,domains_json,acknowledgements_json,inventory_digest,created_at) VALUES('p','env',?,'[]','[]','','2025-01-01')", [environment]).unwrap();
+}
+
+/// A provider's rows never land in a wallet of another kind: not one named
+/// with `--wallet`, not one that only carries the provider's label. Nothing
+/// is written; once the label is free the import creates the provider's
+/// wallet.
+#[test]
+fn provider_rows_refuse_a_wallet_of_another_kind() {
+    let conn = book();
+    conn.execute_batch("INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('labelled','ws','p','21bitcoin','custom','{}','2025-01-01');").unwrap();
+    for wallet in ["", "21bitcoin"] {
+        let error = import_into(&conn, TWENTYONE, Format::TwentyOne, wallet).unwrap_err();
+        assert_eq!(
+            (&*error.code, &*error.message),
+            (
+                "validation",
+                "21bitcoin rows import into a 21bitcoin wallet; '21bitcoin' is a custom wallet"
+            )
+        );
+        assert!(error
+            .hint
+            .unwrap()
+            .contains("wallets update --wallet <wallet> --label <new label>"));
+    }
+    // River and Binance's history are imported into a named wallet only.
+    let error = import_into(
+        &conn,
+        &format!("{RIVER}2025-01-02,0.001,BTC,,,{MAIN},\n"),
+        Format::River,
+        "21bitcoin",
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.message,
+        "River rows import into a river wallet; '21bitcoin' is a custom wallet"
+    );
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 0);
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM import_batches"), 0);
+    conn.execute(
+        "UPDATE wallets SET label='old 21bitcoin' WHERE id='labelled'",
+        [],
+    )
+    .unwrap();
+    import_into(&conn, TWENTYONE, Format::TwentyOne, "").unwrap();
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE w.kind='21bitcoin' AND w.label='21bitcoin'"), 1);
+}
+
+/// A date without a clock is marked as known only to the day, in the
+/// shared step (a generic CSV into an exchange's wallet) and from 21bitcoin's
+/// own reader; a time of day is not, and nor is a row of a wallet the
+/// exchange-transfer links never read.
+#[test]
+fn a_date_without_a_clock_is_marked_day_precision() {
+    let conn = book();
+    let csv = "txid,date,direction,asset,amount\nday,2025-01-15,inbound,BTC,0.001\nclock,2025-01-15T10:00:00Z,inbound,BTC,0.002\n";
+    import_into(&conn, csv, Format::Csv, "Source").unwrap();
+    assert_eq!(raws(&conn)["day"].get(TIME_PRECISION), None);
+    conn.execute_batch("INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('stamp','ws','p','Stamp','bitstamp','{}','2025-01-01');").unwrap();
+    import_into(
+        &conn,
+        &csv.replace("day,", "day2,").replace("clock,", "clock2,"),
+        Format::Csv,
+        "Stamp",
+    )
+    .unwrap();
+    let raw = raws(&conn);
+    assert_eq!(raw["day2"][TIME_PRECISION], "day");
+    assert_eq!(raw["clock2"].get(TIME_PRECISION), None);
+    import_into(
+        &conn,
+        &format!("{TWENTYONE}in,03.01.2022 10:11:12,BTC,0.002,,,BTC,0,deposit,receive\n"),
+        Format::TwentyOne,
+        "",
+    )
+    .unwrap();
+    let raw = raws(&conn);
+    assert_eq!(raw["21bitcoin:out"][TIME_PRECISION], "day");
+    assert_eq!(raw["21bitcoin:in"].get(TIME_PRECISION), None);
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions WHERE external_id='21bitcoin:out' AND occurred_at='2022-01-02T00:00:00Z'"), 1);
+}
+
+/// Strike: a withdrawal's Bitcoin address is kept; a Lightning address or
+/// LNURL is Lightning and a username a Strike-internal transfer, unless a
+/// transaction hash names the move.
+#[test]
+fn strike_destinations_mark_address_or_rail() {
+    let conn = book();
+    let rows = [
+        format!("chain,Mar 09 2026 10:00:00,Send,-0.001,0.00001,{MAIN},"),
+        "lnaddr,Mar 09 2026 11:00:00,Send,-0.001,0,alice@example.com,".to_owned(),
+        "lnurl,Mar 09 2026 11:30:00,Send,-0.001,0,LNURL1DP68GURN8GHJ7,".to_owned(),
+        "user,Mar 09 2026 12:00:00,Send,-0.001,0,satoshi,".to_owned(),
+        "received,Mar 09 2026 13:00:00,Receive,0.001,0,satoshi,".to_owned(),
+        format!(
+            "hashed,Mar 09 2026 14:00:00,Send,-0.001,0,satoshi,{}",
+            "ab".repeat(32)
+        ),
+    ];
+    import_kind(
+        &conn,
+        &format!("{STRIKE}{}\n", rows.join("\n")),
+        Format::Strike,
+    )
+    .unwrap();
+    let raw = raws(&conn);
+    let marks = |id: &str| {
+        (
+            raw[id].get(markers::ADDRESS).cloned(),
+            raw[id].get(markers::RAIL).cloned(),
+        )
+    };
+    assert_eq!(marks("strike:chain"), (Some(json!(MAIN)), None));
+    assert_eq!(marks("strike:lnaddr"), (None, Some(json!("lightning"))));
+    assert_eq!(marks("strike:lnurl"), (None, Some(json!("lightning"))));
+    assert_eq!(marks("strike:user"), (None, Some(json!("internal"))));
+    assert_eq!(marks("strike:received"), (None, None));
+    assert_eq!(marks(&"ab".repeat(32)), (None, None));
+}
+
+/// River: an untagged one-sided row to or from a Bitcoin address is a
+/// withdrawal or deposit; only the withdrawal keeps the address. Other
+/// untagged rows stay `river_activity`; a Lightning address is Lightning.
+#[test]
+fn river_untagged_movements_and_destinations() {
+    let conn = book();
+    let content = format!("{RIVER}2025-01-02 10:00:00,0.001,BTC,,,{MAIN},\n2025-01-03 10:00:00,,,0.002,BTC,,{MAIN}\n2025-01-04 10:00:00,0.003,BTC,,,,\n2025-01-05 10:00:00,0.004,BTC,,,bob@example.com,\n");
+    import_kind(&conn, &content, Format::River).unwrap();
+    let stored: Vec<(String, i64, String)> = conn
+        .prepare("SELECT kind, amount, raw_json FROM transactions ORDER BY amount")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let kinds: Vec<&str> = stored.iter().map(|(kind, _, _)| kind.as_str()).collect();
+    assert_eq!(
+        kinds,
+        ["withdrawal", "deposit", "river_activity", "river_activity"]
+    );
+    let raw: Vec<Json> = stored
+        .iter()
+        .map(|(_, _, raw)| serde_json::from_str(raw).unwrap())
+        .collect();
+    assert_eq!(raw[0][markers::ADDRESS], MAIN);
+    assert_eq!(raw[1].get(markers::ADDRESS), None);
+    assert_eq!(raw[3][markers::RAIL], "lightning");
+    assert_eq!(raw[3].get(markers::ADDRESS), None);
+}
+
+/// An address is kept only when it belongs to the book's network: mainnet
+/// without a binding, regtest in a regtest book.
+#[test]
+fn addresses_of_another_network_are_dropped() {
+    let send =
+        |address: &str| format!("{STRIKE}chain,Mar 09 2026 10:00:00,Send,-0.001,0,{address},\n");
+    let conn = book();
+    import_kind(&conn, &send(REGTEST), Format::Strike).unwrap();
+    let raw = raws(&conn);
+    assert_eq!(raw["strike:chain"].get(markers::ADDRESS), None);
+    // Not a Bitcoin address of this network, but still a Bitcoin address:
+    // never an internal transfer.
+    assert_eq!(raw["strike:chain"].get(markers::RAIL), None);
+    let conn = book();
+    bind(&conn, "regtest");
+    import_kind(&conn, &send(REGTEST), Format::Strike).unwrap();
+    assert_eq!(raws(&conn)["strike:chain"][markers::ADDRESS], REGTEST);
+}
+
+/// Bitcoin.de keeps a payout's `BTC-Adresse`, not a deposit's.
+#[test]
+fn bitcoinde_payout_address_is_kept() {
+    let conn = book();
+    let content = super::bitcoinde_csv::BITCOINDE_CSV
+        .replace("bc1qsyntheticpayoutaddress000000000000000", MAIN)
+        .replace("bc1qsyntheticdepositaddress00000000000000", MAIN);
+    import_into(&conn, &content, Format::Bitcoinde, "").unwrap();
+    let kept: Vec<(String, String)> = conn
+        .prepare(
+            "SELECT kind, raw_json FROM transactions WHERE raw_json LIKE '%_kassiber_address%'",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(kept[0].0, "withdrawal");
+    let raw: Json = serde_json::from_str(&kept[0].1).unwrap();
+    assert_eq!(raw[markers::ADDRESS], MAIN);
+}

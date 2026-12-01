@@ -7119,6 +7119,7 @@ fn bark_sync_stamps_and_upgrades_provenance_while_file_import_cannot() {
 
 #[rustfmt::skip]
 mod bitcoinde_csv;
+mod transfer_markers;
 pub(super) use bitcoinde_csv::{import_bitcoinde, BITCOINDE_CSV};
 /// Codex 4660357770: a run records the file as it was parsed. The snapshot
 /// is taken before the rows are read and kept only when the file is

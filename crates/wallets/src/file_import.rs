@@ -18,6 +18,7 @@ pub mod exchange_api;
 mod generic_json;
 pub mod ledger;
 mod ledgerlive;
+mod markers;
 mod phoenix;
 pub(crate) mod platform_csv;
 mod pocket;
@@ -522,6 +523,9 @@ fn timestamp(row: &Json, keys: &[&str], required: bool) -> Result<Option<String>
         None => Ok(None),
     }
 }
+/// The shared raw marker of a row whose source time is known only to the
+/// day (`"day"`); its `occurred_at` is midnight UTC of that day.
+pub(crate) const TIME_PRECISION: &str = "_kassiber_time_precision";
 fn priority(kind: &str, legacy: &str) -> i32 {
     match kind {
         "fmv_provider" => 10,
@@ -1917,6 +1921,9 @@ fn run(
         Format::Csv | Format::Json | Format::Ledger | Format::River
     ) {
         changed::number_occurrences(&mut records);
+    }
+    if let Some(wallet) = &wallet {
+        markers::apply(conn, &request.profile_id, &wallet.id, &rows, &mut records)?;
     }
     // A format without its own asset tally stores the asset each row names.
     if let (None, Some(wallet)) = (&tally, &wallet) {
