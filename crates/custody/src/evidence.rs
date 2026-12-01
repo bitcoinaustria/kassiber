@@ -172,6 +172,10 @@ fn scope_with<'a>(
         || coinbase_bitcoin_rail(&kind, &asset, &raw)
     {
         &main
+    } else if kind == "coinbase" && raw_network.is_object() {
+        // Coinbase's settlement object naming no bitcoin network (another
+        // network, none, an empty object): never the wallet's own network.
+        return Err("Unsupported Coinbase network object".to_owned().into());
     } else if truth(&raw_network) {
         &*raw_network
     } else if truth(row("network")) {
@@ -234,7 +238,12 @@ pub(crate) fn coinbase_bitcoin_rail(
     if kind != "coinbase" || asset != "BTC" {
         return false;
     }
-    let network = raw.field("network");
+    coinbase_network_names_bitcoin(&raw.field("network"))
+}
+/// Whether a Coinbase `network` object names the `bitcoin` network: an
+/// object with a `name` or `network_name`, every one of them `bitcoin`. The
+/// custody scope, the book-network gates and the import guard read it alike.
+pub fn coinbase_network_names_bitcoin(network: &Value) -> bool {
     let names: Vec<String> = ["name", "network_name"]
         .iter()
         .filter(|key| !network[**key].is_null())
@@ -419,7 +428,9 @@ pub(crate) fn event_key_of<F: Fields + ?Sized>(row: &F) -> Result<EventKey, Erro
     // A transfer between Binance accounts is never on chain: no txid-shaped
     // id gives it a chain identity, as the graph refuses it too.
     let wallet_kind = text_ref(row.at("wallet_kind"));
-    if binance_internal(&crate::python_text::lower(strip(&wallet_kind)), raw()) {
+    // Nor is a Coinbase move inside Coinbase, whatever txid it names.
+    let wallet_kind = crate::python_text::lower(strip(&wallet_kind));
+    if binance_internal(&wallet_kind, raw()) || coinbase_internal(&wallet_kind, raw()) {
         candidates.clear();
     }
     let physical = candidates.iter().find_map(txid);

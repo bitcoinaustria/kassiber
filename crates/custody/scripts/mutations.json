@@ -25759,8 +25759,8 @@
   {
     "id": "graph-binance-internal-transfer",
     "file": "crates/custody/src/graph.rs",
-    "find": "    if evidence::binance_internal(&kind, &raw) {\n        return None;\n    }\n",
-    "replace": "",
+    "find": "    if evidence::binance_internal(&kind, &raw) || evidence::coinbase_internal(&kind, &raw) {",
+    "replace": "    if evidence::coinbase_internal(&kind, &raw) {",
     "expect_failing": [
       "binance_internal_transfers_never_pair_by_txid"
     ],
@@ -25875,6 +25875,56 @@
       "coinbase_network_objects_scope_and_name_their_chain_transaction"
     ],
     "rule": "The physical scope reads Coinbase's network object as the evidence scope does."
+  },
+  {
+    "id": "graph-coinbase-internal-transfer",
+    "file": "crates/custody/src/graph.rs",
+    "find": "    if evidence::binance_internal(&kind, &raw) || evidence::coinbase_internal(&kind, &raw) {",
+    "replace": "    if evidence::binance_internal(&kind, &raw) {",
+    "expect_failing": [
+      "coinbase_network_objects_scope_and_name_their_chain_transaction"
+    ],
+    "rule": "A Coinbase move inside Coinbase takes no physical scope, whatever txid its raw row names."
+  },
+  {
+    "id": "evidence-coinbase-internal-event-key",
+    "file": "crates/custody/src/evidence.rs",
+    "find": "    if binance_internal(&wallet_kind, raw()) || coinbase_internal(&wallet_kind, raw()) {",
+    "replace": "    if binance_internal(&wallet_kind, raw()) {",
+    "expect_failing": [
+      "coinbase_network_objects_scope_and_name_their_chain_transaction"
+    ],
+    "rule": "A Coinbase move inside Coinbase takes no chain event key from a txid-shaped id."
+  },
+  {
+    "id": "evidence-coinbase-object-unscoped",
+    "file": "crates/custody/src/evidence.rs",
+    "find": "    } else if kind == \"coinbase\" && raw_network.is_object() {",
+    "replace": "    } else if false {",
+    "expect_failing": [
+      "coinbase_network_objects_scope_and_name_their_chain_transaction"
+    ],
+    "rule": "A Coinbase network object naming no bitcoin network (an empty one included) leaves the row unscoped."
+  },
+  {
+    "id": "graph-coinbase-object-unscoped",
+    "file": "crates/custody/src/graph.rs",
+    "find": "        } else if kind == \"coinbase\" && payload[\"network\"].is_object() {",
+    "replace": "        } else if false {",
+    "expect_failing": [
+      "coinbase_network_objects_scope_and_name_their_chain_transaction"
+    ],
+    "rule": "The physical scope refuses a Coinbase network object naming no bitcoin network, as the evidence scope does."
+  },
+  {
+    "id": "gate-coinbase-bitcoin-object-mainnet",
+    "file": "crates/custody/src/gates/network.rs",
+    "find": "            SqlValue::Text(\"main\".into())\n        } else {\n            SqlValue::Null\n        };",
+    "replace": "            SqlValue::Null\n        } else {\n            SqlValue::Null\n        };",
+    "expect_failing": [
+      "a_coinbase_object_naming_bitcoin_is_mainnet_evidence"
+    ],
+    "rule": "A Coinbase BTC row's network object naming bitcoin is mainnet evidence at the journal's network gate."
   },
   {
     "id": "exchange-txid-group-total",

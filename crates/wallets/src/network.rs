@@ -193,14 +193,7 @@ pub fn guard_import(
     raw: &Value,
     asset: &str,
 ) -> Result<(), AppError> {
-    let mut raw = raw.clone();
-    if kind == "coinbase" && raw.get("network").is_some_and(Value::is_object) {
-        // Coinbase's transaction network object holds hash/fee/status data,
-        // not a main/test/regtest declaration.
-        raw.as_object_mut()
-            .expect("network implies object")
-            .remove("network");
-    }
+    let mut raw = coinbase_network(kind, raw, asset);
     if kind == "binance" && asset == "BTC" && raw.get("network") == Some(&json!("BTC")) {
         // Binance names the coin's transfer rail; "BTC" is Bitcoin on chain,
         // and Binance runs on mainnet only. Other rails stay unsupported.
@@ -208,12 +201,41 @@ pub fn guard_import(
     }
     guard_evidence(conn, profile, evidence(config, &raw, asset), "import")
 }
+/// Coinbase's transaction network object holds hash, fee and status data,
+/// not a main/test/regtest declaration: on a BTC row one naming the bitcoin
+/// network is mainnet evidence, as custody reads it
+/// (`kassiber_custody::evidence::coinbase_network_names_bitcoin`), and any
+/// other declares nothing.
+fn coinbase_network(kind: &str, raw: &Value, asset: &str) -> Value {
+    let mut raw = raw.clone();
+    if kind == "coinbase" && raw.get("network").is_some_and(Value::is_object) {
+        if asset == "BTC"
+            && kassiber_custody::evidence::coinbase_network_names_bitcoin(&raw["network"])
+        {
+            raw["network"] = json!("main");
+        } else {
+            raw.as_object_mut()
+                .expect("network implies object")
+                .remove("network");
+        }
+    }
+    raw
+}
 pub fn guard_history(
     conn: &Connection,
     profile: &str,
     wallet: &str,
     config: &Value,
 ) -> Result<(), AppError> {
+    let kind: String = conn
+        .query_row(
+            "SELECT COALESCE(kind,'') FROM wallets WHERE id=?",
+            [wallet],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(database_error)?
+        .unwrap_or_default();
     let mut stmt = conn
         .prepare("SELECT asset,raw_json FROM transactions WHERE wallet_id=?")
         .map_err(database_error)?;
@@ -227,6 +249,7 @@ pub fn guard_history(
         let raw = raw
             .and_then(|r| serde_json::from_str(&r).ok())
             .unwrap_or(Value::Null);
+        let raw = coinbase_network(&kind, &raw, &asset);
         guard_evidence(
             conn,
             profile,

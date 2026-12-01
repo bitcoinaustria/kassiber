@@ -79,9 +79,16 @@ fn evidence(row: &Value) -> (Option<String>, Option<String>, bool) {
     });
     if raw["source"] == "bullbitcoin_wallet_csv"
         && ["bitcoin", "liquid", "lightning"].contains(&text(&raw["network"]).py_lower().as_str())
-        || row["wallet_kind"] == "coinbase" && raw["network"].is_object()
     {
         raw.as_object_mut().unwrap().remove("network");
+    }
+    if row["wallet_kind"] == "coinbase" && raw["network"].is_object() {
+        if row["asset"] == "BTC" && crate::evidence::coinbase_network_names_bitcoin(&raw["network"])
+        {
+            raw["network"] = "main".into();
+        } else {
+            raw.as_object_mut().unwrap().remove("network");
+        }
     }
     if row["wallet_kind"] == "binance" && row["asset"] == "BTC" && raw["network"] == "BTC" {
         raw["network"] = "main".into();

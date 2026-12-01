@@ -859,8 +859,20 @@ fn coinbase_network_objects_scope_and_name_their_chain_transaction() {
         assert_eq!(chain("coinbase:s-1", &raw), None, "{key}={value}");
         assert_eq!(chain(TXID, &raw), None, "{key}={value}");
     }
-    // Another network, none, or names that disagree: unscoped.
+    // Inside Coinbase, a txid-shaped `txid` gives no chain identity either:
+    // neither a physical scope nor a chain event key.
+    let mut internal = on_chain.clone();
+    internal["network"]["status"] = json!("off_blockchain");
+    internal["txid"] = json!(TXID);
+    assert_eq!(chain("coinbase:s-1", &internal), None);
+    let mut keyed = row("coinbase:s-1", &internal);
+    keyed["wallet_id"] = json!("wallet-cb");
+    let key = kassiber_custody::evidence::event_key(&keyed).unwrap();
+    assert_ne!(key.native_namespace, "chain", "{key:?}");
+    // Another network, none, names that disagree, or an empty object:
+    // unscoped.
     for network in [
+        json!({}),
         json!({"name": "lightning", "hash": TXID}),
         json!({"status": "confirmed", "hash": TXID}),
         json!({"name": "bitcoin", "network_name": "ethereum", "hash": TXID}),

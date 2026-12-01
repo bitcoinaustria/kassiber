@@ -610,7 +610,7 @@ fn physical_scope<R: crate::fields::Fields + ?Sized>(row: &R) -> Scope {
     if ["core-ln", "core-lightning"].contains(&kind.as_str()) {
         kind = "coreln".into();
     }
-    if evidence::binance_internal(&kind, &raw) {
+    if evidence::binance_internal(&kind, &raw) || evidence::coinbase_internal(&kind, &raw) {
         return None;
     }
     if evidence::lightning(&kind)
@@ -652,6 +652,9 @@ fn physical_scope<R: crate::fields::Fields + ?Sized>(row: &R) -> Scope {
     for payload in maps.iter().copied().chain(std::iter::once(&*config)) {
         if rail && payload["network"] == "BTC" || coinbase && payload["network"].is_object() {
             networks.insert("main".into());
+        } else if kind == "coinbase" && payload["network"].is_object() {
+            // Coinbase's object naming no bitcoin network, empty or not.
+            return None;
         } else if !text(&payload["network"]).py_strip().is_empty() {
             networks.insert(evidence::network(&chain, &payload["network"]).ok()?);
         }
