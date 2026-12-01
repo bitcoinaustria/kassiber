@@ -40,9 +40,11 @@ macro_rules! platform_kinds {
 }
 /// Profile `?1` holds an active BTC movement row (deposit, withdrawal, send,
 /// receive, transfer, or no kind) of a custodial platform without a txid (no
-/// typed txid, no 64-character `txid` or `txId` in its raw JSON) and an
-/// active BTC row of another kind of wallet that its wallet's own backend
-/// observed: since 2026-12-01 custody may link the two by exact amount and
+/// typed txid, no 64-character `txid` or `txId` in its raw JSON; custody's
+/// `amount_time::names_txid` refuses every row naming one, well-formed or
+/// not, so this selection stays at least as wide as the matcher) and an
+/// active BTC row of any wallet that its wallet's own backend observed:
+/// since 2026-12-01 custody may link the two by exact amount and
 /// time, where earlier builds booked a disposal and a new acquisition.
 const EXCHANGE_AMOUNT_TIME_ROW_SQL: &str = concat!(
     "(EXISTS (SELECT 1 FROM transactions t \
@@ -60,14 +62,10 @@ const EXCHANGE_AMOUNT_TIME_ROW_SQL: &str = concat!(
           AND length(trim(coalesce(json_extract(t.raw_json, '$.txId'), ''))) != 64))) \
     AND EXISTS (SELECT 1 FROM chain_observation_provenance c \
     JOIN transactions o ON o.id = c.transaction_id \
-    JOIN wallets ow ON ow.id = o.wallet_id \
     WHERE c.profile_id = ?1 \
       AND o.profile_id = ?1 \
       AND o.excluded = 0 \
-      AND upper(trim(coalesce(o.asset, ''))) = 'BTC' \
-      AND lower(trim(coalesce(ow.kind, ''))) NOT IN ",
-    platform_kinds!(),
-    "))"
+      AND upper(trim(coalesce(o.asset, ''))) = 'BTC'))"
 );
 const BARK_ACTIVE_ONCHAIN_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions t \
     WHERE t.profile_id = ?1 \
@@ -1276,6 +1274,7 @@ mod tests {
                ('affected','ws','A','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
                ('typed','ws','T','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
                ('raw','ws','R','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+               ('nonhex','ws','N','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
                ('alone','ws','L','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
                ('excluded','ws','E','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
                ('sale','ws','S','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
@@ -1284,7 +1283,9 @@ mod tests {
         );
         // (profile, platform row raw_json, its external_id_kind, its kind,
         // excluded, whether the profile also has an own wallet row and
-        // whether its backend observed it)
+        // whether its backend observed it). A row naming a txid, typed
+        // without a usable id or a 64-character `txId` that is no hex, is
+        // left out: custody never matches it by amount (`names_txid`).
         for (profile, raw, kind, row_kind, excluded, own, observed) in [
             (
                 "affected",
@@ -1301,6 +1302,15 @@ mod tests {
                 &*format!("{{\"txid\":\"{txid}\"}}"),
                 "",
                 "",
+                0,
+                true,
+                true,
+            ),
+            (
+                "nonhex",
+                &*format!("{{\"txId\":\"{}\"}}", "z".repeat(64)),
+                "",
+                "deposit",
                 0,
                 true,
                 true,
@@ -1348,6 +1358,7 @@ mod tests {
                 ("affected".to_owned(), None, 1),
                 kept("alone"),
                 kept("excluded"),
+                kept("nonhex"),
                 kept("raw"),
                 kept("sale"),
                 kept("typed"),
