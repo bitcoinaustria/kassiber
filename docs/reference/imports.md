@@ -2221,7 +2221,9 @@ opposite fee, as rotki reads Kraken's ledger. Both rows of such an exact pair
 are read and checked like any movement (asset, exact units, time: one that
 fails refuses the sync), then stored excluded from accounting, each naming
 the other in `raw_json._kassiber_reversed_by` and tagged
-`exchange-funding-reversed`; `next_step` names both ledger ids. A row an
+`exchange-funding-reversed`; `next_step` names both ledger ids. The marker
+is reserved to this sync: every file import strips its own, so no file can
+exclude a row this way. A row an
 earlier sync stored and booked before Kraken reversed it learns the marker
 on the next sync and is excluded and tagged the same way, which invalidates
 the book's journals; one a custody review already anchors keeps its
