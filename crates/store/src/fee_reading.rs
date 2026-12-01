@@ -216,8 +216,16 @@ pub fn classify(row: &Row<'_>) -> Reading {
         if let Some(value) = raw.get("amount_includes_fee") {
             return match flag_text(value) {
                 Some(flag) if flag == row.includes_fee => Reading::Current,
-                Some(flag) if matches!(value, Value::String(_)) => {
-                    Reading::Repair(Source::Generic, flag)
+                // The only state the old generic reading (`!text.is_empty()`)
+                // explains: a non-empty text that reads false today, stored
+                // as true, by a generic import (or one recorded before import
+                // runs named their format). Any other mismatch holds.
+                Some(false)
+                    if row.includes_fee
+                        && matches!(value, Value::String(text) if !text.is_empty())
+                        && matches!(row.batch_format, None | Some("csv" | "json")) =>
+                {
+                    Reading::Repair(Source::Generic, false)
                 }
                 Some(_) => Reading::Unprovable(
                     Source::Generic,
@@ -771,6 +779,37 @@ mod tests {
             classify(&row(101_000, 999, PHOENIX_OUT)),
             Reading::Unprovable(..)
         ));
+        // Generic flags: only "non-empty text read as true" is the old
+        // reading; any other mismatch, or another importer's row, holds.
+        let generic = |includes_fee: bool, flag: &'static str, format: Option<&'static str>| {
+            classify(&Row {
+                includes_fee,
+                batch_format: format,
+                ..row(1_000, 10, flag)
+            })
+        };
+        let text_false = r#"{"amount_includes_fee": "false"}"#;
+        assert_eq!(
+            generic(true, text_false, Some("csv")),
+            Reading::Repair(Source::Generic, false)
+        );
+        assert_eq!(
+            generic(true, text_false, None),
+            Reading::Repair(Source::Generic, false)
+        );
+        for (includes_fee, flag, format) in [
+            (false, r#"{"amount_includes_fee": "true"}"#, Some("json")),
+            (true, r#"{"amount_includes_fee": ""}"#, Some("csv")),
+            (true, text_false, Some("river_csv")),
+        ] {
+            assert!(
+                matches!(
+                    generic(includes_fee, flag, format),
+                    Reading::Unprovable(Source::Generic, _)
+                ),
+                "{includes_fee} {flag} {format:?}"
+            );
+        }
         // An import run of the format without the record still holds.
         let mut unrecorded = row(1_000, 10, "{}");
         unrecorded.batch_format = Some("ledgerlive_csv");

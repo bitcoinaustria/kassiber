@@ -2362,7 +2362,9 @@ fn insert_settled_records(
     let reset_active = kassiber_setup::book_reset::has_state(conn, profile)?;
     let mut reset_rebound = 0_i64;
     // Stored ID-less rows match by economic identity and occurrence number,
-    // including old positional IDs; matching rewrites no stored row.
+    // including old positional IDs; matching keeps the stored row, except
+    // that a fee-inclusive send the importer stored with the old reading
+    // takes the corrected `amount_includes_fee` flag.
     let identities: Vec<_> = records
         .iter()
         .map(|r| {
