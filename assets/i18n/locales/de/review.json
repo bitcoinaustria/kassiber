@@ -1252,6 +1252,7 @@
         "channel": "Lightning-Kanal",
         "exchange": "Börsen-Txid",
         "exchangeAmountTime": "Börse: Betrag und Zeit",
+        "exchangeLightning": "Börse: Lightning-Hash",
         "bark": "Bark-Txid",
         "chain": "Automatisch"
       },

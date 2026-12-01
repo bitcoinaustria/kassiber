@@ -1252,6 +1252,7 @@
         "channel": "Lightning channel",
         "exchange": "Exchange txid",
         "exchangeAmountTime": "Exchange amount and time",
+        "exchangeLightning": "Exchange Lightning hash",
         "bark": "Bark txid",
         "chain": "Automatic"
       },
