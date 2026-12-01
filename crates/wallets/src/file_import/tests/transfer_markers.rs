@@ -48,7 +48,7 @@ fn provider_rows_refuse_a_wallet_of_another_kind() {
         assert_eq!(
             (&*error.code, &*error.message),
             (
-                "validation",
+                "wallet_kind_mismatch",
                 "21bitcoin rows import into a 21bitcoin wallet; '21bitcoin' is a custom wallet"
             )
         );
@@ -158,7 +158,7 @@ fn strike_destinations_mark_address_or_rail() {
 #[test]
 fn river_untagged_movements_and_destinations() {
     let conn = book();
-    let content = format!("{RIVER}2025-01-02 10:00:00,0.001,BTC,,,{MAIN},\n2025-01-03 10:00:00,,,0.002,BTC,,{MAIN}\n2025-01-04 10:00:00,0.003,BTC,,,,\n2025-01-05 10:00:00,0.004,BTC,,,bob@example.com,\n");
+    let content = format!("{RIVER}2025-01-02 10:00:00,0.001,BTC,,,{MAIN},\n2025-01-03 10:00:00,,,0.002,BTC,,{MAIN}\n2025-01-04 10:00:00,0.003,BTC,,,,\n2025-01-05 10:00:00,0.004,BTC,,,bob@example.com,\n2025-01-06 10:00:00,0.005,BTC,0.005,BTC,{MAIN},{MAIN}\n");
     import_kind(&conn, &content, Format::River).unwrap();
     let stored: Vec<(String, i64, String)> = conn
         .prepare("SELECT kind, amount, raw_json FROM transactions ORDER BY amount")
@@ -168,9 +168,16 @@ fn river_untagged_movements_and_destinations() {
         .collect::<Result<_, _>>()
         .unwrap();
     let kinds: Vec<&str> = stored.iter().map(|(kind, _, _)| kind.as_str()).collect();
+    // Both BTC legs on one row are ambiguous: never a movement.
     assert_eq!(
         kinds,
-        ["withdrawal", "deposit", "river_activity", "river_activity"]
+        [
+            "withdrawal",
+            "deposit",
+            "river_activity",
+            "river_activity",
+            "river_activity"
+        ]
     );
     let raw: Vec<Json> = stored
         .iter()
@@ -222,4 +229,55 @@ fn bitcoinde_payout_address_is_kept() {
     assert_eq!(kept[0].0, "withdrawal");
     let raw: Json = serde_json::from_str(&kept[0].1).unwrap();
     assert_eq!(raw[markers::ADDRESS], MAIN);
+}
+
+/// In a book without a network binding only a mainnet address counts: an
+/// untagged River send to a regtest address stays `river_activity` and keeps
+/// no address, so it never becomes an eligible withdrawal.
+#[test]
+fn river_needs_an_address_of_the_books_network() {
+    let send = format!("{RIVER}2025-01-02 10:00:00,0.001,BTC,,,{REGTEST},\n");
+    let conn = book();
+    import_kind(&conn, &send, Format::River).unwrap();
+    let (kind, raw): (String, String) = conn
+        .query_row("SELECT kind, raw_json FROM transactions", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .unwrap();
+    assert_eq!(kind, "river_activity");
+    assert!(!raw.contains(markers::ADDRESS), "{raw}");
+    let conn = book();
+    bind(&conn, "regtest");
+    import_kind(&conn, &send, Format::River).unwrap();
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT count(*) FROM transactions WHERE kind='withdrawal'"
+        ),
+        1
+    );
+}
+
+/// A JSON row dated by an integer (`20250115`) is known only to the day; a
+/// clockless row whose raw value is not an object cannot carry the marker
+/// and is refused rather than read as an exact instant.
+#[test]
+fn json_day_only_shapes_are_marked_or_refused() {
+    let conn = book();
+    conn.execute_batch("UPDATE wallets SET kind='bitstamp' WHERE label='Source'")
+        .unwrap();
+    let json_rows =
+        r#"[{"txid":"int","date":20250115,"direction":"inbound","asset":"BTC","amount":"0.001"}]"#;
+    import_into(&conn, json_rows, Format::Json, "Source").unwrap();
+    assert_eq!(raws(&conn)["int"][TIME_PRECISION], "day");
+    let opaque = r#"[{"txid":"opaque","date":"2025-01-16","direction":"inbound","asset":"BTC","amount":"0.002","raw_json":[1,2]}]"#;
+    let error = import_into(&conn, opaque, Format::Json, "Source").unwrap_err();
+    assert!(error.message.contains("date without a time"), "{error:?}");
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT count(*) FROM transactions WHERE external_id='opaque'"
+        ),
+        0
+    );
 }

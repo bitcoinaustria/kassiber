@@ -863,6 +863,48 @@ fn exchange_reads_need_the_callers_consent_and_an_open_gate() {
     assert!(fake.seen.lock().unwrap().is_empty());
 }
 
+/// A sync never reads into a wallet of another kind: not one named with
+/// `--wallet`, not one that only carries the exchange's label. Refused
+/// before any request, and no rows are stored.
+#[test]
+fn a_wallet_of_another_kind_is_refused_before_any_request() {
+    let fake = serve("kraken", |_, _, target| kraken_page(0, target));
+    let custom = |label: &'static str| {
+        move |conn: &Connection| {
+            conn.execute(
+                "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('other','ws','p',?,'custom','{}','2025-01-01')",
+                [label],
+            )
+            .unwrap();
+        }
+    };
+    for (label, wallet) in [("Mine", "Mine"), ("Kraken", "")] {
+        let run = loopback::run_prepared(
+            &backend("kraken", &fake.url),
+            "kraken",
+            wallet,
+            true,
+            online(),
+            &custom(label),
+        );
+        let error = run.result.unwrap_err();
+        assert_eq!(error.code, "wallet_kind_mismatch", "{error:?}");
+        assert_eq!(
+            error.message,
+            format!("Kraken rows import into a kraken wallet; '{label}' is a custom wallet")
+        );
+        assert!(fake.seen.lock().unwrap().is_empty());
+        assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 0);
+        assert_eq!(
+            count(
+                &run.conn,
+                "SELECT count(*) FROM wallets WHERE kind='kraken'"
+            ),
+            0
+        );
+    }
+}
+
 #[test]
 fn going_offline_after_the_reads_publishes_nothing() {
     use kassiber_store::rusqlite::functions::FunctionFlags;

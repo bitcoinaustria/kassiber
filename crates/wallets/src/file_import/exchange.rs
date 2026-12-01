@@ -165,6 +165,10 @@ pub(super) fn mode(value: Option<&str>) -> Result<&'static str, AppError> {
 /// the rows would land there and never link to the owner's own wallets.
 /// The kind is never changed and nothing is moved: the user picks or
 /// creates the provider's wallet (docs/reference/imports.md#provider-wallet-kind).
+/// The error code of [`require_kind`]'s refusal; the desktop maps it to
+/// its own copy, and a refused sync records no outcome on that wallet.
+pub const WALLET_KIND_MISMATCH: &str = "wallet_kind_mismatch";
+
 pub(super) fn require_kind(
     conn: &Connection,
     wallet: &crate::Wallet,
@@ -180,7 +184,7 @@ pub(super) fn require_kind(
         return Ok(());
     }
     Err(AppError::new(
-        "validation",
+        WALLET_KIND_MISMATCH,
         format!(
             "{provider} rows import into a {kind} wallet; '{}' is a {actual} wallet",
             wallet.label

@@ -1632,7 +1632,7 @@ fn bull_default_wallet_admission_precedes_entropy_and_commits_before_file_read()
         timestamp: "2025-01-01T00:00:00Z".into(),
     };
     let error = execute(&conn, request(), Some(&identity)).unwrap_err();
-    assert_eq!(error.code, "validation");
+    assert_eq!(error.code, "wallet_kind_mismatch");
     assert!(
         error.message.ends_with("'bull bitcoin' is a custom wallet"),
         "{error:?}"
@@ -2096,7 +2096,7 @@ fn coinfinity_default_wallet_admission_precedes_entropy_and_commits_before_file_
         timestamp: "2025-01-01T00:00:00Z".into(),
     };
     let error = execute(&conn, request(), Some(&identity)).unwrap_err();
-    assert_eq!(error.code, "validation");
+    assert_eq!(error.code, "wallet_kind_mismatch");
     assert!(
         error.message.ends_with("'coinfinity' is a custom wallet"),
         "{error:?}"

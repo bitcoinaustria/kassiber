@@ -14,6 +14,7 @@ pub(crate) mod csv;
 pub mod document;
 pub mod document_chat;
 mod exchange;
+pub use exchange::WALLET_KIND_MISMATCH;
 pub mod exchange_api;
 mod generic_json;
 pub mod ledger;
@@ -1922,9 +1923,6 @@ fn run(
     ) {
         changed::number_occurrences(&mut records);
     }
-    if let Some(wallet) = &wallet {
-        markers::apply(conn, &request.profile_id, &wallet.id, &rows, &mut records)?;
-    }
     // A format without its own asset tally stores the asset each row names.
     if let (None, Some(wallet)) = (&tally, &wallet) {
         let scope = assets::Scope::of_wallet(conn, &wallet.id)?;
@@ -1943,6 +1941,11 @@ fn run(
             kassiber_store::WriteLock::begin(conn, "wallet_file_import").map_err(database_error)?
         }
     };
+    // Under the lock: the book's network the addresses are checked against
+    // cannot change before the rows are stored.
+    if let Some(wallet) = &wallet {
+        markers::apply(&lock, &request.profile_id, &wallet.id, &rows, &mut records)?;
+    }
     let mut selected = vec![];
     let result = if mode == Some("relevant") {
         exchange::enrich(conn, &request, &rows)
