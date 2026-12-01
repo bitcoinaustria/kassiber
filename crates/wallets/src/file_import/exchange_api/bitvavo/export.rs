@@ -69,7 +69,8 @@ pub(super) fn load(file: &str, mapper: &mut Mapper) -> Result<(), AppError> {
         }
         events.extend(event(&columns)?);
     }
-    shared::map(events, "bitvavo_csv", shared::FeeReading::AfterFee, mapper)
+    let mapped = shared::map(events, "bitvavo_csv", shared::FeeReading::AfterFee, mapper)?;
+    shared::push(mapper, mapped)
 }
 
 /// One CSV row as a shared transaction, `None` for a row that has not (or

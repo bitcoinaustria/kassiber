@@ -182,10 +182,12 @@ pub fn execute_recording(
         records,
         tally,
         skipped,
+        voided,
     } = mapper.finish();
     if client.http.echoed() {
         return Err(echo_refusal(label));
     }
+    guard_voided(conn, exchange, &wallet.id, &voided)?;
     let fetched = records.len();
     let (rows, normalized) = normalized_rows(records)?;
     // The history the user answered the asset question for, or nothing.
@@ -465,6 +467,60 @@ fn guard_file_rows(conn: &Connection, exchange: &Descriptor, wallet: &str) -> Re
         "Import the {} export into its own wallet; use either the export or the API sync for one account, not both.",
         exchange.provider
     )))
+}
+
+/// Refuses a sync while the wallet still counts a row an earlier sync stored
+/// for a transaction the provider has since cancelled (a Bitvavo withdrawal
+/// and its `withdrawal_cancelled` credit): the sync books neither, so the
+/// stored withdrawal would stay a payment, or an automatic transfer link. The
+/// user excludes it; Kassiber never rewrites a stored row.
+fn guard_voided(
+    conn: &Connection,
+    exchange: &Descriptor,
+    wallet: &str,
+    voided: &[PyStr],
+) -> Result<(), AppError> {
+    let find = "SELECT id FROM transactions WHERE wallet_id=?1 AND external_id=?2 AND coalesce(excluded,0)=0";
+    let mut held = vec![];
+    for external_id in voided {
+        let external = lossy(external_id);
+        let found: Option<String> = conn
+            .query_row(
+                find,
+                kassiber_store::rusqlite::params![wallet, external],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(database_error)?;
+        if let Some(id) = found {
+            held.push((id, external));
+        }
+    }
+    let Some((id, external)) = held.first() else {
+        return Ok(());
+    };
+    let shown: String = external.chars().take(80).collect();
+    Err(AppError::new(
+        "validation",
+        format!(
+            "{} cancelled transaction '{shown}', which this wallet already stores from an earlier sync",
+            exchange.provider
+        ),
+    )
+    .with_hint(format!(
+        "Exclude it from accounting (kassiber metadata records excluded set --transaction {id} --reason \"cancelled by {}\"), then sync again.",
+        exchange.provider
+    ))
+    .with_details(dict([(
+        "transactions",
+        Py::List(
+            held.iter()
+                .map(|(id, external)| {
+                    dict([("transaction_id", s(id.as_str())), ("external_id", s(external.as_str()))])
+                })
+                .collect(),
+        ),
+    )])))
 }
 
 /// Refuses an API sync into a wallet that holds an exchange file export's

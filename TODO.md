@@ -794,8 +794,17 @@ projections stay Python. Progress and remaining work for this slice:
   `sentAmount` excludes the fee and how trades state their quote amount
   (ambiguous API trades import unpriced until then);
   bundle the official SVG mark from the press kit; map further BTC types
-  (`rebate`, `distribution`, `withdrawal_cancelled`) once a real export pins
-  them (they refuse the import until then).
+  (`rebate`, `distribution`, `transfer`) once a real export pins them (they
+  refuse the import until then); confirm with a real account that a
+  `withdrawal_cancelled` credit returns the whole debit, that a deposit's
+  `feesAmount` is the sender's network fee, and how the funding histories'
+  `amount` and `timestamp` relate to the ledger row (the txid correlation
+  accepts either amount reading within a day).
+- [ ] Bitvavo rows with a funding-history txid carry a chain scope, which
+  takes them out of the amount-and-time links; add `bitvavo` to the exact
+  txid rule's wallet kinds (`custody/src/interpretation/exchange.rs`) so
+  they link by txid. Rows an earlier sync stored keep their evidence
+  without the txid or address.
 - [x] Add the Rust-only, read-only Bitfinex API sync (`wallets sync-bitfinex`,
   write-permission refusal, signed paged reads, the exchange and funding wallets' BTC as
   `reported_balance`) and Reports CSV/zip import (`wallets import-bitfinex`)
@@ -809,9 +818,10 @@ projections stay Python. Progress and remaining work for this slice:
 - [ ] Bitfinex follow-ups: confirm the ledger description grammars and that a
   withdrawal's `AMOUNT` excludes its fee against a real export (until then
   withdrawals older than the ledger keep the movement's fee, tagged);
-  equal partial fills within 60 s and equal withdrawal fees close together
-  refuse as ambiguous; a later import does not add a txid to a stored
-  movement; read Lightning (`LNX`) movements; no `same-second-order-uncertain`
+  equal partial fills within 60 s refuse as ambiguous; a later import does
+  not add a txid to a stored movement; confirm how a free internal payment
+  to another Bitfinex user's deposit address appears in movements (rail,
+  `TRANSACTION_ID`) and mark it off chain; no `same-second-order-uncertain`
   tagging yet; other crypto assets (a `crypto` asset scope is refused: the
   sync reads only the BTC ledger and movements, and the ledger cross-checks
   are BTC-only; both sources name what they leave out in `assets.next_step`).

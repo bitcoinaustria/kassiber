@@ -2297,9 +2297,16 @@ or a Convert with BTC is refused naming the scope command; in `crypto` scope
 every crypto asset is kept, crypto-quoted trades and Converts as paired
 `swap` legs. Buys and sells for fiat get exact `exchange_execution` pricing;
 deposits, withdrawals, staking and affiliate rewards import unpriced;
-fiat-only transactions are skipped. Margin, loan and any type Kassiber does
+fiat-only transactions are skipped. A withdrawal and its
+`withdrawal_cancelled` credit book nothing (a kept fee books alone), and
+transfers between Bitvavo accounts or from LiteBit import marked off chain
+(`normalized_network` `internal`). Margin, loan and any type Kassiber does
 not map refuse the whole import by name. The sync reports the BTC spot
-balance as `reported_balance`.
+balance as `reported_balance`; when the history has a BTC deposit or
+withdrawal it then reads the BTC deposit and withdrawal histories, in the
+same consented sync, for the chain txid (and payout address) of each
+uniquely correlated row. A payout's address travels as `_kassiber_address`
+from either source.
 [Bitvavo](bitvavo.md) records the key setup, API, CSV layout, mapping and
 every refusal.
 
