@@ -91,6 +91,7 @@ impl Gate {
                         "provider_hold_quarantines",
                         "excluded_txids",
                         "bark_sync_provenance",
+                        "payment_hash_provenance",
                         "gap_reviews",
                         "pair_dismissals",
                         "gap_worklist",

@@ -5655,9 +5655,18 @@
     "find": "        \"importer\" => only(&IMPORTER_FORMATS),\n",
     "replace": "        \"importer\" => true,\n",
     "expect_failing": [
-      "a_generic_file_claiming_importer_is_self_reported",
       "inexact_or_self_reported_hashes_stay_a_disposal"
     ],
-    "rule": "An importer hash counts as an adapter's only from that importer's own file format, never from a generic file's label."
+    "rule": "An importer hash counts as an adapter's only from that importer's own file format; a row stored with the label from a generic import (an earlier build) stays self-reported."
+  },
+  {
+    "id": "exchange-lightning-own-hash-sources",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "    own_hash_sources(request.format, &mut records);\n",
+    "replace": "",
+    "expect_failing": [
+      "a_hash_a_generic_file_fills_onto_an_adapter_row_stays_self_reported"
+    ],
+    "rule": "A generic file's adapter hash label is stored as its own report, so filling it onto an adapter's row never lends it authority."
   }
 ]

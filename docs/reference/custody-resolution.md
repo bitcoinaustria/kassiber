@@ -358,7 +358,13 @@ adapter stamps (which file imports strip). Every other hash, including a
 generic file claiming `importer` or `btcpay`, rows imported before import
 batches were recorded, and Kraken or Binance rows (whose importers write no
 hash today), counts as self-reported: on one side only, so two such rows
-never link.
+never link. A file import of any other format stores an `importer`,
+`btcpay` or `btcpay_bark` label as `generic_ledger`, so a hash a generic
+file fills onto an existing adapter row (one it matches by id, direction,
+asset and amount) stays the file's own report. A hash a generic import of
+an earlier build already filled onto an adapter row, or a `btcpay` row a
+pre-batch file import wrote into a BTCPay-synced wallet, keeps the label
+it was stored with.
 
 The decision is `internal_verified` with the reason `exchange_lightning_hash`
 (pair id `exchange-lightning:<platform row>:<wallet row>`; no pair id,

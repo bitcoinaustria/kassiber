@@ -106,7 +106,7 @@ macro_rules! book {
     (@required excluded_txids, $value:ident) => { $value.unwrap_or_else(Unported::empty) };
     // Present only while the book holds synced BTCPay Bark on-chain sends.
     (@required bark_sync_provenance, $value:ident) => { $value.unwrap_or_else(Unported::empty) };
-    // Present only while a row naming a payment hash came from a file import.
+    // Present only while a hashed row has a file import or BTCPay sync record.
     (@required payment_hash_provenance, $value:ident) => { $value.unwrap_or_else(Unported::empty) };
     (@required $field:ident, $value:ident) => { $value.ok_or_else(|| serde::de::Error::missing_field(stringify!($field)))? };
 }

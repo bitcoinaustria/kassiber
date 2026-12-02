@@ -465,6 +465,36 @@ fn msat(d: &Decimal) -> Result<i64, AppError> {
 fn sql(value: Option<String>) -> Sql {
     value.map_or(Sql::Null, Sql::Text)
 }
+/// Hash source labels custody trusts as an adapter's own
+/// (`kassiber_custody` `exchange_lightning::origin`): `importer` from the
+/// Strike, River, Phoenix and Bull Bitcoin wallet importers, `btcpay` and
+/// `btcpay_bark` from the BTCPay sync, which is no file import.
+const ADAPTER_HASH_SOURCES: [&str; 3] = ["importer", "btcpay", "btcpay_bark"];
+
+/// A file of another format may name any hash source, but only the adapter
+/// that writes a label may store it: elsewhere it is the file's own report
+/// (`generic_ledger`). A row this import merges into keeps the label the
+/// import stored, so a hash a generic file fills onto an adapter's row never
+/// reads as the adapter's.
+fn own_hash_sources(format: Format, records: &mut [Record]) {
+    let importer = matches!(
+        format,
+        Format::Strike | Format::River | Format::Phoenix | Format::BullWallet
+    );
+    for record in records {
+        let label = kassiber_pytext::lower(kassiber_pytext::strip(&string(
+            &record.fields,
+            "payment_hash_source",
+        )));
+        if ADAPTER_HASH_SOURCES.contains(&label.as_str()) && !(importer && label == "importer") {
+            record.fields.insert(
+                "payment_hash_source".into(),
+                Sql::Text("generic_ledger".into()),
+            );
+        }
+    }
+}
+
 fn string(fields: &Fields, key: &str) -> String {
     match fields.get(key) {
         Some(Sql::Text(v)) => v.clone(),
@@ -1918,6 +1948,7 @@ fn run(
     } else {
         rows.iter().map(normalize).collect::<Result<Vec<_>, _>>()?
     };
+    own_hash_sources(request.format, &mut records);
     // Identical ID-less rows of a generic file stay separate rows.
     if matches!(
         request.format,

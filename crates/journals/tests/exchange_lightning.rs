@@ -667,6 +667,132 @@ fn a_generic_file_claiming_importer_is_self_reported() {
     assert_eq!(hash_links(&conn), 1);
 }
 
+/// A generic file that matches an adapter's row (same id, direction, asset
+/// and amount) may fill the hash it lacked, but the label it gives that hash
+/// is stored as the file's own report: neither a Strike CSV row nor a
+/// BTCPay-synced row lends it adapter authority, so with a generic
+/// counterpart nothing links.
+#[test]
+fn a_hash_a_generic_file_fills_onto_an_adapter_row_stays_self_reported() {
+    let scratch = Scratch::new("lightning-fill");
+    let generic = |conn: &Connection, wallet: &str, name: &str, record: serde_json::Value| {
+        let path = scratch.path().join(name);
+        std::fs::write(&path, json!([record]).to_string()).unwrap();
+        file_import(
+            conn,
+            wallet,
+            &path,
+            kassiber_wallets::file_import::Format::Json,
+        );
+    };
+    let row = |id: &str, at: &str, direction: &str, kind: &str, source: &str| {
+        json!({
+            "id": id, "occurred_at": at, "confirmed_at": at, "direction": direction,
+            "asset": "BTC", "amount": "0.005", "fee": "0", "kind": kind,
+            "fiat_currency": "EUR", "fiat_rate": "50000",
+            "payment_hash": HASH, "payment_hash_source": source, "raw_json": {},
+        })
+    };
+    let hash_links = |conn: &Connection| -> i64 {
+        conn.query_row(
+            "SELECT COUNT(*) FROM journal_custody_decisions WHERE reason = 'exchange_lightning_hash'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    let filled = |conn: &Connection, id: &str| -> (String, String) {
+        conn.query_row(
+            "SELECT payment_hash, payment_hash_source FROM transactions WHERE id = ?",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
+    };
+    // A Strike CSV withdrawal without a hash; a generic file fills it with
+    // `importer`, and a generic receipt in Phoenix names the same hash.
+    let conn = book();
+    insert_tx(
+        &conn,
+        "w1",
+        "w-x",
+        "strike:w1",
+        false,
+        PAID,
+        "outbound",
+        BTC / 200,
+        0,
+        "withdrawal",
+        r#"{"_strike_lightning": true}"#,
+    );
+    imported(&conn, "w1", "strike_csv");
+    generic(
+        &conn,
+        "Strike",
+        "fill.json",
+        row("strike:w1", PAID, "outbound", "withdrawal", "importer"),
+    );
+    assert_eq!(
+        filled(&conn, "w1"),
+        (HASH.to_owned(), "generic_ledger".to_owned())
+    );
+    generic(
+        &conn,
+        "Phoenix",
+        "in.json",
+        row(
+            "phoenix:in",
+            SETTLED,
+            "inbound",
+            "lightning_received",
+            "importer",
+        ),
+    );
+    run_journals(&conn);
+    assert_eq!(hash_links(&conn), 0);
+    // A BTCPay-synced payment without a hash; a generic file fills it with
+    // `btcpay`, and a generic Strike withdrawal names the same hash.
+    let conn = book();
+    insert_wallet(
+        &conn,
+        "w-pay",
+        "Shop",
+        "custom",
+        json!({"sync_source": "btcpay"}),
+    );
+    insert_tx(
+        &conn,
+        "pay-in",
+        "w-pay",
+        "btcpay:shop:pay",
+        false,
+        SETTLED,
+        "inbound",
+        BTC / 200,
+        0,
+        "deposit",
+        "{}",
+    );
+    generic(
+        &conn,
+        "Shop",
+        "fill.json",
+        row("btcpay:shop:pay", SETTLED, "inbound", "deposit", "btcpay"),
+    );
+    assert_eq!(
+        filled(&conn, "pay-in"),
+        (HASH.to_owned(), "generic_ledger".to_owned())
+    );
+    generic(
+        &conn,
+        "Strike",
+        "out.json",
+        row("strike:out", PAID, "outbound", "withdrawal", "importer"),
+    );
+    run_journals(&conn);
+    assert_eq!(hash_links(&conn), 0);
+}
+
 fn file_import(
     conn: &Connection,
     wallet: &str,
