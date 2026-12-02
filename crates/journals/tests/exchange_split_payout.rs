@@ -269,12 +269,17 @@ fn seed_payout_paying(
                 "transactionFee": "0.0001", "transferType": 0, "id": "w1",
                 "txId": TXID_PAYOUT}),
         ),
+        // Coinbase's own send type (any other is off its chain rail), one
+        // Coinbase completed: an unsettled one is held for repair.
+        "coinbase" => (
+            TXID_PAYOUT.to_owned(),
+            true,
+            json!({"type": "send", "status": "completed", "txid": TXID_PAYOUT}),
+        ),
         _ => (
             TXID_PAYOUT.to_owned(),
             true,
-            // Coinbase's own send type; any other is off its chain rail.
-            json!({"type": if kind == "coinbase" { "send" } else { "withdrawal" },
-                "txid": TXID_PAYOUT}),
+            json!({"type": "withdrawal", "txid": TXID_PAYOUT}),
         ),
     };
     for (key, value) in extra.as_object().into_iter().flatten() {
