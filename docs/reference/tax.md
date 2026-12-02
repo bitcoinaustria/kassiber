@@ -316,8 +316,9 @@ Cross-wallet self-transfers are auto-detected when both legs share the same
 typed physical `(chain, network, txid, asset identity)` and principal. A
 64-hex provider/order id is not a txid merely because it has the same shape;
 the transaction graph or an explicit txid-named import field must establish
-that type. Deterministic booked moves are kept out of review. A Strike,
-River, Bitfinex, Bitcoin.de, Kraken or Binance withdrawal that names the txid of owned
+that type. Deterministic booked moves are kept out of review. A custodial
+platform's movement row (any platform the amount-and-time rule knows; never a
+trade or an off-chain row) that names the txid of owned
 wallets' receipts, for exactly their owned outputs (also split across
 several wallets), a deposit to one of them credited with everything an owned
 wallet's send moved out of the book, and a BTCPay Bark on-chain send
@@ -325,6 +326,45 @@ wallet's send moved out of the book, and a BTCPay Bark on-chain send
 output, book the same way with the `exchange_txid_exact` or
 `bark_txid_exact` evidence ([exchange withdrawals](custody-resolution.md#exchange-withdrawals-that-name-their-txid),
 [deposits](custody-resolution.md#exchange-deposits)).
+A platform row that names no txid books as a transfer only when exactly one
+candidate matches it within 2 hours before to 72 hours after (the whole UTC
+day for a row known only to the day), and no candidate fits another platform
+row (`exchange_amount_time_unique`). A candidate is one owned observed row of
+exactly its amount; for a fee-inclusive withdrawal also one short of it by
+at most the lower of 1 % of it and 100,000 sat, the difference booking as
+its fee; for a withdrawal also one transaction's receipts in two or more
+owned wallets adding up to it exactly, which book together (dismissing any
+one leg removes the whole candidate). Several
+candidates hold the row as `exchange_transfer_ambiguous`, and each candidate
+as a dependent hold, until the owner picks one, and none leaves the presumed
+disposal ([exchange movements without a txid](custody-resolution.md#exchange-movements-without-a-txid)).
+Either rule refuses a counterpart whose outputs contradict the address the
+platform row names. Without a txid the row then stays a presumed disposal;
+with one it keeps the report-blocking authority-conflict hold, unless a
+foreign output of that transaction pays the named address exactly the
+row's amount, which makes it a plain presumed disposal.
+Without an observed counterpart, a platform row also books as a transfer
+with the `exchange_recorded_counterpart` evidence when its counterpart is
+a record of the owner's (2026-12-01): an own wallet's file-imported row that
+names a valid txid, or another platform wallet's movement row. Both name the
+same txid and the exact principal, or the platform row names none and that
+record is its only exact amount-and-time candidate, as above; several hold
+the row, and a file row without a txid never counts
+([recorded counterparts](custody-resolution.md#recorded-counterparts)).
+A Coinbase deposit or withdrawal an earlier build stored though Coinbase had
+not completed it, or as a send with its network fee inside its amount, is
+held as `coinbase_movement_repair_required`: a re-sync that reads it
+completed clears a status hold (unless a custody review anchors the row),
+and only the owner's exclusion clears a gross-fee hold or a movement
+Coinbase never completed ([Coinbase](../exchanges/coinbase.md#custody-scope)).
+A platform's Lightning payout or deposit and one of the owner's Lightning
+wallet rows (LND, Core Lightning, Phoenix, NWC, BTCPay Lightning ledger,
+Bark) naming the same settled payment hash book as a transfer at carrying
+value when the recipient's principal equals the payer's exactly, the
+hash names no other row, and at least one side's hash comes from one of
+Kassiber's own adapters rather than a generic file (`exchange_lightning_hash`); the payer's fee stays
+the payer's fee, a hash naming more rows holds them, and a principal that
+differs leaves the presumed disposal ([exchange Lightning payments](custody-resolution.md#exchange-lightning-payments)).
 When the ownership graph proves a move but the journal declines to guess a
 destination or split, `transfers suggest` surfaces an `ownership_graph` card
 in the transfer tab instead of leaving the proof quarantine-only. It is exact

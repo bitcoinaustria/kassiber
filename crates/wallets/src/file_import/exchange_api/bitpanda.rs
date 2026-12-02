@@ -44,6 +44,7 @@ pub(super) static EXCHANGE: Descriptor = Descriptor {
     after_insert: None,
     before_insert: None,
     after_sync: None,
+    stored_ids: None,
 };
 /// What [`reported`] sums: each BTC wallet's balance after its latest BTC
 /// transaction.

@@ -126,7 +126,13 @@ pub fn key_guide(kind: &str) -> KeyGuide {
         },
         _ => KeyGuide {
             key_page_url: "https://pro.kraken.com/app/settings/api",
-            grant: &["Query closed orders & trades", "Query ledger entries"],
+            // "Query funds" reads the deposit and withdrawal status that
+            // gives a BTC movement its on-chain txid or Lightning rail.
+            grant: &[
+                "Query closed orders & trades",
+                "Query ledger entries",
+                "Query funds",
+            ],
             deny: &[
                 "Deposit funds",
                 "Withdraw funds",
@@ -242,6 +248,7 @@ pub fn error_kind(code: Option<&str>) -> &'static str {
         "network_error" | "network_proxy_required" | "network_proxy_unsupported" => "network",
         "app_error" => "http",
         "conflict" => "conflict",
+        "wallet_kind_mismatch" => "walletKind",
         // A daemon without these kinds: an older build.
         "daemon_unavailable" | "unsupported_kind" | "kind_not_allowed" | "not_implemented" => {
             "needsRust"
@@ -355,7 +362,11 @@ mod tests {
         let k = key_guide("kraken");
         assert_eq!(
             k.grant,
-            &["Query closed orders & trades", "Query ledger entries"]
+            &[
+                "Query closed orders & trades",
+                "Query ledger entries",
+                "Query funds"
+            ]
         );
         assert!(k.deny.contains(&"Withdraw funds"));
         assert_eq!(
@@ -407,6 +418,7 @@ mod tests {
         assert_eq!(error_kind(Some("network_egress_disabled")), "offline");
         assert_eq!(error_kind(Some("unsupported_kind")), "needsRust");
         assert_eq!(error_kind(Some("network_proxy_required")), "network");
+        assert_eq!(error_kind(Some("wallet_kind_mismatch")), "walletKind");
         assert_eq!(error_kind(None), "unknown");
         let info = ErrorInfo::from_reply(
             &json!({"code": "validation", "message": "refused", "hint": "", "details": {"permissions": ["enableWithdrawals", 3]}}),

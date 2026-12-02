@@ -134,9 +134,23 @@ fn reason(reason: &str) -> Info {
         | "at_swap_price_required"
         | "price_currency_mismatch" => info("missing_price", &["set_price"]),
         "split_payout_requires_review" => info("needs_decision", &["pair_transfer"]),
+        // A platform row without a txid that several owned rows match by
+        // amount and time; pairing (or dismissing) the right one resolves it.
+        "exchange_transfer_ambiguous" => info("needs_decision", &["pair_transfer"]),
+        // A platform row whose payment hash more than one other row names;
+        // pairing (or dismissing) the right one resolves it.
+        "exchange_lightning_hash_ambiguous" => info("needs_decision", &["pair_transfer"]),
+        // A Coinbase movement an earlier build stored unsettled or with its
+        // network fee inside the amount: a re-sync corrects it, or the
+        // owner excludes it.
+        "coinbase_movement_repair_required" => info("needs_decision", &["sync_wallet"]),
         // A Bisq trade the importer could not shape; a custody review of
         // each named transaction resolves it.
         "bisq_trade_review_required" => info("needs_decision", &["pair_transfer"]),
+        // A send stored with an outdated reading of its fee that the upgrade
+        // could not repair; importing its export again (or excluding it)
+        // resolves it.
+        "fee_reading_needs_reimport" => info("needs_decision", &["import_history"]),
         "insufficient_lots" => info(
             "missing_acquisition_history",
             &["import_history", "connect_wallet"],
@@ -761,6 +775,14 @@ fn evidence(
         for key in ["trade_id", "trade_status", "hold_reason", "txid"] {
             if let Some(value) = field(detail, key).filter(|v| py_truthy(v)) {
                 put(&format!("bisq_{key}"), s(py_str(value).as_str()));
+            }
+        }
+    }
+    if py_str(&py(row.get("reason"))) == "fee_reading_needs_reimport" {
+        // Which importer's reading and why it could not be repaired.
+        for key in ["source", "hold_reason"] {
+            if let Some(value) = field(detail, key).filter(|v| py_truthy(v)) {
+                put(&format!("fee_reading_{key}"), s(py_str(value).as_str()));
             }
         }
     }

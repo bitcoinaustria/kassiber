@@ -18,10 +18,18 @@ separate reconciliation evidence.
 
 - API fiat-payment BTC buys: exact `exchange_execution` pricing.
 - API BTC deposits/withdrawals (settled statuses only, per direction):
-  wallet movement, no exact execution pricing. An on-chain one (rail `BTC`,
-  a 64-hex `txId`, not a transfer between Binance accounts) is scoped to its
-  transaction, so one that is exactly the owner's own outputs books as a
-  transfer ([custody](../reference/custody-resolution.md#exchange-withdrawals-that-name-their-txid)).
+  wallet movement under Binance's own movement id, no exact execution
+  pricing. An on-chain one (rail `BTC` or `SEGWITBTC`, a 64-hex `txId`, not
+  a transfer between Binance accounts) is scoped to its transaction, so one
+  that is exactly the owner's own outputs books as a transfer
+  ([custody](../reference/custody-resolution.md#exchange-withdrawals-that-name-their-txid)).
+  One without a txid links by exact amount and time
+  ([custody](../reference/custody-resolution.md#exchange-movements-without-a-txid)).
+  An on-chain withdrawal names its mainnet destination address. A Lightning
+  one imports as an off-chain movement without its invoice; one naming no
+  rail imports without a chain identity; one on a token network (`BSC`,
+  `ETH`, ...) is left out and counted
+  ([imports](../reference/imports.md#binance-api-and-supplemental-csv)).
 - API BTC dividend/income rows: inbound income/mining, no exact execution
   pricing.
 - API Convert orders between BTC and fiat: a buy or sell priced at the fiat
@@ -31,7 +39,9 @@ separate reconciliation evidence.
 - Transaction History CSV (Orders → Transaction History → Export, all
   statements): Binance's complete ledger, spot trades included; trades per
   second and account, deposits, withdrawals, rewards, and matched moves
-  between Binance wallets, filtered by the wallet's asset scope. Never in the
+  between Binance wallets, filtered by the wallet's asset scope; a BTC
+  deposit or withdrawal's remark marks a fee-included withdrawal or an
+  off-chain rail. Never in the
   same wallet as the API sync or the supplemental CSV, since the export has
   no ids. See
   [imports](../reference/imports.md#binance-transaction-history-csv).

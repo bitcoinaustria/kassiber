@@ -100,6 +100,12 @@ pub enum F {
     /// A scalar of one class here, a nested object there (a swap provider's
     /// `status` text beside an Esplora `status` object).
     Or(&'static F, &'static [(&'static str, F)]),
+    /// An address a platform row names: written as the bundle's script
+    /// reference to its pseudonymized output script (custody's
+    /// `destination::reference`), so the named-address veto decides as on
+    /// the book; a Lightning invoice stays recognizable as one, anything
+    /// else is authored text.
+    Destination,
 }
 
 type Schema = &'static [(&'static str, F)];
@@ -202,7 +208,7 @@ const TX_KINDS: &[&str] = &[
     "exchange_buy",
     "customer_payment",
 ];
-const WALLET_KINDS: &[&str] = &[
+pub const WALLET_KINDS: &[&str] = &[
     "descriptor",
     "xpub",
     "address",
@@ -215,6 +221,10 @@ const WALLET_KINDS: &[&str] = &[
     "bullbitcoin",
     "coinfinity",
     "21bitcoin",
+    "bitcoinde",
+    "bitfinex",
+    "bitstamp",
+    "bitvavo",
     "pocketbitcoin",
     "strike",
     "ledgerlive",
@@ -235,6 +245,12 @@ const WALLET_KINDS: &[&str] = &[
     "lightning",
     "samourai-whirlpool",
     "whirlpool",
+    // The custodial platforms custody's exchange links know
+    // (`kassiber_custody::interpretation::platforms::KINDS`).
+    "bitcoinde",
+    "bitfinex",
+    "bitstamp",
+    "bitvavo",
 ];
 const EXTERNAL_ID_KINDS: &[&str] = &[
     "txid",
@@ -388,6 +404,8 @@ const PAYMENT_HASH_SOURCES: &[&str] = &[
     "generic_ledger",
     "importer",
     "importer_backfill",
+    "btcpay",
+    "btcpay_bark",
 ];
 const ACCOUNT_CODES: &[&str] = &["treasury"];
 const FEE_ATTRIBUTIONS: &[&str] = &[
@@ -571,6 +589,12 @@ const CONFIG: Schema = &[
     ("chain_network", F::Enum(NETWORKS)),
     ("chain_instance_id", F::External),
     ("samourai", F::Obj(SAMOURAI)),
+    // The platform a generic import wallet is bound to, always in its
+    // canonical form (`custody/src/interpretation/platforms.rs`).
+    (
+        kassiber_custody::interpretation::platforms::BINDING,
+        F::Enum(&kassiber_custody::interpretation::platforms::KINDS),
+    ),
 ];
 const SAMOURAI: Schema = &[
     ("role", F::Enum(SAMOURAI_ROLES)),
@@ -580,7 +604,7 @@ const SAMOURAI: Schema = &[
 
 /// The on-chain and Lightning payload fields the graph, confirmation,
 /// network and channel interpreters read from `raw_json`.
-static RAW_FIELDS: [(&str, F); 88] = [
+static RAW_FIELDS: [(&str, F); 100] = [
     ("txid", F::External),
     ("hash", F::External),
     ("tx_hash", F::External),
@@ -590,7 +614,7 @@ static RAW_FIELDS: [(&str, F); 88] = [
     ("sweep_txid", F::External),
     ("outpoint", F::External),
     ("funding_outpoint", F::External),
-    ("address", F::External),
+    ("address", F::Destination),
     ("scriptpubkey", F::External),
     ("script_pubkey", F::External),
     ("scriptpubkey_address", F::External),
@@ -677,14 +701,105 @@ static RAW_FIELDS: [(&str, F); 88] = [
     ("history", F::Obj(ELECTRUM_HISTORY)),
     ("_kassiber_electrum_graph", F::Obj(ELECTRUM_GRAPH)),
     ("custody_native_fee_normalized", F::Bool),
+    // The platform rail markers the amount-and-time links read
+    // (custody/src/interpretation/amount_time.rs `off_chain`): any rail
+    // other than `bitcoin` (a pseudonymous label included) is off chain,
+    // and a Coinbase send to an email address stays inside Coinbase.
+    ("_strike_lightning", F::Bool),
+    (
+        "normalized_network",
+        F::Enum(&["bitcoin", "lightning", "liquid", "internal"]),
+    ),
+    ("to", F::Or(&F::Text, COUNTERPARTY)),
+    ("from", F::Or(&F::Text, COUNTERPARTY)),
+    // The importers' shared fee, time precision and address markers the
+    // hardened links read (amount_time.rs, destination.rs).
+    ("_kassiber_fee_included", F::Bool),
+    ("_kassiber_time_precision", F::Enum(&["day"])),
+    ("_kassiber_address", F::Destination),
+    // River's, Strike's and Bitcoin.de's address columns and River's rail
+    // (custody/src/interpretation/destination.rs, amount_time.rs); River's
+    // importer reads them in any case, the usual spellings are kept here.
+    ("Destination", F::Destination),
+    ("destination", F::Destination),
+    ("Source", F::Destination),
+    ("BTC-Adresse", F::Destination),
+    ("Method", F::Parsed(river_method)),
     ("chain", F::Enum(CHAINS)),
-    ("network", F::Enum(NETWORKS)),
+    // A network name, or Coinbase's settlement object, which custody reads
+    // for its scope, chain transaction and off-chain moves.
+    ("network", F::Or(&NETWORK_NAME, COINBASE_NETWORK)),
     ("asset", F::Enum(ASSETS)),
     ("direction", F::Enum(DIRECTIONS)),
     ("tag", F::Enum(CHANNEL_TAGS)),
     ("part", F::Enum(&["principal", "fee"])),
 ];
 const RAW: Schema = &RAW_FIELDS;
+static NETWORK_NAME: F = F::Enum(NETWORKS);
+/// Coinbase's transaction `network` object, as custody reads it
+/// (custody/src/evidence.rs `coinbase_bitcoin_rail`, `coinbase_internal`,
+/// `coinbase_on_chain`; interpretation/amount_time.rs `coinbase_repair`):
+/// the network's name, Coinbase's settlement status, the chain hash
+/// (pseudonymized like every txid, so it stays the receipt's), and the
+/// stated network fee.
+const COINBASE_NETWORK: Schema = &[
+    ("name", F::Parsed(coinbase_network_name)),
+    ("network_name", F::Parsed(coinbase_network_name)),
+    ("status", F::Parsed(coinbase_network_status)),
+    ("hash", F::External),
+    ("transaction_fee", F::Obj(COINBASE_MONEY)),
+];
+const COINBASE_MONEY: Schema = &[("amount", F::Amount), ("currency", F::Enum(ASSETS))];
+/// A spelling custody reads as one of `values` (stripped, lowercased),
+/// printed again from its constant.
+fn folded(values: &[&str], text: &str) -> Option<String> {
+    let text = text.trim().to_lowercase();
+    values
+        .iter()
+        .find(|value| **value == text)
+        .map(|value| (*value).to_owned())
+}
+fn coinbase_network_name(text: &str) -> Option<String> {
+    folded(&["bitcoin"], text)
+}
+fn coinbase_network_status(text: &str) -> Option<String> {
+    folded(
+        &["off_blockchain", "confirmed", "pending", "unconfirmed"],
+        text,
+    )
+}
+fn coinbase_party(text: &str) -> Option<String> {
+    folded(
+        &[
+            "user",
+            "account",
+            "email",
+            "address",
+            "bitcoin_address",
+            "bitcoin_network",
+        ],
+        text,
+    )
+}
+/// River's `Method`: only whether it names Lightning matters
+/// (`amount_time::off_chain`).
+fn river_method(text: &str) -> Option<String> {
+    Some(if kassiber_pytext::lower(text).contains("lightning") {
+        "Lightning".to_owned()
+    } else {
+        "on-chain".to_owned()
+    })
+}
+
+/// A Coinbase transaction's `to`/`from` party: whether it names an email
+/// address, and its resource kind, keep a move inside Coinbase
+/// (custody/src/evidence.rs `coinbase_internal`); the Bitcoin address a send
+/// paid feeds custody's named-address veto.
+const COUNTERPARTY: Schema = &[
+    ("email", F::Text),
+    ("address", F::Destination),
+    ("resource", F::Parsed(coinbase_party)),
+];
 const ELECTRUM_HISTORY: Schema = &[("height", F::Int)];
 const ELECTRUM_GRAPH: Schema = &[
     ("kind", F::Enum(&["bitcoin_electrum"])),
@@ -1128,6 +1243,23 @@ const OWNED_MATCH: Schema = &[
     ("branch_label", F::Text),
 ];
 
+/// The payment hash provenance custody reads: the file import formats
+/// (`kassiber_wallets::file_import::Format`) and the BTCPay sync. Any other
+/// format reads as a generic import, so it projects as a label.
+const HASH_PROVENANCE_SOURCES: &[&str] = &[
+    "bullbitcoin_wallet_csv",
+    "phoenix_csv",
+    "river_csv",
+    "strike_csv",
+    "btcpay_sync",
+    "generic_ledger",
+    "csv",
+    "json",
+];
+const PAYMENT_HASH_PROVENANCE: Schema = &[
+    ("transaction_id", F::Row),
+    ("source", F::Enum(HASH_PROVENANCE_SOURCES)),
+];
 const BARK_SYNC_PROVENANCE: Schema = &[
     ("transaction_id", F::Row),
     ("observed_hash", F::Digest),
@@ -1148,6 +1280,7 @@ pub const SECTIONS: &[(&str, Schema)] = &[
     ("loan_legs", LOAN_LEG),
     ("evidence_snapshots", EVIDENCE_SNAPSHOT),
     ("bark_sync_provenance", BARK_SYNC_PROVENANCE),
+    ("payment_hash_provenance", PAYMENT_HASH_PROVENANCE),
     ("migration_issues", MIGRATION_ISSUE),
     ("import_duplicate_quarantines", QUARANTINE),
     ("reset_hold_quarantines", QUARANTINE),
@@ -1228,6 +1361,12 @@ pub const ENGINE_CONSTANTS: &[(&str, &[&str], &[&str], &str)] = &[
         "custody/src/interpretation/recorded.rs"),
     ("transactions", &["payment_hash_source"], &["chain_script_unique_outpoint", "chain_script", "boltz", "boltz-regtest", "bullbitcoin", "generic_ledger", "importer", "importer_backfill"],
         "custody/src/interpretation/matcher.rs"),
+    ("transactions", &["payment_hash_source"], &["importer", "btcpay", "btcpay_bark"],
+        "custody/src/interpretation/exchange_lightning.rs"),
+    ("payment_hash_provenance", &["source"], &["bullbitcoin_wallet_csv", "phoenix_csv", "river_csv", "strike_csv", "btcpay_sync"],
+        "custody/src/interpretation/exchange_lightning.rs"),
+    ("transactions", &["wallet_kind"], &["21bitcoin", "binance", "bitcoinde", "bitfinex", "bitpanda", "bitstamp", "bitvavo", "bullbitcoin", "coinbase", "coinfinity", "kraken", "pocketbitcoin", "river", "strike"],
+        "custody/src/interpretation/platforms.rs"),
     ("transactions", &["kind"], &["lnd_invoice", "lnd_pay", "cln_invoice", "cln_pay", "ln_invoice", "ln_pay"],
         "custody/src/interpretation/recorded.rs"),
     ("transactions", &["kind"], &["samourai_deposit", "samourai_tx0", "samourai_premix", "samourai_postmix", "samourai_badbank", "whirlpool_tx0", "whirlpool_mix", "premix", "postmix", "badbank", "coinjoin"],
@@ -1622,6 +1761,16 @@ impl<'a> Projection<'a> {
         }
         match class {
             F::Row | F::External | F::Digest => self.id(text),
+            F::Destination => {
+                use kassiber_custody::interpretation::destination;
+                match destination::resolve(text) {
+                    Some(resolved) => {
+                        destination::reference(&resolved.networks, &self.id(&resolved.script))
+                    }
+                    None if destination::invoice(text) => format!("lightning:{}", self.id(text)),
+                    None => self.text(text),
+                }
+            }
             F::LocationRef => match text.split_once(':') {
                 Some((prefix, rest)) => match LOCAL_REFS.iter().find(|p| **p == prefix) {
                     Some(prefix) => format!("{prefix}:{}", self.id(rest)),
@@ -2090,6 +2239,7 @@ mod tests {
             F::LocationRef,
             F::DocList(&ITEM),
             F::Or(&SWAP_STATUS, RAW),
+            F::Destination,
         ];
         for class in &classes {
             match class {
@@ -2110,7 +2260,8 @@ mod tests {
                 | F::IntOr(_)
                 | F::LocationRef
                 | F::DocList(_)
-                | F::Or(_, _) => {}
+                | F::Or(_, _)
+                | F::Destination => {}
             }
         }
         classes

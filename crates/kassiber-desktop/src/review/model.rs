@@ -426,6 +426,10 @@ fn reason_cause(reason: &str) -> Option<&'static str> {
         "custody_authored_migration_incomplete" => "migrationIncomplete",
         "synthetic_import_duplicate_review_required" => "importDuplicate",
         "bisq_trade_review_required" => "bisqTradeHold",
+        "fee_reading_needs_reimport" => "feeReadingReimport",
+        "exchange_transfer_ambiguous" => "exchangeTransferAmbiguous",
+        "exchange_lightning_hash_ambiguous" => "exchangeLightningHashAmbiguous",
+        "coinbase_movement_repair_required" => "coinbaseMovementRepair",
         "book_reset_decision_held" => "resetDecisionHeld",
         "custody_basis_barrier" => "basisBarrier",
         "transfer_pair_dependency_blocked" => "pairDependency",
@@ -748,6 +752,8 @@ pub fn sheet_tab(reason: &str, category: &str, evidence: &Value) -> &'static str
                 | "unscopedTransfer"
                 | "ownedFanout"
                 | "pairAmbiguous"
+                | "exchangeTransferAmbiguous"
+                | "exchangeLightningHashAmbiguous"
         )
     ) {
         return "linked";

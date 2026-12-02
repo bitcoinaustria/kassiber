@@ -21,6 +21,11 @@ pricing and can be priced by the normal rates/review flow.
 ## Safety decisions
 
 - Account xpub columns are redacted from stored `raw_json`.
+- A Bitcoin `OUT` amount is Ledger's wallet debit (owned inputs less change),
+  so it already contains the miner fee that `Operation Fees` repeats. The row
+  is stored fee-inclusive, principal = amount − fee; a fee larger than the
+  amount is refused. Re-importing an export repairs sends earlier builds
+  stored with the fee on top ([re-importing](../reference/imports.md#re-importing-a-newer-export)).
 - Other assets' rows are counted in `assets.skipped` in the `bitcoin` scope
   and imported as deposits and withdrawals of that asset in the `crypto`
   scope. A send of another asset with a fee is refused, naming the row: the

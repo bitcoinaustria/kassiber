@@ -14,10 +14,16 @@ pub(crate) mod csv;
 pub mod document;
 pub mod document_chat;
 mod exchange;
+pub use exchange::WALLET_KIND_MISMATCH;
+mod fee_reading;
+pub use fee_reading::{
+    quarantines as fee_reading_quarantines, HOLD_REASON as FEE_READING_HOLD_REASON,
+};
 pub mod exchange_api;
 mod generic_json;
 pub mod ledger;
 mod ledgerlive;
+mod markers;
 mod phoenix;
 pub(crate) mod platform_csv;
 mod pocket;
@@ -90,6 +96,15 @@ pub enum Format {
     Wasabi,
     Document,
 }
+/// An import's rows, the rows its asset scope left out (formats converted
+/// to plan 24), and the record ids an exchange export shows never took
+/// effect.
+type ScopedLoad = (
+    Vec<csv::Row>,
+    Option<assets::Tally>,
+    Vec<kassiber_pyjson::PyStr>,
+);
+
 impl Format {
     /// The importer behind a desktop `source_format`, where one is native.
     pub fn from_source_format(name: &str) -> Option<Self> {
@@ -158,7 +173,7 @@ impl Format {
             | Self::Bitstamp
             | Self::Bitfinex
             | Self::Bitcoinde => Ok(exchange_api::load_file(self, file, None)?
-                .map(|(rows, _)| rows)
+                .map(|(rows, ..)| rows)
                 .unwrap_or_default()),
             Self::Document => Err(AppError::new(
                 "validation",
@@ -207,9 +222,28 @@ impl Format {
         file: &str,
         target: tax_platform::Target<'_>,
     ) -> Result<(Vec<csv::Row>, Option<assets::Tally>), AppError> {
-        if let Some((rows, tally)) = exchange_api::load_file(self, file, Some(target))? {
-            return Ok((rows, Some(tally)));
+        self.load_for_voided(file, target)
+            .map(|(rows, tally, _)| (rows, tally))
+    }
+    /// [`Self::load_for`], with the record ids an exchange export shows
+    /// never took effect (a Bitvavo withdrawal and its reversal), which the
+    /// import checks against the wallet's stored rows under its write lock.
+    fn load_for_voided(
+        self,
+        file: &str,
+        target: tax_platform::Target<'_>,
+    ) -> Result<ScopedLoad, AppError> {
+        if let Some((rows, tally, voided)) = exchange_api::load_file(self, file, Some(target))? {
+            return Ok((rows, Some(tally), voided));
         }
+        self.load_scoped(file, target)
+            .map(|(rows, tally)| (rows, tally, vec![]))
+    }
+    fn load_scoped(
+        self,
+        file: &str,
+        target: tax_platform::Target<'_>,
+    ) -> Result<(Vec<csv::Row>, Option<assets::Tally>), AppError> {
         match self {
             Self::CoinTracking | Self::Blockpit => {
                 tax_platform::load_for(file, self, target).map(|(rows, tally)| (rows, Some(tally)))
@@ -283,6 +317,8 @@ impl Format {
             Self::TwentyOne => ("21bitcoin", "21bitcoin", "twentyonebitcoin_rows"),
             Self::Strike => ("Strike", "strike", "strike_rows"),
             Self::Bisq => ("Bisq", "bisq", "bisq_rows"),
+            Self::River => ("River", "river", "river_rows"),
+            Self::BinanceHistory => ("Binance", "binance", "binance_rows"),
             _ => ("Bull Bitcoin", "bullbitcoin", "bullbitcoin_rows"),
         }
     }
@@ -329,6 +365,28 @@ fn text(row: &Json, key: &str) -> String {
         .and_then(Json::as_str)
         .unwrap_or_default()
         .to_owned()
+}
+/// A file row whose importer reads the export's send amount as the wallet
+/// debit with the fee already in it (Ledger Live, Phoenix). Re-importing such
+/// an export marks the same row stored by an earlier run of that format,
+/// which kept the fee on top, fee-inclusive (`merge`).
+const FEE_INCLUSIVE_REPAIR: &str = "_fee_inclusive_repair";
+/// `amount_includes_fee` from a file row: an explicit true or false. A blank
+/// or absent value is false. Anything else is refused, so a spelled-out
+/// "false" or "0" never moves the fee into the amount.
+fn fee_flag(value: &str) -> Result<bool, AppError> {
+    match kassiber_pytext::lower(kassiber_pytext::strip(value)).as_str() {
+        "" | "false" | "0" | "no" => Ok(false),
+        "true" | "1" | "yes" => Ok(true),
+        _ => Err(AppError::new(
+            "validation",
+            format!(
+                "amount_includes_fee must be true or false, not '{}'",
+                kassiber_pytext::strip(value)
+            ),
+        )
+        .with_hint("Write true, false, 1, 0, yes or no, or leave the column blank for false.")),
+    }
 }
 fn optional(row: &Json, key: &str) -> Option<String> {
     let text = text(row, key);
@@ -465,6 +523,36 @@ fn msat(d: &Decimal) -> Result<i64, AppError> {
 fn sql(value: Option<String>) -> Sql {
     value.map_or(Sql::Null, Sql::Text)
 }
+/// Hash source labels custody trusts as an adapter's own
+/// (`kassiber_custody` `exchange_lightning::origin`): `importer` from the
+/// Strike, River, Phoenix and Bull Bitcoin wallet importers, `btcpay` and
+/// `btcpay_bark` from the BTCPay sync, which is no file import.
+const ADAPTER_HASH_SOURCES: [&str; 3] = ["importer", "btcpay", "btcpay_bark"];
+
+/// A file of another format may name any hash source, but only the adapter
+/// that writes a label may store it: elsewhere it is the file's own report
+/// (`generic_ledger`). A row this import merges into keeps the label the
+/// import stored, so a hash a generic file fills onto an adapter's row never
+/// reads as the adapter's.
+fn own_hash_sources(format: Format, records: &mut [Record]) {
+    let importer = matches!(
+        format,
+        Format::Strike | Format::River | Format::Phoenix | Format::BullWallet
+    );
+    for record in records {
+        let label = kassiber_pytext::lower(kassiber_pytext::strip(&string(
+            &record.fields,
+            "payment_hash_source",
+        )));
+        if ADAPTER_HASH_SOURCES.contains(&label.as_str()) && !(importer && label == "importer") {
+            record.fields.insert(
+                "payment_hash_source".into(),
+                Sql::Text("generic_ledger".into()),
+            );
+        }
+    }
+}
+
 fn string(fields: &Fields, key: &str) -> String {
     match fields.get(key) {
         Some(Sql::Text(v)) => v.clone(),
@@ -520,6 +608,9 @@ fn timestamp(row: &Json, keys: &[&str], required: bool) -> Result<Option<String>
         None => Ok(None),
     }
 }
+/// The shared raw marker of a row whose source time is known only to the
+/// day (`"day"`); its `occurred_at` is midnight UTC of that day.
+pub(crate) const TIME_PRECISION: &str = "_kassiber_time_precision";
 fn priority(kind: &str, legacy: &str) -> i32 {
     match kind {
         "fmv_provider" => 10,
@@ -568,6 +659,13 @@ struct Record {
     bull: Option<Bull>,
     /// True only for rows normalized inside BTCPay Bark sync (`import_records`).
     bark_sync: bool,
+    /// The ledger row that books this provider movement back, set only by
+    /// the Kraken API sync (`exchange_api::reversed`); the marker of any
+    /// other input is stripped (`generic_json::REVERSED_BY`).
+    reversed_by: Option<String>,
+    /// [`FEE_INCLUSIVE_REPAIR`]: a stored copy from this format may take the
+    /// row's fee inclusion.
+    fee_inclusive_repair: bool,
 }
 /// How a Bull Bitcoin wallet-history row books: it matches a transaction of
 /// the wallet by txid whatever its amounts, because an observation's own
@@ -900,7 +998,7 @@ fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> 
     fields.insert("fee".into(), Sql::Integer(units("fee", &fee, &parsed_fee)?));
     fields.insert(
         "amount_includes_fee".into(),
-        Sql::Integer(i64::from(!text(row, "amount_includes_fee").is_empty())),
+        Sql::Integer(i64::from(fee_flag(&text(row, "amount_includes_fee"))?)),
     );
     fields.insert(
         "fiat_currency".into(),
@@ -993,6 +1091,8 @@ fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> 
         deferred,
         bull: Bull::from_row(row),
         bark_sync: label.starts_with("btcpay-bark:"),
+        reversed_by: None,
+        fee_inclusive_repair: row.get(FEE_INCLUSIVE_REPAIR) == Some(&Json::Bool(true)),
     })
 }
 /// `_validate_import_price_currency(profile, normalized)`.
@@ -1213,14 +1313,80 @@ fn reviewed(conn: &Connection, id: &str) -> Result<bool, AppError> {
     .map_err(database_error)
 }
 
+/// Whether the `format` importer stored transaction `id`: an import run of
+/// that format recorded it, or (for rows from before import runs were
+/// recorded) its stored raw record is that importer's own
+/// (`kassiber_store::fee_reading::record_of`).
+fn stored_by_importer(conn: &Connection, id: &str, format: Option<&str>) -> Result<bool, AppError> {
+    let Some(format) = format else {
+        return Ok(false);
+    };
+    let (batched, raw): (bool, Option<String>) = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM import_batch_transactions t
+                 JOIN import_batches b ON b.id = t.batch_id
+                 WHERE t.transaction_id = ?1 AND b.source_format = ?2),
+                 (SELECT raw_json FROM transactions WHERE id = ?1)",
+            [id, format],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(database_error)?;
+    Ok(batched || raw.is_some_and(|raw| kassiber_store::fee_reading::record_of(&raw, format)))
+}
+
+/// Stored transaction `id` as `find` reads it.
+fn stored_row(conn: &Connection, id: &str) -> Result<Option<Fields>, AppError> {
+    let mut statement = conn
+        .prepare("SELECT * FROM transactions WHERE id=?")
+        .map_err(database_error)?;
+    let columns = statement
+        .column_names()
+        .iter()
+        .map(|v| v.to_string())
+        .collect::<Vec<_>>();
+    statement
+        .query_row([id], |row| {
+            columns
+                .iter()
+                .enumerate()
+                .map(|(i, k)| Ok((k.clone(), row.get(i)?)))
+                .collect()
+        })
+        .optional()
+        .map_err(database_error)
+}
+
+/// Whether a stored send `existing` takes the fee inclusion of the incoming
+/// `r` (`FEE_INCLUSIVE_REPAIR`): same direction, amount and fee, stored by
+/// this importer, and not anchored by an authored custody review.
+fn repairs_fee_inclusion(
+    existing: &Fields,
+    r: &Record,
+    stored_by_importer: &dyn Fn() -> Result<bool, AppError>,
+    reviewed: &dyn Fn() -> Result<bool, AppError>,
+) -> Result<bool, AppError> {
+    let incoming = &r.fields;
+    Ok(r.fee_inclusive_repair
+        && string(existing, "direction") == "outbound"
+        && integer_or_zero(existing.get("amount_includes_fee")) == 0
+        && integer_or_zero(incoming.get("amount_includes_fee")) == 1
+        && ["amount", "fee"]
+            .iter()
+            .all(|key| integer_or_zero(existing.get(*key)) == integer_or_zero(incoming.get(*key)))
+        && stored_by_importer()?
+        && !reviewed()?)
+}
+
 /// `reviewed` reads whether a custody review anchors the stored row; it is
-/// asked only when the incoming row would add a learned txid.
+/// asked only when the incoming row would add a learned txid or settle a
+/// Coinbase movement stored unsettled.
 fn merge(
     existing: &Fields,
     r: &Record,
     fp: &str,
     settlement: bool,
     reviewed: &dyn Fn() -> Result<bool, AppError>,
+    stored_by_importer: &dyn Fn() -> Result<bool, AppError>,
 ) -> Result<Fields, AppError> {
     let mut updates = Fields::new();
     let incoming = &r.fields;
@@ -1307,6 +1473,14 @@ fn merge(
     }
     if let Some(bull) = &r.bull {
         bull_quantities(existing, r, bull, committed, &raw, &mut updates);
+    }
+    // A send an earlier run of this format stored with the fee on top of the
+    // wallet debit (`FEE_INCLUSIVE_REPAIR`) becomes fee-inclusive. Amount and
+    // fee stay as stored; only rows that format wrote are touched, and a row
+    // an authored custody review anchors keeps the evidence it committed
+    // (reported in `corrections_ignored`).
+    if repairs_fee_inclusion(existing, r, stored_by_importer, reviewed)? {
+        updates.insert("amount_includes_fee".into(), Sql::Integer(1));
     }
     // A Bull row matched by txid keeps the stored quantities unless it just
     // corrected them, so the stored fingerprint must keep hashing them.
@@ -1478,37 +1652,153 @@ fn merge(
     };
     let bark_provenance_upgrade =
         r.bark_sync && !has_bark_provenance(&raw) && has_bark_provenance(&raw_incoming);
-    // A provider row that has since learned its on-chain txid (Kraken's
-    // funding status) takes it on a re-sync; one read after the provider
-    // stopped listing it keeps the txid it has. A row a custody review
-    // already anchors keeps its stored evidence: the txid would re-key its
-    // canonical event and turn the user's review back into a draft.
-    let learned = txid_learned(&raw, &raw_incoming) && !reviewed()?;
+    // A provider row that has since learned its on-chain txid, rail,
+    // destination or reversal (Kraken's funding status and ledger,
+    // Bitstamp's crypto transactions) takes it on a re-sync, also when the
+    // book first stored it from the exchange's file export (another raw
+    // object under the same identity); one read after the provider stopped
+    // listing it keeps what it has. A re-import of an export a newer build
+    // marks (a Binance statement row's remark) takes the row markers it adds
+    // and nothing else (`markers_learned`). A row a custody review already
+    // anchors keeps its stored evidence: the txid would re-key its canonical
+    // event and turn the user's review back into a draft.
+    let added = learned_keys(&raw, &raw_incoming);
+    let markers = markers_learned(&raw, &raw_incoming);
+    // A Coinbase movement an earlier build stored before Coinbase completed
+    // it takes the completed row's evidence (its status) on a re-sync, and
+    // comes back into the book if the owner excluded it while it was
+    // unsettled; a row a custody review anchors keeps its stored evidence.
+    let settling = exchange_api::coinbase_settled_since(&raw, &raw_incoming);
+    let reviewed = if added.is_empty() && !markers && !settling {
+        false
+    } else {
+        reviewed()?
+    };
+    let settled = settling && !reviewed;
+    if settled && truthy(existing.get("excluded")) {
+        updates.insert("excluded".into(), Sql::Integer(0));
+    }
     // `_may_replace_observation_payload`: a native settlement keeps full power
     // over its own evidence. A file import must never forge or overwrite a
     // Bark-synced raw payload.
-    if (!updates.is_empty() || graph_upgrade || bark_provenance_upgrade || learned)
-        && (settlement || !committed && (graph_upgrade || !legs(&raw) || legs(&raw_incoming)))
+    let may_write = (settlement
+        || !committed && (graph_upgrade || !legs(&raw) || legs(&raw_incoming)))
         && (r.bark_sync || !(bark_payload(&raw) || bark_payload(&raw_incoming)))
-        && !txid_learned(&raw_incoming, &raw)
+        && !(settling && !settled);
+    let stored_text = string(existing, "raw_json");
+    let written = if !may_write {
+        None
+    } else if (!updates.is_empty() || graph_upgrade || bark_provenance_upgrade || settled)
         && incoming["raw_json"] != existing["raw_json"]
     {
-        updates.insert("raw_json".into(), incoming["raw_json"].clone());
+        // The incoming payload, keeping what the stored row learned and,
+        // for a reviewed row, without what it would learn.
+        let kept = learned_keys(&raw_incoming, &raw);
+        let dropped = if reviewed { added.clone() } else { vec![] };
+        let text = with_learned(&string(incoming, "raw_json"), &raw, &kept, &dropped)?;
+        (text != stored_text).then_some(text)
+    } else if markers && !reviewed {
+        // The stored payload plus the markers, exactly as the export reads.
+        Some(string(incoming, "raw_json")).filter(|t| *t != stored_text)
+    } else if !added.is_empty() && !reviewed {
+        Some(with_learned(&stored_text, &raw_incoming, &added, &[])?).filter(|t| *t != stored_text)
+    } else {
+        None
+    };
+    if let Some(text) = written {
+        // A movement the provider has since booked back (Kraken's reversed
+        // funding) leaves accounting, as its first import would have.
+        let learned_reversal = r.reversed_by.is_some() && !reviewed && added.contains(&REVERSED_BY);
+        if learned_reversal && integer_or_zero(existing.get("excluded")) == 0 {
+            updates.insert("excluded".into(), Sql::Integer(1));
+        }
+        updates.insert("raw_json".into(), Sql::Text(text));
     }
     Ok(updates)
 }
-/// Whether `incoming` is the `existing` raw object plus a top-level `txid`
-/// it did not have, and nothing else changed.
-fn txid_learned(existing: &Json, incoming: &Json) -> bool {
+use generic_json::REVERSED_BY;
+/// The top-level raw fields a provider row learns from a later read: the
+/// chain txid, the rail (`normalized_network`), the destination address
+/// (`_kassiber_address`) and a reversal ([`REVERSED_BY`]).
+const LEARNED: [&str; 4] = [
+    "txid",
+    "normalized_network",
+    "_kassiber_address",
+    REVERSED_BY,
+];
+
+/// The top-level [`LEARNED`] strings `incoming` has and `existing` lacks.
+fn learned_keys(existing: &Json, incoming: &Json) -> Vec<&'static str> {
+    let (Some(old), Some(new)) = (existing.as_object(), incoming.as_object()) else {
+        return vec![];
+    };
+    LEARNED
+        .into_iter()
+        .filter(|key| !old.contains_key(*key) && new.get(*key).is_some_and(Json::is_string))
+        .collect()
+}
+
+/// The raw object `text` with the `add` keys' strings from `source` and
+/// without the `remove` keys, written as an import writes `raw_json`.
+fn with_learned(
+    text: &str,
+    source: &Json,
+    add: &[&str],
+    remove: &[&str],
+) -> Result<String, AppError> {
+    if add.is_empty() && remove.is_empty() {
+        return Ok(text.to_owned());
+    }
+    let mut raw =
+        kassiber_pytext::loads(text).map_err(|e| AppError::new("internal_error", e.to_string()))?;
+    let Py::Dict(items) = &mut raw else {
+        return Ok(text.to_owned());
+    };
+    items.retain(|(key, _)| !matches!(key, kassiber_pyjson::Key::Str(k) if remove.iter().any(|r| k.as_str() == Some(*r))));
+    for key in add {
+        if let Some(value) = source.get(*key).and_then(Json::as_str) {
+            items.push((
+                kassiber_pyjson::Key::Str((*key).into()),
+                Py::Str(value.into()),
+            ));
+        }
+    }
+    generic_json::dump(&raw)
+}
+
+/// Marks a record of the Kraken API sync as booked back by the ledger row
+/// `by`: the flag its import honours, and the raw marker `normalize`
+/// stripped from every input.
+fn mark_reversed(record: &mut Record, by: &str) -> Result<(), AppError> {
+    let source = json!({ REVERSED_BY: by });
+    let raw = with_learned(
+        &string(&record.fields, "raw_json"),
+        &source,
+        &[REVERSED_BY],
+        &[],
+    )?;
+    record.fields.insert("raw_json".into(), Sql::Text(raw));
+    record.reversed_by = Some(by.to_owned());
+    Ok(())
+}
+/// Row markers an importer sets from what the source states (a fee the
+/// withdrawal includes, an off-chain rail); docs/reference/imports.md.
+const LEARNED_MARKERS: [&str; 2] = ["_kassiber_fee_included", "normalized_network"];
+/// Whether `incoming` is the `existing` raw object plus row markers it did
+/// not have, and nothing else changed: a re-import of an export a newer
+/// build marks (a Binance statement row's remark) takes them.
+fn markers_learned(existing: &Json, incoming: &Json) -> bool {
     let (Some(old), Some(new)) = (existing.as_object(), incoming.as_object()) else {
         return false;
     };
-    if old.contains_key("txid") || !new.get("txid").is_some_and(Json::is_string) {
-        return false;
-    }
     let mut stripped = new.clone();
-    stripped.remove("txid");
-    stripped == *old
+    let mut learned = false;
+    for key in LEARNED_MARKERS {
+        if !old.contains_key(key) && stripped.remove(key).is_some() {
+            learned = true;
+        }
+    }
+    learned && stripped == *old
 }
 /// Re-importing a Bull row whose transaction the book holds only from an
 /// earlier Bull export (never an observation, whose quantities win) keeps the
@@ -1845,6 +2135,7 @@ fn run(
         }
         _ => None,
     };
+    let mut voided: Vec<kassiber_pyjson::PyStr> = vec![];
     let (rows, tally) = if let Some(bundle) = &bundle {
         (wasabi::rows(&bundle.records)?, None)
     } else if request.format == Format::Ledger {
@@ -1852,25 +2143,9 @@ fn run(
     } else if request.format == Format::BullWallet {
         (bull_wallet::parse_all(csv::load(&request.file)?)?, None)
     } else if request.format == Format::Bisq {
+        // `exchange::wallet` resolved a bisq wallet: the escrow ledger and
+        // its held trades belong to a dedicated one.
         let wallet = wallet.as_ref().expect("bisq escrow wallet");
-        // The escrow ledger and its held trades belong to a dedicated wallet.
-        let kind: String = conn
-            .query_row("SELECT kind FROM wallets WHERE id=?", [&wallet.id], |r| {
-                r.get(0)
-            })
-            .map_err(database_error)?;
-        if kind != "bisq" {
-            return Err(AppError::new(
-                "validation",
-                format!(
-                    "Bisq trades import into a bisq wallet; '{}' is a {kind} wallet",
-                    wallet.label
-                ),
-            )
-            .with_hint(
-                "Omit --wallet to use the default Bisq wallet, or create one with `wallets create --kind bisq`.",
-            ));
-        }
         let held =
             kassiber_store::WriteLock::begin(conn, "wallet_file_import").map_err(database_error)?;
         let mut parsed = bisq::read(
@@ -1892,7 +2167,9 @@ fn run(
             scope,
             wallet: &wallet.label,
         };
-        request.format.load_for(&request.file, target)?
+        let (rows, tally, ids) = request.format.load_for_voided(&request.file, target)?;
+        voided = ids;
+        (rows, tally)
     } else {
         (request.format.load(&request.file)?, None)
     };
@@ -1918,6 +2195,7 @@ fn run(
     } else {
         rows.iter().map(normalize).collect::<Result<Vec<_>, _>>()?
     };
+    own_hash_sources(request.format, &mut records);
     // Identical ID-less rows of a generic file stay separate rows.
     if matches!(
         request.format,
@@ -1943,6 +2221,27 @@ fn run(
             kassiber_store::WriteLock::begin(conn, "wallet_file_import").map_err(database_error)?
         }
     };
+    // A provider's rows book as that platform's movements only in a wallet
+    // of its kind (`exchange::require_kind`). Checked once the file's rows
+    // are read, as the reference refused an unreadable file first, and
+    // before anything is written.
+    if let Some(wallet) = &wallet {
+        if mode == Some("full") || matches!(request.format, Format::River | Format::BinanceHistory)
+        {
+            let (label, kind, _) = request.format.provider();
+            exchange::require_kind(&lock, wallet, label, kind)?;
+        }
+    }
+    // Under the lock: the book's network the addresses are checked against
+    // cannot change before the rows are stored.
+    if let Some(wallet) = &wallet {
+        markers::apply(&lock, &request.profile_id, &wallet.id, &rows, &mut records)?;
+    }
+    // A cancelled transaction an earlier import stored, checked under the
+    // write lock so no concurrent import can store one meanwhile.
+    if let (false, Some(wallet)) = (voided.is_empty(), &wallet) {
+        exchange_api::guard_voided(&lock, &wallet.id, &voided)?;
+    }
     let mut selected = vec![];
     let result = if mode == Some("relevant") {
         exchange::enrich(conn, &request, &rows)
@@ -2202,6 +2501,8 @@ fn lookup(
         deferred: None,
         bull: None,
         bark_sync: r.bark_sync,
+        reversed_by: r.reversed_by.clone(),
+        fee_inclusive_repair: r.fee_inclusive_repair,
     };
     idless
         .fields
@@ -2258,7 +2559,9 @@ fn insert_settled_records(
     let reset_active = kassiber_setup::book_reset::has_state(conn, profile)?;
     let mut reset_rebound = 0_i64;
     // Stored ID-less rows match by economic identity and occurrence number,
-    // including old positional IDs; matching rewrites no stored row.
+    // including old positional IDs; matching keeps the stored row, except
+    // that a fee-inclusive send the importer stored with the old reading
+    // takes the corrected `amount_includes_fee` flag.
     let identities: Vec<_> = records
         .iter()
         .map(|r| {
@@ -2327,10 +2630,39 @@ fn insert_settled_records(
     for (index, (r, slot)) in records.iter().zip(&slots).enumerate() {
         let position = index;
         let index = index + 1;
-        if slot.is_some() {
+        if let Some(id) = slot {
+            // A hash-less row matched to the row an earlier export stored
+            // under its old positional id still takes the fee inclusion.
+            let mut repaired = false;
+            if r.fee_inclusive_repair {
+                if let Some(existing) = stored_row(conn, id)? {
+                    let format = screen.and_then(|screen| screen.format);
+                    if repairs_fee_inclusion(
+                        &existing,
+                        r,
+                        &|| stored_by_importer(conn, id, format),
+                        &|| reviewed(conn, id),
+                    )? {
+                        let changes =
+                            Fields::from([("amount_includes_fee".into(), Sql::Integer(1))]);
+                        update(conn, "transactions", id, &changes)?;
+                        updated.push(change(
+                            id,
+                            &wallet.label,
+                            r,
+                            vec!["amount_includes_fee".into()],
+                        ));
+                        repaired = true;
+                    } else if screen.is_some() {
+                        corrections.extend(changed::fee_flag_kept(&existing, r));
+                    }
+                }
+            }
             selected.push(slot.clone());
             skipped += 1;
-            unchanged += 1;
+            if !repaired {
+                unchanged += 1;
+            }
             if index % 200 == 0 || index == total {
                 import_progress(&wallet.label, index, total, Some((imported.len(), skipped)));
             }
@@ -2409,9 +2741,20 @@ fn insert_settled_records(
             let changes = if r.bull.as_ref().is_some_and(Bull::negative) {
                 Fields::new()
             } else {
-                merge(&existing, r, &fp, settlement, &|| {
-                    reviewed(conn, &string(&existing, "id"))
-                })?
+                merge(
+                    &existing,
+                    r,
+                    &fp,
+                    settlement,
+                    &|| reviewed(conn, &string(&existing, "id")),
+                    &|| {
+                        stored_by_importer(
+                            conn,
+                            &string(&existing, "id"),
+                            screen.and_then(|screen| screen.format),
+                        )
+                    },
+                )?
             };
             if screen.is_some() {
                 corrections.extend(changed::ignored(&existing, r, Some(&changes)));
@@ -2461,6 +2804,9 @@ fn insert_settled_records(
                     }
                 }
                 update(conn, "transactions", &id, &changes)?;
+                if changes.get("excluded") == Some(&Sql::Integer(1)) {
+                    reversal_tag(conn, (profile, workspace), &id, ids)?;
+                }
                 updated.push(change(
                     &id,
                     &wallet.label,
@@ -2515,12 +2861,16 @@ fn insert_settled_records(
                 fields.insert("fiat_currency".into(), Sql::Text(currency.clone()));
             }
             let review = r.bull.as_ref().and_then(|b| b.review.as_deref());
-            if review.is_some() {
+            let booked_back = r.reversed_by.is_some();
+            if review.is_some() || booked_back {
                 fields.insert("excluded".into(), Sql::Integer(1));
             }
             insert(conn, "transactions", &fields)?;
             if let Some(reason) = review {
                 bull_review_tag(conn, (profile, workspace), &id, reason, ids)?;
+            }
+            if booked_back {
+                reversal_tag(conn, (profile, workspace), &id, ids)?;
             }
             if reclaimed.is_some()
                 && kassiber_setup::book_reset::settle_claim(conn, &id)?
@@ -2537,6 +2887,9 @@ fn insert_settled_records(
             if let Some(reason) = review {
                 kassiber_envelope::set(&mut inserted, "excluded", Py::Bool(true));
                 kassiber_envelope::set(&mut inserted, "review", s(reason));
+            }
+            if booked_back {
+                kassiber_envelope::set(&mut inserted, "excluded", Py::Bool(true));
             }
             imported.push(inserted);
             selected.push(Some(id.clone()));
@@ -2584,7 +2937,7 @@ fn bull_review_tag(
         bull_wallet::REVIEW_NEGATIVE => "negative amount or fee",
         other => other,
     };
-    for (code, label) in [
+    let tags = [
         (
             "bullbitcoin-wallet-review".to_owned(),
             "Bull Bitcoin wallet review".to_owned(),
@@ -2593,7 +2946,31 @@ fn bull_review_tag(
             format!("bullbitcoin-wallet-{}", reason.replace('_', "-")),
             format!("Bull Bitcoin wallet {detail}"),
         ),
-    ] {
+    ];
+    tag_transaction(conn, (profile, workspace), transaction, &tags, ids)
+}
+/// Tags a provider movement stored excluded because the provider booked it
+/// back (`REVERSED_BY`), so the review lists why it left accounting.
+fn reversal_tag(
+    conn: &Connection,
+    scope: (&String, &String),
+    transaction: &str,
+    ids: &mut Ids<'_>,
+) -> Result<(), AppError> {
+    let tags = [(
+        "exchange-funding-reversed".to_owned(),
+        "Exchange funding reversed".to_owned(),
+    )];
+    tag_transaction(conn, scope, transaction, &tags, ids)
+}
+fn tag_transaction(
+    conn: &Connection,
+    (profile, workspace): (&String, &String),
+    transaction: &str,
+    tags: &[(String, String)],
+    ids: &mut Ids<'_>,
+) -> Result<(), AppError> {
+    for (code, label) in tags {
         let found: Option<String> = conn
             .query_row(
                 "SELECT id FROM tags WHERE profile_id=? AND code=?",

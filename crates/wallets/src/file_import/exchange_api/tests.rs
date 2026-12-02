@@ -607,6 +607,12 @@ mod loopback {
         conn.execute_batch("UPDATE profiles SET fiat_currency='EUR';
             INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,asset,created_at) VALUES('treasury','ws','p','treasury','Treasury','asset','BTC','fixed');").unwrap();
         prepare(&conn);
+        if wallet == "Source" {
+            // The fixture's wallet takes the exchange's kind
+            // (`exchange::require_kind`).
+            conn.execute("UPDATE wallets SET kind=? WHERE label='Source'", [expected])
+                .unwrap();
+        }
         let result = sync(&conn, backend, expected, wallet, consent, offline);
         Run { result, conn }
     }
@@ -857,6 +863,48 @@ fn exchange_reads_need_the_callers_consent_and_an_open_gate() {
     assert!(fake.seen.lock().unwrap().is_empty());
 }
 
+/// A sync never reads into a wallet of another kind: not one named with
+/// `--wallet`, not one that only carries the exchange's label. Refused
+/// before any request, and no rows are stored.
+#[test]
+fn a_wallet_of_another_kind_is_refused_before_any_request() {
+    let fake = serve("kraken", |_, _, target| kraken_page(0, target));
+    let custom = |label: &'static str| {
+        move |conn: &Connection| {
+            conn.execute(
+                "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('other','ws','p',?,'custom','{}','2025-01-01')",
+                [label],
+            )
+            .unwrap();
+        }
+    };
+    for (label, wallet) in [("Mine", "Mine"), ("Kraken", "")] {
+        let run = loopback::run_prepared(
+            &backend("kraken", &fake.url),
+            "kraken",
+            wallet,
+            true,
+            online(),
+            &custom(label),
+        );
+        let error = run.result.unwrap_err();
+        assert_eq!(error.code, "wallet_kind_mismatch", "{error:?}");
+        assert_eq!(
+            error.message,
+            format!("Kraken rows import into a kraken wallet; '{label}' is a custom wallet")
+        );
+        assert!(fake.seen.lock().unwrap().is_empty());
+        assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 0);
+        assert_eq!(
+            count(
+                &run.conn,
+                "SELECT count(*) FROM wallets WHERE kind='kraken'"
+            ),
+            0
+        );
+    }
+}
+
 #[test]
 fn going_offline_after_the_reads_publishes_nothing() {
     use kassiber_store::rusqlite::functions::FunctionFlags;
@@ -903,7 +951,7 @@ fn coinbase_signs_pages_follows_its_collection_and_keeps_coinbase_network_metada
                 r#"{"data":[{"id":"b1","type":"buy","created_at":"2024-01-02T03:04:05Z","amount":{"amount":"0.01","currency":"BTC"},"native_amount":{"amount":"-400","currency":"EUR"},"buy":{"commission":"1.5"}}],"pagination":{"next_uri":"/v2/accounts/btc%201/transactions?starting_after=b1"}}"#
             }
             _ => {
-                r#"{"data":[{"id":"s1","type":"send","created_at":"2024-01-03T03:04:05Z","amount":{"amount":"-0.001","currency":"BTC"},"network":{"hash":"tx-hash","status":"confirmed"}},{"id":"x","type":"sell","created_at":"2024-01-04T00:00:00Z","amount":{"amount":"-0.002","currency":"BTC"},"native_amount":{"amount":"-80","currency":"EUR"},"sell":{"commission":"2"}}],"pagination":{"next_uri":null}}"#
+                r#"{"data":[{"id":"s1","type":"send","status":"completed","created_at":"2024-01-03T03:04:05Z","amount":{"amount":"-0.001","currency":"BTC"},"network":{"hash":"tx-hash","status":"confirmed"}},{"id":"x","type":"sell","created_at":"2024-01-04T00:00:00Z","amount":{"amount":"-0.002","currency":"BTC"},"native_amount":{"amount":"-80","currency":"EUR"},"sell":{"commission":"2"}}],"pagination":{"next_uri":null}}"#
             }
         };
         (200, body.into())
@@ -930,7 +978,8 @@ fn coinbase_signs_pages_follows_its_collection_and_keeps_coinbase_network_metada
             .unwrap()
             .unwrap_or_default()
     };
-    // Commission is added to a buy's cost only; a send keys on its hash.
+    // Commission is added to a buy's cost only; a send keys on Coinbase's
+    // id, its hash kept in the stored row.
     assert!(
         value("coinbase:b1").starts_with("401.5"),
         "{}",
@@ -944,7 +993,8 @@ fn coinbase_signs_pages_follows_its_collection_and_keeps_coinbase_network_metada
     assert_eq!(
         count(
             &run.conn,
-            "SELECT count(*) FROM transactions WHERE external_id='tx-hash'"
+            "SELECT count(*) FROM transactions WHERE external_id='coinbase:s1'
+             AND json_extract(raw_json, '$.network.hash')='tx-hash'"
         ),
         1
     );
@@ -1096,20 +1146,23 @@ fn binance_signs_each_history_query_in_reference_order() {
 }
 
 /// One Binance sync whose deposit and withdrawal name `rail`.
-fn binance_rail_run(rail: &'static str) -> loopback::Run {
+fn binance_rail_run(rail: &'static str, environment: Option<&'static str>) -> loopback::Run {
     let fake = serve("binance", move |_, _, target| {
         let deposit = format!(
-            r#"{{"coin":"BTC","network":"{rail}","status":1,"amount":"0.005","insertTime":1700000100000,"txId":"d1"}}"#
+            r#"{{"coin":"BTC","network":"{rail}","status":1,"amount":"0.005","insertTime":1700000100000,"txId":"d1","id":"d-1"}}"#
         );
         let withdrawal = format!(
             r#"{{"coin":"BTC","network":"{rail}","status":6,"amount":"0.004","transactionFee":"0.0001","applyTime":1700000500000,"id":"w-1"}}"#
         );
+        // An on-chain deposit beside them always imports.
+        let chain = r#"{"coin":"BTC","network":"BTC","status":1,"amount":"0.003","insertTime":1700000200000,"txId":"d2","id":"d-2"}"#;
         let rows = [
             (
                 "/sapi/v1/capital/deposit/hisrec",
                 1700000100000,
                 deposit.as_str(),
             ),
+            ("/sapi/v1/capital/deposit/hisrec", 1700000200000, chain),
             (
                 "/sapi/v1/capital/withdraw/history",
                 1700000500000,
@@ -1118,29 +1171,53 @@ fn binance_rail_run(rail: &'static str) -> loopback::Run {
         ];
         (200, binance_body(target, &rows))
     });
-    run(
+    loopback::run_prepared(
         &backend("binance", &fake.url),
         "binance",
         "",
         true,
         online(),
+        &|conn| {
+            if let Some(environment) = environment {
+                conn.execute(
+                    "INSERT INTO book_network_bindings(profile_id,environment_id,environment,domains_json,acknowledgements_json,inventory_digest,created_at) VALUES('p','e',?,'[]','[]','fixed','fixed')",
+                    [environment],
+                )
+                .unwrap();
+            }
+        },
     )
 }
 
 #[test]
-fn binance_btc_rail_imports_and_other_rails_refuse() {
-    // Binance names the coin's transfer rail: "BTC" is Bitcoin on chain.
-    let run = binance_rail_run("BTC");
-    assert_eq!(at(&run.result.unwrap(), "imported"), &Py::from(2));
-    assert_eq!(
-        count(
-            &run.conn,
-            "SELECT count(*) FROM transactions WHERE json_extract(raw_json,'$.network')='BTC'"
-        ),
-        2
-    );
-    for rail in ["LIGHTNING", "BSC", "btc"] {
-        let run = binance_rail_run(rail);
+fn binance_btc_rails_import_and_token_rails_are_left_out() {
+    // Binance names the coin's transfer rail: "BTC" and "SEGWITBTC" are
+    // Bitcoin on chain, "LIGHTNING" bitcoin off chain, all on mainnet.
+    for (rail, marked) in [("BTC", 0), ("SEGWITBTC", 0), ("LIGHTNING", 2)] {
+        let run = binance_rail_run(rail, Some("main"));
+        let result = run.result.unwrap();
+        assert_eq!(at(&result, "imported"), &Py::from(3), "{rail}");
+        assert_eq!(
+            count(
+                &run.conn,
+                "SELECT count(*) FROM transactions WHERE json_extract(raw_json,'$.normalized_network')='lightning'"
+            ),
+            marked,
+            "{rail}"
+        );
+        // A wallet update rechecks the stored rows' network the same way.
+        let wallet: String = run
+            .conn
+            .query_row("SELECT id FROM wallets WHERE kind='binance'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assets::Scope::parse("crypto")
+            .unwrap()
+            .store(&run.conn, "p", &wallet)
+            .unwrap();
+        // A test book refuses mainnet history on every bitcoin rail.
+        let run = binance_rail_run(rail, Some("test"));
         assert_eq!(
             run.result.unwrap_err().code,
             "book_network_mismatch",
@@ -1149,6 +1226,31 @@ fn binance_btc_rail_imports_and_other_rails_refuse() {
         assert_eq!(
             count(&run.conn, "SELECT count(*) FROM transactions"),
             0,
+            "{rail}"
+        );
+    }
+    // On a token network BTC is not bitcoin: those rows are left out and
+    // counted, and the on-chain deposit beside them imports. The envelope
+    // carries the count only, never the provider's network text.
+    for rail in ["BSC", "ETH", "btc", "SECRET-a b/+"] {
+        let run = binance_rail_run(rail, None);
+        let result = run.result.unwrap();
+        assert_eq!(at(&result, "imported"), &Py::from(1), "{rail}");
+        let assets = at(&result, "assets");
+        assert_eq!(at(assets, "other_network"), &Py::from(2), "{rail}");
+        let step = lossy(&text(at(assets, "next_step")));
+        assert!(
+            step.contains("left out 2 Binance BTC deposit or withdrawal row(s) on another network"),
+            "{rail}: {step}"
+        );
+        let dumped = kassiber_pyjson::dumps(&result, &Default::default()).unwrap();
+        assert!(!dumped.contains("SECRET"), "{rail}: {dumped}");
+        assert_eq!(
+            count(
+                &run.conn,
+                "SELECT count(*) FROM transactions WHERE external_id='d-2'"
+            ),
+            1,
             "{rail}"
         );
     }

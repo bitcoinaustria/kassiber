@@ -1571,6 +1571,19 @@ pub fn open_configured_backend(app: &mut App, settings_hash: Option<String>) {
     app.navigate(&format!("/settings/{hash}"));
 }
 
+/// The `wallet_kind_mismatch` refusal of a file import, in the desktop's words.
+fn wallet_kind_refusal(error: &Value) -> String {
+    let detail = |key: &str| error["details"][key].as_str().unwrap_or("").to_owned();
+    tr(
+        "connections:exchange.error.walletKindImport",
+        &[
+            ("wallet", &detail("wallet")),
+            ("actual", &detail("wallet_kind")),
+            ("kind", &detail("required_kind")),
+        ],
+    )
+}
+
 fn fail(app: &mut App, message: String) {
     let job = stm(app).job.take();
     match job {
@@ -1917,6 +1930,10 @@ fn on_job(app: &mut App, r: &Reply) {
             s.asset_ask = None;
             s.asset_notice = Some(t("connections:reimport.choice.stale"));
             return submit(app);
+        }
+        // A wallet of another provider's kind: the daemon names it, the copy is ours.
+        if code == "wallet_kind_mismatch" {
+            return fail_job(app, job, wallet_kind_refusal(&r.error_detail));
         }
         // Rows that look like rows the book has wait for the user's answer.
         if let (Some(refusal), Some((kind, args))) = (
