@@ -189,6 +189,7 @@ fn line(
         balance: needed("balance")?,
         trade,
         raw: dict([("statement_row", dict(raw.collect::<Vec<_>>()))]),
+        address: Some(cell("address")).filter(|a| !a.is_empty()),
         position,
         kind,
     })

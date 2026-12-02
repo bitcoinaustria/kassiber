@@ -247,6 +247,8 @@ fn record(row: csv::Row) -> Result<Option<csv::Row>, AppError> {
     let reference = opt(&["Transaction ID", "Reference Code"]);
     let tag = opt(&["Tag", "Transaction Type"]);
     let transaction_type = opt(&["Transaction Type"]).or_else(|| tag.clone());
+    // Both BTC legs on one row is ambiguous: it never becomes a movement.
+    let one_sided = sent_btc.is_some() != received_btc.is_some();
     let (direction, amount, value, cash, kind) = if let Some(amount) = received_btc {
         if let Some(fiat) = &sent_fiat {
             (
@@ -308,6 +310,29 @@ fn record(row: csv::Row) -> Result<Option<csv::Row>, AppError> {
     let source = opt(&["Source"]);
     let destination = opt(&["Destination"]);
     let method = opt(&["Method"]);
+    let payment_hash = get(&["Payment Hash", "payment_hash"]).and_then(|v| hash(&v));
+    // The other side of a one-sided BTC movement: what it says about the
+    // rail. A Bitcoin address is on chain; a withdrawal's is kept for the
+    // exchange-transfer links to check against the receipt.
+    let other = if direction == "outbound" {
+        destination.as_deref()
+    } else {
+        source.as_deref()
+    }
+    .filter(|_| !cash);
+    let on_chain = other.is_some_and(markers::bitcoin_address);
+    // An untagged one-sided row whose address shows a deposit or withdrawal
+    // takes that kind once the address is checked against the book's
+    // network (`markers::apply`); otherwise it stays `river_activity`.
+    let movement = (on_chain && one_sided && transaction_type.is_none()).then(|| {
+        if direction == "outbound" {
+            "withdrawal"
+        } else {
+            "deposit"
+        }
+    });
+    let lightning = payment_hash.is_none()
+        && other.is_some_and(|o| !on_chain && markers::lightning_destination(o));
     let description = [
         transaction_type.as_deref(),
         method.as_deref(),
@@ -323,10 +348,10 @@ fn record(row: csv::Row) -> Result<Option<csv::Row>, AppError> {
     } else {
         description
     };
-    let payment_hash = get(&["Payment Hash", "payment_hash"]).and_then(|v| hash(&v));
     let occurred_at = get(&["Date"]);
     let sanitized = Json::Object(entries.into_iter().collect());
-    Ok(Some(csv::Row {
+    let other = other.filter(|_| on_chain).map(str::to_owned);
+    let mut row = csv::Row {
         original: None,
         headers: vec![],
         rest: None,
@@ -340,7 +365,20 @@ fn record(row: csv::Row) -> Result<Option<csv::Row>, AppError> {
             "payment_hash":payment_hash, "payment_hash_source":payment_hash.as_ref().map(|_| "importer"),
             "_river_tag":tag,"_river_description":description, "raw_json":config::stored_json(&sanitized)
         }),
-    }))
+    };
+    if let Some(address) = other.as_deref() {
+        if direction == "outbound" {
+            markers::hand(&mut row.data, markers::ADDRESS, address);
+        }
+        if let Some(movement) = movement {
+            markers::hand(&mut row.data, markers::MOVEMENT, movement);
+            markers::hand(&mut row.data, markers::MOVEMENT_ADDRESS, address);
+        }
+    }
+    if lightning {
+        markers::hand(&mut row.data, markers::RAIL, "lightning");
+    }
+    Ok(Some(row))
 }
 
 pub(super) fn metadata(

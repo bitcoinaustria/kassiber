@@ -21,6 +21,7 @@ fn import_after(
 ) -> (Result<Py, AppError>, Vec<String>) {
     let conn = fixture();
     before(&conn);
+    provider_source(&conn, Format::BinanceHistory);
     conn.execute_batch("UPDATE profiles SET fiat_currency='EUR' WHERE id='p'")
         .unwrap();
     conn.execute(
@@ -420,6 +421,7 @@ fn binance_supplemental_refuses_a_wallet_holding_transaction_history_rows() {
         timezone: None,
         changed_rows: None,
     };
+    provider_source(&conn, Format::Binance);
     let error = execute(&conn, request, None).unwrap_err();
     std::fs::remove_file(file).unwrap();
     assert_eq!(

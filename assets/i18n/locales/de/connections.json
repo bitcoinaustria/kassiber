@@ -1552,6 +1552,8 @@
       "http": "{{provider}} hat mit einem Fehler geantwortet.",
       "conflict": "In diesem Buch gibt es schon eine Wallet mit diesem Namen. Wähle einen anderen Namen.",
       "needsRust": "Börsenverbindungen brauchen eine neuere Kassiber-Version. Aktualisiere Kassiber oder synchronisiere über die Kommandozeile.",
+      "walletKind": "Die gewählte Wallet ist keine {{provider}}-Wallet, deshalb würden ihre Zeilen nie mit deinen eigenen Wallets verknüpft. Es wurde nichts importiert. Wähle eine {{provider}}-Verbindung oder benenne die andere Wallet um, damit Kassiber eine anlegen kann.",
+      "walletKindImport": "„{{wallet}}“ ist eine {{actual}}-Wallet, diese Zeilen gehören aber in eine {{kind}}-Wallet: Nur dort lassen sie sich mit deinen eigenen Wallets verknüpfen. Es wurde nichts importiert. Importiere in eine {{kind}}-Wallet oder benenne „{{wallet}}“ um, damit Kassiber eine anlegen kann.",
       "unknown": "Die Anfrage ist fehlgeschlagen.",
       "permissions": "Noch eingeschaltete Rechte: {{list}}",
       "serverSaid": "Details: {{message}}"

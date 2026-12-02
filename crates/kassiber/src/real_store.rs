@@ -3603,8 +3603,16 @@ impl RealBook {
             preview_token,
             &mut resolved,
         );
-        // A run that failed before it had a wallet has nothing to record.
+        // A run that failed before it had a wallet has nothing to record, nor
+        // has one refused for the wallet's kind: that wallet belongs to
+        // another provider and keeps its own last sync result.
         let conn = self.conn()?;
+        if result
+            .as_ref()
+            .is_err_and(|e| e.code == kassiber_wallets::file_import::WALLET_KIND_MISMATCH)
+        {
+            return result;
+        }
         let target = match resolved {
             Some(id) => Some(id),
             None if !wallet.trim().is_empty() => kassiber_wallets::resolve(conn, profile, wallet)
