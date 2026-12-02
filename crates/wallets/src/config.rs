@@ -1,7 +1,7 @@
 //! Stored Python wallet configuration and its explicit output allowlist.
 //! Raw configuration must never be used as an ordinary transport projection.
 use crate::descriptors::{self, field, text, truthy};
-use elements_miniscript::elements::hex::ToHex;
+use elements_miniscript::elements::hex::DisplayHex;
 use kassiber_envelope::AppError;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -170,7 +170,7 @@ pub fn addresses(value: Option<&Value>) -> Result<Vec<String>, AppError> {
                 .or_else(|| {
                     elements_miniscript::elements::Address::from_str(&address)
                         .ok()
-                        .map(|a| a.script_pubkey().to_hex())
+                        .map(|a| a.script_pubkey().as_bytes().to_lower_hex_string())
                 });
             let key = script
                 .map(|s| format!("script:{s}"))
