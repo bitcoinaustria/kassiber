@@ -311,12 +311,19 @@ impl BookSnapshot {
                     "chain_network",
                     "chain_instance_id",
                     "samourai",
+                    crate::interpretation::platforms::BINDING,
                 ]
                 .contains(&k.as_str())
             }) {
                 return Err(
                     "custody configuration contains fields outside normalized facts".into(),
                 );
+            }
+            // A binding crosses only in its canonical form.
+            if v.get(crate::interpretation::platforms::BINDING)
+                .is_some_and(|b| crate::interpretation::platforms::canonical_binding(b).is_none())
+            {
+                return Err("custody platform binding is not a platform kind".into());
             }
             if v.get("samourai")
                 .and_then(Value::as_object)
