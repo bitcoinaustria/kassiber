@@ -136,6 +136,7 @@
       "description": "Changes apply to this book only. You see what will change before anything is saved.",
       "loadError": "Could not load this book's settings.",
       "reviewChanges": "Review changes",
+      "discardChanges": "Discard changes",
       "afterSwitch": "Save the region first; you can change this afterwards.",
       "on": "On",
       "off": "Off",
@@ -155,10 +156,9 @@
       "taxYear": {
         "startLabel": "Tax year starts",
         "custom": "Custom date",
-        "customLabel": "Start date (MM-DD)",
-        "customPlaceholder": "MM-DD",
-        "customHint": "Month and day, for example 10-01 for 1 October.",
-        "customInvalid": "Enter a date as MM-DD, for example 07-01. 29 February can't be used.",
+        "customMonth": "Month",
+        "customDay": "Day",
+        "customInvalid": "Choose a month and a day. 29 February can't be used.",
         "zoneLabel": "Time zone",
         "zoneNote": "Tax years and days begin at midnight in this time zone.",
         "example": "Current tax year {{label}}: {{from}} to {{to}}",
@@ -190,7 +190,7 @@
         "regionUnsupported": "Not available for {{country}} books.",
         "default": "Default",
         "only": "This is the only pool {{country}} books can use.",
-        "perCoin": "Each coin is pooled on its own: BTC and L-BTC never share a pool. Cost basis moves between them only as set under Review options."
+        "perCoin": "Each Bitcoin layer keeps its own pool: on-chain BTC and L-BTC never share one. Cost basis moves between layers only as set under Review options."
       },
       "holding": {
         "note": "Coins held longer than this count as long-term.",
@@ -208,9 +208,10 @@
         "gains_algorithm": "Accounting method",
         "cost_basis_pool_scope": "Cost basis pool",
         "require_coarse_review": "Review daily-rate prices",
-        "bitcoin_rail_carrying_value": "Carry cost basis between BTC and L-BTC",
+        "bitcoin_rail_carrying_value": "Carry cost basis between Bitcoin layers",
         "tax_year_start": "Tax year starts",
-        "timezone": "Time zone"
+        "timezone": "Time zone",
+        "disposal_order": "Holdings used first"
       },
       "preview": {
         "title": "Review changes",
@@ -237,6 +238,20 @@
         "timezoneUnknown": "That time zone isn't supported.",
         "timezoneLocked": "This region's time zone can't be changed.",
         "bookSwitched": "The open book changed while this was open. Close and try again."
+      },
+      "order": {
+        "at": {
+          "label": "Use Altbestand first",
+          "description": "When a wallet holds both, a sale takes its tax-free Altbestand (bought before 1 March 2021) before its Neubestand. Off: Neubestand first, which keeps the Altbestand tax-free for later."
+        },
+        "generic": {
+          "label": "Use tax-free holdings first",
+          "description": "When a wallet holds both, a sale takes its tax-free holdings before its taxable ones."
+        },
+        "values": {
+          "taxable_first": "Taxable holdings first",
+          "tax_free_first": "Tax-free holdings first"
+        }
       }
     }
   },

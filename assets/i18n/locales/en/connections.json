@@ -1690,8 +1690,10 @@
     },
     "report": {
       "title": "Sources behind for this period",
-      "body": "These sources do not reach the period end, so this report is provisional:",
+      "body": "These sources do not reach the period end, so this report is provisional.",
       "action": "Open Wallets & sources",
+      "more_one": "+ {{count}} more source",
+      "more_other": "+ {{count}} more sources",
       "unknownTitle": "Source coverage unknown",
       "unknownBody": "Kassiber could not read how far the sources reach for this period, so this report may be provisional."
     },

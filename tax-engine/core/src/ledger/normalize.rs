@@ -47,6 +47,7 @@
 //! `Decimal` does where it is read: comparing a NaN raises
 //! `InvalidOperation`, and `Infinity` is a price.
 
+use super::walk::float;
 use std::collections::{HashMap, HashSet};
 
 use serde_json::{Map, Value};
@@ -77,6 +78,8 @@ pub(crate) struct Event {
     /// The row.
     pub row: usize,
     pub wallet_label: Option<String>,
+    pub unfunded: Option<u128>,
+    pub disposal_split: Option<(u128, Regime)>,
     pub amount: Decimal,
     pub fee: Decimal,
     pub spot_price: Fiat,
@@ -305,7 +308,7 @@ impl<'b, 'a> Normalizer<'b, 'a> {
             rows,
             asset: part.asset,
             review_coarse: book.request.policy.require_coarse_review,
-            austrian: matches!(book.request.policy.country, Country::At {}),
+            austrian: matches!(book.request.policy.country, Country::At { .. }),
             moves,
             move_by_row,
             moves_by_group,
@@ -319,7 +322,13 @@ impl<'b, 'a> Normalizer<'b, 'a> {
     fn run(mut self, active: &[usize]) -> EngineResult<Normalized> {
         if self.austrian {
             let order = regimes::regime_rows(self.rows, active, |row| occurred_at_is_set(&row.ts));
-            self.tracked = regimes::track(self.rows, &order, &self.moves)?;
+            let first = match self.book.request.policy.country {
+                Country::At {
+                    disposal_order: Some(super::request::DisposalOrder::TaxFreeFirst),
+                } => Regime::Alt,
+                _ => Regime::Neu,
+            };
+            self.tracked = regimes::track(self.rows, &order, &self.moves, first)?;
         }
         let mut handled = HashSet::new();
         for &index in active {
@@ -486,6 +495,24 @@ impl<'b, 'a> Normalizer<'b, 'a> {
             self.partner_leg(pair.out, pair, reason);
             return Ok(());
         }
+        if let Some(&available) = self.tracked.shortfalls.get(&pair.out) {
+            let reason = QuarantineReason::InsufficientLots;
+            let fields = detail([
+                ("from_wallet", label_value(self.label(pair.out))),
+                ("asset", Value::from(self.asset)),
+                ("required", float(&fee)),
+                ("available", float(&btc(available)?)),
+            ]);
+            self.block(pair.group_id, reason);
+            self.quarantine(
+                pair.out,
+                reason,
+                DetailKind::Plain,
+                with_group(fields, pair.group_id),
+            );
+            self.partner_leg(pair.out, pair, reason);
+            return Ok(());
+        }
         let from_label = self.label(pair.out);
         let to_label = self.label(pair.inbound);
         // The out leg's override, else the tracker's regime, which every move
@@ -639,6 +666,8 @@ impl<'b, 'a> Normalizer<'b, 'a> {
             (None, None, None)
         };
         self.out.events.push(Event {
+            unfunded: self.tracked.shortfalls.get(&index).copied(),
+            disposal_split: self.tracked.splits.get(&index).copied(),
             row: index,
             wallet_label: label.map(str::to_owned),
             amount,

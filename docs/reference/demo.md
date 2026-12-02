@@ -1,9 +1,18 @@
 # Demo book
 
 Kassiber ships a sample book so anyone can click through the whole suite
-without connecting a wallet: wallets on several layers, about 1,100
-transactions from 2019 to 2026, reviewed custody, source-of-funds cases,
-filed reports and evidence, priced with synthetic regtest rates. It is a
+without connecting a wallet: the book `Regtest Demo` of a small, invented Austrian
+roastery holding about 13 BTC across thirteen
+wallets on Bitcoin and Liquid from 2017 to 2026. Exchange purchases fund the
+treasury, customers pay the merchant wallet, the hot wallets are swept to
+treasury and cold storage, wallets are rotated to newer script types, and rent,
+payroll, hosting, tax advice, contractors and hardware are paid in bitcoin,
+each with its sample invoice or payslip attached. It also holds reviewed
+custody, source-of-funds cases, filed reports and evidence, priced with
+synthetic regtest rates. It is an Austrian book (moving average): coins
+bought before 1 March 2021 are Altbestand, so its reports show tax-free
+disposals beside taxable Neubestand gains. Every Bitcoin transaction's
+graph is complete offline; only Liquid's confidential amounts stay hidden. It is a
 disposable copy, kept apart from the user's own books.
 
 ## Starting it
@@ -15,7 +24,11 @@ disposable copy, kept apart from the user's own books.
   shows no sync line or **Add connection** (nothing connects to it), prices are
   labelled **Sample prices**, and **Stack goal** uses the demo's own target (a
   round one above its stack) instead of the user's, which is never changed
-  there.
+  there. Source coverage is read as of the sample's own end: a source that
+  is only *behind* today counts as current, so Reports, Wallets & sources
+  and the notifications raise no "sources behind" warnings for a copy that
+  no backend could bring forward. A failed sync or a source never imported
+  still shows (`wallets::coverage::freeze` in the desktop).
 - CLI: `kassiber projects demo [--path DIR]`, which prints the new copy's
   `data_root`. Use it with `--data-root` like any explicit book.
 
@@ -45,7 +58,7 @@ The command then opens the copy like any book, which runs the schema
 migrations, so a payload written by an older build opens on a newer schema. It
 also builds the local analysis index (about 3 seconds), so the first
 investigation does not pay for it. The copy has a fresh
-`database_instance_id`. It grows from 15 MB to about 62 MB once the index is
+`database_instance_id`. It grows from 25 MB to about 108 MB once the index is
 built.
 
 ## Privacy
@@ -58,9 +71,8 @@ none of them is added on open. It also removed the generator's wallet
 
 - wallet sync and **Check connections** fail closed with
   `backend_not_configured`;
-- the desktop's automatic graph lookup from a wallet's backend reports
-  `wallet_backend_lookup_unavailable`, and the explicit **Look up on-chain**
-  has no backend either;
+- transaction graphs need no lookup: the bundled graph cache values every
+  outside input, and the explicit **Look up on-chain** has no backend;
 - AI and external agents work as in any book, behind the same
   acknowledgement, consent and plan gates. Nothing is sent until the user
   configures a provider and asks.
@@ -131,7 +143,7 @@ copy at a new path, so register the server again afterwards.
 ## The payload
 
 The book is compiled into the `kassiber` binary
-(`crates/kassiber/assets/demo-book.sql.gz`, about 1.8 MB): a gzip'd SQL dump
+(`crates/kassiber/assets/demo-book.sql.gz`, about 3.7 MB): a gzip'd SQL dump
 that `flate2`, already a dependency, unpacks. Because CLI, daemon and MCP
 server are one binary, every package carries it without a separate resource
 file. The analysis index and AI tables are stripped; journals, rates, filed
@@ -141,22 +153,28 @@ kept. Attachment files travel in a staging table (`demo_payload_files`) that
 
 | | size |
 | --- | --- |
-| payload in the binary | 1.78 MB |
-| restored database | 15 MB |
-| after the index build | 62 MB |
+| payload in the binary | 3.73 MB |
+| restored database | 25 MB |
+| after the index build | 108 MB |
 
 ### Regenerating the payload
 
-1. Build the demo book with the regtest harness
-   (`scripts/integration-harness.sh demo-full`, see
-   [testing](testing.md)).
-2. While its backends are still reachable, run wallet syncs until the graph
-   follow-up has nothing left to fill. Each sync fills at most 50
-   transactions and 250 prevouts into `transaction_graph_cache`.
-   Graphs then show outside inputs' amounts offline. The current payload has
-   no cached graph rows: the graphs draw every output, and every input whose
-   parent is a stored transaction, but outside inputs have no amount.
-3. `scripts/build-demo-payload.sh <book dir>` strips and compresses the book,
+1. Build the demo book with the regtest harness, without the BTCPay,
+   Lightning and mempool-UI overlays (see [testing](testing.md)):
+   `KASSIBER_REGTEST_DEMO_BTCPAY=0 KASSIBER_REGTEST_DEMO_LIGHTNING=0
+   KASSIBER_REGTEST_DEMO_MEMPOOL_UI=0 scripts/integration-harness.sh demo-up`.
+   The amounts come from `dev/regtest/scenarios/full_accounting.json`;
+   `demo-up` also attaches the expenses' sample invoices
+   (`dev/regtest/expense_documents_seed.py`).
+2. While its backends are still reachable, fill the graph cache:
+   `dev/regtest/fill_graph_cache.py --data-root <book>/data` (run it as its
+   docstring shows) drives the daemon's user-requested wallet syncs, whose
+   follow-up stores at most 50 transactions and 250 prevouts per pass in
+   `transaction_graph_cache`, until no wallet has anything left to fetch.
+   Graphs then show every outside input's amount offline.
+3. `scripts/build-demo-payload.sh <book dir>` strips and compresses the book
+   (embedding only the attachment files the book references, and naming
+   backends in "Synced from …" by what they were),
    relabels the regtest stack's invented live quote (which the harness
    stores as a `mempool` price) as `regtest-demo-synthetic`, like the rest
    of the synthetic rate continuation, refuses one that still holds backend

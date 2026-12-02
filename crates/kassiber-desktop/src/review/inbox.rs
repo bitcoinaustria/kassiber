@@ -53,57 +53,14 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     if clear {
         // An owner request over the web's edge-to-edge card, which was easy to miss: the empty
         // state sits in the middle of the free space, centred, without a card around it.
-        let win_h = if app.shell.window_h > 0.0 {
-            app.shell.window_h
-        } else {
-            900.0
-        };
-        let free = (win_h - crate::shell::window_top_inset() - 2.0 * tk.page_pad() - tk.r(4.0))
-            .max(tk.r(16.0));
-        let ok = kit::tw(if tk.dark {
-            "emerald-400"
-        } else {
-            "emerald-600"
-        });
-        page = page.child(
-            col()
-                .key("review-clear")
-                .w_full()
-                .min_h(free)
-                .center()
-                .role("status")
-                .child(
-                    col()
-                        .w_full()
-                        .max_w(tk.r(32.0))
-                        .items_center()
-                        .gap(tk.r(0.5))
-                        .child(
-                            row()
-                                .size(tk.r(3.0), tk.r(3.0))
-                                .radius(tk.r(1.5))
-                                .center()
-                                .fill(ok.alpha(0.12))
-                                .mb(tk.r(0.5))
-                                .child(ic(&I::CIRCLE_CHECK, tk.r(1.5), ok)),
-                        )
-                        .child(
-                            text(t("review:inbox.clear.title"))
-                                .font(tk.tbase(600.0))
-                                .color(tk.fg)
-                                .align(rune::Align::Center)
-                                .role("heading")
-                                .level(2),
-                        )
-                        .child(
-                            text(t("review:inbox.clear.body"))
-                                .font(tk.tsm(400.0))
-                                .color(tk.muted_fg)
-                                .wrap()
-                                .align(rune::Align::Center),
-                        ),
-                ),
-        );
+        page = page.child(crate::ui::feedback::all_clear(
+            tk,
+            "review-clear",
+            t("review:inbox.clear.title"),
+            t("review:inbox.clear.body"),
+            None,
+            crate::ui::feedback::free_height(app, tk, 0.0),
+        ));
         dialogs::mount(app, tk, layer);
         if app.ov.add_open {
             crate::overview::add_connection::dialog(app, cx, tk, layer);

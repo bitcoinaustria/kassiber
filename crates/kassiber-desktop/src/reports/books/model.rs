@@ -248,7 +248,7 @@ pub const COUNTRIES: &[Country] = &[
         false,
         &["FIFO", "HIFO", "LIFO", "LOFO", "MOVING_AVERAGE"],
         "FIFO",
-        &["global"],
+        &["global", "wallet"],
         "global",
         None,
         LongTerm::Days,
@@ -465,6 +465,15 @@ pub fn default_method(code: &str) -> String {
 }
 
 /// `defaultPoolScope`.
+/// The disposal orders a country offers, its default first (the registry's `disposal_orders`;
+/// only Austria's Alt/Neu split has a choice).
+pub fn disposal_orders(code: &str) -> &'static [&'static str] {
+    match code {
+        "at" => &["taxable_first", "tax_free_first"],
+        _ => &[],
+    }
+}
+
 pub fn default_pool_scope(code: &str) -> String {
     country(code)
         .map(|c| c.default_pool_scope)
@@ -535,7 +544,7 @@ pub fn pool_scope_help(scope: &str) -> Option<String> {
     }
 }
 
-const MONTHS_LONG_EN: [&str; 12] = [
+pub const MONTHS_LONG_EN: [&str; 12] = [
     "January",
     "February",
     "March",
@@ -549,7 +558,7 @@ const MONTHS_LONG_EN: [&str; 12] = [
     "November",
     "December",
 ];
-const MONTHS_LONG_DE: [&str; 12] = [
+pub const MONTHS_LONG_DE: [&str; 12] = [
     "Jänner",
     "Februar",
     "März",
@@ -578,6 +587,24 @@ pub fn day_of_year(m: u32, d: u32) -> String {
 pub fn long_date(day: crate::format::Day) -> String {
     format!("{} {}", day_of_year(day.m, day.d), day.y)
 }
+
+/// The UI language's month name (1-based): en `July`, de `Juli`.
+pub fn month_long(m: u32) -> &'static str {
+    let i = (m.clamp(1, 12) - 1) as usize;
+    if lang() == Lang::De {
+        MONTHS_LONG_DE[i]
+    } else {
+        MONTHS_LONG_EN[i]
+    }
+}
+
+/// The fiat currencies a book can report in where its country leaves the choice open: the
+/// backend's `PROFILE_FIAT` (`crates/replay/src/registry.rs`), in its order.
+pub const PROFILE_FIAT: &[&str] = &[
+    "EUR", "USD", "CHF", "GBP", "JPY", "CAD", "AUD", "SEK", "NOK", "DKK", "PLN", "CZK", "HUF",
+    "NZD", "SGD", "HKD", "BRL", "MXN", "ZAR", "INR", "KRW", "CNY", "TRY", "RON", "BGN", "ISK",
+    "ILS",
+];
 
 /// `1 July` / `1. Juli` for an `MM-DD` start; the text itself when it isn't one.
 pub fn start_label(start: &str) -> String {
@@ -635,6 +662,11 @@ mod tests {
                 "{code} default pool scope"
             );
             assert_eq!(e["fiat_currency"].as_str(), c.fiat, "{code} fiat");
+            assert_eq!(
+                strs(&e["disposal_orders"]),
+                disposal_orders(code),
+                "{code} disposal orders"
+            );
             let long_term = match c.long_term {
                 LongTerm::Days => "profile_days",
                 LongTerm::MoreThanOneYear => "more_than_one_year",

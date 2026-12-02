@@ -34,8 +34,7 @@
 //! Austrian books start shortly before the Neuvermögen cutoff, so they hold
 //! both regimes, and carry reviewed regime, category, and taxability
 //! overrides, over every method Austria's policy allows. On them the same
-//! properties hold, except that a book may end in the Neu shortfall abort the
-//! oracle shares (design §6), rarely, and pricing may release one; and:
+//! properties hold, including when pricing releases a mixed disposal:
 //!
 //! 5. every entry an Austrian event or move fee books starts with its
 //!    regime and names the pool, an overridden row's regime is the
@@ -109,9 +108,7 @@ const METHODS: [(&str, &str); 5] = [
 
 /// Austria's methods: its own three, as profiles spell them, and the
 /// generic lot methods its policy allows too (`build_austrian_policy`).
-/// The default, `moving_average_at`, is listed twice: only it splits lots
-/// by regime, so only it can end in the Neu shortfall, and this keeps that
-/// exclusion in use at `SEEDS`.
+/// The default appears twice to exercise its separate regime pools.
 const AUSTRIAN_METHODS: [(&str, &str); 7] = [
     ("moving_average_at", "moving_average_at"),
     ("moving_average_at", "moving_average_at"),
@@ -1085,43 +1082,16 @@ fn pricing_a_purchase_can_release_a_sale_that_starves_a_later_move() {
     );
 }
 
-// Austrian books (design §4.12, WI-9): the same properties, and the
-// regimes, flows, and categories the Austrian rules add. An Austrian book
-// can fail where the oracle fails: a Neu disposal larger than the Neu pool
-// holds aborts the computation (the Neu shortfall, design §6); every other
-// book must succeed.
-
-/// The Neu shortfall abort: the lot engine's moving-average pool holds less
-/// than a Neu disposal takes (`tests/tax_oracle/adapter.py` raises it as
-/// `RP2 tax calculation failed for asset ...`).
-fn is_neu_shortfall(response: &Value) -> bool {
-    let error = &response["error"];
-    error["stage"] == "compute"
-        && error["inner"]["class"] == "ValueError"
-        && error["inner"]["message"]
-            == "Total in-transaction crypto value < total taxable crypto value"
-}
-
-/// The Austrian books that succeed, with their responses; the others must
-/// fail with the Neu shortfall, and rarely.
+/// Every generated Austrian book must produce a ledger.
 fn austrian_outcomes() -> Vec<(u64, Value, Value)> {
-    let mut books = Vec::new();
-    let mut shortfalls = 0;
-    for seed in 0..SEEDS {
-        let request = austrian_book(seed);
-        let response = run(&request);
-        if response["ok"] == true {
-            books.push((seed, request, response));
-        } else {
-            assert!(is_neu_shortfall(&response), "seed {seed}: {response}");
-            shortfalls += 1;
-        }
-    }
-    assert!(
-        shortfalls <= SEEDS as usize / 50,
-        "{shortfalls} Neu shortfalls"
-    );
-    books
+    (0..SEEDS)
+        .map(|seed| {
+            let request = austrian_book(seed);
+            let response = run(&request);
+            assert_eq!(response["ok"], true, "seed {seed}: {response}");
+            (seed, request, response)
+        })
+        .collect()
 }
 
 #[test]
@@ -1390,19 +1360,11 @@ fn austrian_categories_follow_the_reviewed_overrides() {
     );
 }
 
-/// Property 4 on Austrian books, with the same exclusion and one more.
-/// Pricing can release a disposal or a move fee the Austrian rules tag Neu
-/// where no Neu lot covers it, which then aborts the computation: the Neu
-/// shortfall (TODO "Stop an Austrian Neu shortfall from aborting the whole
-/// report"). The oracle does the same; every such book up to 3,000 seeds
-/// was replayed on it (WI-9 in the implementation log), and the goldens
-/// `at-pricing-releases-a-neu-shortfall-*` pin the smallest one. Such an
-/// abort is excused and counted, and nothing else is.
+/// Pricing an Austrian acquisition may release a previously blocked disposal.
 #[test]
 fn pricing_an_unpriced_austrian_inbound_row_quarantines_no_new_row() {
     let mut repriced = 0;
     let mut excused = 0;
-    let mut released_shortfalls = 0;
     for (seed, request, before) in austrian_outcomes() {
         let rows = request["rows"].as_array().unwrap();
         for index in 0..rows.len() {
@@ -1415,14 +1377,7 @@ fn pricing_an_unpriced_austrian_inbound_row_quarantines_no_new_row() {
             priced["rows"][index]["coarse"] = json!(false);
             let after = run(&priced);
             repriced += 1;
-            if after["ok"] != true {
-                assert!(
-                    is_neu_shortfall(&after),
-                    "seed {seed}, row {index}: {after}"
-                );
-                released_shortfalls += 1;
-                continue;
-            }
+            assert_eq!(after["ok"], true, "seed {seed}, row {index}: {after}");
             let (added, released) = unexcused_additions(&request, &before, &after);
             assert!(
                 added.is_empty(),
@@ -1440,14 +1395,10 @@ fn pricing_an_unpriced_austrian_inbound_row_quarantines_no_new_row() {
         (1..=SEEDS as usize / 20).contains(&excused),
         "{excused} rows excused"
     );
-    assert!(
-        (1..=SEEDS as usize / 50).contains(&released_shortfalls),
-        "{released_shortfalls} released Neu shortfalls"
-    );
 }
 
 #[test]
-fn pricing_an_austrian_move_can_release_a_neu_shortfall() {
+fn pricing_an_unfunded_reviewed_move_fee_quarantines_both_legs() {
     // The smallest book of the Austrian exclusion, as the goldens
     // `at-pricing-releases-a-neu-shortfall-*` store the oracle's outcome:
     // a move out of an Alt-only wallet whose regime the user set to Neu.
@@ -1532,7 +1483,11 @@ fn pricing_an_austrian_move_can_release_a_neu_shortfall() {
         ]
     );
     let after = run(&request(json!("40000E0")));
-    assert!(is_neu_shortfall(&after), "{after}");
+    assert_eq!(after["ok"], true, "{after}");
+    assert_eq!(quarantined_rows(&after).len(), 2);
+    assert!(quarantined_rows(&after)
+        .iter()
+        .all(|(_, reason)| reason == "insufficient_lots"));
 }
 
 // Austrian swap books (design §4.12, WI-10): Austrian books with
@@ -1552,14 +1507,8 @@ fn pricing_an_austrian_move_can_release_a_neu_shortfall() {
 //    source pool's average, the average the same disposal takes without
 //    the link.
 
-/// The failures a swap book may end in, all the oracle's own: the Neu
-/// shortfall (here also in the swap runner), a Neu swap under a lot method,
-/// a link the second pass leaves unpaired (a chained swap whose first hop
-/// is blocked, or a link whose out leg the second pass makes Alt), and,
-/// rarely, two same-pool swaps that depend on each other and an account a
-/// linked swap-out overdrew beyond the lot engine's tolerance. Every swap
-/// book of 3,000 seeds was replayed on the oracle (WI-10 in the
-/// implementation log): it fails exactly where the engine does.
+/// A swap book may fail on an unsupported method, a cyclic pair, or a
+/// linked swap overdrawing its account beyond the lot engine's tolerance.
 fn swap_failure(response: &Value) -> Option<&'static str> {
     let error = &response["error"];
     let message = error["inner"]["message"].as_str().unwrap_or("");
@@ -1572,11 +1521,6 @@ fn swap_failure(response: &Value) -> Option<&'static str> {
         }
     }
     match error["stage"].as_str() {
-        Some("compute" | "compute_multi")
-            if message == "Total in-transaction crypto value < total taxable crypto value" =>
-        {
-            Some("Neu shortfall")
-        }
         Some("compute_multi")
             if message.starts_with(
                 "Austrian swap neutrality requires the `moving_average_at` accounting method",

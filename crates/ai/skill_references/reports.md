@@ -174,6 +174,11 @@ Prefer these rows over summing `capital-gains` output manually.
 
 ## Capital gains
 
+Generic books offer global or per-wallet cost basis. For Austrian books,
+`ui.profiles.snapshot` exposes `disposalOrder` and `allowedDisposalOrders`.
+`taxable_first` (default) consumes Neu first in a mixed wallet.
+`tax_free_first` consumes Alt first. Reprocess journals after a change.
+
 ```bash
 kassiber --format csv --output capital-gains.csv reports capital-gains
 ```

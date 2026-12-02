@@ -49,8 +49,19 @@ fn amber(shade: u16) -> Color {
 /// `ProviderGlyph`: the provider's brand mark, else its initials. No status dot: where prompts
 /// go is said in words in the header, and only a failed check marks the rail.
 pub fn provider_glyph(tk: &Tk, p: &Provider, size: f32) -> El {
+    let inner = brand_mark(tk, data::icon_key(p), size).unwrap_or_else(|| {
+        let s = (size * 0.5).max(tk.r(0.5));
+        text(data::initials(&p.label()))
+            .font(rune::TextStyle::new(s, 600.0).lh(s).tracking(-0.025 * s))
+            .color(tk.fg.alpha(0.8))
+    });
+    row().size(size, size).center().child(inner).a11y_hidden()
+}
+
+/// The vendor mark for an [`data::icon_key`], or `None` when the provider has none.
+pub fn brand_mark(tk: &Tk, key: Option<&str>, size: f32) -> Option<El> {
     let ink = if tk.dark { Color::WHITE } else { Color::BLACK };
-    let mark: Option<El> = match data::icon_key(p) {
+    match key {
         Some("codex") => Some(icon(&B::OPENAI, size).color(ink)),
         Some("claude") => Some(icon(&B::CLAUDE, size)),
         Some("opencode") => Some(icon(
@@ -65,14 +76,7 @@ pub fn provider_glyph(tk: &Tk, p: &Provider, size: f32) -> El {
         Some("ollama") => Some(icon(&B::OLLAMA, size).color(ink)),
         Some("omlx") => Some(icon(&B::OMLX, size).color(ink)),
         _ => None,
-    };
-    let inner = mark.unwrap_or_else(|| {
-        let s = (size * 0.5).max(tk.r(0.5));
-        text(data::initials(&p.label()))
-            .font(rune::TextStyle::new(s, 600.0).lh(s).tracking(-0.025 * s))
-            .color(tk.fg.alpha(0.8))
-    });
-    row().size(size, size).center().child(inner).a11y_hidden()
+    }
 }
 
 /// `formatShortcut`: `⌘1` on macOS, `Ctrl+1` elsewhere.
@@ -481,6 +485,30 @@ fn rail(app: &App, tk: &Tk, groups: &[super::Group]) -> El {
             );
         }
     }
+    let add = t("assistant:modelPicker.addProvider");
+    list = list.child(
+        el().h(1.0)
+            .w(tk.r(1.5))
+            .my(tk.r(0.125))
+            .fill(hairline(tk))
+            .a11y_hidden(),
+    );
+    list = list.child(
+        row()
+            .key("asst-pick-rail-add")
+            .size(btn, btn)
+            .center()
+            .radius(tk.r(0.5))
+            .hover(tk.row_hover)
+            .focus_highlight(tk.row_hover)
+            .role("button")
+            .label(add.clone())
+            .help(add)
+            .help_side(Side::Left)
+            .focusable(true)
+            .on_press(super::add_provider)
+            .child(ic(&I::PLUS, tk.r(1.0), tk.muted_fg)),
+    );
     col()
         .key("asst-pick-rail")
         .w(rail_w(tk))

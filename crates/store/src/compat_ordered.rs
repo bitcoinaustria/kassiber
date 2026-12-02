@@ -148,6 +148,7 @@ fn ensure_schema_compat(
         ),
     )?;
     ensure_column(conn, "profiles", "swap_candidate_count", "INTEGER")?;
+    ensure_column(conn, "profiles", "disposal_order", "TEXT")?;
     if ensure_column(conn, "profiles", "ownership_review_counts_json", "TEXT")? {
         execute(
             conn,
@@ -752,6 +753,33 @@ mod tests {
                 cookie + 1
             );
         }
+    }
+
+    #[test]
+    fn legacy_disposal_order_defaults_without_invalidating_processed_books() {
+        let root = tempfile::tempdir().unwrap();
+        let mut book = crate::Book::create(root.path(), None).unwrap();
+        let conn = &mut book.connection;
+        conn.execute_batch(
+            "ALTER TABLE profiles DROP COLUMN disposal_order;
+            INSERT INTO workspaces VALUES('w','Workspace','fixed');
+            INSERT INTO profiles(id,workspace_id,label,tax_country,journal_input_version,created_at)
+            VALUES('p','w','Book','at',17,'fixed');",
+        )
+        .unwrap();
+        migrate(conn, &mut |_| panic!("identity must survive"), &mut |_| {
+            Ok(())
+        })
+        .unwrap();
+        let row: (Option<String>, i64) = conn
+            .query_row(
+                "SELECT disposal_order,journal_input_version FROM profiles WHERE id='p'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(row, (None, 17));
+        crate::schema::verify(conn).unwrap();
     }
 
     #[test]

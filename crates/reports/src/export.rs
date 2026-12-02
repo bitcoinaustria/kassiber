@@ -422,6 +422,17 @@ mod tests {
                     let name = text(table, "name");
                     let mut contents =
                         rows(conn, &format!("SELECT * FROM \"{name}\""), []).unwrap();
+                    // The frozen exports predate the optional disposal order.
+                    // Preserve explicit values so an unexpected write still fails.
+                    if name == "profiles" {
+                        for row in &mut contents {
+                            if let Value::Dict(fields) = row {
+                                fields.retain(|(key, value)| {
+                                    *key != "disposal_order".into() || *value != Value::Null
+                                });
+                            }
+                        }
+                    }
                     contents.sort_by_key(encode);
                     (name, Value::List(contents))
                 }),

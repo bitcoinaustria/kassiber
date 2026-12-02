@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const WAGES: &str = "lower(trim(coalesce(kind, ''))) = 'wages'";
 const PARTIAL_PAYOUT: &str = "custody-partial-payout-pricing-v1";
 const ADOPTION: &str = "journal-calculation-semantics-adoption-v1";
+pub(crate) const WALLET_DISPOSAL_SLICES: &str = "at-wallet-disposal-slices-v1";
 const OUTFLOW: &str = "at-outflow-consumed-regime-v2";
 const LEGACY_PAIR_FEE: &str = "custody-legacy-pair-fee-review-v1";
 const SAME_TIME_ORDER: &str = "same-time-source-order-v1";
@@ -378,6 +379,18 @@ fn migrate_selected(
                 |r| r.get(0),
             )
             .map_err(map_sqlite_error)?;
+        if name == WALLET_DISPOSAL_SLICES
+            && count == 0
+            && !tx
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM profiles WHERE lower(trim(tax_country)) = 'at')",
+                    [],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(map_sqlite_error)?
+        {
+            continue;
+        }
         let mut impact = migration["impact"].clone();
         let valuation = name == "at-acquisition-valuation-support-v1";
         let impact_json = if valuation {
@@ -1229,6 +1242,51 @@ mod tests {
             INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('wal','ws','at','Wallet','custom','fixed');
             INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,kind,created_at) VALUES('wage','ws','at','wal','wage','fixed','inbound','BTC',1,' WAGES ','fixed'),('airdrop','ws','at','wal','airdrop','fixed','inbound','BTC',1,'airdrop','fixed');").unwrap();
     }
+    #[test]
+    fn wallet_disposal_slices_invalidate_processed_austrian_outflows_once() {
+        let (_root, mut book) = book();
+        seed(&book.connection);
+        book.connection.execute_batch("INSERT INTO journal_entries(id,workspace_id,profile_id,wallet_id,transaction_id,entry_type,occurred_at,asset,quantity,created_at) VALUES('sale','ws','at','wal','wage','disposal','2022-05-01','BTC',-1,'fixed')").unwrap();
+        let state = |conn: &Connection| {
+            conn.query_row(
+                "SELECT last_processed_at, journal_input_version FROM profiles WHERE id='at'",
+                [],
+                |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, i64>(1)?)),
+            )
+            .unwrap()
+        };
+        migrate(&mut book.connection).unwrap();
+        assert_eq!(state(&book.connection), (None, 1));
+        assert_eq!(
+            book.connection
+                .query_row(
+                    "SELECT last_processed_at FROM profiles WHERE id='fifo'",
+                    [],
+                    |r| r.get::<_, String>(0)
+                )
+                .unwrap(),
+            "fixed"
+        );
+        book.connection
+            .execute(
+                "UPDATE profiles SET last_processed_at='rebuilt' WHERE id='at'",
+                [],
+            )
+            .unwrap();
+        migrate(&mut book.connection).unwrap();
+        assert_eq!(state(&book.connection), (Some("rebuilt".to_owned()), 1));
+        assert_eq!(
+            book.connection
+                .query_row(
+                    "SELECT quantity FROM journal_entries WHERE id='sale'",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+            -1
+        );
+    }
+
     #[test]
     fn outflow_v2_preserves_evidence_and_rejects_old_writer_publication() {
         for kind in ["disposal", "fee", "transfer_fee"] {

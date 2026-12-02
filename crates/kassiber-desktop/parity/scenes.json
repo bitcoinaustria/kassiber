@@ -139,7 +139,7 @@
         "steps": [
           {
             "click": {
-              "labelPrefix": "Regtest Demo \u00b7 Full Accounting"
+              "labelPrefix": "Regtest Demo"
             }
           },
           {

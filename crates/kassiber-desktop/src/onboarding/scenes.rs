@@ -115,7 +115,7 @@ pub static SCENES: &[crate::app::Scene] = &[
     ("onboarding-start-regtest", |a| {
         welcome(a);
         a.onboarding.regtest = Some(
-            json!({"current_workspace": "Regtest Demo", "current_profile": "Full Accounting", "database_encrypted": false}),
+            json!({"current_workspace": "Regtest Demo", "current_profile": "Regtest Demo", "database_encrypted": false}),
         );
     }),
     ("onboarding-lang", |a| {

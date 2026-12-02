@@ -20,6 +20,8 @@
 # - the regtest stack's live quote, which the harness stores as a `mempool`
 #   price, relabelled as the synthetic continuation it is
 #   (`regtest-demo-synthetic`), so no row claims to be market data it is not;
+# - transaction descriptions name a backend by what it was ("Synced from
+#   Bitcoin Core"), not by the regtest stack's internal backend names;
 # - attachment files embedded in a staging table `demo_payload_files`, which
 #   `kassiber demo create` extracts and drops.
 set -euo pipefail
@@ -94,18 +96,29 @@ UPDATE rates_cache
            LIMIT 1),
          'regtest-demo-synthetic-latest')
  WHERE source = 'mempool';
+-- Synced rows name the backend they came from; the generator's backends are
+-- gone, so name what they were instead of the regtest stack's internal names.
+UPDATE transactions SET description = replace(description, 'core-regtest', 'Bitcoin Core')
+ WHERE description LIKE '%core-regtest%';
+UPDATE transactions SET description = replace(description, 'bitcoin-electrum-regtest', 'Electrum server')
+ WHERE description LIKE '%bitcoin-electrum-regtest%';
+UPDATE transactions SET description = replace(description, 'liquid-electrum-regtest', 'Liquid Electrum server')
+ WHERE description LIKE '%liquid-electrum-regtest%';
+UPDATE transactions SET description = replace(description, 'bitcoin-frigate-regtest', 'Frigate server')
+ WHERE description LIKE '%bitcoin-frigate-regtest%';
 CREATE TABLE demo_payload_files(relpath TEXT PRIMARY KEY, content BLOB NOT NULL);
 COMMIT;
 SQL
 
-# Attachment files travel inside the dump, under their stored relative path.
-if [ -d "$book/attachments" ]; then
-  (cd "$book/attachments" && find . -type f ! -name '.*' | sed 's#^\./##' | LC_ALL=C sort) |
-  while IFS= read -r rel; do
-    case "$rel" in *"'"*|*..*) echo "refusing attachment path: $rel" >&2; exit 1;; esac
-    sqlite3 "$db" "INSERT INTO demo_payload_files VALUES('$rel', readfile('$book/attachments/$rel'))"
-  done
-fi
+# Attachment files travel inside the dump, under their stored relative path:
+# only the files the book's attachments name, so leftovers of an earlier
+# generator run in the same directory never ship.
+sqlite3 "$db" "SELECT DISTINCT stored_relpath FROM attachments WHERE COALESCE(stored_relpath, '') != '' ORDER BY 1" |
+while IFS= read -r rel; do
+  case "$rel" in *"'"*|*..*) echo "refusing attachment path: $rel" >&2; exit 1;; esac
+  [ -f "$book/attachments/$rel" ] || { echo "attachment file missing: $rel" >&2; exit 1; }
+  sqlite3 "$db" "INSERT INTO demo_payload_files VALUES('$rel', readfile('$book/attachments/$rel'))"
+done
 
 # No leftover backend credentials, generator paths or provider-labelled rates.
 if sqlite3 "$db" .dump | grep -Eq '"password": |/var/folders/|"backend": "'; then

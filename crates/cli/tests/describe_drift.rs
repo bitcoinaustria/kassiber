@@ -114,6 +114,15 @@ fn python_catalog() -> Value {
         };
         arguments.push(flag.clone());
     }
+    for command in commands.iter_mut() {
+        if matches!(get(command, "kind"), Some(Value::Str(kind)) if matches!(kind.as_str(), Some("profiles.create" | "profiles.set")))
+        {
+            let Value::List(arguments) = field(command, "arguments") else {
+                panic!("arguments")
+            };
+            arguments.push(kassiber_pytext::loads(r#"{"name":"disposal_order","flags":["--disposal-order"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Which holdings to dispose of first when the country allows an election"}"#).unwrap());
+        }
+    }
     // The Rust-only backend kinds are extra, sorted `--kind` choices.
     for command in commands.iter_mut() {
         let Some(Value::List(arguments)) = get(command, "arguments").cloned() else {

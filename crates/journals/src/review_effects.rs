@@ -199,12 +199,20 @@ fn acquisition(state: &JournalState<'_>, conn: &Connection, scope: &Scope<'_>) -
     .into_iter()
     .next()
     .ok_or_else(|| AppError::new("not_found", "Profile was not found"))?;
+    // Historical review commitments omit the country default, including migrated NULLs.
+    let default_order = get(&current, "tax_country")
+        .map(kassiber_envelope::py_str)
+        .and_then(|code| kassiber_tax_countries::lookup(&code))
+        .and_then(|country| country.disposal_orders.first().copied());
+    let binds_order = get(&current, "disposal_order").is_some_and(|value| {
+        *value != Value::Null && Some(kassiber_envelope::py_str(value).as_str()) != default_order
+    });
     let Value::Dict(fields) = current else {
         unreachable!("profile row")
     };
     let policy = Value::Dict(fields.into_iter().filter(|(key, _)| {
         matches!(key, kassiber_pyjson::Key::Str(key) if key.as_str().is_some_and(|key| {
-            key.starts_with("tax_") || ["gains_algorithm", "fiat_currency", "cost_basis_pool_scope",
+            key.starts_with("tax_") || (key == "disposal_order" && binds_order) || ["gains_algorithm", "fiat_currency", "cost_basis_pool_scope",
                 "require_coarse_review", "bitcoin_rail_carrying_value"].contains(&key)
         }))
     }).collect());

@@ -2,8 +2,10 @@
   "countries": [
     {
       "code": "generic",
+      "default_disposal_order": null,
       "default_method": "FIFO",
       "default_pool_scope": "global",
+      "disposal_orders": [],
       "fiat_currency": null,
       "long_term": "profile_days",
       "methods": [
@@ -18,7 +20,8 @@
         "en": "Generic"
       },
       "pool_scopes": [
-        "global"
+        "global",
+        "wallet"
       ],
       "preview": false,
       "tax_year_editable": true,
@@ -27,8 +30,13 @@
     },
     {
       "code": "at",
+      "default_disposal_order": "taxable_first",
       "default_method": "MOVING_AVERAGE_AT",
       "default_pool_scope": "global",
+      "disposal_orders": [
+        "taxable_first",
+        "tax_free_first"
+      ],
       "fiat_currency": "EUR",
       "long_term": "never",
       "methods": [
@@ -53,8 +61,10 @@
     },
     {
       "code": "us",
+      "default_disposal_order": null,
       "default_method": "FIFO",
       "default_pool_scope": "wallet",
+      "disposal_orders": [],
       "fiat_currency": "USD",
       "long_term": "more_than_one_year",
       "methods": [
@@ -79,8 +89,10 @@
     },
     {
       "code": "de",
+      "default_disposal_order": null,
       "default_method": "FIFO",
       "default_pool_scope": "wallet",
+      "disposal_orders": [],
       "fiat_currency": "EUR",
       "long_term": "more_than_one_year",
       "methods": [
@@ -101,8 +113,10 @@
     },
     {
       "code": "ch",
+      "default_disposal_order": null,
       "default_method": "FIFO",
       "default_pool_scope": "global",
+      "disposal_orders": [],
       "fiat_currency": "CHF",
       "long_term": "never",
       "methods": [
@@ -123,8 +137,10 @@
     },
     {
       "code": "ie",
+      "default_disposal_order": null,
       "default_method": "FIFO",
       "default_pool_scope": "global",
+      "disposal_orders": [],
       "fiat_currency": "EUR",
       "long_term": "never",
       "methods": [
@@ -144,8 +160,10 @@
     },
     {
       "code": "gb",
+      "default_disposal_order": null,
       "default_method": "UK_SHARE_MATCHING",
       "default_pool_scope": "global",
+      "disposal_orders": [],
       "fiat_currency": "GBP",
       "long_term": "never",
       "methods": [
@@ -165,8 +183,10 @@
     },
     {
       "code": "es",
+      "default_disposal_order": null,
       "default_method": "FIFO",
       "default_pool_scope": "global",
+      "disposal_orders": [],
       "fiat_currency": "EUR",
       "long_term": "never",
       "methods": [
@@ -186,8 +206,10 @@
     },
     {
       "code": "jp",
+      "default_disposal_order": null,
       "default_method": "JP_TOTAL_AVERAGE",
       "default_pool_scope": "global",
+      "disposal_orders": [],
       "fiat_currency": "JPY",
       "long_term": "never",
       "methods": [
@@ -208,8 +230,10 @@
     },
     {
       "code": "au",
+      "default_disposal_order": null,
       "default_method": "FIFO",
       "default_pool_scope": "global",
+      "disposal_orders": [],
       "fiat_currency": "AUD",
       "long_term": "more_than_one_year",
       "methods": [
@@ -229,8 +253,10 @@
     },
     {
       "code": "nz",
+      "default_disposal_order": null,
       "default_method": "FIFO",
       "default_pool_scope": "global",
+      "disposal_orders": [],
       "fiat_currency": "NZD",
       "long_term": "never",
       "methods": [
@@ -250,8 +276,10 @@
     },
     {
       "code": "in",
+      "default_disposal_order": null,
       "default_method": "FIFO",
       "default_pool_scope": "global",
+      "disposal_orders": [],
       "fiat_currency": "INR",
       "long_term": "never",
       "methods": [
@@ -271,8 +299,10 @@
     },
     {
       "code": "za",
+      "default_disposal_order": null,
       "default_method": "FIFO",
       "default_pool_scope": "global",
+      "disposal_orders": [],
       "fiat_currency": "ZAR",
       "long_term": "never",
       "methods": [

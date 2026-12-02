@@ -10,9 +10,8 @@ Books carry tax defaults through the internal `profile` row:
 - `tax_long_term_days` (generic policy only; Austrian Altbestand handling is wallet-specific)
 - `gains_algorithm`
 - `bitcoin_rail_carrying_value` (default on; controls the generic default treatment for BTC-equivalent rail changes)
-- `cost_basis_pool_scope` (country-policy allowlisted: `global` everywhere
-  but the United States, which also offers `wallet` (its default) and
-  `global_then_wallet`, and Germany, which allows only `wallet`)
+- `cost_basis_pool_scope` (generic books offer `global` by default and `wallet`; the United States also offers `global_then_wallet` and defaults to `wallet`; Germany requires `wallet`; other countries require `global`)
+- `disposal_order` (Austria offers `taxable_first` by default and `tax_free_first` for mixed wallet holdings)
 
 and, beside the row, the book's own tax calendar where its country lets it
 choose one ([book settings](#book-settings)).
@@ -48,6 +47,7 @@ place:
   `tax_long_term_days` (`tax_long_term_days_editable` for a day-count
   holding period), `gains_algorithm` and `gains_algorithms`,
   `cost_basis_pool_scope`, `cost_basis_pool_scopes` and
+  `disposal_order`, `disposal_orders`, `default_disposal_order`,
   `method_pool_scopes` (the scopes each method has), `require_coarse_review`,
   `bitcoin_rail_carrying_value`, `tax_year_start` (`MM-DD`),
   `tax_year_start_default`, `tax_year_editable`, `tax_year_presets`,
@@ -56,7 +56,7 @@ place:
   ([tax years](#tax-years)).
 - `kassiber profiles configure` and `ui.profiles.update` change any of
   `label` (CLI), `fiat_currency`, `tax_country`, `tax_long_term_days`,
-  `gains_algorithm`, `cost_basis_pool_scope`, `require_coarse_review`,
+  `gains_algorithm`, `cost_basis_pool_scope`, `disposal_order`, `require_coarse_review`,
   `bitcoin_rail_carrying_value`, `tax_year_start` and `timezone` (`default`
   returns either to the country's). The whole result is validated against the
   registry before anything is written. `--dry-run` / `"dry_run": true` writes
@@ -175,13 +175,7 @@ through 2024 and the wallet pool from 2025-01-01, with the safe-harbor
 allocation of the remaining basis to the wallets on that day
 ([the 2025 transition](tax-country-us.md#the-2025-transition)).
 
-The generic country offers `global` only for now. The engine and every
-check already handle a generic `wallet` book, but two frozen fusion-builder
-vectors (`tests/fixtures/custody_fusion_builder.json`,
-`profile-cost_basis_pool_scope-0` and `ordering-pool-before-row`) pin a
-generic `wallet` profile as refused; enabling it is adding `wallet` to the
-generic registry entry's `pool_scopes` together with the reviewed
-regeneration of those two vectors, which needs owner sign-off. An Austrian
+Generic books offer both pools for all five methods and default to `global`. An Austrian
 per-wallet pool stays behind the
 [plan-16 legal gate](../plan/16-cost-basis-pools-and-employment-compensation.md).
 

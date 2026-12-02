@@ -415,9 +415,7 @@ fn methods_without_a_form_in_the_scope_are_refused_up_front() {
         scopes,
         &Value::List(vec![s("global"), s("global_then_wallet"), s("wallet")])
     );
-    // A generic book has the global pool only until its switch is signed
-    // off (docs/reference/tax.md#book-settings).
-    let error = f.fail(
+    let generic = f.run(
         "profiles.create",
         dict([
             ("label", s("G")),
@@ -425,7 +423,7 @@ fn methods_without_a_form_in_the_scope_are_refused_up_front() {
             ("cost_basis_pool_scope", s("wallet")),
         ]),
     );
-    assert_eq!(error.code, "validation");
+    assert_eq!(text(&generic, "cost_basis_pool_scope"), "wallet");
 }
 
 #[test]

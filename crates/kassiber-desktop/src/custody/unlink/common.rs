@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::super::kit::{self, Var};
 use super::super::link_model::{
-    self, FeeCheck, LinkLeg, Parts, bps_text, check_fee, date_time, fee_share_bps, short_id,
+    self, FeeCheck, LinkLeg, Parts, bps_text, date_time, fee_share_bps, short_id,
 };
 use super::super::model::{self, Rail};
 use crate::app::{App, Currency, Reply};
@@ -669,13 +669,19 @@ pub fn para_s(app: &App, tk: &Tk, s: String, color: Color) -> El {
 }
 
 /// `FeeLine`.
-pub fn fee_line(app: &App, tk: &Tk, send_msat: Option<i128>, fee: Option<i128>) -> El {
+pub fn fee_line(
+    app: &App,
+    tk: &Tk,
+    send_msat: Option<i128>,
+    fee: Option<i128>,
+    cross_layer: bool,
+) -> El {
     let Some(fee) = fee else {
         return para(tk, t("review:transfersPage.fee.unknown"), tk.muted_fg);
     };
     let check = match send_msat {
         None => FeeCheck::Plausible,
-        Some(s) => check_fee(s, fee),
+        Some(s) => link_model::linked_fee_check(s, fee, cross_layer),
     };
     let share = send_msat.and_then(|s| fee_share_bps(s, fee));
     let amount = model::msat_sats(fee.abs());

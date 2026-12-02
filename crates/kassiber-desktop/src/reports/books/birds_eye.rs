@@ -1425,9 +1425,9 @@ pub fn scene_refresh_panel(app: &mut App) {
             line: None,
         },
         Progress {
-            book: Some("Full Accounting".into()),
+            book: Some("Regtest Demo".into()),
             phase: Some("backend_fetch".into()),
-            source: Some("Regtest Spending Wallet".into()),
+            source: Some("Spending".into()),
             line: None,
         },
     ];

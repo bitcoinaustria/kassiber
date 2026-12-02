@@ -1830,12 +1830,13 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         return;
     }
     let period = r.data["period_end"].as_str().map(str::to_owned);
+    let shown = coverage::report_shown(app, &r.data);
     if let Some((p, state)) = app.wallets.list.period_coverage.as_mut()
         && (r.error.is_some() || period.as_deref().is_none_or(|x| x == p))
     {
         *state = match r.error {
             Some(_) => PeriodCoverage::Failed,
-            None => PeriodCoverage::Ready(r.data.clone()),
+            None => PeriodCoverage::Ready(shown),
         };
     }
 }

@@ -1199,7 +1199,6 @@
       "unavailable": "Linked transfers could not be loaded.",
       "partial": "Some linked transfers could not be loaded, so this list may be incomplete.",
       "loading": "Loading linked transfers…",
-      "loadMore": "Show older transfers",
       "loadingMore": "Loading older transfers…",
       "loaded": "Showing {{loaded}} of {{total}}",
       "olderMayMatch": "Older transfers aren't loaded yet and may match too.",
@@ -1305,7 +1304,7 @@
     },
     "linkManually": "Link manually…",
     "empty": {
-      "suggestionsTitle": "No suggestions to confirm.",
+      "suggestionsTitle": "No suggestions to confirm",
       "suggestionsChecks": "Kassiber checks every send against what arrived in your other wallets: the same transaction, payment hash or swap id, or the same amount less a usual fee within a day. Those it is sure of are linked for you; the rest wait here for you.",
       "suggestionsMissed": "If it missed a transfer (a peg-out or swap with a larger fee, or a receipt days later), link it yourself with Link manually.",
       "linkedBody": "When Bitcoin moves between your wallets, Kassiber links what it can prove and suggests the rest. You can also link two transactions yourself.",

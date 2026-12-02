@@ -1043,8 +1043,8 @@ mod tests {
     #[test]
     fn splits_wallet_names() {
         assert_eq!(
-            split_wallet_name("Regtest Liquid Treasury 2024 Rotation"),
-            ("Regtest Liquid Treasury".into(), " 2024 Rotation".into())
+            split_wallet_name("Liquid Treasury 2024 Rotation"),
+            ("Liquid Treasury".into(), " 2024 Rotation".into())
         );
         assert_eq!(split_wallet_name("Short"), ("Short".into(), "".into()));
     }
