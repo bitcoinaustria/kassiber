@@ -19,6 +19,7 @@ and asserts the resulting behavior, not merely that schema creation succeeds.
 | Pair components authored before observed-fee separation | Not applicable | Not applicable | Tested against an exact `c0a015de` book: the frozen Python migration in `crates/transfers/tests/legacy_migrations.rs` (plaintext and SQLCipher, interrupted invalidation and repeat opens) | `custody-legacy-pair-fee-review-v1` audits counts and marks affected journals stale once. A source below the complete observed debit with a `reviewed_residual:network_fee` allocation fails validation with `legacy_pair_fee_allocation_review_required`. The immutable component stays visible for revision; migration does not reinterpret its fee or suspense. Audit and invalidation roll back together. |
 | Binance BTC rows on the `BTC` rail booked as a disposal and a new buy, or held | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/journals/tests/exchange_split_payout.rs` | `binance-onchain-scope-v1` invalidates, once, every processed book with an active Binance BTC row on the `BTC` rail, so the next rebuild books its [exact txid moves](custody-resolution.md#exchange-withdrawals-that-name-their-txid) and holds the rest; no audit row in other books and no semantics bump ([exact exchange withdrawals](#exact-exchange-withdrawals)). |
 | Binance BTC rows on the `SEGWITBTC` or `LIGHTNING` rail held, or rows naming no rail given a chain identity | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` | `binance-bitcoin-rails-v1` invalidates, once and under its own name (so a book `binance-onchain-scope-v1` already rebuilt rebuilds again), every processed book with such an active Binance BTC row; no audit row in other books and no semantics bump ([exact exchange withdrawals](#exact-exchange-withdrawals)). |
+| Coinbase BTC rows held for their `network` object | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/journals/tests/exchange_amount_time.rs` | `coinbase-network-scope-v1` invalidates, once, every processed book with an active Coinbase BTC row keeping Coinbase's `network` object or naming a Coinbase user, account or email, or an active Coinbase movement stored unsettled or with a stated network fee, so the next rebuild scopes it to mainnet, keeps moves inside Coinbase off chain and holds a known-wrong movement for repair; no audit row in other books and no semantics bump ([Coinbase network objects](#coinbase-network-objects)). |
 | Platform rows without a txid booked as a disposal and a new buy | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/journals/tests/exchange_amount_time.rs` | `exchange-amount-time-v1` invalidates, once, every processed book with an active platform BTC movement row without a txid beside an observed BTC row of another wallet, so the next rebuild applies the [amount-and-time links](custody-resolution.md#exchange-movements-without-a-txid); no audit row in other books and no semantics bump ([exchange movements without a txid](#exchange-movements-without-a-txid)). |
 | Exchange links before the hardening (txid rows of platforms outside the txid list held, notes deciding the rail, no named-address veto) | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/journals/tests/exchange_amount_time.rs` | `exchange-link-hardening-v1` invalidates, once, every processed book with an active platform BTC row beside an observed BTC row of another wallet, also one `exchange-amount-time-v1` already rebuilt; no audit row in other books and no semantics bump ([exchange link hardening](#exchange-link-hardening)). |
 | Platform rows beside a file-imported own-wallet row or a second platform account booked as a disposal and a new buy | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and by opening a processed book in `crates/journals/tests/exchange_recorded_counterpart.rs` | `exchange-recorded-counterpart-v1` invalidates, once, every processed book with an active platform BTC movement row beside another wallet's active BTC row that no backend observed, so the next rebuild applies the [recorded counterparts](custody-resolution.md#recorded-counterparts); no audit row in other books and no semantics bump ([recorded exchange counterparts](#recorded-exchange-counterparts)). |
@@ -321,6 +322,56 @@ row (`schema::verify`); the released Python app (v0.22.78) opens it and
 would rebuild it with the old figures, like every correction since its
 release. The calculation semantics version is not bumped, for the reason
 given for `binance-onchain-scope-v1` above.
+
+## Coinbase network objects
+
+Coinbase's transaction resource carries a `network` object (`name`,
+`status`, `hash`, `transaction_fee`), never a main/test declaration. Before
+2026-12-01 custody read the object as a network name, failed to scope the
+row and held it; a send to another Coinbase user without the object could
+match a chain receipt by amount and time. This build scopes a BTC row whose
+object names `bitcoin` to mainnet, reads its chain transaction from
+`network.hash` unless it stayed inside Coinbase, and never matches a move
+inside Coinbase (`network.status` `off_blockchain`, a `user`, `account` or
+`email` counterparty) by amount and time
+([Coinbase custody scope](../exchanges/coinbase.md#custody-scope)). The
+stored rows themselves are not rewritten: rows earlier builds keyed by the
+hash keep that id, and the chain identity reads the same hash.
+
+Opening a processed book that holds such an active row runs the one-time
+`coinbase-network-scope-v1` invalidation (`crates/store/src/semantics.rs`,
+via `Book::open_migrating`): its audit row and cleared processing markers
+block reports until `journals process` rebuilds
+(`upgrade_invalidates_a_processed_coinbase_book_until_rebuilt` in
+`crates/journals/tests/exchange_amount_time.rs`). A book this build
+processes records the audit itself, so reopening it changes nothing; other
+books get no audit row. Older Rust builds refuse a book with the audit row
+(`schema::verify`); the released Python app (v0.22.78) opens it and would
+rebuild it with the old figures, like every correction since its release.
+The calculation semantics version is not bumped, for the reason given for
+`binance-onchain-scope-v1` above.
+
+Stored amounts are not repaired in place, and a book known to be wrong
+does not look report-ready. A send synced before this change holds its
+whole debit with no fee, and a movement Coinbase had not completed was
+booked anyway: the rebuild holds each such active row as
+`coinbase_movement_repair_required` (a stored `status` other than
+`completed`, or none; or a nonzero `network.transaction_fee` with no
+stored fee), so reports wait. The invalidation also selects books holding
+such a row without a network object. A re-sync (once CDP keys are
+supported; the legacy keys expired in February 2025) gives a movement
+stored under its hash that id again instead of storing it twice, also
+when "Reset book data" kept it; a fee-bearing send then differs from the
+stored row and is reported as a changed row, and the user chooses
+(`--changed-rows`): imported as a correction beside an excluded gross
+row, or the gross row excluded alone, the next sync converges. A
+movement stored before Coinbase completed it is refreshed by the re-sync
+that reads it completed (same id, amount and fee): its stored raw status
+becomes `completed`, which clears the hold, and a row the owner excluded
+while it was unsettled comes back into the book once. A row an active
+custody review anchors keeps its stored evidence and stays held
+(`coinbase_repair_kept`). A movement Coinbase never completed stays held
+until the user excludes it.
 
 ## Exchange link hardening
 

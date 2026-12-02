@@ -1348,7 +1348,8 @@ fn repairs_fee_inclusion(
 }
 
 /// `reviewed` reads whether a custody review anchors the stored row; it is
-/// asked only when the incoming row would add a learned txid.
+/// asked only when the incoming row would add a learned txid or settle a
+/// Coinbase movement stored unsettled.
 fn merge(
     existing: &Fields,
     r: &Record,
@@ -1633,21 +1634,31 @@ fn merge(
     // event and turn the user's review back into a draft.
     let added = learned_keys(&raw, &raw_incoming);
     let markers = markers_learned(&raw, &raw_incoming);
-    let reviewed = if added.is_empty() && !markers {
+    // A Coinbase movement an earlier build stored before Coinbase completed
+    // it takes the completed row's evidence (its status) on a re-sync, and
+    // comes back into the book if the owner excluded it while it was
+    // unsettled; a row a custody review anchors keeps its stored evidence.
+    let settling = exchange_api::coinbase_settled_since(&raw, &raw_incoming);
+    let reviewed = if added.is_empty() && !markers && !settling {
         false
     } else {
         reviewed()?
     };
+    let settled = settling && !reviewed;
+    if settled && truthy(existing.get("excluded")) {
+        updates.insert("excluded".into(), Sql::Integer(0));
+    }
     // `_may_replace_observation_payload`: a native settlement keeps full power
     // over its own evidence. A file import must never forge or overwrite a
     // Bark-synced raw payload.
     let may_write = (settlement
         || !committed && (graph_upgrade || !legs(&raw) || legs(&raw_incoming)))
-        && (r.bark_sync || !(bark_payload(&raw) || bark_payload(&raw_incoming)));
+        && (r.bark_sync || !(bark_payload(&raw) || bark_payload(&raw_incoming)))
+        && !(settling && !settled);
     let stored_text = string(existing, "raw_json");
     let written = if !may_write {
         None
-    } else if (!updates.is_empty() || graph_upgrade || bark_provenance_upgrade)
+    } else if (!updates.is_empty() || graph_upgrade || bark_provenance_upgrade || settled)
         && incoming["raw_json"] != existing["raw_json"]
     {
         // The incoming payload, keeping what the stored row learned and,

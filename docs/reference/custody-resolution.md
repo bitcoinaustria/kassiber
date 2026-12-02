@@ -202,7 +202,7 @@ deletes the dismissal (`ui.transfers.dismissals.delete`) and recalculates.
 | BTCPay Bark (`BTC-ARK`) | `transactionHash` (`send-onchain`, `offboard`, `onchain-send` principal rows only; never `ark-receive` VTXOs) | Principal (`-amount - fee`) is what leaves on chain; `fee` is the Ark server and miner fee on top. |
 | Kraken API | `WithdrawStatus`/`DepositStatus` `txid` by the ledger row's `refid`, lowercased into `raw_json.txid` (2026-11-30) | The ledger row's `amount` with its `fee` apart, as rotki's importer reads it. The txid comes from the one settled on-chain entry with the row's `refid` listed by the endpoint of the row's direction; its amounts are not compared, so a row that is not exactly the owned outputs keeps the hold. A row whose status was not read or is older than Kraken lists has no txid and [links by amount and time](#exchange-movements-without-a-txid); one the status lists as `Bitcoin Lightning` is marked `normalized_network: "lightning"` and never matches ([Kraken API](imports.md#kraken-api)). |
 | Binance API | `txId`, also stored as `raw_json.txid` beside Binance's movement id since 2026-12-01 (rail `network` `"BTC"` or `"SEGWITBTC"`, `transferType` not 1; 2026-11-30) | `amount` with `transactionFee` apart. Binance does not document whether `amount` is net of the fee; rotki's importer reads it the same way (amount moved, fee apart), and a gross row does not equal the owned outputs and keeps the hold. Every row on a bitcoin rail (`BTC`, `SEGWITBTC`, `LIGHTNING`) books on mainnet, a `LIGHTNING` row, or a row naming no rail, never with a chain identity; two Binance movements paid out in one transaction are not split between its outputs: both payouts and the owned receipt are held for review (`two_binance_withdrawals_sharing_a_txid_are_held`); transfers between Binance accounts (`transferType` other than 0, or a `txId` "Off-chain transfer ...") never get a chain identity, whatever their `network` (absent, `main`) or id says, and a row without a txid [links by amount and time](#exchange-movements-without-a-txid) ([Binance API](imports.md#binance-api-and-supplemental-csv)). |
-| Coinbase API | `network.hash` (sends only) | Not matched: the raw `network` object keeps the row unscoped. Coinbase's own example shows a send's `amount` including `network.transaction_fee`, which the importer does not import; booking it exactly would change stored Coinbase rows, and the sync's legacy keys expired in February 2025. Deposits carry no hash. |
+| Coinbase API | `network.hash` of a row whose `network` names `bitcoin` and that did not stay inside Coinbase (sends and receives; 2026-12-01) | Since 2026-12-01 a send stores what was sent with `network.transaction_fee` apart (its `amount` includes the fee); earlier syncs stored the whole debit with no fee: such a row, or one stored though Coinbase had not completed it, is held as `coinbase_movement_repair_required`: a re-sync reading it completed clears a status hold (a reviewed row keeps its evidence and stays held), an exclusion clears either hold. Every row naming `bitcoin` books on mainnet; an object naming another network, none, or empty stays unscoped; a move inside Coinbase (`network.status` `off_blockchain`, a `user`, `account` or `email` counterparty) never gets a chain identity, whatever txid it names. A row with a hash links by it under the exact rule above (every platform kind is admitted since 2026-12-01), except one held for repair ([Coinbase](../exchanges/coinbase.md#custody-scope)). |
 | Bitstamp API | crypto transactions `txid` when exactly one settled Bitcoin entry fits the row and no other, lowercased into `raw_json.txid`; a withdrawal's `destinationAddress` in `raw_json._kassiber_address` (2026-12-01) | The user transaction's amount with its fee apart, as rotki reads it; the crypto transaction states a withdrawal's amount plus fee ([Bitstamp](bitstamp.md#crypto-transactions)). A row with a txid links by it under the exact rule above (every platform kind is admitted), never by amount and time; the CSV and rows the crypto transactions do not name carry no txid and link by amount and time. |
 | Bitvavo API | `/depositHistory` or `/withdrawalHistory` `txId`, lowercased into `raw_json.txid`, only from the one `completed` BTC entry that fits a BTC ledger row and no other (2026-12-01) | `sentAmount` with `feesAmount` apart (rotki's reading); the entry's amount may state it with or without the fee, its fee must be the row's. Not yet in this rule's wallet kinds: such a row leaves the [amount and time links](#exchange-movements-without-a-txid) and is not matched by txid until `bitvavo` joins them (TODO). A deposit's fee is the sender's network fee and is not stored ([Bitvavo](bitvavo.md#api-sync)). |
 | Bitpanda API, Bitvavo CSV | none | The ledger exports carry no txid. |
@@ -271,7 +271,8 @@ candidate pair when all of these hold:
   `bitvavo`, `bullbitcoin`, `coinbase`, `coinfinity`, `kraken`,
   `pocketbitcoin`, `river`, `strike`), or of a generic or migration wallet
   [bound to one](#platform-bindings), that names no txid at all (no typed
-  or txid-shaped external id, no `txid` or `txId` in its raw row: a
+  or txid-shaped external id, no `txid` or `txId` in its raw row, no
+  Coinbase `network.hash`: a
   malformed or internal id such as Binance's "Off-chain transfer ..." keeps
   the row as before), whose kind is a movement (empty, `deposit`, `receive`,
   `received`, `send`, `sent`, `transfer`, `transfer_in`, `transfer_out`,
@@ -287,7 +288,12 @@ candidate pair when all of these hold:
   carries it, see [imports](imports.md#binance-transaction-history-csv)),
   Bitstamp sub-account or inter-account transfer (types 14 and 35), Binance
   `transferType` other than 0 or a rail other than `BTC` or `SEGWITBTC`, or
-  Coinbase move other than a send or receive or to an email address. A
+  Coinbase move other than a send or receive or inside Coinbase
+  (`network.status` `off_blockchain`, or a `user`, `account` or `email`
+  counterparty). A Coinbase deposit or withdrawal an earlier build stored
+  unsettled or with its network fee inside its amount is held as
+  `coinbase_movement_repair_required` instead
+  ([Coinbase custody scope](../exchanges/coinbase.md#custody-scope)). A
   free-text note or description never decides (2026-12-01): "fund
   Lightning node" on an on-chain send does not drop its match. A Kraken row
   whose funding status lists it as `Bitcoin Lightning` is marked

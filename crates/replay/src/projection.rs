@@ -720,13 +720,61 @@ static RAW_FIELDS: [(&str, F); 100] = [
     ("BTC-Adresse", F::Destination),
     ("Method", F::Parsed(river_method)),
     ("chain", F::Enum(CHAINS)),
-    ("network", F::Enum(NETWORKS)),
+    // A network name, or Coinbase's settlement object, which custody reads
+    // for its scope, chain transaction and off-chain moves.
+    ("network", F::Or(&NETWORK_NAME, COINBASE_NETWORK)),
     ("asset", F::Enum(ASSETS)),
     ("direction", F::Enum(DIRECTIONS)),
     ("tag", F::Enum(CHANNEL_TAGS)),
     ("part", F::Enum(&["principal", "fee"])),
 ];
 const RAW: Schema = &RAW_FIELDS;
+static NETWORK_NAME: F = F::Enum(NETWORKS);
+/// Coinbase's transaction `network` object, as custody reads it
+/// (custody/src/evidence.rs `coinbase_bitcoin_rail`, `coinbase_internal`,
+/// `coinbase_on_chain`; interpretation/amount_time.rs `coinbase_repair`):
+/// the network's name, Coinbase's settlement status, the chain hash
+/// (pseudonymized like every txid, so it stays the receipt's), and the
+/// stated network fee.
+const COINBASE_NETWORK: Schema = &[
+    ("name", F::Parsed(coinbase_network_name)),
+    ("network_name", F::Parsed(coinbase_network_name)),
+    ("status", F::Parsed(coinbase_network_status)),
+    ("hash", F::External),
+    ("transaction_fee", F::Obj(COINBASE_MONEY)),
+];
+const COINBASE_MONEY: Schema = &[("amount", F::Amount), ("currency", F::Enum(ASSETS))];
+/// A spelling custody reads as one of `values` (stripped, lowercased),
+/// printed again from its constant.
+fn folded(values: &[&str], text: &str) -> Option<String> {
+    let text = text.trim().to_lowercase();
+    values
+        .iter()
+        .find(|value| **value == text)
+        .map(|value| (*value).to_owned())
+}
+fn coinbase_network_name(text: &str) -> Option<String> {
+    folded(&["bitcoin"], text)
+}
+fn coinbase_network_status(text: &str) -> Option<String> {
+    folded(
+        &["off_blockchain", "confirmed", "pending", "unconfirmed"],
+        text,
+    )
+}
+fn coinbase_party(text: &str) -> Option<String> {
+    folded(
+        &[
+            "user",
+            "account",
+            "email",
+            "address",
+            "bitcoin_address",
+            "bitcoin_network",
+        ],
+        text,
+    )
+}
 /// River's `Method`: only whether it names Lightning matters
 /// (`amount_time::off_chain`).
 fn river_method(text: &str) -> Option<String> {
@@ -738,9 +786,14 @@ fn river_method(text: &str) -> Option<String> {
 }
 
 /// A Coinbase transaction's `to`/`from` party: whether it names an email
-/// address, and the Bitcoin address a send paid (custody's named-address
-/// veto).
-const COUNTERPARTY: Schema = &[("email", F::Text), ("address", F::Destination)];
+/// address, and its resource kind, keep a move inside Coinbase
+/// (custody/src/evidence.rs `coinbase_internal`); the Bitcoin address a send
+/// paid feeds custody's named-address veto.
+const COUNTERPARTY: Schema = &[
+    ("email", F::Text),
+    ("address", F::Destination),
+    ("resource", F::Parsed(coinbase_party)),
+];
 const ELECTRUM_HISTORY: Schema = &[("height", F::Int)];
 const ELECTRUM_GRAPH: Schema = &[
     ("kind", F::Enum(&["bitcoin_electrum"])),

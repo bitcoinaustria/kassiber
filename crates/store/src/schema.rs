@@ -86,6 +86,7 @@ pub fn verify(conn: &Connection) -> Result<()> {
                     "exchange-link-hardening-v1",
                     "exchange-recorded-counterpart-v1",
                     "fee-inclusive-sends-v1",
+                    "coinbase-network-scope-v1",
                 ]
                 .contains(&id.as_str()))
         {

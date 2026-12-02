@@ -428,6 +428,7 @@ fn reason_cause(reason: &str) -> Option<&'static str> {
         "bisq_trade_review_required" => "bisqTradeHold",
         "fee_reading_needs_reimport" => "feeReadingReimport",
         "exchange_transfer_ambiguous" => "exchangeTransferAmbiguous",
+        "coinbase_movement_repair_required" => "coinbaseMovementRepair",
         "book_reset_decision_held" => "resetDecisionHeld",
         "custody_basis_barrier" => "basisBarrier",
         "transfer_pair_dependency_blocked" => "pairDependency",

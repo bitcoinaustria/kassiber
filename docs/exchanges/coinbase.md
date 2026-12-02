@@ -49,12 +49,68 @@ An account in another crypto asset without an id is refused in either scope.
   - The two amounts are what each account moved. A convert's spread and a
     fill's commission (in the quote asset) are inside them.
 - `send`, `receive` and exchange transfer rows: deposits and withdrawals
-  without pricing. A send with a `network.hash` keys on that hash.
+  without pricing, booked only once Coinbase states them `completed`. Every
+  row keys on Coinbase's transaction id (`coinbase:<id>`), so a send synced
+  while `pending` keeps its identity when it completes. The chain hash stays
+  in the stored row's `network.hash`, where custody reads it (sends and
+  receives alike; see [custody scope](#custody-scope)).
+  - A send's `amount` includes the network fee Coinbase states in
+    `network.transaction_fee` (its own example: `-0.00133` BTC, a `0.00033`
+    fee, `0.001` sent; rotki reads it the same way). Kassiber books what was
+    sent (`amount` less the fee) with the fee apart, and where Coinbase also
+    states `network.transaction_amount` in the send's asset, that must be
+    what was sent.
+  - A move Coinbase states stayed inside Coinbase (`network.status`
+    `off_blockchain`, or a `to`/`from` whose `resource` is `user`,
+    `account` or `email`) is marked `"normalized_network": "internal"` in
+    its stored row. Any other send names its `to.address` (a deposit its
+    `from.address`) as `_kassiber_address`, the destination custody's
+    address veto compares with a matched owned output.
 - `interest` (kind `interest`), `staking_reward` and `inflation_reward` (kind
   `staking`): inbound income without pricing.
 - A buy, sell or convert whose `fee` Coinbase states in a crypto asset that
   is neither of the trade's assets: its own outbound `fee` row of that asset
   (`crypto` scope), once per trade.
+
+## Custody scope
+
+A BTC row whose `network` object names the `bitcoin` network (`name`, or
+`network_name`) books on mainnet; the object is settlement data, never a
+main/test declaration. An on-chain one (not inside Coinbase, as above)
+takes its `network.hash` as its chain transaction, so a send or receive
+whose hash an owned wallet observed pairs with it exactly
+([exchange withdrawals that name their txid](../reference/custody-resolution.md#exchange-withdrawals-that-name-their-txid)),
+unless the row is held for repair (below), and a row without a hash can
+link by
+[amount and time](../reference/custody-resolution.md#exchange-movements-without-a-txid).
+A move inside Coinbase never matches a chain transaction or takes a chain
+identity, whatever txid its row names. A row whose object names another
+network, none, or is empty stays unscoped and is held. The book-network
+gates read the object the same way: on a book bound to another network a
+Coinbase BTC row naming `bitcoin` is refused at import and blocks journal
+processing. Stored rows are read the same way, whichever build synced them.
+
+A deposit or withdrawal an earlier build stored though Coinbase had not
+completed it (its stored `status` is not `completed`, or it has none), or a
+send whose stored amount still includes the network fee Coinbase states
+(a nonzero `network.transaction_fee` and no stored fee), is held as
+`coinbase_movement_repair_required`: it never links or books, and reports
+wait. What clears it:
+
+- **Status hold.** A re-sync that reads the movement `completed` (same
+  Coinbase id, same amount and fee) refreshes the stored row's raw
+  evidence, so the hold clears; a row the owner excluded while it was
+  unsettled comes back into the book, once, as the same row (the sync
+  lists it in `updated_records` with `excluded` among its changed fields).
+  A row an active custody review anchors keeps its stored evidence and
+  stays held; the sync names it in `coinbase_repair_kept`. Excluding the
+  row also clears the hold (for a movement Coinbase never completed, that
+  is the answer).
+- **Fee hold.** The stored gross amount is never rewritten, so only the
+  owner's answer clears it: a re-sync reports the send as a changed row;
+  `--changed-rows import` stores Coinbase's values, and excluding the gross
+  row then clears the hold. A pending send stored gross needs the same
+  answer once Coinbase completed it.
 
 ## Safety decisions
 
@@ -65,6 +121,17 @@ An account in another crypto asset without an id is refused in either scope.
   two different assets; a convert needs its `trade.id` and a fill its
   `product_id` and `order_id`.
 - A `receive` with a negative amount is refused.
+- A deposit or withdrawal Coinbase states `pending`, `canceled`, `expired`,
+  `failed`, `waiting_for_clearing` or `waiting_for_signature` is left out
+  and counted in the result's `skipped.unsettled_movements`, and so is one
+  without a status or with a null one (Coinbase documents the field as
+  required; none proves no settlement). One with a status Coinbase does
+  not document is refused, naming the row.
+- A send whose network fee is in another asset, states no amount, is
+  negative, finer than 1 msat (BTC), not less than its amount, leaves a
+  principal finer than 1 msat, or does not add up with
+  `network.transaction_amount` is refused; so is a deposit arriving with a
+  network fee.
 - Amounts of assets other than Bitcoin finer than 11 decimals, or too large
   to store, are refused, naming the transaction, never rounded.
 - In the `bitcoin` scope a BTC trade whose `fee` is in another crypto asset
@@ -84,7 +151,23 @@ An account in another crypto asset without an id is refused in either scope.
   Coinbase expired those in February 2025 and accepts only CDP API keys,
   which sign a short-lived ES256 or Ed25519 JWT per request. Until Kassiber
   supports CDP keys, a sync against Coinbase's API fails authentication.
-- A send's `network.transaction_fee` is not booked.
+- **Books synced before 2026-12-01.** Earlier builds booked every
+  movement whatever its status, stored a send's whole debit with no fee,
+  and keyed a movement naming `network.hash` by that hash. Custody reads
+  those stored rows as above (one-time `coinbase-network-scope-v1`
+  rebuild; [database compatibility](../reference/database-compatibility.md#coinbase-network-objects)).
+  Such a row is held for repair (above). A re-sync keeps an active stored
+  row's hash id rather than storing the movement twice (and so does a row
+  "Reset book data" kept, so its decisions bind again); a fee-bearing send
+  then differs from the stored row and is reported as a changed row,
+  never rewritten. Either answer converges: `--changed-rows import` stores
+  Coinbase's values beside the gross row, and once the owner excludes the
+  gross row the next sync matches the correction; excluding the gross row
+  alone lets the next sync store the movement under `coinbase:<id>`. A
+  stored movement Coinbase never completed stays held until excluded; one
+  it completed since is refreshed by the re-sync (above).
+- Only deposits and withdrawals are checked for their status; a buy, sell
+  or convert is booked whatever its status.
 - A wallet synced before the `bitcoin` scope refused converts may hold a
   convert's BTC leg as a `sell`. Turning on the `crypto` scope pairs that
   stored row with the new swap leg; the stored row keeps its kind.

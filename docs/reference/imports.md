@@ -2438,11 +2438,18 @@ BTC account `buy`, `sell`, `trade`, and `advanced_trade_fill` rows import as
 exact execution evidence when Coinbase supplies a usable fiat native amount;
 the unit rate is that amount over the BTC amount, positive for buys and sells.
 BTC sends, receives and exchange transfers import as wallet movement without
-exact execution pricing. Unsupported row types raise validation errors rather
-than guessing.
-A send's `network` is an object (`hash`, `status`, and fee/link fields), not a
-network declaration, so the book-network check ignores it for Coinbase wallets
-and the row stays unscoped.
+exact execution pricing, once Coinbase states them `completed` (others are
+counted in `skipped.unsettled_movements`), keyed `coinbase:<id>`, with a
+send's `network.transaction_fee` booked apart from what was sent.
+Unsupported row types raise validation errors rather than guessing.
+A row's `network` is an object (`name`, `hash`, `status`, and fee fields),
+not a network declaration: on a BTC row one naming `bitcoin` is mainnet
+evidence for the book-network check (a testnet book refuses it) and for
+custody, which reads its chain transaction from `network.hash`; any other
+object declares nothing and stays unscoped
+([Coinbase custody scope](../exchanges/coinbase.md#custody-scope)).
+Movements without a status, or with a null one, are left out like pending
+ones.
 
 Other crypto assets follow the wallet's `asset_scope`
 ([plan 24](../plan/24-crypto-assets.md)) as a filter

@@ -24,6 +24,7 @@ pub(super) static EXCHANGE: Descriptor = Descriptor {
     after_insert: None,
     before_insert: None,
     after_sync: None,
+    stored_ids: None,
 };
 
 fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, AppError> {

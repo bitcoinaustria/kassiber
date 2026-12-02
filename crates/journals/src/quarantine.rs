@@ -137,6 +137,10 @@ fn reason(reason: &str) -> Info {
         // A platform row without a txid that several owned rows match by
         // amount and time; pairing (or dismissing) the right one resolves it.
         "exchange_transfer_ambiguous" => info("needs_decision", &["pair_transfer"]),
+        // A Coinbase movement an earlier build stored unsettled or with its
+        // network fee inside the amount: a re-sync corrects it, or the
+        // owner excludes it.
+        "coinbase_movement_repair_required" => info("needs_decision", &["sync_wallet"]),
         // A Bisq trade the importer could not shape; a custody review of
         // each named transaction resolves it.
         "bisq_trade_review_required" => info("needs_decision", &["pair_transfer"]),
