@@ -48,6 +48,7 @@ fn with_client<T>(
         key,
         secret,
         source: exchange.provider,
+        sync: false,
     };
     // An echoed request credential (a signature, say) leaves every error.
     read(&client).map_err(|error| leaving(error, &client))
