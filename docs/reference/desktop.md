@@ -553,7 +553,7 @@ counted as a sale and a purchase, so its tax figures stay). What happened is
 then said where it happened: on the Linked list, a strip at the transfer's row
 (or where the row was) with Undo that stays until it is closed, read out
 through the page's one live region; on any other
-list, a short toast with the same Undo, never both (Undo restores an unlinked
+list, a short toast with the same Undo in the app's toast stack, never both (Undo restores an unlinked
 pair with its terms at once; it waits while the journals are processed). After
 a link that leaves part of its send, the note offers Link the rest. Nothing is
 repeated as a banner after a reload. **Link manually** is one
@@ -816,9 +816,10 @@ in three sections:
   read shows it resolved; rows cannot be dismissed.
 - **Running**: a book refresh or journal processing in progress. A running
   book refresh reopens the sync card.
-- **Recent**: up to 20 finished results from this session, newest first, filed
-  under the book that was open (nothing is filed while the open book is
-  unknown); Clear recent empties the open book's entries only.
+- **Recent**: up to 20 finished results per book from this session, newest
+  first, filed under the book that was open (nothing is filed while the open
+  book is unknown) after the backend's secret floor; Clear recent empties the
+  open book's entries only, and locking empties all of them.
 
 The bell's badge counts the Needs attention rows; it turns amber, or red while
 one blocks reports. Rows render in the current language and privacy mode:
@@ -831,10 +832,14 @@ setup receipts, refused or failed foreground actions) never enters the list as
 a condition: errors in a form stay beside the form, and the rest are toasts.
 Toasts show at the bottom right for about six seconds (ten when they carry
 Open or Reveal actions for a written file), stay while the pointer is on
-them, close with ×, and are announced to screen readers; equivalent
-confirmations replace each other and count repeats. Toasts keep no history,
-are hidden while Kassiber is locked, and are never sent to the operating
-system.
+them, close with ×, and are announced to screen readers (errors at once, the
+rest in turn); equivalent confirmations replace each other, count repeats and
+show the newest text. At most four show at once; a new one drops the oldest
+that has a timer. Their text passes the backend's secret floor, and while
+amounts are hidden a toast's detail line is withheld unless it is fixed app
+text. The transfers page's note with its Undo joins the same stack while its
+page is open (`custody::page::toast_card`). Toasts keep no history, are hidden
+while Kassiber is locked, and are never sent to the operating system.
 
 Notifications live in memory only. Nothing of them is written to the desktop
 preferences file, and loading an older file drops any notifications a previous
@@ -875,6 +880,23 @@ Linux notification servers generally do not activate the app on click.
 Delivery adds no network request, poll, or probe; it only reacts to work that
 was already authorized. Headless runs record notifications instead of showing
 them.
+
+### GitHub star hint (Rune desktop)
+
+Once, Kassiber asks whether the user would like to star the project on GitHub
+(`src/star.rs`). The desktop preferences file counts the local calendar days the
+app was launched on (`githubStarPrompt`); only a launch with a preferences file
+counts, so tests, scenes, and other tooling runs never count or show it. From
+the fifth day on, the hint shows as a toast after 30 seconds without input while
+the window has focus. It never shows on Welcome, while locked, in the demo book,
+or while offline mode or `KASSIBER_NO_EGRESS` is on; an unknown offline state
+counts as offline. Showing it marks it done: closing it, **Don't ask again**,
+or leaving it open never brings it back.
+
+The hint makes no request. Kassiber does not ask GitHub whether the user has
+already starred the repository and has no GitHub sign-in to star it. **Star on
+GitHub**, the toast's button, hands `https://github.com/bitcoinaustria/kassiber` to the system
+browser, as the sidebar's support links do; starring happens there.
 
 ### Clipboard, screen sharing and OS backups (Rune desktop)
 

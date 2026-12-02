@@ -216,6 +216,7 @@ fn ln_body(app: &App, tk: &Tk, id: &str) -> El {
             .gap(tk.r(0.375))
             .center(),
         Variant::Outline,
+        tk.r(2.0),
     )
     .role("button")
     .label(label.clone())

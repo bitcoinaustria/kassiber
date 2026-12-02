@@ -360,8 +360,8 @@ pub fn detail_row(tk: &Tk, label: &str, value: &str, mono: bool, trailing: Optio
     r
 }
 
-/// `CopyButton` (`outline icon-xs`, or `ghost size-5`): copies `value`, flips to a check for
-/// 1.1 s. `copied` says whether this button's check is showing.
+/// `CopyButton` (`outline icon-xs`, or `ghost size-5`): `crate::ui::copy_button` keeping its
+/// check in `wallets.detail.copied`. `copied` says whether this button's check is showing.
 pub fn copy_button(
     tk: &Tk,
     key: &str,
@@ -370,42 +370,22 @@ pub fn copy_button(
     ghost: bool,
     copied: bool,
 ) -> El {
-    let name = if copied {
-        t("chrome:copyButton.copied")
+    let (variant, side) = if ghost {
+        (Variant::Ghost, tk.r(1.25))
     } else {
-        aria.unwrap_or_else(|| t("chrome:copyButton.copy"))
+        (Variant::Outline, tk.r(1.75))
     };
-    let glyph: &'static Icon = if copied { &I::CHECK } else { &I::COPY };
-    let ink = if copied {
-        emerald_text(tk)
-    } else if ghost {
-        tk.muted_fg
-    } else {
-        tk.fg
-    };
-    let side = if ghost { tk.r(1.25) } else { tk.r(1.75) };
-    let variant = if ghost {
-        Variant::Ghost
-    } else {
-        Variant::Outline
-    };
-    let value = value.to_owned();
     let k = key.to_owned();
-    crate::txdetail::widgets::button_surface(
+    crate::ui::copy_button(
         tk,
-        row().key(key.to_owned()).size(side, side).center(),
+        key,
         variant,
+        side,
+        aria.unwrap_or_else(|| t("chrome:copyButton.copy")),
+        copied,
+        value.to_owned(),
+        move |a, until| a.wallets.detail.copied = Some((k.clone(), until)),
     )
-    .role("button")
-    .label(name.clone())
-    .help(name)
-    .focusable(true)
-    .on_press_tx(move |a: &mut App, tx: &mut rune::Tx| {
-        crate::osleaks::clipboard::copy(a, tx, value.clone());
-        a.wallets.detail.copied = Some((k.clone(), a.clock + 1.1));
-        tx.wake_after(std::time::Duration::from_millis(1150));
-    })
-    .child(ic(glyph, tk.r(0.75), ink))
 }
 
 /// `DialogContent` (ui/dialog.tsx): the faint glass backdrop, then the `kb-glass-dialog` surface
@@ -560,16 +540,6 @@ pub fn destructive_button(tk: &Tk, key: &str, label: &str, enabled: bool) -> El 
         label,
         enabled,
     )
-}
-
-/// The error line under a form (`m-0 text-sm text-destructive`).
-pub fn error_line(tk: &Tk, s: &str) -> El {
-    text(s.to_owned())
-        .font(tk.tsm(400.0))
-        .color(tk.destructive)
-        .wrap()
-        .w_full()
-        .role("alert")
 }
 
 /// A pending-safe button: default/outline from txdetail's widgets.

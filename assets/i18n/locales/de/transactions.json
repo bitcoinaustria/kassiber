@@ -566,6 +566,39 @@
       "title": "Beleg wiederverwendet",
       "body_one": "{{count}} Beleg auf diese Transaktion kopiert.",
       "body_other": "{{count}} Belege auf diese Transaktion kopiert."
+    },
+    "pairRemoveFailed": {
+      "title": "Paarung konnte nicht entfernt werden"
+    },
+    "filesAttachFailed": {
+      "title": "Dateien konnten nicht angehängt werden"
+    },
+    "linksAttachFailed": {
+      "title": "Links konnten nicht angehängt werden"
+    },
+    "linkTextUpdateFailed": {
+      "title": "Link-Text konnte nicht aktualisiert werden"
+    },
+    "attachmentRemoveFailed": {
+      "title": "Anhang konnte nicht entfernt werden"
+    },
+    "attachmentOpenFailed": {
+      "title": "Anhang konnte nicht geöffnet werden"
+    },
+    "evidenceReuseFailed": {
+      "title": "Beleg konnte nicht wiederverwendet werden"
+    },
+    "editRevertFailed": {
+      "title": "Bearbeitung konnte nicht rückgängig gemacht werden"
+    },
+    "commercialReviewFailed": {
+      "title": "Kommerzielle Herkunft konnte nicht aktualisiert werden"
+    },
+    "acquisitionReviewFailed": {
+      "title": "Zugangsklassifizierung konnte nicht geprüft werden"
+    },
+    "splitPayoutFailed": {
+      "title": "Split-Auszahlung konnte nicht erfasst werden"
     }
   },
   "save": {

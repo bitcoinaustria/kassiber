@@ -1424,42 +1424,6 @@ fn overview(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         link::dialog(app, cx, tk, layer);
     }
     rules::sheet(app, cx, tk, layer);
-    // A note the Linked list shows at its row is not repeated as a toast.
-    let strip = st(app).note.as_ref().is_some_and(|n| n.spot.is_some()) && tab == StatusTab::Linked;
-    if let Some(n) = &st(app).note
-        && !strip
-    {
-        layer.push(
-            row()
-                .key("tp-toast-layer")
-                .absolute(0.0, 0.0)
-                .w_full()
-                .h_full()
-                .px(tk.r(1.0))
-                .pb(tk.r(1.0))
-                .justify_center()
-                .items_end()
-                .role("status")
-                .child(
-                    row()
-                        .key("transfers-toast")
-                        .max_w(tk.r(42.0))
-                        .px(tk.r(1.0))
-                        .py(tk.r(0.625))
-                        .radius(tk.r(0.5))
-                        .fill(tk.popover)
-                        .border(1.0, tk.border)
-                        .box_shadow(rune::Shadow {
-                            y: 10.0,
-                            blur: 15.0,
-                            spread: -3.0,
-                            color: Color::BLACK.alpha(0.1),
-                            ..Default::default()
-                        })
-                        .child(note_view(app, tk, n, false)),
-                ),
-        );
-    }
     page
 }
 
@@ -3766,6 +3730,20 @@ fn note_text(app: &App, n: &Note, compact: bool) -> String {
     ))
 }
 
+/// The page's note as a card for the shell's toast stack (`shell::overlays::toasts`), while
+/// the page is open and the Linked list does not already show it as a strip at its row.
+pub fn toast_card(app: &App, tk: &Tk) -> Option<El> {
+    if crate::shell::transient::page_of(app.route.path()) != crate::shell::transient::Page::Custody
+    {
+        return None;
+    }
+    let n = st(app).note.as_ref()?;
+    if n.spot.is_some() && active_tab(app) == StatusTab::Linked {
+        return None;
+    }
+    Some(note_view(app, tk, n, false).key("transfers-toast"))
+}
+
 /// `TransfersNote`: the note with its way back, as a toast or (`compact`) a strip at the row.
 fn note_view(app: &App, tk: &Tk, n: &Note, compact: bool) -> El {
     let pending = note_pending(app);
@@ -3794,31 +3772,28 @@ fn note_view(app: &App, tk: &Tk, n: &Note, compact: bool) -> El {
             b.h(tk.r(1.75))
         }
     };
-    let mut r = row()
-        .min_w(0.0)
-        .gap(if compact { tk.r(0.5) } else { tk.r(0.75) })
-        .center_y()
-        .flex_wrap()
-        .child(glyph.a11y_hidden());
-    r = r.child(if rest.is_some() {
-        sensitive(words, tk.tsm(400.0), tk.fg, hidden)
+    // The strip's sentence reads at body weight; the toast's like every toast's title.
+    let font = if compact {
+        tk.tsm(400.0)
+    } else {
+        tk.tsm(500.0)
+    };
+    let words = if rest.is_some() {
+        sensitive(words, font, tk.fg, hidden)
             .wrap()
             .grow(1.0)
             .min_w(0.0)
     } else {
         text(words)
-            .font(tk.tsm(400.0))
+            .font(font)
             .color(tk.fg)
             .wrap()
             .grow(1.0)
             .min_w(0.0)
-    });
-    let k = if compact { "strip" } else { "toast" };
-    let size = if compact {
-        crate::txdetail::widgets::Size::Xs
-    } else {
-        crate::txdetail::widgets::Size::Sm
     };
+    let mut buttons: Vec<El> = vec![];
+    let k = if compact { "strip" } else { "toast" };
+    let size = crate::txdetail::widgets::Size::Xs;
     let mk = |key: String, v: Var, label: String, enabled: bool| {
         size_btn(crate::txdetail::widgets::button(
             tk, key, v, size, None, &label, enabled,
@@ -3828,7 +3803,7 @@ fn note_view(app: &App, tk: &Tk, n: &Note, compact: bool) -> El {
         NoteKind::Linked { pair_id, send_id } => {
             if rest.is_some() {
                 let s = send_id.clone();
-                r = r.child(
+                buttons.push(
                     mk(
                         format!("tp-{k}-linkrest"),
                         Var::Default,
@@ -3840,7 +3815,7 @@ fn note_view(app: &App, tk: &Tk, n: &Note, compact: bool) -> El {
             }
             if let Some(pid) = pair_id.clone() {
                 let spot = n.spot.clone();
-                r = r.child(
+                buttons.push(
                     mk(
                         format!("tp-{k}-undo"),
                         Var::Outline,
@@ -3857,7 +3832,7 @@ fn note_view(app: &App, tk: &Tk, n: &Note, compact: bool) -> El {
             in_id,
         } => {
             let (d, o, i) = (dismissal_id.clone(), out_id.clone(), in_id.clone());
-            r = r.child(
+            buttons.push(
                 mk(
                     format!("tp-{k}-undo"),
                     Var::Outline,
@@ -3874,7 +3849,7 @@ fn note_view(app: &App, tk: &Tk, n: &Note, compact: bool) -> El {
                 t("review:transfersPage.toast.linkAgain")
             };
             let kind = n.kind.clone();
-            r = r.child(
+            buttons.push(
                 mk(format!("tp-{k}-undo"), Var::Outline, label, !pending)
                     .on_press(move |a: &mut App| undo_unpair(a, &kind)),
             );
@@ -3887,7 +3862,7 @@ fn note_view(app: &App, tk: &Tk, n: &Note, compact: bool) -> El {
             NoteKind::Unpaired { mv, .. } => mv.out_transaction_id.clone(),
             _ => String::new(),
         };
-        r = r.child(
+        buttons.push(
             mk(
                 format!("tp-{k}-diff"),
                 Var::Ghost,
@@ -3900,18 +3875,50 @@ fn note_view(app: &App, tk: &Tk, n: &Note, compact: bool) -> El {
             }),
         );
     }
-    r.child(
-        kit::icon_btn(
-            tk,
-            format!("tp-{k}-close"),
-            Var::Ghost,
-            if compact { tk.r(1.5) } else { tk.r(1.75) },
-            &I::X,
-            tk.r(0.875),
-            t("review:transfersPage.toast.close"),
-        )
-        .on_press(|a: &mut App| a.custody.page.note = None),
+    let close = kit::icon_btn(
+        tk,
+        format!("tp-{k}-close"),
+        Var::Ghost,
+        if compact { tk.r(1.5) } else { tk.r(1.25) },
+        &I::X,
+        tk.r(0.875),
+        t("review:transfersPage.toast.close"),
     )
+    .on_press(|a: &mut App| a.custody.page.note = None);
+    if compact {
+        let mut r = row()
+            .min_w(0.0)
+            .gap(tk.r(0.5))
+            .center_y()
+            .flex_wrap()
+            .child(glyph.a11y_hidden())
+            .child(words);
+        for b in buttons {
+            r = r.child(b);
+        }
+        return r.child(close);
+    }
+    // The toast: drawn in the shell's toast stack ([`toast_card`]) with every toast's layout:
+    // icon, the sentence over its actions, the close button.
+    let mut acts = row().gap(tk.r(0.5)).center_y().flex_wrap();
+    for b in buttons {
+        acts = acts.child(b);
+    }
+    row()
+        .w_full()
+        .padding(tk.r(0.75))
+        .gap(tk.r(0.5))
+        .items_start()
+        .child(glyph.a11y_hidden())
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(tk.r(0.75))
+                .child(words.w_full().role("status"))
+                .child(acts),
+        )
+        .child(close)
 }
 
 // ---- Headless states the demo book cannot reach ---------------------------------------------

@@ -1,4 +1,4 @@
-//! The start page's and the lock screen's artwork: the chain as a pixel diorama ([`calm`]).
+//! The start page's artwork: the chain as a pixel diorama ([`calm`]).
 //! Pure decoration: nothing drawn here is a real block, fee, transaction or amount.
 
 pub mod calm;
@@ -23,10 +23,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         && app.onboarding.flow == crate::onboarding::Flow::Start
         && app.onboarding.import_selection.is_none()
     {
-        calm::next(clock, calm::Mode::Open)
-    } else if app.locked {
-        let busy = app.lock.submitting || app.lock.touch_submitting;
-        calm::next(clock, calm::Mode::Locked { busy })
+        calm::next(clock)
     } else {
         Next::Never
     };
