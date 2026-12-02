@@ -94,6 +94,15 @@ pub enum Format {
     Wasabi,
     Document,
 }
+/// An import's rows, the rows its asset scope left out (formats converted
+/// to plan 24), and the record ids an exchange export shows never took
+/// effect.
+type ScopedLoad = (
+    Vec<csv::Row>,
+    Option<assets::Tally>,
+    Vec<kassiber_pyjson::PyStr>,
+);
+
 impl Format {
     /// The importer behind a desktop `source_format`, where one is native.
     pub fn from_source_format(name: &str) -> Option<Self> {
@@ -162,7 +171,7 @@ impl Format {
             | Self::Bitstamp
             | Self::Bitfinex
             | Self::Bitcoinde => Ok(exchange_api::load_file(self, file, None)?
-                .map(|(rows, _)| rows)
+                .map(|(rows, ..)| rows)
                 .unwrap_or_default()),
             Self::Document => Err(AppError::new(
                 "validation",
@@ -211,9 +220,28 @@ impl Format {
         file: &str,
         target: tax_platform::Target<'_>,
     ) -> Result<(Vec<csv::Row>, Option<assets::Tally>), AppError> {
-        if let Some((rows, tally)) = exchange_api::load_file(self, file, Some(target))? {
-            return Ok((rows, Some(tally)));
+        self.load_for_voided(file, target)
+            .map(|(rows, tally, _)| (rows, tally))
+    }
+    /// [`Self::load_for`], with the record ids an exchange export shows
+    /// never took effect (a Bitvavo withdrawal and its reversal), which the
+    /// import checks against the wallet's stored rows under its write lock.
+    fn load_for_voided(
+        self,
+        file: &str,
+        target: tax_platform::Target<'_>,
+    ) -> Result<ScopedLoad, AppError> {
+        if let Some((rows, tally, voided)) = exchange_api::load_file(self, file, Some(target))? {
+            return Ok((rows, Some(tally), voided));
         }
+        self.load_scoped(file, target)
+            .map(|(rows, tally)| (rows, tally, vec![]))
+    }
+    fn load_scoped(
+        self,
+        file: &str,
+        target: tax_platform::Target<'_>,
+    ) -> Result<(Vec<csv::Row>, Option<assets::Tally>), AppError> {
         match self {
             Self::CoinTracking | Self::Blockpit => {
                 tax_platform::load_for(file, self, target).map(|(rows, tally)| (rows, Some(tally)))
@@ -1948,6 +1976,7 @@ fn run(
         }
         _ => None,
     };
+    let mut voided: Vec<kassiber_pyjson::PyStr> = vec![];
     let (rows, tally) = if let Some(bundle) = &bundle {
         (wasabi::rows(&bundle.records)?, None)
     } else if request.format == Format::Ledger {
@@ -1995,7 +2024,9 @@ fn run(
             scope,
             wallet: &wallet.label,
         };
-        request.format.load_for(&request.file, target)?
+        let (rows, tally, ids) = request.format.load_for_voided(&request.file, target)?;
+        voided = ids;
+        (rows, tally)
     } else {
         (request.format.load(&request.file)?, None)
     };
@@ -2046,6 +2077,11 @@ fn run(
             kassiber_store::WriteLock::begin(conn, "wallet_file_import").map_err(database_error)?
         }
     };
+    // A cancelled transaction an earlier import stored, checked under the
+    // write lock so no concurrent import can store one meanwhile.
+    if let (false, Some(wallet)) = (voided.is_empty(), &wallet) {
+        exchange_api::guard_voided(&lock, &wallet.id, &voided)?;
+    }
     let mut selected = vec![];
     let result = if mode == Some("relevant") {
         exchange::enrich(conn, &request, &rows)
