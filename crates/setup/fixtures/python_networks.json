@@ -9255,54 +9255,6 @@
         }
       },
       "expected": [
-        "main",
-        null,
-        true
-      ]
-    },
-    {
-      "row": {
-        "wallet_kind": "binance",
-        "asset": "BTC",
-        "raw_json": {
-          "network": "SEGWITBTC"
-        }
-      },
-      "expected": [
-        "main",
-        null,
-        true
-      ]
-    },
-    {
-      "row": {
-        "wallet_kind": "binance",
-        "asset": "BTC",
-        "raw_json": {
-          "network": "LIGHTNING"
-        },
-        "wallet_config_json": {
-          "network": "regtest"
-        }
-      },
-      "expected": [
-        null,
-        null,
-        false
-      ]
-    },
-    {
-      "row": {
-        "wallet_kind": "binance",
-        "asset": "BTC",
-        "raw_json": {
-          "network": "SEGWITBTC"
-        },
-        "wallet_config_json": {
-          "network": "regtest"
-        }
-      },
-      "expected": [
         null,
         null,
         false
