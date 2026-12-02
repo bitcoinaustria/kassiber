@@ -41,7 +41,7 @@ fn import_kind(conn: &Connection, content: &str, format: Format) -> Result<Py, A
     import_into(conn, content, format, "Source")
 }
 /// Gives the fixture's `Source` wallet the kind `format`'s rows need
-/// (`exchange::require_kind`).
+/// (`exchange::require_platform`; a provider kind passes either check).
 pub(super) fn provider_source(conn: &Connection, format: Format) {
     conn.execute(
         "UPDATE wallets SET kind=? WHERE profile_id='p' AND label='Source'",

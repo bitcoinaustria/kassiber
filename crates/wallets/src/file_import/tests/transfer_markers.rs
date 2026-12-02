@@ -35,15 +35,19 @@ fn bind(conn: &Connection, environment: &str) {
     conn.execute("INSERT INTO book_network_bindings(profile_id,environment_id,environment,domains_json,acknowledgements_json,inventory_digest,created_at) VALUES('p','env',?,'[]','[]','','2025-01-01')", [environment]).unwrap();
 }
 
-/// A provider's rows never land in a wallet of another kind: not one named
-/// with `--wallet`, not one that only carries the provider's label. Nothing
-/// is written; once the label is free the import creates the provider's
-/// wallet. A file the importer cannot read refuses first, as the reference
-/// did; the kind is checked once the rows are read.
+/// A provider's rows never land in another platform's wallet: not one named
+/// with `--wallet`, not one that only carries the provider's label, and not
+/// a generic wallet the owner bound to another platform. Nothing is written;
+/// once the label is free the import creates the provider's wallet. A
+/// wallet of no platform (an unbound `custom` import wallet) takes the rows,
+/// as it always did. A file the importer cannot read refuses first, as the
+/// reference did; the wallet is checked once the rows are read.
 #[test]
-fn provider_rows_refuse_a_wallet_of_another_kind() {
+fn provider_rows_refuse_another_platforms_wallet() {
     let conn = book();
-    conn.execute_batch("INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('labelled','ws','p','21bitcoin','custom','{}','2025-01-01');").unwrap();
+    conn.execute_batch("INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('labelled','ws','p','21bitcoin','kraken','{}','2025-01-01');
+        INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('bound','ws','p','Bound','custom','{\"exchange_platform_binding\":\"kraken\"}','2025-01-01');
+        INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('generic','ws','p','Generic','custom','{}','2025-01-01');").unwrap();
     for wallet in ["", "21bitcoin"] {
         let error = import_into(&conn, "id,note\nx,y\n", Format::TwentyOne, wallet).unwrap_err();
         assert!(
@@ -59,14 +63,18 @@ fn provider_rows_refuse_a_wallet_of_another_kind() {
             (&*error.code, &*error.message),
             (
                 "wallet_kind_mismatch",
-                "21bitcoin rows import into a 21bitcoin wallet; '21bitcoin' is a custom wallet"
+                "21bitcoin rows import into a 21bitcoin wallet; '21bitcoin' is a kraken wallet"
             )
         );
-        assert!(error
-            .hint
-            .unwrap()
-            .contains("wallets update --wallet <wallet> --label <new label>"));
+        let hint = error.hint.unwrap();
+        assert!(hint.contains("wallets update --wallet <wallet> --label <new label>"));
+        assert!(hint.contains("of another platform is not reused"), "{hint}");
     }
+    let error = import_into(&conn, TWENTYONE, Format::TwentyOne, "Bound").unwrap_err();
+    assert_eq!(
+        error.message,
+        "21bitcoin rows import into a 21bitcoin wallet; 'Bound' is a custom wallet bound to kraken"
+    );
     // River and Binance's history are imported into a named wallet only.
     let error = import_into(
         &conn,
@@ -77,10 +85,13 @@ fn provider_rows_refuse_a_wallet_of_another_kind() {
     .unwrap_err();
     assert_eq!(
         error.message,
-        "River rows import into a river wallet; '21bitcoin' is a custom wallet"
+        "River rows import into a river wallet; '21bitcoin' is a kraken wallet"
     );
     assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 0);
     assert_eq!(scalar(&conn, "SELECT count(*) FROM import_batches"), 0);
+    // An unbound generic wallet takes them.
+    import_into(&conn, TWENTYONE, Format::TwentyOne, "Generic").unwrap();
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions WHERE wallet_id='generic'"), 1);
     conn.execute(
         "UPDATE wallets SET label='old 21bitcoin' WHERE id='labelled'",
         [],

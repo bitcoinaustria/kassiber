@@ -665,9 +665,10 @@ stable provider row ids because the export has no txid; one fitting movement of
 an owned wallet links them automatically by amount and time, several hold the
 row for the owner's pick, and none leaves its own treatment
 ([custody resolution](custody-resolution.md#exchange-movements-without-a-txid)).
-A provider's rows import only into a wallet of its kind; another kind is
-refused with `wallet_kind_mismatch`
-([imports](imports.md#provider-wallet-kind)).
+A provider's rows never import into another platform's wallet (one of
+another platform's kind, or a generic wallet bound to another platform);
+that is refused with `wallet_kind_mismatch`, while an unbound generic
+wallet takes them ([imports](imports.md#provider-wallet-kind)).
 `source_format="pocketbitcoin_csv"` follows the Bull Bitcoin mode
 contract, uses a default `Pocket Bitcoin` wallet in full mode, and returns
 `pocketbitcoin_rows`. Because Pocket's CSV does not expose the blockchain txid,

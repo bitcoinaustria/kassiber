@@ -1111,20 +1111,29 @@ read the wallet's kind and a few facts the importer copies from the export.
 
 ### Provider wallet kind
 
-An exchange API sync (`wallets sync-<exchange>`) and a platform file import
-(`import-21bitcoin`, `import-strike`, `import-bisq`, `import-bitvavo`,
-`import-bitstamp`, `import-bitfinex`, `import-bitcoinde`, `import-river`,
-`import-binance-history`, and the full-mode `import-bull`,
-`import-coinfinity`, `import-pocket` and `import-binance-supplemental`) store
-their rows only in a wallet of the provider's kind. A `--wallet` of another
-kind is refused, and so is a wallet of another kind that merely carries the
-provider's label (`Kraken`, `21bitcoin`, ...) when no `--wallet` is given:
+An exchange API sync (`wallets sync-<exchange>`) stores its rows only in a
+wallet of the exchange's kind. A platform file import (`import-21bitcoin`,
+`import-strike`, `import-bitvavo`, `import-bitstamp`, `import-bitfinex`,
+`import-bitcoinde`, `import-river`, `import-binance-history`, and the
+full-mode `import-bull`, `import-coinfinity`, `import-pocket` and
+`import-binance-supplemental`) never stores its rows in another platform's
+wallet: a wallet of another custodial platform's kind, or a generic `custom`
+wallet bound to another platform (`exchange_platform_binding`, see
+[custody resolution](custody-resolution.md#platform-bindings)), is refused.
+A wallet of no platform, such as an unbound `custom` import wallet, takes
+the rows as it always did; the exchange-transfer links read them as that
+platform's only once the owner binds the wallet to it. `import-bisq` needs a
+dedicated `bisq` wallet for its escrow ledger. Both checks apply to a
+`--wallet` and to a wallet that merely carries the provider's label
+(`Kraken`, `21bitcoin`, ...) when no `--wallet` is given:
 
 ```text
-21bitcoin rows import into a 21bitcoin wallet; '21bitcoin' is a custom wallet
+21bitcoin rows import into a 21bitcoin wallet; '21bitcoin' is a kraken wallet
+Kraken rows import into a kraken wallet; 'Import source' is a custom wallet
 ```
 
 The error code is `wallet_kind_mismatch` (details `wallet`, `wallet_kind`,
+`wallet_platform` — the platform the wallet belongs to, or null —
 `required_kind`); the desktop shows its own copy for it. A file import checks
 the kind once it has read the file's rows, so a file the importer cannot read
 refuses with its own error first; an API sync checks before any request. A refused sync
@@ -1138,9 +1147,13 @@ the provider's wallet. Kassiber never changes a wallet's kind and never picks
 a second wallet on its own: the same export imported into two wallets would
 store every row twice.
 
-Books that already hold such rows in a wallet of another kind (a `custom`
-wallet labelled `Kraken`, say) keep them as they are; they book as before and
-never link automatically. To move them, roll the file import back
+Rows in a generic wallet (a `custom` wallet labelled `Kraken`, say) book as
+a generic import's and never link automatically until the owner binds that
+wallet to its platform (`wallets update --wallet <wallet> --config
+'{"exchange_platform_binding":"kraken"}'`, see
+[custody resolution](custody-resolution.md#platform-bindings)). Books that
+hold API-synced rows in a wallet of another kind keep them as they are. To
+move rows into the provider's wallet instead, roll the file import back
 (`imports rollback --batch <id> --confirm`, see
 [import runs](#import-runs-and-rolling-one-back)) or, for API-synced rows,
 delete that wallet (`wallets delete --wallet <wallet> --cascade`), then import

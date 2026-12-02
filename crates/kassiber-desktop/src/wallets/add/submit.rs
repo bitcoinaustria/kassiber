@@ -1571,14 +1571,19 @@ pub fn open_configured_backend(app: &mut App, settings_hash: Option<String>) {
     app.navigate(&format!("/settings/{hash}"));
 }
 
-/// The `wallet_kind_mismatch` refusal of a file import, in the desktop's words.
+/// The `wallet_kind_mismatch` refusal of a file import, in the desktop's
+/// words: the platform the wallet belongs to (its kind, or the platform a
+/// generic wallet is bound to), else its kind.
 fn wallet_kind_refusal(error: &Value) -> String {
     let detail = |key: &str| error["details"][key].as_str().unwrap_or("").to_owned();
+    let actual = Some(detail("wallet_platform"))
+        .filter(|platform| !platform.is_empty())
+        .unwrap_or_else(|| detail("wallet_kind"));
     tr(
         "connections:exchange.error.walletKindImport",
         &[
             ("wallet", &detail("wallet")),
-            ("actual", &detail("wallet_kind")),
+            ("actual", &actual),
             ("kind", &detail("required_kind")),
         ],
     )
@@ -2857,6 +2862,19 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A file import refused for another platform's wallet names that
+    /// platform: a generic wallet's binding, else the wallet's own kind.
+    #[test]
+    fn a_kind_refusal_names_the_platform_the_wallet_belongs_to() {
+        let refusal = |details: Value| wallet_kind_refusal(&serde_json::json!({ "details": details }));
+        let bound = refusal(serde_json::json!({"wallet": "Bound", "wallet_kind": "custom",
+            "wallet_platform": "kraken", "required_kind": "21bitcoin"}));
+        assert!(bound.contains("kraken") && !bound.contains("custom"), "{bound}");
+        let plain = refusal(serde_json::json!({"wallet": "Escrow", "wallet_kind": "custom",
+            "wallet_platform": null, "required_kind": "bisq"}));
+        assert!(plain.contains("custom") && plain.contains("bisq"), "{plain}");
+    }
 
     /// Editing the form while a multi-step submit runs (script detection, coverage) does not
     /// change what the later steps create: they read the form as submitted.

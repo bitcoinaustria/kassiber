@@ -2221,15 +2221,22 @@ fn run(
             kassiber_store::WriteLock::begin(conn, "wallet_file_import").map_err(database_error)?
         }
     };
-    // A provider's rows book as that platform's movements only in a wallet
-    // of its kind (`exchange::require_kind`). Checked once the file's rows
-    // are read, as the reference refused an unreadable file first, and
-    // before anything is written.
+    // A provider's rows never go into another platform's wallet
+    // (`exchange::require_platform`; a wallet of no platform takes them, as
+    // it always did). Checked once the file's rows are read, as the
+    // reference refused an unreadable file first, and before anything is
+    // written.
     if let Some(wallet) = &wallet {
         if mode == Some("full") || matches!(request.format, Format::River | Format::BinanceHistory)
         {
             let (label, kind, _) = request.format.provider();
-            exchange::require_kind(&lock, wallet, label, kind)?;
+            if request.format == Format::Bisq {
+                // The escrow ledger and its held trades need a dedicated
+                // bisq wallet (docs/reference/imports.md#bisq).
+                exchange::require_kind(&lock, wallet, label, kind)?;
+            } else {
+                exchange::require_platform(&lock, wallet, label, kind)?;
+            }
         }
     }
     // Under the lock: the book's network the addresses are checked against

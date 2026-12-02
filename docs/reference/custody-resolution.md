@@ -481,7 +481,9 @@ counterparty, `Exchange` or `Integration Name` column naming a platform
 never binds anything, and neither does the free-form `platform` key earlier
 builds let `--config` store: only the canonical value of the dedicated key
 reaches custody (the journal loader and the custody snapshot drop or refuse
-anything else, and `wallets get` shows only the validated key).
+anything else, and `wallets get` shows only the validated key). A platform
+file import into a `custom` wallet is refused only when that wallet is bound
+to another platform ([imports](imports.md#provider-wallet-kind)).
 
 Every row of a bound wallet then counts as that platform's for the txid,
 amount-and-time and recorded-counterpart rules, and goes through that

@@ -811,6 +811,11 @@ projections stay Python. Progress and remaining work for this slice:
   txid rule's wallet kinds (`custody/src/interpretation/exchange.rs`) so
   they link by txid. Rows an earlier sync stored keep their evidence
   without the txid or address.
+- [ ] Platform file imports take an unbound generic (`custom`) wallet again
+  and refuse only another platform's wallet (owner, 2026-12-02); exchange
+  API syncs still need a wallet of the exchange's kind. Decide whether a
+  sync into a `custom` wallet bound to that exchange should be accepted
+  too (docs/reference/imports.md#provider-wallet-kind).
 - [ ] Update the in-product AI reference `crates/ai/skill_references/wallets-backends.md`
   for Bitvavo (cancelled withdrawals and transfers, funding-history txids)
   and Bitfinex (funding-wallet deposits and withdrawals, Lightning rows,
