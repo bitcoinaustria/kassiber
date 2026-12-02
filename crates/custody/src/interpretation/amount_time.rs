@@ -36,20 +36,20 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) const SOURCE: &str = "exchange_amount_time_unique";
 pub(super) const AMBIGUOUS: &str = "exchange_transfer_ambiguous";
 /// The hold of each candidate of an ambiguous platform row, naming it.
-const DEPENDENT: &str = "transfer_pair_dependency_blocked";
+pub(super) const DEPENDENT: &str = "transfer_pair_dependency_blocked";
 /// How long the chain side may come before the platform row (clock and time
 /// zone differences of imported files).
 pub(super) const BEFORE_SECONDS: i64 = 2 * 3600;
 /// How long after the send the receipt (or the platform's credit) may come.
 pub(super) const AFTER_SECONDS: i64 = 72 * 3600;
-fn platform_kind<R: Fields + ?Sized>(row: &R) -> bool {
-    platforms::platform(row.at("wallet_kind"))
+pub(super) fn platform_kind<R: Fields + ?Sized>(row: &R) -> bool {
+    platforms::is_platform_row(row)
 }
 
 /// Whether the owner decided anything about the row itself: a kind of
 /// their own (income, a gift), a taxability, Austrian regime or category,
 /// or an applied commercial document. An automatic link never overrides it.
-fn decided<R: Fields + ?Sized>(row: &R) -> bool {
+pub(super) fn decided<R: Fields + ?Sized>(row: &R) -> bool {
     !row.at("taxability_override").is_null()
         || [
             "kind_override",
@@ -66,7 +66,7 @@ fn decided<R: Fields + ?Sized>(row: &R) -> bool {
 /// Such a row is not one without a txid; when its id gives it no chain
 /// scope (an internal transfer's "Off-chain transfer ...", a malformed id)
 /// it stays as before rather than being matched by amount.
-fn names_txid<R: Fields + ?Sized>(row: &R) -> bool {
+pub(super) fn names_txid<R: Fields + ?Sized>(row: &R) -> bool {
     if text(row.at("external_id_kind")).py_strip().py_lower() == "txid"
         || graph::strict_txid(row.at("external_id")).is_some()
     {
@@ -100,7 +100,8 @@ pub(super) fn off_chain<R: Fields + ?Sized>(row: &R) -> bool {
     }
     let raw = graph::transfer_object_ref(row.at("raw_json"));
     let lower = |value: &Value| text(value).py_strip().py_lower();
-    let kind = lower(row.at("wallet_kind"));
+    // A bound wallet's rows are held to the bound platform's fields.
+    let kind = platforms::effective_kind(row);
     let names_invoice = |value: &Value| value.as_str().is_some_and(destination::invoice);
     if truth(&raw.field("_strike_lightning"))
         || DESTINATION_FIELDS
@@ -141,21 +142,21 @@ pub(super) fn off_chain<R: Fields + ?Sized>(row: &R) -> bool {
     }
 }
 
-fn bitcoin(observation: &Value) -> bool {
+pub(super) fn bitcoin(observation: &Value) -> bool {
     observation["asset"] == "BTC" && observation["event_key"]["chain"] == "bitcoin"
 }
 
-fn chain_event(observation: &Value) -> bool {
+pub(super) fn chain_event(observation: &Value) -> bool {
     observation["event_key"]["native_namespace"] == "chain"
 }
 
-fn when(observation: &Value) -> Option<i64> {
+pub(super) fn when(observation: &Value) -> Option<i64> {
     time::instant(&observation["occurred_at"]).ok().flatten()
 }
 
 /// The platform row's own fields: graphless, unscoped, BTC on Bitcoin, a
 /// positive principal, and for a deposit no fee of its own.
-fn platform_side<R: Row + ?Sized>(row: &R, observation: &Value) -> bool {
+pub(super) fn platform_side<R: Row + ?Sized>(row: &R, observation: &Value) -> bool {
     platform_kind(row)
         && platforms::movement(row.at("kind"))
         && row.onchain_scope().is_none()
@@ -174,18 +175,18 @@ fn chain_side(observation: &Value) -> bool {
         && principal(observation) > 0
 }
 
-const fn us(seconds: i64) -> i64 {
+pub(super) const fn us(seconds: i64) -> i64 {
     seconds * 1_000_000
 }
 
 /// One UTC day in microseconds.
-const DAY: i64 = us(86_400);
+pub(super) const DAY: i64 = us(86_400);
 
 /// Which side of a candidate pair is a platform row whose time is known
 /// only to the UTC day (`"_kassiber_time_precision": "day"`): the window
 /// then covers that whole day.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum DayOnly {
+pub(super) enum DayOnly {
     Neither,
     /// A withdrawal row, sent some time that day.
     Source,
@@ -194,7 +195,7 @@ enum DayOnly {
 }
 
 /// Whether the platform row says its time is known only to the day.
-fn day_only<R: Fields + ?Sized>(row: &R) -> bool {
+pub(super) fn day_only<R: Fields + ?Sized>(row: &R) -> bool {
     let raw = graph::transfer_object_ref(row.at("raw_json"));
     text(&raw.field("_kassiber_time_precision"))
         .py_strip()
@@ -225,7 +226,7 @@ fn in_window(sent: i64, credited: i64, day: DayOnly) -> bool {
 /// Two sides of one candidate move: different wallets on one network, and
 /// the later side within the window of the earlier. Amounts are compared
 /// by the caller.
-fn paired(source: &Value, target: &Value, day: DayOnly) -> bool {
+pub(super) fn paired(source: &Value, target: &Value, day: DayOnly) -> bool {
     let window = when(source)
         .zip(when(target))
         .is_some_and(|(sent, credited)| in_window(sent, credited, day));
@@ -400,7 +401,15 @@ pub(super) fn link(
             observed.push(Side { id, row });
             inbound.then_some(observed.len() - 1)
         });
-        if let Some(scope) = scope {
+        // A file-imported row naming the same transaction (no observer ever
+        // saw it) is no competitor for the observed receipts: it neither
+        // joins nor breaks their group.
+        let file_record = !platform_kind(row)
+            && context
+                .observations
+                .get(&anchor(row))
+                .is_some_and(|o| o["observation_authority_reason"] == "provenance_missing");
+        if let Some(scope) = scope.filter(|_| !file_record) {
             scopes.entry(scope).or_default().push(member.flatten());
         }
     }

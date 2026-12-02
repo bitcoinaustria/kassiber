@@ -46,7 +46,7 @@ pub(super) fn pair_id(txid: &str, outputs: &[Output]) -> String {
 /// fee, Binance's only for an on-chain BTC row (`evidence::scope`); a row that
 /// turns out gross fails the exact-amount checks and is held.
 fn platform_kind(row: &Value) -> bool {
-    super::platforms::platform(&row["wallet_kind"])
+    super::platforms::is_platform_row(row)
 }
 
 /// Whether the platform row may move to or from the owner's wallet at all:
@@ -106,6 +106,9 @@ pub(super) enum ProofSource {
     Bark,
     /// A platform row without a usable txid, matched by amount and time.
     AmountTime,
+    /// A platform row and a recorded counterpart: a file-imported own-wallet
+    /// row or another platform's row (`counterpart`). It has no outputs.
+    Recorded,
 }
 
 /// Which way the platform's coins moved.
@@ -182,6 +185,30 @@ impl ExchangeTxidProof {
             fee_msat,
         }
     }
+    /// A platform row and its recorded counterpart (`counterpart`), bound
+    /// to both quantities and the txid they share or the counterpart names
+    /// (empty for two platform rows naming none).
+    pub(super) fn recorded(source: &Value, target: &Value, txid: String) -> Self {
+        Self {
+            source: ProofSource::Recorded,
+            direction: Direction::Withdrawal,
+            source_quantity_hash: codec::text(&source["quantity_hash"]),
+            target_quantity_hash: codec::text(&target["quantity_hash"]),
+            txid,
+            outputs: Vec::new(),
+            total_msat: principal(source),
+            fee_msat: 0,
+        }
+    }
+    /// What the proof's legs paid: its outputs, or a recorded move's whole
+    /// principal.
+    fn paid(&self) -> i128 {
+        if self.source == ProofSource::Recorded {
+            self.total_msat
+        } else {
+            self.outputs.iter().map(|o| o.amount_msat).sum()
+        }
+    }
     pub(super) fn validates_for(
         &self,
         expected: ProofSource,
@@ -189,7 +216,23 @@ impl ExchangeTxidProof {
         source: &Value,
         target: &Value,
     ) -> bool {
-        if self.source != expected || self.outputs.is_empty() {
+        if self.source != expected {
+            return false;
+        }
+        if self.source == ProofSource::Recorded {
+            return self.outputs.is_empty()
+                && self.fee_msat == 0
+                && source["quantity_hash"] == self.source_quantity_hash
+                && target["quantity_hash"] == self.target_quantity_hash
+                && principal(source) == self.total_msat
+                && super::counterpart::shape(pair, source, target)
+                && pair["pair_id"]
+                    == super::counterpart::pair_id(
+                        &super::anchor(&pair["out"]),
+                        &super::anchor(&pair["in"]),
+                    );
+        }
+        if self.outputs.is_empty() {
             return false;
         }
         let expected_pair_id = match self.source {
@@ -204,6 +247,7 @@ impl ExchangeTxidProof {
                 }
                 super::bark::pair_id(&self.txid, &self.outputs[0].vout)
             }
+            ProofSource::Recorded => return false,
             ProofSource::AmountTime => {
                 let platform = match self.direction {
                     Direction::Withdrawal => &pair["out"],
@@ -276,11 +320,7 @@ pub(super) fn inconsistent_sources(proofs: &Proofs) -> BTreeSet<String> {
                     && proof.fee_msat == first.fee_msat
                     && proof.outputs.iter().all(|o| vouts.insert(o.vout.as_str()))
             });
-            let paid: i128 = group
-                .iter()
-                .flat_map(|proof| &proof.outputs)
-                .map(|o| o.amount_msat)
-                .sum();
+            let paid: i128 = group.iter().map(|proof| proof.paid()).sum();
             !agree || paid + first.fee_msat != first.total_msat
         })
         .map(|(out_id, _)| out_id.to_owned())
@@ -629,7 +669,7 @@ fn has_platform_rows(snapshot: &Snapshot) -> bool {
     snapshot
         .transactions
         .iter()
-        .any(|row| super::platforms::platform(row.at("wallet_kind")))
+        .any(super::platforms::is_platform_row)
 }
 
 /// Whether the promotion step has anything to look at.
@@ -652,9 +692,7 @@ fn split_payouts(
     let rows = &snapshot.transactions;
     let platform_scopes: BTreeSet<_> = rows
         .iter()
-        .filter(|row| {
-            row.at("direction") == "outbound" && super::platforms::platform(row.at("wallet_kind"))
-        })
+        .filter(|row| row.at("direction") == "outbound" && super::platforms::is_platform_row(*row))
         .filter_map(|row| row.onchain_scope())
         .collect();
     if platform_scopes.is_empty() {
@@ -770,7 +808,7 @@ fn inexact_groups(context: &Context, snapshot: &Snapshot, paired: &BTreeSet<Stri
     let rows = &snapshot.transactions;
     let platform_scopes: BTreeSet<_> = rows
         .iter()
-        .filter(|row| super::platforms::platform(row.at("wallet_kind")))
+        .filter(|row| super::platforms::is_platform_row(*row))
         .filter_map(|row| row.onchain_scope())
         .collect();
     if platform_scopes.is_empty() {

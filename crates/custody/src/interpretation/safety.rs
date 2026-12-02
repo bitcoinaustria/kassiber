@@ -1,7 +1,7 @@
 //! Composed comparison seam through privacy, raw holds and dependency closure.
 //! Native HTLC production is composed before graph derivation and reconciliation.
 use super::{
-    amount_time, array, bark, channels, exchange,
+    amount_time, array, bark, channels, counterpart, exchange,
     holds::{self, Ids},
     native, pairs, pipeline, privacy, reconciliation, recorded, samourai, Context,
 };
@@ -92,11 +92,12 @@ fn compose_impl(
         let mut auto = auto;
         let mut window = amount_time::Linked::default();
         if amount_time::applies(snapshot) {
-            let mut taken: Ids = auto.iter().flat_map(holds::anchors).collect();
-            taken.extend(ids(&samourai["touched_ids"]));
-            taken.extend(channel_roles.keys().cloned());
-            taken.extend(array(&channel["pairs"]).iter().flat_map(holds::anchors));
-            taken.extend(
+            // Rows other rules own outright: Samourai, channel and loan
+            // rows.
+            let mut reserved: Ids = ids(&samourai["touched_ids"]);
+            reserved.extend(channel_roles.keys().cloned());
+            reserved.extend(array(&channel["pairs"]).iter().flat_map(holds::anchors));
+            reserved.extend(
                 snapshot
                     .loan_legs
                     .iter()
@@ -104,9 +105,28 @@ fn compose_impl(
                     .filter(|id| !id.is_null() && codec::truth(id))
                     .map(codec::pystr),
             );
+            let mut taken: Ids = auto.iter().flat_map(holds::anchors).collect();
+            taken.extend(reserved.iter().cloned());
             window = amount_time::link(context, snapshot, &native::dismissed(snapshot)?, &taken)?;
             auto.append(&mut window.pairs);
             exchange_proofs.append(&mut window.proofs);
+            // Recorded counterparts (a file-imported own-wallet row naming
+            // its txid, another platform's row), among the rows the
+            // observer-backed rules above left free.
+            reserved.extend(window.held.iter().cloned());
+            taken.extend(window.held.iter().cloned());
+            let mut recorded = counterpart::link(
+                context,
+                snapshot,
+                &native::dismissed(snapshot)?,
+                &mut auto,
+                &reserved,
+                &taken,
+            )?;
+            auto.append(&mut recorded.pairs);
+            exchange_proofs.append(&mut recorded.proofs);
+            window.quarantines.append(&mut recorded.quarantines);
+            window.held.append(&mut recorded.held);
         }
         let exchange_ids: Ids = exchange_proofs
             .keys()

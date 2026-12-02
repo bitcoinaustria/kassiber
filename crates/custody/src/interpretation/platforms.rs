@@ -2,12 +2,19 @@
 //! link to the owner's own wallets: by the txid a row names
 //! (`exchange_txid_exact`) or, without one, by exact amount and time
 //! (`exchange_amount_time_unique`). One registry for both rules, so a
-//! platform row naming a valid txid never falls between them.
+//! platform row naming a valid txid never falls between them. A generic
+//! import wallet counts as a platform only when the owner binds it to one
+//! (`BINDABLE`, the wallet config's `exchange_platform_binding`).
 //!
 //! The store's `exchange-amount-time-v1` invalidation selects the same kinds
 //! in SQL (`kassiber_store::semantics`); a journals test fails when the two
 //! lists drift apart.
-use crate::{codec::text, python_text::PythonText};
+use crate::{
+    codec::{text, truth},
+    fields::Fields,
+    graph,
+    python_text::PythonText,
+};
 use serde_json::Value;
 
 /// Custodial platform and broker wallet kinds. A row whose amount turns out
@@ -47,6 +54,30 @@ pub const MOVEMENT_KINDS: [&str; 11] = [
     "withdrawal",
 ];
 
+/// Wallet kinds the owner may bind to a platform with the wallet config's
+/// `BINDING` (one of `KINDS`): a generic import (`custom`) holding one
+/// platform account's rows. Its rows then count as that platform's for every
+/// exchange rule, held to that platform's rail and address checks. A
+/// tax-tool migration wallet (`cointracking`, `blockpit`) mixes every
+/// account of one export, so it is never bindable; a counterparty label on
+/// a row never binds.
+pub const BINDABLE: [&str; 1] = [GENERIC];
+
+/// The generic import wallet kind.
+const GENERIC: &str = "custom";
+
+/// The wallet config key of the binding. Only `wallets update` writes it,
+/// validated and in the canonical form (one of `KINDS` exactly); any other
+/// value, and the free-form `platform` key earlier builds stored, binds
+/// nothing.
+pub const BINDING: &str = "exchange_platform_binding";
+
+/// Whether `value` is a binding's canonical value: one of `KINDS`, exactly.
+pub fn canonical_binding(value: &Value) -> Option<&'static str> {
+    let value = value.as_str()?;
+    KINDS.iter().copied().find(|kind| *kind == value)
+}
+
 /// The values of every key of `raw` that River's importer would read as the
 /// column `name` (lowercase): it strips keys and compares them casefolded
 /// (`file_import::river::column`), so `Method`, `method` and `METHOD` are one
@@ -73,8 +104,40 @@ pub(super) fn river_columns<'a>(raw: &'a Value, name: &str) -> Vec<&'a Value> {
 }
 
 /// Whether a stored `wallet_kind` names a custodial platform.
-pub(super) fn platform(wallet_kind: &Value) -> bool {
+fn platform(wallet_kind: &Value) -> bool {
     KINDS.contains(&text(wallet_kind).py_strip().py_lower().as_str())
+}
+
+/// The platform the owner bound the row's wallet to: the wallet config's
+/// `BINDING`, read only for a `BINDABLE` wallet kind and only in its
+/// canonical form.
+fn bound<R: Fields + ?Sized>(row: &R) -> Option<&'static str> {
+    let kind = text(row.at("wallet_kind")).py_strip().py_lower();
+    if !BINDABLE.contains(&kind.as_str()) {
+        return None;
+    }
+    let config = graph::transfer_object_ref(if truth(row.at("config_json")) {
+        row.at("config_json")
+    } else {
+        row.at("wallet_config_json")
+    });
+    canonical_binding(&config.field(BINDING))
+}
+
+/// The wallet kind whose provider safeguards (rail, off-chain and address
+/// fields) apply to the row: the platform a bound wallet is bound to, else
+/// the row's own wallet kind, stripped and lowercased.
+pub(super) fn effective_kind<R: Fields + ?Sized>(row: &R) -> String {
+    bound(row).map_or_else(
+        || text(row.at("wallet_kind")).py_strip().py_lower(),
+        str::to_owned,
+    )
+}
+
+/// Whether the row is a custodial platform's: its wallet is of a platform
+/// kind, or the owner bound the wallet to one.
+pub(super) fn is_platform_row<R: Fields + ?Sized>(row: &R) -> bool {
+    platform(row.at("wallet_kind")) || bound(row).is_some()
 }
 
 /// Whether a stored row `kind` is a movement.

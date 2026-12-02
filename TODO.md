@@ -2301,6 +2301,24 @@ See [tax countries](docs/reference/tax-countries.md) and
   them: hold the withdrawal too, or let such a placeholder not invalidate
   the event (R1-SPEC-03).
 
+- [ ] Follow-ups to [recorded counterparts](docs/reference/custody-resolution.md#recorded-counterparts)
+  (2026-12-01): a well-formed address only one side names cannot veto a
+  file receipt (no outputs to hold it to); Wasabi stores a send's balance
+  change with zero fee, so a fee-bearing send is never the exact
+  counterpart of the platform's credit (recover the fee first); a file row
+  duplicating an observed receipt's txid still keeps the exact-txid rule
+  from forming its row match (pre-existing: `recorded::detect` needs one
+  row per side).
+
+- [ ] [Platform bindings](docs/reference/custody-resolution.md#platform-bindings)
+  (2026-12-02): the binding is set with `wallets update` and the daemon's
+  `ui.wallets.update` only. The root rule puts new book functionality in
+  the AI tool surface behind the plan/consent gates, but AI tools never
+  touch wallet configuration (`desktop_boundaries.rs`
+  `asset_scope_toggle_stays_out_of_ai_tools`); the owner decides whether a
+  consent-gated binding operation joins the assistant's plans. The desktop
+  wallet settings have no binding field yet (en+de when added).
+
 - [ ] Confirm the [Bisq](docs/exchanges/bisq.md) formats against a real
   Portfolio > History and Funds > Transactions export, then add Bisq Easy
   (Bisq 2) closed trades as order evidence and a reviewed flow for mediated

@@ -115,6 +115,49 @@ const EXCHANGE_LINK_HARDENING_ROW_SQL: &str = concat!(
     observed_btc_row!(),
     ")"
 );
+const EXCHANGE_RECORDED_COUNTERPART: &str = "exchange-recorded-counterpart-v1";
+/// Profile `?1` holds an active BTC movement row of a custodial platform,
+/// with or without a txid, beside an active BTC row of another wallet that
+/// no backend observed and that could be its recorded counterpart: of the
+/// other direction and the same principal, another platform's row or a row
+/// that names a txid (typed, or a raw field that mentions a txid, hash or
+/// transaction), never a CoinTracking or Blockpit row. Since 2026-12-01 custody links such a record as the platform row's
+/// counterpart (`exchange_recorded_counterpart`) where earlier builds
+/// booked a disposal and a new acquisition. The selection is wider than the
+/// matcher (txids, amounts and times are not compared).
+const EXCHANGE_RECORDED_COUNTERPART_ROW_SQL: &str = concat!(
+    "(EXISTS (SELECT 1 FROM transactions t \
+    JOIN wallets w ON w.id = t.wallet_id \
+    WHERE t.profile_id = ?1 \
+      AND t.excluded = 0 \
+      AND lower(trim(coalesce(w.kind, ''))) IN ",
+    platform_kinds!(),
+    " AND upper(trim(coalesce(t.asset, ''))) = 'BTC' \
+      AND lower(trim(coalesce(t.kind, ''))) IN ",
+    movement_kinds!(),
+    " AND EXISTS (SELECT 1 FROM transactions o \
+      JOIN wallets ow ON ow.id = o.wallet_id \
+      WHERE o.profile_id = ?1 \
+        AND o.wallet_id != t.wallet_id \
+        AND o.excluded = 0 \
+        AND upper(trim(coalesce(o.asset, ''))) = 'BTC' \
+        AND lower(trim(coalesce(ow.kind, ''))) NOT IN ('cointracking', 'blockpit') \
+        AND lower(trim(coalesce(o.direction, ''))) != lower(trim(coalesce(t.direction, ''))) \
+        AND (CASE WHEN lower(trim(coalesce(o.direction, ''))) = 'outbound' \
+              AND coalesce(o.amount_includes_fee, 0) != 0 \
+              THEN o.amount - coalesce(o.fee, 0) ELSE o.amount END) \
+          = (CASE WHEN lower(trim(coalesce(t.direction, ''))) = 'outbound' \
+              AND coalesce(t.amount_includes_fee, 0) != 0 \
+              THEN t.amount - coalesce(t.fee, 0) ELSE t.amount END) \
+        AND (lower(trim(coalesce(ow.kind, ''))) IN ",
+    platform_kinds!(),
+    " OR lower(trim(coalesce(o.external_id_kind, ''))) = 'txid' \
+          OR instr(lower(coalesce(o.raw_json, '')), 'tx') > 0 \
+          OR instr(lower(coalesce(o.raw_json, '')), 'transaction') > 0 \
+          OR instr(lower(coalesce(o.raw_json, '')), 'hash') > 0) \
+        AND NOT EXISTS (SELECT 1 FROM chain_observation_provenance c \
+          WHERE c.transaction_id = o.id))))"
+);
 const BARK_ACTIVE_ONCHAIN_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions t \
     WHERE t.profile_id = ?1 \
       AND t.excluded = 0 \
@@ -193,6 +236,7 @@ pub(crate) fn migrate_with_observer(
     binance_onchain_scope(conn, observer)?;
     exchange_amount_time(conn, observer)?;
     exchange_link_hardening(conn, observer)?;
+    exchange_recorded_counterpart(conn, observer)?;
     crate::stored_errors::migrate(conn, observer)
 }
 
@@ -681,6 +725,14 @@ const EXCHANGE_LINK_HARDENING_LINKS: OneTime = OneTime {
     current_explanation: "Recorded after rebuilding journals with the hardened exchange links.",
 };
 
+const EXCHANGE_RECORDED_COUNTERPART_LINKS: OneTime = OneTime {
+    name: EXCHANGE_RECORDED_COUNTERPART,
+    requires: Some("chain_observation_provenance"),
+    row_sql: EXCHANGE_RECORDED_COUNTERPART_ROW_SQL,
+    explanation: "Marks previously processed books with active platform BTC movement rows beside another wallet's unobserved BTC rows stale so journals rebuild with recorded counterparts: a file-imported own-wallet row naming its txid, or another platform's row, that matches exactly by txid or by unique amount and time becomes a transfer, several candidates a hold.",
+    current_explanation: "Recorded after rebuilding journals with recorded exchange counterparts.",
+};
+
 const EXCHANGE_AMOUNT_TIME_LINKS: OneTime = OneTime {
     name: EXCHANGE_AMOUNT_TIME,
     requires: Some("chain_observation_provenance"),
@@ -806,6 +858,26 @@ pub(crate) fn exchange_link_hardening(
     observer: &mut impl FnMut(&str) -> Result<()>,
 ) -> Result<()> {
     invalidate_once(conn, observer, &EXCHANGE_LINK_HARDENING_LINKS)
+}
+
+/// One-time invalidation for previously processed books holding an active
+/// platform BTC movement row beside another wallet's unobserved BTC row
+/// (`EXCHANGE_RECORDED_COUNTERPART_ROW_SQL`), run after
+/// `exchange_link_hardening`. Like `binance_onchain_scope`.
+pub(crate) fn exchange_recorded_counterpart(
+    conn: &mut Connection,
+    observer: &mut impl FnMut(&str) -> Result<()>,
+) -> Result<()> {
+    invalidate_once(conn, observer, &EXCHANGE_RECORDED_COUNTERPART_LINKS)
+}
+
+/// Record `exchange-recorded-counterpart-v1` when a current build finishes
+/// processing a profile it selects, like `mark_binance_onchain_scope_current`.
+pub fn mark_exchange_recorded_counterpart_current(
+    conn: &Connection,
+    profile_id: &str,
+) -> Result<bool> {
+    mark_current(conn, profile_id, &EXCHANGE_RECORDED_COUNTERPART_LINKS)
 }
 
 /// Record `exchange-link-hardening-v1` when a current build finishes
@@ -1459,6 +1531,105 @@ mod tests {
     /// holding an active platform BTC row (any kind, with or without a txid)
     /// beside another wallet's observed BTC row, also when the book already
     /// carries the `exchange-amount-time-v1` audit an earlier build wrote.
+    /// `exchange-recorded-counterpart-v1` selects a processed book whose
+    /// platform movement row sits beside another wallet's BTC row no backend
+    /// observed: a file import, or a second platform account.
+    #[test]
+    fn exchange_recorded_counterpart_invalidates_books_with_unobserved_rows_once() {
+        let current = JOURNAL_CALCULATION_SEMANTICS_VERSION;
+        let (_root, mut book) = book();
+        let mut sql = String::from("INSERT INTO workspaces VALUES('ws','synthetic','fixed');");
+        // (profile, its platform row's kind, the other wallet's kind or none,
+        // whether a backend observed its row, whether that row is excluded,
+        // whether the book was processed).
+        for (profile, row_kind, other, observed, excluded, processed) in [
+            ("file", "withdrawal", Some("ledgerlive"), false, 0, true),
+            ("platforms", "deposit", Some("kraken"), false, 0, true),
+            ("observed", "withdrawal", Some("address"), true, 0, true),
+            ("alone", "withdrawal", None, false, 0, true),
+            ("excluded", "withdrawal", Some("ledgerlive"), false, 1, true),
+            ("sale", "sell", Some("ledgerlive"), false, 0, true),
+            (
+                "unprocessed",
+                "withdrawal",
+                Some("ledgerlive"),
+                false,
+                0,
+                false,
+            ),
+            ("untyped", "withdrawal", Some("custom"), false, 0, true),
+            ("unequal", "withdrawal", Some("ledgerlive"), false, 0, true),
+            (
+                "migration",
+                "withdrawal",
+                Some("cointracking"),
+                false,
+                0,
+                true,
+            ),
+        ] {
+            let (at, count, version) = if processed {
+                ("'fixed'", 1, current)
+            } else {
+                ("NULL", 0, 0)
+            };
+            sql.push_str(&format!(
+                "INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,gains_algorithm,last_processed_at,last_processed_tx_count,journal_semantics_version,required_journal_semantics_version,created_at) VALUES('{profile}','ws','{profile}','EUR','generic','FIFO',{at},{count},{version},{version},'fixed');
+                 INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('x-{profile}','ws','{profile}','Bitstamp','bitstamp','fixed');
+                 INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,raw_json,kind,excluded,created_at) VALUES('tx-{profile}','ws','{profile}','x-{profile}','fx-{profile}','fixed','outbound','BTC',1,'{{}}','{row_kind}',0,'fixed');"
+            ));
+            // A row of another wallet names a txid (typed), except the
+            // untyped generic one; only that, or another platform's row,
+            // could be a recorded counterpart.
+            let typed = if profile == "untyped" { "" } else { "txid" };
+            // ... of the platform row's principal, except the unequal one.
+            let amount = if profile == "unequal" { 2 } else { 1 };
+            if let Some(kind) = other {
+                sql.push_str(&format!(
+                    "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('o-{profile}','ws','{profile}','Other','{kind}','fixed');
+                     INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,excluded,external_id_kind,created_at) VALUES('to-{profile}','ws','{profile}','o-{profile}','fo-{profile}','fixed','inbound','BTC',{amount},{excluded},NULLIF('{typed}',''),'fixed');"
+                ));
+            }
+            if observed {
+                let hash = "c".repeat(64);
+                sql.push_str(&format!(
+                    "INSERT INTO chain_observation_provenance(transaction_id,workspace_id,profile_id,wallet_id,authority_version,observer_ids_json,observer_kinds_json,chain,network,application_revision,graph_hash,quantity_hash,fee_attribution,observed_at,updated_at) VALUES('to-{profile}','ws','{profile}','o-{profile}',1,'[\"o\"]','[\"esplora\"]','bitcoin','main','r','{hash}','{hash}','exact','fixed','fixed');"
+                ));
+            }
+        }
+        book.connection.execute_batch(&sql).unwrap();
+        exchange_recorded_counterpart(&mut book.connection, &mut |_| Ok(())).unwrap();
+        let after_first = book.connection.total_changes();
+        exchange_recorded_counterpart(&mut book.connection, &mut |_| Ok(())).unwrap();
+        assert_eq!(book.connection.total_changes(), after_first);
+        let profiles: Vec<(String, Option<String>, i64)> = book
+            .connection
+            .prepare("SELECT id,last_processed_at,journal_input_version FROM profiles ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        let kept = |id: &str| (id.to_owned(), Some("fixed".to_owned()), 0);
+        assert_eq!(
+            profiles,
+            [
+                kept("alone"),
+                kept("excluded"),
+                ("file".to_owned(), None, 1),
+                kept("migration"),
+                kept("observed"),
+                ("platforms".to_owned(), None, 1),
+                kept("sale"),
+                kept("unequal"),
+                ("unprocessed".to_owned(), None, 0),
+                kept("untyped"),
+            ]
+        );
+        crate::schema::verify(&book.connection).unwrap();
+        assert!(!mark_exchange_recorded_counterpart_current(&book.connection, "file").unwrap());
+    }
+
     #[test]
     fn exchange_link_hardening_invalidates_books_the_amount_time_audit_covered() {
         let current = JOURNAL_CALCULATION_SEMANTICS_VERSION;

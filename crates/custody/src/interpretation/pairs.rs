@@ -3,7 +3,7 @@
 use super::{
     amount_time, anchor, bark,
     claims::{claim, principal, slice},
-    exchange, recorded, Context,
+    counterpart, exchange, recorded, Context,
 };
 use crate::{
     codec::{self, text, truth},
@@ -380,6 +380,13 @@ pub(super) fn compile_with_scopes(
                 .is_some_and(|p| {
                     p.validates_for(exchange::ProofSource::AmountTime, pair, source, target)
                 });
+        let exact_counterpart = name == counterpart::SOURCE
+            && !inconsistent.contains(&out_id)
+            && exchange_proofs
+                .get(&(out_id.clone(), in_id.clone()))
+                .is_some_and(|p| {
+                    p.validates_for(exchange::ProofSource::Recorded, pair, source, target)
+                });
         let exact_native = recorded::exact_native(source, target);
         let exact_recorded = recorded::exact_recorded(pair, source, target);
         let exact_fanout = name == "recorded_fanout" && fanout.contains(&text(&pair["group_id"]));
@@ -464,6 +471,7 @@ pub(super) fn compile_with_scopes(
             && !exact_exchange
             && !exact_bark
             && !exact_amount_time
+            && !exact_counterpart
         {
             continue;
         }

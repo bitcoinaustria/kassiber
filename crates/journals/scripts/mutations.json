@@ -5772,5 +5772,236 @@
       "upgrade_invalidates_a_processed_book_with_platform_rows_until_rebuilt"
     ],
     "rule": "A book an earlier build rebuilt for amount-and-time links rebuilds once more for the hardened links."
+  },
+  {
+    "id": "exchange-recorded-principal",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "        && principal(source) == principal(target)\n        && (same_event || window)",
+    "replace": "        && (same_event || window)",
+    "expect_failing": [
+      "a_file_row_without_a_txid_or_exact_amount_never_counts"
+    ],
+    "rule": "A recorded counterpart carries exactly the platform row's principal."
+  },
+  {
+    "id": "exchange-recorded-platform-side",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "    (from == Side::Platform || to == Side::Platform)\n",
+    "replace": "    true\n",
+    "expect_failing": [
+      "a_file_row_without_a_txid_or_exact_amount_never_counts"
+    ],
+    "rule": "A recorded move has a platform row on one side; two file rows naming one txid are no exchange move."
+  },
+  {
+    "id": "exchange-recorded-provenance",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "    (observation[\"observation_authority_reason\"] == \"provenance_missing\"\n",
+    "replace": "    (true\n",
+    "expect_failing": [
+      "a_file_row_without_a_txid_or_exact_amount_never_counts"
+    ],
+    "rule": "Only a row that never had observer provenance is a file record; a stale observation is not."
+  },
+  {
+    "id": "exchange-recorded-credited-fee",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "        return (!credited_fee\n",
+    "replace": "        return (true\n",
+    "expect_failing": [
+      "two_exchange_deposits_hold_and_one_account_never_links_itself"
+    ],
+    "rule": "A platform deposit with a fee of its own is no recorded counterpart."
+  },
+  {
+    "id": "exchange-recorded-window",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "                || !amount_time::paired(source, target, day(out.row, incoming.row))\n",
+    "replace": "",
+    "expect_failing": [
+      "a_receipt_outside_the_window_is_no_second_candidate"
+    ],
+    "rule": "A recorded counterpart without a shared txid falls within the amount-and-time window."
+  },
+  {
+    "id": "exchange-recorded-dismissal",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "            if dismissed.contains(&(out.id.clone(), incoming.id.clone()))\n                || !amount_time",
+    "replace": "            if false\n                || !amount_time",
+    "expect_failing": [
+      "a_dismissal_undoes_the_recorded_move"
+    ],
+    "rule": "A dismissed recorded move is not re-created."
+  },
+  {
+    "id": "exchange-recorded-unique",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "        if degree[a] != 1 || degree[b] != 1 {",
+    "replace": "        if false {",
+    "expect_failing": [
+      "two_file_candidates_hold_the_withdrawal",
+      "two_exchange_deposits_hold_and_one_account_never_links_itself"
+    ],
+    "rule": "A recorded move books only when both sides have exactly one candidate; several hold."
+  },
+  {
+    "id": "exchange-recorded-txid-group-hold",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "            if !split && exact < 2 {\n",
+    "replace": "            if true {\n",
+    "expect_failing": [
+      "two_file_candidates_hold_the_withdrawal"
+    ],
+    "rule": "A same-txid group holds only when its receipts conserve the withdrawal: together, or two of them each."
+  },
+  {
+    "id": "exchange-recorded-after-observers",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "    taken.extend(auto.iter().flat_map(super::holds::anchors));\n",
+    "replace": "",
+    "expect_failing": [
+      "an_observed_counterpart_is_never_displaced"
+    ],
+    "rule": "An observer-backed link is never displaced by a recorded counterpart."
+  },
+  {
+    "id": "exchange-recorded-compiled",
+    "file": "crates/custody/src/interpretation/pairs.rs",
+    "find": "            && !exact_amount_time\n            && !exact_counterpart\n",
+    "replace": "            && !exact_amount_time\n",
+    "expect_failing": [
+      "a_file_receipt_naming_its_txid_is_the_withdrawal_s_counterpart"
+    ],
+    "rule": "Only a revalidated recorded proof books the recorded move."
+  },
+  {
+    "id": "exchange-recorded-address-mismatch",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "        (Named::Script(paid), Named::Script(credited)) => paid == credited,\n",
+    "replace": "        (Named::Script(_), Named::Script(_)) => true,\n",
+    "expect_failing": [
+      "a_batch_txid_links_only_rows_naming_the_same_address"
+    ],
+    "rule": "Two named addresses that differ never make a recorded move."
+  },
+  {
+    "id": "exchange-recorded-batch-address",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "        _ => !(batch && platforms),\n",
+    "replace": "        _ => true,\n",
+    "expect_failing": [
+      "a_batch_txid_links_only_rows_naming_the_same_address"
+    ],
+    "rule": "Two exchange accounts on one batch txid link only when both name the same address."
+  },
+  {
+    "id": "exchange-recorded-migration",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "        && !MIGRATION.contains(&kind.as_str()))\n",
+    "replace": "        && true)\n",
+    "expect_failing": [
+      "a_migration_row_is_never_a_recorded_counterpart"
+    ],
+    "rule": "A CoinTracking or Blockpit row is never a file record of an own wallet."
+  },
+  {
+    "id": "exchange-recorded-reserved",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "            || reserved.contains(&out_id)\n",
+    "replace": "",
+    "expect_failing": [
+      "a_loan_leg_is_never_a_recorded_transfer"
+    ],
+    "rule": "A loan leg (or another reserved row) never becomes a recorded transfer."
+  },
+  {
+    "id": "exchange-recorded-dismissed-hold",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "                        && !dismissed.contains(&pair)\n",
+    "replace": "",
+    "expect_failing": [
+      "a_shared_txid_holds_only_conserving_candidates_until_dismissed"
+    ],
+    "rule": "Dismissed pairings no longer hold a same-txid group."
+  },
+  {
+    "id": "exchange-recorded-conserving-hold",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "                    .sum::<i128>()\n                    == whole;\n",
+    "replace": "                    .sum::<i128>()\n                    >= 0;\n",
+    "expect_failing": [
+      "a_shared_txid_holds_only_conserving_candidates_until_dismissed"
+    ],
+    "rule": "Receipts that do not add up to the withdrawal are no split candidate."
+  },
+  {
+    "id": "exchange-amount-time-file-record-scope",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "        if let Some(scope) = scope.filter(|_| !file_record) {\n",
+    "replace": "        if let Some(scope) = scope {\n",
+    "expect_failing": [
+      "a_file_row_never_breaks_an_observed_split"
+    ],
+    "rule": "A file record naming an observed split's txid never breaks the split."
+  },
+  {
+    "id": "exchange-platform-binding",
+    "file": "crates/custody/src/interpretation/platforms.rs",
+    "find": "    platform(row.at(\"wallet_kind\")) || bound(row).is_some()\n",
+    "replace": "    platform(row.at(\"wallet_kind\"))\n",
+    "expect_failing": [
+      "a_bound_wallet_s_withdrawal_links_like_the_platform_s"
+    ],
+    "rule": "A generic import wallet the owner bound to a platform counts as that platform."
+  },
+  {
+    "id": "exchange-platform-bindable",
+    "file": "crates/custody/src/interpretation/platforms.rs",
+    "find": "    if !BINDABLE.contains(&kind.as_str()) {\n",
+    "replace": "    if false {\n",
+    "expect_failing": [
+      "an_unbound_wallet_or_a_label_never_links"
+    ],
+    "rule": "Only a generic import wallet takes a platform binding; a migration wallet never does."
+  },
+  {
+    "id": "exchange-platform-binding-loaded",
+    "file": "crates/journals/src/loader.rs",
+    "find": " || (key.is(kassiber_custody::interpretation::platforms::BINDING) && binding(value))",
+    "replace": "",
+    "expect_failing": [
+      "a_bound_wallet_s_withdrawal_links_like_the_platform_s"
+    ],
+    "rule": "The journal loader hands custody the wallet's platform binding."
+  },
+  {
+    "id": "exchange-platform-binding-canonical",
+    "file": "crates/journals/src/loader.rs",
+    "find": "&& binding(value))",
+    "replace": "&& true)",
+    "expect_failing": [
+      "an_unbound_wallet_or_a_label_never_links"
+    ],
+    "rule": "Only a binding's canonical value reaches custody."
+  },
+  {
+    "id": "exchange-platform-effective-rail",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "    let kind = platforms::effective_kind(row);\n",
+    "replace": "    let kind = text(row.at(\"wallet_kind\")).py_strip().py_lower();\n",
+    "expect_failing": [
+      "a_bound_wallet_s_rows_keep_the_platform_s_safeguards"
+    ],
+    "rule": "A bound row is held to the bound platform's rail and off-chain fields."
+  },
+  {
+    "id": "exchange-platform-effective-address",
+    "file": "crates/custody/src/interpretation/destination.rs",
+    "find": "    let kind = super::platforms::effective_kind(row);\n",
+    "replace": "    let kind = crate::codec::text(row.at(\"wallet_kind\")).py_strip().py_lower();\n",
+    "expect_failing": [
+      "a_bound_wallet_s_rows_keep_the_platform_s_safeguards"
+    ],
+    "rule": "A bound row's address columns are read as the bound platform's."
   }
 ]
