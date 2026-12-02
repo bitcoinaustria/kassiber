@@ -42,6 +42,11 @@ pub struct Settings {
     pub pools: Vec<String>,
     /// (method, the scopes it has), in the daemon's order.
     pub method_pools: Vec<(String, Vec<String>)>,
+    /// Which of a wallet's holdings a disposal uses first (`taxable_first` / `tax_free_first`);
+    /// None where the country has no choice.
+    pub disposal_order: Option<String>,
+    /// The orders the country offers; empty where it has no choice.
+    pub disposal_orders: Vec<String>,
     pub require_coarse_review: bool,
     pub rail_carrying_value: bool,
     pub tax_year_start: String,
@@ -96,6 +101,11 @@ impl Settings {
                 .as_object()
                 .map(|m| m.iter().map(|(k, v)| (k.clone(), strings(v))).collect())
                 .unwrap_or_default(),
+            disposal_order: v["disposal_order"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned),
+            disposal_orders: strings(&v["disposal_orders"]),
             require_coarse_review: v["require_coarse_review"].as_bool().unwrap_or(false),
             rail_carrying_value: v["bitcoin_rail_carrying_value"].as_bool().unwrap_or(true),
             tax_year_start: v["tax_year_start"].as_str().unwrap_or("01-01").to_owned(),
@@ -327,6 +337,8 @@ pub struct Values {
     pub long_term_days: Option<i64>,
     pub method: String,
     pub pool: String,
+    /// None where the country has no choice of disposal order.
+    pub disposal_order: Option<String>,
     pub require_coarse_review: bool,
     pub rail_carrying_value: bool,
     /// `MM-DD`; None leaves the calendar to the daemon (a region switch).
@@ -345,7 +357,15 @@ pub fn changes(base: &Settings, v: &Values) -> Map<String, Value> {
         m.insert("tax_country".into(), json!(v.country));
         m.insert("gains_algorithm".into(), json!(v.method));
         m.insert("cost_basis_pool_scope".into(), json!(v.pool));
+        if let Some(o) = &v.disposal_order {
+            m.insert("disposal_order".into(), json!(o));
+        }
     } else {
+        if let Some(o) = &v.disposal_order
+            && Some(o) != base.disposal_order.as_ref()
+        {
+            m.insert("disposal_order".into(), json!(o));
+        }
         if v.method != base.method {
             m.insert("gains_algorithm".into(), json!(v.method));
         }
@@ -570,6 +590,7 @@ mod tests {
             long_term_days: s.long_term_days,
             method: s.method.clone(),
             pool: s.pool.clone(),
+            disposal_order: s.disposal_order.clone(),
             require_coarse_review: s.require_coarse_review,
             rail_carrying_value: s.rail_carrying_value,
             tax_year_start: Some(s.tax_year_start.clone()),
@@ -755,6 +776,25 @@ mod tests {
         let mut v = values(&s);
         v.currency = Some("eur".into());
         assert!(changes(&s, &v).is_empty());
+    }
+
+    #[test]
+    fn the_disposal_order_is_sent_only_where_the_country_has_one_and_it_changed() {
+        let mut s = generic();
+        s.tax_country = "at".into();
+        s.disposal_orders = vec!["taxable_first".into(), "tax_free_first".into()];
+        s.disposal_order = Some("taxable_first".into());
+        assert!(changes(&s, &values(&s)).is_empty());
+        let mut v = values(&s);
+        v.disposal_order = Some("tax_free_first".into());
+        assert_eq!(
+            Value::Object(changes(&s, &v)),
+            json!({"disposal_order": "tax_free_first"})
+        );
+        // A generic book has no order to send.
+        let g = generic();
+        assert_eq!(g.disposal_order, None);
+        assert!(changes(&g, &values(&g)).is_empty());
     }
 
     #[test]
