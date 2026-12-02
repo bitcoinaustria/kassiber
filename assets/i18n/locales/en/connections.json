@@ -1,6 +1,6 @@
 {
   "dashboard": {
-    "eyebrow": "Wallets and sources",
+    "eyebrow": "Wallets & sources",
     "title": "Wallets",
     "addWallet": "Add wallet"
   },
@@ -36,7 +36,7 @@
     "balanceNoMarketRate": "No market rate · fiat value unavailable"
   },
   "filters": {
-    "heading": "Wallets and sources",
+    "heading": "Wallets & sources",
     "menu": "Filters",
     "filterByStatus": "Filter by status",
     "filterByKind": "Filter by kind",
@@ -1468,9 +1468,9 @@
     },
     "dismissed": {
       "scanStoppedTitle": "Connection saved; scan stopped",
-      "savedScanStopped": "{{label}} was saved. Its scan was stopped — you can sync it from Connections later.",
+      "savedScanStopped": "{{label}} was saved. Its scan was stopped — you can sync it from Wallets & sources later.",
       "savedScanSkippedTitle": "Connection saved; scan skipped",
-      "savedScanSkippedBody": "{{label}} was saved in the background. Initial scanning was skipped because the dialog was closed — you can sync it from Connections.",
+      "savedScanSkippedBody": "{{label}} was saved in the background. Initial scanning was skipped because the dialog was closed — you can sync it from Wallets & sources.",
       "failedTitle": "Connection setup failed",
       "failedBody": "Could not finish setting up {{label}}: {{error}}",
       "bisqHeldTitle": "Imported with held Bisq trades",
@@ -1691,7 +1691,7 @@
     "report": {
       "title": "Sources behind for this period",
       "body": "These sources do not reach the period end, so this report is provisional:",
-      "action": "Open connections",
+      "action": "Open Wallets & sources",
       "unknownTitle": "Source coverage unknown",
       "unknownBody": "Kassiber could not read how far the sources reach for this period, so this report may be provisional."
     },

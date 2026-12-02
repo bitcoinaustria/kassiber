@@ -107,7 +107,7 @@
     "description": "Legt dem gewählten Backend die angefragten Transaktions-IDs und ihre Verbindungen offen. Prüfe das Budget vor dem Abruf.",
     "backend": "Konfiguriertes Backend",
     "select": "Backend wählen",
-    "none": "Kein konfiguriertes Chain-Backend verfügbar. Unter Verbindungen hinzufügen.",
+    "none": "Kein konfiguriertes Chain-Backend verfügbar. Unter Wallets & Quellen hinzufügen.",
     "subject": "Ausgangspunkt des Abrufs",
     "depth": "Abruf-Tiefe",
     "limit": "Maximale Transaktionen",
