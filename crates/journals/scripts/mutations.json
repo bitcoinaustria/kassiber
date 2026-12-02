@@ -6027,8 +6027,8 @@
   {
     "id": "exchange-recorded-compiled",
     "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "            && !exact_amount_time\n            && !exact_counterpart\n",
-    "replace": "            && !exact_amount_time\n",
+    "find": "            && !exact_lightning\n            && !exact_counterpart\n",
+    "replace": "            && !exact_lightning\n",
     "expect_failing": [
       "a_file_receipt_naming_its_txid_is_the_withdrawal_s_counterpart"
     ],

@@ -74,6 +74,17 @@ fn imported(conn: &Connection, id: &str, format: &str) {
     .unwrap();
 }
 
+/// Store `id` as the current Phoenix importer does (#894): the wallet debit,
+/// fee included, marked fee-inclusive. A send stored with its fee on top is
+/// an earlier build's and is held for a re-import (`fee_reading_needs_reimport`).
+fn fee_inclusive(conn: &Connection, id: &str) {
+    conn.execute(
+        "UPDATE transactions SET amount = amount + fee, amount_includes_fee = 1 WHERE id = ?",
+        [id],
+    )
+    .unwrap();
+}
+
 /// A Lightning row of `wallet` naming `hash` with its `source`.
 #[allow(clippy::too_many_arguments)]
 fn lightning(
@@ -270,6 +281,7 @@ fn phoenix_payment_to_a_strike_deposit_books_a_transfer() {
     ] {
         imported(&conn, id, format);
     }
+    fee_inclusive(&conn, "ph-out");
     run_journals(&conn);
     assert!(held(&conn).is_empty(), "{:?}", held(&conn));
     assert_eq!(decisions(&conn), linked("ph-out", "dep"));
@@ -494,6 +506,7 @@ fn inexact_or_self_reported_hashes_stay_a_disposal() {
                 "importer",
             );
             imported(conn, "ph-out", "phoenix_csv");
+            fee_inclusive(conn, "ph-out");
             imported(conn, "dep", "strike_csv");
         }),
         ("generic file claiming btcpay", |conn| {

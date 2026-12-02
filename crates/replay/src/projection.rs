@@ -1313,7 +1313,7 @@ pub const ENGINE_CONSTANTS: &[(&str, &[&str], &[&str], &str)] = &[
     ("payment_hash_provenance", &["source"], &["bullbitcoin_wallet_csv", "phoenix_csv", "river_csv", "strike_csv", "btcpay_sync"],
         "custody/src/interpretation/exchange_lightning.rs"),
     ("transactions", &["wallet_kind"], &["21bitcoin", "binance", "bitcoinde", "bitfinex", "bitpanda", "bitstamp", "bitvavo", "bullbitcoin", "coinbase", "coinfinity", "kraken", "pocketbitcoin", "river", "strike"],
-        "custody/src/interpretation/amount_time.rs"),
+        "custody/src/interpretation/platforms.rs"),
     ("transactions", &["kind"], &["lnd_invoice", "lnd_pay", "cln_invoice", "cln_pay", "ln_invoice", "ln_pay"],
         "custody/src/interpretation/recorded.rs"),
     ("transactions", &["kind"], &["samourai_deposit", "samourai_tx0", "samourai_premix", "samourai_postmix", "samourai_badbank", "whirlpool_tx0", "whirlpool_mix", "premix", "postmix", "badbank", "coinjoin"],
