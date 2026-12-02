@@ -1870,7 +1870,7 @@ fn held_unavailable_card(tk: &Tk, incomplete: bool) -> El {
         .child(r)
 }
 
-/// Nothing to confirm, in one line (`SuggestionsEmpty`).
+/// Nothing to confirm (`SuggestionsEmpty`), as the shared all-clear state.
 fn suggestions_empty(app: &App, tk: &Tk) -> El {
     let updating = super::updating(app);
     let mut glyph = ic(&I::REFRESH_CW, tk.r(0.875), tk.muted_fg);
@@ -1901,43 +1901,26 @@ fn suggestions_empty(app: &App, tk: &Tk) -> El {
                 .font(tk.txs(500.0))
                 .color(tk.fg),
         );
-    kit::surface(tk)
-        .key("transfers-suggestions-empty")
-        .w_full()
-        .role("region")
-        .label(t("review:inbox.transfers.title"))
-        .child(
-            row()
-                .w_full()
-                .px(tk.card_pad())
-                .py(tk.r(0.625))
-                .gap(tk.r(0.5))
-                .center_y()
-                .child(ic(&I::CIRCLE_CHECK, tk.r(1.0), kit::emerald_icon(tk)))
-                .child(
-                    text(t("review:transfersPage.empty.suggestionsTitle"))
-                        .font(tk.tsm(500.0))
-                        .color(tk.fg),
-                )
-                .child(
-                    text(t("review:transfersPage.empty.suggestionsMissed"))
-                        .font(tk.tsm(400.0))
-                        .color(tk.muted_fg)
-                        .truncate()
-                        .min_w(0.0)
-                        .shrink()
-                        .help_when_truncated(t("review:transfersPage.empty.suggestionsMissed")),
-                )
-                .child(kit::row_hint(
-                    tk,
-                    "tp-empty-checks",
-                    t("review:transfersPage.empty.suggestionsChecks"),
-                    &I::INFO,
-                    tk.muted_fg,
-                ))
-                .child(el().grow(1.0))
-                .child(check),
-        )
+    let action = row()
+        .gap(tk.r(0.25))
+        .center_y()
+        .child(check)
+        .child(kit::row_hint(
+            tk,
+            "tp-empty-checks",
+            t("review:transfersPage.empty.suggestionsChecks"),
+            &I::INFO,
+            tk.muted_fg,
+        ));
+    // The same centred "nothing needs you" as Review, in the space under the summary.
+    crate::ui::feedback::all_clear(
+        tk,
+        "transfers-suggestions-empty",
+        t("review:transfersPage.empty.suggestionsTitle"),
+        t("review:transfersPage.empty.suggestionsMissed"),
+        Some(action),
+        crate::ui::feedback::free_height(app, tk, tk.r(16.0)),
+    )
 }
 
 /// A row's "more" menu: the ways to its transactions (`RowMenu` / `TransactionsMenuItems`).
@@ -3309,42 +3292,52 @@ fn linked_card(
                 &[("loaded", &loaded), ("total", &tot)],
             )
         };
-        let more = visible.len() > shown;
         let loading_more = s.lineage_more_loading;
+        let msg = if loading_more {
+            t("review:transfersPage.linked.loadingMore")
+        } else {
+            msg
+        };
+        // Loads on as the list's end scrolls into view, as the Transactions table does. The
+        // key changes with every page, so a footer still on screen after a page (a short list,
+        // a filter that matched nothing older) is a new element and reports again.
+        let key = format!("tp-load-more-{}-{}-{shown}", s.lineage.len(), visible.len());
         card = card.child(
             row()
+                .key(key)
                 .w_full()
                 .pt(tk.r(0.75))
                 .pb(tk.r(0.75))
-                .gap(tk.r(0.75))
                 .center()
                 .child(text(msg).font(tk.txs(400.0)).color(tk.muted_fg))
-                .child(
-                    kit::btn(
-                        tk,
-                        "tp-load-more",
-                        Var::Outline,
-                        None,
-                        &t(if loading_more {
-                            "review:transfersPage.linked.loadingMore"
-                        } else {
-                            "review:transfersPage.linked.loadMore"
-                        }),
-                        !loading_more,
-                    )
-                    .on_press(move |a: &mut App| {
-                        if more {
-                            let s = &mut a.custody.page;
-                            s.shown =
-                                (if s.shown == 0 { LINKED_PAGE } else { s.shown }) + LINKED_PAGE;
-                        } else {
-                            load_more_lineage(a);
-                        }
-                    }),
-                ),
+                .on_visible(|a: &mut App, on: bool, _: &mut Tx| {
+                    if on {
+                        show_more_linked(a);
+                    }
+                }),
         );
     }
     card
+}
+
+/// The next linked transfers: the next rows already loaded, else the daemon's next page.
+fn show_more_linked(app: &mut App) {
+    let s = &mut app.custody.page;
+    if s.lineage_more_loading {
+        return;
+    }
+    let shown = if s.shown == 0 { LINKED_PAGE } else { s.shown };
+    let filter = s.filter.unwrap_or(Filter::All);
+    let year = s.year;
+    let visible = model::filter_moves(&s.moves, filter)
+        .into_iter()
+        .filter(|m| year.is_none() || model::move_year(m.occurred_at.as_deref()) == year)
+        .count();
+    if visible > shown {
+        s.shown = shown + LINKED_PAGE;
+    } else {
+        load_more_lineage(app);
+    }
 }
 
 /// What a move the owner linked leaves of its send (`restOfMove`).
@@ -3969,7 +3962,7 @@ pub fn inject_synthetic_holds(app: &mut App) {
     if let Some(ps) = s.pairs.clone() {
         s.parts = Some(link_model::open_parts(&ps));
     }
-    s.held_items.push(json!({"transaction_id": "synthetic-gap", "wallet": "Regtest Cold Storage", "amount_msat": 1_250_000_000_i64, "occurred_at": "2023-03-02T08:00:00Z", "actions": [{"kind": "review_custody_gap", "gap_id": "synthetic-gap"}]}));
+    s.held_items.push(json!({"transaction_id": "synthetic-gap", "wallet": "Cold Storage", "amount_msat": 1_250_000_000_i64, "occurred_at": "2023-03-02T08:00:00Z", "actions": [{"kind": "review_custody_gap", "gap_id": "synthetic-gap"}]}));
     s.tab = Some(StatusTab::Needs);
     derive(app);
 }

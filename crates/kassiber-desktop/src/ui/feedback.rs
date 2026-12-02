@@ -80,3 +80,72 @@ pub fn icon_note(
                 .min_w(0.0),
         )
 }
+
+/// The "nothing needs you" state every screen shares: a check in a soft emerald circle, a
+/// heading and a muted line, centred in at least `min_h` of free space without a card around
+/// it, with an optional quiet action (a "Check again") under the text.
+pub fn all_clear(
+    tk: &Tk,
+    key: &str,
+    title: String,
+    body: String,
+    action: Option<El>,
+    min_h: f32,
+) -> El {
+    let ok = crate::review::kit::tw(if tk.dark {
+        "emerald-400"
+    } else {
+        "emerald-600"
+    });
+    let mut inner = col()
+        .w_full()
+        .max_w(tk.r(32.0))
+        .items_center()
+        .gap(tk.r(0.5))
+        .child(
+            row()
+                .size(tk.r(3.0), tk.r(3.0))
+                .radius(tk.r(1.5))
+                .center()
+                .fill(ok.alpha(0.12))
+                .mb(tk.r(0.5))
+                .child(ic(&crate::icons::CIRCLE_CHECK, tk.r(1.5), ok)),
+        )
+        .child(
+            text(title)
+                .font(tk.tbase(600.0))
+                .color(tk.fg)
+                .align(rune::Align::Center)
+                .role("heading")
+                .level(2),
+        )
+        .child(
+            text(body)
+                .font(tk.tsm(400.0))
+                .color(tk.muted_fg)
+                .wrap()
+                .align(rune::Align::Center),
+        );
+    if let Some(a) = action {
+        inner = inner.child(row().mt(tk.r(0.5)).child(a));
+    }
+    col()
+        .key(key.to_owned())
+        .w_full()
+        .min_h(min_h)
+        .center()
+        .role("status")
+        .child(inner)
+}
+
+/// The free height of the page area under the title bar, for a centred [`all_clear`]; `above`
+/// is what the page draws over it.
+pub fn free_height(app: &crate::app::App, tk: &Tk, above: f32) -> f32 {
+    let win_h = if app.shell.window_h > 0.0 {
+        app.shell.window_h
+    } else {
+        900.0
+    };
+    (win_h - crate::shell::window_top_inset() - 2.0 * tk.page_pad() - tk.r(4.0) - above)
+        .max(tk.r(16.0))
+}

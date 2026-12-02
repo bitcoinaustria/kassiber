@@ -276,14 +276,14 @@ pub fn content(
             hidden,
         ))
     } else if clear {
-        Some(verdict(
+        // The same centred "nothing needs you" as Review and Transfers.
+        Some(crate::ui::feedback::all_clear(
             tk,
-            true,
-            &I::CIRCLE_CHECK,
+            "cg-clear",
             t("custodyGaps:empty.title"),
             t("custodyGaps:empty.body"),
-            vec![],
-            false,
+            None,
+            crate::ui::feedback::free_height(app, tk, tk.r(3.0)),
         ))
     } else {
         None

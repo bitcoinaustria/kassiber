@@ -382,6 +382,12 @@ fn body(
         .map(|r| r.asset.as_str())
         .unwrap_or(&mv.asset)
         == mv.asset;
+    let cross_layer = link_model::crosses_layers(
+        mv.from_rail,
+        mv.to_rail,
+        same_asset,
+        mv.pair_kind.as_deref(),
+    );
     let fee = if rest.is_some() {
         None
     } else {
@@ -561,7 +567,7 @@ fn body(
         None => common::section(
             tk,
             t("review:transfersPage.unlink.feeTitle"),
-            common::fee_line(app, tk, send_msat, fee),
+            common::fee_line(app, tk, send_msat, fee, cross_layer),
         ),
     };
     let mut how_c = col()
