@@ -5,6 +5,7 @@
 //! callers use `cached_at_or_before`; there is no interpolation or TTL in this
 //! Python base. Provider fetching requires a separate, exact-action grant.
 mod csv;
+pub use csv::read_archive_member as read_kraken_archive_member;
 mod desktop;
 pub use desktop::{coverage, coverage_settling, run as desktop_command, Settled};
 
