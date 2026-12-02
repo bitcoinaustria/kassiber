@@ -80,6 +80,7 @@ pub fn verify(conn: &Connection) -> Result<()> {
                     "device-sync-removal-v1",
                     "at-fee-consumed-regime-v1",
                     "bark-onchain-settlement-v1",
+                    crate::semantics::WALLET_DISPOSAL_SLICES,
                 ]
                 .contains(&id.as_str()))
         {

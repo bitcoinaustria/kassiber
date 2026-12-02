@@ -327,6 +327,18 @@ pub fn settings(conn: &Connection, profile: &Value) -> Result<Value> {
         ),
         ("gains_algorithm", s(method.as_str())),
         ("gains_algorithms", strings(country.methods)),
+        (
+            "disposal_order",
+            profiles::disposal_order(profile, country)?,
+        ),
+        ("disposal_orders", strings(country.disposal_orders)),
+        (
+            "default_disposal_order",
+            country
+                .disposal_orders
+                .first()
+                .map_or(Value::Null, |v| s(*v)),
+        ),
         ("cost_basis_pool_scope", s(scope.as_str())),
         ("cost_basis_pool_scopes", strings(country.pool_scopes)),
         (
@@ -419,6 +431,7 @@ pub const CHANGE_KEYS: &[&str] = &[
     "tax_long_term_days",
     "gains_algorithm",
     "cost_basis_pool_scope",
+    "disposal_order",
     "require_coarse_review",
     "bitcoin_rail_carrying_value",
     "tax_year_start",
@@ -489,7 +502,10 @@ fn apply(conn: &Connection, args: &Value, before: &Value, sources: &dyn Sources)
         ("profile", s(id.as_str())),
     ]);
     let mut any_column = false;
-    for key in &CHANGE_KEYS[..8] {
+    for key in CHANGE_KEYS
+        .iter()
+        .filter(|key| !matches!(**key, "tax_year_start" | "timezone"))
+    {
         if let Some(value) = optional(args, key) {
             replace(&mut columns, key, value.clone());
             any_column = true;
@@ -575,6 +591,7 @@ fn preview(
         "tax_long_term_days",
         "gains_algorithm",
         "cost_basis_pool_scope",
+        "disposal_order",
         "require_coarse_review",
         "bitcoin_rail_carrying_value",
         "tax_year_start",

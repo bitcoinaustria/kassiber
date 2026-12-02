@@ -2,12 +2,12 @@
 # scripts/fetch-test-data.sh; never edit by hand (see
 # docs/reference/testing.md#generated-test-data). <git blob id> <path>
 branch t3code/test-data
-commit 7b83178a8f1f60d6246faaadbebb634ef94bc04d
+commit f48bad1049ff1736ac8a454f182d245ffefba942
 ab2bfbb90cc8996dcee6933efaf1a0fd9ea88f89 crates/ai/tests/data/vectors.json
 b02df587ab3b14801a923c1049f1ce4062b1188e crates/chain/fixtures/python_btcpay.json
 76906734c1ea7bd4f09690ad90894cfcadf9f333 crates/chain/fixtures/python_cln.json
 1a21d69012e544466a171f14ced99445a90fca82 crates/chain/fixtures/python_lightning.json
-80e36e02f57c50eecb2b4653eb77eae254d61d28 crates/cli/tests/data/argparse_cases.txt
+e7324aa9d008ffb96870ac2b7f9d52a2c12a55d5 crates/cli/tests/data/argparse_cases.txt
 ff65af8f723ce394a3744fd3bbc01c09b20bd6cd crates/cli/tests/data/document_review.json
 a8c6fbd93a1c6f9a039ce7b6ef3d74d6cef2f88f crates/credentials/tests/data/vectors.json
 0bd775d78826db47b44e61261b148cb30c5efa7d crates/diagnostics/tests/arguments.json
@@ -515,7 +515,7 @@ b13123ee67b9bd3b58542b528efa68a0cdfe808b tests/fixtures/custody_component_cases.
 3ec6150a811b41c27be3bf1fdf89f728e5c2e2b7 tests/fixtures/custody_evidence_cases.json
 bbc363da43227d4e5c011331dbb37a53c68f4e3f tests/fixtures/custody_exchange_txid_stage.json
 e75d8a2c5e0c75e995468591c27d7f9efaefc998 tests/fixtures/custody_fanout_cases.json
-f5efcd570f5651210d3942719c321e62d762e033 tests/fixtures/custody_fusion_builder.json
+90a9b47d15cfc0c5787ba49a6d3809577f1b2870 tests/fixtures/custody_fusion_builder.json
 d6f5f58eb5fc89874590fdc89e0ffabeb2076376 tests/fixtures/custody_gap_cases.json
 58c4de2bc4ad074815d5add2eaf95aec2dda7beb tests/fixtures/custody_gap_stages.json
 a3d85d1b1eaf99117b5a29226a4939fe59c86f37 tests/fixtures/custody_graph_cases.json

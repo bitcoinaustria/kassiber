@@ -1767,27 +1767,17 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
   claims. Keep global-only behavior until the legal/product and chronological
   replay gates in [the pool plan](docs/plan/16-cost-basis-pools-and-employment-compensation.md)
   are satisfied; fee-bearing narrower-pool movement must fail closed.
-- [ ] Make the Austrian Alt/Neu disposal-ordering election configurable.
-  Preserve the recorded `at_regime_basis=wahlrecht` decision and extend the
-  basis marker to swap legs and self-transfer fees. Validate earliest-acquired
-  ordering against current guidance and design an explicit migration; silently
-  changing Neu-first would change existing users' tax outcomes.
+- [x] Make the Austrian Alt/Neu disposal order configurable. See
+  [book settings](docs/reference/tax.md#book-settings).
+- [ ] Extend the Austrian basis marker to swap legs and self-transfer fees.
 - [ ] Evaluate per-wallet physical-lot attribution only if a jurisdiction
   requires it. Current per-wallet basis allocation is not a physical-lot claim.
   The United States requires it from 2025 and Germany always: their books use
   the engine's wallet pool scope (`tax-engine/core/src/wallets.rs`, the lot
   methods, the plain moving average and DE's average; US books spanning
   2025 may use `global_then_wallet`); other countries keep the allocation.
-- [ ] Offer generic books the per-wallet pool. The engine computes every
-  generic method per wallet (the lot methods and `MOVING_AVERAGE`), and
-  profiles, the request builder and the engine refuse a method without a
-  wallet form up front ([pool scopes](docs/reference/tax.md#pool-scopes)).
-  The switch is adding `wallet` to the generic entry's `pool_scopes`; it
-  changes two frozen fusion-builder vectors
-  (`tests/fixtures/custody_fusion_builder.json`:
-  `profile-cost_basis_pool_scope-0`, `ordering-pool-before-row`) that pin a
-  generic `wallet` profile as refused, so it needs the reviewed regeneration
-  flow and owner sign-off for the opted-in books' numbers.
+- [x] Offer generic books the per-wallet pool for every supported method,
+  retaining the global default ([pool scopes](docs/reference/tax.md#pool-scopes)).
 - [ ] Desktop book settings: a settings dialog on `ui.profiles.settings` and
   `ui.profiles.update` (dry run first, then apply) for any book, including
   currency, holding days, coarse review, the rail default, the tax year
@@ -1812,18 +1802,8 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
   write each country's vectors (`tax-country-<code>-vectors.json`), and add
   country layers (AU discount, IN VDA rules, ZA exclusion and inclusion
   rate) where the review asks for them.
-- [ ] Stop an Austrian Neu shortfall from aborting the whole report. The
-  engine's regime tracker (`tax-engine/core/src/ledger/regimes.rs`) tags a
-  sale Neu whenever the wallet holds any Neu, even when the sale needs more,
-  and the engine has no Alt fallback for explicit regimes (for example 1 BTC
-  Alt plus 0.1 BTC Neu, then a 0.5 BTC sale). Decide between splitting the
-  disposal across regimes and capping the Neu tag with the Wahlrecht ordering
-  entry above; done when that book processes with test-pinned results and a
-  stale migration. Pricing can release such a disposal, so pricing an unpriced
-  row can turn a processed book into this abort (goldens
-  `at-pricing-releases-a-neu-shortfall-*`, an explicit exclusion in
-  `tax-engine/core/tests/ledger_properties.rs`); the fix must remove that
-  exclusion too.
+- [x] Split inferred mixed Austrian disposals at the wallet's Neu balance
+  and quarantine unfunded designations. See [the engine contract](docs/reference/tax-engine.md).
 - [ ] Decide the Austrian treatment of a Neu swap's fee basis. The pool drops by
   amount plus fee, but only the amount's basis is carried, so the fee's share
   is neither realized nor carried. Needs legal review before any change. Done
@@ -1876,14 +1856,9 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
   differences, the rail property's exclusion for unsettled carries in
   `tax-engine/core/tests/ledger_properties.rs` is gone, and a stale migration
   marks the books it changes.
-- [ ] Choose Austrian swap links on the final pass. The engine selects links
-  on the first prepare pass and does not check them again on the second
-  (`tax-engine/core/src/ledger/swaplinks.rs`), as the phase-3 adapter did. A
-  chained swap whose first hop is blocked and a link whose out leg the second
-  pass makes Alt both leave an `at_swap_link=` marker unpaired, and the whole
-  report aborts with `RP2 cross-asset input validation failed: Unpaired ...`
-  (goldens `at-chained-swap-unpaired-abort`, `at-swap-link-turns-alt-abort`).
-  A linked swap-out also skips the balance gates, so it can overdraw an
+- [ ] Quarantine remaining unpaired Austrian swap links, overdraws and cycles. Linked pairs are
+  rechecked after blocked legs leave the book. A linked swap-out still
+  skips its wallet balance gate, so it can overdraw an
   account the first pass funded from a row the second pass leaves out: within
   the lot engine's tolerance a later sale or move of that asset is
   quarantined as `missing_cost_basis` (goldens `at-pass-b-overdraw-*`), and

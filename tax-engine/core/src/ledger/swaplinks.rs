@@ -24,10 +24,8 @@
 //!   swap books as a disposal and an acquisition at market);
 //! - every other pair links its two rows by its id, else `<out>-><in>`.
 //!
-//! The second pass does not check a link again: its regimes may differ, and
-//! an asset the blocked rows leave without an inbound entry drops its swap
-//! legs, which can leave a link unpaired for the lot engine's check (design
-//! §4.9). Both are the adapter's behaviour.
+//! Recheck linked pairs after excluding blocked rows: the remaining
+//! inventory can drop a pair's funding or force its out leg to Alt.
 
 use std::collections::{BTreeSet, HashMap};
 
@@ -39,7 +37,7 @@ use crate::num;
 
 use super::normalize::{btc, Event, Normalized, Quarantine};
 use super::request::{Country, CrossAssetPair, Regime, Row};
-use super::run::Book;
+use super::run::{Book, Stages};
 use super::walk::Walked;
 
 /// The cross-asset pair policy whose pairs carry basis (the swap carry's
@@ -144,18 +142,21 @@ impl<'b> LegReasons<'b> {
 /// The selection over the first pass's stages, each asset's normalized
 /// stage with its walk (every asset was walked, or the pass failed before
 /// the selection runs).
-pub(crate) fn select<'s>(
+pub(crate) fn select(
     book: &Book,
-    first_pass: impl IntoIterator<Item = (&'s Normalized, &'s Walked)>,
+    stages: &[Stages],
+    include: impl Fn(usize) -> bool,
 ) -> EngineResult<Selection> {
     let mut selection = Selection::default();
     let pairs = &book.request.cross_asset_pairs;
-    if !matches!(book.request.policy.country, Country::At {}) || pairs.is_empty() {
+    if !matches!(book.request.policy.country, Country::At { .. }) || pairs.is_empty() {
         return Ok(selection);
     }
     let mut events: HashMap<usize, &Event> = HashMap::new();
     let mut reasons = LegReasons::new(book.rows);
-    for (normalized, walked) in first_pass {
+    for stage in stages {
+        let normalized = &stage.normalized;
+        let walked = stage.walked.as_ref().expect("completed prepare pass");
         for event in &normalized.events {
             events.insert(event.row, event);
         }
@@ -170,6 +171,9 @@ pub(crate) fn select<'s>(
         else {
             continue;
         };
+        if !include(out) {
+            continue;
+        }
         let reason = reasons
             .leg(out, pair.out_transaction_id.as_deref())
             .or_else(|| reasons.leg(inbound, pair.in_transaction_id.as_deref()));
@@ -179,6 +183,8 @@ pub(crate) fn select<'s>(
         // only record of the block.
         let blocked_for = if out_event.is_none() || !events.contains_key(&inbound) {
             Some(reason.map_or(SWAP_LEG_UNAVAILABLE, QuarantineReason::as_str))
+        } else if out_event.is_some_and(|event| event.disposal_split.is_some()) {
+            Some("mixed_regime_swap")
         } else {
             reason.map(QuarantineReason::as_str)
         };
@@ -927,11 +933,11 @@ mod tests {
     }
 
     #[test]
-    fn a_link_keeps_its_first_pass_regime_and_the_second_pass_aborts() {
+    fn a_link_is_removed_from_both_legs_when_the_remaining_inventory_is_alt() {
         // On the first pass a swap-in makes the wallet hold Neu, so the
         // sale is Neu and linked. Its pair is blocked (no USDT to swap
         // from), so the second pass sees only Alt: the linked sale is Alt
-        // there and no longer a swap leg, which leaves its in leg unpaired.
+        // there and books as a taxable disposal without either swap marker.
         let usdt_short = row(
             "usdt-short",
             "A",
@@ -998,13 +1004,10 @@ mod tests {
             .clone();
         assert_eq!(
             (&event["at_regime"], &event["at_swap_link"]),
-            (&json!("alt"), &json!("kept"))
+            (&json!("alt"), &Value::Null)
         );
-        let error = &run(&request)["error"];
-        assert_eq!(error["stage"], "validate");
-        assert!(error["inner"]["message"]
-            .as_str()
-            .unwrap()
-            .starts_with("Unpaired `at_swap_link=kept` marker"));
+        let response = run(&request);
+        assert!(response["error"].is_null(), "{response}");
+        assert!(stages["swap_links"]["links"].as_array().unwrap().is_empty());
     }
 }

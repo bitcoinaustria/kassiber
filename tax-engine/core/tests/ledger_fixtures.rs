@@ -119,13 +119,33 @@ fn every_stored_request_reads_and_writes_back_unchanged() {
 
 #[test]
 fn the_ledger_operation_reproduces_every_stored_response() {
+    let write = std::env::var("KASSIBER_GOLDEN_WRITE").is_ok_and(|v| v == "1");
+    assert!(
+        !(write && std::env::var_os("CI").is_some()),
+        "golden write refused in CI"
+    );
+    let mut fixtures = FIXTURES.to_owned();
     let mut replayed = 0;
     let mut carried = 0;
     for (name, request, stored) in stored_cases() {
         let text = ledger(&request.to_string());
         assert!(!stored.is_null(), "{name}: no stored response");
         let response: Value = serde_json::from_str(&text).expect("response is JSON");
-        assert_eq!(response, stored, "{name}");
+        if write && stored != response {
+            let prefix = format!("{{\"name\":\"{name}\",");
+            let start = fixtures.find(&prefix).expect("case line");
+            let field = fixtures[start..]
+                .find(",\"response\":")
+                .expect("response field")
+                + start
+                + ",\"response\":".len();
+            let mut reader =
+                serde_json::Deserializer::from_str(&fixtures[field..]).into_iter::<Value>();
+            assert_eq!(reader.next().unwrap().unwrap(), stored);
+            fixtures.replace_range(field..field + reader.byte_offset(), &response.to_string());
+        } else {
+            assert_eq!(response, stored, "{name}");
+        }
         // Pure: the same request gives the same document.
         assert_eq!(ledger(&request.to_string()), text, "{name}");
         replayed += 1;
@@ -134,6 +154,16 @@ fn the_ledger_operation_reproduces_every_stored_response() {
                 && has_carrying_pair(&request, true)
                 && response["ok"] == true,
         );
+    }
+    if write {
+        std::fs::write(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/data/ledger_fixtures.json"
+            ),
+            fixtures,
+        )
+        .unwrap();
     }
     assert!(replayed >= MIN_REQUESTS, "only {replayed} stored responses");
     // The generic rail carry's goldens (D-carry-1..3 among them).

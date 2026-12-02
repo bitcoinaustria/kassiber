@@ -12,7 +12,7 @@
 mod cards;
 mod dialogs;
 mod inbox;
-mod kit;
+pub(crate) mod kit;
 mod links;
 mod links_scenes;
 pub mod model;

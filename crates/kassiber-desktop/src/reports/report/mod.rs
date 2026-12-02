@@ -502,12 +502,13 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     match tag {
         "reports.report.coverage" => {
             let period = r.data["period_end"].as_str().map(str::to_owned);
+            let shown = crate::wallets::coverage::report_shown(app, &r.data);
             if let Some((p, load, _)) = app.reports.report.coverage.as_mut()
                 && (r.error.is_some() || period.as_deref() == Some(p.as_str()))
             {
                 *load = match &r.error {
                     Some(e) => Load::Failed(e.clone()),
-                    None => Load::Ready(r.data.clone()),
+                    None => Load::Ready(shown),
                 };
             }
         }
@@ -1444,8 +1445,8 @@ pub const SCENES: &[super::Scene] = &[
             quarantine: Some(Quarantine {
                 count: 2,
                 rows: vec![
-                    json!({"transaction_id": "5f0db9cd8a1b2c3d4e5f60718293a4b5c6d7e8f9", "wallet": "Regtest Spending Wallet", "occurred_at": "2025-03-02T10:00:00Z", "reason": "missing_price"}),
-                    json!({"transaction_id": "ef6b457e9a8b7c6d5e4f30211203f4e5d6c7b8a9", "wallet": "Regtest Treasury", "occurred_at": "2025-04-11T08:15:00Z", "reason": "unpaired_transfer"}),
+                    json!({"transaction_id": "5f0db9cd8a1b2c3d4e5f60718293a4b5c6d7e8f9", "wallet": "Spending", "occurred_at": "2025-03-02T10:00:00Z", "reason": "missing_price"}),
+                    json!({"transaction_id": "ef6b457e9a8b7c6d5e4f30211203f4e5d6c7b8a9", "wallet": "Treasury", "occurred_at": "2025-04-11T08:15:00Z", "reason": "unpaired_transfer"}),
                 ],
             }),
         });
@@ -1467,8 +1468,8 @@ pub const SCENES: &[super::Scene] = &[
             quarantine: Some(Quarantine {
                 count: 2,
                 rows: vec![
-                    json!({"transaction_id": "5f0db9cd8a1b2c3d4e5f60718293a4b5c6d7e8f9", "wallet": "Regtest Spending Wallet", "occurred_at": "2025-03-02T10:00:00Z", "reason": "missing_price"}),
-                    json!({"transaction_id": "ef6b457e9a8b7c6d5e4f30211203f4e5d6c7b8a9", "wallet": "Regtest Treasury", "occurred_at": "2025-04-11T08:15:00Z", "reason": "unpaired_transfer"}),
+                    json!({"transaction_id": "5f0db9cd8a1b2c3d4e5f60718293a4b5c6d7e8f9", "wallet": "Spending", "occurred_at": "2025-03-02T10:00:00Z", "reason": "missing_price"}),
+                    json!({"transaction_id": "ef6b457e9a8b7c6d5e4f30211203f4e5d6c7b8a9", "wallet": "Treasury", "occurred_at": "2025-04-11T08:15:00Z", "reason": "unpaired_transfer"}),
                 ],
             }),
         });

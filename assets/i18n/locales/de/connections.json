@@ -1688,8 +1688,10 @@
     },
     "report": {
       "title": "Quellen im Rückstand für diesen Zeitraum",
-      "body": "Diese Quellen reichen nicht bis zum Periodenende, daher ist dieser Bericht vorläufig:",
+      "body": "Diese Quellen reichen nicht bis zum Periodenende, daher ist dieser Bericht vorläufig.",
       "action": "Wallets & Quellen öffnen",
+      "more_one": "+ {{count}} weitere Quelle",
+      "more_other": "+ {{count}} weitere Quellen",
       "unknownTitle": "Abdeckung der Quellen unbekannt",
       "unknownBody": "Kassiber konnte nicht lesen, wie weit die Quellen für diesen Zeitraum reichen; dieser Bericht ist daher möglicherweise vorläufig."
     },

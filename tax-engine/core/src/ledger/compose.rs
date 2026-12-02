@@ -341,7 +341,7 @@ impl<'c, 'a> Composer<'c, 'a> {
             .iter()
             .map(|audit| self.book.request.intra_pairs[audit.pair].out.as_str())
             .collect();
-        let austrian = matches!(self.book.request.policy.country, Country::At {});
+        let austrian = matches!(self.book.request.policy.country, Country::At { .. });
         // By taxable event (row number), holding period, and on an Austrian
         // book category, in the order they first appear.
         let mut groups: Vec<Realized> = Vec::new();
@@ -1057,6 +1057,120 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    #[test]
+    fn mixed_disposal_keeps_its_row_and_splits_the_wallets_fee_and_proceeds() {
+        let request = austrian(
+            "moving_average_at",
+            vec![
+                row(
+                    "old",
+                    "A",
+                    "inbound",
+                    "2019-01-01",
+                    100_000_000_000,
+                    json!({}),
+                ),
+                row(
+                    "other",
+                    "B",
+                    "inbound",
+                    "2021-03-02",
+                    100_000_000_000,
+                    json!({}),
+                ),
+                row("new", "A", "inbound", "2021-03-03", 35_514_000, json!({})),
+                row(
+                    "sale",
+                    "A",
+                    "outbound",
+                    "2022-03-09",
+                    906_518_000,
+                    json!({"fee_msat":3_071_000, "rate":"50000E0"}),
+                ),
+            ],
+            vec![],
+        );
+        let response = run(&request);
+        let entries = response["entries"].as_array().unwrap();
+        let slices: Vec<_> = entries
+            .iter()
+            .filter(|e| e["row"] == "custody-tax:sale")
+            .collect();
+        assert_eq!(slices.len(), 2);
+        for (entry, regime, gross, fee, proceeds) in [
+            (
+                slices[0],
+                "neu_gain",
+                "-0.00035514",
+                "0.00000119904",
+                "17.697048",
+            ),
+            (
+                slices[1],
+                "alt_taxfree",
+                "-0.00874075",
+                "0.00002951096",
+                "435.561952",
+            ),
+        ] {
+            assert_eq!(
+                entry["description"]
+                    .as_str()
+                    .unwrap()
+                    .contains("at_regime_basis=wahlrecht"),
+                regime == "neu_gain"
+            );
+            assert_eq!(entry["at_category"], regime);
+            let value = |v: &Value| {
+                v.as_str()
+                    .unwrap()
+                    .parse::<crate::decimal::Decimal>()
+                    .unwrap()
+            };
+            assert_eq!(value(&entry["quantity"]), gross.parse().unwrap());
+            assert_eq!(value(&entry["proceeds"]), proceeds.parse().unwrap());
+            let event = &entry["fragments"][0]["event"];
+            assert_eq!(event["row"], entry["row"]);
+            assert_eq!(value(&event["crypto_fee"]), fee.parse().unwrap());
+        }
+        let mut alt_first = request.clone();
+        alt_first.policy.country = crate::ledger::request::Country::At {
+            disposal_order: Some(crate::ledger::request::DisposalOrder::TaxFreeFirst),
+        };
+        let response = run(&alt_first);
+        let sales: Vec<_> = response["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["row"] == "custody-tax:sale")
+            .collect();
+        assert_eq!(sales.len(), 1);
+        assert_eq!(sales[0]["at_category"], "alt_taxfree");
+        assert!(sales[0]["description"]
+            .as_str()
+            .unwrap()
+            .contains("at_regime_basis=wahlrecht"));
+        assert_eq!(
+            sales[0]["quantity"]
+                .as_str()
+                .unwrap()
+                .parse::<crate::decimal::Decimal>()
+                .unwrap(),
+            "-0.00909589".parse().unwrap()
+        );
+        let mut reviewed = request;
+        reviewed.rows[3].regime_override = Some(crate::ledger::request::Regime::Neu);
+        let result = run(&reviewed);
+        assert!(result["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|e| e["entry_type"] == "acquisition"));
+        assert_eq!(result["quarantines"].as_array().unwrap().len(), 1);
+        assert_eq!(result["quarantines"][0]["row"], "custody-tax:sale");
+        assert_eq!(result["quarantines"][0]["reason"], "insufficient_lots");
     }
 
     #[test]

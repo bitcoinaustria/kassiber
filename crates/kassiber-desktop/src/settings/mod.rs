@@ -56,9 +56,12 @@ pub const AI: usize = 7;
 pub const DATA: usize = 8;
 pub const TERMINAL: usize = 9;
 pub const DEVELOPER: usize = 10;
+/// The open book's settings (country, tax year, cost basis, review options): last in the array
+/// so stored indexes keep their meaning, first in the rail by its group.
+pub const BOOK: usize = 11;
 
 /// The rail order; `app.shell.settings_section` indexes it.
-pub static SECTIONS: [Section; 11] = [
+pub static SECTIONS: [Section; 12] = [
     Section {
         slug: "appearance",
         key: "appearance",
@@ -125,9 +128,16 @@ pub static SECTIONS: [Section; 11] = [
         group: "desktop",
         icon: &I::WRENCH,
     },
+    Section {
+        slug: "book",
+        key: "book",
+        group: "book",
+        icon: &I::BOOK_OPEN,
+    },
 ];
 
-const GROUPS: [&str; 6] = [
+const GROUPS: [&str; 7] = [
+    "book",
     "general",
     "data",
     "privacySecurity",
@@ -151,6 +161,7 @@ pub fn section_for_slug(slug: &str) -> Option<usize> {
         "data" | "storage" => DATA,
         "terminal" | "desktop" => TERMINAL,
         "developer" | "logs" => DEVELOPER,
+        "book" | "books" | "tax" => BOOK,
         _ => return None,
     })
 }
@@ -429,6 +440,7 @@ fn leave_section(app: &mut App, sec: usize) {
         }
         BITCOIN | LIGHTNING | LIQUID => s.bn = network::BookNet::default(),
         PRIVACY => s.privacy_filter = None,
+        BOOK => crate::reports::books::settings::close_page(app),
         AI => {
             s.ai.update_error = None;
             s.ai.ack_error = None;
@@ -467,7 +479,21 @@ fn load_section(app: &mut App, sec: usize) {
             send(app, "status", json!({"storage": true}), "settings.storage");
         }
         TERMINAL => desktop::load_terminal(app),
+        BOOK => open_book_page(app),
         _ => {}
+    }
+}
+
+/// Settings › Book: the open book's settings, from the book list the shell already reads.
+fn open_book_page(app: &mut App) {
+    let p = crate::reports::books::model::parse(
+        app.read("ui.profiles.snapshot").unwrap_or(&Value::Null),
+    );
+    if let Some(pr) = p.profile(&p.active_workspace, &p.active_profile) {
+        let (ws, id, name) = (p.active_workspace.clone(), pr.id.clone(), pr.name.clone());
+        crate::reports::books::settings::open_page(app, &ws, &id, &name);
+    } else {
+        app.send("ui.profiles.snapshot", Value::Null, "app.profiles");
     }
 }
 
@@ -816,6 +842,7 @@ fn section_body(app: &App, tk: &Tk, sec: usize, layer: &mut Vec<El>) -> El {
         AI => ai::view(app, tk, layer),
         DATA => data::view(app, tk, layer),
         TERMINAL => desktop::terminal_view(app, tk),
+        BOOK => crate::reports::books::settings::page_view(app, tk, layer),
         _ => desktop::developer_view(app, tk),
     }
 }
@@ -907,13 +934,13 @@ fn header(tk: &Tk, sec: usize, page: Option<String>) -> El {
 }
 
 /// Per-layer backend counts on the rail (`counts`).
-fn counts(app: &App) -> [usize; 11] {
+fn counts(app: &App) -> [usize; SECTIONS.len()] {
     let list: Vec<model::Backend> = app
         .read("ui.backends.settings.list")
         .and_then(|v| v["backends"].as_array())
         .map(|a| a.iter().map(model::backend_from_row).collect())
         .unwrap_or_default();
-    let mut c = [0usize; 11];
+    let mut c = [0usize; SECTIONS.len()];
     c[BITCOIN] = model::for_layer(&list, model::Layer::Bitcoin).len();
     c[LIGHTNING] = model::for_layer(&list, model::Layer::Lightning).len();
     c[LIQUID] = model::for_layer(&list, model::Layer::Liquid).len();
@@ -1102,6 +1129,10 @@ fn open_scene(a: &mut App, i: usize) {
 pub const SCENES: &[crate::app::Scene] = &[
     ("settings-appearance", |a| open_scene(a, APPEARANCE)),
     ("settings-market", |a| open_scene(a, MARKET)),
+    ("settings-book", |a| {
+        open_scene(a, BOOK);
+        crate::wallets::common::pump_until(a, |a| a.reports.books.form.base.is_some());
+    }),
     ("settings-bitcoin", |a| open_scene(a, BITCOIN)),
     ("settings-lightning", |a| {
         a.prefs.developer_tools = true;

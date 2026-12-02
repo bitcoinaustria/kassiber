@@ -72,7 +72,7 @@ fn the_demo_book_opens_with_nothing_to_contact() {
     let tx: String = conn
         .query_row(
             "SELECT t.id FROM transactions t JOIN wallets w ON w.id = t.wallet_id
-             WHERE w.label = 'Regtest Treasury' AND t.raw_json LIKE '%\"vin\"%'
+             WHERE w.label = 'Treasury' AND t.raw_json LIKE '%\"vin\"%'
              ORDER BY t.occurred_at LIMIT 1",
             [],
             |r| r.get(0),
@@ -85,23 +85,22 @@ fn the_demo_book_opens_with_nothing_to_contact() {
     let backends = kassiber_pytext::loads(&String::from_utf8(backends.stdout).unwrap()).unwrap();
     assert!(list(&backends, &["data"]).is_empty(), "{backends:?}");
 
-    // The desktop's automatic lookup from the wallet's backend has none.
+    // The desktop's automatic lookup needs nothing: the bundled graph cache
+    // values every outside input, so the graph is complete offline (the
+    // observer above refuses any connection the read could attempt).
     let graph = desk.ask(
         "ui.transactions.graph",
         &format!(r#"{{"transaction": "{tx}", "lookup": "wallet_backend"}}"#),
     );
     assert_eq!(kind_of(&graph), "ui.transactions.graph", "{graph:?}");
-    let codes: Vec<&str> = list(&graph, &["data", "warnings"])
-        .iter()
-        .filter_map(|w| path(w, &["code"]).and_then(text))
-        .collect();
-    assert!(
-        codes.contains(&"wallet_backend_lookup_unavailable"),
-        "{codes:?}"
+    assert_eq!(
+        path(&graph, &["data", "supportLevel"]).and_then(text),
+        Some("full"),
+        "{graph:?}"
     );
 
     // An explicit sync fails closed before any transport.
-    let sync = desk.ask("ui.wallets.sync", r#"{"wallet": "Regtest Treasury"}"#);
+    let sync = desk.ask("ui.wallets.sync", r#"{"wallet": "Treasury"}"#);
     let results = list(&sync, &["data", "results"]);
     assert_eq!(results.len(), 1, "{sync:?}");
     assert_eq!(
