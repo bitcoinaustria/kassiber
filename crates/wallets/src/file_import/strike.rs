@@ -221,6 +221,24 @@ fn record(row: csv::Row) -> Result<Option<csv::Row>, AppError> {
     } else {
         None
     };
+    // What the destination says about the rail when no txid names one: a
+    // Bitcoin address is kept for the links to check against the receipt;
+    // a Lightning address, LNURL or a Strike username is off chain.
+    let address = destination
+        .as_deref()
+        .filter(|d| direction == "outbound" && markers::bitcoin_address(d));
+    let rail = match destination.as_deref() {
+        Some(d) if !lightning && transaction.is_none() && !markers::bitcoin_address(d) => {
+            if markers::lightning_destination(d) {
+                Some("lightning")
+            } else if direction == "outbound" {
+                Some("internal")
+            } else {
+                None
+            }
+        }
+        _ => None,
+    };
     let external = match (lightning, transaction) {
         (false, Some(hash)) => hash,
         _ => format!("strike:{reference}"),
@@ -257,10 +275,17 @@ fn record(row: csv::Row) -> Result<Option<csv::Row>, AppError> {
     let mut raw = c.json();
     raw["_strike_lightning"] = json!(lightning);
     let occurred = date(c.get(&["Date & Time (UTC)"]));
-    Ok(Some(csv::Row {
+    let mut row = csv::Row {
         headers: vec![],
         rest: None,
         original: None,
         data: json!({"txid":external,"occurred_at":occurred,"direction":direction,"asset":"BTC","amount":repr(&amount),"fee":repr(&fee),"fiat_rate":rate.as_ref().map(repr),"fiat_value":value.as_ref().map(repr),"fiat_currency":fiat,"pricing_source_kind":priced.then_some("exchange_execution"),"pricing_provider":priced.then_some("Strike"),"pricing_pair":fiat.as_ref().filter(|_|priced).map(|f|format!("BTC-{f}")),"pricing_timestamp":if priced{occurred}else{None},"pricing_method":priced.then_some("strike_csv"),"pricing_external_ref":priced.then_some(reference),"pricing_quality":priced.then_some("exact"),"kind":kind,"description":summary,"counterparty":"Strike","payment_hash":payment_hash,"payment_hash_source":payment_hash.as_ref().map(|_|"importer"),"raw_json":config::stored_json(&raw)}),
-    }))
+    };
+    if let Some(address) = address {
+        markers::hand(&mut row.data, markers::ADDRESS, address);
+    }
+    if let Some(rail) = rail {
+        markers::hand(&mut row.data, markers::RAIL, rail);
+    }
+    Ok(Some(row))
 }

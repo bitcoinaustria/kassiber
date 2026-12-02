@@ -2339,6 +2339,20 @@ See [tax countries](docs/reference/tax-countries.md) and
   consent-gated binding operation joins the assistant's plans. The desktop
   wallet settings have no binding field yet (en+de when added).
 
+- [ ] Follow-ups to the [transfer markers](docs/reference/imports.md#transfer-markers)
+  (2026-12-01): pass Bitvavo's CSV `Address` and Bitfinex's `DESCRIPTION`
+  through as `_kassiber_address` (both are preserved but unmarked); confirm
+  how Strike exports a Strike-to-Strike username send and River an untagged
+  Bitcoin Activity movement against real exports (both are read from
+  source and audit only); let a re-import add markers to stored rows instead
+  of requiring a rollback, and a later Bitcoin.de CSV add `BTC-Adresse` to
+  payouts the API sync stored (PR #885 review R1-SPEC-03); name the
+  provider-kind requirement in the AI reference
+  `crates/ai/skill_references/wallets-backends.md` with a reviewed
+  re-record of the sessions that pin its text (R1-STD-04); prove the
+  wallet-kind refusal across the daemon, desktop and AI projections, beyond
+  the wallets crate's file and API tests (R1-STD-06).
+
 - [ ] Follow-ups to fee-inclusive Ledger Live and Phoenix sends
   ([database compatibility](docs/reference/database-compatibility.md#fee-inclusive-ledger-live-and-phoenix-sends),
   2026-12-01): Phoenix does not export a `legacy_swap_out`'s routing fee or

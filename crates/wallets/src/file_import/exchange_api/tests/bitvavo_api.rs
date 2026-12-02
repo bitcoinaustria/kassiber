@@ -927,12 +927,14 @@ fn bitvavo_funding_history_needs_the_sync_consent() {
 }
 
 /// The export names a payout's address in `Address`; a deposit's is
-/// Bitvavo's own.
+/// Bitvavo's own. A file import keeps it only as an address of the book's
+/// network.
 #[test]
 fn bitvavo_csv_payout_address_is_the_shared_marker() {
     let conn = book();
-    import_into(&conn, CSV, crate::file_import::Format::Bitvavo, "").unwrap();
-    assert_eq!(raw_of(&conn, "bitvavo:wd-btc")["_kassiber_address"], "bc1qwithdrawalsynthetic");
+    let csv = CSV.replace("bc1qwithdrawalsynthetic", "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4");
+    import_into(&conn, &csv, crate::file_import::Format::Bitvavo, "").unwrap();
+    assert_eq!(raw_of(&conn, "bitvavo:wd-btc")["_kassiber_address"], "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4");
     assert!(raw_of(&conn, "bitvavo:dep-btc").get("_kassiber_address").is_none());
 }
 
