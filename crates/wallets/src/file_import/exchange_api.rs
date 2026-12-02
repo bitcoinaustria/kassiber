@@ -189,7 +189,10 @@ pub fn execute_recording(
         return Err(echo_refusal(label));
     }
     let fetched = records.len();
-    let (rows, normalized) = normalized_rows(records)?;
+    let (rows, mut normalized) = normalized_rows(records)?;
+    if exchange.kind == "kraken" {
+        reversed(&rows, &mut normalized)?;
+    }
     // The history the user answered the asset question for, or nothing.
     if let Some(token) = preview_token {
         check_history(&book, &kind, &normalized, scope, token)?;
@@ -742,6 +745,31 @@ fn wallet(
         return resolve(conn, profile, &id);
     }
     create_wallet(conn, profile, label, kind, &lossy(backend), None, ids)
+}
+
+/// Kraken's reversed funding (`kraken::reversal`): the records whose raw row
+/// names the row that books them back. `normalize` strips that marker from
+/// every input, so only this sync re-applies it.
+fn reversed(rows: &[csv::Row], normalized: &mut [Record]) -> Result<(), AppError> {
+    for (row, record) in rows.iter().zip(normalized.iter_mut()) {
+        let raw = row
+            .original
+            .as_ref()
+            .and_then(|original| get(original, "raw_json"))
+            .and_then(|raw| match raw {
+                Py::Str(text) => text.as_str().map(str::to_owned),
+                _ => None,
+            })
+            .and_then(|text| serde_json::from_str::<Json>(&text).ok());
+        let by = raw
+            .as_ref()
+            .and_then(|raw| raw.get(generic_json::REVERSED_BY))
+            .and_then(Json::as_str);
+        if let Some(by) = by {
+            mark_reversed(record, by)?;
+        }
+    }
+    Ok(())
 }
 
 /// Fetched records as import rows and normalized records.

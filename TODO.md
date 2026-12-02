@@ -788,7 +788,13 @@ projections stay Python. Progress and remaining work for this slice:
   the API id, that a withdrawal's fee is charged on top and the API fee is in
   the trade's quote currency (also for crypto-quoted swaps); map further
   types (staking 25-27, unknown CSV types such as `Deposit reverted`) once a
-  real export pins them.
+  real export pins them. Confirm with a real account that a crypto
+  transaction's withdrawal `amount` is the user transaction's amount plus
+  its fee (rotki's pairing; otherwise no row learns its txid) and that the
+  `User transactions` permission reads it.
+- [ ] Kraken reversed funding: confirm with a real ledger that Kraken books
+  a failed BTC withdrawal back as rotki reads it (its regression uses EUR);
+  Kassiber already stores such a pair excluded.
 - [ ] Bitvavo follow-ups: confirm with a real account that the CSV
   `Transaction ID` is the API `transactionId`, that the API withdrawal
   `sentAmount` excludes the fee and how trades state their quote amount
@@ -2288,9 +2294,8 @@ See [tax countries](docs/reference/tax-countries.md) and
   (such a row keeps its hold). From the PR #883 review: prove one ambiguous book
   across CLI, daemon, desktop and AI projections, and carry the candidate
   ids into the quarantine's normalized `evidence`, not only `detail`
-  (R1-STD-04); Kraken's importer
-  drops the funding method, so its rows without a txid cannot be told from
-  Lightning fundings (store the method to refuse those).
+  (R1-STD-04). A Kraken row whose funding status was not read still cannot
+  be told from a Lightning funding (marked only when the status lists it).
   From the PR #891 review (exchange link hardening): generate the store's
   SQL platform and movement kind lists from custody's registry instead of
   pinning the written-out copy with a drift test (R1-STD-03); describe the
