@@ -74,6 +74,16 @@ fn configure(app: &mut App, args: Value, change: Change) {
     send(app, "ui.maintenance.configure", args, "settings.configure");
 }
 
+/// One toast key per setting, so a repeat merges and a different setting's toast stays.
+fn toast_key(what: &str) -> &'static str {
+    match what {
+        "live" => "market-data.live",
+        "provider" => "market-data.provider",
+        "coarse" => "market-data.coarse",
+        _ => "market-data.rails",
+    }
+}
+
 fn change_tag(c: Change) -> (&'static str, bool) {
     match c {
         Change::Live(on) => ("live", on),
@@ -128,7 +138,12 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                             t("settings:marketData.bitcoinRails.disabledBody"),
                         ),
                     };
-                    app.toast(ToastTone::Success, &title, Some(body), None);
+                    app.toast(
+                        ToastTone::Success,
+                        &title,
+                        Some(body),
+                        Some(toast_key(what)),
+                    );
                     // These two change how the book's rows are priced and held: its reads
                     // (readiness, journals state) refresh.
                     if matches!(what, "coarse" | "rails") {
@@ -142,7 +157,12 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                         "coarse" => t("settings:marketData.coarse.errorTitle"),
                         _ => t("settings:marketData.bitcoinRails.errorTitle"),
                     };
-                    app.toast(ToastTone::Error, &title, Some(e.clone()), None);
+                    app.toast(
+                        ToastTone::Error,
+                        &title,
+                        Some(e.clone()),
+                        Some(toast_key(what)),
+                    );
                 }
                 _ => {}
             }
@@ -647,7 +667,7 @@ fn link(tk: &Tk, key: &str, label: String, url: &'static str) -> El {
                     ToastTone::Warning,
                     &t("settings:marketData.openLinkErrorTitle"),
                     Some(t("settings:marketData.openLinkErrorBody")),
-                    None,
+                    Some("open-link"),
                 );
             }
         })

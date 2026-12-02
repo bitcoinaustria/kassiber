@@ -378,7 +378,7 @@ pub const SCENES: &[Scene] = &[
         a.graph.sources_open = false;
         a.toast(
             crate::app::ToastTone::Success,
-            "BTC price refreshed",
+            &crate::i18n::t("chrome:notifications.feedback.btcPriceRefreshed"),
             None,
             Some("market-rate-refresh"),
         );
