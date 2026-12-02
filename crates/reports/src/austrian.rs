@@ -54,11 +54,15 @@ pub(super) fn mapping(category: &str) -> Option<i64> {
 }
 
 // The E 1kv's crypto Kennzahlen and their 27.5 % rate cover income and
-// realisations from 1 March 2022 (Europe/Vienna). Earlier rows followed the
-// old rules; Kassiber states them in no crypto field. KZ 801 (E 1) is
+// realisations from 1 March 2022 (Europe/Vienna), or from 1 January 2022 for
+// a taxpayer who opted so (§ 124b Z 384 lit. c EStG). Kassiber assumes the
+// option, so the whole of 2022 is under the new rules. Earlier rows followed
+// the old rules; Kassiber states them in no crypto field. KZ 801 (E 1) is
 // unaffected, and the classification stays the tax engine's.
 pub(super) const E1KV_FIRST_TAX_YEAR: i64 = 2022;
 const E1KV_KENNZAHLEN: [i64; 3] = [172, 174, 176];
+/// What Kassiber assumes for 2022, said wherever that year is reported.
+pub(crate) const OPTION_2022: &str = "January and February 2022 are stated under the new rules, as if the taxpayer opted for them (§ 124b Z 384 lit. c EStG). Without that option, those months followed the old rules: a Neubestand sale was a Spekulationsgeschäft (E 1, KZ 801). A Steuerberater confirms the choice.";
 
 /// Whether `year` has the E 1kv's crypto Kennzahlen at all.
 pub(super) fn e1kv_applies(year: i64) -> bool {
@@ -66,7 +70,7 @@ pub(super) fn e1kv_applies(year: i64) -> bool {
 }
 
 /// The field a classified row is stated in: none for a crypto Kennzahl
-/// before 1 March 2022.
+/// before 2022.
 pub(super) fn kennzahl_for_event(category: &str, occurred_at: &str) -> Result<Option<i64>> {
     Ok(match mapping(category) {
         Some(code)
@@ -80,7 +84,7 @@ pub(super) fn kennzahl_for_event(category: &str, occurred_at: &str) -> Result<Op
 }
 
 /// A journal row's stored field as an export states it (Python's `int()` of
-/// the stored value): a crypto Kennzahl dated before 1 March 2022 is none.
+/// the stored value): a crypto Kennzahl dated before 2022 is none.
 pub(super) fn stated_kennzahl(stored: &Value, occurred_at: &str) -> Result<Value> {
     if matches!(stored, Value::Null)
         || matches!(stored, Value::Str(raw) if raw.as_str() == Some(""))
@@ -221,7 +225,7 @@ fn detail(row: Value) -> Result<Value> {
         .with_hint("Re-run `journals process` with the current Kassiber version.")
         .with_details(dict([("at_category", s(category))])));
     }
-    // Before 1 March 2022 a crypto Kennzahl is no field.
+    // Before 2022 a crypto Kennzahl is no field.
     let code = kennzahl_for_event(&category, &text(&row, "occurred_at"))?;
     let quantity_msat = int(&row, "quantity").unsigned_abs();
     let quantity = decimal(&s(quantity_msat.to_string()))?
@@ -333,32 +337,6 @@ pub(crate) fn e1kv_rows(conn: &Connection, profile: &Value, year: i64) -> Result
     Ok(details)
 }
 
-/// Rows classified for a crypto Kennzahl but dated before 1 March 2022, so
-/// stated in no field.
-fn count_before_crypto_kennzahlen(details: &[Value]) -> i64 {
-    details
-        .iter()
-        .filter(|row| {
-            matches!(value(row, "kennzahl"), Value::Null)
-                && mapping(&text(row, "at_category"))
-                    .is_some_and(|code| E1KV_KENNZAHLEN.contains(&code))
-        })
-        .count() as i64
-}
-
-/// `austrian_rows_before_crypto_kennzahlen`: the year's rows the E 1kv
-/// export refuses.
-pub(super) fn rows_before_crypto_kennzahlen(
-    conn: &Connection,
-    profile: &Value,
-    year: i64,
-) -> Result<i64> {
-    validate(profile)?;
-    Ok(count_before_crypto_kennzahlen(&e1kv_rows(
-        conn, profile, year,
-    )?))
-}
-
 /// `build_austrian_kennzahl_summary`: a year before 2022 states only the
 /// E 1's KZ 801.
 pub(super) fn kennzahl_summary(
@@ -429,21 +407,6 @@ pub fn report(
     let id = text(profile, "id");
     let (start, end) = calendar::window(year);
     let details = e1kv_rows(conn, profile, year)?;
-    let old_rule_rows = count_before_crypto_kennzahlen(&details);
-    if old_rule_rows > 0 {
-        // January-February 2022: the old rules applied unless the taxpayer
-        // opted for the new ones, which Kassiber cannot know.
-        return Err(AppError::new(
-            "validation",
-            format!("{old_rule_rows} row(s) of {year} predate the crypto Kennzahlen (1 March 2022)"),
-        )
-        .with_hint("They followed the old rules unless you opted for the new ones. Have a Steuerberater state them; the bookkeeping handoff lists every row.")
-        .with_details(dict([
-            ("tax_year", Value::Int(year.into())),
-            ("rows", Value::Int(old_rule_rows.into())),
-            ("from", s("2022-03-01")),
-        ])));
-    }
     let summaries = summary_rows(&details);
     let mut totals = dict::<&str>([]);
     for summary in &summaries {
@@ -586,6 +549,9 @@ pub fn report(
             "AT-001",
             s("Lightning routing fees are treated as laufende Einkuenfte at fair market value."),
         ));
+    }
+    if year == E1KV_FIRST_TAX_YEAR {
+        assumptions.push(assumption("AT-2022-OPTION", s(OPTION_2022)));
     }
     assumptions.push(assumption(
         "AT-REVIEW-GATE",

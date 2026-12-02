@@ -549,7 +549,7 @@ fn capital_gains(conn: &Connection, profile: &Value) -> Result<Value> {
             ("entry_id", value(row, "journal_entry_id").clone()),
         ]);
         let quantity = int(row, "quantity");
-        // No crypto field before 1 March 2022, as Reports states it.
+        // No crypto field before 2022, as Reports states it.
         let stated =
             austrian::stated_kennzahl(value(row, "at_kennzahl"), &text(row, "occurred_at"))?;
         replace(row, "at_kennzahl", stated);
