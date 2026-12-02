@@ -85,13 +85,22 @@ pub fn providers(app: &App) -> Vec<Provider> {
     let Some(all) = app.assistant.providers.ready() else {
         return vec![];
     };
-    let enabled: Vec<&Provider> = all.iter().filter(|p| p.enabled).collect();
     let preferred = app
         .assistant
         .selection
         .as_ref()
         .map(|(p, _)| p.clone())
         .or_else(|| all.iter().find(|p| p.is_default).map(|p| p.name.clone()));
+    // Built-ins the user never set up (`set_up: false`, the settings' "N more providers") stay
+    // out of the picker; the current selection stays so a chat never loses its model.
+    let enabled: Vec<&Provider> = all
+        .iter()
+        .filter(|p| {
+            p.enabled
+                && (p.raw["set_up"].as_bool() != Some(false)
+                    || preferred.as_deref() == Some(p.name.as_str()))
+        })
+        .collect();
     data::dedupe(&enabled, preferred.as_deref())
 }
 
@@ -426,6 +435,15 @@ pub fn close(app: &mut App) {
     s.open = None;
     s.perm_open = false;
     s.footer_error = None;
+}
+
+/// The rail's **+**: Settings → Assistant with the providers not set up yet unfolded, where
+/// a built-in is set up and another one added.
+pub fn add_provider(app: &mut App) {
+    close(app);
+    if crate::settings::open_index(app, crate::settings::AI) {
+        app.settings.open.insert("set-ai-notsetup".into(), true);
+    }
 }
 
 pub fn toggle(app: &mut App, host: &'static str) {

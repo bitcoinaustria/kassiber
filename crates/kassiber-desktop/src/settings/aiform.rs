@@ -1343,7 +1343,23 @@ fn provider_step(app: &App, tk: &Tk, f: &AiForm) -> El {
                 .gap(tk.r(0.625))
                 .center_y()
                 .on_press(move |a: &mut App| apply_preset(a, p))
-                .child(ic(glyph, tk.r(1.0), tk.muted_fg).a11y_hidden())
+                .child(
+                    (!p.custom)
+                        .then(|| {
+                            crate::assistant::picker::view::brand_mark(
+                                tk,
+                                crate::assistant::picker::data::icon_key_of(
+                                    p.id,
+                                    Some(p.display_name),
+                                    p.base_url,
+                                ),
+                                tk.r(1.0),
+                            )
+                        })
+                        .flatten()
+                        .unwrap_or_else(|| ic(glyph, tk.r(1.0), tk.muted_fg))
+                        .a11y_hidden(),
+                )
                 .child(
                     text(label)
                         .font(tk.tsm(500.0))

@@ -286,10 +286,15 @@ pub fn initials(label: &str) -> String {
 
 /// `providerIconKey`: the CLI runtime, or `ollama` / `omlx` by name.
 pub fn icon_key(p: &Provider) -> Option<&'static str> {
-    if let Some(r) = native_runtime(&p.base_url) {
+    icon_key_of(&p.name, p.display_name.as_deref(), &p.base_url)
+}
+
+/// [`icon_key`] from a provider's raw fields (a settings row or a preset).
+pub fn icon_key_of(name: &str, display_name: Option<&str>, base_url: &str) -> Option<&'static str> {
+    if let Some(r) = native_runtime(base_url) {
         return Some(r);
     }
-    for label in [p.name.as_str(), p.display_name.as_deref().unwrap_or("")] {
+    for label in [name, display_name.unwrap_or("")] {
         let l = label.trim().to_ascii_lowercase();
         let word = |w: &str| {
             l.starts_with(w) && !l[w.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '_')
