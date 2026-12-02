@@ -917,9 +917,24 @@
       }
     },
     "network_evidence": [
+      "main",
       null,
+      true
+    ]
+  },
+  {
+    "case": "binance_segwit_rail",
+    "network_row": {
+      "wallet_kind": "binance",
+      "asset": "BTC",
+      "raw_json": {
+        "network": "SEGWITBTC"
+      }
+    },
+    "network_evidence": [
+      "main",
       null,
-      false
+      true
     ]
   },
   {
