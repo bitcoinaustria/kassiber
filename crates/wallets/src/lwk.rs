@@ -1,5 +1,5 @@
 //! Native, request-local LWK execution for Liquid descriptor wallets.
-//! `lwk_wollet` 0.18.0 owns gap discovery, unblinding and wollet state, as in
+//! `lwk_wollet` 0.20.0 owns gap discovery, unblinding and wollet state, as in
 //! the Python binding. It never opens a connection: its `BlockchainBackend`
 //! is Kassiber's Electrum client (`backend`). Its opaque store is buffered in
 //! memory and becomes durable only inside the caller's apply savepoint.
@@ -437,7 +437,7 @@ pub fn execute_offline(action: &Execution, rpc: &mut impl Rpc) -> Result<Prepare
 /// LWK serializes hash-map iteration order, so bytes differ between runs.
 #[cfg(any(test, feature = "test-harness"))]
 pub fn canonical_values(values: &BTreeMap<String, Vec<u8>>) -> Result<Value> {
-    use lwk_wollet::elements::{encode::serialize, hex::ToHex};
+    use lwk_wollet::elements::{encode::serialize, hex::DisplayHex};
     let mut out = serde_json::Map::new();
     for (key, bytes) in values {
         let update = lwk_wollet::Update::deserialize(bytes).map_err(|_| rebuild_required())?;
@@ -445,7 +445,7 @@ pub fn canonical_values(values: &BTreeMap<String, Vec<u8>>) -> Result<Value> {
             .new_txs
             .txs
             .iter()
-            .map(|(id, tx)| format!("{id}:{}", serialize(tx).to_hex()))
+            .map(|(id, tx)| format!("{id}:{}", serialize(tx).to_lower_hex_string()))
             .collect();
         txs.sort();
         let mut unblinds: Vec<String> = update
@@ -479,7 +479,7 @@ pub fn canonical_values(values: &BTreeMap<String, Vec<u8>>) -> Result<Value> {
             .map(|(chain, child, script, key)| {
                 format!(
                     "{chain:?}:{child}:{}:{}",
-                    script.as_bytes().to_hex(),
+                    script.as_bytes().to_lower_hex_string(),
                     key.map(|k| k.to_string()).unwrap_or_default()
                 )
             })
@@ -490,7 +490,7 @@ pub fn canonical_values(values: &BTreeMap<String, Vec<u8>>) -> Result<Value> {
             serde_json::json!({"version": update.version, "wollet_status": update.wollet_status.to_string(),
                 "txs": txs, "unblinds": unblinds, "txid_height_new": heights,
                 "txid_height_delete": deleted, "timestamps": timestamps, "scripts": scripts,
-                "tip": serialize(&update.tip).to_hex(),
+                "tip": serialize(&update.tip).to_lower_hex_string(),
                 "last_unused": [update.last_unused.external, update.last_unused.internal]}),
         );
     }
