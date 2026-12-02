@@ -8,7 +8,7 @@ use super::*;
 use crate::bitcoin_records::{self, btc, sorted_json, UNKNOWN};
 use elements_miniscript::elements::{
     confidential, encode,
-    hex::{FromHex, ToHex},
+    hex::{self, DisplayHex},
     Transaction, TxOut,
 };
 use serde_json::Map;
@@ -140,7 +140,7 @@ impl<'a> Context<'a> {
         let mut fees: BTreeMap<String, i128> = BTreeMap::new();
         let mut vout = vec![];
         for (n, output) in tx.output.iter().enumerate() {
-            let script = output.script_pubkey.to_hex();
+            let script = output.script_pubkey.as_bytes().to_lower_hex_string();
             let mut stored = json!({"n": n, "scriptpubkey": script});
             if script.is_empty() {
                 let (value, asset) = self.amount_asset(output, None)?;
@@ -180,7 +180,7 @@ impl<'a> Context<'a> {
                     ),
                 )
             })?;
-            let script = output.script_pubkey.to_hex();
+            let script = output.script_pubkey.as_bytes().to_lower_hex_string();
             let prevout = if let Some(target) = self.targets.get(&script) {
                 let (value, asset) = self.amount_asset(output, Some(target))?;
                 funded = true;
@@ -285,7 +285,7 @@ impl<'a> Context<'a> {
                 )
             })?;
         let output = &tx.output[index];
-        if output.script_pubkey.to_hex() != text(&target["script_pubkey"]) {
+        if output.script_pubkey.as_bytes().to_lower_hex_string() != text(&target["script_pubkey"]) {
             return Err(AppError::new(
                 "app_error",
                 format!(
@@ -320,7 +320,7 @@ fn decode(raw: &Map<String, Value>, txid: &str) -> Result<Transaction> {
         .get(txid)
         .and_then(|tx| tx["raw_hex"].as_str())
         .ok_or_else(invalid)?;
-    let bytes = Vec::<u8>::from_hex(hex).map_err(|_| invalid())?;
+    let bytes = hex::decode_to_vec(hex).map_err(|_| invalid())?;
     encode::deserialize(&bytes).map_err(|_| invalid())
 }
 

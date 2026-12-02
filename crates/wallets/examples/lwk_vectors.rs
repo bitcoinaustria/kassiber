@@ -10,8 +10,8 @@ use lwk_wollet::{
     elements::{
         confidential::{Asset, Nonce, Value as ConfidentialValue},
         encode::serialize,
-        hashes::{sha256, Hash},
-        hex::ToHex,
+        hashes::sha256,
+        hex::DisplayHex,
         secp256k1_zkp::{
             rand::{rngs::StdRng, SeedableRng},
             PublicKey, Secp256k1, SecretKey,
@@ -167,7 +167,7 @@ impl Builder {
                 witness: TxOutWitness::default(),
             };
         }
-        TxOut::new_not_last_confidential(&mut self.rng, &self.secp, value, address, asset, domain)
+        TxOut::new_not_last_confidential(&mut self.rng, &self.secp, value, &address, asset, domain)
             .unwrap()
             .0
     }
@@ -194,7 +194,7 @@ fn input(previous_output: OutPoint, witness: Vec<Vec<u8>>) -> TxIn {
         sequence: Sequence::MAX,
         asset_issuance: Default::default(),
         witness: TxInWitness {
-            script_witness: witness,
+            script_witness: witness.into(),
             ..Default::default()
         },
     }
@@ -244,12 +244,15 @@ fn phase(
     txs: &[(&Transaction, u32)],
 ) -> Value {
     let mut headers = Map::new();
-    let mut prev = BlockHash::all_zeros();
+    let mut prev = BlockHash::from_byte_array([0; 32]);
     for height in 0..=tip {
         let epoch = u32::from(reorg_from.is_some_and(|from| height >= from));
         let header = header(height, epoch, prev);
         prev = header.block_hash();
-        headers.insert(height.to_string(), json!(serialize(&header).to_hex()));
+        headers.insert(
+            height.to_string(),
+            json!(serialize(&header).to_lower_hex_string()),
+        );
     }
     // Electrum history per script: every transaction funding or spending it.
     let mut owned = BTreeMap::<Script, ()>::new();
@@ -278,7 +281,7 @@ fn phase(
             let mut hash = sha256::Hash::hash(script.as_bytes()).to_byte_array();
             hash.reverse();
             history
-                .entry(hash.to_hex())
+                .entry(hash.to_lower_hex_string())
                 .or_default()
                 .push(json!({"tx_hash": txid.to_string(), "height": height}));
         }
@@ -296,7 +299,7 @@ fn phase(
     json!({
         "tip": tip,
         "headers": headers,
-        "transactions": by_txid.iter().map(|(id, (t, _))| (id.to_string(), json!(serialize(*t).to_hex()))).collect::<Map<_, _>>(),
+        "transactions": by_txid.iter().map(|(id, (t, _))| (id.to_string(), json!(serialize(*t).to_lower_hex_string()))).collect::<Map<_, _>>(),
         "history": history,
     })
 }

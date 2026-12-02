@@ -112,7 +112,7 @@ fn bdk_record_projection_preserves_evidence_and_fences_reuse() {
     assert_eq!(raw["vin"][0]["vout"], u32::MAX);
 }
 
-fn prepared_spend(missing_prevout: bool) -> Prepared {
+fn prepared_spend(missing_prevout: bool, confirmed: bool) -> Prepared {
     let a = action(None);
     let mut wallet = a.fresh_wallet().unwrap();
     wallet
@@ -150,7 +150,17 @@ fn prepared_spend(missing_prevout: bool) -> Prepared {
             },
         );
     }
-    update.seen_ats.insert((tx.compute_txid(), 100));
+    if confirmed {
+        // BDK verifies owned-input signatures only on unconfirmed
+        // transactions; the fixture's witness is not a real signature.
+        let anchor = ConfirmationBlockTime {
+            block_id: wallet.latest_checkpoint().block_id(),
+            confirmation_time: 100,
+        };
+        update.anchors.insert((anchor, tx.compute_txid()));
+    } else {
+        update.seen_ats.insert((tx.compute_txid(), 100));
+    }
     wallet
         .apply_update(Update {
             tx_update: update,
@@ -170,7 +180,7 @@ fn prepared_spend(missing_prevout: bool) -> Prepared {
 
 #[test]
 fn bdk_owned_spend_requires_proven_fee_and_preserves_exact_witness_graph() {
-    let p = prepared_spend(false);
+    let p = prepared_spend(false, true);
     let record = &p
         .records("fixture", "1:fixture", None, None)
         .unwrap()
@@ -181,7 +191,7 @@ fn bdk_owned_spend_requires_proven_fee_and_preserves_exact_witness_graph() {
     let raw: Value = serde_json::from_str(record["raw_json"].as_str().unwrap()).unwrap();
     assert_eq!(raw["vin"][0]["witness"], json!(["abcd"]));
     assert_eq!(raw["fee"], 3999);
-    let e = prepared_spend(true)
+    let e = prepared_spend(true, true)
         .records("fixture", "1:fixture", None, None)
         .err()
         .unwrap();
@@ -191,6 +201,19 @@ fn bdk_owned_spend_requires_proven_fee_and_preserves_exact_witness_graph() {
     )
     .unwrap();
     assert_eq!(details["missing"], "network_fee");
+}
+
+/// A server can forge an unconfirmed spend of the wallet's coins. BDK 3.2.1
+/// drops one whose owned-input witness does not verify, so it never becomes
+/// a record; the confirmed copy above is kept.
+#[test]
+fn bdk_drops_an_unconfirmed_spend_with_an_unverified_owned_input() {
+    let p = prepared_spend(false, false);
+    assert!(p
+        .records("fixture", "1:fixture", None, None)
+        .unwrap()
+        .records
+        .is_empty());
 }
 fn config() -> Value {
     json!({"kind":"electrum","url":"tcp://127.0.0.1:1","batch_size":2})

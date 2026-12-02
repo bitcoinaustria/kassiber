@@ -107,7 +107,7 @@
     "description": "Reveals the requested transaction IDs and their links to the selected backend. Preview the budget before fetching.",
     "backend": "Configured backend",
     "select": "Choose a backend",
-    "none": "No configured chain backend is available. Add one under Connections.",
+    "none": "No configured chain backend is available. Add one under Wallets & sources.",
     "subject": "Acquisition starting point",
     "depth": "Acquisition depth",
     "limit": "Maximum transactions",

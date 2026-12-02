@@ -7,11 +7,11 @@ persistence and privacy contracts that the replacement must preserve.
 
 > **Python removed.** The observers were first built in the Python backend on
 > the `bdkpython` 3.0.0 and `lwk` 0.18.0 bindings. The Rust backend
-> (`crates/wallets`) now runs them on the same releases' Rust crates
-> (`bdk_wallet` 3.0.0 in `bdk.rs` and `bdk_state.rs`, `lwk_wollet` 0.18.0 in
-> `lwk.rs`) over Kassiber's own transports (`kassiber-net`), with the named
-> compatibility fetchers in `fetch/`. It keeps the Python binding's stored
-> values, so older books restore. Python was removed under
+> (`crates/wallets`) now runs them on the Rust crates (`bdk_wallet` 3.2.1 in
+> `bdk.rs` and `bdk_state.rs`, `lwk_wollet` 0.20.0 in `lwk.rs`) over Kassiber's
+> own transports (`kassiber-net`), with the named compatibility fetchers in
+> `fetch/`. It keeps the Python binding's stored values, so older books
+> restore. Python was removed under
 > [plan 22](../plan/22-python-removal.md): the `kassiber/*.py` paths, the
 > binding platform notes and the Python test inventory below are historical
 > and exist only at the `archive/python-backend` tag. The capability
@@ -385,9 +385,13 @@ former second full scan.
 
 ### LWK persistence representation
 
-`crates/wallets/src/lwk.rs` serves LWK 0.18.0's store without a side database
+`crates/wallets/src/lwk.rs` serves LWK's store without a side database
 or data directory, with the values the Python backend's `lwk_persistence.py`
-wrote. The callback buffers
+wrote. Because this store is not persisted from LWK's point of view, LWK
+neither encrypts it nor upgrades updates to its version 5 (LWK 0.20 does so
+only for a persisted transaction store): values stay the plain version-4
+updates LWK 0.18 wrote, pinned by
+`lwk_store_values_stay_plain_version_four_updates`. The callback buffers
 opaque string-keyed byte values in a request-local map during fetch and scan.
 Only a successful observer apply copies that map into version-1
 `chain_observer_values` rows under the same wallet savepoint as normalized
@@ -409,9 +413,9 @@ graph evidence, and lets transfer/custody conservation require an explicit
 component rather than charging the entire fee to one participant.
 
 An explicit (unblinded) output paid to a wallet script has a public amount
-and asset. LWK 0.18.0 lists it among the transaction's owned outputs, and its
-later spend among the owned inputs, but leaves it out of `WalletTx.balance()`
-and `Wollet.utxos()`. Kassiber adds those explicit owned amounts back into the
+and asset. LWK (0.18 through 0.20) lists it among the transaction's owned
+outputs, and its later spend among the owned inputs, but leaves it out of
+`WalletTx.balance()` and `Wollet.utxos()`. Kassiber adds those explicit owned amounts back into the
 per-asset wallet delta and publishes an unspent explicit output in the
 inventory with `raw.confidential=false`, so it is booked like a confidential
 receipt or spend. A book synced before this correction is repaired by the next
@@ -524,6 +528,15 @@ parallel transaction/UTXO state machine.
 For supported BDK/LWK routes, dependency canonical transactions and chain
 positions drive confirmation, reorg and replacement deltas. Kassiber still
 normalizes the resulting accounting rows and graph evidence.
+
+Since `bdk_wallet` 3.2.1, BDK verifies the wallet-owned inputs of every
+unconfirmed transaction in an update and drops one whose signatures do not
+verify, together with the evictions it would cause, so a server cannot forge
+a mempool spend of the wallet's coins. Taproot spends need every prevout;
+Kassiber's Electrum translation already supplies the prevout of each input
+(the equivalent of `bdk_electrum`'s `fetch_prev_txouts`), so only invalid
+spends are dropped. A dropped spend produces no record until it confirms
+(`bdk_drops_an_unconfirmed_spend_with_an_unverified_owned_input`).
 
 `core.transaction_verify` reads that stored graph back (the row's own raw
 graph, else a stored or cached reference; never a network lookup) and checks
@@ -883,7 +896,7 @@ every normalized table, with zero supported-shape fallbacks.
 
 ### Rust Liquid observer
 
-The plan-21 Rust port runs Liquid descriptor wallets on `lwk_wollet` 0.18.0
+The plan-21 Rust port runs Liquid descriptor wallets on `lwk_wollet` 0.20.0
 over Kassiber's own Electrum client, with the Python binding's store values,
 so books the Python backend wrote restore. Every compatibility reason above
 refuses natively before connecting. See [Rust Liquid sync](rust-liquid-sync.md) for the step

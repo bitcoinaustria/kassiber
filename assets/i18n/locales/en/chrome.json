@@ -125,7 +125,7 @@
     },
     "wallets": {
       "label": "Search wallets",
-      "placeholder": "Search wallets, imports, backends…"
+      "placeholder": "Search wallets, exchanges, nodes, files…"
     },
     "booksOverview": {
       "title": "Book set overview",
