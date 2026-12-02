@@ -172,6 +172,7 @@ pub fn execute_recording(
         key,
         secret,
         source: label,
+        sync: true,
     };
     // Each read rechecks the gate itself, after local steps Python takes first
     // (such as decoding the Kraken secret).
@@ -182,6 +183,7 @@ pub fn execute_recording(
         records,
         tally,
         skipped,
+        voided,
     } = mapper.finish();
     if client.http.echoed() {
         return Err(echo_refusal(label));
@@ -204,48 +206,53 @@ pub fn execute_recording(
     };
     kassiber_store::begin_write_savepoint(conn, "exchange_api_import").map_err(database_error)?;
     let mut selected = vec![];
-    let result = apply_records(
-        conn,
-        &request,
-        &wallet,
-        &rows,
-        &normalized,
-        &mut ids,
-        None,
-        Some(&format!("{kind}:api:{}", lossy(&name))),
-        None,
-        &mut selected,
-    )
-    .and_then(|result| {
-        if exchange.same_second_tags {
-            let inserted: Vec<String> = match at(&result, "inserted_records") {
-                Py::List(items) => items
-                    .iter()
-                    .map(|item| lossy(&text(at(item, "transaction_id"))))
-                    .collect(),
-                _ => vec![],
-            };
-            tag_same_second(conn, profile, &wallet.id, &inserted, true, &mut ids)?;
-        }
-        if let Some(after_insert) = exchange.after_insert {
-            after_insert(conn, profile, &wallet.id, &rows, &mut ids)?;
-        }
-        Ok(result)
-    })
-    .and_then(|mut result| match exchange.after_sync {
-        Some(after_sync) => {
-            after_sync(conn, profile, &wallet.id, &mut result, &mut ids).map(|()| result)
-        }
-        None => Ok(result),
-    })
-    // A revoked or offline route never publishes a book.
-    // Both legs of each swap are stored now; pair them in the same write.
-    .and_then(|mut result| {
-        let pairs = swaps::pair(conn, profile, &rows, &normalized, &selected)?;
-        kassiber_envelope::set(&mut result, "swap_pairs", Py::from(pairs.unwrap_or(0)));
-        Ok(result)
-    })
-    .and_then(|result| client.authorize().map(|()| result));
+    // Checked under the writer's reservation, so no other import can store
+    // such a row between the check and this sync's own rows.
+    let result = guard_voided(conn, &wallet.id, &voided)
+        .and_then(|()| {
+            apply_records(
+                conn,
+                &request,
+                &wallet,
+                &rows,
+                &normalized,
+                &mut ids,
+                None,
+                Some(&format!("{kind}:api:{}", lossy(&name))),
+                None,
+                &mut selected,
+            )
+        })
+        .and_then(|result| {
+            if exchange.same_second_tags {
+                let inserted: Vec<String> = match at(&result, "inserted_records") {
+                    Py::List(items) => items
+                        .iter()
+                        .map(|item| lossy(&text(at(item, "transaction_id"))))
+                        .collect(),
+                    _ => vec![],
+                };
+                tag_same_second(conn, profile, &wallet.id, &inserted, true, &mut ids)?;
+            }
+            if let Some(after_insert) = exchange.after_insert {
+                after_insert(conn, profile, &wallet.id, &rows, &mut ids)?;
+            }
+            Ok(result)
+        })
+        .and_then(|mut result| match exchange.after_sync {
+            Some(after_sync) => {
+                after_sync(conn, profile, &wallet.id, &mut result, &mut ids).map(|()| result)
+            }
+            None => Ok(result),
+        })
+        // A revoked or offline route never publishes a book.
+        // Both legs of each swap are stored now; pair them in the same write.
+        .and_then(|mut result| {
+            let pairs = swaps::pair(conn, profile, &rows, &normalized, &selected)?;
+            kassiber_envelope::set(&mut result, "swap_pairs", Py::from(pairs.unwrap_or(0)));
+            Ok(result)
+        })
+        .and_then(|result| client.authorize().map(|()| result));
     match &result {
         Ok(_) => conn.execute_batch("RELEASE exchange_api_import"),
         Err(_) => conn.execute_batch("ROLLBACK TO exchange_api_import;RELEASE exchange_api_import"),
@@ -332,6 +339,10 @@ pub(super) fn tags_same_second(format: Format) -> bool {
     contract::registry::by_format(format).is_some_and(|(exchange, _)| exchange.same_second_tags)
 }
 
+/// An exchange export's import rows, the rows its asset scope left out, and
+/// the record ids it shows never took effect ([`guard_voided`]).
+pub(super) type Loaded = (Vec<csv::Row>, assets::Tally, Vec<PyStr>);
+
 /// An exchange file export's records as import rows, and the rows the
 /// wallet's asset scope left out; `None` for a format no exchange owns.
 /// Without a target wallet the export is read in the `bitcoin` scope.
@@ -339,7 +350,7 @@ pub(super) fn load_file(
     format: Format,
     file: &str,
     target: Option<tax_platform::Target<'_>>,
-) -> Result<Option<(Vec<csv::Row>, assets::Tally)>, AppError> {
+) -> Result<Option<Loaded>, AppError> {
     let Some((exchange, export)) = contract::registry::by_format(format) else {
         return Ok(None);
     };
@@ -357,7 +368,7 @@ pub(super) fn load_file(
             original: Some(record),
         })
         .collect();
-    Ok(Some((rows, mapped.tally)))
+    Ok(Some((rows, mapped.tally, mapped.voided)))
 }
 
 /// Refuses an exchange file export into a wallet that syncs the exchange's
@@ -465,6 +476,52 @@ fn guard_file_rows(conn: &Connection, exchange: &Descriptor, wallet: &str) -> Re
         "Import the {} export into its own wallet; use either the export or the API sync for one account, not both.",
         exchange.provider
     )))
+}
+
+/// Refuses an import while the wallet still counts a row an earlier import
+/// stored for a transaction the provider has since cancelled (a Bitvavo
+/// withdrawal and its `withdrawal_cancelled` credit): the import books
+/// neither, so the stored withdrawal would stay a payment, or an automatic
+/// transfer link. The user excludes it; Kassiber never rewrites a stored
+/// row. Callers hold the writer (the import's `WriteLock` or write
+/// savepoint). The error names Kassiber's own transaction ids only, never
+/// the provider's.
+pub(super) fn guard_voided(
+    conn: &Connection,
+    wallet: &str,
+    voided: &[PyStr],
+) -> Result<(), AppError> {
+    let find = "SELECT id FROM transactions WHERE wallet_id=?1 AND external_id=?2 AND coalesce(excluded,0)=0";
+    let mut held = vec![];
+    for external_id in voided {
+        let external = lossy(external_id);
+        let found: Option<String> = conn
+            .query_row(
+                find,
+                kassiber_store::rusqlite::params![wallet, external],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(database_error)?;
+        held.extend(found);
+    }
+    let Some(id) = held.first() else {
+        return Ok(());
+    };
+    Err(AppError::new(
+        "validation",
+        format!(
+            "This wallet stores {} transaction(s) the exchange has since cancelled (first: {id})",
+            held.len()
+        ),
+    )
+    .with_hint(format!(
+        "Exclude each from accounting (kassiber metadata records excluded set --transaction {id} --reason \"cancelled by the exchange\"), then import or sync again."
+    ))
+    .with_details(dict([(
+        "transaction_ids",
+        Py::List(held.iter().map(|id| s(id.as_str())).collect()),
+    )])))
 }
 
 /// Refuses an API sync into a wallet that holds an exchange file export's
@@ -841,6 +898,11 @@ struct Client<'a> {
     key: &'a str,
     secret: &'a str,
     source: &'static str,
+    /// The user's own sync (`wallets sync-<kind>`, the desktop's Sync now),
+    /// not the desktop's asset preview or key check: only it makes the reads
+    /// an exchange needs for evidence beyond the history (Bitvavo's funding
+    /// histories).
+    sync: bool,
 }
 impl Client<'_> {
     fn authorize(&self) -> Result<(), AppError> {
