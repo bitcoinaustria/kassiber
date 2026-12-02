@@ -280,6 +280,13 @@ during journal processing. `wages` is preserved as source provenance but books
 as a normal valued acquisition: wage-tax calculation remains outside Kassiber.
 Unlabeled inbound rows stay conservative and process as acquisitions.
 
+A generic import into a `custom` wallet keeps that wallet's kind, so its
+rows of an exchange account never link to the owner's wallets as exchange
+movements. Bind the wallet to the platform its rows come from with
+`kassiber wallets update --wallet W --config '{"exchange_platform_binding": "kraken"}'`
+([platform bindings](custody-resolution.md#platform-bindings)); a
+`counterparty` naming the exchange does not bind it.
+
 ## Moving from CoinTracking or Blockpit
 
 The desktop migration flow lives under **Add connection -> Files**. It offers
@@ -322,6 +329,12 @@ silently taxed as market sales.
 CoinTracking's non-taxable receipt variants import as acquisitions rather than
 income. Its non-taxable expense variant is retained as an outflow but goes to
 the existing non-sale-disposal review gate instead of being taxed as a sale.
+A migration wallet is never bound to a platform ([platform
+bindings](custody-resolution.md#platform-bindings)): one export mixes every
+account, so CoinTracking's `Exchange` or Blockpit's `Integration Name` column
+never makes its rows an exchange's. To link an exchange account's movements,
+import that account's own export (or a generic file of only its rows into a
+bound `custom` wallet).
 
 ### Assets: Bitcoin by default, other crypto assets by choice
 
@@ -2137,6 +2150,15 @@ scope. A send of another asset with a fee is refused, naming the row: the
 export does not say which asset pays it (a token's fee is paid in its
 chain's coin). Unsupported Ledger operation types fail with `AppError`
 instead of being guessed.
+
+Such file-only history (Ledger Live, Wasabi `gethistory`, BTCPay wallet
+exports, Bull wallet CSV, generic CSV/JSON/ledger) has no observer
+provenance. Since 2026-12-01 a row of it that names a valid txid (Ledger
+Live's operation hash) can still be the counterpart of an exchange
+withdrawal or deposit, by the txid both name or by exact amount and time;
+a row without a txid never is ([recorded
+counterparts](custody-resolution.md#recorded-counterparts)). Syncing the
+wallet's descriptor gives it observed rows, which take precedence.
 
 ## DALI/RP2-Inspired Exchange Imports
 

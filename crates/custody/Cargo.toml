@@ -21,6 +21,10 @@ serde_json = { version = "1", features = ["arbitrary_precision", "float_roundtri
 sha2 = "0.10"
 # Legacy HTLC witness replay needs HASH160; std and sha2 have no RIPEMD160.
 bitcoin_hashes = "0.14.101"
+# The address a platform row names for its payout becomes the output script
+# it must pay; Bitcoin address encodings have no std equivalent. Already in
+# the tree through kassiber-wallets.
+bitcoin = "0.32"
 
 [features]
 # Opt-in `Instant` spans for performance work; never enabled by the binding.
