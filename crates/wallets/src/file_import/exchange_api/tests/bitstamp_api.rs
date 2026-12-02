@@ -812,7 +812,9 @@ fn bitstamp_sync_stores_its_reported_balance_as_a_checkpoint() {
     let (fake, _) = serve_script(Script::new());
     let conn = book();
     let result = sync_into(&conn, &fake);
-    assert_eq!(targets(&fake).len(), 3);
+    // The history pages, the crypto transactions and the balance: nothing
+    // for the checkpoint.
+    assert_eq!(targets(&fake).len(), 4);
     let stored = checkpoints(&conn);
     assert_eq!(stored.len(), 1, "{stored:?}");
     let (id, asset, as_of, msat, origin, scope, source) = &stored[0];
@@ -846,7 +848,8 @@ fn a_balance_checkpoint_that_cannot_be_stored_never_fails_the_sync() {
 #[test]
 fn a_failed_or_unpublished_sync_stores_no_checkpoint() {
     let mut script = Script::new();
-    script.faults = vec![(2, 200, r#"{"currency": "btc", "total": "1", "available": "0", "reserved": "0"}"#.into())];
+    // The balance is the fourth read, after the crypto transactions.
+    script.faults = vec![(3, 200, r#"{"currency": "btc", "total": "1", "available": "0", "reserved": "0"}"#.into())];
     let (_, run) = sync(script);
     assert_eq!(run.result.unwrap_err().code, "protocol_error");
     assert!(checkpoints(&run.conn).is_empty());
