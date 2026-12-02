@@ -99,7 +99,8 @@ encrypted in memory; no plaintext copy is written) around a JSON document:
   and printed again, and the rest are constants; nothing is copied from the
   book.
 - `parts.inputs`: the custody snapshot the journal pipeline loads (profile
-  settings, wallets reduced to id/kind/account and network/Samourai facts,
+  settings, wallets reduced to id/kind/account and network/Samourai facts
+  and a wallet's canonical [platform binding](custody-resolution.md#platform-bindings),
   transactions, rates actually used, reviewed components, gap reviews, pair
   dismissals, ownership index, evidence snapshots), projected (see below).
 - `parts.outputs`: the canonical outputs computed from those inputs: journal
@@ -124,7 +125,8 @@ The inputs are a projection of the custody snapshot by an explicit,
 hand-written schema
 ([`crates/replay/src/projection.rs`](../../crates/replay/src/projection.rs)).
 The snapshot loader already reduces wallet configuration to network and
-Samourai facts, so descriptors, xpubs, Silent Payments material, SLIP77
+Samourai facts and the canonical platform binding (kept verbatim: it is one
+of the platform kinds), so descriptors, xpubs, Silent Payments material, SLIP77
 blinding keys, backend URLs and credentials never enter it; BDK/LWK observer
 rows, chat content, attachments and metadata records are never loaded.
 

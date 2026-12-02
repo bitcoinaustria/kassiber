@@ -516,3 +516,44 @@ fn every_key_the_interpreters_read_is_classified_or_computed() {
         );
     }
 }
+
+/// Every custodial platform kind the exchange links know survives the
+/// projection, so a bundle links (and vetoes) exchange rows as the book did.
+#[test]
+fn every_exchange_platform_kind_is_a_kept_wallet_kind() {
+    let missing: Vec<&str> = kassiber_custody::interpretation::platforms::KINDS
+        .into_iter()
+        .filter(|kind| !kassiber_replay::projection::WALLET_KINDS.contains(kind))
+        .collect();
+    assert!(missing.is_empty(), "{missing:?}");
+}
+
+/// A wallet's platform binding crosses in its canonical form only (the
+/// loader drops anything else), and that form is kept as written, so a
+/// bundle binds the same wallets the book did.
+#[test]
+fn every_canonical_platform_binding_is_kept_as_written() {
+    use kassiber_custody::interpretation::platforms::{BINDING, KINDS};
+    for section in ["wallets", "transactions"] {
+        for path in [["config_json", BINDING], ["wallet_config_json", BINDING]] {
+            if kassiber_replay::projection::class_of(section, &path).is_none() {
+                continue;
+            }
+            for kind in KINDS {
+                assert!(
+                    kassiber_replay::projection::kept(section, &path, kind),
+                    "{section} {path:?} {kind}"
+                );
+            }
+            assert!(!kassiber_replay::projection::kept(
+                section, &path, " Kraken "
+            ));
+        }
+        assert!(
+            kassiber_replay::projection::class_of(section, &["config_json", BINDING]).is_some()
+                || kassiber_replay::projection::class_of(section, &["wallet_config_json", BINDING])
+                    .is_some(),
+            "{section}"
+        );
+    }
+}

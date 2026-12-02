@@ -23,7 +23,7 @@ use super::{
     anchor,
     claims::principal,
     holds::{invalid_transfer_identity, Ids},
-    pairs, recorded, Context,
+    pairs, platforms, recorded, Context,
 };
 use crate::{
     codec::{text, truth},
@@ -120,18 +120,15 @@ fn linkable<R: Row + ?Sized>(row: &R) -> bool {
 
 /// A platform movement row naming a settled payment hash.
 fn platform<R: Row + ?Sized>(row: &R, imports: &Imports) -> Option<Origin> {
-    (amount_time::platform_kind(row)
-        && amount_time::MOVEMENT_KINDS
-            .contains(&text(row.at("kind")).py_strip().py_lower().as_str())
-        && linkable(row))
-    .then(|| origin(row, imports))
+    (platforms::is_platform_row(row) && platforms::movement(row.at("kind")) && linkable(row))
+        .then(|| origin(row, imports))
 }
 
 /// A row of one of the owner's Lightning wallets naming a payment hash: a
 /// row of a Lightning wallet kind, or a row the BTCPay sync or a node
 /// adapter provably wrote.
 fn wallet<R: Row + ?Sized>(row: &R, imports: &Imports) -> Option<Origin> {
-    if amount_time::platform_kind(row) || !linkable(row) {
+    if platforms::is_platform_row(row) || !linkable(row) {
         return None;
     }
     let origin = origin(row, imports);

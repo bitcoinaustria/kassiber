@@ -1253,6 +1253,7 @@
         "exchange": "Exchange txid",
         "exchangeAmountTime": "Exchange amount and time",
         "exchangeLightning": "Exchange Lightning hash",
+        "exchangeRecorded": "Exchange record",
         "bark": "Bark txid",
         "chain": "Automatic"
       },

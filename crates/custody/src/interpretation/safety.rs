@@ -1,7 +1,7 @@
 //! Composed comparison seam through privacy, raw holds and dependency closure.
 //! Native HTLC production is composed before graph derivation and reconciliation.
 use super::{
-    amount_time, array, bark, channels, exchange, exchange_lightning,
+    amount_time, array, bark, channels, counterpart, exchange, exchange_lightning,
     holds::{self, Ids},
     native, pairs, pipeline, privacy, reconciliation, recorded, samourai, Context,
 };
@@ -97,15 +97,18 @@ fn compose_impl(
                 .map(codec::pystr)
         };
         // Rows another rule pairs, holds or covers; the exchange rules below
-        // take none of them.
+        // take none of them. `outright` names the rows other rules own
+        // outright: Samourai, channel and loan rows.
         let platforms = amount_time::applies(snapshot);
+        let mut outright: Ids = Ids::new();
         let mut taken: Ids = Ids::new();
         if platforms {
+            outright.extend(ids(&samourai["touched_ids"]));
+            outright.extend(channel_roles.keys().cloned());
+            outright.extend(array(&channel["pairs"]).iter().flat_map(holds::anchors));
+            outright.extend(loan_ids());
             taken.extend(auto.iter().flat_map(holds::anchors));
-            taken.extend(ids(&samourai["touched_ids"]));
-            taken.extend(channel_roles.keys().cloned());
-            taken.extend(array(&channel["pairs"]).iter().flat_map(holds::anchors));
-            taken.extend(loan_ids());
+            taken.extend(outright.iter().cloned());
         }
         // A platform's Lightning payout or deposit and the owner's Lightning
         // wallet naming one settled payment hash.
@@ -115,6 +118,8 @@ fn compose_impl(
                 exchange_lightning::link(context, snapshot, &native::dismissed(snapshot)?, &taken)?;
             taken.extend(lightning.linked.iter().cloned());
             taken.extend(lightning.held.iter().cloned());
+            outright.extend(lightning.linked.iter().cloned());
+            outright.extend(lightning.held.iter().cloned());
             auto.append(&mut lightning.pairs);
         }
         let mut exchange_ids: Ids = exchange_proofs
@@ -145,6 +150,8 @@ fn compose_impl(
         if platforms {
             taken.extend(native_ids.iter().cloned());
             taken.extend(native_blocked.iter().cloned());
+            outright.extend(native_ids.iter().cloned());
+            outright.extend(native_blocked.iter().cloned());
             window = amount_time::link(context, snapshot, &native::dismissed(snapshot)?, &taken)?;
             auto.append(&mut window.pairs);
             exchange_ids.extend(
@@ -154,6 +161,29 @@ fn compose_impl(
                     .flat_map(|(a, b)| [a.clone(), b.clone()]),
             );
             exchange_proofs.append(&mut window.proofs);
+            // Recorded counterparts (a file-imported own-wallet row naming
+            // its txid, another platform's row), among the rows the
+            // observer-backed rules above left free.
+            outright.extend(window.held.iter().cloned());
+            taken.extend(window.held.iter().cloned());
+            let mut recorded = counterpart::link(
+                context,
+                snapshot,
+                &native::dismissed(snapshot)?,
+                &mut auto,
+                &outright,
+                &taken,
+            )?;
+            auto.append(&mut recorded.pairs);
+            exchange_ids.extend(
+                recorded
+                    .proofs
+                    .keys()
+                    .flat_map(|(a, b)| [a.clone(), b.clone()]),
+            );
+            exchange_proofs.append(&mut recorded.proofs);
+            window.quarantines.append(&mut recorded.quarantines);
+            window.held.append(&mut recorded.held);
         }
         window.held.extend(lightning.held);
         window.quarantines.append(&mut lightning.quarantines);

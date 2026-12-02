@@ -2268,15 +2268,56 @@ See [tax countries](docs/reference/tax-countries.md) and
   `crates/ai/skill_references/journal-processing.md` with a reviewed
   re-record of the sessions that pin it; let the desktop's ambiguity card
   offer the named candidates directly instead of the generic matching tools;
-  split payouts without a txid (one withdrawal to several wallets) stay a
-  presumed disposal. From the PR #883 review: prove one ambiguous book
+  a deposit funded by sends from several owned wallets in one transaction
+  stays unmatched, and the exact-txid rule ignores `_kassiber_fee_included`
+  (such a row keeps its hold). From the PR #883 review: prove one ambiguous book
   across CLI, daemon, desktop and AI projections, and carry the candidate
   ids into the quarantine's normalized `evidence`, not only `detail`
-  (R1-STD-04); derive the store's `exchange-amount-time-v1` platform and
-  movement kind lists from custody's instead of repeating them in SQL
-  (R1-STD-05); Kraken's importer
+  (R1-STD-04); Kraken's importer
   drops the funding method, so its rows without a txid cannot be told from
   Lightning fundings (store the method to refuse those).
+  From the PR #891 review (exchange link hardening): generate the store's
+  SQL platform and movement kind lists from custody's registry instead of
+  pinning the written-out copy with a drift test (R1-STD-03); describe the
+  shared registry, the named-address veto and the day window in the AI
+  reference with a reviewed re-record, and prove one book across CLI,
+  daemon, desktop and AI projections (R1-STD-04); give the receipt/deposit
+  match a named type instead of `(outputs, spent scripts)` (R1-STD-05); the
+  replay projection keeps River's columns only in their usual spellings
+  (`Method`, `Destination`/`destination`, `Source`; lowercase `method` is a
+  computed matcher key and lowercase `source` a swap provider), so another spelling makes a bundle
+  unfaithful and export refuses it.
+  From the PR #893 review: describe fee-inclusive and split withdrawals
+  without a txid (the lower of 1 % and 100,000 sat; dismissing one split
+  leg removes the candidate) in the AI reference with a reviewed re-record
+  (R1-STD-03); prove a linked fee-inclusive withdrawal and an ambiguous
+  split across CLI, daemon, desktop and AI projections (R1-STD-04); name
+  the (row, observation) receipt pair instead of a tuple (R1-STD-05); verify
+  the Binance statement importer's `_kassiber_fee_included` rows end to end
+  once that branch lands (R1-SPEC-04); a third wallet's zero-value row
+  carrying the split payout's graph holds every receipt of it as
+  `canonical_event_leg_invalid` (quantity stage, report-blocking) before
+  any link forms, while the withdrawal books a presumed disposal beside
+  them: hold the withdrawal too, or let such a placeholder not invalidate
+  the event (R1-SPEC-03).
+
+- [ ] Follow-ups to [recorded counterparts](docs/reference/custody-resolution.md#recorded-counterparts)
+  (2026-12-01): a well-formed address only one side names cannot veto a
+  file receipt (no outputs to hold it to); Wasabi stores a send's balance
+  change with zero fee, so a fee-bearing send is never the exact
+  counterpart of the platform's credit (recover the fee first); a file row
+  duplicating an observed receipt's txid still keeps the exact-txid rule
+  from forming its row match (pre-existing: `recorded::detect` needs one
+  row per side).
+
+- [ ] [Platform bindings](docs/reference/custody-resolution.md#platform-bindings)
+  (2026-12-02): the binding is set with `wallets update` and the daemon's
+  `ui.wallets.update` only. The root rule puts new book functionality in
+  the AI tool surface behind the plan/consent gates, but AI tools never
+  touch wallet configuration (`desktop_boundaries.rs`
+  `asset_scope_toggle_stays_out_of_ai_tools`); the owner decides whether a
+  consent-gated binding operation joins the assistant's plans. The desktop
+  wallet settings have no binding field yet (en+de when added).
 
 - [ ] Follow-ups to [exchange Lightning payments](docs/reference/custody-resolution.md#exchange-lightning-payments)
   (payment-hash links, 2026-12-01): describe `exchange_lightning_hash` and
