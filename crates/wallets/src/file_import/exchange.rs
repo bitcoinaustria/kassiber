@@ -179,7 +179,9 @@ fn kind_and_platform(
     conn: &Connection,
     wallet: &crate::Wallet,
 ) -> Result<(String, Option<&'static str>), AppError> {
-    use kassiber_custody::interpretation::platforms::{canonical_binding, BINDABLE, BINDING, KINDS};
+    use kassiber_custody::interpretation::platforms::{
+        canonical_binding, BINDABLE, BINDING, KINDS,
+    };
     let (actual, config): (String, Option<String>) = conn
         .query_row(
             "SELECT kind, config_json FROM wallets WHERE id=?",
@@ -209,7 +211,14 @@ pub(super) fn require_kind(
     if actual == kind {
         return Ok(());
     }
-    Err(refusal(wallet, provider, kind, &actual, platform, "of another kind"))
+    Err(refusal(
+        wallet,
+        provider,
+        kind,
+        &actual,
+        platform,
+        "of another kind",
+    ))
 }
 
 /// A platform file import's check: a wallet of the provider's kind, or of
@@ -224,16 +233,14 @@ pub(super) fn require_platform(
 ) -> Result<(), AppError> {
     let (actual, platform) = kind_and_platform(conn, wallet)?;
     match platform {
-        Some(platform) if platform != kind => {
-            Err(refusal(
-                wallet,
-                provider,
-                kind,
-                &actual,
-                Some(platform),
-                "of another platform",
-            ))
-        }
+        Some(platform) if platform != kind => Err(refusal(
+            wallet,
+            provider,
+            kind,
+            &actual,
+            Some(platform),
+            "of another platform",
+        )),
         _ => Ok(()),
     }
 }
@@ -248,7 +255,10 @@ fn refusal(
 ) -> AppError {
     let held = match platform {
         Some(platform) if platform != actual => {
-            format!("'{}' is a {actual} wallet bound to {platform}", wallet.label)
+            format!(
+                "'{}' is a {actual} wallet bound to {platform}",
+                wallet.label
+            )
         }
         _ => format!("'{}' is a {actual} wallet", wallet.label),
     };
