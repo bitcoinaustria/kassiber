@@ -47,7 +47,8 @@ URL's own path, `/v2` and the query; re-signed on every retry):
    `protocol_error`. A repeated transaction must be identical.
 2. `/v2/balance?symbol=BTC`: the envelope's `reported_balance`, scope
    `spot_available_plus_in_order` (`available` + `inOrder`, each whole msat
-   by its own digits). Staking and other products are not in it.
+   by its own digits). Staking and other products are not in it. The sync
+   stores it as an `api` [balance checkpoint](balance-checkpoints.md#exchange-syncs).
 3. Only in the user's own sync (never the desktop's asset preview or key
    check), only when the mapped history has a BTC deposit (withdrawal), and
    only after every refusal: `/v2/depositHistory` (`/v2/withdrawalHistory`)
