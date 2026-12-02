@@ -27,6 +27,7 @@ use crate::{
     codec::{text, truth},
     fields::Row,
     graph,
+    python_text::PythonText,
     snapshot::{Record, Snapshot},
 };
 use serde_json::{json, Value};
@@ -44,12 +45,17 @@ enum Side {
     File,
 }
 
+/// Tax-tool migration wallet kinds: one export mixes every account the user
+/// had, so a row there is no record of an own wallet's movement.
+const MIGRATION: [&str; 2] = ["blockpit", "cointracking"];
+
 /// What kind of recorded side the row is, or `None` when it can be none:
 /// a BTC movement on Bitcoin of positive principal without observer
 /// authority, the owner deciding nothing about it, and either a platform
 /// row its typed data does not mark off chain (a deposit without a fee of
 /// its own) or a file-imported row of another wallet that names a valid
-/// txid and never had observer provenance. A Bark row has its own rule.
+/// txid and never had observer provenance. A Bark row has its own rule; a
+/// migration wallet's row is never a file record.
 fn side<R: Row + ?Sized>(row: &R, observation: &Value) -> Option<Side> {
     if truth(&observation["authoritative_chain_observation"])
         || !amount_time::bitcoin(observation)
@@ -76,9 +82,34 @@ fn side<R: Row + ?Sized>(row: &R, observation: &Value) -> Option<Side> {
             && named != destination::Named::Contradiction)
             .then_some(Side::Platform);
     }
+    let kind = text(row.at("wallet_kind")).py_strip().py_lower();
     (observation["observation_authority_reason"] == "provenance_missing"
-        && amount_time::chain_event(observation))
+        && amount_time::chain_event(observation)
+        && !MIGRATION.contains(&kind.as_str()))
     .then_some(Side::File)
+}
+
+/// Whether the addresses the two sides name agree. A recorded side has no
+/// outputs to hold an address to, so the rows' own words decide: two
+/// addresses that differ never agree, and two platform rows of one batch
+/// transaction (`batch`) link only when both name the same address, since
+/// an exchange batch pays many customers the same txid.
+fn addresses_agree<R: Row + ?Sized>(
+    out: &R,
+    incoming: &R,
+    network: &str,
+    batch: bool,
+    platforms: bool,
+) -> bool {
+    use destination::Named;
+    match (
+        destination::named(out, network, true),
+        destination::named(incoming, network, false),
+    ) {
+        (Named::Contradiction, _) | (_, Named::Contradiction) => false,
+        (Named::Script(paid), Named::Script(credited)) => paid == credited,
+        _ => !(batch && platforms),
+    }
 }
 
 /// A platform row naming no txid at all: the side the amount-and-time
@@ -110,7 +141,10 @@ pub(super) fn shape(pair: &Value, source: &Value, target: &Value) -> bool {
     let window = ((from == Side::Platform && txidless(out))
         || (to == Side::Platform && txidless(incoming)))
         && amount_time::paired(source, target, day(out, incoming));
+    let network = source["event_key"]["network"].as_str().unwrap_or_default();
+    let both = from == Side::Platform && to == Side::Platform;
     (from == Side::Platform || to == Side::Platform)
+        && addresses_agree(out, incoming, network, same_event, both)
         && source["direction"] == "outbound"
         && target["direction"] == "inbound"
         && source["wallet_id"] != target["wallet_id"]
@@ -123,24 +157,23 @@ pub(super) fn pair_id(out_id: &str, in_id: &str) -> String {
     format!("exchange-recorded:{out_id}:{in_id}")
 }
 
-/// Whether any row is a platform row.
-pub(super) fn applies(snapshot: &Snapshot) -> bool {
-    amount_time::applies(snapshot)
-}
-
 /// Recorded moves, and the holds of platform rows with several recorded
 /// candidates.
 pub(super) type Linked = amount_time::Linked;
 
 /// Link recorded counterparts: promote the same-txid row matches of two
-/// recorded rows, hold same-txid groups of more than two, then pair platform
-/// rows naming no txid by amount and time among the rows still free.
-/// `taken` names every row an earlier rule pairs, holds, or a review covers.
+/// recorded rows, hold same-txid groups whose candidates conserve the
+/// platform row's principal more than once, then pair platform rows naming
+/// no txid by amount and time among the rows still free. `reserved` names
+/// the rows other rules own outright (loan legs, channel and Samourai rows,
+/// amount-and-time holds); `taken` names those and every row an earlier
+/// rule pairs.
 pub(super) fn link(
     context: &Context,
     snapshot: &Snapshot,
     dismissed: &BTreeSet<(String, String)>,
     auto: &mut [Value],
+    reserved: &Ids,
     taken: &Ids,
 ) -> Result<Linked, String> {
     let mut linked = Linked::default();
@@ -158,6 +191,8 @@ pub(super) fn link(
             continue;
         };
         if source_name(pair) != "row_matched"
+            || reserved.contains(&out_id)
+            || reserved.contains(&in_id)
             || context.excluded.contains(&out_id)
             || context.excluded.contains(&in_id)
             || dismissed.contains(&(out_id.clone(), in_id.clone()))
@@ -180,8 +215,11 @@ pub(super) fn link(
         let observation = context.observations.get(&id)?;
         Some((id.clone(), side(row, observation)?))
     };
-    // Same txid, more than one row on a side (two file rows of different
-    // wallets, a payout split across two): held, never guessed.
+    // Same txid, more than one row on a side: a platform row whose receipts
+    // together conserve its principal (a split), or with two receipts of
+    // all of it, is held, never guessed. A group
+    // whose rows add up to no candidate, or whose pairings the owner
+    // dismissed, stays as before.
     let mut groups: Vec<(_, Vec<&Record>)> = Vec::new();
     let mut grouped = crate::fxhash::HashMap::default();
     for row in rows {
@@ -190,6 +228,8 @@ pub(super) fn link(
         }
     }
     let mut singles = BTreeSet::new();
+    let mut ambiguous: BTreeMap<String, (&Record, BTreeSet<String>)> = BTreeMap::new();
+    let mut dependent: BTreeMap<String, (&Record, BTreeSet<String>)> = BTreeMap::new();
     for (_, group) in &groups {
         if group.len() == 1 {
             singles.insert(anchor(group[0]));
@@ -202,32 +242,75 @@ pub(super) fn link(
         let Some(members) = members else {
             continue;
         };
-        let directions: BTreeSet<&str> = members
-            .iter()
-            .filter_map(|(id, _)| context.observations[id]["direction"].as_str())
-            .collect();
-        if directions.len() != 2
-            || !members.iter().any(|(_, side)| *side == Side::Platform)
-            || members.iter().any(|(id, _)| !free(id, &taken))
-        {
+        if members.iter().any(|(id, _)| !free(id, &taken)) {
             continue;
         }
-        let platform: Vec<&str> = members
-            .iter()
-            .filter(|(_, side)| *side == Side::Platform)
-            .map(|(id, _)| id.as_str())
-            .collect();
-        for ((id, side), row) in members.iter().zip(group) {
-            let others: Vec<&str> = members
-                .iter()
-                .map(|(other, _)| other.as_str())
-                .filter(|other| other != id)
+        let obs = |id: &str| &context.observations[id];
+        for (p, (platform, side)) in members.iter().enumerate() {
+            if *side != Side::Platform {
+                continue;
+            }
+            let withdrawal = obs(platform)["direction"] == "outbound";
+            let others: Vec<usize> = (0..members.len())
+                .filter(|o| {
+                    let other = &members[*o].0;
+                    let pair = if withdrawal {
+                        (platform.clone(), other.clone())
+                    } else {
+                        (other.clone(), platform.clone())
+                    };
+                    obs(other)["direction"] != obs(platform)["direction"]
+                        && obs(other)["wallet_id"] != obs(platform)["wallet_id"]
+                        && !dismissed.contains(&pair)
+                })
                 .collect();
-            linked
-                .quarantines
-                .push(hold(context, row, id, *side, &others, &platform)?);
-            linked.held.insert(id.clone());
+            let whole = principal(&**obs(platform));
+            let exact = others
+                .iter()
+                .filter(|o| principal(&**obs(&members[**o].0)) == whole)
+                .count();
+            let split = others.len() > 1
+                && others
+                    .iter()
+                    .map(|o| principal(&**obs(&members[*o].0)))
+                    .sum::<i128>()
+                    == whole;
+            // One payout split across the receipts is a candidate this rule
+            // never books (a file split proves no outputs); two exact
+            // receipts are two candidates. Either way the owner picks.
+            if !split && exact < 2 {
+                continue;
+            }
+            ambiguous
+                .entry(platform.clone())
+                .or_insert_with(|| (group[p], BTreeSet::new()))
+                .1
+                .extend(others.iter().map(|o| members[*o].0.clone()));
+            for o in others {
+                dependent
+                    .entry(members[o].0.clone())
+                    .or_insert_with(|| (group[o], BTreeSet::new()))
+                    .1
+                    .insert(platform.clone());
+            }
         }
+    }
+    for (id, (row, candidates)) in &ambiguous {
+        let candidates: Vec<&str> = candidates.iter().map(String::as_str).collect();
+        linked
+            .quarantines
+            .push(hold(context, row, id, Side::Platform, &candidates, &[])?);
+        linked.held.insert(id.clone());
+    }
+    for (id, (row, platforms)) in &dependent {
+        if ambiguous.contains_key(id) {
+            continue;
+        }
+        let platforms: Vec<&str> = platforms.iter().map(String::as_str).collect();
+        linked
+            .quarantines
+            .push(hold(context, row, id, Side::File, &[], &platforms)?);
+        linked.held.insert(id.clone());
     }
     taken.extend(linked.held.iter().cloned());
     taken.extend(auto.iter().flat_map(super::holds::anchors));
@@ -368,6 +451,13 @@ fn window(
             );
             if dismissed.contains(&(out.id.clone(), incoming.id.clone()))
                 || !amount_time::paired(source, target, day(out.row, incoming.row))
+                || !addresses_agree(
+                    out.row,
+                    incoming.row,
+                    source["event_key"]["network"].as_str().unwrap_or_default(),
+                    false,
+                    other.side == Side::Platform,
+                )
             {
                 continue;
             }
@@ -412,17 +502,18 @@ fn window(
             "pair_id": pair_id(&out.id, &incoming.id),
         }));
     }
+    let platform_ids: BTreeSet<&str> = nodes
+        .iter()
+        .filter(|node| node.side == Side::Platform)
+        .map(|node| node.id.as_str())
+        .collect();
     for (n, ids) in &candidates {
         let node = &nodes[*n];
         let ids: Vec<&str> = ids.iter().copied().collect();
         let platform: Vec<&str> = ids
             .iter()
             .copied()
-            .filter(|id| {
-                nodes
-                    .iter()
-                    .any(|other| other.id == *id && other.side == Side::Platform)
-            })
+            .filter(|id| platform_ids.contains(id))
             .collect();
         let side = if node.open { Side::Platform } else { node.side };
         linked

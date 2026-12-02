@@ -270,6 +270,8 @@ struct Outcome {
     moves: Vec<(String, String, i64, i64)>,
     /// (reason, transaction) of each hold.
     holds: Vec<(String, String)>,
+    /// (out transaction, in transaction) of each recorded-counterpart move.
+    recorded: Vec<(String, String)>,
 }
 
 fn run(mut book: Value) -> Outcome {
@@ -306,7 +308,24 @@ fn run(mut book: Value) -> Outcome {
         .map(|q| (text(&q["reason"]), text(&q["transaction_id"])))
         .collect();
     holds.sort();
-    Outcome { moves, holds }
+    let mut recorded: Vec<_> = projection["intra_pairs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["source"] == "exchange_recorded_counterpart")
+        .map(|p| {
+            (
+                text(&p["out"]["journal_transaction_id"]),
+                text(&p["in"]["journal_transaction_id"]),
+            )
+        })
+        .collect();
+    recorded.sort();
+    Outcome {
+        moves,
+        holds,
+        recorded,
+    }
 }
 
 /// "Undo pairing": the desktop's longest dismissal of one automatic move.
@@ -805,4 +824,158 @@ fn a_float_value_that_is_not_the_exact_integer_keeps_the_hold() {
     let outcome = run(book);
     assert_eq!(outcome.moves, vec![]);
     assert_eq!(outcome.holds, conflict(PLATFORM));
+}
+
+// Recorded counterparts (docs/reference/custody-resolution.md#recorded-counterparts):
+// a receipt imported from a file names the txid but has no observer.
+
+const ADDRESS_A: &str = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
+const ADDRESS_B: &str = "bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3";
+
+/// Row `id` becomes a file-imported record: no observer provenance, the
+/// file's own row, in a wallet of `kind`.
+fn file_record(book: &mut Value, id: &str, kind: &str, raw: Value) {
+    let wallet_id = row(book, id)["wallet_id"].clone();
+    for w in book["wallets"].as_array_mut().unwrap() {
+        if w["id"] == wallet_id {
+            w["kind"] = json!(kind);
+        }
+    }
+    for r in book["transactions"].as_array_mut().unwrap() {
+        if r["wallet_id"] == wallet_id {
+            r["wallet_kind"] = json!(kind);
+        }
+    }
+    let r = row(book, id);
+    for key in [
+        "observation_authority_version",
+        "observation_graph_hash",
+        "observation_quantity_hash",
+        "observation_fee_attribution",
+        "observation_application_revision",
+        "observation_observed_at",
+        "observation_observer_kinds_json",
+    ] {
+        r[key] = Value::Null;
+    }
+    r["kind"] = json!("deposit");
+    r["raw_json"] = json!(raw.to_string());
+}
+
+/// The Strike withdrawal of 600,000 sat naming `TXID`, and Cold's file
+/// receipt of all of it (`raw`, in a `kind` wallet).
+fn recorded_book(kind: &str, raw: Value) -> Value {
+    let mut book = base();
+    platform(&mut book, "strike", 600_000_000);
+    single_receipt(&mut book);
+    file_record(&mut book, "receipt-Cold", kind, raw);
+    book
+}
+
+#[test]
+fn recorded_file_receipt_naming_the_withdrawal_s_txid_moves() {
+    let outcome = run(recorded_book("ledgerlive", json!({"Operation Type": "IN"})));
+    assert_eq!(
+        outcome.recorded,
+        vec![(PLATFORM.into(), "receipt-Cold".into())]
+    );
+    assert_eq!(outcome.moves, vec![]);
+    assert_eq!(outcome.holds, vec![]);
+}
+
+/// An exchange batch pays many customers in one transaction: a receipt
+/// naming another address than the withdrawal paid is not its counterpart.
+#[test]
+fn recorded_receipt_naming_another_address_stays_apart() {
+    for (credited, moves) in [(ADDRESS_B, false), (ADDRESS_A, true)] {
+        let mut book = recorded_book("ledgerlive", json!({"_kassiber_address": credited}));
+        let r = row(&mut book, PLATFORM);
+        let mut raw: Value = serde_json::from_str(r["raw_json"].as_str().unwrap()).unwrap();
+        raw["Destination"] = json!(ADDRESS_A);
+        r["raw_json"] = json!(raw.to_string());
+        let outcome = run(book);
+        assert_eq!(outcome.recorded.len(), usize::from(moves), "{credited}");
+    }
+}
+
+/// Two exchange accounts on one batch txid link only when both name the
+/// same address.
+#[test]
+fn recorded_exchange_accounts_on_one_txid_need_one_address() {
+    for (credited, moves) in [
+        (None, false),
+        (Some(ADDRESS_B), false),
+        (Some(ADDRESS_A), true),
+    ] {
+        let raw = match credited {
+            Some(address) => json!({"_kassiber_address": address}),
+            None => json!({}),
+        };
+        let mut book = recorded_book("bitstamp", raw);
+        let r = row(&mut book, PLATFORM);
+        let mut raw: Value = serde_json::from_str(r["raw_json"].as_str().unwrap()).unwrap();
+        raw["Destination"] = json!(ADDRESS_A);
+        r["raw_json"] = json!(raw.to_string());
+        let outcome = run(book);
+        assert_eq!(outcome.recorded.len(), usize::from(moves), "{credited:?}");
+    }
+}
+
+/// A migration wallet's row is never a file record of an own wallet.
+#[test]
+fn recorded_migration_row_is_no_counterpart() {
+    for kind in ["cointracking", "blockpit"] {
+        let outcome = run(recorded_book(kind, json!({})));
+        assert_eq!(outcome.recorded, vec![], "{kind}");
+    }
+}
+
+/// A withdrawal the owner marked as a loan leg is the loan's.
+#[test]
+fn recorded_loan_leg_is_no_counterpart() {
+    let mut book = recorded_book("ledgerlive", json!({}));
+    book["loan_legs"] = json!([{"transaction_id": PLATFORM, "role": "collateral_lock"}]);
+    let outcome = run(book);
+    assert_eq!(outcome.recorded, vec![]);
+}
+
+/// Two file receipts of one txid hold the withdrawal only when they add up
+/// to it; a dismissal of both pairings releases it.
+#[test]
+fn recorded_split_receipts_hold_only_when_they_add_up() {
+    let ambiguous = |outcome: &Outcome| {
+        outcome
+            .holds
+            .iter()
+            .filter(|(reason, _)| reason == "exchange_transfer_ambiguous")
+            .count()
+    };
+    let split = |savings: i64| {
+        let mut book = base();
+        platform(&mut book, "strike", 600_000_000);
+        row(&mut book, "receipt-Savings")["amount"] = json!(savings);
+        file_record(&mut book, "receipt-Cold", "ledgerlive", json!({}));
+        file_record(&mut book, "receipt-Savings", "ledgerlive", json!({}));
+        book
+    };
+    let outcome = run(split(300_000_000));
+    assert_eq!(ambiguous(&outcome), 1, "{:?}", outcome.holds);
+    assert!(outcome
+        .holds
+        .contains(&("exchange_transfer_ambiguous".into(), PLATFORM.into())));
+    assert_eq!(ambiguous(&run(split(200_000_000))), 0);
+    let mut book = split(300_000_000);
+    let workspace = row(&mut book, PLATFORM)["workspace_id"].clone();
+    let dismissal = |receipt: &str| {
+        json!({"created_at": "2026-11-05T00:00:00Z", "expires_at": "2036-11-03T00:00:00Z",
+               "id": format!("undo-{receipt}"), "in_transaction_id": receipt,
+               "out_transaction_id": PLATFORM, "profile_id": "x", "workspace_id": workspace,
+               "reason": "user dismissed from review queue"})
+    };
+    let mut dismissals = vec![dismissal("receipt-Cold"), dismissal("receipt-Savings")];
+    for d in &mut dismissals {
+        d["profile_id"] = book["profile"]["id"].clone();
+    }
+    book["pair_dismissals"] = json!(dismissals);
+    assert_eq!(ambiguous(&run(book)), 0);
 }

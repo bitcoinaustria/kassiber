@@ -2302,13 +2302,13 @@ See [tax countries](docs/reference/tax-countries.md) and
   the event (R1-SPEC-03).
 
 - [ ] Follow-ups to [recorded counterparts](docs/reference/custody-resolution.md#recorded-counterparts)
-  (2026-12-01): describe `exchange_recorded_counterpart` in the AI reference
-  `crates/ai/skill_references/journal-processing.md` with the same reviewed
-  re-record; a recorded counterpart has no outputs, so a well-formed address
-  the platform row names cannot veto it (compare it with an address the
-  file row itself names, where an importer keeps one); Wasabi stores a
-  send's balance change with zero fee, so a fee-bearing send is never the
-  exact counterpart of the platform's credit (recover the fee first).
+  (2026-12-01): a well-formed address only one side names cannot veto a
+  file receipt (no outputs to hold it to); Wasabi stores a send's balance
+  change with zero fee, so a fee-bearing send is never the exact
+  counterpart of the platform's credit (recover the fee first); a file row
+  duplicating an observed receipt's txid still keeps the exact-txid rule
+  from forming its row match (pre-existing: `recorded::detect` needs one
+  row per side).
 
 - [ ] Confirm the [Bisq](docs/exchanges/bisq.md) formats against a real
   Portfolio > History and Funds > Transactions export, then add Bisq Easy

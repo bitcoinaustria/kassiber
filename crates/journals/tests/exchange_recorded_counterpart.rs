@@ -9,6 +9,8 @@
 mod book;
 
 use book::*;
+use kassiber_envelope::s;
+use kassiber_pyjson::Value as Py;
 use kassiber_store::rusqlite::{params, Connection};
 use serde_json::json;
 
@@ -111,6 +113,17 @@ fn file_row(
         kind,
         &json!({"Operation Type": "IN", "Operation Hash": txid}).to_string(),
     );
+}
+
+/// Marks row `id` as naming `address` (the importers' shared
+/// `_kassiber_address`): where a withdrawal paid, or where a receipt or
+/// deposit was credited.
+fn names(conn: &Connection, id: &str, address: &str) {
+    conn.execute(
+        "UPDATE transactions SET raw_json = json_set(raw_json, '$._kassiber_address', ?) WHERE id = ?",
+        params![address, id],
+    )
+    .unwrap();
 }
 
 fn held(conn: &Connection) -> Vec<(String, String, i64)> {
@@ -405,6 +418,258 @@ fn two_file_candidates_hold_the_withdrawal() {
     );
 }
 
+/// A same-txid group holds only while its receipts conserve the
+/// withdrawal's principal (here together), and dismissing the pairings
+/// releases it: the rows then book on their own.
+#[test]
+fn a_shared_txid_holds_only_conserving_candidates_until_dismissed() {
+    let group = |second: i64| {
+        let conn = book();
+        platform(
+            &conn,
+            "kw",
+            "w-k",
+            Some(TXID_A),
+            WITHDRAWN,
+            "outbound",
+            BTC / 2,
+            FEE,
+        );
+        file_row(&conn, "fa", "w-f", Some(TXID_A), LATER, "inbound", BTC / 4);
+        file_row(&conn, "ga", "w-g", Some(TXID_A), LATER, "inbound", second);
+        conn
+    };
+    // 0.25 + 0.2 BTC is no candidate for 0.5 BTC: this rule holds nothing,
+    // and the rows keep the recorded fan-out's own hold.
+    let conn = group(BTC / 5);
+    run_journals(&conn);
+    assert_eq!(
+        held(&conn),
+        vec![
+            h("fa", "owned_fanout_unresolved"),
+            h("ga", "owned_fanout_unresolved"),
+            h("kw", "owned_fanout_unresolved"),
+        ]
+    );
+
+    let conn = group(BTC / 4);
+    for (n, receipt) in ["fa", "ga"].iter().enumerate() {
+        conn.execute(
+            "INSERT INTO transaction_pair_dismissals(id,workspace_id,profile_id,out_transaction_id,in_transaction_id,reason,created_at,expires_at)
+             VALUES(?,'w','p','kw',?,'user dismissed from review queue','2026-11-30T12:00:00Z','2036-11-28T12:00:00Z')",
+            params![format!("d{n}"), receipt],
+        )
+        .unwrap();
+    }
+    run_journals(&conn);
+    assert!(held(&conn).is_empty(), "{:?}", held(&conn));
+    assert!(decisions(&conn).is_empty());
+}
+
+/// R1-SPEC-01: an exchange batch pays many customers in one transaction.
+/// A withdrawal to someone else's address and a credit to another address
+/// of the owner's (a file receipt, or a second exchange account) naming the
+/// same batch txid are no transfer: the withdrawal stays a disposal. The
+/// same named address links.
+#[test]
+fn a_batch_txid_links_only_rows_naming_the_same_address() {
+    for (receipt, wallet, file) in [("fa", "w-f", true), ("xd", "w-x", false)] {
+        for (credited, linked) in [(ADDRESS_B, false), (ADDRESS_A, true)] {
+            let conn = book();
+            platform(
+                &conn,
+                "kw",
+                "w-k",
+                Some(TXID_A),
+                WITHDRAWN,
+                "outbound",
+                BTC / 2,
+                FEE,
+            );
+            names(&conn, "kw", ADDRESS_A);
+            if file {
+                file_row(
+                    &conn,
+                    receipt,
+                    wallet,
+                    Some(TXID_A),
+                    LATER,
+                    "inbound",
+                    BTC / 2,
+                );
+            } else {
+                platform(
+                    &conn,
+                    receipt,
+                    wallet,
+                    Some(TXID_A),
+                    LATER,
+                    "inbound",
+                    BTC / 2,
+                    0,
+                );
+            }
+            names(&conn, receipt, credited);
+            run_journals(&conn);
+            let expected = if linked {
+                vec![e("kw", receipt, 0)]
+            } else {
+                vec![]
+            };
+            assert_eq!(decisions(&conn), expected, "{receipt} {credited}");
+            assert_eq!(
+                entries(&conn).contains(&e("disposal", "kw", BTC / 2 + FEE)),
+                !linked,
+                "{receipt} {credited}"
+            );
+        }
+    }
+    // Two exchange accounts on one txid, neither naming an address: no
+    // link, since the batch may have paid anyone.
+    let conn = book();
+    platform(
+        &conn,
+        "kw",
+        "w-k",
+        Some(TXID_A),
+        WITHDRAWN,
+        "outbound",
+        BTC / 2,
+        FEE,
+    );
+    platform(
+        &conn,
+        "xd",
+        "w-x",
+        Some(TXID_A),
+        LATER,
+        "inbound",
+        BTC / 2,
+        0,
+    );
+    run_journals(&conn);
+    assert!(decisions(&conn).is_empty());
+}
+
+/// R1-SPEC-03: a CoinTracking or Blockpit migration row is never a file
+/// record of an own wallet, whatever txid it names.
+#[test]
+fn a_migration_row_is_never_a_recorded_counterpart() {
+    for kind in ["cointracking", "blockpit"] {
+        let conn = book();
+        insert_wallet(
+            &conn,
+            "w-m",
+            "Migration",
+            kind,
+            json!({"chain": "bitcoin", "network": "main"}),
+        );
+        platform(
+            &conn,
+            "xw",
+            "w-x",
+            None,
+            WITHDRAWN,
+            "outbound",
+            BTC / 2,
+            FEE,
+        );
+        file_row(&conn, "ma", "w-m", Some(TXID_A), LATER, "inbound", BTC / 2);
+        run_journals(&conn);
+        assert!(decisions(&conn).is_empty(), "{kind}");
+        assert!(entries(&conn).contains(&e("disposal", "xw", BTC / 2 + FEE)));
+    }
+}
+
+/// R1-SPEC-04: a withdrawal the owner marked as loan collateral is the
+/// loan's, never a recorded transfer.
+#[test]
+fn a_loan_leg_is_never_a_recorded_transfer() {
+    for txid in [Some(TXID_A), None] {
+        let conn = book();
+        platform(
+            &conn,
+            "kw",
+            "w-k",
+            txid,
+            WITHDRAWN,
+            "outbound",
+            BTC / 2,
+            FEE,
+        );
+        file_row(&conn, "fa", "w-f", Some(TXID_A), LATER, "inbound", BTC / 2);
+        conn.execute(
+            "INSERT INTO loan_legs(id,workspace_id,profile_id,transaction_id,role,created_at)
+             VALUES('l1','w','p','kw','collateral_lock','2026-11-30T12:00:00Z')",
+            [],
+        )
+        .unwrap();
+        run_journals(&conn);
+        assert!(decisions(&conn).is_empty(), "{txid:?}");
+    }
+}
+
+/// R1-SPEC-02: a withdrawal paid in one observed transaction to wallets A
+/// and B links to those receipts even when a file row names that
+/// transaction too; an unrelated file receipt of the whole amount stays
+/// apart.
+#[test]
+fn a_file_row_never_breaks_an_observed_split() {
+    let conn = book();
+    for (id, address) in [("w-a", ADDRESS_A), ("w-b", ADDRESS_B)] {
+        let chain = json!({"chain": "bitcoin", "network": "main", "addresses": [address]});
+        insert_wallet(&conn, id, id, "address", chain);
+    }
+    platform(
+        &conn,
+        "xw",
+        "w-x",
+        None,
+        WITHDRAWN,
+        "outbound",
+        3 * BTC / 4,
+        FEE,
+    );
+    let script = |a| kassiber_wallets::config::bitcoin_address_script(a).unwrap();
+    let raw = json!({
+        "txid": TXID_A,
+        "status": {"confirmed": true, "block_height": 840000},
+        "vin": [{"txid": TXID_B, "vout": 0,
+                 "prevout": {"scriptpubkey": INPUT_SCRIPT, "value": 90_000_000}}],
+        "vout": [
+            {"scriptpubkey": script(ADDRESS_A), "value": BTC / 2 / 1_000},
+            {"scriptpubkey": FOREIGN_SCRIPT, "value": 1_000_000},
+            {"scriptpubkey": script(ADDRESS_B), "value": BTC / 4 / 1_000},
+        ]
+    })
+    .to_string();
+    for (id, wallet, amount) in [("in-a", "w-a", BTC / 2), ("in-b", "w-b", BTC / 4)] {
+        insert_tx(
+            &conn, id, wallet, TXID_A, true, LATER, "inbound", amount, 0, "deposit", &raw,
+        );
+        stamp(&conn, id, wallet, TXID_A, amount, &raw);
+    }
+    file_row(&conn, "fa", "w-f", Some(TXID_A), LATER, "inbound", BTC / 2);
+    file_row(
+        &conn,
+        "gb",
+        "w-g",
+        Some(TXID_B),
+        LATER,
+        "inbound",
+        3 * BTC / 4,
+    );
+    run_journals(&conn);
+    assert!(decisions(&conn).is_empty(), "{:?}", decisions(&conn));
+    let observed = rows(
+        &conn,
+        "SELECT source_transaction_id, target_transaction_id, 0 FROM journal_custody_decisions
+         WHERE reason = 'exchange_amount_time_unique' ORDER BY 2",
+    );
+    assert_eq!(observed, vec![e("xw", "in-a", 0), e("xw", "in-b", 0)]);
+    assert!(entries(&conn).contains(&e("acquisition", "gb", 3 * BTC / 4)));
+}
+
 /// An observed receipt the amount-and-time rule links wins: the equal file
 /// receipt in another wallet neither displaces it nor is linked.
 #[test]
@@ -462,8 +727,8 @@ fn an_observed_counterpart_is_never_displaced() {
 }
 
 /// C4: a Kraken withdrawal and a Bitstamp deposit of the same principal
-/// book one transfer, by the txid both name or, naming none, by amount and
-/// time.
+/// book one transfer, by the txid and address both name or, naming no txid,
+/// by amount and time.
 #[test]
 fn two_exchange_accounts_link_by_txid_or_amount_and_time() {
     for txid in [Some(TXID_A), None] {
@@ -479,6 +744,9 @@ fn two_exchange_accounts_link_by_txid_or_amount_and_time() {
             FEE,
         );
         platform(&conn, "xd", "w-x", txid, LATER, "inbound", BTC / 2, 0);
+        // On one txid, both name the address the deposit credited.
+        names(&conn, "kw", ADDRESS_A);
+        names(&conn, "xd", ADDRESS_A);
         run_journals(&conn);
         assert!(held(&conn).is_empty(), "{:?}", held(&conn));
         assert_eq!(decisions(&conn), vec![e("kw", "xd", 0)], "{txid:?}");
@@ -611,4 +879,55 @@ fn a_dismissal_undoes_the_recorded_move() {
     assert!(decisions(&conn).is_empty());
     assert!(held(&conn).is_empty(), "{:?}", held(&conn));
     assert!(entries(&conn).contains(&e("disposal", "xw", BTC / 2 + FEE)));
+}
+
+/// R1-STD-03: a processed book written before recorded counterparts (a
+/// disposal for the withdrawal, journals current) reopens stale through
+/// `exchange-recorded-counterpart-v1`, rebuilds with the recorded move, and
+/// stays current on the next open.
+#[test]
+fn upgrade_invalidates_a_processed_book_with_a_file_receipt_until_rebuilt() {
+    let open = |path: &std::path::Path| {
+        kassiber_store::Book::open_migrating(path, kassiber_store::OpenOptions::default(), true)
+            .unwrap()
+    };
+    let root = Scratch::new("recorded-counterpart-upgrade");
+    {
+        let book = kassiber_store::Book::create(root.path(), None).unwrap();
+        let conn = book.connection();
+        seed_scope(conn);
+        let chain = json!({"chain": "bitcoin", "network": "main"});
+        insert_wallet(conn, "w-x", "Bitstamp", "bitstamp", chain.clone());
+        insert_wallet(conn, "w-f", "Ledger F", "ledgerlive", chain);
+        platform(conn, "xw", "w-x", None, WITHDRAWN, "outbound", BTC / 2, FEE);
+        file_row(conn, "fa", "w-f", Some(TXID_A), LATER, "inbound", BTC / 2);
+        conn.execute(
+            "INSERT INTO journal_entries(id,workspace_id,profile_id,wallet_id,transaction_id,entry_type,occurred_at,asset,quantity,created_at)
+             VALUES('old-sale','w','p','w-x','xw','disposal','2026-02-01T10:00:00Z','BTC',-50010000000,'2026-11-12T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE profiles SET last_processed_at='2026-11-12T00:00:00Z', last_processed_tx_count=2,
+             journal_input_version=1, last_processed_input_version=1,
+             journal_semantics_version=?1, required_journal_semantics_version=?1 WHERE id='p'",
+            [kassiber_store::semantics::JOURNAL_CALCULATION_SEMANTICS_VERSION],
+        )
+        .unwrap();
+        assert_eq!(readiness(conn).1, s("current"));
+    }
+    {
+        let book = open(root.path());
+        assert_eq!(
+            readiness(book.connection()),
+            (Py::Bool(false), s("not_processed"))
+        );
+        run_journals(book.connection());
+        assert_eq!(readiness(book.connection()), (Py::Bool(true), s("current")));
+        assert_eq!(decisions(book.connection()), vec![e("xw", "fa", 0)]);
+    }
+    assert_eq!(
+        readiness(open(root.path()).connection()),
+        (Py::Bool(true), s("current"))
+    );
 }

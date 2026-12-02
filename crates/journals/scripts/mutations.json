@@ -5847,12 +5847,12 @@
   {
     "id": "exchange-recorded-txid-group-hold",
     "file": "crates/custody/src/interpretation/counterpart.rs",
-    "find": "        if directions.len() != 2\n",
-    "replace": "        if true\n",
+    "find": "            if !split && exact < 2 {\n",
+    "replace": "            if true {\n",
     "expect_failing": [
       "two_file_candidates_hold_the_withdrawal"
     ],
-    "rule": "Two file rows naming one platform row's txid hold it."
+    "rule": "A same-txid group holds only when its receipts conserve the withdrawal: together, or two of them each."
   },
   {
     "id": "exchange-recorded-after-observers",
@@ -5873,5 +5873,75 @@
       "a_file_receipt_naming_its_txid_is_the_withdrawal_s_counterpart"
     ],
     "rule": "Only a revalidated recorded proof books the recorded move."
+  },
+  {
+    "id": "exchange-recorded-address-mismatch",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "        (Named::Script(paid), Named::Script(credited)) => paid == credited,\n",
+    "replace": "        (Named::Script(_), Named::Script(_)) => true,\n",
+    "expect_failing": [
+      "a_batch_txid_links_only_rows_naming_the_same_address"
+    ],
+    "rule": "Two named addresses that differ never make a recorded move."
+  },
+  {
+    "id": "exchange-recorded-batch-address",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "        _ => !(batch && platforms),\n",
+    "replace": "        _ => true,\n",
+    "expect_failing": [
+      "a_batch_txid_links_only_rows_naming_the_same_address"
+    ],
+    "rule": "Two exchange accounts on one batch txid link only when both name the same address."
+  },
+  {
+    "id": "exchange-recorded-migration",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "        && !MIGRATION.contains(&kind.as_str()))\n",
+    "replace": "        && true)\n",
+    "expect_failing": [
+      "a_migration_row_is_never_a_recorded_counterpart"
+    ],
+    "rule": "A CoinTracking or Blockpit row is never a file record of an own wallet."
+  },
+  {
+    "id": "exchange-recorded-reserved",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "            || reserved.contains(&out_id)\n",
+    "replace": "",
+    "expect_failing": [
+      "a_loan_leg_is_never_a_recorded_transfer"
+    ],
+    "rule": "A loan leg (or another reserved row) never becomes a recorded transfer."
+  },
+  {
+    "id": "exchange-recorded-dismissed-hold",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "                        && !dismissed.contains(&pair)\n",
+    "replace": "",
+    "expect_failing": [
+      "a_shared_txid_holds_only_conserving_candidates_until_dismissed"
+    ],
+    "rule": "Dismissed pairings no longer hold a same-txid group."
+  },
+  {
+    "id": "exchange-recorded-conserving-hold",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "                    .sum::<i128>()\n                    == whole;\n",
+    "replace": "                    .sum::<i128>()\n                    >= 0;\n",
+    "expect_failing": [
+      "a_shared_txid_holds_only_conserving_candidates_until_dismissed"
+    ],
+    "rule": "Receipts that do not add up to the withdrawal are no split candidate."
+  },
+  {
+    "id": "exchange-amount-time-file-record-scope",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "        if let Some(scope) = scope.filter(|_| !file_record) {\n",
+    "replace": "        if let Some(scope) = scope {\n",
+    "expect_failing": [
+      "a_file_row_never_breaks_an_observed_split"
+    ],
+    "rule": "A file record naming an observed split's txid never breaks the split."
   }
 ]
