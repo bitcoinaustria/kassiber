@@ -166,6 +166,17 @@ pub fn snapshot(conn: &Connection, sources: &dyn Sources) -> Result<Value> {
                     "allowedCostBasisPoolScopes",
                     Value::List(entry.pool_scopes.iter().map(|scope| s(*scope)).collect()),
                 ),
+                ("disposalOrder", profiles::disposal_order(p, entry)?),
+                (
+                    "allowedDisposalOrders",
+                    Value::List(
+                        entry
+                            .disposal_orders
+                            .iter()
+                            .map(|order| s(*order))
+                            .collect(),
+                    ),
+                ),
                 ("accounts", get(p, "account_count").unwrap().clone()),
                 ("wallets", get(p, "wallet_count").unwrap().clone()),
                 (

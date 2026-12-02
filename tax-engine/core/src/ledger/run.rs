@@ -674,7 +674,7 @@ fn engine_country(country: &Country) -> EngineResult<engine::Country> {
             tax_year_start: tax_year_start.clone(),
             timezone: timezone.clone(),
         },
-        Country::At {} => CountrySpec::At {},
+        Country::At { .. } => CountrySpec::At {},
         Country::Us {} => CountrySpec::Us {},
         Country::Rules(rules) => CountrySpec::Rules(rules.clone()),
     })

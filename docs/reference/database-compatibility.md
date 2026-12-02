@@ -669,3 +669,5 @@ JSON in a current and a legacy layout, and require the code, message, hint and
 details and every file beside the book byte for byte unchanged. The `store`
 mutation suite (`stored-values-*`) removes the rehearsal, never detects a
 pending layout, swallows the refusal, and blurs each shape and the message.
+
+The additive nullable `profiles.disposal_order` column leaves existing books on their country default. Austria defaults to Neu first. Changing the effective order invalidates journals through the profile input version.

@@ -61,6 +61,8 @@ pub struct Country {
     pub methods: &'static [&'static str],
     /// The method a new profile gets.
     pub default_method: &'static str,
+    /// Disposal orders offered for mixed holdings. The first is the default.
+    pub disposal_orders: &'static [&'static str],
     /// The cost-basis pool scopes a profile may choose, sorted.
     pub pool_scopes: &'static [&'static str],
     /// The scope a new profile gets.
@@ -573,14 +575,8 @@ const GENERIC: Country = Country {
     long_term: LongTerm::ProfileDays { default: 365 },
     methods: &["FIFO", "HIFO", "LIFO", "LOFO", "MOVING_AVERAGE"],
     default_method: "FIFO",
-    // The global pool only, until the reviewed regeneration of the two
-    // frozen fusion-builder vectors that pin a generic book's `wallet` as
-    // refused (`tests/fixtures/custody_fusion_builder.json`,
-    // `profile-cost_basis_pool_scope-0`, `ordering-pool-before-row`) is
-    // signed off. The engine and every check already compute and guard a
-    // generic per-wallet pool (`docs/reference/tax.md#book-settings`);
-    // adding `wallet` here is the switch.
-    pool_scopes: &["global"],
+    disposal_orders: &[],
+    pool_scopes: &["global", "wallet"],
     default_pool_scope: "global",
     locale: Locale::En,
     timezone: UTC,
@@ -617,6 +613,7 @@ const AUSTRIA: Country = Country {
         "MOVING_AVERAGE_AT",
     ],
     default_method: "MOVING_AVERAGE_AT",
+    disposal_orders: &["taxable_first", "tax_free_first"],
     pool_scopes: &["global"],
     default_pool_scope: "global",
     locale: Locale::DeAt,
@@ -655,6 +652,7 @@ const UNITED_STATES: Country = Country {
     // for books that end before 2025; global_then_wallet for a book that
     // spans the change, allocating the global pool to the wallets on
     // 2025-01-01 by Rev. Proc. 2024-28's global allocation.
+    disposal_orders: &[],
     pool_scopes: &["global", "global_then_wallet", "wallet"],
     default_pool_scope: "wallet",
     locale: Locale::En,
@@ -729,6 +727,7 @@ const GERMANY: Country = Country {
     methods: &["FIFO", "MOVING_AVERAGE_FIFO_PERIOD"],
     default_method: "FIFO",
     // Rn. 62: the order of use is per wallet.
+    disposal_orders: &[],
     pool_scopes: &["wallet"],
     default_pool_scope: "wallet",
     locale: Locale::DeDe,
@@ -829,6 +828,7 @@ const SWITZERLAND: Country = Country {
     // Gains are informational; the method has no tax effect.
     methods: &["FIFO", "MOVING_AVERAGE"],
     default_method: "FIFO",
+    disposal_orders: &[],
     pool_scopes: &["global"],
     default_pool_scope: "global",
     locale: Locale::DeCh,
@@ -920,6 +920,7 @@ const IRELAND: Country = Country {
     methods: &["FIFO"],
     default_method: "FIFO",
     // One pool per person across all wallets and exchanges.
+    disposal_orders: &[],
     pool_scopes: &["global"],
     default_pool_scope: "global",
     locale: Locale::En,
@@ -1047,6 +1048,7 @@ const UNITED_KINGDOM: Country = Country {
     methods: &["UK_SHARE_MATCHING"],
     default_method: "UK_SHARE_MATCHING",
     // CRYPTO22200: "a single pooled asset" per token for the person.
+    disposal_orders: &[],
     pool_scopes: &["global"],
     default_pool_scope: "global",
     locale: Locale::En,
@@ -1184,6 +1186,7 @@ const SPAIN: Country = Country {
     // LIRPF by analogy, DGT V1149-18; ES-R3).
     methods: &["FIFO"],
     default_method: "FIFO",
+    disposal_orders: &[],
     pool_scopes: &["global"],
     default_pool_scope: "global",
     locale: Locale::Es,
@@ -1291,6 +1294,7 @@ const JAPAN: Country = Country {
     // 移動平均法 needs one (所令119の3).
     methods: &["JP_MOVING_AVERAGE", "JP_TOTAL_AVERAGE"],
     default_method: "JP_TOTAL_AVERAGE",
+    disposal_orders: &[],
     pool_scopes: &["global"],
     default_pool_scope: "global",
     locale: Locale::Ja,
@@ -1411,6 +1415,7 @@ const AUSTRALIA_COUNTRY: Country = Country {
     long_term: LongTerm::MoreThanOneYear,
     methods: &["FIFO"],
     default_method: "FIFO",
+    disposal_orders: &[],
     pool_scopes: &["global"],
     default_pool_scope: "global",
     locale: Locale::En,
@@ -1476,6 +1481,7 @@ const NEW_ZEALAND: Country = Country {
     long_term: LongTerm::Never,
     methods: &["FIFO"],
     default_method: "FIFO",
+    disposal_orders: &[],
     pool_scopes: &["global"],
     default_pool_scope: "global",
     locale: Locale::En,
@@ -1520,6 +1526,7 @@ const INDIA: Country = Country {
     long_term: LongTerm::Never,
     methods: &["FIFO"],
     default_method: "FIFO",
+    disposal_orders: &[],
     pool_scopes: &["global"],
     default_pool_scope: "global",
     locale: Locale::En,
@@ -1569,6 +1576,7 @@ const SOUTH_AFRICA: Country = Country {
     long_term: LongTerm::Never,
     methods: &["FIFO"],
     default_method: "FIFO",
+    disposal_orders: &[],
     pool_scopes: &["global"],
     default_pool_scope: "global",
     locale: Locale::En,
@@ -1758,6 +1766,8 @@ impl Country {
             },
             "methods": self.methods,
             "default_method": self.default_method,
+            "disposal_orders": self.disposal_orders,
+            "default_disposal_order": self.disposal_orders.first(),
             "pool_scopes": self.pool_scopes,
             "default_pool_scope": self.default_pool_scope,
             "locale": self.locale.code(),
@@ -1844,6 +1854,8 @@ pub fn desktop_registry() -> String {
                 "preview": country.preview,
                 "methods": country.methods,
                 "default_method": country.default_method,
+                "disposal_orders": country.disposal_orders,
+                "default_disposal_order": country.disposal_orders.first(),
                 "pool_scopes": country.pool_scopes,
                 "default_pool_scope": country.default_pool_scope,
                 "fiat_currency": match country.fiat {
@@ -2100,12 +2112,16 @@ mod tests {
     #[test]
     fn methods_and_pool_scopes_combine_only_where_the_engine_computes_them() {
         let generic = lookup("generic").unwrap();
+        for entry in COUNTRIES {
+            if entry.code == "at" {
+                assert_eq!(entry.disposal_orders, ["taxable_first", "tax_free_first"]);
+            } else {
+                assert!(entry.disposal_orders.is_empty());
+            }
+        }
         for method in generic.methods {
             assert!(generic.allows_method_scope(method, "global"), "{method}");
-            // The engine has every generic method per wallet; the country
-            // does not offer the scope yet (see GENERIC.pool_scopes).
-            assert!(method_allows_pool_scope(method, "wallet"), "{method}");
-            assert!(!generic.allows_method_scope(method, "wallet"));
+            assert!(generic.allows_method_scope(method, "wallet"), "{method}");
             assert!(!generic.allows_method_scope(method, "global_then_wallet"));
         }
         let at = lookup("at").unwrap();
@@ -2360,9 +2376,9 @@ mod tests {
             ((1, 1), (1, 1))
         );
         assert!(!at.preview && at.cross_asset_carry);
-        for country in [generic, at] {
-            assert_eq!(country.pool_scopes, ["global"]);
-        }
+        assert_eq!(generic.pool_scopes, ["global", "wallet"]);
+        assert_eq!(generic.default_pool_scope, "global");
+        assert_eq!(at.pool_scopes, ["global"]);
         assert_eq!(
             sorted_codes(),
             "at, au, ch, de, es, gb, generic, ie, in, jp, nz, us, za"

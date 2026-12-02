@@ -926,8 +926,9 @@ inbound row (a purchase, income, or a move's in leg) quarantines no new
 row, except the shortfall a released earlier sale causes, which the oracle
 shares (TODO "Keep pricing from adding quarantines").
 
-An inferred Austrian disposal uses the disposing wallet's Neu balance
-first and its Alt balance for the remainder. Both entries keep the source row
+An inferred Austrian disposal uses the disposing wallet's Neu balance first by
+default. With `country.disposal_order=tax_free_first` it uses Alt first. When
+the first balance is exhausted, the other regime supplies the remainder. Both entries keep the source row
 and transaction anchor. The first fee share rounds down to whole msat in
 proportion to the gross slice. Fiat proceeds follow the principal shares,
 with the remainder on the second slice. An unfunded explicit designation

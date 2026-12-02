@@ -308,7 +308,7 @@ impl<'b, 'a> Normalizer<'b, 'a> {
             rows,
             asset: part.asset,
             review_coarse: book.request.policy.require_coarse_review,
-            austrian: matches!(book.request.policy.country, Country::At {}),
+            austrian: matches!(book.request.policy.country, Country::At { .. }),
             moves,
             move_by_row,
             moves_by_group,
@@ -322,7 +322,13 @@ impl<'b, 'a> Normalizer<'b, 'a> {
     fn run(mut self, active: &[usize]) -> EngineResult<Normalized> {
         if self.austrian {
             let order = regimes::regime_rows(self.rows, active, |row| occurred_at_is_set(&row.ts));
-            self.tracked = regimes::track(self.rows, &order, &self.moves, Regime::Neu)?;
+            let first = match self.book.request.policy.country {
+                Country::At {
+                    disposal_order: Some(super::request::DisposalOrder::TaxFreeFirst),
+                } => Regime::Alt,
+                _ => Regime::Neu,
+            };
+            self.tracked = regimes::track(self.rows, &order, &self.moves, first)?;
         }
         let mut handled = HashSet::new();
         for &index in active {

@@ -341,7 +341,7 @@ impl<'c, 'a> Composer<'c, 'a> {
             .iter()
             .map(|audit| self.book.request.intra_pairs[audit.pair].out.as_str())
             .collect();
-        let austrian = matches!(self.book.request.policy.country, Country::At {});
+        let austrian = matches!(self.book.request.policy.country, Country::At { .. });
         // By taxable event (row number), holding period, and on an Austrian
         // book category, in the order they first appear.
         let mut groups: Vec<Realized> = Vec::new();
@@ -1135,6 +1135,31 @@ mod tests {
             assert_eq!(event["row"], entry["row"]);
             assert_eq!(value(&event["crypto_fee"]), fee.parse().unwrap());
         }
+        let mut alt_first = request.clone();
+        alt_first.policy.country = crate::ledger::request::Country::At {
+            disposal_order: Some(crate::ledger::request::DisposalOrder::TaxFreeFirst),
+        };
+        let response = run(&alt_first);
+        let sales: Vec<_> = response["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["row"] == "custody-tax:sale")
+            .collect();
+        assert_eq!(sales.len(), 1);
+        assert_eq!(sales[0]["at_category"], "alt_taxfree");
+        assert!(sales[0]["description"]
+            .as_str()
+            .unwrap()
+            .contains("at_regime_basis=wahlrecht"));
+        assert_eq!(
+            sales[0]["quantity"]
+                .as_str()
+                .unwrap()
+                .parse::<crate::decimal::Decimal>()
+                .unwrap(),
+            "-0.00909589".parse().unwrap()
+        );
         let mut reviewed = request;
         reviewed.rows[3].regime_override = Some(crate::ledger::request::Regime::Neu);
         let result = run(&reviewed);

@@ -1767,27 +1767,17 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
   claims. Keep global-only behavior until the legal/product and chronological
   replay gates in [the pool plan](docs/plan/16-cost-basis-pools-and-employment-compensation.md)
   are satisfied; fee-bearing narrower-pool movement must fail closed.
-- [ ] Make the Austrian Alt/Neu disposal-ordering election configurable.
-  Preserve the recorded `at_regime_basis=wahlrecht` decision and extend the
-  basis marker to swap legs and self-transfer fees. Validate earliest-acquired
-  ordering against current guidance and design an explicit migration; silently
-  changing Neu-first would change existing users' tax outcomes.
+- [x] Make the Austrian Alt/Neu disposal order configurable. See
+  [book settings](docs/reference/tax.md#book-settings).
+- [ ] Extend the Austrian basis marker to swap legs and self-transfer fees.
 - [ ] Evaluate per-wallet physical-lot attribution only if a jurisdiction
   requires it. Current per-wallet basis allocation is not a physical-lot claim.
   The United States requires it from 2025 and Germany always: their books use
   the engine's wallet pool scope (`tax-engine/core/src/wallets.rs`, the lot
   methods, the plain moving average and DE's average; US books spanning
   2025 may use `global_then_wallet`); other countries keep the allocation.
-- [ ] Offer generic books the per-wallet pool. The engine computes every
-  generic method per wallet (the lot methods and `MOVING_AVERAGE`), and
-  profiles, the request builder and the engine refuse a method without a
-  wallet form up front ([pool scopes](docs/reference/tax.md#pool-scopes)).
-  The switch is adding `wallet` to the generic entry's `pool_scopes`; it
-  changes two frozen fusion-builder vectors
-  (`tests/fixtures/custody_fusion_builder.json`:
-  `profile-cost_basis_pool_scope-0`, `ordering-pool-before-row`) that pin a
-  generic `wallet` profile as refused, so it needs the reviewed regeneration
-  flow and owner sign-off for the opted-in books' numbers.
+- [x] Offer generic books the per-wallet pool for every supported method,
+  retaining the global default ([pool scopes](docs/reference/tax.md#pool-scopes)).
 - [ ] Desktop book settings: a settings dialog on `ui.profiles.settings` and
   `ui.profiles.update` (dry run first, then apply) for any book, including
   currency, holding days, coarse review, the rail default, the tax year

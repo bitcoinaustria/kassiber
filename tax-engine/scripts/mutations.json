@@ -1300,7 +1300,7 @@
   {
     "id": "carry-austrian-books-carried",
     "file": "tax-engine/core/src/ledger/carry.rs",
-    "find": "    if matches!(book.request.policy.country, Country::At {}) {\n        return Ok(carry);\n    }",
+    "find": "    if matches!(book.request.policy.country, Country::At { .. }) {\n        return Ok(carry);\n    }",
     "replace": "    if false {\n        return Ok(carry);\n    }",
     "expect_failing": [
       "the_ledger_operation_reproduces_every_stored_response",

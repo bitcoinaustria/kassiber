@@ -367,7 +367,7 @@ impl<'w, 'a> Walker<'w, 'a> {
         normalized: &'w Normalized,
         config: &'w ConfigSpec,
     ) -> Self {
-        let austrian = matches!(book.request.policy.country, Country::At {});
+        let austrian = matches!(book.request.policy.country, Country::At { .. });
         Walker {
             rows: book.rows,
             pairs: &book.request.intra_pairs,

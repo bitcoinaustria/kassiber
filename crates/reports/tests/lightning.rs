@@ -151,6 +151,10 @@ fn lightning_report_vectors_pin_wire_csv_rounding_and_all_tables() {
     assert!(cases.len() >= 140);
     let root = tempfile::tempdir().unwrap();
     let book = Book::create(&root.path().join("data"), None).unwrap();
+    // Replay the historical whole-row inserts and snapshots in their original schema.
+    book.connection()
+        .execute_batch("ALTER TABLE profiles DROP COLUMN disposal_order")
+        .unwrap();
     let conn = book.connection();
     conn.execute_batch(include_str!("data/book.sql")).unwrap();
     conn.execute_batch(text(&corpus, "seed")).unwrap();
@@ -240,6 +244,10 @@ fn lightning_connection_vectors_pin_scope_ambiguity_config_and_all_tables() {
     assert!(cases.len() >= 30);
     let root = tempfile::tempdir().unwrap();
     let book = Book::create(&root.path().join("data"), None).unwrap();
+    // Replay the historical whole-row inserts and snapshots in their original schema.
+    book.connection()
+        .execute_batch("ALTER TABLE profiles DROP COLUMN disposal_order")
+        .unwrap();
     let conn = book.connection();
     for case in cases {
         let name = text(case, "name");

@@ -149,7 +149,7 @@ pub(crate) fn select(
 ) -> EngineResult<Selection> {
     let mut selection = Selection::default();
     let pairs = &book.request.cross_asset_pairs;
-    if !matches!(book.request.policy.country, Country::At {}) || pairs.is_empty() {
+    if !matches!(book.request.policy.country, Country::At { .. }) || pairs.is_empty() {
         return Ok(selection);
     }
     let mut events: HashMap<usize, &Event> = HashMap::new();
