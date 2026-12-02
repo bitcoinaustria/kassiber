@@ -3,7 +3,7 @@
 use super::{
     amount_time, anchor, bark,
     claims::{claim, principal, slice},
-    exchange, recorded, Context,
+    counterpart, exchange, recorded, Context,
 };
 use crate::{
     codec::{self, text, truth},
@@ -285,6 +285,33 @@ pub(super) fn compile_with_scopes(
     let _span = crate::timing::span("interpretation.pairs");
     let fanout = exact_fanout(pairs, context, scopes)?;
     let inconsistent = exchange::inconsistent_sources(exchange_proofs);
+    // Every leg of one source's exchange or amount-and-time move validates,
+    // or none books: a leg of a split payout never moves alone because its
+    // sibling's pair failed (the hold path drops whole groups alike).
+    let failed: BTreeSet<String> = pairs
+        .iter()
+        .filter_map(|pair| {
+            let name = source_name(pair);
+            let expected = if name == exchange::SOURCE {
+                exchange::ProofSource::Exchange
+            } else if name == amount_time::SOURCE {
+                exchange::ProofSource::AmountTime
+            } else {
+                return None;
+            };
+            let (out_id, in_id) = (anchor(&pair["out"]), anchor(&pair["in"]));
+            let valid = match (
+                context.observations.get(&out_id),
+                context.observations.get(&in_id),
+            ) {
+                (Some(source), Some(target)) => exchange_proofs
+                    .get(&(out_id.clone(), in_id))
+                    .is_some_and(|p| p.validates_for(expected, pair, source, target)),
+                _ => false,
+            };
+            (!valid).then_some(out_id)
+        })
+        .collect();
     let mut ordered: Vec<&Value> = pairs.to_vec();
     ordered.sort_by_key(|p| {
         (
@@ -332,6 +359,7 @@ pub(super) fn compile_with_scopes(
                 .is_some_and(|p| p.validates(pair, source, target));
         let exact_exchange = name == exchange::SOURCE
             && !inconsistent.contains(&out_id)
+            && !failed.contains(&out_id)
             && exchange_proofs
                 .get(&(out_id.clone(), in_id.clone()))
                 .is_some_and(|p| {
@@ -346,10 +374,18 @@ pub(super) fn compile_with_scopes(
                 });
         let exact_amount_time = name == amount_time::SOURCE
             && !inconsistent.contains(&out_id)
+            && !failed.contains(&out_id)
             && exchange_proofs
                 .get(&(out_id.clone(), in_id.clone()))
                 .is_some_and(|p| {
                     p.validates_for(exchange::ProofSource::AmountTime, pair, source, target)
+                });
+        let exact_counterpart = name == counterpart::SOURCE
+            && !inconsistent.contains(&out_id)
+            && exchange_proofs
+                .get(&(out_id.clone(), in_id.clone()))
+                .is_some_and(|p| {
+                    p.validates_for(exchange::ProofSource::Recorded, pair, source, target)
                 });
         let exact_native = recorded::exact_native(source, target);
         let exact_recorded = recorded::exact_recorded(pair, source, target);
@@ -435,6 +471,7 @@ pub(super) fn compile_with_scopes(
             && !exact_exchange
             && !exact_bark
             && !exact_amount_time
+            && !exact_counterpart
         {
             continue;
         }

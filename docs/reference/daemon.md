@@ -890,7 +890,9 @@ endpoint takes (`backend`, `chain`, `network`, `descriptor`,
 `change_descriptor`, `wallet_material`, `source_file`, `source_format`,
 `store_id`, `payment_method_id`, `gap_limit`, `addresses`, `policy_asset`),
 `asset_scope` (`bitcoin` or `crypto`, update only; see
-[plan 24](../plan/24-crypto-assets.md)), or `clear` — a list of config field
+[plan 24](../plan/24-crypto-assets.md)), `exchange_platform_binding` (a
+platform kind for a `custom` wallet; see
+[platform bindings](custody-resolution.md#platform-bindings)), or `clear` — a list of config field
 names to remove. `wallet_material`
 overwrites the receive/change descriptors when present so users can paste a
 fresh export to fix a typo. `ui.wallets.delete` accepts

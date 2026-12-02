@@ -10069,5 +10069,25 @@
       "a_plan_names_kept_values_by_field_without_the_values"
     ],
     "rule": "An assistant plan names a bounded number of kept rows."
+  },
+  {
+    "id": "W-config-platform-bindable",
+    "file": "crates/wallets/src/config.rs",
+    "find": "    if !BINDABLE.contains(&kind) {\n",
+    "replace": "    if false {\n",
+    "expect_failing": [
+      "a_platform_binds_only_a_generic_import_wallet"
+    ],
+    "rule": "Only a generic import wallet may be bound to a platform."
+  },
+  {
+    "id": "W-config-binding-sync-identity",
+    "file": "crates/wallets/src/config.rs",
+    "find": "    config.as_object_mut().unwrap().remove(BINDING);\n",
+    "replace": "",
+    "expect_failing": [
+      "a_platform_binds_only_a_generic_import_wallet"
+    ],
+    "rule": "A platform binding never changes the wallet's sync identity."
   }
 ]
