@@ -129,8 +129,13 @@ covers everything the user agreed to:
   (default 90). Permanent dismissals stay on `transfers dismiss`. It also
   undoes an automatic exchange withdrawal transfer, which the lineage tool
   shows with the evidence reason `exchange_txid_exact` (an exchange row named
-  the receipt's txid and exact amount; it is not a user review). Propose it
-  only when the user says the two rows are not one movement.
+  the receipt's txid and exact amount; it is not a user review), or
+  `exchange_recorded_counterpart` (an exchange row linked to a record of the
+  user's, not to a wallet observation: an own wallet's file-imported row
+  naming the same txid or the only exact amount-and-time match, or another
+  exchange account's row; it proves only that the coins reached a wallet
+  the user added). Propose it only when the user says the two rows are not
+  one movement.
 - `custody_gap`: `action` (`create`, `dismiss`, `revise`, `reopen`,
   `classify_residual` with `classification`), `gap_id`, and a reason.
 - `kind_override`: an inbound kind (or null) for a non-quarantined inbound

@@ -208,6 +208,33 @@ fn payout_to_wallet_a(kind: &str, amount: &str) -> Connection {
 
 /// `payout_to_wallet_a`'s rows, unprocessed.
 fn seed_payout(conn: &Connection, kind: &str, amount: &str) {
+    seed_payout_with(conn, kind, amount, json!({}));
+}
+
+/// `seed_payout` with `extra` fields in the platform row's raw object. A
+/// platform without its own convention below stores the txid as a typed
+/// external id and `raw_json.txid`, as a generic import does.
+fn seed_payout_with(conn: &Connection, kind: &str, amount: &str, extra: serde_json::Value) {
+    seed_payout_paying(
+        conn,
+        kind,
+        "withdrawal",
+        amount,
+        extra,
+        (FOREIGN_SCRIPT, 39_000_000),
+    );
+}
+
+/// `seed_payout_with` for a platform row of `row_kind` whose transaction
+/// also pays `foreign` (script, sat) to an output the book does not own.
+fn seed_payout_paying(
+    conn: &Connection,
+    kind: &str,
+    row_kind: &str,
+    amount: &str,
+    extra: serde_json::Value,
+    foreign: (&str, i64),
+) {
     let script_a = kassiber_wallets::config::bitcoin_address_script(ADDRESS_A).unwrap();
     let chain = json!({"chain": "bitcoin", "network": "main"});
     let mut config = chain.clone();
@@ -228,30 +255,42 @@ fn seed_payout(conn: &Connection, kind: &str, amount: &str) {
         r#"{"type": "trade"}"#,
     );
     // 0.5 BTC paid out, the platform's 0.0001 BTC fee apart.
-    let (external_id, raw) = match kind {
+    let (external_id, typed, mut raw) = match kind {
         "kraken" => (
             "kraken:LW1".to_owned(),
+            false,
             json!({"ledger_id": "LW1", "refid": "FW1", "type": "withdrawal",
                 "asset": "XXBT", "amount": format!("-{amount}"), "fee": "0.0001", "txid": TXID_PAYOUT}),
         ),
-        _ => (
+        "binance" => (
             TXID_PAYOUT.to_owned(),
+            false,
             json!({"coin": "BTC", "network": "BTC", "status": 6, "amount": amount,
                 "transactionFee": "0.0001", "transferType": 0, "id": "w1",
                 "txId": TXID_PAYOUT}),
         ),
+        _ => (
+            TXID_PAYOUT.to_owned(),
+            true,
+            // Coinbase's own send type; any other is off its chain rail.
+            json!({"type": if kind == "coinbase" { "send" } else { "withdrawal" },
+                "txid": TXID_PAYOUT}),
+        ),
     };
+    for (key, value) in extra.as_object().into_iter().flatten() {
+        raw[key] = value.clone();
+    }
     insert_tx(
         conn,
         "payout",
         "w-x",
         &external_id,
-        false,
+        typed,
         "2026-02-01T10:00:00Z",
         "outbound",
         msat(amount),
         BTC / 10_000,
-        "withdrawal",
+        row_kind,
         &raw.to_string(),
     );
     let receipt = json!({
@@ -261,7 +300,7 @@ fn seed_payout(conn: &Connection, kind: &str, amount: &str) {
                  "prevout": {"scriptpubkey": INPUT_SCRIPT, "value": 90_000_000}}],
         "vout": [
             {"scriptpubkey": script_a, "value": 50_000_000},
-            {"scriptpubkey": FOREIGN_SCRIPT, "value": 39_000_000},
+            {"scriptpubkey": foreign.0, "value": foreign.1},
         ]
     })
     .to_string();
@@ -279,6 +318,181 @@ fn seed_payout(conn: &Connection, kind: &str, amount: &str) {
         &receipt,
     );
     stamp(conn, "in-a", "w-a", TXID_PAYOUT, BTC / 2, &receipt);
+}
+
+type Rows = Vec<(String, String, i64)>;
+
+/// The payout's held rows and its disposal, transfer and acquisition
+/// entries (the platform's buy aside).
+fn outcome(conn: &Connection) -> (Rows, Rows) {
+    let held = rows(
+        conn,
+        "SELECT transaction_id, reason, 0 FROM journal_quarantines ORDER BY 1, 2",
+    );
+    let entries = rows(
+        conn,
+        "SELECT entry_type, transaction_id, ABS(quantity) FROM journal_entries
+         WHERE entry_type IN ('disposal', 'transfer_out', 'transfer_in', 'transfer_fee', 'acquisition')
+           AND transaction_id != 'deposit-fiat-buy'
+         ORDER BY entry_type, transaction_id, ABS(quantity)",
+    );
+    (held, entries)
+}
+
+fn entry(kind: &str, id: &str, quantity: i64) -> (String, String, i64) {
+    (kind.to_owned(), id.to_owned(), quantity)
+}
+
+/// Every custodial platform the amount-and-time rule knows also books a
+/// withdrawal row naming the receipt's txid exactly: one registry for both
+/// rules, so a Bitstamp or Bitvavo row with a valid txid is no longer held
+/// for an authority conflict while the same row without it links.
+#[test]
+fn every_platform_kind_books_a_payout_naming_its_txid() {
+    // A literal list, not the registry: renaming a kind there must fail.
+    for kind in [
+        "21bitcoin",
+        "binance",
+        "bitcoinde",
+        "bitfinex",
+        "bitpanda",
+        "bitstamp",
+        "bitvavo",
+        "bullbitcoin",
+        "coinbase",
+        "coinfinity",
+        "kraken",
+        "pocketbitcoin",
+        "river",
+        "strike",
+    ] {
+        let conn = payout_to_wallet_a(kind, "0.5");
+        let (held, entries) = outcome(&conn);
+        assert!(held.is_empty(), "{kind}: {held:?}");
+        assert_eq!(
+            entries,
+            vec![
+                entry("transfer_fee", "payout", BTC / 10_000),
+                entry("transfer_in", "in-a", BTC / 2),
+                entry("transfer_out", "payout", BTC / 2 + BTC / 10_000),
+            ],
+            "{kind}"
+        );
+    }
+}
+
+/// The platform row names the address it paid. When the matched owned
+/// output pays it, the payout books as before; when it names another
+/// address (a payment to someone else in a batch that also paid the owner
+/// the same amount), the receipt is no counterpart and the row keeps the
+/// authority-conflict hold instead of carrying basis into wallet A.
+#[test]
+fn a_named_payout_address_must_be_the_receipt_s() {
+    let other = "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq";
+    for (kind, extra) in [
+        ("binance", json!({"address": ADDRESS_A})),
+        ("bitstamp", json!({"_kassiber_address": ADDRESS_A})),
+        ("strike", json!({"Destination": ADDRESS_A})),
+    ] {
+        let conn = open_book();
+        seed_payout_with(&conn, kind, "0.5", extra.clone());
+        run_journals(&conn);
+        let (held, _) = outcome(&conn);
+        assert!(held.is_empty(), "{kind} {extra}: {held:?}");
+    }
+    for (kind, extra) in [
+        ("binance", json!({"address": other})),
+        ("bitstamp", json!({"_kassiber_address": other})),
+        ("river", json!({"Destination": other})),
+        // A marker that is no address contradicts every output.
+        ("kraken", json!({"_kassiber_address": "somebody"})),
+    ] {
+        let conn = open_book();
+        seed_payout_with(&conn, kind, "0.5", extra.clone());
+        run_journals(&conn);
+        let (held, entries) = outcome(&conn);
+        assert_eq!(
+            held,
+            vec![entry("payout", "recorded_transfer_authority_conflict", 0)],
+            "{kind} {extra}"
+        );
+        assert!(
+            entries.iter().all(|e| e.0 != "transfer_in"),
+            "{kind} {extra}: {entries:?}"
+        );
+    }
+}
+
+/// The named address is paid, for exactly the row's amount, by an output the
+/// book does not own in the same batch that also paid wallet A 0.5 BTC: the
+/// withdrawal went to someone else, so it is a plain presumed disposal (no
+/// report-blocking hold), and wallet A's receipt is its own.
+#[test]
+fn a_payout_whose_named_address_a_foreign_output_pays_is_a_disposal() {
+    let other = "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq";
+    let script = kassiber_wallets::config::bitcoin_address_script(other).unwrap();
+    for (kind, extra) in [
+        ("binance", json!({"address": other})),
+        ("bitstamp", json!({"_kassiber_address": other})),
+    ] {
+        let conn = open_book();
+        seed_payout_paying(
+            &conn,
+            kind,
+            "withdrawal",
+            "0.5",
+            extra.clone(),
+            (&script, 50_000_000),
+        );
+        run_journals(&conn);
+        let (held, entries) = outcome(&conn);
+        assert!(held.is_empty(), "{kind}: {held:?}");
+        assert!(
+            entries.contains(&entry("disposal", "payout", BTC / 2 + BTC / 10_000)),
+            "{kind}: {entries:?}"
+        );
+        assert!(
+            entries.iter().all(|e| !e.0.starts_with("transfer")),
+            "{kind}: {entries:?}"
+        );
+    }
+}
+
+/// A platform row naming the receipt's txid that is no movement (a typed
+/// `sell`) or whose typed data says it stayed on the platform (a Bitstamp
+/// sub-account transfer, type 14; a Lightning rail) never books the receipt
+/// as a transfer: it keeps the authority-conflict hold, as before.
+#[test]
+fn an_exact_txid_row_that_is_no_on_chain_movement_never_links() {
+    for (kind, row_kind, extra) in [
+        ("bitstamp", "sell", json!({})),
+        ("bitstamp", "withdrawal", json!({"type": "14"})),
+        (
+            "kraken",
+            "withdrawal",
+            json!({"normalized_network": "lightning"}),
+        ),
+    ] {
+        let conn = open_book();
+        seed_payout_paying(
+            &conn,
+            kind,
+            row_kind,
+            "0.5",
+            extra.clone(),
+            (FOREIGN_SCRIPT, 39_000_000),
+        );
+        run_journals(&conn);
+        let (held, entries) = outcome(&conn);
+        assert!(
+            entries.iter().all(|e| e.0 != "transfer_in"),
+            "{kind} {row_kind} {extra}: {entries:?}"
+        );
+        assert!(
+            held.contains(&entry("payout", "recorded_transfer_authority_conflict", 0)),
+            "{kind} {row_kind} {extra}: {held:?}"
+        );
+    }
 }
 
 /// A Kraken row whose funding status named its txid but whose amount is not

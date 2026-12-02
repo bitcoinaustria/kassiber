@@ -2619,6 +2619,7 @@ dependencies = [
 name = "kassiber-custody"
 version = "0.1.0"
 dependencies = [
+ "bitcoin",
  "bitcoin_hashes",
  "flate2",
  "kassiber-pydecimal",
