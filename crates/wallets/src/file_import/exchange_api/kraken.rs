@@ -30,13 +30,14 @@ fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, Ap
     let mut pages = 0;
     let trades = paginated(client, "/0/private/TradesHistory", "trades", &mut pages)?;
     let ledgers = paginated(client, "/0/private/Ledgers", "ledger", &mut pages)?;
-    let funding = if funded(&ledgers) {
+    let funding = if mapper.enriches() && funded(&ledgers) {
         // Without these reads a sync still imports every row; its BTC
         // deposits and withdrawals just carry no txid to link by.
-        funding::read(client, &mut pages).unwrap_or_else(|error| {
-            mapper.notice(funding::unread(&error).into());
-            Funding::default()
-        })
+        let (funding, failed) = funding::read(client, &mut pages);
+        if let Some(note) = funding::unread(&failed) {
+            mapper.notice(note);
+        }
+        funding
     } else {
         Funding::default()
     };
@@ -312,12 +313,18 @@ pub(super) fn normalize(
     if rows.is_empty() {
         rows = mapping_rows(ledgers, &["ledger"]);
     }
-    // The rows of one trade or Buy Crypto share a `refid`: one event.
+    // The rows of one trade or Buy Crypto share a `refid`: one event. So do
+    // a deposit or withdrawal and the row that reverses it.
+    let reversed = reversals(&rows);
     let mut events: Vec<Vec<usize>> = vec![];
     let mut by_refid: BTreeMap<PyStr, usize> = BTreeMap::new();
     for (index, (_, row)) in rows.iter().enumerate() {
         let refid = at(row, "refid");
-        if matches!(token(row).as_str(), "trade" | "spend" | "receive") && truthy(refid) {
+        if let Some(&reversal) = reversed.get(&index) {
+            events.push(vec![index, reversal]);
+        } else if reversed.values().any(|&reversal| reversal == index) {
+            continue;
+        } else if matches!(token(row).as_str(), "trade" | "spend" | "receive") && truthy(refid) {
             match by_refid.get(&text(refid)) {
                 Some(&event) => events[event].push(index),
                 None => {
@@ -356,6 +363,10 @@ pub(super) fn normalize(
             }
             continue;
         };
+        if reversed.contains_key(&event[0]) {
+            reversal(&rows, [event[0], event[1]], mapper)?;
+            continue;
+        }
         let legs = event
             .iter()
             .map(|&i| leg(&rows[i].0, &rows[i].1))
@@ -372,6 +383,87 @@ pub(super) fn normalize(
         }
     }
     Ok(())
+}
+
+/// A failed or returned movement: Kraken books it, then books it back
+/// (`rows[pair]`, in ledger order). Both rows are read and checked as any
+/// movement is (asset, exact units, time), then stored excluded from
+/// accounting, each naming the other in `raw_json._kassiber_reversed_by`:
+/// the account's holdings never changed. A row an earlier sync stored
+/// before Kraken reversed it learns the marker on this sync and is excluded
+/// the same way (`file_import::merge`).
+fn reversal(rows: &[(PyStr, Py)], pair: [usize; 2], mapper: &mut Mapper) -> Result<(), AppError> {
+    let legs = pair.map(|i| leg(&rows[i].0, &rows[i].1));
+    let [first, second] = legs;
+    let legs = [first?, second?];
+    let kind = legs[0].token().to_owned();
+    // The original moves the way its type does; Kraken lists the newest
+    // row first.
+    let original = match at_least_zero(&legs[0].parsed.amount)? == (kind == "deposit") {
+        true => 0,
+        false => 1,
+    };
+    for (index, leg) in legs.iter().enumerate() {
+        let other = lossy(&legs[1 - index].parsed.ledger_id);
+        let mut parsed = leg.parsed.clone();
+        parsed.raw = merged(&[], &parsed.raw, &[("_kassiber_reversed_by", s(other))]);
+        mapper.push(movement(parsed, leg.code.clone(), None)?)?;
+    }
+    let [original, reversal] = [original, 1 - original].map(|i| lossy(&legs[i].parsed.ledger_id));
+    mapper.notice(format!(
+        "Kraken reversed ledger row '{original}' with '{reversal}' (a failed or returned {kind}): both are stored excluded from accounting, and a sync that stored '{original}' before is excluded now unless a custody review anchors it"
+    ));
+    Ok(())
+}
+
+/// The deposit and withdrawal rows a second row of the same `refid` books/// The deposit and withdrawal rows a second row of the same `refid` books
+/// back (a failed or returned withdrawal, as rotki reads Kraken's ledger),
+/// by position: the first row's and its reversal's. Only an exact pair
+/// cancels: the only two funding rows of that `refid`, of one type,
+/// subtype and asset, with opposite nonzero amounts and opposite fees.
+fn reversals(rows: &[(PyStr, Py)]) -> BTreeMap<usize, usize> {
+    let mut by_refid: BTreeMap<PyStr, Vec<usize>> = BTreeMap::new();
+    for (index, (_, row)) in rows.iter().enumerate() {
+        if matches!(token(row).as_str(), "deposit" | "withdrawal") && truthy(at(row, "refid")) {
+            by_refid
+                .entry(text(at(row, "refid")))
+                .or_default()
+                .push(index);
+        }
+    }
+    by_refid
+        .values()
+        .filter_map(|group| match group.as_slice() {
+            [first, second] if cancels(&rows[*first].1, &rows[*second].1) => {
+                Some((*first, *second))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether `second` books `first` back exactly.
+fn cancels(first: &Py, second: &Py) -> bool {
+    let read = |row: &Py, key: &str| decimal(at(row, key), "0").ok().filter(|value| !nan(value));
+    let opposite = |key: &str| {
+        let (Some(a), Some(b)) = (read(first, key), read(second, key)) else {
+            return false;
+        };
+        arithmetic(&a, &b, '+')
+            .ok()
+            .and_then(|sum| is_zero(&sum).ok())
+            .unwrap_or(false)
+    };
+    let moved = read(first, "amount")
+        .and_then(|amount| is_zero(&amount).ok())
+        .is_some_and(|zero| !zero);
+    token(first) == token(second)
+        && ["subtype", "asset", "aclass"]
+            .iter()
+            .all(|key| at(first, key) == at(second, key))
+        && moved
+        && opposite("amount")
+        && opposite("fee")
 }
 
 /// Whether the ledger has a BTC deposit or withdrawal whose `refid` the
@@ -433,10 +525,10 @@ fn single(
     let bitcoin = leg.class == Class::Bitcoin;
     match leg.token() {
         token @ ("deposit" | "withdrawal") => {
-            let txid = (leg.code == "BTC")
-                .then(|| funding.txid(leg.row, token == "deposit", &leg.parsed.amount))
+            let proof = (leg.code == "BTC")
+                .then(|| funding.proof(leg.row, token == "deposit", &leg.parsed.amount))
                 .flatten();
-            mapper.push(movement(leg.parsed.clone(), leg.code.clone(), txid)?)
+            mapper.push(movement(leg.parsed.clone(), leg.code.clone(), proof)?)
         }
         // A BTC trade row the reference reads alone, priced from its
         // `TradesHistory` row.
@@ -558,11 +650,19 @@ fn aclass(row: &Py) -> Option<Option<assets::Class>> {
 }
 
 /// A deposit or withdrawal: wallet movement, unpriced. A BTC one Kraken's
-/// funding status names on chain keeps that txid in `raw_json.txid`.
-fn movement(parsed: Parsed, currency: String, txid: Option<String>) -> Result<Event, AppError> {
+/// funding status names on chain keeps that txid in `raw_json.txid`; one it
+/// lists as Lightning says so in `raw_json.normalized_network`.
+fn movement(
+    parsed: Parsed,
+    currency: String,
+    proof: Option<funding::Proof>,
+) -> Result<Event, AppError> {
     let inbound = at_least_zero(&parsed.amount)?;
-    let raw = match txid {
-        Some(txid) => merged(&[], &parsed.raw, &[("txid", s(txid))]),
+    let raw = match proof {
+        Some(funding::Proof::Txid(txid)) => merged(&[], &parsed.raw, &[("txid", s(txid))]),
+        Some(funding::Proof::Lightning) => {
+            merged(&[], &parsed.raw, &[("normalized_network", s("lightning"))])
+        }
         None => parsed.raw,
     };
     emit(Entry {
