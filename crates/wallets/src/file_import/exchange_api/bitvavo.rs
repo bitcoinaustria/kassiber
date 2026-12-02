@@ -1,14 +1,18 @@
 //! Bitvavo, Rust only: the signed REST API (`api.bitvavo.com/v2`) and the
 //! transaction-history CSV export share one mapping, so a transaction in
-//! both gets the same record and id (`bitvavo:<transactionId>`). Reads only
-//! `/account/history`, every page, then `/balance?symbol=BTC`. Bitvavo does
-//! not reveal a key's permissions; Kassiber never calls a write endpoint.
+//! both gets the same record and id (`bitvavo:<transactionId>`). Reads
+//! `/account/history`, every page, then `/balance?symbol=BTC`, then, when the
+//! history holds a BTC deposit or withdrawal, `/depositHistory` and
+//! `/withdrawalHistory` for BTC, whose chain txid (and payout address) a
+//! ledger row gains only on a unique correlation. Bitvavo does not reveal a
+//! key's permissions; Kassiber never calls a write endpoint.
 //! The wallet's asset scope decides which assets are kept
 //! (docs/plan/24-crypto-assets.md); a row Kassiber cannot book exactly, and
 //! every type it does not map, refuses the import by name.
 //! docs/reference/bitvavo.md.
 use super::*;
 use assets::Scope;
+use std::collections::HashMap;
 use std::ops::RangeInclusive;
 
 mod export;
@@ -46,7 +50,11 @@ pub(super) static EXCHANGE: Descriptor = Descriptor {
     key_only: false,
     fetch,
     probe,
-    skipped: Some(&["fiat_only_transactions", "non_btc_transactions"]),
+    skipped: Some(&[
+        "fiat_only_transactions",
+        "non_btc_transactions",
+        "cancelled_withdrawals",
+    ]),
     files: &[contract::registry::FileFormat {
         format: Format::Bitvavo,
         reads: contract::Reads::AllAssets,
@@ -68,8 +76,23 @@ fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, Ap
         .iter()
         .map(event)
         .collect::<Result<Vec<_>, _>>()?;
-    map(events, "bitvavo_api", FeeReading::Unknown, mapper)?;
-    Ok(Some(balance(client)?))
+    // Every refusal comes before a read the history does not need.
+    let mut mapped = map(events, "bitvavo_api", FeeReading::Unknown, mapper)?;
+    let balance = balance(client)?;
+    // Only the user's own sync reads the funding histories; the desktop's
+    // asset preview needs no txid.
+    for inbound in [true, false] {
+        if client.sync
+            && mapped
+                .iter()
+                .any(|m| m.funding.as_ref().is_some_and(|f| f.inbound == inbound))
+        {
+            let entries = funding(client, inbound, &until)?;
+            correlate(&mut mapped, inbound, &entries);
+        }
+    }
+    push(mapper, mapped)?;
+    Ok(Some(balance))
 }
 
 /// The desktop key check: the BTC balance and one history row, the two reads
@@ -223,6 +246,236 @@ fn history(client: &Client<'_>, until: &str) -> Result<Vec<Py>, AppError> {
     }
 }
 
+/// `/depositHistory` (`inbound`) or `/withdrawalHistory` for BTC up to
+/// `until`, every entry: Bitvavo lists the newest first, at most
+/// [`FUNDING_LIMIT`] a read, so the next read ends at the oldest time read
+/// (inclusive; identical repeats collapse). Only the sync that needs it
+/// reads it, after the history and the balance.
+fn funding(client: &Client<'_>, inbound: bool, until: &str) -> Result<Vec<Py>, AppError> {
+    let endpoint = if inbound {
+        "/depositHistory"
+    } else {
+        "/withdrawalHistory"
+    };
+    let (size, mut end, mut rows) = (
+        FUNDING_LIMIT.to_string(),
+        until.to_owned(),
+        Vec::<Py>::new(),
+    );
+    let mut seen = std::collections::HashSet::<String>::new();
+    for _ in 0..MAX_PAGES {
+        let query = [
+            ("symbol", "BTC"),
+            ("limit", size.as_str()),
+            ("start", "0"),
+            ("end", end.as_str()),
+        ];
+        let Py::List(page) = read(client, endpoint, &query)? else {
+            return Err(protocol("Bitvavo funding history was not a JSON array"));
+        };
+        if page.len() > FUNDING_LIMIT {
+            return Err(protocol(
+                "Bitvavo funding history holds more rows than requested",
+            ));
+        }
+        let before = rows.len();
+        for row in &page {
+            let text = kassiber_pyjson::dumps(row, &Default::default())
+                .map_err(|e| AppError::new("internal_error", e.to_string()))?;
+            if seen.insert(text) {
+                rows.push(row.clone());
+            }
+        }
+        if rows.len() > MAX_ROWS {
+            return Err(limit());
+        }
+        if page.len() < FUNDING_LIMIT {
+            return Ok(rows);
+        }
+        let oldest = page
+            .iter()
+            .filter_map(|row| millis(at(row, "timestamp")))
+            .min();
+        match oldest {
+            Some(oldest) if rows.len() > before => end = oldest.to_string(),
+            _ => {
+                return Err(protocol(
+                    "Bitvavo funding history repeats a full page; sync again",
+                ))
+            }
+        }
+    }
+    Err(limit())
+}
+
+/// How many entries one funding-history read asks for (Bitvavo's maximum).
+const FUNDING_LIMIT: usize = 1000;
+/// How far a funding-history entry and its ledger row may lie apart.
+const FUNDING_WINDOW_MS: i64 = 86_400_000;
+
+/// A whole number of milliseconds.
+fn millis(value: &Py) -> Option<i64> {
+    match value {
+        Py::Int(n) => i64::try_from(n.clone()).ok(),
+        _ => None,
+    }
+}
+
+/// One completed BTC funding-history entry, in whole msat.
+struct Settled {
+    at: i64,
+    amount: i64,
+    fee: i64,
+    txid: String,
+    address: Option<String>,
+}
+/// A BTC funding-history entry, read strictly: `Some(None)` for one Bitvavo
+/// has not completed (another status, or none: only `completed` supplies a
+/// txid), `None` for one Kassiber cannot read.
+fn settled(row: &Py) -> Option<Option<Settled>> {
+    match at(row, "status") {
+        Py::Str(status) if kassiber_pytext::lower(&lossy(status)) == "completed" => {}
+        Py::Str(_) | Py::Null => return Some(None),
+        _ => return None,
+    }
+    let msat = |value: &Py| plain(value).and_then(|d| exact_msat(&d));
+    let fee = match at(row, "fee") {
+        Py::Null => Some(0),
+        value => msat(value),
+    }?;
+    let txid = match at(row, "txId") {
+        Py::Str(text) => kassiber_pytext::lower(kassiber_pytext::strip(&lossy(text))),
+        _ => return None,
+    };
+    let hex = txid.len() == 64 && txid.bytes().all(|b| b.is_ascii_hexdigit());
+    Some(Some(Settled {
+        at: millis(at(row, "timestamp"))?,
+        amount: msat(at(row, "amount"))?,
+        fee,
+        txid: hex.then_some(txid)?,
+        address: address(row),
+    }))
+}
+
+/// Whether a completed funding-history entry fits a ledger row: the same
+/// amount (a withdrawal's with or without its fee, and the same fee), at
+/// most [`FUNDING_WINDOW_MS`] apart, and no other address.
+fn fits(funding: &Funding, entry: &Settled) -> bool {
+    let near = entry.at.abs_diff(funding.at) <= FUNDING_WINDOW_MS.unsigned_abs();
+    let other = matches!((&funding.address, &entry.address), (Some(a), Some(b)) if a != b);
+    let amount = match funding.inbound {
+        true => entry.amount == funding.amount,
+        false => {
+            entry.fee == funding.fee
+                && (entry.amount == funding.amount
+                    || funding.amount.checked_add(funding.fee) == Some(entry.amount))
+        }
+    };
+    near && !other && amount
+}
+
+/// The amounts a funding-history entry of `funding` may state.
+fn keys(funding: &Funding) -> Vec<i64> {
+    let mut keys = vec![funding.amount];
+    if let (false, Some(gross)) = (funding.inbound, funding.amount.checked_add(funding.fee)) {
+        if gross != funding.amount {
+            keys.push(gross);
+        }
+    }
+    keys
+}
+
+/// Gives each BTC deposit (`inbound`) or withdrawal its chain txid, and a
+/// withdrawal its address where the ledger row names none, from the one
+/// completed funding-history entry that [`fits`] it while fitting no other
+/// row. Anything else stays as the ledger states it; a BTC entry Kassiber
+/// cannot read correlates nothing. Entries and rows are indexed by amount
+/// and time, so a long history stays linear apart from equal neighbours.
+fn correlate(mapped: &mut [Mapped], inbound: bool, entries: &[Py]) {
+    let mut read: Vec<Settled> = vec![];
+    for row in entries {
+        if asset(at(row, "symbol")) != "BTC" {
+            continue;
+        }
+        match settled(row) {
+            Some(Some(entry)) => read.push(entry),
+            Some(None) => {}
+            None => return,
+        }
+    }
+    read.sort_by_key(|entry| entry.at);
+    let mut by_amount: HashMap<i64, Vec<usize>> = HashMap::new();
+    for (index, entry) in read.iter().enumerate() {
+        by_amount.entry(entry.amount).or_default().push(index);
+    }
+    let mut rows: Vec<usize> = (0..mapped.len())
+        .filter(|&i| {
+            mapped[i]
+                .funding
+                .as_ref()
+                .is_some_and(|f| f.inbound == inbound)
+        })
+        .collect();
+    rows.sort_by_key(|&i| mapped[i].funding.as_ref().map_or(0, |f| f.at));
+    let mut rows_by_key: HashMap<i64, Vec<usize>> = HashMap::new();
+    for &row in &rows {
+        for key in keys(mapped[row].funding.as_ref().expect("funding row")) {
+            rows_by_key.entry(key).or_default().push(row);
+        }
+    }
+    let window = |at: i64| {
+        (
+            at.saturating_sub(FUNDING_WINDOW_MS),
+            at.saturating_add(FUNDING_WINDOW_MS),
+        )
+    };
+    let funding_at = |row: usize| mapped[row].funding.as_ref().map_or(0, |f| f.at);
+    let mut found = vec![];
+    for &row in &rows {
+        let funding = mapped[row].funding.as_ref().expect("funding row");
+        let (from, to) = window(funding.at);
+        let mut candidates = vec![];
+        for key in keys(funding) {
+            let bucket = by_amount.get(&key).map_or(&[][..], Vec::as_slice);
+            let first = bucket.partition_point(|&e| read[e].at < from);
+            for &e in bucket[first..].iter().take_while(|&&e| read[e].at <= to) {
+                if fits(funding, &read[e]) && !candidates.contains(&e) {
+                    candidates.push(e);
+                }
+            }
+            if candidates.len() > 1 {
+                break;
+            }
+        }
+        let &[entry] = candidates.as_slice() else {
+            continue;
+        };
+        let entry = &read[entry];
+        let (from, to) = window(entry.at);
+        let bucket = rows_by_key
+            .get(&entry.amount)
+            .map_or(&[][..], Vec::as_slice);
+        let first = bucket.partition_point(|&r| funding_at(r) < from);
+        let rivals = bucket[first..]
+            .iter()
+            .take_while(|&&r| funding_at(r) <= to)
+            .filter(|&&r| fits(mapped[r].funding.as_ref().expect("funding row"), entry))
+            .take(2)
+            .count();
+        if rivals == 1 {
+            found.push((row, entry.txid.clone(), entry.address.clone()));
+        }
+    }
+    for (row, txid, address) in found {
+        let record = &mut mapped[row];
+        kassiber_envelope::set(&mut record.event.raw, "txid", s(txid));
+        let named = record.funding.as_ref().and_then(|f| f.address.clone());
+        if let (false, None, Some(address)) = (inbound, named, address) {
+            kassiber_envelope::set(&mut record.event.raw, ADDRESS, s(address));
+        }
+    }
+}
+
 /// `/balance?symbol=BTC`: `available` plus `inOrder`, each whole msat by its
 /// own digits. An empty list is a zero balance (Bitvavo lists only assets
 /// above zero).
@@ -286,6 +539,9 @@ pub(super) struct Event {
     /// A withdrawal's `sent` includes its fee (the CSV export); the record
     /// keeps what left on chain and the fee apart, as the API states them.
     pub fee_included: bool,
+    /// A CSV withdrawal whose status is `Canceled`: booked never, but its
+    /// `withdrawal_cancelled` credit may still pair with it.
+    pub cancelled: bool,
     pub raw: Py,
 }
 
@@ -342,6 +598,7 @@ fn event(row: &Py) -> Result<Event, AppError> {
         fee: leg("feesCurrency", "feesAmount")?,
         price: leg("priceCurrency", "priceAmount")?,
         fee_included: false,
+        cancelled: false,
         raw: row.clone(),
     })
 }
@@ -360,9 +617,23 @@ fn shown(value: &Py) -> String {
 /// What a Bitvavo transaction type means: the one place that maps a type.
 /// A type not listed refuses the import.
 enum Kind {
-    Trade { buy: bool },
+    Trade {
+        buy: bool,
+    },
     Convert,
-    Movement { inbound: bool, kind: &'static str },
+    Movement {
+        inbound: bool,
+        kind: &'static str,
+    },
+    /// `withdrawal_cancelled`: credits back a withdrawal that never left
+    /// ([`cancellations`] pairs the two; neither books a payment).
+    Cancellation,
+    /// `internal_transfer` (between Bitvavo accounts) and
+    /// `external_transferred_funds` (a balance brought over from LiteBit):
+    /// moves the side Bitvavo fills, off chain.
+    Transfer {
+        description: &'static str,
+    },
 }
 fn kind(name: &str) -> Result<Kind, &'static str> {
     Ok(match name {
@@ -385,6 +656,13 @@ fn kind(name: &str) -> Result<Kind, &'static str> {
             kind: "income",
         },
         "convert_buy" | "convert_sell" => Kind::Convert,
+        "withdrawal_cancelled" => Kind::Cancellation,
+        "internal_transfer" => Kind::Transfer {
+            description: "Bitvavo internal transfer",
+        },
+        "external_transferred_funds" => Kind::Transfer {
+            description: "Bitvavo transferred funds",
+        },
         _ if name.starts_with("margin_") => {
             return Err("is a margin entry; margin trading is out of scope")
         }
@@ -413,6 +691,33 @@ pub(super) enum TradeValue {
     Mismatch,
 }
 
+/// A mapped record, and for a BTC deposit or withdrawal what the funding
+/// histories correlate it by.
+pub(super) struct Mapped {
+    pub event: contract::Event,
+    pub funding: Option<Funding>,
+}
+/// A BTC deposit's or withdrawal's own amounts in msat, as its ledger row
+/// states them.
+pub(super) struct Funding {
+    pub inbound: bool,
+    /// Unix milliseconds, UTC.
+    pub at: i64,
+    /// Received, or sent besides the fee.
+    pub amount: i64,
+    pub fee: i64,
+    /// The ledger row's own address, if any.
+    pub address: Option<String>,
+}
+
+/// Hands the mapped records to the mapper, in order.
+pub(super) fn push(mapper: &mut Mapper, mapped: Vec<Mapped>) -> Result<(), AppError> {
+    for record in mapped {
+        mapper.push(record.event)?;
+    }
+    Ok(())
+}
+
 /// Both sources' transactions to events under the wallet's asset scope. The
 /// contract's filter leaves out and counts one without an asset the scope
 /// keeps, before its type is read; any other is mapped or refuses the whole
@@ -422,7 +727,7 @@ pub(super) fn map(
     method: &'static str,
     reading: FeeReading,
     mapper: &mut Mapper,
-) -> Result<(), AppError> {
+) -> Result<Vec<Mapped>, AppError> {
     let scope = mapper.scope();
     let keep = format!(
         "A wallet whose asset_scope is bitcoin keeps no other crypto asset. To import both sides, run {}, then sync or import again.",
@@ -430,7 +735,7 @@ pub(super) fn map(
     );
     // A page boundary may repeat a transaction; a repeat must be identical.
     let mut unique: Vec<Event> = Vec::with_capacity(events.len());
-    let mut index = std::collections::HashMap::<String, usize>::new();
+    let mut index = HashMap::<String, usize>::new();
     for event in events {
         let id = lossy(&event.id);
         match index.get(&id) {
@@ -449,19 +754,204 @@ pub(super) fn map(
     // the millisecond time, so rows in one second keep the order they
     // happened in. The sort is stable for exact ties.
     unique.sort_by_key(|event| event.at);
-    for event in &unique {
-        let codes: Vec<&str> = [&event.sent, &event.received, &event.fee]
-            .into_iter()
-            .flatten()
-            .map(|leg| leg.asset.as_str())
-            .collect();
-        if mapper.admit(&codes) {
-            for record in record_for(event, method, reading, scope, &keep)? {
-                mapper.push(record)?;
+    let kept = |code: &str| is_bitcoin(code) || (scope == Scope::Crypto && !is_fiat(code));
+    let admitted: Vec<bool> = unique
+        .iter()
+        .map(|event| {
+            let codes: Vec<&str> = [&event.sent, &event.received, &event.fee]
+                .into_iter()
+                .flatten()
+                .map(|leg| leg.asset.as_str())
+                .collect();
+            // A `Canceled` CSV debit was never counted; it only pairs.
+            match event.cancelled {
+                true => codes.iter().any(|code| kept(code)),
+                false => mapper.admit(&codes),
+            }
+        })
+        .collect();
+    // Every amount is read exactly before a reversal can pair it away.
+    for (event, _) in unique.iter().zip(&admitted).filter(|(_, kept)| **kept) {
+        exact_btc(event)?;
+    }
+    let paired = cancellations(&unique, &admitted)?;
+    let mut mapped = vec![];
+    for (index, event) in unique.iter().enumerate() {
+        if !admitted[index] {
+            continue;
+        }
+        if paired.credits.contains(&index) {
+            // The pair nets to nothing; the withdrawal is voided below.
+            mapper.internal();
+            continue;
+        }
+        if let Some(kept) = paired.withdrawals.get(&index) {
+            mapper.void(concat(&["bitvavo:".into(), event.id.clone()]));
+            if let Some((credit, fee)) = kept {
+                let mut raw = event.raw.clone();
+                kassiber_envelope::set(&mut raw, CANCELLED_BY, unique[*credit].raw.clone());
+                let shaped = Shaped {
+                    description: "Bitvavo withdrawal fee (withdrawal cancelled)",
+                    ..row(":fee", false, fee.clone(), Decimal::zero(), "fee")
+                };
+                mapped.extend(records(event, vec![shaped], raw)?);
+            }
+            continue;
+        }
+        if event.cancelled {
+            continue;
+        }
+        mapped.extend(record_for(event, method, reading, scope, &keep)?);
+    }
+    Ok(mapped)
+}
+
+/// Refuses a transaction with a BTC amount finer than a millisatoshi.
+fn exact_btc(event: &Event) -> Result<(), AppError> {
+    let inexact = [&event.sent, &event.received, &event.fee]
+        .into_iter()
+        .flatten()
+        .any(|leg| is_bitcoin(&leg.asset) && exact_msat(&leg.amount).is_none());
+    match inexact {
+        false => Ok(()),
+        true => Err(refusal(
+            PROVIDER,
+            &shown(&Py::Str(event.id.clone())),
+            &shown(&event.kind),
+            "has a BTC amount that is not a whole number of millisatoshi",
+            "Bitvavo returned a transaction Kassiber cannot read exactly; nothing was imported.",
+        )),
+    }
+}
+
+/// Where a cancelled withdrawal's kept fee row holds the cancellation's own
+/// ledger entry, beside the withdrawal's.
+const CANCELLED_BY: &str = "_kassiber_cancelled_by";
+/// How long before its `withdrawal_cancelled` credit a withdrawal may lie.
+const CANCEL_WINDOW_MS: i64 = 14 * 86_400_000;
+
+/// Withdrawals Bitvavo cancelled, each paired with its credit.
+#[derive(Default)]
+struct Paired {
+    /// The credits' indices.
+    credits: std::collections::BTreeSet<usize>,
+    /// Each cancelled withdrawal's index, and, when the credit returned the
+    /// amount without the fee, the credit's index and the fee Bitvavo kept.
+    withdrawals: std::collections::BTreeMap<usize, Option<(usize, Leg)>>,
+}
+
+/// Lowercased, stripped transaction type.
+fn type_name(event: &Event) -> String {
+    match &event.kind {
+        Py::Str(text) => kassiber_pytext::lower(kassiber_pytext::strip(&lossy(text))),
+        _ => String::new(),
+    }
+}
+
+/// The ledger's own text field (`address` in the API, `Address` in the CSV).
+fn address(raw: &Py) -> Option<String> {
+    match either(raw, &["address", "Address"]) {
+        Py::Str(text) => {
+            let text = kassiber_pytext::strip(&lossy(text)).to_owned();
+            (!text.is_empty()).then_some(text)
+        }
+        _ => None,
+    }
+}
+
+/// Pairs every admitted `withdrawal_cancelled` credit with the one earlier
+/// withdrawal of its asset it returns, within [`CANCEL_WINDOW_MS`]: the
+/// whole debit (amount and fee), or, when the fee was kept, the amount
+/// alone; both name the same address where both name one. A credit that
+/// fits no withdrawal, or several, refuses the import: Kassiber does not
+/// guess which payment never left.
+fn cancellations(events: &[Event], admitted: &[bool]) -> Result<Paired, AppError> {
+    let mut paired = Paired::default();
+    for (index, credit) in events.iter().enumerate() {
+        if !admitted[index] || type_name(credit) != "withdrawal_cancelled" {
+            continue;
+        }
+        let (id, kind) = (shown(&Py::Str(credit.id.clone())), shown(&credit.kind));
+        let refused = |reason: &str| refusal(PROVIDER, &id, &kind, reason, REVIEW);
+        let (Some(back), None) = (&credit.received, &credit.sent) else {
+            return Err(refused("does not credit back one asset"));
+        };
+        if credit.fee.as_ref().is_some_and(|fee| !fee.amount.is_zero()) {
+            return Err(refused("charges a fee on a cancelled withdrawal"));
+        }
+        if exact_msat(&back.amount).is_none() {
+            return Err(refused("has an amount finer than 11 decimal places"));
+        }
+        let mut fits = vec![];
+        // Sorted by time: only the withdrawals of the window before it.
+        for (at, withdrawal) in events[..index].iter().enumerate().rev() {
+            if credit.at.saturating_sub(withdrawal.at) > CANCEL_WINDOW_MS {
+                break;
+            }
+            let (Some(sent), None) = (&withdrawal.sent, &withdrawal.received) else {
+                continue;
+            };
+            let eligible = admitted[at]
+                && !paired.withdrawals.contains_key(&at)
+                && type_name(withdrawal) == "withdrawal"
+                && sent.asset == back.asset
+                && exact_msat(&sent.amount).is_some();
+            let addresses = (address(&withdrawal.raw), address(&credit.raw));
+            if !eligible || matches!(&addresses, (Some(a), Some(b)) if a != b) {
+                continue;
+            }
+            let fee = match &withdrawal.fee {
+                None => Decimal::zero(),
+                Some(fee) if fee.asset == sent.asset && exact_msat(&fee.amount).is_some() => {
+                    fee.amount.clone()
+                }
+                Some(fee) if fee.amount.is_zero() => Decimal::zero(),
+                _ => continue,
+            };
+            // The debit: the CSV's sent amount includes the fee, the API's not.
+            let (debit, principal) = match withdrawal.fee_included {
+                true => (Ok(sent.amount.clone()), sent.amount.sub(&fee, &CTX)),
+                false => (sent.amount.add(&fee, &CTX), Ok(sent.amount.clone())),
+            };
+            let (debit, principal) = (
+                debit.map_err(decimal_error)?,
+                principal.map_err(decimal_error)?,
+            );
+            if back.amount == debit {
+                fits.push((at, None));
+            } else if !fee.is_zero() && !withdrawal.cancelled && back.amount == principal {
+                let leg = Leg {
+                    asset: sent.asset.clone(),
+                    amount: fee,
+                };
+                fits.push((at, Some((index, leg))));
+            }
+        }
+        fits.reverse();
+        match <[_; 1]>::try_from(fits) {
+            Ok([(at, kept)]) => {
+                paired.credits.insert(index);
+                paired.withdrawals.insert(at, kept);
+            }
+            Err(fits) if fits.is_empty() => {
+                return Err(refused(
+                    "credits back no withdrawal of the same asset and amount from the 14 days before it",
+                ))
+            }
+            Err(fits) => {
+                let ids: Vec<String> = fits
+                    .iter()
+                    .map(|(at, _)| shown(&Py::Str(events[*at].id.clone())))
+                    .collect();
+                return Err(refused(&format!(
+                    "fits {} withdrawals ({}); Kassiber cannot tell which one Bitvavo cancelled",
+                    fits.len(),
+                    ids.join(", ")
+                )));
             }
         }
     }
-    Ok(())
+    Ok(paired)
 }
 
 fn record_for(
@@ -470,26 +960,14 @@ fn record_for(
     reading: FeeReading,
     scope: Scope,
     keep: &str,
-) -> Result<Vec<contract::Event>, AppError> {
-    let name = match &event.kind {
-        Py::Str(text) => kassiber_pytext::lower(kassiber_pytext::strip(&lossy(text))),
-        _ => String::new(),
-    };
+) -> Result<Vec<Mapped>, AppError> {
+    let name = type_name(event);
     let (id, shown_kind) = (shown(&Py::Str(event.id.clone())), shown(&event.kind));
     let refuse = |reason: &dyn std::fmt::Display, hint: &str| {
         refusal(PROVIDER, &id, &shown_kind, reason, hint)
     };
     let legs = [&event.sent, &event.received, &event.fee];
-    if legs
-        .into_iter()
-        .flatten()
-        .any(|leg| is_bitcoin(&leg.asset) && exact_msat(&leg.amount).is_none())
-    {
-        return Err(refuse(
-            &"has a BTC amount that is not a whole number of millisatoshi",
-            "Bitvavo returned a transaction Kassiber cannot read exactly; nothing was imported.",
-        ));
-    }
+    exact_btc(event)?;
     if let Some(leg) = legs.into_iter().flatten().find(|leg| !ticker(&leg.asset)) {
         let code = shown(&s(leg.asset.as_str()));
         return Err(refuse(
@@ -500,6 +978,8 @@ fn record_for(
     // The assets this wallet keeps: Bitcoin, and in `crypto` scope every
     // other crypto asset.
     let kept = |code: &str| is_bitcoin(code) || (scope == Scope::Crypto && !is_fiat(code));
+    let mut raw = event.raw.clone();
+    let mut funding = None;
     let shaped = match kind(&name) {
         Ok(Kind::Trade { buy }) => trade(event, &refuse, buy, method, reading, &kept, keep)?,
         Ok(Kind::Convert) => match (&event.sent, &event.received) {
@@ -515,10 +995,66 @@ fn record_for(
             _ => return Err(refuse(&"is a Convert without two crypto assets", REVIEW)),
         },
         Ok(Kind::Movement { inbound, kind }) => {
-            vec![movement(event, &refuse, inbound, kind, &kept)?]
+            let shaped = movement(event, &refuse, inbound, kind, &kept)?;
+            // A BTC payout's destination, as Bitvavo names it. A deposit's
+            // `address` is Bitvavo's own deposit address, not the sender's.
+            // Only a BTC deposit or withdrawal correlates with the funding
+            // histories, which are read for BTC (never LBTC).
+            let btc = shaped.leg.asset == "BTC";
+            if kind == "withdrawal" && btc {
+                if let Some(to) = address(&event.raw) {
+                    kassiber_envelope::set(&mut raw, ADDRESS, s(to));
+                }
+            }
+            if matches!(kind, "deposit" | "withdrawal") && btc {
+                if let (Some(amount), Some(fee)) =
+                    (exact_msat(&shaped.leg.amount), exact_msat(&shaped.fee))
+                {
+                    funding = Some(Funding {
+                        inbound,
+                        at: event.at,
+                        amount,
+                        fee,
+                        address: address(&event.raw),
+                    });
+                }
+            }
+            vec![shaped]
+        }
+        Ok(Kind::Transfer { description }) => {
+            let inbound = match (&event.received, &event.sent) {
+                (Some(_), None) => true,
+                (None, Some(_)) => false,
+                _ => return Err(refuse(&"does not move one asset one way", REVIEW)),
+            };
+            let kind = if inbound { "deposit" } else { "withdrawal" };
+            let shaped = movement(event, &refuse, inbound, kind, &kept)?;
+            // Never on chain: no Bitcoin receipt may match it by amount.
+            kassiber_envelope::set(&mut raw, "normalized_network", s("internal"));
+            vec![Shaped {
+                description,
+                ..shaped
+            }]
+        }
+        Ok(Kind::Cancellation) => {
+            return Err(refuse(&"cancels no withdrawal Kassiber read", REVIEW))
         }
         Err(reason) => return Err(refuse(&reason, REVIEW)),
     };
+    let mut mapped = records(event, shaped, raw)?;
+    if let [only] = mapped.as_mut_slice() {
+        only.funding = funding;
+    }
+    Ok(mapped)
+}
+
+/// The shared marker for a payout's destination address (WORKER contract:
+/// custody vetoes a candidate whose owned output pays another script).
+const ADDRESS: &str = "_kassiber_address";
+
+/// The records of one transaction's shaped rows, each with `raw` as its
+/// evidence.
+fn records(event: &Event, shaped: Vec<Shaped>, raw: Py) -> Result<Vec<Mapped>, AppError> {
     let reference = concat(&["bitvavo:".into(), event.id.clone()]);
     let occurred_at: PyStr = utc_iso(event.at.div_euclid(1_000) as f64)?.into();
     let mut records = vec![];
@@ -537,7 +1073,7 @@ fn record_for(
             amount,
             fee,
             kind: row.kind,
-            raw: event.raw.clone(),
+            raw: raw.clone(),
             description: (!row.description.is_empty()).then(|| row.description.into()),
             pricing: row.pricing,
         };
@@ -546,9 +1082,13 @@ fn record_for(
             _ => None,
         };
         let event = contract::Event::from_entry(entry);
-        records.push(match kind {
+        let event = match kind {
             Some(kind) => contract::Event { kind, ..event },
             None => event,
+        };
+        records.push(Mapped {
+            event,
+            funding: None,
         });
     }
     Ok(records)
@@ -818,8 +1358,11 @@ pub(super) fn trade_value(
 }
 
 /// A deposit, withdrawal or reward of a kept asset: one leg on the side
-/// `inbound` names and nothing on the other. Only a withdrawal may carry a
-/// fee, in its own asset.
+/// `inbound` names and nothing on the other. A withdrawal's fee in its own
+/// asset is stored apart. Depositing digital assets is free at Bitvavo
+/// (bitvavo.com/en/fees), so a deposit's fee in its own asset is the
+/// sender's network fee, which the sending wallet books: the deposit stores
+/// what was credited and no fee; the ledger row keeps the figure.
 fn movement(
     event: &Event,
     refuse: &Refuse<'_>,
@@ -841,6 +1384,7 @@ fn movement(
         None => Decimal::zero(),
         Some(fee) if fee.amount.is_zero() => Decimal::zero(),
         Some(fee) if !inbound && fee.asset == leg.asset => fee.amount.clone(),
+        Some(fee) if kind == "deposit" && fee.asset == leg.asset => Decimal::zero(),
         Some(_) => return Err(refuse(&"charges a fee Kassiber cannot place", REVIEW)),
     };
     let mut amount = leg.amount.clone();

@@ -14,6 +14,10 @@ pub(crate) mod csv;
 pub mod document;
 pub mod document_chat;
 mod exchange;
+mod fee_reading;
+pub use fee_reading::{
+    quarantines as fee_reading_quarantines, HOLD_REASON as FEE_READING_HOLD_REASON,
+};
 pub mod exchange_api;
 mod generic_json;
 pub mod ledger;
@@ -90,6 +94,15 @@ pub enum Format {
     Wasabi,
     Document,
 }
+/// An import's rows, the rows its asset scope left out (formats converted
+/// to plan 24), and the record ids an exchange export shows never took
+/// effect.
+type ScopedLoad = (
+    Vec<csv::Row>,
+    Option<assets::Tally>,
+    Vec<kassiber_pyjson::PyStr>,
+);
+
 impl Format {
     /// The importer behind a desktop `source_format`, where one is native.
     pub fn from_source_format(name: &str) -> Option<Self> {
@@ -158,7 +171,7 @@ impl Format {
             | Self::Bitstamp
             | Self::Bitfinex
             | Self::Bitcoinde => Ok(exchange_api::load_file(self, file, None)?
-                .map(|(rows, _)| rows)
+                .map(|(rows, ..)| rows)
                 .unwrap_or_default()),
             Self::Document => Err(AppError::new(
                 "validation",
@@ -207,9 +220,28 @@ impl Format {
         file: &str,
         target: tax_platform::Target<'_>,
     ) -> Result<(Vec<csv::Row>, Option<assets::Tally>), AppError> {
-        if let Some((rows, tally)) = exchange_api::load_file(self, file, Some(target))? {
-            return Ok((rows, Some(tally)));
+        self.load_for_voided(file, target)
+            .map(|(rows, tally, _)| (rows, tally))
+    }
+    /// [`Self::load_for`], with the record ids an exchange export shows
+    /// never took effect (a Bitvavo withdrawal and its reversal), which the
+    /// import checks against the wallet's stored rows under its write lock.
+    fn load_for_voided(
+        self,
+        file: &str,
+        target: tax_platform::Target<'_>,
+    ) -> Result<ScopedLoad, AppError> {
+        if let Some((rows, tally, voided)) = exchange_api::load_file(self, file, Some(target))? {
+            return Ok((rows, Some(tally), voided));
         }
+        self.load_scoped(file, target)
+            .map(|(rows, tally)| (rows, tally, vec![]))
+    }
+    fn load_scoped(
+        self,
+        file: &str,
+        target: tax_platform::Target<'_>,
+    ) -> Result<(Vec<csv::Row>, Option<assets::Tally>), AppError> {
         match self {
             Self::CoinTracking | Self::Blockpit => {
                 tax_platform::load_for(file, self, target).map(|(rows, tally)| (rows, Some(tally)))
@@ -329,6 +361,28 @@ fn text(row: &Json, key: &str) -> String {
         .and_then(Json::as_str)
         .unwrap_or_default()
         .to_owned()
+}
+/// A file row whose importer reads the export's send amount as the wallet
+/// debit with the fee already in it (Ledger Live, Phoenix). Re-importing such
+/// an export marks the same row stored by an earlier run of that format,
+/// which kept the fee on top, fee-inclusive (`merge`).
+const FEE_INCLUSIVE_REPAIR: &str = "_fee_inclusive_repair";
+/// `amount_includes_fee` from a file row: an explicit true or false. A blank
+/// or absent value is false. Anything else is refused, so a spelled-out
+/// "false" or "0" never moves the fee into the amount.
+fn fee_flag(value: &str) -> Result<bool, AppError> {
+    match kassiber_pytext::lower(kassiber_pytext::strip(value)).as_str() {
+        "" | "false" | "0" | "no" => Ok(false),
+        "true" | "1" | "yes" => Ok(true),
+        _ => Err(AppError::new(
+            "validation",
+            format!(
+                "amount_includes_fee must be true or false, not '{}'",
+                kassiber_pytext::strip(value)
+            ),
+        )
+        .with_hint("Write true, false, 1, 0, yes or no, or leave the column blank for false.")),
+    }
 }
 fn optional(row: &Json, key: &str) -> Option<String> {
     let text = text(row, key);
@@ -568,6 +622,9 @@ struct Record {
     bull: Option<Bull>,
     /// True only for rows normalized inside BTCPay Bark sync (`import_records`).
     bark_sync: bool,
+    /// [`FEE_INCLUSIVE_REPAIR`]: a stored copy from this format may take the
+    /// row's fee inclusion.
+    fee_inclusive_repair: bool,
 }
 /// How a Bull Bitcoin wallet-history row books: it matches a transaction of
 /// the wallet by txid whatever its amounts, because an observation's own
@@ -900,7 +957,7 @@ fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> 
     fields.insert("fee".into(), Sql::Integer(units("fee", &fee, &parsed_fee)?));
     fields.insert(
         "amount_includes_fee".into(),
-        Sql::Integer(i64::from(!text(row, "amount_includes_fee").is_empty())),
+        Sql::Integer(i64::from(fee_flag(&text(row, "amount_includes_fee"))?)),
     );
     fields.insert(
         "fiat_currency".into(),
@@ -993,6 +1050,7 @@ fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> 
         deferred,
         bull: Bull::from_row(row),
         bark_sync: label.starts_with("btcpay-bark:"),
+        fee_inclusive_repair: row.get(FEE_INCLUSIVE_REPAIR) == Some(&Json::Bool(true)),
     })
 }
 /// `_validate_import_price_currency(profile, normalized)`.
@@ -1213,6 +1271,70 @@ fn reviewed(conn: &Connection, id: &str) -> Result<bool, AppError> {
     .map_err(database_error)
 }
 
+/// Whether the `format` importer stored transaction `id`: an import run of
+/// that format recorded it, or (for rows from before import runs were
+/// recorded) its stored raw record is that importer's own
+/// (`kassiber_store::fee_reading::record_of`).
+fn stored_by_importer(conn: &Connection, id: &str, format: Option<&str>) -> Result<bool, AppError> {
+    let Some(format) = format else {
+        return Ok(false);
+    };
+    let (batched, raw): (bool, Option<String>) = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM import_batch_transactions t
+                 JOIN import_batches b ON b.id = t.batch_id
+                 WHERE t.transaction_id = ?1 AND b.source_format = ?2),
+                 (SELECT raw_json FROM transactions WHERE id = ?1)",
+            [id, format],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(database_error)?;
+    Ok(batched || raw.is_some_and(|raw| kassiber_store::fee_reading::record_of(&raw, format)))
+}
+
+/// Stored transaction `id` as `find` reads it.
+fn stored_row(conn: &Connection, id: &str) -> Result<Option<Fields>, AppError> {
+    let mut statement = conn
+        .prepare("SELECT * FROM transactions WHERE id=?")
+        .map_err(database_error)?;
+    let columns = statement
+        .column_names()
+        .iter()
+        .map(|v| v.to_string())
+        .collect::<Vec<_>>();
+    statement
+        .query_row([id], |row| {
+            columns
+                .iter()
+                .enumerate()
+                .map(|(i, k)| Ok((k.clone(), row.get(i)?)))
+                .collect()
+        })
+        .optional()
+        .map_err(database_error)
+}
+
+/// Whether a stored send `existing` takes the fee inclusion of the incoming
+/// `r` (`FEE_INCLUSIVE_REPAIR`): same direction, amount and fee, stored by
+/// this importer, and not anchored by an authored custody review.
+fn repairs_fee_inclusion(
+    existing: &Fields,
+    r: &Record,
+    stored_by_importer: &dyn Fn() -> Result<bool, AppError>,
+    reviewed: &dyn Fn() -> Result<bool, AppError>,
+) -> Result<bool, AppError> {
+    let incoming = &r.fields;
+    Ok(r.fee_inclusive_repair
+        && string(existing, "direction") == "outbound"
+        && integer_or_zero(existing.get("amount_includes_fee")) == 0
+        && integer_or_zero(incoming.get("amount_includes_fee")) == 1
+        && ["amount", "fee"]
+            .iter()
+            .all(|key| integer_or_zero(existing.get(*key)) == integer_or_zero(incoming.get(*key)))
+        && stored_by_importer()?
+        && !reviewed()?)
+}
+
 /// `reviewed` reads whether a custody review anchors the stored row; it is
 /// asked only when the incoming row would add a learned txid or settle a
 /// Coinbase movement stored unsettled.
@@ -1222,6 +1344,7 @@ fn merge(
     fp: &str,
     settlement: bool,
     reviewed: &dyn Fn() -> Result<bool, AppError>,
+    stored_by_importer: &dyn Fn() -> Result<bool, AppError>,
 ) -> Result<Fields, AppError> {
     let mut updates = Fields::new();
     let incoming = &r.fields;
@@ -1308,6 +1431,14 @@ fn merge(
     }
     if let Some(bull) = &r.bull {
         bull_quantities(existing, r, bull, committed, &raw, &mut updates);
+    }
+    // A send an earlier run of this format stored with the fee on top of the
+    // wallet debit (`FEE_INCLUSIVE_REPAIR`) becomes fee-inclusive. Amount and
+    // fee stay as stored; only rows that format wrote are touched, and a row
+    // an authored custody review anchors keeps the evidence it committed
+    // (reported in `corrections_ignored`).
+    if repairs_fee_inclusion(existing, r, stored_by_importer, reviewed)? {
+        updates.insert("amount_includes_fee".into(), Sql::Integer(1));
     }
     // A Bull row matched by txid keeps the stored quantities unless it just
     // corrected them, so the stored fingerprint must keep hashing them.
@@ -1856,6 +1987,7 @@ fn run(
         }
         _ => None,
     };
+    let mut voided: Vec<kassiber_pyjson::PyStr> = vec![];
     let (rows, tally) = if let Some(bundle) = &bundle {
         (wasabi::rows(&bundle.records)?, None)
     } else if request.format == Format::Ledger {
@@ -1903,7 +2035,9 @@ fn run(
             scope,
             wallet: &wallet.label,
         };
-        request.format.load_for(&request.file, target)?
+        let (rows, tally, ids) = request.format.load_for_voided(&request.file, target)?;
+        voided = ids;
+        (rows, tally)
     } else {
         (request.format.load(&request.file)?, None)
     };
@@ -1954,6 +2088,11 @@ fn run(
             kassiber_store::WriteLock::begin(conn, "wallet_file_import").map_err(database_error)?
         }
     };
+    // A cancelled transaction an earlier import stored, checked under the
+    // write lock so no concurrent import can store one meanwhile.
+    if let (false, Some(wallet)) = (voided.is_empty(), &wallet) {
+        exchange_api::guard_voided(&lock, &wallet.id, &voided)?;
+    }
     let mut selected = vec![];
     let result = if mode == Some("relevant") {
         exchange::enrich(conn, &request, &rows)
@@ -2213,6 +2352,7 @@ fn lookup(
         deferred: None,
         bull: None,
         bark_sync: r.bark_sync,
+        fee_inclusive_repair: r.fee_inclusive_repair,
     };
     idless
         .fields
@@ -2269,7 +2409,9 @@ fn insert_settled_records(
     let reset_active = kassiber_setup::book_reset::has_state(conn, profile)?;
     let mut reset_rebound = 0_i64;
     // Stored ID-less rows match by economic identity and occurrence number,
-    // including old positional IDs; matching rewrites no stored row.
+    // including old positional IDs; matching keeps the stored row, except
+    // that a fee-inclusive send the importer stored with the old reading
+    // takes the corrected `amount_includes_fee` flag.
     let identities: Vec<_> = records
         .iter()
         .map(|r| {
@@ -2338,10 +2480,39 @@ fn insert_settled_records(
     for (index, (r, slot)) in records.iter().zip(&slots).enumerate() {
         let position = index;
         let index = index + 1;
-        if slot.is_some() {
+        if let Some(id) = slot {
+            // A hash-less row matched to the row an earlier export stored
+            // under its old positional id still takes the fee inclusion.
+            let mut repaired = false;
+            if r.fee_inclusive_repair {
+                if let Some(existing) = stored_row(conn, id)? {
+                    let format = screen.and_then(|screen| screen.format);
+                    if repairs_fee_inclusion(
+                        &existing,
+                        r,
+                        &|| stored_by_importer(conn, id, format),
+                        &|| reviewed(conn, id),
+                    )? {
+                        let changes =
+                            Fields::from([("amount_includes_fee".into(), Sql::Integer(1))]);
+                        update(conn, "transactions", id, &changes)?;
+                        updated.push(change(
+                            id,
+                            &wallet.label,
+                            r,
+                            vec!["amount_includes_fee".into()],
+                        ));
+                        repaired = true;
+                    } else if screen.is_some() {
+                        corrections.extend(changed::fee_flag_kept(&existing, r));
+                    }
+                }
+            }
             selected.push(slot.clone());
             skipped += 1;
-            unchanged += 1;
+            if !repaired {
+                unchanged += 1;
+            }
             if index % 200 == 0 || index == total {
                 import_progress(&wallet.label, index, total, Some((imported.len(), skipped)));
             }
@@ -2420,9 +2591,20 @@ fn insert_settled_records(
             let changes = if r.bull.as_ref().is_some_and(Bull::negative) {
                 Fields::new()
             } else {
-                merge(&existing, r, &fp, settlement, &|| {
-                    reviewed(conn, &string(&existing, "id"))
-                })?
+                merge(
+                    &existing,
+                    r,
+                    &fp,
+                    settlement,
+                    &|| reviewed(conn, &string(&existing, "id")),
+                    &|| {
+                        stored_by_importer(
+                            conn,
+                            &string(&existing, "id"),
+                            screen.and_then(|screen| screen.format),
+                        )
+                    },
+                )?
             };
             if screen.is_some() {
                 corrections.extend(changed::ignored(&existing, r, Some(&changes)));

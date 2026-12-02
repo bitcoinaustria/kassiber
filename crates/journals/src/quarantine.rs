@@ -144,6 +144,10 @@ fn reason(reason: &str) -> Info {
         // A Bisq trade the importer could not shape; a custody review of
         // each named transaction resolves it.
         "bisq_trade_review_required" => info("needs_decision", &["pair_transfer"]),
+        // A send stored with an outdated reading of its fee that the upgrade
+        // could not repair; importing its export again (or excluding it)
+        // resolves it.
+        "fee_reading_needs_reimport" => info("needs_decision", &["import_history"]),
         "insufficient_lots" => info(
             "missing_acquisition_history",
             &["import_history", "connect_wallet"],
@@ -768,6 +772,14 @@ fn evidence(
         for key in ["trade_id", "trade_status", "hold_reason", "txid"] {
             if let Some(value) = field(detail, key).filter(|v| py_truthy(v)) {
                 put(&format!("bisq_{key}"), s(py_str(value).as_str()));
+            }
+        }
+    }
+    if py_str(&py(row.get("reason"))) == "fee_reading_needs_reimport" {
+        // Which importer's reading and why it could not be repaired.
+        for key in ["source", "hold_reason"] {
+            if let Some(value) = field(detail, key).filter(|v| py_truthy(v)) {
+                put(&format!("fee_reading_{key}"), s(py_str(value).as_str()));
             }
         }
     }
