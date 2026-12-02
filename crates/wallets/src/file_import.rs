@@ -1626,11 +1626,18 @@ fn merge(
     // Bitstamp's crypto transactions) takes it on a re-sync, also when the
     // book first stored it from the exchange's file export (another raw
     // object under the same identity); one read after the provider stopped
-    // listing it keeps what it has. A row a custody review already anchors
-    // keeps its stored evidence: the txid would re-key its canonical event
-    // and turn the user's review back into a draft.
+    // listing it keeps what it has. A re-import of an export a newer build
+    // marks (a Binance statement row's remark) takes the row markers it adds
+    // and nothing else (`markers_learned`). A row a custody review already
+    // anchors keeps its stored evidence: the txid would re-key its canonical
+    // event and turn the user's review back into a draft.
     let added = learned_keys(&raw, &raw_incoming);
-    let reviewed = if added.is_empty() { false } else { reviewed()? };
+    let markers = markers_learned(&raw, &raw_incoming);
+    let reviewed = if added.is_empty() && !markers {
+        false
+    } else {
+        reviewed()?
+    };
     // `_may_replace_observation_payload`: a native settlement keeps full power
     // over its own evidence. A file import must never forge or overwrite a
     // Bark-synced raw payload.
@@ -1649,6 +1656,9 @@ fn merge(
         let dropped = if reviewed { added.clone() } else { vec![] };
         let text = with_learned(&string(incoming, "raw_json"), &raw, &kept, &dropped)?;
         (text != stored_text).then_some(text)
+    } else if markers && !reviewed {
+        // The stored payload plus the markers, exactly as the export reads.
+        Some(string(incoming, "raw_json")).filter(|t| *t != stored_text)
     } else if !added.is_empty() && !reviewed {
         Some(with_learned(&stored_text, &raw_incoming, &added, &[])?).filter(|t| *t != stored_text)
     } else {
@@ -1729,6 +1739,25 @@ fn mark_reversed(record: &mut Record, by: &str) -> Result<(), AppError> {
     record.fields.insert("raw_json".into(), Sql::Text(raw));
     record.reversed_by = Some(by.to_owned());
     Ok(())
+}
+/// Row markers an importer sets from what the source states (a fee the
+/// withdrawal includes, an off-chain rail); docs/reference/imports.md.
+const LEARNED_MARKERS: [&str; 2] = ["_kassiber_fee_included", "normalized_network"];
+/// Whether `incoming` is the `existing` raw object plus row markers it did
+/// not have, and nothing else changed: a re-import of an export a newer
+/// build marks (a Binance statement row's remark) takes them.
+fn markers_learned(existing: &Json, incoming: &Json) -> bool {
+    let (Some(old), Some(new)) = (existing.as_object(), incoming.as_object()) else {
+        return false;
+    };
+    let mut stripped = new.clone();
+    let mut learned = false;
+    for key in LEARNED_MARKERS {
+        if !old.contains_key(key) && stripped.remove(key).is_some() {
+            learned = true;
+        }
+    }
+    learned && stripped == *old
 }
 /// Re-importing a Bull row whose transaction the book holds only from an
 /// earlier Bull export (never an observation, whose quantities win) keeps the

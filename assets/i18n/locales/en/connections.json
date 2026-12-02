@@ -2226,6 +2226,8 @@
     "excluded_other": "Not imported: {{tickers}} ({{rows}} entries). Stocks, ETFs and metals stay out of the book.",
     "unread_one": "Not imported: {{tickers}} ({{rows}} entry). Kassiber reads only Bitcoin from this exchange; record other coins yourself with a generic CSV or JSON import.",
     "unread_other": "Not imported: {{tickers}} ({{rows}} entries). Kassiber reads only Bitcoin from this exchange; record other coins yourself with a generic CSV or JSON import.",
+    "otherNetwork_one": "Not imported: {{rows}} BTC deposit or withdrawal on another network, where BTC is a token and not bitcoin. It still moved BTC into or out of the account; record it yourself with a generic CSV or JSON import.",
+    "otherNetwork_other": "Not imported: {{rows}} BTC deposits and withdrawals on another network, where BTC is a token and not bitcoin. They still moved BTC into or out of the account; record them yourself with a generic CSV or JSON import.",
     "swapPairs_one": "{{pairs}} crypto-to-crypto swap paired",
     "swapPairs_other": "{{pairs}} crypto-to-crypto swaps paired",
     "confirm": {

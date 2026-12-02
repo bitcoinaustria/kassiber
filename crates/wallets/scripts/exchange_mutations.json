@@ -872,11 +872,11 @@
   {
     "id": "binance-btc-rail-admission",
     "file": "crates/wallets/src/network.rs",
-    "find": "    if kind == \"binance\" && asset == \"BTC\" && raw.get(\"network\") == Some(&json!(\"BTC\")) {",
-    "replace": "    if false {",
+    "find": "    if kind == \"binance\"\n        && asset == \"BTC\"\n        && raw\n            .get(\"network\")\n            .and_then(Value::as_str)\n            .is_some_and(|rail| kassiber_custody::evidence::BINANCE_BITCOIN_RAILS.contains(&rail))\n    {",
+    "replace": "    if false\n    {",
     "rule": "Binance's BTC rail on a BTC row is mainnet evidence, so its withdrawals import.",
     "expect_failing": [
-      "binance_btc_rail_imports_and_other_rails_refuse"
+      "binance_btc_rails_import_and_token_rails_are_left_out"
     ]
   },
   {

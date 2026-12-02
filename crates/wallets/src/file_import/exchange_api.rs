@@ -189,7 +189,7 @@ pub fn execute_recording(
         return Err(echo_refusal(label));
     }
     let fetched = records.len();
-    let (rows, mut normalized) = normalized_rows(records)?;
+    let (mut rows, mut normalized) = normalized_rows(records)?;
     if exchange.kind == "kraken" {
         reversed(&rows, &mut normalized)?;
     }
@@ -212,6 +212,7 @@ pub fn execute_recording(
     // Checked under the writer's reservation, so no other import can store
     // such a row between the check and this sync's own rows.
     let result = guard_voided(conn, &wallet.id, &voided)
+        .and_then(|()| stored_ids(exchange, conn, &wallet.id, &mut rows, &mut normalized))
         .and_then(|()| {
             apply_records(
                 conn,
@@ -749,6 +750,30 @@ fn wallet(
         return Ok(wallet);
     }
     create_wallet(conn, profile, label, kind, &lossy(backend), None, ids)
+}
+
+/// The exchange's settlement of fetched records with the rows the wallet
+/// already stores under another identity (Binance's movements stored under
+/// their txid by earlier builds): the records it changes are normalized
+/// again. Runs inside the sync's write.
+fn stored_ids(
+    exchange: &Descriptor,
+    conn: &Connection,
+    wallet: &str,
+    rows: &mut Vec<csv::Row>,
+    normalized: &mut Vec<Record>,
+) -> Result<(), AppError> {
+    if exchange.kind != binance::EXCHANGE.kind {
+        return Ok(());
+    }
+    let mut records: Vec<Py> = rows
+        .iter()
+        .map(|row| row.original.clone().unwrap_or(Py::Null))
+        .collect();
+    if binance::stored_ids(conn, wallet, &mut records)? {
+        (*rows, *normalized) = normalized_rows(records)?;
+    }
+    Ok(())
 }
 
 /// Kraken's reversed funding (`kraken::reversal`): the records whose raw row
