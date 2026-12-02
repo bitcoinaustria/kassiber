@@ -448,6 +448,7 @@ fn binance_history_marks_fee_included_withdrawals_and_off_chain_rails() {
 1,2025-01-31 10:00:00,Spot,Deposit,BTC,0.02,
 ";
     let conn = fixture();
+    provider_source(&conn, Format::BinanceHistory);
     conn.execute_batch("UPDATE profiles SET fiat_currency='EUR' WHERE id='p'")
         .unwrap();
     let file = std::env::temp_dir().join(format!(
