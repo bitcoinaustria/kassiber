@@ -10076,8 +10076,18 @@
     "find": "    if !BINDABLE.contains(&kind) {\n",
     "replace": "    if false {\n",
     "expect_failing": [
-      "a_platform_binds_only_a_generic_or_migration_wallet"
+      "a_platform_binds_only_a_generic_import_wallet"
     ],
-    "rule": "Only a generic or migration wallet may be bound to a platform."
+    "rule": "Only a generic import wallet may be bound to a platform."
+  },
+  {
+    "id": "W-config-binding-sync-identity",
+    "file": "crates/wallets/src/config.rs",
+    "find": "    config.as_object_mut().unwrap().remove(BINDING);\n",
+    "replace": "",
+    "expect_failing": [
+      "a_platform_binds_only_a_generic_import_wallet"
+    ],
+    "rule": "A platform binding never changes the wallet's sync identity."
   }
 ]

@@ -444,30 +444,40 @@ payment to someone else (no exact record of the owner's) stays a disposal.
 
 The rules above recognize a platform by its wallet kind. A platform
 account's rows imported through a generic import (a `custom` wallet: generic
-CSV/JSON or the generic ledger's `Platform` column) or a tax-tool migration
-(`cointracking`, `blockpit`) keep that wallet's kind, so none of them would
-ever count. The owner binds such a wallet to the platform its rows come from
-(2026-12-01) with the wallet config's `platform`:
+CSV/JSON or the generic ledger's `Platform` column) keep that wallet's kind,
+so none of them would ever count. The owner binds such a wallet to the
+platform its rows come from (2026-12-01) with the dedicated wallet config
+key `exchange_platform_binding`:
 
 ```bash
-kassiber wallets update --wallet "Kraken (generic)" --config '{"platform": "kraken"}'
-kassiber wallets update --wallet "Kraken (generic)" --clear platform
+kassiber wallets update --wallet "Kraken (generic)" --config '{"exchange_platform_binding": "kraken"}'
+kassiber wallets update --wallet "Kraken (generic)" --clear exchange_platform_binding
 ```
 
-`platform` is one of the platform kinds above; only `custom`,
-`cointracking` and `blockpit` wallets take one (the update refuses any other
-kind, and a platform's own wallet kind already is one). Every row of a bound
-wallet then counts as that platform's for the txid, amount-and-time and
-recorded-counterpart rules; the provider-specific fields those rules read
-(Binance `transferType`, Coinbase `to`, River `Method`, Strike, Bitstamp
-types) stay with the wallet kinds whose importers write them, so a bound row
-is held to the shared markers only. CoinTracking and Blockpit files mix every
-account the user had: bind a migration wallet only when it holds one
-platform account's rows (import each account into its own wallet). A
-counterparty, `Exchange` or `Integration Name` column naming a platform never
-binds anything. Changing or clearing the binding marks the book's journals
-stale, like any wallet update; the binding is configuration the user sets,
-never inferred from rows.
+The desktop daemon's `ui.wallets.update` takes the same key. The value is
+one of the platform kinds above, stored trimmed and lowercased; only
+`custom` wallets take one (the update refuses any other kind: a platform's
+own wallet kind already is one). CoinTracking and Blockpit migration wallets
+are never bindable: one export mixes every account the user had, so a
+binding would turn unrelated withdrawals into that platform's rows. A
+counterparty, `Exchange` or `Integration Name` column naming a platform
+never binds anything, and neither does the free-form `platform` key earlier
+builds let `--config` store: only the canonical value of the dedicated key
+reaches custody (the journal loader and the custody snapshot drop or refuse
+anything else, and `wallets get` shows only the validated key).
+
+Every row of a bound wallet then counts as that platform's for the txid,
+amount-and-time and recorded-counterpart rules, and goes through that
+platform's safeguards: its rail and off-chain fields (River `Method`,
+Binance `transferType` and `network`, Bitstamp types, Coinbase moves) and
+the address columns the platform names (River `Destination`/`Source`,
+Binance `address`, ...) are read as the bound platform's, so a bound
+River row marked Lightning or naming another `Destination` never links.
+Setting or clearing the binding marks the book's journals stale, like any
+wallet update, and leaves the wallet's sync state (observers, cached
+outputs, freshness) as it was; the binding is configuration the user sets,
+never inferred from rows. No stored book carries the key before this
+build, so no upgrade invalidation is needed.
 
 
 ## CoinJoin, Payjoin and intermediate wallets

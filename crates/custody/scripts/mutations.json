@@ -25643,8 +25643,8 @@
   {
     "id": "exchange-txid-wallet-kind",
     "file": "crates/custody/src/interpretation/exchange.rs",
-    "find": "fn platform_kind(row: &Value) -> bool {\n    super::platforms::row(",
-    "replace": "fn platform_kind(row: &Value) -> bool {\n    true || super::platforms::row(",
+    "find": "fn platform_kind(row: &Value) -> bool {\n    super::platforms::is_platform_row(",
+    "replace": "fn platform_kind(row: &Value) -> bool {\n    true || super::platforms::is_platform_row(",
     "expect_failing": [
       "exchange_txid_strike_other_kind",
       "exchange_txid_river_other_kind"

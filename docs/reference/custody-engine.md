@@ -51,7 +51,9 @@ Unknown schema versions and operations are refused.
 
 Configuration JSON is reduced to `chain`, `network`, `bitcoin_network`,
 `chain_network`, `chain_instance_id`, the owner's
-[platform binding](custody-resolution.md#platform-bindings) `platform`, and the
+[platform binding](custody-resolution.md#platform-bindings)
+`exchange_platform_binding` (only in its canonical form, one of the platform
+kinds), and the
 Samourai block's `role`, `group_id` and `section`. `config_text_mentions_samourai` preserves the old substring gate
 without retaining its text. All row copies and Rust responses obey this same
 boundary, including finalized rows and intra pairs. Component `location_ref`

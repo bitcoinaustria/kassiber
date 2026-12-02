@@ -292,6 +292,15 @@ fn operational(error: &Error) -> bool {
         || matches!(error, Error::Reference(refusal) if refusal.family == "OperationalError")
 }
 
+/// Whether a stored platform binding is in its canonical form (one of
+/// custody's platform kinds, exactly); any other value never reaches
+/// custody.
+fn binding(value: &Value) -> bool {
+    matches!(value, Value::Str(text) if text.as_str().is_some_and(|text| {
+        kassiber_custody::interpretation::platforms::KINDS.contains(&text)
+    }))
+}
+
 fn safe_row(mut row: Value, configs: &mut HashMap<String, (String, bool)>) -> Result<Value> {
     for key in ["config_json", "wallet_config_json"] {
         if matches!(&row,Value::Dict(values) if values.iter().any(|(k,_)| matches!(k,Key::Str(k) if k.is(key))))
@@ -313,7 +322,7 @@ fn safe_row(mut row: Value, configs: &mut HashMap<String, (String, bool)>) -> Re
                 };
                 let mapping = matches!(&value, Value::Dict(_));
                 let mut facts = if let Value::Dict(values) = value {
-                    Value::Dict(values.into_iter().filter(|(key,_)| matches!(key,Key::Str(key) if ["chain","network","samourai","chain_instance_id","bitcoin_network","chain_network","platform"].iter().any(|name|key.is(name)))).collect())
+                    Value::Dict(values.into_iter().filter(|(key,value)| matches!(key,Key::Str(key) if ["chain","network","samourai","chain_instance_id","bitcoin_network","chain_network"].iter().any(|name|key.is(name)) || (key.is(kassiber_custody::interpretation::platforms::BINDING) && binding(value)))).collect())
                 } else {
                     dict([])
                 };

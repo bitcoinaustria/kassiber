@@ -583,10 +583,10 @@ const CONFIG: Schema = &[
     ("chain_network", F::Enum(NETWORKS)),
     ("chain_instance_id", F::External),
     ("samourai", F::Obj(SAMOURAI)),
-    // The platform a generic or migration wallet is bound to
-    // (`custody/src/interpretation/platforms.rs`).
+    // The platform a generic import wallet is bound to, always in its
+    // canonical form (`custody/src/interpretation/platforms.rs`).
     (
-        "platform",
+        kassiber_custody::interpretation::platforms::BINDING,
         F::Enum(&kassiber_custody::interpretation::platforms::KINDS),
     ),
 ];

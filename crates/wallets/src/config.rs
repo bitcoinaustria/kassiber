@@ -42,7 +42,7 @@ pub const KINDS: &[&str] = &[
 const SAFE: &[&str] = &[
     "addresses",
     "asset_scope",
-    "platform",
+    "exchange_platform_binding",
     "backend",
     "chain",
     "network",
@@ -255,6 +255,9 @@ pub fn policy_identity(config: &Value) -> Value {
 pub fn sync_identity(config: &Value) -> Value {
     let mut config = config.clone();
     config.as_object_mut().unwrap().remove("deprecated");
+    // Accounting configuration: binding a wallet to a platform changes how
+    // its rows book, not what its source observes.
+    config.as_object_mut().unwrap().remove(BINDING);
     config
         .as_object_mut()
         .unwrap()
@@ -450,28 +453,38 @@ fn bull_routes(config: &mut Value) -> Result<(), AppError> {
     }
     Ok(())
 }
-/// The custodial platform a generic or migration wallet's rows come from
-/// (`platform`): one of custody's platform kinds, bound only on a wallet
-/// kind custody lets the owner bind (docs/reference/custody-resolution.md#platform-bindings).
-fn platform(kind: &str, value: &Value) -> Result<String, AppError> {
-    use kassiber_custody::interpretation::platforms::{BINDABLE, KINDS};
-    let name = value
+pub use kassiber_custody::interpretation::platforms::BINDING;
+
+/// A binding's platform kind, trimmed and lowercased, or a validation error
+/// naming the kinds.
+pub fn binding_name(value: &Value) -> Result<String, AppError> {
+    use kassiber_custody::interpretation::platforms::KINDS;
+    value
         .as_str()
         .map(|s| kassiber_pytext::lower(kassiber_pytext::strip(s)))
         .filter(|s| KINDS.contains(&s.as_str()))
         .ok_or_else(|| {
             AppError::new(
                 "validation",
-                format!("platform must be one of: {}", KINDS.join(", ")),
+                format!("{BINDING} must be one of: {}", KINDS.join(", ")),
             )
-        })?;
+        })
+}
+
+/// The custodial platform a generic import wallet's rows come from
+/// (`exchange_platform_binding`): one of custody's platform kinds, stored
+/// trimmed and lowercased, bound only on a wallet kind custody lets the owner
+/// bind (docs/reference/custody-resolution.md#platform-bindings).
+pub fn platform_binding(kind: &str, value: &Value) -> Result<String, AppError> {
+    use kassiber_custody::interpretation::platforms::BINDABLE;
+    let name = binding_name(value)?;
     if !BINDABLE.contains(&kind) {
         return Err(AppError::new(
             "validation",
             format!("A {kind} wallet cannot be bound to a platform"),
         )
         .with_hint(format!(
-            "Only {} wallets take a platform; a platform's own wallet kind already is one.",
+            "Only {} wallets take a binding: a platform's own wallet kind already is one, and a CoinTracking or Blockpit export mixes every account.",
             BINDABLE.join(", ")
         )));
     }
@@ -529,8 +542,8 @@ pub fn validate(kind: &str, input: &Value) -> Result<Value, AppError> {
             })?;
         config["asset_scope"] = json!(scope);
     }
-    if let Some(value) = config.get("platform") {
-        config["platform"] = json!(platform(kind, value)?);
+    if let Some(value) = config.get(BINDING) {
+        config[BINDING] = json!(platform_binding(kind, value)?);
     }
     if kind == "silent-payment" {
         for key in ["descriptor", "change_descriptor"] {
@@ -650,22 +663,40 @@ mod tests {
         );
     }
     #[test]
-    fn a_platform_binds_only_a_generic_or_migration_wallet() {
-        for kind in ["custom", "cointracking", "blockpit"] {
-            let config = validate(kind, &json!({"platform": " Kraken "})).unwrap();
-            assert_eq!(config["platform"], "kraken", "{kind}");
-        }
-        for value in [json!("Kraken Pro"), json!(""), json!(true)] {
-            let error = validate("custom", &json!({ "platform": value })).unwrap_err();
+    fn a_platform_binds_only_a_generic_import_wallet() {
+        let config = validate("custom", &json!({ BINDING: " Kraken " })).unwrap();
+        assert_eq!(config[BINDING], "kraken");
+        for value in [
+            json!("Kraken Pro"),
+            json!(""),
+            json!(true),
+            json!({"kind": "kraken"}),
+        ] {
+            let error = validate("custom", &json!({ BINDING: value })).unwrap_err();
             assert_eq!(error.code, "validation");
         }
-        for kind in ["kraken", "address", "ledgerlive"] {
-            let error = validate(kind, &json!({"platform": "binance"})).unwrap_err();
+        for kind in [
+            "kraken",
+            "address",
+            "ledgerlive",
+            "cointracking",
+            "blockpit",
+        ] {
+            let error = validate(kind, &json!({ BINDING: "binance" })).unwrap_err();
             assert_eq!(
                 error.message,
                 format!("A {kind} wallet cannot be bound to a platform")
             );
         }
+        // A free-form `platform` key binds nothing and is no safe field.
+        let config = validate("custom", &json!({"platform": "kraken"})).unwrap();
+        assert!(config.get(BINDING).is_none());
+        assert!(!SAFE.contains(&"platform"));
+        // Setting the binding keeps the wallet's sync identity.
+        assert_eq!(
+            sync_identity(&json!({"chain": "bitcoin", BINDING: "kraken"})),
+            sync_identity(&json!({"chain": "bitcoin"}))
+        );
     }
     #[test]
     fn payment_method_aliases_match_reference() {

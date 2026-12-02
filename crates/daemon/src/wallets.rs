@@ -273,6 +273,14 @@ fn build_config(args: &Value, update: bool) -> Result<Json, AppError> {
         let scope = kassiber_wallets::file_import::assets::Scope::parse(&value)?;
         c["asset_scope"] = json!(scope.as_str());
     }
+    // docs/reference/custody-resolution.md#platform-bindings: the platform a
+    // generic import wallet's rows come from. The lifecycle refuses it on a
+    // wallet kind that cannot take one; `clear` removes it.
+    if let Some(value) = get(args, kassiber_wallets::config::BINDING) {
+        let name = kassiber_wallets::config::binding_name(&raw[kassiber_wallets::config::BINDING])
+            .map_err(|e| e.with_details(dict([("type", s(type_name(value)))])))?;
+        c[kassiber_wallets::config::BINDING] = json!(name);
+    }
     if let Some(format) = c.get("source_format").and_then(Json::as_str) {
         if !SOURCE_FORMATS.contains(&format) {
             return Err(AppError::new(
@@ -712,5 +720,19 @@ mod tests {
             assert_eq!(build_config(&args, true).unwrap_err().code, "validation");
             assert_eq!(build_config(&args, false).unwrap_err().code, "validation");
         }
+    }
+
+    #[test]
+    fn wallet_update_carries_a_canonical_platform_binding() {
+        let key = kassiber_wallets::config::BINDING;
+        let args = dict([("wallet", s("w")), (key, s(" Kraken "))]);
+        assert_eq!(build_config(&args, true).unwrap(), json!({ key: "kraken" }));
+        for bad in [s("kraken pro"), Value::Int(1.into())] {
+            let args = dict([("wallet", s("w")), (key, bad)]);
+            assert_eq!(build_config(&args, true).unwrap_err().code, "validation");
+        }
+        // A free-form `platform` argument binds nothing.
+        let args = dict([("wallet", s("w")), ("platform", s("kraken"))]);
+        assert_eq!(build_config(&args, true).unwrap(), json!({}));
     }
 }

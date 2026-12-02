@@ -277,7 +277,7 @@ Unlabeled inbound rows stay conservative and process as acquisitions.
 A generic import into a `custom` wallet keeps that wallet's kind, so its
 rows of an exchange account never link to the owner's wallets as exchange
 movements. Bind the wallet to the platform its rows come from with
-`kassiber wallets update --wallet W --config '{"platform": "kraken"}'`
+`kassiber wallets update --wallet W --config '{"exchange_platform_binding": "kraken"}'`
 ([platform bindings](custody-resolution.md#platform-bindings)); a
 `counterparty` naming the exchange does not bind it.
 
@@ -323,12 +323,12 @@ silently taxed as market sales.
 CoinTracking's non-taxable receipt variants import as acquisitions rather than
 income. Its non-taxable expense variant is retained as an outflow but goes to
 the existing non-sale-disposal review gate instead of being taxed as a sale.
-A migration wallet holding one exchange account's rows can be bound to that
-platform (`--config '{"platform": "binance"}'`, [platform
-bindings](custody-resolution.md#platform-bindings)), so its deposits and
-withdrawals link to the owner's wallets; CoinTracking's `Exchange` or
-Blockpit's `Integration Name` column alone never binds, because one file
-mixes every account.
+A migration wallet is never bound to a platform ([platform
+bindings](custody-resolution.md#platform-bindings)): one export mixes every
+account, so CoinTracking's `Exchange` or Blockpit's `Integration Name` column
+never makes its rows an exchange's. To link an exchange account's movements,
+import that account's own export (or a generic file of only its rows into a
+bound `custom` wallet).
 
 ### Assets: Bitcoin by default, other crypto assets by choice
 

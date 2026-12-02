@@ -2532,8 +2532,8 @@
   {
     "id": "JL-config-allowlist",
     "file": "crates/journals/src/loader.rs",
-    "find": "[\"chain\",\"network\",\"samourai\",\"chain_instance_id\",\"bitcoin_network\",\"chain_network\",\"platform\"].iter().any(|name|key.is(name))",
-    "replace": "[\"chain\",\"network\",\"samourai\",\"chain_instance_id\",\"bitcoin_network\",\"chain_network\",\"platform\"].iter().all(|name|key.is(name))",
+    "find": "[\"chain\",\"network\",\"samourai\",\"chain_instance_id\",\"bitcoin_network\",\"chain_network\"].iter().any(|name|key.is(name))",
+    "replace": "[\"chain\",\"network\",\"samourai\",\"chain_instance_id\",\"bitcoin_network\",\"chain_network\"].iter().all(|name|key.is(name))",
     "expect_failing": [
       "native_loader_adapter_preserves_order_and_refuses_invalid_shapes"
     ],
