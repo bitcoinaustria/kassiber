@@ -2777,8 +2777,8 @@
   {
     "id": "bitvavo-scope-tally-by-ticker",
     "file": "crates/wallets/src/file_import/exchange_api/bitvavo.rs",
-    "find": "        if mapper.admit(&codes) {",
-    "replace": "        if !codes.is_empty() {",
+    "find": "                false => mapper.admit(&codes),",
+    "replace": "                false => !codes.is_empty(),",
     "expect_failing": [
       "bitvavo_bitcoin_scope_counts_other_assets_and_names_the_scope_command"
     ],
@@ -2787,8 +2787,8 @@
   {
     "id": "bitvavo-csv-reports-tally",
     "file": "crates/wallets/src/file_import/exchange_api.rs",
-    "find": "    Ok(Some((rows, mapped.tally)))",
-    "replace": "    Ok(Some((rows, assets::Tally::default())))",
+    "find": "    Ok(Some((rows, mapped.tally, mapped.voided)))",
+    "replace": "    Ok(Some((rows, assets::Tally::default(), mapped.voided)))",
     "expect_failing": [
       "bitvavo_bitcoin_scope_counts_other_assets_and_names_the_scope_command"
     ],
@@ -2797,8 +2797,8 @@
   {
     "id": "bitvavo-kept-assets-follow-scope",
     "file": "crates/wallets/src/file_import/exchange_api/bitvavo.rs",
-    "find": "let kept = |code: &str| is_bitcoin(code) || (scope == Scope::Crypto && !is_fiat(code));",
-    "replace": "let kept = |code: &str| !is_fiat(code);",
+    "find": "let kept = |code: &str| is_bitcoin(code) || (scope == Scope::Crypto && !is_fiat(code));\n    let mut raw = event.raw.clone();",
+    "replace": "let kept = |code: &str| !is_fiat(code);\n    let mut raw = event.raw.clone();",
     "expect_failing": [
       "bitvavo_bitcoin_scope_counts_other_assets_and_names_the_scope_command",
       "bitvavo_refuses_btc_rows_it_cannot_book_by_name"

@@ -223,13 +223,15 @@ pub(super) fn prepare(record: &Py) -> Result<csv::Row, AppError> {
             .map_or(Json::Null, |v| json!(py_str(v)));
         data.as_object_mut().unwrap().remove(alias);
     }
-    data["amount_includes_fee"] = json!(
-        if get(record, "amount_includes_fee").is_some_and(py_truthy) {
-            "1"
-        } else {
-            ""
-        }
-    );
+    // The flag keeps its spelling for `fee_flag`, which accepts only an
+    // explicit true or false: a JSON `"false"` or `0.0` must not read as true.
+    data["amount_includes_fee"] = json!(match get(record, "amount_includes_fee") {
+        None | Some(Py::Null) => String::new(),
+        Some(Py::Bool(true)) => "true".into(),
+        Some(Py::Bool(false)) => "false".into(),
+        Some(value @ (Py::Int(_) | Py::Str(_))) => py_str(value),
+        Some(other) => kassiber_envelope::py_repr(other),
+    });
     let occurred = ["occurred_at", "timestamp", "date"]
         .into_iter()
         .find_map(|k| get(record, k).filter(|v| py_truthy(v)));
