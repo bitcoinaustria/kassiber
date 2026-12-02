@@ -91,7 +91,13 @@ fn provider_rows_refuse_another_platforms_wallet() {
     assert_eq!(scalar(&conn, "SELECT count(*) FROM import_batches"), 0);
     // An unbound generic wallet takes them.
     import_into(&conn, TWENTYONE, Format::TwentyOne, "Generic").unwrap();
-    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions WHERE wallet_id='generic'"), 1);
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT count(*) FROM transactions WHERE wallet_id='generic'"
+        ),
+        1
+    );
     conn.execute(
         "UPDATE wallets SET label='old 21bitcoin' WHERE id='labelled'",
         [],
@@ -133,6 +139,50 @@ fn a_date_without_a_clock_is_marked_day_precision() {
     assert_eq!(raw["21bitcoin:out"][TIME_PRECISION], "day");
     assert_eq!(raw["21bitcoin:in"].get(TIME_PRECISION), None);
     assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions WHERE external_id='21bitcoin:out' AND occurred_at='2022-01-02T00:00:00Z'"), 1);
+}
+
+/// The day marker follows the time the row keeps. A re-import whose date
+/// the book does not take (`corrections_ignored`) but whose other fields
+/// update the row keeps the stored row's marker state: a stored time of day
+/// gains no marker from a dated file, and a stored day keeps its marker
+/// when the file names a clock. A re-import of the same day adds the marker
+/// a row stored before it existed.
+#[test]
+fn a_reimport_keeping_the_stored_time_keeps_its_day_marker() {
+    let conn = book();
+    conn.execute_batch("INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('stamp','ws','p','Stamp','bitstamp','{}','2025-01-01');").unwrap();
+    let head = "txid,date,direction,asset,amount,description\n";
+    import_into(
+        &conn,
+        &format!("{head}clock,2025-01-15T10:00:00Z,inbound,BTC,0.001,\nday,2025-01-15,inbound,BTC,0.002,\nold,2025-01-15,inbound,BTC,0.003,\n"),
+        Format::Csv,
+        "Stamp",
+    )
+    .unwrap();
+    // A row an earlier build stored without the marker.
+    conn.execute(
+        "UPDATE transactions SET raw_json=json_remove(raw_json,'$._kassiber_time_precision') WHERE external_id='old'",
+        [],
+    )
+    .unwrap();
+    import_into(
+        &conn,
+        &format!("{head}clock,2025-01-16,inbound,BTC,0.001,later\nday,2025-01-15T10:00:00Z,inbound,BTC,0.002,later\nold,2025-01-15,inbound,BTC,0.003,later\n"),
+        Format::Csv,
+        "Stamp",
+    )
+    .unwrap();
+    let raw = raws(&conn);
+    assert_eq!(raw["clock"].get(TIME_PRECISION), None, "{:?}", raw["clock"]);
+    assert_eq!(raw["day"][TIME_PRECISION], "day");
+    assert_eq!(raw["old"][TIME_PRECISION], "day");
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT count(*) FROM transactions WHERE description='later' AND (external_id,occurred_at) IN (VALUES('clock','2025-01-15T10:00:00Z'),('day','2025-01-15T00:00:00Z'),('old','2025-01-15T00:00:00Z'))"
+        ),
+        3
+    );
 }
 
 /// Strike: a withdrawal's Bitcoin address is kept; a Lightning address or

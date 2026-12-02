@@ -1705,6 +1705,26 @@ fn merge(
     } else {
         None
     };
+    // The day-precision marker describes the stored time. A re-import that
+    // keeps the stored occurred_at (its correction is ignored) keeps the
+    // stored row's marker state, not the file's: a precise stored time must
+    // not be read as a whole day, nor a stored midnight as an exact instant.
+    let time_kept = updates
+        .get("occurred_at")
+        .unwrap_or(&existing["occurred_at"])
+        != &incoming["occurred_at"];
+    let written = match written {
+        Some(text) if time_kept => {
+            let marked = |raw: &Json| raw.get(TIME_PRECISION).is_some();
+            let (add, remove): (&[&str], &[&str]) = match (marked(&raw), marked(&raw_incoming)) {
+                (true, false) => (&[TIME_PRECISION], &[]),
+                (false, true) => (&[], &[TIME_PRECISION]),
+                _ => (&[], &[]),
+            };
+            Some(with_learned(&text, &raw, add, remove)?).filter(|t| *t != stored_text)
+        }
+        other => other,
+    };
     if let Some(text) = written {
         // A movement the provider has since booked back (Kraken's reversed
         // funding) leaves accounting, as its first import would have.
