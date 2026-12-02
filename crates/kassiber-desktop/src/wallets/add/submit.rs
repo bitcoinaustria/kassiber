@@ -2867,13 +2867,24 @@ mod tests {
     /// platform: a generic wallet's binding, else the wallet's own kind.
     #[test]
     fn a_kind_refusal_names_the_platform_the_wallet_belongs_to() {
-        let refusal = |details: Value| wallet_kind_refusal(&serde_json::json!({ "details": details }));
-        let bound = refusal(serde_json::json!({"wallet": "Bound", "wallet_kind": "custom",
-            "wallet_platform": "kraken", "required_kind": "21bitcoin"}));
-        assert!(bound.contains("kraken") && !bound.contains("custom"), "{bound}");
-        let plain = refusal(serde_json::json!({"wallet": "Escrow", "wallet_kind": "custom",
-            "wallet_platform": null, "required_kind": "bisq"}));
-        assert!(plain.contains("custom") && plain.contains("bisq"), "{plain}");
+        let refusal =
+            |details: Value| wallet_kind_refusal(&serde_json::json!({ "details": details }));
+        let bound = refusal(
+            serde_json::json!({"wallet": "Bound", "wallet_kind": "custom",
+            "wallet_platform": "kraken", "required_kind": "21bitcoin"}),
+        );
+        assert!(
+            bound.contains("kraken") && !bound.contains("custom"),
+            "{bound}"
+        );
+        let plain = refusal(
+            serde_json::json!({"wallet": "Escrow", "wallet_kind": "custom",
+            "wallet_platform": null, "required_kind": "bisq"}),
+        );
+        assert!(
+            plain.contains("custom") && plain.contains("bisq"),
+            "{plain}"
+        );
     }
 
     /// Editing the form while a multi-step submit runs (script detection, coverage) does not
