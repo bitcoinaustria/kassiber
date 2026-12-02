@@ -1137,7 +1137,7 @@ fn off_chain_platform_movements_never_match() {
         ("kraken", r#"{"_kassiber_address": "LNURL1DP68GURN8GHJ7"}"#),
         (
             "coinbase",
-            r#"{"type": "send", "to": {"address": "lightning:lnbc1fake"}}"#,
+            r#"{"type": "send", "status": "completed", "to": {"address": "lightning:lnbc1fake"}}"#,
         ),
     ] {
         let conn = platform_withdrawal(kind, &format!("{kind}:3"), false, raw);
