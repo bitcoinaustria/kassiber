@@ -123,4 +123,15 @@ fn upgrade_repairs_proven_sends_and_holds_the_rest_through_rebuild() {
     .unwrap();
     run_journals(conn);
     assert!(holds(conn).is_empty());
+    assert_eq!(readiness(conn), (Py::Bool(true), s("current")));
+    drop(book);
+    // The repair ran once: a book this build rebuilt stays current when it
+    // is opened again.
+    let book = kassiber_store::Book::open_migrating(
+        root.path(),
+        kassiber_store::OpenOptions::default(),
+        true,
+    )
+    .unwrap();
+    assert_eq!(readiness(book.connection()), (Py::Bool(true), s("current")));
 }
