@@ -679,7 +679,7 @@
     "find": "amount_signed < 0.into()",
     "replace": "amount_signed > 0.into()",
     "expect_failing": [
-      "python_file_import_vectors"
+      "phoenix_signed_amount_and_zero_amount_type_decide_direction"
     ],
     "rule": "The signed msat amount takes precedence over the payment type."
   },
@@ -689,7 +689,7 @@
     "find": "\"legacy_pay_to_open\",",
     "replace": "\"legacy_pay_to_open_disabled\",",
     "expect_failing": [
-      "python_file_import_vectors"
+      "phoenix_signed_amount_and_zero_amount_type_decide_direction"
     ],
     "rule": "A zero legacy pay-to-open is still inbound."
   },
@@ -906,12 +906,96 @@
   {
     "id": "W-json-fee-flag",
     "file": "crates/wallets/src/file_import/generic_json.rs",
-    "find": "if get(record, \"amount_includes_fee\").is_some_and(py_truthy)",
-    "replace": "if get(record, \"amount_includes_fee\").is_some()",
+    "find": "Some(Py::Bool(false)) => \"false\".into(),",
+    "replace": "Some(Py::Bool(false)) => \"true\".into(),",
     "expect_failing": [
+      "python_file_import_vectors",
+      "amount_includes_fee_is_an_explicit_true_or_false_in_csv_and_json"
+    ],
+    "rule": "A JSON false fee-inclusion flag stays false."
+  },
+  {
+    "id": "W-fee-flag-explicit",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "\"\" | \"false\" | \"0\" | \"no\" => Ok(false),",
+    "replace": "\"\" => Ok(false),\n        _ if !value.trim().is_empty() => Ok(true),",
+    "expect_failing": [
+      "amount_includes_fee_is_an_explicit_true_or_false_in_csv_and_json"
+    ],
+    "rule": "A spelled-out false fee-inclusion flag never reads as true."
+  },
+  {
+    "id": "W-ledgerlive-fee-inclusive",
+    "file": "crates/wallets/src/file_import/ledgerlive.rs",
+    "find": "let includes_fee = bitcoin && direction == \"outbound\" && stored(&fee).is_some_and(|f| f > 0);",
+    "replace": "let includes_fee = false;",
+    "expect_failing": [
+      "ledgerlive_send_amount_includes_its_fee_and_a_receipt_does_not",
+      "python_ledgerlive_import_vectors"
+    ],
+    "rule": "A Ledger Live Bitcoin send's amount already includes its miner fee."
+  },
+  {
+    "id": "W-phoenix-fee-inclusive",
+    "file": "crates/wallets/src/file_import/phoenix.rs",
+    "find": "let includes_fee = direction == \"outbound\" && fee_msat > 0.into();",
+    "replace": "let includes_fee = false;",
+    "expect_failing": [
+      "phoenix_payments_out_include_their_fees_and_payments_in_are_net",
       "python_file_import_vectors"
     ],
-    "rule": "The fee inclusion flag preserves Python boolean semantics."
+    "rule": "A Phoenix payment out's amount already includes its fees."
+  },
+  {
+    "id": "W-fee-inclusive-repair-format",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "&& stored_by_importer()?",
+    "replace": "&& true",
+    "expect_failing": [
+      "ledgerlive_reimport_leaves_a_send_another_format_stored"
+    ],
+    "rule": "A re-import repairs fee inclusion only on rows this importer stored."
+  },
+  {
+    "id": "W-phoenix-negative-fee",
+    "file": "crates/wallets/src/file_import/phoenix.rs",
+    "find": "if *value < 0.into() {",
+    "replace": "if false {",
+    "expect_failing": [
+      "phoenix_refuses_negative_fees_and_fee_only_payments_with_a_principal",
+      "python_file_import_vectors"
+    ],
+    "rule": "A negative Phoenix fee field is refused, never charged as a fee on top."
+  },
+  {
+    "id": "W-phoenix-fee-only",
+    "file": "crates/wallets/src/file_import/phoenix.rs",
+    "find": "&& fee_msat.clone() != amount_signed.clone() * -1",
+    "replace": "&& false",
+    "expect_failing": [
+      "phoenix_refuses_negative_fees_and_fee_only_payments_with_a_principal"
+    ],
+    "rule": "A Phoenix fee bump or liquidity purchase moves exactly its fees."
+  },
+  {
+    "id": "W-fee-inclusive-repair-positional",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "if r.fee_inclusive_repair {",
+    "replace": "if false {",
+    "expect_failing": [
+      "ledgerlive_reimport_repairs_a_hashless_send_stored_under_its_old_positional_id"
+    ],
+    "rule": "A hash-less send matched under its old positional id still takes the fee inclusion."
+  },
+  {
+    "id": "W-fee-inclusive-repair-record",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "Ok(batched || raw.is_some_and(|raw| kassiber_store::fee_reading::record_of(&raw, format)))",
+    "replace": "Ok(batched)",
+    "expect_failing": [
+      "ledgerlive_reimport_repairs_a_send_stored_before_import_runs_were_recorded"
+    ],
+    "rule": "A send stored before import runs were recorded is proven by its own export record."
   },
   {
     "id": "W-json-timestamp-fallback",

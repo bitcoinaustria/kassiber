@@ -2334,6 +2334,19 @@ See [tax countries](docs/reference/tax-countries.md) and
   consent-gated binding operation joins the assistant's plans. The desktop
   wallet settings have no binding field yet (en+de when added).
 
+- [ ] Follow-ups to fee-inclusive Ledger Live and Phoenix sends
+  ([database compatibility](docs/reference/database-compatibility.md#fee-inclusive-ledger-live-and-phoenix-sends),
+  2026-12-01): Phoenix does not export a `legacy_swap_out`'s routing fee or
+  a liquidity-buying splice-out's service fee, so those stay in the
+  principal. Ledger Live has no Liquid accounts; confirm whether an `LBTC`
+  row's amount follows the Bitcoin debit convention or restrict the reading
+  to `BTC` (PR #894 R1-SPEC-4). A fee repair on re-import shows in the
+  immediate `updated` count but the stored run records `rows_updated` 0 for
+  these formats, so `imports list` and its AI projection miss it
+  (R1-BUG-1). Describe `fee_reading_needs_reimport` in the AI reference
+  `crates/ai/skill_references/journal-processing.md` with a reviewed
+  re-record of the sessions that pin it.
+
 - [ ] Confirm the [Bisq](docs/exchanges/bisq.md) formats against a real
   Portfolio > History and Funds > Transactions export, then add Bisq Easy
   (Bisq 2) closed trades as order evidence and a reviewed flow for mediated
