@@ -699,11 +699,12 @@ fn kraken(app: &App, tk: &Tk) -> El {
     )
     .grow(1.0)
     .min_w(0.0);
-    let pick = |key: &str, label: String, title: String, folder: bool| {
-        let b = btn(tk, key, &label, Btn::Outline, !importing).help(title.clone());
+    let pick = |key: &str, glyph: &'static rune::Icon, label: String, folder: bool| {
+        let b = crate::ui::icon_button(tk, key, glyph, &label);
         if importing {
-            return b;
+            return b.disabled(true).focusable(false).opacity(0.5);
         }
+        let b = b.hover(tk.accent);
         b.on_press_tx(move |a: &mut App, tx: &mut Tx| {
             a.settings.market.import_error = None;
             let answer = |a: &mut App, r: rune::FileDialogResult, _: &mut Tx| {
@@ -743,13 +744,13 @@ fn kraken(app: &App, tk: &Tk) -> El {
         .child(path)
         .child(pick(
             "set-kraken-file",
-            t("settings:marketData.chooseFile"),
+            &crate::icons::FILE,
             t("settings:marketData.chooseFileTitle"),
             false,
         ))
         .child(pick(
             "set-kraken-folder",
-            t("settings:marketData.chooseFolder"),
+            &crate::icons::FOLDER_OPEN,
             t("settings:marketData.chooseFolderTitle"),
             true,
         ));
