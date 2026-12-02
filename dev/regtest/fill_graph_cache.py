@@ -147,8 +147,16 @@ def fill(data_root: Path) -> dict[str, int]:
                     print(f"{label}: pass {passes[label]} attempted {attempted} cached {fetched}", file=sys.stderr)
                     if attempted == 0 or fetched == 0:
                         break
+            # The payload ships processed journals: a demo opening with "Journals need
+            # processing" would be the first thing anyone sees.
             request_id = daemon.send("ui.journals.process", {})
-            daemon.until(lambda r: r.get("request_id") == request_id and not r.get("event"), 600)
+            # Its progress lines carry the same request id; the answer is the final kind.
+            reply = daemon.until(
+                lambda r: r.get("request_id") == request_id and r.get("kind") in ("ui.journals.process", "error"),
+                1800,
+            )
+            if reply is None or reply.get("kind") == "error":
+                raise SystemExit(f"journal processing failed: {reply}")
         finally:
             daemon.close()
     return passes
