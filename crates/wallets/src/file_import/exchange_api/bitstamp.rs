@@ -11,6 +11,7 @@ use super::*;
 use assets::Scope;
 
 mod export;
+mod funding;
 
 const PROVIDER: &str = "Bitstamp";
 /// Rows per page, Bitstamp's maximum (and its fixed size with `since_id`).
@@ -65,6 +66,14 @@ fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, Ap
         .iter()
         .map(event)
         .collect::<Result<Vec<_>, _>>()?;
+    // The chain txid of a BTC deposit or withdrawal is only in the crypto
+    // transactions. Without them a sync still imports every row.
+    if mapper.enriches() && funding::funded(&events) {
+        match funding::read(client) {
+            Ok(funding) => funding.enrich(&mut events),
+            Err(error) => mapper.notice(funding::unread_note(&error)),
+        }
+    }
     chronological(&mut events);
     map(&events, mapper)?;
     Ok(Some(balance(client)?))

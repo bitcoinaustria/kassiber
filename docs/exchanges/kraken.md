@@ -21,7 +21,11 @@ imports every crypto asset ([plan 24](../plan/24-crypto-assets.md)).
   `DepositStatus` entry (by direction) with its `refid`, so an exact payout to
   (or deposit from) the owner's own wallet books as a transfer and one whose
   amount differs from the chain is held for review
-  ([imports](../reference/imports.md#kraken-api)).
+  ([imports](../reference/imports.md#kraken-api)). One the status lists as
+  `Bitcoin Lightning` is marked `normalized_network: "lightning"` and never
+  pairs with an on-chain receipt; a withdrawal Kraken books back under the
+  same `refid` (opposite amount and fee) is stored excluded with its
+  reversal, also when an earlier sync had booked it.
 - Private `Ledgers` trade rows paired to `TradesHistory`: fiat-quoted buys and
   sells with exact `exchange_execution` pricing.
 - Buy Crypto (`spend`/`receive`) as priced buys and sells; staking and earn

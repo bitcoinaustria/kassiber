@@ -126,7 +126,13 @@ pub fn key_guide(kind: &str) -> KeyGuide {
         },
         _ => KeyGuide {
             key_page_url: "https://pro.kraken.com/app/settings/api",
-            grant: &["Query closed orders & trades", "Query ledger entries"],
+            // "Query funds" reads the deposit and withdrawal status that
+            // gives a BTC movement its on-chain txid or Lightning rail.
+            grant: &[
+                "Query closed orders & trades",
+                "Query ledger entries",
+                "Query funds",
+            ],
             deny: &[
                 "Deposit funds",
                 "Withdraw funds",
@@ -356,7 +362,11 @@ mod tests {
         let k = key_guide("kraken");
         assert_eq!(
             k.grant,
-            &["Query closed orders & trades", "Query ledger entries"]
+            &[
+                "Query closed orders & trades",
+                "Query ledger entries",
+                "Query funds"
+            ]
         );
         assert!(k.deny.contains(&"Withdraw funds"));
         assert_eq!(
