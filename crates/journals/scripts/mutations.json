@@ -5998,7 +5998,7 @@
     "id": "exchange-platform-effective-address",
     "file": "crates/custody/src/interpretation/destination.rs",
     "find": "    let kind = super::platforms::effective_kind(row);\n",
-    "replace": "    let kind = text(row.at(\"wallet_kind\")).py_strip().py_lower();\n",
+    "replace": "    let kind = crate::codec::text(row.at(\"wallet_kind\")).py_strip().py_lower();\n",
     "expect_failing": [
       "a_bound_wallet_s_rows_keep_the_platform_s_safeguards"
     ],
