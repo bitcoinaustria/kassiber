@@ -159,15 +159,56 @@ pub(super) fn mode(value: Option<&str>) -> Result<&'static str, AppError> {
         _ => Err(AppError::new("validation",format!("Unsupported exchange-evidence import mode '{}'",value.unwrap_or_default())).with_hint("Choose 'relevant' to enrich matching book transactions, or 'full' to import all provider rows with reconciliation flags.")),
     }
 }
+/// Refuses a provider's rows (a platform file or an exchange API sync) into
+/// a wallet of another kind, named with `--wallet` or found by the
+/// provider's label: the exchange-transfer links read the wallet kind, so
+/// the rows would land there and never link to the owner's own wallets.
+/// The kind is never changed and nothing is moved: the user picks or
+/// creates the provider's wallet (docs/reference/imports.md#provider-wallet-kind).
+/// The error code of [`require_kind`]'s refusal; the desktop maps it to
+/// its own copy, and a refused sync records no outcome on that wallet.
+pub const WALLET_KIND_MISMATCH: &str = "wallet_kind_mismatch";
+
+pub(super) fn require_kind(
+    conn: &Connection,
+    wallet: &crate::Wallet,
+    provider: &str,
+    kind: &str,
+) -> Result<(), AppError> {
+    let actual: String = conn
+        .query_row("SELECT kind FROM wallets WHERE id=?", [&wallet.id], |r| {
+            r.get(0)
+        })
+        .map_err(database_error)?;
+    if actual == kind {
+        return Ok(());
+    }
+    Err(AppError::new(
+        WALLET_KIND_MISMATCH,
+        format!(
+            "{provider} rows import into a {kind} wallet; '{}' is a {actual} wallet",
+            wallet.label
+        ),
+    )
+    .with_hint(format!(
+        "Name a {kind} wallet with --wallet, or create one with `wallets create --label <label> --kind {kind}`. A wallet labelled '{provider}' of another kind is not reused: rename it with `wallets update --wallet <wallet> --label <new label>` and the import creates the {kind} wallet."
+    ))
+    .with_details(dict([
+        ("wallet", s(wallet.label.as_str())),
+        ("wallet_kind", s(actual.as_str())),
+        ("required_kind", s(kind)),
+    ])))
+}
+
 pub(super) fn wallet(
     conn: &Connection,
     request: &Request,
     ids: &mut Ids<'_>,
 ) -> Result<crate::Wallet, AppError> {
+    let (label, kind, _) = request.format.provider();
     if !request.wallet.is_empty() {
         return resolve(conn, &request.profile_id, &request.wallet);
     }
-    let (label, kind, _) = request.format.provider();
     let existing: Option<String> = conn
         .query_row(
             "SELECT id FROM wallets WHERE profile_id=? AND lower(label)=lower(?) LIMIT 1",
@@ -176,6 +217,8 @@ pub(super) fn wallet(
         )
         .optional()
         .map_err(database_error)?;
+    // A wallet found here is checked for the provider's kind once the
+    // file's rows are read (`require_kind`, in `file_import::run`).
     if let Some(id) = existing {
         return resolve(conn, &request.profile_id, &id);
     }
@@ -350,7 +393,14 @@ pub(super) fn enrich(
         if let Some(existing) = existing {
             matched += 1;
             validate_price(&currency, &r)?;
-            let changes = merge(&existing, &r, &string(&existing, "fingerprint"), false)?;
+            let changes = merge(
+                &existing,
+                &r,
+                &string(&existing, "fingerprint"),
+                false,
+                &|| reviewed(conn, &string(&existing, "id")),
+                &|| Ok(false),
+            )?;
             if changes.is_empty() {
                 unchanged += 1;
             } else {

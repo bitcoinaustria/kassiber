@@ -138,7 +138,9 @@ fn wallet(book: &Value, label: &str) -> String {
 
 /// The platform wallet becomes `kind`, its withdrawal naming `TXID` the way
 /// that platform's importer stores it.
-fn platform(book: &mut Value, kind: &str, amount_msat: i64) {
+fn platform(book: &mut Value, shape: &str, amount_msat: i64) {
+    // `<kind>-legacy` stores a row as earlier builds stored it.
+    let kind = shape.strip_suffix("-legacy").unwrap_or(shape);
     for w in book["wallets"].as_array_mut().unwrap() {
         if w["id"] == PLATFORM_WALLET {
             w["kind"] = json!(kind);
@@ -153,7 +155,7 @@ fn platform(book: &mut Value, kind: &str, amount_msat: i64) {
     }
     let r = row(book, PLATFORM);
     r["amount"] = json!(amount_msat);
-    match kind {
+    match shape {
         // `exchange_api/bitfinex/mapping.rs`: the movement id is the
         // identity, the txid travels in raw_json.
         "bitfinex" => {
@@ -166,6 +168,35 @@ fn platform(book: &mut Value, kind: &str, amount_msat: i64) {
             r["external_id"] = json!("bitcoinde:20240201T100000Z:1:0");
             r["external_id_kind"] = Value::Null;
             r["raw_json"] = json!(json!({"txid": TXID, "ledger": {"type": "payout"}}).to_string());
+        }
+        // `exchange_api/kraken.rs`: the ledger row is the identity; the
+        // txid its funding status confirmed travels in raw_json.
+        "kraken" => {
+            r["external_id"] = json!("kraken:LWD1");
+            r["external_id_kind"] = Value::Null;
+            r["raw_json"] = json!(json!({"ledger_id": "LWD1", "refid": "FWD1",
+                "type": "withdrawal", "asset": "XXBT", "amount": "-0.006",
+                "fee": "0.0001", "txid": TXID})
+            .to_string());
+        }
+        // `exchange_api/binance.rs`: Binance's movement id is the identity;
+        // the raw row names the transfer rail, and an on-chain one its txid.
+        "binance" => {
+            r["external_id"] = json!("4711");
+            r["external_id_kind"] = Value::Null;
+            r["raw_json"] = json!(json!({"coin": "BTC", "network": "BTC", "status": 6,
+                "amount": "0.006", "transactionFee": "0.0001", "transferType": 0,
+                "id": "4711", "txId": TXID, "txid": TXID})
+            .to_string());
+        }
+        // Earlier builds stored a Binance movement under its txId.
+        "binance-legacy" => {
+            r["external_id"] = json!(TXID);
+            r["external_id_kind"] = json!("txid");
+            r["raw_json"] = json!(json!({"coin": "BTC", "network": "BTC", "status": 6,
+                "amount": "0.006", "transactionFee": "0.0001", "transferType": 0,
+                "id": "4711", "txId": TXID})
+            .to_string());
         }
         _ => {}
     }
@@ -250,6 +281,8 @@ struct Outcome {
     moves: Vec<(String, String, i64, i64)>,
     /// (reason, transaction) of each hold.
     holds: Vec<(String, String)>,
+    /// (out transaction, in transaction) of each recorded-counterpart move.
+    recorded: Vec<(String, String)>,
 }
 
 fn run(mut book: Value) -> Outcome {
@@ -286,7 +319,24 @@ fn run(mut book: Value) -> Outcome {
         .map(|q| (text(&q["reason"]), text(&q["transaction_id"])))
         .collect();
     holds.sort();
-    Outcome { moves, holds }
+    let mut recorded: Vec<_> = projection["intra_pairs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p["source"] == "exchange_recorded_counterpart")
+        .map(|p| {
+            (
+                text(&p["out"]["journal_transaction_id"]),
+                text(&p["in"]["journal_transaction_id"]),
+            )
+        })
+        .collect();
+    recorded.sort();
+    Outcome {
+        moves,
+        holds,
+        recorded,
+    }
 }
 
 /// "Undo pairing": the desktop's longest dismissal of one automatic move.
@@ -351,6 +401,156 @@ fn bitcoinde_withdrawal_naming_its_txid_moves_exactly() {
         )]
     );
     assert_eq!(outcome.holds, vec![]);
+}
+
+#[test]
+fn kraken_and_binance_withdrawals_naming_their_txid_move_exactly() {
+    for kind in ["kraken", "binance", "binance-legacy"] {
+        let mut book = base();
+        platform(&mut book, kind, 600_000_000);
+        single_receipt(&mut book);
+        let outcome = run(book);
+        assert_eq!(
+            outcome.moves,
+            vec![(
+                PLATFORM.into(),
+                "receipt-Cold".into(),
+                600_000_000,
+                10_000_000
+            )],
+            "{kind}"
+        );
+        assert_eq!(outcome.holds, vec![], "{kind}");
+    }
+}
+
+#[test]
+fn kraken_withdrawal_whose_amount_is_not_the_receipt_is_held() {
+    // The funding status gives a Kraken row its txid by refid, without
+    // comparing amounts: a row that is gross (fee included) or short of
+    // what the owned receipt shows is held for review, never booked as a
+    // sale and a new purchase.
+    for amount in [610_000_000, 590_000_000] {
+        let mut book = base();
+        platform(&mut book, "kraken", amount);
+        single_receipt(&mut book);
+        let outcome = run(book);
+        assert_eq!(outcome.moves, vec![], "{amount}");
+        assert_eq!(outcome.holds, conflict(PLATFORM), "{amount}");
+    }
+}
+
+#[test]
+fn binance_internal_transfers_never_pair_by_txid() {
+    // A token network never reaches custody: the import leaves it out.
+    let rewrite = |raw: Value| {
+        let mut book = base();
+        platform(&mut book, "binance", 600_000_000);
+        single_receipt(&mut book);
+        row(&mut book, PLATFORM)["raw_json"] = json!(raw.to_string());
+        book
+    };
+    // Binance's own reading of the same row: on chain, it pairs, on its
+    // former native-segwit rail too.
+    // As the importer stores it: the txid also as `raw_json.txid`.
+    let on_chain =
+        json!({"coin": "BTC", "network": "BTC", "txId": TXID, "txid": TXID, "transferType": 0});
+    assert_eq!(run(rewrite(on_chain.clone())).moves.len(), 1);
+    let mut segwit = on_chain.clone();
+    segwit["network"] = json!("SEGWITBTC");
+    assert_eq!(run(rewrite(segwit)).moves.len(), 1);
+    // The evidence scope reads the `BTC` rail as mainnet for every row on
+    // it: on chain, internal between Binance accounts, or without a txid
+    // (which the amount-and-time links then consider). Another rail stays
+    // unscoped.
+    let evidence = |raw: &Value| {
+        kassiber_custody::evidence::scope(&json!({"wallet_kind": "binance", "asset": "BTC",
+            "raw_json": raw.to_string()}))
+        .ok()
+    };
+    let main = Some(("bitcoin".into(), "main".into()));
+    assert_eq!(evidence(&on_chain), main);
+    let mut internal = on_chain.clone();
+    internal["transferType"] = json!(1);
+    assert_eq!(evidence(&internal), main);
+    let mut without_txid = on_chain.clone();
+    without_txid.as_object_mut().unwrap().remove("txId");
+    assert_eq!(evidence(&without_txid), main);
+    // Lightning is bitcoin on mainnet, off chain: scoped, never paired by
+    // the hash it names, never by amount and time (its
+    // `normalized_network`).
+    let mut lightning = on_chain.clone();
+    lightning["network"] = json!("LIGHTNING");
+    lightning["normalized_network"] = json!("lightning");
+    assert_eq!(evidence(&lightning), main);
+    let outcome = run(rewrite(lightning.clone()));
+    assert_eq!(outcome.moves, vec![]);
+    assert!(
+        !outcome.holds.contains(&conflict(PLATFORM)[0]),
+        "{:?}",
+        outcome.holds
+    );
+    let mut token = on_chain.clone();
+    token["network"] = json!("BSC");
+    assert_eq!(evidence(&token), None);
+    // Scoped on mainnet, an internal transfer still takes no chain identity
+    // from a txid-shaped id; the on-chain row does.
+    let namespace = |raw: &Value| {
+        kassiber_custody::evidence::event_key(&json!({"wallet_kind": "binance", "asset": "BTC",
+            "wallet_id": "w-binance", "external_id": TXID, "external_id_kind": "txid",
+            "raw_json": raw.to_string()}))
+        .unwrap()
+        .native_namespace
+    };
+    assert_eq!(namespace(&on_chain), "chain");
+    assert_ne!(namespace(&internal), "chain");
+    assert_ne!(namespace(&lightning), "chain");
+    // A row naming no rail is not known to be on chain: a legacy row stored
+    // under its typed txid takes no chain identity either (2026-12-01).
+    let mut unnamed = on_chain.clone();
+    unnamed.as_object_mut().unwrap().remove("network");
+    assert_ne!(namespace(&unnamed), "chain");
+    assert_eq!(run(rewrite(unnamed)).moves, vec![]);
+    let mut segwit = on_chain.clone();
+    segwit["network"] = json!("SEGWITBTC");
+    assert_eq!(namespace(&segwit), "chain");
+    // Nor does the physical scope give it one; the on-chain row has it.
+    let physical = |raw: &Value| {
+        kassiber_custody::journal_support::onchain_scope(&json!({"wallet_kind": "binance",
+            "asset": "BTC", "external_id": TXID, "external_id_kind": "txid",
+            "raw_json": raw.to_string()}))
+    };
+    assert!(physical(&on_chain).is_some());
+    assert_eq!(physical(&internal), None);
+    // An internal transfer never pairs by txid, whether `network` is `BTC`,
+    // absent or `main`.
+    for network in [json!("BTC"), Value::Null, json!("main")] {
+        for (key, value) in [
+            // A transfer between Binance accounts, even naming a txid-shaped id.
+            ("transferType", json!(1)),
+            ("txId", json!(format!("Off-chain transfer {}", &TXID[..20]))),
+            ("transferType", json!("1")),
+        ] {
+            let mut raw = on_chain.clone();
+            raw[key] = value.clone();
+            if key == "txId" {
+                // The importer copies only a real txid into `txid`.
+                raw.as_object_mut().unwrap().remove("txid");
+            }
+            if network.is_null() {
+                raw.as_object_mut().unwrap().remove("network");
+            } else {
+                raw["network"] = network.clone();
+            }
+            let outcome = run(rewrite(raw));
+            assert_eq!(outcome.moves, vec![], "network={network} {key}={value}");
+            assert!(
+                !outcome.holds.contains(&conflict(PLATFORM)[0]),
+                "network={network} {key}={value}: {:?}",
+                outcome.holds
+            );
+        }
+    }
 }
 
 #[test]
@@ -668,4 +868,259 @@ fn a_float_value_that_is_not_the_exact_integer_keeps_the_hold() {
     let outcome = run(book);
     assert_eq!(outcome.moves, vec![]);
     assert_eq!(outcome.holds, conflict(PLATFORM));
+}
+
+/// Coinbase's `network` object is settlement data: a BTC row naming the
+/// `bitcoin` network books on mainnet, and one that did not stay inside
+/// Coinbase takes its `network.hash` as its chain transaction, keyed by
+/// Coinbase's id (this build) or by the hash (earlier builds). Another or no
+/// network name stays unscoped; a move inside Coinbase has no chain identity.
+#[test]
+fn coinbase_network_objects_scope_and_name_their_chain_transaction() {
+    let row = |external_id: &str, raw: &Value| {
+        json!({"wallet_kind": "coinbase", "asset": "BTC", "external_id": external_id,
+            "raw_json": raw.to_string()})
+    };
+    let evidence = |raw: &Value| evidence::scope(&row("coinbase:s-1", raw)).ok();
+    let chain = |external_id: &str, raw: &Value| {
+        kassiber_custody::journal_support::onchain_scope(&row(external_id, raw))
+    };
+    let main = Some(("bitcoin".into(), "main".into()));
+    let identity = Some((
+        "bitcoin".to_owned(),
+        "main".to_owned(),
+        TXID.to_owned(),
+        "BTC".to_owned(),
+    ));
+    let on_chain = json!({"type": "send", "status": "completed",
+        "network": {"status": "confirmed", "name": "bitcoin", "hash": TXID.to_uppercase()},
+        "to": {"resource": "bitcoin_address"}});
+    assert_eq!(evidence(&on_chain), main);
+    assert_eq!(chain("coinbase:s-1", &on_chain), identity);
+    assert_eq!(chain(TXID, &on_chain), identity);
+    // A receive names its hash the same way.
+    let mut receive = on_chain.clone();
+    receive.as_object_mut().unwrap().remove("to");
+    receive["from"] = json!({"resource": "bitcoin_network"});
+    assert_eq!(chain("coinbase:r-1", &receive), identity);
+    let mut network_name = on_chain.clone();
+    network_name["network"] = json!({"network_name": " Bitcoin ", "hash": TXID});
+    assert_eq!(evidence(&network_name), main);
+    assert_eq!(chain("coinbase:s-1", &network_name), identity);
+    // Without a hash the row is scoped but has no chain transaction.
+    let mut hashless = on_chain.clone();
+    hashless["network"].as_object_mut().unwrap().remove("hash");
+    assert_eq!(evidence(&hashless), main);
+    assert_eq!(chain("coinbase:s-1", &hashless), None);
+    // Inside Coinbase: scoped, never on chain, whatever hash it names.
+    for (key, value) in [
+        (
+            "network",
+            json!({"status": "off_blockchain", "name": "bitcoin", "hash": TXID}),
+        ),
+        ("to", json!({"resource": "user", "id": "u"})),
+        ("to", json!({"resource": "Account"})),
+        ("from", json!({"resource": "email"})),
+        ("to", json!({"email": "a@example.org"})),
+        ("normalized_network", json!("internal")),
+    ] {
+        let mut raw = on_chain.clone();
+        raw[key] = value.clone();
+        assert_eq!(evidence(&raw), main, "{key}={value}");
+        assert_eq!(chain("coinbase:s-1", &raw), None, "{key}={value}");
+        assert_eq!(chain(TXID, &raw), None, "{key}={value}");
+    }
+    // Inside Coinbase, a txid-shaped `txid` gives no chain identity either:
+    // neither a physical scope nor a chain event key.
+    let mut internal = on_chain.clone();
+    internal["network"]["status"] = json!("off_blockchain");
+    internal["txid"] = json!(TXID);
+    assert_eq!(chain("coinbase:s-1", &internal), None);
+    let mut keyed = row("coinbase:s-1", &internal);
+    keyed["wallet_id"] = json!("wallet-cb");
+    let key = kassiber_custody::evidence::event_key(&keyed).unwrap();
+    assert_ne!(key.native_namespace, "chain", "{key:?}");
+    // An empty object never scopes a row, not even one naming a txid.
+    let mut empty = on_chain.clone();
+    empty["network"] = json!({});
+    empty["txid"] = json!(TXID);
+    assert_eq!(evidence(&empty), None);
+    assert_eq!(chain("coinbase:s-1", &empty), None);
+    // Another network, none, names that disagree, or an empty object:
+    // unscoped.
+    for network in [
+        json!({}),
+        json!({"name": "lightning", "hash": TXID}),
+        json!({"status": "confirmed", "hash": TXID}),
+        json!({"name": "bitcoin", "network_name": "ethereum", "hash": TXID}),
+    ] {
+        let mut raw = on_chain.clone();
+        raw["network"] = network.clone();
+        assert_eq!(evidence(&raw), None, "{network}");
+        assert_eq!(chain("coinbase:s-1", &raw), None, "{network}");
+    }
+    // Only a Coinbase BTC row reads the object.
+    let mut other = row("coinbase:s-1", &on_chain);
+    other["wallet_kind"] = json!("kraken");
+    assert_eq!(evidence::scope(&other).ok(), None);
+    other["wallet_kind"] = json!("coinbase");
+    other["asset"] = json!("ETH");
+    assert_eq!(
+        kassiber_custody::journal_support::onchain_scope(&other),
+        None
+    );
+}
+
+// Recorded counterparts (docs/reference/custody-resolution.md#recorded-counterparts):
+// a receipt imported from a file names the txid but has no observer.
+
+const ADDRESS_A: &str = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
+const ADDRESS_B: &str = "bc1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3qccfmv3";
+
+/// Row `id` becomes a file-imported record: no observer provenance, the
+/// file's own row, in a wallet of `kind`.
+fn file_record(book: &mut Value, id: &str, kind: &str, raw: Value) {
+    let wallet_id = row(book, id)["wallet_id"].clone();
+    for w in book["wallets"].as_array_mut().unwrap() {
+        if w["id"] == wallet_id {
+            w["kind"] = json!(kind);
+        }
+    }
+    for r in book["transactions"].as_array_mut().unwrap() {
+        if r["wallet_id"] == wallet_id {
+            r["wallet_kind"] = json!(kind);
+        }
+    }
+    let r = row(book, id);
+    for key in [
+        "observation_authority_version",
+        "observation_graph_hash",
+        "observation_quantity_hash",
+        "observation_fee_attribution",
+        "observation_application_revision",
+        "observation_observed_at",
+        "observation_observer_kinds_json",
+    ] {
+        r[key] = Value::Null;
+    }
+    r["kind"] = json!("deposit");
+    r["raw_json"] = json!(raw.to_string());
+}
+
+/// The Strike withdrawal of 600,000 sat naming `TXID`, and Cold's file
+/// receipt of all of it (`raw`, in a `kind` wallet).
+fn recorded_book(kind: &str, raw: Value) -> Value {
+    let mut book = base();
+    platform(&mut book, "strike", 600_000_000);
+    single_receipt(&mut book);
+    file_record(&mut book, "receipt-Cold", kind, raw);
+    book
+}
+
+#[test]
+fn recorded_file_receipt_naming_the_withdrawal_s_txid_moves() {
+    let outcome = run(recorded_book("ledgerlive", json!({"Operation Type": "IN"})));
+    assert_eq!(
+        outcome.recorded,
+        vec![(PLATFORM.into(), "receipt-Cold".into())]
+    );
+    assert_eq!(outcome.moves, vec![]);
+    assert_eq!(outcome.holds, vec![]);
+}
+
+/// An exchange batch pays many customers in one transaction: a receipt
+/// naming another address than the withdrawal paid is not its counterpart.
+#[test]
+fn recorded_receipt_naming_another_address_stays_apart() {
+    for (credited, moves) in [(ADDRESS_B, false), (ADDRESS_A, true)] {
+        let mut book = recorded_book("ledgerlive", json!({"_kassiber_address": credited}));
+        let r = row(&mut book, PLATFORM);
+        let mut raw: Value = serde_json::from_str(r["raw_json"].as_str().unwrap()).unwrap();
+        raw["Destination"] = json!(ADDRESS_A);
+        r["raw_json"] = json!(raw.to_string());
+        let outcome = run(book);
+        assert_eq!(outcome.recorded.len(), usize::from(moves), "{credited}");
+    }
+}
+
+/// Two exchange accounts on one batch txid link only when both name the
+/// same address.
+#[test]
+fn recorded_exchange_accounts_on_one_txid_need_one_address() {
+    for (credited, moves) in [
+        (None, false),
+        (Some(ADDRESS_B), false),
+        (Some(ADDRESS_A), true),
+    ] {
+        let raw = match credited {
+            Some(address) => json!({"_kassiber_address": address}),
+            None => json!({}),
+        };
+        let mut book = recorded_book("bitstamp", raw);
+        let r = row(&mut book, PLATFORM);
+        let mut raw: Value = serde_json::from_str(r["raw_json"].as_str().unwrap()).unwrap();
+        raw["Destination"] = json!(ADDRESS_A);
+        r["raw_json"] = json!(raw.to_string());
+        let outcome = run(book);
+        assert_eq!(outcome.recorded.len(), usize::from(moves), "{credited:?}");
+    }
+}
+
+/// A migration wallet's row is never a file record of an own wallet.
+#[test]
+fn recorded_migration_row_is_no_counterpart() {
+    for kind in ["cointracking", "blockpit"] {
+        let outcome = run(recorded_book(kind, json!({})));
+        assert_eq!(outcome.recorded, vec![], "{kind}");
+    }
+}
+
+/// A withdrawal the owner marked as a loan leg is the loan's.
+#[test]
+fn recorded_loan_leg_is_no_counterpart() {
+    let mut book = recorded_book("ledgerlive", json!({}));
+    book["loan_legs"] = json!([{"transaction_id": PLATFORM, "role": "collateral_lock"}]);
+    let outcome = run(book);
+    assert_eq!(outcome.recorded, vec![]);
+}
+
+/// Two file receipts of one txid hold the withdrawal only when they add up
+/// to it; a dismissal of both pairings releases it.
+#[test]
+fn recorded_split_receipts_hold_only_when_they_add_up() {
+    let ambiguous = |outcome: &Outcome| {
+        outcome
+            .holds
+            .iter()
+            .filter(|(reason, _)| reason == "exchange_transfer_ambiguous")
+            .count()
+    };
+    let split = |savings: i64| {
+        let mut book = base();
+        platform(&mut book, "strike", 600_000_000);
+        row(&mut book, "receipt-Savings")["amount"] = json!(savings);
+        file_record(&mut book, "receipt-Cold", "ledgerlive", json!({}));
+        file_record(&mut book, "receipt-Savings", "ledgerlive", json!({}));
+        book
+    };
+    let outcome = run(split(300_000_000));
+    assert_eq!(ambiguous(&outcome), 1, "{:?}", outcome.holds);
+    assert!(outcome
+        .holds
+        .contains(&("exchange_transfer_ambiguous".into(), PLATFORM.into())));
+    assert_eq!(ambiguous(&run(split(200_000_000))), 0);
+    let mut book = split(300_000_000);
+    let workspace = row(&mut book, PLATFORM)["workspace_id"].clone();
+    let dismissal = |receipt: &str| {
+        json!({"created_at": "2026-11-05T00:00:00Z", "expires_at": "2036-11-03T00:00:00Z",
+               "id": format!("undo-{receipt}"), "in_transaction_id": receipt,
+               "out_transaction_id": PLATFORM, "profile_id": "x", "workspace_id": workspace,
+               "reason": "user dismissed from review queue"})
+    };
+    let mut dismissals = vec![dismissal("receipt-Cold"), dismissal("receipt-Savings")];
+    for d in &mut dismissals {
+        d["profile_id"] = book["profile"]["id"].clone();
+    }
+    book["pair_dismissals"] = json!(dismissals);
+    assert_eq!(ambiguous(&run(book)), 0);
 }

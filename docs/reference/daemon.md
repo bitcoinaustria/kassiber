@@ -661,8 +661,13 @@ wallets; filtered results also include `bullbitcoin_wallet_rows_total` and
 `bullbitcoin_wallet_network`. Coinfinity imports return `coinfinity_rows`. For
 `source_format="21bitcoin_csv"` imports active custodial ledger rows into the
 selected or default `21bitcoin` wallet. Its BTC deposits and withdrawals keep
-stable provider row ids because the export has no txid; independently observed
-wallet movements may be reviewed as custody-transfer candidates.
+stable provider row ids because the export has no txid; one fitting movement of
+an owned wallet links them automatically by amount and time, several hold the
+row for the owner's pick, and none leaves its own treatment
+([custody resolution](custody-resolution.md#exchange-movements-without-a-txid)).
+A provider's rows import only into a wallet of its kind; another kind is
+refused with `wallet_kind_mismatch`
+([imports](imports.md#provider-wallet-kind)).
 `source_format="pocketbitcoin_csv"` follows the Bull Bitcoin mode
 contract, uses a default `Pocket Bitcoin` wallet in full mode, and returns
 `pocketbitcoin_rows`. Because Pocket's CSV does not expose the blockchain txid,
@@ -885,7 +890,9 @@ endpoint takes (`backend`, `chain`, `network`, `descriptor`,
 `change_descriptor`, `wallet_material`, `source_file`, `source_format`,
 `store_id`, `payment_method_id`, `gap_limit`, `addresses`, `policy_asset`),
 `asset_scope` (`bitcoin` or `crypto`, update only; see
-[plan 24](../plan/24-crypto-assets.md)), or `clear` — a list of config field
+[plan 24](../plan/24-crypto-assets.md)), `exchange_platform_binding` (a
+platform kind for a `custom` wallet; see
+[platform bindings](custody-resolution.md#platform-bindings)), or `clear` — a list of config field
 names to remove. `wallet_material`
 overwrites the receive/change descriptors when present so users can paste a
 fresh export to fix a typo. `ui.wallets.delete` accepts

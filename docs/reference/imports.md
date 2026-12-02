@@ -208,6 +208,12 @@ Generic wallet imports accept JSON arrays or CSV files with these fields:
 - `asset`
 - `amount`
 - `fee`
+- `amount_includes_fee` (optional): for an outgoing row, whether `amount`
+  already contains `fee` (the wallet debit) rather than being sent on top of
+  it. `true`, `1` or `yes`, or `false`, `0` or `no` (any case); blank or
+  absent is false; JSON also takes `true`/`false`, `1`/`0` and `null`. Any
+  other value refuses the import, in CSV and JSON alike, so a spelled-out
+  `false` never moves the fee into the amount
 - `fiat_rate`
 - `fiat_value`
 - `pricing_source_kind`
@@ -274,6 +280,13 @@ during journal processing. `wages` is preserved as source provenance but books
 as a normal valued acquisition: wage-tax calculation remains outside Kassiber.
 Unlabeled inbound rows stay conservative and process as acquisitions.
 
+A generic import into a `custom` wallet keeps that wallet's kind, so its
+rows of an exchange account never link to the owner's wallets as exchange
+movements. Bind the wallet to the platform its rows come from with
+`kassiber wallets update --wallet W --config '{"exchange_platform_binding": "kraken"}'`
+([platform bindings](custody-resolution.md#platform-bindings)); a
+`counterparty` naming the exchange does not bind it.
+
 ## Moving from CoinTracking or Blockpit
 
 The desktop migration flow lives under **Add connection -> Files**. It offers
@@ -316,6 +329,12 @@ silently taxed as market sales.
 CoinTracking's non-taxable receipt variants import as acquisitions rather than
 income. Its non-taxable expense variant is retained as an outflow but goes to
 the existing non-sale-disposal review gate instead of being taxed as a sale.
+A migration wallet is never bound to a platform ([platform
+bindings](custody-resolution.md#platform-bindings)): one export mixes every
+account, so CoinTracking's `Exchange` or Blockpit's `Integration Name` column
+never makes its rows an exchange's. To link an exchange account's movements,
+import that account's own export (or a generic file of only its rows into a
+bound `custom` wallet).
 
 ### Assets: Bitcoin by default, other crypto assets by choice
 
@@ -1001,6 +1020,22 @@ duplicated; the import may add a better price or fill an empty kind,
 description or counterparty, and counts it in `updated` (every format names
 `updated` when it is above zero; the list is always in `updated_records`).
 
+Ledger Live and Phoenix exports state a send's amount as the wallet debit,
+fee included; earlier builds stored that amount with the fee on top, so every
+such send counted its fee twice. Opening the book repairs every send whose
+stored export row proves it ([database compatibility](database-compatibility.md#fee-inclusive-ledger-live-and-phoenix-sends))
+and holds the rest (`fee_reading_needs_reimport`, which blocks reports).
+Re-importing the export repairs a held send too: a matched send with the same
+amount and fee that this importer stored (an import run of the format, or its
+own stored export row for rows from before runs were recorded; a hash-less
+Ledger Live row also under its older positional id) becomes fee-inclusive
+(`amount_includes_fee`), is counted in `updated` and invalidates the
+journals, so the next `journals process` books the send's principal as the
+amount less the fee. Amount, fee and id stay as stored. A row another format
+stored, or one an authored custody review anchors (its review committed the
+old quantity), keeps its value and is reported in `corrections_ignored`
+(`field` `amount_includes_fee`); revert the review first to repair it.
+
 Two kinds of rows match nothing but look like a stored row. Kassiber does not
 guess which one the export means, so the import **refuses**, writes nothing,
 and names the count and the cause (`import_changed_rows`, with up to 20
@@ -1067,6 +1102,89 @@ reported, not dropped silently: `corrections_ignored` lists each
 exchange price lets differ, a moved date or another kind under the same id,
 and the amount and fee of each corrected row the user chose to skip. Both
 keys appear only when there is something to report.
+
+## Exchange wallets and transfer markers
+
+The automatic links between an exchange's deposits and withdrawals and the
+owner's own wallets ([custody resolution](custody-resolution.md#exchange-movements-without-a-txid))
+read the wallet's kind and a few facts the importer copies from the export.
+
+### Provider wallet kind
+
+An exchange API sync (`wallets sync-<exchange>`) and a platform file import
+(`import-21bitcoin`, `import-strike`, `import-bisq`, `import-bitvavo`,
+`import-bitstamp`, `import-bitfinex`, `import-bitcoinde`, `import-river`,
+`import-binance-history`, and the full-mode `import-bull`,
+`import-coinfinity`, `import-pocket` and `import-binance-supplemental`) store
+their rows only in a wallet of the provider's kind. A `--wallet` of another
+kind is refused, and so is a wallet of another kind that merely carries the
+provider's label (`Kraken`, `21bitcoin`, ...) when no `--wallet` is given:
+
+```text
+21bitcoin rows import into a 21bitcoin wallet; '21bitcoin' is a custom wallet
+```
+
+The error code is `wallet_kind_mismatch` (details `wallet`, `wallet_kind`,
+`required_kind`); the desktop shows its own copy for it. A file import checks
+the kind once it has read the file's rows, so a file the importer cannot read
+refuses with its own error first; an API sync checks before any request. A refused sync
+records no outcome on the wallet it was refused for, which keeps its own
+last sync result.
+
+Name a wallet of the right kind, create one
+(`wallets create --label <label> --kind <kind>`), or rename the other wallet
+(`wallets update --wallet <wallet> --label <new label>`) so the import creates
+the provider's wallet. Kassiber never changes a wallet's kind and never picks
+a second wallet on its own: the same export imported into two wallets would
+store every row twice.
+
+Books that already hold such rows in a wallet of another kind (a `custom`
+wallet labelled `Kraken`, say) keep them as they are; they book as before and
+never link automatically. To move them, roll the file import back
+(`imports rollback --batch <id> --confirm`, see
+[import runs](#import-runs-and-rolling-one-back)) or, for API-synced rows,
+delete that wallet (`wallets delete --wallet <wallet> --cascade`), then import
+or sync again into the provider's wallet. Notes, tags and attachments on the
+removed rows go with them; export them first if they matter.
+
+### Transfer markers
+
+File imports add these keys to the stored raw object of a row in a wallet
+of a custodial platform or broker kind (the kinds the amount-and-time links
+read; rows of other wallets get none). They state what the export says; the
+custody rules decide what follows.
+
+| Key | Set by | Meaning |
+| --- | --- | --- |
+| `_kassiber_time_precision: "day"` | every file import whose date has no clock (generic CSV, JSON and ledger rows imported into an exchange's wallet, a JSON integer date such as `20250115` included, River ISO dates), 21bitcoin rows without a time | The row's `occurred_at` is midnight UTC of a day the source names without a time. A clockless row whose `raw_json` is not an object cannot carry the marker and is refused. Custody reads the whole day once its day-precision rule lands; until then it reads the midnight instant. |
+| `_kassiber_address` | Strike `Destination`, River `Destination` (withdrawals only), Bitcoin.de `BTC-Adresse` (payouts only, CSV) | The Bitcoin address the platform paid, as given. Kept only when it is an address of the book's network (mainnet when the book has no network binding), checked under the import's write lock. |
+| `normalized_network: "lightning"` | Strike and River rows whose destination (or River deposit source) is a Lightning address, LNURL or invoice and that no other mark names off chain | The movement stayed off chain. |
+| `normalized_network: "internal"` | Strike withdrawals to anything other than a Bitcoin address or a Lightning destination (a Strike username), without a txid | A transfer inside Strike. |
+
+A deposit's address is not stored: the address a platform shows for a
+deposit is usually its own deposit address, not the sender's.
+
+Times without a zone are read as follows; a zone-less clock stays as given
+and is not marked:
+
+| Source | Zone of a time without an offset |
+| --- | --- |
+| Generic CSV, JSON and ledger | UTC |
+| River | UTC (the export names no zone) |
+| 21bitcoin | UTC (the export names no zone) |
+| Strike | UTC (`Date & Time (UTC)`) |
+| CoinTracking, Blockpit | UTC (`Date (UTC)`) |
+| Bitcoin.de CSV | Europe/Berlin; a time the clock change skips or repeats is refused |
+| Bitvavo CSV | Europe/Amsterdam or UTC as the export states |
+| Bisq | the `--timezone` given at import |
+
+Rows imported before these markers do not gain them from a plain
+re-import: a re-import rewrites a stored row's raw object only when it
+updates the row for another reason (a better price, a learned txid), and
+then with the new markers. Bitcoin.de payouts stored by the API sync keep
+the API's evidence, which names no address, also when the CSV is imported
+later. Roll the import back and import the file again to give existing rows
+the markers.
 
 ## Onboarding an unsupported exchange with the assistant
 
@@ -1540,10 +1658,31 @@ Behavior:
 
 - signed `amount_msat` drives direction
 - `mining_fee_sat * 1000 + service_fee_msat` becomes the Kassiber fee
+- a payment out keeps Phoenix's amount, what left the wallet with its fees,
+  and is stored fee-inclusive (`amount_includes_fee`): its principal is the
+  amount less those fees. That covers `lightning_sent` (routing fee),
+  `swap_out` and `channel_close` (mining fee), `legacy_swap_out` (swap-out
+  fee) and `fee_bumping` and `liquidity_purchase` (fees only, principal
+  zero). A payment out whose fees exceed its amount, a negative fee field,
+  and a fee bump or liquidity purchase whose amount is not exactly its fees
+  are refused
+- a payment in (`lightning_received`, `swap_in`, `legacy_swap_in`,
+  `legacy_pay_to_open`) is what arrived after its fees; the fees are kept as
+  the row's fee but never leave the wallet a second time
+- `fee_credit_msat` stays in `raw_json` only: fee credit Phoenix received is
+  part of the received amount, and credit a liquidity purchase spends is part
+  of that purchase's fees
+- Phoenix does not export the routing fee of a `legacy_swap_out` or the
+  service fee of a splice-out that also bought liquidity; when present, they
+  stay in the principal
 - `amount_fiat` becomes `fiat_value`
 - `fiat_rate` is derived from value divided by amount
 - `description` becomes the note if the note is empty
 - Phoenix payment `type` becomes a Kassiber tag
+- a Lightning payment's 64-character `payment_hash` is kept; a payment to or
+  from a platform row naming the same hash (a Strike or River Lightning
+  withdrawal or deposit) links as an own-account transfer when the
+  principals match exactly ([exchange Lightning payments](custody-resolution.md#exchange-lightning-payments))
 
 You can also create a wallet whose source file is a Phoenix export:
 
@@ -1583,8 +1722,22 @@ Behavior:
   `river` wallet it books as an
   [automatic own-account transfer](custody-resolution.md#exchange-withdrawals-that-name-their-txid)
   when it is exactly an owned wallet's observed output
+- a `Payment Hash` is kept as the row's `payment_hash`; a Lightning
+  withdrawal or deposit links to the owner's Lightning wallet row naming the
+  same hash ([exchange Lightning payments](custody-resolution.md#exchange-lightning-payments))
 - `Transaction Type` / `Tag` becomes the transaction kind and a `river:*` tag
 - `Method`, `Source`, and `Destination` are preserved in the description/note
+- a Bitcoin Activity row without `Tag` or `Transaction Type` and with a
+  single BTC leg is a `withdrawal` when it sends BTC to a Bitcoin address of
+  the book's network (mainnet in a book without a network binding) in
+  `Destination`, a `deposit` when it receives BTC from one in `Source`; any
+  other untagged row, one with both BTC legs included, stays
+  `river_activity`, which never links automatically
+- a withdrawal's Bitcoin `Destination` is kept as `_kassiber_address`, a
+  Lightning address, LNURL or invoice as `normalized_network: "lightning"`,
+  and a date without a time as known only to the day
+  ([transfer markers](#transfer-markers)); River names no time zone, so a
+  time without an offset is read as UTC
 - machine output includes inserted/updated transaction summaries so desktop
   imports can show what changed
 - rows without a `Transaction ID` are identified by their date, direction,
@@ -1928,10 +2081,16 @@ The import loads every normalized BTC-side row into the selected custodial
 wallet, or into a default `21bitcoin` wallet when no wallet is supplied.
 Imported rows are included in accounting. Buy/sell rows carry the exact
 execution value from the CSV. BTC deposits and withdrawals intentionally do
-not invent a fiat price. Kassiber proposes nearby opposite-direction wallet
-movements with compatible amounts as `strong` custody-transfer candidates;
-they require review because amount and time are not physical identity. Once a
-pair is confirmed, the tax engine carries the original basis between the
+not invent a fiat price. The export names no txid, so in a `21bitcoin` wallet
+a deposit or withdrawal is linked by
+[amount and time](custody-resolution.md#exchange-movements-without-a-txid):
+exactly one fitting movement of an owned wallet books it as an automatic
+own-account transfer; several fitting movements hold the row and each
+candidate (`exchange_transfer_ambiguous`) until the owner pairs the right one;
+with none, the row keeps its own treatment (a withdrawal books as a presumed
+disposal). A row dated without a time is marked as known only to the day
+(`_kassiber_time_precision`, [transfer markers](#transfer-markers)). Once
+rows are paired, the tax engine carries the original basis between the
 custodial and self-custody wallets. If only part of the 21bitcoin balance is
 withdrawn, the engine consumes only the withdrawn lots according to the book's
 accounting method and leaves the remaining custodial balance with its original
@@ -1949,8 +2108,10 @@ Behavior:
   reduced a second time
 - fiat proceeds and costs are stored as exact `exchange_execution` pricing from
   provider `21bitcoin`
-- custody movements retain no fiat execution price and require reviewed pairing
-  when the export has no txid
+- custody movements retain no fiat execution price; without a txid they link
+  only through a unique amount-and-time match; several matches hold the row
+  until the owner pairs one, and without a match a withdrawal books as a
+  presumed disposal unless the owner pairs it
 
 Reimports clear legacy 21bitcoin reconciliation tags and reactivate the
 corresponding excluded rows. Reactivation invalidates journals once even when
@@ -2037,6 +2198,9 @@ Behavior:
   includes `BTC Price` or fiat amount columns
 - Lightning invoice rows use a provider-scoped id (`strike:<Reference>`) and
   preserve the exported 64-character hash as `payment_hash` when present
+- a Lightning withdrawal or deposit links to the owner's Lightning wallet
+  row naming the same hash for exactly its principal, Strike's fee apart
+  ([exchange Lightning payments](custody-resolution.md#exchange-lightning-payments))
 - on-chain rows use `Transaction Hash` as the transaction id when Strike
   provides one
 - `Amount BTC` is the amount sent on chain and `Fee BTC` Strike's charge on
@@ -2046,6 +2210,11 @@ Behavior:
 - `BTC Price` is used as the exact CSV rate when present; fiat amount columns
   and buy-row cost basis can fill pricing when Strike does not export a price
 - fiat-only deposit and reversal rows are ignored by the importer
+- a withdrawal's Bitcoin `Destination` is kept as `_kassiber_address`; a row
+  without a `Transaction Hash` whose `Destination` is a Lightning address,
+  LNURL or invoice is marked `normalized_network: "lightning"`, and a send to
+  anything else (a Strike username) `"internal"`, so neither links to an
+  on-chain receipt by amount and time ([transfer markers](#transfer-markers))
 
 ## Bisq
 
@@ -2077,7 +2246,12 @@ wallet can import on sync with `source_file`, `source_format` `bisq_csv`,
 Kassiber supports Ledger Live operation-history CSV as wallet movement only.
 Ledger's own export warns that countervalues are informational, so Kassiber
 imports BTC/LBTC `IN` and `OUT` rows without exact fiat pricing. Account xpub
-columns are redacted from stored `raw_json`.
+columns are redacted from stored `raw_json`. A Bitcoin `OUT` row's `Operation
+Amount` is the wallet debit (owned inputs less change), so it already
+contains the miner fee `Operation Fees` repeats: the row is stored
+fee-inclusive (`amount_includes_fee`), its principal the amount less the fee,
+and a fee larger than the amount is refused. An `IN` row has no fee of its
+own.
 
 ```bash
 kassiber wallets import-ledger-live \
@@ -2093,6 +2267,15 @@ scope. A send of another asset with a fee is refused, naming the row: the
 export does not say which asset pays it (a token's fee is paid in its
 chain's coin). Unsupported Ledger operation types fail with `AppError`
 instead of being guessed.
+
+Such file-only history (Ledger Live, Wasabi `gethistory`, BTCPay wallet
+exports, Bull wallet CSV, generic CSV/JSON/ledger) has no observer
+provenance. Since 2026-12-01 a row of it that names a valid txid (Ledger
+Live's operation hash) can still be the counterpart of an exchange
+withdrawal or deposit, by the txid both name or by exact amount and time;
+a row without a txid never is ([recorded
+counterparts](custody-resolution.md#recorded-counterparts)). Syncing the
+wallet's descriptor gives it observed rows, which take precedence.
 
 ## DALI/RP2-Inspired Exchange Imports
 
@@ -2171,6 +2354,66 @@ that was already stored. A BTC row of a type the table does not map is refused
 with the reference's own message (`Kraken BTC ledger row ... has unsupported
 type ...`).
 
+**On-chain txids (2026-11-30).** Kraken's ledger does not name the
+transaction a deposit or withdrawal moved in. When the ledger has a BTC
+deposit or withdrawal with a `refid`, the sync then reads Kraken's funding
+status for BTC: `WithdrawStatus` and `DepositStatus`, each paged by cursor
+(`asset=XBT&cursor=true`, then the cursor Kraken names, sent alone), both
+read-only (the key's "Query ledger entries" and "Query funds" permissions;
+the desktop setup guide names both). The desktop's setup preview never
+reads them; only the sync does.
+An entry gives its row the txid,
+stored lowercased in `raw_json.txid`, only when it is the one entry with the
+row's `refid`, its direction is the row's (the endpoint that listed it:
+`WithdrawStatus` for a `withdrawal` row with a negative amount,
+`DepositStatus` for a `deposit` row with a positive one; never the
+entry's sign), its method is on-chain `Bitcoin` (never `Bitcoin
+Lightning`), and it settled (`Success` or `Settled`, no return, hold or
+sweep). The entry's amount and fee are not compared: with the txid, custody
+links the row to the owner's wallet that received or sent it only when the
+row's own amount is exactly what the chain shows, and holds the pair for
+review (`recorded_transfer_authority_conflict`, which blocks reports)
+otherwise, rather than booking a sale and a new purchase
+([exchange withdrawals](custody-resolution.md#exchange-withdrawals-that-name-their-txid)).
+A row whose `refid` the status of its direction lists as a Lightning entry
+(method `Bitcoin Lightning` or network `Lightning`, whatever its status)
+gets no txid and is marked `raw_json.normalized_network = "lightning"`
+(2026-12-01), so custody never pairs it with an on-chain receipt of the same
+amount and time.
+Each direction is read on its own: a key without the permission, a status
+Kassiber cannot read (a cursor that repeats or is no string included), or
+one longer than the [row cap](rust-exchange-sync.md) never fails the sync,
+and leaves only that direction's rows without a txid (the other direction's
+answer is still used); the Lightning entries a direction read before it
+failed still mark their rows; every row still
+imports and `assets.next_step` names the direction. Such a row, and one
+older than Kraken lists, can still link to the owner's wallet [by amount
+and time](custody-resolution.md#exchange-movements-without-a-txid), and
+nothing then tells it apart from a Lightning payment. A later sync gives an
+already stored row the txid or Lightning marker it has since learned,
+changing nothing else, and keeps one it already has. A row a custody review already anchors
+(an authored-active component) keeps its stored evidence instead: the txid
+would re-key its canonical event, so the review's evidence commitment would
+no longer match and the reviewed transfer would fall back to a draft that
+blocks reports.
+
+**Reversed funding (2026-12-01).** A failed or returned withdrawal (or
+deposit) appears in the ledger as the original row and a second row of the
+same type, subtype, asset and `refid` with the opposite amount and the
+opposite fee, as rotki reads Kraken's ledger. Both rows of such an exact pair
+are read and checked like any movement (asset, exact units, time: one that
+fails refuses the sync), then stored excluded from accounting, each naming
+the other in `raw_json._kassiber_reversed_by` and tagged
+`exchange-funding-reversed`; `next_step` names both ledger ids. The marker
+is reserved to this sync: every file import strips its own, so no file can
+exclude a row this way. A row an
+earlier sync stored and booked before Kraken reversed it learns the marker
+on the next sync and is excluded and tagged the same way, which invalidates
+the book's journals; one a custody review already anchors keeps its
+evidence and stays booked, and the note names it. A pair that does not
+cancel exactly (another fee, a third row with the `refid`) books as
+before.
+
 Kraken's asset codes are mapped exactly: the legacy codes `XXBT`/`XBT`
 (BTC), `XXDG`/`XDG` (DOGE), `XETH`, `XETC`, `XLTC`, `XXLM`, `XXMR`, `XXRP`,
 `XZEC`, `XREP`, `XMLN`, `XICN`, `XNMC`, `XXVN`, `XDAO`, and the fiat codes
@@ -2205,11 +2448,18 @@ BTC account `buy`, `sell`, `trade`, and `advanced_trade_fill` rows import as
 exact execution evidence when Coinbase supplies a usable fiat native amount;
 the unit rate is that amount over the BTC amount, positive for buys and sells.
 BTC sends, receives and exchange transfers import as wallet movement without
-exact execution pricing. Unsupported row types raise validation errors rather
-than guessing.
-A send's `network` is an object (`hash`, `status`, and fee/link fields), not a
-network declaration, so the book-network check ignores it for Coinbase wallets
-and the row stays unscoped.
+exact execution pricing, once Coinbase states them `completed` (others are
+counted in `skipped.unsettled_movements`), keyed `coinbase:<id>`, with a
+send's `network.transaction_fee` booked apart from what was sent.
+Unsupported row types raise validation errors rather than guessing.
+A row's `network` is an object (`name`, `hash`, `status`, and fee fields),
+not a network declaration: on a BTC row one naming `bitcoin` is mainnet
+evidence for the book-network check (a testnet book refuses it) and for
+custody, which reads its chain transaction from `network.hash`; any other
+object declares nothing and stays unscoped
+([Coinbase custody scope](../exchanges/coinbase.md#custody-scope)).
+Movements without a status, or with a null one, are left out like pending
+ones.
 
 Other crypto assets follow the wallet's `asset_scope`
 ([plan 24](../plan/24-crypto-assets.md)) as a filter
@@ -2268,9 +2518,16 @@ or a Convert with BTC is refused naming the scope command; in `crypto` scope
 every crypto asset is kept, crypto-quoted trades and Converts as paired
 `swap` legs. Buys and sells for fiat get exact `exchange_execution` pricing;
 deposits, withdrawals, staking and affiliate rewards import unpriced;
-fiat-only transactions are skipped. Margin, loan and any type Kassiber does
+fiat-only transactions are skipped. A withdrawal and its
+`withdrawal_cancelled` credit book nothing (a kept fee books alone), and
+transfers between Bitvavo accounts or from LiteBit import marked off chain
+(`normalized_network` `internal`). Margin, loan and any type Kassiber does
 not map refuse the whole import by name. The sync reports the BTC spot
-balance as `reported_balance`.
+balance as `reported_balance`; when the history has a BTC deposit or
+withdrawal it then reads the BTC deposit and withdrawal histories, in the
+same consented sync, for the chain txid (and payout address) of each
+uniquely correlated row. A payout's address travels as `_kassiber_address`
+from either source.
 [Bitvavo](bitvavo.md) records the key setup, API, CSV layout, mapping and
 every refusal.
 
@@ -2290,7 +2547,13 @@ and sells for fiat get exact `exchange_execution` pricing; deposits,
 withdrawals, transfers between Bitstamp accounts and referral rewards import
 unpriced. Staking, conversions, derivatives and any undocumented type of a
 kept asset refuse the whole import by name. The sync reports the account's
-BTC balance as `reported_balance`.
+BTC balance as `reported_balance`. When the history has a BTC deposit or
+withdrawal, the sync also reads Bitstamp's crypto transactions
+(`/api/v2/crypto-transactions/`) and gives a row the chain txid
+(`raw_json.txid`) and a withdrawal its destination
+(`raw_json._kassiber_address`) when exactly one settled Bitcoin entry fits
+it and fits no other row (2026-12-01); a key Bitstamp refuses them leaves
+every row as before with a note ([Bitstamp](bitstamp.md#crypto-transactions)).
 [Bitstamp](bitstamp.md) records the key setup, API, CSV layout, mapping and
 every refusal.
 
@@ -2375,7 +2638,10 @@ was not completed (0 to 5, including 1: cancelled) are left out, and a status
 Binance does not document refuses the sync, naming the transfer. The Python
 reference's words keep their reading where they name a settled transfer
 (`success`, `completed`, and `credited` for a deposit), and so does a row
-without a status. A Convert between BTC and another
+without a status. A deposit is dated by its `insertTime` in milliseconds and a
+withdrawal by its `applyTime`, which Binance sends as `YYYY-MM-DD HH:MM:SS` UTC
+text (a number of milliseconds is read too); any other text refuses the sync.
+A Convert between BTC and another
 coin is refused in either scope, naming the order: the API never books the
 other coin, so the BTC leg alone would be a fiat-priced sale or purchase of a
 swap. Import the Transaction History CSV into a `crypto`-scope wallet instead.
@@ -2394,12 +2660,57 @@ without BTC is counted per coin in `assets.unread`. The deposit and withdrawal
 reads name BTC, so other coins' transfers are not requested.
 
 Binance deposit and withdraw history rows name the coin's transfer rail in
-`network`. On a BTC row in a Binance wallet, `"BTC"` (exact case) is Bitcoin on
-chain and counts as mainnet evidence, since Binance runs on mainnet only: it
-imports into a mainnet or unbound book and is refused in a test, signet or
-regtest book. Any other rail, such as `LIGHTNING` or a token network like
-`BSC`, is refused as a contradicting network rather than guessed, and refuses
-the whole batch. The stored raw row keeps Binance's own value.
+`network` (exact case; Binance sends it on every deposit and withdrawal). On
+a BTC row in a Binance wallet:
+
+- `"BTC"`, and `"SEGWITBTC"` (Binance's former native-segwit rail), is
+  Bitcoin on chain; a withdrawal names its destination as
+  `raw_json._kassiber_address` when Binance's `address` is a mainnet
+  address;
+- `"LIGHTNING"` is bitcoin off chain: the row imports marked
+  `"normalized_network": "lightning"`, never links to an on-chain receipt,
+  and its `address` and `addressTag` (the invoice, with its payment secret)
+  are not stored (2026-12-01; [Lightning discard policy](lightning-opsec.md));
+- a row naming no rail (an older payload) imports under its `txId` as
+  earlier builds stored it, but nothing says it moved on chain: it gets no
+  `raw_json.txid`, and custody gives it no chain identity, whatever its
+  stored id type says;
+- any other rail (a token network such as `BSC` or `ETH`, where BTC is a
+  token of that chain) is not bitcoin: the row is left out and counted in
+  `assets.other_network` and `assets.next_step` (the BTC still left or
+  entered the account, so record it yourself and compare
+  `provider_balance`; the desktop says so on the wallet), and the other rows
+  import (2026-12-01; earlier builds refused the whole sync). Only the count
+  is reported, never Binance's network text.
+
+Every bitcoin rail counts as mainnet evidence, since Binance runs on mainnet
+only: such a row imports into a mainnet or unbound book and is refused in a
+test, signet or regtest book; a wallet update and a book network plan read
+stored rows the same way ([book networks](book-networks.md)). The stored raw
+row keeps Binance's own value. For custody (2026-11-30), an on-chain row with
+a 64-hex `txId` is Bitcoin on chain in that transaction, so a withdrawal or
+deposit that is exactly the owned outputs links to the owner's wallet
+([exchange withdrawals](custody-resolution.md#exchange-withdrawals-that-name-their-txid));
+a transfer between Binance accounts (`transferType` 1, whose `txId` reads
+"Off-chain transfer ...") never does. Every row on a bitcoin rail books on
+mainnet, so an on-chain row without a txid is no longer held for its
+network: it [links by amount and time](custody-resolution.md#exchange-movements-without-a-txid)
+or books as a presumed disposal or acquisition.
+
+A deposit or withdrawal is stored under Binance's own movement `id`, as
+rotki reads it, and an on-chain one also names its txid as `raw_json.txid`
+(2026-12-01): two movements Binance paid out (or credited) in one
+transaction are two rows. Without an `id`, a row is stored under its
+`txId`; a txid-shaped one of a Lightning row is stored as `binance:<txId>`,
+so a Lightning payment hash is never stored as a txid. Earlier builds stored a movement under its
+`txId`, so two equal movements of one transaction became one row. Inside the
+sync's write, a fetched movement keeps the identity of a row stored that way
+(same txid, direction and asset) whose raw row names the same movement `id`,
+or, stored without one, the same `amount`, when exactly one such row could
+be it; two such rows refuse the sync, naming the transaction, rather than
+guess, and a stored row answers for one movement only. The row learns
+`raw_json.txid` unless a custody review anchors it; the other movement of
+the transaction, which the book never held, is stored under its own id.
 
 ### Binance Transaction History CSV
 
@@ -2425,7 +2736,7 @@ wallet; it is counted in `assets.skipped`.
 | Operations | Imported as |
 | --- | --- |
 | `Buy`, `Sell`, `Transaction Buy/Spend/Revenue/Sold/Related`, `Binance Convert`, `Large OTC trading`, `Small Assets Exchange BNB`, with `Fee`/`Transaction Fee` rows | one trade per second and account (several fills of one side of one pair summed): against fiat a buy valued at the fiat spent plus a fiat fee, or a sale valued at the fiat received net of it; between two coins two `swap` legs sharing a `swap_ref`; a fee in the received coin is netted from what arrived; a fee in a third coin is its own fee-only row where the scope keeps that coin and counted in `assets.skipped` where not. The scope filters a trade by the coins it trades, never by its fee: a BTC trade that pays its fee in BNB imports in the `bitcoin` scope with the BNB counted, and another coin's trade that pays its fee in BTC books only that BTC fee-only row there, the same row the `crypto` scope books next to the trade |
-| `Deposit`, `Withdraw` | wallet movements (a withdrawal's change is what left the account) |
+| `Deposit`, `Withdraw` | wallet movements (a withdrawal's change is what left the account); a BTC row's `Remark` marks it, below |
 | Simple Earn, savings, staking, Launchpool, airdrop, distribution, referral and cashback credits | `income` (`Super BNB Mining`, `Pool Distribution`: `mining`), unpriced |
 | moves between Binance wallets and into or out of Earn, savings and staking | skipped when each debit has a credit of the same user, coin, second and amount in the export (the coin stays the user's); a side without its match refuses by name |
 | `Fiat Deposit`, `Fiat Withdraw` | skipped: fiat is not a holding |
@@ -2446,6 +2757,29 @@ API or holds rows of another Binance source (an API sync, also one run with
 an explicit `--backend` that left the wallet's configuration empty, or a
 supplemental CSV), and an API sync in a wallet that holds the export's rows.
 The check reads the wallet's stored rows inside the import's write.
+
+The export has no rail, fee or address column, only a free `Remark`. A BTC
+`Deposit` or `Withdraw` takes the shared row markers custody reads from its
+remark (2026-12-01):
+
+- a withdrawal remarked "Withdraw fee is included" (Binance's wording, any
+  case; rotki's and BittyTax's fixtures use it) debited the gross amount
+  with no fee row: `"_kassiber_fee_included": true`, the amount stored as
+  the gross debit and the fee as 0, for custody to take the fee from the
+  receipt it matches;
+- a remark naming Lightning (`"normalized_network": "lightning"`), a move
+  inside Binance ("Internal transfer", "Off-chain transfer", "Binance Pay":
+  `"internal"`), or a token standard (BEP20 or BSC: `"bsc"`, BEP2: `"bnb"`,
+  ERC20: `"eth"`) moved no bitcoin on chain and never links to an on-chain
+  receipt.
+
+A row with a plain remark stays unmarked and is read as an on-chain
+movement: the statement cannot tell a Lightning, token or internal payment
+whose remark names none of these from one on chain, so such a row can
+still link to an unrelated on-chain receipt of exactly its amount and time.
+Binance's funding export (with `Network` and `TXID`) is not read yet.
+Importing the export again marks the rows an earlier build stored without
+the markers, unless a custody review anchors them.
 
 Supplemental Binance CSV import currently supports:
 

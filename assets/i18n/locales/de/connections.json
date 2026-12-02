@@ -1552,6 +1552,8 @@
       "http": "{{provider}} hat mit einem Fehler geantwortet.",
       "conflict": "In diesem Buch gibt es schon eine Wallet mit diesem Namen. Wähle einen anderen Namen.",
       "needsRust": "Börsenverbindungen brauchen eine neuere Kassiber-Version. Aktualisiere Kassiber oder synchronisiere über die Kommandozeile.",
+      "walletKind": "Die gewählte Wallet ist keine {{provider}}-Wallet, deshalb würden ihre Zeilen nie mit deinen eigenen Wallets verknüpft. Es wurde nichts importiert. Wähle eine {{provider}}-Verbindung oder benenne die andere Wallet um, damit Kassiber eine anlegen kann.",
+      "walletKindImport": "„{{wallet}}“ ist eine {{actual}}-Wallet, diese Zeilen gehören aber in eine {{kind}}-Wallet: Nur dort lassen sie sich mit deinen eigenen Wallets verknüpfen. Es wurde nichts importiert. Importiere in eine {{kind}}-Wallet oder benenne „{{wallet}}“ um, damit Kassiber eine anlegen kann.",
       "unknown": "Die Anfrage ist fehlgeschlagen.",
       "permissions": "Noch eingeschaltete Rechte: {{list}}",
       "serverSaid": "Details: {{message}}"
@@ -2224,6 +2226,8 @@
     "excluded_other": "Nicht importiert: {{tickers}} ({{rows}} Einträge). Aktien, ETFs und Edelmetalle bleiben außerhalb des Buchs.",
     "unread_one": "Nicht importiert: {{tickers}} ({{rows}} Eintrag). Kassiber liest von dieser Börse nur Bitcoin; andere Coins erfasst du selbst mit einem allgemeinen CSV- oder JSON-Import.",
     "unread_other": "Nicht importiert: {{tickers}} ({{rows}} Einträge). Kassiber liest von dieser Börse nur Bitcoin; andere Coins erfasst du selbst mit einem allgemeinen CSV- oder JSON-Import.",
+    "otherNetwork_one": "Nicht importiert: {{rows}} BTC-Ein- oder -Auszahlung über ein anderes Netzwerk, auf dem BTC ein Token und kein Bitcoin ist. Sie hat trotzdem BTC auf das Konto oder davon bewegt; erfasse sie selbst mit einem allgemeinen CSV- oder JSON-Import.",
+    "otherNetwork_other": "Nicht importiert: {{rows}} BTC-Ein- und -Auszahlungen über ein anderes Netzwerk, auf dem BTC ein Token und kein Bitcoin ist. Sie haben trotzdem BTC auf das Konto oder davon bewegt; erfasse sie selbst mit einem allgemeinen CSV- oder JSON-Import.",
     "swapPairs_one": "Krypto-zu-Krypto-Tausch: {{pairs}} Paar verknüpft",
     "swapPairs_other": "Krypto-zu-Krypto-Tausch: {{pairs}} Paare verknüpft",
     "confirm": {

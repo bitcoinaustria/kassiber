@@ -510,6 +510,26 @@
         "title": "Ein Bisq-Handel wartet auf deine Prüfung",
         "why": "Der Bisq-Import hat Handel {{trade}} zurückgehalten: {{holdReason}}. Kassiber bucht die Transaktionen, die Bisq für diesen Handel nennt, nicht, damit eine Kaution nicht als Veräußerung zählt.",
         "provide": "Halte fest, was der Handel tatsächlich bewegt hat: Prüfe die Transaktion mit einer Custody-Komponente oder einer Verknüpfung, oder schließe sie aus, wenn sie nicht dir gehört."
+      },
+      "exchangeLightningHashAmbiguous": {
+        "title": "Mehrere Einträge teilen den Payment-Hash dieser Börsenzahlung",
+        "why": "Die Lightning-Zahlung der Börse nennt einen Payment-Hash, den mehr als ein anderer Eintrag in deinem Buch ebenfalls nennt. Eine Zahlung verknüpft genau zwei Einträge, also rät Kassiber nicht, welcher es war; Steuerberichte warten, bis du wählst.",
+        "provide": "Verknüpfe sie in den Abgleich-Werkzeugen mit der richtigen Transaktion. Ist ein Eintrag doppelt importiert, schließe ihn aus; passt keiner, verwirf die Vorschläge."
+      },
+      "feeReadingReimport": {
+        "title": "Die Gebühr dieser Ausgabe zählt womöglich doppelt",
+        "why": "Eine frühere Kassiber-Version hat den Betrag dieser Ausgabe mit der Gebühr obendrauf gespeichert, und das Update konnte die richtige Lesart aus der gespeicherten Exportzeile nicht belegen. Berichte bleiben gesperrt, bis das korrigiert ist.",
+        "provide": "Importiere denselben Export noch einmal, damit Kassiber die Ausgabe richtig markiert. Wenn eine Custody-Prüfung diese Transaktion abdeckt, nimm diese Prüfung zuerst zurück; lässt sich der Export nicht mehr importieren, schließe die Transaktion aus und erfasse sie selbst."
+      },
+      "exchangeTransferAmbiguous": {
+        "title": "Mehrere deiner Transaktionen passen zu dieser Börsenbewegung",
+        "why": "Mehr als eine deiner Transaktionen kommt für diese Börsenbewegung in Frage: Ihr genauer Betrag und Zeitpunkt passen zu mehreren Transaktionen in deinen Wallets oder anderen Börsenkonten, ein anderer Börseneintrag passt zur selben Transaktion, oder die genannte Transaktion ging an mehrere deiner importierten Wallets. Kassiber rät nicht, welche es war; Steuerberichte warten, bis du wählst.",
+        "provide": "Verknüpfe sie in den Abgleich-Werkzeugen mit der richtigen Transaktion. Passt keine, verwirf die Vorschläge."
+      },
+      "coinbaseMovementRepair": {
+        "title": "Diese Coinbase-Bewegung hat eine frühere Version falsch gespeichert",
+        "why": "Eine frühere Kassiber-Version hat diese Coinbase-Einzahlung oder -Auszahlung gespeichert, bevor Coinbase sie abgeschlossen hatte, oder eine Auszahlung mit der Netzwerkgebühr im Betrag. Kassiber bucht sie nicht; Steuerberichte warten, bis sie korrigiert ist.",
+        "provide": "Synchronisiere die Coinbase-Wallet erneut, um sie zu korrigieren. Hat Coinbase sie nie abgeschlossen, schließe diese Transaktion aus."
       }
     },
     "category": {

@@ -80,6 +80,14 @@ pub fn verify(conn: &Connection) -> Result<()> {
                     "device-sync-removal-v1",
                     "at-fee-consumed-regime-v1",
                     "bark-onchain-settlement-v1",
+                    "binance-onchain-scope-v1",
+                    "binance-bitcoin-rails-v1",
+                    "exchange-amount-time-v1",
+                    "exchange-link-hardening-v1",
+                    "exchange-recorded-counterpart-v1",
+                    "fee-inclusive-sends-v1",
+                    "coinbase-network-scope-v1",
+                    "exchange-lightning-hash-v1",
                 ]
                 .contains(&id.as_str()))
         {

@@ -6,6 +6,7 @@
 //! before and after it, which must chain from zero in one possible order.
 //! docs/reference/bitcoinde.md.
 use super::*;
+use crate::file_import::markers;
 use kassiber_store::rusqlite::OptionalExtension;
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -79,6 +80,7 @@ pub(super) static EXCHANGE: Descriptor = Descriptor {
     after_insert: None,
     before_insert: Some(bind),
     after_sync: Some(record_run),
+    stored_ids: None,
 };
 
 /// The BTC statement and the BTC/EUR trades, in either asset scope: they
@@ -473,6 +475,7 @@ fn api_line(index: usize, row: &Py) -> Result<Line, AppError> {
         balance,
         trade: None,
         raw: row.clone(),
+        address: None,
     })
 }
 
@@ -502,6 +505,9 @@ pub(super) struct Line {
     pub trade: Option<Terms>,
     /// The stored provider evidence.
     pub raw: Py,
+    /// The Bitcoin address the statement names (`BTC-Adresse`); the API's
+    /// account statement names none.
+    pub address: Option<String>,
 }
 impl Line {
     fn refuse(&self, reason: impl std::fmt::Display, hint: &str) -> AppError {
@@ -657,6 +663,16 @@ pub(super) fn records(lines: &[Line]) -> Result<Fetched, AppError> {
                 if let Some(&paid) = fees.get(&index) {
                     fee = lines[paid].cashflow.copy_abs();
                     raw.push(("network_fee", lines[paid].raw.clone()));
+                }
+                // A payout's named address, for the exchange-transfer links
+                // to check against the receipt (`file_import::markers`); the
+                // book's network is checked when the rows are stored.
+                if let Some(address) = line
+                    .address
+                    .as_deref()
+                    .filter(|a| kind == Type::Payout && markers::bitcoin_address(a))
+                {
+                    raw.push((markers::ADDRESS, s(address)));
                 }
                 match kind {
                     Type::Payout => movement("withdrawal", fee, dict(raw), "Bitcoin.de payout"),
