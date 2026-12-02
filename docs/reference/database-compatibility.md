@@ -351,9 +351,12 @@ Opening a processed book runs `exchange-recorded-counterpart-v1`
 (`crates/store/src/semantics.rs`, via `Book::open_migrating`, after
 `exchange-link-hardening-v1`) when it holds an active BTC movement row of a
 platform wallet kind, with or without a txid, and an active BTC row of
-another wallet without `chain_observation_provenance`. The selection does
-not compare txids, amounts or times, so some books merely rebuild to the
-same figures. The audit row, the cleared processing markers, the
+another wallet without `chain_observation_provenance` that could be its
+recorded counterpart: of the other direction and the same principal,
+another platform's row, or a row naming a txid (a
+typed txid, or a raw field mentioning a txid, hash or transaction), never a
+CoinTracking or Blockpit row. The selection does not compare txids or
+times, so some books merely rebuild to the same figures. The audit row, the cleared processing markers, the
 processing-time audit (`mark_exchange_recorded_counterpart_current`), the
 refusal by older Rust builds and the unbumped semantics version behave as
 for `exchange-link-hardening-v1`

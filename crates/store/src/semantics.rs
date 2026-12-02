@@ -118,11 +118,13 @@ const EXCHANGE_LINK_HARDENING_ROW_SQL: &str = concat!(
 const EXCHANGE_RECORDED_COUNTERPART: &str = "exchange-recorded-counterpart-v1";
 /// Profile `?1` holds an active BTC movement row of a custodial platform,
 /// with or without a txid, beside an active BTC row of another wallet that
-/// no backend observed (a file-imported own-wallet row, or another
-/// platform's row). Since 2026-12-01 custody links such a record as the
-/// platform row's counterpart (`exchange_recorded_counterpart`) where
-/// earlier builds booked a disposal and a new acquisition. The selection
-/// is wider than the matcher (txids, amounts and times are not compared).
+/// no backend observed and that could be its recorded counterpart: of the
+/// other direction and the same principal, another platform's row or a row
+/// that names a txid (typed, or a raw field that mentions a txid, hash or
+/// transaction), never a CoinTracking or Blockpit row. Since 2026-12-01 custody links such a record as the platform row's
+/// counterpart (`exchange_recorded_counterpart`) where earlier builds
+/// booked a disposal and a new acquisition. The selection is wider than the
+/// matcher (txids, amounts and times are not compared).
 const EXCHANGE_RECORDED_COUNTERPART_ROW_SQL: &str = concat!(
     "(EXISTS (SELECT 1 FROM transactions t \
     JOIN wallets w ON w.id = t.wallet_id \
@@ -134,10 +136,25 @@ const EXCHANGE_RECORDED_COUNTERPART_ROW_SQL: &str = concat!(
       AND lower(trim(coalesce(t.kind, ''))) IN ",
     movement_kinds!(),
     " AND EXISTS (SELECT 1 FROM transactions o \
+      JOIN wallets ow ON ow.id = o.wallet_id \
       WHERE o.profile_id = ?1 \
         AND o.wallet_id != t.wallet_id \
         AND o.excluded = 0 \
         AND upper(trim(coalesce(o.asset, ''))) = 'BTC' \
+        AND lower(trim(coalesce(ow.kind, ''))) NOT IN ('cointracking', 'blockpit') \
+        AND lower(trim(coalesce(o.direction, ''))) != lower(trim(coalesce(t.direction, ''))) \
+        AND (CASE WHEN lower(trim(coalesce(o.direction, ''))) = 'outbound' \
+              AND coalesce(o.amount_includes_fee, 0) != 0 \
+              THEN o.amount - coalesce(o.fee, 0) ELSE o.amount END) \
+          = (CASE WHEN lower(trim(coalesce(t.direction, ''))) = 'outbound' \
+              AND coalesce(t.amount_includes_fee, 0) != 0 \
+              THEN t.amount - coalesce(t.fee, 0) ELSE t.amount END) \
+        AND (lower(trim(coalesce(ow.kind, ''))) IN ",
+    platform_kinds!(),
+    " OR lower(trim(coalesce(o.external_id_kind, ''))) = 'txid' \
+          OR instr(lower(coalesce(o.raw_json, '')), 'tx') > 0 \
+          OR instr(lower(coalesce(o.raw_json, '')), 'transaction') > 0 \
+          OR instr(lower(coalesce(o.raw_json, '')), 'hash') > 0) \
         AND NOT EXISTS (SELECT 1 FROM chain_observation_provenance c \
           WHERE c.transaction_id = o.id))))"
 );
@@ -1540,6 +1557,16 @@ mod tests {
                 0,
                 false,
             ),
+            ("untyped", "withdrawal", Some("custom"), false, 0, true),
+            ("unequal", "withdrawal", Some("ledgerlive"), false, 0, true),
+            (
+                "migration",
+                "withdrawal",
+                Some("cointracking"),
+                false,
+                0,
+                true,
+            ),
         ] {
             let (at, count, version) = if processed {
                 ("'fixed'", 1, current)
@@ -1551,10 +1578,16 @@ mod tests {
                  INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('x-{profile}','ws','{profile}','Bitstamp','bitstamp','fixed');
                  INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,raw_json,kind,excluded,created_at) VALUES('tx-{profile}','ws','{profile}','x-{profile}','fx-{profile}','fixed','outbound','BTC',1,'{{}}','{row_kind}',0,'fixed');"
             ));
+            // A row of another wallet names a txid (typed), except the
+            // untyped generic one; only that, or another platform's row,
+            // could be a recorded counterpart.
+            let typed = if profile == "untyped" { "" } else { "txid" };
+            // ... of the platform row's principal, except the unequal one.
+            let amount = if profile == "unequal" { 2 } else { 1 };
             if let Some(kind) = other {
                 sql.push_str(&format!(
                     "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('o-{profile}','ws','{profile}','Other','{kind}','fixed');
-                     INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,excluded,created_at) VALUES('to-{profile}','ws','{profile}','o-{profile}','fo-{profile}','fixed','inbound','BTC',1,{excluded},'fixed');"
+                     INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,excluded,external_id_kind,created_at) VALUES('to-{profile}','ws','{profile}','o-{profile}','fo-{profile}','fixed','inbound','BTC',{amount},{excluded},NULLIF('{typed}',''),'fixed');"
                 ));
             }
             if observed {
@@ -1584,10 +1617,13 @@ mod tests {
                 kept("alone"),
                 kept("excluded"),
                 ("file".to_owned(), None, 1),
+                kept("migration"),
                 kept("observed"),
                 ("platforms".to_owned(), None, 1),
                 kept("sale"),
+                kept("unequal"),
                 ("unprocessed".to_owned(), None, 0),
+                kept("untyped"),
             ]
         );
         crate::schema::verify(&book.connection).unwrap();
