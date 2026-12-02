@@ -78,10 +78,10 @@ A BTC row whose `network` object names the `bitcoin` network (`name`, or
 `network_name`) books on mainnet; the object is settlement data, never a
 main/test declaration. An on-chain one (not inside Coinbase, as above)
 takes its `network.hash` as its chain transaction, so a send or receive
-whose hash an owned wallet observed can pair with it exactly once the exact
-rule admits Coinbase
-([exchange withdrawals that name their txid](../reference/custody-resolution.md#exchange-withdrawals-that-name-their-txid));
-until then such a row stays as before, and a row without a hash can link by
+whose hash an owned wallet observed pairs with it exactly
+([exchange withdrawals that name their txid](../reference/custody-resolution.md#exchange-withdrawals-that-name-their-txid)),
+unless the row is held for repair (below), and a row without a hash can
+link by
 [amount and time](../reference/custody-resolution.md#exchange-movements-without-a-txid).
 A move inside Coinbase never matches a chain transaction or takes a chain
 identity, whatever txid its row names. A row whose object names another

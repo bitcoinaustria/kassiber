@@ -246,12 +246,20 @@ impl StageSnapshot {
                     "chain_network",
                     "chain_instance_id",
                     "samourai",
+                    crate::interpretation::platforms::BINDING,
                 ]
                 .contains(&key.as_str())
             }) {
                 return Err(
                     "custody configuration contains fields outside normalized facts".into(),
                 );
+            }
+            // A binding crosses only in its canonical form.
+            if config
+                .get(crate::interpretation::platforms::BINDING)
+                .is_some_and(|v| crate::interpretation::platforms::canonical_binding(v).is_none())
+            {
+                return Err("custody platform binding is not a platform kind".into());
             }
             if let Some(block) = config.get("samourai").and_then(Value::as_object) {
                 if block

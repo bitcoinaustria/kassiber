@@ -387,7 +387,10 @@ pub fn can_undo_automatic(item: &Lineage) -> bool {
     item.custody_state == "internal_verified"
         && matches!(
             item.evidence_reason.as_str(),
-            "exchange_txid_exact" | "exchange_amount_time_unique" | "bark_txid_exact"
+            "exchange_txid_exact"
+                | "exchange_amount_time_unique"
+                | "exchange_recorded_counterpart"
+                | "bark_txid_exact"
         )
 }
 
@@ -962,6 +965,7 @@ pub fn automatic_link_kind(evidence: Option<&str>) -> &'static str {
         "channel_lifecycle" => "channel",
         "exchange_txid_exact" => "exchange",
         "exchange_amount_time_unique" => "exchangeAmountTime",
+        "exchange_recorded_counterpart" => "exchangeRecorded",
         "bark_txid_exact" => "bark",
         _ => "chain",
     }
@@ -970,7 +974,7 @@ pub fn automatic_link_kind(evidence: Option<&str>) -> &'static str {
 /// `fixedLinkKind`.
 pub fn fixed_link_kind(evidence: Option<&str>) -> &'static str {
     match automatic_link_kind(evidence) {
-        "exchange" | "exchangeAmountTime" | "bark" => "chain",
+        "exchange" | "exchangeAmountTime" | "exchangeRecorded" | "bark" => "chain",
         k => k,
     }
 }
@@ -995,6 +999,7 @@ pub fn lineage_evidence_key(evidence: &str, custody_state: &str) -> &'static str
         "verified_native_transfer" => "custodyGaps:lineage.evidence.nativeTransfer",
         "exchange_txid_exact" => "custodyGaps:lineage.evidence.exchangeTxid",
         "exchange_amount_time_unique" => "custodyGaps:lineage.evidence.exchangeAmountTime",
+        "exchange_recorded_counterpart" => "custodyGaps:lineage.evidence.exchangeRecorded",
         "bark_txid_exact" => "custodyGaps:lineage.evidence.barkTxid",
         "reviewed_transfer_pair" | "manual" | "bulk_exact" | "bulk_selected" | "rule_auto" => {
             "custodyGaps:lineage.evidence.reviewedTransfer"
@@ -1115,6 +1120,22 @@ mod tests {
         assert_eq!(
             lineage_evidence_key("exchange_amount_time_unique", "internal_verified"),
             "custodyGaps:lineage.evidence.exchangeAmountTime"
+        );
+        assert!(can_undo_automatic(&lineage(
+            "exchange_recorded_counterpart",
+            "internal_verified"
+        )));
+        assert_eq!(
+            automatic_link_kind(Some("exchange_recorded_counterpart")),
+            "exchangeRecorded"
+        );
+        assert_eq!(
+            fixed_link_kind(Some("exchange_recorded_counterpart")),
+            "chain"
+        );
+        assert_eq!(
+            lineage_evidence_key("exchange_recorded_counterpart", "internal_verified"),
+            "custodyGaps:lineage.evidence.exchangeRecorded"
         );
         assert!(!can_undo_automatic(&lineage(
             "row_matched",
