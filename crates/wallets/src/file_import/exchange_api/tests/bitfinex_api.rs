@@ -715,10 +715,12 @@ fn bitfinex_marks_lightning_movements_and_payout_addresses() {
     assert_eq!(invoice["movement"][16], J::Null);
     let payout = raw_of(&run.conn, "bitfinex:movement:302");
     assert_eq!((payout.get("normalized_network"), payout["_kassiber_address"].as_str()), (None, Some("bc1qsyntheticdestination")));
-    // The Reports export writes the destination as DESCRIPTION.
+    // The Reports export writes the destination as DESCRIPTION; a file
+    // import keeps it only as an address of the book's network.
     let conn = usd_book();
-    import(&conn, &all_three()).unwrap();
-    assert_eq!(raw_of(&conn, "bitfinex:movement:302")["_kassiber_address"], "bc1qsyntheticdestination");
+    let movements = MOVEMENTS_CSV.replace("bc1qsyntheticdestination", "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4");
+    import(&conn, &zip(&[("trades_FROM_x.csv", TRADES_CSV), ("movements_FROM_x.csv", &movements), ("ledgers_FROM_x.csv", LEDGERS_CSV)])).unwrap();
+    assert_eq!(raw_of(&conn, "bitfinex:movement:302")["_kassiber_address"], "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4");
     assert!(raw_of(&conn, "bitfinex:movement:301").get("_kassiber_address").is_none());
     let lightning = MOVEMENTS_CSV.replace("-0.001,0,bc1qsyntheticdestination", "-0.001,0,LNBC10U1PSYNTHETICINVOICE");
     let conn = usd_book();

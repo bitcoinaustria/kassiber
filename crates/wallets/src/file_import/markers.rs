@@ -63,8 +63,8 @@ fn day_only(row: &Json) -> bool {
 }
 
 /// Wallet kinds whose rows the exchange-transfer links read: custody's
-/// custodial platforms and brokers (`PLATFORM_KINDS` in
-/// `crates/custody/src/interpretation/amount_time.rs`, pinned by
+/// custodial platforms and brokers (`KINDS` in
+/// `crates/custody/src/interpretation/platforms.rs`, pinned by
 /// `tests::platform_kinds_match_custody`). Rows of other wallets get no
 /// markers; the links never read them.
 const PLATFORM_KINDS: [&str; 14] = [
@@ -217,21 +217,13 @@ fn book_network(
 mod tests {
     use super::*;
 
-    /// The marker admission follows custody's amount-and-time platform list.
+    /// The marker admission follows custody's platform registry.
     #[test]
     fn platform_kinds_match_custody() {
-        let source = include_str!("../../../custody/src/interpretation/amount_time.rs");
-        let start = source
-            .find("const PLATFORM_KINDS")
-            .expect("custody's PLATFORM_KINDS");
-        let body = &source[start..];
-        let list = &body[body.find("= [").unwrap() + 3..body.find("];").unwrap()];
-        let custody: Vec<&str> = list
-            .split(',')
-            .map(|item| item.trim().trim_matches('"'))
-            .filter(|item| !item.is_empty())
-            .collect();
-        assert_eq!(custody, PLATFORM_KINDS);
+        assert_eq!(
+            kassiber_custody::interpretation::platforms::KINDS,
+            PLATFORM_KINDS
+        );
     }
 
     #[test]
