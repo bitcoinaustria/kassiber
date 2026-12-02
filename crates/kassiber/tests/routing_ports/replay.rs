@@ -1888,22 +1888,17 @@ fn spliced(path: &Path, text: &str, recorded: &Value, golden: &Value) -> String 
             if old == new {
                 continue;
             }
-            let span = span_of(
-                text,
-                &[
-                    Step::Key("sessions"),
-                    Step::Index(index),
-                    Step::Key("expect"),
-                    Step::Key(key),
-                ],
-            );
-            // The value sits at indent 4: golden, sessions, session, expect.
+            let mut at = vec![
+                Step::Key("sessions"),
+                Step::Index(index),
+                Step::Key("expect"),
+                Step::Key(key),
+            ];
             assert!(
-                text[span.clone()] == value_text(old, 4),
+                splice_edits(text, &mut at, old, new, &mut edits),
                 "{}: session {index} expect {key} is not laid out as write mode writes it",
                 path.display()
             );
-            edits.push((span, value_text(new, 4)));
         }
     }
     let mut out = text.to_owned();
@@ -1917,6 +1912,50 @@ fn spliced(path: &Path, text: &str, recorded: &Value, golden: &Value) -> String 
         path.display()
     );
     out
+}
+
+/// The edits turning `old`, the value at `path`, into `new`. The whole
+/// value is replaced where this writer reproduces its recorded text (its
+/// indent is the path's length). Otherwise an object with the same keys or
+/// an array with the same length keeps its recorded layout, such as
+/// Python's insertion-ordered keys, and only its differing members are
+/// replaced, recursively. False when a differing value can't be placed.
+fn splice_edits<'a>(
+    text: &str,
+    path: &mut Vec<Step<'a>>,
+    old: &'a Value,
+    new: &Value,
+    edits: &mut Vec<(std::ops::Range<usize>, String)>,
+) -> bool {
+    let span = span_of(text, path);
+    if text[span.clone()] == value_text(old, path.len()) {
+        edits.push((span, value_text(new, path.len())));
+        return true;
+    }
+    match (old, new) {
+        (Value::Object(old), Value::Object(new))
+            if old.len() == new.len() && old.keys().all(|k| new.contains_key(k)) =>
+        {
+            old.iter().filter(|(k, v)| new[*k] != **v).all(|(k, v)| {
+                path.push(Step::Key(k));
+                let placed = splice_edits(text, path, v, &new[k], edits);
+                path.pop();
+                placed
+            })
+        }
+        (Value::Array(old), Value::Array(new)) if old.len() == new.len() => old
+            .iter()
+            .zip(new)
+            .enumerate()
+            .filter(|(_, (o, n))| o != n)
+            .all(|(index, (o, n))| {
+                path.push(Step::Index(index));
+                let placed = splice_edits(text, path, o, n, edits);
+                path.pop();
+                placed
+            }),
+        _ => false,
+    }
 }
 
 enum Step<'a> {

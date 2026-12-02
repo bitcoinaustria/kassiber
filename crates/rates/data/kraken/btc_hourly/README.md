@@ -10,13 +10,7 @@ seven-column OHLCVT row format:
 timestamp,open,high,low,close,volume,trades
 ```
 
-Build with:
-
-```bash
-python3 scripts/build-bundled-hourly-rates.py --kraken-root "/Users/dev/Downloads/Kraken Data"
-```
-
-The build script reads:
+The first build read:
 
 - `Pre Incremental Updates till 2015/XBTEUR_60.csv`
 - `Pre Incremental Updates till 2015/XBTUSD_60.csv`
@@ -24,6 +18,11 @@ The build script reads:
   available Q2-Q4 archives for 2023, 2024, and 2025
 - the existing documented daily bundle in `../btc_daily` for the earliest
   pre-Kraken hourly prefix
+
+Kraken's `Kraken_OHLCVT_2026Q2.zip` and `Kraken_OHLCVT_2026Q3.zip` (both
+published 2026-11-11) were then appended with the update tool below. Kraken
+re-published `Kraken_OHLCVT_2026Q1.zip` on the same day; its BTC rows match the
+bundled Q1 rows exactly.
 
 Rows copied from Kraken's hourly archives keep Kraken's OHLCVT values as-is.
 Rows before Kraken's own hourly BTC coverage are expanded from the bundled
@@ -34,16 +33,31 @@ ECB USD/EUR fixings.
 
 Coverage:
 
-- `XBTEUR_60.csv`: 132402 rows, cached close timestamps from `2011-01-01`
-  through `2026-04-01`.
-- `XBTUSD_60.csv`: 122779 rows, cached close timestamps from `2011-01-01`
-  through `2026-04-01`.
+- `XBTEUR_60.csv`: 136794 rows, cached close timestamps from `2011-01-01`
+  through `2026-10-01`.
+- `XBTUSD_60.csv`: 127171 rows, cached close timestamps from `2011-01-01`
+  through `2026-10-01`.
 
-The official Kraken downloadable OHLCVT archive page was checked on
-`2026-07-06`; its linked quarterly archive folder listed data through
-`Kraken_OHLCVT_Q1_2026.zip`, and no Q2 2026 ZIP was available there yet. If a
-future `Kraken_OHLCVT_Q2_2026.zip` is placed in the Kraken root, the build
-script will include it automatically.
+## Updating
+
+Kraken publishes quarterly incremental archives on its
+[downloadable OHLCVT data page](https://support.kraken.com/articles/360047124832-downloadable-historical-ohlcvt-open-high-low-close-volume-trades-data)
+(`https://assets.kraken.com/marketing/institutions/Kraken_OHLCVT_<YYYY>Q<N>.zip`).
+Download the new quarter, then run:
+
+```bash
+cargo run -p kassiber-rates --example update-bundled-kraken -- --dry-run Kraken_OHLCVT_2026Q4.zip
+cargo run -p kassiber-rates --example update-bundled-kraken -- Kraken_OHLCVT_2026Q4.zip
+```
+
+The tool updates this directory and `../btc_daily` together. The bundled
+files are the base; each archive, in argument order, overlays its
+`XBTEUR_60.csv`, `XBTUSD_60.csv`, `XBTEUR_1440.csv` and `XBTUSD_1440.csv`
+rows, so a later archive wins for a timestamp both carry. Rows are validated
+the way `rates sync` accepts them. The report lists new rows, changed existing
+rows (a re-published quarter that rewrites history shows up here) and missing
+steps inside the archives' range. Update the coverage lines in both READMEs and
+the bundled-seed count in `crates/rates/src/tests.rs`.
 
 Import with:
 
