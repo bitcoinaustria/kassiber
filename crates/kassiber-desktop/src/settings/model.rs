@@ -82,6 +82,8 @@ pub struct Backend {
     pub sp_scan_path: Option<String>,
     pub proxy: Option<Option<Proxy>>,
     pub wallet_refs: Vec<String>,
+    /// The backend's `parallel_wallets` override; `None` keeps the per-host default.
+    pub parallel_wallets: Option<u32>,
 }
 
 fn s<'a>(v: &'a Value, k: &str) -> &'a str {
@@ -207,6 +209,7 @@ pub fn backend_from_row(row: &Value) -> Backend {
         infrastructure_owner: Owner::parse(s(row, "infrastructure_owner")),
         silent_payments: Some(b(row, "silent_payments")),
         proxy: Some(parse_proxy(s(row, "tor_proxy"))),
+        parallel_wallets: parallel_wallets(row),
         wallet_refs: row
             .get("wallet_refs")
             .and_then(Value::as_array)
@@ -218,6 +221,15 @@ pub fn backend_from_row(row: &Value) -> Backend {
             })
             .unwrap_or_default(),
         ..Backend::default()
+    }
+}
+
+/// A stored `parallel_wallets`: a number, or the text an env file carries.
+fn parallel_wallets(row: &Value) -> Option<u32> {
+    match row.get("parallel_wallets")? {
+        Value::Number(n) => n.as_u64().and_then(|n| u32::try_from(n).ok()),
+        Value::String(t) => t.trim().parse().ok(),
+        _ => None,
     }
 }
 
@@ -695,6 +707,16 @@ pub fn is_coreln_commando(b: &Backend) -> bool {
                 .is_some_and(|p| !p.trim().is_empty()))
 }
 
+/// Backend kinds whose wallets sync through the parallel-wallet scheduler; the form offers
+/// `parallel_wallets` only for these.
+pub const PARALLEL_KINDS: [&str; 5] = [
+    "bitcoinrpc",
+    "electrum",
+    "esplora",
+    "liquid-esplora",
+    "mempool",
+];
+
 /// `backendPayload`: what `ui.backends.create` / `update` take.
 pub fn backend_payload(b: &Backend) -> Value {
     let chain = b.chain.clone().unwrap_or_else(|| {
@@ -837,6 +859,14 @@ pub fn backend_payload(b: &Backend) -> Value {
         }
         Some(None) => add(&mut clear, "tor_proxy"),
         _ => {}
+    }
+    if PARALLEL_KINDS.contains(&kind_l.as_str()) {
+        match b.parallel_wallets {
+            Some(n) => {
+                config.insert("parallel_wallets".into(), json!(n));
+            }
+            None => add(&mut clear, "parallel_wallets"),
+        }
     }
     if !config.is_empty() {
         payload.insert("config".into(), Value::Object(config));
@@ -1314,6 +1344,42 @@ mod tests {
                 && clear.contains(&"tor_proxy")
         );
         assert!(p["config"].get("certificate").is_none());
+    }
+
+    /// **Wallets at once** saves a number or, on **Automatic**, clears the override; a
+    /// Lightning backend never carries it.
+    #[test]
+    fn payload_sets_or_clears_parallel_wallets_for_sync_backends() {
+        let row = json!({"name": "e", "kind": "electrum", "url": "ssl://h:50002", "parallel_wallets": 21});
+        let mut b = backend_from_row(&row);
+        assert_eq!(b.parallel_wallets, Some(21));
+        assert_eq!(backend_payload(&b)["config"]["parallel_wallets"], 21);
+        let env =
+            json!({"name": "e", "kind": "esplora", "url": "https://h", "parallel_wallets": " 4 "});
+        assert_eq!(backend_from_row(&env).parallel_wallets, Some(4));
+        let unset =
+            json!({"name": "e", "kind": "esplora", "url": "https://h", "parallel_wallets": ""});
+        assert_eq!(backend_from_row(&unset).parallel_wallets, None);
+        b.parallel_wallets = None;
+        let p = backend_payload(&b);
+        assert!(p["config"].get("parallel_wallets").is_none());
+        assert!(
+            p["clear"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("parallel_wallets"))
+        );
+        let lnd = Backend {
+            kind: Some("lnd".into()),
+            parallel_wallets: Some(3),
+            ..Default::default()
+        };
+        let p = backend_payload(&lnd);
+        assert!(p["config"].get("parallel_wallets").is_none());
+        assert!(
+            p.get("clear")
+                .is_none_or(|c| !c.as_array().unwrap().contains(&json!("parallel_wallets")))
+        );
     }
 
     #[test]

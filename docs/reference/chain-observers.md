@@ -477,7 +477,7 @@ Kassiber's HTTP transport before connection on both chains.
 Dependency-contract tests fail if an ordinary supported BDK route calls one of
 those adapters or retries through one after a BDK error.
 
-Multiple wallets can fetch in waves during an authorized sync: up to six at
+Multiple wallets can fetch in waves during an authorized sync: up to 21 at
 once, and per backend host no more than its
 [parallel-wallet limit](backends.md#parallel-wallet-syncs), one by default on
 a public Electrum server. Each wallet keeps its own backend scope and

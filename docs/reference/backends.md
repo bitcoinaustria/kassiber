@@ -144,7 +144,7 @@ Important runtime rules:
 
 ## Parallel wallet syncs
 
-Syncing several wallets fetches them in waves. A wave runs at most six
+Syncing several wallets fetches them in waves. A wave runs at most 21
 wallets, and at most the host's limit against any one backend host:
 
 | Backend | Default wallets at once per host |
@@ -160,12 +160,13 @@ A private host is loopback, a private, link-local, unique-local or shared
 the configured host text and never resolves it. Every other host counts as
 public, including an onion service.
 
-Set `parallel_wallets` (1 to 6) on a backend to override its default:
-`backends create|update --parallel-wallets N`, `--clear parallel-wallets` to
-return to the default, `KASSIBER_BACKEND_<NAME>_PARALLEL_WALLETS` in an env
+Set `parallel_wallets` (1 to 21) on a backend to override its default: the
+desktop backend form's **Wallets at once** choice (**Automatic** returns to
+the default), `backends create|update --parallel-wallets N`,
+`--clear parallel-wallets` to return to the default, `KASSIBER_BACKEND_<NAME>_PARALLEL_WALLETS` in an env
 file, or `config.parallel_wallets` in the daemon's `ui.backends.create` and
 `ui.backends.update`. Raise it for a server you run yourself or one whose
-operator allows it. A value outside 1 to 6 is refused when saved; one that
+operator allows it. A value outside 1 to 21 is refused when saved; one that
 reaches a sync another way (a hand-edited env file) counts as 1.
 
 The limit belongs to the host, not the backend entry. Backends that name the
@@ -174,7 +175,7 @@ smallest among the wallets that use that host in this sync. Equivalent IP
 address spellings share a limit. Reading a local scanner file uses no host
 slot. Two different host names for one server (a DNS alias, or `localhost`
 beside `127.0.0.1`) count as separate hosts. Wallets on unrelated hosts share a
-wave up to the six-wallet bound, and each host's wallets keep their order.
+wave up to the 21-wallet bound, and each host's wallets keep their order.
 
 The limit holds within one sync run. Runs in separate processes, or for
 different books at the same time, are not counted against each other. Inside
