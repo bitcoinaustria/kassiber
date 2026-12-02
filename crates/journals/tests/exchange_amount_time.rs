@@ -890,7 +890,7 @@ fn assert_unlinked(conn: &Connection, case: &str) {
 /// hold.
 #[test]
 fn off_chain_platform_movements_never_match() {
-    let cases: [(&str, &str, &str); 14] = [
+    let cases: [(&str, &str, &str); 15] = [
         (
             "strike",
             "strike:ref-1",
