@@ -1990,6 +1990,7 @@ fn review_step(app: &App, tk: &Tk) -> El {
                         .px(tk.r(0.75))
                         .center(),
                     Variant::Ghost,
+                    tk.r(2.0),
                 )
                 .role("button")
                 .label(tr("onboarding:review.changeArea", &[("area", &area)]))
@@ -2230,6 +2231,7 @@ fn import_panel(app: &App, tk: &Tk, panel_h: f32) -> El {
             .gap(tk.r(0.5))
             .center(),
         Variant::Ghost,
+        tk.r(2.25),
     )
     .role("button")
     .label(back_label.clone())

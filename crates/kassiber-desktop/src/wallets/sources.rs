@@ -871,7 +871,7 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             ),
         ];
         if let Some(e) = &f.error {
-            items.push(dui::error_line(tk, e));
+            items.push(crate::ui::error_line(tk, e));
         }
         let ok = !f.pending && !f.date.text.trim().is_empty();
         let mut confirm = dui::btn(
@@ -923,7 +923,7 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             ),
         )];
         if let Some(e) = &f.error {
-            items.push(dui::error_line(tk, e));
+            items.push(crate::ui::error_line(tk, e));
         }
         let mut confirm = dui::destructive_button(
             tk,

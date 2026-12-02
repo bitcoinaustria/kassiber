@@ -23,8 +23,9 @@ use crate::app::{App, Reply};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::field_error;
 use crate::ui::ic;
-use crate::wallets::add::btcpay::form::{self, Variant, button, error_line, input, xs};
+use crate::wallets::add::btcpay::form::{self, Variant, button, input, xs};
 use model::{ImportAssets, PLAINTEXT_CHANGE_ACK, Rerun, Scope, Shown};
 
 /// Where a notice is mounted.
@@ -435,7 +436,7 @@ pub fn view(app: &App, tk: &Tk, i: Input) -> Option<El> {
                 None,
             ));
         if let Some(e) = &error {
-            form_box = form_box.child(error_line(tk, e.clone(), true));
+            form_box = form_box.child(field_error(tk, e.clone(), true));
         }
         form_box = form_box.child(
             row().gap(tk.r(0.5)).child(submit_btn).child(
@@ -454,7 +455,7 @@ pub fn view(app: &App, tk: &Tk, i: Input) -> Option<El> {
         return Some(c.child(form_box));
     }
     if let Some(e) = error {
-        c = c.child(error_line(tk, e, true));
+        c = c.child(field_error(tk, e, true));
     }
     let action = if shown.offer_tracking {
         Some((

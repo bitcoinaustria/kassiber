@@ -24,12 +24,13 @@ pub mod refresh;
 use rune::{Cx, El, TextEdit, Tx, col, row, text};
 use serde_json::{Value, json};
 
-use super::btcpay::form::{self, Variant, button, error_line, input, setup_field, xs};
+use super::btcpay::form::{self, Variant, button, input, setup_field, xs};
 use super::btcpay::model::Tone;
 use crate::app::{App, Reply, ToastTone};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::field_error;
 use crate::ui::ic;
 use crate::wallets::conn::Conn;
 use model::{Credentials, ErrorInfo};
@@ -494,16 +495,9 @@ pub fn error_notice(tk: &Tk, provider: &str, e: &ErrorInfo) -> El {
     let kind = model::error_kind(e.code.as_deref());
     let perms = model::refused_permissions(e);
     let ink = tk.destructive;
-    let mut c = col()
-        .w_full()
-        .min_w(0.0)
-        .px(tk.r(0.75))
-        .py(tk.r(0.5))
+    let (fill, border) = crate::ui::destructive_tint(tk);
+    let mut c = crate::ui::tinted_box(tk, fill, border)
         .gap(tk.r(0.25))
-        .radius(tk.r(0.375))
-        .fill(tk.destructive.alpha(0.1))
-        .border(1.0, tk.destructive.alpha(0.5))
-        .border_layout()
         .role("alert")
         .child(
             text(tr(
@@ -648,7 +642,7 @@ pub fn panel(
             ),
         );
     if let Some(e) = &s.link_error {
-        guide_box = guide_box.child(error_line(tk, e.clone(), false));
+        guide_box = guide_box.child(field_error(tk, e.clone(), false));
     }
 
     let mut out = col()
@@ -795,7 +789,7 @@ pub fn panel(
         test = test.child(error_notice(tk, provider, e));
     }
     if s.show_errors && issue.is_none() && !ok_tested {
-        test = test.child(error_line(
+        test = test.child(field_error(
             tk,
             t("connections:exchange.issue.test_first"),
             false,

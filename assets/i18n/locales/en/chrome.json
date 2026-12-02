@@ -109,7 +109,9 @@
   "projects": {
     "menuLabel": "Book sets",
     "switchFailedTitle": "Could not switch book set",
-    "switchFailedBody": "Kassiber could not open that book set."
+    "switchFailedBody": "Kassiber could not open that book set.",
+    "approveFailedTitle": "Could not approve book set folder",
+    "approveFailedBody": "Check the permissions of the app's config folder, then choose the book set again."
   },
   "routeMeta": {
     "activity": {
@@ -123,7 +125,7 @@
     },
     "wallets": {
       "label": "Search wallets",
-      "placeholder": "Search wallets, imports, backends…"
+      "placeholder": "Search wallets, exchanges, nodes, files…"
     },
     "booksOverview": {
       "title": "Book set overview",

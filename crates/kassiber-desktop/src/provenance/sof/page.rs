@@ -410,6 +410,7 @@ fn forward_button(tk: &Tk, label: &str, enabled: bool) -> El {
             .gap(tk.r(0.5))
             .center(),
         Variant::Default,
+        tk.r(2.25),
     )
     .role("button")
     .label(label.to_owned())

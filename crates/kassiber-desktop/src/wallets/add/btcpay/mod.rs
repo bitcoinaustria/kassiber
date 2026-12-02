@@ -30,9 +30,10 @@ use crate::app::{App, Reply, ToastTone};
 use crate::i18n::{has, t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::field_error;
 use crate::ui::ic;
 use form::{
-    Variant, badge, badge_secondary, button, error_line, input, notice, notice_with, select_menu,
+    Variant, badge, badge_secondary, button, input, notice, notice_with, select_menu,
     select_trigger, setup_field, sm_medium, xs,
 };
 use model::{
@@ -1224,10 +1225,10 @@ pub fn panel(
         .child(sm_medium(tk, t("connections:add.btcpay.discoverStepTitle")))
         .child(check_row);
     if let Some(e) = &s.plan_error {
-        discover = discover.child(error_line(tk, e.clone(), true));
+        discover = discover.child(field_error(tk, e.clone(), true));
     }
     if s.show_errors && issue == Some("discover_first") && s.plan_error.is_none() {
-        discover = discover.child(error_line(
+        discover = discover.child(field_error(
             tk,
             t("connections:add.btcpay.issue.discover_first"),
             false,
@@ -1394,7 +1395,7 @@ fn key_step(app: &App, tk: &Tk) -> El {
                 .child(xs(tk, hint, tk.muted_fg)),
         );
     if let Some(e) = &s.authorize_error {
-        b = b.child(error_line(tk, e.clone(), false));
+        b = b.child(field_error(tk, e.clone(), false));
     }
     // `<details>`: the summary with the browser's disclosure triangle, then the steps.
     let open_d = s.manual_open;
@@ -1768,7 +1769,7 @@ fn plan_view(
     if s.show_errors
         && let Some(i) = issue.filter(|i| *i != "discover_first" && *i != "manual_store_id")
     {
-        out = out.child(error_line(
+        out = out.child(field_error(
             tk,
             t(&format!("connections:add.btcpay.issue.{i}")),
             true,

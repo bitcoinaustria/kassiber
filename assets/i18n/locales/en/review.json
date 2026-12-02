@@ -1012,7 +1012,7 @@
   },
   "imports": {
     "description": "Add watch-only wallet sources, node integrations, exchange imports, and local files.",
-    "connections": "Connections",
+    "connections": "Wallets & sources",
     "sourcesHeading": "Connection sources",
     "sourcesSubHeading": "Choose the source type. Only watch-only or read-only flows belong here.",
     "actionConfigure": "Configure",

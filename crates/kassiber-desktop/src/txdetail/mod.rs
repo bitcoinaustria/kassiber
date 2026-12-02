@@ -304,6 +304,8 @@ impl Target {
 
 pub struct DetailUi {
     pub open: Option<Box<Open>>,
+    /// The copy button showing its check, and until when.
+    pub copied: Option<(String, f64)>,
     /// The panel's detail tabs, in the order they opened; `active_tab` is the one shown.
     pub tabs: Vec<TabSlot>,
     pub active_tab: usize,
@@ -353,6 +355,7 @@ impl Default for DetailUi {
     fn default() -> Self {
         DetailUi {
             open: None,
+            copied: None,
             tabs: vec![],
             active_tab: 0,
             tab_hover: None,

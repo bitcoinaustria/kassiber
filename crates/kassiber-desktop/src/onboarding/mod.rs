@@ -494,7 +494,7 @@ fn finish(app: &mut App) -> Result<(), String> {
     if updates || crate::settings::effects::update_preference_writable() {
         crate::settings::effects::set_update_checks(app, updates);
         if app.settings.prefs.update_checks != updates {
-            app.toasts.retain(|t| t.key.is_some());
+            crate::settings::effects::forget_update_save_failure(app);
             return Err(t("settings:privacy.updatesSaveFailedBody"));
         }
     }
@@ -885,9 +885,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         if let Err(e) = app.onboarding.approved.approve(root) {
             app.toast(
                 crate::app::ToastTone::Error,
-                "Choose the project again after checking app config permissions.",
-                Some(e),
-                None,
+                &t("chrome:projects.approveFailedTitle"),
+                Some(format!("{} {e}", t("chrome:projects.approveFailedBody"))),
+                Some("project-approve"),
             );
         }
         if r.kind == "ui.projects.select" {

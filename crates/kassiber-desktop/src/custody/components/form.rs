@@ -1666,11 +1666,8 @@ fn error_list(tk: &Tk, key: &str, title: &str, issues: &[model::Issue], destruct
 /// `GuidedNotice`.
 fn notice(tk: &Tk, key: &str, success: bool, s: String) -> El {
     let (fg, bg, border) = if !success {
-        (
-            tk.destructive,
-            tk.destructive.alpha(0.1),
-            tk.destructive.alpha(0.4),
-        )
+        let (fill, border) = crate::ui::destructive_tint(tk);
+        (tk.destructive, fill, border)
     } else if tk.dark {
         (
             super::tw("emerald-100"),
@@ -1684,14 +1681,8 @@ fn notice(tk: &Tk, key: &str, success: bool, s: String) -> El {
             super::tw("emerald-200"),
         )
     };
-    col()
+    crate::ui::tinted_box(tk, bg, border)
         .key(key.to_owned())
-        .w_full()
-        .px(tk.r(0.75))
-        .py(tk.r(0.5))
-        .radius(tk.r(0.375))
-        .border(1.0, border)
-        .fill(bg)
         .role(if success { "status" } else { "alert" })
         .child(text(s).font(tk.tsm(400.0)).color(fg).wrap())
 }

@@ -777,9 +777,9 @@ pub fn view(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
                         if tx.open_url(url).is_err() {
                             s.toast(
                                 crate::app::ToastTone::Error,
-                                &t("settings:marketData.openLinkErrorBody"),
-                                Some(url.to_owned()),
-                                None,
+                                &t("settings:marketData.openLinkErrorTitle"),
+                                Some(t("settings:marketData.openLinkErrorBody")),
+                                Some("open-link"),
                             );
                         }
                     },

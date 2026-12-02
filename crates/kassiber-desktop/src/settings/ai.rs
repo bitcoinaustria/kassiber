@@ -1171,6 +1171,7 @@ fn not_set_up(app: &App, tk: &Tk, rows: &[Value]) -> El {
                 .size(tk.r(2.0), tk.r(2.0))
                 .center(),
             crate::txdetail::widgets::Variant::Ghost,
+            tk.r(2.0),
         )
         .role("button")
         .label(tr("settings:ai.notSetUp.remove", &[("name", &name)]))

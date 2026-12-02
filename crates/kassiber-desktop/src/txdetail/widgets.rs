@@ -35,10 +35,8 @@ pub fn hint_named(tk: &Tk, name: String, body: String, color: Color) -> El {
 
 pub use crate::ui::button::{Size, Variant, button, button_with, icon_button};
 
-/// Fill, border, hover and corners of a button variant on a caller-sized element.
-pub fn button_surface(tk: &Tk, el: El, variant: Variant) -> El {
-    crate::ui::button::surface(tk, el.radius(tk.r(0.5)), variant)
-}
+/// Fill, border, hover and corners of a button variant on a caller-built element `h` tall.
+pub use crate::ui::button::sized_surface as button_surface;
 
 /// `kb-surface-inset`: card fill, 1 px border at 70 %, 0.5 rem radius.
 pub fn surface_inset(tk: &Tk) -> El {

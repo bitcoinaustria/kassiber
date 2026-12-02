@@ -54,20 +54,7 @@ fn grid(cols: usize, gap: f32, items: Vec<(El, usize)>) -> El {
 
 /// An attention line (`role="status"`): the amber triangle and its sentence.
 fn note(tk: &Tk, body: String) -> El {
-    row()
-        .w_full()
-        .gap(tk.r(0.5))
-        .items_start()
-        .role("status")
-        .child(ic(&I::TRIANGLE_ALERT, tk.r(0.875), kit::amber(tk)).mt(tk.r(0.125)))
-        .child(
-            text(body)
-                .font(tk.txs(400.0).lh(tk.r(1.125)))
-                .color(tk.fg)
-                .wrap()
-                .grow(1.0)
-                .min_w(0.0),
-        )
+    crate::ui::icon_note(tk, &I::TRIANGLE_ALERT, kit::amber(tk), tk.fg, body).role("status")
 }
 
 /// The centred state of a page with no result yet (Review's empty state): a tinted round
@@ -545,6 +532,7 @@ fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .gap(tk.r(0.375))
                 .center(),
             Variant::Outline,
+            tk.r(2.25),
         )
         .role("button")
         .label(if n > 0 {
@@ -613,6 +601,7 @@ fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                         .gap(tk.r(0.375))
                         .center(),
                     Variant::Outline,
+                    tk.r(2.25),
                 )
                 .role("button")
                 .label(label)
@@ -674,6 +663,7 @@ fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             .gap(tk.r(0.375))
             .center(),
         Variant::Outline,
+        tk.r(2.25),
     )
     .role("button")
     .label(t("chainAnalysis:tools"))

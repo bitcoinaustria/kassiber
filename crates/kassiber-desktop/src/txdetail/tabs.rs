@@ -58,11 +58,11 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
     )
     .truncate();
     let copy_txid = copy_button(
+        app,
         tk,
         "txd-copy-txid",
         &t("transactions:details.transactionId"),
         copy_full,
-        true,
     );
     let price = if o.draft.pricing_source_kind.as_deref() == Some("manual_override")
         && !o.draft.manual_price.is_empty()
@@ -162,8 +162,8 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
         hide && !ext_differs,
     )
     .truncate();
-    let copy_ext = (!ext_differs)
-        .then(|| copy_button(tk, "txd-copy-ext", &ext_label, ext_value.clone(), true));
+    let copy_ext =
+        (!ext_differs).then(|| copy_button(app, tk, "txd-copy-ext", &ext_label, ext_value.clone()));
     let note: El = if o.draft.note.trim().is_empty() {
         value(tk, t("transactions:details.noteNone")).color(tk.muted_fg)
     } else {
@@ -247,26 +247,20 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
         .children(super::rail::commercial(app, tk, o))
 }
 
-/// The label-row copy button (`rounded-sm text-muted-foreground`, Copy 0.75 rem, no padding).
-fn copy_button(tk: &Tk, key: &str, label: &str, payload: String, enabled: bool) -> El {
-    let name = tr("transactions:infoHint.copy", &[("label", label)]);
-    let mut b = row()
-        .key(key.to_owned())
-        .center()
-        .radius(tk.r(0.25))
-        .role("button")
-        .label(name.clone())
-        .help(name)
-        .focusable(true)
-        .child(ic(&I::COPY, tk.r(0.75), tk.muted_fg));
-    if enabled {
-        b = b.on_press_tx(move |a: &mut App, tx: &mut Tx| {
-            crate::settings::effects::copy(a, tx, payload.clone())
-        });
-    } else {
-        b = b.disabled(true).opacity(0.4);
-    }
-    b
+/// The label-row copy button: `crate::ui::copy_button`, a 1 rem ghost square that fits the label
+/// row, keeping its check in `detail.copied`.
+fn copy_button(app: &App, tk: &Tk, key: &str, label: &str, payload: String) -> El {
+    let k = key.to_owned();
+    crate::ui::copy_button(
+        tk,
+        key,
+        crate::ui::button::Variant::Ghost,
+        tk.r(1.0),
+        tr("transactions:infoHint.copy", &[("label", label)]),
+        crate::ui::copied(&app.detail.copied, key, app.clock),
+        payload,
+        move |a, until| a.detail.copied = Some((k.clone(), until)),
+    )
 }
 
 /// `typeLabel(sourceType)`.
