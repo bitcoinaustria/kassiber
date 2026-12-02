@@ -20,6 +20,17 @@ fn canonical(v: &Value) -> String {
 fn data() -> Value {
     kassiber_pytext::loads(include_str!("../fixtures/python_networks.json")).unwrap()
 }
+/// The Python inserts are positional. Bind them to the historical profile columns.
+fn seed_statement(sql: &Value) -> String {
+    py_str(sql).replace(
+        r#"INSERT INTO "profiles" VALUES"#,
+        concat!("INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,",
+            "tax_long_term_days,gains_algorithm,require_coarse_review,bitcoin_rail_carrying_value,",
+            "cost_basis_pool_scope,journal_input_version,last_processed_input_version,",
+            "required_journal_semantics_version,journal_semantics_version,last_processed_at,",
+            "last_processed_tx_count,ownership_review_counts_json,created_at,swap_candidate_count) VALUES"),
+    )
+}
 fn seed(index: usize) -> Fixture {
     let f = Fixture::new();
     let v = data();
@@ -34,7 +45,10 @@ fn seed(index: usize) -> Fixture {
         .execute_batch("PRAGMA foreign_keys=OFF; BEGIN")
         .unwrap();
     for sql in sql {
-        f.book.connection().execute_batch(&py_str(sql)).unwrap();
+        f.book
+            .connection()
+            .execute_batch(&seed_statement(sql))
+            .unwrap();
     }
     f.book
         .connection()
@@ -484,7 +498,10 @@ fn partition_export_preserves_ids_encryption_attachments_and_source() {
                 .execute_batch("PRAGMA foreign_keys=OFF; BEGIN")
                 .unwrap();
             for sql in sql {
-                f.book.connection().execute_batch(&py_str(sql)).unwrap();
+                f.book
+                    .connection()
+                    .execute_batch(&seed_statement(sql))
+                    .unwrap();
             }
             f.book
                 .connection()

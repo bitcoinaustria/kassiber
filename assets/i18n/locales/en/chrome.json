@@ -57,7 +57,8 @@
       "fallbackWorkspace": "My Books",
       "fallbackProfile": "Private",
       "books": "Books",
-      "menuLabel": "{{name}} · {{detail}}: books and lock"
+      "menuLabel": "{{name}} · {{detail}}: books and lock",
+      "menuLabelName": "{{name}}: books and lock"
     },
     "version": {
       "devTitle": "Kassiber local dev build ({{commit}})",

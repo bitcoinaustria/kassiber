@@ -10,7 +10,7 @@ use super::widgets::{arrow_link, card, info_note, select_menu, select_trigger, t
 use super::{Popup, files};
 use crate::app::{App, Load};
 use crate::format;
-use crate::i18n::{t, tr};
+use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::reports::ledger::common::{self as lc, Col, ColW, avail, column_widths, tw};
 use crate::theme::Tk;
@@ -1043,64 +1043,114 @@ fn coverage_provisional(load: Option<&Load<Value>>) -> bool {
     sources_behind(load).is_none_or(|b| !b.is_empty())
 }
 
+/// How many behind sources the notice names before "+ N more" (the action opens them all).
+const COVERAGE_ROWS: usize = 3;
+
 /// `SourceCoverageNotice`: the sources that do not reach the period end, each opening its
-/// connection, and Open connections filtered to them. A readiness warning, not a blocker.
+/// connection, and Open connections filtered to them. A readiness warning, not a blocker: a
+/// card like its siblings, the warning carried by the glyph alone. In the demo, coverage is read
+/// as of the sample's end (`coverage::freeze`), so it says nothing there.
 fn coverage_notice(app: &App, tk: &Tk) -> Option<El> {
     let (period, load, _) = app.reports.report.coverage.as_ref()?;
-    let (fill, border, ink) = crate::wallets::detail::ui::amber(tk);
-    let frame = |key: &str| {
-        col()
-            .key(key.to_owned())
+    let edge = tk.r(crate::ui::table::EDGE);
+    // The card head: the amber glyph, then the title over its muted explanation, and the action.
+    let head = |title: String, body: String, action: Option<El>| {
+        let mut r = row()
             .w_full()
-            .px(tk.r(1.0))
-            .py(tk.r(0.625))
-            .gap(tk.r(0.5))
-            .radius(tk.r(0.5))
-            .fill(fill)
-            .border(1.0, border)
-            .border_layout()
-            .role("status")
-    };
-    let line = |s: String, weight: f32| text(s).font(tk.tsm(weight)).color(ink).wrap().w_full();
-    let Some(behind) = sources_behind(Some(load)) else {
-        return Some(
-            frame("rep-coverage-unknown").child(
-                row()
-                    .w_full()
-                    .gap(tk.r(0.75))
-                    .items_start()
-                    .child(ic(&I::TRIANGLE_ALERT, tk.r(1.0), ink).mt(tk.r(0.125)))
+            .min_w(0.0)
+            .px(edge)
+            .py(tk.r(0.875))
+            .gap(tk.r(0.75))
+            .items_start()
+            .child(ic(&I::TRIANGLE_ALERT, tk.r(1.0), tk.warn.solid).mt(tk.r(0.125)))
+            .child(
+                col()
+                    .grow(1.0)
+                    .w(0.0)
+                    .min_w(0.0)
+                    .gap(tk.r(0.125))
                     .child(
-                        col()
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .gap(tk.r(0.25))
-                            .child(line(t("connections:coverage.report.unknownTitle"), 500.0))
-                            .child(line(t("connections:coverage.report.unknownBody"), 400.0)),
+                        text(title)
+                            .font(tk.tbase(500.0))
+                            .color(tk.fg)
+                            .role("heading")
+                            .level(2)
+                            .wrap()
+                            .w_full(),
+                    )
+                    .child(
+                        text(body)
+                            .font(tk.tsm(400.0))
+                            .color(tk.muted_fg)
+                            .wrap()
+                            .w_full(),
                     ),
-            ),
-        );
+            );
+        if let Some(a) = action {
+            r = r.child(a);
+        }
+        r
+    };
+    let Some(behind) = sources_behind(Some(load)) else {
+        return Some(card(tk, "rep-coverage-unknown").role("status").child(head(
+            t("connections:coverage.report.unknownTitle"),
+            t("connections:coverage.report.unknownBody"),
+            None,
+        )));
     };
     if behind.is_empty() {
         return None;
     }
     let now = format::now_secs();
-    let mut list = col().w_full().gap(tk.r(0.125)).role("list");
-    for s in behind {
+    let to = crate::wallets::coverage::search_route(true, Some(period));
+    let action = t("connections:coverage.report.action");
+    let aria = format!(
+        "{action} ({})",
+        crate::wallets::coverage::period_label(period)
+    );
+    let open = {
+        let to = to.clone();
+        crate::txdetail::widgets::button(
+            tk,
+            "rep-coverage-open",
+            crate::txdetail::widgets::Variant::Outline,
+            crate::txdetail::widgets::Size::Xs,
+            None,
+            &action,
+            true,
+        )
+        .label(aria)
+        .on_press(move |a: &mut App| a.navigate(&to))
+    };
+    let line = |key: String| {
+        row()
+            .key(key)
+            .w_full()
+            .min_w(0.0)
+            .px(edge)
+            .py(tk.r(0.5))
+            .gap(tk.r(1.0))
+            .center_y()
+            .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
+            .border_layout()
+    };
+    let mut list = col().w_full().role("list");
+    for s in behind.iter().take(COVERAGE_ROWS) {
         let id = s["wallet_id"].as_str().unwrap_or("").to_owned();
         let name = s["wallet"].as_str().unwrap_or("").to_owned();
         let summary = crate::wallets::coverage::summary(s, Some(period), now);
         list = list.child(
-            row()
-                .w_full()
-                .gap(tk.r(0.375))
-                .flex_wrap()
+            line(format!("rep-coverage-row-{id}"))
                 .role("listitem")
-                .child(text("•").font(tk.tsm(400.0)).color(ink).a11y_hidden())
                 .child(
                     text(name.clone())
                         .font(tk.tsm(500.0))
-                        .color(ink)
+                        .color(tk.fg)
+                        .single_line()
+                        .truncate()
+                        .min_w(0.0)
+                        .grow(1.0)
+                        .w(0.0)
                         .key(format!("rep-coverage-{id}"))
                         .role("link")
                         .label(name)
@@ -1108,54 +1158,35 @@ fn coverage_notice(app: &App, tk: &Tk) -> Option<El> {
                         .on_press(move |a: &mut App| a.navigate(&format!("/connections/{id}"))),
                 )
                 .child(
-                    text(format!("— {summary}"))
+                    text(summary)
                         .font(tk.tsm(400.0))
-                        .color(ink)
-                        .wrap(),
+                        .color(tk.muted_fg)
+                        .single_line(),
                 ),
         );
     }
-    let period = period.clone();
-    let action = t("connections:coverage.report.action");
-    let aria = format!(
-        "{action} ({})",
-        crate::wallets::coverage::period_label(&period)
-    );
-    Some(
-        frame("rep-coverage-notice")
-            .child(
-                row()
-                    .w_full()
-                    .gap(tk.r(0.75))
-                    .items_start()
-                    .child(ic(&I::TRIANGLE_ALERT, tk.r(1.0), ink).mt(tk.r(0.125)))
-                    .child(
-                        col()
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .gap(tk.r(0.25))
-                            .child(line(t("connections:coverage.report.title"), 500.0))
-                            .child(line(t("connections:coverage.report.body"), 400.0))
-                            .child(list),
-                    ),
-            )
-            .child(
-                row().w_full().justify_end().child(
-                    crate::txdetail::widgets::button(
-                        tk,
-                        "rep-coverage-open",
-                        crate::txdetail::widgets::Variant::Outline,
-                        crate::txdetail::widgets::Size::Xs,
-                        None,
-                        &action,
-                        true,
-                    )
-                    .label(aria)
-                    .on_press(move |a: &mut App| {
-                        a.navigate(&crate::wallets::coverage::search_route(true, Some(&period)))
-                    }),
-                ),
+    let rest = behind.len().saturating_sub(COVERAGE_ROWS);
+    if rest > 0 {
+        list = list.child(
+            line("rep-coverage-more".into()).child(
+                text(tc("connections:coverage.report.more", rest, &[]))
+                    .font(tk.tsm(400.0))
+                    .color(tk.muted_fg)
+                    .role("link")
+                    .focusable(true)
+                    .on_press(move |a: &mut App| a.navigate(&to)),
             ),
+        );
+    }
+    Some(
+        card(tk, "rep-coverage-notice")
+            .role("status")
+            .child(head(
+                t("connections:coverage.report.title"),
+                t("connections:coverage.report.body"),
+                Some(open),
+            ))
+            .child(list),
     )
 }
 

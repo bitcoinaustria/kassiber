@@ -578,9 +578,23 @@ fn status(app: &App, p: &Value, c: &Check) -> (Tone, String, Option<String>) {
     (Tone::Muted, t("settings:ai.status.notChecked"), None)
 }
 
-/// Brand glyph stand-in (`ProviderGlyph` draws vendor marks): a lucide glyph per route.
+/// The provider's vendor mark (as the chat picker draws it), else a lucide glyph per route.
 fn glyph(tk: &Tk, p: &Value, dim: bool) -> El {
     let url = p["base_url"].as_str().unwrap_or("");
+    let size = tk.r(1.25);
+    let key = crate::assistant::picker::data::icon_key_of(
+        p["name"].as_str().unwrap_or(""),
+        p["display_name"].as_str(),
+        url,
+    );
+    if let Some(mark) = crate::assistant::picker::view::brand_mark(tk, key, size) {
+        return row()
+            .size(size, size)
+            .center()
+            .opacity(if dim { 0.5 } else { 1.0 })
+            .child(mark)
+            .a11y_hidden();
+    }
     let g = if is_native_locator(url) {
         &I::SQUARE_TERMINAL
     } else if p["kind"].as_str() == Some("local") {
@@ -588,7 +602,7 @@ fn glyph(tk: &Tk, p: &Value, dim: bool) -> El {
     } else {
         &I::KEY_ROUND
     };
-    ic(g, tk.r(1.25), if dim { tk.fg.alpha(0.5) } else { tk.fg }).a11y_hidden()
+    ic(g, size, if dim { tk.fg.alpha(0.5) } else { tk.fg }).a11y_hidden()
 }
 
 fn card(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Value) -> El {

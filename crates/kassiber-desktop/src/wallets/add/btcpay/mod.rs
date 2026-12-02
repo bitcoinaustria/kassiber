@@ -1950,9 +1950,9 @@ fn synthetic_plan(read_only: bool) -> Plan {
         "payment_methods": [
             {"store_id": "store-popup", "payment_method_id": "BTC-CHAIN", "label": "Bitcoin on-chain", "enabled": true, "sync_supported": true, "rail": "onchain", "chain": "bitcoin", "bitcoin_asset": true,
              "settlement": "btc_onchain", "network": "regtest", "wallet_fingerprint": "btcpay-wallet:shared",
-             "owned_by": {"wallet": "Regtest Spending Wallet", "wallet_id": "w-1"}, "shared_with": [{"store_id": "store-cafe", "payment_method_id": "BTC-CHAIN"}],
+             "owned_by": {"wallet": "Spending", "wallet_id": "w-1"}, "shared_with": [{"store_id": "store-cafe", "payment_method_id": "BTC-CHAIN"}],
              "actions": {"wallet_source": {"available": false, "reason": "wallet_history_permission_missing"}, "existing_wallet": {"available": true, "reason": null}, "provenance_only": {"available": true, "reason": null}, "skip": {"available": true, "reason": null}},
-             "recommendation": {"action": "existing_wallet", "wallet": "Regtest Spending Wallet", "reason": "wallet_recognised"}},
+             "recommendation": {"action": "existing_wallet", "wallet": "Spending", "reason": "wallet_recognised"}},
             {"store_id": "store-cafe", "payment_method_id": "BTC-LN", "label": "Lightning", "enabled": true, "sync_supported": false, "rail": "lightning", "chain": "bitcoin", "bitcoin_asset": true,
              "settlement": "lightning", "ledger_group": "lightning",
              "actions": {"wallet_source": {"available": false, "reason": "not_on_chain"}, "existing_wallet": {"available": false, "reason": "not_on_chain"}, "payment_ledger": {"available": true, "reason": null}, "provenance_only": {"available": true, "reason": null}, "skip": {"available": true, "reason": null}},

@@ -57,7 +57,8 @@
       "fallbackWorkspace": "Meine Bücher",
       "fallbackProfile": "Privat",
       "books": "Bücher",
-      "menuLabel": "{{name}} · {{detail}}: Bücher und Sperren"
+      "menuLabel": "{{name}} · {{detail}}: Bücher und Sperren",
+      "menuLabelName": "{{name}}: Bücher und Sperren"
     },
     "version": {
       "devTitle": "Kassiber lokaler Dev-Build ({{commit}})",

@@ -358,6 +358,24 @@ fn nav_user(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
         .as_ref()
         .and_then(|s| s.profile.clone())
         .unwrap_or_else(|| t("chrome:shell.user.fallbackProfile"));
+    // A book named like its set ("Regtest Demo" in "Regtest Demo") shows the name once.
+    let show_detail = detail != name;
+    let menu_label = if show_detail {
+        tr(
+            "chrome:shell.user.menuLabel",
+            &[("name", &name), ("detail", &detail)],
+        )
+    } else {
+        tr("chrome:shell.user.menuLabelName", &[("name", &name)])
+    };
+    let detail_line = |color| {
+        show_detail.then(|| {
+            text(detail.clone())
+                .font(tk.txs(400.0))
+                .color(color)
+                .truncate()
+        })
+    };
     let avatar = |size: f32| {
         row()
             .size(size, size)
@@ -383,14 +401,8 @@ fn nav_user(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
         })
         .hover(tk.row_hover)
         .role("button")
-        .label(tr(
-            "chrome:shell.user.menuLabel",
-            &[("name", &name), ("detail", &detail)],
-        ))
-        .help(tr(
-            "chrome:shell.user.menuLabel",
-            &[("name", &name), ("detail", &detail)],
-        ))
+        .label(menu_label.clone())
+        .help(menu_label)
         .focusable(true)
         .menu_trigger(open, |s: &mut App| s.shell.toggle(Popup::UserMenu));
     trigger = if folded {
@@ -417,12 +429,7 @@ fn nav_user(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
                             .color(tk.sidebar_fg)
                             .truncate(),
                     )
-                    .child(
-                        text(detail.clone())
-                            .font(tk.txs(400.0))
-                            .color(tk.muted_fg)
-                            .truncate(),
-                    ),
+                    .children(detail_line(tk.muted_fg)),
             )
             .child(ic(&I::CHEVRONS_UP_DOWN, tk.r(1.0), tk.sidebar_fg))
     };
@@ -465,12 +472,7 @@ fn nav_user(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
                                     .color(tk.fg)
                                     .truncate(),
                             )
-                            .child(
-                                text(detail.clone())
-                                    .font(tk.txs(400.0))
-                                    .color(tk.muted_fg)
-                                    .truncate(),
-                            ),
+                            .children(detail_line(tk.muted_fg)),
                     ),
             )
             .child(menu_sep(tk));

@@ -391,10 +391,11 @@ fn submit_clear(a: &mut App) {
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     match tag {
         "wallets.sources.read" => {
+            let shown = coverage::report_shown(app, &r.data);
             let st = &mut app.wallets.sources;
             st.read = match &r.error {
                 Some(e) => Read::Failed(e.clone()),
-                None => Read::Ready(r.data.clone()),
+                None => Read::Ready(shown),
             };
             // The first read after a successful import judges it against the press.
             let imports = app.wallets.imports_done;

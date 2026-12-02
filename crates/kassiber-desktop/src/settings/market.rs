@@ -65,8 +65,6 @@ pub fn active_pair(app: &App) -> String {
 enum Change {
     Live(bool),
     Provider,
-    Coarse(bool),
-    Rails(bool),
 }
 
 fn configure(app: &mut App, args: Value, change: Change) {
@@ -78,9 +76,7 @@ fn configure(app: &mut App, args: Value, change: Change) {
 fn toast_key(what: &str) -> &'static str {
     match what {
         "live" => "market-data.live",
-        "provider" => "market-data.provider",
-        "coarse" => "market-data.coarse",
-        _ => "market-data.rails",
+        _ => "market-data.provider",
     }
 }
 
@@ -88,8 +84,6 @@ fn change_tag(c: Change) -> (&'static str, bool) {
     match c {
         Change::Live(on) => ("live", on),
         Change::Provider => ("provider", true),
-        Change::Coarse(on) => ("coarse", on),
-        Change::Rails(on) => ("rails", on),
     }
 }
 
@@ -108,7 +102,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                             t("settings:marketData.autoDisabledTitle"),
                             t("settings:marketData.autoDisabledBody"),
                         ),
-                        ("provider", _) => {
+                        _ => {
                             let p = r.data["settings"]["market_rate_provider"]
                                 .as_str()
                                 .map(model::provider_label)
@@ -121,22 +115,6 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                                 ),
                             )
                         }
-                        ("coarse", true) => (
-                            t("settings:marketData.coarse.heldTitle"),
-                            t("settings:marketData.coarse.heldBody"),
-                        ),
-                        ("coarse", false) => (
-                            t("settings:marketData.coarse.acceptedTitle"),
-                            t("settings:marketData.coarse.acceptedBody"),
-                        ),
-                        ("rails", true) => (
-                            t("settings:marketData.bitcoinRails.enabledTitle"),
-                            t("settings:marketData.bitcoinRails.enabledBody"),
-                        ),
-                        _ => (
-                            t("settings:marketData.bitcoinRails.disabledTitle"),
-                            t("settings:marketData.bitcoinRails.disabledBody"),
-                        ),
                     };
                     app.toast(
                         ToastTone::Success,
@@ -144,18 +122,11 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                         Some(body),
                         Some(toast_key(what)),
                     );
-                    // These two change how the book's rows are priced and held: its reads
-                    // (readiness, journals state) refresh.
-                    if matches!(what, "coarse" | "rails") {
-                        app.refresh_reads();
-                    }
                 }
                 (Some(e), Some((what, _))) => {
                     let title = match what {
                         "live" => t("settings:marketData.autoFailedTitle"),
-                        "provider" => t("settings:marketData.providerFailedTitle"),
-                        "coarse" => t("settings:marketData.coarse.errorTitle"),
-                        _ => t("settings:marketData.bitcoinRails.errorTitle"),
+                        _ => t("settings:marketData.providerFailedTitle"),
                     };
                     app.toast(
                         ToastTone::Error,
@@ -446,68 +417,30 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         ));
     }
 
-    let coarse = settings(app)
-        .and_then(|s| s["require_coarse_review"].as_bool())
-        .unwrap_or(false);
-    let rails = settings(app)
-        .and_then(|s| s["bitcoin_rail_carrying_value"].as_bool())
-        .unwrap_or(true);
-    let coarse_count = settings(app)
-        .and_then(|s| s["coarse_priced_count"].as_u64())
-        .unwrap_or(0) as usize;
-    let mut policy = group()
+    // Daily-rate review and the BTC/L-BTC carrying value are each book's own settings: they
+    // live in Settings › Book, with the review every book setting gets.
+    let policy = group()
         .title(t("settings:marketData.policyHeading"))
-        .row(srow_a(
+        .row(srow(
             app,
             tk,
-            t("settings:marketData.coarse.reviewToggleLabel"),
-            desc(tk, t("settings:marketData.coarse.reviewToggleDescription")),
-            vec![switch(
-                tk,
-                "set-market-coarse",
-                coarse,
-                &t("settings:marketData.coarse.reviewToggleLabel"),
-                !busy,
-                move |a, on| {
-                    if on != coarse {
-                        configure(a, json!({"require_coarse_review": on}), Change::Coarse(on));
-                    }
-                },
-            )],
-            Some("coarsePricingReview"),
+            t("settings:bookPage.pricingMoved"),
+            None,
+            vec![
+                crate::txdetail::widgets::button(
+                    tk,
+                    "set-market-open-book",
+                    crate::txdetail::widgets::Variant::Outline,
+                    crate::txdetail::widgets::Size::Sm,
+                    None,
+                    &t("settings:bookPage.openBook"),
+                    true,
+                )
+                .on_press(|a: &mut App| {
+                    super::open_index(a, super::BOOK);
+                }),
+            ],
         ));
-    if coarse_count > 0 && !coarse {
-        policy = policy.row(srow(
-            app,
-            tk,
-            tc("settings:marketData.coarse.countNotice", coarse_count, &[]),
-            desc(tk, t("settings:marketData.coarse.countDescription")),
-            vec![],
-        ));
-    }
-    policy = policy.row(srow_a(
-        app,
-        tk,
-        t("settings:marketData.bitcoinRails.toggleLabel"),
-        desc(tk, t("settings:marketData.bitcoinRails.toggleDescription")),
-        vec![switch(
-            tk,
-            "set-market-rails",
-            rails,
-            &t("settings:marketData.bitcoinRails.toggleLabel"),
-            !busy,
-            move |a, on| {
-                if on != rails {
-                    configure(
-                        a,
-                        json!({"bitcoin_rail_carrying_value": on}),
-                        Change::Rails(on),
-                    );
-                }
-            },
-        )],
-        Some("bitcoinRails"),
-    ));
 
     let backends = model::backends(
         app.read("ui.backends.settings.list"),

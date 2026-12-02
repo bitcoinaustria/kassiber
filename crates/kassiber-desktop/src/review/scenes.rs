@@ -282,30 +282,20 @@ fn synthetic_links(a: &mut App) {
         v
     };
     let list = vec![
-        c(
-            "a",
-            "Regtest Cold Storage",
-            "Regtest Spending Wallet",
-            json!({}),
-        ),
+        c("a", "Cold Storage", "Spending", json!({})),
         c(
             "b",
-            "Regtest Spending Wallet",
-            "Regtest Cold Storage",
+            "Spending",
+            "Cold Storage",
             json!({"out_amount_msat": 2_000_000_000_i64, "in_amount_msat": 1_999_000_000_i64, "swap_fee_msat": 1_000_000, "confidence": "strong", "method": "heuristic", "in_occurred_at": "2025-03-10T14:00:00Z"}),
         ),
         c(
             "c",
-            "Regtest Cold Storage",
-            "Regtest Liquid Treasury",
+            "Cold Storage",
+            "Liquid Treasury",
             json!({"in_asset": "LBTC", "in_wallet_kind": "liquid", "default_kind": "peg-in", "candidate_type": "transfer", "rule_match": {"rule_id": "r1", "rule_name": "Pegs", "kind": "peg-in", "policy": "carrying-value"}}),
         ),
-        c(
-            "d",
-            "Regtest Spending Wallet",
-            "Regtest Treasury",
-            json!({"conflict_size": 2}),
-        ),
+        c("d", "Spending", "Treasury", json!({"conflict_size": 2})),
     ];
     let tr = &mut a.review.rv.tr;
     tr.live = Some(list);
@@ -354,7 +344,7 @@ const SAMPLE: &str = "bffdcc622b5aa58df0188c829769a9ea26b7921cf6b1ca26ce2015efce
 /// A made-up CoinTracking export: a buy and a withdrawal on the demo book's wallets, one deposit
 /// the book does not have.
 const CT_SAMPLE: &str = "\"Type\",\"Buy Amount\",\"Buy Currency\",\"Sell Amount\",\"Sell Currency\",\"Fee\",\"Fee Currency\",\"Exchange\",\"Trade-Group\",\"Comment\",\"Date\"
-\"Trade\",\"0.00534123\",\"BTC\",\"472.28\",\"EUR\",\"\",\"\",\"Regtest Spending Wallet\",\"\",\"\",\"09.11.2025 16:08:00\"
-\"Withdrawal\",\"\",\"\",\"0.01019126\",\"BTC\",\"\",\"\",\"Regtest Spending Wallet\",\"\",\"\",\"09.11.2025 11:54:00\"
-\"Deposit\",\"0.25\",\"BTC\",\"\",\"\",\"\",\"\",\"Regtest Cold Storage\",\"\",\"\",\"01.03.2024 10:00:00\"
+\"Trade\",\"0.00534123\",\"BTC\",\"472.28\",\"EUR\",\"\",\"\",\"Spending\",\"\",\"\",\"09.11.2025 16:08:00\"
+\"Withdrawal\",\"\",\"\",\"0.01019126\",\"BTC\",\"\",\"\",\"Spending\",\"\",\"\",\"09.11.2025 11:54:00\"
+\"Deposit\",\"0.25\",\"BTC\",\"\",\"\",\"\",\"\",\"Cold Storage\",\"\",\"\",\"01.03.2024 10:00:00\"
 ";

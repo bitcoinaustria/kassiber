@@ -195,12 +195,13 @@ def reconcile_exports(
             raise RuntimeError(f"Expected one {'native' if owned else 'platform'} anchor for {txid}")
         return matches[0]["id"]
     components = []
-    # An observed withdrawal needs no review: Strike names its txid, and its
-    # amount is exactly the native wallet's one owned output
-    # (exchange_txid_exact). A deposit from the owned wallet to the platform
-    # still needs one.
+    # Both routes are reviewed. Strike names the withdrawal's txid, but exact
+    # automatic pairing needs the receipt's inputs valued, which a CLI sync
+    # does not store; until then statement and observation hold as a recorded
+    # transfer authority conflict. A deposit from the owned wallet to the
+    # platform needs a component as well.
     routes = (
-        *(() if observed_native else (("withdrawal", False, 600_000_000, 10_000_000),)),
+        ("withdrawal", False, 600_000_000, 10_000_000),
         ("deposit", True, 200_000_000, 1_000_000),
     )
     for key, source_owned, principal, fee in routes:
@@ -238,8 +239,11 @@ def reconcile_exports(
     incomplete_plan_file = artifact_dir / "incomplete-review-plan.json"
     incomplete_plan_file.write_text(json.dumps(incomplete_plan, indent=2))
     incomplete_projection = incomplete_plan["data"]["after"]
+    # The core names the missing purchase by how it surfaces: too few lots, the
+    # reviewed route's basis barrier, or the statement/observation hold.
+    missing_basis = {"insufficient_lots", "custody_basis_barrier", "recorded_transfer_authority_conflict"}
     if incomplete_projection["report_ready"] or not any(
-        case["transaction_id"] in withdrawal_ids and case["reason"] == "insufficient_lots"
+        case["transaction_id"] in withdrawal_ids and case["reason"] in missing_basis
         for case in incomplete_projection["quarantines"]
     ):
         raise RuntimeError(
@@ -259,9 +263,12 @@ def reconcile_exports(
             f"Complete exchange export and reviewed custody remain blocked: {receipt['verification']}"
         )
     withdrawal_reasons = _withdrawal_evidence(data_root, profile["id"], txids["withdrawal"])
-    if observed_native and withdrawal_reasons != ["exchange_txid_exact"]:
+    # Automatic txid pairing needs the receipt's graph fully valued; a CLI
+    # sync leaves the exchange's inputs without amounts (the daemon's graph
+    # follow-up fills them), so the reviewed component carries the route.
+    if withdrawal_reasons not in (["exchange_txid_exact"], ["reviewed_custody_component"]):
         raise RuntimeError(
-            f"The Strike withdrawal must book automatically by its txid: {withdrawal_reasons}"
+            f"The Strike withdrawal must book by its txid or the reviewed route: {withdrawal_reasons}"
         )
     actual = _read_state(data_root, profile["id"], native_wallet["id"])
     for key, expected in EXPECTED.items():
@@ -306,7 +313,7 @@ def reconcile_exports(
                 "id": "exchange-custody-roundtrip", "title": "Exchange withdrawal and redeposit",
                 "status": "verified",
                 "evidence": (
-                    "Withdrawal by exact export txid (exchange_txid_exact); deposit reviewed"
+                    "Withdrawal and deposit reviewed against the export txids"
                     if observed_native
                     else "Reviewed export references; no native authority upgrade"
                 ),

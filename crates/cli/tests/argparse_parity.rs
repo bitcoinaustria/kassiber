@@ -160,36 +160,48 @@ fn registry_default(argv: &[String], got: &str, expected: String) -> String {
 fn matches_python_argparse() {
     let mut counts = std::collections::BTreeMap::new();
     let mut failures = Vec::new();
+    let write = std::env::var("KASSIBER_GOLDEN_WRITE").as_deref() == Ok("1");
+    assert!(
+        !(write && std::env::var_os("CI").is_some()),
+        "golden writes refused under CI"
+    );
+    let mut lines = Vec::new();
     for (number_, line) in include_str!("data/argparse_cases.txt").lines().enumerate() {
+        let failures_before = failures.len();
+        let mut replacement: Option<(String, String)> = None;
         let case = loads(line).unwrap();
         let op = text(get(&case, "op").unwrap());
         *counts.entry(op.clone()).or_insert(0usize) += 1;
         let at = format!("line {}", number_ + 1);
         match op.as_str() {
             "usage" => {
-                let (got, expected) = cli_proxy_kind(
-                    format_usage(
-                        number(get(&case, "parser").unwrap()),
-                        number(get(&case, "width").unwrap()),
-                    ),
-                    text(get(&case, "text").unwrap()),
+                let raw = format_usage(
+                    number(get(&case, "parser").unwrap()),
+                    number(get(&case, "width").unwrap()),
                 );
+                let expected_text = text(get(&case, "text").unwrap());
+                let (got, expected) = cli_proxy_kind(raw.clone(), expected_text.clone());
                 let (got, expected) = rust_only(got, expected);
                 if got != expected {
+                    if write {
+                        replacement = Some((expected_text, raw));
+                    }
                     failures.push(format!("{at}: usage\n got: {got:?}\nwant: {expected:?}"));
                 }
             }
             "help" => {
-                let (got, expected) = registry_help(
-                    format_help(
-                        number(get(&case, "parser").unwrap()),
-                        number(get(&case, "width").unwrap()),
-                    ),
-                    text(get(&case, "text").unwrap()),
+                let raw = format_help(
+                    number(get(&case, "parser").unwrap()),
+                    number(get(&case, "width").unwrap()),
                 );
+                let expected_text = text(get(&case, "text").unwrap());
+                let (got, expected) = registry_help(raw.clone(), expected_text.clone());
                 let (got, expected) = cli_proxy_kind(got, expected);
                 let (got, expected) = rust_only(got, expected);
                 if got != expected {
+                    if write {
+                        replacement = Some((expected_text, raw));
+                    }
                     failures.push(format!("{at}: help\n got: {got:?}\nwant: {expected:?}"));
                 }
             }
@@ -251,6 +263,9 @@ fn matches_python_argparse() {
                         } else {
                             got.replace("\"changed_rows\":null,", "")
                         };
+                        if write && got != registry_default(&argv, &got, text(ok)) {
+                            replacement = Some((text(ok), got.clone()));
+                        }
                         got == registry_default(&argv, &got, text(ok))
                     }
                     (Err(Stop::Error { parser, message }), _, Some(error), _) => {
@@ -272,8 +287,32 @@ fn matches_python_argparse() {
             }
             other => panic!("unknown op {other}"),
         }
+        if write {
+            if let Some((old, new)) = replacement {
+                let encode = |v: &str| {
+                    dumps(&Value::Str(PyStr::from(v)), &Options::new().compact()).unwrap()
+                };
+                let old = encode(&old);
+                assert_eq!(line.matches(&old).count(), 1);
+                lines.push(line.replacen(&old, &encode(&new), 1));
+            } else {
+                assert_eq!(
+                    failures_before,
+                    failures.len(),
+                    "unsupported golden difference at {at}"
+                );
+                lines.push(line.to_owned());
+            }
+        }
     }
-    if !failures.is_empty() {
+    if write {
+        std::fs::write(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/argparse_cases.txt"),
+            lines.join("\n") + "\n",
+        )
+        .unwrap();
+    }
+    if !write && !failures.is_empty() {
         let shown: Vec<&String> = failures.iter().take(8).collect();
         panic!(
             "{} mismatches; first:\n{}",

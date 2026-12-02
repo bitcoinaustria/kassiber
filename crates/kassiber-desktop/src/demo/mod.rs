@@ -232,9 +232,9 @@ fn fail(app: &mut App, message: String) {
 /// The demo book's identity (the bundled book's labels); kept in memory only.
 fn identity() -> Identity {
     Identity {
-        name: "Full Accounting".into(),
+        name: "Regtest Demo".into(),
         workspace: "Regtest Demo".into(),
-        profile: "Full Accounting".into(),
+        profile: "Regtest Demo".into(),
         country: "AT".into(),
         encrypted: false,
         tax_country: Some("at".into()),
@@ -542,7 +542,7 @@ fn settle(a: &mut App) {
 
 /// A live demo for headless runs: refuses without `KASSIBER_DEMO_ROOT`, so a scene never
 /// writes under the real state root.
-fn live(a: &mut App) {
+pub(crate) fn live(a: &mut App) {
     if demo_base().is_none() {
         a.demo.error = Some("KASSIBER_DEMO_ROOT is not set".into());
         return;

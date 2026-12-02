@@ -56,6 +56,9 @@ pub struct Form {
     pub days: TextEdit,
     pub method: String,
     pub pool: String,
+    /// The disposal order (`taxable_first` / `tax_free_first`); empty where the country has
+    /// no choice.
+    pub order: String,
     pub year: Option<YearChoice>,
     pub custom: TextEdit,
     pub zone: String,
@@ -68,6 +71,8 @@ pub struct Form {
     pub pending: Map<String, Value>,
     /// The new name, when it changed.
     pub rename: Option<String>,
+    /// Shown as Settings › Book (the active book) instead of the dialog.
+    pub page: bool,
 }
 
 fn form(a: &mut App) -> &mut Form {
@@ -107,6 +112,47 @@ pub fn open(app: &mut App, ws: &str, profile_id: &str, name: &str) {
     );
 }
 
+/// Opens the active book's settings as Settings › Book: the same form and review, without the
+/// dialog around it. Re-opening for the book already shown keeps its edits.
+pub fn open_page(app: &mut App, ws: &str, profile_id: &str, name: &str) {
+    let f = &app.reports.books.form;
+    if f.page && f.profile_id == profile_id && f.ws == ws {
+        return;
+    }
+    open(app, ws, profile_id, name);
+    let b = &mut app.reports.books;
+    b.name.focused = false;
+    b.form.page = true;
+}
+
+/// Leaves Settings › Book: its unsaved edits go, as a closed dialog's do.
+pub fn close_page(app: &mut App) {
+    if app.reports.books.form.page && !app.reports.books.submitting {
+        super::dialogs::close(app);
+    }
+}
+
+/// Settings › Book's "Discard changes": the form again from the saved settings.
+fn discard_page(app: &mut App) {
+    let f = &app.reports.books.form;
+    let (ws, id) = (f.ws.clone(), f.profile_id.clone());
+    let name = f.base.as_ref().map(|b| b.label.clone()).unwrap_or_default();
+    super::dialogs::close(app);
+    open_page(app, &ws, &id, &name);
+}
+
+/// After a saved change on Settings › Book: the page stays, on the saved settings.
+pub fn reopen_page(app: &mut App, ws: &str, profile_id: &str) {
+    let name = app
+        .reports
+        .books
+        .cache
+        .get(profile_id)
+        .map(|s| s.label.clone())
+        .unwrap_or_default();
+    open_page(app, ws, profile_id, &name);
+}
+
 /// What the form shows for saved settings `s`, field by field.
 #[derive(Clone, PartialEq)]
 struct Seeded {
@@ -115,6 +161,7 @@ struct Seeded {
     days: String,
     method: String,
     pool: String,
+    order: String,
     custom: String,
     year: YearChoice,
     zone: String,
@@ -130,6 +177,7 @@ fn seeded(s: &Settings) -> Seeded {
         days: s.long_term_days.map(|d| d.to_string()).unwrap_or_default(),
         method: s.method.clone(),
         pool: s.pool.clone(),
+        order: s.disposal_order.clone().unwrap_or_default(),
         custom: if year == YearChoice::Custom {
             s.tax_year_start.clone()
         } else {
@@ -166,6 +214,9 @@ fn seed(app: &mut App, s: Settings) {
     }
     if untouched(old.as_ref().is_some_and(|o| f.pool == o.pool)) {
         f.pool = new.pool.clone();
+    }
+    if untouched(old.as_ref().is_some_and(|o| f.order == o.order)) {
+        f.order = new.order.clone();
     }
     if untouched(
         old.as_ref()
@@ -234,6 +285,11 @@ fn fallback_choices(base: &Settings, code: &str) -> Settings {
             .map(|m| (m.to_string(), pools.clone()))
             .collect(),
         pools,
+        disposal_order: model::disposal_orders(code).first().map(|s| s.to_string()),
+        disposal_orders: model::disposal_orders(code)
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
         require_coarse_review: base.require_coarse_review,
         rail_carrying_value: base.rail_carrying_value,
         tax_year_start: c.tax_year_start.to_owned(),
@@ -281,12 +337,17 @@ pub fn set_country(app: &mut App, code: &str) {
     if code == base.tax_country {
         f.method = base.method.clone();
         f.pool = base.pool.clone();
+        f.order = base.disposal_order.clone().unwrap_or_default();
         f.choices = None;
         f.choices_for.clear();
         return;
     }
     f.method = model::default_method(code);
     f.pool = model::default_pool_scope(code);
+    f.order = model::disposal_orders(code)
+        .first()
+        .map(|s| s.to_string())
+        .unwrap_or_default();
     f.choices = None;
     f.choices_for = code.to_owned();
     // The region's own choices (methods, scopes, currency, calendar) as the daemon sees them:
@@ -407,6 +468,10 @@ pub fn review(app: &mut App) {
         long_term_days: days,
         method: f.method.clone(),
         pool: f.pool.clone(),
+        disposal_order: c
+            .disposal_orders
+            .contains(&f.order)
+            .then(|| f.order.clone()),
         require_coarse_review: f.coarse,
         rail_carrying_value: f.rails,
         tax_year_start: start,
@@ -435,6 +500,8 @@ pub fn review(app: &mut App) {
                 json!({"profile_id": base.profile_id, "label": label}),
                 "reports.books.rename_profile",
             ),
+            // Nothing changed: the dialog closes; Settings › Book stays as it is.
+            None if app.reports.books.form.page => {}
             None => super::dialogs::close(app),
         }
         return;
@@ -695,6 +762,24 @@ fn fact(tk: &Tk, key: &str, label: &str, value: &str) -> El {
     )
 }
 
+/// Days a tax year may start on in month `m` (February without the 29th, which most years lack).
+fn days_in(m: u32) -> u32 {
+    match m {
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// The custom start's month and day, as the form's `MM-DD`.
+fn set_custom(a: &mut App, m: u32, d: u32) {
+    let f = &mut a.reports.books.form;
+    f.custom = te(&format!("{m:02}-{d:02}"));
+    f.invalid.retain(|x| *x != "custom");
+    a.reports.books.error = None;
+    a.reports.books.popup = None;
+}
+
 /// The preset's name in the UI language; the registry's English name for a preset this copy
 /// doesn't know yet.
 pub fn preset_label(p: &sm::Preset) -> String {
@@ -801,21 +886,33 @@ fn country_section(app: &App, tk: &Tk, layer: &mut Vec<El>, f: &Form, c: &Settin
             ),
         ));
     } else {
-        fields.push(labelled(
+        let cur = f.currency.text.trim().to_ascii_uppercase();
+        let mut codes: Vec<&str> = model::PROFILE_FIAT.to_vec();
+        if !cur.is_empty() && !codes.contains(&cur.as_str()) {
+            codes.insert(0, cur.as_str());
+        }
+        let opts = codes
+            .iter()
+            .map(|c| ((*c).to_owned(), (*c).to_owned(), false))
+            .collect();
+        fields.push(select(
+            app,
             tk,
+            layer,
+            "currency",
             &cur_label,
-            input(
-                app,
-                tk,
-                "books-set-currency",
-                &cur_label,
-                &f.currency,
-                Some("EUR"),
-                bad(app, "currency"),
-                Some(tk.r(7.0)),
-                |a| &mut a.reports.books.form.currency,
-                "currency",
-            ),
+            &cur,
+            false,
+            opts,
+            &cur,
+            !busy,
+            |a: &mut App, code: &str| {
+                let f = &mut a.reports.books.form;
+                f.currency = te(code);
+                f.invalid.retain(|x| *x != "currency");
+                a.reports.books.error = None;
+                a.reports.books.popup = None;
+            },
         ));
         fields.push(note(tk, &t("onboarding:books.settings.currency.note")));
     }
@@ -879,29 +976,61 @@ fn tax_year_section(
         ));
         let start = match &f.year {
             Some(YearChoice::Custom) => {
-                let lbl = t("onboarding:books.settings.taxYear.customLabel");
-                fields.push(labelled(
-                    tk,
-                    &lbl,
-                    input(
-                        app,
-                        tk,
-                        "books-set-custom",
-                        &lbl,
-                        &f.custom,
-                        Some(&t("onboarding:books.settings.taxYear.customPlaceholder")),
-                        bad(app, "custom"),
-                        Some(tk.r(7.0)),
-                        |a| &mut a.reports.books.form.custom,
-                        "custom",
-                    ),
-                ));
-                let hint = if bad(app, "custom") {
-                    t("onboarding:books.settings.taxYear.customInvalid")
-                } else {
-                    t("onboarding:books.settings.taxYear.customHint")
-                };
-                fields.push(note(tk, &hint));
+                // A start is a month and a day of every year: two selects, no year to pick.
+                let (m, d) = sm::parse_start(&f.custom.text).unwrap_or((1, 1));
+                let months = (1..=12u32)
+                    .map(|i| (format!("{i:02}"), model::month_long(i).to_owned(), false))
+                    .collect();
+                let days = (1..=days_in(m))
+                    .map(|i| (format!("{i:02}"), i.to_string(), false))
+                    .collect();
+                let month_label = t("onboarding:books.settings.taxYear.customMonth");
+                let day_label = t("onboarding:books.settings.taxYear.customDay");
+                fields.push(
+                    row()
+                        .key("books-set-custom")
+                        .w_full()
+                        .gap(tk.r(0.75))
+                        .items_start()
+                        .child(
+                            select(
+                                app,
+                                tk,
+                                layer,
+                                "custom-month",
+                                &month_label,
+                                model::month_long(m),
+                                false,
+                                months,
+                                &format!("{m:02}"),
+                                !busy,
+                                move |a: &mut App, v: &str| {
+                                    let m = v.parse().unwrap_or(1);
+                                    set_custom(a, m, d.min(days_in(m)));
+                                },
+                            )
+                            .grow(1.0)
+                            .w(0.0),
+                        )
+                        .child(
+                            select(
+                                app,
+                                tk,
+                                layer,
+                                "custom-day",
+                                &day_label,
+                                &d.to_string(),
+                                false,
+                                days,
+                                &format!("{d:02}"),
+                                !busy,
+                                move |a: &mut App, v: &str| {
+                                    set_custom(a, m, v.parse().unwrap_or(1))
+                                },
+                            )
+                            .w(tk.r(8.0)),
+                        ),
+                );
                 sm::normalize_start(&f.custom.text)
             }
             Some(y) => sm::chosen_start(y, &c.presets, "").ok(),
@@ -1167,6 +1296,18 @@ fn cost_basis_section(
     }
     fields.push(labelled(tk, &pool_label, group));
     fields.push(note(tk, &t("onboarding:books.settings.pool.perCoin")));
+    if c.disposal_orders.iter().any(|o| o == TAX_FREE_FIRST) {
+        let (label, desc) = order_strings(&f.country);
+        fields.push(switch_row(
+            app,
+            tk,
+            "books-set-order",
+            &label,
+            &desc,
+            f.order == TAX_FREE_FIRST,
+            flip_order,
+        ));
+    }
     section(
         tk,
         "books-set-sec-basis",
@@ -1175,6 +1316,30 @@ fn cost_basis_section(
         first,
         fields,
     )
+}
+
+const TAX_FREE_FIRST: &str = "tax_free_first";
+const TAXABLE_FIRST: &str = "taxable_first";
+
+/// The disposal-order switch's name and explanation: each country names its tax-free holdings
+/// its own way (Austria's Altbestand), with a neutral wording for any other.
+fn order_strings(country: &str) -> (String, String) {
+    let k = if country == "at" { "at" } else { "generic" };
+    (
+        t(&format!("onboarding:books.settings.order.{k}.label")),
+        t(&format!("onboarding:books.settings.order.{k}.description")),
+    )
+}
+
+fn flip_order(a: &mut App) {
+    a.reports.books.error = None;
+    let f = &mut a.reports.books.form;
+    f.order = if f.order == TAX_FREE_FIRST {
+        TAXABLE_FIRST
+    } else {
+        TAX_FREE_FIRST
+    }
+    .to_owned();
 }
 
 fn holding_section(app: &App, tk: &Tk, f: &Form, c: &Settings, switched: bool) -> El {
@@ -1390,6 +1555,9 @@ pub fn value_text(field: &str, v: &Value) -> String {
                 "tax_country" => model::region_label(&s),
                 "gains_algorithm" => model::method_label(&s),
                 "cost_basis_pool_scope" => model::pool_scope_label(&s),
+                "disposal_order" if s == TAX_FREE_FIRST || s == TAXABLE_FIRST => {
+                    t(&format!("onboarding:books.settings.order.values.{s}"))
+                }
                 "tax_year_start" => model::start_label(&s),
                 "tax_long_term_days" => s
                     .parse::<usize>()
@@ -1410,6 +1578,7 @@ pub fn field_name(field: &str) -> String {
         | "tax_long_term_days"
         | "gains_algorithm"
         | "cost_basis_pool_scope"
+        | "disposal_order"
         | "require_coarse_review"
         | "bitcoin_rail_carrying_value"
         | "tax_year_start"
@@ -1607,19 +1776,33 @@ fn preview_body(tk: &Tk, f: &Form, base: &Settings, p: &Preview) -> Vec<El> {
 }
 
 /// Mounts the dialog (Book settings, or its preview step).
-pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
+/// The form's title, description, body and width, as the dialog and Settings › Book show it
+/// (`page`: no header of its own, one column, "Discard changes" in place of Cancel).
+fn build(app: &App, tk: &Tk, inner: &mut Vec<El>, page: bool) -> (String, String, El, f32) {
     let f = &app.reports.books.form;
     let b = &app.reports.books;
-    let mut inner: Vec<El> = Vec::new();
-    let key = "books-settings";
     let width = tk.r(36.0);
+    let header = |title: &str, desc: &str| -> El {
+        if page {
+            el()
+        } else {
+            dialog_header(tk, title, desc)
+        }
+    };
+    let cancel: fn(&mut App) = if page {
+        discard_page
+    } else {
+        super::dialogs::close
+    };
+    let cancel_label = if page {
+        t("onboarding:books.settings.discardChanges")
+    } else {
+        t("common:actions.cancel")
+    };
     let Some(base) = f.base.clone() else {
         let title = t("onboarding:books.renameProfile.title");
         let desc = t("onboarding:books.settings.description");
-        let mut body = col()
-            .w_full()
-            .gap(tk.r(1.0))
-            .child(dialog_header(tk, &title, &desc));
+        let mut body = col().w_full().gap(tk.r(1.0)).child(header(&title, &desc));
         body = match &f.load_error {
             Some(e) => body.child(error_box(tk, e)).child(
                 row()
@@ -1636,7 +1819,7 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                             &t("common:actions.cancel"),
                             true,
                         )
-                        .on_press(super::dialogs::close),
+                        .on_press(cancel),
                     )
                     .child(
                         button(
@@ -1677,20 +1860,11 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                     ),
             ),
         };
-        kit::dialog_scroll(
-            app,
-            tk,
-            layer,
-            key,
-            &title,
-            &desc,
-            width,
-            body,
-            super::dialogs::close,
-        );
-        return;
+        return (title, desc, body, width);
     };
-    let Some(c) = choices(f) else { return };
+    let Some(c) = choices(f) else {
+        return (String::new(), String::new(), el(), width);
+    };
     let switched = f.country != base.tax_country;
     if let Some(p) = &f.preview {
         let title = t("onboarding:books.settings.preview.title");
@@ -1698,10 +1872,7 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             "onboarding:books.settings.preview.description",
             &[("name", &base.label)],
         );
-        let mut body = col()
-            .w_full()
-            .gap(tk.r(1.0))
-            .child(dialog_header(tk, &title, &desc));
+        let mut body = col().w_full().gap(tk.r(1.0)).child(header(&title, &desc));
         for e in preview_body(tk, f, &base, p) {
             body = body.child(e);
         }
@@ -1717,18 +1888,7 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             apply,
             true,
         ));
-        kit::dialog_scroll(
-            app,
-            tk,
-            layer,
-            key,
-            &title,
-            &desc,
-            width,
-            body,
-            super::dialogs::close,
-        );
-        return;
+        return (title, desc, body, width);
     }
     let title = t("onboarding:books.renameProfile.title");
     let desc = t("onboarding:books.settings.description");
@@ -1740,12 +1900,9 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     } else {
         1440.0
     };
-    let wide = win_w >= tk.r(66.0);
+    let wide = !page && win_w >= tk.r(66.0);
     let width = if wide { tk.r(62.0) } else { width };
-    let mut body = col()
-        .w_full()
-        .gap(tk.r(1.25))
-        .child(dialog_header(tk, &title, &desc));
+    let mut body = col().w_full().gap(tk.r(1.25)).child(header(&title, &desc));
     let name_label = t("onboarding:books.renameProfile.nameLabel");
     // The name needs no section heading of its own ("Book" over "Book name").
     let name_field = col().key("books-set-sec-book").w_full().child(labelled(
@@ -1764,15 +1921,29 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             "name",
         ),
     ));
+    // On Settings › Book a search result scrolls to its section (`settings::search`).
+    let anchored = |anchor: &str, e: El| -> El {
+        if page {
+            col().key(format!("set-anchor-{anchor}")).w_full().child(e)
+        } else {
+            e
+        }
+    };
     let left = col()
         .gap(tk.r(1.25))
         .child(name_field)
-        .child(country_section(app, tk, &mut inner, f, &c))
-        .child(tax_year_section(app, tk, &mut inner, f, &c, switched));
+        .child(anchored(
+            "bookCountry",
+            country_section(app, tk, inner, f, &c),
+        ))
+        .child(anchored(
+            "bookTaxYear",
+            tax_year_section(app, tk, inner, f, &c, switched),
+        ));
     if wide {
         let right = col()
             .gap(tk.r(1.25))
-            .child(cost_basis_section(app, tk, &mut inner, f, &c, true))
+            .child(cost_basis_section(app, tk, inner, f, &c, true))
             .child(holding_section(app, tk, f, &c, switched))
             .child(review_section(app, tk, f));
         body = body.child(
@@ -1789,9 +1960,15 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             col()
                 .w_full()
                 .gap(tk.r(1.25))
-                .child(cost_basis_section(app, tk, &mut inner, f, &c, false))
-                .child(holding_section(app, tk, f, &c, switched))
-                .child(review_section(app, tk, f)),
+                .child(anchored(
+                    "bookCostBasis",
+                    cost_basis_section(app, tk, inner, f, &c, false),
+                ))
+                .child(anchored(
+                    "bookHolding",
+                    holding_section(app, tk, f, &c, switched),
+                ))
+                .child(anchored("coarsePricingReview", review_section(app, tk, f))),
         );
     }
     if let Some(e) = &b.error {
@@ -1804,17 +1981,23 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     body = body.child(footer(
         app,
         tk,
-        &t("common:actions.cancel"),
-        super::dialogs::close,
+        &cancel_label,
+        cancel,
         &t("onboarding:books.settings.reviewChanges"),
         review,
         !loading_choices,
     ));
+    (title, desc, body, width)
+}
+
+pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
+    let mut inner: Vec<El> = Vec::new();
+    let (title, desc, body, width) = build(app, tk, &mut inner, false);
     kit::dialog_scroll(
         app,
         tk,
         layer,
-        key,
+        "books-settings",
         &title,
         &desc,
         width,
@@ -1822,6 +2005,45 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         super::dialogs::close,
     );
     layer.extend(inner);
+}
+
+/// Settings › Book: the active book's settings in the Settings page (see [`open_page`]).
+pub fn page_view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
+    if !app.reports.books.form.page {
+        return row()
+            .key("books-settings-page-loading")
+            .w_full()
+            .py(tk.r(2.0))
+            .justify_center()
+            .role("status")
+            .label(t("common:state.loading"))
+            .child(spinner(tk, tk.r(1.0)));
+    }
+    let mut inner: Vec<El> = Vec::new();
+    let (_, desc, body, _) = build(app, tk, &mut inner, true);
+    layer.extend(inner);
+    let mut page = col()
+        .key("books-settings-page")
+        .w_full()
+        .gap(tk.r(1.25))
+        .child(text(desc).font(tk.tsm(400.0)).color(tk.muted_fg).wrap());
+    // Rows priced from a coarse daily rate while the review is off: worth knowing before
+    // turning it on (the count Market data showed when the switch lived there).
+    let coarse = app
+        .read("ui.maintenance.settings")
+        .and_then(|s| s["coarse_priced_count"].as_u64())
+        .unwrap_or(0) as usize;
+    if coarse > 0 && !app.reports.books.form.coarse {
+        page = page.child(note(
+            tk,
+            &format!(
+                "{} {}",
+                tc("settings:marketData.coarse.countNotice", coarse, &[]),
+                t("settings:marketData.coarse.countDescription")
+            ),
+        ));
+    }
+    page.child(body)
 }
 
 /// Escape steps back from the preview before it closes the dialog.

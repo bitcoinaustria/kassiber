@@ -77,7 +77,22 @@ fn policy(profile: &Value) -> Result<Value, Refusal> {
             false,
         ));
     };
-    let country = engine_country(entry, profile)?;
+    let mut country = engine_country(entry, profile)?;
+    if let Some(raw) = profile.get("disposal_order").filter(|v| !v.is_null()) {
+        let order = raw
+            .as_str()
+            .filter(|v| entry.disposal_orders.contains(v))
+            .ok_or_else(|| {
+                app(
+                    "configuration",
+                    "Unsupported disposal order for the book’s country",
+                    true,
+                )
+            })?;
+        if Some(&order) != entry.disposal_orders.first() {
+            country["disposal_order"] = json!(order);
+        }
+    }
     let label = string(&profile["gains_algorithm"]);
     let method = label.py_strip().py_lower();
     let supported = entry
@@ -588,8 +603,10 @@ mod tests {
     #[test]
     fn a_method_without_a_form_in_the_scope_is_refused_before_the_engine() {
         let profile = |method: &str, scope: &str, country: &str| json!({"tax_country": country, "gains_algorithm": method, "cost_basis_pool_scope": scope});
-        // A generic book has the global pool only (yet).
-        assert!(pool_scope(&profile("MOVING_AVERAGE", "wallet", "generic")).is_err());
+        assert_eq!(
+            pool_scope(&profile("MOVING_AVERAGE", "wallet", "generic")).unwrap(),
+            "wallet"
+        );
         assert_eq!(
             pool_scope(&profile("FIFO", "global_then_wallet", "us")).unwrap(),
             "global_then_wallet"

@@ -279,7 +279,7 @@ pub fn typo_page(tk: &Tk) -> El {
         "Ready for reports",
         "Kassiber v0.22.78",
         "Up to date",
-        "Regtest Spending Wallet",
+        "Spending",
         "BTC price",
     ];
     const SIZES: [f32; 5] = [10.0, 10.8, 12.6, 14.4, 18.0];

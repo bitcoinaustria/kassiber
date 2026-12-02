@@ -59,7 +59,7 @@ function buildBook(variant) {
 const PORT = Number(process.env.PARITY_PORT || 5399);
 const BASE = `http://127.0.0.1:${PORT}`;
 const SEED_ASSET = readdirSync(join(process.env.PARITY_DIST, "assets")).find(f => f.endsWith(".png"));
-const IDENTITY = { name: "Full Accounting", workspace: "Regtest Demo", profile: "Full Accounting", country: "Generic", encrypted: false, databaseMode: "plaintext" };
+const IDENTITY = { name: "Regtest Demo", workspace: "Regtest Demo", profile: "Regtest Demo", country: "Generic", encrypted: false, databaseMode: "plaintext" };
 
 // ---- preview server ---------------------------------------------------------------------------
 const viteArgs = ["exec", "vite", "preview", "--outDir", process.env.PARITY_DIST, "--port", String(PORT), "--strictPort", "--host", "127.0.0.1"];

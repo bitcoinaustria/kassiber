@@ -1,7 +1,6 @@
 use super::*;
 use crate::descriptors;
 use kassiber_net::{Ledger, Offline};
-use lwk_wollet::elements::hashes::Hash;
 use serde_json::json;
 use std::time::Duration;
 
@@ -359,6 +358,23 @@ fn lwk_restart_reuses_the_store_and_a_reorg_retracts_only_the_dropped_spend() {
     assert_eq!(replay.update, reorg.update);
 }
 
+/// Kassiber's store is not persisted, so LWK neither encrypts it nor upgrades
+/// updates to version 5 (LWK 0.20 does that only for a persisted txs store).
+/// Every value stays the plain version-4 update LWK 0.18 wrote, so books
+/// keep restoring across the bump in both directions.
+#[test]
+fn lwk_store_values_stay_plain_version_four_updates() {
+    let first = scan("initial", fresh());
+    let reorg = scan("reorg", after(&first));
+    assert_eq!(reorg.values.len(), 2);
+    for bytes in first.values.values().chain(reorg.values.values()) {
+        assert_eq!(bytes[4], 4, "update version");
+        let update = lwk_wollet::Update::deserialize(bytes).unwrap();
+        assert_eq!(update.version, 4);
+        assert_eq!(&update.serialize().unwrap(), bytes);
+    }
+}
+
 #[test]
 fn lwk_previous_txids_come_from_state_or_a_forced_rebuild_checkpoint() {
     let first = scan("initial", fresh());
@@ -584,7 +600,7 @@ fn lwk_backend_rejects_substituted_transactions_and_never_broadcasts() {
     let mut fake = Fake::new("initial");
     let backend = backend::Backend::new(&mut fake);
     let tx: lwk_wollet::elements::Transaction = lwk_wollet::elements::encode::deserialize(
-        &<Vec<u8> as lwk_wollet::elements::hex::FromHex>::from_hex(
+        &lwk_wollet::elements::hex::decode_to_vec(
             vectors()["phases"]["initial"]["transactions"][txid("fund")]
                 .as_str()
                 .unwrap(),
@@ -869,8 +885,9 @@ fn source() -> facts::Source<'static> {
 fn foreign_input(index: u32) -> lwk_wollet::elements::TxIn {
     lwk_wollet::elements::TxIn {
         previous_output: lwk_wollet::elements::OutPoint::new(
-            lwk_wollet::elements::Txid::from_raw_hash(
-                lwk_wollet::elements::hashes::sha256d::Hash::hash(&index.to_le_bytes()),
+            lwk_wollet::elements::Txid::from_byte_array(
+                lwk_wollet::elements::hashes::sha256d::Hash::hash(&index.to_le_bytes())
+                    .to_byte_array(),
             ),
             index,
         ),

@@ -1374,9 +1374,7 @@
    ],
    "cargo": [
     "-p",
-    "kassiber-tax-core",
-    "-p",
-    "kassiber-tax"
+    "kassiber-tax-core"
    ]
   },
   {

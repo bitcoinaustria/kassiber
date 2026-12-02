@@ -1199,7 +1199,6 @@
       "unavailable": "Verknüpfte Übertragungen konnten nicht geladen werden.",
       "partial": "Einige verknüpfte Übertragungen konnten nicht geladen werden. Die Liste ist deshalb womöglich unvollständig.",
       "loading": "Verknüpfte Übertragungen werden geladen…",
-      "loadMore": "Ältere Übertragungen zeigen",
       "loadingMore": "Ältere Übertragungen werden geladen…",
       "loaded": "{{loaded}} von {{total}}",
       "olderMayMatch": "Ältere Übertragungen sind noch nicht geladen und könnten auch passen.",
@@ -1302,7 +1301,7 @@
     },
     "linkManually": "Manuell verknüpfen…",
     "empty": {
-      "suggestionsTitle": "Keine Vorschläge zu bestätigen.",
+      "suggestionsTitle": "Keine Vorschläge zu bestätigen",
       "suggestionsChecks": "Kassiber prüft jeden Ausgang gegen das, was in deinen anderen Wallets angekommen ist: dieselbe Transaktion, derselbe Payment-Hash oder dieselbe Swap-ID, oder derselbe Betrag abzüglich einer üblichen Gebühr innerhalb eines Tages. Was sicher ist, verknüpft es für dich; der Rest wartet hier auf dich.",
       "suggestionsMissed": "Hat es eine Übertragung übersehen (einen Peg-out oder Swap mit höherer Gebühr, oder einen Eingang Tage später), verknüpfe sie selbst mit „Manuell verknüpfen“.",
       "linkedBody": "Wenn Bitcoin zwischen deinen Wallets wandert, verknüpft Kassiber, was es belegen kann, und schlägt den Rest vor. Du kannst auch selbst zwei Transaktionen verknüpfen.",

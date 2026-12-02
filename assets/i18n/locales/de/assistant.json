@@ -424,6 +424,7 @@
   "modelPicker": {
     "cliDefault": "CLI-Standard",
     "selectModel": "Modell wählen",
+    "addProvider": "Anbieter hinzufügen",
     "noProviderConfigured": "Kein Anbieter konfiguriert",
     "selectAModel": "Ein Modell wählen",
     "models": "Modelle",

@@ -261,7 +261,13 @@ pub fn request_json(request: &Value) -> String {
                 } else if items.contains_key("long_term_days")
                     || items.get("kind").is_some_and(|v| v == "at" || v == "us")
                 {
-                    &["kind", "long_term_days", "tax_year_start", "timezone"]
+                    &[
+                        "kind",
+                        "long_term_days",
+                        "tax_year_start",
+                        "timezone",
+                        "disposal_order",
+                    ]
                 } else if items.get("kind").is_some_and(|v| v == "rules") {
                     // A registry country's engine rules
                     // (`config::rules_country`): every field of the engine's
@@ -1016,7 +1022,35 @@ mod tests {
                         json!({"outcome":"refusal","error":error})
                     }
                 };
-            assert_eq!(actual, case["expected"], "{}", case["case"]);
+            if std::env::var("KASSIBER_GOLDEN_WRITE").as_deref() == Ok("1") {
+                assert!(
+                    std::env::var_os("CI").is_none(),
+                    "golden writes refused under CI"
+                );
+                if actual != case["expected"] {
+                    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+                    let _guard = LOCK.lock().unwrap();
+                    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../../tests/fixtures/custody_fusion_builder.json");
+                    let mut source = std::fs::read_to_string(&path).unwrap();
+                    let marker = format!(r#""case": {}"#, case["case"]);
+                    assert_eq!(source.matches(&marker).count(), 1);
+                    let pos = source.find(&marker).unwrap();
+                    let field = "\"expected\": ";
+                    let start = pos + source[pos..].find(field).unwrap() + field.len();
+                    let mut reader =
+                        serde_json::Deserializer::from_str(&source[start..]).into_iter::<Value>();
+                    assert_eq!(reader.next().unwrap().unwrap(), case["expected"]);
+                    let end = start + reader.byte_offset();
+                    let replacement = serde_json::to_string_pretty(&actual)
+                        .unwrap()
+                        .replace('\n', "\n    ");
+                    source.replace_range(start..end, &replacement);
+                    std::fs::write(path, source).unwrap();
+                }
+            } else {
+                assert_eq!(actual, case["expected"], "{}", case["case"]);
+            }
         }
         assert!(count > 0, "vacuous fixture filter {prefix}");
     }

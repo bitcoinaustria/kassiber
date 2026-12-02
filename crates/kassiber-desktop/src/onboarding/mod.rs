@@ -786,7 +786,7 @@ pub fn open_regtest(app: &mut App) {
             .unwrap_or(d)
             .to_owned()
     };
-    let profile = s("current_profile", "Full Accounting");
+    let profile = s("current_profile", "Regtest Demo");
     let encrypted = status["database_encrypted"].as_bool().unwrap_or(false);
     // `regtestDemoImportedProject`: only a folder the picker approved and opened is imported.
     let imported = status["data_root"]

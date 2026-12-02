@@ -160,10 +160,22 @@ fn partition_snapshot(conn: &Connection, profile: &str, args: &Value) -> Result<
         )
         .with_hint("Keep the book whole, or partition a backup from before the Bisq import."));
     }
-    let tables = scopes::SCOPES
+    let mut tables = scopes::SCOPES
         .iter()
         .map(|&(table, sql)| rows(conn, sql, [profile]).map(|rows| (table, rows)))
         .collect::<Result<Tables>>()?;
+    // An unset election is the legacy profile. Keep its partition digest,
+    // and bind an explicit election into both the plan and the copied book.
+    if let Some((_, profiles)) = tables.iter_mut().find(|(table, _)| *table == "profiles") {
+        for profile in profiles {
+            if let Value::Dict(fields) = profile {
+                fields.retain(|(key, value)| {
+                    *key != "disposal_order".into() || *value != Value::Null
+                });
+            }
+        }
+    }
+
     let entries: Vec<_> = tables
         .iter()
         .flat_map(|(table, rows)| rows.iter().map(move |r| (*table, r)))

@@ -51,6 +51,7 @@
   "nav": {
     "ariaLabel": "Einstellungsbereiche",
     "group": {
+      "book": "Buch",
       "general": "Allgemein",
       "data": "Netzwerke",
       "privacySecurity": "Privatsphäre & Sicherheit",
@@ -59,6 +60,10 @@
       "desktop": "Desktop"
     },
     "section": {
+      "book": {
+        "label": "Bucheinstellungen",
+        "description": "Land, Steuerjahr, Anschaffungskosten und Prüfoptionen des geöffneten Buchs."
+      },
       "appearance": {
         "label": "Erscheinungsbild",
         "description": "Design, Anzeigewährung, Skalierung und Sprache."
@@ -104,6 +109,14 @@
         "description": "Funktionen im Aufbau und Logs."
       }
     }
+  },
+  "bookPage": {
+    "country": "Land und Währung",
+    "taxYear": "Steuerjahr",
+    "costBasis": "Methode für Anschaffungskosten",
+    "holding": "Haltedauer",
+    "pricingMoved": "Die Prüfung von Tageskursen und der Buchwert bei BTC/L-BTC gehören zu jedem Buch: Du findest sie in den Bucheinstellungen.",
+    "openBook": "Bucheinstellungen öffnen"
   },
   "resetBook": {
     "title": "Buchdaten zurücksetzen",
@@ -306,12 +319,6 @@
     "rebuildDialogPending": "Wird neu aufgebaut…",
     "rebuildDialogSubmit": "Neu aufbauen",
     "coarse": {
-      "heldTitle": "Preise aus Tageskursen werden zur Prüfung zurückgehalten",
-      "acceptedTitle": "Preise aus Tageskursen werden übernommen",
-      "heldBody": "Transaktionen, die nur über einen Tageskurs bewertet sind, kommen in Quarantäne, bis du sie prüfst.",
-      "acceptedBody": "Transaktionen mit Tageskurs werden zu diesem Kurs gebucht und zur optionalen Prüfung markiert.",
-      "errorTitle": "Prüfung von Tageskursen konnte nicht geändert werden",
-      "errorBody": "Die Einstellung wurde nicht gespeichert. Versuche es erneut.",
       "countNotice_one": "{{count}} Transaktion ist aus Tageskursen bewertet",
       "countNotice_other": "{{count}} Transaktionen sind aus Tageskursen bewertet",
       "countDescription": "Tageskurse sind steuerlich zulässig, daher sind diese berichtsbereit. Für Preise zum exakten Zeitpunkt baue den Kurs-Cache neu auf.",
@@ -319,14 +326,8 @@
       "reviewToggleDescription": "An: Transaktionen, die nur über einen Tageskurs bewertet sind, warten in Quarantäne, bis du sie bestätigst oder einen exakten Preis abrufst. Aus (Standard): Sie werden zum Tageskurs gebucht und markiert."
     },
     "bitcoinRails": {
-      "enabledTitle": "Tausch zwischen BTC und L-BTC übernimmt Anschaffungskosten",
-      "disabledTitle": "Tausch zwischen BTC und L-BTC wird als steuerpflichtig vorgeschlagen",
-      "enabledBody": "Bewegungen zwischen deinen eigenen BTC und L-BTC werden mit übernommenen Anschaffungskosten vorgeschlagen.",
-      "disabledBody": "Bewegungen zwischen BTC und L-BTC werden als steuerpflichtig vorgeschlagen, außer du entscheidest bei einem Paar anders.",
-      "errorTitle": "Behandlung von BTC und L-BTC konnte nicht geändert werden",
-      "errorBody": "Die Einstellung wurde nicht gespeichert. Versuche es erneut.",
-      "toggleLabel": "Anschaffungskosten zwischen BTC und L-BTC übernehmen",
-      "toggleDescription": "An (Standard): Bewegungen zwischen deinen eigenen BTC und L-BTC werden mit Buchwertfortführung vorgeschlagen, nicht als Verkauf. Aus: Sie werden als steuerpflichtig vorgeschlagen. Deine Entscheidung bei einem Paar hat immer Vorrang."
+      "toggleLabel": "Anschaffungskosten zwischen Bitcoin-Layern übernehmen",
+      "toggleDescription": "An (Standard): Bewegungen zwischen deinen eigenen Wallets auf verschiedenen Bitcoin-Layern, etwa On-Chain-BTC und L-BTC auf Liquid, behalten ihre Anschaffungskosten: Es ist dasselbe Bitcoin, kein Verkauf. Aus: Sie werden als steuerpflichtig vorgeschlagen. Deine Entscheidung bei einem Paar hat immer Vorrang."
     }
   },
   "security": {
@@ -1093,6 +1094,10 @@
   },
   "search": {
     "keywords": {
+      "bookCountry": "Region, Steuerland, Österreich, Deutschland, Währung, Fiat",
+      "bookTaxYear": "Geschäftsjahr, Beginn des Steuerjahres, Zeitzone",
+      "bookCostBasis": "FIFO, LIFO, HIFO, gleitender Durchschnitt, Pool, pro Wallet, Anschaffungskosten",
+      "bookHolding": "Haltedauer, steuerfrei, Spekulationsfrist, langfristig",
       "theme": "Dunkelmodus, Hellmodus, Farben, Design, Theme",
       "denomination": "Währung, Sats, BTC, EUR, Fiat, Einheiten",
       "interfaceScale": "Zoom, Schriftgröße, Textgröße, größer, kleiner",

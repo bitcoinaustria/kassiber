@@ -1,5 +1,5 @@
 use super::{field, list, Text};
-use elements_miniscript::elements::hex::ToHex;
+use elements_miniscript::elements::hex::DisplayHex;
 use kassiber_envelope::{dict, get, s, truthy, AppError};
 use kassiber_pyjson::{dumps, BigInt, Options, Value};
 use sha2::{Digest, Sha256};
@@ -135,7 +135,7 @@ pub fn canonical_subject(
             if address.params != params || address.script_pubkey().is_p2pkh() {
                 return Err(invalid());
             }
-            address.script_pubkey().to_hex()
+            address.script_pubkey().as_bytes().to_lower_hex_string()
         };
         format!("script:{script}")
     };

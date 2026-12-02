@@ -155,7 +155,7 @@ fn verify_different() -> Value {
         "deterministic": false,
         "differing": 3,
         "truncated": true,
-        "by_wallet": {"Regtest Spending Wallet": 2, "Regtest Cold Storage": 1},
+        "by_wallet": {"Spending": 2, "Cold Storage": 1},
         "by_year": {"2024": 1, "2025": 2},
         "differences": [
             {"table": "journal_entries", "change": "changed", "key": "c0ffee:0", "columns": [{"column": "fiat_value", "stored": "1.00", "recomputed": "1.01"}, {"column": "gain_loss", "stored": "0", "recomputed": "0.01"}]},
