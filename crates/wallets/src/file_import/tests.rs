@@ -7146,3 +7146,52 @@ fn a_file_changed_while_it_was_imported_is_refused() {
     );
     std::fs::remove_file(&path).unwrap();
 }
+
+/// `_kassiber_reversed_by` is reserved to the Kraken API sync: a generic
+/// JSON row carrying it imports included and without it, and a matching
+/// re-import that carries it excludes nothing already stored.
+#[test]
+fn a_file_row_cannot_mark_itself_or_a_stored_row_reversed() {
+    let conn = fixture();
+    let row = |raw: serde_json::Value| {
+        json!([{
+            "id": "x:1", "occurred_at": "2026-11-11T10:00:00Z", "direction": "outbound",
+            "asset": "BTC", "amount": "0.0003", "fee": "0", "kind": "withdrawal",
+            "raw_json": raw
+        }])
+        .to_string()
+    };
+    let state = || -> (i64, String, i64) {
+        conn.query_row(
+            "SELECT t.excluded, t.raw_json, (SELECT count(*) FROM transaction_tags x JOIN tags g ON g.id=x.tag_id WHERE x.transaction_id=t.id AND g.code='exchange-funding-reversed') FROM transactions t WHERE t.external_id='x:1'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap()
+    };
+    // A first import carrying the marker: stored included, marker dropped.
+    let first = import_kind(
+        &conn,
+        &row(json!({"_kassiber_reversed_by": "LWR", "note": "a"})),
+        Format::Json,
+    )
+    .unwrap();
+    assert_eq!(
+        kassiber_envelope::get(&first, "imported"),
+        Some(&Py::from(1)),
+        "{first:?}"
+    );
+    let (excluded, raw, tags) = state();
+    assert_eq!((excluded, tags), (0, 0));
+    assert!(!raw.contains("_kassiber_reversed_by"), "{raw}");
+    // A matching re-import carrying it: the stored row stays included.
+    import_kind(
+        &conn,
+        &row(json!({"_kassiber_reversed_by": "LWR", "note": "a"})),
+        Format::Json,
+    )
+    .unwrap();
+    let (excluded, raw, tags) = state();
+    assert_eq!((excluded, tags), (0, 0));
+    assert!(!raw.contains("_kassiber_reversed_by"), "{raw}");
+}

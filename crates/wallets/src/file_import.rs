@@ -622,6 +622,10 @@ struct Record {
     bull: Option<Bull>,
     /// True only for rows normalized inside BTCPay Bark sync (`import_records`).
     bark_sync: bool,
+    /// The ledger row that books this provider movement back, set only by
+    /// the Kraken API sync (`exchange_api::reversed`); the marker of any
+    /// other input is stripped (`generic_json::REVERSED_BY`).
+    reversed_by: Option<String>,
     /// [`FEE_INCLUSIVE_REPAIR`]: a stored copy from this format may take the
     /// row's fee inclusion.
     fee_inclusive_repair: bool,
@@ -1050,6 +1054,7 @@ fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> 
         deferred,
         bull: Bull::from_row(row),
         bark_sync: label.starts_with("btcpay-bark:"),
+        reversed_by: None,
         fee_inclusive_repair: row.get(FEE_INCLUSIVE_REPAIR) == Some(&Json::Bool(true)),
     })
 }
@@ -1610,47 +1615,128 @@ fn merge(
     };
     let bark_provenance_upgrade =
         r.bark_sync && !has_bark_provenance(&raw) && has_bark_provenance(&raw_incoming);
-    // A provider row that has since learned its on-chain txid (Kraken's
-    // funding status) takes it on a re-sync; one read after the provider
-    // stopped listing it keeps the txid it has. A row a custody review
-    // already anchors keeps its stored evidence: the txid would re-key its
-    // canonical event and turn the user's review back into a draft.
-    let learned = txid_learned(&raw, &raw_incoming) && !reviewed()?;
+    // A provider row that has since learned its on-chain txid, rail,
+    // destination or reversal (Kraken's funding status and ledger,
+    // Bitstamp's crypto transactions) takes it on a re-sync, also when the
+    // book first stored it from the exchange's file export (another raw
+    // object under the same identity); one read after the provider stopped
+    // listing it keeps what it has. A row a custody review already anchors
+    // keeps its stored evidence: the txid would re-key its canonical event
+    // and turn the user's review back into a draft.
+    let added = learned_keys(&raw, &raw_incoming);
     // A Coinbase movement an earlier build stored before Coinbase completed
     // it takes the completed row's evidence (its status) on a re-sync, and
     // comes back into the book if the owner excluded it while it was
     // unsettled; a row a custody review anchors keeps its stored evidence.
     let settling = exchange_api::coinbase_settled_since(&raw, &raw_incoming);
-    let settled = settling && !reviewed()?;
+    let reviewed = if added.is_empty() && !settling {
+        false
+    } else {
+        reviewed()?
+    };
+    let settled = settling && !reviewed;
     if settled && truthy(existing.get("excluded")) {
         updates.insert("excluded".into(), Sql::Integer(0));
     }
     // `_may_replace_observation_payload`: a native settlement keeps full power
     // over its own evidence. A file import must never forge or overwrite a
     // Bark-synced raw payload.
-    if (!updates.is_empty() || graph_upgrade || bark_provenance_upgrade || learned || settled)
-        && (settlement || !committed && (graph_upgrade || !legs(&raw) || legs(&raw_incoming)))
+    let may_write = (settlement
+        || !committed && (graph_upgrade || !legs(&raw) || legs(&raw_incoming)))
         && (r.bark_sync || !(bark_payload(&raw) || bark_payload(&raw_incoming)))
-        && !txid_learned(&raw_incoming, &raw)
-        && !(settling && !settled)
+        && !(settling && !settled);
+    let stored_text = string(existing, "raw_json");
+    let written = if !may_write {
+        None
+    } else if (!updates.is_empty() || graph_upgrade || bark_provenance_upgrade || settled)
         && incoming["raw_json"] != existing["raw_json"]
     {
-        updates.insert("raw_json".into(), incoming["raw_json"].clone());
+        // The incoming payload, keeping what the stored row learned and,
+        // for a reviewed row, without what it would learn.
+        let kept = learned_keys(&raw_incoming, &raw);
+        let dropped = if reviewed { added.clone() } else { vec![] };
+        let text = with_learned(&string(incoming, "raw_json"), &raw, &kept, &dropped)?;
+        (text != stored_text).then_some(text)
+    } else if !added.is_empty() && !reviewed {
+        Some(with_learned(&stored_text, &raw_incoming, &added, &[])?).filter(|t| *t != stored_text)
+    } else {
+        None
+    };
+    if let Some(text) = written {
+        // A movement the provider has since booked back (Kraken's reversed
+        // funding) leaves accounting, as its first import would have.
+        let learned_reversal = r.reversed_by.is_some() && !reviewed && added.contains(&REVERSED_BY);
+        if learned_reversal && integer_or_zero(existing.get("excluded")) == 0 {
+            updates.insert("excluded".into(), Sql::Integer(1));
+        }
+        updates.insert("raw_json".into(), Sql::Text(text));
     }
     Ok(updates)
 }
-/// Whether `incoming` is the `existing` raw object plus a top-level `txid`
-/// it did not have, and nothing else changed.
-fn txid_learned(existing: &Json, incoming: &Json) -> bool {
+use generic_json::REVERSED_BY;
+/// The top-level raw fields a provider row learns from a later read: the
+/// chain txid, the rail (`normalized_network`), the destination address
+/// (`_kassiber_address`) and a reversal ([`REVERSED_BY`]).
+const LEARNED: [&str; 4] = [
+    "txid",
+    "normalized_network",
+    "_kassiber_address",
+    REVERSED_BY,
+];
+
+/// The top-level [`LEARNED`] strings `incoming` has and `existing` lacks.
+fn learned_keys(existing: &Json, incoming: &Json) -> Vec<&'static str> {
     let (Some(old), Some(new)) = (existing.as_object(), incoming.as_object()) else {
-        return false;
+        return vec![];
     };
-    if old.contains_key("txid") || !new.get("txid").is_some_and(Json::is_string) {
-        return false;
+    LEARNED
+        .into_iter()
+        .filter(|key| !old.contains_key(*key) && new.get(*key).is_some_and(Json::is_string))
+        .collect()
+}
+
+/// The raw object `text` with the `add` keys' strings from `source` and
+/// without the `remove` keys, written as an import writes `raw_json`.
+fn with_learned(
+    text: &str,
+    source: &Json,
+    add: &[&str],
+    remove: &[&str],
+) -> Result<String, AppError> {
+    if add.is_empty() && remove.is_empty() {
+        return Ok(text.to_owned());
     }
-    let mut stripped = new.clone();
-    stripped.remove("txid");
-    stripped == *old
+    let mut raw =
+        kassiber_pytext::loads(text).map_err(|e| AppError::new("internal_error", e.to_string()))?;
+    let Py::Dict(items) = &mut raw else {
+        return Ok(text.to_owned());
+    };
+    items.retain(|(key, _)| !matches!(key, kassiber_pyjson::Key::Str(k) if remove.iter().any(|r| k.as_str() == Some(*r))));
+    for key in add {
+        if let Some(value) = source.get(*key).and_then(Json::as_str) {
+            items.push((
+                kassiber_pyjson::Key::Str((*key).into()),
+                Py::Str(value.into()),
+            ));
+        }
+    }
+    generic_json::dump(&raw)
+}
+
+/// Marks a record of the Kraken API sync as booked back by the ledger row
+/// `by`: the flag its import honours, and the raw marker `normalize`
+/// stripped from every input.
+fn mark_reversed(record: &mut Record, by: &str) -> Result<(), AppError> {
+    let source = json!({ REVERSED_BY: by });
+    let raw = with_learned(
+        &string(&record.fields, "raw_json"),
+        &source,
+        &[REVERSED_BY],
+        &[],
+    )?;
+    record.fields.insert("raw_json".into(), Sql::Text(raw));
+    record.reversed_by = Some(by.to_owned());
+    Ok(())
 }
 /// Re-importing a Bull row whose transaction the book holds only from an
 /// earlier Bull export (never an observation, whose quantities win) keeps the
@@ -2352,6 +2438,7 @@ fn lookup(
         deferred: None,
         bull: None,
         bark_sync: r.bark_sync,
+        reversed_by: r.reversed_by.clone(),
         fee_inclusive_repair: r.fee_inclusive_repair,
     };
     idless
@@ -2654,6 +2741,9 @@ fn insert_settled_records(
                     }
                 }
                 update(conn, "transactions", &id, &changes)?;
+                if changes.get("excluded") == Some(&Sql::Integer(1)) {
+                    reversal_tag(conn, (profile, workspace), &id, ids)?;
+                }
                 updated.push(change(
                     &id,
                     &wallet.label,
@@ -2708,12 +2798,16 @@ fn insert_settled_records(
                 fields.insert("fiat_currency".into(), Sql::Text(currency.clone()));
             }
             let review = r.bull.as_ref().and_then(|b| b.review.as_deref());
-            if review.is_some() {
+            let booked_back = r.reversed_by.is_some();
+            if review.is_some() || booked_back {
                 fields.insert("excluded".into(), Sql::Integer(1));
             }
             insert(conn, "transactions", &fields)?;
             if let Some(reason) = review {
                 bull_review_tag(conn, (profile, workspace), &id, reason, ids)?;
+            }
+            if booked_back {
+                reversal_tag(conn, (profile, workspace), &id, ids)?;
             }
             if reclaimed.is_some()
                 && kassiber_setup::book_reset::settle_claim(conn, &id)?
@@ -2730,6 +2824,9 @@ fn insert_settled_records(
             if let Some(reason) = review {
                 kassiber_envelope::set(&mut inserted, "excluded", Py::Bool(true));
                 kassiber_envelope::set(&mut inserted, "review", s(reason));
+            }
+            if booked_back {
+                kassiber_envelope::set(&mut inserted, "excluded", Py::Bool(true));
             }
             imported.push(inserted);
             selected.push(Some(id.clone()));
@@ -2777,7 +2874,7 @@ fn bull_review_tag(
         bull_wallet::REVIEW_NEGATIVE => "negative amount or fee",
         other => other,
     };
-    for (code, label) in [
+    let tags = [
         (
             "bullbitcoin-wallet-review".to_owned(),
             "Bull Bitcoin wallet review".to_owned(),
@@ -2786,7 +2883,31 @@ fn bull_review_tag(
             format!("bullbitcoin-wallet-{}", reason.replace('_', "-")),
             format!("Bull Bitcoin wallet {detail}"),
         ),
-    ] {
+    ];
+    tag_transaction(conn, (profile, workspace), transaction, &tags, ids)
+}
+/// Tags a provider movement stored excluded because the provider booked it
+/// back (`REVERSED_BY`), so the review lists why it left accounting.
+fn reversal_tag(
+    conn: &Connection,
+    scope: (&String, &String),
+    transaction: &str,
+    ids: &mut Ids<'_>,
+) -> Result<(), AppError> {
+    let tags = [(
+        "exchange-funding-reversed".to_owned(),
+        "Exchange funding reversed".to_owned(),
+    )];
+    tag_transaction(conn, scope, transaction, &tags, ids)
+}
+fn tag_transaction(
+    conn: &Connection,
+    (profile, workspace): (&String, &String),
+    transaction: &str,
+    tags: &[(String, String)],
+    ids: &mut Ids<'_>,
+) -> Result<(), AppError> {
+    for (code, label) in tags {
         let found: Option<String> = conn
             .query_row(
                 "SELECT id FROM tags WHERE profile_id=? AND code=?",

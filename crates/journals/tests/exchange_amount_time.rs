@@ -1192,6 +1192,26 @@ fn off_chain_platform_movements_never_match() {
     assert_eq!(decisions(&conn), vec![e("p-out", "in-a", 0)], "description");
 }
 
+/// A Kraken withdrawal its funding status lists as `Bitcoin Lightning`,
+/// stored as the API sync stores it (kassiber-wallets'
+/// `kraken_funding_status_gives_on_chain_btc_movements_their_txid_by_refid`
+/// pins this raw row): the rail marker keeps it from linking to an equal
+/// on-chain receipt. The same row stored before the sync read the status
+/// (no marker) still links by amount and time.
+#[test]
+fn a_kraken_lightning_withdrawal_never_links() {
+    let stored = json!({"ledger_id": "LWL", "type": "withdrawal", "asset": "XXBT",
+        "amount": "-0.5", "fee": "0", "time": 1_700_000_200,
+        "aclass": "currency", "refid": "FWL"});
+    let mut lightning = stored.clone();
+    lightning["normalized_network"] = json!("lightning");
+    let conn = platform_withdrawal("kraken", "kraken:LWL", false, &lightning.to_string());
+    assert_unlinked(&conn, "kraken lightning");
+    let conn = platform_withdrawal("kraken", "kraken:LWL", false, &stored.to_string());
+    run_journals(&conn);
+    assert_eq!(decisions(&conn), vec![e("p-out", "in-a", 0)]);
+}
+
 /// A platform row naming a txid it cannot be scoped by (malformed, typed or
 /// raw, or a Binance internal transfer's id) is no row without a txid: it
 /// stays as before. `exchange-amount-time-v1` selects none of these either.
