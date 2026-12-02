@@ -842,6 +842,9 @@ fn two_exchange_deposits_hold_and_one_account_never_links_itself() {
         BTC / 2,
         FEE,
     );
+    // Both name one address, so only the deposit's own fee keeps them apart.
+    names(&conn, "kw", ADDRESS_A);
+    names(&conn, "xd", ADDRESS_A);
     run_journals(&conn);
     assert!(decisions(&conn).is_empty());
 }
@@ -899,6 +902,19 @@ fn upgrade_invalidates_a_processed_book_with_a_file_receipt_until_rebuilt() {
         let chain = json!({"chain": "bitcoin", "network": "main"});
         insert_wallet(conn, "w-x", "Bitstamp", "bitstamp", chain.clone());
         insert_wallet(conn, "w-f", "Ledger F", "ledgerlive", chain);
+        insert_tx(
+            conn,
+            "buy-w-x",
+            "w-x",
+            "w-x:buy",
+            false,
+            "2026-01-02T10:00:00Z",
+            "inbound",
+            BTC,
+            0,
+            "buy",
+            r#"{"type": "2"}"#,
+        );
         platform(conn, "xw", "w-x", None, WITHDRAWN, "outbound", BTC / 2, FEE);
         file_row(conn, "fa", "w-f", Some(TXID_A), LATER, "inbound", BTC / 2);
         conn.execute(
@@ -908,9 +924,14 @@ fn upgrade_invalidates_a_processed_book_with_a_file_receipt_until_rebuilt() {
         )
         .unwrap();
         conn.execute(
-            "UPDATE profiles SET last_processed_at='2026-11-12T00:00:00Z', last_processed_tx_count=2,
-             journal_input_version=1, last_processed_input_version=1,
-             journal_semantics_version=?1, required_journal_semantics_version=?1 WHERE id='p'",
+            "UPDATE profiles SET last_processed_at='2026-11-12T00:00:00Z', last_processed_tx_count=3,
+             journal_input_version=1, last_processed_input_version=1 WHERE id='p'",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE profiles SET journal_semantics_version=?1,
+             required_journal_semantics_version=?1 WHERE id='p'",
             [kassiber_store::semantics::JOURNAL_CALCULATION_SEMANTICS_VERSION],
         )
         .unwrap();
