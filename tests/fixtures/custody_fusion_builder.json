@@ -2113,16 +2113,75 @@
       ]
     },
     "expected": {
-      "outcome": "refusal",
-      "error": {
-        "family": "AppError",
-        "message": "Unsupported cost-basis pool scope 'wallet'",
-        "details": null,
-        "hint": "Choose one of: global",
-        "code": "validation",
-        "invariant": null,
-        "retryable": false,
-        "error_class": null
+      "outcome": "request",
+      "request": {
+        "config": {
+          "assets": [
+            "BTC"
+          ],
+          "exchanges": [
+            "Wallet"
+          ],
+          "holders": [
+            "Default"
+          ]
+        },
+        "cross_asset_pairs": [],
+        "holder": "Default",
+        "intra_pairs": [],
+        "operation": "ledger",
+        "policy": {
+          "country": {
+            "kind": "generic",
+            "long_term_days": 365
+          },
+          "method": "fifo",
+          "method_label": "FIFO",
+          "pool_scope": "wallet",
+          "require_coarse_review": false
+        },
+        "rows": [
+          {
+            "amount_msat": 1,
+            "anchor": "anchor",
+            "asset": "BTC",
+            "category_override": null,
+            "chain_order": null,
+            "coarse": false,
+            "cutoff_instant": {
+              "us": 1704067200000000
+            },
+            "direction": "inbound",
+            "fee_msat": 0,
+            "hold": null,
+            "id": "custody-tax:1",
+            "kind": "",
+            "privacy_hop": false,
+            "rate": null,
+            "regime_override": null,
+            "taxability_off": false,
+            "text": null,
+            "ts": {
+              "date": "2024-01-01",
+              "display": "2024-01-01 00:00:00+00:00",
+              "iso": "2024-01-01T00:00:00+00:00",
+              "offset_s": 0,
+              "raw": "2024-01-01T00:00:00Z",
+              "us": 1704067200000000,
+              "vienna_date": "2024-01-01",
+              "year": 2024
+            },
+            "value": null,
+            "wallet_id": "w"
+          }
+        ],
+        "schema_version": 2,
+        "wallets": [
+          {
+            "id": "w",
+            "label": "Wallet"
+          }
+        ]
       }
     }
   },
@@ -14163,17 +14222,17 @@
       ]
     },
     "expected": {
-      "outcome": "refusal",
       "error": {
-        "family": "AppError",
-        "message": "Unsupported cost-basis pool scope 'wallet'",
+        "code": null,
         "details": null,
-        "hint": "Choose one of: global",
-        "code": "validation",
-        "invariant": null,
-        "retryable": false,
-        "error_class": null
-      }
+        "error_class": "RequestError",
+        "family": "EngineContractError",
+        "hint": null,
+        "invariant": "non_synthetic_row_id",
+        "message": "RequestError: non_synthetic_row_id: row 'raw' is not a projection row",
+        "retryable": null
+      },
+      "outcome": "refusal"
     }
   },
   {
