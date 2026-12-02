@@ -248,6 +248,7 @@ fn ensure_schema_compat(
     crate::semantics::price_currency(conn, observer)?;
     crate::semantics::bark_onchain_settlement(conn, observer)?;
     crate::semantics::binance_onchain_scope(conn, observer)?;
+    crate::semantics::binance_bitcoin_rails(conn, observer)?;
     crate::semantics::exchange_amount_time(conn, observer)?;
     crate::semantics::exchange_link_hardening(conn, observer)?;
     crate::semantics::exchange_recorded_counterpart(conn, observer)?;

@@ -45,6 +45,9 @@ pub struct ImportAssets {
     /// Crypto rows of an exchange Kassiber reads only Bitcoin from, by ticker: no scope imports
     /// them, so no scope is offered.
     pub unread: BTreeMap<String, u64>,
+    /// BTC deposits and withdrawals an exchange left out because they moved on another network,
+    /// where BTC is a token (Binance's token rails): no scope imports them.
+    pub other_network: u64,
 }
 
 /// Positive whole row counts by ticker; anything else is dropped.
@@ -66,6 +69,7 @@ pub fn read(v: Option<&Value>) -> Option<ImportAssets> {
         skipped: counts(v.get("skipped")),
         excluded: counts(v.get("excluded")),
         unread: counts(v.get("unread")),
+        other_network: v.get("other_network").and_then(Value::as_u64).unwrap_or(0),
     })
 }
 
@@ -120,6 +124,8 @@ pub struct Shown {
     pub skipped: TickerSummary,
     pub excluded: TickerSummary,
     pub unread: TickerSummary,
+    /// BTC rows left out for moving on another network.
+    pub other_network: u64,
     /// The `bitcoin` scope skipped crypto rows: offer to track them.
     pub offer_tracking: bool,
     pub pairs: u64,
@@ -136,6 +142,7 @@ impl Shown {
             skipped,
             excluded: sum(|a| &a.excluded),
             unread: sum(|a| &a.unread),
+            other_network: assets.map_or(0, |a| a.other_network),
             pairs: swap_pairs.unwrap_or(0),
         }
     }
@@ -146,6 +153,7 @@ impl Shown {
             && scope != Scope::Crypto
             && self.excluded.rows == 0
             && self.unread.rows == 0
+            && self.other_network == 0
             && self.pairs == 0
     }
 }
@@ -256,6 +264,11 @@ mod tests {
         assert!(Shown::of(Scope::Bitcoin, None, Some(0)).is_empty(Scope::Bitcoin));
         // Swaps alone are worth a line; so are unread coins, with no offer.
         assert!(!Shown::of(Scope::Bitcoin, None, Some(2)).is_empty(Scope::Bitcoin));
+        // So is a BTC row left out for moving on another network.
+        let o = read(Some(&json!({"scope": "bitcoin", "other_network": 2}))).unwrap();
+        assert_eq!(o.other_network, 2);
+        let o = Shown::of(Scope::Bitcoin, Some(&o), None);
+        assert!(!o.offer_tracking && !o.is_empty(Scope::Bitcoin));
         let u = read(Some(&json!({"scope": "bitcoin", "unread": {"ETH": 4}}))).unwrap();
         let s = Shown::of(Scope::Bitcoin, Some(&u), None);
         assert!(!s.offer_tracking && s.unread.rows == 4 && !s.is_empty(Scope::Bitcoin));

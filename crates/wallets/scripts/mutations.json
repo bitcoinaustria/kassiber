@@ -3195,7 +3195,7 @@
   {
     "id": "W-twentyone-date",
     "file": "crates/wallets/src/file_import/twentyone.rs",
-    "find": "date(c.get(&[\"transaction_date\"]))?",
+    "find": "date(c.get(&[\"transaction_date\"]), &mut day_only)?",
     "replace": "Some(String::from(\"2025-01-01\"))",
     "expect_failing": [
       "python_twentyone_import_vectors"
@@ -3275,8 +3275,8 @@
   {
     "id": "W-twentyone-date-original",
     "file": "crates/wallets/src/file_import/twentyone.rs",
-    "find": "crate::time::timestamp(&iso).unwrap_or(value)",
-    "replace": "crate::time::timestamp(&iso).unwrap_or(\"2025-01-01\".into())",
+    "find": "        Err(_) => Ok(Some(value)),",
+    "replace": "        Err(_) => Ok(Some(\"2025-01-01\".into())),",
     "expect_failing": [
       "python_twentyone_import_vectors"
     ],

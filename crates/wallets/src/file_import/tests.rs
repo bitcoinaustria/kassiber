@@ -40,6 +40,15 @@ fn import_format(conn: &Connection, content: &str, phoenix: bool) -> Result<Py, 
 fn import_kind(conn: &Connection, content: &str, format: Format) -> Result<Py, AppError> {
     import_into(conn, content, format, "Source")
 }
+/// Gives the fixture's `Source` wallet the kind `format`'s rows need
+/// (`exchange::require_kind`).
+pub(super) fn provider_source(conn: &Connection, format: Format) {
+    conn.execute(
+        "UPDATE wallets SET kind=? WHERE profile_id='p' AND label='Source'",
+        [format.provider().1],
+    )
+    .unwrap();
+}
 /// One file import of `content` into `wallet` (empty: the provider default).
 pub(super) fn import_into(
     conn: &Connection,
@@ -63,6 +72,11 @@ pub(super) fn import_with(
         std::thread::current().id()
     ));
     std::fs::write(&file, content).unwrap();
+    if wallet == "Source"
+        && (format.active() || matches!(format, Format::River | Format::BinanceHistory))
+    {
+        provider_source(conn, format);
+    }
     let result = execute(
         conn,
         Request {
@@ -1616,7 +1630,9 @@ fn bull_default_wallet_admission_precedes_entropy_and_commits_before_file_read()
         ),
         1
     );
-    // Existing default labels are reused, even when their kind is custom.
+    // A wallet with the default label but another kind is found as before;
+    // an unreadable file refuses first (its kind is checked once the rows
+    // are read), and nothing is created beside it.
     conn.execute(
         "UPDATE wallets SET label='bull bitcoin',kind='custom' WHERE id='auto-wallet'",
         [],
@@ -1691,6 +1707,7 @@ fn bull_reads_only_btc_and_names_other_crypto_orders() {
             std::thread::current().id()
         ));
         std::fs::write(&file, content).unwrap();
+        provider_source(conn, Format::Bull);
         let result = execute(
             conn,
             Request {
@@ -2075,7 +2092,9 @@ fn coinfinity_default_wallet_admission_precedes_entropy_and_commits_before_file_
         ),
         1
     );
-    // Existing default labels are reused, even when their kind is custom.
+    // A wallet with the default label but another kind is found as before;
+    // an unreadable file refuses first (its kind is checked once the rows
+    // are read), and nothing is created beside it.
     conn.execute(
         "UPDATE wallets SET label='coinfinity',kind='custom' WHERE id='auto-wallet'",
         [],
@@ -3705,6 +3724,9 @@ fn binance_import_with(
     wallet: &str,
     changed_rows: Option<ChangedRows>,
 ) -> Result<Py, AppError> {
+    if mode == "full" && wallet == "Source" {
+        provider_source(conn, Format::Binance);
+    }
     let file = std::env::temp_dir().join(format!(
         "binance-coordinator-{}-{:?}.csv",
         std::process::id(),
@@ -6438,7 +6460,7 @@ fn bisq_imports_only_into_a_bisq_wallet() {
         changed_rows: None,
     };
     let error = execute(&conn, request("Source"), None).unwrap_err();
-    let refusal = "Bisq trades import into a bisq wallet; 'Source' is a custom wallet";
+    let refusal = "Bisq rows import into a bisq wallet; 'Source' is a custom wallet";
     assert_eq!(error.message, refusal);
     assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), before);
     conn.execute_batch("INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('mine','ws','p','My escrow','bisq','{}','2025-01-01')").unwrap();
@@ -7114,6 +7136,7 @@ fn bark_sync_stamps_and_upgrades_provenance_while_file_import_cannot() {
 
 #[rustfmt::skip]
 mod bitcoinde_csv;
+mod transfer_markers;
 pub(super) use bitcoinde_csv::{import_bitcoinde, BITCOINDE_CSV};
 /// Codex 4660357770: a run records the file as it was parsed. The snapshot
 /// is taken before the rows are read and kept only when the file is

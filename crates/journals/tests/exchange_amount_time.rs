@@ -890,7 +890,7 @@ fn assert_unlinked(conn: &Connection, case: &str) {
 /// hold.
 #[test]
 fn off_chain_platform_movements_never_match() {
-    let cases: [(&str, &str, &str); 13] = [
+    let cases: [(&str, &str, &str); 15] = [
         (
             "strike",
             "strike:ref-1",
@@ -929,6 +929,18 @@ fn off_chain_platform_movements_never_match() {
             "binance",
             "binance:5",
             r#"{"transferType": 1, "network": "BTC"}"#,
+        ),
+        // A Binance Lightning row, as the API sync and a statement remark
+        // mark it.
+        (
+            "binance",
+            "binance:6",
+            r#"{"transferType": 0, "network": "LIGHTNING", "normalized_network": "lightning"}"#,
+        ),
+        (
+            "binance",
+            "binance:7",
+            r#"{"Operation": "Withdraw", "Remark": "Internal transfer", "normalized_network": "internal"}"#,
         ),
         (
             "coinbase",
@@ -986,6 +998,11 @@ fn off_chain_platform_movements_never_match() {
         (
             "binance",
             r#"{"coin": "BTC", "network": "BTC", "transferType": 0, "id": "w-1"}"#,
+        ),
+        // Binance's former native-segwit rail is on chain too.
+        (
+            "binance",
+            r#"{"coin": "BTC", "network": "SEGWITBTC", "transferType": 0, "id": "w-1"}"#,
         ),
         ("coinbase", r#"{"type": "send"}"#),
         ("kraken", "{}"),
@@ -1137,6 +1154,35 @@ fn a_replaced_receipt_is_no_candidate() {
     run_journals(&conn);
     assert!(held(&conn).is_empty(), "{:?}", held(&conn));
     assert_eq!(decisions(&conn), vec![e("w1", "in-new", 0)]);
+}
+
+/// A Binance withdrawal naming a txid but no rail takes no chain identity
+/// from it, so it is matched like a row without a txid: an exact receipt in
+/// the window links it instead of leaving it unlinked and unheld.
+#[test]
+fn a_binance_row_with_a_txid_but_no_rail_links_by_amount_and_time() {
+    let txid = "c".repeat(64);
+    for (external_id, typed, raw) in [
+        (
+            txid.as_str(),
+            true,
+            json!({"transferType": 0, "txId": txid}).to_string(),
+        ),
+        (
+            "w-9",
+            false,
+            json!({"transferType": 0, "txId": txid, "network": null}).to_string(),
+        ),
+        (
+            "w-9",
+            false,
+            json!({"transferType": 0, "txId": txid, "network": ""}).to_string(),
+        ),
+    ] {
+        let conn = platform_withdrawal("binance", external_id, typed, &raw);
+        run_journals(&conn);
+        assert_eq!(decisions(&conn), vec![e("p-out", "in-a", 0)], "{raw}");
+    }
 }
 
 /// The fee-bumped receipt's original is the only row of the withdrawal's

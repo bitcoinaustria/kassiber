@@ -25,7 +25,10 @@ the importer reads (`AllAssets` or `BitcoinOnly`), the API's default URL and
 credentials (key alone or key and secret), the API's `fetch` and desktop
 `probe`, and the envelope's `skipped` keys where the exchange reports them.
 The CLI sync, the desktop key check and the provider wallet's label read the
-registry; no caller matches on an exchange's name.
+registry; no caller matches on an exchange's name, except one: the sync
+recognises Binance movements an earlier build stored under their txid
+(`exchange_api::stored_ids`) before it stores the fetched records. Moving
+that into a descriptor hook is a follow-up (TODO).
 
 ## The asset scope is a filter
 
@@ -86,6 +89,12 @@ with a backend, and a sync in a wallet that holds `<kind>:csv:` rows.
 
 Each exchange builds its events' identities itself, exactly as books already
 store them (`kraken:<ledger id>`, Coinbase's transaction id or chain hash,
-Binance's BTC transfer txId, `bitpanda:<transaction id>`); the contract never
-rewrites one. Kraken, Coinbase and Binance keep the Python reference's reading
-of their BTC rows, pinned by `crates/wallets/tests/vectors/python_exchange_api.json`.
+Binance's BTC transfer movement `id` since 2026-12-01, `bitpanda:<transaction
+id>`); the contract never rewrites one. Binance rows an earlier build stored
+under their `txId` keep that identity: a sync matches them by the movement
+`id` in their raw row, or, stored without one, by amount when exactly one row
+could be the movement, and refuses when several could
+([imports](imports.md#binance-api-and-supplemental-csv)). Kraken, Coinbase
+and Binance keep the Python reference's reading of their BTC rows, pinned by
+`crates/wallets/tests/vectors/python_exchange_api.json`; a vector whose
+output changes on purpose is listed in `python_exchange_api_departures.json`.

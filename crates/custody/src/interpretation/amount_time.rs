@@ -67,12 +67,28 @@ pub(super) fn decided<R: Fields + ?Sized>(row: &R) -> bool {
 /// scope (an internal transfer's "Off-chain transfer ...", a malformed id)
 /// it stays as before rather than being matched by amount.
 pub(super) fn names_txid<R: Fields + ?Sized>(row: &R) -> bool {
+    let raw = graph::transfer_object_ref(row.at("raw_json"));
+    // A Binance row naming no rail takes no chain identity from a
+    // well-formed `txId` (`evidence::event_key_of`, `graph`), so that txid
+    // names nothing custody can scope: the row is matched like a row without
+    // a txid, never left unlinked and unheld. A malformed id still keeps it
+    // out, as for every platform.
+    let well_formed =
+        |value: &Value| text(value).py_strip().is_empty() || graph::strict_txid(value).is_some();
+    if text(row.at("wallet_kind")).py_strip().py_lower() == "binance"
+        && text(&raw.field("network")).py_strip().is_empty()
+        && graph::strict_txid(&raw.field("txId")).is_some()
+        && well_formed(&raw.field("txid"))
+        && (text(row.at("external_id_kind")).py_strip().py_lower() != "txid"
+            || graph::strict_txid(row.at("external_id")).is_some())
+    {
+        return false;
+    }
     if text(row.at("external_id_kind")).py_strip().py_lower() == "txid"
         || graph::strict_txid(row.at("external_id")).is_some()
     {
         return true;
     }
-    let raw = graph::transfer_object_ref(row.at("raw_json"));
     ["txid", "txId"]
         .iter()
         .any(|key| !text(&raw.field(key)).py_strip().is_empty())
@@ -87,7 +103,8 @@ const DESTINATION_FIELDS: [&str; 4] = ["_kassiber_address", "Destination", "Sour
 /// invoice or LNURL in a destination field, River's `Method`, the shared
 /// `normalized_network` marker other than `bitcoin`), or a move inside the
 /// platform (Bitstamp sub-account and inter-account transfers, types 14 and
-/// 35; a Binance `transferType` other than 0 or a rail other than `BTC`;
+/// 35; a Binance `transferType` other than 0 or a rail other than `BTC`
+/// or `SEGWITBTC`;
 /// Coinbase moves other than a send or receive, or to an email address).
 /// A free-text note or description never decides: "fund Lightning node" on
 /// an on-chain send is not a Lightning payment. Such a row never matches by
@@ -130,7 +147,10 @@ pub(super) fn off_chain<R: Fields + ?Sized>(row: &R) -> bool {
         "bitstamp" => matches!(lower(&raw.field("type")).as_str(), "14" | "35"),
         "binance" => {
             crate::evidence::binance_internal(&kind, &raw)
-                || !matches!(lower(&raw.field("network")).as_str(), "" | "btc")
+                || !matches!(
+                    lower(&raw.field("network")).as_str(),
+                    "" | "btc" | "segwitbtc"
+                )
         }
         "coinbase" => {
             !matches!(lower(&raw.field("type")).as_str(), "send" | "receive")
