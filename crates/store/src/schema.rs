@@ -85,6 +85,7 @@ pub fn verify(conn: &Connection) -> Result<()> {
                     "exchange-amount-time-v1",
                     "exchange-link-hardening-v1",
                     "exchange-recorded-counterpart-v1",
+                    "fee-inclusive-sends-v1",
                 ]
                 .contains(&id.as_str()))
         {

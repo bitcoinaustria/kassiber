@@ -123,6 +123,24 @@ pub(super) fn record(
         )
         .with_hint("Ledger Live's export does not say which asset pays a send's fee (a token's fee is paid in its chain's coin), so Kassiber does not guess it. Record this send yourself with the generic CSV/JSON import."));
     }
+    // Ledger Live's Bitcoin `OUT` amount is the wallet debit: its owned
+    // inputs less change, so the miner fee is already in it, and `Operation
+    // Fees` repeats that fee. The row keeps both, marked fee-inclusive, so the
+    // send's principal is the amount less the fee.
+    // Compared as stored (msat); a value that cannot be stored is left to
+    // the row's own refusal.
+    let stored = |n: &PriceNumber| match n {
+        PriceNumber::Finite(v) => super::msat(v).ok(),
+        PriceNumber::Special(_) => None,
+    };
+    let includes_fee = bitcoin && direction == "outbound" && stored(&fee).is_some_and(|f| f > 0);
+    if includes_fee && stored(&amount).is_some_and(|a| Some(a) < stored(&fee)) {
+        return Err(AppError::new(
+            "validation",
+            format!("{name} sends {} {asset} with a larger fee of {}", repr(&amount), repr(&fee)),
+        )
+        .with_hint("Ledger Live's send amount already includes its fee, so the fee cannot be larger. Check the export; record this send yourself with the generic CSV/JSON import if it is right."));
+    }
     let hash = c.opt(&["Operation Hash"]);
     let synthetic_id = hash.is_none();
     let txid = match hash {
@@ -154,6 +172,8 @@ pub(super) fn record(
             "asset": asset,
             "amount": repr(&amount),
             "fee": repr(&if direction == "outbound" { fee } else { zero() }),
+            "amount_includes_fee": if includes_fee { "true" } else { "" },
+            super::FEE_INCLUSIVE_REPAIR: includes_fee,
             "kind": kind,
             "description": description,
             "counterparty": "Ledger Live",

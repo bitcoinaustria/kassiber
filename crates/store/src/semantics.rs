@@ -259,6 +259,7 @@ pub(crate) fn migrate_with_observer(
     exchange_amount_time(conn, observer)?;
     exchange_link_hardening(conn, observer)?;
     exchange_recorded_counterpart(conn, observer)?;
+    crate::fee_reading::migrate(conn, observer)?;
     crate::stored_errors::migrate(conn, observer)
 }
 

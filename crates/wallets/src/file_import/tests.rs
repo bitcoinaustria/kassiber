@@ -503,6 +503,16 @@ fn csv_dialect_preserves_python_rows() {
 fn python_file_import_vectors() {
     let cases: Json =
         serde_json::from_str(include_str!("../../tests/vectors/python_imports.json")).unwrap();
+    if write_import_vectors(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/vectors/python_imports.json"
+        ),
+        &cases,
+        |_| None,
+    ) {
+        return;
+    }
     assert_import_vectors(&cases);
 }
 #[test]
@@ -2730,6 +2740,16 @@ fn python_ledgerlive_import_vectors() {
         "../../tests/vectors/python_ledgerlive_imports.json"
     ))
     .unwrap();
+    if write_import_vectors(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/vectors/python_ledgerlive_imports.json"
+        ),
+        &cases,
+        |_| None,
+    ) {
+        return;
+    }
     assert_import_vectors(&cases);
 }
 
@@ -6642,6 +6662,7 @@ fn asset_scope_is_validated_and_defaults_to_bitcoin() {
 }
 
 mod binance_history;
+mod fee_inclusive;
 mod reimport;
 mod supplemental_assets;
 mod tax_platform_assets;

@@ -462,6 +462,50 @@ This is display only. Stored rows, pairs and journals are unaffected, and the
 current build reads them correctly again. Use the current build for any book
 with other assets.
 
+## Fee-inclusive Ledger Live and Phoenix sends
+
+Ledger Live's Bitcoin `OUT` rows and Phoenix's payments out now store
+`amount_includes_fee = 1` (the existing column; no schema change), because
+both exports state the wallet debit with the fee in it. Earlier builds
+stored them with `0`, so every such send counted its fee twice, and read any
+non-empty generic `amount_includes_fee` text (`"false"`, `"0"`, `" "`) as
+true. JSON `true`/`false` and `1`/`0` were read correctly.
+
+Opening a book runs the one-time `fee-inclusive-sends-v1` repair
+(`crates/store/src/fee_reading.rs`, via `Book::open_migrating`). This is the
+one approved exception to never rewriting stored rows: it is deterministic,
+proven per row, audited and documented. A row is repaired only when its
+stored raw record proves the old reading:
+
+- a Ledger Live operation record (`Operation Type` `OUT`/`send`/`sent`)
+  whose `Operation Amount` and `Operation Fees` reproduce the stored amount
+  and fee exactly (msat, as the importer rounds), with the fee not above the
+  amount: `amount_includes_fee` becomes 1;
+- a Phoenix payment record whose negative `amount_msat` and non-negative
+  `mining_fee_sat * 1000 + service_fee_msat` reproduce the stored amount and
+  fee: the same;
+- a generic row whose record holds the file's `amount_includes_fee` text: the
+  flag becomes that text read as today's importer reads it.
+
+Amount, fee, id and fingerprint stay as stored. A row an active authored
+custody component anchors keeps its committed evidence, and a row its record
+cannot prove (another record shape, a Ledger Live or Phoenix import run
+without the record, a generic value that is neither true nor false) is not
+changed. Both are held: journal processing quarantines each active one as
+`fee_reading_needs_reimport`, which blocks reports until a re-import of its
+export repairs it, the user reverts the review and re-imports, or excludes
+it. The hold is derived from the rows on every build, so a rebuild alone
+never clears it. The migration records one `schema_migration_audits` row
+with the repaired counts per source and the held count, and invalidates the
+journals of every processed book with a repaired or held row once; a book
+without such rows is untouched and gets no audit row
+(`fee_reading::tests`, `crates/journals/tests/fee_reading_upgrade.rs`). The
+calculation semantics version is not bumped. Older Rust builds refuse a book
+with the audit row (`schema::verify`); the released Python app (v0.22.78)
+opens it and reads the repaired flag as this build does, but would import
+these exports with the old reading again, like every correction since its
+release.
+
 ## Remembered re-import answers
 
 A `--changed-rows skip` answer ([re-importing a newer export](imports.md#re-importing-a-newer-export))

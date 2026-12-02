@@ -2,7 +2,7 @@
 # scripts/fetch-test-data.sh; never edit by hand (see
 # docs/reference/testing.md#generated-test-data). <git blob id> <path>
 branch t3code/test-data
-commit d1acc2dcaa9971fff412a231e9664347f81971a5
+commit 6f4f30c8798281e3c2138e1019b77ac0b02b0f5c
 ab2bfbb90cc8996dcee6933efaf1a0fd9ea88f89 crates/ai/tests/data/vectors.json
 b02df587ab3b14801a923c1049f1ce4062b1188e crates/chain/fixtures/python_btcpay.json
 76906734c1ea7bd4f09690ad90894cfcadf9f333 crates/chain/fixtures/python_cln.json
@@ -332,11 +332,11 @@ d5b0e6c1215a23fd9bc15022175b530d2a99baec crates/wallets/tests/vectors/python_doc
 87ae088e02bed21fe6777ec800c1a1dc496b7ae9 crates/wallets/tests/vectors/python_exchange_imports.json
 80ce70ebc7a41741fe156a933daf273cc56e977b crates/wallets/tests/vectors/python_history_anchors.json
 4a3dada637a73d24757fb05edd9dd646afee4304 crates/wallets/tests/vectors/python_import_identity.json
-98edac9ad05af7dc124cf747860521719e4408f6 crates/wallets/tests/vectors/python_imports.json
+fcc106c9c0dd81659b9b142685d88e32f8af1e97 crates/wallets/tests/vectors/python_imports.json
 f5bbbd939bba2b0492b89567c10b4034b74e353d crates/wallets/tests/vectors/python_insert.json
 5c41772926aba431b21fc7d6b75a63c56c0d7a6f crates/wallets/tests/vectors/python_inventory.json
 e35dec40a7d34bd00ed0eb105071ada3dcbdd784 crates/wallets/tests/vectors/python_ledger_imports.json
-974295db197a6d899f1cc7de7f7d39afa4630833 crates/wallets/tests/vectors/python_ledgerlive_imports.json
+0c1b40d288161243f49ad31956a781d21a21a3d9 crates/wallets/tests/vectors/python_ledgerlive_imports.json
 8a7c27be95e3774a43d52f75369d94397eb0e3ae crates/wallets/tests/vectors/python_observer_persistence.json
 efa165aa94a0b0143425969421b2964cde7a8ab1 crates/wallets/tests/vectors/python_observer_state.json
 3620391d5777e53801cc6aad794e8b0189a2e94e crates/wallets/tests/vectors/python_physical.json
