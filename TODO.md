@@ -2347,6 +2347,27 @@ See [tax countries](docs/reference/tax-countries.md) and
   consent-gated binding operation joins the assistant's plans. The desktop
   wallet settings have no binding field yet (en+de when added).
 
+- [ ] Follow-ups to [exchange Lightning payments](docs/reference/custody-resolution.md#exchange-lightning-payments)
+  (payment-hash links, 2026-12-01): describe `exchange_lightning_hash` and
+  `exchange_lightning_hash_ambiguous` in the AI reference with a reviewed
+  re-record of the sessions that pin it; Phoenix outgoing payments link only
+  once its importer stores the net amount (#894; add a real-format Phoenix
+  send integration test, one transfer plus one payer fee, once both are
+  stacked); a hash a generic file import of an earlier build filled onto
+  an adapter's row, or a `btcpay`-labelled row a pre-batch file import wrote
+  into a BTCPay-synced wallet, still reads as the adapter's (no stored
+  provenance says otherwise; R2-SPEC-01/R2-SPEC-02 residue); a BTCPay
+  CSV/JSON-imported row the sync later fills reads as self-reported
+  (R2-BUG-01, fails closed); Kraken and Binance importers write no payment
+  hash (their Lightning rows carry only `normalized_network`), and 21bitcoin
+  none either; rows imported
+  before import batches were recorded read as self-reported; share one
+  constructor for the ambiguity and dependency hold payloads of the
+  amount-and-time and payment-hash rules (PR #888 R1-STD-05); the
+  `exchange-lightning-hash-v1` selection compares `lower(trim(...))` hashes,
+  which the raw `payment_hash` index cannot serve, and a book it does not
+  select runs it again on every open (R1-BUG-01).
+
 - [ ] Follow-ups to the [transfer markers](docs/reference/imports.md#transfer-markers)
   (2026-12-01): pass Bitvavo's CSV `Address` and Bitfinex's `DESCRIPTION`
   through as `_kassiber_address` (both are preserved but unmarked); confirm

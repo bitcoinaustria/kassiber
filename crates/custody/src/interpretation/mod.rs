@@ -9,6 +9,7 @@ mod consolidation;
 mod counterpart;
 pub mod destination;
 mod exchange;
+mod exchange_lightning;
 mod fanout;
 mod fifo;
 mod holds;

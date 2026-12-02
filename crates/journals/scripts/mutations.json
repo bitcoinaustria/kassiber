@@ -5332,8 +5332,8 @@
   {
     "id": "exchange-amount-time-taken",
     "file": "crates/custody/src/interpretation/safety.rs",
-    "find": "let mut taken: Ids = auto.iter().flat_map(holds::anchors).collect();",
-    "replace": "let mut taken = Ids::new();",
+    "find": "            taken.extend(auto.iter().flat_map(holds::anchors));\n",
+    "replace": "",
     "expect_failing": [
       "a_receipt_an_exact_txid_move_links_is_not_reused"
     ],
@@ -5558,6 +5558,156 @@
       "unique_amount_time_deposit_books_a_transfer"
     ],
     "rule": "The time search reaches sends before a deposit."
+  },
+  {
+    "id": "exchange-lightning-link",
+    "file": "crates/custody/src/interpretation/safety.rs",
+    "find": "                exchange_lightning::link(context, snapshot, &native::dismissed(snapshot)?, &taken)?;",
+    "replace": "                exchange_lightning::Linked::default();",
+    "expect_failing": [
+      "strike_lightning_withdrawal_to_phoenix_books_a_transfer"
+    ],
+    "rule": "A platform Lightning payout and the owner's Lightning receipt naming one payment hash are linked."
+  },
+  {
+    "id": "exchange-lightning-revalidate",
+    "file": "crates/custody/src/interpretation/pairs.rs",
+    "find": "            && exchange_lightning::exact(pair, source, target, imports);\n",
+    "replace": "            && false;\n",
+    "expect_failing": [
+      "strike_lightning_withdrawal_to_phoenix_books_a_transfer"
+    ],
+    "rule": "The pair compiler books an exchange Lightning link only after rechecking it."
+  },
+  {
+    "id": "exchange-lightning-cross-rail",
+    "file": "crates/custody/src/interpretation/pairs.rs",
+    "find": "            && !exact_transition\n            && !exact_lightning\n",
+    "replace": "            && !exact_transition\n",
+    "expect_failing": [
+      "strike_lightning_withdrawal_to_phoenix_books_a_transfer"
+    ],
+    "rule": "A platform row and a Lightning wallet row are one payment across the rail label."
+  },
+  {
+    "id": "exchange-lightning-principal",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "        && principal(platform) == principal(wallet)\n",
+    "replace": "\n",
+    "expect_failing": [
+      "inexact_or_self_reported_hashes_stay_a_disposal"
+    ],
+    "rule": "An exchange Lightning link needs exactly equal principals."
+  },
+  {
+    "id": "exchange-lightning-direction",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "        && platform[\"direction\"] != wallet[\"direction\"]\n",
+    "replace": "\n",
+    "expect_failing": [
+      "inexact_or_self_reported_hashes_stay_a_disposal"
+    ],
+    "rule": "An exchange Lightning link needs opposite directions."
+  },
+  {
+    "id": "exchange-lightning-deposit-fee",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "        && (withdrawal || platform[\"fee_msat\"].as_i64() == Some(0))\n",
+    "replace": "\n",
+    "expect_failing": [
+      "inexact_or_self_reported_hashes_stay_a_disposal"
+    ],
+    "rule": "A platform deposit row with a fee of its own never links by payment hash."
+  },
+  {
+    "id": "exchange-lightning-self-reported",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "                if (*a, *b) != (Origin::SelfReported, Origin::SelfReported)\n",
+    "replace": "                if true\n",
+    "expect_failing": [
+      "inexact_or_self_reported_hashes_stay_a_disposal"
+    ],
+    "rule": "Two hashes generic imports report for themselves never link."
+  },
+  {
+    "id": "exchange-lightning-decided",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "        && !amount_time::decided(row)\n",
+    "replace": "\n",
+    "expect_failing": [
+      "inexact_or_self_reported_hashes_stay_a_disposal"
+    ],
+    "rule": "A row the owner classified never links by payment hash."
+  },
+  {
+    "id": "exchange-lightning-wallet-adapters",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "        \"btcpay\" | \"btcpay_bark\" => only(&[BTCPAY_SYNC]),\n",
+    "replace": "        \"btcpay\" | \"btcpay_bark\" => true,\n",
+    "expect_failing": [
+      "inexact_or_self_reported_hashes_stay_a_disposal"
+    ],
+    "rule": "A btcpay or btcpay_bark hash counts as the BTCPay sync's only from a synced row no file import created."
+  },
+  {
+    "id": "exchange-lightning-unique-hash",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": " if members.len() == 2 => {",
+    "replace": " if true => {",
+    "expect_failing": [
+      "a_hash_naming_a_third_row_holds_the_pair"
+    ],
+    "rule": "A hash naming a third row holds the pair instead of linking it."
+  },
+  {
+    "id": "exchange-lightning-ambiguous-hold",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "                        AMBIGUOUS_HASH,\n",
+    "replace": "                        DEPENDENT,\n",
+    "expect_failing": [
+      "two_owned_receipts_of_one_hash_hold_the_withdrawal"
+    ],
+    "rule": "A payout whose hash several owned rows name is held as ambiguous."
+  },
+  {
+    "id": "native-before-amount-time",
+    "file": "crates/custody/src/interpretation/safety.rs",
+    "find": "            taken.extend(native_ids.iter().cloned());\n",
+    "replace": "",
+    "expect_failing": [
+      "a_native_htlc_claim_outranks_an_amount_time_match"
+    ],
+    "rule": "Native HTLC proofs reserve their rows before amount-and-time links."
+  },
+  {
+    "id": "exchange-lightning-upgrade",
+    "file": "crates/store/src/compat_ordered.rs",
+    "find": "    crate::semantics::exchange_lightning_hash(conn, observer)?;\n",
+    "replace": "",
+    "expect_failing": [
+      "upgrade_invalidates_a_processed_book_with_a_shared_hash_until_rebuilt"
+    ],
+    "rule": "Opening a processed book whose platform row shares a payment hash with another wallet invalidates it once."
+  },
+  {
+    "id": "exchange-lightning-importer-authority",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "        \"importer\" => only(&IMPORTER_FORMATS),\n",
+    "replace": "        \"importer\" => true,\n",
+    "expect_failing": [
+      "inexact_or_self_reported_hashes_stay_a_disposal"
+    ],
+    "rule": "An importer hash counts as an adapter's only from that importer's own file format; a row stored with the label from a generic import (an earlier build) stays self-reported."
+  },
+  {
+    "id": "exchange-lightning-own-hash-sources",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "    own_hash_sources(request.format, &mut records);\n",
+    "replace": "",
+    "expect_failing": [
+      "a_hash_a_generic_file_fills_onto_an_adapter_row_stays_self_reported"
+    ],
+    "rule": "A generic file's adapter hash label is stored as its own report, so filling it onto an adapter's row never lends it authority."
   },
   {
     "id": "exchange-amount-time-replaced-alone",
@@ -5907,8 +6057,8 @@
   {
     "id": "exchange-recorded-compiled",
     "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "            && !exact_amount_time\n            && !exact_counterpart\n",
-    "replace": "            && !exact_amount_time\n",
+    "find": "            && !exact_lightning\n            && !exact_counterpart\n",
+    "replace": "            && !exact_lightning\n",
     "expect_failing": [
       "a_file_receipt_naming_its_txid_is_the_withdrawal_s_counterpart"
     ],

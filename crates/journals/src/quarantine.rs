@@ -137,6 +137,9 @@ fn reason(reason: &str) -> Info {
         // A platform row without a txid that several owned rows match by
         // amount and time; pairing (or dismissing) the right one resolves it.
         "exchange_transfer_ambiguous" => info("needs_decision", &["pair_transfer"]),
+        // A platform row whose payment hash more than one other row names;
+        // pairing (or dismissing) the right one resolves it.
+        "exchange_lightning_hash_ambiguous" => info("needs_decision", &["pair_transfer"]),
         // A Coinbase movement an earlier build stored unsettled or with its
         // network fee inside the amount: a re-sync corrects it, or the
         // owner excludes it.

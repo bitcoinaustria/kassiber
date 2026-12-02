@@ -86,6 +86,14 @@ pub struct StageSnapshot {
     /// holds synced Bark sends outside file import batches.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bark_sync_provenance: Option<Vec<Record>>,
+    /// Where active rows naming a payment hash came from
+    /// (`{"transaction_id", "source"}`): one record per file import format
+    /// that created the row, or `btcpay_sync` for a BTCPay-synced wallet's
+    /// row no file import created; present only while there is one. A
+    /// hashed row without a record has no provable writer, and custody
+    /// reads its hash as self-reported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub payment_hash_provenance: Option<Vec<Record>>,
     pub gap_reviews: Vec<Record>,
     pub pair_dismissals: Vec<Record>,
     pub gap_worklist: GapWorklist,
@@ -120,6 +128,7 @@ impl StageSnapshot {
             .chain(self.reset_hold_quarantines.iter_mut())
             .chain(self.provider_hold_quarantines.iter_mut())
             .chain(self.bark_sync_provenance.iter_mut())
+            .chain(self.payment_hash_provenance.iter_mut())
         {
             rows.iter_mut().for_each(Record::escape_wire_tags);
         }

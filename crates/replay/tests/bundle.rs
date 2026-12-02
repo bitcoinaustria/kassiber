@@ -888,6 +888,47 @@ fn projected_ids_keep_the_original_order() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// A Bitstamp Lightning withdrawal whose hash a generic file reported, and
+/// the BTCPay-synced payment naming the same hash: the link survives
+/// pseudonymization, so the projected book books the same transfer.
+const LIGHTNING_PAIR: &str = "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES
+    ('w-x','w','p','Exchange','bitstamp','{}','2020'),
+    ('w-pay','w','p','Shop','custom','{\"sync_source\": \"btcpay\"}','2020');
+INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,fingerprint,occurred_at,confirmed_at,direction,asset,amount,fee,amount_includes_fee,fiat_currency,fiat_rate,fiat_value,fiat_price_source,fiat_rate_exact,fiat_value_exact,kind,raw_json,payment_hash,payment_hash_source,created_at) VALUES
+    ('x-buy','w','p','w-x','bitstamp:buy','fp-x-buy','2024-03-01T10:00:00Z','2024-03-01T10:00:00Z','inbound','BTC',1000000000,0,0,'EUR',50000,500,'manual','50000','500','buy','{}',NULL,NULL,'2020'),
+    ('x-out','w','p','w-x','bitstamp:out','fp-x-out','2024-03-02T10:00:00Z','2024-03-02T10:00:00Z','outbound','BTC',500000000,0,0,'EUR',50000,250,'manual','50000','250','withdrawal','{}','ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12','generic_ledger','2020'),
+    ('pay-in','w','p','w-pay','btcpay:shop:pay','fp-pay-in','2024-03-02T10:00:01Z','2024-03-02T10:00:01Z','inbound','BTC',500000000,0,0,'EUR',50000,250,'manual','50000','250','deposit','{}','ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12','btcpay','2020');
+INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,imported_at) VALUES('b-x','w','p','w-x','generic_ledger','2020');
+INSERT INTO import_batch_transactions(batch_id,transaction_id) VALUES('b-x','x-buy'),('b-x','x-out');";
+
+#[test]
+fn a_payment_hash_link_reproduces_in_the_bundle() {
+    let (root, book) = book("plain-blocked-processed", LIGHTNING_PAIR);
+    let conn = book.connection();
+    let links: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM journal_custody_decisions WHERE reason = 'exchange_lightning_hash' AND source_transaction_id = 'x-out' AND target_transaction_id = 'pay-in'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(links, 1);
+    let exported = export(conn);
+    let manifest = &exported.manifest;
+    assert_eq!(
+        manifest["pseudonymization"]["faithful"], true,
+        "{manifest:#}"
+    );
+    assert_eq!(
+        manifest["local_check"]["status"], "identical",
+        "{manifest:#}"
+    );
+    let report = kassiber_replay::verify(&exported.sealed, PASSPHRASE, 3).unwrap();
+    assert_eq!(report["status"], "identical", "{report:#}");
+    drop(book);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// One row in the frozen books' column layout, priced at 50,000 EUR/BTC.
 #[allow(clippy::too_many_arguments)]
 fn coinbase_row(

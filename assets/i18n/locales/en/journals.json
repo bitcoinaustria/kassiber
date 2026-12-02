@@ -511,6 +511,11 @@
         "why": "The Bisq import held trade {{trade}}: {{holdReason}}. Kassiber does not book the transactions Bisq names for it, so a security deposit cannot count as a disposal.",
         "provide": "Record what the trade actually moved: review this transaction with a custody component or link, or exclude it if it is not yours."
       },
+      "exchangeLightningHashAmbiguous": {
+        "title": "Several rows share this exchange payment's hash",
+        "why": "The exchange's Lightning payment names a payment hash that more than one other row in your book also names. One payment links exactly two rows, so Kassiber does not guess which one it was; tax reports wait until you choose.",
+        "provide": "Link it to the right transaction in the matching tools. If a row is a duplicate import, exclude it; if none of them is it, dismiss the suggestions."
+      },
       "feeReadingReimport": {
         "title": "This send's fee may be counted twice",
         "why": "An earlier version of Kassiber stored this send's amount with its fee added on top, and the upgrade could not prove the correct reading from the stored export row. Reports stay blocked until it is corrected.",
