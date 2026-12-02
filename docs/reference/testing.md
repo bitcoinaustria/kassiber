@@ -72,6 +72,11 @@ builder's refusal. The cases are named shapes, one LD-5 case per such shape,
 and seeded generic and Austrian books, some with non-default holding periods
 or Austrian methods.
 
+For wallet-local Austrian disposal regimes, the historical projection outcome
+(`expected`) records the pre-change renderer. The current engine contract
+is `response`, which the ledger replay test can rewrite with
+`KASSIBER_GOLDEN_WRITE=1` outside CI.
+
 The generator certified every case before writing it, at the last commit
 with the Python reference (`archive/python-backend`). `ledger_fixtures.rs`
 checks that every stored request deserializes into the typed request and

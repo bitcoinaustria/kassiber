@@ -117,29 +117,45 @@ enum GroupState {
 /// exchange and holder, and the holder is the book's). A missing label is
 /// an account too, as Python's `None` key is.
 #[derive(Clone, Debug, Default)]
-struct Accounts<'n>(HashMap<Option<&'n str>, Decimal>);
+struct Accounts<'n> {
+    wallets: HashMap<Option<&'n str>, Decimal>,
+    // Only booked acquisitions fund the Austrian moving-average pools.
+    regimes: Option<[Decimal; 2]>,
+}
 
 impl<'n> Accounts<'n> {
+    fn pool(&self, regime: Option<Regime>) -> Option<&Decimal> {
+        self.regimes.as_ref()?.get(super::regimes::slot(regime?))
+    }
+
+    fn debit_pool(&mut self, regime: Option<Regime>, quantity: &Decimal) -> EngineResult<()> {
+        if let (Some(pools), Some(regime)) = (&mut self.regimes, regime) {
+            let balance = &mut pools[super::regimes::slot(regime)];
+            *balance = num::sub(balance, quantity)?;
+        }
+        Ok(())
+    }
+
     /// The account's amount; `Decimal("0")` until something moved.
     fn get(&self, label: Option<&'n str>) -> Decimal {
-        self.0.get(&label).cloned().unwrap_or_else(num::zero)
+        self.wallets.get(&label).cloned().unwrap_or_else(num::zero)
     }
 
     fn add(&mut self, label: Option<&'n str>, amount: &Decimal) -> EngineResult<()> {
         let total = num::add(&self.get(label), amount)?;
-        self.0.insert(label, total);
+        self.wallets.insert(label, total);
         Ok(())
     }
 
     fn sub(&mut self, label: Option<&'n str>, amount: &Decimal) -> EngineResult<()> {
         let total = num::sub(&self.get(label), amount)?;
-        self.0.insert(label, total);
+        self.wallets.insert(label, total);
         Ok(())
     }
 }
 
 /// A float the adapter wrote into a detail, tagged for the reader.
-fn float(value: &Decimal) -> Value {
+pub(super) fn float(value: &Decimal) -> Value {
     json!({ "float": value.to_canonical() })
 }
 
@@ -274,6 +290,43 @@ fn is_listed_kind(kind: &str) -> bool {
     INBOUND_KIND_TYPES.iter().any(|(name, _)| *name == kind)
 }
 
+impl Event {
+    fn split_disposal(&self, row: &Row) -> EngineResult<Option<[Event; 2]>> {
+        let Some((first, remainder_regime)) = self.disposal_split else {
+            return Ok(None);
+        };
+        let gross = u128::from(row.amount_msat) + u128::from(row.fee_msat);
+        // Floor the first fee to whole msat. Its principal is the rest of
+        // that wallet slice; the second slice receives both remainders.
+        let total_fee = u128::from(row.fee_msat);
+        let fee = if first <= u128::from(u64::MAX) {
+            first * total_fee / gross
+        } else {
+            total_fee - ((gross - first) * total_fee).div_ceil(gross)
+        };
+        let mut first_event = self.clone();
+        let mut rest = self.clone();
+        first_event.amount = super::normalize::btc(first - fee)?;
+        first_event.fee = super::normalize::btc(fee)?;
+        rest.amount = num::sub(&self.amount, &first_event.amount)?;
+        rest.fee = num::sub(&self.fee, &first_event.fee)?;
+        rest.at_regime = Some(remainder_regime);
+        rest.at_regime_basis = None;
+        if let Fiat::Finite(total) = &self.fiat_value {
+            if self.amount.is_positive() {
+                let value = if rest.amount.is_zero() {
+                    total.clone()
+                } else {
+                    num::div(&num::mul(total, &first_event.amount)?, &self.amount)?
+                };
+                rest.fiat_value = Fiat::Finite(num::sub(total, &value)?);
+                first_event.fiat_value = Fiat::Finite(value);
+            }
+        }
+        Ok(Some([first_event, rest]))
+    }
+}
+
 struct Walker<'w, 'a> {
     rows: &'a [Row],
     pairs: &'a [IntraPair],
@@ -330,7 +383,12 @@ impl<'w, 'a> Walker<'w, 'a> {
             },
             holder: book.request.holder.as_deref(),
             config,
-            accounts: Accounts::default(),
+            accounts: Accounts {
+                regimes: (austrian
+                    && book.request.policy.method == Some(super::request::Method::MovingAverageAt))
+                .then(|| [num::zero(), num::zero()]),
+                ..Accounts::default()
+            },
             priced: num::zero(),
             first_drop_at: lot_contamination(book.rows, normalized, austrian, book.country.gifts()),
             row_index: 1,
@@ -478,6 +536,20 @@ impl<'w, 'a> Walker<'w, 'a> {
                 ]),
             ));
         }
+        if let Some(available) = accounts
+            .pool(transfer.at_regime)
+            .filter(|v| **v < transfer.fee)
+        {
+            return Some((
+                QuarantineReason::InsufficientLots,
+                detail([
+                    ("from_wallet", label_value(from)),
+                    ("asset", Value::from(self.asset)),
+                    ("required", float(&transfer.fee)),
+                    ("available", float(available)),
+                ]),
+            ));
+        }
         None
     }
 
@@ -525,6 +597,7 @@ impl<'w, 'a> Walker<'w, 'a> {
                     }
                     accounts.sub(candidate.from_wallet_label.as_deref(), &candidate.sent)?;
                     accounts.add(candidate.to_wallet_label.as_deref(), &candidate.received)?;
+                    accounts.debit_pool(candidate.at_regime, &candidate.fee)?;
                     priced = num::sub(&priced, &candidate.fee)?;
                 }
                 states.insert(group_id, GroupState::Approved);
@@ -638,6 +711,8 @@ impl<'w, 'a> Walker<'w, 'a> {
         );
         self.accounts.sub(from, &transfer.sent)?;
         self.accounts.add(to, &transfer.received)?;
+        self.accounts
+            .debit_pool(transfer.at_regime, &transfer.fee)?;
         self.priced = num::sub(&self.priced, &transfer.fee)?;
         let in_row = &rows[transfer.inbound];
         let sent_msat = u128::from(out_row.amount_msat) + u128::from(out_row.fee_msat);
@@ -746,6 +821,10 @@ impl<'w, 'a> Walker<'w, 'a> {
             return Ok(());
         }
         self.accounts.add(wallet, &event.amount)?;
+        if let (Some(pools), Some(regime)) = (&mut self.accounts.regimes, event.at_regime) {
+            let balance = &mut pools[super::regimes::slot(regime)];
+            *balance = num::add(balance, &event.amount)?;
+        }
         let (spot, spot_infinite) = argument(&event.spot_price)?;
         let (value, value_infinite) = argument(&event.fiat_value)?;
         let mut input = entry_input(EntryKind::In, self.row_index, &row.id, self.asset, row);
@@ -810,7 +889,7 @@ impl<'w, 'a> Walker<'w, 'a> {
             self.quarantine(event.row, QuarantineReason::InsufficientLots, fields);
             return Ok(());
         }
-        if self.priced < needed && !marked {
+        if self.priced < needed {
             let fields = detail([
                 ("wallet", label_value(wallet)),
                 ("asset", Value::from(self.asset)),
@@ -836,6 +915,61 @@ impl<'w, 'a> Walker<'w, 'a> {
                 return Ok(());
             }
         }
+        if let Some(available) = event
+            .unfunded
+            .filter(|_| !marked || row.regime_override.is_some() || event.at_regime_basis.is_some())
+        {
+            self.quarantine(
+                event.row,
+                QuarantineReason::InsufficientLots,
+                detail([
+                    ("wallet", label_value(wallet)),
+                    ("asset", Value::from(self.asset)),
+                    ("required", float(&needed)),
+                    ("available", float(&super::normalize::btc(available)?)),
+                ]),
+            );
+            return Ok(());
+        }
+        let split = event.split_disposal(row)?;
+        let slices = split
+            .as_ref()
+            .map_or(std::slice::from_ref(event), |pair| pair.as_slice());
+        // Check both slices before changing either booked pool. The tracker
+        // also saw rows that pricing or earlier walk gates may have held.
+        for slice in slices {
+            if let Some(balance) = self.accounts.pool(slice.at_regime) {
+                let quantity = num::add(&slice.amount, &slice.fee)?;
+                if balance < &quantity {
+                    self.quarantine(
+                        event.row,
+                        QuarantineReason::InsufficientLots,
+                        detail([
+                            ("wallet", label_value(wallet)),
+                            ("asset", Value::from(self.asset)),
+                            ("required", float(&quantity)),
+                            ("available", float(balance)),
+                        ]),
+                    );
+                    return Ok(());
+                }
+            }
+        }
+        for slice in slices {
+            self.build_disposal(slice, given)?;
+            if self.accounts.regimes.is_some() {
+                self.accounts
+                    .debit_pool(slice.at_regime, &num::add(&slice.amount, &slice.fee)?)?;
+            }
+        }
+        self.accounts.sub(wallet, &needed)?;
+        self.priced = num::sub(&self.priced, &needed)?;
+        Ok(())
+    }
+
+    fn build_disposal(&mut self, event: &Event, given: bool) -> EngineResult<()> {
+        let row = &self.rows[event.row];
+        let kind = row.kind.as_str();
         // The constructor's arguments, evaluated in Python's order: only
         // `fee * spot_price` can fail before the constructor runs.
         let sell = event.amount.is_positive();
@@ -909,8 +1043,6 @@ impl<'w, 'a> Walker<'w, 'a> {
             event.row,
             spot_infinite || fee_infinite || value_infinite,
         )?;
-        self.accounts.sub(wallet, &needed)?;
-        self.priced = num::sub(&self.priced, &needed)?;
         self.row_index += 1;
         Ok(())
     }
@@ -1858,7 +1990,11 @@ mod tests {
             normalized.events[0].at_swap_link = Some(String::from("swap-1"));
         })
         .unwrap();
-        assert!(walked.quarantines.is_empty());
+        assert_eq!(walked.quarantines.len(), 1);
+        assert_eq!(
+            walked.quarantines[0].reason,
+            QuarantineReason::MissingCostBasis
+        );
         assert!(walked.entries.is_none());
     }
 
@@ -1917,14 +2053,10 @@ mod tests {
             ),
             (0, 50_001_000_000, 0, 50_000_000_000)
         );
-        // An override replaces the tracker's regime; the flows stay.
+        // A reviewed Alt fee cannot consume the source wallet's Neu.
         let mut overridden = request.clone();
         overridden.rows[1].regime_override = Some(Regime::Alt);
-        let audit = &walk_book(&overridden).unwrap().audit[0];
-        assert_eq!(
-            audit.description,
-            "at_regime=alt at_alt_out=0 at_alt_in=0 at_pool=default Transfer Cold -> Hot"
-        );
+        assert!(walk_book(&overridden).unwrap().audit.is_empty());
     }
 
     #[test]

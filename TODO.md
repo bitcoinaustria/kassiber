@@ -1812,18 +1812,8 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
   write each country's vectors (`tax-country-<code>-vectors.json`), and add
   country layers (AU discount, IN VDA rules, ZA exclusion and inclusion
   rate) where the review asks for them.
-- [ ] Stop an Austrian Neu shortfall from aborting the whole report. The
-  engine's regime tracker (`tax-engine/core/src/ledger/regimes.rs`) tags a
-  sale Neu whenever the wallet holds any Neu, even when the sale needs more,
-  and the engine has no Alt fallback for explicit regimes (for example 1 BTC
-  Alt plus 0.1 BTC Neu, then a 0.5 BTC sale). Decide between splitting the
-  disposal across regimes and capping the Neu tag with the Wahlrecht ordering
-  entry above; done when that book processes with test-pinned results and a
-  stale migration. Pricing can release such a disposal, so pricing an unpriced
-  row can turn a processed book into this abort (goldens
-  `at-pricing-releases-a-neu-shortfall-*`, an explicit exclusion in
-  `tax-engine/core/tests/ledger_properties.rs`); the fix must remove that
-  exclusion too.
+- [x] Split inferred mixed Austrian disposals at the wallet's Neu balance
+  and quarantine unfunded designations. See [the engine contract](docs/reference/tax-engine.md).
 - [ ] Decide the Austrian treatment of a Neu swap's fee basis. The pool drops by
   amount plus fee, but only the amount's basis is carried, so the fee's share
   is neither realized nor carried. Needs legal review before any change. Done
@@ -1876,14 +1866,9 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
   differences, the rail property's exclusion for unsettled carries in
   `tax-engine/core/tests/ledger_properties.rs` is gone, and a stale migration
   marks the books it changes.
-- [ ] Choose Austrian swap links on the final pass. The engine selects links
-  on the first prepare pass and does not check them again on the second
-  (`tax-engine/core/src/ledger/swaplinks.rs`), as the phase-3 adapter did. A
-  chained swap whose first hop is blocked and a link whose out leg the second
-  pass makes Alt both leave an `at_swap_link=` marker unpaired, and the whole
-  report aborts with `RP2 cross-asset input validation failed: Unpaired ...`
-  (goldens `at-chained-swap-unpaired-abort`, `at-swap-link-turns-alt-abort`).
-  A linked swap-out also skips the balance gates, so it can overdraw an
+- [ ] Quarantine remaining unpaired Austrian swap links, overdraws and cycles. Linked pairs are
+  rechecked after blocked legs leave the book. A linked swap-out still
+  skips its wallet balance gate, so it can overdraw an
   account the first pass funded from a row the second pass leaves out: within
   the lot engine's tolerance a later sale or move of that asset is
   quarantined as `missing_cost_basis` (goldens `at-pass-b-overdraw-*`), and

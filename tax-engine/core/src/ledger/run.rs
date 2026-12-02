@@ -400,13 +400,7 @@ fn final_pass(
             (stages, None)
         }
     };
-    let first_pass = stages.iter().filter_map(|stages| {
-        stages
-            .walked
-            .as_ref()
-            .map(|walked| (&stages.normalized, walked))
-    });
-    let selection = match swaplinks::select(book, first_pass) {
+    let mut selection = match swaplinks::select(book, &stages, |_| true) {
         Ok(selection) => selection,
         Err(error) => {
             return FinalPass {
@@ -431,16 +425,37 @@ fn final_pass(
     // A blocked id no row has (a direct payout's `<pair>:out` without that
     // row) leaves nothing out.
     excluded.extend(book.rows_of(&selection.blocked));
-    let pass = Pass {
-        excluded,
-        links: selection.links.iter().cloned().collect(),
-    };
-    let (stages, error) = prepare_assets(book, config, &pass);
-    FinalPass {
-        stages,
-        selection: Some(selection),
-        error,
-        outputs,
+    loop {
+        let pass = Pass {
+            excluded: excluded.clone(),
+            links: selection.links.iter().cloned().collect(),
+        };
+        let (stages, mut error) = prepare_assets(book, config, &pass);
+        // Removing a blocked acquisition may leave another linked pair
+        // short. Withhold each newly blocked pair in full, including a
+        // direct payout's settlement row, then recompute availability.
+        if error.is_none() && !pass.links.is_empty() {
+            match swaplinks::select(book, &stages, |out| pass.links.contains_key(&out)) {
+                Ok(next)
+                    if !next.blocked.is_empty() || next.links.len() < selection.links.len() =>
+                {
+                    let blocked = book.rows_of(&next.blocked);
+                    selection.links = next.links;
+                    excluded.extend(blocked);
+                    selection.blocked.extend(next.blocked);
+                    selection.quarantines.extend(next.quarantines);
+                    continue;
+                }
+                Ok(_) => {}
+                Err(failure) => error = Some(failure),
+            }
+        }
+        return FinalPass {
+            stages,
+            selection: Some(selection),
+            error,
+            outputs,
+        };
     }
 }
 

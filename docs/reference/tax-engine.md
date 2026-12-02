@@ -429,11 +429,9 @@ failures are consumed in that order:
    Neu is linked, and an Alt one books as a sale and a purchase.
 4. **Second prepare pass**, when the selection linked or blocked a pair. It
    leaves the blocked rows out and gives the linked rows' events their link,
-   and its stages replace the first pass's. It does not check a link again, so
-   a chained swap whose first hop is blocked, or a link whose out leg the
-   second pass makes Alt, leaves a marker unpaired and the swap check aborts
-   the report, as the adapter's did (TODO "Choose Austrian swap links on the
-   final pass").
+   and its stages replace the first pass's. It rechecks the linked pairs until no further
+   link is removed. An unfunded pair is withheld together. A newly Alt out
+   leg books as a disposal and the incoming leg as an acquisition.
 5. **Lot engine**, over each asset with an inbound entry: the country's
    swap-pair checks, the accounting-method gate, then the multi-asset hook
    (the Austrian swap runner, when the entries' notes pair `at_swap_link=`
@@ -926,17 +924,24 @@ per asset and per move; every book succeeds and each wallet's journal
 replays to its holding without going below zero; and pricing an unpriced
 inbound row (a purchase, income, or a move's in leg) quarantines no new
 row, except the shortfall a released earlier sale causes, which the oracle
-shares (TODO "Keep pricing from adding quarantines"). An Austrian book may
-instead end in the Neu shortfall abort, rarely, and pricing may release
-one, as on the oracle (TODO "Stop an Austrian Neu shortfall from aborting
-the whole report"); its entries start with their regime, its moves' regime
+shares (TODO "Keep pricing from adding quarantines").
+
+An inferred Austrian disposal uses the disposing wallet's Neu balance
+first and its Alt balance for the remainder. Both entries keep the source row
+and transaction anchor. The first fee share rounds down to whole msat in
+proportion to the gross slice. Fiat proceeds follow the principal shares,
+with the remainder on the second slice. An unfunded explicit designation
+quarantines for insufficient lots. A carrying-value swap requiring both regimes
+quarantines both legs for review. Removing a blocked acquisition can also
+leave a dependent swap without enough inventory to carry.
+
+Each Austrian entry starts with its regime, its moves' regime
 flows conserve and match their legs' descriptions, and its categories
 follow the reviewed overrides. Austrian swap books add cross-asset swaps
-between BTC, LBTC, and USDT. Besides the Neu shortfall they may end in the
-other failures the oracle shares (a Neu swap under a lot method, an
-unpaired link after the second pass, and rarely cyclic swaps or an account
-a linked swap-out overdrew beyond the lot engine's tolerance; TODO "Choose
-Austrian swap links on the final pass"); otherwise a blocked pair books
+between BTC, LBTC, and USDT. They may end in the
+remaining failures for a Neu swap under a lot method, a cyclic swap or a
+linked swap-out overdrawing an account beyond the lot engine's tolerance;
+otherwise a blocked pair books
 neither leg, both booked legs of a linked pair carry its link, a Neu swap's
 acquired lot takes what was swapped (its fee aside) at the source pool's
 average, each wallet ends at its holding (below zero only where a linked

@@ -55,7 +55,7 @@ country-level `compute_tax_for_assets` hook.
 | `at_regime` | `"alt" | "neu" | None` | Inbound rows: direct from the 2021-03-01 Europe/Vienna acquisition cutoff. Outbound rows: same cutoff by default, but post-cutoff disposals fall back to `alt` when only Alt inventory remains available in the disposing wallet. Same-asset internal transfers move regime availability between wallets before later disposals are classified. A reviewed `alt` or `neu` `at_regime_override` on the row takes precedence. |
 | `cost_basis_pool_id` | `str | None` | Country-neutral opaque event pool id. Every currently enabled country policy allows only `global`; the ledger layer writes that id as `at_pool=default` for Austrian rows and emits no Austrian marker for generic profiles. |
 | `from_cost_basis_pool_id` / `to_cost_basis_pool_id` | `str | None` | Country-neutral source and destination facts on an internal transfer. Austrian transfers must currently resolve to the same global pool. The engine has no reviewed two-ended Austrian transfer marker contract, so differing ids fail closed instead of being approximated. |
-| `at_regime_basis` | `"wahlrecht" | None` | Audit-trail provenance of an outbound row's `at_regime`, serialized into notes as `at_regime_basis=wahlrecht` but **not read by the Austrian rules**. `wahlrecht` means the disposing wallet held both Alt and Neu inventory, so Neu-first was Kassiber exercising the taxpayer's KryptowährungsVO designation right on their behalf — the statutory presumption absent a designation is earliest-acquired-first. `None` means the regime was forced by the wallet's holdings (pure Alt / pure Neu) or set by an explicit `at_regime_override`. A configurable ordering (earliest-first as the legal default) is a tracked follow-up. |
+| `at_regime_basis` | `"wahlrecht" | None` | Audit-trail provenance of an outbound row's `at_regime`, serialized into notes as `at_regime_basis=wahlrecht` but **not read by the Austrian rules**. `wahlrecht` means the disposing wallet held both Alt and Neu inventory, so Neu-first was Kassiber exercising the taxpayer's KryptowährungsVO designation right on their behalf — the statutory presumption absent a designation is earliest-acquired-first. `None` means the regime was forced by the wallet's holdings (pure Alt / pure Neu) or set by an explicit `at_regime_override`. When the wallet exhausts its Neu, the remaining Alt slice shares the transaction anchor and has no election marker. An explicit designation exceeding wallet availability requires review. A configurable ordering (earliest-first as the legal default) is a tracked follow-up. |
 | `at_swap_link` | `str | None` | The swap-link selection tags both surviving legs of a reviewed Neu cross-asset carrying-value pair with the pair id. |
 
 ## Receipt and disposal bucketing contract
@@ -201,10 +201,9 @@ The implementation works as follows:
    entire multi-asset report with an uncatchable "balance went negative".
 2. For each reviewed Neu carrying-value pair whose two legs survived
    preparation, it emits the same non-empty `at_swap_link` on both legs and
-   prepares the assets again. That second pass does not check the links
-   again, so a chained swap whose first hop is blocked still leaves a marker
-   unpaired and aborts the report (TODO "Choose Austrian swap links on the
-   final pass").
+   prepares the assets again. The engine rechecks both legs after removing blocked pairs. A
+   newly unfunded pair is quarantined together. If the remaining inventory
+   forces the outgoing leg to Alt, the pair books at market without the link.
 3. It runs the engine's country-level `compute_tax_for_assets` hook. For
    Austrian profiles, the engine's Austrian runner orders the affected assets,
    derives the source pool average from the moving average, and
