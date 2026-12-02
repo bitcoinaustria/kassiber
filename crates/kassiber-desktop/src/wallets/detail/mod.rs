@@ -271,9 +271,7 @@ pub struct State {
 
 impl State {
     pub fn is_copied(&self, key: &str, clock: f64) -> bool {
-        self.copied
-            .as_ref()
-            .is_some_and(|(k, until)| k == key && clock < *until)
+        crate::ui::copied(&self.copied, key, clock)
     }
 }
 

@@ -179,6 +179,9 @@ pub struct LocalPrefs {
     pub closed_bar: &'static str,
     pub dock_position: &'static str,
     pub permission_mode: &'static str,
+    /// The MCP host External agents shows the setup for (`model::AGENT_HOSTS`). Kept here, not
+    /// in `ai::Agents`, so a lock or book switch does not reset it.
+    pub agent_host: &'static str,
     pub tool_profiles: HashMap<String, String>,
     pub explorer_fallbacks_allowed: bool,
 }
@@ -199,6 +202,7 @@ impl Default for LocalPrefs {
             closed_bar: "hidden",
             dock_position: "right",
             permission_mode: "auto",
+            agent_host: model::AGENT_HOSTS[0],
             tool_profiles: HashMap::new(),
             explorer_fallbacks_allowed: true,
         }
@@ -504,14 +508,14 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                             "settings:defaultBackend.updatedBody",
                             &[("name", &display)],
                         )),
-                        None,
+                        Some("default-backend"),
                     );
                 }
                 Some(e) => app.toast(
                     ToastTone::Warning,
                     &t("settings:defaultBackend.failedTitle"),
                     Some(e.clone()),
-                    None,
+                    Some("default-backend"),
                 ),
             }
             refresh_backends(app);
@@ -865,6 +869,7 @@ fn header(tk: &Tk, sec: usize, page: Option<String>) -> El {
                         .size(tk.r(2.0), tk.r(2.0))
                         .center(),
                     crate::txdetail::widgets::Variant::Ghost,
+                    tk.r(2.0),
                 )
                 .role("button")
                 .label(back.clone())
@@ -890,6 +895,7 @@ fn header(tk: &Tk, sec: usize, page: Option<String>) -> El {
                 tk,
                 row().key("set-close").size(tk.r(2.0), tk.r(2.0)).center(),
                 crate::txdetail::widgets::Variant::Ghost,
+                tk.r(2.0),
             )
             .role("button")
             .label(close_label.clone())
@@ -1489,6 +1495,13 @@ pub const SCENES: &[crate::app::Scene] = &[
         open_scene(a, AI);
         a.settings.open.insert("set-ai-card-ollama".into(), true);
         a.settings.open.insert("set-ai-notsetup".into(), true);
+    }),
+    // External agents' host setup: a terminal command and a pasted config. They show while the
+    // book's agent preference has agents on (`KASSIBER_AGENT_ACCESS_FILE`).
+    ("settings-ai-agents", |a| open_scene(a, AI)),
+    ("settings-ai-agents-vscode", |a| {
+        a.settings.prefs.agent_host = "vscode";
+        open_scene(a, AI);
     }),
     // The pages' Advanced folds opened (and the book-network connection list).
     ("settings-market-advanced", |a| {

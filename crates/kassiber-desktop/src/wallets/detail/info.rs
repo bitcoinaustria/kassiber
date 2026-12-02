@@ -183,6 +183,7 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
                 .size(tk.r(1.75), tk.r(1.75))
                 .center(),
             Variant::Outline,
+            tk.r(1.75),
         )
         .role("button")
         .label(t("connections:detail.reveal.menuItem"))
@@ -262,6 +263,7 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
             .gap(tk.r(0.375))
             .center(),
         Variant::Ghost,
+        tk.r(1.75),
     )
     .role("button")
     .label(t("common:actions.edit"))

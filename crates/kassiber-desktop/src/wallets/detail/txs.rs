@@ -346,6 +346,7 @@ fn empty(app: &App, tk: &Tk) -> El {
             .gap(tk.r(0.375))
             .center(),
         Variant::Outline,
+        tk.r(2.0),
     )
     .role("button")
     .label(label.clone())
@@ -699,26 +700,21 @@ fn row_label(r: &RowData, hide: bool, cur: &str) -> String {
     )
 }
 
-/// `Button variant="ghost" size="sm" className="h-7 gap-1 px-2 text-xs"`, trailing icon.
+/// A ghost `Xs` button with an optional trailing glyph.
 pub fn ghost_xs(tk: &Tk, key: &str, label: &str, trailing: Option<&'static rune::Icon>) -> El {
-    let mut b = button_surface(
-        tk,
-        row()
-            .key(key.to_owned())
-            .h(tk.r(1.75))
-            .px(tk.r(0.5))
-            .gap(tk.r(0.25))
-            .center(),
-        Variant::Ghost,
-    )
-    .role("button")
-    .label(label.to_owned())
-    .focusable(true)
-    .child(text(label.to_owned()).font(tk.txs(500.0)).color(tk.fg));
-    if let Some(g) = trailing {
-        b = b.child(ic(g, tk.r(0.875), tk.fg));
+    match trailing {
+        Some(g) => crate::ui::button::button_trailing(
+            tk,
+            key,
+            Variant::Ghost,
+            Size::Xs,
+            None,
+            label,
+            g,
+            true,
+        ),
+        None => button(tk, key, Variant::Ghost, Size::Xs, None, label, true),
     }
-    b
 }
 
 #[allow(dead_code)]

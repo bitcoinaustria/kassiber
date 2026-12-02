@@ -103,7 +103,7 @@ fn install(app: &mut App) {
                     "settings:terminal.installedTitle"
                 }),
                 Some(body),
-                None,
+                Some("terminal-command"),
             );
             app.settings.terminal.status = Some(s);
             app.settings.terminal.error = None;
@@ -131,7 +131,7 @@ fn remove(app: &mut App) {
                 ToastTone::Success,
                 &t("settings:terminal.removedTitle"),
                 Some(tr("settings:terminal.removedBody", &[("command", &cmd)])),
-                None,
+                Some("terminal-command"),
             );
         }
         Err(_) => app.settings.terminal.error = Some(t("settings:terminal.removeError")),

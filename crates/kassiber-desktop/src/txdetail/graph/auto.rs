@@ -228,7 +228,7 @@ pub fn set_enabled(app: &mut crate::app::App, on: bool) {
             crate::app::ToastTone::Error,
             setting_text("failed"),
             None,
-            None,
+            Some("txd-auto-lookup"),
         ),
     }
 }

@@ -7,14 +7,13 @@
 use rune::{El, FileDialogOptions, TextEdit, Tx, col, row, text};
 use serde_json::{Value, json};
 
-use super::controls::{
-    Btn, PressIf, btn, copy_row, desc, error_line, group, input, para, srow, srow_a,
-};
+use super::controls::{Btn, PressIf, btn, copy_row, desc, group, input, para, srow, srow_a};
 use super::model::format_bytes;
 use super::send;
 use crate::app::{App, Reply};
 use crate::i18n::{t, tc, tr};
 use crate::theme::Tk;
+use crate::ui::error_line;
 
 #[derive(Default)]
 pub struct Backup {
@@ -95,7 +94,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 r.error_detail["details"]["recovery_path"]
                     .as_str()
                     .map(|p| tr("settings:backup.recoverySaved", &[("path", p)])),
-                None,
+                Some("backup"),
             );
             super::close(app);
             crate::shell::overlays::lock(app);

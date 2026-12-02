@@ -256,24 +256,7 @@ pub fn identity_box(tk: &Tk, name: &str, meta: &str) -> El {
         )
 }
 
-/// `rounded-md border border-destructive/25 bg-destructive/10 px-3 py-2 text-sm text-destructive`.
-pub fn error_box(tk: &Tk, msg: &str) -> El {
-    row()
-        .w_full()
-        .px(tk.r(0.75))
-        .py(tk.r(0.5))
-        .radius(tk.r(0.375))
-        .border(1.0, tk.destructive.alpha(0.25))
-        .fill(tk.destructive.alpha(0.1))
-        .role("alert")
-        .child(
-            text(msg.to_owned())
-                .font(tk.tsm(400.0))
-                .color(tk.destructive)
-                .wrap()
-                .w_full(),
-        )
-}
+pub use crate::ui::error_box;
 
 /// `Label` (`text-sm leading-none font-medium`) over its control, `space-y-2`.
 pub fn labelled(tk: &Tk, label: &str, control: El) -> El {

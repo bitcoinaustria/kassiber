@@ -4,11 +4,12 @@
 //! - Variants: `Default` (the filled primary: one per surface), `Outline` (secondary),
 //!   `Ghost` (toolbar and tertiary actions), `Destructive`.
 //! - Sizes: `Xs` 1.75 rem, `Sm` 2 rem (the default in pages and toolbars), `Default` 2.25 rem
-//!   (dialog footers and setup).
+//!   (dialog footers and setup), `Lg` 2.5 rem (the first-run choices).
 //! - Corners follow the size (`radius`), so a button sits with the inputs beside it.
 
 use rune::{Color, El, Icon, row, text};
 
+use crate::app::App;
 use crate::theme::Tk;
 use crate::ui::ic;
 
@@ -24,6 +25,8 @@ pub enum Variant {
 /// Button sizes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Size {
+    /// 2.5 rem, text-sm, 1 rem glyph.
+    Lg,
     /// 2.25 rem, text-sm.
     Default,
     /// 2 rem, text-sm.
@@ -67,7 +70,35 @@ pub fn button_busy(
     label: &str,
     enabled: bool,
 ) -> El {
-    build(tk, key, variant, size, glyph, None, label, enabled, busy)
+    build(
+        tk, key, variant, size, glyph, None, None, label, enabled, busy,
+    )
+}
+
+/// `button` with a glyph after the label as well (a menu chevron, a forward arrow).
+#[allow(clippy::too_many_arguments)]
+pub fn button_trailing(
+    tk: &Tk,
+    key: impl Into<String>,
+    variant: Variant,
+    size: Size,
+    glyph: Option<&'static Icon>,
+    label: &str,
+    trailing: &'static Icon,
+    enabled: bool,
+) -> El {
+    build(
+        tk,
+        key,
+        variant,
+        size,
+        glyph,
+        None,
+        Some(trailing),
+        label,
+        enabled,
+        false,
+    )
 }
 
 /// `button` with an explicit icon size.
@@ -83,7 +114,7 @@ pub fn button_with(
     enabled: bool,
 ) -> El {
     build(
-        tk, key, variant, size, glyph, glyph_size, label, enabled, false,
+        tk, key, variant, size, glyph, glyph_size, None, label, enabled, false,
     )
 }
 
@@ -95,11 +126,23 @@ fn build(
     size: Size,
     glyph: Option<&'static Icon>,
     glyph_size: Option<f32>,
+    trailing: Option<&'static Icon>,
     label: &str,
     enabled: bool,
     busy: bool,
 ) -> El {
     let (h, px, gap, font, icon) = match size {
+        Size::Lg => (
+            tk.r(2.5),
+            if glyph.is_some() {
+                tk.r(1.0)
+            } else {
+                tk.r(1.5)
+            },
+            tk.r(0.5),
+            tk.tsm(500.0),
+            tk.r(1.0),
+        ),
         Size::Default => (
             tk.r(2.25),
             if glyph.is_some() {
@@ -160,7 +203,11 @@ fn build(
     } else if let Some(g) = glyph {
         b = b.child(ic(g, glyph_size.unwrap_or(icon), icon_fg));
     }
-    b.child(text(label.to_owned()).font(font).color(fg))
+    b = b.child(text(label.to_owned()).font(font).color(fg));
+    if let Some(g) = trailing {
+        b = b.child(ic(g, glyph_size.unwrap_or(icon), icon_fg));
+    }
+    b
 }
 
 /// A square icon button named `label` (shown as its tooltip). `side` 2.25, 2 or 1.75 rem.
@@ -183,6 +230,66 @@ pub fn icon_button(
         .child(ic(glyph, glyph_size, ink))
 }
 
+/// How long a copy button shows its check, in seconds.
+pub const COPIED_SECS: f64 = 1.5;
+
+/// Whether the copy button `key` still shows its check: `mark` is the area's last copy (the
+/// button's key and until when).
+pub fn copied(mark: &Option<(String, f64)>, key: &str, clock: f64) -> bool {
+    mark.as_ref()
+        .is_some_and(|(k, until)| k == key && *until > clock)
+}
+
+/// The copy button: a square `variant` icon button `side` tall, `Copy` (named `label`) that
+/// turns to an emerald `Check` (named "Copied") while `copied`. Pressing it copies `value` under
+/// the clipboard policy and hands `mark` the time the check should go, which the caller stores
+/// and reads back as `copied`.
+#[allow(clippy::too_many_arguments)]
+pub fn copy_button(
+    tk: &Tk,
+    key: impl Into<String>,
+    variant: Variant,
+    side: f32,
+    label: String,
+    copied: bool,
+    value: String,
+    mark: impl Fn(&mut App, f64) + 'static,
+) -> El {
+    let glyph_size = if side >= tk.r(2.0) {
+        tk.r(0.875)
+    } else {
+        tk.r(0.75)
+    };
+    let name = if copied {
+        crate::i18n::t("chrome:copyButton.copied")
+    } else {
+        label
+    };
+    let (glyph, ink): (&'static Icon, Color) = if copied {
+        (&crate::icons::CHECK, emerald(tk))
+    } else {
+        (&crate::icons::COPY, inks(tk, variant).1)
+    };
+    surface(tk, row().key(key.into()).size(side, side).center(), variant)
+        .radius(radius(tk, side))
+        .role("button")
+        .label(name.clone())
+        .help(name)
+        .focusable(true)
+        .on_press_tx(move |a: &mut App, tx: &mut rune::Tx| {
+            crate::osleaks::clipboard::copy(a, tx, value.clone());
+            let until = a.clock + COPIED_SECS;
+            mark(a, until);
+            tx.wake_after(std::time::Duration::from_secs_f64(COPIED_SECS + 0.05));
+        })
+        .child(ic(glyph, glyph_size, ink))
+}
+
+/// The copied check's ink (`text-emerald-600 dark:text-emerald-400`).
+fn emerald(tk: &Tk) -> Color {
+    rune::color::hex(if tk.dark { "#34d399" } else { "#059669" }).unwrap_or(tk.fg)
+}
+
 /// Label and icon inks of a variant.
 fn inks(tk: &Tk, variant: Variant) -> (Color, Color) {
     match variant {
@@ -191,6 +298,11 @@ fn inks(tk: &Tk, variant: Variant) -> (Color, Color) {
         Variant::Ghost => (tk.fg, tk.muted_fg),
         Variant::Destructive => (Color::WHITE, Color::WHITE),
     }
+}
+
+/// `surface` with the corners of a control `h` tall (`radius`), for a caller-built button.
+pub fn sized_surface(tk: &Tk, el: El, variant: Variant, h: f32) -> El {
+    surface(tk, el.radius(radius(tk, h)), variant)
 }
 
 /// Fill, border and hover of a variant (the corner radius is the caller's: `radius`).

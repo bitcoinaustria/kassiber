@@ -96,6 +96,9 @@ pub struct UiPrefs {
     pub right_panel_open: bool,
     pub side_panel_width: f32,
     pub permission_mode: &'static str,
+    /// Rune only (`externalAgentHost`): the MCP host Settings shows the agent setup for
+    /// (`settings::model::AGENT_HOSTS`).
+    pub agent_host: &'static str,
     pub tool_profiles: BTreeMap<String, String>,
     /// `assistantChatPermissionModes`: saved chat id → the permission mode it last used.
     pub chat_modes: BTreeMap<String, &'static str>,
@@ -117,6 +120,9 @@ pub struct UiPrefs {
     pub identity: Option<crate::onboarding::model::Identity>,
     /// `firstSyncDone`: book identity key → its first sync finished.
     pub first_sync_done: BTreeMap<String, bool>,
+    /// Rune only (`githubStarPrompt`): launch days counted for the one-time star hint, and
+    /// whether it was shown (`crate::star`).
+    pub star_prompt: crate::star::Prompt,
 }
 
 pub const SIDE_PANEL_DEFAULT_WIDTH: f32 = 600.0;
@@ -156,6 +162,7 @@ impl Default for UiPrefs {
             right_panel_open: false,
             side_panel_width: SIDE_PANEL_DEFAULT_WIDTH,
             permission_mode: "auto",
+            agent_host: crate::settings::model::AGENT_HOSTS[0],
             tool_profiles: BTreeMap::new(),
             chat_modes: BTreeMap::new(),
             book_periods: BTreeMap::new(),
@@ -165,6 +172,7 @@ impl Default for UiPrefs {
             last_route: None,
             identity: None,
             first_sync_done: BTreeMap::new(),
+            star_prompt: Default::default(),
         }
     }
 }
@@ -356,6 +364,11 @@ impl UiPrefs {
                 &["composer", "launcher", "hidden"],
             )
             .unwrap_or(d.closed_bar),
+            agent_host: pick(
+                &ui["externalAgentHost"],
+                &crate::settings::model::AGENT_HOSTS,
+            )
+            .unwrap_or(d.agent_host),
             assistant_panel_open: ui["assistantPanelOpen"].as_bool() == Some(true),
             // Saved before the panel held more than the assistant: open exactly when it was.
             right_panel_open: ui["rightPanelOpen"]
@@ -392,6 +405,7 @@ impl UiPrefs {
                 .map(|(k, _)| (k.clone(), true))
                 .take(MAX_BOOKS)
                 .collect(),
+            star_prompt: crate::star::Prompt::from_json(&ui["githubStarPrompt"]),
         }
     }
 
@@ -478,6 +492,7 @@ impl UiPrefs {
         );
         ui.insert("assistantDockPosition".into(), s(self.dock_position));
         ui.insert("assistantClosedBar".into(), s(self.closed_bar));
+        ui.insert("externalAgentHost".into(), s(self.agent_host));
         ui.insert(
             "assistantPanelOpen".into(),
             self.assistant_panel_open.into(),
@@ -514,6 +529,7 @@ impl UiPrefs {
             self.identity.as_ref().map_or(Value::Null, |i| i.to_json()),
         );
         ui.insert("firstSyncDone".into(), json!(self.first_sync_done));
+        ui.insert("githubStarPrompt".into(), self.star_prompt.to_json());
         ui.insert("holdingsView".into(), self.holdings_view.to_json());
         ui.insert("overviewLayout".into(), self.overview_layout.to_json());
         doc.insert("ui".into(), Value::Object(ui));
@@ -715,6 +731,7 @@ mod tests {
             right_panel_open: true,
             side_panel_width: 720.0,
             permission_mode: "approval",
+            agent_host: "vscode",
             tool_profiles: [("ollama".to_owned(), "core".to_owned())].into(),
             chat_modes: [("chat-1".to_owned(), "full_access")].into(),
             book_periods: [(
@@ -750,6 +767,11 @@ mod tests {
                 ..Default::default()
             }),
             first_sync_done: [("id:My Books/Private".to_owned(), true)].into(),
+            star_prompt: crate::star::Prompt {
+                days: 6,
+                last_day: Some(20_419),
+                done: true,
+            },
         };
         p.table_sorts.insert(
             "wallets",
@@ -774,7 +796,7 @@ mod tests {
         let doc = json!({"schemaVersion": 1, "ui": {
             "theme": "purple", "lang": "fr", "currency": 3, "appScale": 7, "privacyMode": "everything",
             "clearClipboard": "yes", "desktopNotifications": "true", "navCollapsed": 1,
-            "sidePanelWidth": 99999, "assistantDockPosition": "top", "assistantClosedBar": null,
+            "sidePanelWidth": 99999, "assistantDockPosition": "top", "assistantClosedBar": null, "externalAgentHost": "zed",
             "assistantDefaultPermissionMode": "root", "assistantModelSelection": {"provider": "", "model": "m"},
             "assistantModelFavorites": [{"provider": "a", "model": "b"}, {"provider": "a", "model": "b"}, 5, {"provider": "x"}],
             "assistantProviderToolProfiles": {"a": "full", "b": "everything", "": "core"},
@@ -799,8 +821,13 @@ mod tests {
         assert!(p.clear_clipboard && !p.desktop_notifications && !p.nav_collapsed);
         assert_eq!(p.side_panel_width, SIDE_PANEL_MAX_WIDTH);
         assert_eq!(
-            (p.dock_position, p.closed_bar, p.permission_mode),
-            ("right", "hidden", "auto")
+            (
+                p.dock_position,
+                p.closed_bar,
+                p.permission_mode,
+                p.agent_host
+            ),
+            ("right", "hidden", "auto", "claude_code")
         );
         assert_eq!(p.model_selection, None);
         assert_eq!(p.model_favorites, vec![("a".to_owned(), "b".to_owned())]);

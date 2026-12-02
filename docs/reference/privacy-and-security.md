@@ -478,7 +478,10 @@ until that process stops. `kassiber status` reports the effective root.
   notifications it stored, and none is ever restored, so a stored Retry cannot run against
   another book. Toasts keep no history and are not forwarded to the
   operating system. The only notification preference stored there is the
-  **Desktop notifications** boolean. "Ask the assistant" (an entry's More
+  **Desktop notifications** boolean. The one-time GitHub star hint stores
+  only a count of launch days, the last counted day, and whether it was shown;
+  it sends nothing, and its link opens in the system browser only when the
+  user presses it (see [the desktop reference](desktop.md#github-star-hint-rune-desktop)). "Ask the assistant" (an entry's More
   actions menu, shown only while AI features are on) hands the assistant the
   entry's generic title and body, each cause in plain words, and plain wallet
   names; raw server messages and hints, and any name that looks like a path,

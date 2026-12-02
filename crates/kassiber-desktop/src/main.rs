@@ -38,6 +38,7 @@ mod secret_floor;
 mod secrets;
 mod settings;
 mod shell;
+mod star;
 mod tax_calendar;
 mod theme;
 mod toastopen;
@@ -250,13 +251,21 @@ fn poll_app(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     let before = app.toasts.len();
     app.toasts.retain(|t| t.until > clock);
     let mut changed = app.pump() || app.toasts.len() != before || held;
-    if let Some(next) = app.toasts.iter().map(|t| t.until).reduce(f64::min) {
+    // A toast that stays until closed (`star`) has an infinite `until`: no wake for it.
+    if let Some(next) = app
+        .toasts
+        .iter()
+        .map(|t| t.until)
+        .filter(|u| u.is_finite())
+        .reduce(f64::min)
+    {
         tx.wake_after(std::time::Duration::from_secs_f64((next - clock).max(0.05)));
     }
     changed |= shell::on_leave(app);
     changed |= transactions::poll(app, tx);
     changed |= overview::poll(app, tx);
     changed |= settings::poll(app, tx);
+    changed |= star::poll(app, tx);
     changed |= wallets::poll(app, tx);
     changed |= review::poll(app, tx);
     changed |= reports::poll(app, tx);
@@ -464,6 +473,7 @@ fn all_scenes() -> &'static [crate::app::Scene] {
         nav::SCENES,
         transactions::EXPORT_SCENES,
         toastopen::SCENES,
+        star::SCENES,
         osleaks::SCENES,
         art::SCENES,
     ] {
@@ -642,13 +652,13 @@ static SCENES: &[crate::app::Scene] = &[
     ("toasts", |a| {
         a.toast(
             app::ToastTone::Success,
-            "BTC price refreshed",
+            &i18n::t("chrome:notifications.feedback.btcPriceRefreshed"),
             None,
             Some("market-rate-refresh"),
         );
         a.toast(
             app::ToastTone::Error,
-            "Could not refresh the BTC price",
+            &i18n::t("chrome:notifications.feedback.btcPriceFailed"),
             Some("The rate provider did not answer.".into()),
             Some("rate-error"),
         );

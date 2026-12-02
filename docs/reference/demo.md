@@ -104,9 +104,9 @@ acknowledgement crosses books.
 
 ## External agents (MCP)
 
-Turn on **External agents** in the demo's Settings → Assistant. The command
-shown there includes the demo's preference files, so the agent reads the
-demo's grant:
+Turn on **External agents** in the demo's Settings → Assistant. The setup
+shown there for the host picked under **Set up in** (a command or JSON config)
+includes the demo's preference files, so the agent reads the demo's grant:
 
 ```json
 {

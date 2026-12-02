@@ -38,11 +38,10 @@ pub fn tone_colors(tk: &Tk, tone: Tone) -> (Color, Color, Color) {
                 hx("#78350f")
             },
         ),
-        Tone::Danger => (
-            tk.destructive.alpha(0.5),
-            tk.destructive.alpha(0.1),
-            tk.destructive,
-        ),
+        Tone::Danger => {
+            let (fill, border) = crate::ui::destructive_tint(tk);
+            (border, fill, tk.destructive)
+        }
         Tone::Neutral => (tk.border, tk.muted.alpha(0.4), tk.muted_fg),
     }
 }
@@ -73,20 +72,9 @@ pub fn notice(tk: &Tk, tone: Tone, body: impl Into<String>) -> El {
 /// `Notice` around several children (`space-y-1`).
 pub fn notice_with(tk: &Tk, tone: Tone, children: Vec<El>) -> El {
     let (b, f, _) = tone_colors(tk, tone);
-    let mut c = col()
-        .w_full()
-        .min_w(0.0)
-        .px(tk.r(0.75))
-        .py(tk.r(0.5))
+    crate::ui::tinted_box(tk, f, b)
         .gap(tk.r(0.25))
-        .radius(tk.r(0.375))
-        .fill(f)
-        .border(1.0, b)
-        .border_layout();
-    for ch in children {
-        c = c.child(ch);
-    }
-    c
+        .children(children)
 }
 
 /// `text-xs` line in a colour, wrapping.
@@ -97,15 +85,6 @@ pub fn xs(tk: &Tk, s: impl Into<String>, color: Color) -> El {
 /// `text-sm font-medium` line.
 pub fn sm_medium(tk: &Tk, s: impl Into<String>) -> El {
     text(s.into()).font(tk.tsm(500.0)).color(tk.fg).wrap()
-}
-
-/// `text-xs text-destructive` (optionally `role="alert"`).
-pub fn error_line(tk: &Tk, s: impl Into<String>, alert: bool) -> El {
-    let e = text(s.into())
-        .font(tk.txs(400.0))
-        .color(tk.destructive)
-        .wrap();
-    if alert { e.role("alert") } else { e }
 }
 
 /// shadcn `Label` (`text-sm leading-none font-medium`).
@@ -131,7 +110,7 @@ pub fn setup_field(
         .child(label(tk, label_text))
         .child(control);
     match (error, helper) {
-        (Some(e), _) => c = c.child(error_line(tk, e, false)),
+        (Some(e), _) => c = c.child(crate::ui::field_error(tk, e, false)),
         (None, Some(h)) => c = c.child(xs(tk, h, tk.muted_fg)),
         _ => {}
     }

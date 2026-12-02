@@ -247,6 +247,7 @@ fn workspace_section(app: &App, tk: &Tk, active: &str, w: &Workspace, layer: &mu
             .size(tk.r(2.0), tk.r(2.0))
             .center(),
         Variant::Ghost,
+        tk.r(2.0),
     )
     .role("button")
     .label(actions_label.clone())
@@ -789,6 +790,7 @@ fn row_actions(
                 .gap(tk.r(0.375))
                 .center(),
             Variant::Outline,
+            tk.r(2.0),
         )
         .role("button")
         .label(tr(
@@ -822,6 +824,7 @@ fn row_actions(
             .size(tk.r(1.75), tk.r(1.75))
             .center(),
         Variant::Ghost,
+        tk.r(1.75),
     )
     .role("button")
     .label(tr("onboarding:books.row.actions", &[("name", &p.name)]))

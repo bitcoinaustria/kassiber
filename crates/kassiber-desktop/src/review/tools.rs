@@ -495,6 +495,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                         .gap(tk.r(0.5))
                         .center_y(),
                     Var::Outline,
+                    tk.r(2.25),
                 )
                 .role("button")
                 .label(tool_name(option))
@@ -566,6 +567,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                         .gap(tk.r(0.375))
                         .center_y(),
                     Var::Outline,
+                    tk.r(2.0),
                 )
                 .role("button")
                 .label(tr(

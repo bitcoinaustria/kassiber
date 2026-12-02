@@ -21,8 +21,7 @@ use crate::format::{Day, parse_ts};
 use crate::i18n::{Lang, lang, t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant, button, button_surface, icon_button};
-use crate::ui::ic;
+use crate::txdetail::widgets::{Size, Variant, button, icon_button};
 
 // ---- lib/certificateTrust.ts ----------------------------------------------------------------
 
@@ -443,45 +442,19 @@ fn field(tk: &Tk, key: &str, label: String, value: String, mono: bool, action: O
         .child(dd)
 }
 
-/// `CopyButton` (outline `icon-xs`, Copy → Check for 1.1 s, honouring the clipboard policy).
+/// `CopyButton` (outline `icon-xs`): `crate::ui::copy_button` keeping its check in the host's
+/// `copied_until`.
 fn copy_button(app: &App, tk: &Tk, host: &'static Host, value: String) -> El {
-    let copied = (host.get)(app).copied_until > app.clock;
-    let aria = if copied {
-        t("chrome:copyButton.copied")
-    } else {
-        t("settings:certificateTrust.copyFingerprint")
-    };
-    let glyph = if copied {
-        ic(
-            &I::CHECK,
-            tk.r(0.75),
-            if tk.dark {
-                hex("#34d399")
-            } else {
-                hex("#059669")
-            },
-        )
-    } else {
-        ic(&I::COPY, tk.r(0.75), tk.fg)
-    };
-    button_surface(
+    crate::ui::copy_button(
         tk,
-        row()
-            .key(format!("{}-copy", host.key))
-            .size(tk.r(1.5), tk.r(1.5))
-            .center(),
+        format!("{}-copy", host.key),
         Variant::Outline,
+        tk.r(1.5),
+        t("settings:certificateTrust.copyFingerprint"),
+        (host.get)(app).copied_until > app.clock,
+        value,
+        move |a, until| (host.get_mut)(a).copied_until = until,
     )
-    .role("button")
-    .label(aria)
-    .focusable(true)
-    .on_press_tx(move |a: &mut App, tx: &mut rune::Tx| {
-        super::effects::copy(a, tx, value.clone());
-        let until = a.clock + 1.1;
-        (host.get_mut)(a).copied_until = until;
-        tx.wake_after(std::time::Duration::from_millis(1150));
-    })
-    .child(glyph.a11y_hidden())
 }
 
 /// `TrustCertificateView`: header, notices, the reviewed certificate, the footer actions.

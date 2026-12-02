@@ -6,7 +6,7 @@ use rune::{El, TextEdit, col, row, text};
 use serde_json::{Value, json};
 
 use super::controls::{
-    Btn, PressIf, amber, btn, desc, disclosure, error_line, group, input, opt, para, select, srow,
+    Btn, PressIf, amber, btn, desc, disclosure, group, input, opt, para, select, srow,
     summary_title, switch,
 };
 use super::model::{self, Backend, Layer};
@@ -14,6 +14,7 @@ use super::send;
 use crate::app::{App, Reply};
 use crate::i18n::{t, tc, tr};
 use crate::theme::Tk;
+use crate::ui::error_line;
 
 const ENVIRONMENTS: [&str; 4] = ["main", "test", "signet", "regtest"];
 

@@ -6,9 +6,13 @@ use crate::theme::{Tk, Tone};
 
 pub mod button;
 pub mod date_picker;
+pub mod feedback;
 pub mod kit_menu;
 pub mod popup;
 pub mod table;
+
+pub use button::{copied, copy_button};
+pub use feedback::{destructive_tint, error_box, error_line, field_error, icon_note, tinted_box};
 
 /// `.kb-surface`: 0.75 rem radius, 1 px border at 70 %, card fill, soft two-layer shadow.
 pub fn surface(tk: &Tk) -> El {
@@ -297,35 +301,6 @@ pub fn typo_page(tk: &Tk) -> El {
     }
     let _ = rune::row;
     page
-}
-
-/// `Button variant="outline"` fill/border per theme (ui/button.tsx): `border bg-card shadow-xs`
-/// in light; `border-input bg-input/30` with a 6 % top highlight in dark.
-pub fn outline_surface(tk: &Tk, el: El) -> El {
-    if tk.dark {
-        el.fill(tk.input.alpha(tk.input.a * 0.3))
-            .border(1.0, tk.input)
-            .border_layout()
-            .box_shadow(Shadow {
-                y: 1.0,
-                blur: 0.0,
-                color: Color::WHITE.alpha(0.06),
-                inset: true,
-                ..Shadow::default()
-            })
-            .hover(tk.input.alpha(tk.input.a * 0.5))
-    } else {
-        el.fill(tk.card)
-            .border(1.0, tk.border)
-            .border_layout()
-            .box_shadow(Shadow {
-                y: 1.0,
-                blur: 2.0,
-                color: Color::BLACK.alpha(0.05),
-                ..Shadow::default()
-            })
-            .hover(tk.accent)
-    }
 }
 
 /// An extra-small outline button (`h-7`).

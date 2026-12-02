@@ -287,14 +287,14 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     } else {
                         e.clone()
                     }),
-                    None,
+                    Some("activity-revert"),
                 ),
                 None => {
                     app.toast(
                         ToastTone::Success,
                         &t("review:activity.revert.title"),
                         Some(t("review:activity.revert.body")),
-                        None,
+                        Some("activity-revert"),
                     );
                     // The persisted inputs changed: the book's reads refresh.
                     app.refresh_reads();
@@ -542,6 +542,7 @@ fn filters_button(tk: &Tk, open: bool, count: usize) -> El {
             .gap(tk.r(0.5))
             .center(),
         Variant::Outline,
+        tk.r(2.25),
     )
     .role("button")
     .label(if count > 0 {

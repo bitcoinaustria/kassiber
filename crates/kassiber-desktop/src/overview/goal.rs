@@ -659,7 +659,7 @@ pub fn mount_sheet(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     if app.ov.goal_error.is_some()
         && let Err(e) = parse_goal(&app.ov.goal_edit.text)
     {
-        field = field.child(controls::error_line(tk, error_text(e)));
+        field = field.child(crate::ui::error_line(tk, error_text(e)));
     }
     let mut buttons = row().w_full().gap(tk.r(0.5)).center_y();
     if has_target(app) {
