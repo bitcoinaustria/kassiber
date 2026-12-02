@@ -858,14 +858,15 @@ projections stay Python. Progress and remaining work for this slice:
   `_exchange_evidence_match_by_economics`) with typed fields where no stored
   identity moves; name the Binance Transaction History import in the
   assistant's `wallets-backends` reference.
-- [ ] Read Binance's withdrawal `applyTime` as Binance sends it, a
-  `YYYY-MM-DD HH:MM:SS` UTC string: the API sync reads the time as a number
-  of milliseconds, as the Python reference did, and the fakes and vectors use
-  numbers; add a fixture with the string.
-- [ ] Map Binance's `network: "BTC"` rail on stored rows in
-  `network::guard_history` as `guard_import` does on import, so a wallet
-  update (an `asset_scope` change) is not refused by its own Binance API rows
-  (on main before the exchange contract).
+- [ ] Move the sync's recognition of Binance rows stored under their txid
+  (`exchange_api::stored_ids`, the one caller that matches an exchange's
+  name) into a `Descriptor` hook, so the exchange contract holds it
+  ([exchange contract](docs/reference/exchange-contract.md)).
+- [ ] Read Binance's funding export (Deposit/Withdraw history: `Network`,
+  `Amount`, `Fee`, `Address`, `TXID`) beside the Transaction History CSV, so
+  a statement deposit or withdrawal with a plain remark gets its rail,
+  principal and fee instead of being read as an on-chain movement
+  ([imports](docs/reference/imports.md#binance-transaction-history-csv)).
 - [ ] Exchange error display: a very short request credential (a one- to
   three-character proxy password) is withheld wherever it occurs, Kassiber's
   own message text included, which garbles the error; consider refusing such
@@ -2345,6 +2346,20 @@ See [tax countries](docs/reference/tax-countries.md) and
   `asset_scope_toggle_stays_out_of_ai_tools`); the owner decides whether a
   consent-gated binding operation joins the assistant's plans. The desktop
   wallet settings have no binding field yet (en+de when added).
+
+- [ ] Follow-ups to the [transfer markers](docs/reference/imports.md#transfer-markers)
+  (2026-12-01): pass Bitvavo's CSV `Address` and Bitfinex's `DESCRIPTION`
+  through as `_kassiber_address` (both are preserved but unmarked); confirm
+  how Strike exports a Strike-to-Strike username send and River an untagged
+  Bitcoin Activity movement against real exports (both are read from
+  source and audit only); let a re-import add markers to stored rows instead
+  of requiring a rollback, and a later Bitcoin.de CSV add `BTC-Adresse` to
+  payouts the API sync stored (PR #885 review R1-SPEC-03); name the
+  provider-kind requirement in the AI reference
+  `crates/ai/skill_references/wallets-backends.md` with a reviewed
+  re-record of the sessions that pin its text (R1-STD-04); prove the
+  wallet-kind refusal across the daemon, desktop and AI projections, beyond
+  the wallets crate's file and API tests (R1-STD-06).
 
 - [ ] Follow-ups to fee-inclusive Ledger Live and Phoenix sends
   ([database compatibility](docs/reference/database-compatibility.md#fee-inclusive-ledger-live-and-phoenix-sends),

@@ -190,7 +190,7 @@ pub fn execute_recording(
         return Err(echo_refusal(label));
     }
     let fetched = records.len();
-    let (rows, mut normalized) = normalized_rows(records)?;
+    let (mut rows, mut normalized) = normalized_rows(records)?;
     if exchange.kind == "kraken" {
         reversed(&rows, &mut normalized)?;
     }
@@ -214,9 +214,11 @@ pub fn execute_recording(
     // ids it reads, or stores a voided row, before the records publish; the
     // stored-id errors leave scrubbed.
     let result = guard_voided(conn, &wallet.id, &voided)
+        .and_then(|()| stored_ids(exchange, conn, &wallet.id, &mut rows, &mut normalized))
         .and_then(|()| match exchange.stored_ids {
-            Some(stored_ids) => stored_ids(conn, &wallet.id, &mut normalized)
-                .map_err(|error| leaving(error, &client)),
+            Some(settle) => {
+                settle(conn, &wallet.id, &mut normalized).map_err(|error| leaving(error, &client))
+            }
             None => Ok(None),
         })
         .and_then(|kept| {
@@ -732,6 +734,7 @@ fn exchange(kind: &str) -> Result<&'static Descriptor, AppError> {
 
 /// `_get_or_create_exchange_api_wallet`: an explicit reference, else the
 /// provider's default label, else a new wallet (Python commits it at once).
+/// A found wallet must have the exchange's kind (`exchange::require_kind`).
 fn wallet(
     conn: &Connection,
     profile: &str,
@@ -740,22 +743,49 @@ fn wallet(
     backend: &PyStr,
     ids: &mut Ids<'_>,
 ) -> Result<crate::Wallet, AppError> {
-    if !reference.is_empty() {
-        return resolve(conn, profile, reference);
-    }
     let label = exchange(kind)?.provider;
-    let existing: Option<String> = conn
-        .query_row(
+    let existing: Option<String> = if reference.is_empty() {
+        conn.query_row(
             "SELECT id FROM wallets WHERE profile_id=? AND lower(label)=lower(?) LIMIT 1",
             [profile, label],
             |r| r.get(0),
         )
         .optional()
-        .map_err(database_error)?;
+        .map_err(database_error)?
+    } else {
+        Some(reference.to_owned())
+    };
     if let Some(id) = existing {
-        return resolve(conn, profile, &id);
+        // Never a wallet of another kind: its rows would not link.
+        let wallet = resolve(conn, profile, &id)?;
+        exchange::require_kind(conn, &wallet, label, kind)?;
+        return Ok(wallet);
     }
     create_wallet(conn, profile, label, kind, &lossy(backend), None, ids)
+}
+
+/// The exchange's settlement of fetched records with the rows the wallet
+/// already stores under another identity (Binance's movements stored under
+/// their txid by earlier builds): the records it changes are normalized
+/// again. Runs inside the sync's write.
+fn stored_ids(
+    exchange: &Descriptor,
+    conn: &Connection,
+    wallet: &str,
+    rows: &mut Vec<csv::Row>,
+    normalized: &mut Vec<Record>,
+) -> Result<(), AppError> {
+    if exchange.kind != binance::EXCHANGE.kind {
+        return Ok(());
+    }
+    let mut records: Vec<Py> = rows
+        .iter()
+        .map(|row| row.original.clone().unwrap_or(Py::Null))
+        .collect();
+    if binance::stored_ids(conn, wallet, &mut records)? {
+        (*rows, *normalized) = normalized_rows(records)?;
+    }
+    Ok(())
 }
 
 /// Kraken's reversed funding (`kraken::reversal`): the records whose raw row

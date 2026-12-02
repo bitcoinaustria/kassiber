@@ -517,6 +517,11 @@ fn store<O: storage::WriteObserver>(
     {
         writer.observer.wrote("schema_migration_audits")?;
     }
+    if kassiber_store::semantics::mark_binance_bitcoin_rails_current(writer.conn, &pid)
+        .map_err(|e| Refusal::new("DatabaseError", e.message))?
+    {
+        writer.observer.wrote("schema_migration_audits")?;
+    }
     if kassiber_store::semantics::mark_exchange_amount_time_current(writer.conn, &pid)
         .map_err(|e| Refusal::new("DatabaseError", e.message))?
     {

@@ -148,6 +148,7 @@ fn a_changed_date_format_behind_a_synthetic_id_waits_for_the_users_choice() {
             std::thread::current().id()
         ));
         std::fs::write(&path, content).unwrap();
+        provider_source(&conn, Format::Coinfinity);
         let result = execute(
             &conn,
             Request {

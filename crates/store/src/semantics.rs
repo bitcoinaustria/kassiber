@@ -30,6 +30,27 @@ const BINANCE_ONCHAIN_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions t \
       AND json_valid(t.raw_json) \
       AND json_type(t.raw_json) = 'object' \
       AND json_extract(t.raw_json, '$.network') = 'BTC')";
+const BINANCE_BITCOIN_RAILS: &str = "binance-bitcoin-rails-v1";
+/// An active Binance BTC deposit or withdrawal of profile `?1` on the
+/// `SEGWITBTC` or `LIGHTNING` rail, or naming a `txId` but no rail, since
+/// 2026-12-01:
+/// `SEGWITBTC` books like `BTC` (`BINANCE_ONCHAIN_ROW_SQL`), `LIGHTNING` on
+/// mainnet without a chain identity, and a row naming no rail never gets a
+/// chain identity (`kassiber_custody::evidence::binance_chain_rail`).
+/// Earlier builds held the first two for their unscoped network and gave
+/// the last a chain identity from its txid. A book `binance-onchain-scope-v1`
+/// already rebuilt is selected again by this name.
+const BINANCE_BITCOIN_RAILS_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions t \
+    JOIN wallets w ON w.id = t.wallet_id \
+    WHERE t.profile_id = ?1 \
+      AND t.excluded = 0 \
+      AND lower(trim(coalesce(w.kind, ''))) = 'binance' \
+      AND upper(trim(coalesce(t.asset, ''))) = 'BTC' \
+      AND json_valid(t.raw_json) \
+      AND json_type(t.raw_json) = 'object' \
+      AND (json_extract(t.raw_json, '$.network') IN ('SEGWITBTC', 'LIGHTNING') \
+        OR (coalesce(json_extract(t.raw_json, '$.network'), '') = '' \
+          AND json_type(t.raw_json, '$.txId') IS NOT NULL)))";
 const EXCHANGE_AMOUNT_TIME: &str = "exchange-amount-time-v1";
 const COINBASE_NETWORK_SCOPE: &str = "coinbase-network-scope-v1";
 /// An active Coinbase BTC row of profile `?1` keeping Coinbase's `network`
@@ -263,6 +284,7 @@ pub(crate) fn migrate_with_observer(
     price_currency(conn, observer)?;
     bark_onchain_settlement(conn, observer)?;
     binance_onchain_scope(conn, observer)?;
+    binance_bitcoin_rails(conn, observer)?;
     exchange_amount_time(conn, observer)?;
     exchange_link_hardening(conn, observer)?;
     exchange_recorded_counterpart(conn, observer)?;
@@ -748,6 +770,14 @@ const BINANCE_ONCHAIN: OneTime = OneTime {
     current_explanation: "Recorded after rebuilding journals with the Binance BTC on-chain scope.",
 };
 
+const BINANCE_RAILS: OneTime = OneTime {
+    name: BINANCE_BITCOIN_RAILS,
+    requires: None,
+    row_sql: BINANCE_BITCOIN_RAILS_ROW_SQL,
+    explanation: "Marks previously processed books with active Binance BTC rows on the SEGWITBTC or LIGHTNING network, or naming no network, stale so journals rebuild: SEGWITBTC rows book like BTC rows, Lightning rows on mainnet without a chain identity, and a row naming no network never gets a chain identity from its txid.",
+    current_explanation: "Recorded after rebuilding journals with the Binance SEGWITBTC and LIGHTNING rails.",
+};
+
 const EXCHANGE_LINK_HARDENING_LINKS: OneTime = OneTime {
     name: EXCHANGE_LINK_HARDENING,
     requires: Some("chain_observation_provenance"),
@@ -794,6 +824,18 @@ pub(crate) fn binance_onchain_scope(
     observer: &mut impl FnMut(&str) -> Result<()>,
 ) -> Result<()> {
     invalidate_once(conn, observer, &BINANCE_ONCHAIN)
+}
+
+/// One-time invalidation for previously processed books holding an active
+/// Binance BTC row on the `SEGWITBTC` or `LIGHTNING` rail or naming no rail
+/// (`BINANCE_BITCOIN_RAILS_ROW_SQL`), under its own name so a book
+/// `binance-onchain-scope-v1` already rebuilt rebuilds again. Like
+/// `binance_onchain_scope`.
+pub(crate) fn binance_bitcoin_rails(
+    conn: &mut Connection,
+    observer: &mut impl FnMut(&str) -> Result<()>,
+) -> Result<()> {
+    invalidate_once(conn, observer, &BINANCE_RAILS)
 }
 
 /// One-time invalidation for previously processed books holding an active
@@ -899,6 +941,12 @@ fn invalidate_once(
 /// the audit row was newly inserted.
 pub fn mark_binance_onchain_scope_current(conn: &Connection, profile_id: &str) -> Result<bool> {
     mark_current(conn, profile_id, &BINANCE_ONCHAIN)
+}
+
+/// Record `binance-bitcoin-rails-v1` when a current build finishes
+/// processing a profile it selects, like `mark_binance_onchain_scope_current`.
+pub fn mark_binance_bitcoin_rails_current(conn: &Connection, profile_id: &str) -> Result<bool> {
+    mark_current(conn, profile_id, &BINANCE_RAILS)
 }
 
 /// One-time invalidation for previously processed books holding an active
@@ -1394,6 +1442,76 @@ mod tests {
     }
 
     #[test]
+    fn binance_bitcoin_rails_invalidates_books_the_btc_rail_migration_already_rebuilt() {
+        let current = JOURNAL_CALCULATION_SEMANTICS_VERSION;
+        let (_root, mut book) = book();
+        let profiles = [
+            "segwit",
+            "lightning",
+            "norail",
+            "nullrail",
+            "emptyrail",
+            "buy",
+            "btc",
+            "token",
+        ];
+        let rows = [
+            r#"{"coin":"BTC","network":"SEGWITBTC","txId":"t"}"#,
+            r#"{"coin":"BTC","network":"LIGHTNING","txId":"t"}"#,
+            r#"{"coin":"BTC","txId":"t"}"#,
+            r#"{"coin":"BTC","network":null,"txId":"t"}"#,
+            r#"{"coin":"BTC","network":"","txId":"t"}"#,
+            r#"{"orderNo":"o"}"#,
+            r#"{"coin":"BTC","network":"BTC","txId":"t"}"#,
+            r#"{"coin":"BTC","network":"BSC","txId":"t"}"#,
+        ];
+        book.connection
+            .execute_batch("INSERT INTO workspaces VALUES('ws','synthetic','fixed');")
+            .unwrap();
+        for (id, raw) in profiles.iter().zip(rows) {
+            book.connection
+                .execute_batch(&format!(
+                    "INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,gains_algorithm,last_processed_at,last_processed_tx_count,journal_semantics_version,required_journal_semantics_version,created_at) VALUES('{id}','ws','{id}','EUR','generic','FIFO','fixed',1,{current},{current},'fixed');
+                     INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('w{id}','ws','{id}','Binance','binance','fixed');
+                     INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,raw_json,excluded,created_at) VALUES('t{id}','ws','{id}','w{id}','f{id}','fixed','outbound','BTC',1,'{raw}',0,'fixed');"
+                ))
+                .unwrap();
+        }
+        // The `BTC` rail migration already ran in this book.
+        binance_onchain_scope(&mut book.connection, &mut |_| Ok(())).unwrap();
+        book.connection
+            .execute_batch("UPDATE profiles SET last_processed_at='fixed'")
+            .unwrap();
+        binance_bitcoin_rails(&mut book.connection, &mut |_| Ok(())).unwrap();
+        let after_first = book.connection.total_changes();
+        binance_bitcoin_rails(&mut book.connection, &mut |_| Ok(())).unwrap();
+        assert_eq!(book.connection.total_changes(), after_first);
+        let stale: Vec<String> = book
+            .connection
+            .prepare("SELECT id FROM profiles WHERE last_processed_at IS NULL ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            stale,
+            ["emptyrail", "lightning", "norail", "nullrail", "segwit"]
+        );
+        let audit: String = book
+            .connection
+            .query_row(
+                "SELECT impact_json FROM schema_migration_audits WHERE id=?",
+                [BINANCE_BITCOIN_RAILS],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(audit.contains(r#""affected_profile_count": 5"#), "{audit}");
+        crate::schema::verify(&book.connection).unwrap();
+        assert!(!mark_binance_bitcoin_rails_current(&book.connection, "segwit").unwrap());
+    }
+
+    #[test]
     fn binance_onchain_scope_invalidates_processed_books_with_on_chain_rows_once() {
         let txid = "a".repeat(64);
         let current = JOURNAL_CALCULATION_SEMANTICS_VERSION;
@@ -1411,6 +1529,7 @@ mod tests {
                    ('internal','ws','I','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
                    ('notxid','ws','N','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
                    ('rail','ws','R','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+                   ('token','ws','T','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
                    ('excluded','ws','E','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
                    ('custom','ws','C','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
                    ('unprocessed','ws','U','EUR','generic','FIFO',NULL,0,0,0,'fixed');
@@ -1419,6 +1538,7 @@ mod tests {
                    ('wi','ws','internal','Binance','binance','fixed'),
                    ('wn','ws','notxid','Binance','binance','fixed'),
                    ('wr','ws','rail','Binance','binance','fixed'),
+                   ('wt','ws','token','Binance','binance','fixed'),
                    ('we','ws','excluded','Binance','binance','fixed'),
                    ('wc','ws','custom','Other','custom','fixed'),
                    ('wu','ws','unprocessed','Binance','binance','fixed');
@@ -1427,6 +1547,7 @@ mod tests {
                    ('ti','ws','internal','wi','fi','fixed','outbound','BTC',1,'{internal}',0,'fixed'),
                    ('tn','ws','notxid','wn','fn','fixed','outbound','BTC',1,'{no_txid}',0,'fixed'),
                    ('tr','ws','rail','wr','fr','fixed','outbound','BTC',1,'{lightning}',0,'fixed'),
+                   ('tt','ws','token','wt','ft','fixed','outbound','BTC',1,'{token}',0,'fixed'),
                    ('te','ws','excluded','we','fe','fixed','outbound','BTC',1,'{on_chain}',1,'fixed'),
                    ('tc','ws','custom','wc','fc','fixed','outbound','BTC',1,'{on_chain}',0,'fixed'),
                    ('tu','ws','unprocessed','wu','fu','fixed','outbound','BTC',1,'{on_chain}',0,'fixed');",
@@ -1434,6 +1555,7 @@ mod tests {
                 internal = row("BTC", "1"),
                 no_txid = r#"{"coin":"BTC","network":"BTC","transferType":0,"id":"w-1"}"#,
                 lightning = row("LIGHTNING", "0"),
+                token = row("BSC", "0"),
             ))
             .unwrap();
         binance_onchain_scope(&mut book.connection, &mut |_| Ok(())).unwrap();
@@ -1456,10 +1578,11 @@ mod tests {
                 kept("custom"),
                 kept("excluded"),
                 // Every row on the `BTC` rail gets mainnet scope, chain
-                // identity or not.
+                // identity or not; other rails are `binance-bitcoin-rails-v1`'s.
                 ("internal".to_owned(), None, 1),
                 ("notxid".to_owned(), None, 1),
                 kept("rail"),
+                kept("token"),
                 ("unprocessed".to_owned(), None, 0),
             ]
         );

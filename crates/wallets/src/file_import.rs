@@ -14,6 +14,7 @@ pub(crate) mod csv;
 pub mod document;
 pub mod document_chat;
 mod exchange;
+pub use exchange::WALLET_KIND_MISMATCH;
 mod fee_reading;
 pub use fee_reading::{
     quarantines as fee_reading_quarantines, HOLD_REASON as FEE_READING_HOLD_REASON,
@@ -22,6 +23,7 @@ pub mod exchange_api;
 mod generic_json;
 pub mod ledger;
 mod ledgerlive;
+mod markers;
 mod phoenix;
 pub(crate) mod platform_csv;
 mod pocket;
@@ -315,6 +317,8 @@ impl Format {
             Self::TwentyOne => ("21bitcoin", "21bitcoin", "twentyonebitcoin_rows"),
             Self::Strike => ("Strike", "strike", "strike_rows"),
             Self::Bisq => ("Bisq", "bisq", "bisq_rows"),
+            Self::River => ("River", "river", "river_rows"),
+            Self::BinanceHistory => ("Binance", "binance", "binance_rows"),
             _ => ("Bull Bitcoin", "bullbitcoin", "bullbitcoin_rows"),
         }
     }
@@ -574,6 +578,9 @@ fn timestamp(row: &Json, keys: &[&str], required: bool) -> Result<Option<String>
         None => Ok(None),
     }
 }
+/// The shared raw marker of a row whose source time is known only to the
+/// day (`"day"`); its `occurred_at` is midnight UTC of that day.
+pub(crate) const TIME_PRECISION: &str = "_kassiber_time_precision";
 fn priority(kind: &str, legacy: &str) -> i32 {
     match kind {
         "fmv_provider" => 10,
@@ -1620,16 +1627,19 @@ fn merge(
     // Bitstamp's crypto transactions) takes it on a re-sync, also when the
     // book first stored it from the exchange's file export (another raw
     // object under the same identity); one read after the provider stopped
-    // listing it keeps what it has. A row a custody review already anchors
-    // keeps its stored evidence: the txid would re-key its canonical event
-    // and turn the user's review back into a draft.
+    // listing it keeps what it has. A re-import of an export a newer build
+    // marks (a Binance statement row's remark) takes the row markers it adds
+    // and nothing else (`markers_learned`). A row a custody review already
+    // anchors keeps its stored evidence: the txid would re-key its canonical
+    // event and turn the user's review back into a draft.
     let added = learned_keys(&raw, &raw_incoming);
+    let markers = markers_learned(&raw, &raw_incoming);
     // A Coinbase movement an earlier build stored before Coinbase completed
     // it takes the completed row's evidence (its status) on a re-sync, and
     // comes back into the book if the owner excluded it while it was
     // unsettled; a row a custody review anchors keeps its stored evidence.
     let settling = exchange_api::coinbase_settled_since(&raw, &raw_incoming);
-    let reviewed = if added.is_empty() && !settling {
+    let reviewed = if added.is_empty() && !markers && !settling {
         false
     } else {
         reviewed()?
@@ -1657,6 +1667,9 @@ fn merge(
         let dropped = if reviewed { added.clone() } else { vec![] };
         let text = with_learned(&string(incoming, "raw_json"), &raw, &kept, &dropped)?;
         (text != stored_text).then_some(text)
+    } else if markers && !reviewed {
+        // The stored payload plus the markers, exactly as the export reads.
+        Some(string(incoming, "raw_json")).filter(|t| *t != stored_text)
     } else if !added.is_empty() && !reviewed {
         Some(with_learned(&stored_text, &raw_incoming, &added, &[])?).filter(|t| *t != stored_text)
     } else {
@@ -1737,6 +1750,25 @@ fn mark_reversed(record: &mut Record, by: &str) -> Result<(), AppError> {
     record.fields.insert("raw_json".into(), Sql::Text(raw));
     record.reversed_by = Some(by.to_owned());
     Ok(())
+}
+/// Row markers an importer sets from what the source states (a fee the
+/// withdrawal includes, an off-chain rail); docs/reference/imports.md.
+const LEARNED_MARKERS: [&str; 2] = ["_kassiber_fee_included", "normalized_network"];
+/// Whether `incoming` is the `existing` raw object plus row markers it did
+/// not have, and nothing else changed: a re-import of an export a newer
+/// build marks (a Binance statement row's remark) takes them.
+fn markers_learned(existing: &Json, incoming: &Json) -> bool {
+    let (Some(old), Some(new)) = (existing.as_object(), incoming.as_object()) else {
+        return false;
+    };
+    let mut stripped = new.clone();
+    let mut learned = false;
+    for key in LEARNED_MARKERS {
+        if !old.contains_key(key) && stripped.remove(key).is_some() {
+            learned = true;
+        }
+    }
+    learned && stripped == *old
 }
 /// Re-importing a Bull row whose transaction the book holds only from an
 /// earlier Bull export (never an observation, whose quantities win) keeps the
@@ -2081,25 +2113,9 @@ fn run(
     } else if request.format == Format::BullWallet {
         (bull_wallet::parse_all(csv::load(&request.file)?)?, None)
     } else if request.format == Format::Bisq {
+        // `exchange::wallet` resolved a bisq wallet: the escrow ledger and
+        // its held trades belong to a dedicated one.
         let wallet = wallet.as_ref().expect("bisq escrow wallet");
-        // The escrow ledger and its held trades belong to a dedicated wallet.
-        let kind: String = conn
-            .query_row("SELECT kind FROM wallets WHERE id=?", [&wallet.id], |r| {
-                r.get(0)
-            })
-            .map_err(database_error)?;
-        if kind != "bisq" {
-            return Err(AppError::new(
-                "validation",
-                format!(
-                    "Bisq trades import into a bisq wallet; '{}' is a {kind} wallet",
-                    wallet.label
-                ),
-            )
-            .with_hint(
-                "Omit --wallet to use the default Bisq wallet, or create one with `wallets create --kind bisq`.",
-            ));
-        }
         let held =
             kassiber_store::WriteLock::begin(conn, "wallet_file_import").map_err(database_error)?;
         let mut parsed = bisq::read(
@@ -2174,6 +2190,22 @@ fn run(
             kassiber_store::WriteLock::begin(conn, "wallet_file_import").map_err(database_error)?
         }
     };
+    // A provider's rows book as that platform's movements only in a wallet
+    // of its kind (`exchange::require_kind`). Checked once the file's rows
+    // are read, as the reference refused an unreadable file first, and
+    // before anything is written.
+    if let Some(wallet) = &wallet {
+        if mode == Some("full") || matches!(request.format, Format::River | Format::BinanceHistory)
+        {
+            let (label, kind, _) = request.format.provider();
+            exchange::require_kind(&lock, wallet, label, kind)?;
+        }
+    }
+    // Under the lock: the book's network the addresses are checked against
+    // cannot change before the rows are stored.
+    if let Some(wallet) = &wallet {
+        markers::apply(&lock, &request.profile_id, &wallet.id, &rows, &mut records)?;
+    }
     // A cancelled transaction an earlier import stored, checked under the
     // write lock so no concurrent import can store one meanwhile.
     if let (false, Some(wallet)) = (voided.is_empty(), &wallet) {

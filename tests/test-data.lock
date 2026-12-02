@@ -2,7 +2,7 @@
 # scripts/fetch-test-data.sh; never edit by hand (see
 # docs/reference/testing.md#generated-test-data). <git blob id> <path>
 branch t3code/test-data
-commit 811e01c11eb75cfef0eeb2b48e536bcaaedca585
+commit 6f4f30c8798281e3c2138e1019b77ac0b02b0f5c
 ab2bfbb90cc8996dcee6933efaf1a0fd9ea88f89 crates/ai/tests/data/vectors.json
 b02df587ab3b14801a923c1049f1ce4062b1188e crates/chain/fixtures/python_btcpay.json
 76906734c1ea7bd4f09690ad90894cfcadf9f333 crates/chain/fixtures/python_cln.json
@@ -180,7 +180,7 @@ b5be982cc2e823c5d4262530384e7453fb3096b3 crates/reports/tests/data/source_funds_
 b356971470abfd48ce8e63727b8efa333837cb0d crates/runtime/tests/data/capabilities.json
 c3c14e550f251aae34a87b5b7479a7ad47c63919 crates/setup/fixtures/python_backends.json
 10f4b4262109f40866723bc7058e92704f280c91 crates/setup/fixtures/python_desktop.json
-22ca3c64c15c0e232216ce26e0a04768237c2d42 crates/setup/fixtures/python_networks.json
+55f91390a10ad4d7e53cdb8d6b1b6687644ded38 crates/setup/fixtures/python_networks.json
 ac5c1f1af935c69bf7008875f39f21f89c92ab3e crates/setup/fixtures/python_setup.json
 64b20fd894f86884531cdcde6f36e8ff6013e275 crates/transactions/tests/data/desktop-vectors.json
 988a7371689bf11e2fd84c2ddfb1e8169e780a1a crates/transactions/tests/data/lookup-vectors.json
@@ -555,7 +555,7 @@ e47ffe7e6001d87c5a9f3edcc0cc81e304f51705 tests/fixtures/custody_quantity_wrapper
 fa770ab006ba18e071ab8a1ee4fa93e244813fa3 tests/fixtures/custody_reconciliation_cases.json
 c8fc092c45de0e45c0070d50cfd1fe524bdc835f tests/fixtures/custody_reconciliation_helpers.json
 caafe766948921e180017b424e3436023eb6da6d tests/fixtures/custody_safety_helpers.json
-039c8083389581a8f862ac598da27e7a206be53c tests/fixtures/custody_semantics.json
+805c7d5247013a06d5caa2204da6821da54d8a9e tests/fixtures/custody_semantics.json
 e8255f5013b3c19a1f1256345f126d6c202e2db8 tests/fixtures/custody_transfer_cases.json
 8f650eebc442f3d717a07a0d9820a12393c039fc tests/fixtures/historical/pre_pair_fee_c0a015de.sqlite3.gz.b64
 f14aeff58f16070e90dfc6c4b19bfa79d0c3cfbd tests/fixtures/historical/pre_partial_payout_ca9a672f.sqlite3.gz.b64

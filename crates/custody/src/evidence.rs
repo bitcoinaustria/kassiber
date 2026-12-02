@@ -186,23 +186,40 @@ fn scope_with<'a>(
     let normalized = network(&chain, n)?;
     Ok((chain, normalized))
 }
-/// A Binance BTC deposit or withdrawal on the `BTC` rail: Binance names the
-/// coin's transfer rail in `network`, and `"BTC"` is Bitcoin on mainnet, the
-/// only network Binance runs. Every such row books on mainnet, whether it
-/// names a txid or not and whether it moved between Binance accounts; only
-/// `binance_on_chain` gives it a chain identity. Any other rail (Lightning,
-/// a token network) stays unscoped.
+/// A Binance BTC deposit or withdrawal on a bitcoin rail: Binance names the
+/// coin's transfer rail in `network`; `"BTC"` (and `"SEGWITBTC"`, its former
+/// native-segwit rail) is Bitcoin on chain and `"LIGHTNING"` bitcoin off
+/// chain, both on mainnet, the only network Binance runs. Every such row
+/// books on mainnet, whether it names a txid or not and whether it moved
+/// between Binance accounts; only `binance_on_chain` gives it a chain
+/// identity. Any other rail (a token network) stays unscoped; the importer
+/// leaves such rows out.
 pub(crate) fn binance_bitcoin_rail(
     kind: &str,
     asset: &str,
     raw: &crate::graph::TransferValue<'_>,
 ) -> bool {
-    kind == "binance" && asset == "BTC" && *raw.field("network") == "BTC"
+    kind == "binance"
+        && asset == "BTC"
+        && BINANCE_BITCOIN_RAILS
+            .iter()
+            .any(|rail| *raw.field("network") == *rail)
 }
-/// A Binance BTC row on the `BTC` rail that names its txid in `txId`. The
+/// Binance's names of its bitcoin rails: on chain `BTC` and `SEGWITBTC`,
+/// off chain `LIGHTNING`. Every reader of a Binance rail (custody's scope and
+/// gates, the wallets import and update guards, book network planning)
+/// shares this list.
+pub const BINANCE_BITCOIN_RAILS: [&str; 3] = ["BTC", "SEGWITBTC", "LIGHTNING"];
+/// Binance's names of the on-chain Bitcoin rail.
+pub(crate) fn binance_chain_rail(network: &Value) -> bool {
+    *network == "BTC" || *network == "SEGWITBTC"
+}
+/// A Binance BTC row on a bitcoin rail that names its txid in `txId`. The
 /// graph reads its chain identity only after refusing an internal transfer
 /// between Binance accounts (`binance_internal`, whose `txId` reads
-/// "Off-chain transfer ..."); a row without a real txid has none.
+/// "Off-chain transfer ..."), and only on the on-chain rail
+/// (`binance_chain_rail`; `LIGHTNING` is no chain network); a row without a
+/// real txid has none.
 pub(crate) fn binance_on_chain(
     kind: &str,
     asset: &str,
@@ -426,12 +443,17 @@ pub(crate) fn event_key_of<F: Fields + ?Sized>(row: &F) -> Result<EventKey, Erro
             row.at("external_id").clone(),
         ]);
     }
-    // A transfer between Binance accounts is never on chain: no txid-shaped
-    // id gives it a chain identity, as the graph refuses it too.
+    // A transfer between Binance accounts, a Binance Lightning payment
+    // (whose 64-hex id is a payment hash), or a Binance row naming no
+    // on-chain rail is never on chain: no txid-shaped id gives it a chain
+    // identity, as the graph refuses it too.
     let wallet_kind = text_ref(row.at("wallet_kind"));
     // Nor is a Coinbase move inside Coinbase, whatever txid it names.
     let wallet_kind = crate::python_text::lower(strip(&wallet_kind));
-    if binance_internal(&wallet_kind, raw()) || coinbase_internal(&wallet_kind, raw()) {
+    if binance_internal(&wallet_kind, raw())
+        || (wallet_kind == "binance" && !binance_chain_rail(&raw().field("network")))
+        || coinbase_internal(&wallet_kind, raw())
+    {
         candidates.clear();
     }
     let physical = candidates.iter().find_map(txid);

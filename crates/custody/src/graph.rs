@@ -610,7 +610,10 @@ fn physical_scope<R: crate::fields::Fields + ?Sized>(row: &R) -> Scope {
     if ["core-ln", "core-lightning"].contains(&kind.as_str()) {
         kind = "coreln".into();
     }
-    if evidence::binance_internal(&kind, &raw) || evidence::coinbase_internal(&kind, &raw) {
+    if evidence::binance_internal(&kind, &raw)
+        || kind == "binance" && !evidence::binance_chain_rail(&raw.field("network"))
+        || evidence::coinbase_internal(&kind, &raw)
+    {
         return None;
     }
     if evidence::lightning(&kind)
@@ -650,7 +653,9 @@ fn physical_scope<R: crate::fields::Fields + ?Sized>(row: &R) -> Scope {
     let rail = evidence::binance_on_chain(&kind, &asset, &raw);
     let coinbase = evidence::coinbase_bitcoin_rail(&kind, &asset, &raw);
     for payload in maps.iter().copied().chain(std::iter::once(&*config)) {
-        if rail && payload["network"] == "BTC" || coinbase && payload["network"].is_object() {
+        if rail && evidence::binance_chain_rail(&payload["network"])
+            || coinbase && payload["network"].is_object()
+        {
             networks.insert("main".into());
         } else if kind == "coinbase" && payload["network"].is_object() {
             // Coinbase's object naming no bitcoin network, empty or not.
@@ -1284,6 +1289,28 @@ pub(crate) fn reconcile_receipts<R: crate::fields::Row>(
 #[cfg(test)]
 mod semantic_tests {
     use super::*;
+
+    /// A Binance row takes a physical scope only on its on-chain rail; one
+    /// naming no rail, Lightning or a token network takes none, whatever
+    /// txid it names.
+    #[test]
+    fn binance_rows_take_a_physical_scope_only_on_the_chain_rail() {
+        let txid = "ab".repeat(32);
+        let scope = |network: Option<&str>| {
+            let mut raw = json!({"coin": "BTC", "txId": txid, "txid": txid, "transferType": 0});
+            if let Some(network) = network {
+                raw["network"] = json!(network);
+            }
+            clear_scopes();
+            onchain_scope(&json!({"wallet_kind": "binance", "asset": "BTC",
+                "external_id": "4711", "raw_json": raw.to_string(), "config_json": "{}"}))
+        };
+        assert!(scope(Some("BTC")).is_some());
+        assert!(scope(Some("SEGWITBTC")).is_some());
+        for network in [None, Some("LIGHTNING"), Some("BSC")] {
+            assert!(scope(network).is_none(), "{network:?}");
+        }
+    }
 
     #[test]
     fn embedded_json_readers_keep_conversion_and_mutation_isolation() {

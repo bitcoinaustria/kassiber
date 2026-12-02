@@ -295,6 +295,12 @@ impl Mapper {
         self.tally.notice(text);
     }
 
+    /// Counts BTC deposits and withdrawals left out because they moved on
+    /// another network, where BTC is a token (`assets.other_network`).
+    pub fn other_network(&mut self, rows: i64) {
+        self.tally.other_network(self.exchange.provider, rows);
+    }
+
     /// Sets the envelope's `skipped` to the exchange's own counts.
     pub fn counted(&mut self, counts: Py) {
         self.counted = Some(counts);

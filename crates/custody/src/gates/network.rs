@@ -175,11 +175,16 @@ fn evidence_with(row: &NetworkRow, configs: &mut Configs) -> Evidence {
             SqlValue::Null
         };
     }
-    // Binance names the coin's transfer rail; "BTC" is Bitcoin on chain, and
-    // Binance runs on mainnet only. Other rails stay unsupported evidence.
+    // Binance names the coin's transfer rail; "BTC" and "SEGWITBTC" are
+    // Bitcoin on chain, "LIGHTNING" bitcoin off chain, and Binance runs on
+    // mainnet only (`evidence::binance_bitcoin_rail`). Other rails stay
+    // unsupported evidence.
     if row.wallet_kind.value().as_str() == Some("binance")
         && row.asset.value().as_str() == Some("BTC")
-        && raw.network.as_str() == Some("BTC")
+        && raw
+            .network
+            .as_str()
+            .is_some_and(|rail| crate::evidence::BINANCE_BITCOIN_RAILS.contains(&rail))
     {
         raw.network = SqlValue::Text("main".into());
     }

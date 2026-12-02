@@ -138,7 +138,9 @@ fn wallet(book: &Value, label: &str) -> String {
 
 /// The platform wallet becomes `kind`, its withdrawal naming `TXID` the way
 /// that platform's importer stores it.
-fn platform(book: &mut Value, kind: &str, amount_msat: i64) {
+fn platform(book: &mut Value, shape: &str, amount_msat: i64) {
+    // `<kind>-legacy` stores a row as earlier builds stored it.
+    let kind = shape.strip_suffix("-legacy").unwrap_or(shape);
     for w in book["wallets"].as_array_mut().unwrap() {
         if w["id"] == PLATFORM_WALLET {
             w["kind"] = json!(kind);
@@ -153,7 +155,7 @@ fn platform(book: &mut Value, kind: &str, amount_msat: i64) {
     }
     let r = row(book, PLATFORM);
     r["amount"] = json!(amount_msat);
-    match kind {
+    match shape {
         // `exchange_api/bitfinex/mapping.rs`: the movement id is the
         // identity, the txid travels in raw_json.
         "bitfinex" => {
@@ -177,14 +179,23 @@ fn platform(book: &mut Value, kind: &str, amount_msat: i64) {
                 "fee": "0.0001", "txid": TXID})
             .to_string());
         }
-        // `exchange_api/binance.rs`: the txId is the identity and the raw
-        // row names the transfer rail.
+        // `exchange_api/binance.rs`: Binance's movement id is the identity;
+        // the raw row names the transfer rail, and an on-chain one its txid.
         "binance" => {
-            r["external_id"] = json!(TXID);
+            r["external_id"] = json!("4711");
             r["external_id_kind"] = Value::Null;
             r["raw_json"] = json!(json!({"coin": "BTC", "network": "BTC", "status": 6,
                 "amount": "0.006", "transactionFee": "0.0001", "transferType": 0,
-                "txId": TXID})
+                "id": "4711", "txId": TXID, "txid": TXID})
+            .to_string());
+        }
+        // Earlier builds stored a Binance movement under its txId.
+        "binance-legacy" => {
+            r["external_id"] = json!(TXID);
+            r["external_id_kind"] = json!("txid");
+            r["raw_json"] = json!(json!({"coin": "BTC", "network": "BTC", "status": 6,
+                "amount": "0.006", "transactionFee": "0.0001", "transferType": 0,
+                "id": "4711", "txId": TXID})
             .to_string());
         }
         _ => {}
@@ -394,7 +405,7 @@ fn bitcoinde_withdrawal_naming_its_txid_moves_exactly() {
 
 #[test]
 fn kraken_and_binance_withdrawals_naming_their_txid_move_exactly() {
-    for kind in ["kraken", "binance"] {
+    for kind in ["kraken", "binance", "binance-legacy"] {
         let mut book = base();
         platform(&mut book, kind, 600_000_000);
         single_receipt(&mut book);
@@ -431,8 +442,7 @@ fn kraken_withdrawal_whose_amount_is_not_the_receipt_is_held() {
 
 #[test]
 fn binance_internal_transfers_never_pair_by_txid() {
-    // Another rail (`LIGHTNING`, a token network) never reaches custody: the
-    // import refuses it as a contradicting network.
+    // A token network never reaches custody: the import leaves it out.
     let rewrite = |raw: Value| {
         let mut book = base();
         platform(&mut book, "binance", 600_000_000);
@@ -440,9 +450,15 @@ fn binance_internal_transfers_never_pair_by_txid() {
         row(&mut book, PLATFORM)["raw_json"] = json!(raw.to_string());
         book
     };
-    // Binance's own reading of the same row: on chain, it pairs.
-    let on_chain = json!({"coin": "BTC", "network": "BTC", "txId": TXID, "transferType": 0});
+    // Binance's own reading of the same row: on chain, it pairs, on its
+    // former native-segwit rail too.
+    // As the importer stores it: the txid also as `raw_json.txid`.
+    let on_chain =
+        json!({"coin": "BTC", "network": "BTC", "txId": TXID, "txid": TXID, "transferType": 0});
     assert_eq!(run(rewrite(on_chain.clone())).moves.len(), 1);
+    let mut segwit = on_chain.clone();
+    segwit["network"] = json!("SEGWITBTC");
+    assert_eq!(run(rewrite(segwit)).moves.len(), 1);
     // The evidence scope reads the `BTC` rail as mainnet for every row on
     // it: on chain, internal between Binance accounts, or without a txid
     // (which the amount-and-time links then consider). Another rail stays
@@ -460,9 +476,23 @@ fn binance_internal_transfers_never_pair_by_txid() {
     let mut without_txid = on_chain.clone();
     without_txid.as_object_mut().unwrap().remove("txId");
     assert_eq!(evidence(&without_txid), main);
+    // Lightning is bitcoin on mainnet, off chain: scoped, never paired by
+    // the hash it names, never by amount and time (its
+    // `normalized_network`).
     let mut lightning = on_chain.clone();
     lightning["network"] = json!("LIGHTNING");
-    assert_eq!(evidence(&lightning), None);
+    lightning["normalized_network"] = json!("lightning");
+    assert_eq!(evidence(&lightning), main);
+    let outcome = run(rewrite(lightning.clone()));
+    assert_eq!(outcome.moves, vec![]);
+    assert!(
+        !outcome.holds.contains(&conflict(PLATFORM)[0]),
+        "{:?}",
+        outcome.holds
+    );
+    let mut token = on_chain.clone();
+    token["network"] = json!("BSC");
+    assert_eq!(evidence(&token), None);
     // Scoped on mainnet, an internal transfer still takes no chain identity
     // from a txid-shaped id; the on-chain row does.
     let namespace = |raw: &Value| {
@@ -474,6 +504,16 @@ fn binance_internal_transfers_never_pair_by_txid() {
     };
     assert_eq!(namespace(&on_chain), "chain");
     assert_ne!(namespace(&internal), "chain");
+    assert_ne!(namespace(&lightning), "chain");
+    // A row naming no rail is not known to be on chain: a legacy row stored
+    // under its typed txid takes no chain identity either (2026-12-01).
+    let mut unnamed = on_chain.clone();
+    unnamed.as_object_mut().unwrap().remove("network");
+    assert_ne!(namespace(&unnamed), "chain");
+    assert_eq!(run(rewrite(unnamed)).moves, vec![]);
+    let mut segwit = on_chain.clone();
+    segwit["network"] = json!("SEGWITBTC");
+    assert_eq!(namespace(&segwit), "chain");
     // Nor does the physical scope give it one; the on-chain row has it.
     let physical = |raw: &Value| {
         kassiber_custody::journal_support::onchain_scope(&json!({"wallet_kind": "binance",
@@ -493,6 +533,10 @@ fn binance_internal_transfers_never_pair_by_txid() {
         ] {
             let mut raw = on_chain.clone();
             raw[key] = value.clone();
+            if key == "txId" {
+                // The importer copies only a real txid into `txid`.
+                raw.as_object_mut().unwrap().remove("txid");
+            }
             if network.is_null() {
                 raw.as_object_mut().unwrap().remove("network");
             } else {
