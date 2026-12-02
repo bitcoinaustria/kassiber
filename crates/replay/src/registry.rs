@@ -45,6 +45,14 @@ pub fn pool_scope(text: &str) -> Option<String> {
     )
 }
 
+/// A disposal order some registered country lets a profile elect.
+pub fn disposal_order(text: &str) -> Option<String> {
+    first(
+        COUNTRIES.iter().flat_map(|c| c.disposal_orders.iter().copied()),
+        text,
+    )
+}
+
 /// ISO 4217 codes a profile may choose where its country lets it.
 const PROFILE_FIAT: &[&str] = &[
     "EUR", "USD", "CHF", "GBP", "JPY", "CAD", "AUD", "SEK", "NOK", "DKK", "PLN", "CZK", "HUF",
@@ -97,6 +105,9 @@ mod tests {
                 pool_scope(c.default_pool_scope).as_deref(),
                 Some(c.default_pool_scope)
             );
+            for order in c.disposal_orders {
+                assert_eq!(disposal_order(order).as_deref(), Some(*order));
+            }
             if let Fiat::Fixed(code) = c.fiat {
                 assert_eq!(fiat(code).as_deref(), Some(code));
             }
@@ -108,10 +119,13 @@ mod tests {
             "Fifo",
             "Eur",
             "global\u{0}",
+            "Taxable_First",
+            "taxable_first ",
         ] {
             assert_eq!(country(text), None, "{text:?}");
             assert_eq!(method(text), None, "{text:?}");
             assert_eq!(pool_scope(text), None, "{text:?}");
+            assert_eq!(disposal_order(text), None, "{text:?}");
             assert_eq!(fiat(text), None, "{text:?}");
         }
     }

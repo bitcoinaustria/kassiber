@@ -904,6 +904,7 @@ const PROFILE: Schema = &[
     ("require_coarse_review", F::Int),
     ("bitcoin_rail_carrying_value", F::Int),
     ("cost_basis_pool_scope", F::Parsed(registry::pool_scope)),
+    ("disposal_order", F::Parsed(registry::disposal_order)),
     ("journal_input_version", F::Int),
     ("last_processed_input_version", F::Int),
     ("required_journal_semantics_version", F::Int),
