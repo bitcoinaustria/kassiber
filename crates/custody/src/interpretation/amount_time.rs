@@ -43,7 +43,7 @@ pub(super) const BEFORE_SECONDS: i64 = 2 * 3600;
 /// How long after the send the receipt (or the platform's credit) may come.
 pub(super) const AFTER_SECONDS: i64 = 72 * 3600;
 pub(super) fn platform_kind<R: Fields + ?Sized>(row: &R) -> bool {
-    platforms::platform(row.at("wallet_kind"))
+    platforms::is_platform_row(row)
 }
 
 /// Whether the owner decided anything about the row itself: a kind of
@@ -100,7 +100,8 @@ pub(super) fn off_chain<R: Fields + ?Sized>(row: &R) -> bool {
     }
     let raw = graph::transfer_object_ref(row.at("raw_json"));
     let lower = |value: &Value| text(value).py_strip().py_lower();
-    let kind = lower(row.at("wallet_kind"));
+    // A bound wallet's rows are held to the bound platform's fields.
+    let kind = platforms::effective_kind(row);
     let names_invoice = |value: &Value| value.as_str().is_some_and(destination::invoice);
     if truth(&raw.field("_strike_lightning"))
         || DESTINATION_FIELDS

@@ -5943,5 +5943,65 @@
       "a_file_row_never_breaks_an_observed_split"
     ],
     "rule": "A file record naming an observed split's txid never breaks the split."
+  },
+  {
+    "id": "exchange-platform-binding",
+    "file": "crates/custody/src/interpretation/platforms.rs",
+    "find": "    platform(row.at(\"wallet_kind\")) || bound(row).is_some()\n",
+    "replace": "    platform(row.at(\"wallet_kind\"))\n",
+    "expect_failing": [
+      "a_bound_wallet_s_withdrawal_links_like_the_platform_s"
+    ],
+    "rule": "A generic import wallet the owner bound to a platform counts as that platform."
+  },
+  {
+    "id": "exchange-platform-bindable",
+    "file": "crates/custody/src/interpretation/platforms.rs",
+    "find": "    if !BINDABLE.contains(&kind.as_str()) {\n",
+    "replace": "    if false {\n",
+    "expect_failing": [
+      "an_unbound_wallet_or_a_label_never_links"
+    ],
+    "rule": "Only a generic import wallet takes a platform binding; a migration wallet never does."
+  },
+  {
+    "id": "exchange-platform-binding-loaded",
+    "file": "crates/journals/src/loader.rs",
+    "find": " || (key.is(kassiber_custody::interpretation::platforms::BINDING) && binding(value))",
+    "replace": "",
+    "expect_failing": [
+      "a_bound_wallet_s_withdrawal_links_like_the_platform_s"
+    ],
+    "rule": "The journal loader hands custody the wallet's platform binding."
+  },
+  {
+    "id": "exchange-platform-binding-canonical",
+    "file": "crates/journals/src/loader.rs",
+    "find": "&& binding(value))",
+    "replace": "&& true)",
+    "expect_failing": [
+      "an_unbound_wallet_or_a_label_never_links"
+    ],
+    "rule": "Only a binding's canonical value reaches custody."
+  },
+  {
+    "id": "exchange-platform-effective-rail",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "    let kind = platforms::effective_kind(row);\n",
+    "replace": "    let kind = text(row.at(\"wallet_kind\")).py_strip().py_lower();\n",
+    "expect_failing": [
+      "a_bound_wallet_s_rows_keep_the_platform_s_safeguards"
+    ],
+    "rule": "A bound row is held to the bound platform's rail and off-chain fields."
+  },
+  {
+    "id": "exchange-platform-effective-address",
+    "file": "crates/custody/src/interpretation/destination.rs",
+    "find": "    let kind = super::platforms::effective_kind(row);\n",
+    "replace": "    let kind = crate::codec::text(row.at(\"wallet_kind\")).py_strip().py_lower();\n",
+    "expect_failing": [
+      "a_bound_wallet_s_rows_keep_the_platform_s_safeguards"
+    ],
+    "rule": "A bound row's address columns are read as the bound platform's."
   }
 ]

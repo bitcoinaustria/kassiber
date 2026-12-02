@@ -266,7 +266,8 @@ candidate pair when all of these hold:
 - the platform row is a BTC row of a custodial platform or broker wallet
   (`21bitcoin`, `binance`, `bitcoinde`, `bitfinex`, `bitpanda`, `bitstamp`,
   `bitvavo`, `bullbitcoin`, `coinbase`, `coinfinity`, `kraken`,
-  `pocketbitcoin`, `river`, `strike`) that names no txid at all (no typed
+  `pocketbitcoin`, `river`, `strike`), or of a generic or migration wallet
+  [bound to one](#platform-bindings), that names no txid at all (no typed
   or txid-shaped external id, no `txid` or `txId` in its raw row: a
   malformed or internal id such as Binance's "Off-chain transfer ..." keeps
   the row as before), whose kind is a movement (empty, `deposit`, `receive`,
@@ -438,6 +439,45 @@ same-txid group whose receipts add up to no candidate is not held by this
 rule, and dismissing the pairings releases the hold.
 A withdrawal and a deposit of the same platform wallet never link, and a
 payment to someone else (no exact record of the owner's) stays a disposal.
+
+### Platform bindings
+
+The rules above recognize a platform by its wallet kind. A platform
+account's rows imported through a generic import (a `custom` wallet: generic
+CSV/JSON or the generic ledger's `Platform` column) keep that wallet's kind,
+so none of them would ever count. The owner binds such a wallet to the
+platform its rows come from (2026-12-01) with the dedicated wallet config
+key `exchange_platform_binding`:
+
+```bash
+kassiber wallets update --wallet "Kraken (generic)" --config '{"exchange_platform_binding": "kraken"}'
+kassiber wallets update --wallet "Kraken (generic)" --clear exchange_platform_binding
+```
+
+The desktop daemon's `ui.wallets.update` takes the same key. The value is
+one of the platform kinds above, stored trimmed and lowercased; only
+`custom` wallets take one (the update refuses any other kind: a platform's
+own wallet kind already is one). CoinTracking and Blockpit migration wallets
+are never bindable: one export mixes every account the user had, so a
+binding would turn unrelated withdrawals into that platform's rows. A
+counterparty, `Exchange` or `Integration Name` column naming a platform
+never binds anything, and neither does the free-form `platform` key earlier
+builds let `--config` store: only the canonical value of the dedicated key
+reaches custody (the journal loader and the custody snapshot drop or refuse
+anything else, and `wallets get` shows only the validated key).
+
+Every row of a bound wallet then counts as that platform's for the txid,
+amount-and-time and recorded-counterpart rules, and goes through that
+platform's safeguards: its rail and off-chain fields (River `Method`,
+Binance `transferType` and `network`, Bitstamp types, Coinbase moves) and
+the address columns the platform names (River `Destination`/`Source`,
+Binance `address`, ...) are read as the bound platform's, so a bound
+River row marked Lightning or naming another `Destination` never links.
+Setting or clearing the binding marks the book's journals stale, like any
+wallet update, and leaves the wallet's sync state (observers, cached
+outputs, freshness) as it was; the binding is configuration the user sets,
+never inferred from rows. No stored book carries the key before this
+build, so no upgrade invalidation is needed.
 
 
 ## CoinJoin, Payjoin and intermediate wallets

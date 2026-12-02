@@ -6,7 +6,7 @@
 //! platform made to someone else's address. A row naming no address is
 //! matched as before.
 use super::exchange::Output;
-use crate::{codec::text, fields::Fields, graph, python_text::PythonText};
+use crate::{fields::Fields, graph, python_text::PythonText};
 use bitcoin::{address::NetworkUnchecked, Address, Network};
 use std::str::FromStr;
 
@@ -126,7 +126,8 @@ pub fn invoice(value: &str) -> bool {
 /// address at all.
 pub(super) fn named<R: Fields + ?Sized>(row: &R, network_name: &str, withdrawal: bool) -> Named {
     let raw = graph::transfer_object_ref(row.at("raw_json"));
-    let kind = text(row.at("wallet_kind")).py_strip().py_lower();
+    // A bound wallet's rows name addresses in the bound platform's columns.
+    let kind = super::platforms::effective_kind(row);
     let mut given: Vec<(String, bool)> = Vec::new();
     let marker = raw.field(MARKER);
     if let Some(value) = marker.as_str().filter(|v| !v.py_strip().is_empty()) {
