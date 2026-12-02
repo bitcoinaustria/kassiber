@@ -153,6 +153,7 @@ fn card(app: &App, cx: &Cx<App>, tk: &Tk, src: &'static Source) -> El {
                 .px(tk.r(0.75))
                 .center(),
             Variant::Default,
+            tk.r(2.0),
         )
         .child(text(label.clone()).font(tk.tsm(500.0)).color(tk.primary_fg))
     }

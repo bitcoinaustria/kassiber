@@ -645,6 +645,7 @@ fn empty_state(app: &App, tk: &Tk, title: &str, body: &str) -> El {
             .gap(tk.r(0.375))
             .center(),
         Variant::Outline,
+        tk.r(2.0),
     )
     .role("button")
     .label(label.clone())

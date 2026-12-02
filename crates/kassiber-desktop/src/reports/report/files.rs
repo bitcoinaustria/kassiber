@@ -59,6 +59,7 @@ fn export_button(
             .gap(tk.r(0.375))
             .center(),
         Variant::Outline,
+        tk.r(2.0),
     )
     .role("button")
     .label(name)
@@ -1574,6 +1575,7 @@ fn export_status(app: &App, tk: &Tk, s: &Status) -> El {
                 .gap(tk.r(0.375))
                 .center(),
             Variant::Outline,
+            tk.r(1.75),
         )
         .fill(tk.background)
         .role("button")

@@ -355,49 +355,20 @@ fn dv_sens(tk: &Tk, s: impl Into<String>, mono_font: bool, hide: bool) -> El {
     sens(s, f, tk.fg, hide).truncate()
 }
 
-/// `CopyButton` (outline `icon-xs`, `Copy` → `Check` for 1.1 s, named Copy / Copied).
+/// `CopyButton` (outline `icon-xs`): `crate::ui::copy_button` keeping its check in
+/// `wallets.node.copied`.
 fn copy_button(app: &App, tk: &Tk, key: &str, value: String) -> El {
-    let copied = app
-        .wallets
-        .node
-        .copied
-        .as_ref()
-        .is_some_and(|(k, _)| k == key);
-    let label = if copied {
-        t("chrome:copyButton.copied")
-    } else {
-        t("chrome:copyButton.copy")
-    };
     let k = key.to_owned();
-    let glyph = if copied {
-        ic(
-            &I::CHECK,
-            tk.r(0.75),
-            if tk.dark {
-                rune::color::hex("#34d399").unwrap()
-            } else {
-                rune::color::hex("#059669").unwrap()
-            },
-        )
-    } else {
-        ic(&I::COPY, tk.r(0.75), tk.fg)
-    };
-    crate::ui::outline_surface(
+    crate::ui::copy_button(
         tk,
-        row()
-            .key(format!("node-copy-{key}"))
-            .size(tk.r(1.5), tk.r(1.5))
-            .center()
-            .radius(tk.r(0.375)),
+        format!("node-copy-{key}"),
+        crate::ui::button::Variant::Outline,
+        tk.r(1.5),
+        t("chrome:copyButton.copy"),
+        crate::ui::copied(&app.wallets.node.copied, key, app.clock),
+        value,
+        move |a, until| a.wallets.node.copied = Some((k.clone(), until)),
     )
-    .role("button")
-    .label(label)
-    .focusable(true)
-    .on_press_tx(move |a: &mut App, tx: &mut Tx| {
-        crate::osleaks::clipboard::copy(a, tx, value.clone());
-        a.wallets.node.copied = Some((k.clone(), a.clock + 1.1));
-    })
-    .child(glyph)
 }
 
 /// `ConnectionAssetBadge size="md"` (LND's lightning-labs.svg on its violet tile included).

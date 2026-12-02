@@ -869,6 +869,7 @@ fn header(tk: &Tk, sec: usize, page: Option<String>) -> El {
                         .size(tk.r(2.0), tk.r(2.0))
                         .center(),
                     crate::txdetail::widgets::Variant::Ghost,
+                    tk.r(2.0),
                 )
                 .role("button")
                 .label(back.clone())
@@ -894,6 +895,7 @@ fn header(tk: &Tk, sec: usize, page: Option<String>) -> El {
                 tk,
                 row().key("set-close").size(tk.r(2.0), tk.r(2.0)).center(),
                 crate::txdetail::widgets::Variant::Ghost,
+                tk.r(2.0),
             )
             .role("button")
             .label(close_label.clone())

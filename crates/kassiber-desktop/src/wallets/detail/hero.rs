@@ -61,6 +61,7 @@ pub fn header(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Con
         tk,
         row().key("wd-back").size(tk.r(2.0), tk.r(2.0)).center(),
         Variant::Outline,
+        tk.r(2.0),
     )
     .role("link")
     .label(t("connections:detail.backToWallets"))
@@ -116,6 +117,7 @@ pub fn header(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Con
             .gap(tk.r(0.5))
             .center(),
         Variant::Outline,
+        tk.r(2.0),
     )
     .role("button")
     .label(refresh_label)
@@ -136,6 +138,7 @@ pub fn header(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Con
         tk,
         row().key("wd-more").size(tk.r(2.0), tk.r(2.0)).center(),
         Variant::Outline,
+        tk.r(2.0),
     )
     .role("button")
     .label(t("connections:detail.moreActions"))

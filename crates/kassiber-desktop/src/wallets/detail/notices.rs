@@ -197,6 +197,7 @@ pub fn all(app: &App, tk: &Tk, c: &Conn) -> Vec<El> {
                     .px(tk.r(0.625))
                     .center(),
                 Variant::Outline,
+                tk.r(1.75),
             )
             .role("link")
             .label(l.clone())

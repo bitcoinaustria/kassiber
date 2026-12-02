@@ -669,34 +669,21 @@ fn panel(app: &App, tk: &Tk, conds: Vec<Condition>) -> El {
     // The glass header (`h2` and a ghost `xs` "Clear recent", disabled while there's nothing
     // recent), then the list; rows line up with the header's 1 rem inset.
     let can_clear = app.shell.recent_here().next().is_some();
-    let mut clear = row()
-        .key("sh-notes-clear")
-        .h(tk.r(1.75))
-        .px(tk.r(0.5))
-        .center()
-        .radius(tk.r(0.375))
-        .role("button")
-        .label(t("chrome:notifications.clearRecent"))
-        .child(
-            text(t("chrome:notifications.clearRecent"))
-                .font(tk.txs(500.0))
-                .color(tk.fg),
-        );
-    clear = if can_clear {
-        clear
-            .hover(if tk.dark {
-                tk.accent.alpha(0.5)
-            } else {
-                tk.accent
-            })
-            .focusable(true)
-            .on_press(|s: &mut App| {
-                let here = s.shell.book.clone();
-                s.shell.recent.retain(|r| Some(&r.book) != here.as_ref());
-            })
-    } else {
-        clear.opacity(0.5).disabled(true)
-    };
+    let mut clear = crate::ui::button::button(
+        tk,
+        "sh-notes-clear",
+        crate::ui::button::Variant::Ghost,
+        crate::ui::button::Size::Xs,
+        None,
+        &t("chrome:notifications.clearRecent"),
+        can_clear,
+    );
+    if can_clear {
+        clear = clear.on_press(|s: &mut App| {
+            let here = s.shell.book.clone();
+            s.shell.recent.retain(|r| Some(&r.book) != here.as_ref());
+        });
+    }
     let header = super::popover_header(tk, &t("chrome:notifications.label"), None, Some(clear));
     let mut body = col()
         .key("sh-notes-body")

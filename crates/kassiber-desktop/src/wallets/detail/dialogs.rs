@@ -774,7 +774,7 @@ fn edit(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
         ));
     }
     if let Some(err) = &e.error {
-        items.push(ui::error_line(tk, err));
+        items.push(crate::ui::error_line(tk, err));
     }
     let save = ui::btn(
         tk,
@@ -983,7 +983,7 @@ fn reveal(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
         ));
     }
     if let Some(e) = &r.error {
-        items.push(ui::error_line(tk, e));
+        items.push(crate::ui::error_line(tk, e));
     }
     if r.copied {
         items.push(
@@ -1142,7 +1142,7 @@ fn delete(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
         ],
     ));
     if let Some(e) = &d.error {
-        items.push(ui::error_line(tk, e));
+        items.push(crate::ui::error_line(tk, e));
     }
     let mut remove = ui::destructive_button(
         tk,
@@ -1243,7 +1243,7 @@ fn rollback(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         );
     }
     if let Some(e) = &r.error {
-        items.push(ui::error_line(tk, e));
+        items.push(crate::ui::error_line(tk, e));
     }
     let enabled = !r.pending && !r.plan_pending && r.plan.is_some();
     let mut ok = ui::destructive_button(

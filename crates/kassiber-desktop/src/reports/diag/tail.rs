@@ -342,7 +342,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
         if !s.following {
             let label = t("assistant:panel.logs.follow");
             let [vw, vh] = cx.layout_size("tail-log").unwrap_or([400.0, 400.0]);
-            let bw = tk.r(0.5) * 2.0
+            // An `Xs` button with a glyph: 0.375 rem padding, the 0.75 rem glyph, a 0.25 rem gap.
+            let bw = tk.r(0.375) * 2.0
                 + tk.r(0.75)
                 + tk.r(0.25)
                 + rune::text::measure(&label, &[], tk.txs(500.0), None).0;
@@ -350,17 +351,25 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
                 row()
                     .absolute(vw - bw - tk.r(0.75), vh - tk.r(1.75) - tk.r(0.75))
                     .child(
-                        secondary_xs(tk, "tail-follow", &I::ARROW_DOWN, &label)
-                            .box_shadow(rune::Shadow {
-                                y: 1.0,
-                                blur: 3.0,
-                                color: Color::BLACK.alpha(0.1),
-                                ..Default::default()
-                            })
-                            .on_press(|a: &mut App| {
-                                a.reports.diag.tail.following = true;
-                                a.reports.diag.tail.scroll_end = true;
-                            }),
+                        crate::ui::button::button(
+                            tk,
+                            "tail-follow",
+                            crate::ui::button::Variant::Outline,
+                            crate::ui::button::Size::Xs,
+                            Some(&I::ARROW_DOWN),
+                            &label,
+                            true,
+                        )
+                        .box_shadow(rune::Shadow {
+                            y: 1.0,
+                            blur: 3.0,
+                            color: Color::BLACK.alpha(0.1),
+                            ..Default::default()
+                        })
+                        .on_press(|a: &mut App| {
+                            a.reports.diag.tail.following = true;
+                            a.reports.diag.tail.scroll_end = true;
+                        }),
                     ),
             );
         }
@@ -373,24 +382,6 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
         body,
         Some(footer),
     )
-}
-
-/// shadcn `Button size="xs" variant="secondary"` (`h-7 px-1.5 gap-1 text-xs`, `bg-secondary`).
-pub fn secondary_xs(tk: &Tk, key: &str, glyph: &'static rune::Icon, label: &str) -> El {
-    row()
-        .key(key.to_owned())
-        .h(tk.r(1.75))
-        .px(tk.r(0.5))
-        .gap(tk.r(0.25))
-        .center()
-        .radius(tk.r(0.375))
-        .fill(tk.muted)
-        .hover(tk.muted.alpha(0.8))
-        .role("button")
-        .label(label.to_owned())
-        .focusable(true)
-        .child(ic(glyph, tk.r(0.75), tk.fg))
-        .child(text(label.to_owned()).font(tk.txs(500.0)).color(tk.fg))
 }
 
 #[cfg(test)]

@@ -661,6 +661,7 @@ pub fn action(
             .gap(tk.r(0.5))
             .center(),
         variant,
+        tk.r(2.0),
     )
     .role("button")
     .label(label.to_owned())
