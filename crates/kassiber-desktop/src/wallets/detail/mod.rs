@@ -825,10 +825,10 @@ fn open_by_label(a: &mut App, label: &str) {
     }
 }
 
-const SPENDING: &str = "Regtest Spending Wallet";
-const LIQUID: &str = "Regtest Liquid Treasury 2024 Rotation";
-const LIQUID_DEPRECATED: &str = "Regtest Liquid Treasury";
-const SILENT: &str = "Regtest Silent Payments Wallet";
+const SPENDING: &str = "Spending";
+const LIQUID: &str = "Liquid Treasury 2024";
+const LIQUID_DEPRECATED: &str = "Liquid Treasury";
+const SILENT: &str = "Silent Payments";
 
 fn with_tab(a: &mut App, label: &str, tab: Tab) {
     open_by_label(a, label);
@@ -841,10 +841,10 @@ fn cert_failure(a: &mut App, problem: crate::settings::certtrust::Problem) {
     open_by_label(a, SPENDING);
     let line = match problem {
         crate::settings::certtrust::Problem::Changed => {
-            "Regtest Spending Wallet refresh failed: This server's certificate changed: it no longer matches the certificate trusted for this backend"
+            "Spending refresh failed: This server's certificate changed: it no longer matches the certificate trusted for this backend"
         }
         crate::settings::certtrust::Problem::Untrusted => {
-            "Regtest Spending Wallet refresh failed: The server's TLS certificate is not signed by an authority Kassiber trusts"
+            "Spending refresh failed: The server's TLS certificate is not signed by an authority Kassiber trusts"
         }
     };
     a.wallets.detail.sync_error = Some(line.into());

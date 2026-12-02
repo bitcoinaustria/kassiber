@@ -37,7 +37,8 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     {
         // Every source that needs action for the period (behind, failed, never imported): the
         // set the Connections action filters to and Reports warns about (Codex 4660319614).
-        let n = r.data["summary"]["needs_action"].as_u64().unwrap_or(0);
+        let shown = coverage::report_shown(app, &r.data);
+        let n = shown["summary"]["needs_action"].as_u64().unwrap_or(0);
         app.wallets.behind = Some((period.to_owned(), n));
     }
 }

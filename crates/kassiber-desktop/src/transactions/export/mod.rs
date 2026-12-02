@@ -610,8 +610,8 @@ fn blocked_error() -> Value {
         "code": "transaction_export_quarantined",
         "message": "2 quarantined transactions block this export.",
         "details": {"count": 2, "transactions": [
-            {"transaction_id": "5f0db9cd8a1b2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b", "wallet": "Regtest Spending Wallet", "occurred_at": "2025-03-02T10:00:00Z", "reason": "missing_price"},
-            {"transaction_id": "ef6b457e9a8b7c6d5e4f30211203f4e5d6c7b8a9f0e1d2c3b4a5968778695a4b", "wallet": "Regtest Treasury", "occurred_at": "2025-04-11T08:15:00Z", "reason": "unpaired_transfer"}
+            {"transaction_id": "5f0db9cd8a1b2c3d4e5f60718293a4b5c6d7e8f9a0b1c2d3e4f5061728394a5b", "wallet": "Spending", "occurred_at": "2025-03-02T10:00:00Z", "reason": "missing_price"},
+            {"transaction_id": "ef6b457e9a8b7c6d5e4f30211203f4e5d6c7b8a9f0e1d2c3b4a5968778695a4b", "wallet": "Treasury", "occurred_at": "2025-04-11T08:15:00Z", "reason": "unpaired_transfer"}
         ]}
     })
 }

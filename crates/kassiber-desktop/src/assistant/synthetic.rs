@@ -204,7 +204,7 @@ fn visuals() -> Vec<Msg> {
         json!({
             "stats": {"portfolio_value": 5_812_000.0, "btc_balance": 98.584, "cost_basis": 3_331_000.0, "unrealized": 2_481_000.0, "realized_ytd": 18_420.5, "btc_price": 58_968.9, "price_at": "2026-11-13T00:00:00Z", "basis_complete": true, "transactions": 393},
             "series": series,
-            "wallets": [{"label": "Regtest Cold Storage", "balance_btc": 61.2, "share": 0.62}, {"label": "Regtest Spending Wallet", "balance_btc": 22.4, "share": 0.227}, {"label": null, "other_count": 9, "balance_btc": 14.98, "share": 0.153}]
+            "wallets": [{"label": "Cold Storage", "balance_btc": 61.2, "share": 0.62}, {"label": "Spending", "balance_btc": 22.4, "share": 0.227}, {"label": null, "other_count": 9, "balance_btc": 14.98, "share": 0.153}]
         }),
     );
     let bal_rows: Vec<Value> = (0..12).map(|i| json!({"period": format!("2025-{:02}-01", i + 1), "asset": "BTC", "quantity": 88.0 + i as f64 * 0.9, "market_value": 3_700_000.0 + i as f64 * 180_000.0, "cost_basis": 2_900_000.0 + i as f64 * 40_000.0})).collect();
@@ -223,9 +223,9 @@ fn visuals() -> Vec<Msg> {
         fiat.clone(),
         json!({"group_by": "wallet"}),
         json!({"rows": [
-            {"wallet": "Regtest Cold Storage", "asset": "BTC", "quantity": 61.2, "market_value": 3_608_896.0, "cost_basis": 1_980_000.0, "unrealized_pnl": 1_628_896.0},
-            {"wallet": "Regtest Spending Wallet", "asset": "BTC", "quantity": 22.4, "market_value": 1_320_903.0, "cost_basis": 902_000.0, "unrealized_pnl": 418_903.0},
-            {"wallet": "Regtest Liquid", "asset": "L-BTC", "quantity": 9.98, "market_value": 588_509.0, "cost_basis": 330_000.0, "unrealized_pnl": 258_509.0},
+            {"wallet": "Cold Storage", "asset": "BTC", "quantity": 61.2, "market_value": 3_608_896.0, "cost_basis": 1_980_000.0, "unrealized_pnl": 1_628_896.0},
+            {"wallet": "Spending", "asset": "BTC", "quantity": 22.4, "market_value": 1_320_903.0, "cost_basis": 902_000.0, "unrealized_pnl": 418_903.0},
+            {"wallet": "Liquid Treasury", "asset": "L-BTC", "quantity": 9.98, "market_value": 588_509.0, "cost_basis": 330_000.0, "unrealized_pnl": 258_509.0},
             {"wallet": "Regtest Lightning", "asset": "BTC", "quantity": 5.0, "market_value": 294_844.0, "cost_basis": null, "unrealized_pnl": null}
         ]}),
     );
@@ -257,9 +257,9 @@ fn visuals() -> Vec<Msg> {
         json!({"kind": "sats"}),
         json!({"sort": "largest"}),
         json!({"summary": {"shown": 3, "total": 393, "in_sat": 1_534_123_000.0, "out_sat": 735_117_800.0}, "rows": [
-            {"id": "tx-1", "date": "2025-11-09T16:08:00Z", "direction": "in", "type": "deposit", "asset": "BTC", "amount_sat": 1_234_567_000.0, "fee_sat": 0, "fiat_value": 72_812.0, "wallet": "Regtest Cold Storage", "counterparty": "Kraken", "note": "", "status": "completed", "tags": ["exchange"]},
-            {"id": "tx-2", "date": "2025-11-09T15:18:00Z", "direction": "out", "type": "withdrawal", "asset": "BTC", "amount_sat": -735_117_800.0, "fee_sat": 1_200, "fiat_value": -43_350.0, "wallet": "Regtest Treasury", "counterparty": "", "note": "Treasury rotation", "status": "pending", "tags": []},
-            {"id": "tx-3", "date": "2025-10-02T08:00:00Z", "direction": "in", "type": "income", "asset": "BTC", "amount_sat": 299_556_000.0, "fee_sat": 0, "fiat_value": 17_660.0, "wallet": "Regtest Spending Wallet", "counterparty": "Mining pool", "note": "", "status": "completed", "tags": ["income"]}
+            {"id": "tx-1", "date": "2025-11-09T16:08:00Z", "direction": "in", "type": "deposit", "asset": "BTC", "amount_sat": 1_234_567_000.0, "fee_sat": 0, "fiat_value": 72_812.0, "wallet": "Cold Storage", "counterparty": "Kraken", "note": "", "status": "completed", "tags": ["exchange"]},
+            {"id": "tx-2", "date": "2025-11-09T15:18:00Z", "direction": "out", "type": "withdrawal", "asset": "BTC", "amount_sat": -735_117_800.0, "fee_sat": 1_200, "fiat_value": -43_350.0, "wallet": "Treasury", "counterparty": "", "note": "Treasury rotation", "status": "pending", "tags": []},
+            {"id": "tx-3", "date": "2025-10-02T08:00:00Z", "direction": "in", "type": "income", "asset": "BTC", "amount_sat": 299_556_000.0, "fee_sat": 0, "fiat_value": 17_660.0, "wallet": "Spending", "counterparty": "Mining pool", "note": "", "status": "completed", "tags": ["income"]}
         ]}),
     );
     let flow = visual(
@@ -269,12 +269,12 @@ fn visuals() -> Vec<Msg> {
         json!({"kind": "sats"}),
         json!({}),
         json!({"rows": [
-        {"side": "input", "label": "Regtest Spending Wallet", "label_kind": "wallet", "position": 0, "ownership": "owned", "value_sats": 50_000_000},
+        {"side": "input", "label": "Spending", "label_kind": "wallet", "position": 0, "ownership": "owned", "value_sats": 50_000_000},
         {"side": "input", "label": "input", "label_kind": "generic", "position": 1, "ownership": "unknown", "value_sats": 12_000_000},
         {"side": "output", "label": "output", "label_kind": "generic", "position": 0, "ownership": "external", "value_sats": 40_000_000},
-        {"side": "output", "label": "Regtest Spending Wallet", "label_kind": "wallet", "position": 1, "ownership": "owned", "value_sats": 21_998_500},
+        {"side": "output", "label": "Spending", "label_kind": "wallet", "position": 1, "ownership": "owned", "value_sats": 21_998_500},
         {"side": "fee", "label": "fee", "label_kind": "fee", "position": 0, "ownership": "unknown", "value_sats": 1_500}
-    ], "transaction": {"id": "tx-2", "date": "2025-11-09T15:18:00Z", "direction": "out", "type": "withdrawal", "asset": "BTC", "amount_sat": -40_001_500, "fee_sat": 1_500, "fiat_value": -23_588.0, "wallet": "Regtest Spending Wallet", "counterparty": "Merchant", "note": "", "status": "completed", "tags": []},
+    ], "transaction": {"id": "tx-2", "date": "2025-11-09T15:18:00Z", "direction": "out", "type": "withdrawal", "asset": "BTC", "amount_sat": -40_001_500, "fee_sat": 1_500, "fiat_value": -23_588.0, "wallet": "Spending", "counterparty": "Merchant", "note": "", "status": "completed", "tags": []},
        "local_reference": {"route": "/transactions", "transaction": "tx-2"}}),
     );
     let drawing = call(

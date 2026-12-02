@@ -315,7 +315,7 @@ fn layout(a: &mut App, l: holdings_model::Layout) {
 /// SYNTHETIC: two sources emptied (balance zero, history kept).
 fn emptied(a: &mut App) {
     edit_raw(a, |v| {
-        for label in ["Regtest Mining Rig", "Regtest Liquid Live Sync"] {
+        for label in ["Mining Rig", "Liquid Payments"] {
             if let Some(c) = conn_mut(v, label) {
                 c["balance"] = 0.into();
             }
@@ -556,13 +556,13 @@ pub static SCENES: &[crate::app::Scene] = &[
     }),
     ("overview-holdings-synthetic-sync-states", |a| {
         edit_raw(a, |v| {
-            if let Some(c) = conn_mut(v, "Regtest Spending Wallet") {
+            if let Some(c) = conn_mut(v, "Spending") {
                 c["status"] = "syncing".into();
             }
-            if let Some(c) = conn_mut(v, "Regtest Mining Rig") {
+            if let Some(c) = conn_mut(v, "Mining Rig") {
                 c["status"] = "error".into();
             }
-            if let Some(c) = conn_mut(v, "Regtest Liquid Operations") {
+            if let Some(c) = conn_mut(v, "Liquid Operations") {
                 c["kind"] = "kraken".into();
                 c["chain"] = "".into();
             }

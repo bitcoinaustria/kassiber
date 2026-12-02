@@ -46,17 +46,55 @@ class RegtestDemoRealismTests(unittest.TestCase):
         skipped = [cycle for cycle in cycles if regtest_demo._cycle_activity_mode(cycle) == "skip"]
         doubled = [cycle for cycle in cycles if regtest_demo._cycle_activity_mode(cycle) == "double"]
 
-        self.assertEqual(skipped, [46, 56, 91])
-        self.assertEqual(doubled, [26, 36, 45, 55, 81, 90])
+        self.assertEqual(skipped, [46, 56, 91, 101, 110])
+        self.assertEqual(doubled, [26, 36, 45, 55, 81, 90, 100])
         self.assertEqual(regtest_demo._cycle_activity_mode(1), "normal")
 
-        first_target = regtest_demo._parse_iso_to_ts(self.scenario["base_time"])
+        # The stress clock starts two days after the setup (see run_demo).
+        first_target = regtest_demo._parse_iso_to_ts(self.scenario["base_time"]) + 2 * regtest_demo.SECONDS_PER_DAY
         timestamps = [
-            regtest_demo._cycle_timestamp(first_target, cycle, 30)
+            regtest_demo._cycle_timestamp(first_target, cycle, 30, True)
             for cycle in cycles
         ]
         self.assertEqual(timestamps, sorted(timestamps))
+        # One cycle per calendar month, so each monthly bill covers its own month.
+        months = [regtest_demo._iso_from_ts(ts)[:7] for ts in timestamps]
+        self.assertEqual(len(set(months)), len(months))
+        self.assertTrue(self.scenario["stress"]["calendar_months"])
         self.assertGreater(len({timestamp % regtest_demo.SECONDS_PER_DAY for timestamp in timestamps}), 12)
+
+    def test_a_cycles_events_spread_over_its_month_in_working_hours(self) -> None:
+        first_target = regtest_demo._parse_iso_to_ts(self.scenario["base_time"])
+        cycle_ts = regtest_demo._cycle_timestamp(first_target, 40, 30, True)
+        window_end = regtest_demo._cycle_timestamp(first_target, 41, 30, True)
+        events = [regtest_demo._event_timestamp(cycle_ts, 40, slot, window_end) for slot in range(1, 31)]
+        days = {ts // regtest_demo.SECONDS_PER_DAY for ts in events}
+        self.assertGreaterEqual(len(days), 12)
+        self.assertLess(max(events), window_end - regtest_demo.SECONDS_PER_DAY)
+        for ts in events:
+            self.assertGreaterEqual(ts % regtest_demo.SECONDS_PER_DAY, 8 * 3600)
+            self.assertLess(ts % regtest_demo.SECONDS_PER_DAY, 18 * 3600)
+        # Without a window (the last cycle) the events stay close together.
+        self.assertEqual(
+            regtest_demo._event_timestamp(cycle_ts, 40, 3) - cycle_ts,
+            3 * 3600 + regtest_demo._stress_jitter_bp(40, 104, 45) * 60,
+        )
+
+    def test_cold_storage_stays_cold_and_hot_wallets_are_swept(self) -> None:
+        stress = self.scenario["stress"]
+        self.assertNotIn("cold", stress["receipt_btc"])
+        self.assertNotIn("cold", stress["payment_btc"])
+        self.assertNotIn("cold", {expense["role"] for expense in stress["business_expenses"]["schedule"]})
+        sweeps = {rule["id"]: rule for rule in stress["internal_transfers"]}
+        for rule_id in ("merchant_excess_sweep", "spending_excess_sweep", "cold_reserve_allocation"):
+            self.assertGreater(int(sweeps[rule_id]["max_events"]), 10)
+        self.assertEqual(sweeps["cold_reserve_allocation"]["to_role"], "cold")
+        # Wallet names read like an organization's, not the generator's.
+        self.assertFalse([wallet["label"] for wallet in self.scenario["wallets"] if "Regtest" in wallet["label"]])
+        # Bills carry what their documents need.
+        for expense in stress["business_expenses"]["schedule"]:
+            self.assertIn(expense["document"], {"invoice", "payslip"})
+            self.assertTrue(expense["vendor"] and expense["item"])
 
     def test_timeline_reaches_every_month_through_november_2026(self) -> None:
         stress = self.scenario["stress"]
@@ -66,7 +104,9 @@ class RegtestDemoRealismTests(unittest.TestCase):
         first_target += 2 * regtest_demo.SECONDS_PER_DAY
         months = {
             regtest_demo._iso_from_ts(
-                regtest_demo._cycle_timestamp(first_target, cycle, int(stress["days_between_cycles"]))
+                regtest_demo._cycle_timestamp(
+                    first_target, cycle, int(stress["days_between_cycles"]), bool(stress.get("calendar_months"))
+                )
             )[:7]
             for cycle in range(1, int(stress["cycles"]) + 1)
         }
@@ -119,9 +159,9 @@ class RegtestDemoRealismTests(unittest.TestCase):
         self.assertTrue(all("amount_eur" in value for value in stress["payment_btc"].values()))
         self.assertTrue(all("amount_eur" in expense for expense in stress["business_expenses"]["schedule"]))
         self.assertEqual(self.scenario["expected"]["open_collateral_locks"], 1)
-        self.assertEqual(len(stress["fee_curve"]), 5)
+        self.assertEqual(len(stress["fee_curve"]), 7)
         self.assertTrue(stress["pool_payouts"]["enabled"])
-        self.assertEqual(len(stress["internal_transfers"]), 4)
+        self.assertEqual(len(stress["internal_transfers"]), 5)
         self.assertTrue(all(rotation["mode"] == "sweep" for rotation in stress["wallet_rotations"]))
         self.assertEqual(len(stress["liquid_wallet_rotations"]), 1)
         consolidations = [

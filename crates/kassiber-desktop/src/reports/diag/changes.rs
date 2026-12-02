@@ -852,7 +852,7 @@ pub fn sample_events() -> Vec<Value> {
     let now = crate::format::now_secs();
     let at = |ago: f64| super::logstore::iso_from_secs(now - ago);
     vec![
-        json!({"id": "ev-1", "transaction_id": "tx-1", "transaction_external_id": "f3a9c1e2b7d40c55e1a7c9d2f6b8a3e4d5c6b7a8", "wallet_label": "Regtest Cold Storage", "source": "gui", "source_label": "Desktop", "changed_at": at(3_600.0 * 3.0), "summary": "Changed label and note", "families": ["metadata"], "reason": "Cleanup before tax export", "fields": [
+        json!({"id": "ev-1", "transaction_id": "tx-1", "transaction_external_id": "f3a9c1e2b7d40c55e1a7c9d2f6b8a3e4d5c6b7a8", "wallet_label": "Cold Storage", "source": "gui", "source_label": "Desktop", "changed_at": at(3_600.0 * 3.0), "summary": "Changed label and note", "families": ["metadata"], "reason": "Cleanup before tax export", "fields": [
             {"id": "f-1", "field": "label", "label": "Label", "family": "metadata", "before_label": "", "after_label": "Salary", "diff": {}},
             {"id": "f-2", "field": "tags", "label": "Tags", "family": "metadata", "before_label": "income", "after_label": "income, payroll", "diff": {"added": ["payroll"], "removed": []}}
         ]}),

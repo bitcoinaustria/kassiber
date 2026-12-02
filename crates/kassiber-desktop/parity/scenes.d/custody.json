@@ -259,7 +259,7 @@
      },
      {
       "click": {
-       "labelPrefix": "Actions for Regtest Liquid Treasury 2024 Rotation"
+       "labelPrefix": "Actions for Liquid Treasury 2024"
       }
      },
      {
@@ -506,7 +506,7 @@
      },
      {
       "click": {
-       "labelPrefix": "Show the transfer Regtest Liquid Treasury 2024 Rotation"
+       "labelPrefix": "Show the transfer Liquid Treasury 2024"
       }
      },
      {
@@ -542,7 +542,7 @@
      },
      {
       "click": {
-       "labelPrefix": "\u00dcbertragung Regtest Liquid Treasury 2024 Rotation"
+       "labelPrefix": "\u00dcbertragung Liquid Treasury 2024"
       }
      },
      {

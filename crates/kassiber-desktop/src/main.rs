@@ -429,7 +429,7 @@ fn scene_visual_hover(a: &mut App, call: &str, chart: &str, index: usize) {
 fn scene_sync_running(a: &mut App) {
     a.busy.syncing = true;
     shell::maint::start_refresh(a, false);
-    let p = serde_json::json!({"data": {"phase": "backend_fetch", "job_id": "j1", "job_index": 2, "job_total": 3, "source_label": "Regtest Cold Storage", "source_type": "onchain_wallet", "processed": 120, "total": 200}});
+    let p = serde_json::json!({"data": {"phase": "backend_fetch", "job_id": "j1", "job_index": 2, "job_total": 3, "source_label": "Cold Storage", "source_type": "onchain_wallet", "processed": 120, "total": 200}});
     shell::maint::on_progress(a, "app.freshness_run", &p);
 }
 
@@ -510,6 +510,18 @@ static SCENES: &[crate::app::Scene] = &[
     // Parity harness: `--scene route --route <path>` navigates (Transactions reads its query);
     // `--scene open-tx --tx <id> [--tab <tab>] [--route <path>]` opens the detail panel.
     ("route", |a| {
+        let args = rune::extra_args();
+        if let Some(r) = app::flag(args, "--route").map(|r| fixtures::expand(&r)) {
+            a.navigate(&r);
+            if r.starts_with("/transactions") {
+                transactions::prime(a, r.contains("period=all"));
+            }
+            prime_route(a);
+        }
+    }),
+    // `--scene demo-route --route <path>`: the same inside an open demo (`KASSIBER_DEMO_ROOT`).
+    ("demo-route", |a| {
+        demo::live(a);
         let args = rune::extra_args();
         if let Some(r) = app::flag(args, "--route").map(|r| fixtures::expand(&r)) {
             a.navigate(&r);
@@ -687,7 +699,7 @@ static SCENES: &[crate::app::Scene] = &[
     ("sync-card-attention", |a| {
         scene_sync_running(a);
         a.busy.syncing = false;
-        let data = serde_json::json!({"completed": [{"id": "j1", "job_type": "wallet_sync", "status": "error", "source_label": "Regtest Cold Storage", "error": {"message": "Connection refused"}}, {"id": "j2", "job_type": "journal_refresh", "status": "done", "result": {"quarantined": 2}}]});
+        let data = serde_json::json!({"completed": [{"id": "j1", "job_type": "wallet_sync", "status": "error", "source_label": "Cold Storage", "error": {"message": "Connection refused"}}, {"id": "j2", "job_type": "journal_refresh", "status": "done", "result": {"quarantined": 2}}]});
         shell::maint::on_refresh_reply(a, &scene_reply(data, None));
     }),
     // The running job in the notification centre, its bar at 46 %.
