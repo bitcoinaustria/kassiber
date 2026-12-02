@@ -2132,6 +2132,9 @@ struct Inserted {
     /// `skip` answers to remember once the run is recorded: (stored
     /// transaction id, incoming key).
     answered: Vec<(String, String)>,
+    /// Rows another wallet of the exchange account already held, enriched
+    /// there instead of stored again.
+    elsewhere: i64,
 }
 
 /// `find`, then for a row whose provider id is a chain txid the ID-less row
@@ -2171,6 +2174,7 @@ fn lookup(
 
 /// `insert_wallet_records`' row loop: enrich a matching transaction or insert
 /// a new one. `match_existing_only` never inserts; unmatched rows are skipped.
+#[allow(clippy::too_many_arguments)]
 fn insert_records(
     conn: &Connection,
     scope: (&String, &String, &String),
@@ -2179,6 +2183,7 @@ fn insert_records(
     ids: &mut Ids<'_>,
     match_existing_only: bool,
     screen: Option<&changed::Screen<'_>>,
+    account: Option<exchange_api::Exchange>,
 ) -> Result<Inserted, AppError> {
     insert_settled_records(
         conn,
@@ -2189,6 +2194,7 @@ fn insert_records(
         match_existing_only,
         None,
         screen,
+        account,
     )
 }
 
@@ -2206,8 +2212,12 @@ fn insert_settled_records(
     match_existing_only: bool,
     settlement_ids: Option<&[String]>,
     screen: Option<&changed::Screen<'_>>,
+    // An exchange import: a row another wallet of the account already holds
+    // is enriched there, so one account is never booked twice.
+    account: Option<exchange_api::Exchange>,
 ) -> Result<Inserted, AppError> {
     let (profile, workspace, currency) = scope;
+    let mut elsewhere = 0;
     let mut imported = Vec::new();
     let mut updated = Vec::new();
     let mut unchanged = 0;
@@ -2353,7 +2363,26 @@ fn insert_settled_records(
                 return Err(error.clone());
             }
         }
-        let existing = lookup(conn, &wallet.id, r, &fp)?;
+        let mut existing = lookup(conn, &wallet.id, r, &fp)?;
+        // The wallet holding the matched row when it is another wallet of the
+        // account: its label, and the row's fingerprint there.
+        let mut holder: Option<(String, String)> = None;
+        if let (None, Some(exchange)) = (&existing, account) {
+            for other in exchange_api::holding(conn, profile, exchange, &wallet.id, r)? {
+                if other == wallet.id {
+                    continue;
+                }
+                let theirs = fingerprint(&other, r);
+                if let Some(row) = lookup(conn, &other, r, &theirs)? {
+                    existing = Some(row);
+                    holder = Some((crate::resolve(conn, profile, &other)?.label, theirs));
+                    elsewhere += 1;
+                    break;
+                }
+            }
+        }
+        let fp = holder.as_ref().map_or(fp, |(_, theirs)| theirs.clone());
+        let label = holder.as_ref().map_or(&wallet.label, |(label, _)| label);
         let fiat = string(&r.fields, "fiat_currency");
         price_currency(r, currency)?;
         if let Some(existing) = existing {
@@ -2418,12 +2447,7 @@ fn insert_settled_records(
                     }
                 }
                 update(conn, "transactions", &id, &changes)?;
-                updated.push(change(
-                    &id,
-                    &wallet.label,
-                    r,
-                    changes.keys().cloned().collect(),
-                ));
+                updated.push(change(&id, label, r, changes.keys().cloned().collect()));
             }
             selected.push(Some(id));
             skipped += 1;
@@ -2524,6 +2548,7 @@ fn insert_settled_records(
         corrections,
         changed,
         answered,
+        elsewhere,
     })
 }
 /// Tag a Bull Bitcoin wallet row held out of accounting for review: the
@@ -2614,6 +2639,17 @@ fn apply_records(
     selected: &mut Vec<Option<String>>,
 ) -> Result<Py, AppError> {
     let profile = &request.profile_id;
+    // The account's rows already in another wallet: the import goes there.
+    let merged = exchange_api::account_wallet(
+        request.format,
+        api_source,
+        conn,
+        profile,
+        wallet,
+        records,
+        None,
+    )?;
+    let wallet = merged.as_ref().map_or(wallet, |merge| &merge.wallet);
     let (workspace, currency): (String, String) = conn
         .query_row(
             "SELECT workspace_id,fiat_currency FROM profiles WHERE id=?",
@@ -2672,6 +2708,7 @@ fn apply_records(
         corrections,
         changed: (reidentified, corrected),
         answered,
+        elsewhere,
     } = insert_records(
         conn,
         (profile, &workspace, &currency),
@@ -2680,6 +2717,7 @@ fn apply_records(
         ids,
         false,
         Some(&screen),
+        exchange_api::account(request.format, api_source),
     )?;
     *selected = chosen;
     if exchange_api::tags_same_second(request.format) {
@@ -2831,6 +2869,12 @@ fn apply_records(
     };
     // A `skip` answer stands while the run that recorded it is in the book.
     changed::remember(conn, &wallet.id, &answered, batch.as_deref())?;
+    if let Some(merge) = &merged {
+        result.push(("merged_into", merge.envelope()));
+    }
+    if elsewhere > 0 {
+        result.push(("already_in_other_wallets", Py::from(elsewhere)));
+    }
     if request.format.evidence() || request.format.active() {
         result.push((request.format.provider().2, Py::from(records.len() as i64)));
     }
@@ -3045,6 +3089,7 @@ pub(crate) fn import_records(
         &mut ids,
         spec.match_existing_only,
         (kind == "lnd").then_some(spec.settlement_ids),
+        None,
         None,
     )?;
     let invalidated = !inserted.imported.is_empty() || !inserted.updated.is_empty();

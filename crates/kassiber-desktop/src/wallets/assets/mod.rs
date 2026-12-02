@@ -508,8 +508,10 @@ pub fn import_view(app: &App, tk: &Tk, result: &Value) -> Option<El> {
     let parsed = model::read(result.get("assets"));
     let pairs = result.get("swap_pairs").and_then(Value::as_u64);
     let replay = app.wallets.add.last_import_replay.as_ref();
-    let wallet = replay
-        .map(|r| r.wallet.clone())
+    // An import sent to the wallet holding the exchange account asks about that wallet's assets.
+    let merged = result["merged_into"]["wallet"].as_str().map(str::to_owned);
+    let wallet = merged
+        .or_else(|| replay.map(|r| r.wallet.clone()))
         .or_else(|| {
             result
                 .get("wallet")

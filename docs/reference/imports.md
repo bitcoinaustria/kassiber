@@ -939,9 +939,42 @@ Re-importing an identical file records a run with no new rows, and the desktop
 says "nothing new". Exchange API syncs
 record no run: the next sync re-imports any rolled-back row by its exchange ID,
 so a rollback could not stick; their outcome is stored on the wallet instead.
-Rows deduplicate within one wallet by external ID and fingerprint, so a CSV
-and an API sync into the same exchange wallet match only where both carry the
-same transaction ID scheme.
+Rows deduplicate by external ID and fingerprint, so a CSV and an API sync into
+the same exchange wallet match only where both carry the same transaction ID
+scheme.
+An exchange import or API sync (Kraken, Coinbase, Bitpanda, Bitvavo, Bitstamp,
+Bitfinex, Bitcoin.de) also matches the rows other wallets of the book hold for
+the same account, so one account is never booked twice. Binance takes no part:
+its history CSV, supplemental CSV and API fallbacks build most IDs from row
+content, so its rows deduplicate only within one wallet.
+- A row another wallet already holds enriches the stored copy there (what the
+  other source lacks, such as a price, fee or txid) instead of being stored
+  again. The result counts these rows in `already_in_other_wallets`.
+- New rows go to the wallet holding most of the incoming rows, instead of the
+  one the import named; the import stays put while the named wallet holds at
+  least as many. The result's `merged_into` then names the wallet
+  (`wallet_id`, `wallet`), the one the import named (`requested_wallet`), and
+  how many of the rows both already held before
+  (`duplicates_left_in_requested_wallet`, copies the owner excludes there).
+- A row is the account's when the other wallet holds it under the same
+  external ID, direction and asset, and that wallet is of the exchange's kind
+  or the row names the exchange as counterparty. Excluded rows do not count.
+  A receiving wallet holding a withdrawal's txid, a move between two accounts
+  of one exchange (opposite directions), an ID that is a chain transaction
+  hash (one batched transaction can pay several accounts), and an ID Kassiber
+  built from the row's content where the export has none (the Coinbase API
+  fallback, Bitcoin.de statement rows) are not the same row: two accounts can
+  produce the same one.
+- An API sync that lands in a wallet of the exchange's kind without a key also
+  gives that wallet the key, making it a hybrid source; the named wallet loses
+  that key only when it holds no transactions. A generic file wallet holding
+  the account's rows gets the rows, not the key. `merged_into.key_moved` says
+  which happened. A successful sync's outcome is recorded on the wallet that
+  holds the key afterwards, so its card shows it; a failed one rolls the key
+  move back and stays on the named wallet.
+- Two wallets with different asset scopes are not merged: the import is
+  refused (`conflict`) until their scopes match. An API sync compares the
+  scope it read the rows for.
 
 Wasabi bundle and document OCR imports currently return before recording a run
 and therefore have no batch rollback token; the

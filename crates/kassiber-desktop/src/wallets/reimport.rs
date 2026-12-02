@@ -87,6 +87,41 @@ pub fn changed_line(r: &Value) -> Option<String> {
     Some(tc(key, n as usize, &[]))
 }
 
+/// Where an import went when another wallet already held the account's rows (`merged_into`):
+/// that wallet, and the copies the named wallet still keeps.
+pub fn merged_lines(r: &Value) -> Vec<String> {
+    let mut out = vec![];
+    let merged = r.get("merged_into").filter(|m| m.is_object());
+    if let Some((wallet, from, m)) =
+        merged.and_then(|m| Some((m["wallet"].as_str()?, m["requested_wallet"].as_str()?, m)))
+    {
+        out.push(tr(
+            "connections:add.summary.mergedInto",
+            &[("wallet", wallet)],
+        ));
+        let left = m["duplicates_left_in_requested_wallet"]
+            .as_u64()
+            .unwrap_or(0);
+        if left > 0 {
+            out.push(tc(
+                "connections:add.summary.mergedLeft",
+                left as usize,
+                &[("wallet", from)],
+            ));
+        }
+    }
+    // Rows another wallet of the account held: filled in there, not stored again.
+    let elsewhere = r["already_in_other_wallets"].as_u64().unwrap_or(0);
+    if elsewhere > 0 {
+        out.push(tc(
+            "connections:add.summary.inOtherWallets",
+            elsewhere as usize,
+            &[],
+        ));
+    }
+    out
+}
+
 /// The user's answer to a refusal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Answer {
@@ -226,9 +261,9 @@ pub fn toast_body(label: &str, r: &Value) -> String {
         "connections:reimport.toast",
         &[("label", label), ("counts", &Counts::of(r).text())],
     );
-    let lines: Vec<String> = [changed_line(r), corrections_line(r)]
+    let lines: Vec<String> = merged_lines(r)
         .into_iter()
-        .flatten()
+        .chain([changed_line(r), corrections_line(r)].into_iter().flatten())
         .collect();
     if !lines.is_empty() {
         body.push_str(". ");
@@ -241,6 +276,30 @@ pub fn toast_body(label: &str, r: &Value) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_merged_import_names_the_wallet_it_went_to_and_the_copies_left() {
+        assert!(merged_lines(&json!({"imported": 3})).is_empty());
+        let r = json!({"merged_into": {"wallet_id": "a", "wallet": "Kraken",
+            "requested_wallet": "Kraken 2023", "duplicates_left_in_requested_wallet": 0}});
+        let lines = merged_lines(&r);
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("Kraken"), "{lines:?}");
+        let mut r = r;
+        r["merged_into"]["duplicates_left_in_requested_wallet"] = json!(4);
+        let lines = merged_lines(&r);
+        assert_eq!(lines.len(), 2);
+        assert!(
+            lines[1].contains("Kraken 2023") && lines[1].contains('4'),
+            "{lines:?}"
+        );
+        // Rows another wallet of the account held, with or without a redirect; the toast says so.
+        let r = json!({"imported": 1, "already_in_other_wallets": 2});
+        let lines = merged_lines(&r);
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains('2'), "{lines:?}");
+        assert!(toast_body("Kraken", &r).contains(&lines[0]));
+    }
 
     #[test]
     fn a_missing_updated_count_is_the_updated_records_not_zero() {
