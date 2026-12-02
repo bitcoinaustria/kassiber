@@ -513,7 +513,7 @@
       },
       "exchangeTransferAmbiguous": {
         "title": "Several of your transactions match this exchange transfer",
-        "why": "The exchange row names no transaction id, or one that several of your records name, and its exact amount and time fit more than one pairing with transactions in your wallets or other exchange accounts (or another exchange row fits the same transaction). Kassiber does not guess which one it was, so tax reports wait until you choose.",
+        "why": "More than one of your transactions could be this exchange movement: its exact amount and time fit several transactions in your wallets or other exchange accounts, another exchange row fits the same transaction, or the transaction it names reached several of your imported wallets. Kassiber does not guess which one it was, so tax reports wait until you choose.",
         "provide": "Link it to the right transaction in the matching tools. If none of them is it, dismiss the suggestions."
       }
     },

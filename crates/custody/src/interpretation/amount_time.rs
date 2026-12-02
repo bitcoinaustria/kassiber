@@ -400,7 +400,15 @@ pub(super) fn link(
             observed.push(Side { id, row });
             inbound.then_some(observed.len() - 1)
         });
-        if let Some(scope) = scope {
+        // A file-imported row naming the same transaction (no observer ever
+        // saw it) is no competitor for the observed receipts: it neither
+        // joins nor breaks their group.
+        let file_record = !platform_kind(row)
+            && context
+                .observations
+                .get(&anchor(row))
+                .is_some_and(|o| o["observation_authority_reason"] == "provenance_missing");
+        if let Some(scope) = scope.filter(|_| !file_record) {
             scopes.entry(scope).or_default().push(member.flatten());
         }
     }

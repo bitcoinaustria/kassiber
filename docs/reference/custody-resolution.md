@@ -385,7 +385,9 @@ too (`crates/custody/src/interpretation/counterpart.rs`):
   txid-shaped as above), or another platform wallet's movement row (two of
   the owner's exchange accounts: a Kraken withdrawal to Binance) that its
   typed data does not mark off chain. A Bark row keeps its own rule; a file
-  row without a txid never counts;
+  row without a txid never counts, and neither does a CoinTracking or
+  Blockpit migration row (one export mixes every account the user had, and
+  a counterparty label proves nothing);
 - **same txid:** a platform row and one recorded counterpart of the other
   direction in another wallet both name one transaction, and nothing else in
   the book names it, with exactly the same principal (the withdrawal's
@@ -399,14 +401,24 @@ too (`crates/custody/src/interpretation/counterpart.rs`):
   when no other row of the book names that txid; two platform rows naming
   none find each other once. The pair books only when both of its sides
   have exactly one candidate;
-- a platform row whose named address is a contradiction (a malformed
-  marker, an address of another network) is no side. A recorded
-  counterpart has no outputs, so a well-formed named address cannot be
-  checked against it and does not veto it.
+- **addresses:** a recorded side has no outputs, so the rows' own words
+  decide. A platform row whose named address is a contradiction (a
+  malformed marker, an address of another network) is no side; when both
+  rows name an address (the platform row's, and the file row's or the other
+  platform row's shared `_kassiber_address` marker or provider column), they
+  must be the same. An exchange batch pays many customers in one
+  transaction, so two platform rows naming one txid link only when both
+  name the same address; a withdrawal to someone else's address stays a
+  disposal beside an equal deposit of the owner's in the same batch. A
+  well-formed address only one side names does not veto a file receipt;
+- **reserved rows:** a loan leg, a channel, Samourai or other rule's row,
+  and a row an amount-and-time hold keeps are never a recorded side.
 
 The rule runs after the observer-backed rules and only over the rows they
 left free: an observed counterpart always wins, and a platform row with an
-observed candidate is never paired with a record. The decision is
+observed candidate is never paired with a record. A file row naming the
+transaction of an observed split payout neither joins nor breaks that
+split. The decision is
 `internal_verified` with the reason `exchange_recorded_counterpart` (pair id
 `exchange-recorded:<out row>:<in row>`), so reports and the desktop tell it
 from an observer-proven link; the withdrawal fee books as the transfer fee.
@@ -419,9 +431,12 @@ other exchange moves.
 Several candidates hold the platform row as `exchange_transfer_ambiguous`
 (its detail adds `"counterpart_evidence": "recorded"`), every other
 platform row among them likewise, and each file row as
-`transfer_pair_dependency_blocked`: two file rows of different wallets
-naming one txid (or a payout split across two file wallets), two receipts
-of the amount in the window, or two deposits in other exchange accounts.
+`transfer_pair_dependency_blocked`: two receipts of the amount in the
+window, two deposits in other exchange accounts, or, on one txid, two file
+receipts of the whole amount or file receipts in different wallets that
+together add up to it exactly (a split this rule does not book). A
+same-txid group whose receipts add up to no candidate is not held by this
+rule, and dismissing the pairings releases the hold.
 A withdrawal and a deposit of the same platform wallet never link, and a
 payment to someone else (no exact record of the owner's) stays a disposal.
 

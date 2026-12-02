@@ -25947,5 +25947,85 @@
       "the_pair_compiler_drops_a_split_payout_when_one_leg_fails"
     ],
     "rule": "A leg of a split payout never books alone when its sibling's pair fails validation."
+  },
+  {
+    "id": "exchange-recorded-file-provenance",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "    (observation[\"observation_authority_reason\"] == \"provenance_missing\"\n",
+    "replace": "    (false\n",
+    "expect_failing": [
+      "recorded_file_receipt_naming_the_withdrawal_s_txid_moves"
+    ],
+    "rule": "An own wallet's row without observer provenance naming the txid is a recorded counterpart."
+  },
+  {
+    "id": "exchange-recorded-compiled",
+    "file": "crates/custody/src/interpretation/pairs.rs",
+    "find": "            && !exact_amount_time\n            && !exact_counterpart\n",
+    "replace": "            && !exact_amount_time\n",
+    "expect_failing": [
+      "recorded_file_receipt_naming_the_withdrawal_s_txid_moves"
+    ],
+    "rule": "Only a revalidated recorded proof books the recorded move."
+  },
+  {
+    "id": "exchange-recorded-address-mismatch",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "        (Named::Script(paid), Named::Script(credited)) => paid == credited,\n",
+    "replace": "        (Named::Script(_), Named::Script(_)) => true,\n",
+    "expect_failing": [
+      "recorded_receipt_naming_another_address_stays_apart"
+    ],
+    "rule": "A receipt naming another address than the withdrawal paid is no recorded counterpart."
+  },
+  {
+    "id": "exchange-recorded-batch-address",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "        _ => !(batch && platforms),\n",
+    "replace": "        _ => true,\n",
+    "expect_failing": [
+      "recorded_exchange_accounts_on_one_txid_need_one_address"
+    ],
+    "rule": "Two exchange accounts on one batch txid link only when both name the same address."
+  },
+  {
+    "id": "exchange-recorded-migration",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "        && !MIGRATION.contains(&kind.as_str()))\n",
+    "replace": "        && true)\n",
+    "expect_failing": [
+      "recorded_migration_row_is_no_counterpart"
+    ],
+    "rule": "A migration wallet's row is never a file record."
+  },
+  {
+    "id": "exchange-recorded-reserved",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "            || reserved.contains(&out_id)\n",
+    "replace": "",
+    "expect_failing": [
+      "recorded_loan_leg_is_no_counterpart"
+    ],
+    "rule": "A loan leg is never a recorded transfer."
+  },
+  {
+    "id": "exchange-recorded-split-hold",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "            if !split && exact < 2 {\n",
+    "replace": "            if true {\n",
+    "expect_failing": [
+      "recorded_split_receipts_hold_only_when_they_add_up"
+    ],
+    "rule": "Same-txid file receipts hold the withdrawal only when they conserve it."
+  },
+  {
+    "id": "exchange-recorded-dismissed-hold",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "                        && !dismissed.contains(&pair)\n",
+    "replace": "",
+    "expect_failing": [
+      "recorded_split_receipts_hold_only_when_they_add_up"
+    ],
+    "rule": "Dismissed pairings release a same-txid hold."
   }
 ]
