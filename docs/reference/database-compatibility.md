@@ -276,6 +276,19 @@ booked as a disposal and a new acquisition rather than held.
   build that opens such a book reads the txid too but does not know Kraken
   as a platform: it holds the pair (`recorded_transfer_authority_conflict`)
   instead of booking it, never a different number.
+- **Kraken and Bitstamp funding evidence (2026-12-01).** A sync may now
+  write more into a stored row than its txid, all without a schema change:
+  `raw_json.normalized_network = "lightning"` (Kraken), `raw_json.txid` and
+  `raw_json._kassiber_address` (Bitstamp, also onto a row its CSV stored
+  first), and for a Kraken withdrawal or deposit Kraken has since booked
+  back, `raw_json._kassiber_reversed_by`, `excluded = 1` and the
+  `exchange-funding-reversed` tag. Each change invalidates the book's
+  journals like any import; the user can re-include the row, and a later
+  sync does not exclude it again. A row an authored custody component
+  anchors keeps its stored evidence. `_kassiber_reversed_by` is reserved:
+  every file import strips it, and only the Kraken API sync sets it
+  ([Kraken API](imports.md#kraken-api)). An older build reads the stored
+  `excluded` flag and tag as the user's own and the raw keys as inert data.
 
 ## Exchange movements without a txid
 

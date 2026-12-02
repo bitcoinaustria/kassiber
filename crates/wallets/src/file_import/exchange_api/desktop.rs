@@ -118,7 +118,7 @@ pub fn preview(
             &mut *consent,
             BUDGET,
             |client| {
-                let mut mapper = Mapper::new(exchange, scope, "");
+                let mut mapper = Mapper::new(exchange, scope, "").previewing();
                 (exchange.fetch)(client, &mut mapper)?;
                 if client.http.echoed() {
                     return Err(echo_refusal(exchange.provider));

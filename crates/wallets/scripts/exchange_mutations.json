@@ -3250,5 +3250,242 @@
     "expect_failing": [
       "a_corrected_swap_imported_as_new_rows_pairs_its_new_legs"
     ]
+  },
+  {
+    "id": "kraken-lightning-marks-rail",
+    "file": "crates/wallets/src/file_import/exchange_api/kraken.rs",
+    "find": "        Some(funding::Proof::Lightning) => {\n            merged(&[], &parsed.raw, &[(\"normalized_network\", s(\"lightning\"))])\n        }",
+    "replace": "        Some(funding::Proof::Lightning) => parsed.raw,",
+    "expect_failing": [
+      "kraken_funding_status_gives_on_chain_btc_movements_their_txid_by_refid"
+    ],
+    "rule": "A ledger row Kraken's status lists as Lightning says so in its raw row, so custody never pairs it on chain."
+  },
+  {
+    "id": "kraken-lightning-whatever-status",
+    "file": "crates/wallets/src/file_import/exchange_api/kraken/funding.rs",
+    "find": "    if method.contains(\"lightning\")\n        || network\n            .as_deref()\n            .is_some_and(|network| network.contains(\"lightning\"))\n    {",
+    "replace": "    if false {",
+    "expect_failing": [
+      "kraken_funding_status_gives_on_chain_btc_movements_their_txid_by_refid",
+      "kraken_withdrawal_status_pages_by_cursor_and_survives_a_refused_deposit_read"
+    ],
+    "rule": "A Lightning entry (by method or network) marks its row whatever its status."
+  },
+  {
+    "id": "kraken-withdrawals-page-by-cursor",
+    "file": "crates/wallets/src/file_import/exchange_api/kraken/funding.rs",
+    "find": "        \"/0/private/WithdrawStatus\",\n        false,\n        &[(\"asset\", \"XBT\"), (\"cursor\", \"true\")],",
+    "replace": "        \"/0/private/WithdrawStatus\",\n        false,\n        &[(\"asset\", \"XBT\")],",
+    "expect_failing": [
+      "kraken_withdrawal_status_pages_by_cursor_and_survives_a_refused_deposit_read"
+    ],
+    "rule": "WithdrawStatus is paged by cursor like DepositStatus, so withdrawals past Kraken's first page keep their txid."
+  },
+  {
+    "id": "kraken-later-page-sends-cursor-alone",
+    "file": "crates/wallets/src/file_import/exchange_api/kraken/funding.rs",
+    "find": "Some(next) => vec![(\"cursor\", next)],",
+    "replace": "Some(next) => vec![(\"asset\", \"XBT\"), (\"cursor\", next)],",
+    "expect_failing": [
+      "kraken_funding_status_gives_on_chain_btc_movements_their_txid_by_refid",
+      "kraken_withdrawal_status_pages_by_cursor_and_survives_a_refused_deposit_read"
+    ],
+    "rule": "A later status page sends the cursor alone; Kraken refuses a cursor with the first page's filters."
+  },
+  {
+    "id": "kraken-funding-directions-independent",
+    "file": "crates/wallets/src/file_import/exchange_api/kraken/funding.rs",
+    "find": "            failed.push((inbound, error));",
+    "replace": "            failed.push((inbound, error));\n            break;",
+    "expect_failing": [
+      "kraken_funding_status_stops_at_the_row_cap_and_keeps_the_sync"
+    ],
+    "rule": "One status read Kraken refuses keeps the other direction's read and evidence."
+  },
+  {
+    "id": "kraken-reversed-funding-books-neither",
+    "file": "crates/wallets/src/file_import/exchange_api/kraken.rs",
+    "find": "if reversed.contains_key(&event[0]) {",
+    "replace": "if false {",
+    "expect_failing": [
+      "kraken_reversed_funding_books_neither_row"
+    ],
+    "rule": "A withdrawal Kraken books back under its refid is stored excluded with its reversal, never booked."
+  },
+  {
+    "id": "kraken-reversal-fee-must-cancel",
+    "file": "crates/wallets/src/file_import/exchange_api/kraken.rs",
+    "find": "        && opposite(\"fee\")",
+    "replace": "        && true",
+    "expect_failing": [
+      "kraken_reversed_funding_books_neither_row"
+    ],
+    "rule": "Only an exact reversal (opposite amount and fee) is stored excluded."
+  },
+  {
+    "id": "resync-learns-rail-and-destination",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "const LEARNED: [&str; 4] = [\n    \"txid\",\n    \"normalized_network\",\n    \"_kassiber_address\",\n    REVERSED_BY,\n];",
+    "replace": "const LEARNED: [&str; 4] = [\"txid\", \"txid\", \"txid\", \"txid\"];",
+    "expect_failing": [
+      "kraken_sync_without_funding_permission_imports_every_row_and_says_why",
+      "bitstamp_sync_without_crypto_transactions_imports_every_row_and_learns_later",
+      "kraken_withdrawal_a_later_sync_finds_reversed_is_excluded"
+    ],
+    "rule": "A re-sync gives a stored row the rail, destination and reversal it has since learned, as it does the txid."
+  },
+  {
+    "id": "bitstamp-crypto-one-entry-per-row",
+    "file": "crates/wallets/src/file_import/exchange_api/bitstamp/funding.rs",
+    "find": "let [(_, index)] = *around(candidates, movement.time) else {",
+    "replace": "let Some(&(_, index)) = around(candidates, movement.time).first() else {",
+    "expect_failing": [
+      "bitstamp_crypto_transactions_name_a_txid_only_on_a_unique_settled_match"
+    ],
+    "rule": "Two crypto entries fitting one ledger row name neither txid."
+  },
+  {
+    "id": "bitstamp-crypto-one-row-per-entry",
+    "file": "crates/wallets/src/file_import/exchange_api/bitstamp/funding.rs",
+    "find": "if around(rivals, entry.at).len() != 1 {",
+    "replace": "if around(rivals, entry.at).is_empty() {",
+    "expect_failing": [
+      "bitstamp_crypto_transactions_name_a_txid_only_on_a_unique_settled_match"
+    ],
+    "rule": "A crypto entry fitting two ledger rows names neither."
+  },
+  {
+    "id": "bitstamp-crypto-deposit-finalized",
+    "file": "crates/wallets/src/file_import/exchange_api/bitstamp/funding.rs",
+    "find": "&& folded(\"status\")? != \"finalized\"",
+    "replace": "&& folded(\"status\")? == \"rejected\"",
+    "expect_failing": [
+      "bitstamp_crypto_transactions_name_a_txid_only_on_a_unique_settled_match"
+    ],
+    "rule": "A deposit under review or reverted names no txid."
+  },
+  {
+    "id": "bitstamp-crypto-withdrawal-amount-plus-fee",
+    "file": "crates/wallets/src/file_import/exchange_api/bitstamp/funding.rs",
+    "find": "false => principal.checked_add(fee)?,",
+    "replace": "false => principal,",
+    "expect_failing": [
+      "bitstamp_crypto_transactions_give_btc_movements_their_txid",
+      "bitstamp_crypto_transactions_name_a_txid_only_on_a_unique_settled_match"
+    ],
+    "rule": "A withdrawal pairs with the crypto entry stating its amount plus its fee, as rotki pairs them."
+  },
+  {
+    "id": "bitstamp-crypto-within-an-hour",
+    "file": "crates/wallets/src/file_import/exchange_api/bitstamp/funding.rs",
+    "find": "    let earliest = time.saturating_sub(TOLERANCE_SECONDS);\n    let latest = time.saturating_add(TOLERANCE_SECONDS);",
+    "replace": "    let earliest = i64::MIN.max(time.saturating_sub(i64::MAX));\n    let latest = i64::MAX;",
+    "expect_failing": [
+      "bitstamp_crypto_transactions_name_a_txid_only_on_a_unique_settled_match",
+      "bitstamp_crypto_transactions_at_extreme_times_name_no_txid"
+    ],
+    "rule": "A crypto entry more than an hour from the row, or at the end of the integer range, names no txid."
+  },
+  {
+    "id": "bitstamp-crypto-bitcoin-network",
+    "file": "crates/wallets/src/file_import/exchange_api/bitstamp/funding.rs",
+    "find": "|| folded(\"network\")? != \"bitcoin\"",
+    "replace": "|| folded(\"network\").is_none()",
+    "expect_failing": [
+      "bitstamp_crypto_transactions_name_a_txid_only_on_a_unique_settled_match"
+    ],
+    "rule": "Only an entry on the bitcoin network names a chain txid."
+  },
+  {
+    "id": "kraken-part-read-keeps-lightning",
+    "file": "crates/wallets/src/file_import/exchange_api/kraken/funding.rs",
+    "find": "            found.retain(|(_, entry)| entry.rail == Rail::Lightning);",
+    "replace": "            found.clear();",
+    "expect_failing": [
+      "kraken_withdrawal_status_read_in_part_names_no_txid_but_keeps_lightning"
+    ],
+    "rule": "A direction that fails part-way keeps the Lightning entries it read."
+  },
+  {
+    "id": "kraken-part-read-names-no-txid",
+    "file": "crates/wallets/src/file_import/exchange_api/kraken/funding.rs",
+    "find": "            found.retain(|(_, entry)| entry.rail == Rail::Lightning);",
+    "replace": "            found.retain(|_| true);",
+    "expect_failing": [
+      "kraken_withdrawal_status_read_in_part_names_no_txid_but_keeps_lightning"
+    ],
+    "rule": "A direction that fails part-way names no txid: its entries cannot show a refid's only entry."
+  },
+  {
+    "id": "kraken-repeated-cursor-unread",
+    "file": "crates/wallets/src/file_import/exchange_api/kraken/funding.rs",
+    "find": "        if !seen.insert(next.clone()) {",
+    "replace": "        if !seen.insert(next.clone()) {\n            return Ok(());\n        }\n        if false {",
+    "expect_failing": [
+      "kraken_withdrawal_status_read_in_part_names_no_txid_but_keeps_lightning"
+    ],
+    "rule": "A repeated cursor leaves the direction unread, never complete."
+  },
+  {
+    "id": "kraken-non-string-cursor-unread",
+    "file": "crates/wallets/src/file_import/exchange_api/kraken/funding.rs",
+    "find": "                _ => return Err(unread()),",
+    "replace": "                _ => None,",
+    "expect_failing": [
+      "kraken_withdrawal_status_read_in_part_names_no_txid_but_keeps_lightning"
+    ],
+    "rule": "A cursor that is no string leaves the direction unread, never complete."
+  },
+  {
+    "id": "exchange-preview-reads-no-funding",
+    "file": "crates/wallets/src/file_import/exchange_api/desktop.rs",
+    "find": "let mut mapper = Mapper::new(exchange, scope, \"\").previewing();",
+    "replace": "let mut mapper = Mapper::new(exchange, scope, \"\");",
+    "expect_failing": [
+      "kraken_setup_preview_reads_no_funding_status",
+      "bitstamp_setup_preview_reads_no_crypto_transactions"
+    ],
+    "rule": "The desktop's setup preview reads no funding evidence; only the user-triggered sync does."
+  },
+  {
+    "id": "resync-learns-onto-another-raw-row",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "    } else if !added.is_empty() && !reviewed {",
+    "replace": "    } else if false {",
+    "expect_failing": [
+      "bitstamp_csv_rows_learn_txids_from_a_later_sync"
+    ],
+    "rule": "A row the CSV stored first learns the txid and destination a later API sync reads."
+  },
+  {
+    "id": "resync-excludes-a-reversed-row",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "        if learned_reversal && integer_or_zero(existing.get(\"excluded\")) == 0 {",
+    "replace": "        if false {",
+    "expect_failing": [
+      "kraken_withdrawal_a_later_sync_finds_reversed_is_excluded"
+    ],
+    "rule": "A stored movement the provider later books back leaves accounting on the next sync."
+  },
+  {
+    "id": "reversed-funding-stored-excluded",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "            if review.is_some() || booked_back {",
+    "replace": "            if review.is_some() {",
+    "expect_failing": [
+      "kraken_reversed_funding_books_neither_row"
+    ],
+    "rule": "Both rows of a reversed movement are stored excluded."
+  },
+  {
+    "id": "reversed-marker-reserved-to-the-sync",
+    "file": "crates/wallets/src/file_import/generic_json.rs",
+    "find": "                || s.as_str() == Some(REVERSED_BY))",
+    "replace": "                || false)",
+    "expect_failing": [
+      "a_file_row_cannot_mark_itself_or_a_stored_row_reversed"
+    ],
+    "rule": "A file import's own _kassiber_reversed_by is stripped; only the Kraken API sync sets it."
   }
 ]
