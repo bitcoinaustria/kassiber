@@ -537,6 +537,11 @@ fn store<O: storage::WriteObserver>(
     {
         writer.observer.wrote("schema_migration_audits")?;
     }
+    if kassiber_store::semantics::mark_coinbase_network_scope_current(writer.conn, &pid)
+        .map_err(|e| Refusal::new("DatabaseError", e.message))?
+    {
+        writer.observer.wrote("schema_migration_audits")?;
+    }
     if kassiber_store::semantics::mark_exchange_lightning_hash_current(writer.conn, &pid)
         .map_err(|e| Refusal::new("DatabaseError", e.message))?
     {

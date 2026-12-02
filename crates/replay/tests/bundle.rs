@@ -929,6 +929,188 @@ fn a_payment_hash_link_reproduces_in_the_bundle() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// One row in the frozen books' column layout, priced at 50,000 EUR/BTC.
+#[allow(clippy::too_many_arguments)]
+fn coinbase_row(
+    id: &str,
+    wallet: &str,
+    external: (&str, bool),
+    at: &str,
+    direction: &str,
+    amount: i64,
+    fee: i64,
+    kind: &str,
+    raw: &str,
+) -> String {
+    let value = amount as f64 / 100_000_000_000.0 * 50_000.0;
+    format!(
+        "INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,external_id_kind,fingerprint,occurred_at,confirmed_at,direction,asset,amount,fee,amount_includes_fee,fiat_currency,fiat_rate,fiat_value,fiat_price_source,fiat_rate_exact,fiat_value_exact,kind,raw_json,created_at) VALUES('{id}','w','p','{wallet}','{}',{},'fp-{id}','{at}','{at}','{direction}','BTC',{amount},{fee},0,'EUR',50000.0,{value},'manual','50000','{value:.8}','{kind}','{}','2026-01-01T00:00:00Z');",
+        external.0,
+        if external.1 { "'txid'" } else { "NULL" },
+        raw.replace('\'', "''"),
+    )
+}
+
+/// A Coinbase wallet that bought 1 BTC, a send of 0.5 BTC (its network fee
+/// apart, no hash) that the owner's address wallet received 30 minutes
+/// later, and a send to another Coinbase user. The book links the first by
+/// amount and time and books the second as a disposal; the pseudonymized
+/// run must read both the same way, so the bundle reproduces the book.
+#[test]
+fn a_linked_and_an_internal_coinbase_send_reproduce_in_the_bundle() {
+    const RECEIPT: &str = "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
+    const OWNED: &str = "0014751e76e8199196d454941c45d1b3a323f1433bd6";
+    const ADDRESS: &str = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
+    let btc = 100_000_000_000_i64;
+    let receipt = serde_json::json!({
+        "txid": RECEIPT,
+        "status": {"confirmed": true, "block_height": 840000},
+        "vin": [{"txid": RECEIPT.chars().rev().collect::<String>(), "vout": 0,
+                 "prevout": {"scriptpubkey": "0014eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "value": 90_000_000}}],
+        "vout": [
+            {"scriptpubkey": OWNED, "value": btc / 2 / 1_000},
+            {"scriptpubkey": "0014ffffffffffffffffffffffffffffffffffffffff", "value": 1_000_000},
+        ]
+    })
+    .to_string();
+    let observed = serde_json::json!({
+        "wallet_id": "wallet-a", "external_id": RECEIPT, "direction": "inbound", "asset": "BTC",
+        "amount": btc / 2, "fee": 0, "amount_includes_fee": false, "raw_json": receipt,
+    });
+    let graph_hash = kassiber_custody::evidence::graph_hash(&observed["raw_json"])
+        .unwrap()
+        .0;
+    let quantity_hash = kassiber_custody::evidence::observed_hash(&observed)
+        .unwrap()
+        .0;
+    let linked = r#"{"id": "s-1", "type": "send", "status": "completed", "network": {"status": "confirmed", "name": "bitcoin", "transaction_fee": {"amount": "0.0001", "currency": "BTC"}}, "to": {"resource": "bitcoin_address"}}"#;
+    let internal = r#"{"id": "s-2", "type": "send", "status": "completed", "network": {"status": "off_blockchain", "name": "bitcoin"}, "to": {"id": "u", "resource": "user"}, "normalized_network": "internal"}"#;
+    let mut extra = String::from(
+        "DELETE FROM transactions; DELETE FROM wallets; DELETE FROM chain_observation_provenance;
+         DELETE FROM journal_entries; DELETE FROM journal_quantity_postings; DELETE FROM journal_quantity_balances;
+         DELETE FROM journal_tax_summary; DELETE FROM journal_wallet_holdings; DELETE FROM journal_account_holdings;
+         DELETE FROM journal_custody_gap_inputs; DELETE FROM chain_index_dirty;",
+    );
+    extra.push_str(&format!(
+        "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES
+           ('wallet-cb','w','p','Coinbase','coinbase','{{\"chain\": \"bitcoin\", \"network\": \"main\"}}','2020'),
+           ('wallet-a','w','p','Wallet A','address','{{\"chain\": \"bitcoin\", \"network\": \"main\", \"addresses\": [\"{ADDRESS}\"]}}','2020');"
+    ));
+    for row in [
+        coinbase_row(
+            "cb-buy",
+            "wallet-cb",
+            ("coinbase:buy", false),
+            "2026-01-02T10:00:00Z",
+            "inbound",
+            btc,
+            0,
+            "buy",
+            "{}",
+        ),
+        coinbase_row(
+            "cb-send",
+            "wallet-cb",
+            ("coinbase:s-1", false),
+            "2026-02-01T10:00:00Z",
+            "outbound",
+            btc / 2,
+            btc / 10_000,
+            "withdrawal",
+            linked,
+        ),
+        coinbase_row(
+            "cb-user",
+            "wallet-cb",
+            ("coinbase:s-2", false),
+            "2026-02-02T10:00:00Z",
+            "outbound",
+            btc / 10,
+            0,
+            "withdrawal",
+            internal,
+        ),
+        coinbase_row(
+            "in-a",
+            "wallet-a",
+            (RECEIPT, true),
+            "2026-02-01T10:30:00Z",
+            "inbound",
+            btc / 2,
+            0,
+            "deposit",
+            &receipt,
+        ),
+    ] {
+        extra.push_str(&row);
+    }
+    extra.push_str(&format!(
+        "INSERT INTO chain_observation_provenance(transaction_id,workspace_id,profile_id,wallet_id,authority_version,observer_ids_json,observer_kinds_json,chain,network,application_revision,graph_hash,quantity_hash,fee_attribution,observed_at,updated_at) VALUES('in-a','w','p','wallet-a',1,'[\"obs-1\"]','[\"esplora\"]','bitcoin','main','test-rev','{graph_hash}','{quantity_hash}','exact','2026-11-30T12:00:00Z','2026-11-30T12:00:00Z');"
+    ));
+    let (root, book) = book("plain-unchanged", &extra);
+    let conn = book.connection();
+    let links: Vec<(String, String)> = conn
+        .prepare("SELECT source_transaction_id, target_transaction_id FROM journal_custody_decisions WHERE reason='exchange_amount_time_unique'")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(links, [("cb-send".to_owned(), "in-a".to_owned())]);
+    assert!(
+        quarantine_reasons(conn).is_empty(),
+        "{:?}",
+        quarantine_reasons(conn)
+    );
+    let disposed: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM journal_entries WHERE transaction_id='cb-user' AND entry_type='disposal'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(disposed, 1);
+    let exported = export(conn);
+    assert_eq!(exported.manifest["local_check"]["status"], "identical");
+    assert_eq!(
+        exported.manifest["stored_check"]["status"], "identical",
+        "{:#}",
+        exported.manifest
+    );
+    // The projected rows keep what custody reads of Coinbase's objects.
+    let document = open(&exported.sealed);
+    let inputs: Value =
+        serde_json::from_str(document["parts"]["inputs"].as_str().unwrap()).unwrap();
+    let raws: Vec<Value> = inputs["transactions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|row| row["raw_json"].as_str())
+        .filter_map(|text| serde_json::from_str(text).ok())
+        .collect();
+    assert!(
+        raws.iter().any(|raw| raw["network"]["name"] == "bitcoin"
+            && raw["network"]["status"] == "confirmed"
+            && raw["network"]["transaction_fee"]["amount"] == "0.0001"
+            && raw["type"] == "send"
+            && raw["status"] == "completed"),
+        "{raws:?}"
+    );
+    assert!(
+        raws.iter()
+            .any(|raw| raw["network"]["status"] == "off_blockchain"
+                && raw["to"]["resource"] == "user"
+                && raw["normalized_network"] == "internal"),
+        "{raws:?}"
+    );
+    assert_eq!(
+        kassiber_replay::verify(&exported.sealed, PASSPHRASE, 3).unwrap()["status"],
+        "identical"
+    );
+    drop(book);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// A Bitstamp withdrawal without a txid naming `named` as its address, and
 /// wallet A's observed receipt of exactly its amount 30 minutes later, paid
 /// to `ADDRESS`: SQL to add to a frozen book.

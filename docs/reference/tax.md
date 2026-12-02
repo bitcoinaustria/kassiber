@@ -351,6 +351,12 @@ same txid and the exact principal, or the platform row names none and that
 record is its only exact amount-and-time candidate, as above; several hold
 the row, and a file row without a txid never counts
 ([recorded counterparts](custody-resolution.md#recorded-counterparts)).
+A Coinbase deposit or withdrawal an earlier build stored though Coinbase had
+not completed it, or as a send with its network fee inside its amount, is
+held as `coinbase_movement_repair_required`: a re-sync that reads it
+completed clears a status hold (unless a custody review anchors the row),
+and only the owner's exclusion clears a gross-fee hold or a movement
+Coinbase never completed ([Coinbase](../exchanges/coinbase.md#custody-scope)).
 A platform's Lightning payout or deposit and one of the owner's Lightning
 wallet rows (LND, Core Lightning, Phoenix, NWC, BTCPay Lightning ledger,
 Bark) naming the same settled payment hash book as a transfer at carrying

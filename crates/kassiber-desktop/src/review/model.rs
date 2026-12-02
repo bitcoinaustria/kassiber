@@ -429,6 +429,7 @@ fn reason_cause(reason: &str) -> Option<&'static str> {
         "fee_reading_needs_reimport" => "feeReadingReimport",
         "exchange_transfer_ambiguous" => "exchangeTransferAmbiguous",
         "exchange_lightning_hash_ambiguous" => "exchangeLightningHashAmbiguous",
+        "coinbase_movement_repair_required" => "coinbaseMovementRepair",
         "book_reset_decision_held" => "resetDecisionHeld",
         "custody_basis_barrier" => "basisBarrier",
         "transfer_pair_dependency_blocked" => "pairDependency",

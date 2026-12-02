@@ -22,6 +22,7 @@ mod bitpanda;
 pub(super) mod bitstamp;
 pub(super) mod bitvavo;
 mod coinbase;
+pub(super) use coinbase::settled_since as coinbase_settled_since;
 mod contract;
 pub mod desktop;
 mod kraken;
@@ -209,12 +210,19 @@ pub fn execute_recording(
     };
     kassiber_store::begin_write_savepoint(conn, "exchange_api_import").map_err(database_error)?;
     let mut selected = vec![];
-    // Checked under the writer's reservation, so no other import can store
-    // such a row between the check and this sync's own rows.
+    // Inside the write reservation, so no other writer changes the stored
+    // ids it reads, or stores a voided row, before the records publish; the
+    // stored-id errors leave scrubbed.
     let result = guard_voided(conn, &wallet.id, &voided)
         .and_then(|()| stored_ids(exchange, conn, &wallet.id, &mut rows, &mut normalized))
-        .and_then(|()| {
-            apply_records(
+        .and_then(|()| match exchange.stored_ids {
+            Some(settle) => {
+                settle(conn, &wallet.id, &mut normalized).map_err(|error| leaving(error, &client))
+            }
+            None => Ok(None),
+        })
+        .and_then(|kept| {
+            let mut result = apply_records(
                 conn,
                 &request,
                 &wallet,
@@ -225,7 +233,11 @@ pub fn execute_recording(
                 Some(&format!("{kind}:api:{}", lossy(&name))),
                 None,
                 &mut selected,
-            )
+            )?;
+            if let Some((key, rows)) = kept {
+                kassiber_envelope::set(&mut result, key, rows);
+            }
+            Ok(result)
         })
         .and_then(|result| {
             if exchange.same_second_tags {

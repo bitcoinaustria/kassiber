@@ -53,7 +53,17 @@ pub(in crate::file_import) struct Descriptor {
     /// What an API sync records about itself after its rows are stored, in
     /// the same write (Bitcoin.de's statement coverage).
     pub after_sync: Option<AfterSync>,
+    /// Gives a sync's records the ids the wallet already stores them under,
+    /// where an earlier build keyed them otherwise (Coinbase's chain hash),
+    /// so a re-sync matches them instead of storing them twice.
+    pub stored_ids: Option<StoredIds>,
 }
+
+/// The wallet's stored ids for a sync's records: the connection (inside the
+/// sync's write reservation), the wallet and the records; and an envelope
+/// entry naming stored rows the sync left as they are, if any.
+pub(in crate::file_import) type StoredIds =
+    fn(&Connection, &str, &mut [Record]) -> Result<Option<(&'static str, Py)>, AppError>;
 
 /// A check of an import's records against the wallet's stored rows: the
 /// connection, the wallet and the records.

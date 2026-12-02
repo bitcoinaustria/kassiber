@@ -52,6 +52,35 @@ const BINANCE_BITCOIN_RAILS_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions 
         OR (coalesce(json_extract(t.raw_json, '$.network'), '') = '' \
           AND json_type(t.raw_json, '$.txId') IS NOT NULL)))";
 const EXCHANGE_AMOUNT_TIME: &str = "exchange-amount-time-v1";
+const COINBASE_NETWORK_SCOPE: &str = "coinbase-network-scope-v1";
+/// An active Coinbase BTC row of profile `?1` keeping Coinbase's `network`
+/// object, or naming a Coinbase user, account or email address as its
+/// counterparty. Since 2026-12-01 custody scopes a row whose object names
+/// the `bitcoin` network to mainnet
+/// (`kassiber_custody::evidence::coinbase_bitcoin_rail`), reads its chain
+/// transaction from `network.hash` (`coinbase_on_chain`), and treats a move
+/// inside Coinbase as off chain (`coinbase_internal`). Earlier builds held
+/// every row keeping the object for its unscoped network and let a send to
+/// another Coinbase user match a chain receipt by amount and time. It also
+/// selects every active Coinbase deposit or withdrawal (any asset) whose
+/// stored `status` is not `completed` or that states a network fee: custody
+/// holds a row an earlier build stored unsettled or with its fee inside the
+/// amount (`coinbase_movement_repair_required`) until a re-sync or an
+/// exclusion, where those builds booked it.
+const COINBASE_NETWORK_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions t \
+    JOIN wallets w ON w.id = t.wallet_id \
+    WHERE t.profile_id = ?1 \
+      AND t.excluded = 0 \
+      AND lower(trim(coalesce(w.kind, ''))) = 'coinbase' \
+      AND json_valid(t.raw_json) \
+      AND json_type(t.raw_json) = 'object' \
+      AND ((upper(trim(coalesce(t.asset, ''))) = 'BTC' \
+          AND (json_type(t.raw_json, '$.network') = 'object' \
+            OR lower(trim(coalesce(json_extract(t.raw_json, '$.to.resource'), ''))) IN ('user', 'account', 'email') \
+            OR lower(trim(coalesce(json_extract(t.raw_json, '$.from.resource'), ''))) IN ('user', 'account', 'email'))) \
+        OR (lower(trim(coalesce(json_extract(t.raw_json, '$.type'), ''))) IN ('send', 'receive', 'exchange_deposit', 'exchange_withdrawal', 'pro_deposit', 'pro_withdrawal', 'prime_withdrawal') \
+          AND (lower(trim(coalesce(json_extract(t.raw_json, '$.status'), ''))) != 'completed' \
+            OR json_type(t.raw_json, '$.network.transaction_fee') = 'object'))))";
 /// Custodial platform kinds whose movement rows custody links to the
 /// owner's wallets (`kassiber_custody::interpretation::platforms::KINDS`; a
 /// journals test fails when the lists drift apart).
@@ -283,6 +312,7 @@ pub(crate) fn migrate_with_observer(
     exchange_link_hardening(conn, observer)?;
     exchange_recorded_counterpart(conn, observer)?;
     crate::fee_reading::migrate(conn, observer)?;
+    coinbase_network_scope(conn, observer)?;
     exchange_lightning_hash(conn, observer)?;
     crate::stored_errors::migrate(conn, observer)
 }
@@ -804,6 +834,14 @@ const EXCHANGE_AMOUNT_TIME_LINKS: OneTime = OneTime {
     current_explanation: "Recorded after rebuilding journals with amount-and-time exchange links.",
 };
 
+const COINBASE_NETWORK: OneTime = OneTime {
+    name: COINBASE_NETWORK_SCOPE,
+    requires: None,
+    row_sql: COINBASE_NETWORK_ROW_SQL,
+    explanation: "Marks previously processed books with active Coinbase BTC rows keeping Coinbase's network object or naming a Coinbase user, account or email, or Coinbase movements stored unsettled or with a stated network fee, stale so journals rebuild with their mainnet scope: exact sends and receives naming their chain hash can become transfers, inexact ones holds, moves inside Coinbase never match a chain transaction, and a movement stored unsettled or with its fee inside its amount is held until a re-sync or an exclusion.",
+    current_explanation: "Recorded after rebuilding journals with the Coinbase network scope.",
+};
+
 /// One-time invalidation for previously processed books holding an active
 /// Binance BTC row on the `BTC` rail (`BINANCE_ONCHAIN_ROW_SQL`). Earlier
 /// builds gave a row naming its txid no chain scope, so a payout to (or
@@ -858,6 +896,20 @@ pub(crate) fn exchange_lightning_hash(
     observer: &mut impl FnMut(&str) -> Result<()>,
 ) -> Result<()> {
     invalidate_once(conn, observer, &EXCHANGE_LIGHTNING_HASH_LINKS)
+}
+
+/// One-time invalidation for previously processed books holding an active
+/// Coinbase BTC row keeping Coinbase's `network` object or naming a
+/// Coinbase user, account or email (`COINBASE_NETWORK_ROW_SQL`). Earlier
+/// builds held every row keeping the object for its unscoped network; this
+/// build scopes it to mainnet, gives an on-chain one its `network.hash` as
+/// chain identity, and never matches a move inside Coinbase by amount and
+/// time. Like `binance_onchain_scope`.
+pub(crate) fn coinbase_network_scope(
+    conn: &mut Connection,
+    observer: &mut impl FnMut(&str) -> Result<()>,
+) -> Result<()> {
+    invalidate_once(conn, observer, &COINBASE_NETWORK)
 }
 
 fn invalidate_once(
@@ -990,6 +1042,12 @@ pub fn mark_exchange_amount_time_current(conn: &Connection, profile_id: &str) ->
 /// processing a profile it selects, like `mark_binance_onchain_scope_current`.
 pub fn mark_exchange_lightning_hash_current(conn: &Connection, profile_id: &str) -> Result<bool> {
     mark_current(conn, profile_id, &EXCHANGE_LIGHTNING_HASH_LINKS)
+}
+
+/// Record `coinbase-network-scope-v1` when a current build finishes
+/// processing a profile it selects, like `mark_binance_onchain_scope_current`.
+pub fn mark_coinbase_network_scope_current(conn: &Connection, profile_id: &str) -> Result<bool> {
+    mark_current(conn, profile_id, &COINBASE_NETWORK)
 }
 
 fn has_required_table(conn: &Connection, once: &OneTime) -> Result<bool> {

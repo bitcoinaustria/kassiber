@@ -35,6 +35,20 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const SOURCE: &str = "exchange_amount_time_unique";
 pub(super) const AMBIGUOUS: &str = "exchange_transfer_ambiguous";
+/// A Coinbase deposit or withdrawal an earlier build stored wrongly
+/// (`coinbase_repair`): held until a re-sync corrects it or the owner
+/// excludes it.
+pub(super) const REPAIR: &str = "coinbase_movement_repair_required";
+/// Coinbase's deposit and withdrawal types (the importer's movements).
+const COINBASE_MOVEMENTS: [&str; 7] = [
+    "send",
+    "receive",
+    "exchange_deposit",
+    "exchange_withdrawal",
+    "pro_deposit",
+    "pro_withdrawal",
+    "prime_withdrawal",
+];
 /// The hold of each candidate of an ambiguous platform row, naming it.
 pub(super) const DEPENDENT: &str = "transfer_pair_dependency_blocked";
 /// How long the chain side may come before the platform row (clock and time
@@ -62,8 +76,8 @@ pub(super) fn decided<R: Fields + ?Sized>(row: &R) -> bool {
 }
 
 /// Whether the platform row names a transaction id, well-formed or not: a
-/// typed or txid-shaped external id, or a `txid`/`txId` in its raw object.
-/// Such a row is not one without a txid; when its id gives it no chain
+/// typed or txid-shaped external id, a `txid`/`txId` in its raw object, or
+/// a Coinbase `network.hash`. Such a row is not one without a txid; when its id gives it no chain
 /// scope (an internal transfer's "Off-chain transfer ...", a malformed id)
 /// it stays as before rather than being matched by amount.
 pub(super) fn names_txid<R: Fields + ?Sized>(row: &R) -> bool {
@@ -92,6 +106,8 @@ pub(super) fn names_txid<R: Fields + ?Sized>(row: &R) -> bool {
     ["txid", "txId"]
         .iter()
         .any(|key| !text(&raw.field(key)).py_strip().is_empty())
+        || (text(row.at("wallet_kind")).py_strip().py_lower() == "coinbase"
+            && !text(&raw.field("network")["hash"]).py_strip().is_empty())
 }
 
 /// Raw fields naming where a platform row's coins went (or came from):
@@ -104,13 +120,13 @@ const DESTINATION_FIELDS: [&str; 4] = ["_kassiber_address", "Destination", "Sour
 /// `normalized_network` marker other than `bitcoin`), or a move inside the
 /// platform (Bitstamp sub-account and inter-account transfers, types 14 and
 /// 35; a Binance `transferType` other than 0 or a rail other than `BTC`
-/// or `SEGWITBTC`;
-/// Coinbase moves other than a send or receive, or to an email address).
-/// A free-text note or description never decides: "fund Lightning node" on
-/// an on-chain send is not a Lightning payment. Such a row never matches by
-/// amount. (A Coinbase row keeping its `network` object, or a Binance
-/// internal transfer naming the `BTC` rail, has no evidence scope and is
-/// held before it gets here.)
+/// or `SEGWITBTC`; Coinbase moves other than a send or receive, or inside
+/// Coinbase: `evidence::coinbase_internal`). A free-text note or description
+/// never decides: "fund Lightning node" on an on-chain send is not a
+/// Lightning payment. Such a row never matches by amount. (A Coinbase row
+/// whose `network` object names no `bitcoin` network, or a Binance internal
+/// transfer naming the `BTC` rail, has no evidence scope and is held before
+/// it gets here.)
 pub(super) fn off_chain<R: Fields + ?Sized>(row: &R) -> bool {
     if !text(row.at("payment_hash")).py_strip().is_empty() {
         return true;
@@ -154,12 +170,40 @@ pub(super) fn off_chain<R: Fields + ?Sized>(row: &R) -> bool {
         }
         "coinbase" => {
             !matches!(lower(&raw.field("type")).as_str(), "send" | "receive")
-                || ["to", "from"]
-                    .iter()
-                    .any(|side| truth(&raw.field(side)["email"]))
+                || crate::evidence::coinbase_internal(&kind, &raw)
         }
         _ => false,
     }
+}
+
+/// Why a stored Coinbase deposit or withdrawal is known to be wrong:
+/// Coinbase had not completed it when an earlier build stored it (its
+/// stored `status` is not `completed`, or it has none), or it is a send
+/// whose stored amount still includes the `network.transaction_fee` an
+/// earlier build did not book apart (a nonzero stated fee, no stored fee).
+/// Such a row never links and never books until the owner re-syncs or
+/// excludes it.
+pub(super) fn coinbase_repair<R: Fields + ?Sized>(row: &R) -> Vec<&'static str> {
+    let lower = |value: &Value| text(value).py_strip().py_lower();
+    if lower(row.at("wallet_kind")) != "coinbase" {
+        return Vec::new();
+    }
+    let raw = graph::transfer_object_ref(row.at("raw_json"));
+    if !COINBASE_MOVEMENTS.contains(&lower(&raw.field("type")).as_str()) {
+        return Vec::new();
+    }
+    let mut problems = Vec::new();
+    if lower(&raw.field("status")) != "completed" {
+        problems.push("status_not_completed");
+    }
+    let fee = &raw.field("network")["transaction_fee"]["amount"];
+    if lower(row.at("direction")) == "outbound"
+        && text(fee).chars().any(|c| ('1'..='9').contains(&c))
+        && !truth(row.at("fee"))
+    {
+        problems.push("network_fee_included");
+    }
+    problems
 }
 
 pub(super) fn bitcoin(observation: &Value) -> bool {
@@ -366,6 +410,23 @@ pub(super) fn link(
         let id = anchor(row);
         (!id.is_empty() && !taken.contains(&id) && !context.excluded.contains(&id)).then_some(id)
     };
+    let mut linked = Linked::default();
+    for row in rows {
+        let problems = coinbase_repair(row);
+        let Some(id) = free(row).filter(|_| !problems.is_empty()) else {
+            continue;
+        };
+        linked.quarantines.push(pairs::quarantine(
+            &row.json(),
+            &id,
+            REPAIR,
+            &json!({
+                "problems": problems,
+                "required_for": "coinbase_resync_or_exclude",
+            }),
+        )?);
+        linked.held.insert(id);
+    }
     let platform: Vec<Side> = rows
         .iter()
         .filter(|row| platform_kind(*row))
@@ -376,7 +437,8 @@ pub(super) fn link(
             })
         })
         .filter(|side| {
-            !invalid_transfer_identity(side.row)
+            !linked.held.contains(&side.id)
+                && !invalid_transfer_identity(side.row)
                 && !decided(side.row)
                 && !names_txid(side.row)
                 && !off_chain(side.row)
@@ -387,7 +449,7 @@ pub(super) fn link(
         })
         .collect();
     if platform.is_empty() {
-        return Ok(Linked::default());
+        return Ok(linked);
     }
     let withdrawals = platform
         .iter()
@@ -603,7 +665,6 @@ pub(super) fn link(
         });
     }
     let (platform_degree, observed_degree) = degrees(&edges);
-    let mut linked = Linked::default();
     let mut candidates: BTreeMap<usize, BTreeSet<&str>> = BTreeMap::new();
     let mut roots: BTreeMap<usize, BTreeSet<&str>> = BTreeMap::new();
     for edge in edges {

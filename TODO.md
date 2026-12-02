@@ -2256,6 +2256,14 @@ See [tax countries](docs/reference/tax-countries.md) and
   cannot authenticate against real Coinbase today, BTC-only included. Add CDP
   key auth (likely a signing dependency, with a license review) and update
   the desktop key guide. See [Coinbase](docs/exchanges/coinbase.md).
+- [ ] Coinbase follow-ups (2026-12-01, [Coinbase](docs/exchanges/coinbase.md#known-gaps)):
+  admit Coinbase to the exact txid rule's platform kinds; check the status
+  of buys, sells and converts as well as movements; share one predicate for
+  "inside Coinbase" between the importer and custody (both read
+  `off_blockchain` and the user/account/email counterparty today, review
+  R1-STD-07); index the re-sync's stored-id lookup (`json_extract(raw_json,
+  '$.id')` per movement scans the wallet's rows; benchmark a large wallet,
+  R1-BUG-03).
 - [ ] Price provider-reported crypto-to-crypto swaps without a Bitcoin leg.
   Bitpanda, Kraken, CoinTracking and Blockpit state no fiat value for a swap;
   a swap with a Bitcoin leg is now valued from the cached BTC rate
@@ -2277,10 +2285,9 @@ See [tax countries](docs/reference/tax-countries.md) and
 - [ ] Extend [exact exchange withdrawals and deposits](docs/reference/custody-resolution.md#exchange-withdrawals-that-name-their-txid)
   past Strike, River, Bitfinex, Bitcoin.de, Kraken and Binance (Kraken's
   funding-status txids and Binance's on-chain rows since 2026-11-30).
-  Coinbase sends name `network.hash` but their `amount` appears to include
-  `network.transaction_fee`, which the importer drops; booking them exactly
-  changes stored rows and needs owner sign-off (and the sync's legacy keys
-  expired in February 2025). rotki's importers read the Kraken ledger and
+  Coinbase rows have a chain identity from `network.hash` since 2026-12-01
+  and link exactly under the shared platform registry, except rows held as
+  `coinbase_movement_repair_required`. rotki's importers read the Kraken ledger and
   Binance withdrawal amounts the same way (amount moved, fee apart); a
   gross row of either would still stay held.
 

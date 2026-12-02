@@ -51,12 +51,15 @@ fn platform_kind(row: &Value) -> bool {
 
 /// Whether the platform row may move to or from the owner's wallet at all:
 /// a movement kind (never a trade, fee or reward) whose typed data does not
-/// say it stayed off chain (Lightning, an internal platform transfer). The
-/// same gates as the amount-and-time rule's.
+/// say it stayed off chain (Lightning, an internal platform transfer), and
+/// not a Coinbase movement an earlier build stored wrongly
+/// (`amount_time::coinbase_repair`: it never links until a re-sync or an
+/// exclusion). The same gates as the amount-and-time rule's.
 fn linkable(row: &Value) -> bool {
     platform_kind(row)
         && super::platforms::movement(&row["kind"])
         && !super::amount_time::off_chain(row)
+        && super::amount_time::coinbase_repair(row).is_empty()
 }
 
 /// The same Bitcoin event in two wallets, one graphless platform row and one
