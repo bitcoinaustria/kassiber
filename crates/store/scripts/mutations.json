@@ -569,5 +569,55 @@
       "unreleased::tests::a_near_miss_links_definition_is_not_rebuilt"
     ],
     "rule": "source_funds_links is rebuilt only when it matches the unreleased definition exactly."
+  },
+  {
+    "id": "fee-reading-ledger-amounts",
+    "file": "crates/store/src/fee_reading.rs",
+    "find": "                && amount == Some(row.amount)\n",
+    "replace": "",
+    "expect_failing": [
+      "fee_reading::tests::upgrade_repairs_provable_rows_holds_the_rest_and_runs_once"
+    ],
+    "rule": "A Ledger Live row is repaired only when its record reproduces the stored amount."
+  },
+  {
+    "id": "fee-reading-reviewed-kept",
+    "file": "crates/store/src/fee_reading.rs",
+    "find": "Reading::Repair(source, flag) if !reviewed(&tx, &row.id)? => {",
+    "replace": "Reading::Repair(source, flag) => {",
+    "expect_failing": [
+      "fee_reading::tests::upgrade_repairs_provable_rows_holds_the_rest_and_runs_once"
+    ],
+    "rule": "A row a reviewed custody component anchors keeps its committed evidence."
+  },
+  {
+    "id": "fee-reading-phoenix-negative-fee",
+    "file": "crates/store/src/fee_reading.rs",
+    "find": "                        && service >= 0\n",
+    "replace": "",
+    "expect_failing": [
+      "fee_reading::tests::classify_reads_phoenix_fee_fields_exactly"
+    ],
+    "rule": "A Phoenix record with a negative fee field proves nothing."
+  },
+  {
+    "id": "fee-reading-held-active-only",
+    "file": "crates/store/src/fee_reading.rs",
+    "find": "        if row.excluded {\n            continue;\n        }\n",
+    "replace": "",
+    "expect_failing": [
+      "fee_reading::tests::upgrade_repairs_provable_rows_holds_the_rest_and_runs_once"
+    ],
+    "rule": "An excluded row is not held."
+  },
+  {
+    "id": "fee-reading-invalidates",
+    "file": "crates/store/src/fee_reading.rs",
+    "find": "UPDATE profiles SET last_processed_at = NULL,",
+    "replace": "UPDATE profiles SET last_processed_at = last_processed_at,",
+    "expect_failing": [
+      "fee_reading::tests::upgrade_repairs_provable_rows_holds_the_rest_and_runs_once"
+    ],
+    "rule": "Every processed book with a repaired or held row is marked stale once."
   }
 ]

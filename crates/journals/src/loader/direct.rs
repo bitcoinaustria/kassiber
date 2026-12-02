@@ -600,8 +600,14 @@ pub fn load_read_snapshot(
     }
     // Provider trades an importer holds for review (Bisq); only while a
     // book holds one.
-    let provider_holds = kassiber_wallets::file_import::bisq_hold_quarantines(conn, &profile_id)
-        .map_err(app_refusal)?;
+    let mut provider_holds =
+        kassiber_wallets::file_import::bisq_hold_quarantines(conn, &profile_id)
+            .map_err(app_refusal)?;
+    // Sends still carrying an outdated fee reading (`fee-inclusive-sends-v1`).
+    provider_holds.extend(
+        kassiber_wallets::file_import::fee_reading_quarantines(conn, &profile_id)
+            .map_err(app_refusal)?,
+    );
     if !provider_holds.is_empty() {
         let holds = Value::List(provider_holds);
         snapshot.provider_hold_quarantines = Some(native_rows(holds.clone())?);

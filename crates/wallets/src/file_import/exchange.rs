@@ -356,6 +356,7 @@ pub(super) fn enrich(
                 &string(&existing, "fingerprint"),
                 false,
                 &|| reviewed(conn, &string(&existing, "id")),
+                &|| Ok(false),
             )?;
             if changes.is_empty() {
                 unchanged += 1;

@@ -251,6 +251,7 @@ fn ensure_schema_compat(
     crate::semantics::exchange_amount_time(conn, observer)?;
     crate::semantics::exchange_link_hardening(conn, observer)?;
     crate::semantics::exchange_recorded_counterpart(conn, observer)?;
+    crate::fee_reading::migrate(conn, observer)?;
     crate::semantics::exchange_lightning_hash(conn, observer)?;
     transaction_page_index(conn, observer)?;
     // Import-run coverage metadata (docs/reference/imports.md#import-runs):
