@@ -48,7 +48,9 @@ pub fn pool_scope(text: &str) -> Option<String> {
 /// A disposal order some registered country lets a profile elect.
 pub fn disposal_order(text: &str) -> Option<String> {
     first(
-        COUNTRIES.iter().flat_map(|c| c.disposal_orders.iter().copied()),
+        COUNTRIES
+            .iter()
+            .flat_map(|c| c.disposal_orders.iter().copied()),
         text,
     )
 }
