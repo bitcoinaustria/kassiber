@@ -7218,3 +7218,23 @@ fn a_file_row_cannot_mark_itself_or_a_stored_row_reversed() {
     assert_eq!((excluded, tags), (0, 0));
     assert!(!raw.contains("_kassiber_reversed_by"), "{raw}");
 }
+
+/// A provider row that overwrites a stored row keeps only a chain txid
+/// (64 hex digits) the stored row had, never another source's own id under
+/// `txid` (a generic import's `txid` column, a provider reference).
+#[test]
+fn only_a_chain_txid_is_carried_into_a_provider_row() {
+    let chain = "ab".repeat(32);
+    let stored = json!({"txid": "pocket-wallet-tx", "normalized_network": "lightning"});
+    assert_eq!(
+        super::learned_keys(&json!({}), &stored),
+        vec!["normalized_network"]
+    );
+    assert_eq!(
+        super::learned_keys(&json!({}), &json!({ "txid": chain })),
+        vec!["txid"]
+    );
+    let not_hex = format!("{}zz", "ab".repeat(31));
+    assert!(super::learned_keys(&json!({}), &json!({ "txid": not_hex })).is_empty());
+    assert!(super::learned_keys(&json!({}), &json!({ "txid": "ab".repeat(31) })).is_empty());
+}

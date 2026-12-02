@@ -1727,14 +1727,23 @@ const LEARNED: [&str; 4] = [
     REVERSED_BY,
 ];
 
-/// The top-level [`LEARNED`] strings `incoming` has and `existing` lacks.
+/// The top-level [`LEARNED`] strings `incoming` has and `existing` lacks. A
+/// `txid` counts only as a chain txid (64 hex digits): another source's own
+/// id under that key (a generic import's `txid` column, a provider
+/// reference) is never carried into a provider row's raw object.
 fn learned_keys(existing: &Json, incoming: &Json) -> Vec<&'static str> {
     let (Some(old), Some(new)) = (existing.as_object(), incoming.as_object()) else {
         return vec![];
     };
     LEARNED
         .into_iter()
-        .filter(|key| !old.contains_key(*key) && new.get(*key).is_some_and(Json::is_string))
+        .filter(|key| {
+            !old.contains_key(*key)
+                && new.get(*key).and_then(Json::as_str).is_some_and(|value| {
+                    *key != "txid"
+                        || value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit())
+                })
+        })
         .collect()
 }
 
