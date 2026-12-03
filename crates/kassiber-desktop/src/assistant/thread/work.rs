@@ -444,7 +444,8 @@ pub fn view(app: &App, tk: &Tk, m: &Msg, layer: &mut Vec<El>) -> Option<El> {
     if w.steps.is_empty() && w.cards.is_empty() {
         return None;
     }
-    let mut c = col().w_full().min_w(0.0);
+    // Every move here is a function of the clock: nothing springs on top of it.
+    let mut c = col().w_full().min_w(0.0).instant_changes();
     if !w.steps.is_empty() {
         c = c.child(timeline(app, tk, m, &w));
     }
