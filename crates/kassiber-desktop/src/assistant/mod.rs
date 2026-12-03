@@ -1420,6 +1420,23 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_page(a);
         synthetic::load_visuals(a);
     }),
+    // A short finished answer with two figures (the website's screenshot): the overview and the
+    // cash flow, nothing still drawing.
+    ("assistant-thread-showcase", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_visuals(a);
+        for m in &mut a.assistant.messages {
+            if m.role == model::Role::User {
+                m.content = "Give me an overview and my cash flow for the last six months.".into();
+            }
+            m.tool_calls
+                .retain(|c| c.call_id == "v1" || c.call_id == "v5");
+            if m.role == model::Role::Assistant {
+                m.content = "Your books at a glance, then the last six months of cash flow. Kassiber drew both figures from the local book.".into();
+            }
+        }
+    }),
     // The first figure's More menu open: table, CSV and the page it came from.
     ("assistant-thread-visuals-menu", |a| {
         scene_model(a);
