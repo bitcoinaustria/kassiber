@@ -21,6 +21,17 @@ while [ "$#" -gt 0 ]; do
 done
 for f in "$rune_bin" "$kassiber_bin" "$build_info"; do [ -f "$f" ] || { echo "missing input: '$f'" >&2; exit 1; }; done
 [ -n "$version" ] || { echo "--version is required" >&2; exit 1; }
+# WiX takes only a numeric ProductVersion, and MajorUpgrade compares its first three fields, so
+# a SemVer pre-release (1.0.0-alpha.0) installs under its core (1.0.0); kassiber.wxs allows
+# same-version upgrades so the stable build still replaces it. NSIS keeps the full version.
+msi_version="${version%%[-+]*}"
+case "$msi_version" in
+  [0-9]*.[0-9]*.[0-9]*) ;;
+  *) echo "the MSI version core is not x.y.z: '$msi_version'" >&2; exit 1 ;;
+esac
+case "$msi_version" in
+  *[!0-9.]*|*..*|*.*.*.*) echo "the MSI version core is not x.y.z: '$msi_version'" >&2; exit 1 ;;
+esac
 stage="$(mktemp -d)"; trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/binaries" "$stage/bin" "$stage/windows" "$output"
 # Absolute: makensis resolves OutFile from the script's directory, not the working one.
@@ -35,7 +46,7 @@ cp "$here/update-path.ps1" "$stage/windows/update-path.ps1"
 # The shipped exe is GUI-subsystem (src/main.rs, no `tooling`): it must refuse headless runs.
 if "$stage/kassiber-ui.exe" --tree NUL >/dev/null 2>&1; then echo "kassiber-ui.exe accepted --tree (tooling build)" >&2; exit 1; fi
 icons="$(cygpath -w "$crate/packaging/icons")"; wstage="$(cygpath -w "$stage")"
-candle -nologo -arch x64 -dVersion="$version" -dStage="$wstage" -dIconsDir="$icons" \
+candle -nologo -arch x64 -dVersion="$msi_version" -dStage="$wstage" -dIconsDir="$icons" \
   -out "$stage/" "$(cygpath -w "$here/kassiber.wxs")" "$(cygpath -w "$here/cli-path.wxs")"
 light -nologo -out "$(cygpath -w "$output/kassiber-windows-x64.msi")" "$stage/kassiber.wixobj" "$stage/cli-path.wixobj"
 makensis -V2 -DVERSION="$version" -DSTAGE="$wstage" -DICONS="$icons" \
