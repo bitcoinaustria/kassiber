@@ -621,6 +621,11 @@ fn finish_done(app: &mut App) {
     app.onboarding.submitting = false;
     app.onboarding.celebrate = true;
     enter_app(app, identity);
+    // Setup ends as an unlock does: the sun breaks over the limb into the app, the wordmark
+    // centred (no lock screen placed it).
+    app.dawn.mark = None;
+    app.dawn.content = None;
+    crate::art::begin_sunrise(app);
 }
 
 // ---- Opening an existing folder -----------------------------------------------------------------

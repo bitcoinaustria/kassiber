@@ -527,6 +527,7 @@
     "passphraseRequiredError": "Enter your passphrase.",
     "touchIdNotFound": "No passphrase is saved for Touch ID. Unlock once with the passphrase to save it again.",
     "passphrase": "Passphrase",
+    "encrypted": "Encrypted",
     "touchIdUnavailableReason": "Touch ID unlock is unavailable: {{reason}}",
     "touchIdUnavailable": "Touch ID unlock is not available right now.",
     "touchIdNotSetUpReason": "Touch ID unlock is not set up: {{reason}}",

@@ -42,7 +42,11 @@ fn win(app: &App) -> (f32, f32) {
 pub fn root(app: &App, cx: &mut Cx<App>, layer: &mut Vec<El>) -> El {
     cx.web_focus();
     crate::shell::wordmark::observe(app, cx);
-    let tk = app.tk();
+    let mut tk = app.tk();
+    if tk.dark {
+        // Secondary text stays readable over the dawn light behind these screens.
+        tk.muted_fg = rune::color::hex("#b4b4b8").expect("hex");
+    }
     let (w, h) = win(app);
     let mut bar = row()
         .key("titlebar")
@@ -60,6 +64,10 @@ pub fn root(app: &App, cx: &mut Cx<App>, layer: &mut Vec<El>) -> El {
     let gutter = if wide { tk.r(0.375) } else { 0.0 };
     let panel_h = (h - 40.0 - gutter).max(tk.r(20.0));
     let page = page(app, &tk, layer, panel_h - 2.0);
+    // The dawn light behind the start page and setup (`crate::art`), inside the border.
+    let (field_w, field_h) = (w - 2.0 * gutter - 2.0, panel_h - 2.0);
+    let light = crate::art::welcome_light(app, &tk, field_w, field_h, [gutter + 1.0, 41.0])
+        .map(|l| crate::art::backdrop(app, field_w, field_h, &l));
     let panel = col()
         .key("onb-panel")
         .w_full()
@@ -72,6 +80,7 @@ pub fn root(app: &App, cx: &mut Cx<App>, layer: &mut Vec<El>) -> El {
         )
         .border_layout()
         .clip_rounded(if wide { tk.r(1.0) } else { 0.0 })
+        .children(light)
         .child(page);
     let body = col()
         .w_full()
@@ -241,6 +250,7 @@ fn start(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
     let left = col()
         .w(inner_w)
         .gap(tk.r(2.25))
+        .on_layout(|s: &mut App, r: [f32; 4]| s.dawn.hero = Some(r))
         .child(crate::shell::wordmark::animated(
             app,
             crate::shell::wordmark::Site::Start,
@@ -250,14 +260,6 @@ fn start(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
         ))
         .child(headline)
         .child(actions);
-
-    // The chain spans the page as a band above the content.
-    let art = crate::art::calm::view(
-        tk,
-        app.clock,
-        inner_w,
-        if lg { tk.r(17.0) } else { tk.r(11.0) },
-    );
 
     let mut highlights = row().gap(tk.r(1.5)).role("list");
     for (glyph, key) in [
@@ -288,7 +290,8 @@ fn start(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
         .child(highlights)
         .child(language_select(app, tk, layer));
 
-    let grid = col().gap(gap).child(art).child(left).child(footer);
+    let grid = col().gap(gap).child(left).child(footer);
+    // The page sits above the dawn light's limb, as the website's hero does.
     col()
         .key("onb-start")
         .w_full()
@@ -296,7 +299,8 @@ fn start(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
         .items_center()
         .justify_center()
         .px(px)
-        .py(tk.r(2.5))
+        .pt(tk.r(2.5))
+        .pb(tk.r(2.5).max(panel_h * 0.16))
         .child(grid)
 }
 
@@ -496,7 +500,7 @@ fn setup(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
         .gap(tk.r(1.0))
         .px(if sm { tk.r(1.5) } else { tk.r(1.25) })
         .py(tk.r(1.5))
-        .fill(tk.background.alpha(0.6))
+        .fill(tk.background.alpha(0.3))
         .border_sides([1.0, 0.0, 0.0, 0.0], tk.border.alpha(tk.border.a * 0.7))
         .border_layout();
     if let Some(e) = &ui.finish_error {
@@ -509,17 +513,16 @@ fn setup(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
         3 => security_step(app, tk),
         _ => review_step(app, tk),
     });
-    let card = col()
-        .key("onb-card")
-        .w_full()
-        .radius(tk.r(1.0))
-        .border(1.0, tk.border)
-        .border_layout()
-        .fill(tk.card)
-        .shadow(1.0, 2.0, Color::BLACK.alpha(0.05))
-        .clip_rounded(tk.r(1.0))
-        .child(header)
-        .child(body);
+    // Real glass over the dawn light: fairly opaque, so the limb shows only as a soft band.
+    let card = crate::art::glass(
+        tk,
+        col().key("onb-card").w_full().radius(tk.r(1.0)),
+        "#101010",
+        0.74,
+    )
+    .clip_rounded(tk.r(1.0))
+    .child(header)
+    .child(body);
     let brand = row()
         .w_full()
         .gap(tk.r(0.75))
