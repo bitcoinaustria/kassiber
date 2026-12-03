@@ -246,6 +246,8 @@ pub struct Ui {
     pub recent_requested: bool,
     /// A SYNTHETIC scene filled the conversation.
     pub synthetic: bool,
+    /// A SYNTHETIC scene plays a turn out on the clock (`synthetic::replay_poll`).
+    pub replay: bool,
     /// A file is dragged over the composer (the "Drop to attach" hint).
     pub thread_drop: bool,
     /// The recalled prompt's index among this conversation's user prompts (ArrowUp/Down).
@@ -330,6 +332,7 @@ impl Default for Ui {
             mounted: false,
             recent_requested: false,
             synthetic: false,
+            replay: false,
             thread_drop: false,
             recall: None,
             next_file: 0,
@@ -648,9 +651,10 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     }
     changed |= picker::poll(app, tx);
     changed |= closed::poll(app, tx);
-    changed |= thread::poll_thought(app, tx);
     changed |= thread::action::poll(app);
     changed |= chat::poll(app);
+    changed |= synthetic::replay_poll(app);
+    changed |= thread::work::poll(app, tx);
     changed |= evidence::poll(app, tx);
     changed |= motion::poll(app, tx);
     if std::mem::take(&mut app.assistant.thread.anchor_new_turn) {
@@ -1202,6 +1206,14 @@ fn scene_bar(a: &mut App, mode: &'static str, position: &'static str, working: b
     }
 }
 
+/// The finished turn's timeline opened, with one read opened to its card.
+fn worked_open(a: &mut App) {
+    for k in ["asst-work-wa1", "asst-step-wc1-open"] {
+        a.assistant.thread.toggles.insert(k.into(), true);
+    }
+    synthetic::load_worked(a);
+}
+
 fn scene_panel(a: &mut App) {
     a.prefs.right_panel_open = true;
     a.assistant.tab_open = true;
@@ -1411,8 +1423,8 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_page(a);
         synthetic::load_basics(a);
         for k in [
-            "asst-think-s1",
-            "asst-group-tools:c1",
+            "asst-work-a1",
+            "asst-step-c1-open",
             "asst-tool-c5",
             "asst-tool-c4",
             "asst-visual-c7-table",
@@ -1551,14 +1563,74 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_page(a);
         synthetic::load_drawing(a);
     }),
+    // SYNTHETIC: the work timeline. Live, the thinking step peeks at its reasoning.
+    ("assistant-thread-thinking", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_thinking(a);
+    }),
+    ("assistant-panel-thinking", |a| {
+        scene_model(a);
+        scene_panel(a);
+        synthetic::load_thinking(a);
+    }),
+    // A turn that plays itself out on the clock: reasoning streams into the peek, two reads
+    // slide in, more reasoning, then the answer folds the timeline (for videos of the motion).
+    ("assistant-thread-replay", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_replay(a);
+    }),
+    // A consent in the middle of the work: the steps so far, then the request as a card.
+    ("assistant-thread-consent", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_consent(a);
+    }),
+    // A finished turn: its work folded into "Worked for 12s", and opened again.
+    ("assistant-thread-worked", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_worked(a);
+    }),
+    ("assistant-thread-worked-open", |a| {
+        scene_model(a);
+        scene_page(a);
+        worked_open(a);
+    }),
+    ("assistant-thread-worked-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_worked(a);
+    }),
+    ("assistant-thread-worked-open-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        scene_model(a);
+        scene_page(a);
+        worked_open(a);
+    }),
+    ("assistant-thread-worked-light", |a| {
+        a.prefs.theme = crate::app::ThemeMode::Light;
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_worked(a);
+    }),
+    ("assistant-thread-worked-open-light", |a| {
+        a.prefs.theme = crate::app::ThemeMode::Light;
+        scene_model(a);
+        scene_page(a);
+        worked_open(a);
+    }),
+    ("assistant-panel-worked-open", |a| {
+        scene_model(a);
+        scene_panel(a);
+        worked_open(a);
+    }),
     ("assistant-thread-streaming", |a| {
         scene_model(a);
         scene_page(a);
         synthetic::load_streaming(a);
-        a.assistant
-            .thread
-            .toggles
-            .insert("asst-think-ls1".into(), true);
         let mut e = TextEdit::new("And the Liquid peg?");
         e.focused = true;
         a.assistant.draft = e;

@@ -111,7 +111,8 @@ pub fn reduced(app: &App) -> bool {
 /// Whether anything on screen animates now.
 fn animates(app: &App) -> bool {
     let now = app.clock;
-    (thread_shown(app) && thread_moves(&app.assistant.messages))
+    (thread_shown(app)
+        && (thread_moves(&app.assistant.messages) || super::thread::work::moving(app, now)))
         || (composer_shown(app) && app.assistant.motion.glow.lit(now))
 }
 
@@ -282,6 +283,84 @@ mod tests {
         assert!(commits_over(&mut rt, 0.5) > 5, "the glow eases out");
         commits_over(&mut rt, 1.5);
         assert_eq!(commits_over(&mut rt, 1.0), 0, "then nothing");
+    }
+
+    /// The work timeline's moves draw for their length, then the frames stop: steps sliding in
+    /// while it works, the fold closing as the answer starts, and a click opening it again.
+    #[test]
+    fn the_timeline_moves_then_rests() {
+        use crate::assistant::thread::work;
+        let mut rt = runtime(|a| {
+            page(a);
+            crate::assistant::synthetic::load_thinking(a);
+        });
+        commits_over(&mut rt, 2.5);
+        // A tool call starts: the thought ends and the reading step slides in.
+        rt.update(|a, _| {
+            if let Some(m) = a.assistant.messages.last_mut() {
+                m.tool_calls = vec![call("ui.transactions.list", ToolStatus::Running)];
+            }
+        });
+        rt.frame(1.0 / 60.0);
+        let now = rt.state.clock;
+        assert!(work::moving(&rt.state, now), "the new step slides in");
+        commits_over(&mut rt, work::STEP_IN + 0.1);
+        assert!(!work::moving(&rt.state, rt.state.clock), "and lands");
+        // The answer starts: the timeline folds into its summary, then everything rests.
+        rt.update(|a, _| {
+            a.assistant.streaming = false;
+            if let Some(m) = a.assistant.messages.last_mut() {
+                m.tool_calls[0].status = ToolStatus::Done;
+                m.status = MsgStatus::Done;
+                m.content = "Two.".into();
+            }
+        });
+        rt.frame(1.0 / 60.0);
+        assert!(work::moving(&rt.state, rt.state.clock), "the fold closes");
+        commits_over(&mut rt, 2.0);
+        assert_eq!(commits_over(&mut rt, 1.0), 0, "a folded timeline rests");
+        // A click on "Worked for" opens it: frames for the fold, then none.
+        rt.update(|a, _| work::fold(a, "la1"));
+        let n = commits_over(&mut rt, work::FOLD);
+        assert!(n > 5, "the fold eases open, got {n}");
+        commits_over(&mut rt, 0.2);
+        assert_eq!(commits_over(&mut rt, 1.0), 0, "then nothing");
+        let now = rt.state.clock;
+        assert_eq!(next_frame(&rt.state, now, || false), None);
+        // A click while the window is hidden only looks again now and then; under Reduce
+        // Motion it lands at once and asks for no frames.
+        rt.update(|a, _| work::fold(a, "la1"));
+        let now = rt.state.clock;
+        assert!(work::moving(&rt.state, now));
+        assert_eq!(next_frame(&rt.state, now, || true), Some(HIDDEN_RECHECK));
+        rt.state.shell.marks.set_reduced_for_test(true);
+        assert_eq!(next_frame(&rt.state, now, || false), None);
+    }
+
+    /// A finished step opens on a click: here a read of a turn watched as it played out.
+    #[test]
+    fn a_finished_step_opens_on_a_click() {
+        let mut rt = runtime(|a| {
+            page(a);
+            crate::assistant::synthetic::load_replay(a);
+        });
+        commits_over(&mut rt, 11.0);
+        let (x, y) = rt.find("asst-work-ra1-summary").expect("the summary shows");
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        commits_over(&mut rt, 1.4);
+        let (x, y) = rt.find("asst-step-rc1-trigger").expect("the step shows");
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        commits_over(&mut rt, 0.5);
+        assert_eq!(
+            rt.state.assistant.thread.toggles.get("asst-step-rc1-open"),
+            Some(&true),
+            "the click opens the step"
+        );
+        assert!(rt.find("asst-tool-rc1").is_some(), "its card shows");
     }
 
     /// A hidden window and Reduce Motion stop the frames while the assistant works.

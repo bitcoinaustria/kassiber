@@ -1,187 +1,21 @@
-//! The work log's pieces: reasoning panes (ChatReasoning.tsx), the collapsed "Used N tools" row
-//! (ChainOfThought), and a tool call's card (ChatToolCall.tsx over ai-elements/tool.tsx) with its
-//! one-line result summary (summarizeToolResult, overviewToolSummary.ts).
+//! A tool call's card (ChatToolCall.tsx over ai-elements/tool.tsx) with its one-line result
+//! summary (summarizeToolResult, overviewToolSummary.ts). The work timeline (`work.rs`) shows a
+//! routine call as a step and opens this card under it; calls that need the user show it as is.
 
 use rune::{Color, El, col, row, text};
 use serde_json::Value;
 
-use super::{is_open, md, toggle};
+use super::{is_open, toggle};
 use crate::app::App;
 use crate::assistant::model::{ToolCall, ToolStatus};
-use crate::assistant::motion::{Kind, kind_of_call, loader};
+use crate::assistant::motion::{kind_of_call, loader};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::ic;
 
-/// `ChainOfThoughtHeader`: `inline-flex gap-1.5 py-0.5 text-xs font-medium muted`, an icon (or
-/// the dot loader while it works), the label and a chevron that turns while open.
-pub fn cot_header(tk: &Tk, key: String, icon: El, label: El, open: bool) -> El {
-    let k = key.clone();
-    row()
-        .key(format!("{key}-trigger"))
-        .min_w(0.0)
-        .gap(tk.r(0.375))
-        .center_y()
-        .radius(tk.r(0.375))
-        .py(tk.r(0.125))
-        .role("button")
-        .expanded(open)
-        .focusable(true)
-        .on_press(move |a: &mut App| toggle(a, &k, false))
-        .child(icon)
-        .child(label.min_w(0.0))
-        .child(
-            ic(
-                if open {
-                    &I::CHEVRON_UP
-                } else {
-                    &I::CHEVRON_DOWN
-                },
-                tk.r(0.75),
-                tk.muted_fg,
-            )
-            .a11y_hidden(),
-        )
-}
-
-/// One reasoning pane ("Thoughts" / "Thinking…"), collapsed by default; open, its markdown sits
-/// behind a left rule (`mt-1 border-l pl-3`).
-pub fn reasoning(app: &App, tk: &Tk, key: &str, content: &str, active: bool) -> El {
-    let open = is_open(app, key, false);
-    let label = if active {
-        format!("{}...", t("assistant:message.thinking"))
-    } else if let Some((_, secs)) = app.assistant.thread.thought.get(key) {
-        // Watched while it was written: how long it took (`message.thoughtFor`).
-        let d = if *secs > 0 {
-            format!("{secs}s")
-        } else {
-            "<1s".to_owned()
-        };
-        crate::i18n::tr("assistant:message.thoughtFor", &[("duration", &d)])
-    } else {
-        t("assistant:message.thoughts")
-    };
-    let shown = if active {
-        // `ThinkingHeaderLabel`: the word pulses (`thinking-pulse` 2.2 s, 0.55–1) and three dots
-        // blink in turn (`thinking-dot` 1.4 s, 0.2 s apart) in a 1.25 em box.
-        let mut dots = row().w(tk.r(0.75) * 1.25).a11y_hidden();
-        for i in 0..3 {
-            dots = dots.child(
-                text(".")
-                    .font(tk.txs(500.0))
-                    .color(tk.muted_fg)
-                    .looping(rune::LoopSpec::opacity(1.4, 0.2 * i as f64, 0.15, 1.0)),
-            );
-        }
-        row()
-            .min_w(0.0)
-            .center_y()
-            .child(
-                text(t("assistant:message.thinking"))
-                    .font(tk.txs(500.0))
-                    .color(tk.muted_fg)
-                    .truncate()
-                    .looping(rune::LoopSpec::opacity(2.2, 0.0, 0.55, 1.0)),
-            )
-            .child(dots)
-    } else {
-        text(label.clone())
-            .font(tk.txs(500.0))
-            .color(tk.muted_fg)
-            .truncate()
-    };
-    let icon = if active {
-        loader(app, tk, Kind::Thinking, tk.r(0.75))
-    } else {
-        ic(&I::SPARKLES, tk.r(0.75), tk.muted_fg).a11y_hidden()
-    };
-    let header = cot_header(tk, key.to_owned(), icon, shown, open).label(label);
-    let mut c = col()
-        .key(key.to_owned())
-        .w_full()
-        .min_w(0.0)
-        .mb(tk.r(0.5))
-        .child(header);
-    if open {
-        c = c.child(
-            col()
-                .w_full()
-                .mt(tk.r(0.25))
-                .py(2.0)
-                .pl(tk.r(0.75))
-                .border_sides([0.0, 0.0, 0.0, 1.0], tk.border.alpha(tk.border.a * 0.7))
-                .child(md::view(app, tk, key, content, md::Look::Reasoning)),
-        );
-    }
-    c
-}
-
 pub fn is_active(c: &ToolCall) -> bool {
     matches!(c.status, ToolStatus::Running | ToolStatus::Pending)
-}
-
-/// "Used N tools": a run of routine calls folded into one row; open, their cards behind a rule.
-pub fn group(app: &App, tk: &Tk, key: &str, msg_id: &str, calls: &[&ToolCall]) -> El {
-    let open = is_open(app, key, false);
-    let active = calls.iter().find(|c| is_active(c));
-    let n = calls.len();
-    let mut label = row().min_w(0.0).gap(tk.r(0.375)).center_y().child(
-        text(tc(
-            if active.is_some() {
-                "assistant:message.toolGroupRunning"
-            } else {
-                "assistant:message.toolGroup"
-            },
-            n,
-            &[],
-        ))
-        .font(tk.txs(500.0))
-        .color(tk.muted_fg)
-        .truncate(),
-    );
-    if let Some(a) = active {
-        label = label.child(
-            text(a.name.clone())
-                .font(tk.t2xs(400.0).mono())
-                .color(tk.muted_fg)
-                .truncate(),
-        );
-    }
-    let name = tc(
-        if active.is_some() {
-            "assistant:message.toolGroupRunning"
-        } else {
-            "assistant:message.toolGroup"
-        },
-        n,
-        &[],
-    );
-    let icon = match active {
-        Some(a) => loader(app, tk, kind_of_call(&a.name), tk.r(0.75)),
-        None => ic(&I::WRENCH, tk.r(0.75), tk.muted_fg).a11y_hidden(),
-    };
-    let header = cot_header(tk, key.to_owned(), icon, label, open).label(name);
-    let mut c = col()
-        .key(key.to_owned())
-        .w_full()
-        .min_w(0.0)
-        .mb(tk.r(0.5))
-        .child(header);
-    if open {
-        let mut list = col()
-            .w_full()
-            .mt(tk.r(0.25))
-            .gap(tk.r(0.25))
-            .py(2.0)
-            .pl(tk.r(0.75))
-            .border_sides([0.0, 0.0, 0.0, 1.0], tk.border.alpha(tk.border.a * 0.7));
-        for call in calls {
-            list = list.child(card(app, tk, msg_id, call));
-        }
-        c = c.child(list);
-    }
-    c
 }
 
 fn state_label(s: ToolStatus) -> &'static str {
@@ -341,6 +175,12 @@ pub fn approval_badge(tk: &Tk, call: &ToolCall) -> Option<El> {
 /// A tool call's card: header (state icon, name, badge, chevron), the approval / undo line, the
 /// open-transaction link, and — open — its arguments, summary or result, and reason or error.
 pub fn card(app: &App, tk: &Tk, msg_id: &str, call: &ToolCall) -> El {
+    card_open(app, tk, msg_id, call, false)
+}
+
+/// [`card`], its details open until the user closes them when `open` (a timeline step opened
+/// to show them).
+pub fn card_open(app: &App, tk: &Tk, msg_id: &str, call: &ToolCall, open: bool) -> El {
     if let Some(e) = super::approval::evidence_card(app, tk, call) {
         return e;
     }
@@ -351,7 +191,8 @@ pub fn card(app: &App, tk: &Tk, msg_id: &str, call: &ToolCall) -> El {
         return e;
     }
     let key = format!("asst-tool-{}", call.call_id);
-    let open = is_open(app, &key, false);
+    let default = open;
+    let open = is_open(app, &key, default);
     let err = call.status == ToolStatus::Error;
     let k2 = key.clone();
     let header = row()
@@ -368,7 +209,7 @@ pub fn card(app: &App, tk: &Tk, msg_id: &str, call: &ToolCall) -> El {
         .label(format!("{} {}", call.name, state_label(call.status)))
         .expanded(open)
         .focusable(true)
-        .on_press(move |a: &mut App| toggle(a, &k2, false))
+        .on_press(move |a: &mut App| toggle(a, &k2, default))
         .child(state_icon(app, tk, call))
         .child(
             text(call.name.clone())
