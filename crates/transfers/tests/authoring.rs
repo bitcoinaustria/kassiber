@@ -1,3 +1,5 @@
+mod support;
+
 use kassiber_envelope::{dict, get, py_str, s};
 use kassiber_pyjson::{dumps, Options, Value};
 use kassiber_store::{
@@ -39,6 +41,7 @@ fn scope() -> Scope<'static> {
 fn book() -> (tempfile::TempDir, Book) {
     let dir = tempfile::tempdir().unwrap();
     let book = Book::create(dir.path(), None).unwrap();
+    support::replay_profile_columns(book.connection(), include_str!("python.json"));
     let fixture = kassiber_pytext::loads(include_str!("python.json")).unwrap();
     for sql in array(get(&fixture, "sql").unwrap()) {
         book.connection().execute_batch(&py_str(sql)).unwrap();
