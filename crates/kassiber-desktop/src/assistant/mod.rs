@@ -1587,6 +1587,43 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_page(a);
         synthetic::load_consent(a);
     }),
+    ("assistant-thread-consent-light", |a| {
+        a.prefs.theme = crate::app::ThemeMode::Light;
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_consent(a);
+    }),
+    ("assistant-thread-consent-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_consent(a);
+    }),
+    ("assistant-panel-consent", |a| {
+        scene_model(a);
+        scene_panel(a);
+        synthetic::load_consent(a);
+    }),
+    // The same request answered: the card has left and the timeline notes the decision.
+    ("assistant-thread-consent-allowed", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_consent(a);
+        chat::send_consent(a, "cc2", "allow_once");
+    }),
+    ("assistant-thread-consent-denied", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_consent(a);
+        chat::send_consent(a, "cc2", "deny");
+    }),
+    ("assistant-thread-consent-denied-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_consent(a);
+        chat::send_consent(a, "cc2", "deny");
+    }),
     // A finished turn: its work folded into "Worked for 12s", and opened again.
     ("assistant-thread-worked", |a| {
         scene_model(a);

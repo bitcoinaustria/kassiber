@@ -904,6 +904,20 @@ pub fn send_consent(app: &mut App, call_id: &str, decision: &str) {
     if !app.prefs.ai_features {
         return;
     }
+    // The card fades out from here and the timeline notes the decision (`thread::work`).
+    if let Some(c) = app
+        .assistant
+        .pending_consents
+        .iter()
+        .find(|c| c.call_id == call_id)
+    {
+        let d = super::thread::work::Decided {
+            consent: c.clone(),
+            allowed: decision != "deny",
+            at: app.clock,
+        };
+        app.assistant.thread.decided.insert(call_id.to_owned(), d);
+    }
     // A SYNTHETIC scene has no running request to answer: its rows take the answer as a
     // recorded one would, so the scene shows what follows; nothing is sent.
     if app.assistant.synthetic

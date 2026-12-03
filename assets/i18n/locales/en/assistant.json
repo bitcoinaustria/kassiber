@@ -233,7 +233,9 @@
       "connections": "connections",
       "backends": "backends",
       "next_actions": "next steps"
-    }
+    },
+    "allowed": "Allowed: {{action}}",
+    "denied": "Denied: {{action}}"
   },
   "facts": {
     "asset": "Asset",
@@ -687,7 +689,9 @@
       "waiting_other": "{{count}} approvals waiting:",
       "review": "Review"
     },
-    "announce": "Approval needed: {{summary}}"
+    "announce": "Approval needed: {{summary}}",
+    "allow": "Allow",
+    "deny": "Deny"
   },
   "evidence": {
     "label": "Evidence needed",

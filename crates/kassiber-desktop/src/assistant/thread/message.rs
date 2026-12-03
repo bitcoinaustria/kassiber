@@ -14,7 +14,7 @@ use crate::theme::Tk;
 use crate::ui::ic;
 
 /// `bg-message`: the page background mixed 8 % toward white (dark), `#ebebed` (light).
-pub(super) fn message_fill(tk: &Tk) -> Color {
+fn message_fill(tk: &Tk) -> Color {
     rune::color::hex(if tk.dark { "#1e1e1e" } else { "#ebebed" }).unwrap_or(tk.muted)
 }
 
@@ -239,10 +239,11 @@ pub(super) enum Item<'a> {
 /// A call the user has to see: consent, errors, denials, applied changes and input requests stay
 /// as cards after the work timeline rather than folding into it.
 pub(super) fn needs_attention(c: &ToolCall) -> bool {
-    matches!(
-        c.status,
-        ToolStatus::AwaitingConsent | ToolStatus::Error | ToolStatus::Denied
-    ) || (c.status == ToolStatus::Pending && c.needs_consent)
+    matches!(c.status, ToolStatus::AwaitingConsent | ToolStatus::Error)
+        // The user's own denial leaves a note in the timeline; a refusal by policy or a
+        // timeout keeps its card.
+        || (c.status == ToolStatus::Denied && !denied_by_user(c))
+        || (c.status == ToolStatus::Pending && c.needs_consent)
         || matches!(
             c.approval.as_deref(),
             Some("auto" | "full_access" | "session")
@@ -255,6 +256,11 @@ pub(super) fn needs_attention(c: &ToolCall) -> bool {
         .contains(&c.name.as_str())
             && c.status == ToolStatus::Done)
         || super::action::shows_applied(c)
+}
+
+/// The user denied this call's consent.
+pub(super) fn denied_by_user(c: &ToolCall) -> bool {
+    c.status == ToolStatus::Denied && c.reason.as_deref() == Some("user_denied")
 }
 
 /// `chatMessageRounds` + `workLogItems`: each round's reasoning, then its calls; calls tagged

@@ -233,7 +233,9 @@
       "connections": "Verbindungen",
       "backends": "Backends",
       "next_actions": "nächste Schritte"
-    }
+    },
+    "allowed": "Erlaubt: {{action}}",
+    "denied": "Abgelehnt: {{action}}"
   },
   "facts": {
     "asset": "Asset",
@@ -687,7 +689,9 @@
       "waiting_other": "{{count}} Freigaben ausstehend:",
       "review": "Ansehen"
     },
-    "announce": "Freigabe nötig: {{summary}}"
+    "announce": "Freigabe nötig: {{summary}}",
+    "allow": "Erlauben",
+    "deny": "Ablehnen"
   },
   "evidence": {
     "label": "Fehlender Nachweis",

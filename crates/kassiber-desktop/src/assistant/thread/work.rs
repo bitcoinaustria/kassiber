@@ -22,10 +22,10 @@ use std::collections::HashMap;
 
 use rune::{El, TextStyle, Tx, col, el, row, text};
 
-use super::message::{Item, needs_attention, work_log};
+use super::message::{Item, denied_by_user, needs_attention, work_log};
 use super::{approval, is_open, md, tool};
 use crate::app::App;
-use crate::assistant::model::{Msg, MsgStatus, Role, ToolCall, ToolStatus};
+use crate::assistant::model::{Consent, Msg, MsgStatus, Role, ToolCall, ToolStatus};
 use crate::assistant::motion::{self, Kind, kind_of_call, loader};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
@@ -36,6 +36,16 @@ use crate::ui::ic;
 pub const STEP_IN: f64 = 0.24;
 /// The fold opening or closing (`grid-template-rows` 0fr ↔ 1fr).
 pub const FOLD: f64 = 0.28;
+/// An answered consent card leaving (`tcard.is-gone`): opacity 1 → 0 and 4 pt up.
+pub const CARD_OUT: f64 = 0.18;
+
+/// A consent the user answered here: what it asked, the answer and when.
+#[derive(Clone, Debug)]
+pub struct Decided {
+    pub consent: Consent,
+    pub allowed: bool,
+    pub at: f64,
+}
 /// `--ease-out`.
 const EASE_OUT: rune::CubicBezier = rune::CubicBezier::new(0.23, 1.0, 0.32, 1.0);
 /// The reasoning a live thinking step peeks at, in lines.
@@ -253,10 +263,12 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 
 /// Something in a timeline moves at `now`: a step sliding in, a fold easing open or shut.
 pub fn moving(app: &App, now: f64) -> bool {
-    app.assistant.thread.timing.replies.values().any(|r| {
-        (0.0..FOLD).contains(&(now - r.since))
-            || r.shown.iter().any(|s| (0.0..STEP_IN).contains(&(now - s)))
-    })
+    let leaving = |d: &Decided| (0.0..CARD_OUT).contains(&(now - d.at));
+    app.assistant.thread.decided.values().any(leaving)
+        || app.assistant.thread.timing.replies.values().any(|r| {
+            (0.0..FOLD).contains(&(now - r.since))
+                || r.shown.iter().any(|s| (0.0..STEP_IN).contains(&(now - s)))
+        })
 }
 
 /// Opens or closes a finished reply's timeline (its summary's press).
@@ -390,9 +402,31 @@ pub(crate) fn call_label(c: &ToolCall, live: bool) -> String {
     })
 }
 
-fn step_label(s: &Step, live: bool) -> String {
+/// A call the user answered a consent for: "Allowed: …" or "Denied: …", naming what was asked
+/// when this window saw the request.
+fn decision_label(app: &App, c: &ToolCall, live: bool) -> Option<String> {
+    let decided = app.assistant.thread.decided.get(&c.call_id);
+    let allowed = if denied_by_user(c) {
+        false
+    } else if c.needs_consent || decided.is_some_and(|d| d.allowed) {
+        true
+    } else {
+        return None;
+    };
+    let action = decided.map_or_else(|| call_label(c, live), |d| d.consent.summary.clone());
+    Some(tr(
+        if allowed {
+            "assistant:work.allowed"
+        } else {
+            "assistant:work.denied"
+        },
+        &[("action", &action)],
+    ))
+}
+
+fn step_label(app: &App, s: &Step, live: bool) -> String {
     match s {
-        Step::Call(c) => call_label(c, live),
+        Step::Call(c) => decision_label(app, c, live).unwrap_or_else(|| call_label(c, live)),
         _ if live => t("assistant:work.thinking"),
         _ => t("assistant:work.thought"),
     }
@@ -430,6 +464,13 @@ fn card(app: &App, tk: &Tk, m: &Msg, call: &ToolCall, layer: &mut Vec<El>) -> El
                 .find(|r| r.call_id == call.call_id)
         })
         .flatten();
+    if let Some(d) = pending
+        .is_none()
+        .then(|| app.assistant.thread.decided.get(&call.call_id))
+        .flatten()
+    {
+        return leaving(app, tk, d);
+    }
     match pending {
         Some(r) => approval::pending_row(app, tk, r, layer),
         None => col()
@@ -438,6 +479,23 @@ fn card(app: &App, tk: &Tk, m: &Msg, call: &ToolCall, layer: &mut Vec<El>) -> El
             .mb(tk.r(0.5))
             .child(tool::card(app, tk, &m.id, call)),
     }
+}
+
+/// An answered consent card on its way out (nothing once gone, or at once under Reduce
+/// Motion): its decision is the timeline's note now.
+fn leaving(app: &App, tk: &Tk, d: &Decided) -> El {
+    let p = (app.clock - d.at) / CARD_OUT;
+    if motion::reduced(app) || !(0.0..1.0).contains(&p) {
+        return el();
+    }
+    let e = ease(p);
+    let mut scratch = vec![];
+    approval::pending_row(app, tk, &d.consent, &mut scratch)
+        .inert()
+        .a11y_hidden()
+        .opacity(1.0 - e)
+        .offset(0.0, -4.0 * e)
+        .offset_motion(rune::Anim::INSTANT)
 }
 
 /// The timeline: while it works its steps; after, the "Worked for" summary and, open, the steps
@@ -571,7 +629,7 @@ fn step(
     let live = !w.finished[i];
     let key = s.key(&m.id);
     let line = tk.r(1.25);
-    let label = step_label(s, live);
+    let label = step_label(app, s, live);
     let meta = step_secs(app, s, i, live, watched).map(duration);
     let a11y = match &meta {
         Some(d) => tr(
@@ -583,10 +641,10 @@ fn step(
     let mut icons = col()
         .w(tk.r(1.25))
         .items_center()
-        .child(row().h(line).center().child(if live {
-            loader(app, tk, s.kind(), tk.r(1.0))
-        } else {
-            ic(&I::CHECK, tk.r(0.875), tk.muted_fg).a11y_hidden()
+        .child(row().h(line).center().child(match s {
+            _ if live => loader(app, tk, s.kind(), tk.r(1.0)),
+            Step::Call(c) if denied_by_user(c) => ic(&I::X, tk.r(0.875), tk.muted_fg).a11y_hidden(),
+            _ => ic(&I::CHECK, tk.r(0.875), tk.muted_fg).a11y_hidden(),
         }));
     if !last {
         icons = icons.child(
@@ -783,6 +841,26 @@ mod tests {
         assert_eq!(w.steps.len(), 1);
         assert_eq!(w.cards.len(), 1);
         assert_eq!(w.finished, vec![true], "waiting on the user, not thinking");
+    }
+
+    #[test]
+    fn a_users_denial_is_a_note_and_a_policy_refusal_a_card() {
+        let mut m = reply();
+        let mut c = call("c1", "ui.freshness.run", ToolStatus::Denied);
+        c.segment_id = Some("s1".into());
+        c.reason = Some("user_denied".into());
+        m.tool_calls = vec![c];
+        let calls = |w: &Work| {
+            w.steps
+                .iter()
+                .filter(|s| matches!(s, Step::Call(_)))
+                .count()
+        };
+        let w = work(&m);
+        assert_eq!((calls(&w), w.cards.len()), (1, 0), "a note in the timeline");
+        m.tool_calls[0].reason = Some("consent_timeout".into());
+        let w = work(&m);
+        assert_eq!((calls(&w), w.cards.len()), (0, 1), "a card");
     }
 
     #[test]

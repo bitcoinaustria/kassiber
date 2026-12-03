@@ -75,6 +75,8 @@ pub struct State {
     pub chart_hover: Option<(String, usize)>,
     /// When the work timeline's steps showed, started and ended, as this window watched them.
     pub timing: work::Timing,
+    /// Consents the user answered here (call id): the card fades out and the timeline notes it.
+    pub decided: HashMap<String, work::Decided>,
     /// The native change cards' transaction reads and undos.
     pub actions: action::State,
 }

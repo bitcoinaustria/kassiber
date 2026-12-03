@@ -337,6 +337,36 @@ mod tests {
         assert_eq!(next_frame(&rt.state, now, || false), None);
     }
 
+    /// An answered consent card fades out, its note slides into the timeline, then all rests.
+    #[test]
+    fn an_answered_consent_leaves_then_rests() {
+        use crate::assistant::thread::work;
+        let mut rt = runtime(|a| {
+            page(a);
+            crate::assistant::synthetic::load_consent(a);
+        });
+        commits_over(&mut rt, 2.5);
+        assert!(rt.find("asst-approval-cc2").is_some(), "the card asks");
+        rt.update(|a, _| crate::assistant::chat::send_consent(a, "cc2", "deny"));
+        rt.frame(1.0 / 60.0);
+        assert!(work::moving(&rt.state, rt.state.clock), "the card leaves");
+        commits_over(&mut rt, work::CARD_OUT + work::STEP_IN);
+        assert!(rt.find("asst-approval-cc2").is_none(), "and is gone");
+        assert!(rt.find("asst-step-cc2").is_some(), "the timeline notes it");
+        rt.update(|a, _| {
+            a.assistant.streaming = false;
+            if let Some(m) = a.assistant.messages.last_mut() {
+                m.status = MsgStatus::Done;
+                m.content = "Not refreshed.".into();
+            }
+            // The answered card handed focus to the composer: its caret blinks on its own.
+            a.assistant.draft.focused = false;
+        });
+        // The composer's glow eases out with the work.
+        commits_over(&mut rt, 2.0);
+        assert_eq!(commits_over(&mut rt, 1.0), 0, "then nothing");
+    }
+
     /// A finished step opens on a click: here a read of a turn watched as it played out.
     #[test]
     fn a_finished_step_opens_on_a_click() {
