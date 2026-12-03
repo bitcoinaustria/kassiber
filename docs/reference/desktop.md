@@ -153,13 +153,13 @@ buttons at its trailing edge. Linux keeps its native decorated frame, and the
 row is an in-app toolbar. Screens outside the shell
 (setup, loading, the error boundary) and the lock and import-restore screens use
 the same outline: the title bar row on the chrome and an inset page panel.
-Inside it the lock screen centres the wordmark over a glass pill: the passphrase
-field, the reveal button, Touch ID when a passphrase is saved for it, and a round
-unlock button (a plaintext book's pill is the Open books button). One line under
-the pill shows the error, or else the book's own name and whether it is
+Inside it the lock screen centres the wordmark over the app's usual passphrase
+field, with the reveal button, Touch ID when a passphrase is saved for it, and the
+unlock button inside it (a plaintext book gets an Open books button instead). One
+line under the field shows the error, or else the book's own name and whether it is
 encrypted. Open other books sits at the foot of the panel. That action only
 clears the UI session and returns to the start screen; it deletes no books.
-While the native Touch ID prompt is open, the pill gives way to a single
+While the native Touch ID prompt is open, the field gives way to a single
 waiting status and Touch ID guidance. Cancelling or failing that prompt restores
 the passphrase field and keyboard focus.
 

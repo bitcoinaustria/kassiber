@@ -4,7 +4,7 @@
 //! Pure decoration: nothing drawn here is book data.
 //!
 //! - **Lock** (the night side): a dark planet limb low in the frame, a thin bright rim, haze and
-//!   a few faint stars, dimmed behind the wordmark and the passphrase pill. A refused unlock
+//!   a few faint stars, dimmed behind the wordmark and the passphrase field. A refused unlock
 //!   dims the light for a moment ([`DIM`]).
 //! - **Unlock** (the sunrise): once the books open, the sun breaks over the limb behind the
 //!   wordmark for [`RISE`] seconds, then the page fades in ([`FADE`]). Finishing setup plays it
@@ -229,7 +229,7 @@ fn local(r: [f32; 4], panel: [f32; 4]) -> [f32; 4] {
     [r[0] - panel[0], r[1] - panel[1], r[2], r[3]]
 }
 
-/// The lock screen's night side; the hole sits on the wordmark and the pill.
+/// The lock screen's night side; the hole sits on the wordmark and the field.
 pub fn lock_light(app: &App, tk: &Tk, w: f32, h: f32) -> Light {
     let (cx, cy) = match app.dawn.content {
         Some(c) if app.shell.panel_rect[2] > 0.0 => {

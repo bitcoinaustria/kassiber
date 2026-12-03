@@ -10,7 +10,7 @@ use crate::app::{App, ToastTone};
 use crate::i18n::t;
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::form_kit;
+use crate::txdetail::widgets::{field, form_kit};
 use crate::ui::ic;
 
 /// The lock screen's state (LockScreen.tsx); reset by every lock and unlock.
@@ -67,10 +67,6 @@ pub fn unlock(app: &mut App) {
     app.submit_unlock();
 }
 
-fn ink3(tk: &Tk) -> Color {
-    rune::color::hex(if tk.dark { "#a1a1aa" } else { "#71717a" }).expect("hex")
-}
-
 /// "Open other books" (`resetLocalUiSession`): forget this session and go to `/`, where the
 /// Welcome screen picks a book; the books themselves are untouched.
 pub fn open_other_books(app: &mut App) {
@@ -86,16 +82,15 @@ fn ink2(tk: &Tk) -> Color {
 
 /// The lock screen (LockScreen.tsx's `LockedFrame` + form) inside the page panel, which the
 /// shell already draws full width with the sidebar gone, over the dawn light's night side
-/// (`crate::art`): the wordmark, a glass pill with the passphrase field, Touch ID and the round
-/// unlock button (or "Open books" for a plaintext book), one line under it with the error or the
+/// (`crate::art`): the wordmark, the app's passphrase field with reveal, Touch ID and the unlock
+/// button in it (or "Open books" for a plaintext book), one line under it with the error or the
 /// book's own state, the Touch ID notes, and the ways out at the bottom.
 pub fn lock_screen(app: &App, tk: &Tk) -> El {
     /// `WORDMARK_COLUMNS * MARK_CELL`: the wordmark's width.
     const MARK_CELL: f32 = 4.0;
     const MARK_WIDTH: f32 = 80.0 * MARK_CELL;
-    /// The pill, a little wider than the wordmark.
-    const PILL_W: f32 = MARK_WIDTH + 64.0;
-    const PILL_H: f32 = 52.0;
+    /// The form is the wordmark's width, as before the light.
+    const FORM_W: f32 = MARK_WIDTH;
     let required = app.passphrase_required();
     let l = &app.lock;
     let busy = l.submitting || l.touch_submitting;
@@ -106,30 +101,6 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
     } else {
         "chrome:lock.openBooks"
     });
-    let pill = |key: &str| {
-        crate::art::glass(
-            tk,
-            row()
-                .key(key.to_owned())
-                .w(PILL_W)
-                .h(PILL_H)
-                .radius(PILL_H / 2.0)
-                .center_y()
-                .gap(tk.r(0.375))
-                .pl(tk.r(1.25))
-                .pr(7.0),
-            "#161616",
-            0.62,
-        )
-    };
-    // The round white button at the pill's end; buttons stay white, the orange is only light.
-    let go = |b: El| {
-        b.size(38.0, 38.0)
-            .center()
-            .radius(19.0)
-            .fill(tk.primary)
-            .hover(tk.primary_fg.alpha(0.1))
-    };
     let go_icon = |submitting: bool| {
         if submitting {
             ic(&I::LOADER_CIRCLE, tk.r(1.0), tk.primary_fg).looping(LoopSpec::rotation(1.0))
@@ -140,15 +111,17 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
 
     let mut form = col()
         .key("sh-lock-form")
-        .w(PILL_W)
+        .w(FORM_W)
         .items_center()
         .gap(tk.r(0.75));
     let main = if l.touch_submitting {
         // While Touch ID runs, its waiting line stands in for the field.
-        pill("sh-lock-touch-wait")
-            .justify_center()
-            .pr(tk.r(1.25))
+        row()
+            .key("sh-lock-touch-wait")
+            .w_full()
+            .min_h(tk.r(2.75))
             .gap(tk.r(0.5))
+            .center()
             .role("status")
             .label(t("chrome:lock.waitingForTouchId"))
             .child(ic(&I::FINGERPRINT, tk.r(1.25), ink2(tk)))
@@ -158,13 +131,14 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
                     .color(ink2(tk)),
             )
     } else if required {
+        // The app's own text field (the setup's passphrase field), not a pill of its own.
         let show = t("common:passphraseReveal.show");
         let reveal = row()
             .key("sh-lock-reveal")
-            .size(30.0, 30.0)
+            .size(tk.r(2.0), tk.r(2.0))
             .center()
-            .radius(15.0)
-            .hover(tk.fg.alpha(0.08))
+            .radius(tk.r(0.375))
+            .hover(tk.accent)
             .role("button")
             .label(show.clone())
             .help(t(if l.revealed {
@@ -179,9 +153,15 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
             .child(ic(
                 if l.revealed { &I::EYE_OFF } else { &I::EYE },
                 tk.r(1.0),
-                ink3(tk),
+                tk.muted_fg,
             ));
-        let mut submit = go(row().key("sh-lock-submit"))
+        let mut submit = row()
+            .key("sh-lock-submit")
+            .size(tk.r(2.0), tk.r(2.0))
+            .center()
+            .radius(tk.r(0.375))
+            .fill(tk.primary)
+            .hover(tk.primary_fg.alpha(0.1))
             .role("button")
             .label(unlock_label.clone())
             .help(unlock_label.clone())
@@ -193,63 +173,65 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
             submit = submit.opacity(0.5);
         }
         let trailing = row()
-            .gap(tk.r(0.375))
+            .gap(tk.r(0.125))
             .center_y()
+            .pr(tk.r(0.375))
             .child(reveal)
             .children(touch_id_button(app, tk, busy))
             .child(submit);
         let mut k = form_kit(tk);
-        k.c.text_faint = ink2(tk);
-        let input = TextInput::new(&l.passphrase)
+        k.c.text_faint = tk.muted_fg;
+        let mut input = TextInput::new(&l.passphrase)
             .label(t("chrome:lock.passphrase"))
             .placeholder(t("chrome:lock.passphrase"))
-            .height(PILL_H - 2.0)
+            .height(tk.r(2.75))
             .width(None)
             .text_style(tk.tsm(400.0))
-            .plain()
+            .leading_icon(&I::LOCK_KEYHOLE)
+            .leading_icon_size(tk.r(1.0))
             .secure()
             .revealed(l.revealed)
             .invalid(l.error.is_some())
             .disabled(busy)
+            .trailing(trailing)
             .on_edit(|a: &mut App| &mut a.lock.passphrase)
             .on_change(|a: &mut App, _tx: &mut rune::Tx| a.lock.error = None)
             .on_submit(|a: &mut App, _tx: &mut rune::Tx| unlock(a))
             .build(&k)
-            .key("sh-lock-passphrase")
-            .grow(1.0)
-            .min_w(0.0);
-        let mut p = pill("sh-lock-pill").child(input).child(trailing);
-        if l.error.is_some() {
-            p = p.border(1.0, tk.destructive.alpha(0.6));
-        } else if l.passphrase.focused && !busy {
-            p = p.border(1.0, tk.fg.alpha(if tk.dark { 0.24 } else { 0.28 }));
+            .key("sh-lock-passphrase");
+        if busy {
+            input = input.opacity(0.5);
         }
-        p
+        field(tk, input).w_full()
     } else {
-        // A plaintext book: the pill is the "Open books" button.
-        let mut open = pill("sh-lock-open")
+        // A plaintext book: the app's primary button.
+        let mut open = row()
+            .key("sh-lock-open")
+            .w_full()
+            .h(tk.r(2.5))
+            .gap(tk.r(0.5))
+            .center()
+            .radius(tk.r(0.375))
+            .fill(tk.primary)
+            .hover(tk.primary_fg.alpha(0.1))
             .role("button")
             .label(unlock_label.clone())
             .focusable(!busy)
             .disabled(busy)
             .default_button()
             .autofocus()
-            .hover(tk.fg.alpha(0.06))
-            .on_press(unlock)
-            .child(
-                text(unlock_label)
-                    .font(tk.tsm(500.0))
-                    .color(tk.fg)
-                    .grow(1.0),
-            )
-            .child(go(row()).a11y_hidden().child(go_icon(l.submitting)));
-        if busy {
-            open = open.opacity(0.5);
+            .on_press(unlock);
+        if l.submitting {
+            open = open.opacity(0.5).child(go_icon(true));
+        }
+        open = open.child(text(unlock_label).font(tk.tsm(500.0)).color(tk.primary_fg));
+        if !l.submitting {
+            open = open.child(go_icon(false));
         }
         open
     };
     form = form.child(main);
-    // One line under the pill, reserved so a refusal does not jolt the form: the error, or the
+    // One line under the field, reserved so a refusal does not jolt the form: the error, or the
     // book's own state (its name, and whether it is encrypted).
     let line = match &l.error {
         Some(e) => row()
@@ -266,7 +248,7 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
                     .font(tk.txs(400.0).lh(tk.r(1.25)))
                     .color(tk.destructive)
                     .wrap()
-                    .max_w(PILL_W - tk.r(1.5)),
+                    .max_w(FORM_W - tk.r(1.5)),
             ),
         None => {
             let mut b = row()
@@ -322,7 +304,7 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
     };
     let center = col()
         .key("sh-lock-center")
-        .w(PILL_W)
+        .w(FORM_W)
         .items_center()
         .gap(tk.r(2.25))
         .py(tk.r(3.0))
@@ -507,8 +489,8 @@ pub fn import_root_screen(app: &App, tk: &Tk) -> El {
         .child(row().w_full().justify_center().pb(tk.r(1.5)).child(footer))
 }
 
-/// "Unlock with Touch ID" (LockScreen.tsx) when a passphrase is saved for it: a round button in
-/// the pill, before the unlock arrow.
+/// "Unlock with Touch ID" (LockScreen.tsx) when a passphrase is saved for it: an icon button in
+/// the field, before the unlock arrow.
 fn touch_id_button(app: &App, tk: &Tk, busy: bool) -> Option<El> {
     if !crate::secrets::can_use(app) {
         return None;
@@ -517,22 +499,21 @@ fn touch_id_button(app: &App, tk: &Tk, busy: bool) -> Option<El> {
     Some(
         row()
             .key("sh-lock-touch")
-            .size(38.0, 38.0)
+            .size(tk.r(2.0), tk.r(2.0))
             .center()
-            .radius(19.0)
-            .fill(tk.fg.alpha(0.08))
-            .hover(tk.fg.alpha(0.14))
+            .radius(tk.r(0.375))
+            .hover(tk.accent)
             .role("button")
             .label(label.clone())
             .help(label)
             .focusable(!busy)
             .disabled(busy)
             .on_press(crate::secrets::start_touch_unlock)
-            .child(ic(&I::FINGERPRINT, tk.r(1.125), tk.fg)),
+            .child(ic(&I::FINGERPRINT, tk.r(1.0), tk.muted_fg)),
     )
 }
 
-/// Below the line under the pill: why Touch ID is not on offer when the user turned it on, and
+/// Below the line under the field: why Touch ID is not on offer when the user turned it on, and
 /// "Use Touch ID next time".
 fn touch_id_notes(app: &App, tk: &Tk, mut form: El) -> El {
     if let Some(note) = crate::secrets::lock_note(app) {
@@ -557,7 +538,7 @@ fn touch_id_notes(app: &App, tk: &Tk, mut form: El) -> El {
         } else {
             switch.on_press(move |a: &mut App| a.lock.enroll_touch_id = Some(!on))
         };
-        // Glass over the light, as the pill.
+        // Glass over the light.
         form = form.child(
             crate::art::glass(
                 tk,
