@@ -453,20 +453,23 @@ fn page_chip(app: &App, tk: &Tk, host: &str) -> Option<El> {
     Some(chip.child(name))
 }
 
-/// The round Stop button (`bg-destructive/90 text-white`).
+/// The round Stop button, in the Bitcoin orange of the working assistant (its loader and the
+/// composer's rim) rather than a destructive red: stopping an answer loses nothing. Hover
+/// darkens to the orange's shaded face.
 fn stop_button(tk: &Tk, host: &str) -> El {
     let label = t("assistant:composer.stopGenerating");
+    let orange = crate::art::orange();
     row()
         .key(format!("asst-stop-{host}"))
         .size(tk.r(2.0), tk.r(2.0))
         .center()
         .radius(999.0)
-        .fill(tk.destructive.alpha(0.9))
-        .hover(tk.destructive)
+        .fill(orange)
+        .hover(crate::art::orange_faces().right)
         .box_shadow(Shadow {
             y: 1.0,
             blur: 2.0,
-            color: tk.destructive.alpha(0.24),
+            color: orange.alpha(0.30),
             ..Shadow::default()
         })
         .role("button")
