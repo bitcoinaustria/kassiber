@@ -129,7 +129,7 @@
   },
   "rules": {
     "title": "Regeln",
-    "changeInBooks": "In den Büchern ändern",
+    "changeInSettings": "In den Einstellungen ändern",
     "region": "Region",
     "austria": "Österreich",
     "generic": "Generisch",

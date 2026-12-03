@@ -980,8 +980,10 @@ fn rules(tk: &Tk, r: &Report, year: i32) -> El {
             Some(arrow_link(
                 tk,
                 "rep-books-link",
-                &t("reports:rules.changeInBooks"),
-                "/books".into(),
+                &t("reports:rules.changeInSettings"),
+                // Settings › Book over this page, not the Books list: the rules are the open
+                // book's own settings.
+                "/settings/book".into(),
             )),
         ))
         .child(dl)
