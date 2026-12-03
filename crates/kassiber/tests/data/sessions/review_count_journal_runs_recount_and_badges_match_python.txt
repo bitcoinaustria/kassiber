@@ -177,8 +177,8 @@ stdout }
 + journal_quarantines ("sell", "ws", "profile", "insufficient_lots", "{\"asset\":\"BTC\",\"available\":0.0,\"required\":1e-05,\"wallet\":\"Sink\"}", "<now>")
 + journal_wallet_holdings ("<uuid:4>", "ws", "profile", "sink-wallet", "Sink", "treasury", "BTC", 99000, 0.0396, "<now>")
 + journal_wallet_holdings ("<uuid:5>", "ws", "profile", "source-wallet", "Source", "treasury", "BTC", 6901000, 2.7604, "<now>")
-- profiles ("profile", "ws", "Book", "USD", "generic", 365, "FIFO", 0, 1, "global", 2, 0, 1, 0, NULL, 0, NULL, "2026-01-01T00:00:00Z", NULL)
-+ profiles ("profile", "ws", "Book", "USD", "generic", 365, "FIFO", 0, 1, "global", 2, 2, 10, 10, "<now>", 5, "{\"by_reason\": {}, \"total\": 0}", "2026-01-01T00:00:00Z", 0)
+- profiles ("profile", "ws", "Book", "USD", "generic", 365, "FIFO", 0, 1, "global", 2, 0, 1, 0, NULL, 0, NULL, "2026-01-01T00:00:00Z", NULL, NULL)
++ profiles ("profile", "ws", "Book", "USD", "generic", 365, "FIFO", 0, 1, "global", 2, 2, 10, 10, "<now>", 5, "{\"by_reason\": {}, \"total\": 0}", "2026-01-01T00:00:00Z", 0, NULL)
 ## session 3
 > {"request_id": "0", "kind": "ui.review.badges", "args": {}}
 < {"kind":"ui.review.badges","schema_version":1,"data":{"quarantine":3,"quarantine_attention":3,"journals_needs_processing":false,"swaps":0,"review":3,"definitions":{"quarantine":"Every quarantined row in the active book; equals ui.journals.quarantine summary.count.","quarantine_attention":"Quarantined root causes plus downstream rows whose root cannot be named; equals ui.journals.quarantine attention_count. Rows waiting on a named root are left out.","journals_needs_processing":"True when journal inputs changed since the last processing; quarantine counts then describe that last processing.","swaps":"Transfer/swap candidates cached by the last matcher run; null until it has run.","review":"What the Review screen asks the user to decide: quarantine_attention plus swaps. Stale journals are flagged, not counted."}},"request_id":"0"}

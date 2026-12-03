@@ -32,5 +32,5 @@
 + journal_quantity_postings ("origin:2d4109121e20c672c745a7ef8454ab63db66592ef82fd62d29b9fc40e1d46fe0:0:244270469", "w", "p", "a-i", "2d4109121e20c672c745a7ef8454ab63db66592ef82fd62d29b9fc40e1d46fe0", "2026-03-14T17:30:00Z", "BTC", "external_origin", "unclassified_origin", -244270469, "unclassified_origin", "2026-10-31T12:00:00Z")
 + journal_quarantines ("a-i", "w", "p", "missing_spot_price", "{\"asset\":\"BTC\",\"direction\":\"inbound\",\"required_for\":\"acquisition\",\"wallet\":\"target\"}", "2026-10-31T12:00:00Z")
 + journal_quarantines ("a-o", "w", "p", "missing_spot_price", "{\"asset\":\"BTC\",\"direction\":\"outbound\",\"required_for\":\"disposal\",\"wallet\":\"source\"}", "2026-10-31T12:00:00Z")
-- profiles ("p", "w", "Book", "USD", "generic", 365, "FIFO", 0, 1, "global", 0, 0, 1, 0, NULL, 0, NULL, "2026-10-30T12:00:00Z", NULL)
-+ profiles ("p", "w", "Book", "USD", "generic", 365, "FIFO", 0, 1, "global", 0, 0, 10, 10, "2026-10-31T12:00:00Z", 2, "{\"by_reason\": {}, \"total\": 0}", "2026-10-30T12:00:00Z", 1)
+- profiles ("p", "w", "Book", "USD", "generic", 365, "FIFO", 0, 1, "global", 0, 0, 1, 0, NULL, 0, NULL, "2026-10-30T12:00:00Z", NULL, NULL)
++ profiles ("p", "w", "Book", "USD", "generic", 365, "FIFO", 0, 1, "global", 0, 0, 10, 10, "2026-10-31T12:00:00Z", 2, "{\"by_reason\": {}, \"total\": 0}", "2026-10-30T12:00:00Z", 1, NULL)
