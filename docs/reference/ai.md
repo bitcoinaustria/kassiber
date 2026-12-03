@@ -1668,7 +1668,12 @@ it.
 The context is
 inserted as untrusted navigation state immediately before the current user
 turn; it never grants filesystem access and is not a replacement for a typed
-read tool. The desktop composer shows what the next question shares in a
+read tool. Every question shares the page it is asked on, named by a checked
+page chip in the composer's toolbar; unchecking it leaves the page (route,
+filters, counts and the chart selection) out of the next question only, so a
+pinned or open item then travels as its typed entity and capability packs
+alone, and with no item the turn carries no `screen_context`. When a question
+shares more than the page, the desktop composer shows that in a
 "The assistant sees:" tray, built from the app's typed state by one function
 (`tray::build` in `crates/kassiber-desktop/src/assistant/tray.rs`) that also
 produces the `screen_context`, so the chips and the request cannot disagree.
@@ -1679,7 +1684,7 @@ panel on any page, else the custody gap under review once its review packet
 has named it in the open book; the user can remove that open item until another
 one opens, and removing it also stops the page's address from naming it), the Transactions chart selection (as the
 bounded filters `chart_flows`, `chart_segment` and `chart_bucket`, removable
-until the selection changes), and the page (not removable). The item adds its
+until the selection changes). The item adds its
 typed entity and capability pack to the page's route and filters; a pinned
 item is also read for the model each turn (see the pre-read router above). Chip
 labels name the item by date and kind and stay on the device; the item's

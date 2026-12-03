@@ -345,6 +345,8 @@ pub fn send_prompt(app: &mut App, prompt: &str, explicit: Option<Parked>) -> boo
         ),
         None => {
             let shared = super::tray::build(app);
+            // An unchecked page chip leaves out this question's page only.
+            app.assistant.page_off = false;
             (shared.item, shared.screen)
         }
     };
@@ -534,6 +536,7 @@ pub fn run_turn(
         Some(a) => (a.context.clone(), a.pin.clone()),
         None => {
             let shared = super::tray::build(app);
+            app.assistant.page_off = false;
             (shared.screen, shared.item)
         }
     };
@@ -890,6 +893,7 @@ pub fn clear_chat(app: &mut App) {
     app.assistant.menu = None;
     app.assistant.queued.clear();
     app.assistant.focus = None;
+    app.assistant.page_off = false;
     start_fresh(app);
 }
 
@@ -1112,6 +1116,7 @@ pub fn edit(app: &mut App, id: &str, next: &str) {
             return;
         };
         let shared = super::tray::build(app);
+        app.assistant.page_off = false;
         let item = Queued {
             prompt: trimmed,
             pin: shared.item,

@@ -193,6 +193,8 @@ pub struct Ui {
     pub hidden_open: Option<(Kind, String)>,
     /// The Transactions chart selection removed from the tray, kept out until it changes.
     pub hidden_chart: Option<crate::transactions::model::ChartSel>,
+    /// The page chip is unchecked: the next question leaves the page out (`tray::toggle_page`).
+    pub page_off: bool,
     /// Bumped by every fresh conversation (`generationRef`) and every submit (`promptRevisionRef`).
     pub generation: u64,
     pub prompt_revision: u64,
@@ -296,6 +298,7 @@ impl Default for Ui {
             last_screen: None,
             hidden_open: None,
             hidden_chart: None,
+            page_off: false,
             generation: 0,
             prompt_revision: 0,
             turn_generation: 0,
@@ -1281,6 +1284,13 @@ pub const SCENES: &[crate::app::Scene] = &[
         a.navigate("/transactions");
         crate::transactions::prime(a, false);
         scene_panel(a);
+    }),
+    // The toolbar's page chip unchecked: the next question leaves the page out.
+    ("assistant-panel-transactions-page-off", |a| {
+        a.navigate("/transactions");
+        crate::transactions::prime(a, false);
+        scene_panel(a);
+        a.assistant.page_off = true;
     }),
     // The panel's own surfaces (developer tools on, as their pages need).
     ("assistant-panel-logs", |a| scene_surface(a, Surface::Logs)),

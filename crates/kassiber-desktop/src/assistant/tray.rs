@@ -1,12 +1,15 @@
 //! "The assistant sees: …": what the next question shares, built from typed state so the tray
 //! the composer shows and the `screen_context` the turn sends are one value.
 //!
-//! In order: the item (the pinned one, or else the transaction open in the detail panel, or else
-//! the custody gap under review on the Transfers page), the
-//! Transactions chart selection as bounded filters, and the page. Every part but the page is
-//! removable. Chip labels name things in plain words and stay on this device; only the typed
-//! entity, the route's capability packs and bounded filters travel, and nothing travels before
-//! the user sends. Only a pinned item's review packet is read for the model (`Focus::read`).
+//! Every question shares the page it is asked on, named by the checked page chip in the
+//! composer's toolbar; unchecking it leaves the page (and the chart selection on it) out of the
+//! next question. Beyond the page, in order: the item (the pinned one, or else the transaction
+//! open in the detail panel, or else the custody gap under review on the Transfers page) and the
+//! Transactions chart selection as bounded filters; each has a removable chip, and the tray shows
+//! only while one does. Chip labels name
+//! things in plain words and stay on this device; only the typed entity, the route's capability
+//! packs and bounded filters travel, and nothing travels before the user sends. Only a pinned
+//! item's review packet is read for the model (`Focus::read`).
 
 use serde_json::{Map, Value, json};
 
@@ -24,8 +27,6 @@ pub enum Part {
     Open,
     /// The Transactions chart selection; removing it keeps it out until the selection changes.
     Chart,
-    /// The page on screen; always shared.
-    Page,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -47,7 +48,7 @@ pub struct Shared {
 pub fn build(app: &App) -> Shared {
     if let Some(p) = &app.assistant.parked {
         let page = p.context.clone().unwrap_or_else(|| screen::current(app));
-        return compose(page, None, None, None);
+        return compose(page, None, None, None, true);
     }
     let item = match app.assistant.focus.clone() {
         Some(f) => Some((Part::Pinned, f)),
@@ -58,7 +59,24 @@ pub fn build(app: &App) -> Shared {
         item,
         chart(app),
         app.assistant.hidden_open.as_ref(),
+        !app.assistant.page_off,
     )
+}
+
+/// The toolbar's page chip: the page's title and whether the next question shares it. None
+/// while a page's request waits for a model (it shares its own page).
+pub fn page_chip(app: &App) -> Option<(&'static str, bool)> {
+    if app.assistant.parked.is_some() {
+        return None;
+    }
+    let page = screen::current(app);
+    let route = page["route"].as_str().unwrap_or("/overview");
+    Some((crate::shell::page_title(route), !app.assistant.page_off))
+}
+
+/// The page chip's press: leave the page out of the next question, or share it again.
+pub fn toggle_page(app: &mut App) {
+    app.assistant.page_off = !app.assistant.page_off;
 }
 
 /// The id of the transaction open in the detail panel, once its record is read.
@@ -140,8 +158,10 @@ fn compose(
     item: Option<(Part, Focus)>,
     chart: Option<&ChartSel>,
     hidden: Option<&(Kind, String)>,
+    page: bool,
 ) -> Shared {
     let mut chips = Vec::new();
+    let chart = chart.filter(|_| page);
     let item = item.filter(|(_, f)| {
         f.context["entity_type"].is_string() && f.context["entity_id"].is_string()
     });
@@ -154,7 +174,6 @@ fn compose(
         m.remove("entity_type");
         m.remove("entity_id");
     }
-    let page_item = item.is_none() && screen["entity_type"] == "transaction";
     if let Some((part, f)) = &item {
         screen["entity_type"] = f.context["entity_type"].clone();
         screen["entity_id"] = f.context["entity_id"].clone();
@@ -183,18 +202,21 @@ fn compose(
             label: c.label(),
         });
     }
-    let route = screen["route"].as_str().unwrap_or("/overview");
-    chips.push(Chip {
-        part: Part::Page,
-        label: tr(
-            if page_item {
-                "assistant:panel.contextPageItem"
-            } else {
-                "assistant:panel.contextPage"
-            },
-            &[("page", crate::shell::page_title(route))],
-        ),
-    });
+    if !page {
+        // Only the item's typed entity and its own capability packs: no route, filters or counts.
+        screen = match &item {
+            Some((_, f)) => {
+                let mut m = Map::new();
+                m.insert("entity_type".into(), f.context["entity_type"].clone());
+                m.insert("entity_id".into(), f.context["entity_id"].clone());
+                if f.context["capabilities"].is_array() {
+                    m.insert("capabilities".into(), f.context["capabilities"].clone());
+                }
+                Value::Object(m)
+            }
+            None => Value::Null,
+        };
+    }
     Shared {
         chips,
         screen,
@@ -215,7 +237,6 @@ pub fn remove(app: &mut App, part: Part) {
         }
         Part::Open => app.assistant.hidden_open = open_entity(app),
         Part::Chart => app.assistant.hidden_chart = app.txs.filters.chart.clone(),
-        Part::Page => {}
     }
 }
 
@@ -285,32 +306,20 @@ mod tests {
         }
     }
 
-    /// The tray names exactly what the context carries: an item chip iff the entity is the
-    /// item's (and it is read), a chart chip iff chart filters travel, and the page last.
+    /// The tray names exactly what the context carries beyond the page: an item chip iff the
+    /// entity is the item's (and it is read), and a chart chip iff chart filters travel.
     fn assert_tray_is_json(s: &Shared) {
         let parts: Vec<Part> = s.chips.iter().map(|c| c.part).collect();
         let has_item = parts.contains(&Part::Pinned) || parts.contains(&Part::Open);
         assert_eq!(has_item, s.item.is_some());
-        match &s.item {
-            Some(f) => assert_eq!(s.screen["entity_id"], f.context["entity_id"]),
-            // A transaction the page itself names travels only when the page chip says so.
-            None => assert_eq!(
-                s.screen["entity_type"] == "transaction",
-                s.chips.last().unwrap().label
-                    == tr(
-                        "assistant:panel.contextPageItem",
-                        &[(
-                            "page",
-                            crate::shell::page_title(s.screen["route"].as_str().unwrap())
-                        )]
-                    )
-            ),
+        if let Some(f) = &s.item {
+            assert_eq!(s.screen["entity_id"], f.context["entity_id"]);
         }
         let chart = s.screen["filters"]["chart_flows"].is_string();
         assert_eq!(parts.contains(&Part::Chart), chart);
-        assert_eq!(parts.last(), Some(&Part::Page));
-        let page = crate::shell::page_title(s.screen["route"].as_str().unwrap());
-        assert!(s.chips.last().unwrap().label.contains(page));
+        if s.screen["route"].is_null() {
+            assert!(!parts.contains(&Part::Chart), "no chart without its page");
+        }
         for c in &s.chips {
             assert!(!c.label.contains("tx-"), "no raw id in a chip: {}", c.label);
             assert!(!c.label.contains("cg_"), "no raw id in a chip: {}", c.label);
@@ -324,9 +333,10 @@ mod tests {
             None,
             None,
             None,
+            true,
         );
         assert_tray_is_json(&s);
-        assert_eq!(s.chips.len(), 1);
+        assert!(s.chips.is_empty(), "the page alone shows no tray");
         assert_eq!(
             s.screen,
             json!({"route": "/reports", "capabilities": ["reports"], "filters": {"year": 2024}})
@@ -340,6 +350,7 @@ mod tests {
             Some((Part::Open, pin("tx-1", false))),
             None,
             None,
+            true,
         );
         assert_tray_is_json(&s);
         assert_eq!(s.chips[0].part, Part::Open);
@@ -357,10 +368,11 @@ mod tests {
             Some((Part::Pinned, pin("tx-2", true))),
             Some(&sel()),
             None,
+            true,
         );
         assert_tray_is_json(&s);
         let parts: Vec<Part> = s.chips.iter().map(|c| c.part).collect();
-        assert_eq!(parts, vec![Part::Pinned, Part::Chart, Part::Page]);
+        assert_eq!(parts, vec![Part::Pinned, Part::Chart]);
         assert_eq!(
             s.screen,
             json!({
@@ -388,20 +400,83 @@ mod tests {
             None,
             Some(&c),
             None,
+            true,
         );
         assert_tray_is_json(&s);
         assert_eq!(s.screen["filters"], json!({"chart_flows": "external"}));
-        let s = compose(screen::context_for("/reports", ""), None, Some(&c), None);
+        let s = compose(
+            screen::context_for("/reports", ""),
+            None,
+            Some(&c),
+            None,
+            true,
+        );
         assert_tray_is_json(&s);
-        assert_eq!(s.chips.len(), 1);
+        assert!(s.chips.is_empty());
     }
 
-    /// A page whose address names a transaction says so on its chip, and stops sending it once
-    /// the user removed that transaction from the tray.
+    /// The page chip unchecked: no route, filters or chart selection travel; a pinned item keeps
+    /// only its typed entity and capability packs, and with no item there is no context at all.
+    #[test]
+    fn an_unchecked_page_leaves_the_page_out() {
+        let s = compose(
+            screen::context_for("/transactions", "tab=pricing"),
+            Some((Part::Pinned, pin("tx-2", true))),
+            Some(&sel()),
+            None,
+            false,
+        );
+        assert_tray_is_json(&s);
+        let parts: Vec<Part> = s.chips.iter().map(|c| c.part).collect();
+        assert_eq!(parts, vec![Part::Pinned]);
+        assert_eq!(
+            s.screen,
+            json!({"entity_type": "transaction", "entity_id": "tx-2", "capabilities": ["review"]})
+        );
+        let s = compose(
+            screen::context_for("/source-of-funds", "tx=tx-5"),
+            None,
+            Some(&sel()),
+            None,
+            false,
+        );
+        assert!(s.chips.is_empty());
+        assert_eq!(s.screen, Value::Null);
+    }
+
+    /// The page chip leaves out one question's page: the submitted question queues without it,
+    /// and the chip is checked again for the next one.
+    #[test]
+    fn the_page_chip_applies_to_the_next_question() {
+        let mut app = crate::app::tests::quiet_app();
+        open_book(&mut app, "p");
+        app.prefs.ai_features = true;
+        app.route = crate::app::Route("/reports".into());
+        app.assistant.selection = Some(("stub".into(), "stub-model".into()));
+        app.assistant.streaming = true;
+        assert_eq!(page_chip(&app).map(|(_, on)| on), Some(true));
+        toggle_page(&mut app);
+        assert_eq!(page_chip(&app).map(|(_, on)| on), Some(false));
+        assert_eq!(build(&app).screen, Value::Null);
+        assert!(super::super::chat::send_prompt(
+            &mut app,
+            "How am I doing?",
+            None
+        ));
+        assert_eq!(app.assistant.queued.len(), 1);
+        assert_eq!(app.assistant.queued[0].context, Value::Null);
+        assert_eq!(page_chip(&app).map(|(_, on)| on), Some(true));
+        assert_eq!(build(&app).screen["route"], "/reports");
+        assert!(super::super::chat::send_prompt(&mut app, "And now?", None));
+        assert_eq!(app.assistant.queued[1].context["route"], "/reports");
+    }
+
+    /// A page whose address names a transaction sends it, and stops sending it once the user
+    /// removed that transaction from the tray.
     #[test]
     fn a_transaction_the_page_names_is_shown_or_removed() {
         let page = || screen::context_for("/source-of-funds", "tx=tx-5");
-        let s = compose(page(), None, None, None);
+        let s = compose(page(), None, None, None, true);
         assert_tray_is_json(&s);
         assert_eq!(s.screen["entity_id"], "tx-5");
         assert!(
@@ -409,14 +484,20 @@ mod tests {
             "named by the page, not read for the model"
         );
         let hidden = |id: &str| (Kind::Transaction, id.to_owned());
-        let s = compose(page(), None, None, Some(&hidden("tx-5")));
+        let s = compose(page(), None, None, Some(&hidden("tx-5")), true);
         assert_tray_is_json(&s);
         assert_eq!(s.screen["entity_id"], Value::Null);
         assert_eq!(s.screen["entity_type"], Value::Null);
         // Another removed transaction leaves the page's own alone.
-        let s = compose(page(), None, None, Some(&hidden("tx-6")));
+        let s = compose(page(), None, None, Some(&hidden("tx-6")), true);
         // A removed gap of the same id is another item.
-        let s2 = compose(page(), None, None, Some(&(Kind::CustodyGap, "tx-5".into())));
+        let s2 = compose(
+            page(),
+            None,
+            None,
+            Some(&(Kind::CustodyGap, "tx-5".into())),
+            true,
+        );
         assert_eq!(s2.screen["entity_id"], "tx-5");
         assert_eq!(s.screen["entity_id"], "tx-5");
     }
@@ -445,10 +526,10 @@ mod tests {
             crate::i18n::set_lang(app.prefs.lang);
             let tk = app.tk();
             rune_kit::root(
-                rune::col()
-                    .w_full()
-                    .padding(16.0)
-                    .child(super::super::composer::context_tray(app, &tk, false)),
+                rune::col().w_full().padding(16.0).child(
+                    super::super::composer::context_tray(app, &tk, false)
+                        .expect("an item and a chart selection show the tray"),
+                ),
                 vec![],
             )
         }
