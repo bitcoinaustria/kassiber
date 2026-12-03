@@ -15,6 +15,223 @@ const LEGACY_PAIR_FEE: &str = "custody-legacy-pair-fee-review-v1";
 const SAME_TIME_ORDER: &str = "same-time-source-order-v1";
 const PRICE_CURRENCY: &str = "price-currency-mismatch-hold-v1";
 const BARK_ONCHAIN_SETTLEMENT: &str = "bark-onchain-settlement-v1";
+const BINANCE_ONCHAIN_SCOPE: &str = "binance-onchain-scope-v1";
+/// An active Binance BTC deposit or withdrawal of profile `?1` on the `BTC`
+/// rail (`network` `BTC`): `kassiber_custody::evidence::binance_bitcoin_rail`
+/// scopes it to mainnet since 2026-11-30, and a 64-character `txId` outside
+/// an internal `transferType` gives it a chain identity. Earlier builds
+/// booked one naming its txid as a disposal and a new buy and held every
+/// other one for its unscoped network.
+const BINANCE_ONCHAIN_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions t \
+    JOIN wallets w ON w.id = t.wallet_id \
+    WHERE t.profile_id = ?1 \
+      AND t.excluded = 0 \
+      AND lower(trim(coalesce(w.kind, ''))) = 'binance' \
+      AND upper(trim(coalesce(t.asset, ''))) = 'BTC' \
+      AND json_valid(t.raw_json) \
+      AND json_type(t.raw_json) = 'object' \
+      AND json_extract(t.raw_json, '$.network') = 'BTC')";
+const BINANCE_BITCOIN_RAILS: &str = "binance-bitcoin-rails-v1";
+/// An active Binance BTC deposit or withdrawal of profile `?1` on the
+/// `SEGWITBTC` or `LIGHTNING` rail, or naming a `txId` but no rail, since
+/// 2026-12-01:
+/// `SEGWITBTC` books like `BTC` (`BINANCE_ONCHAIN_ROW_SQL`), `LIGHTNING` on
+/// mainnet without a chain identity, and a row naming no rail never gets a
+/// chain identity (`kassiber_custody::evidence::binance_chain_rail`).
+/// Earlier builds held the first two for their unscoped network and gave
+/// the last a chain identity from its txid. A book `binance-onchain-scope-v1`
+/// already rebuilt is selected again by this name.
+const BINANCE_BITCOIN_RAILS_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions t \
+    JOIN wallets w ON w.id = t.wallet_id \
+    WHERE t.profile_id = ?1 \
+      AND t.excluded = 0 \
+      AND lower(trim(coalesce(w.kind, ''))) = 'binance' \
+      AND upper(trim(coalesce(t.asset, ''))) = 'BTC' \
+      AND json_valid(t.raw_json) \
+      AND json_type(t.raw_json) = 'object' \
+      AND (json_extract(t.raw_json, '$.network') IN ('SEGWITBTC', 'LIGHTNING') \
+        OR (coalesce(json_extract(t.raw_json, '$.network'), '') = '' \
+          AND json_type(t.raw_json, '$.txId') IS NOT NULL)))";
+const EXCHANGE_AMOUNT_TIME: &str = "exchange-amount-time-v1";
+const COINBASE_NETWORK_SCOPE: &str = "coinbase-network-scope-v1";
+/// An active Coinbase BTC row of profile `?1` keeping Coinbase's `network`
+/// object, or naming a Coinbase user, account or email address as its
+/// counterparty. Since 2026-12-01 custody scopes a row whose object names
+/// the `bitcoin` network to mainnet
+/// (`kassiber_custody::evidence::coinbase_bitcoin_rail`), reads its chain
+/// transaction from `network.hash` (`coinbase_on_chain`), and treats a move
+/// inside Coinbase as off chain (`coinbase_internal`). Earlier builds held
+/// every row keeping the object for its unscoped network and let a send to
+/// another Coinbase user match a chain receipt by amount and time. It also
+/// selects every active Coinbase deposit or withdrawal (any asset) whose
+/// stored `status` is not `completed` or that states a network fee: custody
+/// holds a row an earlier build stored unsettled or with its fee inside the
+/// amount (`coinbase_movement_repair_required`) until a re-sync or an
+/// exclusion, where those builds booked it.
+const COINBASE_NETWORK_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions t \
+    JOIN wallets w ON w.id = t.wallet_id \
+    WHERE t.profile_id = ?1 \
+      AND t.excluded = 0 \
+      AND lower(trim(coalesce(w.kind, ''))) = 'coinbase' \
+      AND json_valid(t.raw_json) \
+      AND json_type(t.raw_json) = 'object' \
+      AND ((upper(trim(coalesce(t.asset, ''))) = 'BTC' \
+          AND (json_type(t.raw_json, '$.network') = 'object' \
+            OR lower(trim(coalesce(json_extract(t.raw_json, '$.to.resource'), ''))) IN ('user', 'account', 'email') \
+            OR lower(trim(coalesce(json_extract(t.raw_json, '$.from.resource'), ''))) IN ('user', 'account', 'email'))) \
+        OR (lower(trim(coalesce(json_extract(t.raw_json, '$.type'), ''))) IN ('send', 'receive', 'exchange_deposit', 'exchange_withdrawal', 'pro_deposit', 'pro_withdrawal', 'prime_withdrawal') \
+          AND (lower(trim(coalesce(json_extract(t.raw_json, '$.status'), ''))) != 'completed' \
+            OR json_type(t.raw_json, '$.network.transaction_fee') = 'object'))))";
+/// Custodial platform kinds whose movement rows custody links to the
+/// owner's wallets (`kassiber_custody::interpretation::platforms::KINDS`; a
+/// journals test fails when the lists drift apart).
+macro_rules! platform_kinds {
+    () => {
+        "('21bitcoin','binance','bitcoinde','bitfinex','bitpanda','bitstamp','bitvavo','bullbitcoin','coinbase','coinfinity','kraken','pocketbitcoin','river','strike')"
+    };
+}
+/// Movement row kinds (`platforms::MOVEMENT_KINDS`), drift-tested the same
+/// way.
+macro_rules! movement_kinds {
+    () => {
+        "('', 'deposit', 'receive', 'received', 'send', 'sent', 'transfer', 'transfer_in', 'transfer_out', 'withdraw', 'withdrawal')"
+    };
+}
+/// The SQL list of platform kinds `exchange-amount-time-v1` selects.
+#[doc(hidden)]
+pub const EXCHANGE_PLATFORM_KINDS_SQL: &str = platform_kinds!();
+/// The SQL list of movement kinds `exchange-amount-time-v1` selects.
+#[doc(hidden)]
+pub const EXCHANGE_MOVEMENT_KINDS_SQL: &str = movement_kinds!();
+/// An active BTC row of any wallet of profile `?1` that its own backend
+/// observed.
+macro_rules! observed_btc_row {
+    () => {
+        "EXISTS (SELECT 1 FROM chain_observation_provenance c \
+    JOIN transactions o ON o.id = c.transaction_id \
+    WHERE c.profile_id = ?1 \
+      AND o.profile_id = ?1 \
+      AND o.excluded = 0 \
+      AND upper(trim(coalesce(o.asset, ''))) = 'BTC')"
+    };
+}
+/// Profile `?1` holds an active BTC movement row (deposit, withdrawal, send,
+/// receive, transfer, or no kind) of a custodial platform without a txid (no
+/// typed txid, no 64-character `txid` or `txId` in its raw JSON; custody's
+/// `amount_time::names_txid` refuses every row naming one, well-formed or
+/// not, so this selection stays at least as wide as the matcher) and an
+/// active BTC row of any wallet that its wallet's own backend observed:
+/// since 2026-12-01 custody may link the two by exact amount and
+/// time, where earlier builds booked a disposal and a new acquisition.
+const EXCHANGE_AMOUNT_TIME_ROW_SQL: &str = concat!(
+    "(EXISTS (SELECT 1 FROM transactions t \
+    JOIN wallets w ON w.id = t.wallet_id \
+    WHERE t.profile_id = ?1 \
+      AND t.excluded = 0 \
+      AND lower(trim(coalesce(w.kind, ''))) IN ",
+    platform_kinds!(),
+    " AND upper(trim(coalesce(t.asset, ''))) = 'BTC' \
+      AND lower(trim(coalesce(t.kind, ''))) IN ",
+    movement_kinds!(),
+    " AND lower(trim(coalesce(t.external_id_kind, ''))) != 'txid' \
+      AND (NOT json_valid(t.raw_json) \
+        OR json_type(t.raw_json) != 'object' \
+        OR (length(trim(coalesce(json_extract(t.raw_json, '$.txid'), ''))) != 64 \
+          AND length(trim(coalesce(json_extract(t.raw_json, '$.txId'), ''))) != 64))) \
+    AND ",
+    observed_btc_row!(),
+    ")"
+);
+const EXCHANGE_LINK_HARDENING: &str = "exchange-link-hardening-v1";
+/// Profile `?1` holds an active BTC row of a custodial platform wallet, of
+/// any kind and with or without a txid, beside an observed BTC row (as
+/// above). Since 2026-12-01 both automatic exchange rules use one platform
+/// registry (a txid row of every platform kind may link exactly), gate
+/// exact links by movement kind and typed rail, veto a counterpart the
+/// named address contradicts (a payout a foreign output of the batch
+/// provably received is a plain disposal), never pair a replaced receipt,
+/// widen the window of a row known only to the day, and link fee-inclusive
+/// and split withdrawals. Books `exchange-amount-time-v1` already rebuilt
+/// rebuild once more. The selection is wider than the matchers (a sale row
+/// that a former exact link now refuses is selected too).
+const EXCHANGE_LINK_HARDENING_ROW_SQL: &str = concat!(
+    "(EXISTS (SELECT 1 FROM transactions t \
+    JOIN wallets w ON w.id = t.wallet_id \
+    WHERE t.profile_id = ?1 \
+      AND t.excluded = 0 \
+      AND lower(trim(coalesce(w.kind, ''))) IN ",
+    platform_kinds!(),
+    " AND upper(trim(coalesce(t.asset, ''))) = 'BTC') \
+    AND ",
+    observed_btc_row!(),
+    ")"
+);
+const EXCHANGE_RECORDED_COUNTERPART: &str = "exchange-recorded-counterpart-v1";
+/// Profile `?1` holds an active BTC movement row of a custodial platform,
+/// with or without a txid, beside an active BTC row of another wallet that
+/// no backend observed and that could be its recorded counterpart: of the
+/// other direction and the same principal, another platform's row or a row
+/// that names a txid (typed, or a raw field that mentions a txid, hash or
+/// transaction), never a CoinTracking or Blockpit row. Since 2026-12-01 custody links such a record as the platform row's
+/// counterpart (`exchange_recorded_counterpart`) where earlier builds
+/// booked a disposal and a new acquisition. The selection is wider than the
+/// matcher (txids, amounts and times are not compared).
+const EXCHANGE_RECORDED_COUNTERPART_ROW_SQL: &str = concat!(
+    "(EXISTS (SELECT 1 FROM transactions t \
+    JOIN wallets w ON w.id = t.wallet_id \
+    WHERE t.profile_id = ?1 \
+      AND t.excluded = 0 \
+      AND lower(trim(coalesce(w.kind, ''))) IN ",
+    platform_kinds!(),
+    " AND upper(trim(coalesce(t.asset, ''))) = 'BTC' \
+      AND lower(trim(coalesce(t.kind, ''))) IN ",
+    movement_kinds!(),
+    " AND EXISTS (SELECT 1 FROM transactions o \
+      JOIN wallets ow ON ow.id = o.wallet_id \
+      WHERE o.profile_id = ?1 \
+        AND o.wallet_id != t.wallet_id \
+        AND o.excluded = 0 \
+        AND upper(trim(coalesce(o.asset, ''))) = 'BTC' \
+        AND lower(trim(coalesce(ow.kind, ''))) NOT IN ('cointracking', 'blockpit') \
+        AND lower(trim(coalesce(o.direction, ''))) != lower(trim(coalesce(t.direction, ''))) \
+        AND (CASE WHEN lower(trim(coalesce(o.direction, ''))) = 'outbound' \
+              AND coalesce(o.amount_includes_fee, 0) != 0 \
+              THEN o.amount - coalesce(o.fee, 0) ELSE o.amount END) \
+          = (CASE WHEN lower(trim(coalesce(t.direction, ''))) = 'outbound' \
+              AND coalesce(t.amount_includes_fee, 0) != 0 \
+              THEN t.amount - coalesce(t.fee, 0) ELSE t.amount END) \
+        AND (lower(trim(coalesce(ow.kind, ''))) IN ",
+    platform_kinds!(),
+    " OR lower(trim(coalesce(o.external_id_kind, ''))) = 'txid' \
+          OR instr(lower(coalesce(o.raw_json, '')), 'tx') > 0 \
+          OR instr(lower(coalesce(o.raw_json, '')), 'transaction') > 0 \
+          OR instr(lower(coalesce(o.raw_json, '')), 'hash') > 0) \
+        AND NOT EXISTS (SELECT 1 FROM chain_observation_provenance c \
+          WHERE c.transaction_id = o.id))))"
+);
+const EXCHANGE_LIGHTNING_HASH: &str = "exchange-lightning-hash-v1";
+/// Profile `?1` holds an active BTC row of a custodial platform naming a
+/// 64-character payment hash that an active row of another wallet names
+/// too: since 2026-12-01 custody links a platform's Lightning payout or
+/// deposit to the owner's Lightning wallet by that hash
+/// (`kassiber_custody` `exchange_lightning`), where earlier builds booked a
+/// disposal and a new acquisition. Wider than the matcher (any hash source,
+/// kind or amount), never narrower.
+const EXCHANGE_LIGHTNING_HASH_ROW_SQL: &str = concat!(
+    "EXISTS (SELECT 1 FROM transactions t \
+    JOIN wallets w ON w.id = t.wallet_id \
+    WHERE t.profile_id = ?1 \
+      AND t.excluded = 0 \
+      AND lower(trim(coalesce(w.kind, ''))) IN ",
+    platform_kinds!(),
+    " AND upper(trim(coalesce(t.asset, ''))) = 'BTC' \
+      AND length(trim(coalesce(t.payment_hash, ''))) = 64 \
+      AND EXISTS (SELECT 1 FROM transactions o \
+        WHERE o.profile_id = ?1 \
+          AND o.excluded = 0 \
+          AND o.wallet_id != t.wallet_id \
+          AND lower(trim(coalesce(o.payment_hash, ''))) = lower(trim(t.payment_hash))))"
+);
 const BARK_ACTIVE_ONCHAIN_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions t \
     WHERE t.profile_id = ?1 \
       AND t.excluded = 0 \
@@ -90,6 +307,14 @@ pub(crate) fn migrate_with_observer(
     legacy_pair_fee(conn, observer)?;
     price_currency(conn, observer)?;
     bark_onchain_settlement(conn, observer)?;
+    binance_onchain_scope(conn, observer)?;
+    binance_bitcoin_rails(conn, observer)?;
+    exchange_amount_time(conn, observer)?;
+    exchange_link_hardening(conn, observer)?;
+    exchange_recorded_counterpart(conn, observer)?;
+    crate::fee_reading::migrate(conn, observer)?;
+    coinbase_network_scope(conn, observer)?;
+    exchange_lightning_hash(conn, observer)?;
     crate::stored_errors::migrate(conn, observer)
 }
 
@@ -562,6 +787,333 @@ pub fn mark_bark_onchain_settlement_current(conn: &Connection, profile_id: &str)
     Ok(inserted != 0)
 }
 
+/// A one-time invalidation of the processed books whose rows `row_sql`
+/// selects (`?1` the profile id), recorded by its audit row `name`.
+struct OneTime {
+    name: &'static str,
+    /// A table `row_sql` reads beyond `transactions` and `wallets`; a book
+    /// without it has no affected rows.
+    requires: Option<&'static str>,
+    row_sql: &'static str,
+    explanation: &'static str,
+    current_explanation: &'static str,
+}
+
+const BINANCE_ONCHAIN: OneTime = OneTime {
+    name: BINANCE_ONCHAIN_SCOPE,
+    requires: None,
+    row_sql: BINANCE_ONCHAIN_ROW_SQL,
+    explanation: "Marks previously processed books with active Binance BTC rows on the BTC network stale so journals rebuild with their mainnet scope: exact payouts and deposits naming a txid become transfers, inexact ones holds, and rows without a txid are no longer held for their network.",
+    current_explanation: "Recorded after rebuilding journals with the Binance BTC on-chain scope.",
+};
+
+const EXCHANGE_LIGHTNING_HASH_LINKS: OneTime = OneTime {
+    name: EXCHANGE_LIGHTNING_HASH,
+    requires: None,
+    row_sql: EXCHANGE_LIGHTNING_HASH_ROW_SQL,
+    explanation: "Marks previously processed books with an active platform BTC row naming a Lightning payment hash that another wallet's row names too stale so journals rebuild with exchange Lightning links: one exact payment to or from the owner's Lightning wallet becomes a transfer, several candidates a hold.",
+    current_explanation: "Recorded after rebuilding journals with exchange Lightning payment-hash links.",
+};
+
+const BINANCE_RAILS: OneTime = OneTime {
+    name: BINANCE_BITCOIN_RAILS,
+    requires: None,
+    row_sql: BINANCE_BITCOIN_RAILS_ROW_SQL,
+    explanation: "Marks previously processed books with active Binance BTC rows on the SEGWITBTC or LIGHTNING network, or naming no network, stale so journals rebuild: SEGWITBTC rows book like BTC rows, Lightning rows on mainnet without a chain identity, and a row naming no network never gets a chain identity from its txid.",
+    current_explanation: "Recorded after rebuilding journals with the Binance SEGWITBTC and LIGHTNING rails.",
+};
+
+const EXCHANGE_LINK_HARDENING_LINKS: OneTime = OneTime {
+    name: EXCHANGE_LINK_HARDENING,
+    requires: Some("chain_observation_provenance"),
+    row_sql: EXCHANGE_LINK_HARDENING_ROW_SQL,
+    explanation: "Marks previously processed books with active platform BTC rows and an observed own wallet stale so journals rebuild with the hardened exchange links: one platform registry for exact txid links, movement and rail gates, the named-address veto, day-precision windows, fee-inclusive and split withdrawals.",
+    current_explanation: "Recorded after rebuilding journals with the hardened exchange links.",
+};
+
+const EXCHANGE_RECORDED_COUNTERPART_LINKS: OneTime = OneTime {
+    name: EXCHANGE_RECORDED_COUNTERPART,
+    requires: Some("chain_observation_provenance"),
+    row_sql: EXCHANGE_RECORDED_COUNTERPART_ROW_SQL,
+    explanation: "Marks previously processed books with active platform BTC movement rows beside another wallet's unobserved BTC rows stale so journals rebuild with recorded counterparts: a file-imported own-wallet row naming its txid, or another platform's row, that matches exactly by txid or by unique amount and time becomes a transfer, several candidates a hold.",
+    current_explanation: "Recorded after rebuilding journals with recorded exchange counterparts.",
+};
+
+const EXCHANGE_AMOUNT_TIME_LINKS: OneTime = OneTime {
+    name: EXCHANGE_AMOUNT_TIME,
+    requires: Some("chain_observation_provenance"),
+    row_sql: EXCHANGE_AMOUNT_TIME_ROW_SQL,
+    explanation: "Marks previously processed books with active platform BTC movement rows without a txid and an observed own wallet stale so journals rebuild with amount-and-time exchange links: a unique match becomes a transfer, several candidates a hold.",
+    current_explanation: "Recorded after rebuilding journals with amount-and-time exchange links.",
+};
+
+const COINBASE_NETWORK: OneTime = OneTime {
+    name: COINBASE_NETWORK_SCOPE,
+    requires: None,
+    row_sql: COINBASE_NETWORK_ROW_SQL,
+    explanation: "Marks previously processed books with active Coinbase BTC rows keeping Coinbase's network object or naming a Coinbase user, account or email, or Coinbase movements stored unsettled or with a stated network fee, stale so journals rebuild with their mainnet scope: exact sends and receives naming their chain hash can become transfers, inexact ones holds, moves inside Coinbase never match a chain transaction, and a movement stored unsettled or with its fee inside its amount is held until a re-sync or an exclusion.",
+    current_explanation: "Recorded after rebuilding journals with the Coinbase network scope.",
+};
+
+/// One-time invalidation for previously processed books holding an active
+/// Binance BTC row on the `BTC` rail (`BINANCE_ONCHAIN_ROW_SQL`). Earlier
+/// builds gave a row naming its txid no chain scope, so a payout to (or
+/// deposit from) the owner's own wallet booked as a disposal and a new
+/// acquisition and passed freshness checks, and held every other row; this
+/// build books the exact case as a transfer, holds an inexact one, and lets
+/// a row without a txid link by amount and time. Clearing the processing markers blocks reports until
+/// `journals process` rebuilds. Unaffected books are left untouched (no audit
+/// row), like `bark_onchain_settlement`.
+pub(crate) fn binance_onchain_scope(
+    conn: &mut Connection,
+    observer: &mut impl FnMut(&str) -> Result<()>,
+) -> Result<()> {
+    invalidate_once(conn, observer, &BINANCE_ONCHAIN)
+}
+
+/// One-time invalidation for previously processed books holding an active
+/// Binance BTC row on the `SEGWITBTC` or `LIGHTNING` rail or naming no rail
+/// (`BINANCE_BITCOIN_RAILS_ROW_SQL`), under its own name so a book
+/// `binance-onchain-scope-v1` already rebuilt rebuilds again. Like
+/// `binance_onchain_scope`.
+pub(crate) fn binance_bitcoin_rails(
+    conn: &mut Connection,
+    observer: &mut impl FnMut(&str) -> Result<()>,
+) -> Result<()> {
+    invalidate_once(conn, observer, &BINANCE_RAILS)
+}
+
+/// One-time invalidation for previously processed books holding an active
+/// platform BTC movement row beside an own wallet
+/// (`EXCHANGE_AMOUNT_TIME_ROW_SQL`). Earlier builds booked such a payout to
+/// (or deposit from) the owner's wallet without a txid as a disposal and a
+/// new acquisition, and held one naming its txid on a platform outside the
+/// txid list; this build links a unique amount-and-time match or an exact
+/// txid match as a transfer and holds several candidates. Like
+/// `binance_onchain_scope`.
+pub(crate) fn exchange_amount_time(
+    conn: &mut Connection,
+    observer: &mut impl FnMut(&str) -> Result<()>,
+) -> Result<()> {
+    invalidate_once(conn, observer, &EXCHANGE_AMOUNT_TIME_LINKS)
+}
+
+/// One-time invalidation for previously processed books holding an active
+/// platform BTC row whose payment hash another wallet's row names
+/// (`EXCHANGE_LIGHTNING_HASH_ROW_SQL`). Earlier builds booked such a
+/// Lightning payout to (or deposit from) the owner's Lightning wallet as a
+/// disposal and a new acquisition; this build links one exact payment as a
+/// transfer and holds several candidates. Like `binance_onchain_scope`.
+pub(crate) fn exchange_lightning_hash(
+    conn: &mut Connection,
+    observer: &mut impl FnMut(&str) -> Result<()>,
+) -> Result<()> {
+    invalidate_once(conn, observer, &EXCHANGE_LIGHTNING_HASH_LINKS)
+}
+
+/// One-time invalidation for previously processed books holding an active
+/// Coinbase BTC row keeping Coinbase's `network` object or naming a
+/// Coinbase user, account or email (`COINBASE_NETWORK_ROW_SQL`). Earlier
+/// builds held every row keeping the object for its unscoped network; this
+/// build scopes it to mainnet, gives an on-chain one its `network.hash` as
+/// chain identity, and never matches a move inside Coinbase by amount and
+/// time. Like `binance_onchain_scope`.
+pub(crate) fn coinbase_network_scope(
+    conn: &mut Connection,
+    observer: &mut impl FnMut(&str) -> Result<()>,
+) -> Result<()> {
+    invalidate_once(conn, observer, &COINBASE_NETWORK)
+}
+
+fn invalidate_once(
+    conn: &mut Connection,
+    observer: &mut impl FnMut(&str) -> Result<()>,
+    once: &OneTime,
+) -> Result<()> {
+    let name = once.name;
+    let applied = "SELECT EXISTS(SELECT 1 FROM schema_migration_audits WHERE migration_name=?)";
+    if conn
+        .query_row(applied, [name], |r| r.get::<_, bool>(0))
+        .map_err(map_sqlite_error)?
+        || !has_required_table(conn, once)?
+    {
+        return Ok(());
+    }
+    let affected = format!(
+        "(last_processed_at IS NOT NULL OR EXISTS (\n        SELECT 1 FROM journal_entries WHERE profile_id = profiles.id))\n        AND {}",
+        once.row_sql.replace("?1", "profiles.id")
+    );
+    let count_sql = format!("SELECT COUNT(*) FROM profiles WHERE {affected}");
+    if conn
+        .query_row(&count_sql, [], |r| r.get::<_, i64>(0))
+        .map_err(map_sqlite_error)?
+        == 0
+    {
+        return Ok(());
+    }
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(map_sqlite_error)?;
+    if tx
+        .query_row(applied, [name], |r| r.get::<_, bool>(0))
+        .map_err(map_sqlite_error)?
+    {
+        return Ok(());
+    }
+    let count: i64 = tx
+        .query_row(&count_sql, [], |r| r.get(0))
+        .map_err(map_sqlite_error)?;
+    if count == 0 {
+        return Ok(());
+    }
+    let impact = python_value(&serde_json::json!({
+        "schema_version": 1,
+        "migration": name,
+        "affected_profile_count": count,
+        "explanation": once.explanation,
+    }));
+    let impact = dumps(&impact, &Options::default().sort_keys(true))
+        .map_err(|_| Error::new(ErrorKind::Validation, "invalid migration audit JSON"))?;
+    observer(&format!("{name}.before_audit"))?;
+    tx.execute(
+        "INSERT INTO schema_migration_audits(id,migration_name,schema_version,impact_json,created_at) VALUES(?1,?1,1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+        [name, &impact],
+    )
+    .map_err(map_sqlite_error)?;
+    observer(&format!("{name}.after_audit"))?;
+    tx.execute(
+        &format!(
+            "UPDATE profiles SET last_processed_at = NULL,\n        last_processed_tx_count = 0, journal_input_version = journal_input_version + 1,\n        ownership_review_counts_json = NULL\n        WHERE {affected}"
+        ),
+        [],
+    )
+    .map_err(map_sqlite_error)?;
+    observer(&format!("{name}.before_commit"))?;
+    tx.commit().map_err(map_sqlite_error)?;
+    observer(&format!("{name}.after_commit"))
+}
+
+/// Record `binance-onchain-scope-v1` when a current build finishes processing
+/// a profile with an active Binance BTC on-chain row, so reopening the book
+/// does not invalidate journals this build already wrote. Returns `true` when
+/// the audit row was newly inserted.
+pub fn mark_binance_onchain_scope_current(conn: &Connection, profile_id: &str) -> Result<bool> {
+    mark_current(conn, profile_id, &BINANCE_ONCHAIN)
+}
+
+/// Record `binance-bitcoin-rails-v1` when a current build finishes
+/// processing a profile it selects, like `mark_binance_onchain_scope_current`.
+pub fn mark_binance_bitcoin_rails_current(conn: &Connection, profile_id: &str) -> Result<bool> {
+    mark_current(conn, profile_id, &BINANCE_RAILS)
+}
+
+/// One-time invalidation for previously processed books holding an active
+/// platform BTC row beside an own wallet (`EXCHANGE_LINK_HARDENING_ROW_SQL`),
+/// run after `exchange_amount_time`, so a book that build already rebuilt
+/// (and audited) rebuilds once more with the hardened links. Like
+/// `binance_onchain_scope`.
+pub(crate) fn exchange_link_hardening(
+    conn: &mut Connection,
+    observer: &mut impl FnMut(&str) -> Result<()>,
+) -> Result<()> {
+    invalidate_once(conn, observer, &EXCHANGE_LINK_HARDENING_LINKS)
+}
+
+/// One-time invalidation for previously processed books holding an active
+/// platform BTC movement row beside another wallet's unobserved BTC row
+/// (`EXCHANGE_RECORDED_COUNTERPART_ROW_SQL`), run after
+/// `exchange_link_hardening`. Like `binance_onchain_scope`.
+pub(crate) fn exchange_recorded_counterpart(
+    conn: &mut Connection,
+    observer: &mut impl FnMut(&str) -> Result<()>,
+) -> Result<()> {
+    invalidate_once(conn, observer, &EXCHANGE_RECORDED_COUNTERPART_LINKS)
+}
+
+/// Record `exchange-recorded-counterpart-v1` when a current build finishes
+/// processing a profile it selects, like `mark_binance_onchain_scope_current`.
+pub fn mark_exchange_recorded_counterpart_current(
+    conn: &Connection,
+    profile_id: &str,
+) -> Result<bool> {
+    mark_current(conn, profile_id, &EXCHANGE_RECORDED_COUNTERPART_LINKS)
+}
+
+/// Record `exchange-link-hardening-v1` when a current build finishes
+/// processing a profile it selects, like `mark_binance_onchain_scope_current`.
+pub fn mark_exchange_link_hardening_current(conn: &Connection, profile_id: &str) -> Result<bool> {
+    mark_current(conn, profile_id, &EXCHANGE_LINK_HARDENING_LINKS)
+}
+
+/// Record `exchange-amount-time-v1` when a current build finishes processing
+/// a profile it selects, like `mark_binance_onchain_scope_current`.
+pub fn mark_exchange_amount_time_current(conn: &Connection, profile_id: &str) -> Result<bool> {
+    mark_current(conn, profile_id, &EXCHANGE_AMOUNT_TIME_LINKS)
+}
+
+/// Record `exchange-lightning-hash-v1` when a current build finishes
+/// processing a profile it selects, like `mark_binance_onchain_scope_current`.
+pub fn mark_exchange_lightning_hash_current(conn: &Connection, profile_id: &str) -> Result<bool> {
+    mark_current(conn, profile_id, &EXCHANGE_LIGHTNING_HASH_LINKS)
+}
+
+/// Record `coinbase-network-scope-v1` when a current build finishes
+/// processing a profile it selects, like `mark_binance_onchain_scope_current`.
+pub fn mark_coinbase_network_scope_current(conn: &Connection, profile_id: &str) -> Result<bool> {
+    mark_current(conn, profile_id, &COINBASE_NETWORK)
+}
+
+fn has_required_table(conn: &Connection, once: &OneTime) -> Result<bool> {
+    let Some(table) = once.requires else {
+        return Ok(true);
+    };
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)",
+        [table],
+        |r| r.get(0),
+    )
+    .map_err(map_sqlite_error)
+}
+
+fn mark_current(conn: &Connection, profile_id: &str, once: &OneTime) -> Result<bool> {
+    let name = once.name;
+    let present = |sql: &str| -> Result<bool> {
+        conn.query_row(sql, [], |r| r.get(0))
+            .map_err(map_sqlite_error)
+    };
+    if !present("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migration_audits')")?
+        || !has_required_table(conn, once)?
+        || present(&format!(
+            "SELECT EXISTS(SELECT 1 FROM schema_migration_audits WHERE migration_name='{name}')"
+        ))?
+    {
+        return Ok(false);
+    }
+    let has_rows: bool = conn
+        .query_row(&format!("SELECT {}", once.row_sql), [profile_id], |r| {
+            r.get(0)
+        })
+        .map_err(map_sqlite_error)?;
+    if !has_rows {
+        return Ok(false);
+    }
+    let impact = python_value(&serde_json::json!({
+        "schema_version": 1,
+        "migration": name,
+        "affected_profile_count": 0,
+        "explanation": once.current_explanation,
+    }));
+    let impact = dumps(&impact, &Options::default().sort_keys(true))
+        .map_err(|_| Error::new(ErrorKind::Validation, "invalid migration audit JSON"))?;
+    let inserted = conn
+        .execute(
+            "INSERT OR IGNORE INTO schema_migration_audits(id,migration_name,schema_version,impact_json,created_at) VALUES(?1,?1,1,?2,strftime('%Y-%m-%dT%H:%M:%fZ','now'))",
+            [name, &impact],
+        )
+        .map_err(map_sqlite_error)?;
+    Ok(inserted != 0)
+}
+
 pub(crate) fn legacy_pair_fee(
     conn: &mut Connection,
     observer: &mut impl FnMut(&str) -> Result<()>,
@@ -996,5 +1548,557 @@ mod tests {
             ]
         );
         crate::schema::verify(&aff.connection).unwrap();
+    }
+
+    #[test]
+    fn binance_bitcoin_rails_invalidates_books_the_btc_rail_migration_already_rebuilt() {
+        let current = JOURNAL_CALCULATION_SEMANTICS_VERSION;
+        let (_root, mut book) = book();
+        let profiles = [
+            "segwit",
+            "lightning",
+            "norail",
+            "nullrail",
+            "emptyrail",
+            "buy",
+            "btc",
+            "token",
+        ];
+        let rows = [
+            r#"{"coin":"BTC","network":"SEGWITBTC","txId":"t"}"#,
+            r#"{"coin":"BTC","network":"LIGHTNING","txId":"t"}"#,
+            r#"{"coin":"BTC","txId":"t"}"#,
+            r#"{"coin":"BTC","network":null,"txId":"t"}"#,
+            r#"{"coin":"BTC","network":"","txId":"t"}"#,
+            r#"{"orderNo":"o"}"#,
+            r#"{"coin":"BTC","network":"BTC","txId":"t"}"#,
+            r#"{"coin":"BTC","network":"BSC","txId":"t"}"#,
+        ];
+        book.connection
+            .execute_batch("INSERT INTO workspaces VALUES('ws','synthetic','fixed');")
+            .unwrap();
+        for (id, raw) in profiles.iter().zip(rows) {
+            book.connection
+                .execute_batch(&format!(
+                    "INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,gains_algorithm,last_processed_at,last_processed_tx_count,journal_semantics_version,required_journal_semantics_version,created_at) VALUES('{id}','ws','{id}','EUR','generic','FIFO','fixed',1,{current},{current},'fixed');
+                     INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('w{id}','ws','{id}','Binance','binance','fixed');
+                     INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,raw_json,excluded,created_at) VALUES('t{id}','ws','{id}','w{id}','f{id}','fixed','outbound','BTC',1,'{raw}',0,'fixed');"
+                ))
+                .unwrap();
+        }
+        // The `BTC` rail migration already ran in this book.
+        binance_onchain_scope(&mut book.connection, &mut |_| Ok(())).unwrap();
+        book.connection
+            .execute_batch("UPDATE profiles SET last_processed_at='fixed'")
+            .unwrap();
+        binance_bitcoin_rails(&mut book.connection, &mut |_| Ok(())).unwrap();
+        let after_first = book.connection.total_changes();
+        binance_bitcoin_rails(&mut book.connection, &mut |_| Ok(())).unwrap();
+        assert_eq!(book.connection.total_changes(), after_first);
+        let stale: Vec<String> = book
+            .connection
+            .prepare("SELECT id FROM profiles WHERE last_processed_at IS NULL ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert_eq!(
+            stale,
+            ["emptyrail", "lightning", "norail", "nullrail", "segwit"]
+        );
+        let audit: String = book
+            .connection
+            .query_row(
+                "SELECT impact_json FROM schema_migration_audits WHERE id=?",
+                [BINANCE_BITCOIN_RAILS],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(audit.contains(r#""affected_profile_count": 5"#), "{audit}");
+        crate::schema::verify(&book.connection).unwrap();
+        assert!(!mark_binance_bitcoin_rails_current(&book.connection, "segwit").unwrap());
+    }
+
+    #[test]
+    fn binance_onchain_scope_invalidates_processed_books_with_on_chain_rows_once() {
+        let txid = "a".repeat(64);
+        let current = JOURNAL_CALCULATION_SEMANTICS_VERSION;
+        let row = |network: &str, transfer: &str| {
+            format!(
+                "{{\"coin\":\"BTC\",\"network\":\"{network}\",\"transferType\":{transfer},\"txId\":\"{txid}\"}}"
+            )
+        };
+        let (_root, mut book) = book();
+        book.connection
+            .execute_batch(&format!(
+                "INSERT INTO workspaces VALUES('ws','synthetic','fixed');
+                 INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,gains_algorithm,last_processed_at,last_processed_tx_count,journal_semantics_version,required_journal_semantics_version,created_at) VALUES
+                   ('affected','ws','A','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+                   ('internal','ws','I','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+                   ('notxid','ws','N','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+                   ('rail','ws','R','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+                   ('token','ws','T','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+                   ('excluded','ws','E','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+                   ('custom','ws','C','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+                   ('unprocessed','ws','U','EUR','generic','FIFO',NULL,0,0,0,'fixed');
+                 INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES
+                   ('wa','ws','affected','Binance','binance','fixed'),
+                   ('wi','ws','internal','Binance','binance','fixed'),
+                   ('wn','ws','notxid','Binance','binance','fixed'),
+                   ('wr','ws','rail','Binance','binance','fixed'),
+                   ('wt','ws','token','Binance','binance','fixed'),
+                   ('we','ws','excluded','Binance','binance','fixed'),
+                   ('wc','ws','custom','Other','custom','fixed'),
+                   ('wu','ws','unprocessed','Binance','binance','fixed');
+                 INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,raw_json,excluded,created_at) VALUES
+                   ('ta','ws','affected','wa','fa','fixed','outbound','BTC',1,'{on_chain}',0,'fixed'),
+                   ('ti','ws','internal','wi','fi','fixed','outbound','BTC',1,'{internal}',0,'fixed'),
+                   ('tn','ws','notxid','wn','fn','fixed','outbound','BTC',1,'{no_txid}',0,'fixed'),
+                   ('tr','ws','rail','wr','fr','fixed','outbound','BTC',1,'{lightning}',0,'fixed'),
+                   ('tt','ws','token','wt','ft','fixed','outbound','BTC',1,'{token}',0,'fixed'),
+                   ('te','ws','excluded','we','fe','fixed','outbound','BTC',1,'{on_chain}',1,'fixed'),
+                   ('tc','ws','custom','wc','fc','fixed','outbound','BTC',1,'{on_chain}',0,'fixed'),
+                   ('tu','ws','unprocessed','wu','fu','fixed','outbound','BTC',1,'{on_chain}',0,'fixed');",
+                on_chain = row("BTC", "0"),
+                internal = row("BTC", "1"),
+                no_txid = r#"{"coin":"BTC","network":"BTC","transferType":0,"id":"w-1"}"#,
+                lightning = row("LIGHTNING", "0"),
+                token = row("BSC", "0"),
+            ))
+            .unwrap();
+        binance_onchain_scope(&mut book.connection, &mut |_| Ok(())).unwrap();
+        let after_first = book.connection.total_changes();
+        binance_onchain_scope(&mut book.connection, &mut |_| Ok(())).unwrap();
+        assert_eq!(book.connection.total_changes(), after_first);
+        let profiles: Vec<(String, Option<String>, i64)> = book
+            .connection
+            .prepare("SELECT id,last_processed_at,journal_input_version FROM profiles ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        let kept = |id: &str| (id.to_owned(), Some("fixed".to_owned()), 0);
+        assert_eq!(
+            profiles,
+            [
+                ("affected".to_owned(), None, 1),
+                kept("custom"),
+                kept("excluded"),
+                // Every row on the `BTC` rail gets mainnet scope, chain
+                // identity or not; other rails are `binance-bitcoin-rails-v1`'s.
+                ("internal".to_owned(), None, 1),
+                ("notxid".to_owned(), None, 1),
+                kept("rail"),
+                kept("token"),
+                ("unprocessed".to_owned(), None, 0),
+            ]
+        );
+        let audit: String = book
+            .connection
+            .query_row(
+                "SELECT impact_json FROM schema_migration_audits WHERE id=?",
+                [BINANCE_ONCHAIN_SCOPE],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(audit.contains(r#""affected_profile_count": 3"#), "{audit}");
+        crate::schema::verify(&book.connection).unwrap();
+        // Recorded already: a later processing run inserts nothing.
+        assert!(!mark_binance_onchain_scope_current(&book.connection, "affected").unwrap());
+    }
+
+    /// Only processed books holding an active platform BTC row without a
+    /// txid beside another wallet's BTC row are invalidated, once.
+    #[test]
+    fn exchange_amount_time_invalidates_books_with_platform_rows_without_txid_once() {
+        let current = JOURNAL_CALCULATION_SEMANTICS_VERSION;
+        let txid = "b".repeat(64);
+        let (_root, mut book) = book();
+        let mut sql = format!(
+            "INSERT INTO workspaces VALUES('ws','synthetic','fixed');
+             INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,gains_algorithm,last_processed_at,last_processed_tx_count,journal_semantics_version,required_journal_semantics_version,created_at) VALUES
+               ('affected','ws','A','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+               ('typed','ws','T','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+               ('raw','ws','R','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+               ('nonhex','ws','N','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+               ('alone','ws','L','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+               ('excluded','ws','E','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+               ('sale','ws','S','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+               ('unobserved','ws','O','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+               ('unprocessed','ws','U','EUR','generic','FIFO',NULL,0,0,0,'fixed');"
+        );
+        // (profile, platform row raw_json, its external_id_kind, its kind,
+        // excluded, whether the profile also has an own wallet row and
+        // whether its backend observed it). A row naming a txid, typed
+        // without a usable id or a 64-character `txId` that is no hex, is
+        // left out: custody never matches it by amount (`names_txid`).
+        for (profile, raw, kind, row_kind, excluded, own, observed) in [
+            (
+                "affected",
+                "{\"type\":\"1\"}",
+                "",
+                "withdrawal",
+                0,
+                true,
+                true,
+            ),
+            ("typed", "{}", "txid", "withdrawal", 0, true, true),
+            (
+                "raw",
+                &*format!("{{\"txid\":\"{txid}\"}}"),
+                "",
+                "",
+                0,
+                true,
+                true,
+            ),
+            (
+                "nonhex",
+                &*format!("{{\"txId\":\"{}\"}}", "z".repeat(64)),
+                "",
+                "deposit",
+                0,
+                true,
+                true,
+            ),
+            ("alone", "{}", "", "", 0, false, false),
+            ("excluded", "{}", "", "", 1, true, true),
+            ("sale", "{}", "", "sell", 0, true, true),
+            ("unobserved", "{}", "", "", 0, true, false),
+            ("unprocessed", "not json", "", "", 0, true, true),
+        ] {
+            sql.push_str(&format!(
+                "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('x-{profile}','ws','{profile}','Bitstamp','bitstamp','fixed');
+                 INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,raw_json,external_id_kind,kind,excluded,created_at) VALUES('tx-{profile}','ws','{profile}','x-{profile}','fx-{profile}','fixed','outbound','BTC',1,'{raw}',NULLIF('{kind}',''),NULLIF('{row_kind}',''),{excluded},'fixed');"
+            ));
+            if own {
+                sql.push_str(&format!(
+                    "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('o-{profile}','ws','{profile}','Cold','address','fixed');
+                     INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,excluded,created_at) VALUES('to-{profile}','ws','{profile}','o-{profile}','fo-{profile}','fixed','inbound','BTC',1,0,'fixed');"
+                ));
+            }
+            if observed {
+                let hash = "c".repeat(64);
+                sql.push_str(&format!(
+                    "INSERT INTO chain_observation_provenance(transaction_id,workspace_id,profile_id,wallet_id,authority_version,observer_ids_json,observer_kinds_json,chain,network,application_revision,graph_hash,quantity_hash,fee_attribution,observed_at,updated_at) VALUES('to-{profile}','ws','{profile}','o-{profile}',1,'[\"o\"]','[\"esplora\"]','bitcoin','main','r','{hash}','{hash}','exact','fixed','fixed');"
+                ));
+            }
+        }
+        book.connection.execute_batch(&sql).unwrap();
+        exchange_amount_time(&mut book.connection, &mut |_| Ok(())).unwrap();
+        let after_first = book.connection.total_changes();
+        exchange_amount_time(&mut book.connection, &mut |_| Ok(())).unwrap();
+        assert_eq!(book.connection.total_changes(), after_first);
+        let profiles: Vec<(String, Option<String>, i64)> = book
+            .connection
+            .prepare("SELECT id,last_processed_at,journal_input_version FROM profiles ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        let kept = |id: &str| (id.to_owned(), Some("fixed".to_owned()), 0);
+        assert_eq!(
+            profiles,
+            [
+                ("affected".to_owned(), None, 1),
+                kept("alone"),
+                kept("excluded"),
+                kept("nonhex"),
+                kept("raw"),
+                kept("sale"),
+                kept("typed"),
+                kept("unobserved"),
+                ("unprocessed".to_owned(), None, 0),
+            ]
+        );
+        crate::schema::verify(&book.connection).unwrap();
+        assert!(!mark_exchange_amount_time_current(&book.connection, "affected").unwrap());
+    }
+
+    /// Only processed books holding an active platform BTC row whose
+    /// payment hash an active row of another wallet names are invalidated,
+    /// once.
+    #[test]
+    fn exchange_lightning_hash_invalidates_books_with_a_shared_platform_hash_once() {
+        let current = JOURNAL_CALCULATION_SEMANTICS_VERSION;
+        let hash = "a".repeat(64);
+        let (_root, mut book) = book();
+        let mut sql = String::from("INSERT INTO workspaces VALUES('ws','synthetic','fixed');");
+        // (profile, platform row hash, the other wallet's hash, its
+        // excluded flag, whether the other row sits in the platform wallet).
+        let upper = hash.to_uppercase();
+        for (profile, platform, other, excluded, same_wallet) in [
+            ("affected", &*hash, &*upper, 0, false),
+            ("lonely", &*hash, "", 0, false),
+            ("other", &*hash, &*"b".repeat(64), 0, false),
+            ("excluded", &*hash, &*hash, 1, false),
+            ("same", &*hash, &*hash, 0, true),
+            ("short", "abc", "abc", 0, false),
+        ] {
+            sql.push_str(&format!(
+                "INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,gains_algorithm,last_processed_at,last_processed_tx_count,journal_semantics_version,required_journal_semantics_version,created_at) VALUES('{profile}','ws','{profile}','EUR','generic','FIFO','fixed',1,{current},{current},'fixed');
+                 INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('x-{profile}','ws','{profile}','Strike','strike','fixed');
+                 INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('o-{profile}','ws','{profile}','Phoenix','phoenix','fixed');
+                 INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,payment_hash,excluded,created_at) VALUES('tx-{profile}','ws','{profile}','x-{profile}','fx-{profile}','fixed','outbound','BTC',1,'{platform}',0,'fixed');
+                 INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,payment_hash,excluded,created_at) VALUES('to-{profile}','ws','{profile}','{}-{profile}','fo-{profile}','fixed','inbound','BTC',1,NULLIF('{other}',''),{excluded},'fixed');",
+                if same_wallet { "x" } else { "o" }
+            ));
+        }
+        book.connection.execute_batch(&sql).unwrap();
+        exchange_lightning_hash(&mut book.connection, &mut |_| Ok(())).unwrap();
+        let after_first = book.connection.total_changes();
+        exchange_lightning_hash(&mut book.connection, &mut |_| Ok(())).unwrap();
+        assert_eq!(book.connection.total_changes(), after_first);
+        let stale: Vec<String> = book
+            .connection
+            .prepare("SELECT id FROM profiles WHERE last_processed_at IS NULL ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert_eq!(stale, ["affected"]);
+        crate::schema::verify(&book.connection).unwrap();
+        assert!(!mark_exchange_lightning_hash_current(&book.connection, "affected").unwrap());
+    }
+
+    /// `exchange-link-hardening-v1` invalidates, once, every processed book
+    /// holding an active platform BTC row (any kind, with or without a txid)
+    /// beside another wallet's observed BTC row, also when the book already
+    /// carries the `exchange-amount-time-v1` audit an earlier build wrote.
+    /// `exchange-recorded-counterpart-v1` selects a processed book whose
+    /// platform movement row sits beside another wallet's BTC row no backend
+    /// observed: a file import, or a second platform account.
+    #[test]
+    fn exchange_recorded_counterpart_invalidates_books_with_unobserved_rows_once() {
+        let current = JOURNAL_CALCULATION_SEMANTICS_VERSION;
+        let (_root, mut book) = book();
+        let mut sql = String::from("INSERT INTO workspaces VALUES('ws','synthetic','fixed');");
+        // (profile, its platform row's kind, the other wallet's kind or none,
+        // whether a backend observed its row, whether that row is excluded,
+        // whether the book was processed).
+        for (profile, row_kind, other, observed, excluded, processed) in [
+            ("file", "withdrawal", Some("ledgerlive"), false, 0, true),
+            ("platforms", "deposit", Some("kraken"), false, 0, true),
+            ("observed", "withdrawal", Some("address"), true, 0, true),
+            ("alone", "withdrawal", None, false, 0, true),
+            ("excluded", "withdrawal", Some("ledgerlive"), false, 1, true),
+            ("sale", "sell", Some("ledgerlive"), false, 0, true),
+            (
+                "unprocessed",
+                "withdrawal",
+                Some("ledgerlive"),
+                false,
+                0,
+                false,
+            ),
+            ("untyped", "withdrawal", Some("custom"), false, 0, true),
+            ("unequal", "withdrawal", Some("ledgerlive"), false, 0, true),
+            (
+                "migration",
+                "withdrawal",
+                Some("cointracking"),
+                false,
+                0,
+                true,
+            ),
+        ] {
+            let (at, count, version) = if processed {
+                ("'fixed'", 1, current)
+            } else {
+                ("NULL", 0, 0)
+            };
+            sql.push_str(&format!(
+                "INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,gains_algorithm,last_processed_at,last_processed_tx_count,journal_semantics_version,required_journal_semantics_version,created_at) VALUES('{profile}','ws','{profile}','EUR','generic','FIFO',{at},{count},{version},{version},'fixed');
+                 INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('x-{profile}','ws','{profile}','Bitstamp','bitstamp','fixed');
+                 INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,raw_json,kind,excluded,created_at) VALUES('tx-{profile}','ws','{profile}','x-{profile}','fx-{profile}','fixed','outbound','BTC',1,'{{}}','{row_kind}',0,'fixed');"
+            ));
+            // A row of another wallet names a txid (typed), except the
+            // untyped generic one; only that, or another platform's row,
+            // could be a recorded counterpart.
+            let typed = if profile == "untyped" { "" } else { "txid" };
+            // ... of the platform row's principal, except the unequal one.
+            let amount = if profile == "unequal" { 2 } else { 1 };
+            if let Some(kind) = other {
+                sql.push_str(&format!(
+                    "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('o-{profile}','ws','{profile}','Other','{kind}','fixed');
+                     INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,excluded,external_id_kind,created_at) VALUES('to-{profile}','ws','{profile}','o-{profile}','fo-{profile}','fixed','inbound','BTC',{amount},{excluded},NULLIF('{typed}',''),'fixed');"
+                ));
+            }
+            if observed {
+                let hash = "c".repeat(64);
+                sql.push_str(&format!(
+                    "INSERT INTO chain_observation_provenance(transaction_id,workspace_id,profile_id,wallet_id,authority_version,observer_ids_json,observer_kinds_json,chain,network,application_revision,graph_hash,quantity_hash,fee_attribution,observed_at,updated_at) VALUES('to-{profile}','ws','{profile}','o-{profile}',1,'[\"o\"]','[\"esplora\"]','bitcoin','main','r','{hash}','{hash}','exact','fixed','fixed');"
+                ));
+            }
+        }
+        book.connection.execute_batch(&sql).unwrap();
+        exchange_recorded_counterpart(&mut book.connection, &mut |_| Ok(())).unwrap();
+        let after_first = book.connection.total_changes();
+        exchange_recorded_counterpart(&mut book.connection, &mut |_| Ok(())).unwrap();
+        assert_eq!(book.connection.total_changes(), after_first);
+        let profiles: Vec<(String, Option<String>, i64)> = book
+            .connection
+            .prepare("SELECT id,last_processed_at,journal_input_version FROM profiles ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        let kept = |id: &str| (id.to_owned(), Some("fixed".to_owned()), 0);
+        assert_eq!(
+            profiles,
+            [
+                kept("alone"),
+                kept("excluded"),
+                ("file".to_owned(), None, 1),
+                kept("migration"),
+                kept("observed"),
+                ("platforms".to_owned(), None, 1),
+                kept("sale"),
+                kept("unequal"),
+                ("unprocessed".to_owned(), None, 0),
+                kept("untyped"),
+            ]
+        );
+        crate::schema::verify(&book.connection).unwrap();
+        assert!(!mark_exchange_recorded_counterpart_current(&book.connection, "file").unwrap());
+    }
+
+    #[test]
+    fn exchange_link_hardening_invalidates_books_the_amount_time_audit_covered() {
+        let current = JOURNAL_CALCULATION_SEMANTICS_VERSION;
+        let txid = "b".repeat(64);
+        let (_root, mut book) = book();
+        let mut sql = format!(
+            "INSERT INTO workspaces VALUES('ws','synthetic','fixed');
+             INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,gains_algorithm,last_processed_at,last_processed_tx_count,journal_semantics_version,required_journal_semantics_version,created_at) VALUES
+               ('affected','ws','A','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+               ('typed','ws','T','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+               ('raw','ws','R','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+               ('nonhex','ws','N','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+               ('alone','ws','L','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+               ('excluded','ws','E','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+               ('sale','ws','S','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+               ('unobserved','ws','O','EUR','generic','FIFO','fixed',1,{current},{current},'fixed'),
+               ('unprocessed','ws','U','EUR','generic','FIFO',NULL,0,0,0,'fixed');"
+        );
+        // (profile, platform row raw_json, its external_id_kind, its kind,
+        // excluded, whether the profile also has an own wallet row and
+        // whether its backend observed it). A row naming a txid, well-formed
+        // or not, is selected too: every platform kind's txid row may link
+        // exactly, and a named address may veto a match.
+        for (profile, raw, kind, row_kind, excluded, own, observed) in [
+            (
+                "affected",
+                "{\"type\":\"1\"}",
+                "",
+                "withdrawal",
+                0,
+                true,
+                true,
+            ),
+            ("typed", "{}", "txid", "withdrawal", 0, true, true),
+            (
+                "raw",
+                &*format!("{{\"txid\":\"{txid}\"}}"),
+                "",
+                "",
+                0,
+                true,
+                true,
+            ),
+            (
+                "nonhex",
+                &*format!("{{\"txId\":\"{}\"}}", "z".repeat(64)),
+                "",
+                "deposit",
+                0,
+                true,
+                true,
+            ),
+            ("alone", "{}", "", "", 0, false, false),
+            ("excluded", "{}", "", "", 1, true, true),
+            ("sale", "{}", "", "sell", 0, true, true),
+            ("unobserved", "{}", "", "", 0, true, false),
+            ("unprocessed", "not json", "", "", 0, true, true),
+        ] {
+            sql.push_str(&format!(
+                "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('x-{profile}','ws','{profile}','Bitstamp','bitstamp','fixed');
+                 INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,raw_json,external_id_kind,kind,excluded,created_at) VALUES('tx-{profile}','ws','{profile}','x-{profile}','fx-{profile}','fixed','outbound','BTC',1,'{raw}',NULLIF('{kind}',''),NULLIF('{row_kind}',''),{excluded},'fixed');"
+            ));
+            if own {
+                sql.push_str(&format!(
+                    "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('o-{profile}','ws','{profile}','Cold','address','fixed');
+                     INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,excluded,created_at) VALUES('to-{profile}','ws','{profile}','o-{profile}','fo-{profile}','fixed','inbound','BTC',1,0,'fixed');"
+                ));
+            }
+            if observed {
+                let hash = "c".repeat(64);
+                sql.push_str(&format!(
+                    "INSERT INTO chain_observation_provenance(transaction_id,workspace_id,profile_id,wallet_id,authority_version,observer_ids_json,observer_kinds_json,chain,network,application_revision,graph_hash,quantity_hash,fee_attribution,observed_at,updated_at) VALUES('to-{profile}','ws','{profile}','o-{profile}',1,'[\"o\"]','[\"esplora\"]','bitcoin','main','r','{hash}','{hash}','exact','fixed','fixed');"
+                ));
+            }
+        }
+        book.connection.execute_batch(&sql).unwrap();
+        // An earlier build already rebuilt every affected book once.
+        book.connection
+            .execute_batch(
+                "INSERT INTO schema_migration_audits(id,migration_name,schema_version,impact_json,created_at) VALUES('exchange-amount-time-v1','exchange-amount-time-v1',1,'{}','fixed');",
+            )
+            .unwrap();
+        exchange_link_hardening(&mut book.connection, &mut |_| Ok(())).unwrap();
+        let after_first = book.connection.total_changes();
+        exchange_link_hardening(&mut book.connection, &mut |_| Ok(())).unwrap();
+        assert_eq!(book.connection.total_changes(), after_first);
+        let profiles: Vec<(String, Option<String>, i64)> = book
+            .connection
+            .prepare("SELECT id,last_processed_at,journal_input_version FROM profiles ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        let kept = |id: &str| (id.to_owned(), Some("fixed".to_owned()), 0);
+        assert_eq!(
+            profiles,
+            [
+                ("affected".to_owned(), None, 1),
+                kept("alone"),
+                kept("excluded"),
+                ("nonhex".to_owned(), None, 1),
+                ("raw".to_owned(), None, 1),
+                ("sale".to_owned(), None, 1),
+                ("typed".to_owned(), None, 1),
+                kept("unobserved"),
+                ("unprocessed".to_owned(), None, 0),
+            ]
+        );
+        crate::schema::verify(&book.connection).unwrap();
+        assert!(!mark_exchange_link_hardening_current(&book.connection, "affected").unwrap());
+    }
+
+    #[test]
+    fn binance_onchain_scope_leaves_books_without_on_chain_rows_untouched() {
+        let (_root, mut book) = book();
+        seed(&book.connection);
+        let before = book.connection.total_changes();
+        binance_onchain_scope(&mut book.connection, &mut |_| Ok(())).unwrap();
+        assert_eq!(book.connection.total_changes(), before);
+        // A profile without such a row records nothing after processing.
+        assert!(!mark_binance_onchain_scope_current(&book.connection, "at").unwrap());
+        assert_eq!(
+            book.connection
+                .query_row(
+                    "SELECT COUNT(*) FROM schema_migration_audits WHERE migration_name=?",
+                    [BINANCE_ONCHAIN_SCOPE],
+                    |r| r.get::<_, i64>(0),
+                )
+                .unwrap(),
+            0
+        );
     }
 }

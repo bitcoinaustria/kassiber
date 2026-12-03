@@ -1250,6 +1250,9 @@
         "consolidation": "Zusammenführung",
         "channel": "Lightning-Kanal",
         "exchange": "Börsen-Txid",
+        "exchangeAmountTime": "Börse: Betrag und Zeit",
+        "exchangeLightning": "Börse: Lightning-Hash",
+        "exchangeRecorded": "Börse: Eintrag",
         "bark": "Bark-Txid",
         "chain": "Automatisch"
       },

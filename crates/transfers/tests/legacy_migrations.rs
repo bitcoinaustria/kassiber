@@ -227,7 +227,43 @@ fn try_encrypt(plain: &Path, cipher: &Path) -> rusqlite::Result<()> {
     )
 }
 
-fn open_dump(database: &Path, passphrase: Option<&str>) -> Value {
+/// Writes newer than these frozen dumps that the migrating open makes: the
+/// `profiles.disposal_order` column it adds to every book, and the
+/// `at-wallet-disposal-slices-v1` audit it records on a book with an Austrian
+/// profile. Each applies only when `expected` predates it.
+fn newer_than(expected: &Value, conn: &Connection) -> Vec<&'static str> {
+    let mut newer = Vec::new();
+    let has_column: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('profiles') WHERE name='disposal_order')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    if has_column
+        && expected["tables"]["profiles"]["columns"]
+            .as_array()
+            .is_some_and(|columns| !columns.iter().any(|column| column == "disposal_order"))
+    {
+        newer.push("ALTER TABLE profiles DROP COLUMN disposal_order");
+    }
+    if expected["tables"]["schema_migration_audits"]["rows"]
+        .as_array()
+        .is_some_and(|rows| {
+            !rows
+                .iter()
+                .any(|row| row[0][1] == "at-wallet-disposal-slices-v1")
+        })
+    {
+        newer.push("DELETE FROM schema_migration_audits WHERE id='at-wallet-disposal-slices-v1'");
+    }
+    newer
+}
+
+/// The book's dump; compared with `like`, without what is newer than that
+/// frozen dump, removed in a transaction that is rolled back so the book
+/// itself keeps it.
+fn open_dump(database: &Path, passphrase: Option<&str>, like: Option<&Value>) -> Value {
     let conn = Connection::open(database).unwrap();
     if let Some(passphrase) = passphrase {
         conn.execute_batch(&format!(
@@ -246,7 +282,17 @@ fn open_dump(database: &Path, passphrase: Option<&str>) -> Value {
         .unwrap()
         .exists([])
         .unwrap());
-    dump(&conn)
+    let newer = like
+        .map(|expected| newer_than(expected, &conn))
+        .unwrap_or_default();
+    if newer.is_empty() {
+        return dump(&conn);
+    }
+    conn.execute_batch(&format!("BEGIN; {};", newer.join(";")))
+        .unwrap();
+    let dump = dump(&conn);
+    conn.execute_batch("ROLLBACK").unwrap();
+    dump
 }
 
 fn migrate(root: &Path, passphrase: Option<&str>) -> Result<(), String> {
@@ -305,17 +351,18 @@ fn check(name: &str, encrypted: bool) -> Option<String> {
             "{name} (encrypted={encrypted}): open refused: {error}"
         ));
     }
-    let first = open_dump(&database, passphrase);
-    if let Some(diff) = difference(&expected, &first) {
+    let compared = open_dump(&database, passphrase, Some(&expected));
+    if let Some(diff) = difference(&expected, &compared) {
         return Some(format!("{name} (encrypted={encrypted}): {diff}"));
     }
-    // A migrated book opens again without any change.
+    // A migrated book opens again without any change, its newer columns too.
+    let first = open_dump(&database, passphrase, None);
     if let Err(error) = migrate(&root, passphrase) {
         return Some(format!(
             "{name} reopen (encrypted={encrypted}): refused: {error}"
         ));
     }
-    let again = open_dump(&database, passphrase);
+    let again = open_dump(&database, passphrase, None);
     difference(&first, &again).map(|diff| format!("{name} reopen (encrypted={encrypted}): {diff}"))
 }
 
@@ -357,7 +404,7 @@ fn interrupt_at(name: &str, point: &str) -> (tempfile::TempDir, PathBuf, Value) 
         reached && error.message == "injected interruption",
         "{name}: {error:?}"
     );
-    let dump = open_dump(&root.join("kassiber.sqlite3"), None);
+    let dump = open_dump(&root.join("kassiber.sqlite3"), None, None);
     (dir, root, dump)
 }
 
@@ -375,7 +422,10 @@ fn interrupted(name: &str, before: &str, commit: &str) {
     let expected: Value =
         serde_json::from_slice(&gunzip(&vectors().join(format!("{name}.expected.json.gz"))))
             .unwrap();
-    if let Some(diff) = difference(&expected, &open_dump(&root.join("kassiber.sqlite3"), None)) {
+    if let Some(diff) = difference(
+        &expected,
+        &open_dump(&root.join("kassiber.sqlite3"), None, Some(&expected)),
+    ) {
         panic!("{name} after interruption: {diff}");
     }
 }

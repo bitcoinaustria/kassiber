@@ -159,15 +159,133 @@ pub(super) fn mode(value: Option<&str>) -> Result<&'static str, AppError> {
         _ => Err(AppError::new("validation",format!("Unsupported exchange-evidence import mode '{}'",value.unwrap_or_default())).with_hint("Choose 'relevant' to enrich matching book transactions, or 'full' to import all provider rows with reconciliation flags.")),
     }
 }
+/// Refuses a provider's rows into a wallet that belongs to another provider:
+/// the exchange-transfer links read the wallet kind, so the rows would land
+/// there and never link to the owner's own wallets. An exchange API sync
+/// needs a wallet of the provider's kind ([`require_kind`]); a platform file
+/// also imports into a wallet of no platform, such as a generic `custom`
+/// import wallet, as it always did ([`require_platform`]). The kind is never
+/// changed and nothing is moved: the user picks or creates the provider's
+/// wallet (docs/reference/imports.md#provider-wallet-kind).
+/// The error code of the refusal; the desktop maps it to its own copy, and a
+/// refused sync records no outcome on that wallet.
+pub const WALLET_KIND_MISMATCH: &str = "wallet_kind_mismatch";
+
+/// The wallet's stored kind and the custodial platform its rows count as
+/// for custody's exchange rules: its kind when that is a platform kind
+/// (`kassiber_custody::interpretation::platforms::KINDS`), else the platform
+/// a bindable wallet is bound to (`exchange_platform_binding`), else none.
+fn kind_and_platform(
+    conn: &Connection,
+    wallet: &crate::Wallet,
+) -> Result<(String, Option<&'static str>), AppError> {
+    use kassiber_custody::interpretation::platforms::{
+        canonical_binding, BINDABLE, BINDING, KINDS,
+    };
+    let (actual, config): (String, Option<String>) = conn
+        .query_row(
+            "SELECT kind, config_json FROM wallets WHERE id=?",
+            [&wallet.id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(database_error)?;
+    let folded = kassiber_pytext::lower(kassiber_pytext::strip(&actual));
+    let platform = match KINDS.iter().copied().find(|k| *k == folded) {
+        Some(kind) => Some(kind),
+        None if BINDABLE.contains(&folded.as_str()) => config
+            .and_then(|c| serde_json::from_str::<Json>(&c).ok())
+            .and_then(|c| canonical_binding(&c[BINDING])),
+        None => None,
+    };
+    Ok((actual, platform))
+}
+
+/// An exchange API sync's check: the wallet must be of the provider's kind.
+pub(super) fn require_kind(
+    conn: &Connection,
+    wallet: &crate::Wallet,
+    provider: &str,
+    kind: &str,
+) -> Result<(), AppError> {
+    let (actual, platform) = kind_and_platform(conn, wallet)?;
+    if actual == kind {
+        return Ok(());
+    }
+    Err(refusal(
+        wallet,
+        provider,
+        kind,
+        &actual,
+        platform,
+        "of another kind",
+    ))
+}
+
+/// A platform file import's check: a wallet of the provider's kind, or of
+/// no platform at all (a `custom` import wallet left unbound, a tax-tool or
+/// on-chain wallet), takes the rows; a wallet of another platform's kind,
+/// or a generic wallet bound to another platform, is refused.
+pub(super) fn require_platform(
+    conn: &Connection,
+    wallet: &crate::Wallet,
+    provider: &str,
+    kind: &str,
+) -> Result<(), AppError> {
+    let (actual, platform) = kind_and_platform(conn, wallet)?;
+    match platform {
+        Some(platform) if platform != kind => Err(refusal(
+            wallet,
+            provider,
+            kind,
+            &actual,
+            Some(platform),
+            "of another platform",
+        )),
+        _ => Ok(()),
+    }
+}
+
+fn refusal(
+    wallet: &crate::Wallet,
+    provider: &str,
+    kind: &str,
+    actual: &str,
+    platform: Option<&str>,
+    other: &str,
+) -> AppError {
+    let held = match platform {
+        Some(platform) if platform != actual => {
+            format!(
+                "'{}' is a {actual} wallet bound to {platform}",
+                wallet.label
+            )
+        }
+        _ => format!("'{}' is a {actual} wallet", wallet.label),
+    };
+    AppError::new(
+        WALLET_KIND_MISMATCH,
+        format!("{provider} rows import into a {kind} wallet; {held}"),
+    )
+    .with_hint(format!(
+        "Name a {kind} wallet with --wallet, or create one with `wallets create --label <label> --kind {kind}`. A wallet labelled '{provider}' {other} is not reused: rename it with `wallets update --wallet <wallet> --label <new label>` and the import creates the {kind} wallet."
+    ))
+    .with_details(dict([
+        ("wallet", s(wallet.label.as_str())),
+        ("wallet_kind", s(actual)),
+        ("wallet_platform", platform.map_or(Py::Null, s)),
+        ("required_kind", s(kind)),
+    ]))
+}
+
 pub(super) fn wallet(
     conn: &Connection,
     request: &Request,
     ids: &mut Ids<'_>,
 ) -> Result<crate::Wallet, AppError> {
+    let (label, kind, _) = request.format.provider();
     if !request.wallet.is_empty() {
         return resolve(conn, &request.profile_id, &request.wallet);
     }
-    let (label, kind, _) = request.format.provider();
     let existing: Option<String> = conn
         .query_row(
             "SELECT id FROM wallets WHERE profile_id=? AND lower(label)=lower(?) LIMIT 1",
@@ -176,6 +294,8 @@ pub(super) fn wallet(
         )
         .optional()
         .map_err(database_error)?;
+    // A wallet found here is checked for the provider's kind once the
+    // file's rows are read (`require_platform`, in `file_import::run`).
     if let Some(id) = existing {
         return resolve(conn, &request.profile_id, &id);
     }
@@ -350,7 +470,14 @@ pub(super) fn enrich(
         if let Some(existing) = existing {
             matched += 1;
             validate_price(&currency, &r)?;
-            let changes = merge(&existing, &r, &string(&existing, "fingerprint"), false)?;
+            let changes = merge(
+                &existing,
+                &r,
+                &string(&existing, "fingerprint"),
+                false,
+                &|| reviewed(conn, &string(&existing, "id")),
+                &|| Ok(false),
+            )?;
             if changes.is_empty() {
                 unchanged += 1;
             } else {

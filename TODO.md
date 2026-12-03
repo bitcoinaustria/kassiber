@@ -788,14 +788,39 @@ projections stay Python. Progress and remaining work for this slice:
   the API id, that a withdrawal's fee is charged on top and the API fee is in
   the trade's quote currency (also for crypto-quoted swaps); map further
   types (staking 25-27, unknown CSV types such as `Deposit reverted`) once a
-  real export pins them.
+  real export pins them. Confirm with a real account that a crypto
+  transaction's withdrawal `amount` is the user transaction's amount plus
+  its fee (rotki's pairing; otherwise no row learns its txid) and that the
+  `User transactions` permission reads it.
+- [ ] Kraken reversed funding: confirm with a real ledger that Kraken books
+  a failed BTC withdrawal back as rotki reads it (its regression uses EUR);
+  Kassiber already stores such a pair excluded.
 - [ ] Bitvavo follow-ups: confirm with a real account that the CSV
   `Transaction ID` is the API `transactionId`, that the API withdrawal
   `sentAmount` excludes the fee and how trades state their quote amount
   (ambiguous API trades import unpriced until then);
   bundle the official SVG mark from the press kit; map further BTC types
-  (`rebate`, `distribution`, `withdrawal_cancelled`) once a real export pins
-  them (they refuse the import until then).
+  (`rebate`, `distribution`, `transfer`) once a real export pins them (they
+  refuse the import until then); confirm with a real account that a
+  `withdrawal_cancelled` credit returns the whole debit, that a deposit's
+  `feesAmount` is the sender's network fee, and how the funding histories'
+  `amount` and `timestamp` relate to the ledger row (the txid correlation
+  accepts either amount reading within a day).
+- [ ] Bitvavo rows with a funding-history txid carry a chain scope, which
+  takes them out of the amount-and-time links; add `bitvavo` to the exact
+  txid rule's wallet kinds (`custody/src/interpretation/exchange.rs`) so
+  they link by txid. Rows an earlier sync stored keep their evidence
+  without the txid or address.
+- [ ] Platform file imports take an unbound generic (`custom`) wallet again
+  and refuse only another platform's wallet (owner, 2026-12-02); exchange
+  API syncs still need a wallet of the exchange's kind. Decide whether a
+  sync into a `custom` wallet bound to that exchange should be accepted
+  too (docs/reference/imports.md#provider-wallet-kind).
+- [ ] Update the in-product AI reference `crates/ai/skill_references/wallets-backends.md`
+  for Bitvavo (cancelled withdrawals and transfers, funding-history txids)
+  and Bitfinex (funding-wallet deposits and withdrawals, Lightning rows,
+  equal withdrawal fees) in a change that re-records the sessions pinning
+  its text.
 - [x] Add the Rust-only, read-only Bitfinex API sync (`wallets sync-bitfinex`,
   write-permission refusal, signed paged reads, the exchange and funding wallets' BTC as
   `reported_balance`) and Reports CSV/zip import (`wallets import-bitfinex`)
@@ -809,9 +834,10 @@ projections stay Python. Progress and remaining work for this slice:
 - [ ] Bitfinex follow-ups: confirm the ledger description grammars and that a
   withdrawal's `AMOUNT` excludes its fee against a real export (until then
   withdrawals older than the ledger keep the movement's fee, tagged);
-  equal partial fills within 60 s and equal withdrawal fees close together
-  refuse as ambiguous; a later import does not add a txid to a stored
-  movement; read Lightning (`LNX`) movements; no `same-second-order-uncertain`
+  equal partial fills within 60 s refuse as ambiguous; a later import does
+  not add a txid to a stored movement; confirm how a free internal payment
+  to another Bitfinex user's deposit address appears in movements (rail,
+  `TRANSACTION_ID`) and mark it off chain; no `same-second-order-uncertain`
   tagging yet; other crypto assets (a `crypto` asset scope is refused: the
   sync reads only the BTC ledger and movements, and the ledger cross-checks
   are BTC-only; both sources name what they leave out in `assets.next_step`).
@@ -837,10 +863,15 @@ projections stay Python. Progress and remaining work for this slice:
   `_exchange_evidence_match_by_economics`) with typed fields where no stored
   identity moves; name the Binance Transaction History import in the
   assistant's `wallets-backends` reference.
-- [ ] Map Binance's `network: "BTC"` rail on stored rows in
-  `network::guard_history` as `guard_import` does on import, so a wallet
-  update (an `asset_scope` change) is not refused by its own Binance API rows
-  (on main before the exchange contract).
+- [ ] Move the sync's recognition of Binance rows stored under their txid
+  (`exchange_api::stored_ids`, the one caller that matches an exchange's
+  name) into a `Descriptor` hook, so the exchange contract holds it
+  ([exchange contract](docs/reference/exchange-contract.md)).
+- [ ] Read Binance's funding export (Deposit/Withdraw history: `Network`,
+  `Amount`, `Fee`, `Address`, `TXID`) beside the Transaction History CSV, so
+  a statement deposit or withdrawal with a plain remark gets its rail,
+  principal and fee instead of being read as an on-chain movement
+  ([imports](docs/reference/imports.md#binance-transaction-history-csv)).
 - [ ] Exchange error display: a very short request credential (a one- to
   three-character proxy password) is withheld wherever it occurs, Kassiber's
   own message text included, which garbles the error; consider refusing such
@@ -2205,6 +2236,14 @@ See [tax countries](docs/reference/tax-countries.md) and
   cannot authenticate against real Coinbase today, BTC-only included. Add CDP
   key auth (likely a signing dependency, with a license review) and update
   the desktop key guide. See [Coinbase](docs/exchanges/coinbase.md).
+- [ ] Coinbase follow-ups (2026-12-01, [Coinbase](docs/exchanges/coinbase.md#known-gaps)):
+  admit Coinbase to the exact txid rule's platform kinds; check the status
+  of buys, sells and converts as well as movements; share one predicate for
+  "inside Coinbase" between the importer and custody (both read
+  `off_blockchain` and the user/account/email counterparty today, review
+  R1-STD-07); index the re-sync's stored-id lookup (`json_extract(raw_json,
+  '$.id')` per movement scans the wallet's rows; benchmark a large wallet,
+  R1-BUG-03).
 - [ ] Price provider-reported crypto-to-crypto swaps without a Bitcoin leg.
   Bitpanda, Kraken, CoinTracking and Blockpit state no fiat value for a swap;
   a swap with a Bitcoin leg is now valued from the cached BTC rate
@@ -2223,13 +2262,118 @@ See [tax countries](docs/reference/tax-countries.md) and
 - [ ] Describe per-asset quantities in the AI catalog's amount fields
   (`crates/ai/src/data/catalog.json`), keeping sat/msat labels to Bitcoin.
 
-- [ ] Extend [exact exchange withdrawals](docs/reference/custody-resolution.md#exchange-withdrawals-that-name-their-txid)
-  past Strike and River. Coinbase and Binance API rows name the txid, but the
-  raw `network` field leaves them unscoped, Coinbase drops the withdrawal fee,
-  and neither's amount convention is verified. Kraken would need
-  `WithdrawStatus` for a txid. Done when each source's convention is pinned by
-  a fixture from a real export and its kind joins `EXCHANGE_TXID_WALLET_KINDS`.
-  Deposits from an owned wallet to a platform still need a review.
+- [ ] Extend [exact exchange withdrawals and deposits](docs/reference/custody-resolution.md#exchange-withdrawals-that-name-their-txid)
+  past Strike, River, Bitfinex, Bitcoin.de, Kraken and Binance (Kraken's
+  funding-status txids and Binance's on-chain rows since 2026-11-30).
+  Coinbase rows have a chain identity from `network.hash` since 2026-12-01
+  and link exactly under the shared platform registry, except rows held as
+  `coinbase_movement_repair_required`. rotki's importers read the Kraken ledger and
+  Binance withdrawal amounts the same way (amount moved, fee apart); a
+  gross row of either would still stay held.
+
+- [ ] Follow-ups to [exchange movements without a txid](docs/reference/custody-resolution.md#exchange-movements-without-a-txid)
+  (amount-and-time links, 2026-12-01): describe `exchange_amount_time_unique`
+  and `exchange_transfer_ambiguous` in the AI reference
+  `crates/ai/skill_references/journal-processing.md` with a reviewed
+  re-record of the sessions that pin it; let the desktop's ambiguity card
+  offer the named candidates directly instead of the generic matching tools;
+  a deposit funded by sends from several owned wallets in one transaction
+  stays unmatched, and the exact-txid rule ignores `_kassiber_fee_included`
+  (such a row keeps its hold). From the PR #883 review: prove one ambiguous book
+  across CLI, daemon, desktop and AI projections, and carry the candidate
+  ids into the quarantine's normalized `evidence`, not only `detail`
+  (R1-STD-04). A Kraken row whose funding status was not read still cannot
+  be told from a Lightning funding (marked only when the status lists it).
+  From the PR #891 review (exchange link hardening): generate the store's
+  SQL platform and movement kind lists from custody's registry instead of
+  pinning the written-out copy with a drift test (R1-STD-03); describe the
+  shared registry, the named-address veto and the day window in the AI
+  reference with a reviewed re-record, and prove one book across CLI,
+  daemon, desktop and AI projections (R1-STD-04); give the receipt/deposit
+  match a named type instead of `(outputs, spent scripts)` (R1-STD-05); the
+  replay projection keeps River's columns only in their usual spellings
+  (`Method`, `Destination`/`destination`, `Source`; lowercase `method` is a
+  computed matcher key and lowercase `source` a swap provider), so another spelling makes a bundle
+  unfaithful and export refuses it.
+  From the PR #893 review: describe fee-inclusive and split withdrawals
+  without a txid (the lower of 1 % and 100,000 sat; dismissing one split
+  leg removes the candidate) in the AI reference with a reviewed re-record
+  (R1-STD-03); prove a linked fee-inclusive withdrawal and an ambiguous
+  split across CLI, daemon, desktop and AI projections (R1-STD-04); name
+  the (row, observation) receipt pair instead of a tuple (R1-STD-05); verify
+  the Binance statement importer's `_kassiber_fee_included` rows end to end
+  once that branch lands (R1-SPEC-04); a third wallet's zero-value row
+  carrying the split payout's graph holds every receipt of it as
+  `canonical_event_leg_invalid` (quantity stage, report-blocking) before
+  any link forms, while the withdrawal books a presumed disposal beside
+  them: hold the withdrawal too, or let such a placeholder not invalidate
+  the event (R1-SPEC-03).
+
+- [ ] Follow-ups to [recorded counterparts](docs/reference/custody-resolution.md#recorded-counterparts)
+  (2026-12-01): a well-formed address only one side names cannot veto a
+  file receipt (no outputs to hold it to); Wasabi stores a send's balance
+  change with zero fee, so a fee-bearing send is never the exact
+  counterpart of the platform's credit (recover the fee first); a file row
+  duplicating an observed receipt's txid still keeps the exact-txid rule
+  from forming its row match (pre-existing: `recorded::detect` needs one
+  row per side).
+
+- [ ] [Platform bindings](docs/reference/custody-resolution.md#platform-bindings)
+  (2026-12-02): the binding is set with `wallets update` and the daemon's
+  `ui.wallets.update` only. The root rule puts new book functionality in
+  the AI tool surface behind the plan/consent gates, but AI tools never
+  touch wallet configuration (`desktop_boundaries.rs`
+  `asset_scope_toggle_stays_out_of_ai_tools`); the owner decides whether a
+  consent-gated binding operation joins the assistant's plans. The desktop
+  wallet settings have no binding field yet (en+de when added).
+
+- [ ] Follow-ups to [exchange Lightning payments](docs/reference/custody-resolution.md#exchange-lightning-payments)
+  (payment-hash links, 2026-12-01): describe `exchange_lightning_hash` and
+  `exchange_lightning_hash_ambiguous` in the AI reference with a reviewed
+  re-record of the sessions that pin it; Phoenix outgoing payments link only
+  once its importer stores the net amount (#894; add a real-format Phoenix
+  send integration test, one transfer plus one payer fee, once both are
+  stacked); a hash a generic file import of an earlier build filled onto
+  an adapter's row, or a `btcpay`-labelled row a pre-batch file import wrote
+  into a BTCPay-synced wallet, still reads as the adapter's (no stored
+  provenance says otherwise; R2-SPEC-01/R2-SPEC-02 residue); a BTCPay
+  CSV/JSON-imported row the sync later fills reads as self-reported
+  (R2-BUG-01, fails closed); Kraken and Binance importers write no payment
+  hash (their Lightning rows carry only `normalized_network`), and 21bitcoin
+  none either; rows imported
+  before import batches were recorded read as self-reported; share one
+  constructor for the ambiguity and dependency hold payloads of the
+  amount-and-time and payment-hash rules (PR #888 R1-STD-05); the
+  `exchange-lightning-hash-v1` selection compares `lower(trim(...))` hashes,
+  which the raw `payment_hash` index cannot serve, and a book it does not
+  select runs it again on every open (R1-BUG-01).
+
+- [ ] Follow-ups to the [transfer markers](docs/reference/imports.md#transfer-markers)
+  (2026-12-01): pass Bitvavo's CSV `Address` and Bitfinex's `DESCRIPTION`
+  through as `_kassiber_address` (both are preserved but unmarked); confirm
+  how Strike exports a Strike-to-Strike username send and River an untagged
+  Bitcoin Activity movement against real exports (both are read from
+  source and audit only); let a re-import add markers to stored rows instead
+  of requiring a rollback, and a later Bitcoin.de CSV add `BTC-Adresse` to
+  payouts the API sync stored (PR #885 review R1-SPEC-03); name the
+  provider-kind requirement in the AI reference
+  `crates/ai/skill_references/wallets-backends.md` with a reviewed
+  re-record of the sessions that pin its text (R1-STD-04); prove the
+  wallet-kind refusal across the daemon, desktop and AI projections, beyond
+  the wallets crate's file and API tests (R1-STD-06).
+
+- [ ] Follow-ups to fee-inclusive Ledger Live and Phoenix sends
+  ([database compatibility](docs/reference/database-compatibility.md#fee-inclusive-ledger-live-and-phoenix-sends),
+  2026-12-01): Phoenix does not export a `legacy_swap_out`'s routing fee or
+  a liquidity-buying splice-out's service fee, so those stay in the
+  principal. Ledger Live has no Liquid accounts; confirm whether an `LBTC`
+  row's amount follows the Bitcoin debit convention or restrict the reading
+  to `BTC` (PR #894 R1-SPEC-4). A fee repair on re-import shows in the
+  immediate `updated` count but the stored run records `rows_updated` 0 for
+  these formats, so `imports list` and its AI projection miss it
+  (R1-BUG-1). Describe `fee_reading_needs_reimport` in the AI reference
+  `crates/ai/skill_references/journal-processing.md` with a reviewed
+  re-record of the sessions that pin it.
 
 - [ ] Confirm the [Bisq](docs/exchanges/bisq.md) formats against a real
   Portfolio > History and Funds > Transactions export, then add Bisq Easy

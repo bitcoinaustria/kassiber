@@ -134,9 +134,23 @@ fn reason(reason: &str) -> Info {
         | "at_swap_price_required"
         | "price_currency_mismatch" => info("missing_price", &["set_price"]),
         "split_payout_requires_review" => info("needs_decision", &["pair_transfer"]),
+        // A platform row without a txid that several owned rows match by
+        // amount and time; pairing (or dismissing) the right one resolves it.
+        "exchange_transfer_ambiguous" => info("needs_decision", &["pair_transfer"]),
+        // A platform row whose payment hash more than one other row names;
+        // pairing (or dismissing) the right one resolves it.
+        "exchange_lightning_hash_ambiguous" => info("needs_decision", &["pair_transfer"]),
+        // A Coinbase movement an earlier build stored unsettled or with its
+        // network fee inside the amount: a re-sync corrects it, or the
+        // owner excludes it.
+        "coinbase_movement_repair_required" => info("needs_decision", &["sync_wallet"]),
         // A Bisq trade the importer could not shape; a custody review of
         // each named transaction resolves it.
         "bisq_trade_review_required" => info("needs_decision", &["pair_transfer"]),
+        // A send stored with an outdated reading of its fee that the upgrade
+        // could not repair; importing its export again (or excluding it)
+        // resolves it.
+        "fee_reading_needs_reimport" => info("needs_decision", &["import_history"]),
         "insufficient_lots" => info(
             "missing_acquisition_history",
             &["import_history", "connect_wallet"],
@@ -764,6 +778,14 @@ fn evidence(
             }
         }
     }
+    if py_str(&py(row.get("reason"))) == "fee_reading_needs_reimport" {
+        // Which importer's reading and why it could not be repaired.
+        for key in ["source", "hold_reason"] {
+            if let Some(value) = field(detail, key).filter(|v| py_truthy(v)) {
+                put(&format!("fee_reading_{key}"), s(py_str(value).as_str()));
+            }
+        }
+    }
     if py_str(&py(row.get("reason"))) == "synthetic_import_duplicate_review_required" {
         // Why the import group is held, and any excluded copy a newer row refilled.
         for key in ["hold_reasons", "refilled_excluded_transaction_ids"] {
@@ -839,8 +861,11 @@ fn active_dismissals(
 }
 
 /// The dismissal that undid a held row's pairing: exactly one active
-/// dismissal of the `(out, in)` pair the row's detail names. A row whose
-/// counterpart or direction is unclear gets none.
+/// dismissal of an `(out, in)` pair the row's authority conflicts name, its
+/// own or one merged into `additional_reasons` (a split payout's platform row
+/// conflicts with each receipt, and dismissing any leg undoes them all). A
+/// row whose counterpart or direction is unclear, or with two candidate
+/// dismissals, gets none.
 fn restore_for(
     reason_name: &str,
     detail: &Py,
@@ -848,9 +873,37 @@ fn restore_for(
     direction: &Py,
     dismissals: &HashMap<(String, String), Vec<String>>,
 ) -> Option<Restore> {
-    if reason_name != "recorded_transfer_authority_conflict" {
+    const CONFLICT: &str = "recorded_transfer_authority_conflict";
+    if reason_name != CONFLICT {
         return None;
     }
+    let merged: Vec<&Py> = match field(detail, "additional_reasons") {
+        Some(Py::List(entries)) => entries
+            .iter()
+            .filter(|entry| get(entry, "reason").is_some_and(|r| py_str(r) == CONFLICT))
+            .filter_map(|entry| get(entry, "detail"))
+            .collect(),
+        _ => Vec::new(),
+    };
+    let mut found: Vec<Restore> = std::iter::once(detail)
+        .chain(merged)
+        .filter_map(|detail| restore_named(detail, transaction_id, direction, dismissals))
+        .collect();
+    found.sort_by(|a, b| a.dismissal_id.cmp(&b.dismissal_id));
+    found.dedup_by(|a, b| a.dismissal_id == b.dismissal_id);
+    match found.len() {
+        1 => found.pop(),
+        _ => None,
+    }
+}
+
+/// The one active dismissal of the pair one authority-conflict detail names.
+fn restore_named(
+    detail: &Py,
+    transaction_id: &str,
+    direction: &Py,
+    dismissals: &HashMap<(String, String), Vec<String>>,
+) -> Option<Restore> {
     let counterpart = text_or_empty(field(detail, "authoritative_transaction_id"));
     if counterpart.is_empty() || counterpart == transaction_id {
         return None;
@@ -2063,6 +2116,32 @@ mod tests {
         }
         let map = dismissed(&[("d1", HELD, RECEIPT), ("d4", HELD, RECEIPT)]);
         assert_eq!(found("outbound", HELD, &map), None);
+        // A split payout's platform row conflicts with each receipt; the
+        // persisted row keeps the first and merges the others. Dismissing
+        // any one leg names that leg's dismissal.
+        let mut split = match conflict_detail(RECEIPT) {
+            Py::Dict(entries) => entries,
+            _ => unreachable!(),
+        };
+        split.push((
+            Key::from("additional_reasons"),
+            Py::List(vec![dict([
+                ("reason", s(reason_name)),
+                ("detail", conflict_detail("receipt-savings")),
+            ])]),
+        ));
+        let split = Py::Dict(split);
+        for (id, receipt) in [("d5", RECEIPT), ("d6", "receipt-savings")] {
+            let map = dismissed(&[(id, HELD, receipt)]);
+            assert_eq!(
+                restore_for(reason_name, &split, HELD, &s("outbound"), &map)
+                    .map(|r| (r.dismissal_id, r.in_transaction_id)),
+                Some((id.to_owned(), receipt.to_owned()))
+            );
+        }
+        // Two dismissed legs leave the choice unclear.
+        let map = dismissed(&[("d5", HELD, RECEIPT), ("d6", HELD, "receipt-savings")]);
+        assert!(restore_for(reason_name, &split, HELD, &s("outbound"), &map).is_none());
         let map = dismissed(&[("d1", HELD, RECEIPT)]);
         assert!(restore_for(
             "ownership_transfer_amount_mismatch",

@@ -1,9 +1,9 @@
 //! Generic pair compilation. A source label never substitutes for endpoint
 //! authority. Native proof production supplies bound compiler-only proofs.
 use super::{
-    anchor, bark,
+    amount_time, anchor, bark,
     claims::{claim, principal, slice},
-    exchange, recorded, Context,
+    counterpart, exchange, exchange_lightning, recorded, Context,
 };
 use crate::{
     codec::{self, text, truth},
@@ -171,7 +171,12 @@ pub(super) fn detail_json(value: &Value) -> Result<String, String> {
     )
     .map_err(|e| e.to_string())
 }
-fn quarantine(row: &Value, id: &str, reason: &str, detail: &Value) -> Result<Value, String> {
+pub(super) fn quarantine(
+    row: &Value,
+    id: &str,
+    reason: &str,
+    detail: &Value,
+) -> Result<Value, String> {
     Ok(
         json!({"transaction_id":id,"workspace_id":row["workspace_id"],"profile_id":row["profile_id"],"reason":reason,"detail_json":detail_json(detail)?}),
     )
@@ -243,6 +248,7 @@ pub(super) fn compile_with_proofs(
             &BTreeMap::new(),
             proofs,
             exchange_proofs,
+            &BTreeMap::new(),
         );
     }
     let endpoints: BTreeSet<_> = pairs
@@ -267,6 +273,7 @@ pub(super) fn compile_with_proofs(
         &scopes,
         proofs,
         exchange_proofs,
+        &exchange_lightning::imports(snapshot),
     )
 }
 pub(super) fn compile_with_scopes(
@@ -276,9 +283,38 @@ pub(super) fn compile_with_scopes(
     scopes: &BTreeMap<String, (String, String, String, String)>,
     proofs: &BTreeMap<(String, String), NativeTransitionProof>,
     exchange_proofs: &exchange::Proofs,
+    imports: &exchange_lightning::Imports,
 ) -> Result<Value, String> {
     let _span = crate::timing::span("interpretation.pairs");
     let fanout = exact_fanout(pairs, context, scopes)?;
+    let inconsistent = exchange::inconsistent_sources(exchange_proofs);
+    // Every leg of one source's exchange or amount-and-time move validates,
+    // or none books: a leg of a split payout never moves alone because its
+    // sibling's pair failed (the hold path drops whole groups alike).
+    let failed: BTreeSet<String> = pairs
+        .iter()
+        .filter_map(|pair| {
+            let name = source_name(pair);
+            let expected = if name == exchange::SOURCE {
+                exchange::ProofSource::Exchange
+            } else if name == amount_time::SOURCE {
+                exchange::ProofSource::AmountTime
+            } else {
+                return None;
+            };
+            let (out_id, in_id) = (anchor(&pair["out"]), anchor(&pair["in"]));
+            let valid = match (
+                context.observations.get(&out_id),
+                context.observations.get(&in_id),
+            ) {
+                (Some(source), Some(target)) => exchange_proofs
+                    .get(&(out_id.clone(), in_id))
+                    .is_some_and(|p| p.validates_for(expected, pair, source, target)),
+                _ => false,
+            };
+            (!valid).then_some(out_id)
+        })
+        .collect();
     let mut ordered: Vec<&Value> = pairs.to_vec();
     ordered.sort_by_key(|p| {
         (
@@ -325,21 +361,44 @@ pub(super) fn compile_with_scopes(
                 .get(&(out_id.clone(), in_id.clone()))
                 .is_some_and(|p| p.validates(pair, source, target));
         let exact_exchange = name == exchange::SOURCE
+            && !inconsistent.contains(&out_id)
+            && !failed.contains(&out_id)
             && exchange_proofs
                 .get(&(out_id.clone(), in_id.clone()))
                 .is_some_and(|p| {
                     p.validates_for(exchange::ProofSource::Exchange, pair, source, target)
                 });
         let exact_bark = name == bark::SOURCE
+            && !inconsistent.contains(&out_id)
             && exchange_proofs
                 .get(&(out_id.clone(), in_id.clone()))
                 .is_some_and(|p| {
                     p.validates_for(exchange::ProofSource::Bark, pair, source, target)
                 });
+        let exact_amount_time = name == amount_time::SOURCE
+            && !inconsistent.contains(&out_id)
+            && !failed.contains(&out_id)
+            && exchange_proofs
+                .get(&(out_id.clone(), in_id.clone()))
+                .is_some_and(|p| {
+                    p.validates_for(exchange::ProofSource::AmountTime, pair, source, target)
+                });
+        let exact_lightning = name == exchange_lightning::SOURCE
+            && exchange_lightning::exact(pair, source, target, imports);
+        let exact_counterpart = name == counterpart::SOURCE
+            && !inconsistent.contains(&out_id)
+            && exchange_proofs
+                .get(&(out_id.clone(), in_id.clone()))
+                .is_some_and(|p| {
+                    p.validates_for(exchange::ProofSource::Recorded, pair, source, target)
+                });
         let exact_native = recorded::exact_native(source, target);
         let exact_recorded = recorded::exact_recorded(pair, source, target);
         let exact_fanout = name == "recorded_fanout" && fanout.contains(&text(&pair["group_id"]));
-        let chain_candidate = matches!(name.as_str(), "row_matched" | "recorded_fanout")
+        // An exchange move whose proof fails, alone or as a group, keeps the
+        // hold of the row match it was promoted from.
+        let chain_candidate = (matches!(name.as_str(), "row_matched" | "recorded_fanout")
+            || (name == exchange::SOURCE && !exact_exchange))
             && source["event_key"] == target["event_key"]
             && source["event_key"]["native_namespace"] == "chain"
             && matches!(
@@ -416,6 +475,9 @@ pub(super) fn compile_with_scopes(
             && !exact_transition
             && !exact_exchange
             && !exact_bark
+            && !exact_amount_time
+            && !exact_lightning
+            && !exact_counterpart
         {
             continue;
         }
@@ -492,7 +554,13 @@ pub(super) fn compile_with_scopes(
             continue;
         }
         let cross_rail = source["event_key"]["chain"] != target["event_key"]["chain"];
-        if cross_rail && text(&pair["policy"]) != "carrying-value" && !exact_transition {
+        // A platform row reads as Bitcoin, the owner's Lightning wallet as
+        // Lightning: one payment on one rail, booked at carrying value.
+        if cross_rail
+            && text(&pair["policy"]) != "carrying-value"
+            && !exact_transition
+            && !exact_lightning
+        {
             continue;
         }
         let fee = (requested.min(available_source) - amount).max(0);
@@ -713,6 +781,7 @@ mod tests {
             &wallets,
             &scopes,
             &proofs,
+            &BTreeMap::new(),
             &BTreeMap::new(),
         )
         .unwrap_or_else(|code| json!({"error_code":code}));

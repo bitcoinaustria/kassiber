@@ -120,11 +120,27 @@ pub(crate) struct Tally {
     unread: BTreeMap<String, i64>,
     /// What the import did not read at all, for `next_step`.
     notices: Vec<String>,
+    /// BTC deposits and withdrawals on another network, where BTC is a token
+    /// and not bitcoin (Binance's token rails): left out, never imported.
+    other_network: i64,
 }
 impl Tally {
     /// Names a history the import did not read, in `next_step`.
     pub(crate) fn notice(&mut self, text: String) {
         self.notices.push(text);
+    }
+
+    /// Counts `rows` BTC deposits and withdrawals left out because they
+    /// moved on another network, as `other_network` and in `next_step`.
+    /// Only the count is reported, never the provider's network name.
+    pub(crate) fn other_network(&mut self, provider: &str, rows: i64) {
+        if rows == 0 {
+            return;
+        }
+        self.other_network += rows;
+        self.notices.push(format!(
+            "Kassiber left out {rows} {provider} BTC deposit or withdrawal row(s) on another network, where BTC is a token of that chain and not bitcoin; they still moved BTC into or out of the account, so record them yourself (generic CSV/JSON import) and compare provider_balance"
+        ));
     }
 
     /// Counts, rows per ticker, the crypto assets an importer that reads only
@@ -184,6 +200,9 @@ impl Tally {
         ];
         if !self.unread.is_empty() {
             fields.push(("unread", counts(&self.unread)));
+        }
+        if self.other_network > 0 {
+            fields.push(("other_network", Py::from(self.other_network)));
         }
         let mut steps = vec![];
         if !self.skipped.is_empty() {

@@ -94,6 +94,9 @@ fn ledger_book(cipher: bool) -> Sandbox {
     for statement in added_statements() {
         conn.execute_batch(&statement).unwrap();
     }
+    // `profiles.disposal_order` likewise, as the migrating open adds it.
+    conn.execute_batch("ALTER TABLE profiles ADD COLUMN disposal_order TEXT")
+        .unwrap();
     drop(conn);
     sandbox
 }
@@ -308,7 +311,19 @@ fn purge_matches_python(cipher: bool) {
         .unwrap()
         .exists([])
         .unwrap());
+    // Python's dump predates `profiles.disposal_order`: compare without it,
+    // dropped in a transaction that is rolled back.
+    let predates = expected["dump"]["tables"]["profiles"]["columns"]
+        .as_array()
+        .is_some_and(|columns| !columns.iter().any(|column| column == "disposal_order"));
+    if predates {
+        conn.execute_batch("BEGIN; ALTER TABLE profiles DROP COLUMN disposal_order")
+            .unwrap();
+    }
     let actual = without_added(dump(&conn));
+    if predates {
+        conn.execute_batch("ROLLBACK").unwrap();
+    }
     drop(conn);
     if let Some(found) = difference(&expected["dump"], &actual) {
         panic!("the purged book differs from Python's: {found}");

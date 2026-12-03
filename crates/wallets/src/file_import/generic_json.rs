@@ -70,7 +70,7 @@ pub(super) fn projection(value: &Py) -> Json {
         ),
     }
 }
-fn dump(value: &Py) -> Result<String, AppError> {
+pub(super) fn dump(value: &Py) -> Result<String, AppError> {
     kassiber_pyjson::dumps(
         value,
         &Options {
@@ -100,15 +100,24 @@ pub(super) fn raw(value: &Py) -> Result<(String, Json), AppError> {
         return Ok((raw, Json::Null));
     };
     let serialized = if let Py::Dict(items) = &mut parsed {
-        items.retain(
-            |(key, _)| !matches!(key, Key::Str(s) if s.as_str() == Some("_kassiber_provenance")),
-        );
+        // Reserved markers only Kassiber's own sync code sets: never from
+        // the input (`stamp_provenance`; Kraken's reversal, re-applied by
+        // its API sync alone).
+        items.retain(|(key, _)| {
+            !matches!(key, Key::Str(s) if s.as_str() == Some("_kassiber_provenance")
+                || s.as_str() == Some(REVERSED_BY))
+        });
         dump(&parsed)?
     } else {
         raw
     };
     Ok((serialized, projection(&parsed)))
 }
+
+/// The reserved raw marker of a provider movement the provider booked back,
+/// naming the row that reverses it. Only the Kraken API sync sets it
+/// (`exchange_api::reversed`); every input's own is stripped.
+pub(super) const REVERSED_BY: &str = "_kassiber_reversed_by";
 
 /// `normalize_import_record`'s reserved marker: only the native node
 /// adapters, whose source labels Kassiber's sync code fixes, stamp
@@ -214,13 +223,15 @@ pub(super) fn prepare(record: &Py) -> Result<csv::Row, AppError> {
             .map_or(Json::Null, |v| json!(py_str(v)));
         data.as_object_mut().unwrap().remove(alias);
     }
-    data["amount_includes_fee"] = json!(
-        if get(record, "amount_includes_fee").is_some_and(py_truthy) {
-            "1"
-        } else {
-            ""
-        }
-    );
+    // The flag keeps its spelling for `fee_flag`, which accepts only an
+    // explicit true or false: a JSON `"false"` or `0.0` must not read as true.
+    data["amount_includes_fee"] = json!(match get(record, "amount_includes_fee") {
+        None | Some(Py::Null) => String::new(),
+        Some(Py::Bool(true)) => "true".into(),
+        Some(Py::Bool(false)) => "false".into(),
+        Some(value @ (Py::Int(_) | Py::Str(_))) => py_str(value),
+        Some(other) => kassiber_envelope::py_repr(other),
+    });
     let occurred = ["occurred_at", "timestamp", "date"]
         .into_iter()
         .find_map(|k| get(record, k).filter(|v| py_truthy(v)));

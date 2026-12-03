@@ -398,9 +398,15 @@ fn single(
         line.time, line.account, line.operation, line.coin, line.change
     );
     let amount = PriceNumber::Finite(line.change.copy_abs());
+    let mut raw = line.raw.clone();
+    if matches!(kind, "deposit" | "withdrawal")
+        && assets::class(&line.coin) == assets::Class::Bitcoin
+    {
+        mark_movement(&mut raw, inbound);
+    }
     mapper.push(Event {
         occurred_at: Some(occurred(line)?),
-        raw: line.raw.clone(),
+        raw,
         description: Some(format!("Binance {}", line.operation).into()),
         ..Event::one(
             identity(key, seen),
@@ -410,6 +416,49 @@ fn single(
             amount,
         )
     })
+}
+
+/// Marks what a BTC deposit or withdrawal row's `Remark` says, in the shared
+/// row markers custody reads (the statement has no rail, fee or address
+/// column):
+/// - a withdrawal whose remark says the fee is included ("Withdraw fee is
+///   included", as Binance writes it) debited the gross amount, fee and
+///   all, with no fee row: `_kassiber_fee_included`;
+/// - a remark naming Lightning, a move inside Binance (an internal or
+///   off-chain transfer, Binance Pay) or a token standard (BEP20 or BSC,
+///   BEP2, ERC20) moved no bitcoin on chain: `normalized_network`.
+///
+/// A row with a plain remark stays unmarked: the statement cannot tell its
+/// rail (docs/reference/imports.md#binance-transaction-history-csv).
+fn mark_movement(raw: &mut Py, inbound: bool) {
+    let remark = kassiber_pytext::casefold(&lossy(&text(at(raw, "Remark"))));
+    if !inbound && remark.contains("fee is included") {
+        kassiber_envelope::set(raw, "_kassiber_fee_included", Py::Bool(true));
+    }
+    let words: Vec<&str> = remark
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let named = |names: &[&str]| words.iter().any(|word| names.contains(word));
+    let rail = if remark.contains("lightning") {
+        Some("lightning")
+    } else if remark.contains("internal transfer")
+        || remark.contains("off-chain")
+        || remark.contains("binance pay")
+    {
+        Some("internal")
+    } else if named(&["bep20", "bsc"]) {
+        Some("bsc")
+    } else if named(&["bep2"]) {
+        Some("bnb")
+    } else if named(&["erc20"]) {
+        Some("eth")
+    } else {
+        None
+    };
+    if let Some(rail) = rail {
+        kassiber_envelope::set(raw, "normalized_network", s(rail));
+    }
 }
 
 /// The rows of one second and account: one coin out and one in (fills of

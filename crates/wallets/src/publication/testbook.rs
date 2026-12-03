@@ -38,6 +38,18 @@ pub(crate) fn load(dump: &Value) -> Connection {
         conn.execute_batch(object[3].as_str().unwrap()).unwrap();
     }
     conn.execute_batch("PRAGMA foreign_keys=OFF;").unwrap();
+    // Replay a captured profile with the columns its reference had: the
+    // Python dumps predate `profiles.disposal_order`, and the snapshots
+    // compare whole tables (as crates/journals/tests/support does).
+    let profile_columns = get(dump, "profiles").and_then(|profiles| get(profiles, "columns"));
+    if profile_columns.is_some_and(|columns| {
+        !list(columns)
+            .iter()
+            .any(|column| kassiber_envelope::py_str(column) == "disposal_order")
+    }) {
+        conn.execute_batch("ALTER TABLE profiles DROP COLUMN disposal_order")
+            .unwrap();
+    }
     if let Value::Dict(tables) = dump {
         for (key, data) in tables {
             let Key::Str(table) = key else {

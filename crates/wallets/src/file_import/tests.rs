@@ -40,6 +40,15 @@ fn import_format(conn: &Connection, content: &str, phoenix: bool) -> Result<Py, 
 fn import_kind(conn: &Connection, content: &str, format: Format) -> Result<Py, AppError> {
     import_into(conn, content, format, "Source")
 }
+/// Gives the fixture's `Source` wallet the kind `format`'s rows need
+/// (`exchange::require_platform`; a provider kind passes either check).
+pub(super) fn provider_source(conn: &Connection, format: Format) {
+    conn.execute(
+        "UPDATE wallets SET kind=? WHERE profile_id='p' AND label='Source'",
+        [format.provider().1],
+    )
+    .unwrap();
+}
 /// One file import of `content` into `wallet` (empty: the provider default).
 pub(super) fn import_into(
     conn: &Connection,
@@ -63,6 +72,11 @@ pub(super) fn import_with(
         std::thread::current().id()
     ));
     std::fs::write(&file, content).unwrap();
+    if wallet == "Source"
+        && (format.active() || matches!(format, Format::River | Format::BinanceHistory))
+    {
+        provider_source(conn, format);
+    }
     let result = execute(
         conn,
         Request {
@@ -503,6 +517,16 @@ fn csv_dialect_preserves_python_rows() {
 fn python_file_import_vectors() {
     let cases: Json =
         serde_json::from_str(include_str!("../../tests/vectors/python_imports.json")).unwrap();
+    if write_import_vectors(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/vectors/python_imports.json"
+        ),
+        &cases,
+        |_| None,
+    ) {
+        return;
+    }
     assert_import_vectors(&cases);
 }
 #[test]
@@ -1606,7 +1630,9 @@ fn bull_default_wallet_admission_precedes_entropy_and_commits_before_file_read()
         ),
         1
     );
-    // Existing default labels are reused, even when their kind is custom.
+    // A wallet with the default label but another kind is found as before;
+    // an unreadable file refuses first (its kind is checked once the rows
+    // are read), and nothing is created beside it.
     conn.execute(
         "UPDATE wallets SET label='bull bitcoin',kind='custom' WHERE id='auto-wallet'",
         [],
@@ -1681,6 +1707,7 @@ fn bull_reads_only_btc_and_names_other_crypto_orders() {
             std::thread::current().id()
         ));
         std::fs::write(&file, content).unwrap();
+        provider_source(conn, Format::Bull);
         let result = execute(
             conn,
             Request {
@@ -2065,7 +2092,9 @@ fn coinfinity_default_wallet_admission_precedes_entropy_and_commits_before_file_
         ),
         1
     );
-    // Existing default labels are reused, even when their kind is custom.
+    // A wallet with the default label but another kind is found as before;
+    // an unreadable file refuses first (its kind is checked once the rows
+    // are read), and nothing is created beside it.
     conn.execute(
         "UPDATE wallets SET label='coinfinity',kind='custom' WHERE id='auto-wallet'",
         [],
@@ -2730,6 +2759,16 @@ fn python_ledgerlive_import_vectors() {
         "../../tests/vectors/python_ledgerlive_imports.json"
     ))
     .unwrap();
+    if write_import_vectors(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/vectors/python_ledgerlive_imports.json"
+        ),
+        &cases,
+        |_| None,
+    ) {
+        return;
+    }
     assert_import_vectors(&cases);
 }
 
@@ -3685,6 +3724,9 @@ fn binance_import_with(
     wallet: &str,
     changed_rows: Option<ChangedRows>,
 ) -> Result<Py, AppError> {
+    if mode == "full" && wallet == "Source" {
+        provider_source(conn, Format::Binance);
+    }
     let file = std::env::temp_dir().join(format!(
         "binance-coordinator-{}-{:?}.csv",
         std::process::id(),
@@ -6418,7 +6460,7 @@ fn bisq_imports_only_into_a_bisq_wallet() {
         changed_rows: None,
     };
     let error = execute(&conn, request("Source"), None).unwrap_err();
-    let refusal = "Bisq trades import into a bisq wallet; 'Source' is a custom wallet";
+    let refusal = "Bisq rows import into a bisq wallet; 'Source' is a custom wallet";
     assert_eq!(error.message, refusal);
     assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), before);
     conn.execute_batch("INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('mine','ws','p','My escrow','bisq','{}','2025-01-01')").unwrap();
@@ -6642,6 +6684,7 @@ fn asset_scope_is_validated_and_defaults_to_bitcoin() {
 }
 
 mod binance_history;
+mod fee_inclusive;
 mod reimport;
 mod supplemental_assets;
 mod tax_platform_assets;
@@ -7093,6 +7136,7 @@ fn bark_sync_stamps_and_upgrades_provenance_while_file_import_cannot() {
 
 #[rustfmt::skip]
 mod bitcoinde_csv;
+mod transfer_markers;
 pub(super) use bitcoinde_csv::{import_bitcoinde, BITCOINDE_CSV};
 /// Codex 4660357770: a run records the file as it was parsed. The snapshot
 /// is taken before the rows are read and kept only when the file is
@@ -7124,4 +7168,73 @@ fn a_file_changed_while_it_was_imported_is_refused() {
         FileSnapshot::default()
     );
     std::fs::remove_file(&path).unwrap();
+}
+
+/// `_kassiber_reversed_by` is reserved to the Kraken API sync: a generic
+/// JSON row carrying it imports included and without it, and a matching
+/// re-import that carries it excludes nothing already stored.
+#[test]
+fn a_file_row_cannot_mark_itself_or_a_stored_row_reversed() {
+    let conn = fixture();
+    let row = |raw: serde_json::Value| {
+        json!([{
+            "id": "x:1", "occurred_at": "2026-11-11T10:00:00Z", "direction": "outbound",
+            "asset": "BTC", "amount": "0.0003", "fee": "0", "kind": "withdrawal",
+            "raw_json": raw
+        }])
+        .to_string()
+    };
+    let state = || -> (i64, String, i64) {
+        conn.query_row(
+            "SELECT t.excluded, t.raw_json, (SELECT count(*) FROM transaction_tags x JOIN tags g ON g.id=x.tag_id WHERE x.transaction_id=t.id AND g.code='exchange-funding-reversed') FROM transactions t WHERE t.external_id='x:1'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap()
+    };
+    // A first import carrying the marker: stored included, marker dropped.
+    let first = import_kind(
+        &conn,
+        &row(json!({"_kassiber_reversed_by": "LWR", "note": "a"})),
+        Format::Json,
+    )
+    .unwrap();
+    assert_eq!(
+        kassiber_envelope::get(&first, "imported"),
+        Some(&Py::from(1)),
+        "{first:?}"
+    );
+    let (excluded, raw, tags) = state();
+    assert_eq!((excluded, tags), (0, 0));
+    assert!(!raw.contains("_kassiber_reversed_by"), "{raw}");
+    // A matching re-import carrying it: the stored row stays included.
+    import_kind(
+        &conn,
+        &row(json!({"_kassiber_reversed_by": "LWR", "note": "a"})),
+        Format::Json,
+    )
+    .unwrap();
+    let (excluded, raw, tags) = state();
+    assert_eq!((excluded, tags), (0, 0));
+    assert!(!raw.contains("_kassiber_reversed_by"), "{raw}");
+}
+
+/// A provider row that overwrites a stored row keeps only a chain txid
+/// (64 hex digits) the stored row had, never another source's own id under
+/// `txid` (a generic import's `txid` column, a provider reference).
+#[test]
+fn only_a_chain_txid_is_carried_into_a_provider_row() {
+    let chain = "ab".repeat(32);
+    let stored = json!({"txid": "pocket-wallet-tx", "normalized_network": "lightning"});
+    assert_eq!(
+        super::learned_keys(&json!({}), &stored),
+        vec!["normalized_network"]
+    );
+    assert_eq!(
+        super::learned_keys(&json!({}), &json!({ "txid": chain })),
+        vec!["txid"]
+    );
+    let not_hex = format!("{}zz", "ab".repeat(31));
+    assert!(super::learned_keys(&json!({}), &json!({ "txid": not_hex })).is_empty());
+    assert!(super::learned_keys(&json!({}), &json!({ "txid": "ab".repeat(31) })).is_empty());
 }

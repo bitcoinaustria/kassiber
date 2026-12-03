@@ -580,3 +580,272 @@ fn binance_reads_withdrawal_apply_time_as_utc_text() {
         assert!(run.result.is_err(), "{text}");
     }
 }
+
+/// A Binance BTC transfer that moved on chain names its txid in the book's
+/// network, so custody can link it to the owner's own wallet; a transfer
+/// between Binance accounts never does, even beside a txid-shaped id.
+#[test]
+fn binance_on_chain_transfers_carry_their_txid_and_internal_ones_do_not() {
+    let out = "ab".repeat(32);
+    let back = "cd".repeat(32);
+    let fake = binance(Histories {
+        deposits: vec![
+            json!({"coin": "BTC", "network": "BTC", "status": 1, "amount": "0.02", "insertTime": T,
+                "txId": back, "transferType": 0}),
+            json!({"coin": "BTC", "network": "BTC", "status": 1, "amount": "0.01", "insertTime": T + 1,
+                "txId": "Off-chain transfer 4711", "transferType": 1}),
+        ],
+        withdrawals: vec![
+            json!({"coin": "BTC", "network": "BTC", "status": 6, "amount": "0.005", "transactionFee": "0.0001",
+                "applyTime": T + 2, "id": "w-chain", "txId": out, "transferType": 0}),
+            json!({"coin": "BTC", "network": "BTC", "status": 6, "amount": "0.004", "transactionFee": "0",
+                "applyTime": T + 3, "id": "w-internal", "txId": "ef".repeat(32), "transferType": 1}),
+        ],
+        ..Histories::default()
+    });
+    let run = sync(&fake, "bitcoin", true);
+    run.result.unwrap();
+    let rows: Vec<(String, J)> = run
+        .conn
+        .prepare(
+            "SELECT t.external_id, t.asset, t.raw_json, t.external_id_kind, w.kind, w.config_json
+             FROM transactions t JOIN wallets w ON w.id=t.wallet_id ORDER BY t.external_id",
+        )
+        .unwrap()
+        .query_map([], |r| {
+            let row = json!({"asset": r.get::<_, String>(1)?, "raw_json": r.get::<_, String>(2)?,
+                "external_id": r.get::<_, String>(0)?, "external_id_kind": r.get::<_, Option<String>>(3)?,
+                "wallet_kind": r.get::<_, String>(4)?, "config_json": r.get::<_, String>(5)?});
+            Ok((r.get(0)?, row))
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let keys: Vec<(String, Option<String>)> = rows
+        .iter()
+        .map(|(id, row)| {
+            let key = kassiber_custody::evidence::event_key(row).ok();
+            let chain = key
+                .filter(|k| k.native_namespace == "chain" && k.network == "main")
+                .map(|k| k.native_event_id);
+            (id.clone(), chain)
+        })
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            ("Off-chain transfer 4711".into(), None),
+            (back.clone(), Some(back.clone())),
+            // A movement Binance names by its own id keeps the txid apart.
+            ("w-chain".into(), Some(out.clone())),
+            ("w-internal".into(), None),
+        ]
+    );
+}
+
+/// Two Binance withdrawals paid out in one transaction are two movements:
+/// each is stored under Binance's own id, and each names the txid. A book
+/// an earlier build synced holds the first under the txid; a re-sync
+/// recognises it by its id, keeps it, and stores only the second.
+#[test]
+fn binance_movements_sharing_a_txid_stay_apart_and_rows_stored_under_the_txid_are_kept() {
+    let txid = "ab".repeat(32);
+    let withdrawal = |id: &str, at: u64| {
+        json!({"coin": "BTC", "network": "BTC", "status": 6, "amount": "0.005",
+            "transactionFee": "0.0001", "applyTime": at, "id": id, "txId": txid, "transferType": 0})
+    };
+    let fake = binance(Histories {
+        withdrawals: vec![withdrawal("w-1", T), withdrawal("w-2", T)],
+        ..Histories::default()
+    });
+    let stored = |conn: &Connection| -> Vec<(String, String)> {
+        conn.prepare(
+            "SELECT external_id, coalesce(json_extract(raw_json,'$.txid'),'') FROM transactions ORDER BY external_id",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+    };
+    let run = sync(&fake, "bitcoin", true);
+    run.result.unwrap();
+    assert_eq!(
+        stored(&run.conn),
+        [("w-1".into(), txid.clone()), ("w-2".into(), txid.clone())]
+    );
+
+    // An earlier build stored one movement under the txid, without the
+    // second movement of its transaction.
+    let run = sync(&fake, "bitcoin", true);
+    run.result.unwrap();
+    run.conn
+        .execute_batch(&format!(
+            "DELETE FROM transactions WHERE external_id='w-2';
+             UPDATE transactions SET external_id='{txid}', external_id_kind='txid',
+               raw_json=json_remove(raw_json,'$.txid') WHERE external_id='w-1';"
+        ))
+        .unwrap();
+    let legacy: String = run
+        .conn
+        .query_row("SELECT id FROM transactions", [], |r| r.get(0))
+        .unwrap();
+    let result = loopback::sync(
+        &run.conn,
+        &backend("binance", &fake.url),
+        "binance",
+        "",
+        true,
+        online(),
+    )
+    .unwrap();
+    assert_eq!(at(&result, "imported"), &Py::from(1), "{}", dumped(&result));
+    assert_eq!(
+        stored(&run.conn),
+        [(txid.clone(), txid.clone()), ("w-2".into(), txid.clone())]
+    );
+    let kept: String = run
+        .conn
+        .query_row(
+            "SELECT id FROM transactions WHERE external_id=?",
+            [&txid],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(kept, legacy);
+    // Synced again, nothing changes.
+    let again = loopback::sync(
+        &run.conn,
+        &backend("binance", &fake.url),
+        "binance",
+        "",
+        true,
+        online(),
+    )
+    .unwrap();
+    assert_eq!(at(&again, "imported"), &Py::from(0), "{}", dumped(&again));
+    assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 2);
+}
+
+/// A Lightning row and a row naming no rail never store their hash as a
+/// txid, and a Lightning row never stores its invoice; an on-chain
+/// withdrawal names the mainnet address it paid, and only a mainnet address.
+#[test]
+fn binance_off_chain_rows_name_no_txid_and_on_chain_withdrawals_their_address() {
+    let hash = "ab".repeat(32);
+    let unnamed = "cd".repeat(32);
+    let invoice = "lnbc10u1pjsecretinvoicepaymentsecret";
+    let mainnet = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
+    let testnet = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx";
+    let fake = binance(Histories {
+        deposits: vec![
+            json!({"coin": "BTC", "network": "LIGHTNING", "status": 1, "amount": "0.001",
+                "insertTime": T, "txId": hash, "address": invoice, "transferType": 0}),
+            json!({"coin": "BTC", "status": 1, "amount": "0.002", "insertTime": T + 1,
+                "txId": unnamed, "transferType": 0}),
+        ],
+        withdrawals: vec![
+            json!({"coin": "BTC", "network": "BTC", "status": 6, "amount": "0.003",
+                "transactionFee": "0.0001", "applyTime": T + 2, "id": "w-main",
+                "txId": "ef".repeat(32), "address": mainnet, "transferType": 0}),
+            json!({"coin": "BTC", "network": "BTC", "status": 6, "amount": "0.004",
+                "transactionFee": "0.0001", "applyTime": T + 3, "id": "w-test",
+                "txId": "12".repeat(32), "address": testnet, "transferType": 0}),
+        ],
+        ..Histories::default()
+    });
+    let run = sync(&fake, "bitcoin", true);
+    run.result.unwrap();
+    let stored: Vec<(String, Option<String>, String)> = run
+        .conn
+        .prepare("SELECT external_id, external_id_kind, raw_json FROM transactions ORDER BY amount")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let raw = |i: usize| serde_json::from_str::<J>(&stored[i].2).unwrap();
+    // Lightning: its payment hash is no txid; the invoice is not kept.
+    assert_eq!(stored[0].0, format!("binance:{hash}"));
+    assert_eq!(stored[0].1, None);
+    assert!(!stored[0].2.contains("lnbc"), "{}", stored[0].2);
+    assert_eq!(raw(0)["normalized_network"], "lightning");
+    assert!(raw(0).get("txid").is_none());
+    // No rail named: imported under its txId as earlier builds stored it,
+    // but nothing says it moved on chain: no `raw_json.txid`, and custody
+    // gives it no chain identity (below).
+    assert_eq!(stored[1].0, unnamed);
+    assert!(raw(1).get("txid").is_none());
+    // An on-chain withdrawal names its mainnet destination.
+    assert_eq!(raw(2)["_kassiber_address"], mainnet);
+    assert_eq!(raw(2)["txid"], "ef".repeat(32));
+    assert!(raw(3).get("_kassiber_address").is_none());
+    for (id, _, raw) in &stored[..2] {
+        let row = json!({"asset": "BTC", "raw_json": raw, "external_id": id,
+            "wallet_id": "w-binance", "wallet_kind": "binance"});
+        let key = kassiber_custody::evidence::event_key(&row).unwrap();
+        assert_ne!(key.native_namespace, "chain", "{id}");
+    }
+}
+
+/// A movement an earlier build stored under its txid without Binance's
+/// movement id is recognised by its amount when exactly one such row could
+/// be it; two such rows refuse the sync rather than guess, and nothing is
+/// stored twice.
+#[test]
+fn binance_rows_stored_without_an_id_are_kept_when_unique_and_refuse_when_not() {
+    let txid = "ab".repeat(32);
+    let fake = binance(Histories {
+        deposits: vec![
+            json!({"coin": "BTC", "network": "BTC", "status": 1, "amount": "0.005",
+                "insertTime": T, "id": "d-1", "txId": txid, "transferType": 0}),
+        ],
+        ..Histories::default()
+    });
+    let legacy = |conn: &Connection, copies: usize| {
+        let raw = json!({"coin": "BTC", "network": "BTC", "status": 1, "amount": "0.005",
+            "insertTime": T, "txId": txid, "transferType": 0})
+        .to_string();
+        conn.execute_batch(&format!(
+            "UPDATE transactions SET external_id='{txid}', external_id_kind='txid', raw_json='{raw}';"
+        ))
+        .unwrap();
+        for copy in 1..copies {
+            conn.execute_batch(&format!(
+                "INSERT INTO transactions(id, workspace_id, profile_id, wallet_id, external_id, external_id_kind,
+                   fingerprint, occurred_at, direction, asset, amount, fee, kind, raw_json, created_at)
+                 SELECT 'copy-{copy}', workspace_id, profile_id, wallet_id, external_id, external_id_kind,
+                   'fp-{copy}', occurred_at, direction, asset, amount, fee, kind, raw_json, created_at
+                 FROM transactions LIMIT 1"
+            ))
+            .unwrap_or_else(|e| panic!("copy: {e}"));
+        }
+    };
+    let resync = |conn: &Connection| {
+        loopback::sync(
+            conn,
+            &backend("binance", &fake.url),
+            "binance",
+            "",
+            true,
+            online(),
+        )
+    };
+    let run = sync(&fake, "bitcoin", true);
+    run.result.unwrap();
+    legacy(&run.conn, 1);
+    let result = resync(&run.conn).unwrap();
+    assert_eq!(at(&result, "imported"), &Py::from(0), "{}", dumped(&result));
+    assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 1);
+
+    let run = sync(&fake, "bitcoin", true);
+    run.result.unwrap();
+    legacy(&run.conn, 2);
+    let before = count(&run.conn, "SELECT count(*) FROM transactions");
+    let error = resync(&run.conn).unwrap_err();
+    assert!(error.message.contains("matches 2 rows"), "{error:?}");
+    assert_eq!(
+        count(&run.conn, "SELECT count(*) FROM transactions"),
+        before
+    );
+}
