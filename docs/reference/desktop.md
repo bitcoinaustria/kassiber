@@ -191,7 +191,12 @@ sync, this device when you use the assistant, or no connections) and names the
 hosts once they are known; the chosen card holds that choice's fields.
 Secondary settings, such as update checks, are settings rows with the switch on
 the right and the same reach line. Every step's footer says that setup itself
-connects to nothing except a server test the user starts. Review lists each
+connects to nothing except a server test the user starts. The AI step is the
+shared **Set up the assistant** ([AI reference](ai.md#setting-up-the-assistant-in-the-desktop))
+with a fourth choice, **No AI**; before the book exists it tests and checks
+nothing (the ways say so), and the chosen server, agent or API service (with
+its key, handed to the daemon's keychain store) is saved and made the default
+when setup finishes. Leaving every way closed sets nothing up. Review lists each
 connection first, including what setup leaves off (live prices, exchange
 imports, BTCPay, Lightning), then what stays on this machine.
 
@@ -756,8 +761,9 @@ narrow `ai.providers.set_api_key` daemon kind and receives only redacted
 metadata back. A connection test sends a newly typed key for that one test
 only, else the daemon uses the stored key, and only on the stored base URL's
 origin (scheme, host and port).
-The provider form, its presets, posture and API format are described in
-[the AI reference](ai.md#adding-a-provider-in-the-desktop). Settings can
+The assistant setup (one form for the Assistant page and panel, Settings and
+onboarding), its presets, posture and API format are described in
+[the AI reference](ai.md#setting-up-the-assistant-in-the-desktop). Settings can
 move an existing provider key between `sqlcipher_inline` and the native store
 with `ai.providers.move_api_key`. macOS production-signed builds may default to
 Keychain; unsigned/ad-hoc/unknown macOS builds keep Keychain opt-in
