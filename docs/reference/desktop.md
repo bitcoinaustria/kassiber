@@ -153,24 +153,32 @@ buttons at its trailing edge. Linux keeps its native decorated frame, and the
 row is an in-app toolbar. Screens outside the shell
 (setup, loading, the error boundary) and the lock and import-restore screens use
 the same outline: the title bar row on the chrome and an inset page panel.
-Inside it the lock screen centres the wordmark over the welcome screen's type
-(title and lead, no eyebrow) and a passphrase field exactly the wordmark's width,
-with Open other books set apart at the foot of the panel. That action only
+Inside it the lock screen centres the wordmark over a glass pill: the passphrase
+field, the reveal button, Touch ID when a passphrase is saved for it, and a round
+unlock button (a plaintext book's pill is the Open books button). One line under
+the pill shows the error, or else the book's own name and whether it is
+encrypted. Open other books sits at the foot of the panel. That action only
 clears the UI session and returns to the start screen; it deletes no books.
-While the native Touch ID prompt is open, the form gives way to a single
+While the native Touch ID prompt is open, the pill gives way to a single
 waiting status and Touch ID guidance. Cancelling or failing that prompt restores
 the passphrase field and keyboard focus.
 
-Setup opens on one primary action, creating books, beside its chain artwork:
-three-dimensional blocks rasterized onto a coarse pixel grid, in the wordmark's
-monochrome and Bitcoin orange. Transactions flicker into the next block, a full
-block is found (its stepped outline flashes orange), and the chain moves back
-in discrete steps; small pixel cubes above it are the mempool. The artwork is
-drawn locally (`src/art/`): it shows no chain data and stays out of the
-accessibility tree and tab order. Reduced motion holds it still, and hidden
-windows pause both the animation and its timer. A language select beside the
-wordmark sets the UI language, the same setting as Settings → Appearance,
-before setup starts.
+The lock screen, the unlock, setup and the start screen sit over the website's
+dawn light (`src/art/`): a planet's limb catching orange light, quantised to four
+inks by a 4×4 Bayer dither on a 3 pt grid, with the glass surfaces blurring it.
+It is dimmed behind text and appears nowhere else, never behind book data. The
+lock shows the night side; a refused unlock dims it for a moment. When the books
+open, or setup finishes, the sun breaks over the limb behind the wordmark for
+0.6 s and the app fades in. On the start screen the limb is the hero; in setup it
+sits low behind the wizard card's glass and rises a little with each step. Light
+mode prints it in muted orange. The light is drawn locally from no book data,
+stays out of the accessibility tree, and redraws only while it moves (at most
+30 frames a second); still frames, hidden windows and reduced motion draw
+nothing new, and under reduced motion the unlock is a short crossfade.
+
+Setup opens on one primary action, creating books, under the wordmark and the
+headline. A language select beside the highlights sets the UI language, the
+same setting as Settings → Appearance, before setup starts.
 
 The pixel wordmark appears throughout setup, the lock screen, and the sidebar.
 It arrives as falling cells on the welcome screen, decrypts when the lock
