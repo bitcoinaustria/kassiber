@@ -980,11 +980,27 @@ impl Daemon {
                 }
                 .to_owned()
             };
+            let scope = if kind_text == "ui.agent_access.unlock" {
+                self.book.as_mut().and_then(|book| {
+                    let context = book.context().ok()?;
+                    (!context.workspace_id.is_empty() && !context.profile_id.is_empty())
+                        .then_some((context.workspace_id, context.profile_id))
+                })
+            } else {
+                None
+            };
+            let preference_env = if kind_text == "ui.agent_access.unlock" {
+                agent_access::effective_preference_env()?
+            } else {
+                Vec::new()
+            };
             let desktop = agent_access::Desktop {
                 data_root: &self.data_root,
                 book_open: self.book.is_some(),
                 passphrase: self.unlocked_passphrase.as_ref().map(Secret::expose),
                 unlock_mode: &unlock_mode,
+                scope,
+                preference_env,
             };
             let payload = self
                 .agent_access
@@ -1428,6 +1444,21 @@ impl Daemon {
                         return Ok((Some(response), false));
                     }
                 }
+                if matches!(
+                    kind_text.as_str(),
+                    "ui.profiles.switch"
+                        | "ui.profiles.create"
+                        | "ui.profiles.reset_data"
+                        | "ui.workspace.create"
+                        | "ui.workspace.delete"
+                        | "ui.onboarding.complete"
+                ) {
+                    // Desktop agent sessions are bound to one book: confirm
+                    // revocation BEFORE changing book/workspace context so a
+                    // failed lock never leaves an agent authorized on the old
+                    // book after a switch succeeds.
+                    self.agent_access.end_lease(true)?;
+                }
                 let payload =
                     services::execute(self.book_mut()?.as_mut(), &kind_text, args.as_ref())?;
                 if kind_text == "ui.profiles.switch" {
@@ -1813,6 +1844,9 @@ impl Daemon {
     /// book, release ownership and forget the passphrase. Staged backup
     /// sessions survive, as in Python.
     fn close_project_for_switch(&mut self) -> Result<(), AppError> {
+        // Confirm revoking the old project's desktop agent lease before
+        // closing the book or switching projects.
+        self.agent_access.end_lease(true)?;
         self.reap_freshness(true)?;
         self.previews.stop();
         if let Some(mut book) = self.book.take() {
@@ -1822,9 +1856,6 @@ impl Daemon {
             }
         }
         self.release_owner()?;
-        // `_clear_unlocked_passphrase`: the agents' lease ends with the
-        // desktop's session.
-        let _ = self.agent_access.end_lease(false);
         self.unlocked_passphrase = None;
         Ok(())
     }
@@ -1832,6 +1863,10 @@ impl Daemon {
     /// `daemon.lock`: close the book, release ownership, forget the
     /// passphrase.
     fn lock(&mut self) -> Result<(), AppError> {
+        // Confirm broker revocation before claiming a locked desktop session;
+        // still close the local book and wipe the passphrase even if broker
+        // confirmation fails so the local desktop never stays unlocked.
+        let lease_result = self.agent_access.end_lease(true);
         self.reap_freshness(true)?;
         self.previews.stop();
         self.stop_watch_worker(true)?;
@@ -1843,13 +1878,10 @@ impl Daemon {
             }
         }
         self.release_owner()?;
-        // `_clear_unlocked_passphrase`: the agents' lease ends with the
-        // desktop's session.
-        let _ = self.agent_access.end_lease(false);
         self.unlocked_passphrase = None;
         self.backup_sessions.clear();
         self.document_sessions.clear();
-        Ok(())
+        lease_result
     }
 
     /// `daemon.unlock`.

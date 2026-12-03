@@ -1220,19 +1220,34 @@ cover the tool, and a call never starts a broker. Unattended books open per
 call with the remembered credential, like any CLI command in that mode. See
 [MCP](mcp.md).
 
-**Unlock for agents** in that Settings row lets the desktop hand the open
-book's passphrase to the operator broker: on the user's click, the desktop
-daemon sends the passphrase it already holds to the per-user broker over the
-broker's secret frame, as an agent session at the user's External agents
-grant. Unlike a terminal lease, it is not usable by every process of the same
-OS user. It admits only MCP tool calls within that grant,
-only from `kassiber mcp serve` processes the user allowed in the desktop
-(bound to the process id the OS reports, not to a name), and it ends after 15
-minutes without a call, with the desktop session, or after at most 8 hours.
-Only the desktop holds the control secret that allows an agent. The renderer
-never sees the passphrase or that secret. While the session exists, the
-desktop polls the local broker to show waiting agents and activity; without
-one, it contacts no broker.
+**Access to this book** (*Unlock for agents* on encrypted books, *Allow on this
+book* on plaintext and Demo books) lets the desktop open a scoped agent session
+in the per-user operator broker (`AF_UNIX` / Windows named pipe, never TCP or
+loopback HTTP): on the user's click, the desktop daemon sends the passphrase it
+already holds (for encrypted books) and a random control secret over the
+broker's secret frame, pinned to the active book and External agents grant (for
+plaintext and Demo books, no passphrase is sent and the broker verifies via OS
+peer PID that the caller holds the live exclusive desktop ownership lock for
+that open book and that the database is plaintext, failing closed on encrypted
+databases or non-owner callers). The session is bound to a live desktop-owner
+IPC watch connection and carries all three resolved preference-file paths plus
+any `KASSIBER_NO_EGRESS` restriction. Unlike a terminal lease, it is not usable
+by every process of the same OS user. It admits only MCP tool calls within that
+grant and pinned `(workspace, profile)` (for both `--desktop` and legacy pinned
+clients), only from `kassiber mcp serve` processes the user allowed in the
+desktop (bound to the process id the OS reports, not to a name), and it ends
+immediately—withholding outstanding agent results—after 15 minutes without a
+call, on book/project/Demo switch, encryption, lock, quit, crash/disconnect, or
+after at most 8 hours. `kassiber mcp serve --desktop` never opens SQLite
+directly, never starts a broker, serves `initialize` locally without contacting
+a broker or creating its runtime directory, and fails closed without an active
+unique desktop session. Only the desktop holds the control secret that allows
+an agent. The renderer never sees the passphrase or that secret. While the
+session exists, the desktop polls the local broker to show waiting agents and
+activity; without one, it contacts no broker. On plaintext books, stopping
+access or closing Kassiber stops MCP access, while encrypting the book is still
+required to protect the database file on disk from other local programs running
+as the same OS user.
 
 This raises the bar from "connect to a socket" to "go after the allowed
 process". It is not a boundary against code running as the same user that

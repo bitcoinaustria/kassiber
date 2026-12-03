@@ -372,6 +372,22 @@ pub fn run(
         // MCP clients may launch probe copies: these never migrate state,
         // resolve a project or route through a broker.
         if dotted == "mcp.serve" {
+            let desktop = namespace
+                .get("desktop")
+                .is_some_and(kassiber_envelope::truthy);
+            if desktop {
+                if let Err(error) =
+                    crate::mcp::require_desktop_unpinned(&globals.selection, &namespace)
+                {
+                    return fail(&mut stdout, &mut stderr, error);
+                }
+                let client_env = env.clone();
+                let tools = crate::mcp::DesktopBridgeTools::new(
+                    Arc::clone(&store),
+                    Box::new(move || operator_client(build, &client_env)),
+                );
+                return crate::mcp::serve(tools, build.version, stdin, stdout, env.claim_stdio);
+            }
             if let Err(error) = crate::mcp::require_complete_pin(&namespace) {
                 return fail(&mut stdout, &mut stderr, error);
             }

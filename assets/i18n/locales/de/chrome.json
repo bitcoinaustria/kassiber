@@ -819,7 +819,7 @@
     "resetDone": "Das Demo-Buch wurde zurückgesetzt.",
     "opened": "Du bist im Demo-Buch: Beispieldaten, getrennt von deinen eigenen Büchern. Zum Verlassen auf den Buchnamen klicken.",
     "tryEntry": "Demo-Buch ausprobieren",
-    "mcpHint": "In der Demo öffnet der Agent-Befehl nur das Demo-Buch und nutzt die eigenen Agent-Einstellungen der Demo."
+    "mcpHint": "Deine MCP-Einrichtung bleibt für die Demo gleich. Erlaube den Zugriff unten, solange du in der Demo bist; sie nutzt die eigenen Einstellungen der Demo und endet automatisch, wenn du die Demo verlässt oder Kassiber schließt."
   },
   "maintProgress": {
     "sourceOf": "Quelle {{index}} von {{total}}",

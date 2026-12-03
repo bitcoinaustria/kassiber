@@ -133,6 +133,7 @@ pub(crate) struct Fake {
     pub(crate) modes: Mutex<HashMap<String, String>>,
     pub(crate) mode_calls: Mutex<Vec<ModeCall>>,
     pub(crate) fixed_mode: Mutex<Option<String>>,
+    pub(crate) mode_error: AtomicBool,
     pub(crate) unclassified: AtomicBool,
     /// `bind_project_policy` calls: data root, database and expected project.
     pub(crate) bind_calls: Mutex<Vec<(String, String, Option<String>)>>,
@@ -155,6 +156,7 @@ impl Fake {
             modes: Mutex::new(HashMap::new()),
             mode_calls: Mutex::new(Vec::new()),
             fixed_mode: Mutex::new(None),
+            mode_error: AtomicBool::new(false),
             unclassified: AtomicBool::new(false),
             bind_calls: Mutex::new(Vec::new()),
         })
@@ -208,6 +210,15 @@ impl Backend for Fake {
         let opener = Arc::clone(&locked(&self.opener));
         opener(data_root, passphrase, expected)
     }
+    fn validate_desktop_mcp_call(
+        &self,
+        _tool: &str,
+        _arguments: &Value,
+        lease_capability: Capability,
+        _preference_env: &[(String, String)],
+    ) -> Result<String> {
+        Ok(lease_capability.as_str().to_owned())
+    }
     fn auth_backoff_path(&self, data_root: &str) -> Result<Option<PathBuf>> {
         Ok(Some(
             Path::new(data_root)
@@ -216,6 +227,12 @@ impl Backend for Fake {
         ))
     }
     fn effective_unlock_mode(&self, data_root: &str) -> Result<String> {
+        if self.mode_error.load(Ordering::SeqCst) {
+            return Err(Error::App(AppError::new(
+                "unlock_mode_unreadable",
+                "could not read unlock mode",
+            )));
+        }
         Ok(locked(&self.modes)
             .get(data_root)
             .cloned()
@@ -3599,6 +3616,8 @@ fn grant(service: &OperatorService, data_root: &str, idle_timeout: i64) -> Resul
             agent_scope: true,
             idle_timeout_seconds: Some(idle_timeout),
             agent_control: Some(&CONTROL),
+            workspace: Some("workspace-a"),
+            profile: Some("book-a"),
             ..UnlockRequest::default()
         },
     )
@@ -3842,6 +3861,8 @@ fn test_an_agent_lease_admits_tool_calls_its_grant_covers() {
                     agent_scope: true,
                     idle_timeout_seconds: Some(900),
                     agent_control: Some(&CONTROL),
+                    workspace: Some("workspace-a"),
+                    profile: Some("book-a"),
                     ..UnlockRequest::default()
                 },
             )
@@ -4271,4 +4292,737 @@ fn test_denying_an_agent_cancels_its_queued_reads_and_withholds_results() {
     let finished = service.operation_status(&running, true);
     assert!(kassiber_envelope::get(&finished, "stdout").is_none());
     assert_eq!(text(&finished, "output_withheld"), "agent_denied");
+}
+
+#[test]
+fn test_agent_lease_refuses_legacy_pinned_submit_outside_leased_workspace_or_profile() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = Fake::new();
+    let service = Closing(service_with(&fake, ok_runner()));
+    let data_root = root(&tmp);
+    service
+        .unlock(
+            &data_root,
+            b"passphrase",
+            UnlockRequest {
+                duration_seconds: Some(3600),
+                capability: Capability::Read,
+                authentication_method: "password",
+                only_if_locked: true,
+                agent_scope: true,
+                agent_control: Some(&CONTROL),
+                idle_timeout_seconds: Some(900),
+                workspace: Some("workspace-a"),
+                profile: Some("book-a"),
+                ..UnlockRequest::default()
+            },
+        )
+        .unwrap();
+    let session = service
+        .open_agent_session(&data_root, Some(AGENT_PID), Some("legacy".into()))
+        .unwrap();
+    decide(&service, &data_root, &session.id, true).unwrap();
+
+    // Matching workspace + profile succeeds.
+    service
+        .submit(
+            &data_root,
+            &argv(&[
+                "--data-root",
+                &data_root,
+                "--machine",
+                "mcp",
+                "call",
+                "--tool",
+                "status",
+                "--workspace",
+                "workspace-a",
+                "--profile",
+                "book-a",
+            ]),
+            SubmitRequest {
+                peer_pid: Some(AGENT_PID),
+                agent_session_token: Some(session.token.clone()),
+                ..SubmitRequest::default()
+            },
+        )
+        .unwrap();
+
+    // Another profile or workspace fails closed with agent_session_scope;
+    // omitting scope fails closed with operator_scope_required.
+    for (bad, expected_code) in [
+        (
+            argv(&[
+                "--data-root",
+                &data_root,
+                "--machine",
+                "mcp",
+                "call",
+                "--tool",
+                "status",
+                "--workspace",
+                "workspace-a",
+                "--profile",
+                "book-b",
+            ]),
+            "agent_session_scope",
+        ),
+        (
+            argv(&[
+                "--data-root",
+                &data_root,
+                "--machine",
+                "mcp",
+                "call",
+                "--tool",
+                "status",
+                "--workspace",
+                "workspace-b",
+                "--profile",
+                "book-a",
+            ]),
+            "agent_session_scope",
+        ),
+        (
+            argv(&[
+                "--data-root",
+                &data_root,
+                "--machine",
+                "mcp",
+                "call",
+                "--tool",
+                "status",
+            ]),
+            "operator_scope_required",
+        ),
+    ] {
+        assert_eq!(
+            code(service.submit(
+                &data_root,
+                &bad,
+                SubmitRequest {
+                    peer_pid: Some(AGENT_PID),
+                    agent_session_token: Some(session.token.clone()),
+                    ..SubmitRequest::default()
+                },
+            )),
+            expected_code,
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
+fn test_paired_desktop_mcp_call_fails_closed_when_second_desktop_lease_opens() {
+    let book_a = tempfile::tempdir().unwrap();
+    let book_b = tempfile::tempdir().unwrap();
+    let fake = Fake::new();
+    let service = Closing(service_with(&fake, ok_runner()));
+    let root_a = root(&book_a);
+    let root_b = root(&book_b);
+
+    service
+        .unlock(
+            &root_a,
+            b"passphrase",
+            UnlockRequest {
+                duration_seconds: Some(3600),
+                capability: Capability::Read,
+                authentication_method: "password",
+                only_if_locked: true,
+                agent_scope: true,
+                agent_control: Some(&CONTROL),
+                idle_timeout_seconds: Some(900),
+                workspace: Some("ws-a"),
+                profile: Some("prof-a"),
+                peer_pid: Some(1234),
+                desktop_watched: true,
+                ..UnlockRequest::default()
+            },
+        )
+        .unwrap();
+
+    let session = service
+        .open_desktop_agent_session(Some(AGENT_PID), Some("codex".into()))
+        .unwrap();
+    decide(&service, &root_a, &session.id, true).unwrap();
+
+    // Works while unique.
+    let empty_args = Value::Dict(Vec::new());
+    let op1 = format!("{}.client.{}", service.generation(), "11".repeat(16));
+    let ok_call = service
+        .submit_desktop_mcp_call(DesktopMcpCallRequest {
+            operation_id: op1,
+            tool: "status",
+            arguments: &empty_args,
+            client_name: Some("codex"),
+            no_egress: false,
+            peer_pid: Some(AGENT_PID),
+            agent_session_token: &session.token,
+        })
+        .unwrap();
+    assert_eq!(
+        text(&wait_terminal(&service, &id(&ok_call)), "state"),
+        "completed"
+    );
+
+    // Opening a second desktop agent lease immediately makes the ALREADY-PAIRED
+    // bridge fail closed with desktop_session_ambiguous.
+    service
+        .unlock(
+            &root_b,
+            b"passphrase",
+            UnlockRequest {
+                duration_seconds: Some(3600),
+                capability: Capability::Read,
+                authentication_method: "password",
+                only_if_locked: true,
+                agent_scope: true,
+                agent_control: Some(&CONTROL),
+                idle_timeout_seconds: Some(900),
+                workspace: Some("ws-b"),
+                profile: Some("prof-b"),
+                peer_pid: Some(1234),
+                desktop_watched: true,
+                ..UnlockRequest::default()
+            },
+        )
+        .unwrap();
+
+    let op2 = format!("{}.client.{}", service.generation(), "22".repeat(16));
+    assert_eq!(
+        reason(service.submit_desktop_mcp_call(DesktopMcpCallRequest {
+            operation_id: op2,
+            tool: "status",
+            arguments: &empty_args,
+            client_name: Some("codex"),
+            no_egress: false,
+            peer_pid: Some(AGENT_PID),
+            agent_session_token: &session.token,
+        })),
+        (
+            "interaction_required".into(),
+            "desktop_session_ambiguous".into()
+        )
+    );
+
+    // Locking book_b leaves only book_a; a mismatched DesktopMcpGuard epoch is
+    // rejected atomically inside submit().
+    service.lock(&root_b, None, false).unwrap();
+    assert_eq!(
+        reason(service.submit(
+            &root_a,
+            &argv(&[
+                "--data-root",
+                &root_a,
+                "--machine",
+                "mcp",
+                "call",
+                "--tool",
+                "status",
+                "--workspace",
+                "ws-a",
+                "--profile",
+                "prof-a",
+            ]),
+            SubmitRequest {
+                peer_pid: Some(AGENT_PID),
+                agent_session_token: Some(session.token.clone()),
+                desktop_mcp_guard: Some(DesktopMcpGuard {
+                    expected_lease_epoch: "stale-epoch".into(),
+                }),
+                ..SubmitRequest::default()
+            },
+        )),
+        (
+            "interaction_required".into(),
+            "agent_session_required".into()
+        )
+    );
+}
+
+#[test]
+fn test_revoking_agent_lease_withholds_completed_and_in_flight_outputs() {
+    struct Gate {
+        block_second: AtomicBool,
+        started: Event,
+        release: Event,
+    }
+    impl Runner for Gate {
+        fn run(&self, _: &Dispatch, _: &[u8]) -> Result<OperationResult> {
+            if self.block_second.swap(true, Ordering::SeqCst) {
+                self.started.set();
+                self.release.wait(Duration::from_secs(10));
+            }
+            Ok(OperationResult::new(0, "{\"secret\": \"balances\"}", ""))
+        }
+    }
+    let gate = Arc::new(Gate {
+        block_second: AtomicBool::new(false),
+        started: Event::default(),
+        release: Event::default(),
+    });
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = Fake::new();
+    let service = Closing(service_with(&fake, gate.clone()));
+    let data_root = root(&tmp);
+    grant(&service, &data_root, 900).unwrap();
+    let session = service
+        .open_agent_session(&data_root, Some(AGENT_PID), Some("a".into()))
+        .unwrap();
+    decide(&service, &data_root, &session.id, true).unwrap();
+
+    // Op 1 completes while lease is active and is readable before revocation.
+    let op1 =
+        id(&agent_submit(&service, &data_root, Some(AGENT_PID), Some(&session.token)).unwrap());
+    let done1 = wait_terminal(&service, &op1);
+    assert!(text(&done1, "stdout").contains("balances"));
+
+    // Op 2 is in-flight when the desktop revokes the lease.
+    let op2 =
+        id(&agent_submit(&service, &data_root, Some(AGENT_PID), Some(&session.token)).unwrap());
+    assert!(gate.started.wait(Duration::from_secs(5)));
+
+    service.lock(&data_root, None, false).unwrap();
+
+    // Op 1's retained output is immediately withheld.
+    let after1 = service.operation_status(&op1, true);
+    assert!(kassiber_envelope::get(&after1, "stdout").is_none());
+    assert_eq!(text(&after1, "output_withheld"), "agent_session_ended");
+
+    // Op 2 finishes AFTER revocation; its output is withheld too.
+    gate.release.set();
+    let after2 = wait_terminal(&service, &op2);
+    assert!(kassiber_envelope::get(&after2, "stdout").is_none());
+    assert_eq!(text(&after2, "output_withheld"), "agent_session_ended");
+}
+
+#[test]
+fn test_unattended_encrypted_agent_unlock_preserves_unattended_mode_and_fails_closed_on_read_error()
+{
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = Fake::new();
+    let data_root = root(&tmp);
+    let canonical_root = parent_text(&fake.canonical_project(&data_root).unwrap());
+    locked(&fake.modes).insert(canonical_root.clone(), "unattended".into());
+    let service = Closing(service_with(&fake, ok_runner()));
+
+    let unlocked = service
+        .unlock(
+            &data_root,
+            b"passphrase",
+            UnlockRequest {
+                duration_seconds: Some(3600),
+                capability: Capability::Read,
+                authentication_method: "password",
+                only_if_locked: true,
+                agent_scope: true,
+                agent_control: Some(&CONTROL),
+                idle_timeout_seconds: Some(900),
+                preserve_unlock_mode: false,
+                workspace: Some("ws-a"),
+                profile: Some("prof-a"),
+                peer_pid: Some(1234),
+                desktop_watched: true,
+                ..UnlockRequest::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(text(&unlocked, "previous_mode"), "unattended");
+    assert!(
+        locked(&fake.mode_calls).is_empty(),
+        "unattended mode must never be overwritten to brokered"
+    );
+    assert_eq!(
+        locked(&fake.modes).get(&canonical_root).map(String::as_str),
+        Some("unattended")
+    );
+
+    // Watched disconnect must also leave unattended untouched.
+    let lease_id = text(&unlocked, "lease_id");
+    service.lock_watched_desktop_lease(&data_root, &lease_id);
+    assert!(locked(&fake.mode_calls).is_empty());
+    assert_eq!(
+        locked(&fake.modes).get(&canonical_root).map(String::as_str),
+        Some("unattended")
+    );
+
+    // Failing to read effective_unlock_mode must fail closed instead of defaulting to manual.
+    fake.mode_error.store(true, Ordering::SeqCst);
+    let err = service
+        .unlock(
+            &data_root,
+            b"passphrase",
+            UnlockRequest {
+                duration_seconds: Some(3600),
+                capability: Capability::Read,
+                authentication_method: "password",
+                only_if_locked: true,
+                agent_scope: true,
+                agent_control: Some(&CONTROL),
+                idle_timeout_seconds: Some(900),
+                preserve_unlock_mode: false,
+                ..UnlockRequest::default()
+            },
+        )
+        .unwrap_err();
+    assert_eq!(err.code(), Some("unlock_mode_unreadable"));
+    assert!(service.state().leases.is_empty());
+}
+
+#[test]
+fn test_desktop_agent_lease_propagates_no_egress_and_preferences_to_workers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = Fake::new();
+    let seen_no_egress = Arc::new(AtomicBool::new(false));
+    let seen_prefs = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+    let flag = Arc::clone(&seen_no_egress);
+    let prefs_slot = Arc::clone(&seen_prefs);
+    let runner = Arc::new(move |dispatch: &Dispatch, _: &[u8]| {
+        flag.store(dispatch.no_egress, Ordering::SeqCst);
+        *locked(&prefs_slot) = dispatch.preference_env.clone();
+        Ok(OperationResult::new(0, "{\"ok\": true}\n", ""))
+    });
+    let service = Closing(service_with(&fake, runner));
+    let data_root = root(&tmp);
+    let pref_env = vec![(
+        "KASSIBER_AGENT_ACCESS_FILE".to_owned(),
+        "/real/agent-access.json".to_owned(),
+    )];
+    service
+        .unlock(
+            &data_root,
+            b"passphrase",
+            UnlockRequest {
+                duration_seconds: Some(3600),
+                capability: Capability::Read,
+                authentication_method: "password",
+                only_if_locked: true,
+                agent_scope: true,
+                agent_control: Some(&CONTROL),
+                idle_timeout_seconds: Some(900),
+                workspace: Some("ws-a"),
+                profile: Some("prof-a"),
+                preference_env: pref_env.clone(),
+                peer_pid: Some(1234),
+                no_egress: true,
+                desktop_watched: true,
+                ..UnlockRequest::default()
+            },
+        )
+        .unwrap();
+    let session = service
+        .open_desktop_agent_session(Some(AGENT_PID), Some("codex".into()))
+        .unwrap();
+    decide(&service, &data_root, &session.id, true).unwrap();
+
+    // Even when the MCP bridge caller sends no_egress=false, the leased no_egress=true wins.
+    let empty_args = Value::Dict(Vec::new());
+    let op_egress = format!("{}.client.{}", service.generation(), "33".repeat(16));
+    let accepted = service
+        .submit_desktop_mcp_call(DesktopMcpCallRequest {
+            operation_id: op_egress,
+            tool: "status",
+            arguments: &empty_args,
+            client_name: Some("codex"),
+            no_egress: false,
+            peer_pid: Some(AGENT_PID),
+            agent_session_token: &session.token,
+        })
+        .unwrap();
+    assert_eq!(
+        text(&wait_terminal(&service, &id(&accepted)), "state"),
+        "completed"
+    );
+    assert!(seen_no_egress.load(Ordering::SeqCst));
+    assert_eq!(*locked(&seen_prefs), pref_env);
+}
+
+#[test]
+fn test_incomplete_agent_lease_scope_never_acts_as_wildcard() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = Fake::new();
+    let service = Closing(service_with(&fake, ok_runner()));
+    let data_root = root(&tmp);
+
+    // Watched desktop unlock with missing scope fails closed BEFORE changing mode.
+    let refused_unlock = service.unlock(
+        &data_root,
+        b"passphrase",
+        UnlockRequest {
+            duration_seconds: Some(3600),
+            capability: Capability::Read,
+            only_if_locked: true,
+            agent_scope: true,
+            idle_timeout_seconds: Some(900),
+            agent_control: Some(&CONTROL),
+            peer_pid: Some(1234),
+            desktop_watched: true,
+            ..UnlockRequest::default()
+        },
+    );
+    assert_eq!(code(refused_unlock), "operator_scope_required");
+    assert!(locked(&fake.mode_calls).is_empty());
+
+    // Even an unwatched agent lease with missing scope is refused at submit
+    // rather than treating None as a wildcard for any book.
+    service
+        .unlock(
+            &data_root,
+            b"passphrase",
+            UnlockRequest {
+                duration_seconds: Some(3600),
+                capability: Capability::Read,
+                only_if_locked: true,
+                agent_scope: true,
+                idle_timeout_seconds: Some(900),
+                agent_control: Some(&CONTROL),
+                ..UnlockRequest::default()
+            },
+        )
+        .unwrap();
+    let session = service
+        .open_agent_session(&data_root, Some(AGENT_PID), Some("legacy".into()))
+        .unwrap();
+    decide(&service, &data_root, &session.id, true).unwrap();
+    assert_eq!(
+        code(agent_submit(
+            &service,
+            &data_root,
+            Some(AGENT_PID),
+            Some(&session.token)
+        )),
+        "agent_session_scope"
+    );
+}
+
+#[test]
+fn test_watched_desktop_disconnect_never_revokes_replacement_terminal_lease() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = Fake::new();
+    let service = Closing(service_with(&fake, ok_runner()));
+    let data_root = root(&tmp);
+
+    let desktop = service
+        .unlock(
+            &data_root,
+            b"passphrase",
+            UnlockRequest {
+                duration_seconds: Some(3600),
+                capability: Capability::Read,
+                only_if_locked: true,
+                agent_scope: true,
+                idle_timeout_seconds: Some(900),
+                agent_control: Some(&CONTROL),
+                workspace: Some("ws-a"),
+                profile: Some("prof-a"),
+                peer_pid: Some(1234),
+                desktop_watched: true,
+                ..UnlockRequest::default()
+            },
+        )
+        .unwrap();
+    let desktop_lease_id = text(&desktop, "lease_id");
+
+    // Replace with a terminal unlock (no only_if_locked).
+    let terminal = service
+        .unlock(
+            &data_root,
+            b"passphrase",
+            UnlockRequest {
+                duration_seconds: Some(3600),
+                capability: Capability::Operator,
+                ..UnlockRequest::default()
+            },
+        )
+        .unwrap();
+    let terminal_lease_id = text(&terminal, "lease_id");
+    assert_ne!(desktop_lease_id, terminal_lease_id);
+
+    // Disconnecting the desktop watch must NOT revoke the replacement terminal lease
+    // (neither with the desktop lease id nor even if invoked with the terminal id).
+    service.lock_watched_desktop_lease(&data_root, &desktop_lease_id);
+    service.lock_watched_desktop_lease(&data_root, &terminal_lease_id);
+    let current = service.status(Some(&data_root)).unwrap();
+    assert_eq!(text(&current, "lease"), "unlocked");
+    assert_eq!(text(&current, "lease_id"), terminal_lease_id);
+}
+
+#[test]
+fn test_terminal_unlock_replacing_agent_lease_withholds_completed_agent_output() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = Fake::new();
+    let runner = Arc::new(|_: &Dispatch, _: &[u8]| {
+        Ok(OperationResult::new(0, "{\"secret\": \"balances\"}", ""))
+    });
+    let service = Closing(service_with(&fake, runner));
+    let data_root = root(&tmp);
+    grant(&service, &data_root, 900).unwrap();
+    let session = service
+        .open_agent_session(&data_root, Some(AGENT_PID), Some("a".into()))
+        .unwrap();
+    decide(&service, &data_root, &session.id, true).unwrap();
+
+    let op1 =
+        id(&agent_submit(&service, &data_root, Some(AGENT_PID), Some(&session.token)).unwrap());
+    let before = wait_terminal(&service, &op1);
+    assert!(text(&before, "stdout").contains("balances"));
+
+    // Replacing the agent lease directly with a terminal unlock must immediately
+    // withhold completed outputs from the replaced agent epoch (both status & cancel).
+    unlock(&service, &data_root).unwrap();
+    let after_status = service.operation_status(&op1, true);
+    assert!(kassiber_envelope::get(&after_status, "stdout").is_none());
+    assert_eq!(
+        text(&after_status, "output_withheld"),
+        "agent_session_ended"
+    );
+    let after_cancel = service.cancel(&op1);
+    assert!(kassiber_envelope::get(&after_cancel, "stdout").is_none());
+    assert_eq!(
+        text(&after_cancel, "output_withheld"),
+        "agent_session_ended"
+    );
+}
+
+#[test]
+fn test_unwatched_agent_grant_is_excluded_from_desktop_discovery_and_never_causes_ambiguity() {
+    let book_a = tempfile::tempdir().unwrap();
+    let book_b = tempfile::tempdir().unwrap();
+    let fake = Fake::new();
+    let service = Closing(service_with(&fake, ok_runner()));
+    let root_a = root(&book_a);
+    let root_b = root(&book_b);
+
+    // Unwatched agent_scope grant on Book A.
+    service
+        .unlock(
+            &root_a,
+            b"passphrase",
+            UnlockRequest {
+                duration_seconds: Some(3600),
+                capability: Capability::Read,
+                only_if_locked: true,
+                agent_scope: true,
+                idle_timeout_seconds: Some(900),
+                agent_control: Some(&CONTROL),
+                workspace: Some("ws-a"),
+                profile: Some("prof-a"),
+                desktop_watched: false,
+                ..UnlockRequest::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        kassiber_envelope::get(&service.desktop_agent_descriptor().unwrap(), "active"),
+        Some(&Value::Bool(false))
+    );
+    assert_eq!(
+        reason(
+            service
+                .open_desktop_agent_session(Some(AGENT_PID), Some("codex".into()))
+                .map(|_| Value::Null)
+        ),
+        (
+            "interaction_required".into(),
+            "desktop_session_required".into()
+        )
+    );
+
+    // Watched desktop grant on Book B is uniquely discovered without ambiguity!
+    service
+        .unlock(
+            &root_b,
+            b"passphrase",
+            UnlockRequest {
+                duration_seconds: Some(3600),
+                capability: Capability::Read,
+                only_if_locked: true,
+                agent_scope: true,
+                idle_timeout_seconds: Some(900),
+                agent_control: Some(&CONTROL),
+                workspace: Some("ws-b"),
+                profile: Some("prof-b"),
+                peer_pid: Some(1234),
+                desktop_watched: true,
+                ..UnlockRequest::default()
+            },
+        )
+        .unwrap();
+    let session = service
+        .open_desktop_agent_session(Some(AGENT_PID), Some("codex".into()))
+        .unwrap();
+    decide(&service, &root_b, &session.id, true).unwrap();
+    let empty_args = Value::Dict(Vec::new());
+    let op = format!("{}.client.{}", service.generation(), "44".repeat(16));
+    let accepted = service
+        .submit_desktop_mcp_call(DesktopMcpCallRequest {
+            operation_id: op,
+            tool: "status",
+            arguments: &empty_args,
+            client_name: Some("codex"),
+            no_egress: false,
+            peer_pid: Some(AGENT_PID),
+            agent_session_token: &session.token,
+        })
+        .unwrap();
+    assert_eq!(
+        text(&wait_terminal(&service, &id(&accepted)), "state"),
+        "completed"
+    );
+}
+
+#[test]
+fn test_expired_watched_desktop_lease_restores_manual_mode() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fake = Fake::new();
+    let data_root = root(&tmp);
+    let canonical_root = parent_text(&fake.canonical_project(&data_root).unwrap());
+    locked(&fake.modes).insert(canonical_root.clone(), "manual".into());
+    let service = Closing(service_with(&fake, ok_runner()));
+
+    let unlocked = service
+        .unlock(
+            &data_root,
+            b"passphrase",
+            UnlockRequest {
+                duration_seconds: Some(3600),
+                capability: Capability::Read,
+                only_if_locked: true,
+                agent_scope: true,
+                idle_timeout_seconds: Some(60),
+                agent_control: Some(&CONTROL),
+                workspace: Some("ws-a"),
+                profile: Some("prof-a"),
+                peer_pid: Some(1234),
+                desktop_watched: true,
+                ..UnlockRequest::default()
+            },
+        )
+        .unwrap();
+    let lease_id = text(&unlocked, "lease_id");
+    assert_eq!(
+        locked(&fake.modes).get(&canonical_root).map(String::as_str),
+        Some("brokered")
+    );
+
+    // Expire the watched lease before the watch disconnects.
+    with_lease(&service, &fake, &data_root, |lease| {
+        lease.last_used = Instant::now() - Duration::from_secs(61);
+    });
+    assert_eq!(
+        text(&service.status(Some(&data_root)).unwrap(), "lease"),
+        "locked"
+    );
+    // Expiry itself restores manual mode via pending_manual_restores!
+    assert_eq!(
+        locked(&fake.modes).get(&canonical_root).map(String::as_str),
+        Some("manual")
+    );
+    // Subsequent watch disconnect is a safe no-op.
+    service.lock_watched_desktop_lease(&data_root, &lease_id);
+    assert_eq!(
+        locked(&fake.modes).get(&canonical_root).map(String::as_str),
+        Some("manual")
+    );
 }

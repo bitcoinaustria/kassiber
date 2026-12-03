@@ -105,11 +105,23 @@ impl BookStore for Store {
 }
 
 /// A broker endpoint that answers from scripts and records requests.
-#[derive(Default)]
 struct Endpoint {
     /// One entry per connection: its replies, or a refused connect.
     connections: Mutex<VecDeque<Option<Vec<Value>>>>,
     sent: Arc<Mutex<Vec<Value>>>,
+    endpoint_present: std::sync::atomic::AtomicBool,
+    connect_calls: AtomicUsize,
+}
+
+impl Default for Endpoint {
+    fn default() -> Self {
+        Endpoint {
+            connections: Mutex::default(),
+            sent: Arc::default(),
+            endpoint_present: std::sync::atomic::AtomicBool::new(true),
+            connect_calls: AtomicUsize::new(0),
+        }
+    }
 }
 
 struct Replies {
@@ -145,11 +157,15 @@ struct Shared(Arc<Endpoint>);
 const BUILD: &str = r#"{"version": "1", "origin": "this"}"#;
 
 impl Host for Shared {
+    fn endpoint_exists(&self) -> bool {
+        self.0.endpoint_present.load(Ordering::SeqCst)
+    }
     fn connect(
         &self,
         _: Duration,
         _: Option<Duration>,
     ) -> kassiber_operator::Result<Box<dyn FrameChannel>> {
+        self.0.connect_calls.fetch_add(1, Ordering::SeqCst);
         match self.0.connections.lock().unwrap().pop_front() {
             Some(Some(replies)) => Ok(Box::new(Replies {
                 replies: replies.into(),
@@ -255,6 +271,8 @@ fn endpoint(connections: Vec<Option<Vec<Value>>>) -> Arc<Endpoint> {
     Arc::new(Endpoint {
         connections: Mutex::new(connections.into()),
         sent: Arc::default(),
+        endpoint_present: std::sync::atomic::AtomicBool::new(true),
+        connect_calls: AtomicUsize::new(0),
     })
 }
 
@@ -1079,4 +1097,220 @@ fn absolute_paths_follow_posixpath() {
     assert_eq!(absolute("/.."), "/");
     let cwd = std::env::current_dir().unwrap();
     assert_eq!(absolute("x/../y"), format!("{}/y", cwd.display()));
+}
+
+#[test]
+fn desktop_flag_refuses_pinning_options() {
+    let parse_ns = |argv: &[&str]| {
+        let items: Vec<String> = argv.iter().map(|s| (*s).to_owned()).collect();
+        crate::argparse::parse_args(
+            &items,
+            crate::argparse::Context {
+                width: 78,
+                version: "",
+            },
+        )
+        .unwrap()
+    };
+    let clean = parse_ns(&["mcp", "serve", "--desktop"]);
+    assert!(require_desktop_unpinned(&Selection::default(), &clean).is_ok());
+
+    let with_root = Selection {
+        data_root: Some("/book".into()),
+        ..Selection::default()
+    };
+    assert_eq!(
+        require_desktop_unpinned(&with_root, &clean)
+            .unwrap_err()
+            .code,
+        "validation"
+    );
+
+    let with_project = Selection {
+        project: Some("proj".into()),
+        ..Selection::default()
+    };
+    assert_eq!(
+        require_desktop_unpinned(&with_project, &clean)
+            .unwrap_err()
+            .code,
+        "validation"
+    );
+
+    let with_scope = parse_ns(&[
+        "mcp",
+        "serve",
+        "--desktop",
+        "--workspace",
+        "ws",
+        "--profile",
+        "prof",
+    ]);
+    assert_eq!(
+        require_desktop_unpinned(&Selection::default(), &with_scope)
+            .unwrap_err()
+            .code,
+        "validation"
+    );
+}
+
+#[test]
+fn desktop_bridge_returns_desktop_session_required_when_broker_stopped_and_never_touches_store() {
+    let store = Arc::new(Store::new(UnlockMode::Manual));
+    let endpoint = Arc::new(Endpoint::default());
+    // Refused connect for descriptor + refused connect for open_desktop_agent_session.
+    endpoint.connections.lock().unwrap().push_back(None);
+    endpoint.connections.lock().unwrap().push_back(None);
+    let host_endpoint = Arc::clone(&endpoint);
+    let bridge = DesktopBridgeTools::new(
+        Arc::clone(&store) as Arc<dyn BookStore>,
+        Box::new(move || BrokerClient::new(Shared(Arc::clone(&host_endpoint)))),
+    );
+    // Descriptor falls back to local definitions without ever opening or resolving a book.
+    assert!(!bridge.tool_definitions().is_empty());
+    let outcome = bridge
+        .call_tool(
+            &PyStr::from("status"),
+            &parse("{}"),
+            &Cancelled::default(),
+            None,
+        )
+        .unwrap();
+    assert!(outcome.is_error);
+    let error = get(&outcome.structured, "error").unwrap();
+    assert_eq!(get(error, "code"), Some(&s("interaction_required")));
+    assert_eq!(
+        get(get(error, "details").unwrap(), "reason"),
+        Some(&s("desktop_session_required"))
+    );
+    assert_eq!(store.resolved.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn desktop_bridge_forwards_across_builds_discovers_broker_tools_and_redacts_result() {
+    let store = Arc::new(Store::new(UnlockMode::Manual));
+    let endpoint = Arc::new(Endpoint::default());
+    let mut conns = endpoint.connections.lock().unwrap();
+    // 1. desktop_agent_descriptor advertises a hypothetical future tool from a newer broker build.
+    conns.push_back(Some(vec![parse(
+        r#"{"ok": true, "data": {"active": true, "instructions": "newer broker instructions", "tools": [{"name": "future_tool_v2", "description": "added after upgrade", "inputSchema": {"type": "object"}}]}}"#,
+    )]));
+    // 2. agent_session_open {desktop: true}
+    conns.push_back(Some(vec![parse(
+        r#"{"ok": true, "data": {"session_id": "s1", "state": "allowed", "token": "tok-desktop"}}"#,
+    )]));
+    // 3. ping for generation (DIFFERENT build identity than bridge!)
+    conns.push_back(Some(vec![parse(
+        r#"{"ok": true, "data": {"generation": "g1", "build": {"version": "new-build"}}}"#,
+    )]));
+    // 4. desktop_mcp_call accepted with completed output containing a secret key to verify client-side redaction.
+    conns.push_back(Some(vec![parse(
+        r#"{"ok": true, "data": {"operation_id": "g1.client.00", "state": "completed", "build": {"version": "new-build"}, "stdout": "{\"kind\": \"mcp.call\", \"data\": {\"kind\": \"future\", \"password\": \"top-secret\", \"ok\": true}}\n", "stderr": ""}}"#,
+    )]));
+    drop(conns);
+
+    let host_endpoint = Arc::clone(&endpoint);
+    let bridge = DesktopBridgeTools::new(
+        Arc::clone(&store) as Arc<dyn BookStore>,
+        Box::new(move || BrokerClient::new(Shared(Arc::clone(&host_endpoint)))),
+    );
+
+    // MCP `initialize` (`instructions()`) must stay strictly local with zero
+    // broker contact even when a broker endpoint exists on disk.
+    assert_eq!(
+        bridge.instructions(),
+        instructions_for(recorded(store.as_ref()).grant)
+    );
+    assert_eq!(endpoint.connect_calls.load(Ordering::SeqCst), 0);
+
+    assert!(bridge.has_tool(&PyStr::from("future_tool_v2")));
+    let outcome = bridge
+        .call_tool(
+            &PyStr::from("future_tool_v2"),
+            &parse(r#"{"limit": 1}"#),
+            &Cancelled::default(),
+            Some(&s("codex")),
+        )
+        .unwrap();
+    assert!(!outcome.is_error, "{:?}", outcome.structured);
+    assert_eq!(get(&outcome.structured, "ok"), Some(&Value::Bool(true)));
+    // Client-side boundary redaction must still scrub sensitive keys.
+    assert_eq!(get(&outcome.structured, "password"), Some(&s("<redacted>")));
+    assert_eq!(store.resolved.load(Ordering::SeqCst), 0);
+
+    let sent = endpoint.sent.lock().unwrap();
+    assert_eq!(
+        get(&sent[0], "action"),
+        Some(&s("desktop_agent_descriptor"))
+    );
+    assert_eq!(get(&sent[1], "action"), Some(&s("agent_session_open")));
+    assert_eq!(get(&sent[1], "desktop"), Some(&Value::Bool(true)));
+    assert_eq!(get(&sent[3], "action"), Some(&s("desktop_mcp_call")));
+    assert_eq!(get(&sent[3], "tool"), Some(&s("future_tool_v2")));
+    assert_eq!(
+        get(&sent[3], "agent_session_token"),
+        Some(&s("tok-desktop"))
+    );
+    assert_eq!(get(&sent[3], "client_name"), Some(&s("codex")));
+}
+
+#[test]
+fn desktop_bridge_handshake_and_tool_list_never_connect_when_no_broker_endpoint_exists() {
+    let store = Arc::new(Store::new(UnlockMode::Manual));
+    let endpoint = Arc::new(Endpoint::default());
+    endpoint.endpoint_present.store(false, Ordering::SeqCst);
+    let host_endpoint = Arc::clone(&endpoint);
+    let bridge = DesktopBridgeTools::new(
+        Arc::clone(&store) as Arc<dyn BookStore>,
+        Box::new(move || BrokerClient::new(Shared(Arc::clone(&host_endpoint)))),
+    );
+    assert_eq!(
+        bridge.instructions(),
+        instructions_for(recorded(store.as_ref()).grant)
+    );
+    assert!(!bridge.tool_definitions().is_empty());
+    assert_eq!(endpoint.connect_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(store.resolved.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn desktop_bridge_propagates_output_withheld_agent_session_ended_and_clears_session() {
+    let store = Arc::new(Store::new(UnlockMode::Manual));
+    let endpoint = Arc::new(Endpoint::default());
+    {
+        let mut conns = endpoint.connections.lock().unwrap();
+        // 1. agent_session_open {desktop: true}
+        conns.push_back(Some(vec![parse(
+            r#"{"ok": true, "data": {"session_id": "s1", "state": "allowed", "token": "tok-desktop"}}"#,
+        )]));
+        // 2. ping for generation
+        conns.push_back(Some(vec![parse(
+            r#"{"ok": true, "data": {"generation": "g1", "build": {"version": "new-build"}}}"#,
+        )]));
+        // 3. desktop_mcp_call completes but with output_withheld=agent_session_ended
+        conns.push_back(Some(vec![parse(
+            r#"{"ok": true, "data": {"operation_id": "g1.client.00", "state": "completed", "output_available": false, "output_withheld": "agent_session_ended"}}"#,
+        )]));
+    }
+    let host_endpoint = Arc::clone(&endpoint);
+    let bridge = DesktopBridgeTools::new(
+        Arc::clone(&store) as Arc<dyn BookStore>,
+        Box::new(move || BrokerClient::new(Shared(Arc::clone(&host_endpoint)))),
+    );
+    let outcome = bridge
+        .call_tool(
+            &PyStr::from("status"),
+            &parse("{}"),
+            &Cancelled::default(),
+            Some(&s("codex")),
+        )
+        .unwrap();
+    assert!(outcome.is_error);
+    let error = get(&outcome.structured, "error").unwrap();
+    assert_eq!(get(error, "code"), Some(&s("interaction_required")));
+    assert_eq!(
+        get(get(error, "details").unwrap(), "reason"),
+        Some(&s("agent_session_ended"))
+    );
+    assert!(bridge.session.lock().unwrap().is_none());
 }

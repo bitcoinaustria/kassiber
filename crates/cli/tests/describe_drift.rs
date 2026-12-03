@@ -122,6 +122,23 @@ fn python_catalog() -> Value {
             };
             arguments.push(kassiber_pytext::loads(r#"{"name":"disposal_order","flags":["--disposal-order"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Which holdings to dispose of first when the country allows an election"}"#).unwrap());
         }
+        if matches!(get(command, "kind"), Some(Value::Str(kind)) if kind.as_str() == Some("mcp.serve"))
+        {
+            let Value::List(arguments) = field(command, "arguments") else {
+                panic!("arguments")
+            };
+            arguments.push(
+                kassiber_pytext::loads(&format!(
+                    r#"{{"name":"desktop","flags":["--desktop"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":{}}}"#,
+                    dumps(
+                        &Value::Str(kassiber_cli::spec::MCP_SERVE_DESKTOP_HELP.into()),
+                        &Options::new()
+                    )
+                    .unwrap()
+                ))
+                .unwrap(),
+            );
+        }
     }
     // The Rust-only backend kinds are extra, sorted `--kind` choices.
     for command in commands.iter_mut() {
