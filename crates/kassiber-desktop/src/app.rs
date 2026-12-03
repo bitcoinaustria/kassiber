@@ -316,6 +316,9 @@ pub struct App {
     meta: HashMap<String, Meta>,
     #[cfg(test)]
     pub(crate) sent_args: HashMap<String, Value>,
+    /// Every request registered, in order: (kind, args). Tests read what a screen sent.
+    #[cfg(test)]
+    pub(crate) sent: Vec<(String, Value)>,
     /// Requests whose answers are dropped (made before a lock, an unlock or a book switch):
     /// request_id → (kind, process generation).
     orphaned: HashMap<String, (String, u64)>,
@@ -581,6 +584,8 @@ impl App {
             meta: HashMap::new(),
             #[cfg(test)]
             sent_args: HashMap::new(),
+            #[cfg(test)]
+            sent: Vec::new(),
             orphaned: HashMap::new(),
             parked: HashMap::new(),
             next_seq: 0,
@@ -898,6 +903,8 @@ impl App {
             .insert(id.to_owned(), (tag, kind.to_owned(), Instant::now()));
         #[cfg(test)]
         self.sent_args.insert(id.to_owned(), args.clone());
+        #[cfg(test)]
+        self.sent.push((kind.to_owned(), args.clone()));
         self.meta.insert(
             id.to_owned(),
             Meta {

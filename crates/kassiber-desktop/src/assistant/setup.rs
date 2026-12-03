@@ -1731,3 +1731,201 @@ fn edit_panel(app: &App, tk: &Tk, f: &AiForm) -> El {
         .child(advanced(tk, slot, f, false, false, false, false))
 }
 
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+
+    use crate::app::{App, Load};
+    use crate::settings::aiform::{self as af, Slot};
+
+    /// A request that would reach a provider, or change what one may be sent: the test, the
+    /// runtime check and model listing (unless `cached_only`, a display read of an earlier
+    /// result), the acknowledgement, and any provider write.
+    fn contacts_provider(kind: &str, args: &Value) -> bool {
+        match kind {
+            "ai.list_models" | "ai.provider_runtime.status" => {
+                args["cached_only"].as_bool() != Some(true)
+            }
+            k => {
+                k == "ai.test_connection"
+                    || k == "ai.chat"
+                    || k.starts_with("ai.providers.") && k != "ai.providers.list"
+            }
+        }
+    }
+
+    fn providers() -> Load<Vec<super::Provider>> {
+        let row = |name: &str, label: &str, url: &str, kind: &str| {
+            json!({"name": name, "display_name": label, "base_url": url, "kind": kind,
+                   "enabled": true, "last_checked_at": "2026-12-01T10:00:00Z"})
+        };
+        let mut list = vec![row(
+            "ollama",
+            "Ollama",
+            "http://localhost:11434/v1",
+            "local",
+        )];
+        for (name, label, url) in super::AGENTS {
+            list.push(row(name, label, url, "remote"));
+        }
+        Load::Ready(super::Provider::parse_list(&json!({ "providers": list })))
+    }
+
+    /// Mounts the app on a disposable, daemon-less state, lets `setup` choose what a user
+    /// would, draws it for two seconds and returns every request it sent.
+    fn sent_by(setup: fn(&mut App)) -> (Vec<(String, Value)>, String) {
+        let app = rune::App::new(rune::AppSpec::<App> {
+            fonts: crate::FONTS,
+            families: (crate::sans_stack(), crate::MONO),
+            setup: Some(crate::setup),
+            poll: Some(crate::poll),
+            on_key: Some(crate::on_key),
+            ..rune::AppSpec::new(
+                "Kassiber",
+                (1440.0, 900.0),
+                crate::app::tests::quiet_app,
+                crate::view,
+            )
+        });
+        let mut rt = app.headless_runtime((1440.0, 900.0), rune::Env::new(true, 1.0));
+        let a = &mut rt.state;
+        a.onboarding.identity = Some(crate::onboarding::model::Identity {
+            name: "Test".into(),
+            ..Default::default()
+        });
+        a.locked = false;
+        a.prefs.ai_features = true;
+        a.assistant.providers = providers();
+        setup(a);
+        for _ in 0..120 {
+            rt.frame(1.0 / 60.0);
+        }
+        crate::i18n::set_lang(rt.state.prefs.lang);
+        let tree = rt.accessibility_json().to_string();
+        (std::mem::take(&mut rt.state.sent), tree)
+    }
+
+    fn page(a: &mut App) {
+        a.navigate("/assistant");
+    }
+
+    fn docked(a: &mut App) {
+        a.navigate("/overview");
+        a.prefs.right_panel_open = true;
+        a.assistant.tab_open = true;
+    }
+
+    fn settings(a: &mut App) {
+        crate::settings::open_section(a, "assistant-ai");
+        af::open_add(a);
+    }
+
+    fn onboarding(a: &mut App) {
+        a.onboarding.identity = None;
+        crate::onboarding::enter_welcome_with(a, false);
+        crate::onboarding::begin_setup(a);
+        a.onboarding.step = 2;
+        a.onboarding.form.backend_mode = Some(crate::onboarding::model::BackendMode::Default);
+    }
+
+    /// Drawing the setup, opening each way and choosing a server, an app or a service, in
+    /// every host, sends nothing that reaches a provider: only Test connection and an agent's
+    /// Use do (and onboarding, which has no book yet, never does).
+    #[test]
+    fn showing_and_choosing_contacts_no_provider() {
+        type Case = (&'static str, fn(&mut App));
+        let cases: &[Case] = &[
+            ("page", page),
+            ("page local", |a| {
+                page(a);
+                af::scene_pick(a, Slot::Assistant, "local", "ollama");
+            }),
+            ("page other server", |a| {
+                page(a);
+                af::scene_pick(a, Slot::Assistant, "local", "openai-compatible");
+            }),
+            ("page subscription", |a| {
+                page(a);
+                af::choose_route(a, Slot::Assistant, "app");
+            }),
+            ("page proxy", |a| {
+                page(a);
+                af::scene_pick(a, Slot::Assistant, "app", "cli-proxy");
+            }),
+            ("page api", |a| {
+                page(a);
+                af::scene_pick(a, Slot::Assistant, "api", "openai");
+            }),
+            ("docked", docked),
+            ("docked local", |a| {
+                docked(a);
+                af::scene_pick(a, Slot::Assistant, "local", "lmstudio");
+            }),
+            ("settings", settings),
+            ("settings subscription", |a| {
+                settings(a);
+                af::choose_route(a, Slot::Settings, "app");
+            }),
+            ("settings api", |a| {
+                settings(a);
+                af::scene_pick(a, Slot::Settings, "api", "openrouter");
+            }),
+            ("onboarding", onboarding),
+            ("onboarding local", |a| {
+                onboarding(a);
+                af::scene_pick(a, Slot::Onboarding, "local", "ollama");
+            }),
+            ("onboarding subscription", |a| {
+                onboarding(a);
+                af::choose_route(a, Slot::Onboarding, "app");
+                a.onboarding.form.ai.agent = Some("claude");
+            }),
+            ("onboarding api", |a| {
+                onboarding(a);
+                af::scene_pick(a, Slot::Onboarding, "api", "openai");
+            }),
+        ];
+        for (name, setup) in cases {
+            let (sent, tree) = sent_by(*setup);
+            // Not vacuous: the setup is on screen.
+            let shown = crate::i18n::t("assistant:setup.way.local.title");
+            assert!(tree.contains(&shown), "{name}: the setup is drawn");
+            let bad: Vec<_> = sent
+                .iter()
+                .filter(|(k, args)| contacts_provider(k, args))
+                .collect();
+            assert!(bad.is_empty(), "{name}: {bad:?}");
+        }
+    }
+
+    /// The setup's own buttons stay the only way out: Test connection sends the one test, and
+    /// onboarding's copy sends nothing even when its test or save is pressed.
+    #[test]
+    fn only_the_test_press_contacts_and_onboarding_never_does() {
+        let mut app = crate::app::tests::quiet_app();
+        app.prefs.ai_features = true;
+        app.assistant.providers = providers();
+        af::scene_pick(&mut app, Slot::Assistant, "local", "ollama");
+        assert!(app.sent.iter().all(|(k, a)| !contacts_provider(k, a)));
+        af::handle_test(&mut app, Slot::Assistant);
+        let tests: Vec<_> = app
+            .sent
+            .iter()
+            .filter(|(k, a)| contacts_provider(k, a))
+            .collect();
+        assert_eq!(tests.len(), 1, "{tests:?}");
+        assert_eq!(tests[0].0, "ai.test_connection");
+        assert_eq!(
+            tests[0].1["provider"], "ollama",
+            "the seeded row is tested, not a copy"
+        );
+
+        let mut app = crate::app::tests::quiet_app();
+        af::scene_pick(&mut app, Slot::Onboarding, "api", "openai");
+        af::form_mut(&mut app, Slot::Onboarding).api_key = rune::TextEdit::new("sk-test");
+        af::form_mut(&mut app, Slot::Onboarding).remote_ack = true;
+        af::handle_test(&mut app, Slot::Onboarding);
+        af::submit(&mut app, Slot::Onboarding);
+        assert!(app.sent.is_empty(), "{:?}", app.sent);
+    }
+}
