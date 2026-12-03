@@ -2300,14 +2300,14 @@ visual the router drew and the model then drew again with the same data is
 shown once, as the model's.
 
 The desktop renders each visual as a card under the work log, above the answer
-(`crates/kassiber-desktop/src/assistant/thread/visual.rs`), with a placeholder
-while the daemon draws it. A transaction flow is drawn as input and output
+(`crates/kassiber-desktop/src/assistant/thread/visual.rs`), with dots rising
+into bars in its place while the daemon draws it. A transaction flow is drawn as input and output
 columns from the visual's own payload (positions, wallet labels and amounts),
 never the panel's 3D glass view; the payload, like the model's summary, has no
 outpoints or addresses. Every card has a table view, "Copy as CSV"
 (raw numbers; a text cell that starts with a formula character gets a leading apostrophe),
 "Open larger", and "Open in Kassiber" for the matching page or transaction.
-Follow-up chips and each readiness action send an ordinary prompt through the
+Follow-up suggestions and each readiness action send an ordinary prompt through the
 assistant's send path, so a write it leads to still needs consent. The desktop
 accepts only a version 1 payload with known sources, units, checks and actions
 and shows the tool card for anything else. Series are keyed `s0`, `s1`, …, so no

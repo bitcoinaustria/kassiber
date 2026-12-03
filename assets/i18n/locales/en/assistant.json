@@ -785,6 +785,7 @@
     },
     "drawing": "Drawing {{source}} from your books…",
     "provenance": "Drawn by Kassiber from your local books, not from the model's text.",
+    "provenanceShort": "Drawn by Kassiber from your books",
     "asOf": "as of {{date}}",
     "unknownValue": "unknown",
     "measure": {

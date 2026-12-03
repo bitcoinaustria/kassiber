@@ -1372,49 +1372,59 @@ fn follow_ups(source: &str) -> &'static [&'static str] {
 }
 
 /// Under a reply with figures, once: the last figure's follow-up questions (asked through the
-/// session, `onAsk`) and a quiet mark that Kassiber drew the figures from the local books.
+/// session, `onAsk`) as quiet rows that fade in one after another, and a small mark that
+/// Kassiber drew the figures from the local books.
 pub fn reply_footer(tk: &Tk, key: &str, visuals: &[Visual]) -> El {
-    let mut foot = row()
-        .w_full()
-        .flex_wrap()
-        .gap(tk.r(0.375))
-        .center_y()
-        .mt(tk.r(0.25));
+    let mut foot = col().w_full().gap(2.0).mt(tk.r(0.375));
     let last = visuals.last().map_or("", |v| v.source);
-    for f in follow_ups(last) {
+    for (i, f) in follow_ups(last).iter().enumerate() {
         let q = t(&format!("assistant:visual.followUp.{f}"));
         let prompt = q.clone();
         foot = foot.child(
             row()
                 .key(format!("{key}-follow-{f}"))
-                .gap(tk.r(0.25))
+                .w_full()
+                .h(tk.r(1.875))
+                .px(tk.r(0.5))
+                .gap(tk.r(0.5))
                 .center_y()
-                .radius(999.0)
-                .border(1.0, tk.border.alpha(tk.border.a * 0.6))
-                .border_layout()
-                .px(tk.r(0.625))
-                .py(tk.r(0.25))
-                .hover(tk.muted.alpha(0.5))
+                .radius(tk.r(0.5))
+                .hover(tk.fg.alpha(0.05))
                 .role("button")
                 .label(q.clone())
                 .focusable(true)
                 .on_press(move |a: &mut App| ask(a, &prompt))
-                .child(ic(&I::MESSAGE_SQUARE_PLUS, tk.r(0.75), tk.muted_fg).a11y_hidden())
-                .child(text(q).font(tk.t2xs(400.0)).color(tk.muted_fg)),
+                .transition(
+                    rune::Transition::offset(0.0, 4.0).combined(rune::Transition::opacity()),
+                )
+                .enter_delay(0.15 + 0.08 * i as f32)
+                .child(ic(&I::CORNER_DOWN_RIGHT, tk.r(0.875), tk.muted_fg).a11y_hidden())
+                .child(
+                    text(q)
+                        .font(tk.tsm(400.0))
+                        .color(tk.muted_fg)
+                        .min_w(0.0)
+                        .truncate(),
+                ),
         );
     }
     let note = t("assistant:visual.provenance");
     foot.child(
-        row().grow(1.0).justify_end().child(
-            row()
-                .key(format!("{key}-provenance"))
-                .size(tk.r(1.5), tk.r(1.5))
-                .center()
-                .role("img")
-                .label(note.clone())
-                .help(note)
-                .child(ic(&I::SHIELD_CHECK, tk.r(0.875), tk.muted_fg.alpha(0.8)).a11y_hidden()),
-        ),
+        row()
+            .key(format!("{key}-provenance"))
+            .gap(tk.r(0.375))
+            .center_y()
+            .mt(tk.r(0.5))
+            .px(tk.r(0.5))
+            .role("note")
+            .label(note.clone())
+            .help(note)
+            .child(ic(&I::SHIELD_CHECK, tk.r(0.75), tk.muted_fg.alpha(0.7)).a11y_hidden())
+            .child(
+                text(t("assistant:visual.provenanceShort"))
+                    .font(tk.t2xs(400.0))
+                    .color(tk.muted_fg.alpha(0.7)),
+            ),
     )
 }
 
