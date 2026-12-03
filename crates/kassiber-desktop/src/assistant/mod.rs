@@ -262,7 +262,7 @@ pub struct Ui {
     pub upload_sent: std::collections::VecDeque<String>,
     pub thread: thread::State,
     pub picker: picker::State,
-    /// The loader, figure placeholder and composer glow while the assistant works.
+    /// The loader and figure placeholder while the assistant works.
     pub motion: motion::State,
     // ---- Below the page (AssistantLayout) ----
     /// The closed bar's compact composer is unfolded (focus or the pointer in it).

@@ -1,16 +1,14 @@
-//! The assistant's motion while it works: a 5×5 dot loader that shows what it is doing, dots
-//! rising into bars where a figure is being drawn, and an orange light orbiting the composer's
-//! rim with a soft halo and a lit dot field around it.
+//! The assistant's motion while it works: a 5×5 dot loader that shows what it is doing, and
+//! dots rising into bars where a figure is being drawn.
 //!
 //! Everything drawn here is a pure function of the frame clock (`app.clock`) and a little state
-//! kept on changes (when the work started or stopped, when a figure started drawing), so no
+//! kept on changes (when a figure started drawing), so no
 //! per-frame state is stepped. The poll asks for frames only while something on screen animates,
 //! at most `FRAME` apart; it asks for none while the assistant rests, while the window is hidden
 //! (it looks again every `HIDDEN_RECHECK`) or under Reduce Motion, where every state draws
 //! still.
 
 mod dots;
-mod glow;
 
 use std::collections::HashMap;
 
@@ -20,7 +18,6 @@ use super::model::{Msg, MsgStatus, Role, ToolCall, ToolStatus};
 use crate::app::App;
 
 pub use dots::{figure, loader};
-pub use glow::wrap as glow;
 
 /// The frame cadence while something animates: 30 fps.
 pub const FRAME: f64 = 1.0 / 30.0;
@@ -67,7 +64,6 @@ pub fn activity(m: &Msg) -> Kind {
 /// The motion's state (in `app.assistant`).
 #[derive(Default)]
 pub struct State {
-    pub(super) glow: glow::Glow,
     /// When each figure still drawing started (call id → clock).
     figures: HashMap<String, f64>,
     /// The clock the last animation frame was drawn at.
@@ -89,11 +85,6 @@ fn thread_shown(app: &App) -> bool {
     super::owns(app.route.path()) || super::assistant_in_view(app)
 }
 
-/// A composer is on screen: with the conversation, or in the closed bar.
-fn composer_shown(app: &App) -> bool {
-    thread_shown(app) || (!app.locked && super::closed::bar_mode(app).is_some())
-}
-
 /// Something in the conversation draws a loader or a figure placeholder.
 fn thread_moves(messages: &[Msg]) -> bool {
     messages.iter().any(|m| {
@@ -111,17 +102,15 @@ pub fn reduced(app: &App) -> bool {
 /// Whether anything on screen animates now.
 fn animates(app: &App) -> bool {
     let now = app.clock;
-    (thread_shown(app)
-        && (thread_moves(&app.assistant.messages) || super::thread::work::moving(app, now)))
-        || (composer_shown(app) && app.assistant.motion.glow.lit(now))
+    thread_shown(app)
+        && (thread_moves(&app.assistant.messages) || super::thread::work::moving(app, now))
 }
 
 /// Every frame: notes when the work starts or stops and when figures start drawing, and asks for
 /// the next animation frame while something animates. True when a frame should be drawn.
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let now = app.clock;
-    let working = app.assistant.streaming && !app.locked;
-    let mut changed = app.assistant.motion.glow.set(working, now);
+    let mut changed = false;
     // Figures start drawing when their call first shows pending.
     let pending: Vec<String> = app
         .assistant
@@ -258,8 +247,8 @@ mod tests {
         );
     }
 
-    /// While an answer is being prepared the loader and the glow draw at most `FRAME` apart;
-    /// once it ends the glow eases out and the frames stop.
+    /// While an answer is being prepared the loader draws at most `FRAME` apart; once it ends
+    /// the frames stop.
     #[test]
     fn work_animates_capped_then_rests() {
         let mut rt = runtime(|a| {
@@ -280,8 +269,8 @@ mod tests {
                 m.content = "Done.".into();
             }
         });
-        assert!(commits_over(&mut rt, 0.5) > 5, "the glow eases out");
-        commits_over(&mut rt, 1.5);
+        // The timeline folds as the answer lands.
+        commits_over(&mut rt, 1.0);
         assert_eq!(commits_over(&mut rt, 1.0), 0, "then nothing");
     }
 
@@ -362,8 +351,7 @@ mod tests {
             // The answered card handed focus to the composer: its caret blinks on its own.
             a.assistant.draft.focused = false;
         });
-        // The composer's glow eases out with the work.
-        commits_over(&mut rt, 2.0);
+        commits_over(&mut rt, 1.0);
         assert_eq!(commits_over(&mut rt, 1.0), 0, "then nothing");
     }
 
