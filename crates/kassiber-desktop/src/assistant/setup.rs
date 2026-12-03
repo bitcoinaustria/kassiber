@@ -258,7 +258,9 @@ fn way(app: &App, tk: &Tk, host: Host, f: &AiForm, id: &'static str) -> El {
         } else {
             el()
         })
-        .child(
+        .child(if blocked {
+            el()
+        } else {
             ic(
                 if open {
                     &I::CHEVRON_DOWN
@@ -269,8 +271,8 @@ fn way(app: &App, tk: &Tk, host: Host, f: &AiForm, id: &'static str) -> El {
                 tk.muted_fg,
             )
             .mt(tk.r(0.625))
-            .a11y_hidden(),
-        );
+            .a11y_hidden()
+        });
     if !blocked {
         head = head
             .hover(soft_hover(tk))
