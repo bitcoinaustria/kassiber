@@ -133,6 +133,14 @@ Tag and publishing runs fail before building when the tag without its leading
 tag, Debian/RPM package metadata, Homebrew definition, and embedded build
 identity from advertising different versions.
 
+A SemVer pre-release such as `1.0.0-alpha.0` is a valid product version. The
+package formats that cannot carry it verbatim map it so the stable release
+still upgrades it: Debian and RPM write `1.0.0~alpha.0`; the Windows MSI takes
+the numeric core `1.0.0` and allows same-version upgrades; macOS keeps the full
+version in `CFBundleShortVersionString` and the core in `CFBundleVersion`. The
+NSIS setup, Homebrew and `BUILD_INFO.json` keep the full version. The AUR and
+Nix renderers (manual channel publishing) do not accept a pre-release yet.
+
 Pull requests that change the release workflow, backend crate inputs, or the
 desktop app and its packaging run the same cross-platform CLI and desktop build matrix without
 publishing. These CI artifacts identify themselves as `dev`; tag and manual
