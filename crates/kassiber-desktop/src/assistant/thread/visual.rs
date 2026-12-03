@@ -1532,8 +1532,9 @@ fn subtitle(v: &Visual) -> String {
     parts.join(" · ")
 }
 
-/// `ChatVisualSkeleton`.
-pub fn skeleton(tk: &Tk, call_id: &str, source: Option<&str>) -> El {
+/// `ChatVisualSkeleton`: the tile a figure will fill, its caption saying what is being drawn and
+/// dots rising into bars where the figure will be.
+pub fn skeleton(app: &App, tk: &Tk, call_id: &str, source: Option<&str>) -> El {
     let known = source.filter(|s| SOURCES.contains(s));
     let label = tr(
         "assistant:visual.drawing",
@@ -1564,19 +1565,13 @@ pub fn skeleton(tk: &Tk, call_id: &str, source: Option<&str>) -> El {
                 )
                 .child(text(label).font(tk.txs(600.0)).color(tk.muted_fg)),
         )
-        .child(
-            el().w_frac(0.33)
-                .h(tk.r(1.5))
-                .radius(tk.r(0.375))
-                .fill(tk.muted.alpha(0.5)),
-        )
-        .child(
-            el().w_full()
-                .h(tk.r(8.0))
-                .mt(tk.r(0.5))
-                .radius(tk.r(0.375))
-                .fill(tk.muted.alpha(0.4)),
-        )
+        .child(crate::assistant::motion::figure(
+            app,
+            tk,
+            call_id,
+            known,
+            tk.r(10.0),
+        ))
 }
 
 // ---- Bodies ----------------------------------------------------------------------------------

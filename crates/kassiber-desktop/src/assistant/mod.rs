@@ -23,6 +23,7 @@ pub mod composer;
 pub mod empty;
 pub mod evidence;
 pub mod model;
+pub mod motion;
 pub mod page;
 pub mod panel;
 pub mod picker;
@@ -259,6 +260,8 @@ pub struct Ui {
     pub upload_sent: std::collections::VecDeque<String>,
     pub thread: thread::State,
     pub picker: picker::State,
+    /// The loader, figure placeholder and composer glow while the assistant works.
+    pub motion: motion::State,
     // ---- Below the page (AssistantLayout) ----
     /// The closed bar's compact composer is unfolded (focus or the pointer in it).
     pub bar_unfolded: bool,
@@ -335,6 +338,7 @@ impl Default for Ui {
             upload_sent: Default::default(),
             thread: Default::default(),
             picker: Default::default(),
+            motion: Default::default(),
             bar_unfolded: false,
             bar_hover: false,
             announced: Default::default(),
@@ -648,6 +652,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     changed |= thread::action::poll(app);
     changed |= chat::poll(app);
     changed |= evidence::poll(app, tx);
+    changed |= motion::poll(app, tx);
     if std::mem::take(&mut app.assistant.thread.anchor_new_turn) {
         app.assistant.thread.far = [false, false];
         app.assistant.thread.free = [false, false];
@@ -1534,6 +1539,17 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_model(a);
         scene_page(a);
         synthetic::load_pending(a);
+    }),
+    // SYNTHETIC: the loader while a tool reads the books, and while a figure is drawn.
+    ("assistant-thread-reading", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_reading(a);
+    }),
+    ("assistant-thread-drawing", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_drawing(a);
     }),
     ("assistant-thread-streaming", |a| {
         scene_model(a);

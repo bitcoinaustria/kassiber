@@ -207,7 +207,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, o: Opts, layer: &mut Vec<El>) 
     let mut c = col()
         .w_full()
         .gap(if o.hero { tk.r(1.0) } else { tk.r(0.75) })
-        .child(surface);
+        .child(super::motion::glow(app, tk, o.host, surface, tk.r(1.0)));
     let show_suggestions = o.suggestions && !a.streaming;
     let _ = trimmed;
     if show_suggestions {

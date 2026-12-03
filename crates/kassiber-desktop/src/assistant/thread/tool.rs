@@ -8,25 +8,15 @@ use serde_json::Value;
 use super::{is_open, md, toggle};
 use crate::app::App;
 use crate::assistant::model::{ToolCall, ToolStatus};
+use crate::assistant::motion::{Kind, kind_of_call, loader};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::ic;
 
-/// `ChainOfThoughtHeader`: `inline-flex gap-1.5 py-0.5 text-xs font-medium muted`, an icon, the
-/// label and a chevron that turns while open.
-pub fn cot_header(
-    tk: &Tk,
-    key: String,
-    glyph: &'static rune::Icon,
-    label: El,
-    open: bool,
-    spin: bool,
-) -> El {
-    let mut icon = ic(glyph, tk.r(0.75), tk.muted_fg);
-    if spin {
-        icon = icon.looping(rune::LoopSpec::rotation(0.9));
-    }
+/// `ChainOfThoughtHeader`: `inline-flex gap-1.5 py-0.5 text-xs font-medium muted`, an icon (or
+/// the dot loader while it works), the label and a chevron that turns while open.
+pub fn cot_header(tk: &Tk, key: String, icon: El, label: El, open: bool) -> El {
     let k = key.clone();
     row()
         .key(format!("{key}-trigger"))
@@ -39,7 +29,7 @@ pub fn cot_header(
         .expanded(open)
         .focusable(true)
         .on_press(move |a: &mut App| toggle(a, &k, false))
-        .child(icon.a11y_hidden())
+        .child(icon)
         .child(label.min_w(0.0))
         .child(
             ic(
@@ -101,7 +91,12 @@ pub fn reasoning(app: &App, tk: &Tk, key: &str, content: &str, active: bool) -> 
             .color(tk.muted_fg)
             .truncate()
     };
-    let header = cot_header(tk, key.to_owned(), &I::SPARKLES, shown, open, false).label(label);
+    let icon = if active {
+        loader(app, tk, Kind::Thinking, tk.r(0.75))
+    } else {
+        ic(&I::SPARKLES, tk.r(0.75), tk.muted_fg).a11y_hidden()
+    };
+    let header = cot_header(tk, key.to_owned(), icon, shown, open).label(label);
     let mut c = col()
         .key(key.to_owned())
         .w_full()
@@ -162,19 +157,11 @@ pub fn group(app: &App, tk: &Tk, key: &str, msg_id: &str, calls: &[&ToolCall]) -
         n,
         &[],
     );
-    let header = cot_header(
-        tk,
-        key.to_owned(),
-        if active.is_some() {
-            &I::LOADER_CIRCLE
-        } else {
-            &I::WRENCH
-        },
-        label,
-        open,
-        active.is_some(),
-    )
-    .label(name);
+    let icon = match active {
+        Some(a) => loader(app, tk, kind_of_call(&a.name), tk.r(0.75)),
+        None => ic(&I::WRENCH, tk.r(0.75), tk.muted_fg).a11y_hidden(),
+    };
+    let header = cot_header(tk, key.to_owned(), icon, label, open).label(name);
     let mut c = col()
         .key(key.to_owned())
         .w_full()
@@ -209,22 +196,18 @@ fn state_label(s: ToolStatus) -> &'static str {
     }
 }
 
-fn state_icon(tk: &Tk, s: ToolStatus) -> El {
+fn state_icon(app: &App, tk: &Tk, call: &ToolCall) -> El {
     let emerald = rune::color::hex("#059669").unwrap_or(tk.good.solid);
     let amber = rune::color::hex("#d97706").unwrap_or(tk.warn.solid);
-    let (g, c): (&'static rune::Icon, Color) = match s {
+    let (g, c): (&'static rune::Icon, Color) = match call.status {
+        ToolStatus::Running => return loader(app, tk, kind_of_call(&call.name), tk.r(0.75)),
         ToolStatus::Pending => (&I::WRENCH, tk.muted_fg),
         ToolStatus::AwaitingConsent => (&I::SHIELD_CHECK, tk.primary),
-        ToolStatus::Running => (&I::LOADER_CIRCLE, tk.muted_fg),
         ToolStatus::Done => (&I::CIRCLE_CHECK, emerald),
         ToolStatus::Denied => (&I::SHIELD_ALERT, amber),
         ToolStatus::Error => (&I::CIRCLE_X, tk.destructive),
     };
-    let mut e = ic(g, tk.r(0.75), c).a11y_hidden();
-    if s == ToolStatus::Running {
-        e = e.looping(rune::LoopSpec::rotation(0.9));
-    }
-    e
+    ic(g, tk.r(0.75), c).a11y_hidden()
 }
 
 /// A status label (`secondary`, or the destructive ink for errors), uppercase.
@@ -386,7 +369,7 @@ pub fn card(app: &App, tk: &Tk, msg_id: &str, call: &ToolCall) -> El {
         .expanded(open)
         .focusable(true)
         .on_press(move |a: &mut App| toggle(a, &k2, false))
-        .child(state_icon(tk, call.status))
+        .child(state_icon(app, tk, call))
         .child(
             text(call.name.clone())
                 .font(tk.t2xs(400.0).mono())

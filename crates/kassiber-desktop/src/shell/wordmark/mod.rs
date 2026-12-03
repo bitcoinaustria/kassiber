@@ -57,6 +57,11 @@ impl Marks {
     pub fn reduced_motion(&self) -> bool {
         self.reduced.get()
     }
+
+    #[cfg(test)]
+    pub fn set_reduced_for_test(&self, on: bool) {
+        self.reduced.set(on);
+    }
 }
 
 /// What each site shows now, as the view decides it (None: not on screen).
@@ -176,7 +181,7 @@ fn frame(app: &App, site: Site) -> (Option<Frame>, Option<Want>) {
 
 /// `document.visibilityState === "hidden"`: the window is minimized, or on macOS not visible at
 /// all (covered, on another Space, the app hidden), as WebKit reports a page hidden.
-fn window_hidden() -> bool {
+pub(crate) fn window_hidden() -> bool {
     let Some(h) = crate::persist::window::handle() else {
         return false;
     };

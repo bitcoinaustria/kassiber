@@ -759,6 +759,38 @@ pub fn load_pending(a: &mut App) {
     a.assistant.synthetic = true;
 }
 
+/// A question being answered while a tool reads the books (the reading loader).
+pub fn load_reading(a: &mut App) {
+    load_pending(a);
+    if let Some(m) = a.assistant.messages.last_mut() {
+        m.status = MsgStatus::Streaming;
+        m.activity_label = Some("Reading transactions".into());
+        m.tool_calls = vec![call(
+            "lr1",
+            "ui.transactions.list",
+            ToolStatus::Running,
+            json!({"limit": 50}),
+            None,
+        )];
+    }
+}
+
+/// A question being answered while a figure is drawn (the drawing loader and placeholder).
+pub fn load_drawing(a: &mut App) {
+    load_pending(a);
+    if let Some(m) = a.assistant.messages.last_mut() {
+        m.status = MsgStatus::Streaming;
+        m.activity_label = Some("Drawing cash flow".into());
+        m.tool_calls = vec![call(
+            "ld1",
+            "ui.visuals.render",
+            ToolStatus::Running,
+            json!({"source": "cash_flow"}),
+            None,
+        )];
+    }
+}
+
 /// An answer streaming in (reasoning open, text arriving) with one question queued behind it.
 pub fn load_streaming(a: &mut App) {
     let u = Msg::new("lu1", Role::User, "Which transfers still need a match?");

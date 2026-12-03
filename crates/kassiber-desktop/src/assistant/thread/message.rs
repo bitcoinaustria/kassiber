@@ -797,7 +797,7 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
         c = c.child(visual::card(app, tk, v, wide, layer));
     }
     for (id, source) in visual::pending(&m.tool_calls) {
-        c = c.child(visual::skeleton(tk, &id, source.as_deref()));
+        c = c.child(visual::skeleton(app, tk, &id, source.as_deref()));
     }
     let last_review = m
         .tool_calls
@@ -1006,7 +1006,12 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
                 .role("status")
                 // ChatLoader hardcodes this English prefix.
                 .label(format!("Assistant status: {label}"))
-                .child(crate::txdetail::widgets::spinner(tk, tk.r(0.875)).a11y_hidden())
+                .child(crate::assistant::motion::loader(
+                    app,
+                    tk,
+                    crate::assistant::motion::activity(m),
+                    tk.r(1.25),
+                ))
                 .child(text(label).font(tk.txs(400.0)).color(tk.muted_fg)),
         );
     }
