@@ -835,8 +835,16 @@ fn same_amount(stored: &Py, fetched: &Py) -> bool {
 /// the same `amount` as exactly one such row. Each stored row answers for
 /// one movement; another movement of the same transaction, which earlier
 /// builds never stored, keeps its own id. Two stored rows without an id that
-/// could be the movement refuse the sync rather than guess. Whether any
-/// record changed. Runs inside the sync's write.
+/// could be the movement refuse the sync rather than guess.
+///
+/// After "Reset book data" the stored row is gone and only its pending
+/// reservation (`book_reset_transactions`) remains, without its raw row: a
+/// movement of the same txid, direction and asset whose amount is exactly
+/// the reservation's takes the stored id back, so the re-sync reclaims the
+/// old transaction id and its kept metadata and decisions bind again (as
+/// Coinbase's compatibility path does). Two such reservations refuse the
+/// sync like two stored rows. Whether any record changed. Runs inside the
+/// sync's write.
 pub(super) fn stored_ids(
     conn: &Connection,
     wallet: &str,
@@ -847,6 +855,13 @@ pub(super) fn stored_ids(
     let mut statement = conn
         .prepare(
             "SELECT id, raw_json FROM transactions WHERE wallet_id=?1 AND external_id=?2 AND direction=?3 AND asset=?4 ORDER BY created_at, id",
+        )
+        .map_err(database_error)?;
+    let reset: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='book_reset_transactions')",
+            [],
+            |r| r.get(0),
         )
         .map_err(database_error)?;
     for record in records.iter_mut() {
@@ -895,6 +910,12 @@ pub(super) fn stored_ids(
                 None => {}
             }
         }
+        if same.is_empty() && idless.is_empty() && reset {
+            idless = reserved(conn, wallet, &legacy, record, &raw)?
+                .into_iter()
+                .filter(|row| !taken.contains(row))
+                .collect();
+        }
         let row = match (same.first(), idless.as_slice()) {
             (Some(row), _) => row.clone(),
             (None, [row]) => row.clone(),
@@ -917,6 +938,44 @@ pub(super) fn stored_ids(
         changed = true;
     }
     Ok(changed)
+}
+
+/// The pending reset reservations of rows an earlier build stored under the
+/// txid `legacy` (that direction and asset) whose row is not back yet and
+/// whose amount is exactly the fetched movement's (`raw`'s `amount`).
+fn reserved(
+    conn: &Connection,
+    wallet: &str,
+    legacy: &PyStr,
+    record: &Py,
+    raw: &Py,
+) -> Result<Vec<String>, AppError> {
+    let Ok(PriceNumber::Finite(amount)) = decimal(at(raw, "amount"), "") else {
+        return Ok(vec![]);
+    };
+    let amount = crate::file_import::msat(&amount)?;
+    conn.prepare_cached(
+        "SELECT r.transaction_id FROM book_reset_transactions r
+         WHERE r.wallet_id=?1 AND r.external_id=?2 AND r.direction=?3 AND r.asset=?4
+           AND r.amount=?5 AND r.state='pending'
+           AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.id=r.transaction_id)
+         ORDER BY r.transaction_id",
+    )
+    .and_then(|mut statement| {
+        statement
+            .query_map(
+                kassiber_store::rusqlite::params![
+                    wallet,
+                    lossy(legacy),
+                    lossy(&text(at(record, "direction"))),
+                    lossy(&text(at(record, "asset"))),
+                    amount,
+                ],
+                |r| r.get(0),
+            )?
+            .collect()
+    })
+    .map_err(database_error)
 }
 
 /// Seconds since the epoch of Binance's withdraw-history `applyTime`, a

@@ -2734,6 +2734,12 @@ be it; two such rows refuse the sync, naming the transaction, rather than
 guess, and a stored row answers for one movement only. The row learns
 `raw_json.txid` unless a custody review anchors it; the other movement of
 the transaction, which the book never held, is stored under its own id.
+After "Reset book data" only such a row's pending reset reservation remains
+(no raw row): a fetched movement of the same txid, direction and asset whose
+amount is exactly the reservation's takes the txid back, so the re-sync
+reclaims the old transaction id and the note, metadata and decisions kept
+with it bind again; two such reservations refuse the sync like two stored
+rows (2026-12-03, as Coinbase's re-sync does).
 
 ### Binance Transaction History CSV
 
