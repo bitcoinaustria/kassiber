@@ -242,7 +242,7 @@ enum Table {
 fn dump(path: &Path) -> Book {
     let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
         .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let schema = conn
+    let mut schema: Vec<Value> = conn
         .prepare(
             "SELECT type,name,tbl_name,sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY rowid",
         )
@@ -301,6 +301,10 @@ fn dump(path: &Path) -> Book {
         };
         tables.insert(name, table);
     }
+    without_disposal_order(&conn, &mut schema, &mut tables);
+    if let Some(Table::Rows(rows)) = tables.get_mut("schema_migration_audits") {
+        rows.retain(|_, row| !NEWER_AUDITS.iter().any(|id| row[0] == *id));
+    }
     without_added(Book {
         schema,
         pragmas,
@@ -316,6 +320,52 @@ fn dump(path: &Path) -> Book {
 /// so a session that writes one fails visibly.
 const ADDED_TABLES: &[&str] = &["balance_checkpoints"];
 const ADDED_OBJECTS: &[&str] = &["balance_checkpoints", "idx_balance_checkpoints_wallet"];
+
+/// `profiles.disposal_order` (its table's last column) is newer than these
+/// recordings: their profile rows are one value short, and a replayed open
+/// appends it to a recorded older schema. Like `ADDED_TABLES`, a book leaves
+/// it out while no profile holds a value, so a session that stores one
+/// still shows.
+const DISPOSAL_ORDER: &str = ", disposal_order TEXT";
+
+/// One-time migration audits newer than these recordings, which an open
+/// records on a book with an Austrian profile. Only the audit row is left
+/// out: a journal the migration marks stale still shows.
+const NEWER_AUDITS: &[&str] = &["at-wallet-disposal-slices-v1"];
+
+fn without_disposal_order(
+    conn: &Connection,
+    schema: &mut [Value],
+    tables: &mut BTreeMap<String, Table>,
+) {
+    let Some(at) = conn
+        .query_row(
+            "SELECT cid FROM pragma_table_info('profiles') WHERE name='disposal_order'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .ok()
+        .map(|cid| cid as usize)
+    else {
+        return;
+    };
+    let Some(Table::Rows(rows)) = tables.get_mut("profiles") else {
+        return;
+    };
+    if rows.values().any(|row| !row[at].is_null()) {
+        return;
+    }
+    for row in rows.values_mut() {
+        row.remove(at);
+    }
+    for object in schema.iter_mut() {
+        if object[0] == "table" && object[1] == "profiles" {
+            if let Some(sql) = object[3].as_str() {
+                object[3] = Value::String(sql.replacen(DISPOSAL_ORDER, "", 1));
+            }
+        }
+    }
+}
 
 fn without_added(mut book: Book) -> Book {
     let empty = ADDED_TABLES
@@ -516,6 +566,14 @@ fn insert(conn: &Connection, table: &str, cols: &[String], rowid: bool, row: &[V
         names.push("rowid".to_owned());
     }
     names.extend(cols.iter().cloned());
+    // A recorded profile row predates `profiles.disposal_order`.
+    let mut row = row.to_vec();
+    if table == "profiles"
+        && names.last().is_some_and(|name| name == "disposal_order")
+        && row.len() + 1 == names.len()
+    {
+        row.push(Value::Null);
+    }
     assert_eq!(names.len(), row.len(), "{table}: row width");
     let marks = (1..=row.len())
         .map(|i| format!("?{i}"))
@@ -1621,6 +1679,25 @@ fn without_rust_only_kinds(stdout: &str) -> String {
         .collect()
 }
 
+/// A profile printed whole ends with `disposal_order`, newer than these
+/// recordings: a session whose recorded stdout never names it is compared
+/// without that field (indented JSON, its comma on the line before).
+fn without_disposal_order_field(stdout: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for line in stdout.split_inclusive('\n') {
+        if line.trim_start().starts_with("\"disposal_order\": ") {
+            if let Some(previous) = out.last_mut() {
+                if let Some(stripped) = previous.strip_suffix(",\n") {
+                    *previous = format!("{stripped}\n");
+                }
+            }
+            continue;
+        }
+        out.push(line.to_owned());
+    }
+    out.concat()
+}
+
 fn stdout_value(text: &str) -> Value {
     if text.len() > 4 * BIG {
         big(text.as_bytes())
@@ -1761,6 +1838,14 @@ pub fn replay_pinned(name: &str, pinned: &[(&str, &str)], normalize: impl Fn(usi
         }
         let stdout =
             without_rust_only_kinds(&fixed_elapsed(&paths.back(&String::from_utf8_lossy(&out))));
+        let stdout = if session["expect"]["stdout"]
+            .as_str()
+            .is_some_and(|recorded| !recorded.contains("disposal_order"))
+        {
+            without_disposal_order_field(&stdout)
+        } else {
+            stdout
+        };
         let stderr = paths.back(&String::from_utf8_lossy(&err));
         let changed = changes(&before, &after, &paths, &windows);
         let mut actual = json!({

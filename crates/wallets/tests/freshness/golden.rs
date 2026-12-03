@@ -290,9 +290,41 @@ pub fn canonical(snapshot: &Value) -> Value {
     )
 }
 
+/// `profiles.disposal_order`, the table's last column, is newer than these
+/// recordings: when the recorded profile rows are one value narrower than
+/// the book's, the comparison leaves that column out.
+fn without_newer_profile_column(actual: &Value, expected: &Value) -> Value {
+    let width = |book: &Value| {
+        get(book, "profiles")
+            .and_then(|rows| list(rows).first())
+            .map(|row| list(row).len())
+    };
+    match (width(actual), width(expected)) {
+        (Some(have), Some(want)) if have == want + 1 => Value::Dict(
+            entries(actual)
+                .into_iter()
+                .map(|(name, rows)| {
+                    let rows = if name == "profiles" {
+                        Value::List(
+                            list(rows)
+                                .iter()
+                                .map(|row| Value::List(list(row)[..want].to_vec()))
+                                .collect(),
+                        )
+                    } else {
+                        rows.clone()
+                    };
+                    (Key::from(name.as_str()), rows)
+                })
+                .collect(),
+        ),
+        _ => actual.clone(),
+    }
+}
+
 /// The first differing table, for a readable failure.
 pub fn assert_same_book(case: &str, actual: &Value, expected: &Value) {
-    let actual = canonical(actual);
+    let actual = canonical(&without_newer_profile_column(actual, expected));
     let expected = canonical(expected);
     if text(&actual) == text(&expected) {
         return;
