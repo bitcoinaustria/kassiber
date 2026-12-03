@@ -108,9 +108,10 @@ fn provider_rows_refuse_another_platforms_wallet() {
 }
 
 /// A date without a clock is marked as known only to the day, in the
-/// shared step (a generic CSV into an exchange's wallet) and from 21bitcoin's
-/// own reader; a time of day is not, and nor is a row of a wallet the
-/// exchange-transfer links never read.
+/// shared step (a generic CSV into an exchange's wallet or a generic wallet
+/// bound to one) and from 21bitcoin's own reader; a time of day is not, and
+/// nor is a row of a wallet the exchange-transfer links never read (an
+/// unbound generic wallet).
 #[test]
 fn a_date_without_a_clock_is_marked_day_precision() {
     let conn = book();
@@ -128,6 +129,19 @@ fn a_date_without_a_clock_is_marked_day_precision() {
     let raw = raws(&conn);
     assert_eq!(raw["day2"][TIME_PRECISION], "day");
     assert_eq!(raw["clock2"].get(TIME_PRECISION), None);
+    // A generic wallet the owner bound to a platform is read as that
+    // platform's, so its rows take the markers too.
+    conn.execute_batch("INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('bound','ws','p','Bound','custom','{\"exchange_platform_binding\":\"bitstamp\"}','2025-01-01');").unwrap();
+    import_into(
+        &conn,
+        &csv.replace("day,", "day3,").replace("clock,", "clock3,"),
+        Format::Csv,
+        "Bound",
+    )
+    .unwrap();
+    let raw = raws(&conn);
+    assert_eq!(raw["day3"][TIME_PRECISION], "day");
+    assert_eq!(raw["clock3"].get(TIME_PRECISION), None);
     import_into(
         &conn,
         &format!("{TWENTYONE}in,03.01.2022 10:11:12,BTC,0.002,,,BTC,0,deposit,receive\n"),

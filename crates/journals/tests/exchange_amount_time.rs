@@ -1755,6 +1755,128 @@ fn a_day_only_withdrawal_covers_its_whole_day() {
     }
 }
 
+/// Through the real file import: the identical date-only deposit row links
+/// the same way in a native Bitstamp wallet and in a generic wallet the
+/// owner bound to Bitstamp (`exchange_platform_binding`). Both rows take the
+/// day marker, so the whole day counts and wallet A's send at 15:00 links;
+/// an unbound generic wallet is no platform and its row stays unmarked
+/// until the owner binds it and imports the same file again.
+#[test]
+fn a_bound_wallet_s_date_only_row_links_like_the_platform_s() {
+    let scratch = Scratch::new("amount-time-bound-day");
+    let csv = scratch.path().join("deposit.csv");
+    std::fs::write(
+        &csv,
+        "id,date,direction,asset,amount,kind\ndep,2026-11-10,inbound,BTC,0.3,deposit\n",
+    )
+    .unwrap();
+    let linked_external = |conn: &Connection| -> Vec<(String, String)> {
+        rows(
+            conn,
+            "SELECT s.external_id, t.external_id, 0 FROM journal_custody_decisions d
+             JOIN transactions s ON s.id = d.source_transaction_id
+             JOIN transactions t ON t.id = d.target_transaction_id
+             WHERE d.state = 'internal_verified' AND d.reason = 'exchange_amount_time_unique'
+             ORDER BY 1, 2",
+        )
+        .into_iter()
+        .map(|(source, target, _)| (source, target))
+        .collect()
+    };
+    let day_marked = |conn: &Connection| -> bool {
+        conn.query_row(
+            "SELECT json_extract(raw_json, '$._kassiber_time_precision') = 'day' FROM transactions WHERE external_id = 'dep'",
+            [],
+            |r| r.get::<_, Option<bool>>(0),
+        )
+        .unwrap()
+        .unwrap_or(false)
+    };
+    for (label, kind, config, links) in [
+        ("Bitstamp", "bitstamp", json!({}), true),
+        (
+            "Bound",
+            "custom",
+            json!({"exchange_platform_binding": "bitstamp"}),
+            true,
+        ),
+        ("Generic", "custom", json!({}), false),
+    ] {
+        let conn = book();
+        funded_send(
+            &conn,
+            "fund",
+            TXID_FUND,
+            "send",
+            "w-a",
+            ADDRESS_A,
+            TXID_SEND,
+            "2026-11-10T15:00:00Z",
+            3 * BTC / 10,
+        );
+        if label != "Bitstamp" {
+            insert_wallet(&conn, "w-c", label, kind, config);
+        }
+        kassiber_wallets::file_import::execute(
+            &conn,
+            kassiber_wallets::file_import::Request {
+                profile_id: "p".into(),
+                wallet: label.into(),
+                file: csv.to_string_lossy().into_owned(),
+                format: kassiber_wallets::file_import::Format::Csv,
+                mode: None,
+                companion: None,
+                timezone: None,
+                changed_rows: None,
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!(day_marked(&conn), links, "{label}");
+        run_journals(&conn);
+        let expected = if links {
+            vec![(TXID_SEND.to_owned(), "dep".to_owned())]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(linked_external(&conn), expected, "{label}");
+        if label != "Generic" {
+            continue;
+        }
+        // Bound after the import: the stored row has no marker and nothing
+        // links until the same file is imported again, which adds it.
+        conn.execute(
+            "UPDATE wallets SET config_json='{\"exchange_platform_binding\":\"bitstamp\"}' WHERE id='w-c'",
+            [],
+        )
+        .unwrap();
+        run_journals(&conn);
+        assert_eq!(linked_external(&conn), Vec::new(), "bound later");
+        kassiber_wallets::file_import::execute(
+            &conn,
+            kassiber_wallets::file_import::Request {
+                profile_id: "p".into(),
+                wallet: label.into(),
+                file: csv.to_string_lossy().into_owned(),
+                format: kassiber_wallets::file_import::Format::Csv,
+                mode: None,
+                companion: None,
+                timezone: None,
+                changed_rows: None,
+            },
+            None,
+        )
+        .unwrap();
+        assert!(day_marked(&conn), "re-imported");
+        run_journals(&conn);
+        assert_eq!(
+            linked_external(&conn),
+            vec![(TXID_SEND.to_owned(), "dep".to_owned())],
+            "re-imported"
+        );
+    }
+}
+
 /// The store's `exchange-amount-time-v1` selection names the same platform
 /// and movement kinds as custody's registry.
 #[test]
