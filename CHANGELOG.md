@@ -1,5 +1,107 @@
 # Changelog
 
+## 1.0.0-alpha.0
+
+The first 1.0 pre-release. Kassiber is now one Rust binary with a native
+desktop app; expect breaking changes and verify accounting and tax output.
+
+### Breaking Changes
+
+- Replace the Python backend with one Rust `kassiber` binary that serves the CLI, the desktop daemon, the MCP server and the operator broker; Python is removed ([#723](https://github.com/bitcoinaustria/kassiber/pull/723), [#724](https://github.com/bitcoinaustria/kassiber/pull/724), [#725](https://github.com/bitcoinaustria/kassiber/pull/725), [#726](https://github.com/bitcoinaustria/kassiber/pull/726), [#727](https://github.com/bitcoinaustria/kassiber/pull/727), [#728](https://github.com/bitcoinaustria/kassiber/pull/728), [#729](https://github.com/bitcoinaustria/kassiber/pull/729), [#730](https://github.com/bitcoinaustria/kassiber/pull/730), [#732](https://github.com/bitcoinaustria/kassiber/pull/732)).
+- Replace RP2 with Kassiber's own Rust tax engine and run journals on its whole-ledger operation ([#649](https://github.com/bitcoinaustria/kassiber/pull/649), [#671](https://github.com/bitcoinaustria/kassiber/pull/671)).
+- Replace the Tauri desktop with the native Rune app ([#773](https://github.com/bitcoinaustria/kassiber/pull/773), [#862](https://github.com/bitcoinaustria/kassiber/pull/862)).
+- Relicense Kassiber under the MIT License ([#716](https://github.com/bitcoinaustria/kassiber/pull/716)).
+- Move to the 1.0 version line ([#777](https://github.com/bitcoinaustria/kassiber/pull/777)).
+
+### Added
+
+- Redesign setup around what it connects to, with a live Bitcoin chain and one pixel wordmark across desktop and CLI ([#654](https://github.com/bitcoinaustria/kassiber/pull/654), [#672](https://github.com/bitcoinaustria/kassiber/pull/672)).
+- Add book settings, a Bull Bitcoin import and a demo book ([#774](https://github.com/bitcoinaustria/kassiber/pull/774)).
+- Mark the demo with a title-bar tag ([#780](https://github.com/bitcoinaustria/kassiber/pull/780)).
+- Rebuild the demo as an Austrian business with a complete offline book and processed journals ([`4eed94d1`](https://github.com/bitcoinaustria/kassiber/commit/4eed94d1fef5a926091f12f52e5b397b272974f3), [`3a186330`](https://github.com/bitcoinaustria/kassiber/commit/3a186330614f48df9d5d9ba81aacb38c5afddb7e)).
+- Rebuild Overview around the chart, its transactions and the holdings ([#713](https://github.com/bitcoinaustria/kassiber/pull/713)).
+- Collect every decision on one Review screen, accept coarse prices in one step, and enter prices on its cause cards ([#707](https://github.com/bitcoinaustria/kassiber/pull/707), [#708](https://github.com/bitcoinaustria/kassiber/pull/708), [#710](https://github.com/bitcoinaustria/kassiber/pull/710), [#711](https://github.com/bitcoinaustria/kassiber/pull/711), [#712](https://github.com/bitcoinaustria/kassiber/pull/712)).
+- Rebuild the Reports screen around the tax year, with one readiness pill shared with Overview ([#706](https://github.com/bitcoinaustria/kassiber/pull/706), [#739](https://github.com/bitcoinaustria/kassiber/pull/739), [#778](https://github.com/bitcoinaustria/kassiber/pull/778)).
+- Add a point-in-time wealth statement, watermarked draft exports, a privacy mode and a scalable Reports calendar ([#865](https://github.com/bitcoinaustria/kassiber/pull/865)).
+- Rebuild the wallet detail page around the wallet, show each wallet's provider logo, and call the page Wallets & sources everywhere ([#703](https://github.com/bitcoinaustria/kassiber/pull/703), [#875](https://github.com/bitcoinaustria/kassiber/pull/875), [#876](https://github.com/bitcoinaustria/kassiber/pull/876)).
+- Turn Transfers & Custody into one Transfers screen ([#747](https://github.com/bitcoinaustria/kassiber/pull/747)).
+- Rework Books and move the open book's settings into Settings ([`66ef3ff6`](https://github.com/bitcoinaustria/kassiber/commit/66ef3ff66c8a8accd181ff0f84ee2653af86e15c)).
+- Adopt a Settings modal and a docked right panel with review, changes and logs ([#673](https://github.com/bitcoinaustria/kassiber/pull/673), [#690](https://github.com/bitcoinaustria/kassiber/pull/690), [#694](https://github.com/bitcoinaustria/kassiber/pull/694)).
+- Add a notification center, opt-in private desktop notifications, and details and next steps for sync and journal failures ([#734](https://github.com/bitcoinaustria/kassiber/pull/734), [#735](https://github.com/bitcoinaustria/kassiber/pull/735), [#736](https://github.com/bitcoinaustria/kassiber/pull/736), [`ef27fffd`](https://github.com/bitcoinaustria/kassiber/commit/ef27fffdfe24662f767cf0a3c2c93e3232bace2a)).
+- Add one switch that blocks every outbound connection, in the header row ([`ca971cc1`](https://github.com/bitcoinaustria/kassiber/commit/ca971cc1314f9c6c503723c0d637dbe9bc8ff812), [`84c97f7f`](https://github.com/bitcoinaustria/kassiber/commit/84c97f7fad2d296bad9ad4ca3ea548f1a4a1b496)).
+- Capture a backend's TLS certificate, name untrusted and changed ones, and trust one from the CLI or desktop ([#749](https://github.com/bitcoinaustria/kassiber/pull/749), [#750](https://github.com/bitcoinaustria/kassiber/pull/750), [#751](https://github.com/bitcoinaustria/kassiber/pull/751), [#753](https://github.com/bitcoinaustria/kassiber/pull/753)).
+- Turn the transaction Export button into an export workspace with calendar periods ([#659](https://github.com/bitcoinaustria/kassiber/pull/659), [#662](https://github.com/bitcoinaustria/kassiber/pull/662)).
+- Hand a year of Bitcoin rows to bookkeeping and other tax tools ([#658](https://github.com/bitcoinaustria/kassiber/pull/658)).
+- Check a CoinTracking or Blockpit export against the book ([#660](https://github.com/bitcoinaustria/kassiber/pull/660)).
+- Import Bisq trade history as a per-trade escrow ledger ([#783](https://github.com/bitcoinaustria/kassiber/pull/783), [#784](https://github.com/bitcoinaustria/kassiber/pull/784), [#785](https://github.com/bitcoinaustria/kassiber/pull/785), [#786](https://github.com/bitcoinaustria/kassiber/pull/786)).
+- Import CAMT.053, MT940 and CSV bank statements and match their lines to purchases ([#787](https://github.com/bitcoinaustria/kassiber/pull/787), [#788](https://github.com/bitcoinaustria/kassiber/pull/788), [#789](https://github.com/bitcoinaustria/kassiber/pull/789), [#790](https://github.com/bitcoinaustria/kassiber/pull/790), [#791](https://github.com/bitcoinaustria/kassiber/pull/791)).
+- Tell Bitcoin from other crypto assets on exchanges, store an exchange's reported BTC balance as a checkpoint, and show honest re-import results ([#833](https://github.com/bitcoinaustria/kassiber/pull/833), [#858](https://github.com/bitcoinaustria/kassiber/pull/858), [#863](https://github.com/bitcoinaustria/kassiber/pull/863), [#867](https://github.com/bitcoinaustria/kassiber/pull/867), [#868](https://github.com/bitcoinaustria/kassiber/pull/868)).
+- Link exchange deposits and withdrawals, and BTCPay Bark on-chain sweeps, to the owner's wallets ([#879](https://github.com/bitcoinaustria/kassiber/pull/879), [#864](https://github.com/bitcoinaustria/kassiber/pull/864)).
+- Sync BTCPay 2.4 wallets and Bark through BTCPay ([#722](https://github.com/bitcoinaustria/kassiber/pull/722)).
+- Export and verify encrypted replay bundles from the CLI, the daemon and the desktop's Logs screen ([#792](https://github.com/bitcoinaustria/kassiber/pull/792), [#793](https://github.com/bitcoinaustria/kassiber/pull/793), [#794](https://github.com/bitcoinaustria/kassiber/pull/794), [#795](https://github.com/bitcoinaustria/kassiber/pull/795), [#796](https://github.com/bitcoinaustria/kassiber/pull/796), [#797](https://github.com/bitcoinaustria/kassiber/pull/797)).
+- Check whether stored journals are reproducible ([#752](https://github.com/bitcoinaustria/kassiber/pull/752)).
+- Document the tax policy choices that differ from other tools ([#801](https://github.com/bitcoinaustria/kassiber/pull/801)).
+- Ask once for a GitHub star from the desktop ([#881](https://github.com/bitcoinaustria/kassiber/pull/881)).
+- Review the Austrian regime, carry reviewed taxability onto country forms and report exact E 1kv amounts ([#779](https://github.com/bitcoinaustria/kassiber/pull/779)).
+- Let Austrian books choose the disposal order and split a disposal across a wallet's Neu and Alt holdings; offer generic books per-wallet pools ([`6cb6d2e9`](https://github.com/bitcoinaustria/kassiber/commit/6cb6d2e9fd23f962cc1f4dd4ddd6932b42df569f), [`a7b28a20`](https://github.com/bitcoinaustria/kassiber/commit/a7b28a204ca8ca5a834873eb606d8a58f34e61fb)).
+- Open the assistant beside the page and let it count what the page counts ([#668](https://github.com/bitcoinaustria/kassiber/pull/668)).
+- Bring a model picker and composer to the chat, with fast mode for Codex and Claude Opus and one permission-mode control ([#653](https://github.com/bitcoinaustria/kassiber/pull/653), [#655](https://github.com/bitcoinaustria/kassiber/pull/655), [#709](https://github.com/bitcoinaustria/kassiber/pull/709), [#700](https://github.com/bitcoinaustria/kassiber/pull/700)).
+- Add AI providers through a wizard, with a card, an off switch and a default effort for each ([#666](https://github.com/bitcoinaustria/kassiber/pull/666), [#674](https://github.com/bitcoinaustria/kassiber/pull/674), [#675](https://github.com/bitcoinaustria/kassiber/pull/675)).
+- Use an OpenRouter, OpenAI or other OpenAI-compatible key, or GitHub Copilot through a generic ACP adapter, with the assistant ([#670](https://github.com/bitcoinaustria/kassiber/pull/670), [#652](https://github.com/bitcoinaustria/kassiber/pull/652)).
+- Give every AI provider full agent access unless the user restricts it, with permission modes, inline tool approvals and undo ([#678](https://github.com/bitcoinaustria/kassiber/pull/678), [#684](https://github.com/bitcoinaustria/kassiber/pull/684), [#685](https://github.com/bitcoinaustria/kassiber/pull/685)).
+- Let the assistant draw charts from the local books and show them as Overview widgets ([#676](https://github.com/bitcoinaustria/kassiber/pull/676), [`0d7369ee`](https://github.com/bitcoinaustria/kassiber/commit/0d7369ee14199482cd802315ed38157aa66b2c30)).
+- Let the assistant revise custody components, carry journal writes with their per-year tax delta, and import an attached file as a consented plan ([#679](https://github.com/bitcoinaustria/kassiber/pull/679), [#680](https://github.com/bitcoinaustria/kassiber/pull/680), [#682](https://github.com/bitcoinaustria/kassiber/pull/682)).
+- Attach files to the chat by dropping or pasting them, and read images and PDFs through the on-device reader ([#689](https://github.com/bitcoinaustria/kassiber/pull/689), [#693](https://github.com/bitcoinaustria/kassiber/pull/693), [#697](https://github.com/bitcoinaustria/kassiber/pull/697), [#698](https://github.com/bitcoinaustria/kassiber/pull/698)).
+- Show the assistant's links, edits and decisions as the app's own cards with Undo, and show what it sees in a context tray ([#810](https://github.com/bitcoinaustria/kassiber/pull/810), [#815](https://github.com/bitcoinaustria/kassiber/pull/815), [#812](https://github.com/bitcoinaustria/kassiber/pull/812)).
+- Show the assistant's work as one timeline and its consent requests as Allow / Deny cards ([`8ff66374`](https://github.com/bitcoinaustria/kassiber/commit/8ff66374c60c720bd545f54cdca87910250ae500), [`a787fba5`](https://github.com/bitcoinaustria/kassiber/commit/a787fba5a6f8ed791541619f72a827fa28bd213d)).
+- Let external agents act within a user-chosen grant over MCP, and set up Kassiber MCP in any major agent host ([#686](https://github.com/bitcoinaustria/kassiber/pull/686), [#878](https://github.com/bitcoinaustria/kassiber/pull/878)).
+- Serve the AI provider broker from the `kassiber` binary ([#741](https://github.com/bitcoinaustria/kassiber/pull/741)).
+- Give small models a tool-area index, `load_tools` and core tax figures, and teach the assistant evidence rules ([#677](https://github.com/bitcoinaustria/kassiber/pull/677), [#683](https://github.com/bitcoinaustria/kassiber/pull/683)).
+- Roll quarantine up by root cause, verify rows and report wallet completeness ([#681](https://github.com/bitcoinaustria/kassiber/pull/681)).
+
+### Fixed
+
+- Lead the Quarantine page with what needs the user, and fix its scopes, badge and errors ([#643](https://github.com/bitcoinaustria/kassiber/pull/643), [#644](https://github.com/bitcoinaustria/kassiber/pull/644), [#646](https://github.com/bitcoinaustria/kassiber/pull/646), [#647](https://github.com/bitcoinaustria/kassiber/pull/647), [#656](https://github.com/bitcoinaustria/kassiber/pull/656)).
+- Keep credentials out of errors, logs and the book ([#717](https://github.com/bitcoinaustria/kassiber/pull/717)).
+- Correct exit tax, prices, pair fees, import identities and lot order ([#719](https://github.com/bitcoinaustria/kassiber/pull/719)).
+- Wait for the writer, roll back cleanly and publish files atomically on every write ([#720](https://github.com/bitcoinaustria/kassiber/pull/720), [#824](https://github.com/bitcoinaustria/kassiber/pull/824)).
+- Fix wallet sync, import and crash bugs ([#721](https://github.com/bitcoinaustria/kassiber/pull/721), [#860](https://github.com/bitcoinaustria/kassiber/pull/860)).
+- Store custody and journal data on shared groundwork ([#718](https://github.com/bitcoinaustria/kassiber/pull/718)).
+- Settle spends a confirmed conflicting spend replaced ([#807](https://github.com/bitcoinaustria/kassiber/pull/807)).
+- Resolve a received Payjoin through its acquisition kind ([#808](https://github.com/bitcoinaustria/kassiber/pull/808)).
+- Show "unconfirmed" instead of the 1970 placeholder transaction time ([#813](https://github.com/bitcoinaustria/kassiber/pull/813)).
+- Retry a refused Bitcoin Core descriptor import over Core's own range ([#873](https://github.com/bitcoinaustria/kassiber/pull/873)).
+- Read Binance withdrawal times as the UTC text Binance sends ([#884](https://github.com/bitcoinaustria/kassiber/pull/884)).
+- Extend the bundled Kraken BTC history through Q3 2026 ([#897](https://github.com/bitcoinaustria/kassiber/pull/897)).
+- State January and February 2022 under the new Austrian rules, and keep an Austrian summary PDF whose range starts before 2022 ([#906](https://github.com/bitcoinaustria/kassiber/pull/906), [`82395a63`](https://github.com/bitcoinaustria/kassiber/commit/82395a636bbe866aaa5e8276860df9f9d70e7443)).
+- Make the review, summary PDF and country forms agree ([#782](https://github.com/bitcoinaustria/kassiber/pull/782)).
+- Show income basis in the Tax panel and omitted years in link previews ([#781](https://github.com/bitcoinaustria/kassiber/pull/781)).
+- Stop review workflows panicking for registry tax countries ([#740](https://github.com/bitcoinaustria/kassiber/pull/740)).
+- Probe only acknowledged AI providers and keep Incognito chats off the CLIs' disks ([#669](https://github.com/bitcoinaustria/kassiber/pull/669)).
+- Fix assistant provider compatibility and saved model inventories ([#714](https://github.com/bitcoinaustria/kassiber/pull/714)).
+- Make the assistant read the item pinned with "Ask about this" and the custody gap under review ([#809](https://github.com/bitcoinaustria/kassiber/pull/809), [#814](https://github.com/bitcoinaustria/kassiber/pull/814)).
+- Keep data on screen while the book refreshes and swap it as one revision ([#738](https://github.com/bitcoinaustria/kassiber/pull/738)).
+- Deliver desktop answers only to callers that still hold their ticket ([#823](https://github.com/bitcoinaustria/kassiber/pull/823)).
+- Keep the app responsive while a save dialog is open ([#664](https://github.com/bitcoinaustria/kassiber/pull/664)).
+- Refuse two silent Bisq and bank CSV edge cases, and keep replay exports faithful under pseudonyms ([#803](https://github.com/bitcoinaustria/kassiber/pull/803), [#804](https://github.com/bitcoinaustria/kassiber/pull/804), [#802](https://github.com/bitcoinaustria/kassiber/pull/802)).
+- Fix the SQLCipher initialization race ([#805](https://github.com/bitcoinaustria/kassiber/pull/805)).
+- Repair unreleased development schema leftovers when a book opens ([`22afc52d`](https://github.com/bitcoinaustria/kassiber/commit/22afc52db308f49d591786c0ebe2ce5952c14869)).
+- Bind external MCP agents to the desktop session ([#907](https://github.com/bitcoinaustria/kassiber/pull/907)).
+- Fix the glass transaction graph's view and fold big transactions ([`d31b8b00`](https://github.com/bitcoinaustria/kassiber/commit/d31b8b009080dd82cc4c8f9b25337b11a8ae0f67), [#637](https://github.com/bitcoinaustria/kassiber/pull/637), [#638](https://github.com/bitcoinaustria/kassiber/pull/638), [#639](https://github.com/bitcoinaustria/kassiber/pull/639)).
+- Polish the transaction sheet: tab layout, bitcoin/fiat amounts, the docked panel and the period picker ([#636](https://github.com/bitcoinaustria/kassiber/pull/636), [#640](https://github.com/bitcoinaustria/kassiber/pull/640), [#688](https://github.com/bitcoinaustria/kassiber/pull/688), [#699](https://github.com/bitcoinaustria/kassiber/pull/699), [#701](https://github.com/bitcoinaustria/kassiber/pull/701)).
+- Fix Review recounts, privacy masking and per-asset price labels ([`bd162cac`](https://github.com/bitcoinaustria/kassiber/commit/bd162caca7a507e4c42e94a4078e9b489d0264ce)).
+- Make desktop toasts one consistent, private stack with translated error titles ([#882](https://github.com/bitcoinaustria/kassiber/pull/882), [#898](https://github.com/bitcoinaustria/kassiber/pull/898)).
+- Simplify the lock screen to the wordmark and passphrase ([#704](https://github.com/bitcoinaustria/kassiber/pull/704), [#705](https://github.com/bitcoinaustria/kassiber/pull/705), [#896](https://github.com/bitcoinaustria/kassiber/pull/896)).
+- Wire three dead desktop buttons ([#806](https://github.com/bitcoinaustria/kassiber/pull/806)).
+- Make the title bar readable in narrow windows and draw the chart without a rate ([#871](https://github.com/bitcoinaustria/kassiber/pull/871)).
+- Rebuild the light theme, calm the chain artwork and quiet the surfaces ([#695](https://github.com/bitcoinaustria/kassiber/pull/695), [#775](https://github.com/bitcoinaustria/kassiber/pull/775)).
+- Fit a full txid on one line in Reconcile's address list ([#635](https://github.com/bitcoinaustria/kassiber/pull/635)).
+- Keep a synced row's typed txid in the transfer matcher ([#642](https://github.com/bitcoinaustria/kassiber/pull/642)).
+- Explain the chart's incomplete cost basis where it starts ([#651](https://github.com/bitcoinaustria/kassiber/pull/651)).
+- Update BDK to 3.2.1 and LWK to 0.20.0, and drop unused TLS, tar and dev dependencies ([#903](https://github.com/bitcoinaustria/kassiber/pull/903), [#743](https://github.com/bitcoinaustria/kassiber/pull/743)).
+- Allow macOS signing in the protected notarization workflow and look up the release draft by id ([#633](https://github.com/bitcoinaustria/kassiber/pull/633), [#634](https://github.com/bitcoinaustria/kassiber/pull/634)).
+- Build the local macOS app as Kassiber Dev with an ad-hoc seal ([`d3baa825`](https://github.com/bitcoinaustria/kassiber/commit/d3baa825fd80cb36685b91753175d759247a75eb), [`69ad01ca`](https://github.com/bitcoinaustria/kassiber/commit/69ad01cacfca399007103513ea89d53ad9c1c60a)).
+
 ## 0.22.78
 
 ### Breaking Changes

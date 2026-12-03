@@ -159,6 +159,16 @@ replay hands over the version the session's environment names, and
 and was made at 0.22.78. A recording started through `session-shim` keeps
 the checkout's package version in its environment.
 
+The in-tree goldens do carry the current version. A bump rewrites the
+black-box transcripts (`KASSIBER_BLESS=1`) and the routing-port goldens
+(`KASSIBER_GOLDEN_WRITE=1`), but first replace the stored BDK record
+fingerprints (`record_fingerprints`, which hash `1:<version>`) in the
+routing-port goldens with the new version's values. Between sessions the
+routing-port replay restores generated identities to their recorded values,
+so a stale fingerprint turns the next sync's record reuse into a refetch;
+write mode would then bless that wrong behavior. Check that the rewritten
+goldens differ only in the version and those fingerprints.
+
 Stdin replays after the recorded number of stdout lines and the network tape
 answers at once, so a recording whose test held a request in flight would
 race on replay. Those sessions get the hold back from the tape
