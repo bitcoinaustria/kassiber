@@ -8,7 +8,9 @@ use rune_kit::TextInput;
 use serde_json::Value;
 
 use super::fields::{self as f, Choice, Text, ink, opt};
-use super::model::{self as m, AiKind, AiMode, BackendKind, BackendMode, DbMode, Reach, Strength};
+use super::model::{
+    self as m, BackendKind, BackendMode, DbMode, Reach, Strength, is_native_locator,
+};
 use super::{BackendRow, Flow, STEPS, Test};
 use crate::app::App;
 use crate::i18n::{Lang, t, tc, tr};
@@ -1257,7 +1259,8 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .child(skip_card)
 }
 
-/// "AI".
+/// "AI": the shared assistant setup (`crate::assistant::setup`) with a fourth choice, No AI. It
+/// contacts nothing; the choice is saved when setup finishes.
 fn ai_step(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let form = &app.onboarding.form;
     let content = if form.backend_mode == Some(BackendMode::Skip) {
@@ -1278,7 +1281,7 @@ fn ai_step(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     .grow(1.0),
             )
     } else {
-        ai_fields(app, tk, layer)
+        crate::assistant::setup::view(app, tk, crate::assistant::setup::Host::Onboarding, layer)
     };
     f::step_page(
         tk,
@@ -1286,201 +1289,6 @@ fn ai_step(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         None,
         form_body(vec![content, actions(app, tk, None, None)], tk),
     )
-}
-
-/// `AiFields`'s provider fields, inside whichever endpoint card is chosen.
-fn provider_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
-    let form = &app.onboarding.form;
-    let local = form.ai_mode == AiMode::Local;
-    let remote = form.ai_mode == AiMode::Remote;
-    let hint = match form.ai_mode {
-        AiMode::Disabled => None,
-        AiMode::Local => m::local_ai_url_hint(&form.ai_url.text),
-        AiMode::Remote => m::ai_url_hint(&form.ai_url.text),
-    };
-    let mut v: Vec<El> = vec![];
-    if remote {
-        let kinds = vec![
-            opt(AiKind::Remote.id(), AiKind::Remote.id()),
-            opt(AiKind::Tee.id(), AiKind::Tee.id()),
-        ];
-        v.push(f::select(
-            app,
-            tk,
-            layer,
-            "onb-ai-kind",
-            &t("onboarding:ai.providerPrivacy"),
-            form.ai_kind.id(),
-            kinds,
-            Some(t("onboarding:ai.providerPrivacyDescription")),
-            |a: &mut App, v: &str| {
-                if let Some(k) = AiKind::from_id(v) {
-                    a.onboarding.form.ai_kind = k;
-                }
-            },
-        ));
-    }
-    let name_ph = t(if local {
-        "onboarding:ai.providerNamePlaceholderLocal"
-    } else {
-        "onboarding:ai.providerNamePlaceholderRemote"
-    });
-    v.push(
-        Text::new(
-            "aiProviderName",
-            t("onboarding:ai.providerName"),
-            &form.ai_name,
-            name_ph,
-            |a| &mut a.onboarding.form.ai_name,
-        )
-        .build(tk),
-    );
-    let url_ph = if local {
-        m::DEFAULT_AI_BASE_URL.to_owned()
-    } else {
-        t("onboarding:ai.baseUrlPlaceholderRemote")
-    };
-    let mut url = Text::new(
-        "aiBaseUrl",
-        t("onboarding:ai.baseUrl"),
-        &form.ai_url,
-        url_ph,
-        |a| &mut a.onboarding.form.ai_url,
-    );
-    url.hint = hint.map(str::to_owned);
-    url.touched = touched(app, "aiBaseUrl");
-    url.description = Some(t("onboarding:ai.baseUrlDescription"));
-    v.push(url.build(tk));
-    if remote {
-        v.push(f::check_row(
-            tk,
-            "ai-remote-ack",
-            form.ai_remote_ack,
-            &t("onboarding:ai.remoteAck"),
-            f::check_desc(tk, &t("onboarding:ai.remoteAckDescription")),
-            |a| a.onboarding.form.ai_remote_ack = !a.onboarding.form.ai_remote_ack,
-        ));
-    }
-    v
-}
-
-/// `AiFields`.
-fn ai_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
-    let form = &app.onboarding.form;
-    let local = form.ai_mode == AiMode::Local;
-    let remote = form.ai_mode == AiMode::Remote;
-    // What each option would contact. The URL field is shared, so an option that isn't
-    // chosen shows its default rather than the other one's entry.
-    let network_note = |url: String, pending: String| {
-        let reach = if url.is_empty() {
-            Reach::Internet
-        } else {
-            m::endpoint_reach(&url)
-        };
-        m::Network {
-            reach,
-            label: f::reach_label(reach, "assistant"),
-            hosts: if url.is_empty() {
-                vec![]
-            } else {
-                vec![(m::endpoint_host(&url), None)]
-            },
-            pending: Some(pending),
-        }
-    };
-    let local_url = if local {
-        form.ai_url.text.trim().to_owned()
-    } else {
-        m::DEFAULT_AI_BASE_URL.to_owned()
-    };
-    let remote_url = if remote {
-        form.ai_url.text.trim().to_owned()
-    } else {
-        String::new()
-    };
-    let local_children = if local {
-        provider_fields(app, tk, layer)
-    } else {
-        vec![]
-    };
-    let local_card = f::choice(
-        tk,
-        Choice {
-            key: "onb-ai-local",
-            active: local,
-            glyph: Some(&I::BRAIN_CIRCUIT),
-            title: t("onboarding:ai.local.title"),
-            description: t("onboarding:ai.local.description"),
-            detail: None,
-            network: Some(network_note(
-                local_url,
-                t("onboarding:network.localPending"),
-            )),
-            warning: false,
-            on_press: |a| {
-                let f = &mut a.onboarding.form;
-                f.ai_mode = AiMode::Local;
-                f.ai_kind = AiKind::Local;
-                m::set_text(&mut f.ai_name, m::DEFAULT_AI_PROVIDER_NAME);
-                m::set_text(&mut f.ai_url, m::DEFAULT_AI_BASE_URL);
-            },
-        },
-        local_children,
-    );
-    let remote_children = if remote {
-        provider_fields(app, tk, layer)
-    } else {
-        vec![]
-    };
-    let remote_card = f::choice(
-        tk,
-        Choice {
-            key: "onb-ai-remote",
-            active: remote,
-            glyph: Some(&I::CLOUD),
-            title: t("onboarding:ai.remote.title"),
-            description: t("onboarding:ai.remote.description"),
-            detail: None,
-            network: Some(network_note(
-                remote_url,
-                t("onboarding:network.remotePending"),
-            )),
-            warning: true,
-            on_press: |a| {
-                let f = &mut a.onboarding.form;
-                f.ai_mode = AiMode::Remote;
-                if f.ai_kind == AiKind::Local {
-                    f.ai_kind = AiKind::Remote;
-                }
-                if f.ai_name.text == m::DEFAULT_AI_PROVIDER_NAME {
-                    m::set_text(&mut f.ai_name, "");
-                    m::set_text(&mut f.ai_url, "");
-                }
-            },
-        },
-        remote_children,
-    );
-    let off_card = f::choice(
-        tk,
-        Choice {
-            key: "onb-ai-off",
-            active: form.ai_mode == AiMode::Disabled,
-            glyph: Some(&I::POWER),
-            title: t("onboarding:ai.disabled.title"),
-            description: t("onboarding:ai.disabled.description"),
-            detail: None,
-            network: Some(m::no_connections()),
-            warning: false,
-            on_press: |a| a.onboarding.form.ai_mode = AiMode::Disabled,
-        },
-        vec![],
-    );
-    col()
-        .w_full()
-        .gap(tk.r(0.75))
-        .child(local_card)
-        .child(remote_card)
-        .child(off_card)
 }
 
 /// "Security".
@@ -1765,33 +1573,40 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
             "sync",
         )
     };
-    let ai_off = offline || form.ai_mode == AiMode::Disabled;
-    let ai_url = form.ai_url.text.trim().to_owned();
-    let ai_value = if ai_off {
-        t("onboarding:review.ai.valueDisabled")
-    } else {
-        tr(
+    let ai_off = offline || form.ai_off;
+    let choice = if ai_off { None } else { form.ai_choice() };
+    let ai_url = choice
+        .as_ref()
+        .filter(|c| !is_native_locator(&c.base_url))
+        .map(|c| c.base_url.clone())
+        .unwrap_or_default();
+    let ai_value = match &choice {
+        _ if ai_off => t("onboarding:review.ai.valueDisabled"),
+        None => t("onboarding:review.ai.valueLater"),
+        Some(c) => tr(
             "onboarding:review.ai.value",
             &[
-                ("kind", form.ai_kind.label()),
                 (
-                    "name",
-                    &fallback(&form.ai_name.text, "onboarding:review.ai.fallbackName"),
+                    "kind",
+                    &t(&format!(
+                        "assistant:modelPicker.posture.{}",
+                        if c.kind == "local" { "local" } else { "remote" }
+                    )),
                 ),
+                ("name", &c.display_name),
             ],
-        )
+        ),
     };
-    let ai_network = if ai_off {
-        m::no_connections()
-    } else {
-        quiet_network(
-            if ai_url.is_empty() {
+    let ai_network = match &choice {
+        None => m::no_connections(),
+        Some(c) => quiet_network(
+            if c.kind != "local" || ai_url.is_empty() {
                 Reach::Internet
             } else {
                 m::endpoint_reach(&ai_url)
             },
             "assistant",
-        )
+        ),
     };
     let enc = form.db_mode == DbMode::Sqlcipher;
     let books = tr(
@@ -1856,13 +1671,15 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
             area: "ai",
             network_group: true,
             value: ai_value,
-            note: (!offline && form.ai_mode == AiMode::Remote)
-                .then(|| t("onboarding:review.ai.noteRemote")),
+            note: choice
+                .as_ref()
+                .filter(|c| c.kind != "local")
+                .map(|_| t("onboarding:review.ai.noteRemote")),
             step: Some(2),
-            details: if ai_off || ai_url.is_empty() {
+            details: if ai_url.is_empty() {
                 vec![]
             } else {
-                vec![(t("onboarding:ai.baseUrl"), ai_url.clone())]
+                vec![(t("settings:aiProvider.urlLabel"), ai_url.clone())]
             },
             network: Some(ai_network),
         },

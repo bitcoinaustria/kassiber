@@ -5,10 +5,11 @@
 use rune::TextEdit;
 use serde_json::json;
 
-use super::model::{AiMode, BackendKind, BackendMode, DbMode};
+use super::model::{BackendKind, BackendMode, DbMode};
 use super::projects;
 use crate::app::{App, ThemeMode};
 use crate::i18n::Lang;
+use crate::settings::aiform::{self as af, Slot};
 
 /// Welcome, freshly mounted, without the regtest probe (a scene shows the page itself).
 fn welcome(a: &mut App) {
@@ -188,14 +189,43 @@ pub static SCENES: &[crate::app::Scene] = &[
         setup_at(a, 2);
         a.onboarding.form.backend_mode = Some(BackendMode::Default);
     }),
+    // Each way opened in place (nothing is contacted: onboarding saves the choice at the end).
     ("onboarding-ai-remote", |a| {
         setup_at(a, 2);
-        let f = &mut a.onboarding.form;
-        f.backend_mode = Some(BackendMode::Default);
-        f.ai_mode = AiMode::Remote;
-        f.ai_kind = super::model::AiKind::Remote;
-        f.ai_name = TextEdit::new("");
-        f.ai_url = TextEdit::new("");
+        a.onboarding.form.backend_mode = Some(BackendMode::Default);
+        af::scene_pick(a, Slot::Onboarding, "api", "openai");
+    }),
+    ("onboarding-ai-local", |a| {
+        setup_at(a, 2);
+        a.onboarding.form.backend_mode = Some(BackendMode::Default);
+        af::scene_pick(a, Slot::Onboarding, "local", "ollama");
+    }),
+    ("onboarding-ai-local-de", |a| {
+        de(a);
+        setup_at(a, 2);
+        a.onboarding.form.backend_mode = Some(BackendMode::Default);
+        af::scene_pick(a, Slot::Onboarding, "local", "ollama");
+    }),
+    ("onboarding-ai-subscription", |a| {
+        setup_at(a, 2);
+        a.onboarding.form.backend_mode = Some(BackendMode::Default);
+        af::choose_route(a, Slot::Onboarding, "app");
+        let f = &mut a.onboarding.form.ai;
+        f.agent = Some("claude");
+        f.kind = "remote".into();
+        f.name = TextEdit::new("Claude");
+        f.base_url = TextEdit::new("claude-cli://default");
+    }),
+    ("onboarding-ai-off", |a| {
+        setup_at(a, 2);
+        a.onboarding.form.backend_mode = Some(BackendMode::Default);
+        a.onboarding.form.ai_off = true;
+    }),
+    ("onboarding-ai-off-light", |a| {
+        light(a);
+        setup_at(a, 2);
+        a.onboarding.form.backend_mode = Some(BackendMode::Default);
+        a.onboarding.form.ai_off = true;
     }),
     ("onboarding-ai-offline", |a| {
         setup_at(a, 2);

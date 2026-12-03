@@ -1,24 +1,23 @@
-//! Add / edit AI provider wizard (AiProviderForm.tsx, aiProviderFormModel.ts,
-//! aiProviderTest.ts): how the provider is reached and which preset, name / address / key,
-//! the off-device acknowledgement, then the default model with Test connection.
+//! The assistant setup's form (AiProviderForm.tsx, aiProviderFormModel.ts, aiProviderTest.ts):
+//! the presets of each way to reach a model, the name / address / key, the off-device
+//! acknowledgement, the default model with Test connection, and the save. The view is the
+//! shared setup in `crate::assistant::setup`; each host keeps its own copy of this form
+//! ([`Slot`]).
 //!
 //! Nothing contacts the provider until Test connection (`ai.test_connection`), and saving a CLI
 //! proxy reads its model list once (`ai.list_models refresh`): both only from those presses.
-//! The API key field is masked and its value is sent only to the daemon, never logged.
+//! The API key field is masked and its value is sent only to the daemon, which keeps it in the
+//! system keychain; it is never logged.
 
-use rune::{El, TextEdit, col, el, row, text};
+use rune::{El, TextEdit, col, text};
 use serde_json::{Value, json};
 
-use super::controls::{
-    Btn, PressIf, amber_soft, btn_lg, checkbox, copy_button, emerald, input, labelled, note,
-};
-use super::model::{auto_remote_reason, http_origin, is_loopback_http, is_native_locator};
+use super::controls::{Btn, PressIf, btn_lg};
+use super::model::{auto_remote_reason, http_origin, is_native_locator};
 use super::send;
 use crate::app::{App, Reply};
-use crate::i18n::{t, tc, tr};
-use crate::icons as I;
+use crate::i18n::{t, tr};
 use crate::theme::Tk;
-use crate::ui::ic;
 
 pub struct Preset {
     pub id: &'static str,
@@ -218,7 +217,7 @@ pub static PRESETS: [Preset; 14] = [
     },
 ];
 
-const ROUTES: [(&str, &[&str]); 3] = [
+pub const ROUTES: [(&str, &[&str]); 3] = [
     (
         "local",
         &[
@@ -243,11 +242,11 @@ const ROUTES: [(&str, &[&str]); 3] = [
     ("api", &["openai", "openrouter", "openai-compatible-api"]),
 ];
 
-fn preset(id: &str) -> Option<&'static Preset> {
+pub fn preset(id: &str) -> Option<&'static Preset> {
     PRESETS.iter().find(|p| p.id == id)
 }
 
-fn route_for(id: &str) -> Option<&'static str> {
+pub fn route_for(id: &str) -> Option<&'static str> {
     ROUTES
         .iter()
         .find(|(_, ids)| ids.contains(&id))
@@ -265,10 +264,36 @@ pub struct TestRun {
     pub message: String,
 }
 
-#[derive(Default)]
+/// Which copy of the form: each host of the shared setup (`crate::assistant::setup`) keeps its
+/// own, so the assistant's choice and an open Settings page never overwrite each other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Slot {
+    /// Settings › Assistant › Add / edit provider.
+    Settings,
+    /// The assistant page and side panel while no model is chosen.
+    Assistant,
+    /// The onboarding AI step: a draft saved when setup finishes. Never tests or saves on its
+    /// own; there is no book to ask yet.
+    Onboarding,
+}
+
+impl Slot {
+    /// The element key prefix of this copy's controls.
+    pub fn key(self) -> &'static str {
+        match self {
+            Slot::Settings => "set-aif",
+            Slot::Assistant => "asst-setup",
+            Slot::Onboarding => "onb-ai",
+        }
+    }
+}
+
+#[derive(Clone, Default)]
 pub struct AiForm {
     pub open: bool,
     pub initial: Option<Value>,
+    /// Opened from a saved provider's Edit (not the choice of a way and a preset).
+    pub edit: bool,
     pub name: TextEdit,
     pub base_url: TextEdit,
     pub api_key: TextEdit,
@@ -281,7 +306,6 @@ pub struct AiForm {
     pub auto_remote: Option<&'static str>,
     pub preset: Option<&'static str>,
     pub route: Option<&'static str>,
-    pub step: &'static str,
     pub api_format: &'static str,
     pub omit_store: bool,
     pub restrict: bool,
@@ -292,35 +316,97 @@ pub struct AiForm {
     pub test: TestRun,
     /// The provider being saved, while its follow-up writes (key, proxy models) run.
     pub saving: Option<String>,
-    pub save_key: Option<String>,
-    pub save_proxy_models: bool,
     /// Which opening of the form this is (`Settings::aiform_opens`).
     pub opening: u64,
+    /// Onboarding only: the subscription agent chosen (a seeded provider's name).
+    pub agent: Option<&'static str>,
+}
+
+pub fn form(app: &App, slot: Slot) -> &AiForm {
+    match slot {
+        Slot::Settings => &app.settings.aiform,
+        Slot::Assistant => &app.assistant.setup,
+        Slot::Onboarding => &app.onboarding.form.ai,
+    }
+}
+
+pub fn form_mut(app: &mut App, slot: Slot) -> &mut AiForm {
+    match slot {
+        Slot::Settings => &mut app.settings.aiform,
+        Slot::Assistant => &mut app.assistant.setup,
+        Slot::Onboarding => &mut app.onboarding.form.ai,
+    }
 }
 
 fn te(s: &str) -> TextEdit {
     TextEdit::new(s)
 }
 
-pub fn open_add(app: &mut App) {
+fn idle() -> TestRun {
+    TestRun {
+        state: "idle",
+        ..Default::default()
+    }
+}
+
+/// A fresh form for `slot` (nothing chosen).
+pub fn blank(app: &mut App) -> AiForm {
     app.settings.aiform_opens += 1;
-    app.settings.aiform = AiForm {
+    AiForm {
         opening: app.settings.aiform_opens,
         open: true,
         kind: "local".into(),
-        step: "provider",
         api_format: "auto",
-        test: TestRun {
-            state: "idle",
-            ..Default::default()
-        },
+        test: idle(),
         ..AiForm::default()
-    };
+    }
+}
+
+/// Starts the assistant's or onboarding's copy over.
+pub fn reset(app: &mut App, slot: Slot) {
+    let f = blank(app);
+    *form_mut(app, slot) = f;
+}
+
+pub fn open_add(app: &mut App) {
+    app.settings.aiform = blank(app);
+    // The subscription rows are the saved agents: a display read of the provider list.
+    if app.prefs.ai_features && !matches!(app.assistant.providers, crate::app::Load::Ready(_)) {
+        crate::assistant::load_providers(app);
+    }
     super::subpage::opened(
         app,
         super::subpage::Kind::AiProvider,
         Some("set-ai-add".into()),
     );
+}
+
+/// The form's fields from a saved provider row.
+fn fill_from(f: &mut AiForm, p: &Value) {
+    let s = |k: &str| p[k].as_str().unwrap_or("").to_owned();
+    let fmt = match p["api_format"].as_str() {
+        Some("responses") => "responses",
+        Some("chat_completions") => "chat_completions",
+        _ => "auto",
+    };
+    let omit = p["omit_store_field"].as_bool() == Some(true);
+    f.name = te(p["display_name"].as_str().unwrap_or(&s("name")));
+    f.base_url = te(&s("base_url"));
+    f.kind = p["kind"].as_str().unwrap_or("local").to_owned();
+    f.notes = te(&s("notes"));
+    f.api_format = fmt;
+    f.omit_store = omit;
+    f.restrict = p["agent_access"].as_str() == Some("restricted");
+    f.settings_url = s("base_url").trim().to_owned();
+    f.advanced_open = fmt != "auto" || omit;
+    f.api_key = te("");
+    f.key_origin = None;
+    f.key_cleared = false;
+    f.auto_remote = None;
+    f.endpoint_reset = None;
+    f.remote_ack = false;
+    f.test = idle();
+    f.initial = Some(p.clone());
 }
 
 pub fn open_edit(app: &mut App, name: &str) {
@@ -330,35 +416,22 @@ pub fn open_edit(app: &mut App, name: &str) {
     else {
         return;
     };
-    let s = |k: &str| p[k].as_str().unwrap_or("").to_owned();
-    let fmt = match p["api_format"].as_str() {
-        Some("responses") => "responses",
-        Some("chat_completions") => "chat_completions",
-        _ => "auto",
-    };
-    let omit = p["omit_store_field"].as_bool() == Some(true);
-    app.settings.aiform_opens += 1;
-    app.settings.aiform = AiForm {
-        opening: app.settings.aiform_opens,
-        open: true,
-        name: te(p["display_name"].as_str().unwrap_or(&s("name"))),
-        base_url: te(&s("base_url")),
-        model: te(&s("default_model")),
-        kind: p["kind"].as_str().unwrap_or("local").to_owned(),
-        notes: te(&s("notes")),
-        step: "connect",
-        api_format: fmt,
-        omit_store: omit,
-        restrict: p["agent_access"].as_str() == Some("restricted"),
-        settings_url: s("base_url").trim().to_owned(),
-        advanced_open: fmt != "auto" || omit,
-        test: TestRun {
-            state: "idle",
-            ..Default::default()
-        },
-        initial: Some(p),
-        ..AiForm::default()
-    };
+    let mut f = blank(app);
+    fill_from(&mut f, &p);
+    f.model = te(p["default_model"].as_str().unwrap_or(""));
+    f.edit = true;
+    let url = f.base_url.text.trim().to_owned();
+    f.preset = PRESETS
+        .iter()
+        .find(|pr| !pr.custom && !pr.base_url.is_empty() && pr.base_url == url)
+        .map(|pr| pr.id);
+    f.route = Some(match f.kind.as_str() {
+        "local" => "local",
+        "cli_proxy" => "app",
+        _ if is_native_locator(&url) => "app",
+        _ => "api",
+    });
+    app.settings.aiform = f;
     super::subpage::opened(
         app,
         super::subpage::Kind::AiProvider,
@@ -367,15 +440,71 @@ pub fn open_edit(app: &mut App, name: &str) {
 }
 
 /// Scene helper: pick a route and preset as the user would.
-pub fn scene_pick(app: &mut App, route: &'static str, id: &str) {
-    app.settings.aiform.route = Some(route);
+pub fn scene_pick(app: &mut App, slot: Slot, route: &'static str, id: &str) {
+    if !form(app, slot).open {
+        reset(app, slot);
+    }
+    form_mut(app, slot).route = Some(route);
     if let Some(p) = preset(id) {
-        apply_preset(app, p);
+        apply_preset(app, slot, p);
     }
 }
 
-fn apply_preset(app: &mut App, p: &'static Preset) {
-    let f = &mut app.settings.aiform;
+/// Choosing a way: it opens in place; choosing it again closes it.
+pub fn choose_route(app: &mut App, slot: Slot, route: &'static str) {
+    if !form(app, slot).open {
+        reset(app, slot);
+    }
+    if slot == Slot::Onboarding {
+        app.onboarding.form.ai_off = false;
+    }
+    let f = form_mut(app, slot);
+    f.error = None;
+    if f.route == Some(route) {
+        f.route = None;
+        return;
+    }
+    f.route = Some(route);
+    if f.preset.is_some_and(|p| route_for(p) != Some(route)) {
+        f.preset = None;
+    }
+    if route != "app" {
+        f.agent = None;
+    }
+}
+
+/// The saved providers this copy can see (Settings' list, else the assistant's).
+fn saved(app: &App, slot: Slot) -> Vec<Value> {
+    if slot == Slot::Onboarding {
+        return vec![];
+    }
+    let list = super::ai::providers(app);
+    if !list.is_empty() {
+        return list;
+    }
+    app.assistant
+        .providers
+        .ready()
+        .map(|l| l.iter().map(|p| p.raw.clone()).collect())
+        .unwrap_or_default()
+}
+
+/// The saved provider a preset stands for (Ollama and oMLX are seeded): saving updates it
+/// rather than failing on a second row with the same name.
+fn saved_match(app: &App, slot: Slot, p: &Preset) -> Option<Value> {
+    if p.custom || p.display_name.is_empty() {
+        return None;
+    }
+    let name = p.display_name.trim().to_lowercase();
+    saved(app, slot).into_iter().find(|s| {
+        s["name"].as_str() == Some(name.as_str())
+            || (is_native_locator(p.base_url) && s["base_url"].as_str() == Some(p.base_url))
+    })
+}
+
+pub fn apply_preset(app: &mut App, slot: Slot, p: &'static Preset) {
+    let found = saved_match(app, slot, p);
+    let f = form_mut(app, slot);
     f.route = route_for(p.id);
     f.error = None;
     f.api_key = te("");
@@ -384,10 +513,7 @@ fn apply_preset(app: &mut App, p: &'static Preset) {
     f.api_format = "auto";
     f.omit_store = false;
     f.advanced_open = false;
-    f.test = TestRun {
-        state: "idle",
-        ..Default::default()
-    };
+    f.test = idle();
     f.endpoint_reset = None;
     f.settings_url = p.base_url.trim().to_owned();
     f.preset = Some(p.id);
@@ -396,6 +522,7 @@ fn apply_preset(app: &mut App, p: &'static Preset) {
     f.kind = p.kind.to_owned();
     f.auto_remote = None;
     f.model = te(p.default_model);
+    f.initial = None;
     f.notes = te(&if p.custom {
         String::new()
     } else if p.kind == "local" {
@@ -407,9 +534,15 @@ fn apply_preset(app: &mut App, p: &'static Preset) {
         )
     });
     f.remote_ack = false;
+    if let Some(s) = found {
+        fill_from(f, &s);
+        if let Some(m) = s["default_model"].as_str().filter(|m| !m.is_empty()) {
+            f.model = te(m);
+        }
+    }
 }
 
-fn editing(f: &AiForm) -> bool {
+pub fn editing(f: &AiForm) -> bool {
     f.initial.is_some()
 }
 
@@ -426,10 +559,7 @@ fn sync_endpoint(f: &mut AiForm) -> bool {
         return false;
     }
     f.settings_url = current.clone();
-    f.test = TestRun {
-        state: "idle",
-        ..Default::default()
-    };
+    f.test = idle();
     let lost = if f.omit_store {
         Some("exemption")
     } else if f.api_format != "auto" {
@@ -442,6 +572,12 @@ fn sync_endpoint(f: &mut AiForm) -> bool {
     let shown = lost.filter(|_| !is_native_locator(&current));
     f.endpoint_reset = shown;
     shown.is_some()
+}
+
+/// Picking an API format or the store exemption first takes in an edited address.
+pub fn touch_endpoint(f: &mut AiForm) {
+    sync_endpoint(f);
+    f.endpoint_reset = None;
 }
 
 /// `guardKeyOrigin`.
@@ -480,14 +616,23 @@ fn url_posture(f: &mut AiForm) -> String {
     }
 }
 
-fn ack_needed(f: &AiForm, posture: &str) -> bool {
+/// Where prompts would go with the address as typed (`applyUrlPosture` without applying it).
+pub fn effective_kind(f: &AiForm) -> &str {
+    if auto_remote_reason(&f.kind, &f.base_url.text).is_some() {
+        "remote"
+    } else {
+        &f.kind
+    }
+}
+
+pub fn ack_needed(f: &AiForm, posture: &str) -> bool {
     posture != "local"
         && f.initial
             .as_ref()
             .is_none_or(|i| i["kind"].as_str() == Some("local") || i["acknowledged_at"].is_null())
 }
 
-fn is_cli_url(f: &AiForm) -> bool {
+pub fn is_cli_url(f: &AiForm) -> bool {
     is_native_locator(&f.base_url.text)
 }
 
@@ -499,7 +644,7 @@ fn format_to_save(f: &AiForm) -> Option<&'static str> {
     }
 }
 
-fn omit_to_save(f: &AiForm) -> Option<bool> {
+pub fn omit_to_save(f: &AiForm) -> Option<bool> {
     if is_cli_url(f) || f.kind == "cli_proxy" {
         None
     } else {
@@ -507,36 +652,46 @@ fn omit_to_save(f: &AiForm) -> Option<bool> {
     }
 }
 
-fn test_fingerprint(f: &AiForm) -> String {
+pub fn test_fingerprint(f: &AiForm) -> String {
     json!({"provider": f.initial.as_ref().map(|i| i["name"].clone()), "baseUrl": f.base_url.text.trim(), "apiKey": f.api_key.text.trim(), "model": f.model.text.trim(), "apiFormat": f.api_format, "omit": f.omit_store}).to_string()
 }
 
-fn listing_fingerprint(f: &AiForm) -> String {
+pub fn listing_fingerprint(f: &AiForm) -> String {
     json!({"provider": f.initial.as_ref().map(|i| i["name"].clone()), "baseUrl": f.base_url.text.trim(), "apiKey": f.api_key.text.trim()}).to_string()
 }
 
-fn key_required(f: &AiForm) -> bool {
+pub fn key_required(f: &AiForm) -> bool {
     f.preset
         .and_then(preset)
         .is_some_and(|p| p.key_required && f.base_url.text.trim() == p.base_url)
 }
 
-fn step_ids(f: &AiForm) -> Vec<&'static str> {
-    let mut v = vec![];
-    if !editing(f) {
-        v.push("provider");
+/// The models the last test listed for the address and key as they are now, usable ones only.
+pub fn listed_models(f: &AiForm) -> Vec<String> {
+    if is_cli_url(f)
+        || !(f.test.state == "ok" || f.test.state == "no_model")
+        || f.test.listing != listing_fingerprint(f)
+    {
+        return vec![];
     }
-    v.push("connect");
-    if f.kind != "local" {
-        v.push("privacy");
-    }
-    v.push("check");
-    v
+    f.test.data["models"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|m| {
+            m["unsupported_reason"].is_null() && m["supports_tools"].as_bool() != Some(false)
+        })
+        .filter_map(|m| m["id"].as_str().map(str::to_owned))
+        .collect()
 }
 
 /// `handleTest` (egress: only from Test connection).
-fn handle_test(app: &mut App) {
-    let f = &mut app.settings.aiform;
+pub fn handle_test(app: &mut App, slot: Slot) {
+    // Onboarding has no book to ask yet: its choice is tested from the assistant later.
+    if slot == Slot::Onboarding {
+        return;
+    }
+    let f = form_mut(app, slot);
     f.error = None;
     if guard_key(f) || sync_endpoint(f) {
         return;
@@ -545,7 +700,6 @@ fn handle_test(app: &mut App) {
     let needs = ack_needed(f, &test_kind);
     if needs && (!f.remote_ack || test_kind != f.kind) {
         f.error = Some(t("settings:aiProvider.errorAckRequiredTest"));
-        f.step = "privacy";
         return;
     }
     let url = f.base_url.text.trim().to_owned();
@@ -596,37 +750,46 @@ fn handle_test(app: &mut App) {
         ..Default::default()
     };
     if send(app, "ai.test_connection", args, "settings.aiform_test") {
-        app.settings.aiform_tests.push_back(target);
+        app.settings.aiform_tests.push_back((slot, target));
     }
 }
 
 /// `handleSubmit`.
-fn submit(app: &mut App) {
+pub fn submit(app: &mut App, slot: Slot) {
+    // Onboarding saves its draft when setup finishes (`onboarding::finish`).
+    if slot == Slot::Onboarding {
+        return;
+    }
     // One provider save at a time: its later steps answer by tag.
     if app.settings.aiform_save.is_some() {
         return;
     }
-    let f = &mut app.settings.aiform;
+    let f = form_mut(app, slot);
     f.error = None;
     if guard_key(f) {
-        f.step = "connect";
         f.error = Some(t("settings:aiProvider.errorKeyForAnotherAddress"));
         return;
     }
     if sync_endpoint(f) {
-        f.step = "connect";
         f.error = Some(t("settings:aiProvider.errorSettingsResetForAddress"));
+        return;
+    }
+    let url = f.base_url.text.trim().to_owned();
+    if url.is_empty() {
+        f.error = Some(t("settings:aiProvider.errorBaseUrlRequired"));
+        return;
+    }
+    if !url.starts_with("http://") && !url.starts_with("https://") && !is_native_locator(&url) {
+        f.error = Some(t("settings:aiProvider.errorUrlScheme"));
         return;
     }
     if url_posture(f) != f.kind
         || (f.auto_remote.is_some() && !f.remote_ack && ack_needed(f, &f.kind.clone()))
     {
-        f.step = "privacy";
         f.error = Some(t("settings:aiProvider.errorAckRequired"));
         return;
     }
     if !editing(f) && key_required(f) && f.api_key.text.trim().is_empty() {
-        f.step = "connect";
         let label = f.preset.and_then(preset).map(|p| p.label).unwrap_or("");
         f.error = Some(tr(
             "settings:aiProvider.errorApiKeyRequired",
@@ -635,7 +798,6 @@ fn submit(app: &mut App) {
         return;
     }
     if f.name.text.trim().is_empty() {
-        f.step = "connect";
         f.error = Some(t("settings:aiProvider.errorNameRequired"));
         return;
     }
@@ -646,7 +808,6 @@ fn submit(app: &mut App) {
         return;
     }
     if needs && !f.remote_ack {
-        f.step = "privacy";
         f.error = Some(t("settings:aiProvider.errorAckRequired"));
         return;
     }
@@ -659,8 +820,8 @@ fn submit(app: &mut App) {
                 .map(str::to_owned)
         })
         .flatten();
+    let listing = (!listed_models(f).is_empty()).then(|| f.test.data.clone());
     let key = f.api_key.text.trim().to_owned();
-    let url = f.base_url.text.trim().to_owned();
     let proxy = kind == "cli_proxy";
     let access = if f.restrict { "restricted" } else { "full" };
     let mut args = json!({
@@ -669,6 +830,7 @@ fn submit(app: &mut App) {
         "kind": kind,
         "agent_access": access,
     });
+    let proxy_models;
     let name = match &f.initial {
         Some(i) => {
             let n = i["name"].as_str().unwrap_or("").to_owned();
@@ -695,7 +857,7 @@ fn submit(app: &mut App) {
                     }
                 }
             }
-            f.save_proxy_models =
+            proxy_models =
                 proxy && (!key.is_empty() || url != i["base_url"].as_str().unwrap_or("").trim());
             n
         }
@@ -714,7 +876,7 @@ fn submit(app: &mut App) {
             if let Some(o) = omit_to_save(f) {
                 args["omit_store_field"] = json!(o);
             }
-            f.save_proxy_models = proxy;
+            proxy_models = proxy;
             n
         }
     };
@@ -725,15 +887,17 @@ fn submit(app: &mut App) {
         args["detected_api_format"] = json!(d);
     }
     f.saving = Some(name.clone());
-    f.save_key = (!key.is_empty()).then_some(key);
     // The whole sequence (create/update, the key, the proxy's models) runs from this snapshot:
     // the form can be left and another opened before it finishes.
     let run = SaveRun {
+        slot,
         form: f.opening,
         name,
-        key: f.save_key.take(),
-        proxy_models: std::mem::take(&mut f.save_proxy_models),
-        base_url: f.base_url.text.trim().to_owned(),
+        key: (!key.is_empty()).then_some(key),
+        proxy_models,
+        base_url: url,
+        model: f.model.text.trim().to_owned(),
+        listing,
     };
     let kind_ = if editing(f) {
         "ai.providers.update"
@@ -743,26 +907,31 @@ fn submit(app: &mut App) {
     if send(app, kind_, args, "settings.aiform_save") {
         app.settings.aiform_save = Some(run);
     } else {
-        app.settings.aiform.saving = None;
+        form_mut(app, slot).saving = None;
     }
 }
 
 /// A provider save in flight, as submitted (one at a time).
 pub struct SaveRun {
-    /// The form opening it was saved from.
+    /// The copy of the form it was saved from, and which opening of it.
+    pub slot: Slot,
     pub form: u64,
     pub name: String,
     pub key: Option<String>,
     pub proxy_models: bool,
     pub base_url: String,
+    /// The model chosen, which the assistant goes on to use.
+    pub model: String,
+    /// The test's model list, handed to the assistant's picker.
+    pub listing: Option<Value>,
 }
 
 /// Whether the form on screen is the one the running save came from.
 fn save_is_this_forms(app: &App) -> bool {
-    app.settings
-        .aiform_save
-        .as_ref()
-        .is_some_and(|r| r.form == app.settings.aiform.opening && app.settings.aiform.open)
+    app.settings.aiform_save.as_ref().is_some_and(|r| {
+        let f = form(app, r.slot);
+        r.form == f.opening && f.open
+    })
 }
 
 fn finish_save(app: &mut App) {
@@ -789,11 +958,36 @@ fn finish_save(app: &mut App) {
         );
         return;
     }
-    if save_is_this_forms(app) {
-        app.settings.aiform.saving = None;
-        app.settings.aiform.open = false;
+    let this = save_is_this_forms(app);
+    let Some(run) = app.settings.aiform_save.take() else {
+        return;
+    };
+    match run.slot {
+        Slot::Settings => {
+            if this {
+                app.settings.aiform.saving = None;
+                app.settings.aiform.open = false;
+            }
+        }
+        // The assistant's choice: the saved provider becomes the default and the chat's model.
+        _ => {
+            if let Some(l) = &run.listing {
+                crate::assistant::checks::store_listing(app, &run.name, l);
+            }
+            let _ = app.send(
+                "ai.providers.set_default",
+                json!({"name": run.name}),
+                "assistant.set_default",
+            );
+            if !run.model.is_empty() {
+                app.assistant.selection = Some((run.name.clone(), run.model.clone()));
+            }
+            if this {
+                reset(app, Slot::Assistant);
+            }
+            crate::assistant::load_providers(app);
+        }
     }
-    app.settings.aiform_save = None;
     send(
         app,
         "ai.providers.list",
@@ -803,17 +997,15 @@ fn finish_save(app: &mut App) {
 }
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
-    let tested = if tag == "settings.aiform_test" {
-        app.settings.aiform_tests.pop_front()
-    } else {
-        None
-    };
-    let f = &mut app.settings.aiform;
     match tag {
         "settings.aiform_test" => {
+            let Some((slot, tested)) = app.settings.aiform_tests.pop_front() else {
+                return;
+            };
+            let f = form_mut(app, slot);
             // Only the answer for the test now shown: an earlier test of other values (or of a
             // form since closed) must not stand in for it.
-            if f.test.state != "running" || tested.as_deref() != Some(f.test.target.as_str()) {
+            if f.test.state != "running" || tested != f.test.target {
                 return;
             }
             match &r.error {
@@ -842,8 +1034,10 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         }
         "settings.aiform_save" | "settings.aiform_key" => match &r.error {
             Some(e) => {
-                if save_is_this_forms(app) {
-                    let f = &mut app.settings.aiform;
+                if save_is_this_forms(app)
+                    && let Some(slot) = app.settings.aiform_save.as_ref().map(|r| r.slot)
+                {
+                    let f = form_mut(app, slot);
                     f.error = Some(e.clone());
                     f.saving = None;
                 }
@@ -863,279 +1057,29 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
 }
 
-fn go_next(app: &mut App) {
-    let f = &mut app.settings.aiform;
-    f.error = None;
-    match f.step {
-        "provider" => {
-            if f.preset.is_none() {
-                f.error = Some(t("settings:aiProvider.errorChooseProvider"));
-            } else {
-                f.step = "connect";
-            }
-        }
-        "connect" => {
-            let url = f.base_url.text.trim().to_owned();
-            if f.name.text.trim().is_empty() {
-                f.error = Some(t("settings:aiProvider.errorNameRequired"));
-                return;
-            }
-            if url.is_empty() {
-                f.error = Some(t("settings:aiProvider.errorBaseUrlRequired"));
-                return;
-            }
-            if !url.starts_with("http://")
-                && !url.starts_with("https://")
-                && !is_native_locator(&url)
-            {
-                f.error = Some(t("settings:aiProvider.errorUrlScheme"));
-                return;
-            }
-            if guard_key(f) || sync_endpoint(f) {
-                return;
-            }
-            let next = url_posture(f);
-            if !editing(f) && key_required(f) && f.api_key.text.trim().is_empty() {
-                let label = f.preset.and_then(preset).map(|p| p.label).unwrap_or("");
-                f.error = Some(tr(
-                    "settings:aiProvider.errorApiKeyRequired",
-                    &[("label", label)],
-                ));
-                return;
-            }
-            f.step = if next != "local" { "privacy" } else { "check" };
-        }
-        "privacy" => {
-            if ack_needed(f, &f.kind.clone()) && !f.remote_ack {
-                f.error = Some(t("settings:aiProvider.errorAckRequiredNext"));
-            } else {
-                f.step = "check";
-            }
-        }
-        _ => {}
-    }
-}
-
-fn go_back(app: &mut App) {
-    let f = &mut app.settings.aiform;
-    f.error = None;
-    let ids = step_ids(f);
-    let i = ids.iter().position(|s| *s == f.step).unwrap_or(0);
-    if i > 0 {
-        f.step = ids[i - 1];
-    }
-}
-
-/// A selectable card (`ring-1 ring-border`, chosen = `ring-2 ring-primary bg-primary/5`).
-fn choice(tk: &Tk, key: String, checked: bool, label: String) -> El {
-    row()
-        .key(key)
-        .w_full()
-        .gap(tk.r(0.75))
-        .radius(tk.r(0.5))
-        .fill(if checked {
-            tk.primary.alpha(0.05)
-        } else {
-            tk.card
-        })
-        .border(
-            if checked { 2.0 } else { 1.0 },
-            if checked { tk.primary } else { tk.border },
-        )
-        .hover(if checked {
-            tk.primary.alpha(0.05)
-        } else {
-            tk.muted.alpha(0.6)
-        })
-        .role("radio")
-        .checked(checked)
-        .label(label)
-        .focusable(true)
-}
-
-fn stepper(tk: &Tk, f: &AiForm) -> El {
-    let ids = step_ids(f);
-    let cur = ids.iter().position(|s| *s == f.step).unwrap_or(0);
-    let summary = |id: &str| -> Option<String> {
-        match id {
-            "provider" => f.preset.and_then(preset).map(|p| {
-                if p.custom {
-                    t(if p.kind == "local" {
-                        "settings:aiProvider.presetCustom"
-                    } else {
-                        "settings:aiProvider.presetCustomApi"
-                    })
-                } else {
-                    p.label.to_owned()
-                }
-            }),
-            "connect" => Some(f.name.text.trim().to_owned()).filter(|s| !s.is_empty()),
-            "privacy" => Some(t(&format!("settings:aiProvider.postureName.{}", f.kind))),
-            _ => Some(f.model.text.trim().to_owned()).filter(|s| !s.is_empty()),
-        }
-    };
-    let mut track = row()
-        .w_full()
-        .gap(tk.r(0.25))
-        .padding(tk.r(0.25))
-        .radius(tk.r(0.75))
-        .fill(tk.background)
-        .border(1.0, tk.border.alpha(tk.border.a * 0.7))
-        .role("navigation")
-        .label(t("onboarding:stepper.ariaLabel"));
-    for (i, id) in ids.iter().enumerate() {
-        let done = i < cur;
-        let active = i == cur;
-        let label = t(&format!("settings:aiProvider.step.{id}"));
-        let name = match (done, summary(id)) {
-            (true, Some(s)) => format!("{label}: {s}"),
-            _ => label.clone(),
-        };
-        let badge = row()
-            .size(tk.r(1.25), tk.r(1.25))
-            .center()
-            .radius(tk.r(0.625))
-            .fill(if done {
-                tk.primary
-            } else if active {
-                tk.primary.alpha(0.1)
-            } else {
-                tk.card
-            })
-            .border(
-                1.0,
-                if done {
-                    tk.primary
-                } else if active {
-                    tk.primary.alpha(0.3)
-                } else {
-                    tk.border
-                },
-            )
-            .a11y_hidden()
-            .child(if done {
-                ic(&I::CHECK, tk.r(0.875), tk.primary_fg)
-            } else {
-                text((i + 1).to_string())
-                    .font(tk.txs(500.0))
-                    .color(if active { tk.fg } else { tk.muted_fg })
-            });
-        let target = *id;
-        let mut b = row()
-            .key(format!("set-aif-step-{id}"))
-            .grow(1.0)
-            .min_w(0.0)
-            .gap(tk.r(0.5))
-            .center_y()
-            .px(tk.r(0.625))
-            .py(tk.r(0.5))
-            .radius(tk.r(0.5))
-            .role("button")
-            .label(name)
-            .disabled(!done)
-            .child(badge)
-            .child(
-                text(label)
-                    .font(tk.tsm(500.0))
-                    .color(if active { tk.fg } else { tk.muted_fg })
-                    .truncate(),
-            );
-        if active {
-            b = b.fill(tk.card).border(1.0, tk.border);
-        }
-        if done {
-            b = b
-                .focusable(true)
-                .hover(tk.card)
-                .on_press(move |a: &mut App| {
-                    a.settings.aiform.error = None;
-                    a.settings.aiform.step = target;
-                });
-        }
-        track = track.child(b);
-    }
-    track
-}
-
-/// The add / edit provider wizard as a Settings sub-page (was a dialog over the modal): the
-/// stepper under the heading, the step's fields, Back / Next / Save in the footer bar.
-pub fn page(app: &App, tk: &Tk) -> super::subpage::Parts {
+/// The settings page's frame around the shared setup: Cancel and Add / Save in the footer.
+pub fn page(app: &App, tk: &Tk, layer: &mut Vec<El>) -> super::subpage::Parts {
     let f = &app.settings.aiform;
-    let edit = editing(f);
     let busy = f.saving.is_some();
-    let ids = step_ids(f);
-    let idx = ids.iter().position(|s| *s == f.step).unwrap_or(0);
-    let last = idx == ids.len() - 1;
-    let body = match f.step {
-        "provider" => provider_step(app, tk, f),
-        "privacy" => privacy_step(tk, f),
-        "check" => check_step(app, tk, f),
-        _ => connect_step(app, tk, f),
-    };
-    let needs_ack = ack_needed(f, &f.kind);
-    let can_submit = !busy && (!needs_ack || f.remote_ack);
-    let mut actions = vec![];
-    // The first step's secondary action leaves the page (as the section's Back does); later
-    // steps step back.
-    actions.push(if idx == 0 {
-        super::subpage::cancel_button(tk, "set-aif-cancel", !busy)
-    } else {
+    let needs_ack = ack_needed(f, effective_kind(f));
+    // A subscription agent is set up by its own Use; the footer saves a form.
+    let form_way = f.edit || f.preset.is_some_and(|p| route_for(p) == f.route);
+    let can_submit = form_way && !busy && (!needs_ack || f.remote_ack);
+    let actions = vec![
+        super::subpage::cancel_button(tk, "set-aif-cancel", !busy),
         btn_lg(
             tk,
-            "set-aif-back",
-            &t("settings:aiProvider.back"),
-            Btn::Ghost,
-            !busy,
+            "set-aif-add",
+            &t(if editing(f) {
+                "common:actions.save"
+            } else {
+                "settings:aiProvider.addProviderButton"
+            }),
+            Btn::Primary,
+            can_submit,
         )
-        .press_if(!busy, go_back)
-    });
-    if edit {
-        if !last {
-            actions.push(
-                btn_lg(
-                    tk,
-                    "set-aif-next",
-                    &t("settings:aiProvider.next"),
-                    Btn::Outline,
-                    true,
-                )
-                .on_press(|a: &mut App| go_next(a)),
-            );
-        }
-        actions.push(
-            btn_lg(
-                tk,
-                "set-aif-save",
-                &t("common:actions.save"),
-                Btn::Primary,
-                can_submit,
-            )
-            .press_if(can_submit, submit),
-        );
-    } else if last {
-        actions.push(
-            btn_lg(
-                tk,
-                "set-aif-add",
-                &t("settings:aiProvider.addProviderButton"),
-                Btn::Primary,
-                can_submit,
-            )
-            .press_if(can_submit, submit),
-        );
-    } else {
-        let ok = !(f.step == "provider" && f.preset.is_none());
-        actions.push(
-            btn_lg(
-                tk,
-                "set-aif-next",
-                &t("settings:aiProvider.next"),
-                Btn::Primary,
-                ok,
-            )
-            .press_if(ok, go_next),
-        );
-    }
+        .press_if(can_submit, |a| submit(a, Slot::Settings)),
+    ];
     let error = f.error.clone().map(|e| {
         text(e)
             .font(tk.txs(400.0))
@@ -1145,1165 +1089,30 @@ pub fn page(app: &App, tk: &Tk) -> super::subpage::Parts {
             .min_w(0.0)
             .wrap()
     });
-    // The side rail sums up what the wizard has so far: the provider, where its prompts go and
-    // its address (an owner request; the web's dialog has no rail).
-    let mut summary: Vec<El> = vec![];
-    if let Some(reach) = f
-        .route
-        .map(|r| t(&format!("settings:aiProvider.route.{r}.reach")))
-    {
-        summary.push(text(reach).font(tk.tsm(400.0)).color(tk.muted_fg).wrap());
-    }
-    if !f.kind.is_empty() {
-        let posture = t(&format!("settings:aiProvider.postureName.{}", f.kind));
-        let ink = if f.kind == "local" {
-            super::controls::emerald(tk)
-        } else {
-            super::controls::amber(tk)
-        };
-        summary.push(text(posture).font(tk.tsm(500.0)).color(ink));
-    }
-    if !f.base_url.text.trim().is_empty() {
-        summary.push(
-            text(f.base_url.text.trim().to_owned())
-                .font(tk.txs(400.0).mono())
-                .color(tk.muted_fg)
-                .wrap_anywhere(),
-        );
-    }
-    let name = f.name.text.trim();
-    let side = if summary.is_empty() {
-        vec![]
-    } else {
-        vec![super::subpage::side_card(
-            tk,
-            "set-aif-summary",
-            Some(if name.is_empty() {
-                t("settings:aiProvider.step.provider")
-            } else {
-                name.to_owned()
-            }),
-            summary,
-        )]
-    };
     super::subpage::Parts {
         aside: None,
-        side,
-        title: t(if edit {
+        side: vec![],
+        title: t(if f.edit {
             "settings:aiProvider.editTitle"
         } else {
-            "settings:aiProvider.addTitle"
+            "assistant:setup.title"
         }),
-        description: Some(t("settings:aiProvider.wizardDescription")),
-        head_extra: Some(stepper(tk, f)),
-        body: col().w_full().gap(tk.r(1.0)).child(body),
+        description: Some(t(if f.edit {
+            "settings:aiProvider.editDescription"
+        } else {
+            "assistant:setup.body"
+        })),
+        head_extra: None,
+        body: col().w_full().child(crate::assistant::setup::view(
+            app,
+            tk,
+            crate::assistant::setup::Host::Settings,
+            layer,
+        )),
         footer_left: error,
         actions,
-        scroll_key: format!("set-aif-body-{}", f.step),
+        scroll_key: "set-aif-body".into(),
     }
-}
-
-fn provider_step(app: &App, tk: &Tk, f: &AiForm) -> El {
-    let mut routes = col()
-        .w_full()
-        .gap(tk.r(0.5))
-        .role("radiogroup")
-        .label(t("settings:aiProvider.routeLabel"));
-    for (id, _) in ROUTES {
-        let checked = f.route == Some(id);
-        let glyph = match id {
-            "local" => &I::LAPTOP,
-            "app" => &I::SQUARE_TERMINAL,
-            _ => &I::KEY_ROUND,
-        };
-        let posture_local = id == "local";
-        let badge_tone = if posture_local { &tk.good } else { &tk.warn };
-        let posture = if posture_local { "local" } else { "remote" };
-        let tint = rune::color::hex(if posture_local { "#10b981" } else { "#f59e0b" }).unwrap();
-        let badge = row()
-            .px(tk.r(0.375))
-            .py(tk.r(0.125))
-            .center_y()
-            .radius(tk.r(0.5))
-            .fill(tint.alpha(0.15))
-            .help(t(&format!("settings:aiProvider.route.{id}.reach")))
-            .child(
-                text(t(&format!("assistant:modelPicker.posture.{posture}")).to_uppercase())
-                    .font(tk.t3xs(500.0).lh(tk.r(0.625)).tracking(0.25))
-                    .color(badge_tone.text),
-            );
-        routes = routes.child(
-            choice(
-                tk,
-                format!("set-aif-route-{id}"),
-                checked,
-                t(&format!("settings:aiProvider.route.{id}.title")),
-            )
-            .padding(tk.r(0.75))
-            .items_start()
-            .on_press(move |a: &mut App| {
-                let f = &mut a.settings.aiform;
-                f.route = Some(id);
-                if f.preset.is_some_and(|p| route_for(p) != Some(id)) {
-                    f.preset = None;
-                }
-            })
-            .child(
-                row()
-                    .size(tk.r(2.0), tk.r(2.0))
-                    .center()
-                    .radius(tk.r(0.375))
-                    .fill(tk.muted)
-                    .a11y_hidden()
-                    .child(ic(glyph, tk.r(1.0), tk.fg)),
-            )
-            .child(
-                col()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .gap(tk.r(0.125))
-                    .child(
-                        row()
-                            .gap(tk.r(0.5))
-                            .center_y()
-                            .child(
-                                text(t(&format!("settings:aiProvider.route.{id}.title")))
-                                    .font(tk.tsm(500.0))
-                                    .color(tk.fg),
-                            )
-                            .child(badge),
-                    )
-                    .child(
-                        text(t(&format!("settings:aiProvider.route.{id}.description")))
-                            .font(tk.txs(400.0))
-                            .color(tk.muted_fg)
-                            .wrap(),
-                    ),
-            )
-            .child(
-                row()
-                    .size(tk.r(1.0), tk.r(1.0))
-                    .mt(tk.r(0.25))
-                    .center()
-                    .radius(tk.r(0.5))
-                    .fill(if checked {
-                        tk.primary
-                    } else {
-                        rune::Color::TRANSPARENT
-                    })
-                    .border(1.0, if checked { tk.primary } else { tk.border })
-                    .a11y_hidden()
-                    .child(if checked {
-                        ic(&I::CHECK, tk.r(0.75), tk.primary_fg)
-                    } else {
-                        el()
-                    }),
-            ),
-        );
-    }
-    let mut c = col().w_full().gap(tk.r(1.0)).child(routes);
-    if let Some(route) = f.route {
-        let ids = ROUTES
-            .iter()
-            .find(|(r, _)| *r == route)
-            .map(|(_, ids)| *ids)
-            .unwrap_or(&[]);
-        let mut grid = col()
-            .w_full()
-            .gap(tk.r(0.5))
-            .role("radiogroup")
-            .label(t(&format!("settings:aiProvider.route.{route}.which")));
-        let mut pair = row().w_full().gap(tk.r(0.5));
-        for (i, id) in ids.iter().enumerate() {
-            let p = preset(id).unwrap();
-            let checked = f.preset == Some(p.id);
-            let label = if p.custom {
-                t(if p.kind == "local" {
-                    "settings:aiProvider.presetCustom"
-                } else {
-                    "settings:aiProvider.presetCustomApi"
-                })
-            } else {
-                p.label.to_owned()
-            };
-            let glyph = if p.custom {
-                &I::PLUG
-            } else if p.kind == "local" {
-                &I::LAPTOP
-            } else if is_native_locator(p.base_url) {
-                &I::SQUARE_TERMINAL
-            } else {
-                &I::KEY_ROUND
-            };
-            let mut card = choice(tk, format!("set-aif-preset-{id}"), checked, label.clone())
-                .grow(1.0)
-                .min_w(0.0)
-                .px(tk.r(0.75))
-                .py(tk.r(0.625))
-                .gap(tk.r(0.625))
-                .center_y()
-                .on_press(move |a: &mut App| apply_preset(a, p))
-                .child(
-                    (!p.custom)
-                        .then(|| {
-                            crate::assistant::picker::view::brand_mark(
-                                tk,
-                                crate::assistant::picker::data::icon_key_of(
-                                    p.id,
-                                    Some(p.display_name),
-                                    p.base_url,
-                                ),
-                                tk.r(1.0),
-                            )
-                        })
-                        .flatten()
-                        .unwrap_or_else(|| ic(glyph, tk.r(1.0), tk.muted_fg))
-                        .a11y_hidden(),
-                )
-                .child(
-                    text(label)
-                        .font(tk.tsm(500.0))
-                        .color(tk.fg)
-                        .truncate()
-                        .grow(1.0)
-                        .min_w(0.0),
-                );
-            if checked {
-                card = card.child(ic(&I::CHECK, tk.r(0.875), tk.primary));
-            }
-            pair = pair.child(card);
-            if i % 2 == 1 || i == ids.len() - 1 {
-                if ids.len() % 2 == 1 && i == ids.len() - 1 {
-                    pair = pair.child(el().grow(1.0));
-                }
-                grid = grid.child(std::mem::replace(&mut pair, row().w_full().gap(tk.r(0.5))));
-            }
-        }
-        c = c.child(
-            col()
-                .w_full()
-                .gap(tk.r(0.5))
-                .child(
-                    text(t(&format!("settings:aiProvider.route.{route}.which")))
-                        .font(tk.tsm(500.0))
-                        .color(tk.fg),
-                )
-                .child(grid),
-        );
-        if let Some(p) = f.preset.and_then(preset) {
-            let mut hint = col().w_full().gap(tk.r(0.375)).child(
-                text(tr(
-                    &format!("settings:aiProvider.presetHint.{}", p.hint),
-                    &[("label", p.label)],
-                ))
-                .font(tk.txs(400.0))
-                .color(tk.muted_fg)
-                .wrap(),
-            );
-            if let Some(cmd) = p.command {
-                hint = hint.child(
-                    row()
-                        .w_full()
-                        .gap(tk.r(0.5))
-                        .center_y()
-                        .radius(tk.r(0.375))
-                        .fill(tk.muted.alpha(0.6))
-                        .pl(tk.r(0.625))
-                        .pr(tk.r(0.25))
-                        .py(tk.r(0.25))
-                        .child(
-                            text(cmd)
-                                .font(tk.txs(400.0).mono())
-                                .color(tk.fg)
-                                .wrap_anywhere()
-                                .grow(1.0)
-                                .min_w(0.0),
-                        )
-                        .child(copy_button(
-                            app,
-                            tk,
-                            "set-aif-copy-cmd",
-                            cmd.to_owned(),
-                            t("settings:aiProvider.copyCommand"),
-                        )),
-                );
-            }
-            c = c.child(hint);
-        }
-    }
-    c
-}
-
-fn connect_step(_app: &App, tk: &Tk, f: &AiForm) -> El {
-    let edit = editing(f);
-    let kr = key_required(f);
-    let mut c = col().w_full().gap(tk.r(1.0));
-    c = c.child(
-        col()
-            .w_full()
-            .gap(tk.r(0.5))
-            .child(labelled(
-                tk,
-                &t("settings:aiProvider.nameLabel"),
-                input(
-                    tk,
-                    &f.name,
-                    "set-aif-name",
-                    &t("settings:aiProvider.nameLabel"),
-                    "oMLX",
-                    false,
-                    true,
-                    tk.r(2.25),
-                    false,
-                    |a: &mut App| &mut a.settings.aiform.name,
-                ),
-            ))
-            .child(
-                text(t("settings:aiProvider.nameHint"))
-                    .font(tk.txs(400.0))
-                    .color(tk.muted_fg)
-                    .wrap(),
-            ),
-    );
-    let ph = f
-        .preset
-        .and_then(preset)
-        .and_then(|p| p.url_placeholder)
-        .unwrap_or("http://127.0.0.1:8000/v1 or claude-cli://default");
-    // The web applies posture, key origin and endpoint rules on blur; here on Next, Test and
-    // Save, and the notes below say why something changed.
-    let mut url = col().w_full().gap(tk.r(0.5)).child(labelled(
-        tk,
-        &t("settings:aiProvider.urlLabel"),
-        input(
-            tk,
-            &f.base_url,
-            "set-aif-url",
-            &t("settings:aiProvider.urlLabel"),
-            ph,
-            false,
-            true,
-            tk.r(2.25),
-            false,
-            |a: &mut App| &mut a.settings.aiform.base_url,
-        ),
-    ));
-    let auto_shown = f.auto_remote.is_some()
-        && f.kind == "remote"
-        && match f.auto_remote {
-            Some("cli") => is_native_locator(&f.base_url.text),
-            _ => {
-                (f.base_url.text.trim().starts_with("http://")
-                    || f.base_url.text.trim().starts_with("https://"))
-                    && !is_loopback_http(&f.base_url.text)
-            }
-        };
-    if let (Some(r), true) = (f.auto_remote, auto_shown) {
-        url = url.child(
-            note(
-                tk,
-                &I::INFO,
-                t(&format!("settings:aiProvider.autoRemote.{r}")),
-                amber_soft(tk),
-            )
-            .role("status"),
-        );
-    }
-    if let Some(r) = f.endpoint_reset {
-        url = url.child(note(
-            tk,
-            &I::INFO,
-            t(if r == "exemption" {
-                "settings:aiProvider.exemptionResetForAddress"
-            } else {
-                "settings:aiProvider.formatResetForAddress"
-            }),
-            amber_soft(tk),
-        ));
-    }
-    c = c.child(url);
-    let key_hint = t(if kr {
-        "settings:aiProvider.apiKeyRequiredHint"
-    } else if f.kind == "local" {
-        "settings:aiProvider.apiKeyLocalHint"
-    } else {
-        "settings:aiProvider.apiKeyRemoteHint"
-    });
-    let key_ph = if edit
-        && f.initial
-            .as_ref()
-            .is_some_and(|i| i["has_api_key"].as_bool() == Some(true))
-    {
-        t("settings:aiProvider.apiKeyPlaceholderKeep")
-    } else {
-        "sk-…".into()
-    };
-    let key_field = input(
-        tk,
-        &f.api_key,
-        "set-aif-key",
-        &t("settings:aiProvider.apiKeyLabel"),
-        &key_ph,
-        true,
-        true,
-        tk.r(2.25),
-        false,
-        |a: &mut App| &mut a.settings.aiform.api_key,
-    );
-    let mut key = col()
-        .w_full()
-        .gap(tk.r(0.5))
-        .child(
-            row()
-                .gap(tk.r(0.25))
-                .center_y()
-                .child(
-                    text(t("settings:aiProvider.apiKeyLabel"))
-                        .font(tk.tsm(500.0).lh(tk.r(0.875)))
-                        .color(tk.fg),
-                )
-                .child(text(key_hint).font(tk.txs(400.0)).color(tk.muted_fg)),
-        )
-        .child(key_field)
-        .child(note(
-            tk,
-            &I::KEY_ROUND,
-            t("settings:aiProvider.apiKeyStorageHint"),
-            tk.muted_fg,
-        ));
-    if f.key_cleared {
-        key = key.child(note(
-            tk,
-            &I::INFO,
-            t("settings:aiProvider.keyClearedForAddress"),
-            amber_soft(tk),
-        ));
-    }
-    c = c.child(key);
-    // Advanced: posture, API format, store field, notes.
-    let cli = is_cli_url(f);
-    let proxy = f.kind == "cli_proxy";
-    let summary = if cli || proxy {
-        t(&format!("settings:aiProvider.postureName.{}", f.kind))
-    } else {
-        tr(
-            "settings:aiProvider.advancedSummary",
-            &[(
-                "format",
-                &t(&format!("settings:aiProvider.apiFormat.{}", f.api_format)),
-            )],
-        )
-    };
-    let open = f.advanced_open;
-    let mut adv = col()
-        .w_full()
-        .radius(tk.r(0.375))
-        .border(1.0, tk.border)
-        .child(
-            row()
-                .key("set-aif-advanced")
-                .w_full()
-                .px(tk.r(0.75))
-                .py(tk.r(0.5))
-                .gap(tk.r(0.5))
-                .center_y()
-                .radius(tk.r(0.375))
-                .hover(tk.muted.alpha(0.4))
-                .role("button")
-                .expanded(open)
-                .focusable(true)
-                .on_press(|a: &mut App| {
-                    a.settings.aiform.advanced_open = !a.settings.aiform.advanced_open
-                })
-                .child(
-                    ic(
-                        if open {
-                            &I::CHEVRON_DOWN
-                        } else {
-                            &I::CHEVRON_RIGHT
-                        },
-                        tk.r(0.875),
-                        tk.muted_fg,
-                    )
-                    .a11y_hidden(),
-                )
-                .child(
-                    text(t("settings:aiProvider.advancedLabel"))
-                        .font(tk.txs(500.0))
-                        .color(tk.fg),
-                )
-                .child(el().grow(1.0))
-                .child(
-                    text(summary)
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg)
-                        .truncate(),
-                ),
-        );
-    if open {
-        let mut inner = col()
-            .w_full()
-            .gap(tk.r(0.75))
-            .px(tk.r(0.75))
-            .py(tk.r(0.625))
-            .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
-            .border_layout();
-        let mut posture = col().w_full().gap(tk.r(0.375)).child(
-            text(t("settings:aiProvider.postureLabel"))
-                .font(tk.txs(500.0))
-                .color(tk.fg),
-        );
-        if !proxy {
-            let mut seg = row()
-                .w_full()
-                .gap(tk.r(0.375))
-                .role("group")
-                .label(t("settings:aiProvider.postureLabel"));
-            for k in ["local", "remote", "tee"] {
-                let on = f.kind == k;
-                seg = seg.child(
-                    row()
-                        .key(format!("set-aif-kind-{k}"))
-                        .grow(1.0)
-                        .px(tk.r(0.5))
-                        .py(tk.r(0.375))
-                        .center()
-                        .radius(tk.r(0.375))
-                        .border(1.0, if on { tk.primary } else { tk.border })
-                        .fill(if on { tk.primary } else { tk.background })
-                        .hover(if on { tk.primary } else { tk.muted })
-                        .role("button")
-                        .checked(on)
-                        .label(t(&format!("settings:aiProvider.posture.{k}")))
-                        .focusable(true)
-                        .on_press(move |a: &mut App| {
-                            a.settings.aiform.kind = k.to_owned();
-                            a.settings.aiform.auto_remote = None;
-                        })
-                        .child(
-                            text(t(&format!("settings:aiProvider.posture.{k}")).to_uppercase())
-                                .font(tk.txs(500.0).tracking(0.3))
-                                .color(if on { tk.primary_fg } else { tk.muted_fg }),
-                        ),
-                );
-            }
-            posture = posture.child(seg);
-        }
-        posture = posture.child(
-            text(t(&format!("settings:aiProvider.kindHint.{}", f.kind)))
-                .font(tk.txs(400.0))
-                .color(tk.muted_fg)
-                .wrap(),
-        );
-        inner = inner.child(posture);
-        if !cli && !proxy {
-            let mut fmts = col()
-                .w_full()
-                .gap(tk.r(0.375))
-                .role("radiogroup")
-                .label(t("settings:aiProvider.apiFormatLabel"));
-            for fmt in ["auto", "responses", "chat_completions"] {
-                let on = f.api_format == fmt;
-                fmts = fmts.child(
-                    row()
-                        .key(format!("set-aif-fmt-{fmt}"))
-                        .w_full()
-                        .gap(tk.r(0.5))
-                        .items_start()
-                        .px(tk.r(0.625))
-                        .py(tk.r(0.5))
-                        .radius(tk.r(0.375))
-                        .border(1.0, if on { tk.primary } else { tk.border })
-                        .fill(if on {
-                            tk.primary.alpha(0.05)
-                        } else {
-                            rune::Color::TRANSPARENT
-                        })
-                        .hover(tk.muted.alpha(0.4))
-                        .role("radio")
-                        .checked(on)
-                        .label(t(&format!("settings:aiProvider.apiFormat.{fmt}")))
-                        .focusable(true)
-                        .on_press(move |a: &mut App| {
-                            let f = &mut a.settings.aiform;
-                            sync_endpoint(f);
-                            f.endpoint_reset = None;
-                            f.api_format = fmt;
-                        })
-                        .child(
-                            row()
-                                .size(tk.r(0.875), tk.r(0.875))
-                                .mt(2.0)
-                                .center()
-                                .radius(tk.r(0.4375))
-                                .border(1.0, if on { tk.primary } else { tk.input })
-                                .child(if on {
-                                    el().size(tk.r(0.4375), tk.r(0.4375))
-                                        .radius(tk.r(0.22))
-                                        .fill(tk.primary)
-                                } else {
-                                    el()
-                                }),
-                        )
-                        .child(
-                            col()
-                                .grow(1.0)
-                                .min_w(0.0)
-                                .gap(tk.r(0.125))
-                                .child(
-                                    text(t(&format!("settings:aiProvider.apiFormat.{fmt}")))
-                                        .font(tk.txs(500.0))
-                                        .color(tk.fg),
-                                )
-                                .child(
-                                    text(t(&format!("settings:aiProvider.apiFormatHint.{fmt}")))
-                                        .font(tk.txs(400.0))
-                                        .color(tk.muted_fg)
-                                        .wrap(),
-                                ),
-                        ),
-                );
-            }
-            inner = inner
-                .child(
-                    text(t("settings:aiProvider.apiFormatLabel"))
-                        .font(tk.txs(500.0))
-                        .color(tk.fg),
-                )
-                .child(fmts);
-            let saved = f
-                .initial
-                .as_ref()
-                .filter(|i| i["base_url"].as_str().unwrap_or("").trim() == f.base_url.text.trim())
-                .and_then(|i| i["detected_api_format"].as_str());
-            if let Some(d) = saved {
-                inner = inner.child(
-                    text(tr(
-                        "settings:aiProvider.apiFormatLastDetected",
-                        &[(
-                            "format",
-                            &t(&format!("settings:aiProvider.apiFormatName.{d}")),
-                        )],
-                    ))
-                    .font(tk.txs(400.0))
-                    .color(tk.muted_fg),
-                );
-            }
-            inner = inner.child(
-                row()
-                    .w_full()
-                    .gap(tk.r(0.5))
-                    .items_start()
-                    .px(tk.r(0.625))
-                    .py(tk.r(0.5))
-                    .radius(tk.r(0.375))
-                    .border(1.0, tk.border)
-                    .child(checkbox(
-                        tk,
-                        "set-aif-omit",
-                        f.omit_store,
-                        &t("settings:aiProvider.omitStoreLabel"),
-                        |a| {
-                            let f = &mut a.settings.aiform;
-                            sync_endpoint(f);
-                            f.endpoint_reset = None;
-                            f.omit_store = !f.omit_store;
-                        },
-                    ))
-                    .child(
-                        col()
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .gap(tk.r(0.125))
-                            .child(
-                                text(t("settings:aiProvider.omitStoreLabel"))
-                                    .font(tk.txs(500.0))
-                                    .color(tk.fg),
-                            )
-                            .child(
-                                text(t("settings:aiProvider.omitStoreHint"))
-                                    .font(tk.txs(400.0))
-                                    .color(tk.muted_fg)
-                                    .wrap(),
-                            ),
-                    ),
-            );
-        }
-        inner = inner.child(
-            col()
-                .w_full()
-                .gap(tk.r(0.375))
-                .child(
-                    text(t("settings:aiProvider.notesLabel"))
-                        .font(tk.txs(500.0))
-                        .color(tk.fg),
-                )
-                .child(input(
-                    tk,
-                    &f.notes,
-                    "set-aif-notes",
-                    &t("settings:aiProvider.notesLabel"),
-                    &t("settings:aiProvider.notesPlaceholder"),
-                    false,
-                    true,
-                    tk.r(2.25),
-                    false,
-                    |a: &mut App| &mut a.settings.aiform.notes,
-                )),
-        );
-        adv = adv.child(inner);
-    }
-    c.child(adv)
-}
-
-fn privacy_step(tk: &Tk, f: &AiForm) -> El {
-    let amber = rune::color::hex("#f59e0b").unwrap();
-    let title = t(if f.kind == "tee" {
-        "settings:aiProvider.privacy.titleTee"
-    } else {
-        "settings:aiProvider.privacy.title"
-    });
-    let name = if f.name.text.trim().is_empty() {
-        f.preset
-            .and_then(preset)
-            .map(|p| p.label.to_owned())
-            .unwrap_or_default()
-    } else {
-        f.name.text.trim().to_owned()
-    };
-    let title = title.replace("{{name}}", &name);
-    let check_li = |s: String| {
-        row()
-            .w_full()
-            .gap(tk.r(0.5))
-            .items_start()
-            .child(ic(&I::CHECK, tk.r(0.875), emerald(tk)).mt(1.0))
-            .child(
-                text(s)
-                    .font(tk.txs(400.0))
-                    .color(tk.muted_fg)
-                    .wrap()
-                    .grow(1.0)
-                    .min_w(0.0),
-            )
-    };
-    let cli = is_native_locator(&f.base_url.text) || f.kind == "cli_proxy";
-    let mut c = col()
-        .w_full()
-        .gap(tk.r(1.0))
-        .child(
-            row()
-                .w_full()
-                .gap(tk.r(0.75))
-                .items_start()
-                .padding(tk.r(0.75))
-                .radius(tk.r(0.5))
-                .border(1.0, amber.alpha(0.4))
-                .fill(amber.alpha(0.1))
-                .child(ic(&I::SHIELD_ALERT, tk.r(1.0), amber_soft(tk)).mt(2.0))
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(tk.r(0.375))
-                        .child(text(title).font(tk.tsm(500.0)).color(amber_soft(tk)).wrap())
-                        .child(
-                            text(t("settings:aiProvider.remoteWarning"))
-                                .font(tk.txs(400.0))
-                                .color(amber_soft(tk))
-                                .wrap(),
-                        ),
-                ),
-        )
-        .child(
-            col()
-                .w_full()
-                .gap(tk.r(0.375))
-                .child(check_li(t("settings:aiProvider.privacy.onlyWhenAsked")))
-                .child(check_li(t("settings:aiProvider.privacy.noSecrets")))
-                .child(check_li(t(if cli {
-                    "settings:aiProvider.privacy.cliTerms"
-                } else {
-                    "settings:aiProvider.privacy.retention"
-                }))),
-        );
-    if ack_needed(f, &f.kind) {
-        c = c.child(
-            row()
-                .w_full()
-                .gap(tk.r(0.5))
-                .items_start()
-                .padding(tk.r(0.75))
-                .radius(tk.r(0.5))
-                .border(1.0, tk.border)
-                .child(checkbox(
-                    tk,
-                    "set-aif-ack",
-                    f.remote_ack,
-                    &t("settings:aiProvider.remoteAck"),
-                    |a| {
-                        a.settings.aiform.remote_ack = !a.settings.aiform.remote_ack;
-                        a.settings.aiform.error = None;
-                    },
-                ))
-                .child(
-                    text(t("settings:aiProvider.remoteAck"))
-                        .font(tk.tsm(400.0))
-                        .color(tk.fg)
-                        .wrap()
-                        .grow(1.0)
-                        .min_w(0.0),
-                ),
-        );
-    } else {
-        c = c.child(
-            text(t("settings:aiProvider.privacy.acknowledged"))
-                .font(tk.txs(400.0))
-                .color(tk.muted_fg)
-                .wrap(),
-        );
-    }
-    c.child(
-        row()
-            .w_full()
-            .gap(tk.r(0.5))
-            .items_start()
-            .padding(tk.r(0.75))
-            .radius(tk.r(0.5))
-            .border(1.0, tk.border)
-            .child(checkbox(
-                tk,
-                "set-aif-restrict",
-                f.restrict,
-                &t("settings:aiProvider.restrictAccessLabel"),
-                |a| a.settings.aiform.restrict = !a.settings.aiform.restrict,
-            ))
-            .child(
-                col()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .gap(tk.r(0.125))
-                    .child(
-                        text(t("settings:aiProvider.restrictAccessLabel"))
-                            .font(tk.tsm(500.0))
-                            .color(tk.fg),
-                    )
-                    .child(
-                        text(t("settings:aiProvider.restrictAccessHint"))
-                            .font(tk.txs(400.0))
-                            .color(tk.muted_fg)
-                            .wrap(),
-                    ),
-            ),
-    )
-}
-
-fn check_step(app: &App, tk: &Tk, f: &AiForm) -> El {
-    let proxy = f.kind == "cli_proxy";
-    let busy = f.saving.is_some();
-    let disabled_reason = (editing(f)
-        && f.initial
-            .as_ref()
-            .is_some_and(|i| i["enabled"].as_bool() == Some(false)))
-    .then(|| t("settings:aiProvider.errorTestDisabled"));
-    let running = f.test.state == "running" && f.test.target == test_fingerprint(f);
-    let ok = !busy && disabled_reason.is_none();
-    let test_btn = super::controls::btn(
-        tk,
-        "set-aif-test",
-        &t(if proxy {
-            "settings:aiProvider.testDiscover"
-        } else {
-            "settings:aiProvider.testConnection"
-        }),
-        Btn::Outline,
-        ok,
-    )
-    .h(tk.r(2.25))
-    .help(disabled_reason.unwrap_or_else(|| t("settings:aiProvider.testHint")))
-    .press_if(ok, handle_test);
-    let test_btn = if running {
-        test_btn
-            .child(ic(&I::LOADER_CIRCLE, tk.r(0.875), tk.fg).looping(rune::LoopSpec::rotation(0.9)))
-    } else {
-        test_btn
-    };
-    let current = f.test.state != "idle" && f.test.target == test_fingerprint(f);
-    let suggestions: Vec<String> = if !is_cli_url(f)
-        && (f.test.state == "ok" || f.test.state == "no_model")
-        && f.test.listing == listing_fingerprint(f)
-    {
-        f.test.data["models"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|m| {
-                m["unsupported_reason"].is_null() && m["supports_tools"].as_bool() != Some(false)
-            })
-            .filter_map(|m| m["id"].as_str().map(str::to_owned))
-            .collect()
-    } else {
-        vec![]
-    };
-    let mut c = col()
-        .w_full()
-        .gap(tk.r(0.5))
-        .child(
-            text(t("settings:aiProvider.defaultModelLabel"))
-                .font(tk.tsm(500.0).lh(tk.r(0.875)))
-                .color(tk.fg),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(tk.r(0.5))
-                .child(
-                    input(
-                        tk,
-                        &f.model,
-                        "set-aif-model",
-                        &t("settings:aiProvider.defaultModelLabel"),
-                        "qwen3.6:35b",
-                        false,
-                        true,
-                        tk.r(2.25),
-                        false,
-                        |a: &mut App| &mut a.settings.aiform.model,
-                    )
-                    .grow(1.0)
-                    .min_w(0.0),
-                )
-                .child(test_btn),
-        );
-    if suggestions.is_empty() {
-        c = c.child(
-            text(t(if proxy {
-                "settings:aiProvider.checkHintCliProxy"
-            } else {
-                "settings:aiProvider.checkHint"
-            }))
-            .font(tk.txs(400.0))
-            .color(tk.muted_fg)
-            .wrap(),
-        );
-    } else {
-        // The web offers these through a `<datalist>`; Rune has none, so they are chips.
-        let mut chips = row().w_full().gap(tk.r(0.25)).flex_wrap();
-        for id in suggestions.iter().take(24) {
-            let m = id.clone();
-            chips = chips.child(
-                super::controls::btn(tk, format!("set-aif-model-{id}"), id, Btn::Ghost, true)
-                    .h(tk.r(1.5))
-                    .on_press(move |a: &mut App| {
-                        a.settings.aiform.model = TextEdit::new(m.clone())
-                    }),
-            );
-        }
-        c = c.child(chips).child(
-            text(tc(
-                "settings:aiProvider.modelSuggestions",
-                suggestions.len(),
-                &[],
-            ))
-            .font(tk.txs(400.0))
-            .color(tk.muted_fg),
-        );
-    }
-    let mut out = col().w_full().gap(tk.r(1.0)).child(c);
-    if current {
-        let d = &f.test.data;
-        let mut r = col()
-            .w_full()
-            .gap(tk.r(0.25))
-            .padding(tk.r(0.75))
-            .radius(tk.r(0.5))
-            .border(1.0, tk.border)
-            .fill(tk.muted.alpha(0.2))
-            .role("status");
-        let n = d["model_count"].as_u64().unwrap_or(0) as usize;
-        match f.test.state {
-            "running" => {
-                r = r.child(
-                    text(t("settings:aiProvider.testing"))
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg),
-                )
-            }
-            "fail" => {
-                r = r.child(
-                    text(tr(
-                        "settings:aiProvider.testFailed",
-                        &[("message", &f.test.message)],
-                    ))
-                    .font(tk.txs(400.0))
-                    .color(tk.destructive)
-                    .wrap(),
-                )
-            }
-            "no_model" if proxy => {
-                r = r.child(note(
-                    tk,
-                    &I::CIRCLE_CHECK,
-                    tc("settings:aiProvider.discovered", n, &[]),
-                    emerald(tk),
-                ));
-                let unusable = d["models"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter(|m| !m["unsupported_reason"].is_null())
-                    .count();
-                if unusable > 0 {
-                    r = r.child(
-                        text(tc("settings:aiProvider.discoveredUnusable", unusable, &[]))
-                            .font(tk.txs(400.0))
-                            .color(tk.muted_fg)
-                            .pl(tk.r(1.25)),
-                    );
-                }
-                if d["models_saved"].as_bool() == Some(true) {
-                    r = r.child(
-                        text(t("settings:aiProvider.discoveredSaved"))
-                            .font(tk.txs(400.0))
-                            .color(tk.muted_fg)
-                            .pl(tk.r(1.25)),
-                    );
-                }
-                match d["probe"]["reason"].as_str() {
-                    Some(reason @ ("model_not_listed" | "not_a_chat_model" | "unknown_family")) => {
-                        let key = match reason {
-                            "model_not_listed" => "settings:aiProvider.testModelNotListed",
-                            "not_a_chat_model" => "settings:aiProvider.testModelNotChat",
-                            _ => "settings:aiProvider.testModelUnknownFamily",
-                        };
-                        r = r.child(note(
-                            tk,
-                            &I::TRIANGLE_ALERT,
-                            tr(
-                                key,
-                                &[("model", d["probe"]["model"].as_str().unwrap_or(""))],
-                            ),
-                            amber_soft(tk),
-                        ));
-                    }
-                    _ => {
-                        r = r.child(
-                            text(t("settings:aiProvider.discoveredChoose"))
-                                .font(tk.txs(400.0))
-                                .color(tk.muted_fg)
-                                .pl(tk.r(1.25)),
-                        )
-                    }
-                }
-            }
-            "no_model" => {
-                r = r
-                    .child(note(
-                        tk,
-                        &I::TRIANGLE_ALERT,
-                        tc("settings:aiProvider.testNoReply", n, &[]),
-                        amber_soft(tk),
-                    ))
-                    .child(
-                        text(t("settings:aiProvider.testNoModel"))
-                            .font(tk.txs(400.0))
-                            .color(tk.muted_fg)
-                            .pl(tk.r(1.25))
-                            .wrap(),
-                    );
-            }
-            _ if d["check_kind"].as_str() == Some("binary_presence") => {
-                r = r.child(
-                    text(t("settings:aiProvider.testOkBinary"))
-                        .font(tk.txs(400.0))
-                        .color(emerald(tk)),
-                )
-            }
-            _ => {
-                r = r.child(note(
-                    tk,
-                    &I::CIRCLE_CHECK,
-                    tc("settings:aiProvider.testOkConnected", n, &[]),
-                    emerald(tk),
-                ));
-                let li = |s: String| {
-                    text(s)
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg)
-                        .pl(tk.r(1.25))
-                        .wrap()
-                };
-                if let Some(m) = d["probe"]["model"]
-                    .as_str()
-                    .filter(|_| d["probe"]["status"].as_str() == Some("ok"))
-                {
-                    r = r.child(li(tr(
-                        "settings:aiProvider.testReplyChecked",
-                        &[("model", m)],
-                    )));
-                }
-                if let Some(fmt) = d["probe"]["api_format"]
-                    .as_str()
-                    .filter(|_| d["probe"]["status"].as_str() == Some("ok"))
-                {
-                    r = r.child(li(tr(
-                        "settings:aiProvider.testFormatUsed",
-                        &[(
-                            "format",
-                            &t(&format!("settings:aiProvider.apiFormatName.{fmt}")),
-                        )],
-                    )));
-                }
-                if d["models_saved"].as_bool() == Some(true) {
-                    r = r.child(li(t("settings:aiProvider.discoveredSaved")));
-                }
-                if let Some(fmt) = d["detected_api_format"].as_str() {
-                    let key = if d["api_format"].as_str() == Some("auto") {
-                        "settings:aiProvider.testFormatDetected"
-                    } else {
-                        "settings:aiProvider.testFormatSet"
-                    };
-                    r = r.child(li(tr(
-                        key,
-                        &[(
-                            "format",
-                            &t(&format!("settings:aiProvider.apiFormatName.{fmt}")),
-                        )],
-                    )));
-                }
-                if d["tools_accepted"].as_bool() == Some(true) {
-                    r = r.child(li(t("settings:aiProvider.testToolsAccepted")));
-                }
-                if d["store_accepted"].as_bool() == Some(false) {
-                    r = r.child(note(
-                        tk,
-                        &I::SHIELD_ALERT,
-                        t("settings:aiProvider.testStoreRefused"),
-                        amber_soft(tk),
-                    ));
-                }
-                if d["store_accepted"].is_null() && omit_to_save(f) == Some(true) {
-                    r = r.child(note(
-                        tk,
-                        &I::SHIELD_ALERT,
-                        t("settings:aiProvider.testStoreOmitted"),
-                        amber_soft(tk),
-                    ));
-                }
-                if d["tools_accepted"].as_bool() == Some(false) {
-                    r = r.child(note(
-                        tk,
-                        &I::SHIELD_ALERT,
-                        t("settings:aiProvider.testToolsRefused"),
-                        amber_soft(tk),
-                    ));
-                }
-            }
-        }
-        out = out.child(r);
-    }
-    let _ = app;
-    out
 }
 
 #[cfg(test)]
@@ -2325,8 +1134,12 @@ mod test_reply_tests {
     #[test]
     fn an_earlier_tests_answer_is_not_the_current_tests_result() {
         let mut app = crate::app::tests::quiet_app();
-        app.settings.aiform_tests.push_back("A".into());
-        app.settings.aiform_tests.push_back("B".into());
+        app.settings
+            .aiform_tests
+            .push_back((Slot::Settings, "A".into()));
+        app.settings
+            .aiform_tests
+            .push_back((Slot::Settings, "B".into()));
         app.settings.aiform.test = TestRun {
             state: "running",
             target: "B".into(),
@@ -2355,11 +1168,14 @@ mod save_run_tests {
         open_add(&mut app);
         let first = app.settings.aiform.opening;
         app.settings.aiform_save = Some(SaveRun {
+            slot: Slot::Settings,
             form: first,
             name: "first".into(),
             key: Some("sk-test".into()),
             proxy_models: false,
             base_url: "http://127.0.0.1:1".into(),
+            model: String::new(),
+            listing: None,
         });
         open_add(&mut app);
         let ok = Reply {

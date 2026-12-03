@@ -64,7 +64,7 @@ fn find(app: &App, name: &str) -> Option<Provider> {
         .cloned()
 }
 
-fn offline(app: &App) -> bool {
+pub fn offline(app: &App) -> bool {
     app.read("ui.network.offline")
         .is_some_and(|v| v["offline"].as_bool() == Some(true))
 }
@@ -328,6 +328,12 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                         .filter(|m| !m.is_empty())
                         .unwrap_or_else(|| "default".into());
                     app.assistant.selection = Some((name, model));
+                    // Set up from Settings › Add provider: the page is done, as after a save.
+                    let f = &mut app.settings.aiform;
+                    if f.open && !f.edit && f.route == Some("app") && f.preset.is_none() {
+                        f.open = false;
+                        let _ = app.send("ai.providers.list", Value::Null, "settings.ai_providers");
+                    }
                 }
             }
         }
@@ -336,7 +342,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
 }
 
-fn store_listing(app: &mut App, name: &str, d: &Value) {
+pub fn store_listing(app: &mut App, name: &str, d: &Value) {
     let snap = Snapshot {
         models: ModelRow::parse_list(&d["models"]),
         stale: d["stale"].as_bool().unwrap_or(false),
