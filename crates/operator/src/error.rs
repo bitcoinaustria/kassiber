@@ -40,6 +40,20 @@ impl Error {
         matches!(self, Error::Io(_) | Error::Eof(_))
     }
 
+    /// Definitive proof that no broker is listening at the endpoint
+    /// (absent socket/pipe or refused connection — never a timeout, EOF, or
+    /// transient pipe error on a live broker).
+    pub fn is_broker_absent(&self) -> bool {
+        matches!(
+            self,
+            Error::Io(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                )
+        )
+    }
+
     /// Whether this is `TimeoutError`.
     pub fn is_timeout(&self) -> bool {
         matches!(self, Error::Io(error) if error.kind() == io::ErrorKind::TimedOut)

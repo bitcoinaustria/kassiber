@@ -37,6 +37,58 @@ impl RealBackend {
             store: RealStore::default(),
         }
     }
+
+    fn open_database_inner(
+        &self,
+        data_root: &str,
+        passphrase: Option<&str>,
+        expected_database_identity: Option<&str>,
+    ) -> Result<Box<dyn Database>> {
+        // open_db(require_existing_schema=True) refuses a missing or empty
+        // file before keying anything.
+        let database = kassiber_paths::resolve_database_path(Path::new(data_root));
+        let present =
+            std::fs::metadata(&database).is_ok_and(|info| info.is_file() && info.len() > 0);
+        if !present {
+            return Err(app(AppError::new(
+                "invalid_project_database",
+                "database does not contain a Kassiber project schema",
+            )
+            .with_hint(
+                "Choose an existing Kassiber project database, not an empty or missing database file.",
+            )
+            .with_details(dict([("database", s(database.to_string_lossy().as_ref()))]))));
+        }
+        if passphrase.is_none()
+            && !kassiber_paths::looks_like_plaintext(&database).map_err(paths)?
+        {
+            return Err(app(AppError::new(
+                "passphrase_required",
+                "database is encrypted and requires a passphrase",
+            )));
+        }
+        let book = Book::open_migrating(
+            Path::new(data_root),
+            OpenOptions {
+                passphrase,
+                expected_database_identity,
+                expected_project: None,
+            },
+            true,
+        )
+        .map_err(paths)?;
+        Ok(Box::new(Opened(Some(book))))
+    }
+}
+
+fn cli_capability(capability: Capability) -> kassiber_runtime::capabilities::Capability {
+    use kassiber_runtime::capabilities::Capability as Cli;
+    match capability {
+        Capability::Read => Cli::Read,
+        Capability::Operator => Cli::Operator,
+        Capability::AccountingDecisions => Cli::AccountingDecisions,
+        Capability::Admin => Cli::Admin,
+    }
 }
 
 struct BrokerOwner(Option<OwnerLease>);
@@ -169,32 +221,59 @@ impl Backend for RealBackend {
         passphrase: &str,
         expected_database_identity: Option<&str>,
     ) -> Result<Box<dyn Database>> {
-        // open_db(require_existing_schema=True) refuses a missing or empty
-        // file before keying anything.
-        let database = kassiber_paths::resolve_database_path(Path::new(data_root));
-        let present =
-            std::fs::metadata(&database).is_ok_and(|info| info.is_file() && info.len() > 0);
-        if !present {
-            return Err(app(AppError::new(
-                "invalid_project_database",
-                "database does not contain a Kassiber project schema",
-            )
-            .with_hint(
-                "Choose an existing Kassiber project database, not an empty or missing database file.",
-            )
-            .with_details(dict([("database", s(database.to_string_lossy().as_ref()))]))));
+        self.open_database_inner(data_root, Some(passphrase), expected_database_identity)
+    }
+
+    fn open_plaintext_database(
+        &self,
+        data_root: &str,
+        expected_database_identity: Option<&str>,
+    ) -> Result<Box<dyn Database>> {
+        self.open_database_inner(data_root, None, expected_database_identity)
+    }
+
+    fn verify_desktop_owner(&self, project: &CanonicalProject, peer_pid: u32) -> Result<()> {
+        let active = namespace()?.active_desktop_owner(project).map_err(paths)?;
+        match active {
+            Some((owner_pid, _)) if owner_pid == peer_pid => Ok(()),
+            _ => Err(Error::App(
+                kassiber_envelope::AppError::new(
+                    "desktop_owner_required",
+                    "only the desktop app owning this open book can start a plaintext agent session",
+                )
+                .with_hint(
+                    "Start agent access from Kassiber under Settings -> Assistant -> External agents.",
+                ),
+            )),
         }
-        let book = Book::open_migrating(
-            Path::new(data_root),
-            OpenOptions {
-                passphrase: Some(passphrase),
-                expected_database_identity,
-                expected_project: None,
-            },
-            true,
+    }
+
+    fn desktop_mcp_descriptor(
+        &self,
+        lease_capability: Capability,
+        preference_env: &[(String, String)],
+    ) -> Result<kassiber_pyjson::Value> {
+        kassiber_cli::operator::desktop_mcp_descriptor(
+            cli_capability(lease_capability),
+            preference_env,
         )
-        .map_err(paths)?;
-        Ok(Box::new(Opened(Some(book))))
+        .map_err(app)
+    }
+
+    fn validate_desktop_mcp_call(
+        &self,
+        tool: &str,
+        arguments: &kassiber_pyjson::Value,
+        lease_capability: Capability,
+        preference_env: &[(String, String)],
+    ) -> Result<String> {
+        kassiber_cli::operator::validate_desktop_mcp_call(
+            tool,
+            arguments,
+            cli_capability(lease_capability),
+            preference_env,
+        )
+        .map_err(app)
     }
 
     fn auth_backoff_path(&self, data_root: &str) -> Result<Option<PathBuf>> {

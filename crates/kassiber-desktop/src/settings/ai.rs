@@ -1654,15 +1654,7 @@ fn agents(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             )],
         ));
     }
-    let status = app.read("status");
-    let book = status.and_then(|s| {
-        Some((
-            s["data_root"].as_str()?,
-            s["current_workspace"].as_str()?,
-            s["current_profile"].as_str()?,
-        ))
-    });
-    if let (true, Some((root, ws, prof))) = (on, book) {
+    if on {
         let launcher: Vec<String> = match super::desktop::inspect(app)
             .ok()
             .map(|s| s.target_path)
@@ -1682,21 +1674,11 @@ fn agents(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             }
             None => vec!["kassiber".into()],
         };
-        let args: Vec<String> = [
-            "--data-root",
-            root,
-            "mcp",
-            "serve",
-            "--workspace",
-            ws,
-            "--profile",
-            prof,
-        ]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-        // The demo's agents read the demo's own agent settings (`crate::demo`).
-        let env = crate::demo::agent_env(app).unwrap_or(&[]);
+        let args: Vec<String> = ["mcp", "serve", "--desktop"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let env: &[(String, String)] = &[];
         let host = app.settings.prefs.agent_host;
         let host_key = |h: &str| match h {
             "codex" => "Codex",
@@ -1776,26 +1758,35 @@ fn agents(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     .iter()
     .any(|t_| app.settings.is_busy(t_));
     if (on && session["needed"].as_bool() == Some(true)) || active {
+        let encrypted = session["encrypted"].as_bool().unwrap_or(app.encrypted);
         let mins =
             (session["idle_timeout_seconds"].as_f64().unwrap_or(900.0) / 60.0).round() as u64;
         let d = if active {
             tr(
-                "settings:ai.agentsSessionActive",
+                if encrypted {
+                    "settings:ai.agentsSessionActive"
+                } else {
+                    "settings:ai.agentsSessionPlaintextActive"
+                },
                 &[("minutes", &mins.to_string())],
             )
         } else if ag.existing_lease {
             t("settings:ai.agentsSessionExisting")
-        } else {
+        } else if encrypted {
             t("settings:ai.agentsSessionLocked")
+        } else {
+            t("settings:ai.agentsSessionPlaintextOff")
+        };
+        let action_label = match (active, encrypted) {
+            (true, true) => "settings:ai.agentsSessionLock",
+            (true, false) => "settings:ai.agentsSessionStop",
+            (false, true) => "settings:ai.agentsSessionUnlock",
+            (false, false) => "settings:ai.agentsSessionAllow",
         };
         let b = btn(
             tk,
             "set-agents-session",
-            &t(if active {
-                "settings:ai.agentsSessionLock"
-            } else {
-                "settings:ai.agentsSessionUnlock"
-            }),
+            &t(action_label),
             Btn::Outline,
             !busy,
         )

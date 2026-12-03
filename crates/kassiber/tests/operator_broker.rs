@@ -1256,6 +1256,24 @@ impl McpServer {
         }
     }
 
+    fn start_desktop(broker: &Broker, access_file: &Path) -> Self {
+        let mut command = binary();
+        command.args(["mcp", "serve", "--desktop"]);
+        broker.environment(&mut command);
+        command
+            .env("KASSIBER_AGENT_ACCESS_FILE", access_file)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let mut child = command.spawn().unwrap();
+        McpServer {
+            stdin: child.stdin.take(),
+            stdout: std::io::BufReader::new(child.stdout.take().unwrap()),
+            child,
+            next: 0,
+        }
+    }
+
     /// One `tools/call`'s structured content.
     fn call(&mut self, tool: &str) -> Value {
         self.next += 1;
@@ -1440,6 +1458,559 @@ fn an_agent_lease_carries_the_users_grant_and_writes_the_pinned_book() {
         "accounting_decisions"
     );
     daemon.data("daemon.lock", "{}");
+    let finished = server.finish();
+    assert!(finished.status.success(), "{finished:?}");
+    assert!(finished.stderr.is_empty(), "{finished:?}");
+}
+
+/// Create a plaintext book with two profiles (`Book A` and `Book B`) for
+/// desktop-mode MCP integration tests.
+fn plaintext_book(broker: &Broker) -> (tempfile::TempDir, String, String, String) {
+    let dir = private_dir("kb-plain-");
+    let data_root = root(&dir);
+    let init = cli(
+        broker,
+        &["--data-root", &data_root, "--machine", "init"],
+        b"",
+    );
+    assert!(init.status.success(), "{init:?}");
+    let ws = cli(
+        broker,
+        &[
+            "--data-root",
+            &data_root,
+            "--machine",
+            "workspaces",
+            "create",
+            "Plain Workspace",
+        ],
+        b"",
+    );
+    assert!(ws.status.success(), "{ws:?}");
+    let workspace = text(get(&stdout_json(&ws), "data"), "id");
+    let prof_a = cli(
+        broker,
+        &[
+            "--data-root",
+            &data_root,
+            "--machine",
+            "profiles",
+            "create",
+            "--workspace",
+            &workspace,
+            "--fiat-currency",
+            "EUR",
+            "Book A",
+        ],
+        b"",
+    );
+    assert!(prof_a.status.success(), "{prof_a:?}");
+    let profile_a = text(get(&stdout_json(&prof_a), "data"), "id");
+    let prof_b = cli(
+        broker,
+        &[
+            "--data-root",
+            &data_root,
+            "--machine",
+            "profiles",
+            "create",
+            "--workspace",
+            &workspace,
+            "--fiat-currency",
+            "EUR",
+            "Book B",
+        ],
+        b"",
+    );
+    assert!(prof_b.status.success(), "{prof_b:?}");
+    let profile_b = text(get(&stdout_json(&prof_b), "data"), "id");
+    let select = cli(
+        broker,
+        &[
+            "--data-root",
+            &data_root,
+            "--machine",
+            "context",
+            "set",
+            "--workspace",
+            &workspace,
+            "--profile",
+            &profile_a,
+        ],
+        b"",
+    );
+    assert!(select.status.success(), "{select:?}");
+    (dir, workspace, profile_a, profile_b)
+}
+
+#[test]
+fn mcp_serve_desktop_governs_plaintext_books_ends_on_book_switch_and_isolates_demo_preferences() {
+    let broker = Broker::start();
+    let (plain_dir, _workspace, _profile_a, profile_b) = plaintext_book(&broker);
+    let data_root = root(&plain_dir);
+    // Keep the broker's default agent-access file DISABLED while the daemon's
+    // own (demo-style) preference file enables external agents.
+    let default_access = broker.agent_access_file();
+    kassiber_setup::agent_access::set_switches(&default_access, Some(false), None).unwrap();
+    let demo_access = plain_dir.path().join("demo-agent-access.json");
+
+    let mut daemon = DesktopDaemon::start(&broker, &data_root, &demo_access);
+    // Opening a plaintext book lazily populates `self.book`.
+    daemon.data("status", "{}");
+    let configured = daemon.data("ui.agent_access.configure", "{\"mcp_enabled\": true}");
+    assert_eq!(get(&configured, "mcp_available"), &Value::Bool(true));
+    assert_eq!(
+        get(get(&configured, "session"), "needed"),
+        &Value::Bool(true)
+    );
+    assert_eq!(
+        get(get(&configured, "session"), "encrypted"),
+        &Value::Bool(false)
+    );
+
+    // One permanent `--desktop` server: even on a plaintext book it fails
+    // closed until the desktop starts Access to this book.
+    let mut server = McpServer::start_desktop(&broker, &default_access);
+    let before = server.call("status");
+    assert_eq!(reason(&before), "desktop_session_required", "{before:?}");
+
+    // Start Access to this book on the plaintext book.
+    let granted = daemon.data("ui.agent_access.unlock", "{}");
+    assert_eq!(get(get(&granted, "session"), "active"), &Value::Bool(true));
+    assert_eq!(
+        get(get(&granted, "session"), "encrypted"),
+        &Value::Bool(false)
+    );
+
+    // First call registers the `--desktop` process and waits for Allow.
+    let waiting = server.call("status");
+    assert_eq!(reason(&waiting), "agent_pairing_required", "{waiting:?}");
+    let shown = daemon.data("ui.agent_access.status", "{\"refresh\": true}");
+    let Value::List(agents) = get(get(&shown, "session"), "agents") else {
+        panic!("{shown:?}")
+    };
+    assert_eq!(agents.len(), 1);
+    assert_eq!(get(&agents[0], "pid"), &Value::from(server.child.id()));
+    daemon.data(
+        "ui.agent_access.pairing",
+        &format!(
+            "{{\"session_id\": \"{}\", \"allow\": true}}",
+            text(&agents[0], "id")
+        ),
+    );
+
+    // Allowed: runs through the broker child using the demo's preference file
+    // (even though the default agent-access file is disabled!) on Book A.
+    let during = server.call("status");
+    assert_eq!(text(&during, "kind"), "status", "{during:?}");
+    assert_eq!(text(get(&during, "book"), "profile"), "Book A");
+    let counted = daemon.data("ui.agent_access.status", "{\"refresh\": true}");
+    assert_eq!(get(get(&counted, "session"), "calls"), &Value::from(1));
+
+    // A client from another build still succeeds over desktop_mcp_call (no build mismatch).
+    let other_build_client = BrokerClient::new(SystemHost {
+        runtime: broker.runtime(),
+        build: json(r#"{"version": "0.0.0-other"}"#),
+        executable: PathBuf::from(env!("CARGO_BIN_EXE_kassiber")),
+    });
+    let descriptor = other_build_client.desktop_agent_descriptor().unwrap();
+    assert_eq!(get(&descriptor, "active"), &Value::Bool(true));
+    let other_session = other_build_client.open_desktop_agent_session().unwrap();
+    let shown2 = daemon.data("ui.agent_access.status", "{\"refresh\": true}");
+    let Value::List(agents2) = get(get(&shown2, "session"), "agents") else {
+        panic!("{shown2:?}")
+    };
+    let pending_id = agents2
+        .iter()
+        .find(|a| text(a, "state") == "pending")
+        .map(|a| text(a, "id"))
+        .unwrap();
+    daemon.data(
+        "ui.agent_access.pairing",
+        &format!("{{\"session_id\": \"{pending_id}\", \"allow\": true}}"),
+    );
+    let accepted = other_build_client
+        .submit_desktop_mcp_call(
+            "status",
+            &json("{}"),
+            Some("older-bridge"),
+            other_session.token.as_str().unwrap(),
+        )
+        .unwrap();
+    let Value::Str(op_id) = get(&accepted, "operation_id").clone() else {
+        panic!("{accepted:?}")
+    };
+    let done = other_build_client.wait(&op_id).unwrap();
+    assert_eq!(text(&done, "state"), "completed", "{done:?}");
+    // A broker submit targeting Book B under Book A's desktop grant is refused.
+    let legacy_b_call = PreparedArguments::new(argv(&[
+        "--data-root",
+        &data_root,
+        "--machine",
+        "mcp",
+        "call",
+        "--tool",
+        "status",
+        "--arguments",
+        "{}",
+        "--grant",
+        "read",
+        "--workspace",
+        &_workspace,
+        "--profile",
+        &profile_b,
+    ]));
+    let refused_book_b = broker.client().submit(
+        &data_root,
+        &legacy_b_call,
+        None,
+        &SubmitOptions {
+            start_broker: false,
+            agent_session_token: Some(other_session.token.as_str().unwrap()),
+            ..SubmitOptions::default()
+        },
+    );
+    assert_eq!(
+        refused_book_b.unwrap_err().code(),
+        Some("agent_session_scope")
+    );
+    drop(other_session);
+
+    // Unwatched agent_scope grant on another book does NOT pollute `--desktop`
+    // discovery or make Book A's watched desktop session ambiguous.
+    let (enc_dir, _, _) = book(&broker);
+    let enc_root = root(&enc_dir);
+    let control = [9u8; 32];
+    broker
+        .client()
+        .unlock_desktop_agent(
+            &enc_root,
+            Some(PASSPHRASE.as_bytes()),
+            Some(3600.into()),
+            "read",
+            true,
+            &control,
+            Some(900),
+            &kassiber_operator::client::DesktopAgentUnlockOptions {
+                preserve_unlock_mode: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let still_unique = server.call("status");
+    assert_eq!(text(&still_unique, "kind"), "status", "{still_unique:?}");
+    assert_eq!(text(get(&still_unique, "book"), "profile"), "Book A");
+    broker.client().lock(&enc_root, None, false).unwrap();
+
+    // Ambiguity while ALREADY PAIRED: opening a second watched desktop agent
+    // session (owned by a live desktop owner) immediately makes the paired
+    // `--desktop` bridge fail closed.
+    let ns = kassiber_ownership::OwnerNamespace::isolated(broker.owners.path().to_path_buf());
+    let enc_project = ns.canonical_project(Path::new(&enc_root)).unwrap();
+    let _desktop_owner = ns
+        .acquire(
+            enc_project,
+            kassiber_ownership::OwnerKind::Desktop,
+            "test-desktop",
+        )
+        .unwrap();
+    let (_, mut second_watch) = broker
+        .client()
+        .unlock_desktop_agent_watched(
+            &enc_root,
+            Some(PASSPHRASE.as_bytes()),
+            Some(3600.into()),
+            "read",
+            true,
+            &control,
+            Some(900),
+            &kassiber_operator::client::DesktopAgentUnlockOptions {
+                preserve_unlock_mode: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let ambiguous = server.call("status");
+    assert_eq!(
+        reason(&ambiguous),
+        "desktop_session_ambiguous",
+        "{ambiguous:?}"
+    );
+    // Dropping the second watch automatically revokes enc_root; Book A works again!
+    second_watch.close();
+    drop(second_watch);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let state = broker.client().status(Some(&enc_root)).unwrap();
+        if text(&state, "lease") == "locked" {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "second watch did not revoke: {state:?}"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    // Back to a unique desktop session: the paired bridge works again on Book A.
+    let after_unambiguous = server.call("status");
+    assert_eq!(
+        text(&after_unambiguous, "kind"),
+        "status",
+        "{after_unambiguous:?}"
+    );
+    assert_eq!(text(get(&after_unambiguous, "book"), "profile"), "Book A");
+
+    // Switching books inside the project ends the desktop agent session so the
+    // agent never silently redirects to Book B.
+    daemon.data(
+        "ui.profiles.switch",
+        &format!("{{\"profile_id\": \"{profile_b}\"}}"),
+    );
+    let after_switch = server.call("status");
+    assert_eq!(
+        reason(&after_switch),
+        "desktop_session_required",
+        "{after_switch:?}"
+    );
+    let status_after = daemon.data("ui.agent_access.status", "{}");
+    assert_eq!(
+        get(get(&status_after, "session"), "active"),
+        &Value::Bool(false)
+    );
+
+    // Unauthenticated same-user IPC caller cannot mint a plaintext desktop
+    // session for a book it does not own as Desktop.
+    let refused_non_owner = broker.client().unlock_desktop_agent(
+        &data_root,
+        None,
+        Some(3600.into()),
+        "read",
+        true,
+        &control,
+        Some(900),
+        &kassiber_operator::client::DesktopAgentUnlockOptions {
+            preserve_unlock_mode: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        refused_non_owner.unwrap_err().code(),
+        Some("desktop_owner_required")
+    );
+
+    // Even when a genuine Desktop owner holds an encrypted book, plaintext
+    // desktop unlock fails closed with passphrase_required.
+    let refused_plain = broker.client().unlock_desktop_agent(
+        &enc_root,
+        None,
+        Some(3600.into()),
+        "read",
+        true,
+        &control,
+        Some(900),
+        &kassiber_operator::client::DesktopAgentUnlockOptions {
+            preserve_unlock_mode: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        refused_plain.unwrap_err().code(),
+        Some("passphrase_required")
+    );
+    drop(_desktop_owner);
+
+    let finished = server.finish();
+    assert!(finished.status.success(), "{finished:?}");
+    assert!(finished.stderr.is_empty(), "{finished:?}");
+}
+
+#[test]
+fn mcp_serve_desktop_allows_encrypting_plaintext_book_and_revokes_immediately_on_daemon_kill() {
+    let broker = Broker::start();
+    let (plain_dir, workspace, _, profile_b) = plaintext_book(&broker);
+    let data_root = root(&plain_dir);
+    let access_file = broker.agent_access_file();
+
+    let mut daemon = DesktopDaemon::start(&broker, &data_root, &access_file);
+    daemon.data("status", "{}");
+    daemon.data("ui.agent_access.configure", "{\"mcp_enabled\": true}");
+    let granted = daemon.data("ui.agent_access.unlock", "{}");
+    assert_eq!(get(get(&granted, "session"), "active"), &Value::Bool(true));
+
+    let mut server = McpServer::start_desktop(&broker, &access_file);
+    let waiting = server.call("status");
+    assert_eq!(reason(&waiting), "agent_pairing_required", "{waiting:?}");
+    let shown = daemon.data("ui.agent_access.status", "{\"refresh\": true}");
+    let Value::List(agents) = get(get(&shown, "session"), "agents") else {
+        panic!("{shown:?}")
+    };
+    daemon.data(
+        "ui.agent_access.pairing",
+        &format!(
+            "{{\"session_id\": \"{}\", \"allow\": true}}",
+            text(&agents[0], "id")
+        ),
+    );
+    assert_eq!(text(&server.call("status"), "kind"), "status");
+
+    // Encrypting the plaintext book while a desktop agent lease is active must
+    // revoke the lease first instead of deadlocking on restore_maintenance.
+    let encrypted = daemon.data(
+        "ui.secrets.init",
+        &format!(
+            "{{\"auth_response\": {{\"passphrase_secret\": \"{PASSPHRASE}\"}}, \"migrate_credentials\": false}}"
+        ),
+    );
+    assert_eq!(get(&encrypted, "encrypted"), &Value::Bool(true));
+    assert_eq!(reason(&server.call("status")), "desktop_session_required");
+
+    // Re-start desktop agent access on the now-encrypted book (manual -> brokered).
+    let regranted = daemon.data("ui.agent_access.unlock", "{}");
+    assert_eq!(
+        get(get(&regranted, "session"), "active"),
+        &Value::Bool(true)
+    );
+    assert_eq!(
+        get(get(&regranted, "session"), "encrypted"),
+        &Value::Bool(true)
+    );
+    let waiting2 = server.call("status");
+    assert_eq!(reason(&waiting2), "agent_pairing_required", "{waiting2:?}");
+    let shown2 = daemon.data("ui.agent_access.status", "{\"refresh\": true}");
+    let Value::List(agents2) = get(get(&shown2, "session"), "agents") else {
+        panic!("{shown2:?}")
+    };
+    daemon.data(
+        "ui.agent_access.pairing",
+        &format!(
+            "{{\"session_id\": \"{}\", \"allow\": true}}",
+            text(&agents2[0], "id")
+        ),
+    );
+    assert_eq!(text(&server.call("status"), "kind"), "status");
+
+    // On an encrypted book where the desktop allowed Book A, a legacy pinned
+    // MCP server targeting Book B in the same project must be refused with
+    // agent_session_scope even after pairing.
+    let mut legacy_b = McpServer::start(
+        &broker,
+        &data_root,
+        &access_file,
+        &["--workspace", &workspace, "--profile", &profile_b],
+    );
+    let legacy_wait = legacy_b.call("status");
+    assert_eq!(
+        reason(&legacy_wait),
+        "agent_pairing_required",
+        "{legacy_wait:?}"
+    );
+    let shown_legacy = daemon.data("ui.agent_access.status", "{\"refresh\": true}");
+    let Value::List(agents_legacy) = get(get(&shown_legacy, "session"), "agents") else {
+        panic!("{shown_legacy:?}")
+    };
+    let legacy_pending = agents_legacy
+        .iter()
+        .find(|a| text(a, "state") == "pending")
+        .map(|a| text(a, "id"))
+        .unwrap();
+    daemon.data(
+        "ui.agent_access.pairing",
+        &format!("{{\"session_id\": \"{legacy_pending}\", \"allow\": true}}"),
+    );
+    let legacy_refused = legacy_b.call("status");
+    assert_eq!(
+        text(get(&legacy_refused, "error"), "code"),
+        "agent_session_scope",
+        "{legacy_refused:?}"
+    );
+    let _ = legacy_b.finish();
+
+    // Abruptly SIGKILL the desktop daemon without sending daemon.shutdown or lock:
+    // the broker's desktop-owner watch connection sees EOF and revokes the lease
+    // (and restores manual mode) immediately.
+    daemon.child.kill().unwrap();
+    let _ = daemon.child.wait();
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let state = broker.client().status(Some(&data_root)).unwrap();
+        if text(&state, "lease") == "locked" {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "lease stayed active after desktop daemon SIGKILL: {state:?}"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert_eq!(reason(&server.call("status")), "desktop_session_required");
+    let mode = cli(
+        &broker,
+        &["--data-root", &data_root, "--machine", "operator", "status"],
+        b"",
+    );
+    assert_eq!(
+        text(get(get(&stdout_json(&mode), "data"), "mode"), "effective"),
+        "manual"
+    );
+
+    let finished = server.finish();
+    assert!(finished.status.success(), "{finished:?}");
+    assert!(finished.stderr.is_empty(), "{finished:?}");
+}
+
+#[test]
+fn mcp_serve_desktop_recovers_real_book_preferences_when_broker_started_from_demo() {
+    // Simulate a broker initially started with a temporary Demo preference file
+    // that is later deleted when Demo exits; a subsequent real desktop book's
+    // lease must explicitly pass its own resolved preference paths so it works
+    // independently of the broker's inherited environment.
+    let runtime_dir = private_dir("kb-rt-");
+    let owners = private_dir("kb-own-");
+    let demo_access = owners.path().join("ephemeral-demo-agent-access.json");
+    kassiber_setup::agent_access::set_switches(&demo_access, Some(false), None).unwrap();
+
+    let mut broker = Broker {
+        runtime_dir,
+        owners,
+        process: None,
+    };
+    let mut cmd = broker.command();
+    cmd.env("KASSIBER_AGENT_ACCESS_FILE", &demo_access);
+    broker.process = Some(cmd.spawn().unwrap());
+    broker.wait_for_ping();
+
+    // Demo exits and removes its temporary preference file.
+    std::fs::remove_file(&demo_access).unwrap();
+
+    let (real_dir, _, _, _) = plaintext_book(&broker);
+    let real_root = root(&real_dir);
+    let real_access = real_dir.path().join("real-agent-access.json");
+    let mut daemon = DesktopDaemon::start(&broker, &real_root, &real_access);
+    daemon.data("status", "{}");
+    daemon.data("ui.agent_access.configure", "{\"mcp_enabled\": true}");
+    daemon.data("ui.agent_access.unlock", "{}");
+
+    let mut server = McpServer::start_desktop(&broker, &real_access);
+    let waiting = server.call("status");
+    assert_eq!(reason(&waiting), "agent_pairing_required", "{waiting:?}");
+    let shown = daemon.data("ui.agent_access.status", "{\"refresh\": true}");
+    let Value::List(agents) = get(get(&shown, "session"), "agents") else {
+        panic!("{shown:?}")
+    };
+    daemon.data(
+        "ui.agent_access.pairing",
+        &format!(
+            "{{\"session_id\": \"{}\", \"allow\": true}}",
+            text(&agents[0], "id")
+        ),
+    );
+
+    let during = server.call("status");
+    assert_eq!(text(&during, "kind"), "status", "{during:?}");
+    assert_eq!(text(get(&during, "book"), "profile"), "Book A");
+
+    daemon.data("ui.agent_access.lock", "{}");
     let finished = server.finish();
     assert!(finished.status.success(), "{finished:?}");
     assert!(finished.stderr.is_empty(), "{finished:?}");

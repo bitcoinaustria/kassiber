@@ -11,7 +11,10 @@
 //! only the listed handles.
 
 use crate::error::{Error, Result};
-use crate::service::{Backend, Dispatch, OperationResult, Runner};
+use crate::service::{
+    validate_preference_env, Backend, Dispatch, OperationResult, Runner,
+    ALLOWED_PREFERENCE_ENV_KEYS,
+};
 use kassiber_ipc::process::{ChildCommand, Inheritable, Stdio};
 use std::collections::HashSet;
 use std::io::{Read, Write};
@@ -116,8 +119,13 @@ fn exit_code(status: std::process::ExitStatus) -> i64 {
     -1
 }
 
-impl Runner for CliRunner {
-    fn run(&self, operation: &Dispatch, passphrase: &[u8]) -> Result<OperationResult> {
+impl CliRunner {
+    fn run_inner(
+        &self,
+        operation: &Dispatch,
+        passphrase: Option<&[u8]>,
+    ) -> Result<OperationResult> {
+        validate_preference_env(&operation.preference_env)?;
         if self
             .backend
             .canonical_project(&operation.data_root)?
@@ -142,11 +150,15 @@ impl Runner for CliRunner {
         let (stripped, removed) = strip_database_passphrase_arguments(&operation.argv);
         let mut readers = Vec::new();
         let mut writers: Vec<(std::io::PipeWriter, &[u8])> = Vec::new();
-        let (db_reader, db_writer) = std::io::pipe()?;
-        let db_token = token_of(&db_reader);
-        writers.push((db_writer, passphrase));
-        readers.push(db_reader);
-        let mut argv = vec!["--db-passphrase-fd".to_owned(), token_text(db_token)];
+        let mut argv = Vec::new();
+        if let Some(passphrase) = passphrase {
+            let (db_reader, db_writer) = std::io::pipe()?;
+            let db_token = token_of(&db_reader);
+            writers.push((db_writer, passphrase));
+            readers.push(db_reader);
+            argv.push("--db-passphrase-fd".to_owned());
+            argv.push(token_text(db_token));
+        }
         argv.extend(stripped);
         for (marker, secret) in &operation.secret_arguments {
             if removed.contains(marker) && !argv.contains(marker) {
@@ -181,6 +193,11 @@ impl Runner for CliRunner {
             // Starting in the caller's directory would let it shadow the
             // install; the child changes there once it runs.
             .current_dir(&self.launch_directory);
+        for (key, value) in &operation.preference_env {
+            if ALLOWED_PREFERENCE_ENV_KEYS.contains(&key.as_str()) {
+                command.env(key, value);
+            }
+        }
         if operation.no_egress {
             // The caller's kill switch can only tighten the broker's own.
             command.env("KASSIBER_NO_EGRESS", "1");
@@ -250,6 +267,16 @@ impl Runner for CliRunner {
             let _ = child.wait();
         }
         outcome
+    }
+}
+
+impl Runner for CliRunner {
+    fn run(&self, operation: &Dispatch, passphrase: &[u8]) -> Result<OperationResult> {
+        self.run_inner(operation, Some(passphrase))
+    }
+
+    fn run_without_passphrase(&self, operation: &Dispatch) -> Result<OperationResult> {
+        self.run_inner(operation, None)
     }
 }
 
@@ -340,6 +367,7 @@ mod tests {
             working_directory,
             no_egress: true,
             owner_tokens: Vec::new(),
+            preference_env: Vec::new(),
         }
     }
 
@@ -452,5 +480,38 @@ mod tests {
         operation.secret_arguments.clear();
         let result = runner.run(&operation, b"lease").unwrap();
         assert_eq!(result.exit_code, -9);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn plaintext_worker_omits_passphrase_fd_and_applies_preference_env() {
+        use crate::service::tests::Fake;
+        let book = tempfile::tempdir().unwrap();
+        let launch = tempfile::tempdir().unwrap();
+        let program = launch.path().join("plain.sh");
+        kassiber_test_support::write_executable(
+            &program,
+            "#!/bin/sh\necho \"argv=$*\"\necho \"pref=$KASSIBER_AGENT_ACCESS_FILE\"\n",
+        )
+        .unwrap();
+        let fake = Fake::new();
+        let runner = CliRunner::new(
+            Arc::clone(&fake) as Arc<dyn Backend>,
+            program,
+            launch.path().to_owned(),
+        );
+        let data_root = book.path().to_string_lossy().into_owned();
+        let mut operation = dispatch(&fake, &data_root, None);
+        operation.argv = argv(&["--machine", "mcp", "call"]);
+        operation.secret_arguments.clear();
+        operation.preference_env = vec![(
+            "KASSIBER_AGENT_ACCESS_FILE".into(),
+            "/tmp/demo/agent-access.json".into(),
+        )];
+        let result = runner.run_without_passphrase(&operation).unwrap();
+        assert_eq!(result.exit_code, 0);
+        let lines: Vec<&str> = result.stdout.lines().collect();
+        assert_eq!(lines[0], "argv=--machine mcp call");
+        assert_eq!(lines[1], "pref=/tmp/demo/agent-access.json");
     }
 }
