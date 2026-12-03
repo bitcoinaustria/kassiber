@@ -698,9 +698,9 @@ listed and never estimated) and the screen shows it with the core's caveats
 behind the tile's info icon. A year before 2022 has no crypto Kennzahlen
 (`e1kvApplies: false`): the screen states only KZ 801, shows no estimate,
 says so in the readiness notice and Rules, and offers no E 1kv tax report.
-Rows dated before 1 March 2022 have no crypto field in any year; a 2022 with
-such rows (`rowsBeforeCryptoKennzahlen`) says so before export, withholds the
-estimate and offers no E 1kv tax report. Generic books get no estimate, and a region the
+Rows dated before 2022 have no crypto field in any year. 2022 is reported
+whole under the new rules, as if the taxpayer opted for them for January and
+February (§ 124b Z 384 lit. c EStG); the estimate's notes say so. Generic books get no estimate, and a region the
 screen does not recognise reads as generic, never as Austrian. While the
 completeness read is still loading, the readiness pill says so and nothing is
 marked Provisional; a failed read or one without completeness stays

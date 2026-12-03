@@ -64,7 +64,7 @@
       "swaps": "Tax-neutral swaps",
       "swapsNote": "Basis carried into the asset received",
       "unassigned": "Without a field",
-      "unassignedNote": "Rows in no field: those before 1 March 2022, which followed the old rules, and any the tax engine could not assign. Check them before filing: they may be taxable."
+      "unassignedNote": "Rows in no field: those before 2022, which followed the old rules, and any the tax engine could not assign. Check them before filing: they may be taxable."
     }
   },
   "readiness": {
@@ -92,11 +92,6 @@
       "detail": "Austria's crypto Kennzahlen (KZ 172, 174, 176) start on 1 March {{first}}, so {{year}} states only KZ 801 and no 27.5 % estimate.",
       "tail_one": "{{count}} row has no field that year; have a Steuerberater state it.",
       "tail_other": "{{count}} rows have no field that year; have a Steuerberater state them."
-    },
-    "rowsBefore": {
-      "title": "Rows before 1 March {{year}}",
-      "detail_one": "{{count}} row from January or February {{year}} followed the old rules unless you opted for the new ones. It has no field, so there is no E 1kv or estimate for {{year}}; have a Steuerberater state it.",
-      "detail_other": "{{count}} rows from January or February {{year}} followed the old rules unless you opted for the new ones. They have no field, so there is no E 1kv or estimate for {{year}}; have a Steuerberater state them."
     },
     "unassigned": {
       "title": "Rows without a field",
@@ -218,7 +213,6 @@
       "title": "Tax report",
       "everyYear": "Every year in the book",
       "noKennzahlen": "No crypto Kennzahlen before {{year}} · the bookkeeping handoff lists every row",
-      "rowsBefore": "No E 1kv {{year}}: rows before 1 March · the bookkeeping handoff lists every row",
       "e1kv": "E 1kv {{year}} with every row"
     },
     "handoff": {

@@ -1599,9 +1599,9 @@ Tax figures come from the core, never from the model's recall of tax law:
   that base is negative. Any report blocker withholds the figure
   (`status: "withheld"`, `estimated_tax_eur_cents: null`). A year before 2022
   has no crypto Kennzahlen: `status: "not_applicable"` with no rate, basis or
-  base, and a note that a Steuerberater states that year. A 2022 with rows
-  from January or February is withheld (`crypto_rows_before_2022_03`), since
-  those rows have no field. KZ 801 Altbestand
+  base, and a note that a Steuerberater states that year. 2022 is estimated
+  whole, as if the taxpayer opted for the new rules from January (§ 124b
+  Z 384 lit. c EStG), and its notes say so. KZ 801 Altbestand
   speculation is listed as an amount and never estimated, because it is taxed
   at the progressive rate. The notes say the figure covers this book only and
   does not deduct KESt an Austrian provider withheld. The desktop's own tax

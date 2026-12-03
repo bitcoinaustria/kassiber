@@ -1610,12 +1610,7 @@ pub fn panel(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, r: &Report, 
     } else {
         year >= super::model::E1KV_FIRST_TAX_YEAR
     };
-    let before = if r.year == year {
-        r.rows_before_fields
-    } else {
-        0.0
-    };
-    let refused = region == Region::At && (!e1kv || before > 0.0);
+    let refused = region == Region::At && !e1kv;
     let wallets = ui.wallets.as_deref().unwrap_or(&[]);
     let picker = wallets.len() > 1;
     let selected = if picker {
@@ -1724,8 +1719,6 @@ pub fn panel(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, r: &Report, 
             "reports:files.tax.noKennzahlen",
             &[("year", &super::model::E1KV_FIRST_TAX_YEAR.to_string())],
         )
-    } else if before > 0.0 {
-        tr("reports:files.tax.rowsBefore", &[("year", &y)])
     } else {
         tr("reports:files.tax.e1kv", &[("year", &y)])
     };

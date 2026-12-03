@@ -341,7 +341,7 @@ impl MovingAverageAt {
             return Ok(());
         };
         let mut others = BTreeSet::new();
-        for lot in 0..=upper {
+        for (lot, partial) in state.partial.iter().enumerate().take(upper + 1) {
             if self.regime(lot)? != Regime::Neu {
                 continue;
             }
@@ -349,7 +349,7 @@ impl MovingAverageAt {
             if lot_pool == pool {
                 continue;
             }
-            if let Some(remaining) = &state.partial[lot] {
+            if let Some(remaining) = partial {
                 if !gt13(remaining, &zero())? {
                     continue;
                 }
