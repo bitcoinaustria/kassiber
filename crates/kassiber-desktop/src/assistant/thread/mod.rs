@@ -56,6 +56,8 @@ pub struct State {
     pub width: [f32; 2],
     /// The approval row whose More menu is open (its call id).
     pub consent_menu: Option<String>,
+    /// The visual card whose More menu is open (its call id).
+    pub visual_menu: Option<String>,
     /// A turn was just sent: scroll both threads to their end on the next poll.
     pub anchor_new_turn: bool,
     /// The question of the turn being anchored near the thread's top (`anchorIdRef`).
@@ -374,7 +376,9 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     if !matches!(ev.key, Key::Escape) {
         return false;
     }
-    if app.assistant.thread.consent_menu.take().is_some() {
+    if app.assistant.thread.consent_menu.take().is_some()
+        || app.assistant.thread.visual_menu.take().is_some()
+    {
         return true;
     }
     if app.assistant.thread.expanded_visual.take().is_some() {

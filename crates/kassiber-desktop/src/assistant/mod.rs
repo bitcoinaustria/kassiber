@@ -1410,6 +1410,13 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_page(a);
         synthetic::load_visuals(a);
     }),
+    // The first figure's More menu open: table, CSV and the page it came from.
+    ("assistant-thread-visuals-menu", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_visuals(a);
+        a.assistant.thread.visual_menu = Some("v1".into());
+    }),
     ("assistant-thread-approvals", |a| {
         scene_model(a);
         scene_page(a);

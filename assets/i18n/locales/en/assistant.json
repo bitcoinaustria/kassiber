@@ -836,7 +836,8 @@
       "copyCsv": "Copy as CSV",
       "copied": "Copied",
       "expand": "Open larger",
-      "openInApp": "Open in Kassiber"
+      "openInApp": "Open in Kassiber",
+      "more": "More actions"
     },
     "followUp": {
       "balanceOverTime": "Show my balance over time",

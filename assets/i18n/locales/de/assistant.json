@@ -836,7 +836,8 @@
       "copyCsv": "Als CSV kopieren",
       "copied": "Kopiert",
       "expand": "Größer öffnen",
-      "openInApp": "In Kassiber öffnen"
+      "openInApp": "In Kassiber öffnen",
+      "more": "Weitere Aktionen"
     },
     "followUp": {
       "balanceOverTime": "Zeig meinen Saldo im Zeitverlauf",

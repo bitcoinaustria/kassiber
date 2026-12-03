@@ -319,7 +319,8 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
             .any(|seg| seg.starts_with("asst-approval-"));
         let menu = app.assistant.menu.is_some()
             || app.assistant.picker.open.is_some()
-            || app.assistant.thread.consent_menu.is_some();
+            || app.assistant.thread.consent_menu.is_some()
+            || app.assistant.thread.visual_menu.is_some();
         if !typing && !other_row && !menu {
             tx.focus(format!("asst-approval-{id}"), true);
         }

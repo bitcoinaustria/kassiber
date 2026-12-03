@@ -792,8 +792,9 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
             approval::receipt_card(app, tk, v)
         });
     }
-    for v in m.tool_calls.iter().filter_map(visual::parse) {
-        c = c.child(visual::card(app, tk, &v, wide));
+    let visuals: Vec<_> = m.tool_calls.iter().filter_map(visual::parse).collect();
+    for v in &visuals {
+        c = c.child(visual::card(app, tk, v, wide, layer));
     }
     for (id, source) in visual::pending(&m.tool_calls) {
         c = c.child(visual::skeleton(tk, &id, source.as_deref()));
@@ -1043,6 +1044,9 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
                 .color(tk.muted_fg)
                 .mt(tk.r(0.25)),
         );
+    }
+    if !visuals.is_empty() && !streaming {
+        c = c.child(visual::reply_footer(tk, &key, &visuals));
     }
     if has_answer && !streaming {
         let copy_key = format!("{key}-copy");
