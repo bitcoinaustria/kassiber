@@ -1,0 +1,115 @@
+# Key exposure
+
+Key exposure is an optional check for the extra careful: preparation for
+Q-day, the day a quantum computer might work out a private key from its public
+key. Nobody can do that today, so nothing it finds needs action for everyday
+use; the desktop says so. It checks the book's own Bitcoin addresses for
+public keys that are already on chain and for address reuse (which also links
+payments, a privacy issue today). It follows the model of
+[Keyhole](https://github.com/callebtc/keyhole), but instead of deriving
+addresses from a pasted xpub and querying a server for each one, it reads the
+history that wallet sync already stored. It makes no network request.
+
+## Why it matters
+
+Most output types commit to a hash of a public key; the key itself appears on
+chain only when the output is spent. Bare pay-to-pubkey (P2PK) and Taproot
+(P2TR) outputs carry the key (for Taproot, the tweaked output key) from the
+moment they are funded.
+
+| Key on chain | Script types |
+| --- | --- |
+| As soon as coins arrive | P2PK, P2TR |
+| Once the address is spent from | P2PKH, P2SH (including P2SH-P2WPKH), P2WPKH, P2WSH |
+
+Receiving to one address more than once links those payments. Spending from an
+address and receiving to it again leaves coins behind a key that is already
+public. No address type is quantum-safe yet: moving coins to a type that hides
+its key only shortens how long the key is public, and sweeping many addresses
+into one links them on chain and costs fees, so the desktop suggests moving in
+batches, if at all.
+
+## Counting Taproot
+
+Like Keyhole's "Count Taproot keys as exposed" setting, Taproot counting is an
+option, on by default: a Taproot output's tweaked key counts as public from the
+first receive (the quantum threat model). With it off (`--taproot-hidden`,
+daemon `taproot_hidden: true`) a Taproot address counts like a hashed type:
+exposed (`spent`) only once it is spent from, otherwise `hidden` with no
+`public_key`. Bare P2PK always counts from the receive. The report echoes the
+choice as `options.taproot_exposed`.
+
+## Statuses
+
+Every address that has held funds gets one status, the first that applies:
+
+| Status | Meaning |
+| --- | --- |
+| `in_danger` (desktop: "Key exposed") | Still funded, and its public key is already on chain (spent from, P2PK, or Taproot) |
+| `reused_funded` | Received several times and still funded; the next spend reveals the key for what is left |
+| `reused` | Received more than once, now empty |
+| `clean` | Received once |
+
+An address that received once and was spent out is `clean`: its key is public,
+but nothing is left behind it. `exposure` says separately when the key became
+public (`on_receive`, `spent`, or `hidden`). When a spend revealed exactly one
+key (P2PKH, P2WPKH, P2SH-P2WPKH) and the stored input or raw transaction carries
+it, or the script
+carries it (P2PK, P2TR), `public_key` holds it with its encoding
+(`compressed`, `uncompressed`, `x_only`). Multisig and other script spends are
+marked exposed without listing keys.
+
+The summary also splits the funded coins by how their key got out:
+`in_danger_spent_*` (a spend revealed it; moving the coins to fresh addresses
+fixes it), `in_danger_on_receive_*` (P2TR or P2PK show it by type; only leaving
+that script type changes it), `reused_funded_*`, and `clean_funded_*` (funded,
+key not on chain). Each has a `_count` of addresses and a `_msat` total.
+
+## Surfaces
+
+- CLI: `kassiber reports key-exposure [--wallet W] [--taproot-hidden]`. JSON
+  returns the full report; `--format table|csv` lists one row per address.
+- Desktop: `ui.reports.key_exposure` with optional `wallet` (id or label) and
+  `taproot_hidden` (boolean); the page's Taproot switch sets the latter.
+- The report is a read with capability `read`, beside Privacy Mirror.
+
+## What it reads
+
+The report reads, inside one read-only savepoint:
+
+- every stored Bitcoin transaction of the book: its outputs paying to a script
+  in the sync's `observer_owned_scripts` are the wallet's receives, and every
+  stored input (whichever wallet stored it) marks the outpoint it spends;
+- the wallet output inventory (`wallet_utxos`): outputs the graphs did not show
+  (file imports such as Wasabi), and outpoints the inventory saw spent or
+  still unspent.
+
+Receives are grouped by network and locking script, so one address watched by
+two wallets counts once and names both. An outpoint the inventory reports as
+no longer unspent counts as spent even without a stored spending input; it is
+then exposed without a key to show. Removed or conflicted transactions are
+skipped. `--wallet` restricts the receives to that wallet; spends are still
+read book-wide.
+
+The report covers only what sync has found: addresses beyond the gap limit or
+of script types the wallet's descriptors do not watch are not checked. Keyhole
+derives every script type from the same xpub to find coins sent to another
+format; Kassiber does not, because that needs new lookups for addresses the
+wallet does not watch.
+
+## Coverage
+
+`coverage` counts the examined transactions and what could not be assessed:
+rows without a transaction graph (CSV imports, custodial records), graphs
+without the sync's owned-script list, removed transactions, other chains
+(Liquid is not assessed), and unreadable rows. `complete` is false when any
+Bitcoin row lacked a graph or ownership, so a `clean` summary over incomplete
+coverage is not a guarantee. Amounts are integer msat strings; an output
+without a known amount leaves the totals `null`.
+
+## Privacy
+
+The report runs locally and contacts nothing (`coverage.egress` is `none`). Its
+desktop and CLI payloads carry addresses, scripts, outpoints and public keys
+already visible on chain so the owner can act on them; they never carry
+descriptors, xpubs, derivation paths, or wallet configuration.

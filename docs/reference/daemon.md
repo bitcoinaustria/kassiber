@@ -222,6 +222,14 @@ contents must not be exposed to AI. See
 [`privacy-mirror.md`](privacy-mirror.md) for methodology, degraded states,
 redaction, and non-goals.
 
+`ui.reports.key_exposure` (read, Rust only and listed in
+`kassiber_daemon::RUST_ONLY_KINDS`) checks the book's own Bitcoin addresses for
+address reuse and public keys already on chain, from stored history and the
+output inventory only; it accepts an optional `wallet` (id or label) and
+`taproot_hidden` (boolean) and nothing else. Unlike the privacy reports it carries addresses, outpoints and
+on-chain public keys for the owner; it is not an assistant tool yet (that
+needs a redacted projection). See [key exposure](key-exposure.md).
+
 `ui.transactions.resolve` is the narrow local lookup used by deep links and
 global search: it accepts a Kassiber transaction id or external transaction id
 scoped to the active profile and returns at most one safe transaction display

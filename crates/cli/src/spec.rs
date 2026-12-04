@@ -134,6 +134,7 @@ pub const RUST_ONLY_NEW_COMMANDS: &[&str] = &[
     "reports.export-wealth-xlsx",
     "reports.export-wealth-csv",
     "wallets.checkpoints.",
+    "reports.key-exposure",
 ];
 
 /// Whether a dotted command path is one of [`RUST_ONLY_NEW_COMMANDS`].

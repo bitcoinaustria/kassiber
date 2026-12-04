@@ -42,6 +42,7 @@ pub use holdings::holding_rates;
 pub mod ie_tax;
 mod journal;
 pub mod jp_tax;
+mod key_exposure;
 mod layer_reads;
 pub mod legacy_privacy;
 mod legacy_privacy_wire;
@@ -293,6 +294,9 @@ pub fn execute_with_sources(
                     report
                 },
             );
+        }
+        if matches!(command, "reports.key-exposure" | "ui.reports.key_exposure") {
+            return key_exposure::execute(conn, &profile, args);
         }
         if command == "reports.explain-capital-gain" {
             let reference = kassiber_pytext::loads(&text(args, "reference"))
