@@ -920,6 +920,7 @@
     "couldNotReach": "Could not reach the server",
     "certificateUntrusted": "Reached the server, but its certificate is not trusted",
     "certificateExpired": "Reached the server, but its certificate has expired",
+    "proxyIncomplete": "Enter the proxy's host and port, or turn the proxy off. Nothing connects until then.",
     "certificateChanged": "Reached the server, but its certificate changed",
     "wrongNetwork": "Reached the server, but it follows a different network than this book",
     "chainUnknown": "Reached the server, but could not confirm which network it follows",

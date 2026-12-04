@@ -1568,7 +1568,15 @@ pub const SCENES: &[crate::app::Scene] = &[
         let pin = "/data/certificates/814cf598.pem".to_owned();
         let f = &mut a.settings.backend;
         f.certificate = rune::TextEdit::new(&pin);
-        f.pinned = Some((pin, cert_presented(false).fingerprint));
+        f.pinned = Some(backend::Pinned {
+            path: pin,
+            fingerprint: cert_presented(false).fingerprint,
+            endpoint: certtrust::Candidate {
+                kind: "electrum".into(),
+                url: "ssl://node.local:50002".into(),
+                proxy: None,
+            },
+        });
         f.test = "ok";
         f.test_log = "Opening Electrum connection to ssl://node.local:50002\nConnected.".into();
     }),
@@ -1578,7 +1586,15 @@ pub const SCENES: &[crate::app::Scene] = &[
         let pin = "/data/certificates/814cf598.pem".to_owned();
         let f = &mut a.settings.backend;
         f.certificate = rune::TextEdit::new(&pin);
-        f.pinned = Some((pin, cert_presented(false).fingerprint));
+        f.pinned = Some(backend::Pinned {
+            path: pin,
+            fingerprint: cert_presented(false).fingerprint,
+            endpoint: certtrust::Candidate {
+                kind: "electrum".into(),
+                url: "ssl://node.local:50002".into(),
+                proxy: None,
+            },
+        });
         f.test = "ok";
         f.test_log = "Opening Electrum connection to ssl://node.local:50002\nConnected.".into();
     }),

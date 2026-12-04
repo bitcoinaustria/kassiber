@@ -19,7 +19,7 @@
 use rune::{Color, El, Shadow, col, row, text};
 use serde_json::{Value, json};
 
-use crate::app::{App, Reply};
+use crate::app::{App, Reply, Ticket};
 use crate::format::{Day, parse_ts};
 use crate::i18n::{Lang, lang, t, tr};
 use crate::icons as I;
@@ -259,6 +259,9 @@ pub struct Trust {
     pub error: Option<&'static str>,
     /// The date an expired or not-yet-valid certificate's error names.
     pub error_date: Option<String>,
+    /// The claim on the running fetch or trust's answer ([`App::send_ticket`]): dropped with this
+    /// state (the dialog or its page closing, a book reset), so a late answer reaches nobody.
+    pub ticket: Option<Ticket>,
     /// The fingerprint copy button shows its check until then.
     pub copied_until: f64,
 }
@@ -342,14 +345,8 @@ pub fn fetch(app: &mut App, host: &Host) {
     } else {
         json!({"name": st.backend})
     };
-    if app
-        .send("ui.backends.certificate.fetch", args, host.fetch_tag)
-        .is_none()
-    {
-        let st = (host.get_mut)(app);
-        st.phase = Phase::Error;
-        st.error = Some("unknown");
-    }
+    let ticket = app.send_ticket("ui.backends.certificate.fetch", args, host.fetch_tag);
+    (host.get_mut)(app).ticket = Some(ticket);
 }
 
 /// Trust this server: sends exactly the fingerprint and revision the user reviewed.
@@ -378,32 +375,32 @@ pub fn trust(app: &mut App, host: &Host) {
     args["fingerprint"] = json!(p.fingerprint);
     args["revision"] = json!(p.revision);
     st.phase = Phase::Trusting;
-    if app
-        .send("ui.backends.certificate.trust", args, host.trust_tag)
-        .is_none()
-    {
-        let st = (host.get_mut)(app);
-        st.phase = Phase::Error;
-        st.error = Some("unknown");
-    }
+    let ticket = app.send_ticket("ui.backends.certificate.trust", args, host.trust_tag);
+    (host.get_mut)(app).ticket = Some(ticket);
 }
 
 /// The host's `on_reply` hands its two tags here. A reply that no longer matches what the
-/// dialog waits for (closed, reopened for another backend) is dropped.
+/// dialog waits for (closed, reopened for another backend) is dropped: only the answer to the
+/// request this state still holds the ticket for counts.
 pub fn on_reply(app: &mut App, host: &Host, tag: &str, r: &Reply) -> bool {
     let fetching = tag == host.fetch_tag;
     if !fetching && tag != host.trust_tag {
         return false;
     }
+    let ours = (host.get)(app)
+        .ticket
+        .as_ref()
+        .is_some_and(|ticket| ticket.answers(app));
     let st = (host.get_mut)(app);
     let waiting = if fetching {
         Phase::Fetching
     } else {
         Phase::Trusting
     };
-    if !st.open || st.phase != waiting {
+    if !ours || !st.open || st.phase != waiting {
         return true;
     }
+    st.ticket = None;
     let fail = |st: &mut Trust, key: &'static str| {
         st.phase = Phase::Error;
         st.error = Some(key);
@@ -1125,14 +1122,19 @@ mod tests {
         let host = &crate::settings::backend::CERT_HOST;
         open(&mut app, host, "home", "Home", None);
         fetch(&mut app, host);
-        let refused = Reply {
-            kind: "ui.backends.certificate.fetch".into(),
-            data: Value::Null,
-            error: Some("This server's certificate has expired".into()),
-            error_detail: json!({"code": "backend_certificate_unpinnable", "details": expired}),
-            elapsed: Default::default(),
-        };
-        on_reply(&mut app, host, host.fetch_tag, &refused);
+        // The test app has no daemon: answer a request registered in its place.
+        let (id, ticket) = crate::app::tests::inject_ticket(
+            &mut app,
+            "ui.backends.certificate.fetch",
+            host.fetch_tag,
+        );
+        (host.get_mut)(&mut app).ticket = Some(ticket);
+        crate::app::tests::answer_error(
+            &mut app,
+            &id,
+            json!({"code": "backend_certificate_unpinnable", "message": "This server's certificate has expired", "details": expired}),
+        );
+        app.pump();
         let st = (host.get)(&app);
         assert_eq!(st.phase, Phase::Error);
         assert_eq!(st.error, Some("expired"));

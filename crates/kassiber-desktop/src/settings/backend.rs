@@ -435,9 +435,19 @@ pub struct BackendForm {
     /// The certificate trust dialog over the page: an edited TLS backend, or a new one whose
     /// connection test failed on its certificate.
     pub cert: certtrust::Trust,
-    /// A new backend's certificate trusted from this form: (pin path, fingerprint). Shown while
-    /// the form's `certificate` still names that pin (a preset's form has no certificate field).
-    pub pinned: Option<(String, String)>,
+    /// A new backend's certificate trusted from this form, bound to the endpoint it was reviewed
+    /// for: editing the kind, URL or proxy drops it (and the form's certificate, if it still
+    /// names the pin), so the pin never reaches a server nobody reviewed it for.
+    pub pinned: Option<Pinned>,
+}
+
+/// A pin trusted from the Add backend form.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pinned {
+    pub path: String,
+    pub fingerprint: String,
+    /// The kind, URL and proxy it was reviewed and confirmed for.
+    pub endpoint: certtrust::Candidate,
 }
 
 /// The trust dialog's home on this page.
@@ -457,7 +467,7 @@ pub static CERT_HOST: certtrust::Host = certtrust::Host {
 /// setting the test uses), with verification on. Its kind, URL and proxy only.
 fn candidate(app: &App, d: &Derived) -> Option<certtrust::Candidate> {
     let f = &app.settings.backend;
-    if d.editing || d.blocked || f.trust_ssl {
+    if d.editing || d.blocked || f.trust_ssl || d.proxy_incomplete {
         return None;
     }
     let tls = (d.is_electrum && f.e_ssl) || d.http_tls;
@@ -495,19 +505,55 @@ fn cert_trusted(app: &mut App, p: &certtrust::Presented) {
 /// nothing. The form takes the pin as its certificate, provided it still describes the server the
 /// certificate was reviewed for, and runs its connection test again with it; Save then stores it.
 fn new_cert_trusted(app: &mut App, p: &certtrust::Presented) {
-    let reviewed = app.settings.backend.cert.candidate.clone();
+    let Some(reviewed) = app.settings.backend.cert.candidate.clone() else {
+        return;
+    };
     let Some(path) = p.certificate.clone() else {
         return;
     };
-    if reviewed.is_none() || candidate(app, &derive(app)) != reviewed {
+    if !app.settings.backend.open || candidate(app, &derive(app)).as_ref() != Some(&reviewed) {
         return;
     }
     let f = &mut app.settings.backend;
     f.certificate = te(&path);
     f.trust_ssl = false;
-    f.pinned = Some((path, p.fingerprint.clone()));
+    f.pinned = Some(Pinned {
+        path,
+        fingerprint: p.fingerprint.clone(),
+        endpoint: reviewed,
+    });
     reset_test(f);
     test_connection(app);
+}
+
+/// The form's endpoint as a pin is bound to it (kind, URL, proxy).
+fn endpoint(d: &Derived) -> certtrust::Candidate {
+    certtrust::Candidate {
+        kind: d.kind.clone(),
+        url: d.effective_url.clone(),
+        proxy: d.proxy_value.clone(),
+    }
+}
+
+/// Drops a pin trusted from this form once the form no longer describes the endpoint it was
+/// confirmed for (or no longer names it): the form's certificate goes with it, and the last
+/// test says nothing about the new values. Run every frame and before a test or save.
+fn drop_stale_pin(app: &mut App) -> bool {
+    let d = derive(app);
+    let f = &mut app.settings.backend;
+    let Some(pin) = &f.pinned else {
+        return false;
+    };
+    let names_pin = f.certificate.text.trim() == pin.path;
+    if names_pin && endpoint(&d) == pin.endpoint {
+        return false;
+    }
+    if names_pin {
+        f.certificate = te("");
+        reset_test(f);
+    }
+    f.pinned = None;
+    true
 }
 
 /// What the certificate row says about the form (`certificateTrustAvailable`,
@@ -566,8 +612,12 @@ fn cert_row(app: &App, d: &Derived) -> CertRow {
     let pinned = f
         .pinned
         .as_ref()
-        .filter(|(path, _)| f.initial.is_none() && f.certificate.text.trim() == path)
-        .map(|(_, fingerprint)| fingerprint.clone());
+        .filter(|pin| {
+            f.initial.is_none()
+                && f.certificate.text.trim() == pin.path
+                && endpoint(d) == pin.endpoint
+        })
+        .map(|pin| pin.fingerprint.clone());
     CertRow {
         available,
         unsaved,
@@ -842,6 +892,9 @@ struct Derived {
     http_tls: bool,
     proxy_capable: bool,
     proxy_value: Option<String>,
+    /// The proxy is switched on but its host or port is blank: nothing may connect (it would
+    /// otherwise connect directly).
+    proxy_incomplete: bool,
     onion: bool,
     chain: String,
     network: String,
@@ -909,6 +962,7 @@ fn derive(app: &App) -> Derived {
         && !f.proxy_host.text.trim().is_empty()
         && !f.proxy_port.text.trim().is_empty())
     .then(|| format!("{}:{}", f.proxy_host.text.trim(), f.proxy_port.text.trim()));
+    let proxy_incomplete = proxy_capable && f.use_proxy && proxy_value.is_none();
     let onion = proxy_capable && model::is_onion(&effective_url);
     let (chain, domain) = chain_domain(app, tp);
     let network = network_for(app, tp, domain.as_ref());
@@ -937,6 +991,7 @@ fn derive(app: &App) -> Derived {
         http_tls,
         proxy_capable,
         proxy_value,
+        proxy_incomplete,
         onion,
         chain,
         network,
@@ -949,6 +1004,9 @@ fn derive(app: &App) -> Derived {
 pub fn fixup(app: &mut App) -> bool {
     if !app.settings.backend.open {
         return false;
+    }
+    if drop_stale_pin(app) {
+        return true;
     }
     let d = derive(app);
     // The book's network arrives after the dialog opens: a new backend on a public server
@@ -1019,13 +1077,18 @@ fn can_add(app: &App, d: &Derived) -> bool {
             || had_dir
             || had_rpc
     };
-    !d.blocked && !f.name.text.trim().is_empty() && !d.effective_url.is_empty() && cln_ok
+    !d.blocked
+        && !d.proxy_incomplete
+        && !f.name.text.trim().is_empty()
+        && !d.effective_url.is_empty()
+        && cln_ok
 }
 
 /// `testConnection` (egress: only from Test connection or Save).
 fn test_connection(app: &mut App) {
+    drop_stale_pin(app);
     let d = derive(app);
-    if d.blocked || d.effective_url.is_empty() {
+    if d.blocked || d.proxy_incomplete || d.effective_url.is_empty() {
         app.settings.backend.saving = false;
         app.settings.backend.save_after_test = false;
         return;
@@ -1115,6 +1178,7 @@ fn test_is_current(app: &mut App) -> bool {
 
 /// `save`: tests first unless the last test of these values passed.
 fn save(app: &mut App) {
+    drop_stale_pin(app);
     let d = derive(app);
     if !can_add(app, &d) {
         return;
@@ -2363,7 +2427,8 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
         .wrap(),
         _ => muted(tk, t("settings:backendModal.testHint")),
     };
-    let can_test = !d.blocked && !d.effective_url.is_empty() && !testing && !f.saving;
+    let can_test =
+        !d.blocked && !d.proxy_incomplete && !d.effective_url.is_empty() && !testing && !f.saving;
     let test_btn = btn(
         tk,
         "set-be-test",
@@ -2379,6 +2444,19 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
     // Side rail: the status card (test result, its log once there is one, the certificate),
     // the privacy classification, and Delete.
     let mut status = vec![test_desc, row().w_full().child(test_btn)];
+    if d.proxy_incomplete {
+        // Test, Save and the certificate check wait for a complete proxy: without one they
+        // would connect directly.
+        status.push(
+            text(t("settings:backendModal.proxyIncomplete"))
+                .key("set-be-proxy-incomplete")
+                .font(tk.tsm(400.0))
+                .color(tk.destructive)
+                .wrap()
+                .w_full()
+                .role("alert"),
+        );
+    }
     if !f.test_log.trim().is_empty() {
         status.push(
             col()
@@ -2719,10 +2797,27 @@ mod new_backend_certificate_tests {
         app
     }
 
+    /// The daemon's answer to the dialog's running request, delivered as the app does. The test
+    /// app has no daemon (its own send fails at once and that answer is dropped with the ticket
+    /// replaced here), so the answer comes from a request registered in its place.
+    fn deliver(app: &mut App, tag: &'static str, kind: &str, data: Value) {
+        let id = hold(app, kind, tag);
+        crate::app::tests::answer(app, &id, kind, data);
+        app.pump();
+    }
+
+    /// Registers the request the dialog waits for and gives the dialog its ticket.
+    fn hold(app: &mut App, kind: &str, tag: &'static str) -> String {
+        let (id, ticket) = crate::app::tests::inject_ticket(app, kind, tag);
+        app.settings.backend.cert.ticket = Some(ticket);
+        id
+    }
+
     fn certificate_requests(app: &App) -> Vec<(String, Value)> {
         app.sent
             .iter()
-            .filter(|(k, _)| k.starts_with("ui.backends.certificate."))
+            // Requests the test registers in the daemon's place carry no arguments.
+            .filter(|(k, args)| k.starts_with("ui.backends.certificate.") && !args.is_null())
             .cloned()
             .collect()
     }
@@ -2744,25 +2839,19 @@ mod new_backend_certificate_tests {
     /// Fetch, review, then trust; returns the app after the daemon confirmed the trust.
     fn trusted(app: &mut App) {
         certtrust::fetch(app, &CERT_HOST);
-        certtrust::on_reply(
+        deliver(
             app,
-            &CERT_HOST,
             "settings.cert_fetch",
-            &reply(
-                "ui.backends.certificate.fetch",
-                json!({"backend": null, "host": "electrum.emzy.de", "port": 50002, "fingerprint_sha256": FP, "self_signed": true, "names": ["electrum.emzy.de"], "revision": "5f".repeat(32)}),
-            ),
+            "ui.backends.certificate.fetch",
+            json!({"backend": null, "host": "electrum.emzy.de", "port": 50002, "fingerprint_sha256": FP, "self_signed": true, "names": ["electrum.emzy.de"], "revision": "5f".repeat(32)}),
         );
         assert_eq!(app.settings.backend.cert.phase, certtrust::Phase::Review);
         certtrust::trust(app, &CERT_HOST);
-        certtrust::on_reply(
+        deliver(
             app,
-            &CERT_HOST,
             "settings.cert_trust",
-            &reply(
-                "ui.backends.certificate.trust",
-                json!({"backend": null, "host": "electrum.emzy.de", "port": 50002, "fingerprint_sha256": FP, "names": ["electrum.emzy.de"], "trusted": true, "certificate": "/d/certificates/814c.pem"}),
-            ),
+            "ui.backends.certificate.trust",
+            json!({"backend": null, "host": "electrum.emzy.de", "port": 50002, "fingerprint_sha256": FP, "names": ["electrum.emzy.de"], "trusted": true, "certificate": "/d/certificates/814c.pem"}),
         );
     }
 
@@ -2837,32 +2926,165 @@ mod new_backend_certificate_tests {
         fail_test(&mut app, UNTRUSTED);
         certtrust::open_candidate(&mut app, &CERT_HOST, "emzy", None);
         certtrust::fetch(&mut app, &CERT_HOST);
-        certtrust::on_reply(
+        deliver(
             &mut app,
-            &CERT_HOST,
             "settings.cert_fetch",
-            &reply(
-                "ui.backends.certificate.fetch",
-                json!({"fingerprint_sha256": FP, "revision": "5f".repeat(32)}),
-            ),
+            "ui.backends.certificate.fetch",
+            json!({"fingerprint_sha256": FP, "revision": "5f".repeat(32)}),
         );
         app.settings.backend.e_host = te("other.example");
         certtrust::trust(&mut app, &CERT_HOST);
         let (kind, args) = certificate_requests(&app).pop().unwrap();
         assert_eq!(kind, "ui.backends.certificate.trust");
         assert_eq!(args["url"], "ssl://other.example:50002");
-        certtrust::on_reply(
+        deliver(
             &mut app,
-            &CERT_HOST,
             "settings.cert_trust",
-            &reply(
-                "ui.backends.certificate.trust",
-                json!({"fingerprint_sha256": FP, "trusted": true, "certificate": "/d/certificates/814c.pem"}),
-            ),
+            "ui.backends.certificate.trust",
+            json!({"fingerprint_sha256": FP, "trusted": true, "certificate": "/d/certificates/814c.pem"}),
         );
         let f = &app.settings.backend;
         assert!(f.certificate.text.is_empty(), "not the reviewed endpoint");
         assert!(f.pinned.is_none());
+    }
+
+    /// A confirmed pin belongs to the endpoint it was reviewed for: changing the host, the port or
+    /// the proxy drops it from the form (with the trusted-fingerprint line) before anything is
+    /// tested or saved with it.
+    #[test]
+    fn a_pin_is_dropped_when_the_endpoint_or_proxy_changes() {
+        let edits: [fn(&mut BackendForm); 3] = [
+            |f| f.e_host = te("other.example"),
+            |f| f.e_port = te("50003"),
+            |f| {
+                f.use_proxy = true;
+                f.proxy_host = te("127.0.0.1");
+                f.proxy_port = te("9050");
+            },
+        ];
+        for (i, edit) in edits.iter().enumerate() {
+            let mut app = emzy();
+            fail_test(&mut app, UNTRUSTED);
+            certtrust::open_candidate(&mut app, &CERT_HOST, "emzy", None);
+            trusted(&mut app);
+            certtrust::close(&mut app, &CERT_HOST);
+            assert!(app.settings.backend.pinned.is_some());
+            app.settings.backend.source = "custom";
+            edit(&mut app.settings.backend);
+            // The press itself drops it, even before a frame ran the fixup.
+            let before = app.sent.len();
+            test_connection(&mut app);
+            let f = &app.settings.backend;
+            assert!(f.pinned.is_none(), "edit {i}");
+            assert!(f.certificate.text.is_empty(), "edit {i}");
+            assert!(cert_row(&app, &derive(&app)).pinned.is_none(), "edit {i}");
+            let tests: Vec<&(String, Value)> = app.sent[before..]
+                .iter()
+                .filter(|(k, _)| k.ends_with(".test"))
+                .collect();
+            assert!(
+                tests
+                    .iter()
+                    .all(|(_, args)| args.get("certificate").is_none()),
+                "edit {i}: {tests:?}"
+            );
+        }
+        // The frame fixup drops it too, and an unchanged form keeps it.
+        let mut app = emzy();
+        fail_test(&mut app, UNTRUSTED);
+        certtrust::open_candidate(&mut app, &CERT_HOST, "emzy", None);
+        trusted(&mut app);
+        assert!(!fixup(&mut app));
+        assert!(app.settings.backend.pinned.is_some());
+        app.settings.backend.e_port = te("50003");
+        assert!(fixup(&mut app));
+        assert!(app.settings.backend.pinned.is_none());
+        assert!(app.settings.backend.certificate.text.is_empty());
+    }
+
+    /// With the proxy switched on but its port (or host) blank, nothing connects: Test, Save and
+    /// the certificate check are blocked, with a reason, instead of going direct.
+    #[test]
+    fn an_incomplete_proxy_blocks_every_connection() {
+        let mut app = emzy();
+        fail_test(&mut app, UNTRUSTED);
+        let f = &mut app.settings.backend;
+        f.use_proxy = true;
+        f.proxy_host = te("127.0.0.1");
+        f.proxy_port = te("");
+        let d = derive(&app);
+        assert!(d.proxy_incomplete);
+        assert!(!can_add(&app, &d));
+        assert_eq!(candidate(&app, &d), None, "no Fetch or Trust");
+        assert!(!cert_row(&app, &d).candidate, "no Check certificate");
+        let before = app.sent.len();
+        test_connection(&mut app);
+        save(&mut app);
+        assert_eq!(app.sent.len(), before, "nothing was sent");
+        assert!(!app.settings.backend.saving);
+        // A dialog opened before the port was cleared cannot fetch either.
+        app.settings.backend.proxy_port = te("9050");
+        certtrust::open_candidate(&mut app, &CERT_HOST, "emzy", None);
+        app.settings.backend.proxy_port = te("");
+        certtrust::fetch(&mut app, &CERT_HOST);
+        assert_eq!(app.sent.len(), before);
+        assert_eq!(app.settings.backend.cert.phase, certtrust::Phase::Error);
+        for l in [crate::i18n::Lang::En, crate::i18n::Lang::De] {
+            crate::i18n::set_lang(l);
+            let key = "settings:backendModal.proxyIncomplete";
+            assert_ne!(t(key), key);
+        }
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+    }
+
+    /// A Trust answer that arrives after the form was discarded (or the book switched) reaches
+    /// nobody: no pin in a form, no re-test from a hidden page.
+    #[test]
+    fn a_late_trust_answer_after_the_form_closed_reaches_nobody() {
+        for reset in [false, true] {
+            let mut app = emzy();
+            fail_test(&mut app, UNTRUSTED);
+            certtrust::open_candidate(&mut app, &CERT_HOST, "emzy", None);
+            certtrust::fetch(&mut app, &CERT_HOST);
+            deliver(
+                &mut app,
+                "settings.cert_fetch",
+                "ui.backends.certificate.fetch",
+                json!({"fingerprint_sha256": FP, "revision": "5f".repeat(32)}),
+            );
+            certtrust::trust(&mut app, &CERT_HOST);
+            let id = hold(
+                &mut app,
+                "ui.backends.certificate.trust",
+                "settings.cert_trust",
+            );
+            if reset {
+                app.reset_book_state();
+            } else {
+                // Another Settings section from the native menu, the form discarded.
+                crate::settings::subpage::close_page(&mut app);
+            }
+            assert!(app.settings.backend.cert.ticket.is_none(), "reset {reset}");
+            let before = app.sent.len();
+            crate::app::tests::answer(
+                &mut app,
+                &id,
+                "ui.backends.certificate.trust",
+                json!({"fingerprint_sha256": FP, "trusted": true, "certificate": "/d/certificates/814c.pem"}),
+            );
+            app.pump();
+            let f = &app.settings.backend;
+            assert!(
+                f.pinned.is_none() && f.certificate.text.is_empty(),
+                "reset {reset}"
+            );
+            assert!(
+                !app.sent[before..]
+                    .iter()
+                    .any(|(k, _)| k.starts_with("ui.backends.") && k.ends_with(".test")),
+                "reset {reset}: no re-test"
+            );
+        }
     }
 
     /// An expired certificate is named, and trust is not offered: it would not help.
