@@ -318,12 +318,13 @@ pub fn select_trigger(tk: &Tk, key: &str, label: &str, value: &str, expanded: bo
         .a11y_value(value.to_owned())
         .expanded(expanded)
         .focusable(true)
+        // A backend or BTCPay instance is a name: cut in the middle, so two that differ only at
+        // the end stay told apart, and shown whole on hover. The chevron keeps its place.
         .child(
-            text(value.to_owned())
+            revealed(value.to_owned(), Cut::Middle)
                 .font(tk.tsm(400.0))
                 .color(tk.fg)
-                .truncate()
-                .min_w(0.0),
+                .shrink(),
         )
         .child(ic(&I::CHEVRON_DOWN, tk.r(1.0), tk.fg))
 }

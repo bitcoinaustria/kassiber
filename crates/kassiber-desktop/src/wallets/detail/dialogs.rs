@@ -19,6 +19,7 @@ use crate::icons as I;
 use crate::theme::Tk;
 use crate::txdetail::widgets::{Size, Variant};
 use crate::ui::ic;
+use crate::ui::oneline::{Cut, revealed};
 use crate::wallets::conn::Conn;
 
 fn close_menu(a: &mut App) {
@@ -863,11 +864,13 @@ fn select_menu(
                 } else {
                     el().size(1.0, 1.0)
                 }))
+                // A backend name: cut in the middle in the fixed-width list, whole on hover.
                 .child(
-                    text(label.clone())
+                    revealed(label.clone(), Cut::Middle)
                         .font(tk.tsm(400.0))
                         .color(tk.fg)
-                        .grow(1.0),
+                        .grow(1.0)
+                        .shrink(),
                 ),
             format!("{anchor}-opt-{v}"),
             label,
