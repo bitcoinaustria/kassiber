@@ -7,7 +7,7 @@
 //! Transaction History CSV export is Binance's complete ledger.
 use super::*;
 use assets::Class;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 
 pub(super) mod history;
@@ -835,8 +835,19 @@ fn same_amount(stored: &Py, fetched: &Py) -> bool {
 /// the same `amount` as exactly one such row. Each stored row answers for
 /// one movement; another movement of the same transaction, which earlier
 /// builds never stored, keeps its own id. Two stored rows without an id that
-/// could be the movement refuse the sync rather than guess. Whether any
-/// record changed. Runs inside the sync's write.
+/// could be the movement refuse the sync rather than guess.
+///
+/// After "Reset book data" the stored row is gone and only its pending
+/// reservation (`book_reset_transactions`) remains, without its raw row: a
+/// movement of the same txid, direction and asset whose amount is exactly
+/// the reservation's takes the stored id back, so the re-sync reclaims the
+/// old transaction id and its kept metadata and decisions bind again (as
+/// Coinbase's compatibility path does). Two such reservations refuse the
+/// sync like two stored rows. A reservation two fetched movements fit is
+/// not reclaimed: it keeps no movement id, so the response order would pick
+/// which movement inherits it; both keep Binance's own ids and the
+/// reservation stays pending. Whether any record changed. Runs inside the
+/// sync's write.
 pub(super) fn stored_ids(
     conn: &Connection,
     wallet: &str,
@@ -849,6 +860,22 @@ pub(super) fn stored_ids(
             "SELECT id, raw_json FROM transactions WHERE wallet_id=?1 AND external_id=?2 AND direction=?3 AND asset=?4 ORDER BY created_at, id",
         )
         .map_err(database_error)?;
+    let reset: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='book_reset_transactions')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(database_error)?;
+    // After a reset, how many fetched movements each reservation shape fits.
+    let mut fits: BTreeMap<ReservationKey, usize> = BTreeMap::new();
+    if reset {
+        for record in records.iter() {
+            if let Some(key) = reservation_key(record)? {
+                *fits.entry(key).or_default() += 1;
+            }
+        }
+    }
     for record in records.iter_mut() {
         if !matches!(
             lossy(&text(at(record, "kind"))).as_str(),
@@ -895,6 +922,22 @@ pub(super) fn stored_ids(
                 None => {}
             }
         }
+        if same.is_empty() && idless.is_empty() && reset {
+            idless = reserved(conn, wallet, &legacy, record, &raw)?
+                .into_iter()
+                .filter(|row| !taken.contains(row))
+                .collect();
+            // A reservation keeps no movement id: when two fetched movements
+            // fit it, the response order would pick which inherits it, so
+            // neither does (both keep Binance's own ids).
+            let fitting = match reservation_key(record)? {
+                Some(key) => fits.get(&key).copied().unwrap_or(0),
+                None => 0,
+            };
+            if fitting > 1 {
+                idless.clear();
+            }
+        }
         let row = match (same.first(), idless.as_slice()) {
             (Some(row), _) => row.clone(),
             (None, [row]) => row.clone(),
@@ -917,6 +960,76 @@ pub(super) fn stored_ids(
         changed = true;
     }
     Ok(changed)
+}
+
+/// The txid, direction, asset and amount (msat) a pending reset reservation
+/// is matched by ([`reserved`]).
+type ReservationKey = (String, String, String, i64);
+
+/// The [`ReservationKey`] of a fetched deposit or withdrawal that carries a
+/// legacy txid other than its stored external id; `None` for any other
+/// record or an amount that is not a number.
+fn reservation_key(record: &Py) -> Result<Option<ReservationKey>, AppError> {
+    if !matches!(
+        lossy(&text(at(record, "kind"))).as_str(),
+        "deposit" | "withdrawal"
+    ) {
+        return Ok(None);
+    }
+    let raw = kassiber_pytext::loads(&lossy(&text(at(record, "raw_json")))).unwrap_or(Py::Null);
+    let Some(legacy) = str_or_none(either(&raw, &["txId", "id", "withdrawOrderId"])) else {
+        return Ok(None);
+    };
+    if text(at(record, "txid")) == legacy {
+        return Ok(None);
+    }
+    let Ok(PriceNumber::Finite(amount)) = decimal(at(&raw, "amount"), "") else {
+        return Ok(None);
+    };
+    Ok(Some((
+        lossy(&legacy),
+        lossy(&text(at(record, "direction"))),
+        lossy(&text(at(record, "asset"))),
+        crate::file_import::msat(&amount)?,
+    )))
+}
+
+/// The pending reset reservations of rows an earlier build stored under the
+/// txid `legacy` (that direction and asset) whose row is not back yet and
+/// whose amount is exactly the fetched movement's (`raw`'s `amount`).
+fn reserved(
+    conn: &Connection,
+    wallet: &str,
+    legacy: &PyStr,
+    record: &Py,
+    raw: &Py,
+) -> Result<Vec<String>, AppError> {
+    let Ok(PriceNumber::Finite(amount)) = decimal(at(raw, "amount"), "") else {
+        return Ok(vec![]);
+    };
+    let amount = crate::file_import::msat(&amount)?;
+    conn.prepare_cached(
+        "SELECT r.transaction_id FROM book_reset_transactions r
+         WHERE r.wallet_id=?1 AND r.external_id=?2 AND r.direction=?3 AND r.asset=?4
+           AND r.amount=?5 AND r.state='pending'
+           AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.id=r.transaction_id)
+         ORDER BY r.transaction_id",
+    )
+    .and_then(|mut statement| {
+        statement
+            .query_map(
+                kassiber_store::rusqlite::params![
+                    wallet,
+                    lossy(legacy),
+                    lossy(&text(at(record, "direction"))),
+                    lossy(&text(at(record, "asset"))),
+                    amount,
+                ],
+                |r| r.get(0),
+            )?
+            .collect()
+    })
+    .map_err(database_error)
 }
 
 /// Seconds since the epoch of Binance's withdraw-history `applyTime`, a

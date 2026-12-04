@@ -160,7 +160,9 @@ pub(super) fn off_chain<R: Fields + ?Sized>(row: &R) -> bool {
         "river" => platforms::river_columns(&raw, "method")
             .into_iter()
             .any(|method| lower(method).contains("lightning")),
-        "bitstamp" => matches!(lower(&raw.field("type")).as_str(), "14" | "35"),
+        "bitstamp" => {
+            platforms::BITSTAMP_INTERNAL_TYPES.contains(&lower(&raw.field("type")).as_str())
+        }
         "binance" => {
             crate::evidence::binance_internal(&kind, &raw)
                 || !matches!(

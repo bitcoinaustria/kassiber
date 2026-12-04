@@ -179,13 +179,23 @@ fn kind_and_platform(
     conn: &Connection,
     wallet: &crate::Wallet,
 ) -> Result<(String, Option<&'static str>), AppError> {
+    wallet_kind_and_platform(conn, &wallet.id)
+}
+
+/// [`kind_and_platform`] by wallet id: the shared row markers
+/// (`markers::apply`) go to exactly the wallets whose rows custody reads as
+/// a platform's, a bound generic wallet included.
+pub(super) fn wallet_kind_and_platform(
+    conn: &Connection,
+    wallet: &str,
+) -> Result<(String, Option<&'static str>), AppError> {
     use kassiber_custody::interpretation::platforms::{
         canonical_binding, BINDABLE, BINDING, KINDS,
     };
     let (actual, config): (String, Option<String>) = conn
         .query_row(
             "SELECT kind, config_json FROM wallets WHERE id=?",
-            [&wallet.id],
+            [wallet],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .map_err(database_error)?;

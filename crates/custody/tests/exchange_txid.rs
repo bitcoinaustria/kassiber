@@ -104,7 +104,12 @@ fn rewrite(name: &str, actual: Py) {
     let options = kassiber_pyjson::Options::new().sort_keys(true);
     let mut out = kassiber_pyjson::dumps(&Py::List(cases), &options).unwrap();
     out.push('\n');
-    std::fs::write(FIXTURE, out).unwrap();
+    // Atomically: another case's `check` reads the fixture without the
+    // lock, so it must see the old file or the new one, never a partial
+    // write. The temporary file sits beside the fixture (one filesystem).
+    let temporary = format!("{FIXTURE}.{}.tmp", std::process::id());
+    std::fs::write(&temporary, out).unwrap();
+    std::fs::rename(&temporary, FIXTURE).unwrap();
 }
 
 fn check(name: &str) {

@@ -1811,11 +1811,21 @@ fn mark_reversed(record: &mut Record, by: &str) -> Result<(), AppError> {
     Ok(())
 }
 /// Row markers an importer sets from what the source states (a fee the
-/// withdrawal includes, an off-chain rail); docs/reference/imports.md.
-const LEARNED_MARKERS: [&str; 2] = ["_kassiber_fee_included", "normalized_network"];
+/// withdrawal includes, an off-chain rail, a date without a clock);
+/// docs/reference/imports.md. A row stored before its wallet took markers
+/// (a generic wallet bound to a platform after the import) takes them on a
+/// re-import of the same file.
+const LEARNED_MARKERS: [&str; 3] = [
+    "_kassiber_fee_included",
+    "normalized_network",
+    TIME_PRECISION,
+];
 /// Whether `incoming` is the `existing` raw object plus row markers it did
 /// not have, and nothing else changed: a re-import of an export a newer
-/// build marks (a Binance statement row's remark) takes them.
+/// build marks (a Binance statement row's remark) takes them. [`LEARNED`]
+/// fields that arrive with them (the destination address a newly bound
+/// wallet's River row takes alongside its day marker) are taken too, so
+/// the markers are not left behind.
 fn markers_learned(existing: &Json, incoming: &Json) -> bool {
     let (Some(old), Some(new)) = (existing.as_object(), incoming.as_object()) else {
         return false;
@@ -1826,6 +1836,9 @@ fn markers_learned(existing: &Json, incoming: &Json) -> bool {
         if !old.contains_key(key) && stripped.remove(key).is_some() {
             learned = true;
         }
+    }
+    for key in learned_keys(existing, incoming) {
+        stripped.remove(key);
     }
     learned && stripped == *old
 }

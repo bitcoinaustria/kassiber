@@ -26,7 +26,7 @@ pub(crate) use grid::{COLUMNS, ROWS};
 use grid::{Frame, Motion, Reveal};
 use play::{Env, Slot, Want};
 
-/// Bitcoin orange, as in the app icon's wedge, for cells still in motion (`NOISE_FILL`).
+/// Bitcoin orange, for cells still in motion (`NOISE_FILL`).
 fn noise() -> Color {
     rune::color::hex("#f7931a").expect("hex")
 }
