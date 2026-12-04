@@ -66,7 +66,18 @@ contacted until the user tests or saves it. The Bitcoin list:
 Mutinynet (`electrum.mutinynet.com:50002`) is a custom signet on the
 public signet's genesis block, so it would pass the chain check for a
 `signet` book. It is not listed while its TLS certificate is expired:
-Kassiber refuses expired certificates, pinned or not.
+Kassiber refuses expired certificates, pinned or not, and the test says
+the certificate has expired.
+
+Some of these servers use a self-signed certificate (`electrum.emzy.de`,
+`fulcrum.sethforprivacy.com`, `bitcoin.lu.ke`, `electrum.bitaroo.net`,
+`testnet.aranguren.org` at the time of writing). Their connection test fails
+with an untrusted certificate until you trust it from the form, as described
+in [self-signed certificates](#self-signed-certificates); the form does not
+offer the unsafe **Disable TLS certificate verification** switch for listed
+servers. For a server you do not run, compare the fingerprint with one its
+operator publishes.
+
 Regtest and Liquid testnet books get no list and need a custom backend.
 WebSocket Electrum (`wss://`) endpoints are not offered because the
 Electrum client speaks only `ssl://` and `tcp://`; c3-soft is listed with
@@ -773,7 +784,8 @@ A node you run yourself often serves TLS with a self-signed certificate.
 Kassiber does not trust it silently: you see its SHA-256 fingerprint once,
 compare it with the server, and confirm. The certificate is then pinned for
 that backend only. This works for Electrum `ssl://`, Esplora / Explorer API
-`https://`, and Bitcoin Core RPC `https://` backends that are already saved.
+`https://`, and Bitcoin Core RPC `https://` backends, whether already saved or
+being added in the desktop (see [adding a backend](#trusting-a-new-backends-certificate)).
 
 ```bash
 kassiber backends trust-certificate home
@@ -849,6 +861,42 @@ certificate** row with **Check certificate…**, highlighted when a connection
 test failed for one of these reasons. A wallet sync that fails for one of them
 offers the same dialog beside the error on the wallet's page. Neither is an
 AI or MCP tool: trusting a certificate is your decision.
+
+### Trusting a new backend's certificate
+
+**Settings → Network → Add backend** offers the same dialog before the
+backend is saved, so a server with a self-signed certificate can be added
+without turning verification off. It appears only after the form's
+connection test (**Test connection**, or **Connect and save**) failed because
+the certificate is not trusted (or changed from the one the form already
+pins), and only for an Electrum `ssl://` endpoint or a custom `https://`
+Explorer API / Core RPC endpoint with verification on.
+
+- **Check certificate…** opens the dialog and contacts nothing. **Fetch
+  certificate** reads the certificate of the form's endpoint through the
+  form's proxy, exactly as for a saved backend: the form's kind, URL and proxy
+  are all that is sent to the daemon, never credentials.
+- **Trust this server** sends the fingerprint you reviewed and the form's
+  endpoint as it is then. The daemon refuses an endpoint or proxy that
+  changed since the fetch (`backend_certificate_config_changed`, before
+  connecting), fetches again, refuses a different fingerprint
+  (`backend_certificate_mismatch`), and writes the same owner-only
+  `<data root>/certificates/<sha256>.pem` pin. No backend is saved or changed.
+- The form then uses the pin as the backend's certificate, runs its
+  connection test again with it, and shows the trusted fingerprint. **Add
+  backend** saves the backend with that certificate; choosing another server
+  in the form drops it.
+- A pin trusted from the form but never saved stays in the certificates
+  folder (as does the pin of a deleted backend); trusting the same
+  certificate again reuses the file.
+- Expired or not-yet-valid certificates are refused
+  (`backend_certificate_unpinnable`, with `reason` and the certificate's
+  `not_before`/`not_after` in the details) and the dialog names the date.
+  A pinned certificate that later expires is refused too: every connection
+  checks the pin's validity dates. A connection to a server whose certificate
+  has expired fails with `tls_certificate_expired` ("The server's TLS
+  certificate has expired") rather than a generic network error, and the
+  form says so instead of offering trust.
 
 The pin lives in the data root, so a backup restored elsewhere, or a data root
 moved to another path, needs the certificate trusted again
