@@ -825,6 +825,57 @@ fn open_by_label(a: &mut App, label: &str) {
     }
 }
 
+/// [`open_by_label`] for the long-value scenes, which only mean something on a wallet's
+/// page: a book without the wallet fails the scene loudly instead of rendering the page it was
+/// on, which the scene check would otherwise count as a wallet render. Run them on the render
+/// seed or the regtest demo (`rune-checks.sh --book <data root>`).
+fn open_wallet(a: &mut App, label: &str) {
+    let Some(id) = super::scene_id_by_label(a, label) else {
+        panic!(
+            "this scene needs a wallet labelled {label:?}: render it on a demo book \
+             (rune-checks.sh --book <data root>), not an empty one"
+        );
+    };
+    super::scene_route(a, &format!("/connections/{id}"));
+}
+
+/// [`open_wallet`] on a tab.
+fn open_wallet_tab(a: &mut App, label: &str, tab: Tab) {
+    open_wallet(a, label);
+    a.wallets.detail.tab = tab;
+}
+
+/// The long Edit scene's backends: two whose names differ only at the end, the second chosen.
+fn long_backends(a: &mut App) {
+    let chain = crate::wallets::conn::find(a, &a.wallets.detail.wallet)
+        .map(|c| wallet_chain(a, &c))
+        .unwrap_or_else(|| "bitcoin".into());
+    for n in ["1", "2"] {
+        a.wallets.detail.backends.push(json!({
+            "name": format!("scene-electrum-{n}"),
+            "display_name": format!(
+                "Electrum at the notary's office in Vienna, rack B, node {n}"
+            ),
+            "kind": "electrum",
+            "chain": chain,
+            "network": "main",
+        }));
+    }
+}
+
+/// Two file imports whose names differ only in their suffix, each beside its rollback.
+fn long_imports(a: &mut App) {
+    for year in ["2024", "2025"] {
+        a.wallets.detail.imports.push(json!({
+            "id": format!("scene-import-{year}"),
+            "source_filename": format!("kraken-ledger-{year}.csv"),
+            "source_format": "csv",
+            "rows_present": 12,
+            "imported_at": format!("{year}-12-31T12:00:00Z"),
+        }));
+    }
+}
+
 const SPENDING: &str = "Spending";
 const LIQUID: &str = "Liquid Treasury 2024";
 const LIQUID_DEPRECATED: &str = "Liquid Treasury";
@@ -993,39 +1044,62 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     // Worst-case names, backend URLs and file names (`super::scene_long_values`).
     ("wallets-detail-long", |a| {
-        open_by_label(a, SPENDING);
+        open_wallet(a, SPENDING);
         super::scene_long_values(a);
     }),
     ("wallets-detail-long-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
-        open_by_label(a, SPENDING);
+        open_wallet(a, SPENDING);
         super::scene_long_values(a);
     }),
     ("wallets-detail-long-details", |a| {
-        with_tab(a, SPENDING, Tab::Details);
-        // Two file imports whose names differ only in their suffix, each beside its rollback.
-        for year in ["2024", "2025"] {
-            a.wallets.detail.imports.push(serde_json::json!({
-                "id": format!("scene-import-{year}"),
-                "source_filename": format!("kraken-ledger-{year}.csv"),
-                "source_format": "csv",
-                "rows_present": 12,
-                "imported_at": format!("{year}-12-31T12:00:00Z"),
-            }));
-        }
+        open_wallet_tab(a, SPENDING, Tab::Details);
+        long_imports(a);
         super::scene_long_values(a);
+    }),
+    // The rollback confirmation of an import whose file name has no space or hyphen to break
+    // at: the whole name stays inside the dialog. Nothing is planned or deleted.
+    ("wallets-detail-long-rollback", |a| {
+        open_wallet_tab(a, SPENDING, Tab::Details);
+        long_imports(a);
+        super::scene_long_values(a);
+        let mut batch = a.wallets.detail.imports.last().cloned().unwrap_or_default();
+        batch["source_filename"] =
+            "KrakenLedgerExport_FullYearStatement_Account0042_NotaryVaultVienna_2025.csv".into();
+        a.wallets.detail.rollback = Some(Rollback {
+            batch,
+            plan: None,
+            plan_pending: false,
+            pending: false,
+            error: None,
+        });
     }),
     ("wallets-detail-long-coins", |a| {
-        with_tab(a, SPENDING, Tab::Coins);
+        open_wallet_tab(a, SPENDING, Tab::Coins);
         super::scene_long_values(a);
     }),
+    // Edit with a long chosen backend (cut in the middle, whole on hover), then its list open.
     ("wallets-detail-long-edit", |a| {
-        open_by_label(a, SPENDING);
+        open_wallet(a, SPENDING);
+        long_backends(a);
         super::scene_long_values(a);
         actions::open_edit(a);
+        if let Some(f) = a.wallets.detail.edit.as_mut() {
+            f.backend = "scene-electrum-2".into();
+        }
+    }),
+    ("wallets-detail-long-edit-backends", |a| {
+        open_wallet(a, SPENDING);
+        long_backends(a);
+        super::scene_long_values(a);
+        actions::open_edit(a);
+        if let Some(f) = a.wallets.detail.edit.as_mut() {
+            f.backend = "scene-electrum-2".into();
+        }
+        a.wallets.detail.select = Some(Select::Backend);
     }),
     ("wallets-detail-long-coverage", |a| {
-        open_by_label(a, SPENDING);
+        open_wallet(a, SPENDING);
         super::sources::scene_sample(a, false);
         super::scene_long_values(a);
     }),

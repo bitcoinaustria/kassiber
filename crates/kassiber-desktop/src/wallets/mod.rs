@@ -251,6 +251,21 @@ pub fn scene_long_values(app: &mut App) {
         rows.iter_mut().for_each(lengthen);
     }
     app.wallets.detail.imports.iter_mut().for_each(lengthen);
+    // The Edit dialog's backend and BTCPay choices: their `name` is the id the wallet points
+    // at, so the shown name (`display_name`) grows instead.
+    for b in &mut app.wallets.detail.backends {
+        if let Some(o) = b.as_object_mut() {
+            let shown = ["display_name", "name"]
+                .iter()
+                .find_map(|k| o.get(*k).and_then(serde_json::Value::as_str))
+                .unwrap_or_default()
+                .to_owned();
+            o.insert(
+                "display_name".into(),
+                format!("{shown} — self-hosted at the notary's office in Vienna").into(),
+            );
+        }
+    }
     if let Some(live) = app.wallets.node.live.as_mut() {
         lengthen(live);
     }
