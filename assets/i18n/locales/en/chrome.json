@@ -570,6 +570,10 @@
     "columnState": "State",
     "columnConnection": "Connection",
     "columnEndpoint": "Endpoint",
+    "sample": {
+      "tag": "Sample",
+      "note": "Demo book: sample connections. Nothing is contacted."
+    },
     "route": {
       "tor": "Tor",
       "proxy": "Proxy",
@@ -583,7 +587,8 @@
       "online": "Connections online",
       "neutral": "Connections not checked",
       "none": "Nothing connected",
-      "offlineMode": "Offline mode"
+      "offlineMode": "Offline mode",
+      "sample": "Sample connections (demo book)"
     },
     "health": {
       "healthy": "Healthy",
@@ -592,7 +597,8 @@
       "notCheckable": "Not checkable",
       "notChecked": "Not checked",
       "skipped": "Check skipped",
-      "offline": "Offline"
+      "offline": "Offline",
+      "notContacted": "Not contacted"
     },
     "unsupportedTitle": "HTTP explorer backends are listed but not checked from here. Connection checks cover Electrum / Fulcrum backends.",
     "checkPassed": "Connection check passed.",

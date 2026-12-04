@@ -71,6 +71,11 @@ none of them is added on open. It also removed the generator's wallet
 
 - wallet sync and **Check connections** fail closed with
   `backend_not_configured`;
+- the desktop's title-bar **Outbound connections** dropdown lists three
+  sample rows (an Electrum/Fulcrum server and Explorer API/Esplora for Bitcoin
+  and Liquid, on made-up regtest hosts), each tagged **Sample**, with no
+  **Check connections** button. They exist only in the desktop view, are never
+  written to the book or sent to the daemon, and are never probed;
 - transaction graphs need no lookup: the bundled graph cache values every
   outside input, and the explicit **Look up on-chain** has no backend;
 - AI and external agents work as in any book, behind the same

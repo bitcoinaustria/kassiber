@@ -428,7 +428,7 @@ pub fn tag(app: &App, tk: &Tk) -> Option<El> {
 }
 
 /// The demo's mark colour (amber, as the web's demo badge).
-fn amber(tk: &Tk) -> rune::Color {
+pub(crate) fn amber(tk: &Tk) -> rune::Color {
     rune::color::hex(if tk.dark { "#fbbf24" } else { "#b45309" }).expect("hex")
 }
 
