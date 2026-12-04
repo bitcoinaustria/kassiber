@@ -44,7 +44,8 @@ pub struct State {
     /// Model checks in flight (provider names) and their errors.
     pub checking: HashSet<String>,
     pub check_errors: HashMap<String, String>,
-    pub check_ids: Vec<(String, String)>,
+    /// Request id → (provider, the endpoint it was checked at).
+    pub check_ids: Vec<(String, (String, String))>,
     /// The picker footer's acknowledgement error (`ackError`).
     pub ack_error: Option<String>,
     /// The setup card: the agent being started, the one whose check decides, its failure.
@@ -53,7 +54,8 @@ pub struct State {
     pub failure: Option<(String, String)>,
     /// Runtime checks in flight and their refusals (`offline` / `declined`).
     pub runtime_pending: HashSet<String>,
-    pub runtime_ids: Vec<(String, String)>,
+    /// Request id → (provider, the endpoint it was checked at).
+    pub runtime_ids: Vec<(String, (String, String))>,
     pub refusals: HashMap<String, &'static str>,
     pub enable_ids: Vec<(String, String)>,
     /// Removed subscription apps being written again by **Use** (`restore_agent`).
@@ -135,7 +137,8 @@ fn run_discovery(app: &mut App, p: &Provider) {
         json!({"provider": p.name, "base_url": p.base_url, "refresh": true}),
         "assistant.check_models",
     ) {
-        app.assistant.checks.check_ids.push((id, p.name.clone()));
+        let at = (p.name.clone(), p.base_url.clone());
+        app.assistant.checks.check_ids.push((id, at));
     }
 }
 
@@ -231,7 +234,8 @@ fn run_runtime(app: &mut App, p: &Provider) {
         "ai.list_models"
     };
     if let Some(id) = app.send(kind, args, "assistant.setup_check") {
-        app.assistant.checks.runtime_ids.push((id, p.name.clone()));
+        let at = (p.name.clone(), p.base_url.clone());
+        app.assistant.checks.runtime_ids.push((id, at));
     }
     app.assistant.checks.starting = None;
     app.assistant.checks.checked = Some(p.name.clone());
@@ -310,15 +314,15 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         }
         "assistant.check_models" => {
             let mut list = std::mem::take(&mut app.assistant.checks.check_ids);
-            let name = take(app, &mut list);
+            let at = take(app, &mut list);
             app.assistant.checks.check_ids = list;
-            let Some(name) = name else { return };
+            let Some((name, url)) = at else { return };
             app.assistant.checks.checking.remove(&name);
             match &r.error {
                 Some(e) => {
                     app.assistant.checks.check_errors.insert(name, e.clone());
                 }
-                None => store_listing(app, &name, &r.data),
+                None => store_listing(app, &name, &url, &r.data),
             }
         }
         "assistant.setup_enable" => {
@@ -360,9 +364,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         }
         "assistant.setup_check" => {
             let mut list = std::mem::take(&mut app.assistant.checks.runtime_ids);
-            let name = take(app, &mut list);
+            let at = take(app, &mut list);
             app.assistant.checks.runtime_ids = list;
-            let Some(name) = name else { return };
+            let Some((name, url)) = at else { return };
             app.assistant.checks.runtime_pending.remove(&name);
             super::load_providers(app);
             if let Some(e) = &r.error {
@@ -372,7 +376,8 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             }
             if r.kind == "ai.provider_runtime.status" {
                 app.assistant.runtime.retain(|(n, _)| *n != name);
-                app.assistant.runtime.push((name.clone(), r.data.clone()));
+                let kept = super::picker::data::stamp(&r.data, &url);
+                app.assistant.runtime.push((name.clone(), kept));
                 let st = r.data["providers"]
                     .as_array()
                     .and_then(|a| a.first())
@@ -380,12 +385,12 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     .unwrap_or(Value::Null);
                 if st["state"] == "ready" {
                     let listing = json!({"provider": name, "models": st["models"], "checked_at": r.data["checked_at"], "stale": r.data["stale"], "error": r.data["error"]});
-                    store_listing(app, &name, &listing);
+                    store_listing(app, &name, &url, &listing);
                 } else {
                     app.assistant.picker.listings.remove(&name);
                 }
             } else {
-                store_listing(app, &name, &r.data);
+                store_listing(app, &name, &url, &r.data);
             }
             // Only this check counts: a ready, fresh result makes the agent the chat's model.
             if app.assistant.checks.checked.as_deref() == Some(name.as_str()) {
@@ -421,11 +426,13 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
 /// A check run from Settings › Assistant (`settings::ai`), successful: the assistant shows what
 /// it found (the models, the agent's state, the row now set up), and when the open book has no
 /// usable model the chat takes this provider's, as **Use** on the assistant's setup does.
-/// `runtime` is a coding agent's `ai.provider_runtime.status`, else an `ai.list_models` reply;
+/// `url` is the endpoint that was checked; `runtime` is a coding agent's
+/// `ai.provider_runtime.status`, else an `ai.list_models` reply;
 /// `default_model` is the provider row's.
 pub fn settings_checked(
     app: &mut App,
     name: &str,
+    url: &str,
     runtime: bool,
     data: &Value,
     default_model: Option<&str>,
@@ -433,7 +440,8 @@ pub fn settings_checked(
     super::load_providers(app);
     let listing = if runtime {
         app.assistant.runtime.retain(|(n, _)| n != name);
-        app.assistant.runtime.push((name.to_owned(), data.clone()));
+        let kept = super::picker::data::stamp(data, url);
+        app.assistant.runtime.push((name.to_owned(), kept));
         let st = data["providers"]
             .as_array()
             .and_then(|a| a.first())
@@ -447,7 +455,7 @@ pub fn settings_checked(
     } else {
         data.clone()
     };
-    store_listing(app, name, &listing);
+    store_listing(app, name, url, &listing);
     if listing["stale"].as_bool() == Some(true) || listing["error"].is_object() {
         return;
     }
@@ -478,12 +486,14 @@ pub fn settings_checked(
     }
 }
 
-pub fn store_listing(app: &mut App, name: &str, d: &Value) {
+/// Keeps a model list for the picker, as taken at `url` (the endpoint that was checked).
+pub fn store_listing(app: &mut App, name: &str, url: &str, d: &Value) {
     let snap = Snapshot {
         models: ModelRow::parse_list(&d["models"]),
         stale: d["stale"].as_bool().unwrap_or(false),
         error: d["error"]["message"].as_str().map(str::to_owned),
         checked_at: d["checked_at"].as_str().map(str::to_owned),
+        endpoint: Some(url.to_owned()),
     };
     app.assistant.picker.listings.insert(name.to_owned(), snap);
 }
@@ -565,7 +575,14 @@ mod settings_check_tests {
         app.assistant.providers = Load::Idle;
         let listing = json!({"provider": "codex", "models": [{"id": "gpt-6.2-sol"}],
             "checked_at": "2026-12-04T10:00:00Z"});
-        settings_checked(&mut app, "codex", false, &listing, Some("gpt-6.2-sol"));
+        settings_checked(
+            &mut app,
+            "codex",
+            "codex-cli://default",
+            false,
+            &listing,
+            Some("gpt-6.2-sol"),
+        );
         assert!(matches!(app.assistant.providers, Load::Loading));
         assert_eq!(
             app.assistant.selection,
@@ -634,7 +651,14 @@ mod tests {
         let mut app = quiet_app();
         app.assistant.providers = Load::Loading;
         app.assistant.selection = Some(("gone".into(), "m".into()));
-        settings_checked(&mut app, "codex", true, &ready_runtime("gpt-x"), None);
+        settings_checked(
+            &mut app,
+            "codex",
+            "codex-cli://default",
+            true,
+            &ready_runtime("gpt-x"),
+            None,
+        );
         assert_eq!(
             app.assistant.selection,
             Some(("gone".into(), "m".into())),
@@ -657,7 +681,14 @@ mod tests {
     #[test]
     fn a_settings_check_first_does_not_hide_the_other_agents_saved_checks() {
         let mut app = quiet_app();
-        settings_checked(&mut app, "codex", true, &ready_runtime("gpt-x"), None);
+        settings_checked(
+            &mut app,
+            "codex",
+            "codex-cli://default",
+            true,
+            &ready_runtime("gpt-x"),
+            None,
+        );
         let id = inject(&mut app, "ai.providers.list", "assistant.providers");
         let claude = json!({"name": "claude", "base_url": "claude-cli://default",
             "kind": "remote", "enabled": true});
@@ -727,5 +758,44 @@ mod tests {
             acks,
             [&json!({"name": "work", "base_url": "https://a.example/v1"})]
         );
+    }
+    /// A check's results belong to the endpoint that was checked: a row edited to another one
+    /// keeps its name but shows none of the old endpoint's models or agent state.
+    #[test]
+    fn results_stay_with_the_endpoint_that_was_checked() {
+        let mut app = quiet_app();
+        let work = |url: &str| {
+            json!([{"name": "work", "base_url": url, "kind": "remote", "enabled": true,
+                "acknowledged_at": "2026-12-04T00:00:00Z"}])
+        };
+        app.assistant.providers = rows(work("https://a.example/v1"));
+        let listing = json!({"provider": "work", "models": [{"id": "a-model"}],
+            "checked_at": "2026-12-04T10:00:00Z"});
+        settings_checked(
+            &mut app,
+            "work",
+            "https://a.example/v1",
+            false,
+            &listing,
+            None,
+        );
+        let row = |app: &App| find(app, "work").unwrap();
+        assert!(super::super::picker::snapshot(&app, &row(&app)).is_some());
+        app.assistant.providers = rows(work("https://b.example/v1"));
+        assert!(super::super::picker::snapshot(&app, &row(&app)).is_none());
+        // The same for a coding agent's runtime check after its locator changed.
+        app.assistant.providers = rows(json!([codex("codex-cli://default", "remote")]));
+        settings_checked(
+            &mut app,
+            "codex",
+            "codex-cli://default",
+            true,
+            &ready_runtime("gpt-x"),
+            None,
+        );
+        assert!(super::super::picker::snapshot(&app, &find(&app, "codex").unwrap()).is_some());
+        app.assistant.providers = rows(json!([codex("claude-cli://default", "remote")]));
+        app.assistant.picker.listings.clear();
+        assert!(super::super::picker::snapshot(&app, &find(&app, "codex").unwrap()).is_none());
     }
 }

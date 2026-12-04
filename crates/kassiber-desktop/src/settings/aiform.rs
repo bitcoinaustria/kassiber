@@ -997,7 +997,7 @@ fn finish_save(app: &mut App) {
         // The assistant's choice: the saved provider becomes the default and the chat's model.
         _ => {
             if let Some(l) = &run.listing {
-                crate::assistant::checks::store_listing(app, &run.name, l);
+                crate::assistant::checks::store_listing(app, &run.name, &run.base_url, l);
             }
             let _ = app.send(
                 "ai.providers.set_default",

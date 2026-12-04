@@ -80,6 +80,44 @@ pub struct Snapshot {
     pub stale: bool,
     pub error: Option<String>,
     pub checked_at: Option<String>,
+    /// The base URL (or CLI locator) the check went to: results belong to that endpoint, so a
+    /// row edited to another one shows none of them until it is checked again.
+    pub endpoint: Option<String>,
+}
+
+impl Snapshot {
+    /// Whether this result was taken at `url`.
+    pub fn is_for(&self, url: &str) -> bool {
+        self.endpoint
+            .as_deref()
+            .is_some_and(|e| same_endpoint(e, url))
+    }
+}
+
+/// Two spellings of one endpoint (the daemon stores base URLs normalized; a form's text may
+/// still carry a trailing slash or other letter case).
+pub fn same_endpoint(a: &str, b: &str) -> bool {
+    let norm = |s: &str| s.trim().trim_end_matches('/').to_ascii_lowercase();
+    norm(a) == norm(b)
+}
+
+/// The key a stored runtime check carries its endpoint under ([`stamp`]).
+const ENDPOINT_KEY: &str = "_endpoint";
+
+/// A runtime check's reply as kept for `url` (the endpoint it was asked at).
+pub fn stamp(data: &Value, url: &str) -> Value {
+    let mut v = data.clone();
+    if let Some(o) = v.as_object_mut() {
+        o.insert(ENDPOINT_KEY.into(), Value::String(url.to_owned()));
+    }
+    v
+}
+
+/// Whether a kept runtime check was taken at `url`.
+pub fn stamped_for(data: &Value, url: &str) -> bool {
+    data[ENDPOINT_KEY]
+        .as_str()
+        .is_some_and(|e| same_endpoint(e, url))
 }
 
 /// `NATIVE_AI_PROVIDER_BY_LOCATOR`.

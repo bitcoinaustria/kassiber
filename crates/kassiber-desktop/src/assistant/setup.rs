@@ -1514,7 +1514,19 @@ fn probe_note(tk: &Tk, reason: &str, d: &Value) -> El {
 /// `runtimeSummary` of a cached check: (headline key under `settings:ai.status`, tone is error,
 /// detail).
 fn runtime_status(app: &App, name: &str) -> Option<(String, bool, Option<String>)> {
-    let (_, data) = app.assistant.runtime.iter().find(|(n, _)| n == name)?;
+    let url = app
+        .assistant
+        .providers
+        .ready()?
+        .iter()
+        .find(|p| p.name == name)?
+        .base_url
+        .clone();
+    let (_, data) = app
+        .assistant
+        .runtime
+        .iter()
+        .find(|(n, v)| n == name && super::picker::data::stamped_for(v, &url))?;
     let status = data["providers"].as_array()?.first()?;
     let detail = status["message"]
         .as_str()

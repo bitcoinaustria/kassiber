@@ -74,8 +74,11 @@ pub struct State {
     pub footer_error: Option<String>,
     pub focus: Focus,
     pub focus_gen: u32,
-    /// Cached-only listings by provider (`ai.list_models` with `cached_only`).
+    /// Cached-only listings by provider (`ai.list_models` with `cached_only`), each with the
+    /// endpoint it was read for.
     pub listings: HashMap<String, Snapshot>,
+    /// The endpoint each cached listing read in flight was sent for, by provider.
+    pub reads: HashMap<String, String>,
     /// The restore reads were sent for this provider list.
     pub restored: bool,
 }
@@ -107,12 +110,19 @@ pub fn providers(app: &App) -> Vec<Provider> {
 /// What the last check of `p` left: the cached listing, or a ready runtime check's models
 /// (the newer one wins, as `useRestoreProviderModelChecks` decides).
 pub fn snapshot(app: &App, p: &Provider) -> Option<Snapshot> {
-    let listing = app.assistant.picker.listings.get(&p.name).cloned();
+    // Results belong to the endpoint that was checked, not to the row's name.
+    let listing = app
+        .assistant
+        .picker
+        .listings
+        .get(&p.name)
+        .filter(|s| s.is_for(&p.base_url))
+        .cloned();
     let runtime = app
         .assistant
         .runtime
         .iter()
-        .find(|(n, _)| *n == p.name)
+        .find(|(n, v)| *n == p.name && data::stamped_for(v, &p.base_url))
         .and_then(|(_, v)| {
             let checked = v["checked_at"].as_str()?.to_owned();
             let st = v["providers"].as_array().and_then(|a| a.first());
@@ -125,6 +135,7 @@ pub fn snapshot(app: &App, p: &Provider) -> Option<Snapshot> {
                 stale: v["stale"].as_bool().unwrap_or(false),
                 error: v["error"]["message"].as_str().map(str::to_owned),
                 checked_at: Some(checked),
+                endpoint: Some(p.base_url.clone()),
             })
         });
     match (listing, runtime) {
@@ -698,6 +709,7 @@ pub fn poll(app: &mut App, _tx: &mut Tx) -> bool {
             .map(|p| (p.name.clone(), p.base_url.clone()))
             .collect();
         for (name, url) in checked {
+            app.assistant.picker.reads.insert(name.clone(), url.clone());
             app.send(
                 "ai.list_models",
                 json!({"provider": name, "base_url": url, "cached_only": true}),
@@ -858,11 +870,16 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     let Some(name) = r.data["provider"].as_str() else {
         return;
     };
+    // The endpoint the read was sent for (the daemon refuses it for a row that names another).
+    let Some(url) = app.assistant.picker.reads.remove(name) else {
+        return;
+    };
     let snap = Snapshot {
         models: ModelRow::parse_list(&r.data["models"]),
         stale: r.data["stale"].as_bool().unwrap_or(false),
         error: r.data["error"]["message"].as_str().map(str::to_owned),
         checked_at: r.data["checked_at"].as_str().map(str::to_owned),
+        endpoint: Some(url),
     };
     // An unchecked endpoint contributes nothing.
     if snap.checked_at.is_some() {
@@ -957,8 +974,21 @@ fn synthetic_listing(a: &mut App) {
             stale: false,
             error: None,
             checked_at: Some("2026-11-16T08:00:00Z".into()),
+            endpoint: Some(ollama_url(a)),
         },
     );
+}
+
+/// The open book's Ollama row's endpoint (the seeded one when the list has none yet).
+fn ollama_url(a: &App) -> String {
+    a.assistant
+        .providers
+        .ready()
+        .and_then(|l| l.iter().find(|p| p.name == "ollama"))
+        .map_or_else(
+            || "http://localhost:11434/v1".into(),
+            |p| p.base_url.clone(),
+        )
 }
 
 /// SYNTHETIC: the listing with ids and names longer than the list is wide, one of them chosen.

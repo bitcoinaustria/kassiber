@@ -38,7 +38,8 @@ pub struct Check {
 pub struct AiUi {
     pub checks: HashMap<String, Check>,
     /// The provider of each check in flight, by reply tag, oldest first.
-    pub checking: HashMap<&'static str, std::collections::VecDeque<String>>,
+    /// Each with the endpoint it was sent for.
+    pub checking: HashMap<&'static str, std::collections::VecDeque<(String, String)>>,
     pub refusals: HashMap<String, &'static str>,
     pub updating: Option<String>,
     pub update_error: Option<String>,
@@ -229,7 +230,10 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 .checking
                 .get_mut(tag)
                 .and_then(|q| q.pop_front());
-            let Some(name) = asked.or((!provider.is_empty()).then_some(provider)) else {
+            let Some((name, url)) = asked.or_else(|| {
+                let url = find(app, &provider)?["base_url"].as_str()?.to_owned();
+                Some((provider, url))
+            }) else {
                 return;
             };
             let cli = tag == "settings.ai_check_runtime";
@@ -250,6 +254,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     crate::assistant::checks::settings_checked(
                         app,
                         &name,
+                        &url,
                         cli,
                         &r.data,
                         default_model.as_deref(),
@@ -435,7 +440,7 @@ fn run_check(app: &mut App, name: &str, url: &str) {
             .checking
             .entry(tag)
             .or_default()
-            .push_back(name.to_owned());
+            .push_back((name.to_owned(), url.to_owned()));
     }
 }
 

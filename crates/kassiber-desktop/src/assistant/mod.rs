@@ -259,8 +259,11 @@ pub struct Ui {
     // ---- Overlays and reads ----
     pub menu: Option<Menu>,
     pub providers: Load<Vec<Provider>>,
-    /// Cached-only runtime checks of the coding agents (`ModelSetupCard` status lines).
+    /// Cached-only runtime checks of the coding agents (`ModelSetupCard` status lines), each
+    /// stamped with the endpoint it was taken at (`picker::data::stamp`).
     pub runtime: Vec<(String, Value)>,
+    /// The endpoint each cached runtime read in flight was sent for, by provider.
+    pub runtime_reads: std::collections::HashMap<String, String>,
     /// The agents' saved checks were read into `runtime` (once per book; a check run before
     /// then fills its own entry and does not stand for the others').
     pub runtime_restored: bool,
@@ -356,6 +359,7 @@ impl Default for Ui {
             menu: None,
             providers: Load::Idle,
             runtime: vec![],
+            runtime_reads: Default::default(),
             runtime_restored: false,
             sessions: Load::Idle,
             recent: vec![],
@@ -850,9 +854,19 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 app.assistant.runtime_restored |= first;
                 let unread: Vec<(String, String)> = agents
                     .into_iter()
-                    .filter(|(n, _)| first && !app.assistant.runtime.iter().any(|(r, _)| r == n))
+                    .filter(|(n, u)| {
+                        first
+                            && !app
+                                .assistant
+                                .runtime
+                                .iter()
+                                .any(|(r, v)| r == n && picker::data::stamped_for(v, u))
+                    })
                     .collect();
                 for (name, url) in unread {
+                    app.assistant
+                        .runtime_reads
+                        .insert(name.clone(), url.clone());
                     app.send(
                         "ai.provider_runtime.status",
                         json!({"provider": name, "base_url": url, "cached_only": true}),
@@ -862,11 +876,13 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             }
         },
         "assistant.runtime" if r.error.is_none() => {
-            if let Some(name) = r.data["provider"].as_str() {
+            // Kept for the endpoint the read was sent for.
+            if let Some(name) = r.data["provider"].as_str()
+                && let Some(url) = app.assistant.runtime_reads.remove(name)
+            {
                 app.assistant.runtime.retain(|(n, _)| n != name);
-                app.assistant
-                    .runtime
-                    .push((name.to_owned(), r.data.clone()));
+                let kept = picker::data::stamp(&r.data, &url);
+                app.assistant.runtime.push((name.to_owned(), kept));
             }
         }
         "assistant.recent" if r.error.is_none() => {
@@ -1321,31 +1337,36 @@ fn setup_tested(a: &mut App) {
 /// SYNTHETIC: the first agent's check running, the second installed but signed out, the third
 /// not installed.
 fn setup_agent_states(a: &mut App) {
-    let agents: Vec<String> = a
+    let agents: Vec<(String, String)> = a
         .assistant
         .providers
         .ready()
         .into_iter()
         .flatten()
         .filter(|p| p.is_cli())
-        .map(|p| p.name.clone())
+        .map(|p| (p.name.clone(), p.base_url.clone()))
         .collect();
-    let state = |s: &str, msg: &str| json!({"providers": [{"state": s, "message": msg}], "checked_at": "2026-12-03T10:00:00Z"});
-    if let Some(n) = agents.iter().find(|n| *n == "claude") {
+    let state = |s: &str, msg: &str, url: &str| {
+        picker::data::stamp(
+            &json!({"providers": [{"state": s, "message": msg}], "checked_at": "2026-12-03T10:00:00Z"}),
+            url,
+        )
+    };
+    if let Some((n, _)) = agents.iter().find(|(n, _)| n == "claude") {
         a.assistant.checks.runtime_pending.insert(n.clone());
     }
-    if let Some(n) = agents.iter().find(|n| *n == "codex") {
+    if let Some((n, u)) = agents.iter().find(|(n, _)| n == "codex") {
         a.assistant.runtime.retain(|(r, _)| r != n);
         a.assistant.runtime.push((
             n.clone(),
-            state("authentication_required", "Run `codex login`."),
+            state("authentication_required", "Run `codex login`.", u),
         ));
     }
-    if let Some(n) = agents.iter().find(|n| *n == "copilot") {
+    if let Some((n, u)) = agents.iter().find(|(n, _)| n == "copilot") {
         a.assistant.runtime.retain(|(r, _)| r != n);
         a.assistant
             .runtime
-            .push((n.clone(), state("missing_executable", "")));
+            .push((n.clone(), state("missing_executable", "", u)));
     }
 }
 
