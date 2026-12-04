@@ -1006,3 +1006,43 @@ fn electrum_errors_withhold_backend_credentials() {
         "Electrum call server.version failed (1): no <redacted>"
     );
 }
+
+/// A shared RPC port can make the `test` candidate reach a testnet4 node.
+/// Discovery keeps only candidates whose node reports their own network, so
+/// the reference a user saves never restores `test` for a testnet4 node.
+#[test]
+fn detect_drops_candidates_whose_node_follows_another_chain() {
+    let node = |chain: &str| {
+        vec![
+            (200, json!({"result":{"chain":chain,"blocks":1,"headers":1,"pruned":false,"initialblockdownload":false}}).to_string()),
+            (200, json!({"result":{"version":280000,"connections":8}}).to_string()),
+            (200, json!({"result":[]}).to_string()),
+            (200, json!({"result":"besthash"}).to_string()),
+            (200, json!({"result":{"filter":"00"}}).to_string()),
+        ]
+    };
+    // The `test` candidate is probed first, then `testnet4`; both reach the
+    // same testnet4 node.
+    let server = FakeProvider::replies([node("testnet4"), node("testnet4")].concat()).unwrap();
+    let port = server.base().rsplit(':').next().unwrap().to_owned();
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        root.path().join("bitcoin.conf"),
+        format!(
+            "rpcuser=user\nrpcpassword=secret\n[main]\nrpcport=1\n[test]\nrpcport={port}\n[testnet4]\nrpcport={port}\n[regtest]\nrpcport=1\n[signet]\nrpcport=1\n"
+        ),
+    )
+    .unwrap();
+    let candidates = detection::candidates(root.path()).unwrap();
+    let reference = |network: &str| {
+        detection::credential_ref(candidates.iter().find(|c| c["network"] == network).unwrap())
+    };
+    let service = probes::Probes::new(gate(Offline::Online), "fixture");
+    let found = service.detect(root.path()).unwrap();
+    let found = found["candidates"].as_array().unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0]["chain"], "testnet4");
+    assert_eq!(found[0]["credential_ref"], json!(reference("testnet4")));
+    assert_ne!(found[0]["credential_ref"], json!(reference("test")));
+    assert_eq!(server.requests().len(), 10);
+}
