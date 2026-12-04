@@ -976,35 +976,55 @@ fn region_x(c: &Ctx, from: f64) -> f32 {
 /// One activity dot: hit area, the dot (or a mixed-flow pie), and a count label when merged.
 /// Which merged dots draw their count above them. Dense ranges put dots closer than their
 /// counts are wide ("1311" for 13 and 11), so the counts thin out left to right: a count closer
-/// than a digit to the last drawn one at about the same height is skipped, and every drawn count
+/// than a digit to any drawn one at about the same height is skipped, and every drawn count
 /// stays whole. A skipped dot keeps its count in its name and hover card.
 fn shown_counts(c: &Ctx, markers: &[Pt]) -> Vec<bool> {
     let st = c.tk.t2xs(600.0);
-    // About a digit apart: closer, two counts read as one number.
-    let gap = st.size * 0.6;
-    let line = st.line_px();
-    let mut last: Option<(f32, f32)> = None; // (right edge, label top)
-    markers
+    let labels: Vec<Option<CountLabel>> = markers
         .iter()
         .map(|m| {
-            let Some(e) = m.ev.as_ref().filter(|e| e.count > 1) else {
-                return false;
-            };
+            let e = m.ev.as_ref().filter(|e| e.count > 1)?;
             let y = c.y_btc(e.marker_bal);
             if !y.is_finite() {
-                return false;
+                return None;
             }
-            let x = c.marker_x(m);
-            let half = super::axes::label_w(&e.count.to_string(), st.size) / 2.0;
-            let top = y - dot_radius(c, e) - 4.0 - line;
-            if let Some((right, prev_top)) = last
-                && x - half < right + gap
-                && (top - prev_top).abs() < line
-            {
+            Some(CountLabel {
+                x: c.marker_x(m),
+                half: super::axes::label_w(&e.count.to_string(), st.size) / 2.0,
+                top: y - dot_radius(c, e) - 4.0 - st.line_px(),
+            })
+        })
+        .collect();
+    // About a digit apart: closer, two counts read as one number.
+    thin_counts(&labels, st.size * 0.6, st.line_px())
+}
+
+/// A dot's count label: its centre x, half its width, and its top.
+#[derive(Clone, Copy, Debug)]
+struct CountLabel {
+    x: f32,
+    half: f32,
+    top: f32,
+}
+
+/// Draws each label in order unless it comes within `gap` horizontally of a label already
+/// drawn whose top is less than a `line` away. Every drawn label counts, not only the last:
+/// labels at alternating heights would otherwise let the third run into the first.
+fn thin_counts(labels: &[Option<CountLabel>], gap: f32, line: f32) -> Vec<bool> {
+    let mut drawn: Vec<CountLabel> = Vec::new();
+    labels
+        .iter()
+        .map(|l| {
+            let Some(l) = *l else {
                 return false;
+            };
+            let collides = drawn
+                .iter()
+                .any(|d| (l.x - d.x).abs() < l.half + d.half + gap && (l.top - d.top).abs() < line);
+            if !collides {
+                drawn.push(l);
             }
-            last = Some((x + half, top));
-            true
+            !collides
         })
         .collect()
 }
@@ -1154,7 +1174,24 @@ fn dot_el(c: &Ctx, i: usize, m: &Pt, show_count: bool) -> El {
 mod tests {
     use rune::{App as RuneApp, AppSpec, Cx, El, Env, Runtime, canvas, el, text};
 
-    use super::{Color, Shape, last_tag, surface};
+    use super::{Color, CountLabel, Shape, last_tag, surface, thin_counts};
+
+    #[test]
+    fn counts_check_every_drawn_label_not_only_the_last() {
+        // Three close merged dots at upper, lower and upper heights: the lower count clears the
+        // first, but the third sits on the first and must not draw over it.
+        let at = |x: f32, top: f32| Some(CountLabel { x, half: 6.0, top });
+        let labels = [at(0.0, 0.0), at(8.0, 20.0), at(14.0, 0.0)];
+        assert_eq!(thin_counts(&labels, 4.0, 12.0), [true, true, false]);
+        // Far enough from the first, the third draws.
+        let labels = [at(0.0, 0.0), at(8.0, 20.0), at(17.0, 0.0)];
+        assert_eq!(thin_counts(&labels, 4.0, 12.0), [true, true, true]);
+        // A dot without a count draws nothing and blocks nothing.
+        assert_eq!(
+            thin_counts(&[at(0.0, 0.0), None, at(30.0, 0.0)], 4.0, 12.0),
+            [true, false, true]
+        );
+    }
 
     /// A plot whose range decides how many unkeyed children (tick labels, dots) come before the
     /// tag, and a full-plot layer after it, as `plot` lays them out; a button switches range.
