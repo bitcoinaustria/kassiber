@@ -16,6 +16,7 @@ use crate::reports::ledger::common as lc;
 use crate::theme::Tk;
 use crate::txdetail::widgets::{self as w, Size, Variant};
 use crate::ui::ic;
+use crate::ui::oneline::{Cut, line, revealed};
 use crate::ui::table::EDGE;
 use rune_kit::Placement;
 
@@ -1311,6 +1312,20 @@ fn medium_date(s: &str) -> String {
     }
 }
 
+/// A quarantined row's id: its first and last characters, and the whole id on hover, since
+/// the shortened form already dropped the middle that can tell two ids apart.
+fn txid_el(tk: &Tk, id: &str) -> El {
+    let short = short_txid(id);
+    let e = line(short.clone(), Cut::Middle)
+        .font(rune::TextStyle::new(tk.r(0.75), 400.0).mono())
+        .color(tk.muted_fg);
+    if short == id {
+        e.help_when_truncated(id.to_owned())
+    } else {
+        e.help(id.to_owned())
+    }
+}
+
 fn short_txid(v: &str) -> String {
     if v.chars().count() > 20 {
         let c: Vec<char> = v.chars().collect();
@@ -1400,17 +1415,11 @@ fn quarantine_notice(tk: &Tk, q: &super::Quarantine, draft_fmt: Option<Fmt>) -> 
                         .min_w(0.0)
                         .gap(tk.r(0.5))
                         .child(
-                            text(tx["wallet"].as_str().unwrap_or("").to_owned())
+                            revealed(tx["wallet"].as_str().unwrap_or(""), Cut::Middle)
                                 .font(tk.txs(500.0))
-                                .color(tk.fg)
-                                .truncate_middle(),
+                                .color(tk.fg),
                         )
-                        .child(
-                            text(short_txid(id))
-                                .font(rune::TextStyle::new(tk.r(0.75), 400.0).mono())
-                                .color(tk.muted_fg)
-                                .truncate_middle(),
-                        ),
+                        .child(txid_el(tk, id)),
                 )
                 .child(
                     text(tx["reason"].as_str().unwrap_or("").to_owned())

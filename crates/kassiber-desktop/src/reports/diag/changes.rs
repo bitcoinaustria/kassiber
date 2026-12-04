@@ -18,6 +18,7 @@ use crate::icons as I;
 use crate::theme::Tk;
 use crate::txdetail::widgets::{Size, Variant, button, sens};
 use crate::ui::ic;
+use crate::ui::oneline::{Cut, revealed_sensitive};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
@@ -373,16 +374,14 @@ pub fn change_row(tk: &Tk, ev: &Value, c: &RowCtx) -> El {
         );
     if !s(ev, "wallet_label").is_empty() {
         meta = meta.child(
-            sens(
-                tk,
+            revealed_sensitive(
                 format!("· {}", s(ev, "wallet_label")),
+                Cut::Middle,
                 tk.txs(400.0),
                 tk.muted_fg,
                 c.hide,
             )
-            .truncate_middle()
-            .shrink()
-            .min_w(0.0),
+            .shrink(),
         );
     }
     let mut chips = row().gap(tk.r(0.25)).center_y();

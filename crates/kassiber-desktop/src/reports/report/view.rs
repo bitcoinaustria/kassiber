@@ -14,6 +14,7 @@ use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::reports::ledger::common::{self as lc, Col, ColW, avail, column_widths, tw};
 use crate::theme::Tk;
+use crate::ui::oneline::{Cut, revealed};
 use crate::ui::table::{EDGE, PX};
 use crate::ui::{ic, sensitive, surface};
 
@@ -1145,11 +1146,9 @@ fn coverage_notice(app: &App, tk: &Tk) -> Option<El> {
             line(format!("rep-coverage-row-{id}"))
                 .role("listitem")
                 .child(
-                    text(name.clone())
+                    revealed(name.clone(), Cut::Middle)
                         .font(tk.tsm(500.0))
                         .color(tk.fg)
-                        .single_line()
-                        .truncate_middle()
                         .min_w(0.0)
                         .grow(1.0)
                         .w(0.0)

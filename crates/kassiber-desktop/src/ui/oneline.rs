@@ -112,6 +112,20 @@ pub fn revealed(s: impl Into<String>, how: Cut) -> El {
     line(s.clone(), how).help_when_truncated(s)
 }
 
+/// [`revealed`] for a value the privacy modes mask ([`crate::ui::sensitive`]): while `hidden`
+/// it is blurred and has no hover, so the reveal never shows what the blur hides.
+pub fn revealed_sensitive(
+    s: impl Into<String>,
+    how: Cut,
+    style: rune::TextStyle,
+    color: rune::Color,
+    hidden: bool,
+) -> El {
+    let s = s.into();
+    let e = cut(crate::ui::sensitive(s.clone(), style, color, hidden), how);
+    if hidden { e } else { e.help_when_truncated(s) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

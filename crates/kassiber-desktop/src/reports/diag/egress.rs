@@ -14,6 +14,7 @@ use crate::icons as I;
 use crate::theme::{Tk, Tone};
 use crate::txdetail::widgets::Variant;
 use crate::ui::ic;
+use crate::ui::oneline::{Cut, revealed};
 
 const INTERVAL: f64 = 4.0;
 
@@ -987,11 +988,9 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
                         .w(0.0)
                         .min_w(0.0)
                         .child(
-                            text(d.dest.clone())
+                            revealed(d.dest.clone(), Cut::Middle)
                                 .font(tk.txs(400.0).mono())
                                 .color(if bad { tk.destructive } else { tk.fg })
-                                .single_line()
-                                .truncate_middle()
                                 .min_w(0.0),
                         )
                         .child(
