@@ -737,11 +737,9 @@ pub fn poll(app: &mut App, _tx: &mut Tx) -> bool {
     // Seed a selection from the default provider's saved default model, or the first usable
     // model a previous check listed; a CLI's "default" yields to its first listed model.
     let provs = providers(app);
-    let fallback = provs
-        .iter()
-        .find(|p| p.is_default)
-        .or(provs.first())
-        .cloned();
+    // Without a default (cleared, or its row deleted) the book shows its setup instead of
+    // choosing some other row for the user.
+    let fallback = provs.iter().find(|p| p.is_default).cloned();
     match app.assistant.selection.clone() {
         Some((sp, sm)) if sm == "default" => {
             if let Some(p) = provs.iter().find(|p| p.name == sp && data::is_cli(p))
@@ -792,24 +790,29 @@ pub fn poll(app: &mut App, _tx: &mut Tx) -> bool {
 }
 
 /// The remembered model in the book that is open. The choice is one preference for every
-/// book, but providers are each book's own rows:
+/// book, but providers are each book's own rows. When a book's rows first arrive (after a
+/// launch or a book switch) the choice may be another book's:
 ///
-/// - its row is here and switched on: it stays;
-/// - its row is here and switched off: the default's model takes over;
+/// - a row here of the same name and the same kind (the same subscription app, or a server or
+///   API-key provider for one resolved as such) that is acknowledged here takes it; one only
+///   sharing its name (a server called `work` for a Codex choice, or the reverse), or not
+///   acknowledged here (the off-device notice is each book's), does not;
 /// - a subscription app's choice (`claude-cli://`, `codex-cli://` …, which use this computer's
-///   own sign-in) moves to this book's row of the same app, once that row is acknowledged
-///   here (the off-device notice is each book's), never to a row of another kind that only
-///   shares its name;
-/// - anything else (a server, a provider with an API key) is another book's and is not
-///   carried: this book's own default model takes over (`poll`), or, without one, its setup
-///   shows, rather than naming a provider it does not have.
+///   own sign-in) otherwise moves to this book's acknowledged row of the same app;
+/// - anything else is not carried: this book's own default model takes over (`poll`), or,
+///   without one, its setup shows, rather than naming a provider it does not have.
+///
+/// After that the choice is this book's: it stays while its row is here and switched on, and
+/// the default's model takes over when the row is switched off or gone.
 ///
 /// True when the selection changed.
 fn carry_selection(app: &mut App) -> bool {
-    let Some((sp, sm)) = app.assistant.selection.clone() else {
+    let Some(all) = app.assistant.providers.ready() else {
         return false;
     };
-    let Some(all) = app.assistant.providers.ready() else {
+    let arriving = !app.assistant.selection_settled;
+    app.assistant.selection_settled = true;
+    let Some((sp, sm)) = app.assistant.selection.clone() else {
         return false;
     };
     let resolved = match &app.assistant.selection_runtime {
@@ -817,20 +820,19 @@ fn carry_selection(app: &mut App) -> bool {
         _ => None,
     };
     let runtime = resolved.unwrap_or_else(|| known_runtime(&sp));
-    // A choice resolved on a subscription app stays only on a row of that app: a row here that
-    // merely shares its name (a server called `work`) is another provider.
+    let acknowledged = |p: &Provider| p.kind == "local" || p.acknowledged_at.is_some();
     let here = all
         .iter()
         .find(|p| p.name == sp)
-        .map(|p| (p.enabled, data::native_runtime(&p.base_url)))
-        .filter(|(_, rt)| !matches!(resolved, Some(Some(app_rt)) if *rt != Some(app_rt)));
+        .filter(|p| {
+            !arriving
+                || (acknowledged(p)
+                    && resolved.is_none_or(|rt| data::native_runtime(&p.base_url) == rt))
+        })
+        .map(|p| (p.enabled, data::native_runtime(&p.base_url)));
     let target = runtime.and_then(|rt| {
         all.iter()
-            .find(|p| {
-                p.enabled
-                    && data::native_runtime(&p.base_url) == Some(rt)
-                    && (p.kind == "local" || p.acknowledged_at.is_some())
-            })
+            .find(|p| p.enabled && data::native_runtime(&p.base_url) == Some(rt) && acknowledged(p))
             .map(|p| p.name.clone())
     });
     match here {
@@ -840,12 +842,13 @@ fn carry_selection(app: &mut App) -> bool {
         }
         Some((false, _)) => {
             app.assistant.selection = None;
+            app.assistant.selection_runtime = None;
             true
         }
         None => {
-            if let Some(name) = &target {
-                app.assistant.selection_runtime = Some((name.clone(), runtime));
-            }
+            // A rejected choice leaves no trace of what it ran on: the default that takes over
+            // is judged as itself on the next poll, and a pick of it stays.
+            app.assistant.selection_runtime = target.as_ref().map(|name| (name.clone(), runtime));
             app.assistant.selection = target.map(|name| (name, sm));
             true
         }
@@ -1323,5 +1326,122 @@ mod carry_tests {
         a.assistant.selection_runtime = Some(("ollama".into(), None));
         assert!(carry_selection(&mut a));
         assert_eq!(sel(&a), Some(("codex", "gpt-6.2-sol")));
+    }
+    /// A same-named row of the same app that this book never acknowledged does not take the
+    /// choice: chat would refuse it.
+    #[test]
+    fn a_same_named_app_unacknowledged_here_does_not_take_the_choice() {
+        let mut a = app(
+            vec![provider(
+                "codex",
+                "codex-cli://default",
+                "remote",
+                true,
+                true,
+            )],
+            ("codex", "gpt-6.2-sol"),
+        );
+        assert!(!carry_selection(&mut a));
+        a.reset_book_state();
+        a.assistant.providers = Load::Ready(vec![provider(
+            "codex",
+            "codex-cli://default",
+            "remote",
+            false,
+            true,
+        )]);
+        assert!(carry_selection(&mut a));
+        assert_eq!(sel(&a), None);
+        assert_eq!(a.assistant.selection_runtime, None);
+    }
+
+    /// A server's choice (`work` over HTTP) does not land on the next book's Codex row that is
+    /// also called `work`.
+    #[test]
+    fn a_server_choice_never_lands_on_an_app_by_name() {
+        let mut a = app(
+            vec![provider(
+                "work",
+                "https://llm.example.net/v1",
+                "remote",
+                true,
+                true,
+            )],
+            ("work", "server-model"),
+        );
+        assert!(!carry_selection(&mut a));
+        a.reset_book_state();
+        a.assistant.providers = Load::Ready(vec![provider(
+            "work",
+            "codex-cli://default",
+            "remote",
+            true,
+            true,
+        )]);
+        assert!(carry_selection(&mut a));
+        assert_eq!(sel(&a), None);
+    }
+
+    fn row(name: &str, url: &str, default: bool, model: Option<&str>) -> Provider {
+        Provider::parse_list(&json!({"providers": [{"name": name, "base_url": url,
+            "kind": "remote", "acknowledged_at": "2026-12-04T00:00:00Z", "enabled": true,
+            "is_default": default, "default_model": model}]}))
+        .pop()
+        .unwrap()
+    }
+
+    fn poll_once(a: &mut App) -> bool {
+        poll(a, &mut rune::Tx::default())
+    }
+
+    /// A rejected choice whose name the next book's default shares (a Codex `work`, then a
+    /// server `work`): the default takes over once and stays, and a pick of another of its
+    /// models survives the next poll.
+    #[test]
+    fn the_default_that_replaces_a_rejected_choice_stays_and_so_does_a_pick() {
+        let mut a = app(
+            vec![provider(
+                "work",
+                "codex-cli://default",
+                "remote",
+                true,
+                true,
+            )],
+            ("work", "gpt-6.2-sol"),
+        );
+        assert!(!carry_selection(&mut a));
+        a.reset_book_state();
+        a.assistant.providers = Load::Ready(vec![row(
+            "work",
+            "https://llm.example.net/v1",
+            true,
+            Some("m1"),
+        )]);
+        assert!(poll_once(&mut a));
+        assert_eq!(sel(&a), Some(("work", "m1")));
+        assert!(!poll_once(&mut a), "the next idle poll changes nothing");
+        assert_eq!(sel(&a), Some(("work", "m1")));
+        commit_pick(&mut a, "work", "m2");
+        assert!(!poll_once(&mut a));
+        assert_eq!(sel(&a), Some(("work", "m2")));
+    }
+
+    /// With this book's default cleared, a rejected choice leaves the book without a model (its
+    /// setup shows) rather than taking some other row's.
+    #[test]
+    fn without_a_default_the_book_shows_its_setup() {
+        let mut a = app(
+            vec![row(
+                "other",
+                "https://llm.example.net/v1",
+                false,
+                Some("m1"),
+            )],
+            ("openrouter", "some/model"),
+        );
+        poll_once(&mut a);
+        assert_eq!(sel(&a), None);
+        assert!(!poll_once(&mut a));
+        assert_eq!(sel(&a), None);
     }
 }

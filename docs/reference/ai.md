@@ -568,16 +568,20 @@ with `refresh` is refused. `ai.providers.list` also reports each provider's
 `last_checked_at` and `set_up`.
 
 The chosen model is one desktop preference (provider row and model), but
-provider rows belong to each book. In another book the choice stays if that
-book has the row switched on. A subscription app's choice moves to that
-book's row for the same app (the same `*-cli://` locator, which uses this
-computer's own sign-in) once that row is acknowledged there, since the
-off-device acknowledgement is per book; a row that only shares the choice's
-name but runs something else (a server named like the app) never takes it.
-Any other provider, such as one with an API key or a server, does not carry
-over: the other book's provider is never named here. The book's own default
-provider and its default model take over, and only a book without one starts
-without a model, with the assistant showing its setup.
+provider rows belong to each book. When a book opens (after a launch or a book
+switch) the choice stays only on that book's row of the same name and the same
+kind (the same subscription app, or a server or API-key provider for a choice
+made on one), and only once that row is acknowledged there, since the
+off-device acknowledgement is per book. A row that only shares the choice's
+name but runs something else (a server named like the app, or an app row named
+like a server) never takes it. A subscription app's choice otherwise moves to
+that book's acknowledged row for the same app (the same `*-cli://` locator,
+which uses this computer's own sign-in). Any other choice does not carry over:
+the other book's provider is never named here. The book's own default provider
+and its default model take over, and a book without a default (cleared, or its
+row deleted) starts without a model, with the assistant showing its setup.
+From then on the choice is that book's: a pick stays while its row is switched
+on, and the default takes over when the row is switched off or removed.
 
 The model picker restores these saved checks too, including local HTTP model
 lists and CLI runtime inventories. When both kinds exist, the newer check

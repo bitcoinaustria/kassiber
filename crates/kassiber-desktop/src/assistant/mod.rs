@@ -188,6 +188,10 @@ pub struct Ui {
     /// Only an entry for the selected name counts: a name never resolved falls back to the
     /// names Kassiber gives the apps, one resolved as a server never does.
     pub selection_runtime: Option<(String, Option<&'static str>)>,
+    /// The remembered choice was checked against the open book's rows
+    /// (`picker::carry_selection`); false after a launch and every book switch, when it may be
+    /// another book's.
+    pub selection_settled: bool,
     /// `AssistantThinkingEffort` id (`auto`, `low` … `ultra`).
     pub effort: String,
     pub fast_mode: bool,
@@ -319,6 +323,7 @@ impl Default for Ui {
             focus: None,
             selection: None,
             selection_runtime: None,
+            selection_settled: false,
             effort: "auto".into(),
             fast_mode: false,
             // DEFAULT_ASSISTANT_PERMISSION_MODE.
