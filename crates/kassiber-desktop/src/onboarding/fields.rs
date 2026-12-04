@@ -298,7 +298,15 @@ pub fn select(
         },
     );
     if open {
-        menu(tk, layer, key, options, current, choose);
+        // The room the window leaves the list: Rune keeps an anchored popup 8 pt inside the
+        // window, and the glass surface adds a 1 pt border on each side.
+        let win_w = if app.shell.window_w > 0.0 {
+            app.shell.window_w
+        } else {
+            1440.0
+        };
+        let room = win_w - 2.0 * 8.0 - 2.0;
+        menu(tk, layer, key, options, current, room, choose);
     }
     let mut c = col()
         .w_full()
@@ -318,6 +326,7 @@ fn menu(
     anchor: &str,
     options: Vec<Opt>,
     current: &str,
+    room: f32,
     choose: impl Fn(&mut App, &str) + Clone + 'static,
 ) {
     // Radix `position="item-aligned"`: the chosen option opens over the trigger's value.
@@ -388,9 +397,12 @@ fn menu(
         );
     }
     // The popup's scroller sizes the list to its minimum width, not its widest option: ask
-    // for the widest option (label, badge, the check's gutter) so no badge is cut.
+    // for the widest option (label, badge, the check's gutter) so no badge is cut, but no
+    // wider than the window leaves it (`room`): a longer option is then cut and revealed on
+    // hover instead of running out of the window.
     let list = col()
-        .min_w(widest.max(tk.r(12.0)))
+        .min_w(widest.max(tk.r(12.0)).min(room))
+        .max_w(room)
         .padding(tk.r(0.25))
         .label(anchor.to_owned());
     let p = p.max_h(tk.r(24.0));
