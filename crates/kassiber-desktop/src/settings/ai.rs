@@ -1133,16 +1133,15 @@ fn card(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Value) -> El {
 /// The subscription apps this book has no row for (one was removed): still offered under
 /// "more providers", marked `missing`; **Set up** writes the row again ([`restore`]).
 fn missing_agents(app: &App) -> Vec<Value> {
-    let rows = providers(app);
-    crate::assistant::setup::AGENTS
+    let rows: Vec<(String, String)> = providers(app)
         .iter()
-        .filter(|(_, _, url)| {
-            !rows.iter().any(|p| {
-                p["base_url"]
-                    .as_str()
-                    .is_some_and(|u| u.eq_ignore_ascii_case(url))
-            })
+        .map(|p| {
+            let s = |k: &str| p[k].as_str().unwrap_or("").to_owned();
+            (s("name"), s("base_url"))
         })
+        .collect();
+    crate::assistant::setup::missing_agents(&rows)
+        .into_iter()
         .map(|(name, label, url)| {
             json!({"name": name, "display_name": label, "base_url": url, "kind": "remote",
                 "enabled": true, "set_up": false, "missing": true})
@@ -1287,7 +1286,10 @@ fn not_set_up(app: &App, tk: &Tk, rows: &[Value]) -> El {
             );
         });
         let pn = pname.clone();
-        let ok = blocked.is_none() && !pending;
+        // One restoration at a time: its continuation names a single app
+        // (`settings.ai_restored`).
+        let restoring = missing && app.settings.ai.restoring.is_some();
+        let ok = blocked.is_none() && !pending && !restoring;
         let mut setup = btn(
             tk,
             format!("set-ai-ns-setup-{pname}"),
@@ -2026,5 +2028,23 @@ mod restore_tests {
                 .iter()
                 .all(|p| p["missing"] == true && p["set_up"] == false)
         );
+    }
+
+    /// A row that kept an app's name but points elsewhere is not that app: the app is offered
+    /// under a free name, and **Set up** writes that new row instead of checking the other one.
+    #[test]
+    fn a_removed_app_whose_name_is_taken_is_restored_under_a_free_one() {
+        let mut app = with_rows(json!([
+            {"name": "codex", "base_url": "https://llm.example.net/v1", "kind": "remote"},
+            {"name": "codex-2", "base_url": "http://localhost:8080/v1", "kind": "local"},
+        ]));
+        let codex = missing_agents(&app)
+            .into_iter()
+            .find(|p| p["base_url"] == "codex-cli://default")
+            .expect("Codex is offered");
+        assert_eq!(codex["name"], "codex-3");
+        set_up(&mut app, "codex-3");
+        assert_eq!(app.settings.ai.restoring.as_deref(), Some("codex-3"));
+        assert_eq!(app.settings.ai.updating.as_deref(), Some("codex-3"));
     }
 }

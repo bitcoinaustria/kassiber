@@ -65,6 +65,25 @@ pub const AGENTS: [(&str, &str, &str); 4] = [
     ("opencode", "OpenCode", "opencode-cli://default"),
 ];
 
+/// The subscription apps a book's rows lack (no row has their endpoint), each with the name its
+/// row would be written under: Kassiber's own name, or the first free `name-2`, `name-3`… when a
+/// row with another endpoint holds it, so restoring an app never resolves to that other row.
+/// `rows`: each row's (name, base URL).
+pub fn missing_agents(rows: &[(String, String)]) -> Vec<(String, &'static str, &'static str)> {
+    let taken = |n: &str| rows.iter().any(|(r, _)| r == n);
+    AGENTS
+        .iter()
+        .filter(|(_, _, url)| !rows.iter().any(|(_, u)| u.eq_ignore_ascii_case(url)))
+        .map(|&(name, label, url)| {
+            let free = std::iter::once(name.to_owned())
+                .chain((2..).map(|i| format!("{name}-{i}")))
+                .find(|n| !taken(n))
+                .unwrap_or_default();
+            (free, label, url)
+        })
+        .collect()
+}
+
 /// The cards' soft fill (no border): a little ink over whatever they sit on.
 fn soft(tk: &Tk) -> rune::Color {
     tk.fg.alpha(if tk.dark { 0.045 } else { 0.035 })
@@ -1624,14 +1643,16 @@ fn subscription(app: &App, tk: &Tk, host: Host, f: &AiForm) -> El {
             .collect();
         // An app whose row this book no longer has (removed in Settings) is still offered:
         // **Use** writes its row again (`checks::set_up`).
-        if matches!(app.assistant.providers, crate::app::Load::Ready(_)) {
-            for (name, label, url) in AGENTS {
-                if !v.iter().any(|p| p.base_url.eq_ignore_ascii_case(url)) {
-                    v.extend(Provider::parse_list(&serde_json::json!({"providers": [{
-                        "name": name, "display_name": label, "base_url": url,
-                        "kind": "remote", "enabled": true, "set_up": false,
-                    }]})));
-                }
+        if let crate::app::Load::Ready(all) = &app.assistant.providers {
+            let rows: Vec<(String, String)> = all
+                .iter()
+                .map(|p| (p.name.clone(), p.base_url.clone()))
+                .collect();
+            for (name, label, url) in missing_agents(&rows) {
+                v.extend(Provider::parse_list(&serde_json::json!({"providers": [{
+                    "name": name, "display_name": label, "base_url": url,
+                    "kind": "remote", "enabled": true, "set_up": false,
+                }]})));
             }
         }
         let order = |p: &Provider| {
@@ -1743,6 +1764,45 @@ fn edit_panel(app: &App, tk: &Tk, f: &AiForm) -> El {
     c.child(model_field(tk, slot, f))
         .child(test_area(tk, host, f))
         .child(advanced(tk, slot, f, false, false, false, false))
+}
+
+#[cfg(test)]
+mod missing_tests {
+    use super::missing_agents;
+
+    fn rows(r: &[(&str, &str)]) -> Vec<(String, String)> {
+        r.iter().map(|(n, u)| ((*n).into(), (*u).into())).collect()
+    }
+
+    /// An app is missing when no row has its endpoint, whatever the row is called; its name is
+    /// Kassiber's own unless another row holds it.
+    #[test]
+    fn missing_apps_take_a_name_no_row_holds() {
+        let names = |r: &[(&str, &str)]| -> Vec<String> {
+            missing_agents(&rows(r))
+                .into_iter()
+                .map(|(n, _, _)| n)
+                .collect()
+        };
+        assert_eq!(names(&[]), ["claude", "codex", "copilot", "opencode"]);
+        assert_eq!(
+            names(&[
+                ("codex-cli", "CODEX-CLI://default"),
+                ("claude", "claude-cli://default")
+            ]),
+            ["copilot", "opencode"]
+        );
+        assert_eq!(
+            names(&[
+                ("claude", "claude-cli://default"),
+                ("copilot", "copilot-cli://default"),
+                ("opencode", "opencode-cli://default"),
+                ("codex", "https://llm.example.net/v1"),
+                ("codex-2", "http://localhost:8080/v1"),
+            ]),
+            ["codex-3"]
+        );
+    }
 }
 
 #[cfg(test)]

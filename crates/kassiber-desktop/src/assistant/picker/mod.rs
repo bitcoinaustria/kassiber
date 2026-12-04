@@ -1145,4 +1145,33 @@ mod carry_tests {
         assert!(carry_selection(&mut a));
         assert_eq!(sel(&a), None);
     }
+
+    /// A custom-named subscription choice (`work-codex`) keeps which app it runs on across a
+    /// book switch, so it can follow into that app's row in the next book.
+    #[test]
+    fn a_book_switch_keeps_the_choice_s_app() {
+        let mut a = app(
+            vec![provider(
+                "work-codex",
+                "codex-cli://default",
+                "remote",
+                true,
+                true,
+            )],
+            ("work-codex", "gpt-6.2-sol"),
+        );
+        assert!(!carry_selection(&mut a));
+        assert_eq!(a.assistant.selection_runtime, Some("codex"));
+        a.reset_book_state();
+        assert_eq!(a.assistant.selection_runtime, Some("codex"));
+        a.assistant.providers = Load::Ready(vec![provider(
+            "codex",
+            "codex-cli://default",
+            "remote",
+            true,
+            true,
+        )]);
+        assert!(carry_selection(&mut a));
+        assert_eq!(sel(&a), Some(("codex", "gpt-6.2-sol")));
+    }
 }

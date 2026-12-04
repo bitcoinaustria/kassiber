@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 
 use super::model::Provider;
 use super::picker::data::{ModelRow, Snapshot};
-use crate::app::{App, Reply};
+use crate::app::{App, Reply, Ticket};
 use crate::i18n::{t, tc, tr};
 use crate::theme::Tk;
 
@@ -54,7 +54,7 @@ pub struct State {
     pub refusals: HashMap<String, &'static str>,
     pub enable_ids: Vec<(String, String)>,
     /// Removed subscription apps being written again by **Use** (`restore_agent`).
-    pub create_ids: Vec<(String, String)>,
+    pub create_ids: Vec<(Ticket, String)>,
 }
 
 fn find(app: &App, name: &str) -> Option<Provider> {
@@ -156,7 +156,17 @@ pub fn set_up(app: &mut App, name: &str) {
 /// row is written again as Kassiber seeds it (not acknowledged, so the check still asks first),
 /// then set up as usual. Writing it contacts nothing.
 fn restore_agent(app: &mut App, name: &str) {
-    let Some((_, label, url)) = super::setup::AGENTS.iter().find(|(n, _, _)| *n == name) else {
+    let Some(all) = app.assistant.providers.ready() else {
+        return;
+    };
+    let rows: Vec<(String, String)> = all
+        .iter()
+        .map(|p| (p.name.clone(), p.base_url.clone()))
+        .collect();
+    let Some((_, label, url)) = super::setup::missing_agents(&rows)
+        .into_iter()
+        .find(|(n, _, _)| n == name)
+    else {
         return;
     };
     let default_model = super::picker::data::native_runtime(url)
@@ -169,10 +179,12 @@ fn restore_agent(app: &mut App, name: &str) {
     }
     app.assistant.checks.starting = Some(name.to_owned());
     app.assistant.checks.failure = None;
-    match app.send("ai.providers.create", args, "assistant.setup_create") {
-        Some(id) => app.assistant.checks.create_ids.push((id, name.to_owned())),
-        None => app.assistant.checks.starting = None,
-    }
+    // The answer is applied to `checks`, which a book reset replaces: it holds the ticket.
+    let ticket = app.send_ticket("ai.providers.create", args, "assistant.setup_create");
+    app.assistant
+        .checks
+        .create_ids
+        .push((ticket, name.to_owned()));
 }
 
 /// `check(row)` of `useAiProviderChecks`: offline refusal, acknowledgement, then the check.
@@ -311,10 +323,11 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             }
         }
         "assistant.setup_create" => {
-            let mut list = std::mem::take(&mut app.assistant.checks.create_ids);
-            let name = take(app, &mut list);
-            app.assistant.checks.create_ids = list;
-            let Some(name) = name else { return };
+            let creates = &app.assistant.checks.create_ids;
+            let Some(i) = creates.iter().position(|(t, _)| t.answers(app)) else {
+                return;
+            };
+            let (_, name) = app.assistant.checks.create_ids.remove(i);
             super::load_providers(app);
             if let Some(e) = &r.error {
                 app.assistant.checks.failure = Some((name, e.clone()));
@@ -420,11 +433,13 @@ pub fn settings_checked(
     if listing["stale"].as_bool() == Some(true) || listing["error"].is_object() {
         return;
     }
+    // A list still loading is no evidence against the saved choice: it stays until the list
+    // can say whether its provider is gone or switched off.
     let chosen = app.assistant.selection.as_ref().is_some_and(|(sp, _)| {
         app.assistant
             .providers
             .ready()
-            .is_some_and(|all| all.iter().any(|p| p.name == *sp && p.enabled))
+            .is_none_or(|all| all.iter().any(|p| p.name == *sp && p.enabled))
     });
     if chosen {
         return;
@@ -514,4 +529,28 @@ pub fn on_escape(app: &mut App) -> bool {
         return true;
     }
     false
+}
+
+#[cfg(test)]
+mod settings_check_tests {
+    use super::*;
+    use crate::app::Load;
+
+    /// A check run from Settings before the assistant has loaded its provider list keeps the
+    /// saved model: a list still loading says nothing about whether its provider is gone.
+    #[test]
+    fn a_check_keeps_the_saved_model_while_the_list_loads() {
+        let mut app = crate::app::tests::quiet_app();
+        app.prefs.ai_features = true;
+        app.assistant.selection = Some(("ollama".into(), "qwen3.6:35b".into()));
+        app.assistant.providers = Load::Idle;
+        let listing = json!({"provider": "codex", "models": [{"id": "gpt-6.2-sol"}],
+            "checked_at": "2026-12-04T10:00:00Z"});
+        settings_checked(&mut app, "codex", false, &listing, Some("gpt-6.2-sol"));
+        assert!(matches!(app.assistant.providers, Load::Loading));
+        assert_eq!(
+            app.assistant.selection,
+            Some(("ollama".into(), "qwen3.6:35b".into()))
+        );
+    }
 }
