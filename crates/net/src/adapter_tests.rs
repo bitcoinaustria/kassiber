@@ -863,6 +863,10 @@ const OPENSSL: (&[u8], &[u8]) = (
     include_bytes!("../tests/fixtures/openssl-ca.pem"),
     include_bytes!("../tests/fixtures/openssl-ca-key.pem"),
 );
+const EXPIRED: (&[u8], &[u8]) = (
+    include_bytes!("../tests/fixtures/expired.pem"),
+    include_bytes!("../tests/fixtures/expired-key.pem"),
+);
 const CN_ONLY: (&[u8], &[u8]) = (
     include_bytes!("../tests/fixtures/cn-only.pem"),
     include_bytes!("../tests/fixtures/cn-only-key.pem"),
@@ -1060,6 +1064,30 @@ fn fetch_goes_through_the_routes_socks_proxy() {
         .records
         .iter()
         .all(|r| r.host == "127.0.0.1" && r.operation != Operation::Dns));
+}
+
+#[test]
+fn an_expired_certificate_is_its_own_error_and_never_connects() {
+    // Unconfigured, pinned elsewhere, or pinned itself: an expired self-signed
+    // certificate is refused and named, not a generic TLS failure, and never
+    // reported as untrusted (trusting it could not help).
+    for trust in [
+        TlsTrust::BundledRoots,
+        TlsTrust::backend_pem(LND.0).unwrap(),
+        TlsTrust::backend_pem(EXPIRED.0).unwrap(),
+    ] {
+        let (server, port) = listener();
+        let handle = tls_session(server, EXPIRED.0, EXPIRED.1, false);
+        let gate = test_gate(|| Offline::Online);
+        let Err(error) = https_get(&gate, "localhost", port, trust) else {
+            panic!("an expired certificate connected");
+        };
+        assert!(matches!(error, Error::CertificateExpired), "{error}");
+        let app = error.app_error();
+        assert_eq!(app.code, "tls_certificate_expired");
+        assert!(!app.retryable);
+        assert!(!handle.join().unwrap());
+    }
 }
 
 #[test]

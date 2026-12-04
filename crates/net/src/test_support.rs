@@ -904,6 +904,11 @@ pub mod fixtures {
         include_bytes!("../tests/fixtures/openssl-ca.pem"),
         include_bytes!("../tests/fixtures/openssl-ca-key.pem"),
     );
+    /// Self-signed for `localhost`, valid only during 2020.
+    pub const EXPIRED: (&[u8], &[u8]) = (
+        include_bytes!("../tests/fixtures/expired.pem"),
+        include_bytes!("../tests/fixtures/expired-key.pem"),
+    );
     /// Issued by `TEST_CA` for `localhost` and `hidden.onion`.
     pub const CA_SIGNED: (&[u8], &[u8]) = (
         include_bytes!("../tests/fixtures/server.pem"),

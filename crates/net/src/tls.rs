@@ -262,6 +262,9 @@ enum TrustFailure {
     Untrusted,
     /// This backend has a certificate, and the server presented another one.
     Changed,
+    /// The server's certificate is past its end date. Never accepted, pinned
+    /// or not; named so the user is not told only that TLS failed.
+    Expired,
 }
 
 impl fmt::Display for TrustFailure {
@@ -269,18 +272,35 @@ impl fmt::Display for TrustFailure {
         f.write_str(match self {
             Self::Untrusted => "certificate not trusted",
             Self::Changed => "certificate changed",
+            Self::Expired => "certificate expired",
         })
     }
 }
 
 impl std::error::Error for TrustFailure {}
 
-/// Mark a chain failure as untrusted or changed. Only an unknown issuer, or a
-/// self-issued certificate webpki refuses before looking for an issuer (a
-/// self-signed CA:TRUE leaf), qualifies; expiry, name and other faults keep
-/// rustls's error and stay generic TLS failures.
+fn trust_failure(failure: TrustFailure) -> rustls::Error {
+    rustls::Error::InvalidCertificate(rustls::CertificateError::Other(rustls::OtherError(
+        Arc::new(failure),
+    )))
+}
+
+/// Mark a chain failure as untrusted, changed or expired. Only an unknown
+/// issuer, or a self-issued certificate webpki refuses before looking for an
+/// issuer (a self-signed CA:TRUE leaf), is untrusted or changed; an expired
+/// certificate (webpki checks dates before the issuer) is expired whoever
+/// issued it. Name and other faults keep rustls's error and stay generic TLS
+/// failures.
 fn classify(error: rustls::Error, cert: &CertificateDer<'_>, pinned: bool) -> rustls::Error {
     use rustls::CertificateError;
+    if matches!(
+        error,
+        rustls::Error::InvalidCertificate(
+            CertificateError::Expired | CertificateError::ExpiredContext { .. }
+        )
+    ) {
+        return trust_failure(TrustFailure::Expired);
+    }
     let issuer = match &error {
         rustls::Error::InvalidCertificate(CertificateError::UnknownIssuer) => true,
         rustls::Error::InvalidCertificate(CertificateError::Other(_)) => {
@@ -291,14 +311,11 @@ fn classify(error: rustls::Error, cert: &CertificateDer<'_>, pinned: bool) -> ru
     if !issuer {
         return error;
     }
-    let failure = if pinned {
+    trust_failure(if pinned {
         TrustFailure::Changed
     } else {
         TrustFailure::Untrusted
-    };
-    rustls::Error::InvalidCertificate(CertificateError::Other(rustls::OtherError(Arc::new(
-        failure,
-    ))))
+    })
 }
 
 /// A handshake failure as a typed error: a classified certificate failure,
@@ -316,6 +333,7 @@ fn handshake_error(error: std::io::Error) -> Error {
     match failure {
         Some(TrustFailure::Untrusted) => Error::CertificateUntrusted,
         Some(TrustFailure::Changed) => Error::CertificateChanged,
+        Some(TrustFailure::Expired) => Error::CertificateExpired,
         None => Error::from(error),
     }
 }
@@ -374,7 +392,18 @@ impl ServerCertVerifier for PinnedVerifier {
         now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
         if self.pins.iter().any(|pin| pin.as_ref() == cert.as_ref()) {
-            crate::pinned::verify(cert, now)?;
+            crate::pinned::verify(cert, now).map_err(|error| {
+                // The pinned certificate itself ran out: say so rather than a
+                // generic handshake failure. It is still refused.
+                let expired = crate::pinned::describe(cert).is_ok_and(|summary| {
+                    i64::try_from(now.as_secs()).is_ok_and(|now| now > summary.not_after)
+                });
+                if expired {
+                    trust_failure(TrustFailure::Expired)
+                } else {
+                    error
+                }
+            })?;
             Ok(ServerCertVerified::assertion())
         } else {
             self.fallback

@@ -939,6 +939,8 @@ pub enum Error {
     CertificateUntrusted,
     /// A backend certificate is configured and the server presented another one.
     CertificateChanged,
+    /// The server's certificate is past its end date (pinned or not).
+    CertificateExpired,
     HttpInvalid,
     ResponseTooLarge,
     RedirectRefused,
@@ -977,6 +979,7 @@ impl fmt::Display for Error {
                 Self::Tls => "TLS certificate or handshake failed",
                 Self::CertificateUntrusted => "TLS certificate is not trusted",
                 Self::CertificateChanged => "TLS certificate changed",
+                Self::CertificateExpired => "TLS certificate expired",
                 Self::HttpInvalid => "Invalid HTTP message",
                 Self::ResponseTooLarge => "HTTP response is too large",
                 Self::RedirectRefused => "HTTP redirect refused",
@@ -1036,6 +1039,11 @@ impl Error {
                 "This server's certificate changed: it no longer matches the certificate trusted for this backend",
             )
             .with_hint("Kassiber does not replace a trusted certificate on its own. If you replaced the server's certificate, confirm the new fingerprint on the server itself before trusting it; otherwise someone may be impersonating the server."),
+            Self::CertificateExpired => AppError::new(
+                "tls_certificate_expired",
+                "The server's TLS certificate has expired",
+            )
+            .with_hint("Kassiber does not accept an expired certificate, and trusting it cannot help. Ask the server's operator to renew it, or use another server."),
             Self::Io(_) | Self::Tls | Self::SocksProtocol => {
                 AppError::new("network_error", "network I/O failed").retryable(true)
             }
