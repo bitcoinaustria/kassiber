@@ -427,19 +427,19 @@ fn metrics(
         } else {
             "reports:metrics.taxSub"
         });
+        let rate = model::tax_rate(r.tax_rate.as_deref());
         let mut s = Stat::new(
             "rep-metric-3",
             &I::LANDMARK,
-            {
-                let rate = model::tax_rate(r.tax_rate.as_deref());
-                if rate.is_empty() {
-                    t("assistant:review.tax.indicative")
-                } else {
-                    tr("reports:metrics.indicativeTaxRate", &[("rate", &rate)])
-                }
+            if rate.is_empty() {
+                t("assistant:review.tax.indicative")
+            } else {
+                tr("reports:metrics.indicativeTaxRate", &[("rate", &rate)])
             },
             value,
         )
+        // A narrow tile cuts "Indicative tax", never the rate.
+        .keep_whole(rate)
         .sensitive(amount.is_some());
         s = if provisional {
             s.line_with(provisional_label.clone(), Some(amber), false)

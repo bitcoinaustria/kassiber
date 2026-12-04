@@ -34,6 +34,8 @@ pub struct Stat {
     glyph: &'static Icon,
     glyph_ink: Option<Color>,
     label: String,
+    /// A part of the label its caption never cuts (a tax rate), when it is in the label.
+    keep: Option<String>,
     figure: Figure,
     line: Option<(String, Option<Color>, bool)>,
     spark: Option<(Vec<f64>, Color)>,
@@ -55,6 +57,7 @@ impl Stat {
             glyph,
             glyph_ink: None,
             label: label.into(),
+            keep: None,
             figure: Figure::Text {
                 text: value.into(),
                 ink: None,
@@ -90,6 +93,13 @@ impl Stat {
         let mut s = Stat::new(key, glyph, label, "");
         s.loading = true;
         s
+    }
+
+    /// Keeps `part` of the label whole in a narrow caption: the text before it is cut instead
+    /// ("Indikative St… 27,5 %", not "Indikative Steuer · 27,…").
+    pub fn keep_whole(mut self, part: impl Into<String>) -> Stat {
+        self.keep = Some(part.into());
+        self
     }
 
     /// The figure's colour (a signal: alert, warning, gain).
@@ -240,21 +250,56 @@ fn spark_h(tk: &Tk) -> f32 {
 }
 
 /// The caption: the glyph (muted, or in a signal colour) and the stat's name.
-fn caption(tk: &Tk, glyph: &'static Icon, ink: Option<Color>, label: &str) -> El {
-    row()
+fn caption(
+    tk: &Tk,
+    glyph: &'static Icon,
+    ink: Option<Color>,
+    label: &str,
+    keep: Option<&str>,
+) -> El {
+    let style = tk.txs(600.0);
+    let r = row()
         .w_full()
         .min_w(0.0)
         .h(frame::caption_h(tk))
         .gap(tk.r(0.375))
         .center_y()
-        .child(ic(glyph, tk.r(0.875), ink.unwrap_or(tk.muted_fg)).a11y_hidden())
-        .child(
+        .child(ic(glyph, tk.r(0.875), ink.unwrap_or(tk.muted_fg)).a11y_hidden());
+    let split = keep
+        .filter(|k| !k.is_empty())
+        .and_then(|k| label.rfind(k).map(|at| label.split_at(at)))
+        .filter(|(head, _)| !head.trim().is_empty());
+    match split {
+        // One text run in two parts: the head cuts, the kept part keeps its width.
+        Some((head, tail)) => r.child(
+            row()
+                .min_w(0.0)
+                .shrink()
+                .gap(tk.r(0.25))
+                .center_y()
+                .child(
+                    text(head.trim_end().to_owned())
+                        .font(style)
+                        .color(tk.muted_fg)
+                        .truncate()
+                        .min_w(0.0)
+                        .help_when_truncated(label.to_owned()),
+                )
+                .child(
+                    text(tail.trim_start().to_owned())
+                        .font(style)
+                        .color(tk.muted_fg)
+                        .single_line(),
+                ),
+        ),
+        None => r.child(
             text(label.to_owned())
-                .font(tk.txs(600.0))
+                .font(style)
                 .color(tk.muted_fg)
                 .truncate()
                 .min_w(0.0),
-        )
+        ),
+    }
 }
 
 fn tile(app: &App, tk: &Tk, s: Stat, style: TextStyle, inner_w: f32, room_for_spark: bool) -> El {
@@ -283,7 +328,13 @@ fn tile(app: &App, tk: &Tk, s: Stat, style: TextStyle, inner_w: f32, room_for_sp
         .pt(frame::pad_top(tk))
         .pb(frame::pad_bottom(tk))
         .gap(frame::gap(tk))
-        .child(caption(tk, s.glyph, s.glyph_ink, &s.label));
+        .child(caption(
+            tk,
+            s.glyph,
+            s.glyph_ink,
+            &s.label,
+            s.keep.as_deref(),
+        ));
     if s.loading {
         let bar = |w: f32, h: f32| {
             row()
