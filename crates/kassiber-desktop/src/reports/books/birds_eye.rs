@@ -19,6 +19,7 @@ use crate::icons as I;
 use crate::model::{self, Flow, RecentRow, Snapshot, TxStatus};
 use crate::theme::Tk;
 use crate::txdetail::widgets::{Variant, spinner};
+use crate::ui::oneline::{Cut, line, revealed};
 use crate::ui::{hairline, ic, sensitive, surface};
 
 /// One refresh progress line.
@@ -762,19 +763,16 @@ fn refresh_panel(tk: &Tk, s: &State, win: f32) -> El {
         lines = lines.child(
             boxed(row().w_full().min_w(0.0).px(tk.r(0.75)).py(tk.r(0.5)))
                 .child(
-                    text(book)
+                    revealed(book, Cut::Middle)
                         .font(tk.tsm(500.0))
                         .color(tk.fg)
-                        .truncate()
-                        .min_w(0.0)
                         .shrink(),
                 )
                 .child(
-                    text(rest)
+                    line(rest.clone(), Cut::End)
+                        .help_when_truncated(rest.trim_start_matches(" · ").to_owned())
                         .font(tk.tsm(400.0))
                         .color(tk.muted_fg)
-                        .truncate()
-                        .min_w(0.0)
                         .shrink(),
                 ),
         );
@@ -1366,11 +1364,7 @@ fn recent_row(
             Currency::Btc
         }
     });
-    let counterparty = if r.counterparty == "Unassigned" {
-        t("overview:recentTx.unassigned")
-    } else {
-        r.counterparty.clone()
-    };
+    let counterparty = crate::overview::counterparty_label(r);
     let (id, book) = (r.id.clone(), scope);
     row()
         .key(format!("be-recent-row-{i}"))
@@ -1399,23 +1393,12 @@ fn recent_row(
             col()
                 .grow(1.0)
                 .min_w(0.0)
-                .child(if r.counterparty.is_empty() {
-                    sensitive(
-                        r.txid.clone(),
-                        TextStyle::new(13.0, 500.0).lh(13.0 * 1.25),
-                        tk.fg,
-                        hide,
-                    )
-                    .truncate_middle()
-                    .min_w(0.0)
-                } else {
-                    crate::overview::counterparty_el(
-                        tk,
-                        &counterparty,
-                        TextStyle::new(13.0, 500.0).lh(13.0 * 1.25),
-                        hide,
-                    )
-                })
+                .child(crate::overview::counterparty_el(
+                    tk,
+                    &counterparty,
+                    TextStyle::new(13.0, 500.0).lh(13.0 * 1.25),
+                    hide,
+                ))
                 .child(meta),
         )
         .child(col().items_end().pl(tk.r(0.5)).child(amount).child(

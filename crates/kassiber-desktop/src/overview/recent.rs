@@ -9,6 +9,7 @@ use crate::i18n::t;
 use crate::icons as I;
 use crate::model::{self, Flow, RecentRow, Snapshot, TxStatus};
 use crate::theme::Tk;
+use crate::ui::oneline::{Cut, revealed_sensitive};
 use crate::ui::{hairline, ic, sensitive};
 
 use super::grid::frame::{self, Slot};
@@ -169,11 +170,7 @@ pub(super) fn amounts(app: &App, s: &Snapshot, r: &RecentRow) -> (String, String
 fn row_el(app: &App, tk: &Tk, s: &Snapshot, r: &RecentRow, i: usize, slot: &Slot) -> El {
     let hide = app.prefs.hide_sensitive();
     let chip = flow_chip(tk, r.flow);
-    let counterparty = if r.counterparty == "Unassigned" {
-        t("overview:recentTx.unassigned")
-    } else {
-        r.counterparty.clone()
-    };
+    let counterparty = counterparty_label(r);
     let type_label = super::l10n::type_label(&r.type_label, r.flow);
     // `leading-tight` (1.25) on both columns: 13 px lines are 16.25 pt, `text-2xs` 12.49 pt.
     let small = TextStyle::new(tk.r(0.694), 400.0).lh(tk.r(0.694) * 1.25);
@@ -272,13 +269,7 @@ fn row_el(app: &App, tk: &Tk, s: &Snapshot, r: &RecentRow, i: usize, slot: &Slot
             col()
                 .grow(1.0)
                 .min_w(0.0)
-                .child(if r.counterparty.is_empty() {
-                    sensitive(r.txid.clone(), line1, tk.fg, hide)
-                        .truncate_middle()
-                        .min_w(0.0)
-                } else {
-                    counterparty_el(tk, &counterparty, line1, hide)
-                })
+                .child(counterparty_el(tk, &counterparty, line1, hide))
                 .child(meta),
         )
         .child(col().items_end().pl(tk.r(0.5)).child(amount).child(
@@ -286,28 +277,38 @@ fn row_el(app: &App, tk: &Tk, s: &Snapshot, r: &RecentRow, i: usize, slot: &Slot
         ))
 }
 
+/// A row's title text: its wallet or counterparty (`recent_rows` never leaves it empty), with
+/// the model's "Unassigned" placeholder translated.
+pub fn counterparty_label(r: &RecentRow) -> String {
+    if r.counterparty == "Unassigned" {
+        t("overview:recentTx.unassigned")
+    } else {
+        r.counterparty.clone()
+    }
+}
+
 /// A row's title: a wallet name, or a transfer's "from -> to". Wallet names often differ only
 /// at the end ("Cold Storage 2024"), so each name keeps both ends, and a transfer cuts each side
-/// on its own so the arrow and the destination stay in view.
+/// on its own so the arrow and the destination stay in view. A cut name shows in full on hover
+/// (never while amounts and names are hidden).
 pub fn counterparty_el(tk: &Tk, name: &str, style: TextStyle, hide: bool) -> El {
-    let cut = |s: &str| {
-        sensitive(s.to_owned(), style, tk.fg, hide)
-            .truncate_middle()
-            .min_w(0.0)
-    };
+    let cut =
+        |s: &str| revealed_sensitive(s.to_owned(), Cut::Middle, style, tk.fg, hide).min_w(0.0);
     match name.split_once(" -> ") {
         Some((from, to)) if !from.is_empty() && !to.is_empty() => {
             // Flex shrinks both sides by their widths, which also cut a short name beside a
             // long one. A short side (a typical wallet name) keeps its width, and the other
             // side gets only the space left over. With no room even for the short side, the
-            // other side is already empty and the short side is cut as well.
+            // other side is already empty and the short side is cut as well. The other side
+            // grows no wider than its own text, so spare width stays after the destination
+            // instead of pushing the arrow away from the source.
             const SHORT: usize = 24;
             let (f, t) = (from.chars().count(), to.chars().count());
             let keep_from = f <= SHORT && t > f;
             let keep_to = t <= SHORT && f >= t;
             let side = |s: &str, other_kept: bool| {
                 if other_kept {
-                    cut(s).grow(1.0)
+                    cut(s).grow(1.0).max_w(text_w(s, style))
                 } else {
                     cut(s).shrink()
                 }
@@ -321,6 +322,11 @@ pub fn counterparty_el(tk: &Tk, name: &str, style: TextStyle, hide: bool) -> El 
         }
         _ => cut(name),
     }
+}
+
+/// The width `s` takes on one line in `style`, rounded up so it is never cut at that width.
+fn text_w(s: &str, style: TextStyle) -> f32 {
+    rune::text::measure(s, &[], style, None).0.ceil()
 }
 
 /// A row's height: the taller of the 21.6 pt glyph tile and the two text lines, with breathing room.
@@ -355,4 +361,86 @@ pub fn body(app: &App, tk: &Tk, s: &Snapshot, slot: &Slot) -> El {
         list = list.child(rune::el().grow((cap.min(fits) - shown) as f32).h(0.0));
     }
     list
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::{App as RuneApp, AppSpec, Cx, El, Env, TextStyle, col};
+
+    use super::counterparty_el;
+    use crate::theme::Tk;
+
+    /// The row width and title the test lays out.
+    struct Title {
+        width: f32,
+        name: &'static str,
+    }
+
+    fn view(s: &Title, _: &mut Cx<Title>) -> El {
+        let tk = Tk::new(true, 1.0);
+        // As in a row: the title sits in a column the width of what the row leaves it.
+        // The root fills the window, so the title's column sits inside it.
+        col().child(col().w(s.width).min_w(0.0).child(counterparty_el(
+            &tk,
+            s.name,
+            TextStyle::new(13.0, 500.0),
+            false,
+        )))
+    }
+
+    /// The [x, width] of the shown texts, left to right.
+    fn texts(width: f32, name: &'static str) -> Vec<(String, f32, f32)> {
+        let spec = AppSpec::new("title", (900.0, 100.0), Title::default, view);
+        let mut rt = RuneApp::new(spec).headless_runtime((900.0, 100.0), Env::new(true, 1.0));
+        rt.state = Title { width, name };
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        let mut t: Vec<_> = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| Some((e.text?, e.rect[0], e.rect[2])))
+            .collect();
+        t.sort_by(|a, b| a.1.total_cmp(&b.1));
+        t
+    }
+
+    impl Default for Title {
+        fn default() -> Self {
+            Title {
+                width: 0.0,
+                name: "",
+            }
+        }
+    }
+
+    /// With room to spare, the arrow sits right after the source, however the two names'
+    /// lengths compare: the spare width stays after the destination.
+    #[test]
+    fn a_transfer_keeps_its_arrow_beside_the_source() {
+        for name in ["Vault Spending -> Bank", "Bank -> Vault Spending"] {
+            let t = texts(700.0, name);
+            assert_eq!(t.len(), 3, "{name}: {t:?}");
+            let (from, arrow) = (&t[0], &t[1]);
+            assert_eq!(arrow.0, "->");
+            let gap = arrow.1 - (from.1 + from.2);
+            assert!((0.0..8.0).contains(&gap), "{name}: {t:?}");
+            assert!(
+                t[2].1 + t[2].2 < 400.0,
+                "{name}: the destination ends early: {t:?}"
+            );
+        }
+    }
+
+    /// Without room, the longer name is cut and the shorter one, the arrow and both ends of
+    /// the row stay inside it.
+    #[test]
+    fn a_narrow_transfer_cuts_the_longer_name() {
+        let name = "Family Foundation Treasury Multisig Vault Spending -> Bank";
+        let t = texts(160.0, name);
+        assert_eq!(t.len(), 3, "{t:?}");
+        let end = t[2].1 + t[2].2;
+        assert!(end <= 160.5, "{t:?}");
+        assert!(t[0].2 < 120.0, "the source is cut: {t:?}");
+    }
 }

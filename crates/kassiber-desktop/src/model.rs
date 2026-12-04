@@ -724,7 +724,6 @@ pub fn status_label(s: TxStatus) -> &'static str {
 #[derive(Clone, Debug)]
 pub struct RecentRow {
     pub id: String,
-    pub txid: String,
     pub date: String,
     pub counterparty: String,
     pub type_label: String,
@@ -773,11 +772,6 @@ pub fn recent_rows(s: &Snapshot) -> Vec<RecentRow> {
                 .unwrap_or_else(|| "Unassigned".into());
             RecentRow {
                 id: tx.id.clone(),
-                txid: if tx.external_id.is_empty() {
-                    tx.id.clone()
-                } else {
-                    tx.external_id.clone()
-                },
                 date: crate::format::tx_date(&tx.date, tx.conf > 0.0),
                 counterparty,
                 type_label,
