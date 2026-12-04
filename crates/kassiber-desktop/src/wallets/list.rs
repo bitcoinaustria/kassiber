@@ -1688,12 +1688,14 @@ fn wallet_row(
     r = r.child(cell(next(), tk.r(0.5), tk.r(0.5)).child(coverage_cell(app, tk, c)));
     let comp_w = next();
     if lg {
-        let source = c
-            .sync_source
-            .clone()
-            .unwrap_or_else(|| t("connections:table.backendEndpoint"));
+        // A real source is an endpoint (cut in the middle); the fallback is a label (cut at
+        // the end).
+        let (source, how) = match c.sync_source.clone() {
+            Some(s) => (s, Cut::Middle),
+            None => (t("connections:table.backendEndpoint"), Cut::End),
+        };
         let content = if backend {
-            crate::ui::oneline::line(source.clone(), Cut::Middle)
+            crate::ui::oneline::line(source.clone(), how)
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg)
         } else {

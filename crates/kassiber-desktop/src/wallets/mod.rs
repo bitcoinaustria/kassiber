@@ -276,8 +276,14 @@ fn lengthen(v: &mut serde_json::Value) {
     match v {
         Value::Array(a) => a.iter_mut().for_each(lengthen),
         Value::Object(o) => {
+            // A backend row's sync source is its endpoint. A wallet's names where it syncs from
+            // ("btcpay" picks its badge), so it stays as it is.
+            let backend_row = ["role", "kind"]
+                .iter()
+                .any(|k| o.get(*k).and_then(Value::as_str) == Some("backend"));
             for (k, x) in o.iter_mut() {
                 match (k.as_str(), &mut *x) {
+                    ("syncSource" | "endpoint", Value::String(_)) if !backend_row => {}
                     (
                         "label" | "name" | "walletLabel" | "wallet_label" | "alias" | "peerAlias"
                         | "inPeerAlias" | "outPeerAlias",
