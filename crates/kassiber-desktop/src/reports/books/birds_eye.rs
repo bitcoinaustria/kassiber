@@ -1382,6 +1382,7 @@ fn recent_row(
                 .child(crate::overview::counterparty_el(
                     tk,
                     &counterparty,
+                    crate::overview::is_placeholder(r),
                     TextStyle::new(13.0, 500.0).lh(13.0 * 1.25),
                     hide,
                 ))

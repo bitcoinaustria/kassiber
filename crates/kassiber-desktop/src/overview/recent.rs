@@ -269,7 +269,13 @@ fn row_el(app: &App, tk: &Tk, s: &Snapshot, r: &RecentRow, i: usize, slot: &Slot
             col()
                 .grow(1.0)
                 .min_w(0.0)
-                .child(counterparty_el(tk, &counterparty, line1, hide))
+                .child(counterparty_el(
+                    tk,
+                    &counterparty,
+                    is_placeholder(r),
+                    line1,
+                    hide,
+                ))
                 .child(meta),
         )
         .child(col().items_end().pl(tk.r(0.5)).child(amount).child(
@@ -280,22 +286,29 @@ fn row_el(app: &App, tk: &Tk, s: &Snapshot, r: &RecentRow, i: usize, slot: &Slot
 /// A row's title text: its wallet or counterparty (`recent_rows` never leaves it empty), with
 /// the model's "Unassigned" placeholder translated.
 pub fn counterparty_label(r: &RecentRow) -> String {
-    if r.counterparty == "Unassigned" {
+    if is_placeholder(r) {
         t("overview:recentTx.unassigned")
     } else {
         r.counterparty.clone()
     }
 }
 
-/// A row's title: a wallet name, or a transfer's "from -> to". Wallet names often differ only
-/// at the end ("Cold Storage 2024"), so each name keeps both ends, and a transfer cuts each side
-/// on its own so the arrow and the destination stay in view. A cut name shows in full on hover
-/// (never while amounts and names are hidden).
-pub fn counterparty_el(tk: &Tk, name: &str, style: TextStyle, hide: bool) -> El {
-    let cut =
-        |s: &str| revealed_sensitive(s.to_owned(), Cut::Middle, style, tk.fg, hide).min_w(0.0);
+/// Whether the row's title is the "Unassigned" placeholder (prose) rather than a name.
+pub fn is_placeholder(r: &RecentRow) -> bool {
+    r.counterparty == "Unassigned"
+}
+
+/// A row's title: a wallet name, a transfer's "from -> to", or the translated "Unassigned"
+/// `placeholder`. Wallet names often differ only at the end ("Cold Storage 2024"), so each name
+/// keeps both ends; the placeholder is prose and cuts at its end. A transfer cuts each side on
+/// its own so the arrow and the destination stay in view. A cut name shows in full on hover,
+/// and a transfer shows its whole "from -> to" on hover anywhere over its title, so it is
+/// reachable even when one side has no width left. Neither while amounts and names are hidden.
+pub fn counterparty_el(tk: &Tk, name: &str, placeholder: bool, style: TextStyle, hide: bool) -> El {
+    let how = if placeholder { Cut::End } else { Cut::Middle };
+    let cut = |s: &str| revealed_sensitive(s.to_owned(), how, style, tk.fg, hide).min_w(0.0);
     match name.split_once(" -> ") {
-        Some((from, to)) if !from.is_empty() && !to.is_empty() => {
+        Some((from, to)) if !placeholder && !from.is_empty() && !to.is_empty() => {
             // Flex shrinks both sides by their widths, which also cut a short name beside a
             // long one. A short side (a typical wallet name) keeps its width, and the other
             // side gets only the space left over. With no room even for the short side, the
@@ -306,19 +319,32 @@ pub fn counterparty_el(tk: &Tk, name: &str, style: TextStyle, hide: bool) -> El 
             let (f, t) = (from.chars().count(), to.chars().count());
             let keep_from = f <= SHORT && t > f;
             let keep_to = t <= SHORT && f >= t;
+            // The sides carry no hover of their own: the title's hover shows both.
             let side = |s: &str, other_kept: bool| {
+                let e = crate::ui::sensitive(s.to_owned(), style, tk.fg, hide);
+                let e = crate::ui::oneline::cut(e, Cut::Middle).min_w(0.0);
                 if other_kept {
-                    cut(s).grow(1.0).max_w(text_w(s, style))
+                    e.grow(1.0).max_w(text_w(s, style))
                 } else {
-                    cut(s).shrink()
+                    e.shrink()
                 }
             };
-            row()
+            // No wider than its names, so its hover covers the title and not the space after.
+            let gap = tk.r(0.25);
+            let whole =
+                text_w(from, style) + text_w("->", style) + text_w(to, style) + 2.0 * gap + 1.0;
+            let title = row()
                 .min_w(0.0)
-                .gap(tk.r(0.25))
+                .max_w(whole)
+                .gap(gap)
                 .child(side(from, keep_to))
                 .child(text("->").font(style).color(tk.fg))
-                .child(side(to, keep_from))
+                .child(side(to, keep_from));
+            if hide {
+                title
+            } else {
+                title.help(name.to_owned())
+            }
         }
         _ => cut(name),
     }
@@ -374,6 +400,7 @@ mod tests {
     struct Title {
         width: f32,
         name: &'static str,
+        hide: bool,
     }
 
     fn view(s: &Title, _: &mut Cx<Title>) -> El {
@@ -383,21 +410,26 @@ mod tests {
         col().child(col().w(s.width).min_w(0.0).child(counterparty_el(
             &tk,
             s.name,
-            TextStyle::new(13.0, 500.0),
             false,
+            TextStyle::new(13.0, 500.0),
+            s.hide,
         )))
+    }
+
+    /// The laid-out elements of a title `width` wide.
+    fn elements(width: f32, name: &'static str, hide: bool) -> Vec<rune::ElementInfo> {
+        let spec = AppSpec::new("title", (900.0, 100.0), Title::default, view);
+        let mut rt = RuneApp::new(spec).headless_runtime((900.0, 100.0), Env::new(true, 1.0));
+        rt.state = Title { width, name, hide };
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        rt.elements()
     }
 
     /// The [x, width] of the shown texts, left to right.
     fn texts(width: f32, name: &'static str) -> Vec<(String, f32, f32)> {
-        let spec = AppSpec::new("title", (900.0, 100.0), Title::default, view);
-        let mut rt = RuneApp::new(spec).headless_runtime((900.0, 100.0), Env::new(true, 1.0));
-        rt.state = Title { width, name };
-        for _ in 0..3 {
-            rt.frame(1.0 / 60.0);
-        }
-        let mut t: Vec<_> = rt
-            .elements()
+        let mut t: Vec<_> = elements(width, name, false)
             .into_iter()
             .filter_map(|e| Some((e.text?, e.rect[0], e.rect[2])))
             .collect();
@@ -410,6 +442,7 @@ mod tests {
             Title {
                 width: 0.0,
                 name: "",
+                hide: false,
             }
         }
     }
@@ -421,6 +454,10 @@ mod tests {
         for name in ["Vault Spending -> Bank", "Bank -> Vault Spending"] {
             let t = texts(700.0, name);
             assert_eq!(t.len(), 3, "{name}: {t:?}");
+            assert!(
+                t.iter().all(|x| x.2 > 10.0),
+                "{name}: nothing is cut: {t:?}"
+            );
             let (from, arrow) = (&t[0], &t[1]);
             assert_eq!(arrow.0, "->");
             let gap = arrow.1 - (from.1 + from.2);
@@ -442,5 +479,44 @@ mod tests {
         let end = t[2].1 + t[2].2;
         assert!(end <= 160.5, "{t:?}");
         assert!(t[0].2 < 120.0, "the source is cut: {t:?}");
+    }
+
+    /// A source so wide it leaves the destination no width still shows the whole transfer on
+    /// hover over its title, in either direction; with names hidden, nothing shows on hover.
+    #[test]
+    fn a_transfer_title_reveals_both_names_but_not_while_hidden() {
+        for name in [
+            "WWWWWWWWWWWWWWWWWWWWWWWW -> Family Foundation Treasury Multisig Vault Spending",
+            "Family Foundation Treasury Multisig Vault Spending -> WWWWWWWWWWWWWWWWWWWWWWWW",
+        ] {
+            let els = elements(160.0, name, false);
+            let help: Vec<_> = els.iter().filter(|e| e.help.is_some()).collect();
+            assert_eq!(help.len(), 1, "{name}: {help:?}");
+            let h = help[0];
+            assert_eq!(h.help.as_deref(), Some(name));
+            assert!(h.text.is_none(), "the hover is the title's, not one side's");
+            let arrow = els
+                .iter()
+                .find(|e| e.text.as_deref() == Some("->"))
+                .unwrap();
+            assert!(
+                h.rect[0] <= arrow.rect[0]
+                    && arrow.rect[0] + arrow.rect[2] <= h.rect[0] + h.rect[2],
+                "{name}: the hover covers the title: {:?} vs {:?}",
+                h.rect,
+                arrow.rect
+            );
+            let hidden = elements(160.0, name, true);
+            assert!(hidden.iter().all(|e| e.help.is_none()), "{name}");
+        }
+        // With room to spare, the hover ends with the destination, not at the row's end.
+        let els = elements(700.0, "Vault Spending -> Bank", false);
+        let h = els.iter().find(|e| e.help.is_some()).unwrap();
+        let end = els
+            .iter()
+            .filter(|e| e.text.is_some())
+            .map(|e| e.rect[0] + e.rect[2])
+            .fold(0.0, f32::max);
+        assert!(h.rect[0] + h.rect[2] <= end + 4.0, "{:?} vs {end}", h.rect);
     }
 }
