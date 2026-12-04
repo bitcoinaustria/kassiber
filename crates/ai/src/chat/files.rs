@@ -750,7 +750,9 @@ mod tests {
         };
         let brew = tool("brew");
         let fallbacks = [root.join("brew")];
-        let system = std::ffi::OsString::from("/usr/bin:/bin:/usr/sbin:/sbin");
+        // A PATH without Poppler (an empty directory: a runner's /usr/bin may have it).
+        std::fs::create_dir_all(root.join("system")).unwrap();
+        let system = std::env::join_paths([root.join("system")]).unwrap();
         assert_eq!(find_tool("pdftotext", &system, &fallbacks), Some(brew));
         let first = tool("first");
         let path = std::env::join_paths([root.join("first")]).unwrap();
