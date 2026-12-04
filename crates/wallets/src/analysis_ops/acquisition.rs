@@ -18,17 +18,14 @@ pub(super) use runner::run_due;
 pub(super) const MAX_TOTAL_BYTES: i64 = 64 * 1024 * 1024;
 
 /// Bitcoin Core v31 and Elements consensus genesis hashes.
+/// Acquisition pins exactly these networks; any other needs an explicit `genesis_hash`.
 pub(super) fn genesis(chain: &str, network: &str) -> Option<&'static str> {
-    Some(match (chain, network) {
-        ("bitcoin", "main") => "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f",
-        ("bitcoin", "test") => "000000000933ea01ad0ee984209779baaec3ced90fa3f408719526f8d77f4943",
-        ("bitcoin", "signet") => "00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6",
-        ("bitcoin", "regtest") => {
-            "0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206"
+    match (chain, network) {
+        ("bitcoin", "main" | "test" | "signet" | "regtest") | ("liquid", "main") => {
+            kassiber_chain::genesis::hash(chain, network)
         }
-        ("liquid", "main") => "1466275836220db2944ca059a3a10ef6fd2ea684b0688d2c379296888a206003",
-        _ => return None,
-    })
+        _ => None,
+    }
 }
 
 fn network_of(chain: &str, network: &str) -> Result<String> {

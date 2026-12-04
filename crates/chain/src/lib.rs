@@ -7,6 +7,7 @@ mod config;
 mod core;
 mod detection;
 mod electrum;
+pub mod genesis;
 mod http;
 pub mod lightning;
 pub mod probes;

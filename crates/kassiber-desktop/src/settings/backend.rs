@@ -118,14 +118,14 @@ pub static TYPES: [Type; 4] = [
                 "electrum-emzy",
                 "Emzy Electrum",
                 "ssl://electrum.emzy.de:50002",
-                "electrum.emzy.de",
+                "Emzy",
                 "main",
             ),
             electrum(
                 "fulcrum-sethforprivacy",
                 "Seth for Privacy Fulcrum",
                 "ssl://fulcrum.sethforprivacy.com:50002",
-                "fulcrum.sethforprivacy.com",
+                "Seth for Privacy",
                 "main",
             ),
             electrum(
@@ -139,7 +139,16 @@ pub static TYPES: [Type; 4] = [
                 "electrum-bitaroo",
                 "Bitaroo Electrum",
                 "ssl://electrum.bitaroo.net:50002",
-                "electrum.bitaroo.net",
+                "Bitaroo",
+                "main",
+            ),
+            // c3-soft also serves Electrum over WebSocket (wss://…:57004), which the client
+            // does not speak; this is its TLS port.
+            electrum(
+                "electrum-c3soft",
+                "c3-soft Electrum",
+                "ssl://blackie.c3-soft.com:57002",
+                "c3-soft",
                 "main",
             ),
             // The book network `test` is testnet3.
@@ -147,21 +156,21 @@ pub static TYPES: [Type; 4] = [
                 "electrum-blockstream-testnet3",
                 "Blockstream Electrum (testnet3)",
                 "ssl://electrum.blockstream.info:60002",
-                "Blockstream (testnet3)",
+                "Blockstream",
                 "test",
             ),
             electrum(
                 "electrum-aranguren-testnet3",
                 "aranguren.org Electrum (testnet3)",
                 "ssl://testnet.aranguren.org:51002",
-                "testnet.aranguren.org (testnet3)",
+                "aranguren.org",
                 "test",
             ),
             electrum(
                 "electrum-c3soft-testnet3",
                 "c3-soft Electrum (testnet3)",
                 "ssl://blackie.c3-soft.com:57006",
-                "blackie.c3-soft.com (testnet3)",
+                "c3-soft",
                 "test",
             ),
             // Mutinynet is a custom signet; it shares the book network `signet`.
@@ -169,14 +178,14 @@ pub static TYPES: [Type; 4] = [
                 "electrum-mempool-signet",
                 "mempool.space Electrum (signet)",
                 "ssl://mempool.space:60602",
-                "mempool.space (signet)",
+                "mempool.space",
                 "signet",
             ),
             electrum(
                 "electrum-mutinynet",
                 "Mutinynet Electrum",
                 "ssl://electrum.mutinynet.com:50002",
-                "Mutinynet (signet)",
+                "Mutinynet",
                 "signet",
             ),
             p(
@@ -983,7 +992,13 @@ fn test_connection(app: &mut App) {
 fn test_request(app: &App, d: &Derived) -> (&'static str, Value, &'static str) {
     let f = &app.settings.backend;
     if d.is_electrum {
-        let mut args = json!({"url": d.effective_url, "trust_self_signed": f.e_ssl && f.trust_ssl});
+        // The chain and network let the test check the server's genesis block.
+        let mut args = json!({
+            "url": d.effective_url,
+            "trust_self_signed": f.e_ssl && f.trust_ssl,
+            "chain": d.chain,
+            "network": d.network,
+        });
         if f.e_ssl && !f.trust_ssl && !f.certificate.text.trim().is_empty() {
             args["certificate"] = json!(f.certificate.text.trim());
         }
@@ -2489,8 +2504,9 @@ mod tests {
     #[test]
     fn public_servers_follow_the_book_network() {
         let btc = &TYPES[0];
-        let hosts =
-            |net: &str| -> Vec<&str> { presets_on(btc, net).iter().map(|p| p.url).collect() };
+        let hosts = |network: &str| -> Vec<&str> {
+            presets_on(btc, network).iter().map(|p| p.url).collect()
+        };
         assert_eq!(
             hosts("main"),
             [
@@ -2500,6 +2516,7 @@ mod tests {
                 "ssl://fulcrum.sethforprivacy.com:50002",
                 "ssl://bitcoin.lu.ke:50002",
                 "ssl://electrum.bitaroo.net:50002",
+                "ssl://blackie.c3-soft.com:57002",
                 "https://mempool.bitcoin-austria.at/api",
             ]
         );

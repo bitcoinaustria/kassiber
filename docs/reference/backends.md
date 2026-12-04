@@ -59,7 +59,7 @@ contacted until the user tests or saves it. The Bitcoin list:
 
 | Book network | Electrum servers (all `ssl://`) |
 | --- | --- |
-| `main` | `index.bitcoin-austria.at:50002`, `electrum.blockstream.info:50002`, `electrum.emzy.de:50002`, `fulcrum.sethforprivacy.com:50002`, `bitcoin.lu.ke:50002`, `electrum.bitaroo.net:50002` (plus the `mempool.bitcoin-austria.at` Explorer API) |
+| `main` | `index.bitcoin-austria.at:50002`, `electrum.blockstream.info:50002`, `electrum.emzy.de:50002`, `fulcrum.sethforprivacy.com:50002`, `bitcoin.lu.ke:50002`, `electrum.bitaroo.net:50002`, `blackie.c3-soft.com:57002` (plus the `mempool.bitcoin-austria.at` Explorer API) |
 | `test` (testnet3) | `electrum.blockstream.info:60002`, `testnet.aranguren.org:51002`, `blackie.c3-soft.com:57006` |
 | `signet` | `mempool.space:60602`; Mutinynet: `electrum.mutinynet.com:50002` |
 
@@ -67,7 +67,24 @@ Mutinynet is a custom signet that shares the public signet's genesis
 block, so it is listed for `signet` books and named as such.
 Regtest and Liquid testnet books get no list and need a custom backend.
 WebSocket Electrum (`wss://`) endpoints are not offered because the
-Electrum client speaks only `ssl://` and `tcp://`.
+Electrum client speaks only `ssl://` and `tcp://`; c3-soft is listed with
+its TLS port instead of its `wss://` one.
+
+### Chain check
+
+Testnet3, testnet4 and signet share address formats, so a server on the
+wrong chain would otherwise only show up as a sync that fails or finds
+nothing. When Settings tests an Electrum endpoint, it passes the
+backend's `chain` and `network` to `ui.backends.electrum.test`. On the
+same connection, after the version and banner, the test then reads
+`server.features` and compares its `genesis_hash` with the network's
+genesis block. For Bitcoin, if the server does not report a
+`genesis_hash`, the test reads the height-0 header instead. A server on
+another chain fails the test with `Wrong network: …` in the log, and so
+does a server whose chain cannot be read. A network without a known
+genesis block (Liquid testnet, Elements regtest) skips the check, and so
+do callers that pass no `network`. The genesis table lives in
+`kassiber_chain::genesis`.
 
 ## Useful commands
 
