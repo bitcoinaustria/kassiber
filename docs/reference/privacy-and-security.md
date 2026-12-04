@@ -1066,8 +1066,11 @@ Export performs no network I/O.
   never accepted or re-pinned without the same explicit confirmation.
   For a public server you do not run (some listed servers use self-signed
   certificates), compare it with a fingerprint the operator publishes, not
-  with what the same connection shows. An expired certificate is never
-  accepted, pinned or not (`tls_certificate_expired`).
+  with what the same connection shows. With verification on, an expired
+  certificate is never accepted, pinned or not (`tls_certificate_expired`);
+  `INSECURE=1` skips every certificate check, dates included. A pin the
+  trust flow wrote accepts only that exact certificate, never another leaf
+  it signed.
 - **Plain HTTP to Bitcoin Core is only safe on localhost.** Kassiber
   will send RPC credentials over `http://` to whatever URL you
   configure. Tunnel remote nodes over SSH / VPN / TLS proxy.

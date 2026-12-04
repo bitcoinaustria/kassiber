@@ -843,6 +843,15 @@ What happens:
   when the node is reached as `192.168.1.10` or `node.local`. This applies to
   any `CERTIFICATE` file holding the server's own certificate; a CA
   certificate still verifies the server's chain and host name as usual.
+- A pin this flow wrote is an exact-leaf pin. Kassiber recognizes it by its
+  shape, a `certificates/<sha256>.pem` file holding exactly the one
+  certificate whose SHA-256 is its name, and accepts only that certificate,
+  checking its validity dates on every connection. Even a confirmed
+  certificate that is also a CA (some self-signed certificates are) never
+  vouches for another leaf it signed: that is `tls_certificate_changed`. A
+  `CERTIFICATE` file of your own, anywhere else or with any other content,
+  keeps the rule above: its certificates also act as CA roots for the
+  server's chain.
 - Plaintext URLs (`tcp://`, `http://`), BTCPay, and Lightning backends are
   refused (`backend_certificate_plaintext`, `backend_certificate_unsupported`).
   A `.onion` backend needs its Tor proxy as for any connection.
@@ -884,8 +893,15 @@ Explorer API / Core RPC endpoint with verification on.
   `<data root>/certificates/<sha256>.pem` pin. No backend is saved or changed.
 - The form then uses the pin as the backend's certificate, runs its
   connection test again with it, and shows the trusted fingerprint. **Add
-  backend** saves the backend with that certificate; choosing another server
-  in the form drops it.
+  backend** saves the backend with that certificate. The pin is bound to the
+  kind, URL and proxy it was confirmed for: changing the server, host, port or
+  proxy drops it from the form (and the fingerprint line) before anything is
+  tested or saved, so the certificate has to be checked again for the new
+  endpoint. Closing the form, or switching books, while a fetch or trust is
+  running discards its answer.
+- While **Use a proxy** is on but its host or port is blank, the form says so
+  and blocks **Test connection**, saving and the certificate check: an
+  incomplete proxy never turns into a direct connection.
 - A pin trusted from the form but never saved stays in the certificates
   folder (as does the pin of a deleted backend); trusting the same
   certificate again reuses the file.
@@ -893,10 +909,12 @@ Explorer API / Core RPC endpoint with verification on.
   (`backend_certificate_unpinnable`, with `reason` and the certificate's
   `not_before`/`not_after` in the details) and the dialog names the date.
   A pinned certificate that later expires is refused too: every connection
-  checks the pin's validity dates. A connection to a server whose certificate
-  has expired fails with `tls_certificate_expired` ("The server's TLS
-  certificate has expired") rather than a generic network error, and the
-  form says so instead of offering trust.
+  with certificate verification on checks the pin's validity dates. Such a
+  connection to a server whose certificate has expired fails with
+  `tls_certificate_expired` ("The server's TLS certificate has expired")
+  rather than a generic network error, and the form says so instead of
+  offering trust. A backend with `INSECURE=1` (**Disable TLS certificate
+  verification**) checks no certificate at all, dates included.
 
 The pin lives in the data root, so a backup restored elsewhere, or a data root
 moved to another path, needs the certificate trusted again
