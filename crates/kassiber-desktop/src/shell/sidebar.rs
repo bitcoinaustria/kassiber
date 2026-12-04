@@ -373,7 +373,7 @@ fn nav_user(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
             text(detail.clone())
                 .font(tk.txs(400.0))
                 .color(color)
-                .truncate()
+                .truncate_middle()
         })
     };
     let avatar = |size: f32| {
@@ -427,7 +427,7 @@ fn nav_user(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
                         text(name.clone())
                             .font(tk.tsm(500.0).lh(tk.r(0.875) * 1.25))
                             .color(tk.sidebar_fg)
-                            .truncate(),
+                            .truncate_middle(),
                     )
                     .children(detail_line(tk.muted_fg)),
             )
@@ -470,7 +470,7 @@ fn nav_user(app: &App, tk: &Tk, folded: bool, layer: &mut Vec<El>) -> El {
                                 text(name.clone())
                                     .font(tk.tsm(500.0).lh(tk.r(0.875) * 1.25))
                                     .color(tk.fg)
-                                    .truncate(),
+                                    .truncate_middle(),
                             )
                             .children(detail_line(tk.muted_fg)),
                     ),
@@ -603,7 +603,8 @@ fn version_line(app: &App, tk: &Tk) -> El {
         .child(
             text(version.clone())
                 .font(leading_none(tk.txs(400.0)))
-                .color(tk.muted_fg),
+                .color(tk.muted_fg)
+                .truncate_middle(),
         )
         .child(
             text("·")

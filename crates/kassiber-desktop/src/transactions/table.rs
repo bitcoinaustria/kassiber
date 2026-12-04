@@ -96,10 +96,11 @@ fn ring_chip(tk: &Tk, c: Chip, glyph: Option<&'static rune::Icon>, label: String
 
 /// A neutral label; `hidden` masks it (privacy mode).
 fn badge(tk: &Tk, label: String, _outline: bool, hidden: bool) -> El {
+    // A tag wider than its cell is cut in the middle: tags often differ only at the end.
     row()
-        .min_w(0.0)
+        .shrink()
         .center_y()
-        .child(sensitive(label, tk.txs(500.0), tk.muted_fg, hidden).truncate())
+        .child(sensitive(label, tk.txs(500.0), tk.muted_fg, hidden).truncate_middle())
 }
 
 /// The loan label in `loanRoleBadgeClassName`'s ink.
@@ -307,28 +308,13 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
         l
     };
     // `flex flex-wrap gap-x-1.5 gap-y-1 text-xs`: wallet · date (· txid) wrap only between
-    // items. One text does the same: no-break spaces inside items, an en space (0.5 em =
-    // `gap-x-1.5`) between them, and the 0.25 rem row gap as extra line height.
+    // items; a wallet name wider than the cell takes its own line, cut in the middle.
     let wallet = if r.wallet.is_empty() {
         r.payment_method.clone()
     } else {
         r.wallet.clone()
     };
-    // No break inside an item: no-break spaces, and word joiners around hyphens (UAX #14
-    // breaks after a hyphen, which split "2025-11-09").
-    let nb = |s: &str| s.replace(' ', "\u{a0}").replace('-', "\u{2060}-\u{2060}");
     let date = format::tx_date(&r.date, r.confirmed);
-    let mut content = match &route {
-        Some(_) => nb(&date),
-        None => format!("{}\u{a0}·\u{2002}{}", nb(&wallet), nb(&date)),
-    };
-    let mut spans = Vec::new();
-    if !row_title.is_empty() {
-        content.push_str("\u{a0}·\u{2002}");
-        let at = content.len();
-        content.push_str(&short_txid(&r.txn_id));
-        spans.push(rune::Span::new(at, content.len()).mono());
-    }
     let line2_style = xs.lh(tk.r(1.0) + tk.r(0.125));
     // A route row's last line stays one line: the date, then the short txid cut if it must be.
     let route_meta = route.as_ref().map(|_| {
@@ -356,16 +342,45 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
         }
         l
     });
-    let line2 = if hide {
-        sensitive(content, line2_style, tk.muted_fg, true)
+    // The date (· txid) as one text that wraps only between its items: no-break spaces inside
+    // them, an en space (0.5 em = `gap-x-1.5`) between them.
+    let nb = |s: &str| s.replace(' ', "\u{a0}").replace('-', "\u{2060}-\u{2060}");
+    let mut when = nb(&date);
+    let mut spans = Vec::new();
+    if !row_title.is_empty() {
+        when.push_str("\u{a0}·\u{2002}");
+        let at = when.len();
+        when.push_str(&short_txid(&r.txn_id));
+        spans.push(rune::Span::new(at, when.len()).mono());
+    }
+    let when = if hide {
+        sensitive(when, line2_style, tk.muted_fg, true)
     } else {
-        rune::rich(content, spans)
-            .font(line2_style)
-            .color(tk.muted_fg)
+        rune::rich(when, spans).font(line2_style).color(tk.muted_fg)
     }
     .wrap()
-    .w_full()
-    .mt(tk.r(0.25) - tk.r(0.0625));
+    .shrink();
+    let line2 = row()
+        .w_full()
+        .min_w(0.0)
+        .flex_wrap()
+        // `gap-x-1.5`; the line height already carries `gap-y-1`'s extra space.
+        .gaps(0.0, tk.r(0.375))
+        .items_start()
+        .mt(tk.r(0.25) - tk.r(0.0625))
+        .child(
+            row()
+                .min_w(0.0)
+                .shrink()
+                .gap(tk.r(0.1875))
+                .child(
+                    sensitive(wallet, line2_style, tk.muted_fg, hide)
+                        .single_line()
+                        .truncate_middle(),
+                )
+                .child(text("·").font(line2_style).color(tk.muted_fg).a11y_hidden()),
+        )
+        .child(when);
     let mut text_col = col().grow(1.0).min_w(0.0).child(line1);
     if let Some(rt) = &route {
         let style = tk.txs(400.0).lh(tk.r(1.0) + tk.r(0.125));

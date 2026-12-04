@@ -175,10 +175,12 @@ fn render(
                             .child(crate::ui::dot(tk.r(0.5), tk.fg)),
                     );
                 }
+                // The label gives way to the trailing count when the row runs short.
                 r = r.child(
                     text(label.clone())
                         .font(tk.tsm(400.0).features("'tnum' 1"))
-                        .color(tk.fg),
+                        .color(tk.fg)
+                        .truncate(),
                 );
                 if let Some(tr) = trailing {
                     r = r.child(

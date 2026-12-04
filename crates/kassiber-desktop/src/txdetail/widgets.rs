@@ -191,7 +191,12 @@ pub fn callout(
         .grow(1.0)
         .child(text(title.to_owned()).font(tk.txs(600.0)).color(tone.text));
     if let Some(b) = body {
-        c = c.child(text(b).font(tk.txs(400.0)).color(tk.fg.alpha(0.85)).wrap());
+        c = c.child(
+            text(b)
+                .font(tk.txs(400.0))
+                .color(tk.fg.alpha(0.85))
+                .wrap_anywhere(),
+        );
     }
     row()
         .w_full()

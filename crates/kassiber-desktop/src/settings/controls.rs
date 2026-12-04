@@ -32,16 +32,20 @@ pub fn opt(value: impl Into<String>, label: impl Into<String>) -> Opt {
 
 /// `text-sm text-muted-foreground`, wrapping.
 pub fn muted(tk: &Tk, s: impl Into<String>) -> El {
-    text(s.into()).font(tk.tsm(400.0)).color(tk.muted_fg).wrap()
+    text(s.into())
+        .font(tk.tsm(400.0))
+        .color(tk.muted_fg)
+        .wrap_anywhere()
 }
 
 /// A paragraph inside a group box (`px-4 py-3 text-sm`).
 pub fn para(tk: &Tk, s: impl Into<String>, color: Color) -> El {
-    col()
-        .w_full()
-        .px(tk.r(1.0))
-        .py(tk.r(0.75))
-        .child(text(s.into()).font(tk.tsm(400.0)).color(color).wrap())
+    col().w_full().px(tk.r(1.0)).py(tk.r(0.75)).child(
+        text(s.into())
+            .font(tk.tsm(400.0))
+            .color(color)
+            .wrap_anywhere(),
+    )
 }
 
 /// An outcome row (an import's, a rebuild's, a backup's) with its × (owner request over the web;

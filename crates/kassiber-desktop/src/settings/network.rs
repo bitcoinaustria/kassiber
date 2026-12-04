@@ -336,14 +336,14 @@ fn backend_row(app: &App, tk: &Tk, b: &Backend) -> El {
             text(parts.join(" · "))
                 .font(tk.tsm(400.0))
                 .color(tk.muted_fg)
-                .wrap()
+                .wrap_anywhere()
                 .help(trust.note.clone()),
         )
         .child(
             text(b.url.clone())
                 .font(tk.txs(400.0).mono())
                 .color(tk.muted_fg)
-                .truncate(),
+                .truncate_middle(),
         );
     if model::is_coreln_commando(b) {
         d = d.child(
@@ -460,9 +460,12 @@ fn book_network(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             })
             .collect::<Vec<_>>()
             .join(" · ");
-        let mut d = col()
-            .w_full()
-            .child(text(domains).font(tk.tsm(400.0)).color(tk.muted_fg).wrap());
+        let mut d = col().w_full().child(
+            text(domains)
+                .font(tk.tsm(400.0))
+                .color(tk.muted_fg)
+                .wrap_anywhere(),
+        );
         if let Some(ci) = b["chain_instance_id"].as_str() {
             d = d.child(
                 text(ci.to_owned())

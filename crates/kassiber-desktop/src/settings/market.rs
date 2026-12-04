@@ -475,7 +475,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     text(format!("{role} · {}", b.url))
                         .font(tk.tsm(400.0))
                         .color(tk.muted_fg)
-                        .truncate(),
+                        .truncate_middle(),
                 ),
                 vec![
                     text(b.health.clone())
@@ -554,10 +554,10 @@ fn rebuild_result(tk: &Tk, res: &Value, pair: &str) -> El {
                 } else {
                     emerald(tk)
                 })
-                .wrap(),
+                .wrap_anywhere(),
         );
     if let Some(b) = blocker {
-        col_ = col_.child(text(b).font(tk.tsm(400.0)).color(amber(tk)).wrap());
+        col_ = col_.child(text(b).font(tk.tsm(400.0)).color(amber(tk)).wrap_anywhere());
     }
     let rows = tr(
         "settings:marketData.resultRowsFetched",
@@ -581,7 +581,7 @@ fn rebuild_result(tk: &Tk, res: &Value, pair: &str) -> El {
         text(format!("{rows} · {removed}"))
             .font(tk.tsm(400.0))
             .color(tk.muted_fg)
-            .wrap(),
+            .wrap_anywhere(),
     )
 }
 
