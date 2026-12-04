@@ -371,8 +371,7 @@ pub fn detail_row(tk: &Tk, label: &str, value: &str, kind: Val, trailing: Option
             row().grow(1.0).justify_end().child(
                 text(value.to_owned())
                     .font(style.features("'tnum' 1"))
-                    .color(tk.fg)
-                    .single_line(),
+                    .color(tk.fg),
             ),
         ),
         Val::Prose | Val::Name | Val::Id => r.child(label_el(false)).child(
@@ -539,7 +538,10 @@ pub fn dialog(
 }
 
 /// `DialogHeader` (`flex flex-col gap-2`): title (`text-lg leading-none font-semibold`) and
-/// description (`text-sm text-muted-foreground`).
+/// description (`text-sm text-muted-foreground`). The description may name a file or wallet
+/// (the rollback confirmation names the import's file): a name with no spaces breaks inside
+/// itself rather than running out of the dialog, so the whole name stays readable where the
+/// user confirms.
 pub fn dialog_header(tk: &Tk, title: &str, desc: &str) -> El {
     col()
         .w_full()
