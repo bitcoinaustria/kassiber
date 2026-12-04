@@ -709,6 +709,19 @@ pub fn poll(app: &mut App, _tx: &mut Tx) -> bool {
     if carry_selection(app) {
         changed = true;
     }
+    // A provider checked from Settings while the list loaded takes over a choice the list
+    // showed is not this book's (`checks::settings_checked`).
+    if let Some((n, m)) = app.assistant.checks.candidate.take()
+        && app.assistant.selection.is_none()
+        && app
+            .assistant
+            .providers
+            .ready()
+            .is_some_and(|all| all.iter().any(|p| p.name == n && p.enabled))
+    {
+        app.assistant.selection = Some((n, m));
+        changed = true;
+    }
     // Seed a selection from the default provider's saved default model, or the first usable
     // model a previous check listed; a CLI's "default" yields to its first listed model.
     let provs = providers(app);
@@ -773,9 +786,11 @@ pub fn poll(app: &mut App, _tx: &mut Tx) -> bool {
 /// - its row is here and switched off: the default's model takes over;
 /// - a subscription app's choice (`claude-cli://`, `codex-cli://` …, which use this computer's
 ///   own sign-in) moves to this book's row of the same app, once that row is acknowledged
-///   here (the off-device notice is each book's);
-/// - anything else (a server, a provider with an API key) is another book's, so this book
-///   starts without one and its setup shows, rather than naming a provider it does not have.
+///   here (the off-device notice is each book's), never to a row of another kind that only
+///   shares its name;
+/// - anything else (a server, a provider with an API key) is another book's and is not
+///   carried: this book's own default model takes over (`poll`), or, without one, its setup
+///   shows, rather than naming a provider it does not have.
 ///
 /// True when the selection changed.
 fn carry_selection(app: &mut App) -> bool {
@@ -785,14 +800,18 @@ fn carry_selection(app: &mut App) -> bool {
     let Some(all) = app.assistant.providers.ready() else {
         return false;
     };
+    let resolved = match &app.assistant.selection_runtime {
+        Some((name, rt)) if *name == sp => Some(*rt),
+        _ => None,
+    };
+    let runtime = resolved.unwrap_or_else(|| known_runtime(&sp));
+    // A choice resolved on a subscription app stays only on a row of that app: a row here that
+    // merely shares its name (a server called `work`) is another provider.
     let here = all
         .iter()
         .find(|p| p.name == sp)
-        .map(|p| (p.enabled, data::native_runtime(&p.base_url)));
-    let runtime = match &app.assistant.selection_runtime {
-        Some((name, rt)) if *name == sp => *rt,
-        _ => known_runtime(&sp),
-    };
+        .map(|p| (p.enabled, data::native_runtime(&p.base_url)))
+        .filter(|(_, rt)| !matches!(resolved, Some(Some(app_rt)) if *rt != Some(app_rt)));
     let target = runtime.and_then(|rt| {
         all.iter()
             .find(|p| {
@@ -1194,6 +1213,44 @@ mod carry_tests {
         )]);
         assert!(carry_selection(&mut a));
         assert_eq!(sel(&a), Some(("codex", "gpt-6.2-sol")));
+    }
+
+    /// A choice resolved on Codex under a custom name (`work`) does not land on the next
+    /// book's server that is also called `work`: it goes to that book's Codex.
+    #[test]
+    fn a_subscription_choice_never_lands_on_a_server_by_name() {
+        let mut a = app(
+            vec![provider(
+                "work",
+                "codex-cli://default",
+                "remote",
+                true,
+                true,
+            )],
+            ("work", "gpt-6.2-sol"),
+        );
+        assert!(!carry_selection(&mut a));
+        a.reset_book_state();
+        a.assistant.providers = Load::Ready(vec![
+            provider("work", "https://llm.example.net/v1", "remote", true, true),
+            provider("codex", "codex-cli://default", "remote", true, true),
+        ]);
+        assert!(carry_selection(&mut a));
+        assert_eq!(sel(&a), Some(("codex", "gpt-6.2-sol")));
+        assert_eq!(runtime(&a), Some("codex"));
+        // Without this book's Codex it has no model rather than the server's.
+        a.reset_book_state();
+        a.assistant.selection = Some(("work".into(), "gpt-6.2-sol".into()));
+        a.assistant.selection_runtime = Some(("work".into(), Some("codex")));
+        a.assistant.providers = Load::Ready(vec![provider(
+            "work",
+            "https://llm.example.net/v1",
+            "remote",
+            true,
+            true,
+        )]);
+        assert!(carry_selection(&mut a));
+        assert_eq!(sel(&a), None);
     }
 
     /// A server that happens to carry a subscription app's name (`codex-cli` pointed at an

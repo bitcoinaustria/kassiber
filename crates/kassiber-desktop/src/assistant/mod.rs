@@ -256,6 +256,9 @@ pub struct Ui {
     pub providers: Load<Vec<Provider>>,
     /// Cached-only runtime checks of the coding agents (`ModelSetupCard` status lines).
     pub runtime: Vec<(String, Value)>,
+    /// The agents' saved checks were read into `runtime` (once per book; a check run before
+    /// then fills its own entry and does not stand for the others').
+    pub runtime_restored: bool,
     /// The History submenu's list (`limit: 30`).
     pub sessions: Load<SessionList>,
     /// `RecentChats` (`limit: 3`).
@@ -348,6 +351,7 @@ impl Default for Ui {
             menu: None,
             providers: Load::Idle,
             runtime: vec![],
+            runtime_restored: false,
             sessions: Load::Idle,
             recent: vec![],
             resume_error: None,
@@ -835,9 +839,15 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     .map(|p| (p.name.clone(), p.base_url.clone()))
                     .collect();
                 app.assistant.providers = Load::Ready(list);
-                // Read once per mount; a refetch after a check keeps the check's own result.
-                let first = app.assistant.runtime.is_empty() && app.prefs.ai_features;
-                for (name, url) in agents.into_iter().filter(|_| first) {
+                // Read once per mount; a refetch after a check keeps the check's own result, and
+                // an agent checked before this read keeps its newer one.
+                let first = !app.assistant.runtime_restored && app.prefs.ai_features;
+                app.assistant.runtime_restored |= first;
+                let unread: Vec<(String, String)> = agents
+                    .into_iter()
+                    .filter(|(n, _)| first && !app.assistant.runtime.iter().any(|(r, _)| r == n))
+                    .collect();
+                for (name, url) in unread {
                     app.send(
                         "ai.provider_runtime.status",
                         json!({"provider": name, "base_url": url, "cached_only": true}),

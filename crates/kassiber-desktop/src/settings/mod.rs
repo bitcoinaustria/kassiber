@@ -1543,6 +1543,34 @@ pub const SCENES: &[crate::app::Scene] = &[
         a.settings.open.insert("set-ai-card-ollama".into(), true);
         a.settings.open.insert("set-ai-notsetup".into(), true);
     }),
+    // SYNTHETIC: a book with no provider rows left still offers the removed subscription apps,
+    // without a remove button.
+    ("settings-ai-no-rows", |a| {
+        open_scene(a, AI);
+        a.reads.insert(
+            "ai.providers.list".into(),
+            crate::app::Reply {
+                kind: "ai.providers.list".into(),
+                data: serde_json::json!({"providers": []}),
+                error: None,
+                error_detail: serde_json::Value::Null,
+                elapsed: std::time::Duration::ZERO,
+            },
+        );
+        a.settings.open.insert("set-ai-notsetup".into(), true);
+    }),
+    // SYNTHETIC: **Check**'s question for a provider with a long unbroken name: the title wraps.
+    ("settings-ai-check-long-name", |a| {
+        open_scene(a, AI);
+        let name = "SelfHostedInferenceGatewayInternalExampleCompanyClusterEuCentral1Node7";
+        // Worded as a press would word it: in the language the app is drawn in.
+        crate::i18n::set_lang(a.prefs.lang);
+        dialogs::confirm(
+            a,
+            crate::i18n::tc("settings:ai.checkConfirm", 1, &[("names", name)]),
+            dialogs::Confirmed::CheckProviders(vec![]),
+        );
+    }),
     // External agents' host setup: a terminal command and a pasted config. They show while the
     // book's agent preference has agents on (`KASSIBER_AGENT_ACCESS_FILE`).
     ("settings-ai-agents", |a| open_scene(a, AI)),

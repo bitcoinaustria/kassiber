@@ -48,10 +48,13 @@ pub struct AiUi {
     pub ack_error: Option<String>,
     /// Providers awaiting the off-device confirmation.
     pub pending_confirm: Vec<String>,
+    /// The endpoint each check waiting for its acknowledgement was chosen at: the check goes
+    /// there or nowhere ([`run_check`]).
+    pub bound: HashMap<String, String>,
     /// A removed subscription app being written again by **Set up** (`restore`), with the
-    /// ticket of its request in flight (the write, then the list read that follows it): a
-    /// book reset drops this state and with it the answers.
-    pub restoring: Option<(String, Ticket)>,
+    /// locator it is written at and the ticket of its request in flight (the write, then the
+    /// list read that follows it): a book reset drops this state and with it the answers.
+    pub restoring: Option<(String, String, Ticket)>,
 }
 
 #[derive(Default)]
@@ -193,6 +196,17 @@ fn apply_models(c: &mut Check, data: &Value, cli: bool) {
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     let provider = r.data["provider"].as_str().unwrap_or("").to_owned();
+    // The assistant's setup acts on its own copy of the rows (**Use** writes a missing app
+    // again, or checks the row it has): what Settings changed reaches that copy too.
+    if matches!(
+        tag,
+        "settings.ai_providers" | "settings.ai_providers_after" | "settings.ai_restored"
+    ) && r.error.is_none()
+        && matches!(app.assistant.providers, crate::app::Load::Ready(_))
+    {
+        app.assistant.providers =
+            crate::app::Load::Ready(crate::assistant::model::Provider::parse_list(&r.data));
+    }
     match tag {
         "settings.ai_providers" => read_cached(app),
         "settings.ai_runtime_cached" if r.error.is_none() => {
@@ -263,11 +277,13 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     "settings.ai_providers_after",
                 );
                 for n in names {
-                    match &failed {
-                        Some(e) => {
+                    let url = app.settings.ai.bound.remove(&n);
+                    match (&failed, url) {
+                        (Some(e), _) => {
                             app.settings.ai.checks.entry(n).or_default().error = Some(e.clone())
                         }
-                        None => run_check(app, &n),
+                        (None, Some(url)) => run_check(app, &n, &url),
+                        (None, None) => {}
                     }
                 }
             }
@@ -305,7 +321,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                         "settings.ai_restored",
                     );
                     if let Some(r) = app.settings.ai.restoring.as_mut() {
-                        r.1 = ticket;
+                        r.2 = ticket;
                     }
                 }
             }
@@ -315,8 +331,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             if !restore_answered(app) {
                 return;
             }
-            if let Some((n, _)) = app.settings.ai.restoring.take() {
-                check_many(app, vec![n]);
+            // Checked at the locator it was written at: a row changed meanwhile is not probed.
+            if let Some((n, url, _)) = app.settings.ai.restoring.take() {
+                check_at(app, vec![(n, url)]);
             }
         }
         "settings.ai_setup_enable" => {
@@ -393,15 +410,20 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
 }
 
-/// Starts one provider's check (egress: CLI runtime probe or HTTP model discovery).
-fn run_check(app: &mut App, name: &str) {
+/// Starts one provider's check (egress: CLI runtime probe or HTTP model discovery) at the
+/// endpoint it was chosen at. A row that names another one now is not contacted: its card says
+/// it changed, and the user checks it again.
+fn run_check(app: &mut App, name: &str, url: &str) {
     let Some(p) = find(app, name) else { return };
-    let url = p["base_url"].as_str().unwrap_or("").to_owned();
     let c = app.settings.ai.checks.entry(name.to_owned()).or_default();
+    if p["base_url"].as_str() != Some(url) {
+        c.error = Some(t("settings:ai.status.changed"));
+        return;
+    }
     c.pending = true;
     c.error = None;
     let args = json!({"provider": name, "base_url": url, "refresh": true});
-    let (kind, tag) = if is_native_locator(&url) {
+    let (kind, tag) = if is_native_locator(url) {
         ("ai.provider_runtime.status", "settings.ai_check_runtime")
     } else {
         ("ai.list_models", "settings.ai_check_models")
@@ -417,19 +439,37 @@ fn run_check(app: &mut App, name: &str) {
     }
 }
 
-/// `checkMany`: enabled providers only; offline refuses non-local ones; off-device providers
-/// never acknowledged ask first.
+/// `checkMany`: each provider at the endpoint its row shows now ([`check_at`]).
 pub fn check_many(app: &mut App, names: Vec<String>) {
+    let at = names
+        .into_iter()
+        .filter_map(|n| {
+            let url = find(app, &n)?["base_url"].as_str()?.to_owned();
+            Some((n, url))
+        })
+        .collect();
+    check_at(app, at);
+}
+
+/// Checks providers, each at the endpoint it was chosen at: enabled providers only; offline
+/// refuses non-local ones; off-device providers never acknowledged ask first.
+fn check_at(app: &mut App, at: Vec<(String, String)>) {
     if !app.prefs.ai_features {
         return;
     }
     let off = offline(app);
-    let rows: Vec<Value> = names
+    let rows: Vec<Value> = at
         .iter()
-        .filter_map(|n| find(app, n))
+        .filter_map(|(n, _)| find(app, n))
         .filter(enabled)
         .collect();
-    for n in &names {
+    let url_of = |n: &str| {
+        at.iter()
+            .find(|(m, _)| m == n)
+            .map(|(_, u)| u.clone())
+            .unwrap_or_default()
+    };
+    for (n, _) in &at {
         app.settings.ai.refusals.remove(n);
     }
     let mut reachable = vec![];
@@ -466,7 +506,10 @@ pub fn check_many(app: &mut App, names: Vec<String>) {
             .map(|p| p["name"].as_str().unwrap_or("").to_owned())
             .collect();
         for n in all.iter().filter(|n| !unack_names.contains(n)) {
-            run_check(app, n);
+            run_check(app, n, &url_of(n));
+        }
+        for n in &unack_names {
+            app.settings.ai.bound.insert(n.clone(), url_of(n));
         }
         app.settings.ai.pending_confirm = unack_names.clone();
         super::dialogs::confirm(
@@ -477,7 +520,8 @@ pub fn check_many(app: &mut App, names: Vec<String>) {
         return;
     }
     for p in reachable {
-        run_check(app, p["name"].as_str().unwrap_or(""));
+        let n = p["name"].as_str().unwrap_or("").to_owned();
+        run_check(app, &n, &url_of(&n));
     }
 }
 
@@ -1185,19 +1229,12 @@ fn restore(app: &mut App, name: &str) {
         return;
     };
     let url = row["base_url"].as_str().unwrap_or("");
-    let mut args = json!({"name": name, "display_name": row["display_name"], "base_url": url,
-        "kind": "remote"});
-    if let Some(m) = crate::assistant::picker::data::native_runtime(url)
-        .and_then(|rt| super::aiform::preset(&format!("{rt}-cli")))
-        .map(|p| p.default_model)
-        .filter(|m| !m.is_empty())
-    {
-        args["default_model"] = json!(m);
-    }
+    let label = row["display_name"].as_str().unwrap_or(name);
+    let args = crate::assistant::setup::restore_args(name, label, url);
     app.settings.ai.updating = Some(name.to_owned());
     app.settings.ai.update_error = None;
     let ticket = send_held(app, "ai.providers.create", args, "settings.ai_restore");
-    app.settings.ai.restoring = Some((name.to_owned(), ticket));
+    app.settings.ai.restoring = Some((name.to_owned(), url.to_owned(), ticket));
 }
 
 /// [`send`] for the restoration chain: the answer reaches Settings only while `restoring`
@@ -1214,7 +1251,7 @@ fn restore_answered(app: &App) -> bool {
         .ai
         .restoring
         .as_ref()
-        .is_some_and(|(_, t)| t.answers(app))
+        .is_some_and(|(_, _, t)| t.answers(app))
 }
 
 fn not_set_up(app: &App, tk: &Tk, rows: &[Value]) -> El {
@@ -1302,32 +1339,36 @@ fn not_set_up(app: &App, tk: &Tk, rows: &[Value]) -> El {
         }
         let pn = pname.clone();
         let missing = p["missing"].as_bool() == Some(true);
-        let del_ok = !missing
-            && !app.settings.is_busy("settings.ai_delete")
-            && p["is_default"].as_bool() != Some(true);
-        let trash = crate::txdetail::widgets::button_surface(
-            tk,
-            row()
-                .key(format!("set-ai-ns-del-{pname}"))
-                .size(tk.r(2.0), tk.r(2.0))
-                .center(),
-            crate::txdetail::widgets::Variant::Ghost,
-            tk.r(2.0),
-        )
-        .role("button")
-        .label(tr("settings:ai.notSetUp.remove", &[("name", &name)]))
-        .focusable(del_ok)
-        .disabled(!del_ok)
-        .group_opacity(0.0, 1.0)
-        .child(ic(&I::TRASH_2, tk.r(1.0), tk.muted_fg))
-        .press_if(del_ok, move |a| {
-            let n = find(a, &pn).map(|p| name_of(&p)).unwrap_or_default();
-            super::dialogs::confirm(
-                a,
-                tr("settings:ai.deleteConfirm", &[("name", &n)]),
-                super::dialogs::Confirmed::DeleteProvider(pn.clone()),
-            );
-        });
+        let del_ok =
+            !app.settings.is_busy("settings.ai_delete") && p["is_default"].as_bool() != Some(true);
+        // A missing app has no row to remove: its place stays empty, so Set up stays aligned.
+        let trash = if missing {
+            row().size(tk.r(2.0), tk.r(2.0)).a11y_hidden()
+        } else {
+            crate::txdetail::widgets::button_surface(
+                tk,
+                row()
+                    .key(format!("set-ai-ns-del-{pname}"))
+                    .size(tk.r(2.0), tk.r(2.0))
+                    .center(),
+                crate::txdetail::widgets::Variant::Ghost,
+                tk.r(2.0),
+            )
+            .role("button")
+            .label(tr("settings:ai.notSetUp.remove", &[("name", &name)]))
+            .focusable(del_ok)
+            .disabled(!del_ok)
+            .group_opacity(0.0, 1.0)
+            .child(ic(&I::TRASH_2, tk.r(1.0), tk.muted_fg))
+            .press_if(del_ok, move |a| {
+                let n = find(a, &pn).map(|p| name_of(&p)).unwrap_or_default();
+                super::dialogs::confirm(
+                    a,
+                    tr("settings:ai.deleteConfirm", &[("name", &n)]),
+                    super::dialogs::Confirmed::DeleteProvider(pn.clone()),
+                );
+            })
+        };
         let pn = pname.clone();
         // One restoration at a time: its continuation names a single app
         // (`settings.ai_restored`).
@@ -1479,9 +1520,11 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         models = models.row(para(tk, t("settings:ai.loadingProviders"), tk.muted_fg));
     } else if !loaded {
         models = models.row(para(tk, t("settings:ai.loadError"), tk.destructive));
-    } else if list.is_empty() {
-        models = models.row(para(tk, t("settings:ai.noProviders"), tk.muted_fg));
     } else {
+        if list.is_empty() {
+            models = models.row(para(tk, t("settings:ai.noProviders"), tk.muted_fg));
+        }
+        // The removed subscription apps stay offered with no rows left.
         let (in_use, mut not_set): (Vec<Value>, Vec<Value>) = list
             .into_iter()
             .partition(|p| p["set_up"].as_bool() != Some(false));
@@ -2088,7 +2131,11 @@ mod restore_tests {
         assert_eq!(codex["name"], "codex-3");
         set_up(&mut app, "codex-3");
         assert_eq!(
-            app.settings.ai.restoring.as_ref().map(|(n, _)| n.as_str()),
+            app.settings
+                .ai
+                .restoring
+                .as_ref()
+                .map(|(n, _, _)| n.as_str()),
             Some("codex-3")
         );
         assert_eq!(app.settings.ai.updating.as_deref(), Some("codex-3"));
@@ -2103,7 +2150,7 @@ mod restore_tests {
             crate::app::tests::inject_ticket(&mut app, "ai.providers.list", "settings.ai_restored");
         let (own, ticket) =
             crate::app::tests::inject_ticket(&mut app, "ai.providers.list", "settings.ai_restored");
-        app.settings.ai.restoring = Some(("codex".into(), ticket));
+        app.settings.ai.restoring = Some(("codex".into(), "codex-cli://default".into(), ticket));
         crate::app::tests::answer(
             &mut app,
             &stray,
@@ -2120,5 +2167,79 @@ mod restore_tests {
         );
         app.pump();
         assert!(app.settings.ai.restoring.is_none());
+    }
+
+    fn probes(app: &App) -> Vec<&Value> {
+        app.sent
+            .iter()
+            .filter(|(k, _)| k == "ai.list_models" || k == "ai.provider_runtime.status")
+            .map(|(_, a)| a)
+            .collect()
+    }
+
+    /// The restoration checks the app at the locator it wrote: a row changed into a local
+    /// server before the list answered is not contacted, and its card says why.
+    #[test]
+    fn a_restored_app_whose_row_changed_meanwhile_is_not_checked() {
+        let restored = |url: &str, kind: &str| {
+            let mut app = with_rows(json!([]));
+            let (own, ticket) = crate::app::tests::inject_ticket(
+                &mut app,
+                "ai.providers.list",
+                "settings.ai_restored",
+            );
+            app.settings.ai.restoring =
+                Some(("codex".into(), "codex-cli://default".into(), ticket));
+            crate::app::tests::answer(
+                &mut app,
+                &own,
+                "ai.providers.list",
+                json!({"providers": [{"name": "codex", "base_url": url, "kind": kind,
+                    "enabled": true, "acknowledged_at": "2026-12-01T00:00:00Z"}]}),
+            );
+            app.pump();
+            app
+        };
+        let app = restored("http://localhost:8080/v1", "local");
+        assert!(probes(&app).is_empty(), "{:?}", app.sent);
+        assert_eq!(
+            app.settings.ai.checks["codex"].error,
+            Some(t("settings:ai.status.changed"))
+        );
+        // The row as written is checked, at its locator.
+        let app = restored("codex-cli://default", "remote");
+        let sent = probes(&app);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["base_url"], "codex-cli://default");
+    }
+
+    /// A check waiting for its acknowledgement goes to the endpoint the user chose: a row that
+    /// names another one by the time the acknowledgement lands is not contacted.
+    #[test]
+    fn a_check_after_the_acknowledgement_keeps_its_endpoint() {
+        let mut app = with_rows(
+            json!([{"name": "remote", "base_url": "https://llm.example.net/v1",
+            "kind": "remote", "enabled": true}]),
+        );
+        check_many(&mut app, vec!["remote".into()]);
+        assert_eq!(app.settings.ai.pending_confirm, ["remote"]);
+        assert!(probes(&app).is_empty());
+        // Meanwhile the row is edited (from the CLI) to another server.
+        let mut edited = with_rows(json!([{"name": "remote",
+            "base_url": "https://other.example.net/v1", "kind": "remote", "enabled": true}]));
+        app.reads.insert(
+            "ai.providers.list".into(),
+            edited.reads.remove("ai.providers.list").unwrap(),
+        );
+        let ack =
+            crate::app::tests::inject(&mut app, "ai.providers.acknowledge", "settings.ai_ack");
+        app.settings.ai.after_ack = vec!["remote".into()];
+        crate::app::tests::answer(&mut app, &ack, "ai.providers.acknowledge", json!({}));
+        app.pump();
+        assert!(probes(&app).is_empty(), "{:?}", app.sent);
+        assert_eq!(
+            app.settings.ai.checks["remote"].error,
+            Some(t("settings:ai.status.changed"))
+        );
     }
 }

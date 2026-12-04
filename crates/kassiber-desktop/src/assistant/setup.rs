@@ -84,6 +84,22 @@ pub fn missing_agents(rows: &[(String, String)]) -> Vec<(String, &'static str, &
         .collect()
 }
 
+/// The `ai.providers.create` arguments that write a missing app's row again as Kassiber seeds
+/// it: under `name`, not acknowledged, with the app's own default model. Settings' **Set up**
+/// and the assistant's **Use** both restore with it.
+pub fn restore_args(name: &str, label: &str, url: &str) -> Value {
+    let mut args = serde_json::json!({"name": name, "display_name": label, "base_url": url,
+        "kind": "remote"});
+    if let Some(m) = super::picker::data::native_runtime(url)
+        .and_then(|rt| preset(&format!("{rt}-cli")))
+        .map(|p| p.default_model)
+        .filter(|m| !m.is_empty())
+    {
+        args["default_model"] = serde_json::json!(m);
+    }
+    args
+}
+
 /// The cards' soft fill (no border): a little ink over whatever they sit on.
 fn soft(tk: &Tk) -> rune::Color {
     tk.fg.alpha(if tk.dark { 0.045 } else { 0.035 })

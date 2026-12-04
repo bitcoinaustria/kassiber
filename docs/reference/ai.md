@@ -572,10 +572,12 @@ provider rows belong to each book. In another book the choice stays if that
 book has the row switched on. A subscription app's choice moves to that
 book's row for the same app (the same `*-cli://` locator, which uses this
 computer's own sign-in) once that row is acknowledged there, since the
-off-device acknowledgement is per book. Any other provider, such as one with
-an API key or a server, does not carry over: the book starts without a model
-and the assistant shows its setup instead of naming a provider the book does
-not have.
+off-device acknowledgement is per book; a row that only shares the choice's
+name but runs something else (a server named like the app) never takes it.
+Any other provider, such as one with an API key or a server, does not carry
+over: the other book's provider is never named here. The book's own default
+provider and its default model take over, and only a book without one starts
+without a model, with the assistant showing its setup.
 
 The model picker restores these saved checks too, including local HTTP model
 lists and CLI runtime inventories. When both kinds exist, the newer check
@@ -594,8 +596,10 @@ remove button that shows on hover or keyboard focus. The group is display only; 
 may be contacted, and the model picker still lists every enabled provider.
 A subscription app (Claude, Codex, GitHub Copilot, OpenCode) whose row the
 book no longer has, because it was removed, stays in the group without a
-remove button, and in the assistant's setup: **Set up** or **Use** writes its
-row again as Kassiber seeds it, unacknowledged, then checks it, asking first.
+remove button (also when the book has no provider rows left), and in the
+assistant's setup: **Set up** or **Use** writes its row again as Kassiber seeds
+it, unacknowledged, then checks it at the locator it wrote, asking first; a row
+changed meanwhile is not contacted.
 A successful check from Settings also fills the assistant's picker, and when
 the book has no usable model the chat takes this provider's, as **Use** in the
 assistant's setup does.
@@ -613,7 +617,10 @@ desktop sends that `base_url` with `ai.list_models` and the scoped
 `ai.provider_runtime.status`, and if the row now names a different one
 (edited in Settings or from the CLI while the check waited for the
 acknowledgement), the daemon refuses with `ai_provider_changed` instead of
-contacting the new endpoint. Callers that omit `base_url` check whatever the
+contacting the new endpoint. The desktop keeps the endpoint with a check that
+waits (for the acknowledgement, or for a restored row to be listed) and, when
+the row it then reads names another one, sends nothing and says the provider
+changed. Callers that omit `base_url` check whatever the
 row holds. **Test connection** in the provider form needs no such binding,
 since it names the endpoint it tests (see [Connection test](#connection-test)). **Check** asks one provider now:
 `ai.provider_runtime.status` scoped with `provider` for a CLI agent, which
