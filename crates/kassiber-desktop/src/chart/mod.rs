@@ -849,8 +849,18 @@ pub(crate) fn card(
             .layout_size("btc-activity-x")
             .map(|s| s[1])
             .unwrap_or(800.0);
-        // 250 pt of chrome around the plot, with a 60 pt brush; the navigator is lower.
-        (win - 250.0 + 60.0 - brush::H).max(260.0)
+        // The plot takes what the header, legend and toolbar leave. They wrap (a German header
+        // takes a line more at 1100 pt), so measure them; before the first layout, assume
+        // 250 pt of chrome around the plot with a 60 pt brush (the navigator is lower).
+        let measured = ["chart-head-x", "chart-legend-x", "chart-toolbar-x"]
+            .map(|k| cx.layout_size(k).map(|s| s[1]));
+        match measured {
+            [Some(head), Some(legend), Some(tools)] => {
+                let chrome = 2.0 * tk.r(0.75) + 2.0 * tk.r(0.75) + head + legend + tools;
+                (win - chrome - brush_h).max(260.0)
+            }
+            _ => (win - 250.0 + 60.0 - brush::H).max(260.0),
+        }
     } else {
         crate::overview::chart_block_h(app, tk) - toolbar_h - brush_h
     };
@@ -948,7 +958,7 @@ pub(crate) fn card(
                         true,
                     )),
             )
-            .child(toolbar)
+            .child(col().key("chart-toolbar-x").w_full().child(toolbar))
     } else {
         block.child(toolbar)
     };
@@ -1266,13 +1276,19 @@ fn header(app: &App, tk: &Tk, s: &Snapshot, g: Option<&Geo>, view: View, has_dat
             }),
         )
     };
-    row()
+    let head = row()
         .w_full()
         .gap(tk.r(0.5))
         .items_start()
         .justify_between()
         .child(left)
-        .child(right)
+        .child(right);
+    // The expanded plot's height subtracts this row's measured height.
+    if expanded {
+        head.key("chart-head-x")
+    } else {
+        head
+    }
 }
 
 /// A dotted underline (`underline decoration-dotted`): the renderer has no text decorations

@@ -688,10 +688,11 @@ pub fn plot(
 
     // Activity dots.
     let dots: Vec<El> = if c.vis.events {
+        let counts = shown_counts(c, &geo.markers);
         geo.markers
             .iter()
             .enumerate()
-            .map(|(i, m)| dot_el(c, i, m))
+            .map(|(i, m)| dot_el(c, i, m, counts[i]))
             .collect()
     } else {
         vec![]
@@ -973,7 +974,53 @@ fn region_x(c: &Ctx, from: f64) -> f32 {
 }
 
 /// One activity dot: hit area, the dot (or a mixed-flow pie), and a count label when merged.
-fn dot_el(c: &Ctx, i: usize, m: &Pt) -> El {
+/// Which merged dots draw their count above them. Dense ranges put dots closer than their
+/// counts are wide ("1311" for 13 and 11), so the counts thin out left to right: a count closer
+/// than a digit to the last drawn one at about the same height is skipped, and every drawn count
+/// stays whole. A skipped dot keeps its count in its name and hover card.
+fn shown_counts(c: &Ctx, markers: &[Pt]) -> Vec<bool> {
+    let st = c.tk.t2xs(600.0);
+    // About a digit apart: closer, two counts read as one number.
+    let gap = st.size * 0.6;
+    let line = st.line_px();
+    let mut last: Option<(f32, f32)> = None; // (right edge, label top)
+    markers
+        .iter()
+        .map(|m| {
+            let Some(e) = m.ev.as_ref().filter(|e| e.count > 1) else {
+                return false;
+            };
+            let y = c.y_btc(e.marker_bal);
+            if !y.is_finite() {
+                return false;
+            }
+            let x = c.marker_x(m);
+            let half = super::axes::label_w(&e.count.to_string(), st.size) / 2.0;
+            let top = y - dot_radius(c, e) - 4.0 - line;
+            if let Some((right, prev_top)) = last
+                && x - half < right + gap
+                && (top - prev_top).abs() < line
+            {
+                return false;
+            }
+            last = Some((x + half, top));
+            true
+        })
+        .collect()
+}
+
+/// A dot's radius: its area grows with its share of the largest dot's volume.
+fn dot_radius(c: &Ctx, e: &super::data::Ev) -> f32 {
+    let (amin, amax) = if c.view == View::Expanded {
+        (80.0, 620.0)
+    } else {
+        (80.0, 480.0)
+    };
+    let area = amin + (amax - amin) * (e.size / c.geo.max_size.max(1e-12)) as f32;
+    (area / std::f32::consts::PI).sqrt().max(3.0)
+}
+
+fn dot_el(c: &Ctx, i: usize, m: &Pt, show_count: bool) -> El {
     let tk = c.tk;
     let e = m.ev.as_ref().unwrap();
     let x = c.marker_x(m);
@@ -981,13 +1028,7 @@ fn dot_el(c: &Ctx, i: usize, m: &Pt) -> El {
     if !y.is_finite() {
         return el().size(0.0, 0.0);
     }
-    let (amin, amax) = if c.view == View::Expanded {
-        (80.0, 620.0)
-    } else {
-        (80.0, 480.0)
-    };
-    let area = amin + (amax - amin) * (e.size / c.geo.max_size.max(1e-12)) as f32;
-    let r = (area / std::f32::consts::PI).sqrt().max(3.0);
+    let r = dot_radius(c, e);
     let merged = e.count > 1;
     let hit = if merged {
         (r + 2.0).max(8.0)
@@ -1076,7 +1117,7 @@ fn dot_el(c: &Ctx, i: usize, m: &Pt) -> El {
             }
         })
         .child(body);
-    if merged {
+    if merged && show_count {
         // The count's SVG baseline sits at `cy - r - 4`; the web paints a 3 px stroke in the page
         // background under the digits (`paint-order: stroke`). Rune text has no stroke, so one
         // heavier, slightly blurred copy in the background colour stands in for it.
