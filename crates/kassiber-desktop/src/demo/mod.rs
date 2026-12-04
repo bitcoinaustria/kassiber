@@ -44,9 +44,6 @@ pub struct Session {
     pub state_root: PathBuf,
     /// The demo's own preference files, passed to the daemon and to agent commands.
     pub env: Vec<(String, String)>,
-    /// Whether this session's `state_root` is a copy `projects demo` wrote, which leaving
-    /// removes. A display-only session ([`show_as_demo`]) owns nothing and removes nothing.
-    pub owns_copy: bool,
 }
 
 /// What the app goes back to on **Leave demo**.
@@ -70,6 +67,10 @@ pub struct Demo {
     /// demo (a round target above the demo's stack), `Some(None)` once removed there. The
     /// owner's goal lives in the shared overview layout and never shows against demo coins.
     pub goal: Option<Option<u64>>,
+    /// SYNTHETIC (scenes and tests): show the demo's view-only parts, the title bar's sample
+    /// connections, on the open book without opening a demo. Nothing else treats the book as
+    /// the demo: no tag, no Leave or Reset, and Settings writes as usual.
+    pub preview: bool,
 }
 
 impl Demo {
@@ -139,7 +140,6 @@ pub fn parse(stdout: &[u8]) -> Result<Session, String> {
         data_root: PathBuf::from(data_root),
         state_root: PathBuf::from(state_root),
         env,
-        owns_copy: true,
     })
 }
 
@@ -247,26 +247,6 @@ fn identity() -> Identity {
     }
 }
 
-/// What Leave demo goes back to: the book, identity and route open now.
-fn saved_now(app: &App) -> Saved {
-    Saved {
-        root: app.daemon.launch.data_root.clone(),
-        identity: app.onboarding.identity.clone(),
-        route: app.route.0.clone(),
-    }
-}
-
-/// Whether the app may write the machine-wide preference files (offline mode) now. Outside the
-/// demo it may; inside it only through the demo's own files ([`Session::env`]), so a session
-/// without them (a display-only scene or test, [`show_as_demo`]) never changes the launch's.
-pub fn may_write_preferences(app: &App) -> bool {
-    app.demo.active.as_ref().is_none_or(|s| {
-        s.env
-            .iter()
-            .any(|(k, _)| k == "KASSIBER_OFFLINE_PREFERENCE_FILE")
-    })
-}
-
 /// Restarts the daemon on the new copy with the demo's preference files (in the background:
 /// the tag and switcher show "Preparing" until it is ready).
 fn open(app: &mut App, session: Session) {
@@ -276,7 +256,11 @@ fn open(app: &mut App, session: Session) {
     let saved = if reset {
         app.demo.saved.clone()
     } else {
-        Some(saved_now(app))
+        Some(Saved {
+            root: app.daemon.launch.data_root.clone(),
+            identity: app.onboarding.identity.clone(),
+            route: app.route.0.clone(),
+        })
     };
     app.demo.switching = true;
     let (root, env) = (Some(session.data_root.clone()), session.env.clone());
@@ -398,20 +382,6 @@ pub fn leave_then(app: &mut App, then: Then) {
     );
 }
 
-/// Marks the open book as the demo without a copy, for scenes and tests: the session points at
-/// the open book's own root and owns nothing, so leaving it removes nothing ([`ended`]), and
-/// Leave demo goes back to this book, identity and route, as after a real demo.
-pub fn show_as_demo(app: &mut App) {
-    let root = app.daemon.launch.data_root.clone().unwrap_or_default();
-    app.demo.saved = Some(saved_now(app));
-    app.demo.active = Some(Session {
-        data_root: root.clone(),
-        state_root: root,
-        env: Vec::new(),
-        owns_copy: false,
-    });
-}
-
 /// The daemon left the demo's environment (any switch away from it): the tag, the saved
 /// state and the copy go. Nothing of the demo is kept.
 pub fn ended(app: &mut App) {
@@ -421,9 +391,7 @@ pub fn ended(app: &mut App) {
     app.demo.saved = None;
     app.demo.error = None;
     app.demo.goal = None;
-    if session.owns_copy {
-        remove_copy(&session.state_root);
-    }
+    remove_copy(&session.state_root);
 }
 
 /// Removes a demo copy, only when it carries the demo marker (the CLI prunes the rest).
@@ -721,48 +689,7 @@ mod tests {
         app
     }
 
-    /// A display-only demo (scenes, tests) owns nothing: ending it removes nothing, even when
-    /// its root holds a demo marker, and it keeps the open book's identity and route for Leave
-    /// demo, as a real demo does.
-    #[test]
-    fn a_display_only_demo_owns_nothing_and_keeps_the_book() {
-        let marked = copy("display-only");
-        let mut app = crate::app::tests::quiet_app();
-        app.daemon.launch.data_root = Some(marked.state_root.clone());
-        app.onboarding.identity = Some(Identity {
-            name: "Home".into(),
-            ..Identity::default()
-        });
-        app.route = crate::app::Route("/transactions".into());
-        show_as_demo(&mut app);
-        let session = app.demo.active.clone().unwrap();
-        assert!(!session.owns_copy);
-        assert_eq!(session.state_root, marked.state_root);
-        assert_eq!(
-            persisted_identity(&app).map(|i| i.name),
-            Some("Home".into())
-        );
-        assert_eq!(persisted_route(&app), "/transactions");
-        ended(&mut app);
-        assert!(app.demo.active.is_none());
-        assert!(marked.state_root.join("config/demo.json").is_file());
-        let _ = std::fs::remove_dir_all(&marked.state_root);
-    }
-
-    /// Offline mode is written outside the demo and through a real demo's own files, never
-    /// while a display-only session (no files of its own) is open.
-    #[test]
-    fn only_a_demo_with_its_own_files_may_write_preferences() {
-        let mut app = crate::app::tests::quiet_app();
-        assert!(may_write_preferences(&app));
-        show_as_demo(&mut app);
-        assert!(!may_write_preferences(&app));
-        let real = copy("own-files");
-        app.demo.active = Some(real.clone());
-        assert!(may_write_preferences(&app));
-        let _ = std::fs::remove_dir_all(&real.state_root);
-    }
-
+    #[cfg_attr(not(unix), allow(dead_code))] // used by the unix-only stub-daemon tests
     /// A demo copy on disk (with its marker) and its preference files.
     fn copy(name: &str) -> Session {
         let root =
@@ -783,7 +710,6 @@ mod tests {
                 ),
             ],
             state_root: root,
-            owns_copy: true,
         }
     }
 

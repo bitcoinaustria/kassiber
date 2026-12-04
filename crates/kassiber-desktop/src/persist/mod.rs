@@ -592,7 +592,6 @@ mod tests {
             data_root: "/d/data".into(),
             state_root: "/d".into(),
             env: Vec::new(),
-            owns_copy: false,
         });
         follow_book(&mut app, &mut store);
         let _ = capture(&app, &mut store);

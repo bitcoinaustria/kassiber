@@ -426,13 +426,13 @@ fn scene_visual_hover(a: &mut App, call: &str, chart: &str, index: usize) {
     a.assistant.thread.chart_hover = Some((chart.to_owned(), index));
 }
 
-/// The network dropdown as a demo visitor sees it. SYNTHETIC: the open book is marked as the
-/// demo without a copy ([`demo::show_as_demo`]: nothing is created, leaving removes nothing and
-/// goes back to this book), and once the real reads landed offline mode reads as off,
+/// The network dropdown as a demo visitor sees it. SYNTHETIC: `demo.preview` shows the demo's
+/// sample connections on the open book without opening a demo (nothing is created, and nothing
+/// else treats the book as the demo), and once the real reads landed offline mode reads as off,
 /// as in a demo started online (scenes run with `KASSIBER_NO_EGRESS`). Nothing is sent.
 fn scene_network_demo(a: &mut App) {
     a.settle(std::time::Duration::from_secs(20));
-    demo::show_as_demo(a);
+    a.demo.preview = true;
     a.reads.insert(
         "ui.network.offline".into(),
         app::Reply {

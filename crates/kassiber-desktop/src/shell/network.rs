@@ -21,7 +21,7 @@ fn offline(app: &App) -> bool {
 }
 
 fn demo(app: &App) -> bool {
-    app.demo.active.is_some()
+    app.demo.active.is_some() || app.demo.preview
 }
 
 /// The rows the dropdown lists: the book's backends, or in the demo the sample rows.
@@ -336,9 +336,11 @@ fn panel(app: &App, tk: &Tk) -> El {
         !is_offline,
         &t("chrome:network.offlineMode.label"),
     )
-    .disabled(!crate::demo::may_write_preferences(app))
+    // While the daemon switches books (opening or leaving the demo), a write would land in
+    // whichever book's preference files come next: wait for the switch.
+    .disabled(app.switching())
     .on_press(move |s: &mut App| {
-        if !crate::demo::may_write_preferences(s) {
+        if s.switching() {
             return;
         }
         let now_offline = offline(s);
@@ -695,7 +697,7 @@ mod demo_tests {
     #[test]
     fn the_demo_lists_sample_rows_in_a_neutral_state() {
         let mut app = quiet_app();
-        crate::demo::show_as_demo(&mut app);
+        app.demo.preview = true;
         let rows = listed(&app);
         let shape: Vec<(&str, &str, &str)> = rows
             .iter()
@@ -742,7 +744,7 @@ mod demo_tests {
         let mut app = quiet_app();
         // Even a backend list left from the book before the demo is never probed.
         with_backend(&mut app);
-        crate::demo::show_as_demo(&mut app);
+        app.demo.preview = true;
         check_connections(&mut app);
         app.pump();
         assert!(app.sent.is_empty(), "{:?}", app.sent);
@@ -780,9 +782,9 @@ mod demo_tests {
         let kinds: Vec<&str> = app.sent.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(kinds, ["ui.backends.electrum.test"]);
         // Leaving the demo is the same book again: the sample rows go with it.
-        crate::demo::show_as_demo(&mut app);
+        app.demo.preview = true;
         assert_eq!(listed(&app).len(), 3);
-        app.demo.active = None;
+        app.demo.preview = false;
         assert_eq!(listed(&app).len(), 1);
     }
 }
