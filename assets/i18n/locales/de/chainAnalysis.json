@@ -249,6 +249,7 @@
     "proposal": "Vorschlag · optionaler Vergleich",
     "noFile": "Keine Datei ausgewählt.",
     "networkHelp": "Scripts kodieren das Netzwerk nicht. Chain-Zugehörigkeit und ungenutzte Inputs werden nicht geprüft.",
+    "networkUnavailable": "Die PSBT-Prüfung ist in Testnet4-Büchern noch nicht verfügbar: Die Chain-Analyse unterstützt Testnet4 noch nicht.",
     "payjoin": "Payjoin-Vorschlagsprüfung",
     "enablePayjoin": "Explizite BIP78-Bedingungen anwenden",
     "paymentIndex": "Index des ursprünglichen Zahlungsoutputs",

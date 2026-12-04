@@ -27,8 +27,11 @@ fn domain(chain: &Value, network: &Value) -> Result<(String, String), AppError> 
         ));
     }
     crate::descriptors::normalize_network(c, n)
+        .ok()
+        // Chain analysis does not take testnet4 yet (docs/reference/book-networks.md).
+        .filter(|n| n != "testnet4")
         .map(|n| (c.into(), n))
-        .map_err(|_| error("Unsupported attribution network"))
+        .ok_or_else(|| error("Unsupported attribution network"))
 }
 
 pub fn canonical_subject(
@@ -116,7 +119,6 @@ pub fn canonical_subject(
                 "main" => bitcoin::Network::Bitcoin,
                 "regtest" => bitcoin::Network::Regtest,
                 "signet" => bitcoin::Network::Signet,
-                "testnet4" => bitcoin::Network::Testnet4,
                 _ => bitcoin::Network::Testnet,
             };
             address
