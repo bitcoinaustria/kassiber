@@ -244,7 +244,7 @@ fn freshness(app: &App, tk: &Tk, narrow: bool) -> El {
     };
     let mut r = row()
         .key("sh-freshness")
-        .min_w(0.0)
+        .shrink()
         .px(tk.r(0.5))
         .gap(tk.r(0.375))
         .center_y()
@@ -430,7 +430,7 @@ fn refresh_status(app: &App, tk: &Tk) -> El {
             text(d.clone())
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg)
-                .wrap(),
+                .wrap_anywhere(),
         );
     }
     row()
@@ -755,10 +755,11 @@ pub fn view(app: &App, tk: &Tk, folded: bool, narrow: bool, layer: &mut Vec<El>)
                 .on_press(|s: &mut App| s.go_forward()),
         );
 
+    // The breadcrumbs and the right cluster both take their content's width and share any
+    // shortfall (a spacer takes the rest): a long book name or status is cut, not the buttons.
     let crumbs = row()
         .key("sh-crumbs")
-        .grow(1.0)
-        .min_w(0.0)
+        .shrink()
         .pl(tk.r(1.25))
         .gap(tk.r(0.75))
         .center_y()
@@ -778,16 +779,19 @@ pub fn view(app: &App, tk: &Tk, folded: bool, narrow: bool, layer: &mut Vec<El>)
                 ),
         )
         .child(
+            // The page's own short name stays whole: the book name and the status beside the
+            // buttons give way first.
             text(page_title(app.route.path()))
                 .font(tk.tsm(500.0))
                 .color(tk.sidebar_fg)
                 .role("heading")
-                .level(1)
-                .truncate(),
+                .level(1),
         );
 
+    // The status words give way (cut) before the breadcrumbs do; the buttons keep their size.
     let mut right = row()
         .key("sh-right")
+        .shrink()
         .gap(tk.r(0.125))
         .pl(tk.r(0.5))
         .pr(tk.r(0.5))
@@ -840,6 +844,7 @@ pub fn view(app: &App, tk: &Tk, folded: bool, narrow: bool, layer: &mut Vec<El>)
         .window_drag()
         .child(leading)
         .child(crumbs)
+        .child(el().grow(1.0))
         .child(right)
         .child(el().size(0.0, 0.0))
 }
