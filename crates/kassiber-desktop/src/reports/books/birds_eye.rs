@@ -750,7 +750,10 @@ fn refresh_panel(tk: &Tk, s: &State, win: f32) -> El {
         let rest = match &p.line {
             Some(l) => format!(" · {l}"),
             None => {
-                let phase = p.phase.as_deref().map(phase_label).unwrap_or("In progress");
+                let phase = p.phase.as_deref().map_or_else(
+                    || t("chrome:syncProgress.inProgress"),
+                    crate::shell::maint::phase_label,
+                );
                 format!(
                     " · {phase}{}",
                     p.source
@@ -837,23 +840,6 @@ fn refresh_panel(tk: &Tk, s: &State, win: f32) -> El {
         .live_region(rune::LiveRegion::Polite)
         .child(head)
         .child(body.px(tk.card_pad()))
-}
-
-/// `PHASE_LABELS` (lib/syncProgress.ts), hard-coded English in the web too.
-fn phase_label(phase: &str) -> &str {
-    match phase {
-        "discovery" => "Discovering wallet history",
-        "backend_fetch" => "Fetching source history",
-        "decode_enrich" => "Decoding and enriching transactions",
-        "import" | "importing" => "Importing transactions",
-        "rate_coverage" => "Checking market-rate coverage",
-        "auto_pair" => "Pairing swaps and transfers",
-        "journal_refresh" => "Refreshing journals",
-        "rate_limited" => "Waiting out rate limit",
-        "done" => "Refresh complete",
-        "error" => "Refresh needs attention",
-        other => other,
-    }
 }
 
 /// One book: name, its sources and transactions, what needs attention (only then), BTC and fiat
