@@ -575,3 +575,174 @@ fn raw_transactions_supply_unlocking_data_the_graph_left_out() {
     assert_eq!(a["public_key"], hex(&pk));
     assert_eq!(a["outputs"][0]["spent_by"], spend_id);
 }
+
+fn utxo(
+    conn: &Connection,
+    n: u8,
+    network: &str,
+    txid: &str,
+    sats: i64,
+    script: &str,
+    address: &str,
+) {
+    conn.execute(
+        "INSERT INTO wallet_utxos(id,workspace_id,profile_id,wallet_id,chain,network,asset,amount,txid,vout,outpoint,confirmation_status,script_pubkey,address,anon_history_json,first_seen_at,last_seen_at,raw_json)
+         VALUES(?,'w','p','hot','bitcoin',?,'BTC',?,?,0,?,'confirmed',NULLIF(?,''),NULLIF(?,''),'[]','2025','2025','{}')",
+        kassiber_store::rusqlite::params![
+            format!("u{n}"),
+            network,
+            sats * 1000,
+            txid,
+            format!("{txid}:0"),
+            script,
+            address
+        ],
+    )
+    .unwrap();
+}
+
+fn reveal(seed: u8) -> Vec<String> {
+    vec!["00".into(), hex(&key(seed))]
+}
+
+#[test]
+fn a_confirmed_spender_replaces_an_unconfirmed_one() {
+    let conn = book();
+    let s = p2wpkh(&key(20));
+    tx(&conn, "hot", 1, &[], &[(&s, 1_000)], &[&s]);
+    // An unconfirmed spend the compatibility observer kept, then the
+    // confirmed replacement of the same input.
+    let spend = |n: u8, confirmations: i64| {
+        json!({"txid": id(n), "confirmations": confirmations,
+               "vin": [{"txid": id(1), "vout": 0, "witness": reveal(20)}],
+               "vout": [{"scriptpubkey": FOREIGN, "value": 900}],
+               "observer_owned_scripts": []})
+        .to_string()
+    };
+    insert(&conn, "hot", 2, &spend(2, 0));
+    insert(&conn, "hot", 3, &spend(3, 2));
+    let report = run(&conn, None);
+    let a = find(&report, &s);
+    assert_eq!(a["outputs"][0]["spent_by"], id(3));
+    assert_eq!(a["spend_count"], 1);
+}
+
+#[test]
+fn outpoints_stay_apart_per_network() {
+    let conn = book();
+    conn.execute_batch(
+        "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('reg','w','p','Reg','descriptor','{\"network\":\"regtest\"}','2025');",
+    )
+    .unwrap();
+    let s = p2wpkh(&key(21));
+    // The same txid on two networks; only the regtest output is spent.
+    tx(&conn, "hot", 1, &[], &[(&s, 1_000)], &[&s]);
+    let raw = |n: u8, vin: Value, owned: &[&str]| {
+        json!({"txid": id(n), "vin": vin, "vout": [{"scriptpubkey": &s, "value": 1_000}],
+               "observer_owned_scripts": owned})
+        .to_string()
+    };
+    conn.execute(
+        "INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,raw_json,created_at)
+         VALUES('r1','w','p','reg','fr1','2025-01-01T00:00:00Z','inbound','BTC',0,?,'2025')",
+        [raw(1, json!([]), &[&s])],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,raw_json,created_at)
+         VALUES('r2','w','p','reg','fr2','2025-01-02T00:00:00Z','outbound','BTC',0,?,'2025')",
+        [raw(2, json!([{"txid": id(1), "vout": 0, "witness": reveal(21)}]), &[])],
+    )
+    .unwrap();
+    let report = run(&conn, None);
+    let on = |network: &str| {
+        report["addresses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| {
+                a["network"] == network && a["outputs"][0]["outpoint"] == format!("{}:0", id(1))
+            })
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(on("main")["outputs"][0]["spent"], false);
+    assert_eq!(on("main")["status"], "clean");
+    assert_eq!(on("regtest")["outputs"][0]["spent"], true);
+}
+
+#[test]
+fn an_address_only_inventory_coin_is_assessed_from_its_address() {
+    let conn = book();
+    let s = p2wpkh(&key(22));
+    let address = address_of(&hex_bytes(&s).unwrap(), "main").unwrap();
+    // A file import names the address only; a second row has neither.
+    utxo(&conn, 1, "main", &id(1), 2_000, "", &address);
+    utxo(&conn, 2, "main", &id(2), 3_000, "", "not-an-address");
+    let report = run(&conn, None);
+    let a = find(&report, &s);
+    assert_eq!(a["address"], address);
+    assert_eq!(a["funded_msat"], "2000000");
+    assert_eq!(report["coverage"]["inventory_unreadable"], 1);
+    assert_eq!(report["coverage"]["complete"], false);
+}
+
+#[test]
+fn the_script_decides_the_address_and_mainnet_spellings_agree() {
+    let conn = book();
+    let s = p2wpkh(&key(23));
+    let other = address_of(&hex_bytes(&p2wpkh(&key(24))).unwrap(), "main").unwrap();
+    // Stored address text that does not match the script, on `mainnet`.
+    utxo(&conn, 1, "mainnet", &id(1), 2_000, &s, &other);
+    let report = run(&conn, None);
+    let a = find(&report, &s);
+    assert_eq!(a["network"], "main");
+    assert_eq!(
+        a["address"],
+        address_of(&hex_bytes(&s).unwrap(), "main").unwrap()
+    );
+}
+
+#[test]
+fn a_spend_found_by_its_prevout_script_reveals_the_key() {
+    let conn = book();
+    let s = p2wpkh(&key(25));
+    // The funding of the spent output was never stored; the input carries
+    // its prevout script. A later receive to the same address is funded.
+    let spend = json!({"txid": id(2),
+        "vin": [{"txid": id(0x80), "vout": 0, "witness": reveal(25),
+                 "prevout": {"scriptpubkey": &s, "value": 500}}],
+        "vout": [{"scriptpubkey": FOREIGN, "value": 400}],
+        "observer_owned_scripts": []});
+    insert(&conn, "hot", 2, &spend.to_string());
+    tx(&conn, "hot", 3, &[], &[(&s, 1_000)], &[&s]);
+    let report = run(&conn, None);
+    let a = find(&report, &s);
+    assert_eq!(a["status"], "in_danger");
+    assert_eq!(a["exposure"], "spent");
+    assert_eq!(a["public_key"], hex(&key(25)));
+    assert_eq!(a["spend_count"], 1);
+}
+
+#[test]
+fn a_revealed_key_leads_a_larger_taproot_balance_and_zero_is_not_funded() {
+    let conn = book();
+    let s = p2wpkh(&key(26));
+    let t = p2tr(27);
+    let empty = p2tr(28);
+    tx(&conn, "hot", 1, &[], &[(&s, 1_000), (&s, 500)], &[&s]);
+    tx(
+        &conn,
+        "hot",
+        2,
+        &[(id(1), 0, reveal(26))],
+        &[(&t, 9_000_000), (&empty, 0)],
+        &[&t, &empty],
+    );
+    let report = run(&conn, None);
+    assert_eq!(report["addresses"][0]["script_pubkey"], s);
+    assert_eq!(report["addresses"][1]["script_pubkey"], t);
+    let zero = find(&report, &empty);
+    assert_eq!(zero["funded_output_count"], 0);
+    assert_ne!(zero["status"], "in_danger");
+}

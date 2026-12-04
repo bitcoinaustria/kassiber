@@ -84,11 +84,18 @@ The report reads, inside one read-only savepoint:
   (file imports such as Wasabi), and outpoints the inventory saw spent or
   still unspent.
 
-Receives are grouped by network and locking script, so one address watched by
-two wallets counts once and names both. An outpoint the inventory reports as
-no longer unspent counts as spent even without a stored spending input; it is
-then exposed without a key to show. Removed or conflicted transactions are
-skipped. `--wallet` restricts the receives to that wallet; spends are still
+Outpoints are kept apart per network (`main` and `mainnet` are one network),
+and receives are grouped by network and locking script, so one address watched
+by two wallets counts once and names both. The script decides the address
+shown; stored address text only fills in a script without an address form,
+and an inventory row with an address but no script is read by that address. An
+outpoint the inventory reports as no longer unspent counts as spent even
+without a stored spending input; it is then exposed without a key to show. An
+input whose `prevout` names one of the book's scripts counts as a spend from
+that address even when the funding output is not stored. Removed or conflicted
+transactions are skipped; when two stored transactions spend the same output,
+a confirmed one wins over an unconfirmed (replaced) one. A zero-value output
+counts as received but never as funded. `--wallet` restricts the receives to that wallet; spends are still
 read book-wide.
 
 The report covers only what sync has found: addresses beyond the gap limit or
@@ -102,8 +109,9 @@ wallet does not watch.
 `coverage` counts the examined transactions and what could not be assessed:
 rows without a transaction graph (CSV imports, custodial records), graphs
 without the sync's owned-script list, removed transactions, other chains
-(Liquid is not assessed), and unreadable rows. `complete` is false when any
-Bitcoin row lacked a graph or ownership, so a `clean` summary over incomplete
+(Liquid is not assessed), unreadable rows, and inventory outputs with neither a
+script nor an address that yields one (`inventory_unreadable`). `complete` is
+false when any Bitcoin row lacked a graph or ownership or any of these was unreadable, so a `clean` summary over incomplete
 coverage is not a guarantee. Amounts are integer msat strings; an output
 without a known amount leaves the totals `null`.
 
