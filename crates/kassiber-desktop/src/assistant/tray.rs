@@ -46,7 +46,7 @@ pub struct Shared {
 pub fn build(app: &App) -> Shared {
     if let Some(p) = &app.assistant.parked {
         let page = p.context.clone().unwrap_or_else(|| screen::current(app));
-        return compose(page, None, None, None, true);
+        return compose(page, None, None, None, !p.page_off);
     }
     let item = match app.assistant.focus.clone() {
         Some(f) => Some((Part::Pinned, f)),
@@ -66,7 +66,10 @@ pub fn build(app: &App) -> Shared {
 pub fn page_chip(app: &App) -> Option<(&'static str, bool)> {
     if let Some(p) = &app.assistant.parked {
         let route = p.context.as_ref().and_then(|c| c["route"].as_str());
-        return Some((crate::shell::page_title(route.unwrap_or("/overview")), true));
+        return Some((
+            crate::shell::page_title(route.unwrap_or("/overview")),
+            !p.page_off,
+        ));
     }
     let page = screen::current(app);
     let route = page["route"].as_str().unwrap_or("/overview");
@@ -74,10 +77,11 @@ pub fn page_chip(app: &App) -> Option<(&'static str, bool)> {
 }
 
 /// The page card's remove or restore press: leave the page out of the next question, or share it
-/// again. Removing a waiting request's page lets it go: the draft stays and shares no page.
+/// again. A waiting request keeps the page it was asked on through both: removed, the draft
+/// shares no page; restored, it shares that page again, not the one open now.
 pub fn toggle_page(app: &mut App) {
-    if app.assistant.parked.take().is_some() {
-        app.assistant.page_off = true;
+    if let Some(p) = app.assistant.parked.as_mut() {
+        p.page_off = !p.page_off;
         return;
     }
     app.assistant.page_off = !app.assistant.page_off;
@@ -485,6 +489,7 @@ mod tests {
         let handoff = super::super::chat::Parked {
             context: Some(screen::context_for("/journals", "")),
             book: super::super::chat::book_now(&app).expect("book"),
+            page_off: false,
         };
         assert!(super::super::chat::send_prompt(
             &mut app,
@@ -499,10 +504,43 @@ mod tests {
         app.assistant.selection = Some(("stub".into(), "stub-model".into()));
         app.assistant.streaming = true;
         toggle_page(&mut app);
-        assert!(app.assistant.parked.is_none());
-        assert_eq!(page_chip(&app).map(|(_, on)| on), Some(false));
+        assert_eq!(
+            page_chip(&app),
+            Some((crate::shell::page_title("/journals"), false))
+        );
         assert!(super::super::chat::send_prompt(&mut app, "Why?", None));
         assert_eq!(app.assistant.queued[0].context, Value::Null);
+    }
+
+    /// Removing a waiting request's page card and restoring it shares the page it was asked
+    /// on, not the page open now.
+    #[test]
+    fn a_waiting_request_s_page_comes_back_as_it_was_captured() {
+        let mut app = crate::app::tests::quiet_app();
+        open_book(&mut app, "p");
+        app.prefs.ai_features = true;
+        app.route = crate::app::Route("/reports".into());
+        let handoff = super::super::chat::Parked {
+            context: Some(screen::context_for("/journals", "")),
+            book: super::super::chat::book_now(&app).expect("book"),
+            page_off: false,
+        };
+        assert!(super::super::chat::send_prompt(
+            &mut app,
+            "Why?",
+            Some(handoff)
+        ));
+        toggle_page(&mut app);
+        toggle_page(&mut app);
+        assert_eq!(
+            page_chip(&app),
+            Some((crate::shell::page_title("/journals"), true))
+        );
+        assert_eq!(build(&app).screen["route"], "/journals");
+        app.assistant.selection = Some(("stub".into(), "stub-model".into()));
+        app.assistant.streaming = true;
+        assert!(super::super::chat::send_prompt(&mut app, "Why?", None));
+        assert_eq!(app.assistant.queued[0].context["route"], "/journals");
     }
 
     /// An unconfirmed transaction's card is worded in the language it is drawn in.

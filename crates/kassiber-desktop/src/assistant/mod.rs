@@ -1162,6 +1162,7 @@ pub fn capture(app: &App) -> Option<chat::Parked> {
     Some(chat::Parked {
         context: screen::current_page(app),
         book: chat::book_now(app)?,
+        page_off: false,
     })
 }
 

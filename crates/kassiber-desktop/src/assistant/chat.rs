@@ -82,6 +82,9 @@ pub struct Queued {
 pub struct Parked {
     pub context: Option<Value>,
     pub book: Book,
+    /// The user removed its page card: the draft waits without the page, which a restore
+    /// shares again (the page it was asked on, not the one open now).
+    pub page_off: bool,
 }
 
 /// What a submitted question was asked under (`asked`).
@@ -310,6 +313,7 @@ pub fn send_prompt(app: &mut App, prompt: &str, explicit: Option<Parked>) -> boo
         app.assistant.parked = page.map(|context| Parked {
             context: Some(context),
             book: h.book,
+            page_off: false,
         });
         return true;
     }
@@ -322,7 +326,12 @@ pub fn send_prompt(app: &mut App, prompt: &str, explicit: Option<Parked>) -> boo
             notice_book_switched(app, false, true);
             return false;
         }
-        handoff = Some(parked);
+        if parked.page_off {
+            // Its page card was removed: an ordinary question that shares no page.
+            app.assistant.page_off = true;
+        } else {
+            handoff = Some(parked);
+        }
     }
     let book = match &handoff {
         Some(h) => h.book.clone(),
