@@ -161,7 +161,7 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
         tk.fg,
         hide && !ext_differs,
     )
-    .truncate();
+    .truncate_middle();
     let copy_ext =
         (!ext_differs).then(|| copy_button(app, tk, "txd-copy-ext", &ext_label, ext_value.clone()));
     let note: El = if o.draft.note.trim().is_empty() {
@@ -169,7 +169,7 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
     } else {
         super::widgets::sens(tk, o.draft.note.clone(), tk.tsm(500.0), tk.fg, hide)
             .max_lines(2)
-            .wrap()
+            .wrap_anywhere()
     };
     let cells = vec![
         super::widgets::fact_with(
@@ -188,7 +188,9 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
             super::widgets::sens(tk, price, tk.tsm(500.0), tk.fg, hide),
         ),
         fact(tk, &t("transactions:sourceRecord.source"), None, false, {
-            let e = super::widgets::sens(tk, source.clone(), tk.tsm(500.0), tk.fg, hide).truncate();
+            // "Wallet · kind": both ends tell sources apart.
+            let e = super::widgets::sens(tk, source.clone(), tk.tsm(500.0), tk.fg, hide)
+                .truncate_middle();
             if hide {
                 e
             } else {
@@ -1283,7 +1285,7 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                                 text(body_text)
                                     .font(tk.txs(400.0))
                                     .color(tk.muted_fg)
-                                    .wrap(),
+                                    .wrap_anywhere(),
                             ),
                     )
                     .child(buttons),

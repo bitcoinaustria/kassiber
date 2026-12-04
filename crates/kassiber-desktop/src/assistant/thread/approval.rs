@@ -16,7 +16,7 @@ use crate::assistant::model::{Consent, ToolCall, ToolStatus};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::ui::ic;
+use crate::ui::{Cut, ic, oneline};
 
 const PLAN_BOUND: [&str; 3] = [
     "ui.wallets.import_attachment.apply",
@@ -143,13 +143,19 @@ fn fact(tk: &Tk, label: &str, value: El) -> El {
             text(label.to_owned())
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg)
-                .grow(1.0),
+                .wrap()
+                .grow(1.0)
+                .shrink(),
         )
         .child(value)
 }
 
+/// A fact's value on one line: a long wallet name cuts at its end, an id or file name in its
+/// middle, and shows whole on hover.
 fn value_text(tk: &Tk, s: impl Into<String>) -> El {
-    text(s.into())
+    let s = s.into();
+    let cut = Cut::of(&s);
+    oneline::revealed(s, cut)
         .font(tk.tsm(500.0).features("'tnum' 1"))
         .color(tk.fg)
 }
@@ -1124,7 +1130,7 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
                     )
                     .font(tk.tsm(500.0).lh(tk.r(0.875) * 1.625))
                     .color(tk.fg)
-                    .wrap(),
+                    .wrap_anywhere(),
                 )
                 .children(match &native {
                     Some(_) => Some(
@@ -1149,7 +1155,12 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
         .pb(tk.r(0.25))
         .gap(tk.r(0.375));
     if let Some(reason) = reason {
-        body = body.child(text(reason).font(tk.txs(400.0)).color(tk.muted_fg).wrap());
+        body = body.child(
+            text(reason)
+                .font(tk.txs(400.0))
+                .color(tk.muted_fg)
+                .wrap_anywhere(),
+        );
     }
     let has_body = kind != "tool";
     if has_body {

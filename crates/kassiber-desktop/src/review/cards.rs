@@ -1054,7 +1054,7 @@ fn transaction_list(
             })
             .child(
                 sensitive(model::row_meta(it), tk.tsm(400.0), tk.muted_fg, hidden)
-                    .truncate()
+                    .truncate_middle()
                     .min_w(0.0)
                     .grow(1.0),
             )
@@ -1308,7 +1308,8 @@ fn list_footer(
     Some(r)
 }
 
-/// One side of a pair (`PairLegLine`).
+/// One side of a pair (`PairLegLine`). The amount drops under the wallet when the line is too
+/// narrow for both, instead of squeezing the wallet to a word per line.
 fn leg_line(tk: &Tk, label: String, leg: &Value, hidden: bool) -> El {
     let bitcoin = ["BTC", "LBTC"].contains(&s(leg, "asset").to_uppercase().as_str());
     let amount = if bitcoin {
@@ -1324,29 +1325,40 @@ fn leg_line(tk: &Tk, label: String, leg: &Value, hidden: bool) -> El {
             text(label)
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg)
+                .truncate()
                 .w(tk.r(5.5)),
         )
         .child(
-            sensitive(
-                format!(
-                    "{} · {}",
-                    crate::format::short_date(leg["occurred_at"].as_str()),
-                    s(leg, "wallet")
-                ),
-                tk.tsm(400.0),
-                tk.fg,
-                hidden,
-            )
-            .wrap()
-            .min_w(0.0)
-            .grow(1.0),
+            row()
+                .w(0.0)
+                .min_w(0.0)
+                .grow(1.0)
+                .gaps(tk.r(0.125), tk.r(0.75))
+                .items_end()
+                .justify_between()
+                .flex_wrap()
+                .child(
+                    sensitive(
+                        format!(
+                            "{} · {}",
+                            crate::format::short_date(leg["occurred_at"].as_str()),
+                            s(leg, "wallet")
+                        ),
+                        tk.tsm(400.0),
+                        tk.fg,
+                        hidden,
+                    )
+                    .wrap()
+                    .shrink()
+                    .min_w(0.0),
+                )
+                .child(sensitive(
+                    amount,
+                    tk.tsm(400.0).features("'tnum' 1"),
+                    tk.fg,
+                    hidden,
+                )),
         )
-        .child(sensitive(
-            amount,
-            tk.tsm(400.0).features("'tnum' 1"),
-            tk.fg,
-            hidden,
-        ))
 }
 
 /// `QuarantinePairList`: each pair in its own box, picked one by one.
@@ -1437,6 +1449,7 @@ fn pair_list(
             line = line.child(row().pl(tk.r(0.75)).center_y().child(cb));
         }
         let mut legs = col()
+            .w(0.0)
             .min_w(0.0)
             .grow(1.0)
             .gap(tk.r(0.25))
@@ -1459,6 +1472,7 @@ fn pair_list(
         line = line.child(
             row()
                 .key(format!("{key_id}-pair-{}", it.id))
+                .w(0.0)
                 .min_w(0.0)
                 .grow(1.0)
                 .padding(tk.r(0.75))
@@ -1714,7 +1728,7 @@ fn queue(app: &App, tk: &Tk, att: &Snap) -> El {
                         })
                         .child(
                             sensitive(model::row_meta(it), tk.txs(400.0), tk.muted_fg, hidden)
-                                .truncate()
+                                .truncate_middle()
                                 .min_w(0.0)
                                 .grow(1.0),
                         )

@@ -573,7 +573,13 @@ fn inline_el(tk: &Tk, src: &str, style: TextStyle, ink: Color) -> El {
                 .underline(tk.primary),
         );
     }
-    let mut el = rich(p.text, spans).font(style).color(ink).selectable(true);
+    // A long id or hash with no break in it (a txid in backticks) breaks where it must rather
+    // than running out of the message.
+    let mut el = rich(p.text, spans)
+        .font(style)
+        .color(ink)
+        .wrap_anywhere()
+        .selectable(true);
     for (s, e, url) in p.links {
         el = el.link(Link::new(s..e, url.clone()).help(url));
     }

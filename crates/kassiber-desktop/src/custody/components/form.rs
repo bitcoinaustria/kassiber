@@ -621,7 +621,7 @@ fn select_menu(
 ) {
     let mut p = crate::ui::popup::Popup::listbox(anchor, super::close_popup);
     let list = col()
-        .min_w(tk.r(8.0))
+        .min_w(tk.r(12.0))
         .padding(tk.r(0.25))
         .items_stretch()
         .label(anchor.to_owned());
@@ -656,6 +656,7 @@ fn select_menu(
             text(label.clone())
                 .font(tk.tsm(400.0))
                 .color(tk.fg)
+                .truncate()
                 .grow(1.0),
         );
         opt = opt.child(row().size(tk.r(1.0), tk.r(1.0)).center().child(if checked {

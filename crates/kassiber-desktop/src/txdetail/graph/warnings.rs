@@ -107,7 +107,7 @@ pub fn warnings(c: &Ctx, p: Option<&Payload>) -> Option<El> {
                     text(code_text(&w.code, &w.message))
                         .font(tk.tsm(400.0))
                         .color(tk.fg)
-                        .wrap()
+                        .wrap_anywhere()
                         .grow(1.0)
                         .min_w(0.0),
                 ),
