@@ -48,7 +48,7 @@ if "$stage/kassiber-ui.exe" --tree NUL >/dev/null 2>&1; then echo "kassiber-ui.e
 icons="$(cygpath -w "$crate/packaging/icons")"; wstage="$(cygpath -w "$stage")"
 candle -nologo -arch x64 -dVersion="$msi_version" -dStage="$wstage" -dIconsDir="$icons" \
   -out "$stage/" "$(cygpath -w "$here/kassiber.wxs")" "$(cygpath -w "$here/cli-path.wxs")"
-light -nologo -out "$(cygpath -w "$output/kassiber-windows-x64.msi")" "$stage/kassiber.wixobj" "$stage/cli-path.wixobj"
+light -nologo -spdb -out "$(cygpath -w "$output/kassiber-windows-x64.msi")" "$stage/kassiber.wixobj" "$stage/cli-path.wixobj"
 makensis -V2 -DVERSION="$version" -DSTAGE="$wstage" -DICONS="$icons" \
   -DOUTFILE="$(cygpath -w "$output/kassiber-windows-x64.exe")" "$(cygpath -w "$here/kassiber.nsi")"
 echo "built $output/kassiber-windows-x64.msi and .exe"
