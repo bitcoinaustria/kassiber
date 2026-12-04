@@ -2163,7 +2163,10 @@ See [tax countries](docs/reference/tax-countries.md) and
   hash; and a bare `tpub`/`upub`/`vpub` pasted without
   an explicit network is labelled `test` (testnet3) by `ui.wallets.create` and
   script-type detection, so in a testnet4 (or signet/regtest) book the desktop
-  should pass the book's bound network instead of leaving it to the key prefix.
+  should pass the book's bound network instead of leaving it to the key prefix;
+  Esplora and compatibility-Electrum sync trust the backend's saved network
+  (as for signet and testnet3 before testnet4): verifying the endpoint's
+  genesis block there adds a request to every such sync and its recordings.
 - [x] Import bank statements (CAMT.053, bank CSV) as source-of-funds evidence:
   exact amounts, masked IBANs, deduped re-imports, rollback, exact unique
   purchase suggestions, accept into a reviewed `fiat_purchase` source, report

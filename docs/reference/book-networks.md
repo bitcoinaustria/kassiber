@@ -35,21 +35,32 @@ wallets and backends keep that meaning. `testnet4` is a separate environment
 (`networks plan|bind --environment testnet4`): it has its own genesis block,
 so a testnet4 Electrum server cannot sync a testnet3 wallet, and a binding,
 wallet, backend or observation of one is refused in a book of the other
-(`book_network_mismatch`). Liquid has no testnet4 counterpart.
+(`book_network_mismatch`). Liquid has no testnet4 counterpart: a Liquid row or
+wallet claiming testnet4 is contradictory evidence.
 
 Both testnets, and signet, share the same address and key prefixes (`tb1`,
 `m`/`n`, `2`, `tpub`). Kassiber never infers which testnet a prefix belongs
 to: an address named by an import is valid in each test network and only the
-book's binding decides, and BTCPay, which labels every `tb1` server `test`,
-routes into a testnet3 book only, never a testnet4 one. Local Bitcoin Core
-detection offers `test` from the `[test]` section, port 18332 and
-`testnet3/.cookie`, and `testnet4` from `[testnet4]`, port 48332 and
-`testnet4/.cookie`. The desktop offers `mempool.space:40002` as the testnet4
+book's binding decides. BTCPay labels every `tb1` server `test` and exposes
+nothing that tells the three apart, so it imports no balance from such a
+store (a wallet source or payment ledger is refused with
+`btcpay_network_ambiguous`; invoices as provenance and mapping onto a tracked
+wallet stay available). Local Bitcoin Core detection offers `test` from the
+`[test]` section, port 18332 and `testnet3/.cookie`, and `testnet4` from
+`[testnet4]`, port 48332 and `testnet4/.cookie`, and lists a candidate only
+when its node reports that same chain. A Core sync refuses a node whose
+`getblockchaininfo` chain is not the wallet's network
+(`backend_network_mismatch`) before it imports anything, reading the call the
+import already made. Native Electrum sync checks the server's genesis block.
+Esplora and the compatibility Electrum route still trust the backend's saved
+network, as they always did for signet and testnet3. The desktop offers `mempool.space:40002` as the testnet4
 public Electrum server and `mempool.space/testnet4` for explorer links.
 
 Chain-analysis reads and acquisition (`chain-analysis … --network`, the
-assistant's graph tools) do not take `testnet4` yet; they refuse it like any
-other unsupported network.
+assistant's graph tools, attribution manifests) do not take `testnet4` yet;
+they refuse it like any other unsupported network. The desktop's PSBT
+inspection keeps a testnet4 book's binding and says it is unavailable rather
+than analyzing under mainnet.
 
 The first testnet4 binding of a project rebuilds its bindings table with an
 environment list that allows `testnet4`, copying the existing bindings
