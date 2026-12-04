@@ -196,6 +196,7 @@ pub fn fetch(gate: &Gate, consent: &CertificateConsent, config: &Value) -> Resul
         }
     }
     if let Some(reason) = presented.pin_refusal() {
+        let time = |t: Option<i64>| t.and_then(time::epoch).map_or(Value::Null, Value::from);
         let (message, hint) = match reason {
             PinRefusal::Expired => (
                 "This server's certificate has expired",
@@ -218,7 +219,10 @@ pub fn fetch(gate: &Gate, consent: &CertificateConsent, config: &Value) -> Resul
                     PinRefusal::Unsupported => "unsupported",
                 },
                 "host": presented.host(),
-                "names": presented.summary().map(|s| s.names).unwrap_or_default(),
+                "names": presented.summary().map(|s| s.names.clone()).unwrap_or_default(),
+                // When it ran out (or starts): the desktop shows the date.
+                "not_before": time(presented.summary().map(|s| s.not_before)),
+                "not_after": time(presented.summary().map(|s| s.not_after)),
             }))),
         );
     }
