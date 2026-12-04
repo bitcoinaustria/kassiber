@@ -2697,6 +2697,16 @@ on the CLI, daemon and desktop.
 
 ## Privacy and security follow-ups
 
+- [ ] Key exposure ([key exposure](docs/reference/key-exposure.md)) follow-ups:
+  give the assistant and MCP a redacted `ui_reports_key_exposure` tool (status
+  counts, script types, amounts and wallet labels; no addresses, outpoints or
+  keys), which needs a reviewed re-record of the sessions that pin the tool
+  list; and an opt-in check of the other script types of a wallet's keys
+  (Keyhole's cross-format scan), which needs consented lookups for addresses
+  the wallet does not watch. The desktop page asks the assistant under
+  Privacy Mirror's screen route until `/key-exposure` joins `SCREEN_ROUTES`
+  (`crates/ai/src/chat/args.rs`, the catalog's route enum), in the same re-record.
+
 - [ ] Backend certificate trust ([self-signed certificates](docs/reference/backends.md#self-signed-certificates))
   follow-ups: let the notification for an untrusted or
   changed certificate open the trust dialog directly (its source condition

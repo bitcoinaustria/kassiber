@@ -762,6 +762,34 @@ is local-only, read-only, advisory-only, shows degraded states instead of
 standing reassurance badges, and uses the normal desktop daemon allowlist; it
 does not sync, sign, broadcast, select coins, or mutate accounting data.
 
+Key exposure (Extras, `/key-exposure`) reads `ui.reports.key_exposure` and
+shows the book's own Bitcoin addresses flagged for address reuse and for public
+keys already on chain, after Keyhole (see [key exposure](key-exposure.md)). Its
+wording presents it as optional Q-day preparation for the extra careful, not an
+urgent problem: a public key alone cannot spend coins today. Nothing on it is styled as an alarm (no red). Its header follows the
+other report pages: the title with an "Optional · Q-day prep" tag, the answer in
+one line by the report's state (a key revealed by a spend leads, then keys
+public by script type; never reassuring while coverage is incomplete), and
+coverage gaps as tags. Three cards with Overview-style captions follow. "Coins
+by key exposure" shows per funded kind (revealed by a spend, public by script
+type, reused with the key still hidden, not exposed; the report's summary
+totals) its amount, count and what to do, as entries that filter the list, over
+one bar; then a "Count Taproot keys as exposed" switch, like Keyhole's (on by
+default, kept for the session across pages and books; off re-reads with
+`taproot_hidden`). "Addresses by wallet" draws one square per funded address,
+most exposed kind and then largest amount first, at most 120 per wallet before
+a "+N more" toggle. Pressing a square opens and
+scrolls to its row, clearing a filter that hides it. The address list shows
+funded addresses, most exposed first, 100 rows at a time, each as its colour,
+address, kind and counts; "Show N empty addresses" adds the rest. A row opens to its outputs, unspent first with a copy
+button for the outpoint (what a wallet's coin control selects), its full
+address, and its public key folded away. A folded "What this is about" explains
+Q-day, when each script type shows its key, and that the check is local. Amounts blur while amounts are
+hidden, and the squares' labels then omit them. The read is local and read-only like Privacy Mirror's (refetched on
+mount and each book refresh cycle, retried before an error shows); nothing of
+it reaches the assistant, which sees the page as Privacy Mirror's privacy
+context.
+
 Settings -> AI providers displays each provider's API-key presence plus storage
 location/state. Saving provider metadata does not include the raw key in the
 create/update request; when the API-key field is filled, the form sends the

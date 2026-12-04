@@ -301,6 +301,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("/source-of-funds", "chrome:routeMeta.sourceOfFunds.title"),
     ("/exit-tax", "nav:book.exitTax"),
     ("/privacy-mirror", "nav:book.privacyMirror"),
+    ("/key-exposure", "nav:book.keyExposure"),
     ("/chain-analysis", "nav:book.chainAnalysis"),
     ("/egress", "nav:book.egress"),
     ("/books", "chrome:routeMeta.books.title"),

@@ -1,0 +1,123 @@
+{
+  "intro": "Optional, für besonders Vorsichtige: Vorbereitung auf den Q-Day. Heute harmlos. Zeigt, welche deiner Adressen ihren Public Key schon on-chain haben und welche wiederverwendet wurden.",
+  "loading": "Adressen werden geprüft…",
+  "refresh": "Aktualisieren",
+  "retry": "Erneut versuchen",
+  "refreshFailed": "Die letzte Aktualisierung ist fehlgeschlagen; das ist das vorige Ergebnis.",
+  "unavailable": {
+    "title": "Key Exposure ist nicht verfügbar",
+    "body": "Der Bericht konnte nicht gelesen werden. Versuch es gleich noch einmal."
+  },
+  "amountUnknown": "Betrag unbekannt",
+  "scriptOther": "Anderes Skript",
+  "headline": {
+    "revealed_one": "{{count}} Adresse hat Guthaben hinter einem Key, den eine Ausgabe schon offengelegt hat",
+    "revealed_other": "{{count}} Adressen haben Guthaben hinter Keys, die eine Ausgabe schon offengelegt hat",
+    "byType_one": "{{count}} Adresse hat Guthaben hinter einem Key, der ab dem ersten Empfang öffentlich ist",
+    "byType_other": "{{count}} Adressen haben Guthaben hinter Keys, die ab dem ersten Empfang öffentlich sind",
+    "reused_one": "{{count}} Adresse hat mehr als einmal empfangen",
+    "reused_other": "{{count}} Adressen haben mehr als einmal empfangen",
+    "clean": "Keine Adress-Wiederverwendung und keine offengelegten Keys mit Guthaben gefunden",
+    "cleanPartial": "In den prüfbaren Transaktionen wurde nichts gefunden",
+    "no_addresses": "Noch keine Adressen zum Prüfen"
+  },
+  "headlineBody": {
+    "no_addresses": "Nach dem Sync einer Wallet werden die Adressen, auf die sie empfangen hat, hier geprüft."
+  },
+  "coverage": {
+    "incomplete_one": "{{count}} Transaktion konnte nicht geprüft werden; das Ergebnis ist womöglich unvollständig.",
+    "incomplete_other": "{{count}} Transaktionen konnten nicht geprüft werden; das Ergebnis ist womöglich unvollständig.",
+    "otherChain_one": "{{count}} Transaktion auf einer anderen Chain (etwa Liquid) wird nicht bewertet.",
+    "otherChain_other": "{{count}} Transaktionen auf anderen Chains (etwa Liquid) werden nicht bewertet."
+  },
+  "list": {
+    "title": "Adressen",
+    "emptyFilter": "Keine Adressen dieser Art.",
+    "shown": "{{shown}} von {{total}} angezeigt",
+    "showMore_one": "{{count}} weitere anzeigen",
+    "showMore_other": "{{count}} weitere anzeigen",
+    "noneFunded": "Keine dieser Adressen hält gerade Guthaben.",
+    "showEmpty_one": "{{count}} leere Adresse anzeigen",
+    "showEmpty_other": "{{count}} leere Adressen anzeigen",
+    "hideEmpty": "Leere Adressen ausblenden"
+  },
+  "row": {
+    "counts": "{{received}}× empfangen · {{spent}}× ausgegeben",
+    "empty": "Leer",
+    "copyAddress": "Adresse kopieren",
+    "address": "Adresse",
+    "script": "Skript (ohne Adressform)",
+    "publicKey": "Public Key",
+    "copyKey": "Public Key kopieren",
+    "noKey": {
+      "on_receive": "Im Skript enthalten, nicht aufgeführt",
+      "spent": "Durch eine Ausgabe offengelegt; diese Ausgabeart zeigt keinen einzelnen Key (Multisig oder Skript)",
+      "hidden": "Noch nicht on-chain"
+    },
+    "outputs": "Outputs",
+    "outputsHead": "Outputs: {{count}}, davon {{unspent}} unausgegeben",
+    "copyOutpoint": "Outpoint kopieren (txid:vout)"
+  },
+  "encoding": {
+    "compressed": "komprimiert",
+    "uncompressed": "unkomprimiert",
+    "x_only": "x-only (Taproot)"
+  },
+  "output": {
+    "spent": "Ausgegeben",
+    "unspent": "Unausgegeben"
+  },
+  "why": {
+    "title": "Worum es geht",
+    "body": "Der Q-Day ist der Tag, an dem ein Quantencomputer aus einem Public Key den privaten Key berechnen könnte. Heute kann das niemand, niemand weiß, ob oder wann es so weit ist, und noch ist kein Adresstyp quantensicher. Die meisten Adresstypen zeigen bis zur Ausgabe nur einen Hash des Keys; Taproot und Bare Pay-to-Pubkey zeigen den Key ab dem ersten Empfang.",
+    "tableLabel": "Wann der Public Key on-chain erscheint",
+    "when": "Key on-chain",
+    "types": "Skripttypen",
+    "onReceive": "Sobald Guthaben eingeht",
+    "onSpend": "Sobald von der Adresse ausgegeben wird",
+    "reuse": "Eine wiederverwendete Adresse verknüpft ihre Zahlungen – schon heute ein Privatsphäre-Problem.",
+    "local": "Läuft auf diesem Gerät aus der gesyncten Historie; kein Server wird kontaktiert.",
+    "checked_one": "{{count}} Transaktion auf diesem Gerät geprüft; kein Server wurde kontaktiert.",
+    "checked_other": "{{count}} Transaktionen auf diesem Gerät geprüft; kein Server wurde kontaktiert.",
+    "move": "Zur Vorsorge verschieb Guthaben hinter öffentlichen Keys auf frische Native-SegWit-Adressen (P2WPKH), in Etappen: Viele Adressen zusammenzulegen verknüpft sie on-chain."
+  },
+  "map": {
+    "barLabel": "Guthaben nach Key-Offenlegung",
+    "grid": "Adressen nach Wallet",
+    "noWallet": "Keine Wallet",
+    "noFunds": "Keine dieser Adressen hält gerade Guthaben.",
+    "addresses_one": "{{count}} Adresse",
+    "addresses_other": "{{count}} Adressen",
+    "cell": "{{address}} · {{risk}} · {{amount}}",
+    "cellNoAmount": "{{address}} · {{risk}}",
+    "risk": {
+      "revealed": "Key durch eine Ausgabe offengelegt",
+      "byType": "Key durch den Skripttyp öffentlich",
+      "reusedHidden": "Wiederverwendet, Key noch verborgen",
+      "safe": "Nicht offengelegt",
+      "emptyReused": "Leer · wiederverwendet",
+      "emptyClean": "Leer · einmal verwendet"
+    },
+    "hint": {
+      "revealed": "verschieben, in Etappen",
+      "byType": "nur ein anderer Adresstyp hilft",
+      "reusedHidden": "jede auf einmal leeren",
+      "safe": "nichts zu tun"
+    },
+    "emptyLeftOut_one": "{{count}} leere Adresse nicht angezeigt",
+    "emptyLeftOut_other": "{{count}} leere Adressen nicht angezeigt",
+    "taproot": {
+      "label": "Taproot-Keys als offengelegt zählen",
+      "hint": "Ein: Ein Taproot-Key gilt ab dem ersten Empfang als öffentlich. Aus: erst, wenn von der Adresse ausgegeben wurde."
+    },
+    "more_one": "+{{count}} weitere",
+    "more_other": "+{{count}} weitere",
+    "fewer": "Weniger anzeigen"
+  },
+  "filter": {
+    "show": "Nur anzeigen: {{kind}}",
+    "clear": "Filter aufheben: {{kind}}"
+  },
+  "title": "Key Exposure",
+  "optional": "Optional · Q-Day-Vorsorge"
+}

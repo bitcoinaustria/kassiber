@@ -50,6 +50,7 @@
       "title": "Extras",
       "exitCalculator": "Exit-Calculator",
       "privacyMirror": "Privacy Mirror",
+      "keyExposure": "Key Exposure",
       "egress": "Network Monitor",
       "chainAnalysis": "Chain Analysis"
     },
@@ -166,6 +167,10 @@
     "privacyMirror": {
       "label": "Search Privacy Mirror",
       "placeholder": "Search linkage, adversaries, evidence…"
+    },
+    "keyExposure": {
+      "label": "Search key exposure",
+      "placeholder": "Search addresses, reuse, public keys…"
     },
     "exitTax": {
       "label": "Search exit tax",

@@ -116,6 +116,9 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.reports.tax_summary",
     "ui.reports.privacy_hygiene",
     "ui.reports.privacy_mirror",
+    // Key exposure page: local read of the book's own addresses (reuse, on-chain public keys);
+    // not an AI tool (docs/reference/key-exposure.md).
+    "ui.reports.key_exposure",
     "ui.reports.psbt_privacy",
     "ui.reports.exit_tax_preview",
     "ui.reports.export_exit_tax_pdf",

@@ -44,6 +44,11 @@ pub const EXTRAS: &[Option<(&str, &Icon, &str)>] = &[
         "/privacy-mirror",
     )),
     Some((
+        "chrome:shell.extras.keyExposure",
+        &I::KEY_ROUND,
+        "/key-exposure",
+    )),
+    Some((
         "chrome:shell.extras.chainAnalysis",
         &I::NETWORK,
         "/chain-analysis",
