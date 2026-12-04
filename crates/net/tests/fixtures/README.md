@@ -20,3 +20,10 @@ regressions. It was generated with `openssl req -x509 -newkey rsa:2048 -nodes
 -subj /CN=localhost -addext subjectAltName=DNS:localhost -addext
 extendedKeyUsage=serverAuth -not_before 20200101000000Z -not_after
 20210101000000Z`.
+
+`lnd-leaf` is an ordinary server certificate (CN `lnd-leaf`, localhost SAN,
+serverAuth, CA:FALSE) issued by `lnd-ca`'s key, for the regressions where a
+confirmed exact pin of `lnd-ca` must not accept another leaf it signed. It was
+generated with `openssl req -new -newkey rsa:2048 -nodes -subj /CN=lnd-leaf`
+and `openssl x509 -req -CA lnd-ca.pem -CAkey lnd-ca-key.pem -days 36500` with
+those extensions.

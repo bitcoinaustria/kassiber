@@ -67,7 +67,7 @@ impl Backend {
         } else if insecure {
             TlsTrust::ExplicitInsecure
         } else if let Some(cert) = value(&config, &["certificate"]).filter(|s| !s.is_empty()) {
-            TlsTrust::backend_certificate(Path::new(cert)).map_err(|e| e.app_error())?
+            backend_certificate_trust(Path::new(cert)).map_err(|e| e.app_error())?
         } else if secure {
             TlsTrust::python_default().map_err(|e| e.app_error())?
         } else {
@@ -128,6 +128,43 @@ impl Backend {
         self.batch_size
     }
 }
+/// A backend's `certificate` setting as TLS trust. A pin the confirmed trust
+/// flow wrote, `…/certificates/<sha256>.pem` holding exactly the one
+/// certificate whose SHA-256 names the file, is an exact-leaf pin: the server
+/// must present that certificate, in date, and it anchors no other leaf. Any
+/// other file (the user's own CA bundle or certificate) keeps CA validation.
+pub fn backend_certificate_trust(
+    path: &Path,
+) -> std::result::Result<TlsTrust, kassiber_net::Error> {
+    let trust = TlsTrust::backend_certificate(path)?;
+    if managed_pin(path, &trust) {
+        trust.into_exact_leaf()
+    } else {
+        Ok(trust)
+    }
+}
+
+/// The content-addressed shape [`backend_certificate_trust`] recognizes. The
+/// name is checked against the content, so no other file can take it on.
+fn managed_pin(path: &Path, trust: &TlsTrust) -> bool {
+    use sha2::{Digest, Sha256};
+    let [der] = trust.backend_pin_ders()[..] else {
+        return false;
+    };
+    let digest: String = Sha256::digest(der)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    path.parent()
+        .and_then(Path::file_name)
+        .is_some_and(|dir| dir == "certificates")
+        && path.extension().is_some_and(|ext| ext == "pem")
+        && path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .is_some_and(|stem| stem == digest)
+}
+
 fn positive(config: &Value, key: &str, default: u64) -> Result<u64> {
     let number = match field(config, &[key]) {
         None | Some(Value::Null) => default,

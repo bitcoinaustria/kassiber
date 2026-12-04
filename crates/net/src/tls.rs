@@ -19,6 +19,9 @@ enum RootSource {
     Host,
     Operator,
     Backend,
+    /// A backend pin the confirmed trust flow wrote: that one certificate is
+    /// accepted as the server's leaf and never as an anchor for another.
+    BackendLeaf,
 }
 
 /// An immutable snapshot, binding consent to the actual selected CA certificates.
@@ -91,13 +94,42 @@ impl TlsTrust {
         Self::from_file(path, RootSource::Backend)
     }
 
+    /// This backend certificate as an exact-leaf pin: the server must present
+    /// exactly this one certificate, in date; it no longer anchors a chain for
+    /// another leaf it signed. For the pins the confirmed trust flow writes;
+    /// any other backend `certificate` file keeps CA validation. Refuses a
+    /// trust that is not one backend certificate.
+    pub fn into_exact_leaf(self) -> Result<Self, Error> {
+        match self {
+            Self::Roots(snapshot)
+                if snapshot.source == RootSource::Backend && snapshot.certificates.len() == 1 =>
+            {
+                Ok(Self::Roots(RootCertificates {
+                    source: RootSource::BackendLeaf,
+                    certificates: snapshot.certificates,
+                }))
+            }
+            _ => Err(Error::TrustInvalid),
+        }
+    }
+
+    /// Whether this trust accepts only its exact pinned leaf.
+    pub fn is_exact_leaf(&self) -> bool {
+        matches!(self, Self::Roots(snapshot) if snapshot.source == RootSource::BackendLeaf)
+    }
+
     /// The configured certificates' DER bytes; empty for every other trust.
     /// The certificates this trust pins for a backend: only a backend's own
     /// `certificate` setting is verified as exact pins. Operator and host CA
     /// files are ordinary roots, even when they hold a server's leaf.
     pub fn backend_pin_ders(&self) -> Vec<&[u8]> {
         match self {
-            Self::Roots(snapshot) if snapshot.source == RootSource::Backend => {
+            Self::Roots(snapshot)
+                if matches!(
+                    snapshot.source,
+                    RootSource::Backend | RootSource::BackendLeaf
+                ) =>
+            {
                 snapshot.certificates.iter().map(|c| c.as_ref()).collect()
             }
             _ => Vec::new(),
@@ -178,6 +210,13 @@ fn verifier(
         Some(snapshot) if snapshot.source == RootSource::Backend => {
             backend_verifier(roots, provider, snapshot.certificates.clone())
         }
+        Some(snapshot) if snapshot.source == RootSource::BackendLeaf => {
+            Ok(Arc::new(PinnedVerifier {
+                pins: snapshot.certificates.clone(),
+                fallback: None,
+                provider,
+            }))
+        }
         _ => Ok(Arc::new(ClassifyingVerifier(webpki_verifier(
             roots, provider,
         )?))),
@@ -250,8 +289,12 @@ fn backend_verifier(
     provider: Arc<CryptoProvider>,
     pins: Arc<[CertificateDer<'static>]>,
 ) -> Result<Arc<dyn ServerCertVerifier>, Error> {
-    let fallback = webpki_verifier(roots, provider)?;
-    Ok(Arc::new(PinnedVerifier { pins, fallback }))
+    let fallback = webpki_verifier(roots, provider.clone())?;
+    Ok(Arc::new(PinnedVerifier {
+        pins,
+        fallback: Some(fallback),
+        provider,
+    }))
 }
 
 /// Why a server certificate failed, when the reason lets the user act on it.
@@ -379,7 +422,16 @@ impl ServerCertVerifier for ClassifyingVerifier {
 #[derive(Debug)]
 struct PinnedVerifier {
     pins: Arc<[CertificateDer<'static>]>,
-    fallback: Arc<rustls::client::WebPkiServerVerifier>,
+    /// The pins as CA roots for other leaves (a backend `certificate` file of
+    /// the user's own); `None` for an exact-leaf pin, which accepts nothing else.
+    fallback: Option<Arc<rustls::client::WebPkiServerVerifier>>,
+    provider: Arc<CryptoProvider>,
+}
+
+/// Whether `cert` is past its end date at `now` (unreadable dates: no).
+fn past_end(cert: &CertificateDer<'_>, now: UnixTime) -> bool {
+    crate::pinned::describe(cert)
+        .is_ok_and(|summary| i64::try_from(now.as_secs()).is_ok_and(|now| now > summary.not_after))
 }
 
 impl ServerCertVerifier for PinnedVerifier {
@@ -395,20 +447,25 @@ impl ServerCertVerifier for PinnedVerifier {
             crate::pinned::verify(cert, now).map_err(|error| {
                 // The pinned certificate itself ran out: say so rather than a
                 // generic handshake failure. It is still refused.
-                let expired = crate::pinned::describe(cert).is_ok_and(|summary| {
-                    i64::try_from(now.as_secs()).is_ok_and(|now| now > summary.not_after)
-                });
-                if expired {
+                if past_end(cert, now) {
                     trust_failure(TrustFailure::Expired)
                 } else {
                     error
                 }
             })?;
             Ok(ServerCertVerified::assertion())
-        } else {
-            self.fallback
+        } else if let Some(fallback) = &self.fallback {
+            fallback
                 .verify_server_cert(cert, intermediates, name, ocsp, now)
                 .map_err(|error| classify(error, cert, true))
+        } else {
+            // An exact-leaf pin: any other certificate, whoever signed it, is
+            // a changed certificate (or an expired one).
+            Err(trust_failure(if past_end(cert, now) {
+                TrustFailure::Expired
+            } else {
+                TrustFailure::Changed
+            }))
         }
     }
     fn verify_tls12_signature(
@@ -417,7 +474,12 @@ impl ServerCertVerifier for PinnedVerifier {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        self.fallback.verify_tls12_signature(message, cert, dss)
+        verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &self.provider.signature_verification_algorithms,
+        )
     }
     fn verify_tls13_signature(
         &self,
@@ -425,10 +487,17 @@ impl ServerCertVerifier for PinnedVerifier {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        self.fallback.verify_tls13_signature(message, cert, dss)
+        verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.provider.signature_verification_algorithms,
+        )
     }
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.fallback.supported_verify_schemes()
+        self.provider
+            .signature_verification_algorithms
+            .supported_schemes()
     }
 }
 

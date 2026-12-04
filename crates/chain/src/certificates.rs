@@ -185,7 +185,7 @@ pub fn fetch(gate: &Gate, consent: &CertificateConsent, config: &Value) -> Resul
     // serialized `config_json`.
     let configured = config::value(&backend.config, &["certificate"])
         .filter(|path| !path.is_empty())
-        .and_then(|path| TlsTrust::backend_certificate(Path::new(path)).ok());
+        .and_then(|path| config::backend_certificate_trust(Path::new(path)).ok());
     if let Some(configured) = &configured {
         if trusted(configured)? {
             return Err(refused(
@@ -262,6 +262,8 @@ pub fn verify_pinned(config: &Value, fetched: &Fetched) -> Result<()> {
     if !backend.secure
         || matches!(trust, TlsTrust::ExplicitInsecure | TlsTrust::Plaintext)
         || trust.backend_pin_ders() != [fetched.der()]
+        // A managed pin is the exact leaf, never a CA root for another one.
+        || !trust.is_exact_leaf()
     {
         return Err(not_used());
     }

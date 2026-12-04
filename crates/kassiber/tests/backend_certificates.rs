@@ -831,3 +831,100 @@ fn offline_mode_refuses_a_new_backends_fetch_before_any_connection() {
     assert_eq!(server.connections(), 0);
     assert!(pins(&desk).is_empty());
 }
+
+/// A confirmed pin is that exact certificate: a leaf it signed is a changed
+/// certificate, whether the pin was trusted from the Add backend form or for
+/// a saved backend (whose pin keeps working for the certificate itself).
+#[test]
+fn a_confirmed_pin_never_accepts_a_leaf_the_confirmed_certificate_signed() {
+    let server = server();
+    let desk = desk(&server);
+    let fetched = desk.ask("ui.backends.certificate.fetch", &candidate(&server, ""));
+    let revision = field(&fetched, &["data", "revision"]).to_owned();
+    let trusted = desk.ask(
+        "ui.backends.certificate.trust",
+        &candidate(
+            &server,
+            &format!(r#", "fingerprint": "{FINGERPRINT}", "revision": "{revision}""#),
+        ),
+    );
+    let pin = field(&trusted, &["data", "certificate"]).to_owned();
+    assert!(!pin.is_empty(), "{trusted:?}");
+    // The saved backend pinned through its own flow uses the same file.
+    let (exit, envelope) = cli(
+        &desk,
+        &[
+            "backends",
+            "trust-certificate",
+            "home",
+            "--fingerprint",
+            FINGERPRINT,
+        ],
+    );
+    assert_eq!(exit, 0, "{envelope:?}");
+    assert_eq!(field(&envelope, &["data", "certificate"]), pin);
+    let test = || {
+        desk.ask(
+            "ui.backends.http.test",
+            &format!(
+                r#"{{"url": "https://localhost:{}/api", "certificate": "{pin}"}}"#,
+                server.port()
+            ),
+        )
+    };
+    assert_eq!(path(&test(), &["data", "ok"]), Some(&Value::Bool(true)));
+
+    // The server now presents a leaf the confirmed certificate issued.
+    server.set_identity(fixtures::LEAF_OF_SELF_SIGNED);
+    let tested = test();
+    assert_eq!(
+        path(&tested, &["data", "ok"]),
+        Some(&Value::Bool(false)),
+        "{tested:?}"
+    );
+    let logs = format!("{:?}", path(&tested, &["data", "logs"]));
+    assert!(logs.contains("certificate changed"), "{logs}");
+    // The saved backend sees it as a different certificate to review.
+    let (_, envelope) = cli(&desk, &["backends", "trust-certificate", "home"]);
+    assert_eq!(code(&envelope), "confirmation_required", "{envelope:?}");
+    assert_eq!(
+        field(
+            &envelope,
+            &["error", "details", "replaces_fingerprint_sha256"]
+        ),
+        FINGERPRINT
+    );
+}
+
+#[test]
+fn offline_mode_and_no_egress_refuse_a_new_backends_trust_before_any_connection() {
+    let server = server();
+    let mut desk = add_form_desk();
+    let fetched = desk.ask("ui.backends.certificate.fetch", &candidate(&server, ""));
+    let revision = field(&fetched, &["data", "revision"]).to_owned();
+    assert_eq!(server.connections(), 1);
+    let confirmed = format!(r#", "fingerprint": "{FINGERPRINT}", "revision": "{revision}""#);
+
+    assert_eq!(cli(&desk, &["offline", "on"]).0, 0);
+    let refused = desk.ask(
+        "ui.backends.certificate.trust",
+        &candidate(&server, &confirmed),
+    );
+    assert_eq!(code(&refused), "network_egress_disabled", "{refused:?}");
+    assert_eq!(cli(&desk, &["offline", "off"]).0, 0);
+
+    desk.env.insert("KASSIBER_NO_EGRESS".into(), "1".into());
+    for (kind, extra) in [
+        ("ui.backends.certificate.fetch", ""),
+        ("ui.backends.certificate.trust", confirmed.as_str()),
+    ] {
+        let refused = desk.ask(kind, &candidate(&server, extra));
+        assert_eq!(
+            code(&refused),
+            "network_egress_disabled",
+            "{kind}: {refused:?}"
+        );
+    }
+    assert_eq!(server.connections(), 1, "nothing after the first fetch");
+    assert!(pins(&desk).is_empty(), "no pin file");
+}

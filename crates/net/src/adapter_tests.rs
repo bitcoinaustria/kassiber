@@ -867,6 +867,11 @@ const EXPIRED: (&[u8], &[u8]) = (
     include_bytes!("../tests/fixtures/expired.pem"),
     include_bytes!("../tests/fixtures/expired-key.pem"),
 );
+/// An ordinary server leaf `LND`'s key issued for localhost.
+const LND_LEAF: (&[u8], &[u8]) = (
+    include_bytes!("../tests/fixtures/lnd-leaf.pem"),
+    include_bytes!("../tests/fixtures/lnd-leaf-key.pem"),
+);
 const CN_ONLY: (&[u8], &[u8]) = (
     include_bytes!("../tests/fixtures/cn-only.pem"),
     include_bytes!("../tests/fixtures/cn-only-key.pem"),
@@ -1064,6 +1069,67 @@ fn fetch_goes_through_the_routes_socks_proxy() {
         .records
         .iter()
         .all(|r| r.host == "127.0.0.1" && r.operation != Operation::Dns));
+}
+
+#[test]
+fn an_exact_leaf_pin_accepts_that_certificate_and_no_leaf_it_signed() {
+    let exact = |pem: &[u8]| {
+        TlsTrust::backend_pem(pem)
+            .unwrap()
+            .into_exact_leaf()
+            .unwrap()
+    };
+    // As the user's own CA file, lnd-ca still validates a leaf it issued.
+    let (server, port) = listener();
+    let handle = tls_session(server, LND_LEAF.0, LND_LEAF.1, true);
+    let gate = test_gate(|| Offline::Online);
+    let response = https_get(
+        &gate,
+        "localhost",
+        port,
+        TlsTrust::backend_pem(LND.0).unwrap(),
+    );
+    assert_eq!(response.unwrap().body, b"ok");
+    handle.join().unwrap();
+    // As a confirmed pin, the same certificate is no anchor: the leaf it
+    // signed is a changed certificate and gets no application data.
+    let (server, port) = listener();
+    let handle = tls_session(server, LND_LEAF.0, LND_LEAF.1, false);
+    let gate = test_gate(|| Offline::Online);
+    let Err(error) = https_get(&gate, "localhost", port, exact(LND.0)) else {
+        panic!("an exact pin accepted another leaf");
+    };
+    assert!(matches!(error, Error::CertificateChanged), "{error}");
+    assert!(!handle.join().unwrap());
+    // The pinned certificate itself connects, by any address.
+    for host in ["localhost", "127.0.0.1"] {
+        let (server, port) = listener();
+        let handle = tls_session(server, LND.0, LND.1, true);
+        let gate = test_gate(|| Offline::Online);
+        assert_eq!(
+            https_get(&gate, host, port, exact(LND.0)).unwrap().body,
+            b"ok"
+        );
+        handle.join().unwrap();
+    }
+    // An exact pin that ran out is refused as expired.
+    let (server, port) = listener();
+    let handle = tls_session(server, EXPIRED.0, EXPIRED.1, false);
+    let gate = test_gate(|| Offline::Online);
+    let Err(error) = https_get(&gate, "localhost", port, exact(EXPIRED.0)) else {
+        panic!("an expired pin connected");
+    };
+    assert!(matches!(error, Error::CertificateExpired), "{error}");
+    assert!(!handle.join().unwrap());
+    // Only a single backend certificate can become an exact pin.
+    let bundle = [LND.0, OPENSSL.0].concat();
+    assert!(TlsTrust::backend_pem(&bundle)
+        .unwrap()
+        .into_exact_leaf()
+        .is_err());
+    assert!(TlsTrust::BundledRoots.into_exact_leaf().is_err());
+    assert!(exact(LND.0).is_exact_leaf());
+    assert_eq!(exact(LND.0).backend_pin_ders().len(), 1);
 }
 
 #[test]
