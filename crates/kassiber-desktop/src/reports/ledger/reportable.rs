@@ -13,6 +13,7 @@ use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::{MASK, Tk};
 use crate::txdetail::widgets::{self as w, Variant};
+use crate::ui::oneline::{Cut, revealed};
 use crate::ui::{ic, surface};
 
 pub const LIMIT: usize = 500;
@@ -88,13 +89,8 @@ pub fn msat_amount(msat: f64, asset: &str) -> String {
         .to_owned()
 }
 
-fn short_id(v: &str) -> String {
-    if v.chars().count() > 12 {
-        format!("{}...", v.chars().take(10).collect::<String>())
-    } else {
-        v.to_owned()
-    }
-}
+/// The widest an entry's id is drawn, in the id's font: longer ids are cut in the middle.
+const ID_CAP: &str = "0000000000000000";
 
 fn pricing_label(e: &Value) -> String {
     let (source, quality) = (s(&e["pricingSourceKind"]), s(&e["pricingQuality"]));
@@ -228,7 +224,8 @@ pub fn to_row(e: &Value, summary: &Value, cur: &str) -> Row {
         .unwrap_or("")
         .to_owned();
     Row {
-        id: short_id(id_src),
+        // The whole id: the row cuts it in the middle, and search finds any part of it.
+        id: id_src.to_owned(),
         date: if date_src.is_empty() {
             t("journals:review.unknownDate")
         } else {
@@ -705,10 +702,13 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                             .gap(tk.r(0.375))
                             .center_y()
                             .child(
-                                text(r.id.clone())
+                                // About as wide as the old ten-character prefix, but both ends
+                                // of the id stay, so ids sharing a prefix still differ.
+                                revealed(r.id.clone(), Cut::Middle)
                                     .font(mono)
                                     .color(tk.muted_fg)
-                                    .single_line(),
+                                    .shrink()
+                                    .max_w(rune::text::measure(ID_CAP, &[], mono, None).0.ceil()),
                             )
                             .child(text("·").font(xs).color(tk.muted_fg))
                             .child(if hidden {
@@ -902,9 +902,25 @@ mod tests {
         assert_eq!(msat_amount(1_499.0, "BTC"), "1 sats BTC");
     }
 
+    /// Two ids that share their first characters stay apart: the row keeps the whole id, and
+    /// searching for its end finds it.
     #[test]
-    fn short_ids() {
-        assert_eq!(short_id("373b15e0a627488e80c3"), "373b15e0a6...");
-        assert_eq!(short_id("abc"), "abc");
+    fn rows_keep_the_whole_id_and_search_finds_its_end() {
+        let summary = serde_json::json!({"needsJournals": false});
+        let entry = |id: &str| serde_json::json!({"entryType": "sell", "transactionExternalId": id, "asset": "BTC"});
+        let a = to_row(
+            &entry("3f9a1c0b7e2d4a6f8b1c3e5d7f9a0b2c4d6e8f0a1b3c5d7e9f1a2b4c6d8e0f1a"),
+            &summary,
+            "EUR",
+        );
+        let b = to_row(
+            &entry("3f9a1c0b7e2d4a6f8b1c3e5d7f9a0b2c4d6e8f0a1b3c5d7e9f1a2b4c6d8e0f2b"),
+            &summary,
+            "EUR",
+        );
+        assert_ne!(a.id, b.id);
+        assert!(a.id.ends_with("e0f1a"), "{}", a.id);
+        assert!(matches(&a, None, "6d8e0f1a", ""));
+        assert!(!matches(&b, None, "6d8e0f1a", ""));
     }
 }
