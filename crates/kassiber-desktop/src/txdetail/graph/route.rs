@@ -604,7 +604,7 @@ fn muted_line(c: &Ctx, s: String) -> El {
     text(s)
         .font(c.tk.txs(400.0))
         .color(c.tk.muted_fg)
-        .wrap()
+        .wrap_anywhere()
         .w_full()
 }
 

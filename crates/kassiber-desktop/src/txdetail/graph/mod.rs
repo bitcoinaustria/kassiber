@@ -734,13 +734,16 @@ pub fn section(app: &App, cx: &mut Cx<App>, tk: &Tk, record: &Value, layer: &mut
                 actions = actions.child(lookup());
             }
             actions = actions.child(view::expand_button(tk));
-            let mut heading = col().child(
+            // A caption wider than the card wraps under the title instead of leaving it.
+            let mut heading = col().min_w(0.0).shrink().child(
                 text(t("transactions:graph.title"))
                     .font(tk.tsm(500.0))
-                    .color(tk.fg),
+                    .color(tk.fg)
+                    .truncate(),
             );
             if let Some(caption) = warnings::support_caption(p) {
-                heading = heading.child(text(caption).font(tk.txs(400.0)).color(tk.muted_fg));
+                heading =
+                    heading.child(text(caption).font(tk.txs(400.0)).color(tk.muted_fg).wrap());
             }
             panel = panel
                 .child(
