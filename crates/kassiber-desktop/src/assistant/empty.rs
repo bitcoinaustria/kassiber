@@ -145,7 +145,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, host: Host, layer: &mut Vec<El
                     text(e.clone())
                         .font(tk.tsm(400.0))
                         .color(tk.destructive)
-                        .wrap(),
+                        .wrap_anywhere()
+                        .shrink(),
                 ),
         );
     }
