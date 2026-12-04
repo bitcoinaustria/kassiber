@@ -56,6 +56,10 @@ pub struct AiUi {
     /// locator it is written at and the ticket of its request in flight (the write, then the
     /// list read that follows it): a book reset drops this state and with it the answers.
     pub restoring: Option<(String, String, Ticket)>,
+    /// A switched-off row being switched on by **Set up** (`set_up`), with the endpoint it was
+    /// pressed at and the ticket of its request in flight (the update, then the list read that
+    /// follows it, whose rows show it switched on): its check runs once that list is in.
+    pub enabling: Option<(String, String, Ticket)>,
 }
 
 #[derive(Default)]
@@ -201,7 +205,10 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     // again, or checks the row it has): what Settings changed reaches that copy too.
     if matches!(
         tag,
-        "settings.ai_providers" | "settings.ai_providers_after" | "settings.ai_restored"
+        "settings.ai_providers"
+            | "settings.ai_providers_after"
+            | "settings.ai_restored"
+            | "settings.ai_setup_listed"
     ) && r.error.is_none()
         && matches!(app.assistant.providers, crate::app::Load::Ready(_))
     {
@@ -342,20 +349,36 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             }
         }
         "settings.ai_setup_enable" => {
+            if !enable_answered(app) {
+                return;
+            }
             app.settings.ai.updating = None;
             match &r.error {
-                Some(e) => app.settings.ai.update_error = Some(e.clone()),
+                Some(e) => {
+                    app.settings.ai.enabling = None;
+                    app.settings.ai.update_error = Some(e.clone());
+                }
+                // The check waits for the rows that show the provider switched on.
                 None => {
-                    send(
+                    let ticket = send_held(
                         app,
                         "ai.providers.list",
                         Value::Null,
-                        "settings.ai_providers_after",
+                        "settings.ai_setup_listed",
                     );
-                    if !provider.is_empty() {
-                        check_many(app, vec![provider]);
+                    if let Some(e) = app.settings.ai.enabling.as_mut() {
+                        e.2 = ticket;
                     }
                 }
+            }
+        }
+        "settings.ai_setup_listed" => {
+            if !enable_answered(app) {
+                return;
+            }
+            // Checked at the endpoint Set up was pressed at: a row changed meanwhile is not.
+            if let Some((n, url, _)) = app.settings.ai.enabling.take() {
+                check_at(app, vec![(n, url)]);
             }
         }
         "settings.chat_set" => {
@@ -555,14 +578,16 @@ fn set_up(app: &mut App, name: &str) {
         return;
     };
     if !enabled(&p) {
+        let url = p["base_url"].as_str().unwrap_or_default().to_owned();
         app.settings.ai.updating = Some(name.to_owned());
         app.settings.ai.update_error = None;
-        send(
+        let ticket = send_held(
             app,
             "ai.providers.update",
             json!({"name": name, "enabled": true}),
             "settings.ai_setup_enable",
         );
+        app.settings.ai.enabling = Some((name.to_owned(), url, ticket));
         return;
     }
     check_many(app, vec![name.to_owned()]);
@@ -1251,6 +1276,15 @@ fn send_held(app: &mut App, kind: &str, args: Value, tag: &'static str) -> Ticke
     let ticket = app.send_ticket(kind, args, tag);
     *app.settings.busy.entry(tag).or_insert(0) += 1;
     ticket
+}
+
+/// Whether the answer being handled is **Set up**'s switch-on request in flight.
+fn enable_answered(app: &App) -> bool {
+    app.settings
+        .ai
+        .enabling
+        .as_ref()
+        .is_some_and(|(_, _, t)| t.answers(app))
 }
 
 /// Whether the answer being handled is the restoration's request in flight.
@@ -2183,6 +2217,65 @@ mod restore_tests {
             .filter(|(k, _)| k == "ai.list_models" || k == "ai.provider_runtime.status")
             .map(|(_, a)| a)
             .collect()
+    }
+
+    /// **Set up** on a switched-off built-in switches it on and checks it in one press: the
+    /// update's answer names the row as `name` (the daemon's redacted row), and the check waits
+    /// for the list that shows it switched on.
+    #[test]
+    fn set_up_of_a_switched_off_row_checks_it_on_the_first_press() {
+        let row = |enabled: bool| {
+            json!({"name": "ollama", "base_url": "http://localhost:11434/v1", "kind": "local",
+                "enabled": enabled, "acknowledged_at": "2026-12-01T00:00:00Z"})
+        };
+        let mut app = with_rows(json!([row(false)]));
+        set_up(&mut app, "ollama");
+        assert_eq!(
+            app.sent.last(),
+            Some(&(
+                "ai.providers.update".to_owned(),
+                json!({"name": "ollama", "enabled": true})
+            ))
+        );
+        // Answer that request through a stand-in with the same ticket.
+        let (up, ticket) = crate::app::tests::inject_ticket(
+            &mut app,
+            "ai.providers.update",
+            "settings.ai_setup_enable",
+        );
+        app.settings.ai.enabling.as_mut().expect("waits").2 = ticket;
+        crate::app::tests::answer(&mut app, &up, "ai.providers.update", row(true));
+        app.pump();
+        assert!(
+            probes(&app).is_empty(),
+            "the rows still show it switched off"
+        );
+        assert_eq!(
+            app.sent.last().map(|(k, _)| k.as_str()),
+            Some("ai.providers.list")
+        );
+        let (listed, ticket) = crate::app::tests::inject_ticket(
+            &mut app,
+            "ai.providers.list",
+            "settings.ai_setup_listed",
+        );
+        app.settings
+            .ai
+            .enabling
+            .as_mut()
+            .expect("waits for the list")
+            .2 = ticket;
+        crate::app::tests::answer(
+            &mut app,
+            &listed,
+            "ai.providers.list",
+            json!({"providers": [row(true)]}),
+        );
+        app.pump();
+        let sent = probes(&app);
+        assert_eq!(sent.len(), 1, "{:?}", app.sent);
+        assert_eq!(sent[0]["base_url"], "http://localhost:11434/v1");
+        assert!(app.settings.ai.enabling.is_none());
     }
 
     /// The restoration checks the app at the locator it wrote: a row changed into a local
