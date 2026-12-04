@@ -531,10 +531,13 @@ pub fn acknowledge_and_check(app: &mut App, names: Vec<String>) {
     app.settings.ai.after_ack = names.clone();
     app.settings.ai.ack_error = None;
     for n in names {
+        // Bound to the endpoint the question was about: a row edited while it was open is
+        // refused by the daemon (`ai_provider_changed`) and stays unacknowledged.
+        let url = app.settings.ai.bound.get(&n).cloned();
         send(
             app,
             "ai.providers.acknowledge",
-            json!({"name": n}),
+            json!({"name": n, "base_url": url}),
             "settings.ai_ack",
         );
     }
@@ -2211,6 +2214,28 @@ mod restore_tests {
         let sent = probes(&app);
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0]["base_url"], "codex-cli://default");
+    }
+
+    /// The acknowledgement names the endpoint the confirmation asked about: the daemon refuses
+    /// it for a row pointed elsewhere meanwhile, so the replacement stays unacknowledged.
+    #[test]
+    fn the_acknowledgement_names_the_endpoint_that_was_confirmed() {
+        let mut app = with_rows(
+            json!([{"name": "remote", "base_url": "https://llm.example.net/v1",
+            "kind": "remote", "enabled": true}]),
+        );
+        check_many(&mut app, vec!["remote".into()]);
+        acknowledge_and_check(&mut app, vec!["remote".into()]);
+        let acks: Vec<&Value> = app
+            .sent
+            .iter()
+            .filter(|(k, _)| k == "ai.providers.acknowledge")
+            .map(|(_, a)| a)
+            .collect();
+        assert_eq!(
+            acks,
+            [&json!({"name": "remote", "base_url": "https://llm.example.net/v1"})]
+        );
     }
 
     /// A check waiting for its acknowledgement goes to the endpoint the user chose: a row that

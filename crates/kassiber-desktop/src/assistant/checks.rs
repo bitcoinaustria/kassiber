@@ -27,7 +27,8 @@ use crate::theme::Tk;
 /// What an accepted confirmation goes on to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum After {
-    Pick(String, String),
+    /// A model pick, with the model and the endpoint it was chosen at.
+    Pick(String, String, String),
     /// A model check, with the endpoint (base URL or locator) it was chosen at.
     Discover(String, String),
     /// **Use** on the setup card, with the endpoint it was chosen at.
@@ -95,7 +96,10 @@ pub fn pick(app: &mut App, provider: &str, model: &str) {
         "assistant:modelPicker.remoteConfirm",
         &[("provider", &p.label())],
     );
-    app.assistant.checks.confirm = Some((msg, After::Pick(provider.to_owned(), model.to_owned())));
+    app.assistant.checks.confirm = Some((
+        msg,
+        After::Pick(provider.to_owned(), model.to_owned(), p.base_url.clone()),
+    ));
 }
 
 /// **Check models** for one provider (`checkModels`).
@@ -238,8 +242,12 @@ pub fn accept(app: &mut App) {
     let Some((_, after)) = app.assistant.checks.confirm.take() else {
         return;
     };
-    let name = match &after {
-        After::Pick(p, _) | After::Discover(p, _) | After::SetUp(p, _) => p.clone(),
+    // The acknowledgement names the endpoint the question was about: a row edited while it
+    // was open is refused by the daemon (`ai_provider_changed`) and stays unacknowledged.
+    let (name, url) = match &after {
+        After::Pick(p, _, url) | After::Discover(p, url) | After::SetUp(p, url) => {
+            (p.clone(), url.clone())
+        }
     };
     if !app.prefs.ai_features {
         return;
@@ -247,7 +255,7 @@ pub fn accept(app: &mut App) {
     app.assistant.checks.ack_error = None;
     if let Some(id) = app.send(
         "ai.providers.acknowledge",
-        json!({"name": name}),
+        json!({"name": name, "base_url": url}),
         "assistant.ack",
     ) {
         app.assistant.checks.acks.push((id, after));
@@ -280,7 +288,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             // The rows now carry the acknowledgement (`providersQuery.refetch()`).
             super::load_providers(app);
             match after {
-                After::Pick(p, m) => super::picker::commit_pick(app, &p, &m),
+                After::Pick(p, m, _) => super::picker::commit_pick(app, &p, &m),
                 // The check goes to the endpoint it was asked for, or nowhere: a row edited
                 // while the question was open is not contacted.
                 After::Discover(p, url) => match find(app, &p) {
@@ -693,6 +701,31 @@ mod tests {
         assert_eq!(
             app.assistant.checks.failure,
             Some(("codex".into(), t("settings:ai.status.changed")))
+        );
+    }
+    /// The acknowledgement names the endpoint the confirmation asked about, so the daemon can
+    /// refuse it for a row pointed elsewhere while the question was open.
+    #[test]
+    fn the_acknowledgement_names_the_endpoint_that_was_confirmed() {
+        let mut app = quiet_app();
+        let remote = json!({"name": "work", "base_url": "https://a.example/v1",
+            "kind": "remote", "enabled": true});
+        app.assistant.providers = rows(json!([remote]));
+        pick(&mut app, "work", "m1");
+        assert!(app.assistant.checks.confirm.is_some());
+        let edited = json!({"name": "work", "base_url": "https://b.example/v1",
+            "kind": "remote", "enabled": true});
+        app.assistant.providers = rows(json!([edited]));
+        accept(&mut app);
+        let acks: Vec<&Value> = app
+            .sent
+            .iter()
+            .filter(|(k, _)| k == "ai.providers.acknowledge")
+            .map(|(_, a)| a)
+            .collect();
+        assert_eq!(
+            acks,
+            [&json!({"name": "work", "base_url": "https://a.example/v1"})]
         );
     }
 }

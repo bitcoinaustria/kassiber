@@ -620,8 +620,11 @@ acknowledgement), the daemon refuses with `ai_provider_changed` instead of
 contacting the new endpoint. The desktop keeps the endpoint with a check that
 waits (for the acknowledgement, or for a restored row to be listed) and, when
 the row it then reads names another one, sends nothing and says the provider
-changed. Callers that omit `base_url` check whatever the
-row holds. **Test connection** in the provider form needs no such binding,
+changed. The acknowledgement is bound the same way: the desktop sends the
+endpoint its confirmation named with `ai.providers.acknowledge`, and a row
+that names another one by then is refused with `ai_provider_changed` and
+stays unacknowledged, so the replacement still needs its own confirmation.
+Callers that omit `base_url` check, or acknowledge, whatever the row holds. **Test connection** in the provider form needs no such binding,
 since it names the endpoint it tests (see [Connection test](#connection-test)). **Check** asks one provider now:
 `ai.provider_runtime.status` scoped with `provider` for a CLI agent, which
 starts only that CLI, or the picker's `ai.list_models` refresh for an HTTP

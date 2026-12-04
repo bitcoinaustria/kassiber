@@ -1922,7 +1922,7 @@ pub const SCENES: &[crate::app::Scene] = &[
                     "assistant:modelPicker.remoteConfirm",
                     &[("provider", &p.label())],
                 ),
-                checks::After::Pick(p.name.clone(), "default".into()),
+                checks::After::Pick(p.name.clone(), "default".into(), p.base_url.clone()),
             ));
         }
     }),
@@ -1939,7 +1939,7 @@ pub const SCENES: &[crate::app::Scene] = &[
                     "assistant:modelPicker.remoteConfirm",
                     &[("provider", &p.label())],
                 ),
-                checks::After::Pick(p.name.clone(), "default".into()),
+                checks::After::Pick(p.name.clone(), "default".into(), p.base_url.clone()),
             ));
         }
     }),
