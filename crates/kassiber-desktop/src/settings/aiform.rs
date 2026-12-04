@@ -1112,7 +1112,7 @@ pub fn page(app: &App, tk: &Tk, layer: &mut Vec<El>) -> super::subpage::Parts {
             .role("alert")
             .grow(1.0)
             .min_w(0.0)
-            .wrap()
+            .wrap_anywhere()
     });
     super::subpage::Parts {
         aside: None,
