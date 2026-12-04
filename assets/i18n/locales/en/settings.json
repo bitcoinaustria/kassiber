@@ -849,7 +849,7 @@
     "presetTab": "Public servers",
     "customTab": "Your own server",
     "presetEndpointLabel": "Server",
-    "presetEndpointHint": "The operators listed here state that they keep no logs.",
+    "presetEndpointHint": "Servers run by third parties. The operator sees your IP address and the addresses you sync.",
     "presetPlaceholder": "Choose a provider",
     "endpointTypeLabel": "Protocol",
     "endpointTypeHint": "What your server speaks: an Explorer API (Esplora) over HTTP, or Electrum / Fulcrum over TCP/SSL.",
@@ -1016,7 +1016,7 @@
       "passphrase": "Backup passphrase (at least 12 characters)",
       "confirmPassphrase": "Confirm passphrase"
     },
-    "customBackend": "Choose a custom backend for this book’s network ({{network}}). Public mainnet presets cannot serve it.",
+    "customBackend": "Choose a custom backend for this book’s network ({{network}}). No public server is listed for it.",
     "connectionsList_one": "{{count}} connection and its network",
     "connectionsList_other": "{{count}} connections and their networks"
   },

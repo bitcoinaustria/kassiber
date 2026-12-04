@@ -53,6 +53,22 @@ Custom and offline books stay in manual mode. Adding a backend later in
 Settings does not restore the public presets. The first compatible Bitcoin
 sync backend added to an offline book becomes its default.
 
+When adding a backend, Settings → Network offers a **Public servers** list
+for the book's network. It only fills in the form; nothing is saved or
+contacted until the user tests or saves it. The Bitcoin list:
+
+| Book network | Electrum servers (all `ssl://`) |
+| --- | --- |
+| `main` | `index.bitcoin-austria.at:50002`, `electrum.blockstream.info:50002`, `electrum.emzy.de:50002`, `fulcrum.sethforprivacy.com:50002`, `bitcoin.lu.ke:50002`, `electrum.bitaroo.net:50002` (plus the `mempool.bitcoin-austria.at` Explorer API) |
+| `test` (testnet3) | `electrum.blockstream.info:60002`, `testnet.aranguren.org:51002`, `blackie.c3-soft.com:57006` |
+| `signet` | `mempool.space:60602`; Mutinynet: `electrum.mutinynet.com:50002` |
+
+Mutinynet is a custom signet that shares the public signet's genesis
+block, so it is listed for `signet` books and named as such.
+Regtest and Liquid testnet books get no list and need a custom backend.
+WebSocket Electrum (`wss://`) endpoints are not offered because the
+Electrum client speaks only `ssl://` and `tcp://`.
+
 ## Useful commands
 
 Inspect the merged backend view:

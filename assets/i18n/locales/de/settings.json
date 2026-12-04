@@ -849,7 +849,7 @@
     "presetTab": "Öffentliche Server",
     "customTab": "Eigener Server",
     "presetEndpointLabel": "Server",
-    "presetEndpointHint": "Die hier aufgeführten Betreiber geben an, keine Logs zu speichern.",
+    "presetEndpointHint": "Server von Dritten. Der Betreiber sieht deine IP-Adresse und die Adressen, die du synchronisierst.",
     "presetPlaceholder": "Anbieter wählen",
     "endpointTypeLabel": "Protokoll",
     "endpointTypeHint": "Was dein Server spricht: eine Explorer API (Esplora) über HTTP oder Electrum / Fulcrum über TCP/SSL.",
@@ -1016,7 +1016,7 @@
       "passphrase": "Backup-Passphrase (mindestens 12 Zeichen)",
       "confirmPassphrase": "Passphrase bestätigen"
     },
-    "customBackend": "Wähle einen eigenen Backend für das Netzwerk dieses Buchs ({{network}}). Öffentliche Mainnet-Vorlagen passen dazu nicht.",
+    "customBackend": "Wähle ein eigenes Backend für das Netzwerk dieses Buchs ({{network}}). Dafür ist kein öffentlicher Server hinterlegt.",
     "connectionsList_one": "{{count}} Verbindung und ihr Netzwerk",
     "connectionsList_other": "{{count}} Verbindungen und ihre Netzwerke"
   },
