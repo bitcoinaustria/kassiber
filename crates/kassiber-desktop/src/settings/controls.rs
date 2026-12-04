@@ -838,7 +838,13 @@ pub fn confirm_dialog(
         words = words.child(dialog_title(tk, title).wrap());
     }
     if !body.is_empty() {
-        words = words.child(text(body).font(tk.tsm(400.0)).color(tk.muted_fg).wrap());
+        // A long unbroken name (a provider URL) breaks inside itself rather than overflow.
+        words = words.child(
+            text(body)
+                .font(tk.tsm(400.0))
+                .color(tk.muted_fg)
+                .wrap_anywhere(),
+        );
     }
     c = c.child(words).child(
         row()

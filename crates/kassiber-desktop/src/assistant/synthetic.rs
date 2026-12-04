@@ -1127,6 +1127,76 @@ pub fn files() -> Vec<ChatFile> {
     ]
 }
 
+/// A 70-character report name, the kind a PDF export gets: long enough that every surface that
+/// shows a file name has to cut it.
+pub const LONG_PDF: &str =
+    "kassiber-report-austria-2025-full-accounting-export-2026-12-04-111434.pdf";
+
+/// A failure that names a long path without a space to break at.
+pub const LONG_ERROR: &str = "Could not read the attachment: /private/var/folders/xy/kassiber-staging-0f3a9c1e2d4b6a7f/kassiber-report-austria-2025-full-accounting-export-2026-12-04-111434.pdf (permission denied).";
+
+/// A model id longer than the picker trigger is wide.
+pub const LONG_MODEL: &str = "hf.co/unsloth/Qwen3.6-35B-A3B-Instruct-2507-GGUF:UD-Q4_K_XL-extended";
+
+/// Files staged in the composer whose names are longer than the card: the long report, a CSV
+/// with no extension break, and one name without spaces or separators.
+pub fn long_files() -> Vec<ChatFile> {
+    let file = |key: &str, name: &str, kind: &str, size: u64, state: FileState| ChatFile {
+        key: key.into(),
+        view: AttachmentView {
+            filename: name.into(),
+            kind: Some(kind.into()),
+            size_bytes: Some(size),
+        },
+        state,
+        book: None,
+    };
+    vec![
+        file("file-l1", LONG_PDF, "pdf", 2_481_220, FileState::Ready),
+        file(
+            "file-l2",
+            "Bitpanda Trade History Kontoauszug Jänner bis Dezember 2025 (alle Konten).csv",
+            "delimited",
+            96_400,
+            FileState::Uploading,
+        ),
+        file(
+            "file-l3",
+            "bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh-utxo-snapshot.xlsx",
+            "spreadsheet",
+            31_020,
+            FileState::Sent,
+        ),
+    ]
+}
+
+/// A sent question carrying the long report, then a short answer.
+pub fn load_long(a: &mut App) {
+    let mut u = Msg::new(
+        "ou1",
+        Role::User,
+        "Here is the report I exported. Does it match the book?",
+    );
+    u.attachments = vec![
+        AttachmentView {
+            filename: LONG_PDF.into(),
+            kind: Some("pdf".into()),
+            size_bytes: Some(2_481_220),
+        },
+        AttachmentView {
+            filename: "receipt.png".into(),
+            kind: Some("image".into()),
+            size_bytes: Some(212_400),
+        },
+    ];
+    let ans = assistant(
+        "oa1",
+        "The report's totals match the book for 2025.\n\n`tx-2025-0311-kraken-withdrawal-8f3a9c1e2d4b6a7f0e1d2c3b4a5f6e7d8c9b0a1f2e3d4c5b6a7f8e9d0c1b2a3f4e5d6c7b8a9f0e1d2c3b4a5f6e7d8c9b0` is the only withdrawal still without a price.",
+    );
+    a.assistant.messages = vec![u, ans];
+    a.assistant.synthetic = true;
+}
+
 /// Saved chats for the History submenu and the quick-resume list.
 pub fn sessions() -> SessionList {
     let row = |id: &str, title: &str, at: &str, n: u64| SessionRow {

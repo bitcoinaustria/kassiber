@@ -23,7 +23,7 @@ use crate::app::{App, ToastTone};
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::ui::ic;
+use crate::ui::{Cut, ic, oneline};
 
 /// T3 Code's stop mark (ai-02.tsx `StopIcon`).
 static STOP_MARK: Icon = Icon {
@@ -602,11 +602,10 @@ fn context_card(
     press: ContextPress,
 ) -> El {
     let off = matches!(press, ContextPress::Restore(_));
-    let mut title = text(name.clone())
+    // Page titles and item labels read as prose: cut at the end, whole on hover.
+    let mut title = oneline::revealed(name.clone(), Cut::End)
         .font(tk.txs(500.0))
-        .color(if off { tk.muted_fg } else { tk.fg })
-        .truncate()
-        .help(name.clone());
+        .color(if off { tk.muted_fg } else { tk.fg });
     if off {
         title = title.strike(0, name.len(), None);
     }
@@ -618,7 +617,7 @@ fn context_card(
     let card = row()
         .key(key.clone())
         .max_w(tk.r(16.0))
-        .min_w(0.0)
+        .shrink()
         .gap(tk.r(0.625))
         .center_y()
         .radius(tk.r(0.75))
@@ -640,11 +639,11 @@ fn context_card(
                 .child(ic(glyph, tk.r(1.0), tk.muted_fg)),
         )
         .child(
-            col().min_w(0.0).child(title).child(
-                text(details)
+            // `shrink`, not just `min_w(0)`: see `attachment_card`.
+            col().shrink().child(title).child(
+                oneline::line(details, Cut::End)
                     .font(tk.t2xs(400.0))
-                    .color(tk.muted_fg)
-                    .truncate(),
+                    .color(tk.muted_fg),
             ),
         );
     match press {
@@ -733,7 +732,7 @@ pub fn attachment_card(
     let mut card = row()
         .key(key.clone())
         .max_w(tk.r(16.0))
-        .min_w(0.0)
+        .shrink()
         .gap(tk.r(0.625))
         .center_y()
         .radius(tk.r(0.75))
@@ -747,20 +746,19 @@ pub fn attachment_card(
         .label(f.filename.clone())
         .child(tile.a11y_hidden())
         .child(
+            // `shrink`, not just `min_w(0)`: the name cuts inside the card only when this column
+            // may narrow below the name's width.
             col()
-                .min_w(0.0)
+                .shrink()
                 .child(
-                    text(f.filename.clone())
+                    oneline::revealed(f.filename.clone(), Cut::Middle)
                         .font(tk.txs(500.0))
-                        .color(tk.fg)
-                        .truncate()
-                        .help(f.filename.clone()),
+                        .color(tk.fg),
                 )
                 .child(
-                    text(details)
+                    oneline::line(details, Cut::End)
                         .font(tk.t2xs(400.0))
-                        .color(tk.muted_fg)
-                        .truncate(),
+                        .color(tk.muted_fg),
                 ),
         );
     if let Some(k) = remove {

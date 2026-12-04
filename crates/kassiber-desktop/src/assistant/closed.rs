@@ -11,7 +11,7 @@ use crate::app::App;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::ui::ic;
+use crate::ui::{Cut, ic, oneline};
 
 /// `enabled`: everywhere the panel can be but the full assistant page (the assistant itself).
 fn enabled(app: &App) -> bool {
@@ -98,11 +98,9 @@ fn notice(app: &App, tk: &Tk) -> El {
                         .color(amber_strong(tk)),
                 )
                 .child(
-                    text(summary)
+                    oneline::revealed(summary, Cut::End)
                         .font(tk.txs(400.0))
-                        .color(tk.muted_fg)
-                        .truncate()
-                        .min_w(0.0),
+                        .color(tk.muted_fg),
                 ),
         )
         .child(

@@ -13,8 +13,8 @@ use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::txdetail::widgets::{Size, Variant, button};
-use crate::ui::ic;
 use crate::ui::popup::TriggerExt;
+use crate::ui::{Cut, ic, oneline};
 
 /// `max-w-3xl`.
 const COLUMN: f32 = 48.0;
@@ -93,7 +93,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                             text(e.clone())
                                 .font(tk.tsm(400.0))
                                 .color(tk.destructive)
-                                .wrap(),
+                                .wrap_anywhere()
+                                .shrink(),
                         ),
                 ),
         ));
@@ -175,8 +176,11 @@ fn toolbar(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             } else {
                 tc("assistant:page.generatingQueued", a.queued.len(), &[])
             };
-            left = left
-                .child(row().child(text(label).font(tk.txs(500.0)).color(tk.primary).truncate()));
+            left = left.child(
+                row()
+                    .shrink()
+                    .child(text(label).font(tk.txs(500.0)).color(tk.primary).truncate()),
+            );
         } else {
             left = left.child(
                 text(tc("assistant:page.messageCount", a.messages.len(), &[]))
@@ -402,8 +406,9 @@ fn history_submenu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             &t("assistant:history.savedChats"),
         ))
         .child(crate::shell::menu_sep(tk));
+    // A column, so the note wraps at the menu's width (a row lets it run its full length).
     let note = |s: String| {
-        row()
+        col()
             .w_full()
             .px(tk.r(0.5))
             .py(tk.r(0.75))
@@ -454,8 +459,16 @@ fn history_submenu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                     .disabled(a.streaming)
                     .opacity(if a.streaming { 0.5 } else { 1.0 })
                     .on_press(move |s: &mut App| super::resume(s, &id))
-                    .child(text(title).font(tk.tsm(500.0)).color(tk.fg).truncate())
-                    .child(text(meta).font(tk.txs(400.0)).color(tk.muted_fg));
+                    .child(
+                        oneline::revealed(title, Cut::End)
+                            .font(tk.tsm(500.0))
+                            .color(tk.fg),
+                    )
+                    .child(
+                        oneline::line(meta, Cut::End)
+                            .font(tk.txs(400.0))
+                            .color(tk.muted_fg),
+                    );
                 let resume = pp.prepare(
                     resume,
                     format!("asst-history-open-{i}"),
@@ -508,7 +521,8 @@ fn history_submenu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                 text(e.clone())
                     .font(tk.txs(400.0))
                     .color(tk.destructive)
-                    .wrap(),
+                    .wrap_anywhere()
+                    .shrink(),
             ),
         );
     }
@@ -574,12 +588,10 @@ pub fn recent_chats(app: &App, tk: &Tk) -> El {
                 .on_press(move |s: &mut App| super::resume(s, &id))
                 .child(ic(&I::HISTORY, tk.r(0.875), tk.muted_fg))
                 .child(
-                    text(s.title.clone())
+                    oneline::revealed(s.title.clone(), Cut::End)
                         .font(tk.tsm(400.0))
                         .color(tk.fg)
-                        .truncate()
-                        .grow(1.0)
-                        .min_w(0.0),
+                        .grow(1.0),
                 )
                 .child(text(date).font(tk.txs(400.0)).color(tk.muted_fg)),
         );
