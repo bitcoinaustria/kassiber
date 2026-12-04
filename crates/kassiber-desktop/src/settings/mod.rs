@@ -1238,6 +1238,22 @@ pub const SCENES: &[crate::app::Scene] = &[
         backend::open_add(a, Some("bitcoin"));
         prime(a);
     }),
+    // The server select open: its list fits its widest option (a book bound to a network
+    // with public servers; elsewhere the select isn't shown).
+    ("settings-page-backend-add-server", |a| {
+        open_scene(a, BITCOIN);
+        backend::open_add(a, Some("bitcoin"));
+        prime(a);
+        a.settings.select = Some("set-be-preset".into());
+    }),
+    ("settings-page-backend-add-server-light-de", |a| {
+        a.prefs.theme = crate::app::ThemeMode::Light;
+        a.prefs.lang = crate::i18n::Lang::De;
+        open_scene(a, BITCOIN);
+        backend::open_add(a, Some("bitcoin"));
+        prime(a);
+        a.settings.select = Some("set-be-preset".into());
+    }),
     ("settings-page-backend-add-lightning", |a| {
         a.prefs.developer_tools = true;
         open_scene(a, LIGHTNING);

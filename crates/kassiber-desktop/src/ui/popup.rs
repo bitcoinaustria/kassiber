@@ -17,7 +17,10 @@
 //! - **Structure**: exactly one `menu`/`listbox` (the surface drops Rune's implicit modal
 //!   `dialog`), focus trapped, the page inert behind a scrim that closes on an outside press.
 //! - **Fit**: the surface is at most the room the window leaves on its side (it flips when the
-//!   other side has more), the list scrolls inside it and keeps the focused row in view.
+//!   other side has more), the list scrolls inside it and keeps the focused row in view. A
+//!   mounted surface is at most the window's width less its margins, and a select's at least
+//!   its trigger's ([`surface_width`]); between them it fits its widest row, so a row's label
+//!   must not `grow` (that zeroes the width it asks for).
 //! - **Submenus** ([`sub_trigger`], [`Popup::sub`], [`Popup::mount_sub`]): open on hover and
 //!   ArrowRight/Enter (focus on the sub's first row), ArrowLeft closes the sub and refocuses its
 //!   trigger; the sub content is a non-modal layer beside a [`sub_anchor`] in its trigger, fitted
@@ -420,6 +423,7 @@ impl Popup {
             move |a: &mut App| c2(a),
         ));
         let max_h = self.max_h;
+        let kind = self.kind;
         let (list, keys) = self.finish(container);
         // The viewport shrinks to the room the window leaves (its `shrink` zeroes only its own
         // minimum width; the list inside keeps the call site's).
@@ -434,12 +438,52 @@ impl Popup {
         if let Some(h) = max_h {
             list = list.max_h(h);
         }
-        let s = keys.attach(surface(list).min_h(0.0));
+        let (min_w, max_w) = surface_width(
+            kind,
+            rune::memo::layout_size(&anchor).map(|s| s[0]),
+            rune::memo::layout_size(WINDOW_KEY).map(|s| s[0]),
+        );
+        let mut s = surface(list).min_h(0.0);
+        if let Some(w) = min_w {
+            s = s.min_w(w);
+        }
+        if let Some(w) = max_w {
+            s = s.max_w(w);
+        }
+        let s = keys.attach(s);
         let s = s
             .modal(true, move |a: &mut App| close(a))
             .focus_return(anchor.clone());
         layer.push(crate::shell::anchored(tk, s, &anchor, placement, gap));
     }
+}
+
+/// The element that spans the window (`rune_kit`'s root), read for the width a surface may take.
+const WINDOW_KEY: &str = "kit-root";
+
+/// How far Rune keeps an anchored overlay inside the window on each side.
+const WINDOW_MARGIN: f32 = 8.0;
+
+/// The width bounds of a mounted surface from its trigger's and the window's last laid-out
+/// widths (`None` before the first layout): a select is at least as wide as its trigger (Radix
+/// `min-width: var(--radix-select-trigger-width)`), and every surface is at most the window less
+/// Rune's margin on both sides. Between them it takes its content's width, so a list that
+/// doesn't stretch its rows' text (no `grow` on a label) fits its widest row; rows whose text
+/// truncates cut only when even the window is too narrow.
+pub fn surface_width(
+    kind: Kind,
+    trigger: Option<f32>,
+    window: Option<f32>,
+) -> (Option<f32>, Option<f32>) {
+    let max = window
+        .filter(|w| *w > 0.0)
+        .map(|w| (w - 2.0 * WINDOW_MARGIN).max(0.0));
+    let min = match kind {
+        Kind::Listbox => trigger.filter(|w| *w > 0.0),
+        Kind::Menu => None,
+    }
+    .map(|w| max.map_or(w, |m| w.min(m)));
+    (min, max)
 }
 
 /// Where a submenu's content attaches: a 1 pt wide strip inside its sub trigger row, starting
@@ -770,6 +814,31 @@ mod tests {
         assert_eq!(typeahead(&rows, Some(4), "bre"), None); // already there
         assert_eq!(typeahead(&rows, Some(0), "z"), None);
         assert_eq!(typeahead(&rows, None, "CH"), Some(3));
+    }
+
+    #[test]
+    fn surface_width_follows_trigger_and_window() {
+        // A select is at least its trigger's width and at most the window less 8 pt a side.
+        assert_eq!(
+            surface_width(Kind::Listbox, Some(192.0), Some(1440.0)),
+            (Some(192.0), Some(1424.0))
+        );
+        // A menu keeps its own width: only the window caps it.
+        assert_eq!(
+            surface_width(Kind::Menu, Some(192.0), Some(1440.0)),
+            (None, Some(1424.0))
+        );
+        // A trigger wider than the window's room never pushes the list past it.
+        assert_eq!(
+            surface_width(Kind::Listbox, Some(500.0), Some(400.0)),
+            (Some(384.0), Some(384.0))
+        );
+        // Before the first layout nothing is known and nothing is imposed.
+        assert_eq!(surface_width(Kind::Listbox, None, None), (None, None));
+        assert_eq!(
+            surface_width(Kind::Listbox, Some(0.0), Some(0.0)),
+            (None, None)
+        );
     }
 
     #[test]
