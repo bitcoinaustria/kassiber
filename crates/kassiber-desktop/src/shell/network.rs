@@ -276,22 +276,6 @@ fn protocol_label(b: &Value) -> String {
     }
 }
 
-/// `abbreviateEndpointMiddle(endpoint, 44)`.
-fn abbreviate_middle(endpoint: &str) -> String {
-    let v: Vec<char> = endpoint.trim().chars().collect();
-    if v.len() <= 44 {
-        return v.into_iter().collect();
-    }
-    let visible = 43.0_f32;
-    let (pre, suf) = (
-        (visible * 0.58).ceil() as usize,
-        (visible * 0.42).floor() as usize,
-    );
-    let head: String = v[..pre].iter().collect();
-    let tail: String = v[v.len() - suf..].iter().collect();
-    format!("{head}…{tail}")
-}
-
 fn panel(app: &App, tk: &Tk) -> El {
     let is_offline = offline(app);
     // `w-[min(64rem,calc(100vw-1rem))]` inside the menu surface (`p-1`, 1 px border).
@@ -465,8 +449,7 @@ fn panel(app: &App, tk: &Tk) -> El {
                 _ => state_text.clone(),
             };
             let subtitle = format!("{} · {state_text}", protocol_label(b));
-            let url = b["url"].as_str().unwrap_or_default().to_owned();
-            let endpoint = abbreviate_middle(&url);
+            let url = b["url"].as_str().unwrap_or_default().trim().to_owned();
             let open_settings = |s: &mut App| {
                 s.shell.popup = None;
                 s.shell.settings_open = true;
@@ -488,7 +471,7 @@ fn panel(app: &App, tk: &Tk) -> El {
                     row().w(cols[1]).min_w(0.0).px(tk.r(0.5)).center_y().child(
                         col()
                             .key(format!("sh-net-conn{i}"))
-                            .min_w(0.0)
+                            .shrink()
                             .role("button")
                             .label(format!("{display} {subtitle}"))
                             .focusable(true)
@@ -497,7 +480,7 @@ fn panel(app: &App, tk: &Tk) -> El {
                                 text(display.to_owned())
                                     .font(tk.tsm(500.0))
                                     .color(tk.fg)
-                                    .truncate(),
+                                    .truncate_middle(),
                             )
                             .child(
                                 text(subtitle.clone())
@@ -512,17 +495,19 @@ fn panel(app: &App, tk: &Tk) -> El {
                     row().w(cols[2]).min_w(0.0).px(tk.r(0.5)).center_y().child(
                         row()
                             .key(format!("sh-net-endpoint{i}"))
-                            .min_w(0.0)
+                            .shrink()
                             .role("button")
-                            .label(endpoint.clone())
+                            .label(url.clone())
                             .help(url.clone())
                             .focusable(true)
                             .on_press(open_settings)
+                            // Cut in the middle at the column's width: scheme and host on the
+                            // left, port and path on the right (`abbreviateEndpointMiddle`).
                             .child(
-                                text(endpoint)
+                                text(url)
                                     .font(tk.txs(400.0).mono())
                                     .color(tk.muted_fg)
-                                    .truncate(),
+                                    .truncate_middle(),
                             ),
                     ),
                 );

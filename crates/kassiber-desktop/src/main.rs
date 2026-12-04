@@ -29,6 +29,7 @@ mod native;
 mod nav;
 mod onboarding;
 mod osleaks;
+mod overflow;
 mod overview;
 mod persist;
 mod provenance;
@@ -476,6 +477,7 @@ fn all_scenes() -> &'static [crate::app::Scene] {
         star::SCENES,
         osleaks::SCENES,
         art::SCENES,
+        overflow::SCENES,
     ] {
         all.extend_from_slice(area);
     }

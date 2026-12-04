@@ -642,15 +642,24 @@ fn card(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Value) -> El {
                 m.to_owned()
             }
         });
-    let sub = [
-        is_default.then(|| t("settings:ai.default")),
-        Some(where_),
-        model_label.clone(),
-    ]
-    .into_iter()
-    .flatten()
-    .collect::<Vec<_>>()
-    .join(" · ");
+    let lead = [is_default.then(|| t("settings:ai.default")), Some(where_)]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+    // The model id is cut in the middle (its quantisation suffix tells models apart), the
+    // place before it at its end.
+    let mut sub = row()
+        .min_w(0.0)
+        .child(text(lead).font(tk.tsm(400.0)).color(tk.muted_fg).truncate());
+    if let Some(m) = &model_label {
+        sub = sub.child(
+            text(format!(" · {m}"))
+                .font(tk.tsm(400.0))
+                .color(tk.muted_fg)
+                .truncate_middle(),
+        );
+    }
     let k = key.clone();
     let head_btn = row()
         .key(format!("{key}-toggle"))
@@ -692,7 +701,7 @@ fn card(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Value) -> El {
                         .color(tk.fg)
                         .truncate(),
                 )
-                .child(text(sub).font(tk.tsm(400.0)).color(tk.muted_fg).truncate()),
+                .child(sub),
         )
         .child(
             text(status_text)
@@ -756,7 +765,7 @@ fn card(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Value) -> El {
             text(line.replace('`', ""))
                 .font(tk.tsm(400.0))
                 .color(tk.muted_fg)
-                .wrap(),
+                .wrap_anywhere(),
         );
     }
     let refused = app.settings.ai.refusals.contains_key(&pname);
@@ -770,7 +779,7 @@ fn card(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Value) -> El {
             text(s.replace('`', ""))
                 .font(tk.tsm(400.0))
                 .color(tk.destructive)
-                .wrap(),
+                .wrap_anywhere(),
         );
     }
     if p["agent_access"].as_str() == Some("restricted") {
@@ -835,9 +844,12 @@ fn card(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Value) -> El {
             (Some("auto"), _) => Some(t("settings:ai.apiFormat.auto")),
             _ => None,
         };
-        let mut v = row()
-            .gap(tk.r(0.25))
-            .child(text(url.clone()).font(tk.tsm(400.0)).color(tk.fg).wrap());
+        let mut v = row().gap(tk.r(0.25)).child(
+            text(url.clone())
+                .font(tk.tsm(400.0))
+                .color(tk.fg)
+                .wrap_anywhere(),
+        );
         if let Some(f) = fmt {
             v = v.child(
                 text(format!("· {f}"))
@@ -942,7 +954,10 @@ fn card(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Value) -> El {
         } else {
             "settings:ai.keyStorage"
         }),
-        text(key_text).font(tk.tsm(400.0)).color(tk.fg).wrap(),
+        text(key_text)
+            .font(tk.tsm(400.0))
+            .color(tk.fg)
+            .wrap_anywhere(),
     ));
     d = d.child(grid);
     // Actions.
@@ -1171,7 +1186,7 @@ fn not_set_up(app: &App, tk: &Tk, rows: &[Value]) -> El {
                 text(e.clone())
                     .font(tk.tsm(400.0))
                     .color(tk.destructive)
-                    .wrap()
+                    .wrap_anywhere()
                     .role("alert"),
             );
         }

@@ -530,16 +530,13 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
         .map(|c| super::graph::route::arrows(c.trim()))
         .filter(|c| !c.is_empty());
     let wallet = opt_s(r, "account");
-    let mut desc = row().gap(tk.r(0.5)).center_y().flex_wrap();
+    // Long names wrap onto their own line, where they are cut in the middle.
+    let mut desc = row().gap(tk.r(0.5)).center_y().flex_wrap().min_w(0.0);
     if let Some(c) = &counterparty {
         desc = desc
-            .child(super::widgets::sens(
-                tk,
-                c.clone(),
-                tk.tsm(500.0),
-                tk.fg,
-                hide,
-            ))
+            .child(
+                super::widgets::sens(tk, c.clone(), tk.tsm(500.0), tk.fg, hide).truncate_middle(),
+            )
             .child(text("·").font(muted).color(tk.muted_fg));
     }
     let same = match (&wallet, &counterparty) {
@@ -548,13 +545,16 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
     };
     if r.get("pair").is_none_or(Value::is_null) && !same {
         desc = desc
-            .child(super::widgets::sens(
-                tk,
-                wallet.unwrap_or_else(|| t("transactions:detailHeader.unassignedWallet")),
-                muted,
-                tk.muted_fg,
-                hide,
-            ))
+            .child(
+                super::widgets::sens(
+                    tk,
+                    wallet.unwrap_or_else(|| t("transactions:detailHeader.unassignedWallet")),
+                    muted,
+                    tk.muted_fg,
+                    hide,
+                )
+                .truncate_middle(),
+            )
             .child(text("·").font(muted).color(tk.muted_fg));
     }
     desc = desc.child(

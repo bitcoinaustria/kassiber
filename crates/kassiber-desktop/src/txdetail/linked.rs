@@ -397,7 +397,7 @@ pub fn linked(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
     ));
     if events.is_empty() {
         j = j.child(
-            row().w_full().padding(tk.r(0.75)).child(
+            col().w_full().padding(tk.r(0.75)).child(
                 text(t("transactions:linked.noJournalEntries"))
                     .font(tk.txs(400.0))
                     .color(tk.muted_fg)

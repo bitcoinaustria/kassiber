@@ -967,7 +967,7 @@ fn wallet_editor(app: &App, tk: &Tk) -> El {
                     .color(if on { tk.fg } else { tk.muted_fg })
                     .grow(1.0)
                     .single_line()
-                    .truncate()
+                    .truncate_middle()
                     .min_w(0.0)
                     .help_when_truncated(wl.label.clone()),
             )
@@ -1047,7 +1047,7 @@ fn preview_pane(app: &App, tk: &Tk) -> El {
                     text(err["message"].as_str().unwrap_or("").to_owned())
                         .font(tk.txs(400.0))
                         .color(tk.muted_fg)
-                        .wrap()
+                        .wrap_anywhere()
                         .w_full(),
                 ),
         );
@@ -1107,7 +1107,7 @@ fn preview_pane(app: &App, tk: &Tk) -> El {
                         .font(tk.txs(400.0).mono())
                         .color(tk.muted_fg)
                         .single_line()
-                        .truncate()
+                        .truncate_middle()
                         .min_w(0.0)
                         .help_when_truncated(file),
                 ),
@@ -1241,7 +1241,7 @@ fn preview_pane(app: &App, tk: &Tk) -> El {
                         text(w)
                             .font(tk.txs(400.0))
                             .color(tk.fg)
-                            .wrap()
+                            .wrap_anywhere()
                             .grow(1.0)
                             .min_w(0.0),
                     ),
@@ -1676,7 +1676,7 @@ fn quarantine_notice(tk: &Tk, err: &Value) -> El {
                                 .font(tk.txs(500.0))
                                 .color(tk.fg)
                                 .single_line()
-                                .truncate()
+                                .truncate_middle()
                                 .min_w(0.0)
                                 .help_when_truncated(wallet),
                         )
