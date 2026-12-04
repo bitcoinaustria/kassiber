@@ -689,7 +689,7 @@ mod demo_tests {
     }
 
     fn in_demo(app: &mut App) {
-        app.demo.active = Some(crate::demo::display_only());
+        crate::demo::show_as_demo(app);
     }
 
     #[test]

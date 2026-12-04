@@ -43,6 +43,9 @@ pub struct Session {
     pub state_root: PathBuf,
     /// The demo's own preference files, passed to the daemon and to agent commands.
     pub env: Vec<(String, String)>,
+    /// Whether this session's `state_root` is a copy `projects demo` wrote, which leaving
+    /// removes. A display-only session ([`show_as_demo`]) owns nothing and removes nothing.
+    pub owns_copy: bool,
 }
 
 /// What the app goes back to on **Leave demo**.
@@ -135,6 +138,7 @@ pub fn parse(stdout: &[u8]) -> Result<Session, String> {
         data_root: PathBuf::from(data_root),
         state_root: PathBuf::from(state_root),
         env,
+        owns_copy: true,
     })
 }
 
@@ -377,17 +381,22 @@ pub fn leave_then(app: &mut App, then: Then) {
     );
 }
 
-/// A session that only marks the open book as the demo, for scenes and tests. Its root is a
-/// directory nobody creates, unique to this process, so leaving it removes nothing: the
-/// cleanup ([`remove_copy`]) only deletes a root that holds the demo marker.
-pub fn display_only() -> Session {
-    let root =
-        std::env::temp_dir().join(format!("kassiber-display-only-demo-{}", std::process::id()));
-    Session {
-        data_root: root.join("data"),
+/// Marks the open book as the demo without a copy, for scenes and tests: the session points at
+/// the open book's own root and owns nothing, so leaving it removes nothing ([`ended`]), and
+/// Leave demo goes back to this book, identity and route, as after a real demo.
+pub fn show_as_demo(app: &mut App) {
+    let root = app.daemon.launch.data_root.clone().unwrap_or_default();
+    app.demo.saved = Some(Saved {
+        root: app.daemon.launch.data_root.clone(),
+        identity: app.onboarding.identity.clone(),
+        route: app.route.0.clone(),
+    });
+    app.demo.active = Some(Session {
+        data_root: root.clone(),
         state_root: root,
         env: Vec::new(),
-    }
+        owns_copy: false,
+    });
 }
 
 /// The daemon left the demo's environment (any switch away from it): the tag, the saved
@@ -399,7 +408,9 @@ pub fn ended(app: &mut App) {
     app.demo.saved = None;
     app.demo.error = None;
     app.demo.goal = None;
-    remove_copy(&session.state_root);
+    if session.owns_copy {
+        remove_copy(&session.state_root);
+    }
 }
 
 /// Removes a demo copy, only when it carries the demo marker (the CLI prunes the rest).
@@ -697,25 +708,36 @@ mod tests {
         app
     }
 
-    #[cfg_attr(not(unix), allow(dead_code))] // used by the unix-only stub-daemon tests
-    /// A demo copy on disk (with its marker) and its preference files.
-    /// A scene's or test's display-only demo owns no directory: its root does not exist, and
-    /// ending it leaves every directory, including a marked copy elsewhere, in place.
+    /// A display-only demo (scenes, tests) owns nothing: ending it removes nothing, even when
+    /// its root holds a demo marker, and it keeps the open book's identity and route for Leave
+    /// demo, as a real demo does.
     #[test]
-    fn a_display_only_demo_removes_nothing_when_it_ends() {
-        let marked = copy("display-only-neighbour");
-        let session = display_only();
-        assert!(!session.state_root.exists());
-        assert_ne!(session.state_root, marked.state_root);
+    fn a_display_only_demo_owns_nothing_and_keeps_the_book() {
+        let marked = copy("display-only");
         let mut app = crate::app::tests::quiet_app();
-        app.demo.active = Some(session.clone());
+        app.daemon.launch.data_root = Some(marked.state_root.clone());
+        app.onboarding.identity = Some(Identity {
+            name: "Home".into(),
+            ..Identity::default()
+        });
+        app.route = crate::app::Route("/transactions".into());
+        show_as_demo(&mut app);
+        let session = app.demo.active.clone().unwrap();
+        assert!(!session.owns_copy);
+        assert_eq!(session.state_root, marked.state_root);
+        assert_eq!(
+            persisted_identity(&app).map(|i| i.name),
+            Some("Home".into())
+        );
+        assert_eq!(persisted_route(&app), "/transactions");
         ended(&mut app);
         assert!(app.demo.active.is_none());
-        assert!(!session.state_root.exists());
         assert!(marked.state_root.join("config/demo.json").is_file());
         let _ = std::fs::remove_dir_all(&marked.state_root);
     }
 
+    #[cfg_attr(not(unix), allow(dead_code))] // used by the unix-only stub-daemon tests
+    /// A demo copy on disk (with its marker) and its preference files.
     fn copy(name: &str) -> Session {
         let root =
             std::env::temp_dir().join(format!("kassiber-demo-exit-{}-{name}", std::process::id()));
@@ -735,6 +757,7 @@ mod tests {
                 ),
             ],
             state_root: root,
+            owns_copy: true,
         }
     }
 
