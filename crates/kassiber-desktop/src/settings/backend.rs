@@ -173,19 +173,13 @@ pub static TYPES: [Type; 4] = [
                 "c3-soft",
                 "test",
             ),
-            // Mutinynet is a custom signet; it shares the book network `signet`.
+            // Mutinynet (a custom signet on the signet genesis) is left out while its
+            // certificate is expired.
             electrum(
                 "electrum-mempool-signet",
                 "mempool.space Electrum (signet)",
                 "ssl://mempool.space:60602",
                 "mempool.space",
-                "signet",
-            ),
-            electrum(
-                "electrum-mutinynet",
-                "Mutinynet Electrum",
-                "ssl://electrum.mutinynet.com:50002",
-                "Mutinynet",
                 "signet",
             ),
             p(
@@ -2533,13 +2527,7 @@ mod tests {
                 "ssl://blackie.c3-soft.com:57006",
             ]
         );
-        assert_eq!(
-            hosts("signet"),
-            [
-                "ssl://mempool.space:60602",
-                "ssl://electrum.mutinynet.com:50002"
-            ]
-        );
+        assert_eq!(hosts("signet"), ["ssl://mempool.space:60602"]);
         assert!(hosts("regtest").is_empty());
         let types: Vec<&str> = endpoint_types(btc).iter().map(|p| p.protocol).collect();
         assert_eq!(types, ["electrum", "esplora", "bitcoinrpc", "btcpay"]);
