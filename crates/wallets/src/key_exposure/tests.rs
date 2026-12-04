@@ -746,3 +746,20 @@ fn a_revealed_key_leads_a_larger_taproot_balance_and_zero_is_not_funded() {
     assert_eq!(zero["funded_output_count"], 0);
     assert_ne!(zero["status"], "in_danger");
 }
+
+#[test]
+fn a_bare_key_script_shows_no_stored_address_text() {
+    let conn = book();
+    let bare = format!("21{}ac", hex(&key(29)));
+    utxo(
+        &conn,
+        1,
+        "main",
+        &id(1),
+        2_000,
+        &bare,
+        "not-from-this-script",
+    );
+    let report = run(&conn, None);
+    assert_eq!(find(&report, &bare)["address"], Value::Null);
+}
