@@ -2,8 +2,36 @@
 
 ## 1.0.0-alpha.0
 
-The first 1.0 pre-release. Kassiber is now one Rust binary with a native
-desktop app; expect breaking changes and verify accounting and tax output.
+The first 1.0 pre-release, and the release where Kassiber becomes fully Rust.
+The desktop app is now native and GPU-rendered, built on
+[Rune](https://github.com/anomalyco/rune), Anomaly's UI framework: no webview
+and no browser engine. In testing it drew a frame in 2–7 ms, fast enough for
+120 Hz displays, used about 190 MB of memory where the old webview app took
+1.5 GB, and draws nothing while idle. Behind it, one `kassiber` binary runs the
+CLI, the desktop app's daemon, the MCP server and the operator broker, with no
+Python or Node runtime.
+
+### Highlights
+
+- **Rebuilt desktop screens.** Overview, Review, Reports, Transfers and Wallets were rebuilt, with a notification center and an offline switch that blocks every outbound connection.
+- **Kassiber's own tax engine.** It replaces RP2 and matched it on every compared calculation apart from documented differences. Austrian books can choose the disposal order, and generic books can pool cost basis per wallet.
+- **An assistant that can act.** Use Claude, Codex, GitHub Copilot or any OpenAI-compatible key. Its proposals appear as cards you can approve or undo, and it can read attached images and PDFs. External agents can connect over MCP within a grant you choose.
+- **More sources.** Bisq trade history, CAMT.053, MT940 and CSV bank statements, exchange balance checkpoints, and automatic links between exchange withdrawals and your wallets.
+- **Exports for others.** A year handoff for bookkeepers, cross-checks against CoinTracking and Blockpit exports, a point-in-time wealth statement, and encrypted replay bundles for support.
+- **MIT License.**
+
+### Upgrading from 0.22.x
+
+- **Back up first.** Run `kassiber backup export` with 0.22.78 before upgrading. Older versions may refuse a book this release has opened.
+- **Journals rebuild once.** The first open marks processed books stale, and the next rebuild runs on the new engine. Saved and filed reports keep their contents. Compare a recent report with what 0.22.78 produced.
+- **Installs upgrade in place.** The macOS app keeps its identity, the Windows MSI replaces the earlier install, and Homebrew and Linux packages upgrade as usual. The terminal command is still `kassiber`.
+- **Assistant access changed.** Every AI provider now gets full agent access unless you restrict it in Settings › Assistant. Changes still need your plan approval and consent.
+- **Python is gone.** If you ran Kassiber from a source checkout, build it with Cargo as [Contributing](https://github.com/bitcoinaustria/kassiber/blob/main/CONTRIBUTING.md) describes.
+
+### Alpha caveats
+
+- Expect breaking changes before 1.0.0. Verify accounting and tax output before relying on it, and don't use Kassiber as the sole basis for filings.
+- Only the generic rules and Austria are reviewed. Other tax countries are labelled preview.
 
 ### Breaking Changes
 
