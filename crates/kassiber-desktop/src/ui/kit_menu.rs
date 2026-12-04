@@ -181,9 +181,11 @@ fn mount_level(
                 let ikey = format!("{key}-item{i}");
                 let disabled = it.disabled;
                 let sub_open = it.sub.as_ref().is_some_and(|s| s.open);
+                // The content keeps its own width (a `grow` would ask for none, and the menu,
+                // sized to its rows above `min_width`, would cut it); the spacer after it pushes
+                // the shortcut, badge, check or chevron to the end.
                 let mut content = row()
                     .key("content")
-                    .grow(1.0)
                     .shrink()
                     .gap(8.0)
                     .center_y()
@@ -198,19 +200,13 @@ fn mount_level(
                     .truncate();
                 content = match &it.description {
                     Some(d) => content.child(
-                        col()
-                            .key("text")
-                            .grow(1.0)
-                            .shrink()
-                            .gap(2.0)
-                            .child(label)
-                            .child(
-                                text(d.clone())
-                                    .key("description")
-                                    .font(k.ty.small)
-                                    .color(c.text_faint)
-                                    .truncate(),
-                            ),
+                        col().key("text").shrink().gap(2.0).child(label).child(
+                            text(d.clone())
+                                .key("description")
+                                .font(k.ty.small)
+                                .color(c.text_faint)
+                                .truncate(),
+                        ),
                     ),
                     None => content.child(label),
                 };
@@ -247,7 +243,9 @@ fn mount_level(
                 } else {
                     e
                 };
-                e = e.child(content);
+                e = e
+                    .child(content)
+                    .child(el().key("fill").grow(1.0).a11y_hidden());
                 if let Some(s) = it.shortcut {
                     e = e.child(
                         text(s)

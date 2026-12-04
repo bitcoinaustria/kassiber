@@ -221,7 +221,8 @@ fn row_h(tk: &Tk) -> f32 {
     tk.r(0.375) * 2.0 + tk.r(1.25)
 }
 
-/// A `DropdownMenuContent` (`kb-glass-popover rounded-md border p-1`) of `width` under `anchor`.
+/// A `DropdownMenuContent` (`kb-glass-popover rounded-md border p-1`) at least `width` wide under
+/// `anchor`: a longer label (a German one, a long module name) widens it, within the window.
 pub fn menu(
     tk: &Tk,
     layer: &mut Vec<El>,
@@ -234,7 +235,7 @@ pub fn menu(
     let mut p = crate::ui::popup::Popup::menu(anchor, close).list_key(format!("{key}-list"));
     let mut list = col();
     if let Some(w) = width {
-        list = list.w(w - 2.0 * (tk.r(0.25) + 1.0));
+        list = list.min_w(w - 2.0 * (tk.r(0.25) + 1.0));
     } else {
         list = list.min_w(tk.r(8.0) - 2.0 * (tk.r(0.25) + 1.0));
     }
@@ -268,7 +269,12 @@ pub fn menu(
                     r = r.child(ic(g, tk.r(1.0), tk.muted_fg));
                 }
                 p.item(
-                    r.child(text(label.clone()).font(tk.tsm(400.0)).color(tk.fg)),
+                    r.child(
+                        text(label.clone())
+                            .font(tk.tsm(400.0))
+                            .color(tk.fg)
+                            .truncate(),
+                    ),
                     key,
                     label,
                     true,
@@ -335,7 +341,7 @@ pub fn menu(
         |l| {
             let mut s = menu_surface(tk, l);
             if let Some(w) = width {
-                s = s.w(w);
+                s = s.min_w(w);
             }
             s.key(key.to_owned()).max_h(tk.r(28.0))
         },
