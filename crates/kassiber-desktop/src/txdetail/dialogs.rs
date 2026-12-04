@@ -143,7 +143,10 @@ fn title(tk: &Tk, s: String) -> El {
 
 /// `DialogDescription`: `text-sm text-muted-foreground`.
 fn desc(tk: &Tk, s: String) -> El {
-    text(s).font(tk.tsm(400.0)).color(tk.muted_fg).wrap()
+    text(s)
+        .font(tk.tsm(400.0))
+        .color(tk.muted_fg)
+        .wrap_anywhere()
 }
 
 pub fn mount(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
@@ -334,7 +337,7 @@ fn links(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
                 .font(tk.txs(400.0))
                 .color(tk.destructive)
                 .role("alert")
-                .wrap()
+                .wrap_anywhere()
                 .shrink()
                 .min_w(0.0),
         );
@@ -974,7 +977,7 @@ pub fn split_card(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) 
                 .font(tk.txs(400.0))
                 .color(tk.destructive)
                 .role("alert")
-                .wrap(),
+                .wrap_anywhere(),
         );
     }
     if let Some(m) = &o.split_msg {

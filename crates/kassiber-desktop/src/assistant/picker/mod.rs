@@ -884,6 +884,20 @@ fn synthetic_listing(a: &mut App) {
     );
 }
 
+/// SYNTHETIC: the listing with ids and names longer than the list is wide, one of them chosen.
+pub fn scene_overflow(a: &mut App) {
+    synthetic_listing(a);
+    let long = crate::assistant::synthetic::LONG_MODEL;
+    let mut named =
+        ModelRow::bare("hf.co/bartowski/Mistral-Small-3.2-24B-Instruct-2506-GGUF:Q6_K_L");
+    named.display_name = Some("Mistral Small 3.2 24B Instruct (June 2025, long context)".into());
+    if let Some(l) = a.assistant.picker.listings.get_mut("ollama") {
+        l.models.insert(0, ModelRow::bare(long));
+        l.models.insert(1, named);
+    }
+    scene(a, Some(("ollama", long)));
+}
+
 fn scene_with_models(a: &mut App) {
     synthetic_listing(a);
     scene(a, Some(("ollama", "qwen3.6:35b")));

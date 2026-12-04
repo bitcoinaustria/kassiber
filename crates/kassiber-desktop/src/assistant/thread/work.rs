@@ -659,11 +659,11 @@ fn step(
     }
     let ink = if live { tk.fg } else { tk.muted_fg };
     let mut head = row().min_w(0.0).gap(tk.r(0.5)).center_y().child(
-        text(label)
+        text(label.clone())
             .font(label_font(tk))
             .color(ink)
             .truncate()
-            .min_w(0.0),
+            .help_when_truncated(label),
     );
     if let Some(d) = &meta {
         head = head.child(

@@ -25,7 +25,7 @@ use crate::settings::controls::{
 };
 use crate::settings::model::{is_loopback_http, is_native_locator};
 use crate::theme::Tk;
-use crate::ui::ic;
+use crate::ui::{Cut, ic, oneline};
 
 /// Where the setup is drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -222,7 +222,13 @@ fn way(app: &App, tk: &Tk, host: Host, f: &AiForm, id: &'static str) -> El {
             row()
                 .gap(tk.r(0.5))
                 .center_y()
-                .child(text(title.clone()).font(tk.tsm(500.0)).color(tk.fg))
+                .child(
+                    text(title.clone())
+                        .font(tk.tsm(500.0))
+                        .color(tk.fg)
+                        .wrap()
+                        .shrink(),
+                )
                 .child(badge(tk, local)),
         )
         .child(
@@ -345,7 +351,7 @@ fn off_card(app: &App, tk: &Tk) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(tk.r(0.125))
-                .child(text(title).font(tk.tsm(500.0)).color(tk.fg))
+                .child(text(title).font(tk.tsm(500.0)).color(tk.fg).wrap())
                 .child(text(line).font(tk.txs(400.0)).color(tk.muted_fg).wrap()),
         )
         .child(if on {
@@ -606,7 +612,11 @@ fn key_field(tk: &Tk, slot: Slot, f: &AiForm) -> El {
                 .gap(tk.r(0.25))
                 .center_y()
                 .child(label_text(tk, label.clone()))
-                .child(text(hint).font(tk.txs(400.0)).color(tk.muted_fg)),
+                .child(
+                    oneline::revealed(hint, Cut::End)
+                        .font(tk.txs(400.0))
+                        .color(tk.muted_fg),
+                ),
         )
         .child(input(
             tk,
@@ -1220,7 +1230,14 @@ fn test_area(tk: &Tk, host: Host, f: &AiForm) -> El {
             if on {
                 chip = chip.child(ic(&I::CHECK, tk.r(0.75), tk.fg).a11y_hidden());
             }
-            chips = chips.child(chip.child(text(id.clone()).font(tk.txs(500.0)).color(tk.fg)));
+            // A long model id cuts in the middle inside its chip, keeping its size and tag.
+            chips = chips.child(
+                chip.shrink().child(
+                    oneline::revealed(id.clone(), Cut::Middle)
+                        .font(tk.txs(500.0))
+                        .color(tk.fg),
+                ),
+            );
         }
         c = c.child(
             col()
@@ -1588,11 +1605,10 @@ fn subscription(app: &App, tk: &Tk, host: Host, f: &AiForm) -> El {
                             .child(mark),
                     )
                     .child(
-                        text(label.to_owned())
+                        oneline::revealed(label.to_owned(), Cut::End)
                             .font(tk.tsm(500.0))
                             .color(tk.fg)
-                            .grow(1.0)
-                            .min_w(0.0),
+                            .grow(1.0),
                     )
                     .child(if on {
                         ic(&I::CHECK, tk.r(1.0), tk.fg).a11y_hidden()

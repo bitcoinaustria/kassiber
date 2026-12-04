@@ -397,7 +397,13 @@ fn tone_box(tk: &Tk, key: &str, base: Color, ink: Color, msg: String, alert: boo
         .border(1.0, base.alpha(0.3))
         .border_layout()
         .fill(base.alpha(0.1))
-        .child(text(msg).font(tk.tsm(400.0)).color(ink).wrap().w_full());
+        .child(
+            text(msg)
+                .font(tk.tsm(400.0))
+                .color(ink)
+                .wrap_anywhere()
+                .w_full(),
+        );
     if alert { b.role("alert") } else { b }
 }
 
@@ -405,7 +411,7 @@ fn muted(tk: &Tk, s: String) -> El {
     text(s)
         .font(tk.tsm(400.0))
         .color(tk.muted_fg)
-        .wrap()
+        .wrap_anywhere()
         .w_full()
 }
 
@@ -417,8 +423,7 @@ fn field(tk: &Tk, key: &str, label: String, value: String, mono: bool, action: O
     } else {
         tk.tsm(400.0)
     };
-    let mut v = text(value).font(style).color(tk.fg);
-    v = if mono { v.wrap_anywhere() } else { v.wrap() };
+    let v = text(value).font(style).color(tk.fg).wrap_anywhere();
     let dd = row()
         .grow(1.0)
         .w(0.0)
@@ -437,7 +442,7 @@ fn field(tk: &Tk, key: &str, label: String, value: String, mono: bool, action: O
                 .font(tk.tsm(400.0))
                 .color(tk.muted_fg)
                 .w(tk.r(9.0))
-                .wrap(),
+                .wrap_anywhere(),
         )
         .child(dd)
 }

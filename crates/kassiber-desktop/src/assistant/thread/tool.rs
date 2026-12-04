@@ -12,7 +12,7 @@ use crate::assistant::motion::{kind_of_call, loader};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::ui::ic;
+use crate::ui::{Cut, ic, oneline};
 
 pub fn is_active(c: &ToolCall) -> bool {
     matches!(c.status, ToolStatus::Running | ToolStatus::Pending)
@@ -72,7 +72,8 @@ fn section(tk: &Tk, label: &str, body: &str, plain: bool, error: bool) -> El {
                 text(body.to_owned())
                     .font(tk.txs(400.0).lh(tk.r(0.75) * 1.375))
                     .color(tk.muted_fg)
-                    .wrap(),
+                    .wrap_anywhere()
+                    .shrink(),
             )
     } else {
         super::nested_scroll(col().w_full().max_h(tk.r(if error { 8.0 } else { 7.0 })))
@@ -212,12 +213,10 @@ pub fn card_open(app: &App, tk: &Tk, msg_id: &str, call: &ToolCall, open: bool) 
         .on_press(move |a: &mut App| toggle(a, &k2, default))
         .child(state_icon(app, tk, call))
         .child(
-            text(call.name.clone())
+            oneline::revealed(call.name.clone(), Cut::Middle)
                 .font(tk.t2xs(400.0).mono())
                 .color(tk.fg)
-                .truncate()
-                .grow(1.0)
-                .min_w(0.0),
+                .grow(1.0),
         )
         .child(badge(tk, state_label(call.status), err))
         .child(

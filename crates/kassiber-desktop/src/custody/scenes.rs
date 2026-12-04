@@ -116,6 +116,37 @@ pub const SCENES: &[crate::app::Scene] = &[
         go(a, "/transfers");
         super::page::inject_synthetic_holds(a);
     }),
+    // Long wallet names (the real name kept at the end) on the table and on the held cards,
+    // to check that they cut instead of pushing the amounts and buttons out.
+    ("custody-long-names", |a| {
+        go(a, "/transfers");
+        super::page::lengthen_wallet_names(a);
+    }),
+    ("custody-long-names-de", |a| {
+        a.prefs.lang = Lang::De;
+        crate::i18n::set_lang(Lang::De);
+        go(a, "/transfers");
+        super::page::lengthen_wallet_names(a);
+    }),
+    ("custody-long-names-holds", |a| {
+        dev(a);
+        go(a, "/transfers");
+        super::page::inject_synthetic_holds(a);
+        super::page::lengthen_wallet_names(a);
+    }),
+    ("custody-long-names-unlinked", |a| {
+        sub(SCENES, "custody-unlinked-synthetic", a);
+        for r in a.custody.page.unlinked.iter_mut() {
+            r.from_label = format!(
+                "Familie Huber Langzeit-Kaltspeicher Tresor Wien Hauptbank {}",
+                r.from_label
+            );
+            r.to_label = format!(
+                "Familie Huber Langzeit-Kaltspeicher Tresor Wien Hauptbank {}",
+                r.to_label
+            );
+        }
+    }),
     ("custody-filtered", |a| {
         go(a, "/transfers");
         a.custody.page.filter = Some(super::model::Filter::Reviewed);

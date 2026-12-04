@@ -418,3 +418,17 @@ fn rows_take_the_height_their_one_row_tiles_need() {
         Some((W::Recent, 3))
     );
 }
+
+/// A page squeezed behind the maximized side panel is narrower than one column: the rows keep a
+/// positive height instead of a clamp range that panics.
+#[test]
+fn a_page_narrower_than_a_column_keeps_rows_measurable() {
+    let tk = crate::theme::Tk::new(true, 1.0);
+    for width in [0.0, 1.0, 20.0] {
+        let geo = Geo::new(&tk, width);
+        assert!(geo.row_h >= 1.0, "{width}: {}", geo.row_h);
+        let geo = geo.with_rows(&[0.5, 400.0]);
+        assert_eq!(geo.rows[0], 1.0);
+        assert_eq!(geo.rows[1], geo.row_h);
+    }
+}

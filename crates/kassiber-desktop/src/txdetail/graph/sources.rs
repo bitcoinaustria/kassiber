@@ -945,12 +945,18 @@ fn headline(l: &Lookup) -> String {
 /// The lookup's state: the headline, then before consent what goes where (or why it is off).
 fn body(c: &Ctx, record: &Value, p: Option<&Payload>, l: &Lookup) -> El {
     let tk = c.tk;
-    let mut out = col()
-        .w_full()
-        .min_w(0.0)
-        .gap(tk.r(0.375))
-        .child(text(headline(l)).font(tk.txs(400.0)).color(tk.fg).wrap());
-    let muted = |s: String| text(s).font(tk.txs(400.0)).color(tk.muted_fg).wrap();
+    let mut out = col().w_full().min_w(0.0).gap(tk.r(0.375)).child(
+        text(headline(l))
+            .font(tk.txs(400.0))
+            .color(tk.fg)
+            .wrap_anywhere(),
+    );
+    let muted = |s: String| {
+        text(s)
+            .font(tk.txs(400.0))
+            .color(tk.muted_fg)
+            .wrap_anywhere()
+    };
     match l {
         Lookup::Offer { .. } => {
             let list = targets(c.app, record, p);
@@ -996,12 +1002,18 @@ fn body(c: &Ctx, record: &Value, p: Option<&Payload>, l: &Lookup) -> El {
                                 .min_w(0.0)
                                 .flex_wrap()
                                 .gap(tk.r(0.375))
-                                .child(text(name).font(tk.txs(500.0)).color(tk.fg).wrap().shrink())
+                                .child(
+                                    text(name)
+                                        .font(tk.txs(500.0))
+                                        .color(tk.fg)
+                                        .wrap_anywhere()
+                                        .shrink(),
+                                )
                                 .child(
                                     text(facts)
                                         .font(tk.txs(400.0))
                                         .color(tk.muted_fg)
-                                        .wrap()
+                                        .wrap_anywhere()
                                         .shrink(),
                                 ),
                         ),
@@ -1021,7 +1033,7 @@ fn body(c: &Ctx, record: &Value, p: Option<&Payload>, l: &Lookup) -> El {
 /// panel has the whole list).
 fn brief(c: &Ctx, record: &Value, p: Option<&Payload>, l: &Lookup) -> El {
     let tk = c.tk;
-    let line = |s: String, color| text(s).font(tk.txs(400.0)).color(color).wrap();
+    let line = |s: String, color| text(s).font(tk.txs(400.0)).color(color).wrap_anywhere();
     let button = t("transactions:graph.lookupOnChain");
     let out = col().w_full().min_w(0.0).gap(2.0);
     match l {
@@ -1209,7 +1221,7 @@ fn line(c: &Ctx, key: &str, label: &str, value: String) -> El {
     let v = text(value)
         .font(c.tk.txs(400.0))
         .color(c.tk.fg)
-        .wrap()
+        .wrap_anywhere()
         .grow(1.0)
         .min_w(0.0);
     line_el(c, key, label, v)

@@ -198,7 +198,8 @@ pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 "txs-year-menu",
                 "txs-year-trigger",
                 Placement::BottomStart,
-                tk.r(11.0),
+                // `min-w-44`, widened so German's "bis heute · 1 234 Tx" fits beside the year.
+                tk.r(13.0),
                 Some(tk.r(18.0)),
                 None,
                 entries,
@@ -260,7 +261,17 @@ pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         })
         .role("toolbar")
         .label(t("transactions:period.auto"))
-        .child(pill)
+        // A page narrowed by the detail panel scrolls the chips sideways rather than pushing
+        // Export (or the expanded table's actions) out of the page.
+        .child(
+            row()
+                .key("txs-period-scroll")
+                .min_w(0.0)
+                .shrink()
+                .scroll_x()
+                .scroll_edge_fade(tk.r(1.5))
+                .child(pill),
+        )
         .child(right)
 }
 
@@ -984,13 +995,25 @@ fn chart(app: &App, cx: &mut Cx<App>, tk: &Tk, d: &super::Dash, layer: &mut Vec<
                 .justify_between()
                 .items_start()
                 .gap(tk.r(0.75))
+                // A narrow page (the detail panel open) puts the legend and toggles under the
+                // title, where they wrap in turn.
+                .flex_wrap()
                 .child(
                     col()
-                        .child(text(title).font(tk.tsm(600.0)).color(tk.fg))
-                        .child(text(subtitle).font(tk.txs(400.0)).color(tk.muted_fg)),
+                        .min_w(0.0)
+                        .shrink()
+                        .child(text(title).font(tk.tsm(600.0)).color(tk.fg).truncate())
+                        .child(
+                            text(subtitle)
+                                .font(tk.txs(400.0))
+                                .color(tk.muted_fg)
+                                .truncate(),
+                        ),
                 )
                 .child(
                     col()
+                        .min_w(0.0)
+                        .shrink()
                         .items_end()
                         .gap(tk.r(0.5))
                         .child(legend)

@@ -19,7 +19,7 @@ use crate::assistant::model::{ToolCall, ToolStatus};
 use crate::i18n::{Lang, lang, t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::ui::ic;
+use crate::ui::{ic, oneline};
 
 pub const TOOL: &str = "ui.visuals.render";
 const SOURCES: [&str; 8] = [
@@ -1456,7 +1456,12 @@ pub fn expanded_dialog(app: &App, tk: &Tk, v: &Visual, layer: &mut Vec<El>) {
                 .gap(tk.r(0.5))
                 .center_y()
                 .child(ic(source_icon(v.source), tk.r(1.0), tk.muted_fg).a11y_hidden())
-                .child(text(title).font(tk.tbase(600.0)).color(tk.fg).grow(1.0))
+                .child(
+                    oneline::revealed(title, oneline::Cut::End)
+                        .font(tk.tbase(600.0))
+                        .color(tk.fg)
+                        .grow(1.0),
+                )
                 .child(
                     crate::txdetail::widgets::icon_button(
                         tk,
@@ -1470,7 +1475,12 @@ pub fn expanded_dialog(app: &App, tk: &Tk, v: &Visual, layer: &mut Vec<El>) {
                     .on_press(close),
                 ),
         )
-        .child(text(subtitle(v)).font(tk.txs(400.0)).color(tk.muted_fg))
+        .child(
+            text(subtitle(v))
+                .font(tk.txs(400.0))
+                .color(tk.muted_fg)
+                .wrap(),
+        )
         .child(
             col()
                 .w_full()
@@ -1573,7 +1583,12 @@ pub fn skeleton(app: &App, tk: &Tk, call_id: &str, source: Option<&str>) -> El {
                     )
                     .a11y_hidden(),
                 )
-                .child(text(label).font(tk.txs(600.0)).color(tk.muted_fg)),
+                .child(
+                    text(label)
+                        .font(tk.txs(600.0))
+                        .color(tk.muted_fg)
+                        .truncate(),
+                ),
         )
         .child(crate::assistant::motion::figure(
             app,
@@ -2829,7 +2844,7 @@ fn tax_years(app: &App, tk: &Tk, v: &Visual, key: &str, expanded: bool) -> El {
                         row()
                             .w(tk.r(10.0))
                             .min_w(0.0)
-                            .child(text(asset).font(tk.txs(500.0)).color(tk.fg))
+                            .child(text(asset).font(tk.txs(500.0)).color(tk.fg).truncate())
                             .child(
                                 text(if tlabel.is_empty() {
                                     String::new()
@@ -2928,7 +2943,8 @@ fn cash_flow(app: &App, tk: &Tk, v: &Visual, expanded: bool) -> El {
         let bucket = v.visual["bucket"].as_str().unwrap_or("month");
         // Room for each bar's value: above what came in, below what went out.
         let lbl_h = tk.r(0.875);
-        let mut chart = row().w_full().h(h * 2.0 + 2.0 * lbl_h + tk.r(1.25));
+        let lbl_style = tk.px(9.0, 400.0);
+        let mut chart = row().w_full();
         let chart_key = format!(
             "asst-visual-{}-flow{}",
             v.call_id,
@@ -2944,6 +2960,37 @@ fn cash_flow(app: &App, tk: &Tk, v: &Visual, expanded: bool) -> El {
             .unwrap_or(560.0);
         let mut tooltip = None;
         let n = rows.len();
+        let slot = chart_w / n.max(1) as f32;
+        let bar_w = (slot * 0.6).clamp(2.0, 24.0);
+        // Bar values show only while every one fits its column; the tooltip carries them when
+        // the columns are narrower, rather than a row of cut-off "₿ 0…".
+        let values_fit = !app.prefs.hide_sensitive()
+            && rows.iter().all(|r| {
+                ["in_btc", "out_btc"].iter().all(|k| {
+                    let x = num(&r[*k]).unwrap_or(0.0);
+                    x <= 0.0
+                        || rune::text::measure(&btc_compact(x), &[], lbl_style, None).0
+                            <= slot - 2.0
+                })
+            });
+        // The period axis: from the last period back, each label that fits whole (recharts'
+        // `preserveEnd`), so a long history reads "Q4 2017 … Q4 2026" instead of "Q3…". The
+        // measured width only picks the labels; each sits in its own column (the last one
+        // flush with the end when it is wider), so a stale width never misplaces one.
+        let labels: Vec<String> = rows
+            .iter()
+            .map(|r| date(r["period"].as_str().unwrap_or(""), bucket))
+            .collect();
+        let widths: Vec<f32> = labels
+            .iter()
+            .map(|l| rune::text::measure(l, &[], lbl_style, None).0)
+            .collect();
+        let coords: Vec<f32> = (0..n).map(|i| slot * (i as f32 + 0.5)).collect();
+        let shown: Vec<usize> = end_ticks(&widths, &coords, 0.0, chart_w, tk.r(0.5))
+            .into_iter()
+            .map(|(i, _)| i)
+            .collect();
+        let axis_h = rune::text::measure("0", &[], lbl_style, None).1 + tk.r(0.25);
         for (idx, r) in rows.iter().enumerate() {
             let (hk, hk2) = (chart_key.clone(), chart_key.clone());
             if hover == Some(idx) {
@@ -3006,55 +3053,60 @@ fn cash_flow(app: &App, tk: &Tk, v: &Visual, expanded: bool) -> El {
             let i = (inv / max) as f32 * h;
             let o = (outv / max) as f32 * h;
             let value = |x: f64| {
-                if x > 0.0 && !app.prefs.hide_sensitive() {
+                if x > 0.0 && values_fit {
                     text(btc_compact(x))
-                        .font(tk.px(9.0, 400.0))
+                        .font(lbl_style)
                         .color(tk.muted_fg)
-                        .truncate()
                         .h(lbl_h)
                 } else {
                     el().h(lbl_h)
                 }
             };
-            chart = chart.child(
-                col()
-                    .grow(1.0)
-                    .w(0.0)
-                    .min_w(0.0)
-                    .items_center()
-                    .fill(if hover == Some(idx) {
-                        tk.muted.alpha(tk.muted.a * 0.4)
-                    } else {
-                        Color::TRANSPARENT
-                    })
-                    .on_hover_change(move |s: &mut App, on, tx: &mut Tx| {
-                        set_hover(s, if on { &hk } else { &hk2 }, on.then_some(idx), tx)
-                    })
-                    .child(
-                        col()
-                            .w_full()
-                            .h(h + lbl_h)
-                            .justify_end()
-                            .items_center()
-                            .child(value(inv))
-                            .child(el().w(24.0).h(i).radius(2.0).fill(p.positive)),
-                    )
-                    .child(el().w_full().h(1.0).fill(tk.border))
-                    .child(
-                        col()
-                            .w_full()
-                            .h(h + lbl_h)
-                            .items_center()
-                            .child(el().w(24.0).h(o).radius(2.0).fill(p.negative))
-                            .child(value(outv)),
-                    )
-                    .child(
-                        text(date(r["period"].as_str().unwrap_or(""), bucket))
-                            .font(tk.px(9.0, 400.0))
-                            .color(tk.muted_fg)
-                            .truncate(),
-                    ),
-            );
+            chart =
+                chart.child(
+                    col()
+                        .grow(1.0)
+                        .w(0.0)
+                        .min_w(0.0)
+                        .items_center()
+                        .fill(if hover == Some(idx) {
+                            tk.muted.alpha(tk.muted.a * 0.4)
+                        } else {
+                            Color::TRANSPARENT
+                        })
+                        .on_hover_change(move |s: &mut App, on, tx: &mut Tx| {
+                            set_hover(s, if on { &hk } else { &hk2 }, on.then_some(idx), tx)
+                        })
+                        .child(
+                            col()
+                                .w_full()
+                                .h(h + lbl_h)
+                                .justify_end()
+                                .items_center()
+                                .child(value(inv))
+                                .child(el().w(bar_w).h(i).radius(2.0).fill(p.positive)),
+                        )
+                        .child(el().w_full().h(1.0).fill(tk.border))
+                        .child(
+                            col()
+                                .w_full()
+                                .h(h + lbl_h)
+                                .items_center()
+                                .child(el().w(bar_w).h(o).radius(2.0).fill(p.negative))
+                                .child(value(outv)),
+                        )
+                        .child({
+                            let axis = row().w_full().h(axis_h).pt(tk.r(0.25));
+                            let axis = if idx + 1 == n && widths[idx] > slot {
+                                axis.justify_end()
+                            } else {
+                                axis.justify_center()
+                            };
+                            axis.children(shown.contains(&idx).then(|| {
+                                text(labels[idx].clone()).font(lbl_style).color(tk.muted_fg)
+                            }))
+                        }),
+                );
         }
         let ck = chart_key.clone();
         let chart = chart.on_layout(move |s: &mut App, r: [f32; 4]| {
@@ -3591,7 +3643,7 @@ fn readiness(app: &App, tk: &Tk, v: &Visual) -> El {
         let mut info = col()
             .grow(1.0)
             .min_w(0.0)
-            .child(text(title).font(tk.txs(500.0)).color(tk.fg));
+            .child(text(title).font(tk.txs(500.0)).color(tk.fg).wrap_anywhere());
         if let Some(d) = detail.filter(|d| !d.is_empty()) {
             info = info.child(text(d).font(tk.t2xs(400.0)).color(tk.muted_fg).wrap());
         }
@@ -3993,11 +4045,15 @@ pub fn table_csv(t: &Table) -> String {
     lines.join("\n")
 }
 
+/// The widest a table column grows to fit its cells, in rem (`max-w-64`).
+const CELL_CAP: f32 = 16.0;
+
 fn table_view(app: &App, tk: &Tk, v: &Visual) -> El {
     let tb = table(v);
     let hide = app.prefs.hide_sensitive();
-    // `overflow-auto` around a `w-full` auto table: each column is at least its widest cell, and
-    // past the message's width the table scrolls sideways (and down, past `max-h-72`).
+    // `overflow-auto` around a `w-full` auto table: each column is at least its widest cell (up
+    // to `CELL_CAP`, past which a cell cuts: an id in its middle, words at their end), and past
+    // the message's width the table scrolls sideways (and down, past `max-h-72`).
     let measure = |s: &str, style: rune::TextStyle| rune::text::measure(s, &[], style, None).0;
     let least: Vec<f32> = (0..tb.columns.len())
         .map(|i| {
@@ -4007,7 +4063,10 @@ fn table_view(app: &App, tk: &Tk, v: &Visual) -> El {
                 .filter_map(|r| r.get(i))
                 .map(|(d, _, _)| measure(d, tk.txs(400.0)))
                 .fold(0.0, f32::max);
-            measure(&tb.columns[i], tk.txs(500.0)).max(body) + tk.r(1.0)
+            measure(&tb.columns[i], tk.txs(500.0))
+                .max(body)
+                .min(tk.r(CELL_CAP))
+                + tk.r(1.0)
         })
         .collect();
     let total: f32 = least.iter().sum();
@@ -4025,13 +4084,14 @@ fn table_view(app: &App, tk: &Tk, v: &Visual) -> El {
             c = c.justify_end();
         }
         let e = if numeric && !head {
-            crate::ui::sensitive(s, style.features("'tnum' 1"), tk.fg, hide)
+            crate::ui::sensitive(s, style.features("'tnum' 1"), tk.fg, hide).truncate()
         } else {
-            text(s)
+            let cut = oneline::Cut::of(&s);
+            oneline::revealed(s, cut)
                 .font(style)
                 .color(if head { tk.muted_fg } else { tk.fg })
         };
-        c.child(e.truncate())
+        c.child(e)
     };
     let mut head = row()
         .w_full()

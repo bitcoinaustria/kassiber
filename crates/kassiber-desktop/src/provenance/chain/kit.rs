@@ -364,6 +364,7 @@ pub fn detail_key(tk: &Tk, label: &str) -> El {
     text(label.to_uppercase())
         .font(tk.px(10.0, 400.0).tracking(0.6))
         .color(tk.muted_fg)
+        .truncate()
 }
 
 /// `EvidenceDetails`: a `.ca-evidence` disclosure of the value's JSON.

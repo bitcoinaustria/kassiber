@@ -75,7 +75,9 @@ impl Geo {
         let fit = ((width + gap) / (tk.r(MIN_COL) + gap)).floor() as i32;
         let cols = (fit / 2 * 2).clamp(2, 6) as u8;
         let col_w = ((width - f32::from(cols - 1) * gap) / f32::from(cols)).max(1.0);
-        let row_h = (col_w * 0.8).min(tk.r(15.0));
+        // At least 1 pt, the floor the row heights clamp to: a page squeezed behind the maximized
+        // side panel is narrower than one column.
+        let row_h = (col_w * 0.8).min(tk.r(15.0)).max(1.0);
         Geo {
             cols,
             col_w,

@@ -583,7 +583,12 @@ pub fn history(app: &App, tk: &Tk, o: &Open) -> El {
                     .wrap(),
             );
         if let Some(rsn) = opt_s(&e, "reason") {
-            item = item.child(text(rsn).font(tk.t2xs(400.0)).color(tk.muted_fg).wrap());
+            item = item.child(
+                text(rsn)
+                    .font(tk.t2xs(400.0))
+                    .color(tk.muted_fg)
+                    .wrap_anywhere(),
+            );
         }
         if expanded {
             for fld in e["fields"].as_array().cloned().unwrap_or_default() {
@@ -996,7 +1001,12 @@ pub fn commercial(app: &App, tk: &Tk, o: &Open) -> Option<El> {
             };
             rows = rows
                 .child(sel)
-                .child(text(effect).font(tk.t2xs(400.0)).color(tk.muted_fg).wrap())
+                .child(
+                    text(effect)
+                        .font(tk.t2xs(400.0))
+                        .color(tk.muted_fg)
+                        .wrap_anywhere(),
+                )
                 .child(row().gap(tk.r(0.375)).child(confirm).child(reject));
         }
         c = c.child(
@@ -1010,7 +1020,7 @@ pub fn commercial(app: &App, tk: &Tk, o: &Open) -> Option<El> {
                 .font(tk.txs(400.0))
                 .color(tk.destructive)
                 .role("alert")
-                .wrap(),
+                .wrap_anywhere(),
         );
     }
     Some(c)
