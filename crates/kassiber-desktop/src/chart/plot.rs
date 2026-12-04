@@ -979,7 +979,7 @@ fn region_x(c: &Ctx, from: f64) -> f32 {
 /// than a digit to any drawn one at about the same height is skipped, and every drawn count
 /// stays whole. A skipped dot keeps its count in its name and hover card.
 fn shown_counts(c: &Ctx, markers: &[Pt]) -> Vec<bool> {
-    let st = c.tk.t2xs(600.0);
+    let st = count_style(c.tk);
     let labels: Vec<Option<CountLabel>> = markers
         .iter()
         .map(|m| {
@@ -988,29 +988,52 @@ fn shown_counts(c: &Ctx, markers: &[Pt]) -> Vec<bool> {
             if !y.is_finite() {
                 return None;
             }
+            let r = dot_radius(c, e);
             Some(CountLabel {
                 x: c.marker_x(m),
                 half: super::axes::label_w(&e.count.to_string(), st.size) / 2.0,
-                top: y - dot_radius(c, e) - 4.0 - st.line_px(),
+                // The hover lifts the count with the grown dot: the label claims both places,
+                // so what is thinned does not depend on which dot is hovered.
+                top: count_top(y, r, HOVER_SCALE, st),
+                bottom: count_top(y, r, 1.0, st) + st.line_px(),
             })
         })
         .collect();
     // About a digit apart: closer, two counts read as one number.
-    thin_counts(&labels, st.size * 0.6, st.line_px())
+    thin_counts(&labels, st.size * 0.6)
 }
 
-/// A dot's count label: its centre x, half its width, and its top.
+/// The style of a merged dot's count.
+fn count_style(tk: &Tk) -> rune::TextStyle {
+    tk.t2xs(600.0).features("'tnum' 1")
+}
+
+/// How much a hovered dot grows (the web's `scale-110`).
+const HOVER_SCALE: f32 = 1.1;
+
+/// The top of a dot's count line box, in plot coordinates, for a dot centred at height `y` of
+/// radius `r` drawn at `scale`: its baseline sits 4 pt above the dot, as the web's SVG text at
+/// `cy - r - 4`. Both the thinning and the painting place counts with it.
+fn count_top(y: f32, r: f32, scale: f32, st: rune::TextStyle) -> f32 {
+    // Baseline offset inside a DM Sans line box: half-leading + ascent (0.992 em).
+    let baseline = (st.line_px() - 1.302 * st.size) / 2.0 + 0.992 * st.size;
+    y - r * scale - 4.0 - baseline
+}
+
+/// A dot's count label: its centre x, half its width, and the span from its highest top (on a
+/// hovered dot) to its lowest bottom.
 #[derive(Clone, Copy, Debug)]
 struct CountLabel {
     x: f32,
     half: f32,
     top: f32,
+    bottom: f32,
 }
 
 /// Draws each label in order unless it comes within `gap` horizontally of a label already
-/// drawn whose top is less than a `line` away. Every drawn label counts, not only the last:
-/// labels at alternating heights would otherwise let the third run into the first.
-fn thin_counts(labels: &[Option<CountLabel>], gap: f32, line: f32) -> Vec<bool> {
+/// drawn whose vertical span it overlaps. Every drawn label counts, not only the last: labels
+/// at alternating heights would otherwise let the third run into the first.
+fn thin_counts(labels: &[Option<CountLabel>], gap: f32) -> Vec<bool> {
     let mut drawn: Vec<CountLabel> = Vec::new();
     labels
         .iter()
@@ -1018,9 +1041,9 @@ fn thin_counts(labels: &[Option<CountLabel>], gap: f32, line: f32) -> Vec<bool> 
             let Some(l) = *l else {
                 return false;
             };
-            let collides = drawn
-                .iter()
-                .any(|d| (l.x - d.x).abs() < l.half + d.half + gap && (l.top - d.top).abs() < line);
+            let collides = drawn.iter().any(|d| {
+                (l.x - d.x).abs() < l.half + d.half + gap && l.top < d.bottom && d.top < l.bottom
+            });
             if !collides {
                 drawn.push(l);
             }
@@ -1061,10 +1084,9 @@ fn dot_el(c: &Ctx, i: usize, m: &Pt, show_count: bool) -> El {
     } else {
         0.92
     };
-    let scale = if hovered { 1.1 } else { 1.0 };
+    let scale = if hovered { HOVER_SCALE } else { 1.0 };
     // The hover grows the dot by a transform, as the web's `scale-110` does, so its layout stays
     // put; only that scale eases (`duration-150 ease-out`). The label still sits on the grown dot.
-    let rr = r * scale;
     // The ring is `stroke=\"var(--background)\"`, the page colour, not the card's.
     let bg = tk.background;
     let body: El = if e.mixed {
@@ -1142,11 +1164,9 @@ fn dot_el(c: &Ctx, i: usize, m: &Pt, show_count: bool) -> El {
         // background under the digits (`paint-order: stroke`). Rune text has no stroke, so one
         // heavier, slightly blurred copy in the background colour stands in for it.
         let label = e.count.to_string();
-        let st = tk.t2xs(600.0).features("'tnum' 1");
-        let line = st.line_px();
-        // Baseline offset inside a DM Sans line box: half-leading + ascent (0.992 em).
-        let baseline = (line - 1.302 * st.size) / 2.0 + 0.992 * st.size;
-        let top = hit - rr - 4.0 - baseline;
+        let st = count_style(tk);
+        // `count_top` is in plot coordinates; this hit area's top sits at `y - hit`.
+        let top = count_top(y, r, scale, st) - (y - hit);
         let halo = text(label.clone())
             .font(rune::TextStyle {
                 weight: 1000.0,
@@ -1174,22 +1194,67 @@ fn dot_el(c: &Ctx, i: usize, m: &Pt, show_count: bool) -> El {
 mod tests {
     use rune::{App as RuneApp, AppSpec, Cx, El, Env, Runtime, canvas, el, text};
 
-    use super::{Color, CountLabel, Shape, last_tag, surface, thin_counts};
+    use super::{Color, CountLabel, HOVER_SCALE, Shape, count_top, last_tag, surface, thin_counts};
 
     #[test]
     fn counts_check_every_drawn_label_not_only_the_last() {
         // Three close merged dots at upper, lower and upper heights: the lower count clears the
         // first, but the third sits on the first and must not draw over it.
-        let at = |x: f32, top: f32| Some(CountLabel { x, half: 6.0, top });
+        let at = |x: f32, top: f32| {
+            Some(CountLabel {
+                x,
+                half: 6.0,
+                top,
+                bottom: top + 12.0,
+            })
+        };
         let labels = [at(0.0, 0.0), at(8.0, 20.0), at(14.0, 0.0)];
-        assert_eq!(thin_counts(&labels, 4.0, 12.0), [true, true, false]);
+        assert_eq!(thin_counts(&labels, 4.0), [true, true, false]);
         // Far enough from the first, the third draws.
         let labels = [at(0.0, 0.0), at(8.0, 20.0), at(17.0, 0.0)];
-        assert_eq!(thin_counts(&labels, 4.0, 12.0), [true, true, true]);
+        assert_eq!(thin_counts(&labels, 4.0), [true, true, true]);
         // A dot without a count draws nothing and blocks nothing.
         assert_eq!(
-            thin_counts(&[at(0.0, 0.0), None, at(30.0, 0.0)], 4.0, 12.0),
+            thin_counts(&[at(0.0, 0.0), None, at(30.0, 0.0)], 4.0),
             [true, false, true]
+        );
+    }
+
+    /// Two close counts that clear each other at rest, but would touch once the lower dot is
+    /// hovered and lifts its count: the thinning places them as the painting does, hover
+    /// included, so the second is skipped rather than drawn into the first on hover.
+    #[test]
+    fn counts_clear_each_other_on_hover_too() {
+        let st = rune::TextStyle::new(10.0, 600.0);
+        let line = st.line_px();
+        let r = 20.0;
+        let label = |x: f32, y: f32| {
+            Some(CountLabel {
+                x,
+                half: 6.0,
+                top: count_top(y, r, HOVER_SCALE, st),
+                bottom: count_top(y, r, 1.0, st) + line,
+            })
+        };
+        // At rest the second count's top sits just below the first count's bottom.
+        let y0 = 100.0;
+        let y1 = y0 + line + 0.5;
+        let rest = |y| count_top(y, r, 1.0, st);
+        assert!(rest(y1) >= rest(y0) + line, "they clear at rest");
+        let hovered = count_top(y1, r, HOVER_SCALE, st);
+        assert!(
+            hovered < rest(y0) + line,
+            "hovering the lower dot lifts it into the first"
+        );
+        assert_eq!(
+            thin_counts(&[label(0.0, y0), label(8.0, y1)], 4.0),
+            [true, false]
+        );
+        // Far enough apart that even the hovered count clears, both draw.
+        let y2 = y0 + line + r * (HOVER_SCALE - 1.0) + 0.5;
+        assert_eq!(
+            thin_counts(&[label(0.0, y0), label(8.0, y2)], 4.0),
+            [true, true]
         );
     }
 
