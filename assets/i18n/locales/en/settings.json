@@ -920,6 +920,8 @@
     "couldNotReach": "Could not reach the server",
     "certificateUntrusted": "Reached the server, but its certificate is not trusted",
     "certificateChanged": "Reached the server, but its certificate changed",
+    "wrongNetwork": "Reached the server, but it follows a different network than this book",
+    "chainUnknown": "Reached the server, but could not confirm which network it follows",
     "deleteBackend": "Delete {{name}}",
     "connecting": "Connecting…",
     "saveBackend": "Save backend",

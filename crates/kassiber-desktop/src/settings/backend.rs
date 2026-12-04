@@ -2273,6 +2273,11 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
         "fail" => text(t(match cert.failure {
             Some(certtrust::Problem::Changed) => "settings:backendModal.certificateChanged",
             Some(certtrust::Problem::Untrusted) => "settings:backendModal.certificateUntrusted",
+            // The chain check's fixed log line (`kassiber_chain::probes`): reached, wrong chain.
+            None if f.test_log.contains("Wrong network: ") => "settings:backendModal.wrongNetwork",
+            None if f.test_log.contains("Chain check failed: ") => {
+                "settings:backendModal.chainUnknown"
+            }
             None => "settings:backendModal.couldNotReach",
         }))
         .font(tk.tsm(400.0))
