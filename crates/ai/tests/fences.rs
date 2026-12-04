@@ -21,6 +21,7 @@ use kassiber_pyjson::Value;
 struct FakeBook {
     visits: usize,
     reads: Vec<String>,
+    read_args: Vec<Value>,
     writes: Vec<String>,
     written: Vec<Value>,
     audits: Vec<Value>,
@@ -51,10 +52,11 @@ impl Book for FakeBook {
     fn read(
         &mut self,
         kind: &str,
-        _arguments: &Value,
+        arguments: &Value,
         source: &'static str,
     ) -> Result<Value, ToolError> {
         self.reads.push(format!("{kind}:{source}"));
+        self.read_args.push(arguments.clone());
         Ok(self
             .payload
             .clone()
@@ -154,6 +156,7 @@ fn book() -> FakeBook {
     FakeBook {
         visits: 0,
         reads: Vec::new(),
+        read_args: Vec::new(),
         writes: Vec::new(),
         written: Vec::new(),
         audits: Vec::new(),
@@ -643,6 +646,46 @@ fn visuals_refresh_journals_only_for_report_sources() {
             refreshed,
             "{source}"
         );
+    }
+}
+
+#[test]
+fn cash_flow_visuals_read_the_dashboard_between_exact_bounds() {
+    // The Transactions dashboard refuses a bounded period without both
+    // `since` and `until`; `all` reads unbounded.
+    for (period, bounded) in [
+        ("1year", true),
+        ("30days", true),
+        ("ytd", true),
+        ("all", false),
+    ] {
+        let mut fake = book();
+        let mut state = empty();
+        let result = run(
+            &mut fake,
+            &mut state,
+            "ui_visuals_render",
+            dict([("source", s("cash_flow")), ("period", s(period))]),
+            false,
+        );
+        assert_eq!(get(&result, "ok"), Some(&Value::Bool(true)), "{result:?}");
+        let index = fake
+            .reads
+            .iter()
+            .position(|r| r.starts_with("ui.transactions.dashboard:"))
+            .expect("the dashboard read");
+        let args = &fake.read_args[index];
+        assert_eq!(get(args, "period"), Some(&s(period)));
+        let bound = |key| match get(args, key) {
+            Some(Value::Str(text)) => Some(format!("{text:?}")),
+            _ => None,
+        };
+        let (since, until) = (bound("since"), bound("until"));
+        assert_eq!(since.is_some(), bounded, "{period}: {args:?}");
+        assert_eq!(until.is_some(), bounded, "{period}: {args:?}");
+        if let (Some(since), Some(until)) = (since, until) {
+            assert!(since < until, "{period}: {since} .. {until}");
+        }
     }
 }
 

@@ -838,6 +838,28 @@ fn next_interval(moment: Moment, interval: &str) -> Moment {
 }
 
 /// `_period_text(value)`: `%Y-%m-%dT%H:%M:%SZ` in UTC.
+/// Where a cash-flow period starts, as the Transactions page reads it
+/// (`transactions::model::period_window` in the desktop): the first UTC day
+/// of the last 30 days, of this year, or the same day 3, 6, 12 or 60 months
+/// before `now`, clamped to that month's length. None for `all`.
+fn cash_flow_since(period: &str, now: &str) -> Option<String> {
+    let part = |at: usize, len: usize| now.get(at..at + len)?.parse::<i64>().ok();
+    let (year, month, day) = (part(0, 4)?, part(5, 2)?, part(8, 2)?);
+    let start = |(y, m, d): (i64, i64, i64)| format!("{y:04}-{m:02}-{d:02}T00:00:00Z");
+    let months = match period {
+        "30days" => return Some(start(civil(ordinal(year, month, day) - 29))),
+        "ytd" => return Some(start((year, 1, 1))),
+        "3months" => 3,
+        "6months" => 6,
+        "1year" => 12,
+        "5years" => 60,
+        _ => return None,
+    };
+    let index = year * 12 + month - 1 - months;
+    let (y, m) = (index.div_euclid(12), index.rem_euclid(12) + 1);
+    Some(start((y, m, day.min(month_days(y, m)))))
+}
+
 fn period_text(moment: Moment) -> String {
     let utc = moment.utc_us();
     let (year, month, day) = civil(utc.div_euclid(DAY_US));
@@ -1994,7 +2016,12 @@ pub fn render(book: &mut dyn Book, arguments: &Value) -> Result<Value, ToolError
             let period = field(&report_args, "period").clone();
             let mut args = vec![("period", period.clone())];
             if period != s("all") {
-                args.push(("until", s(crate::clock::now_iso())));
+                // The dashboard reads a bounded period only between exact bounds.
+                let now = crate::clock::now_iso();
+                if let Some(since) = cash_flow_since(&text_of(&period), &now) {
+                    args.push(("since", s(since)));
+                }
+                args.push(("until", s(now)));
             }
             let wallet = field(&report_args, "wallet");
             if kassiber_envelope::truthy(wallet) {
@@ -2087,5 +2114,26 @@ mod tests {
         );
         assert_eq!(civil(ordinal(2024, 2, 29)), (2024, 2, 29));
         assert_eq!(civil(0), (1, 1, 1));
+    }
+
+    #[test]
+    fn cash_flow_periods_start_where_the_transactions_page_does() {
+        let now = "2024-03-31T15:20:00Z";
+        let since = |period| cash_flow_since(period, now);
+        assert_eq!(since("30days").as_deref(), Some("2024-03-02T00:00:00Z"));
+        assert_eq!(since("ytd").as_deref(), Some("2024-01-01T00:00:00Z"));
+        assert_eq!(since("3months").as_deref(), Some("2023-12-31T00:00:00Z"));
+        assert_eq!(since("6months").as_deref(), Some("2023-09-30T00:00:00Z"));
+        assert_eq!(since("1year").as_deref(), Some("2023-03-31T00:00:00Z"));
+        assert_eq!(since("5years").as_deref(), Some("2019-03-31T00:00:00Z"));
+        // A leap day a year on has no twin: the month's last day stands in.
+        assert_eq!(
+            cash_flow_since("1year", "2024-02-29T08:00:00Z").as_deref(),
+            Some("2023-02-28T00:00:00Z")
+        );
+        assert_eq!(since("all"), None);
+        for period in CASH_FLOW_PERIODS {
+            assert_eq!(since(period).is_some(), period != "all", "{period}");
+        }
     }
 }
