@@ -28,6 +28,7 @@ pub mod page;
 pub mod panel;
 pub mod picker;
 pub mod screen;
+pub mod setup;
 pub mod stream;
 pub mod synthetic;
 pub mod think;
@@ -212,6 +213,9 @@ pub struct Ui {
     pub resume_asked: std::collections::VecDeque<u64>,
     pub evidence: evidence::State,
     pub checks: checks::State,
+    /// "Set up the assistant" on the page and panel while no model is chosen (its own copy of
+    /// the provider form; nothing is contacted until Test connection or an agent's Use).
+    pub setup: crate::settings::aiform::AiForm,
     /// The answer being read aloud (its key) and the system voice process.
     pub speaking: Option<(String, std::process::Child)>,
     // ---- The right panel (useUiStore / useRightPanelStore) ----
@@ -315,6 +319,7 @@ impl Default for Ui {
             resume_asked: Default::default(),
             evidence: Default::default(),
             checks: Default::default(),
+            setup: Default::default(),
             speaking: None,
             tab_open: false,
             surfaces: vec![],
@@ -1220,6 +1225,81 @@ fn scene_panel(a: &mut App) {
     prime(a);
 }
 
+/// The assistant page with one way of the setup opened, and a preset chosen.
+fn setup_way(a: &mut App, route: &'static str, preset: Option<&str>) {
+    use crate::settings::aiform::{self as af, Slot};
+    scene_page(a);
+    match preset {
+        Some(p) => af::scene_pick(a, Slot::Assistant, route, p),
+        None => af::choose_route(a, Slot::Assistant, route),
+    }
+}
+
+/// SYNTHETIC: the answer of a Test connection for the values shown.
+fn setup_tested(a: &mut App) {
+    use crate::settings::aiform::{self as af, Slot, TestRun};
+    let f = af::form_mut(a, Slot::Assistant);
+    f.test = TestRun {
+        state: "ok",
+        target: af::test_fingerprint(f),
+        listing: af::listing_fingerprint(f),
+        data: json!({
+            "model_count": 3,
+            "models": [{"id": "qwen3.6:35b"}, {"id": "gpt-oss:20b"}, {"id": "llama3.3:70b"}],
+            "probe": {"status": "ok", "model": "qwen3.6:35b", "api_format": "responses"},
+            "api_format": "auto",
+            "detected_api_format": "responses",
+            "tools_accepted": true,
+        }),
+        message: String::new(),
+    };
+}
+
+/// SYNTHETIC: the first agent's check running, the second installed but signed out, the third
+/// not installed.
+fn setup_agent_states(a: &mut App) {
+    let agents: Vec<String> = a
+        .assistant
+        .providers
+        .ready()
+        .into_iter()
+        .flatten()
+        .filter(|p| p.is_cli())
+        .map(|p| p.name.clone())
+        .collect();
+    let state = |s: &str, msg: &str| json!({"providers": [{"state": s, "message": msg}], "checked_at": "2026-12-03T10:00:00Z"});
+    if let Some(n) = agents.iter().find(|n| *n == "claude") {
+        a.assistant.checks.runtime_pending.insert(n.clone());
+    }
+    if let Some(n) = agents.iter().find(|n| *n == "codex") {
+        a.assistant.runtime.retain(|(r, _)| r != n);
+        a.assistant.runtime.push((
+            n.clone(),
+            state("authentication_required", "Run `codex login`."),
+        ));
+    }
+    if let Some(n) = agents.iter().find(|n| *n == "copilot") {
+        a.assistant.runtime.retain(|(r, _)| r != n);
+        a.assistant
+            .runtime
+            .push((n.clone(), state("missing_executable", "")));
+    }
+}
+
+/// SYNTHETIC: offline mode on, as the daemon would report it.
+fn setup_offline(a: &mut App) {
+    a.reads.insert(
+        "ui.network.offline".into(),
+        crate::app::Reply {
+            kind: "ui.network.offline".into(),
+            data: json!({"offline": true, "environment_blocked": false}),
+            error: None,
+            error_detail: Value::Null,
+            elapsed: Default::default(),
+        },
+    );
+}
+
 /// Named states for `--scene` (headless snapshots and the parity harness); prefix names with
 /// `assistant-`. Scenes marked SYNTHETIC inject sample data: sending is disabled, so the demo
 /// book has no saved chats, and these show every message part for comparison.
@@ -1755,17 +1835,74 @@ pub const SCENES: &[crate::app::Scene] = &[
             ));
         }
     }),
-    // SYNTHETIC: the setup card while an agent's check runs (no probe is started).
+    // "Set up the assistant" with one way opened in place (nothing is contacted).
+    ("assistant-setup-local", |a| {
+        setup_way(a, "local", Some("ollama"))
+    }),
+    ("assistant-setup-local-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        setup_way(a, "local", Some("ollama"));
+    }),
+    ("assistant-setup-local-light", |a| {
+        a.prefs.theme = crate::app::ThemeMode::Light;
+        setup_way(a, "local", Some("ollama"));
+    }),
+    ("assistant-setup-local-other", |a| {
+        setup_way(a, "local", Some("openai-compatible"))
+    }),
+    // SYNTHETIC: Test connection answered with three models (no probe is started).
+    ("assistant-setup-local-tested", |a| {
+        setup_way(a, "local", Some("ollama"));
+        setup_tested(a);
+    }),
+    ("assistant-setup-local-tested-light", |a| {
+        a.prefs.theme = crate::app::ThemeMode::Light;
+        setup_way(a, "local", Some("ollama"));
+        setup_tested(a);
+    }),
+    ("assistant-setup-local-tested-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        setup_way(a, "local", Some("ollama"));
+        setup_tested(a);
+    }),
+    ("assistant-setup-subscription", |a| {
+        setup_way(a, "app", None)
+    }),
+    ("assistant-setup-subscription-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        setup_way(a, "app", None);
+    }),
+    // SYNTHETIC: an agent's check running, and earlier checks that found one installed but
+    // signed out and one not installed (no probe is started).
     ("assistant-setup-checking", |a| {
+        setup_way(a, "app", None);
+        setup_agent_states(a);
+    }),
+    ("assistant-setup-api", |a| {
+        setup_way(a, "api", Some("openai"))
+    }),
+    ("assistant-setup-api-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        setup_way(a, "api", Some("openai"));
+    }),
+    // SYNTHETIC: offline mode on (the daemon's answer, injected): the remote ways are blocked.
+    ("assistant-setup-offline", |a| {
         scene_page(a);
-        if let Some(p) = a
-            .assistant
-            .providers
-            .ready()
-            .and_then(|l| l.iter().find(|p| p.is_cli()).cloned())
-        {
-            a.assistant.checks.runtime_pending.insert(p.name.clone());
-        }
+        setup_offline(a);
+    }),
+    ("assistant-panel-setup-local", |a| {
+        scene_panel(a);
+        crate::settings::aiform::scene_pick(
+            a,
+            crate::settings::aiform::Slot::Assistant,
+            "local",
+            "ollama",
+        );
+    }),
+    ("assistant-panel-setup-subscription", |a| {
+        scene_panel(a);
+        crate::settings::aiform::choose_route(a, crate::settings::aiform::Slot::Assistant, "app");
+        setup_agent_states(a);
     }),
     // SYNTHETIC: Check models running for the open provider (no probe is started).
     ("assistant-picker-checking", |a| {

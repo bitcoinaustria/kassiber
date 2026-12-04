@@ -527,6 +527,7 @@
     "passphraseRequiredError": "Gib deine Passphrase ein.",
     "touchIdNotFound": "Für Touch ID ist keine Passphrase gespeichert. Entsperre einmal mit der Passphrase, um sie erneut zu speichern.",
     "passphrase": "Passphrase",
+    "encrypted": "Verschlüsselt",
     "touchIdUnavailableReason": "Touch-ID-Entsperrung ist nicht verfügbar: {{reason}}",
     "touchIdUnavailable": "Entsperren mit Touch ID ist gerade nicht verfügbar.",
     "touchIdNotSetUpReason": "Touch-ID-Entsperrung ist nicht eingerichtet: {{reason}}",

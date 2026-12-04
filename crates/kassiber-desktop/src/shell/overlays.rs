@@ -67,10 +67,6 @@ pub fn unlock(app: &mut App) {
     app.submit_unlock();
 }
 
-fn ink3(tk: &Tk) -> Color {
-    rune::color::hex(if tk.dark { "#a1a1aa" } else { "#71717a" }).expect("hex")
-}
-
 /// "Open other books" (`resetLocalUiSession`): forget this session and go to `/`, where the
 /// Welcome screen picks a book; the books themselves are untouched.
 pub fn open_other_books(app: &mut App) {
@@ -85,13 +81,16 @@ fn ink2(tk: &Tk) -> Color {
 }
 
 /// The lock screen (LockScreen.tsx's `LockedFrame` + form) inside the page panel, which the
-/// shell already draws full width with the sidebar gone: the wordmark, the passphrase field (or
-/// "Open books" for a plaintext book), the error line, Touch ID, and a ruled footer with the
-/// ways out.
+/// shell already draws full width with the sidebar gone, over the dawn light's night side
+/// (`crate::art`): the wordmark, the app's passphrase field with reveal, Touch ID and the unlock
+/// button in it (or "Open books" for a plaintext book), one line under it with the error or the
+/// book's own state, the Touch ID notes, and the ways out at the bottom.
 pub fn lock_screen(app: &App, tk: &Tk) -> El {
-    /// `WORDMARK_COLUMNS * MARK_CELL`: the form is exactly the wordmark's width.
+    /// `WORDMARK_COLUMNS * MARK_CELL`: the wordmark's width.
     const MARK_CELL: f32 = 4.0;
     const MARK_WIDTH: f32 = 80.0 * MARK_CELL;
+    /// The form is the wordmark's width, as before the light.
+    const FORM_W: f32 = MARK_WIDTH;
     let required = app.passphrase_required();
     let l = &app.lock;
     let busy = l.submitting || l.touch_submitting;
@@ -102,9 +101,37 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
     } else {
         "chrome:lock.openBooks"
     });
+    let go_icon = |submitting: bool| {
+        if submitting {
+            ic(&I::LOADER_CIRCLE, tk.r(1.0), tk.primary_fg).looping(LoopSpec::rotation(1.0))
+        } else {
+            ic(&I::ARROW_RIGHT, tk.r(1.0), tk.primary_fg)
+        }
+    };
 
-    let mut form = col().key("sh-lock-form").w(MARK_WIDTH).gap(tk.r(0.75));
-    if required {
+    let mut form = col()
+        .key("sh-lock-form")
+        .w(FORM_W)
+        .items_center()
+        .gap(tk.r(0.75));
+    let main = if l.touch_submitting {
+        // While Touch ID runs, its waiting line stands in for the field.
+        row()
+            .key("sh-lock-touch-wait")
+            .w_full()
+            .min_h(tk.r(2.75))
+            .gap(tk.r(0.5))
+            .center()
+            .role("status")
+            .label(t("chrome:lock.waitingForTouchId"))
+            .child(ic(&I::FINGERPRINT, tk.r(1.25), ink2(tk)))
+            .child(
+                text(t("chrome:lock.waitingForTouchId"))
+                    .font(tk.tsm(400.0))
+                    .color(ink2(tk)),
+            )
+    } else if required {
+        // The app's own text field (the setup's passphrase field), not a pill of its own.
         let show = t("common:passphraseReveal.show");
         let reveal = row()
             .key("sh-lock-reveal")
@@ -140,23 +167,17 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
             .help(unlock_label.clone())
             .focusable(!busy)
             .disabled(busy)
-            .on_press(unlock);
-        submit = if l.submitting {
-            submit.opacity(0.5).child(
-                ic(&I::LOADER_CIRCLE, tk.r(1.0), tk.primary_fg).looping(LoopSpec::rotation(1.0)),
-            )
-        } else if busy {
-            submit
-                .opacity(0.5)
-                .child(ic(&I::ARROW_RIGHT, tk.r(1.0), tk.primary_fg))
-        } else {
-            submit.child(ic(&I::ARROW_RIGHT, tk.r(1.0), tk.primary_fg))
-        };
+            .on_press(unlock)
+            .child(go_icon(l.submitting));
+        if busy {
+            submit = submit.opacity(0.5);
+        }
         let trailing = row()
             .gap(tk.r(0.125))
             .center_y()
             .pr(tk.r(0.375))
             .child(reveal)
+            .children(touch_id_button(app, tk, busy))
             .child(submit);
         let mut k = form_kit(tk);
         k.c.text_faint = tk.muted_fg;
@@ -181,8 +202,9 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
         if busy {
             input = input.opacity(0.5);
         }
-        form = form.child(field(tk, input));
+        field(tk, input).w_full()
     } else {
+        // A plaintext book: the app's primary button.
         let mut open = row()
             .key("sh-lock-open")
             .w_full()
@@ -200,62 +222,73 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
             .autofocus()
             .on_press(unlock);
         if l.submitting {
-            open = open.opacity(0.5).child(
-                ic(&I::LOADER_CIRCLE, tk.r(1.0), tk.primary_fg).looping(LoopSpec::rotation(1.0)),
-            );
+            open = open.opacity(0.5).child(go_icon(true));
         }
         open = open.child(text(unlock_label).font(tk.tsm(500.0)).color(tk.primary_fg));
         if !l.submitting {
-            open = open.child(ic(&I::ARROW_RIGHT, tk.r(1.0), tk.primary_fg));
+            open = open.child(go_icon(false));
         }
-        form = form.child(open);
-    }
-    // A line stays reserved for the error, so a refusal does not jolt the form.
-    let mut err_line = row().key("sh-lock-error").w_full().min_h(tk.r(1.25));
-    if let Some(e) = &l.error {
-        err_line = err_line.child(
-            row()
-                .gap(tk.r(0.375))
-                .role("alert")
-                .label(e.clone())
-                .child(ic(&I::CIRCLE_ALERT, tk.r(0.875), tk.destructive).mt(tk.r(0.125)))
-                .child(
-                    text(e.clone())
-                        .font(tk.txs(400.0).lh(tk.r(1.25)))
-                        .color(tk.destructive)
-                        .wrap()
-                        .max_w(MARK_WIDTH - tk.r(1.5)),
-                ),
-        );
-    }
-    form = form.child(err_line);
-    form = touch_id_controls(app, tk, form, busy);
-    // While Touch ID runs, its waiting line stands in for the form.
-    let form = if l.touch_submitting {
-        col().key("sh-lock-form").w(MARK_WIDTH).child(
-            row()
-                .key("sh-lock-touch-wait")
-                .w_full()
-                .min_h(tk.r(2.75))
-                .gap(tk.r(0.5))
-                .center()
-                .role("status")
-                .label(t("chrome:lock.waitingForTouchId"))
-                .child(ic(&I::FINGERPRINT, tk.r(1.25), ink2(tk)))
-                .child(
-                    text(t("chrome:lock.waitingForTouchId"))
-                        .font(tk.tsm(400.0))
-                        .color(ink2(tk)),
-                ),
-        )
-    } else {
-        form
+        open
     };
+    form = form.child(main);
+    // One line under the field, reserved so a refusal does not jolt the form: the error, or the
+    // book's own state (its name, and whether it is encrypted).
+    let line = match &l.error {
+        Some(e) => row()
+            .key("sh-lock-error")
+            .w_full()
+            .min_h(tk.r(1.25))
+            .gap(tk.r(0.375))
+            .justify_center()
+            .role("alert")
+            .label(e.clone())
+            .child(ic(&I::CIRCLE_ALERT, tk.r(0.875), tk.destructive).mt(tk.r(0.125)))
+            .child(
+                text(e.clone())
+                    .font(tk.txs(400.0).lh(tk.r(1.25)))
+                    .color(tk.destructive)
+                    .wrap()
+                    .max_w(FORM_W - tk.r(1.5)),
+            ),
+        None => {
+            let mut b = row()
+                .key("sh-lock-book")
+                .w_full()
+                .min_h(tk.r(1.25))
+                .gap(tk.r(1.0))
+                .justify_center()
+                .center_y();
+            if let Some(name) = book_name(app) {
+                b = b.child(text(name).font(tk.tsm(500.0)).color(tk.fg));
+            }
+            if required {
+                b = b.child(
+                    row()
+                        .gap(tk.r(0.375))
+                        .center_y()
+                        .child(ic(&I::LOCK_KEYHOLE, tk.r(0.875), ink2(tk)))
+                        .child(
+                            text(t("chrome:lock.encrypted"))
+                                .font(tk.tsm(400.0))
+                                .color(ink2(tk)),
+                        ),
+                );
+            }
+            b
+        }
+    };
+    form = form.child(line);
+    if !l.touch_submitting {
+        form = touch_id_notes(app, tk, form);
+    }
 
+    let word = super::wordmark::animated(app, super::wordmark::Site::Lock, MARK_CELL, tk.fg, false);
+    // Where the wordmark stands: the sunrise draws it there once the books open.
+    let word = el()
+        .on_layout(|s: &mut App, r: [f32; 4]| s.dawn.mark = Some(r))
+        .child(word);
     let mark = {
         // The pre-alpha chip sits by the wordmark here too (an owner request).
-        let mark =
-            super::wordmark::animated(app, super::wordmark::Site::Lock, MARK_CELL, tk.fg, false);
         if app.prefs.alpha_visible {
             let tag = super::titlebar::alpha_block(tk, MARK_CELL / 2.0)
                 .label(t("chrome:preAlpha.label"))
@@ -263,18 +296,19 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
             row()
                 .items_end()
                 .gap(MARK_CELL * 2.0)
-                .child(mark)
+                .child(word)
                 .child(tag.mb(MARK_CELL * 2.0))
         } else {
-            mark
+            word
         }
     };
     let center = col()
         .key("sh-lock-center")
-        .w(MARK_WIDTH)
-        .items_start()
-        .gap(tk.r(2.0))
+        .w(FORM_W)
+        .items_center()
+        .gap(tk.r(2.25))
         .py(tk.r(3.0))
+        .on_layout(|s: &mut App, r: [f32; 4]| s.dawn.content = Some(r))
         .child(mark)
         .child(form);
     let footer_label = t("chrome:lock.openOtherBooks");
@@ -329,14 +363,11 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
     } else {
         footer
     };
-    let pad = tk.r(2.5);
-    let panel_w = app.shell.window_w - 2.0 * tk.r(0.375) - 2.0;
-    let inner_w = (panel_w.min(tk.r(80.0)) - 2.0 * pad).max(MARK_WIDTH);
     col()
         .key("sh-lock-screen")
         .w_full()
         .h(panel_h)
-        .px(pad)
+        .px(tk.r(1.5))
         .items_center()
         .child(el().grow(1.0))
         .child(center)
@@ -344,18 +375,30 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
         .child(
             // Wraps where the two links don't fit side by side (German, a narrow window).
             row()
-                .w(inner_w)
+                .w_full()
                 .flex_wrap()
                 .gaps(tk.r(1.0), tk.r(0.25))
                 .center_y()
                 .justify_between()
-                .pt(tk.r(1.5))
-                .mb(tk.r(2.0))
-                .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
-                .border_layout()
+                .pb(tk.r(1.25))
                 .child(footer)
                 .child(demo),
         )
+}
+
+/// The book the lock opens, by its own name: the one that asked for its passphrase, else this
+/// session's.
+fn book_name(app: &App) -> Option<String> {
+    let name = match &app.lock.pending_project {
+        Some(p) => p["name"].as_str().map(str::to_owned),
+        None => app
+            .onboarding
+            .identity
+            .as_ref()
+            .map(|i| i.workspace.clone()),
+    }?;
+    let name = name.trim();
+    (!name.is_empty()).then(|| name.to_owned())
 }
 
 /// `ImportRootRestoreScreen` (LockScreen.tsx): the imported book this launch should open could
@@ -449,45 +492,41 @@ pub fn import_root_screen(app: &App, tk: &Tk) -> El {
         .child(row().w_full().justify_center().pb(tk.r(1.5)).child(footer))
 }
 
-/// Below the error line (LockScreen.tsx): "Unlock with Touch ID" when a passphrase is saved for
-/// it, why Touch ID is not on offer when the user turned it on, and "Use Touch ID next time".
-fn touch_id_controls(app: &App, tk: &Tk, mut form: El, busy: bool) -> El {
-    if crate::secrets::can_use(app) {
-        let label = t("chrome:lock.unlockWithTouchId");
-        let mut b = row()
+/// "Unlock with Touch ID" (LockScreen.tsx) when a passphrase is saved for it: an icon button in
+/// the field, before the unlock arrow.
+fn touch_id_button(app: &App, tk: &Tk, busy: bool) -> Option<El> {
+    if !crate::secrets::can_use(app) {
+        return None;
+    }
+    let label = t("chrome:lock.unlockWithTouchId");
+    Some(
+        row()
             .key("sh-lock-touch")
-            .w_full()
-            .h(tk.r(2.5))
-            .gap(tk.r(0.5))
+            .size(tk.r(2.0), tk.r(2.0))
             .center()
             .radius(tk.r(0.375))
-            .fill(if tk.dark {
-                tk.input.alpha(tk.input.a * 0.3)
-            } else {
-                tk.background
-            })
-            .border(1.0, tk.input)
-            .border_layout()
             .hover(tk.accent)
             .role("button")
             .label(label.clone())
+            .help(label)
             .focusable(!busy)
             .disabled(busy)
             .on_press(crate::secrets::start_touch_unlock)
-            .child(ic(&I::FINGERPRINT, tk.r(1.0), tk.fg))
-            .child(text(label).font(tk.tsm(500.0)).color(tk.fg));
-        if busy {
-            b = b.opacity(0.5);
-        }
-        form = form.child(b);
-    }
+            .child(ic(&I::FINGERPRINT, tk.r(1.0), tk.muted_fg)),
+    )
+}
+
+/// Below the line under the field: why Touch ID is not on offer when the user turned it on, and
+/// "Use Touch ID next time".
+fn touch_id_notes(app: &App, tk: &Tk, mut form: El) -> El {
     if let Some(note) = crate::secrets::lock_note(app) {
         form = form.child(
             text(note)
                 .font(tk.txs(400.0).lh(tk.r(1.25)))
-                .color(ink3(tk))
+                .color(ink2(tk))
                 .wrap()
                 .max_w(320.0)
+                .align(rune::Align::Center)
                 .key("sh-lock-touch-note"),
         );
     }
@@ -502,34 +541,37 @@ fn touch_id_controls(app: &App, tk: &Tk, mut form: El, busy: bool) -> El {
         } else {
             switch.on_press(move |a: &mut App| a.lock.enroll_touch_id = Some(!on))
         };
+        // Glass over the light.
         form = form.child(
-            row()
-                .key("sh-lock-touch-enroll-card")
-                .w_full()
-                .mt(tk.r(0.5))
-                .px(tk.r(1.0))
-                .py(tk.r(0.75))
-                .gap(tk.r(1.0))
-                .center_y()
-                .justify_between()
-                .radius(tk.r(0.75))
-                .fill(tk.card.alpha(tk.card.a * 0.4))
-                .border(1.0, tk.border.alpha(tk.border.a * 0.7))
-                .border_layout()
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(tk.r(0.25))
-                        .child(text(title).font(tk.tsm(500.0)).color(tk.fg).wrap())
-                        .child(
-                            text(t("chrome:lock.useTouchIdNextTimeBody"))
-                                .font(tk.txs(400.0).lh(tk.r(1.125)))
-                                .color(ink3(tk))
-                                .wrap(),
-                        ),
-                )
-                .child(switch),
+            crate::art::glass(
+                tk,
+                row()
+                    .key("sh-lock-touch-enroll-card")
+                    .w_full()
+                    .mt(tk.r(0.5))
+                    .px(tk.r(1.0))
+                    .py(tk.r(0.75))
+                    .gap(tk.r(1.0))
+                    .center_y()
+                    .justify_between()
+                    .radius(tk.r(0.75)),
+                "#161616",
+                0.62,
+            )
+            .child(
+                col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(tk.r(0.25))
+                    .child(text(title).font(tk.tsm(500.0)).color(tk.fg).wrap())
+                    .child(
+                        text(t("chrome:lock.useTouchIdNextTimeBody"))
+                            .font(tk.txs(400.0).lh(tk.r(1.125)))
+                            .color(ink2(tk))
+                            .wrap(),
+                    ),
+            )
+            .child(switch),
         );
     }
     form

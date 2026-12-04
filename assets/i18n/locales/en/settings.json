@@ -710,8 +710,6 @@
     "exemptionResetForAddress": "No-retention exemption reset for the new address.",
     "formatResetForAddress": "API format reset to Auto for the new address.",
     "defaultModelLabel": "Default model (optional)",
-    "modelSuggestions_one": "Type to choose the model the test listed.",
-    "modelSuggestions_other": "Type to choose from the {{count}} models the test listed.",
     "notesLabel": "Notes (optional)",
     "notesPlaceholder": "Notes for your reference",
     "advancedLabel": "Advanced",
@@ -766,36 +764,7 @@
     "errorApiKeyRequired": "Enter your {{label}} API key before saving.",
     "errorKeyForAnotherAddress": "Enter the API key again for the new address.",
     "errorSettingsResetForAddress": "Settings chosen for the old address were reset; review them and save again.",
-    "wizardDescription": "Choose how Kassiber reaches a model. Nothing is contacted until you test it or chat.",
-    "step": {
-      "provider": "Provider",
-      "connect": "Connection",
-      "privacy": "Privacy",
-      "check": "Model"
-    },
-    "routeLabel": "How Kassiber reaches the model",
-    "route": {
-      "local": {
-        "title": "On this computer",
-        "description": "A model server running here, such as Ollama, oMLX or LM Studio.",
-        "reach": "Prompts stay on this computer.",
-        "which": "Which server?"
-      },
-      "app": {
-        "title": "Through your subscription app",
-        "description": "The Claude, Codex, OpenCode or Copilot app you're already signed in to.",
-        "reach": "Prompts go to the app's model service.",
-        "which": "Which app?"
-      },
-      "api": {
-        "title": "With an API key",
-        "description": "A hosted model service you have an API key for.",
-        "reach": "Prompts go to the service's servers.",
-        "which": "Which service?"
-      }
-    },
     "presetCustomApi": "Other OpenAI-compatible API",
-    "nameHint": "Shown in the model picker.",
     "apiKeyStorageHint": "Kept in your system keychain, and only ever sent to this address.",
     "postureName": {
       "local": "On this computer",
@@ -814,11 +783,7 @@
     },
     "checkHint": "Test connection lists the models this provider serves and checks that one answers. It sends a short test prompt.",
     "testHint": "Sends a short test prompt to this provider.",
-    "back": "Back",
-    "next": "Next",
-    "errorChooseProvider": "Choose a provider to continue.",
     "errorNameRequired": "Give this provider a name.",
-    "errorAckRequiredNext": "Acknowledge that prompts may leave this device to continue.",
     "testDiscover": "Test & discover",
     "checkHintCliProxy": "Test & discover lists the models the proxy serves. With a default model chosen, it also checks that the model answers with a short test prompt.",
     "discovered_one": "Found {{count}} model on the proxy.",
@@ -830,7 +795,8 @@
     "testModelNotListed": "The proxy does not list {{model}}. Choose one of its models.",
     "testModelNotChat": "{{model}} is not a chat model. Choose another one.",
     "testModelUnknownFamily": "Kassiber does not know which format {{model}} needs. Choose another one.",
-    "testFormatUsed": "Asked in the {{format}} format."
+    "testFormatUsed": "Asked in the {{format}} format.",
+    "editDescription": "Change how Kassiber reaches this provider. Nothing is contacted until you test it or chat."
   },
   "backendModal": {
     "edit": {

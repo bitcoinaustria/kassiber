@@ -465,7 +465,7 @@ fn stop_button(tk: &Tk, host: &str) -> El {
         .center()
         .radius(999.0)
         .fill(orange)
-        .hover(crate::art::orange_faces().right)
+        .hover(rune::color::hex("#d97d0e").expect("hex"))
         .box_shadow(Shadow {
             y: 1.0,
             blur: 2.0,
