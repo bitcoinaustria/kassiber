@@ -502,6 +502,27 @@ fn saved_match(app: &App, slot: Slot, p: &Preset) -> Option<Value> {
     })
 }
 
+/// The saved provider a new one from the assistant's setup takes the place of: one with the
+/// same name. Onboarding saves its choice without a test, so a provider it saved with no model
+/// leaves the assistant asking for setup; adding it there again updates that provider rather
+/// than failing on a second row with the same name. Settings' Add keeps refusing the duplicate.
+fn adopted(app: &App, slot: Slot) -> Option<String> {
+    let f = form(app, slot);
+    if slot != Slot::Assistant || editing(f) {
+        return None;
+    }
+    let name = f.name.text.trim().to_lowercase();
+    if name.is_empty() {
+        return None;
+    }
+    saved(app, slot).into_iter().find_map(|s| {
+        let stored = s["name"].as_str()?;
+        let label = s["display_name"].as_str().unwrap_or(stored);
+        (stored.to_lowercase() == name || label.trim().to_lowercase() == name)
+            .then(|| stored.to_owned())
+    })
+}
+
 pub fn apply_preset(app: &mut App, slot: Slot, p: &'static Preset) {
     let found = saved_match(app, slot, p);
     let f = form_mut(app, slot);
@@ -764,6 +785,7 @@ pub fn submit(app: &mut App, slot: Slot) {
     if app.settings.aiform_save.is_some() {
         return;
     }
+    let adopt = adopted(app, slot);
     let f = form_mut(app, slot);
     f.error = None;
     if guard_key(f) {
@@ -862,8 +884,11 @@ pub fn submit(app: &mut App, slot: Slot) {
             n
         }
         None => {
-            let n = f.name.text.trim().to_lowercase();
-            args["name"] = json!(f.name.text.trim());
+            let n = match &adopt {
+                Some(existing) => existing.clone(),
+                None => f.name.text.trim().to_lowercase(),
+            };
+            args["name"] = json!(adopt.as_deref().unwrap_or(f.name.text.trim()));
             if !f.model.text.trim().is_empty() {
                 args["default_model"] = json!(f.model.text.trim());
             }
@@ -899,7 +924,7 @@ pub fn submit(app: &mut App, slot: Slot) {
         model: f.model.text.trim().to_owned(),
         listing,
     };
-    let kind_ = if editing(f) {
+    let kind_ = if editing(f) || adopt.is_some() {
         "ai.providers.update"
     } else {
         "ai.providers.create"
@@ -1159,6 +1184,34 @@ mod test_reply_tests {
 #[cfg(test)]
 mod save_run_tests {
     use super::*;
+
+    /// Onboarding saved "My Server" with no model, so the assistant still asks for setup there.
+    /// Adding it again from that setup updates the saved provider instead of failing to create
+    /// a second one with the same name; Settings' Add still creates (and is refused).
+    #[test]
+    fn the_assistant_setup_updates_a_provider_of_the_same_name() {
+        let saved = json!({"providers": [{"name": "my-server", "display_name": "My Server",
+            "base_url": "http://127.0.0.1:8080/v1", "kind": "local", "enabled": true}]});
+        let sent_for = |slot: Slot| {
+            let mut app = crate::app::tests::quiet_app();
+            app.assistant.providers =
+                crate::app::Load::Ready(crate::assistant::model::Provider::parse_list(&saved));
+            let f = form_mut(&mut app, slot);
+            f.name = te("My Server");
+            f.base_url = te("http://127.0.0.1:8080/v1");
+            f.kind = "local".into();
+            submit(&mut app, slot);
+            app.sent
+                .iter()
+                .find(|(k, _)| k.starts_with("ai.providers."))
+                .cloned()
+                .expect("a provider save")
+        };
+        let (kind, args) = sent_for(Slot::Assistant);
+        assert_eq!(kind, "ai.providers.update");
+        assert_eq!(args["name"], "my-server");
+        assert_eq!(sent_for(Slot::Settings).0, "ai.providers.create");
+    }
 
     /// A provider saved with a key, the form left and Add opened again before the create
     /// answered: the key still goes to the saved provider, and the new form stays open.
