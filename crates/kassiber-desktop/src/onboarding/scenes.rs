@@ -126,8 +126,8 @@ fn import_long(a: &mut App) {
     let root = "/Users/me/Library/Mobile Documents/com~apple~CloudDocs/Steuer/Kassiber Archiv 2017–2026/Familie Musterhuber";
     a.onboarding.import_selection = Some(projects::Selection {
         state_root: root.into(),
-        data_root: format!("{root}/data").into(),
-        database: format!("{root}/data/kassiber.sqlite3").into(),
+        data_root: format!("{root}/data"),
+        database: format!("{root}/data/kassiber.sqlite3"),
         encrypted: true,
     });
     a.onboarding.import_pass.focused = true;
