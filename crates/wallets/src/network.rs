@@ -135,6 +135,9 @@ fn evidence(config: &Value, raw: &Value, asset: &str) -> Evidence {
     valid &= chains.len() <= 1 && domains.len() <= 1 && instances.len() <= 1;
     valid &= !(asset == "BTC" && chains.contains("liquid")
         || ["LBTC", "L-BTC"].contains(&asset) && chains.contains("bitcoin"));
+    // Testnet4 is Bitcoin only: Liquid evidence there is a contradiction.
+    valid &= !(domains.contains("testnet4")
+        && (chains.contains("liquid") || ["LBTC", "L-BTC"].contains(&asset)));
     Evidence {
         environment: domains.into_iter().next(),
         instance: instances.into_iter().next(),
@@ -272,4 +275,30 @@ pub fn guard_history(
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod testnet4_tests {
+    use super::*;
+
+    /// An import row claiming Liquid on testnet4 is contradictory evidence
+    /// (testnet4 is Bitcoin only), so it never passes as a testnet4 row.
+    #[test]
+    fn liquid_on_testnet4_is_never_valid_import_evidence() {
+        let none = json!({});
+        for (raw, asset) in [
+            (json!({"chain": "liquid", "network": "testnet4"}), "LBTC"),
+            (json!({"network": "testnet4"}), "LBTC"),
+            (json!({"chain": "liquid", "network": "testnet4"}), "BTC"),
+        ] {
+            assert!(!evidence(&none, &raw, asset).valid, "{raw} {asset}");
+        }
+        let bitcoin = evidence(
+            &none,
+            &json!({"chain": "bitcoin", "network": "testnet4"}),
+            "BTC",
+        );
+        assert!(bitcoin.valid);
+        assert_eq!(bitcoin.environment.as_deref(), Some("testnet4"));
+    }
 }

@@ -56,10 +56,12 @@ fn domain_evidence(raw: &Value, config: &Value, asset: &Value) -> (Option<String
         }
     }
     let asset = normalized(asset).replace("l-btc", "lbtc");
+    // Testnet4 is Bitcoin only: Liquid evidence there is a contradiction.
     if families.len() > 1
         || domains.len() > 1
         || asset == "btc" && families.contains("liquid")
         || asset == "lbtc" && families.contains("bitcoin")
+        || domains.contains("testnet4") && (families.contains("liquid") || asset == "lbtc")
     {
         return (None, false);
     }

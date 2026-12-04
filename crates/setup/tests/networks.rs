@@ -835,3 +835,28 @@ fn testnet3_and_testnet4_wallets_block_each_others_binding() {
         assert_eq!(member(&fine, "can_apply"), &Value::Bool(true), "{wallet}");
     }
 }
+/// Testnet4 is Bitcoin only: a Liquid row claiming testnet4 is contradictory
+/// evidence for inventory and imports, never a testnet4 wallet.
+#[test]
+fn liquid_rows_on_testnet4_are_contradictory() {
+    let row = |raw: &str, asset: &str| {
+        dict([
+            ("raw_json", s(raw)),
+            ("asset", s(asset)),
+            ("config_json", s("{}")),
+        ])
+    };
+    let (_, _, valid) = networks::evidence(&row(
+        r#"{"chain": "liquid", "network": "testnet4"}"#,
+        "LBTC",
+    ));
+    assert!(!valid);
+    let (_, _, valid) = networks::evidence(&row(r#"{"network": "testnet4"}"#, "LBTC"));
+    assert!(!valid);
+    let (environment, _, valid) = networks::evidence(&row(
+        r#"{"chain": "bitcoin", "network": "testnet4"}"#,
+        "BTC",
+    ));
+    assert!(valid);
+    assert_eq!(environment.as_deref(), Some("testnet4"));
+}
