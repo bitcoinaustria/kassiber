@@ -6412,7 +6412,7 @@ pub(crate) static PARSERS: [Parser; 423] = [
     },
     Parser {
         prog: "kassiber reports key-exposure",
-        description: Some("Check the book's own Bitcoin addresses for address reuse and public keys already on chain. Local only: reads synced history, never contacts a backend."),
+        description: Some("Optional Q-day preparation for the extra careful: check the book's own Bitcoin addresses for address reuse and public keys already on chain (harmless today). Local only: reads synced history, never contacts a backend."),
         actions: &[
         Action { kind: ActionKind::Help, option_strings: &["-h", "--help"], dest: Some("help"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::Suppress, value_type: ValueType::Str, required: false, help: Help::Text("show this help message and exit"), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--workspace"], dest: Some("workspace"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
