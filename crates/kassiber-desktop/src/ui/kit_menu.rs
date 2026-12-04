@@ -31,6 +31,8 @@ pub struct Item {
     pub disabled: bool,
     pub on: Option<Act>,
     pub sub: Option<Sub>,
+    /// How a label too long for the menu is cut, and whether it then shows in full on hover.
+    pub reveal: Option<crate::ui::oneline::Cut>,
 }
 
 pub struct Sub {
@@ -53,7 +55,14 @@ impl Item {
             disabled: false,
             on: None,
             sub: None,
+            reveal: None,
         }
+    }
+    /// Cuts a label too long for the menu as `how` says (rather than at its end) and shows it
+    /// in full on hover while cut, as a wallet name needs ([`crate::ui::oneline`]).
+    pub fn revealed(mut self, how: crate::ui::oneline::Cut) -> Self {
+        self.reveal = Some(how);
+        self
     }
     pub fn checked(mut self, on: bool) -> Self {
         self.checked = Some(on);
@@ -194,8 +203,13 @@ fn mount_level(
                 let label = text(it.label.clone())
                     .key("label")
                     .font(k.ty.ui_compact)
-                    .color(c.text_base)
-                    .truncate();
+                    .color(c.text_base);
+                let label = match it.reveal {
+                    Some(how) => crate::ui::oneline::cut(label, how)
+                        .min_w(0.0)
+                        .help_when_truncated(it.label.clone()),
+                    None => label.truncate(),
+                };
                 content = match &it.description {
                     Some(d) => content.child(
                         col()

@@ -523,6 +523,7 @@ fn wallet_dropdown(app: &App, tk: &Tk, layer: &mut Vec<El>, pick: Pick, label: S
             let on = sel.contains(&wc.id);
             let id = wc.id.clone();
             let mut item = Item::new(wc.label.clone())
+                .revealed(Cut::Middle)
                 .checked(on)
                 // The last selected wallet stays: an empty selection exports nothing.
                 .disabled(on && chosen <= 1)
