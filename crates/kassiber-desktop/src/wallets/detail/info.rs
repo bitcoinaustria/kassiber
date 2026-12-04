@@ -101,14 +101,14 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
                 mode.clone()
             }
         }),
-        false,
+        ui::Val::Prose,
         None,
     ));
     rows.push(ui::detail_row(
         tk,
         &t("connections:detail.connectionDetails.backend"),
         &backend_detail(wd.and_then(|w| w.get("backend"))),
-        false,
+        ui::Val::Name,
         None,
     ));
     let account = wd.and_then(|w| w.get("account"));
@@ -125,7 +125,7 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
             tk,
             &t("connections:detail.connectionDetails.account"),
             &acct,
-            false,
+            ui::Val::Name,
             None,
         ));
     }
@@ -142,7 +142,7 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
             tk,
             &t("connections:detail.connectionDetails.network"),
             &chain_network,
-            false,
+            ui::Val::Prose,
             None,
         ));
     }
@@ -156,7 +156,7 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
                 .map(|v| script_type_label(v))
                 .collect::<Vec<_>>()
                 .join(" · "),
-            false,
+            ui::Val::Prose,
             None,
         ));
     }
@@ -218,7 +218,7 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
             tk,
             &t("connections:detail.metric.gapLimit"),
             &count(g),
-            false,
+            ui::Val::Number,
             None,
         ));
     }
@@ -227,7 +227,7 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
             tk,
             &t("connections:detail.edit.birthday"),
             &b.chars().take(10).collect::<String>(),
-            false,
+            ui::Val::Number,
             None,
         ));
     }
@@ -235,7 +235,7 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
         tk,
         &t("connections:detail.connectionDetails.created"),
         &crate::format::short_date(wd.and_then(|w| s(w, "created_at"))),
-        false,
+        ui::Val::Number,
         None,
     ));
     let copied = app.wallets.detail.is_copied("wd-copy-id", app.clock);
@@ -243,7 +243,7 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
         tk,
         &t("connections:detail.connectionDetails.kassiberId"),
         &c.id,
-        true,
+        ui::Val::Id,
         Some(ui::copy_button(
             tk,
             "wd-copy-id",
@@ -327,10 +327,13 @@ fn imports(app: &App, tk: &Tk) -> Option<El> {
         let date = s(b, "imported_at")
             .map(super::coins::date_label)
             .unwrap_or_default();
-        let mut title = row()
-            .gap(tk.r(0.5))
-            .center_y()
-            .child(text(name).font(tk.tsm(500.0)).color(tk.fg).truncate());
+        // File names that differ only in their suffix stay told apart beside their rollback
+        // buttons: the cut keeps both ends, and the whole name shows on hover.
+        let mut title = row().min_w(0.0).gap(tk.r(0.5)).center_y().child(
+            crate::ui::oneline::revealed(name, crate::ui::oneline::Cut::Middle)
+                .font(tk.tsm(500.0))
+                .color(tk.fg),
+        );
         if b.get("column_map").is_some_and(|m| m.is_object()) {
             title = title.child(ui::badge_outline(
                 tk,
@@ -357,7 +360,7 @@ fn imports(app: &App, tk: &Tk) -> Option<El> {
             .center_y()
             .justify_between()
             .child(
-                col().min_w(0.0).child(title).child(
+                col().shrink().child(title).child(
                     text(tc(
                         "connections:detail.imports.summary",
                         present as usize,
@@ -428,14 +431,14 @@ fn samourai(app: &App, tk: &Tk, c: &Conn, m: &Value) -> El {
         tk,
         &t("connections:detail.samourai.source"),
         &source,
-        false,
+        ui::Val::Name,
         None,
     ));
     rows.push(ui::detail_row(
         tk,
         &t("connections:detail.samourai.group"),
         s(m, "group_label").unwrap_or(&c.label),
-        false,
+        ui::Val::Name,
         None,
     ));
     if !parent {
@@ -443,21 +446,21 @@ fn samourai(app: &App, tk: &Tk, c: &Conn, m: &Value) -> El {
             tk,
             &t("connections:detail.samourai.section"),
             &section_label(s(m, "section")),
-            false,
+            ui::Val::Prose,
             None,
         ));
         rows.push(ui::detail_row(
             tk,
             &t("connections:detail.samourai.script"),
             s(m, "script_type").unwrap_or("—"),
-            false,
+            ui::Val::Prose,
             None,
         ));
         rows.push(ui::detail_row(
             tk,
             &t("connections:detail.samourai.root"),
             s(m, "root_path").unwrap_or("—"),
-            true,
+            ui::Val::Id,
             None,
         ));
         rows.push(ui::detail_row(
@@ -467,7 +470,7 @@ fn samourai(app: &App, tk: &Tk, c: &Conn, m: &Value) -> El {
                 .or(c.gap)
                 .map(count)
                 .unwrap_or_else(|| "—".into()),
-            false,
+            ui::Val::Number,
             None,
         ));
     } else {
@@ -485,7 +488,7 @@ fn samourai(app: &App, tk: &Tk, c: &Conn, m: &Value) -> El {
             tk,
             &t("connections:detail.samourai.sections"),
             &secs,
-            false,
+            ui::Val::Prose,
             None,
         ));
     }
@@ -506,7 +509,7 @@ fn samourai(app: &App, tk: &Tk, c: &Conn, m: &Value) -> El {
                     ),
                 ],
             ),
-            false,
+            ui::Val::Number,
             None,
         ));
     }
@@ -526,7 +529,7 @@ fn samourai(app: &App, tk: &Tk, c: &Conn, m: &Value) -> El {
                     ),
                 ],
             ),
-            false,
+            ui::Val::Number,
             None,
         ));
     }
@@ -535,7 +538,7 @@ fn samourai(app: &App, tk: &Tk, c: &Conn, m: &Value) -> El {
             tk,
             &t("connections:detail.samourai.targetMixes"),
             &count(v),
-            false,
+            ui::Val::Number,
             None,
         ));
     }
@@ -547,7 +550,7 @@ fn samourai(app: &App, tk: &Tk, c: &Conn, m: &Value) -> El {
                 "connections:detail.samourai.poolValue",
                 &[("value", &count(v))],
             ),
-            false,
+            ui::Val::Number,
             None,
         ));
     }
@@ -559,7 +562,7 @@ fn samourai(app: &App, tk: &Tk, c: &Conn, m: &Value) -> El {
             &inv.and_then(super::hero::active_count)
                 .map(count)
                 .unwrap_or_else(|| "—".into()),
-            false,
+            ui::Val::Number,
             None,
         ));
     }

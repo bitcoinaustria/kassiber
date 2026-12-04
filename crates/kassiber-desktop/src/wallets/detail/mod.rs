@@ -1003,6 +1003,16 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     ("wallets-detail-long-details", |a| {
         with_tab(a, SPENDING, Tab::Details);
+        // Two file imports whose names differ only in their suffix, each beside its rollback.
+        for year in ["2024", "2025"] {
+            a.wallets.detail.imports.push(serde_json::json!({
+                "id": format!("scene-import-{year}"),
+                "source_filename": format!("kraken-ledger-{year}.csv"),
+                "source_format": "csv",
+                "rows_present": 12,
+                "imported_at": format!("{year}-12-31T12:00:00Z"),
+            }));
+        }
         super::scene_long_values(a);
     }),
     ("wallets-detail-long-coins", |a| {

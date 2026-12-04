@@ -250,6 +250,7 @@ pub fn scene_long_values(app: &mut App) {
     if let detail::Read::Ready(rows) = &mut app.wallets.detail.wallets {
         rows.iter_mut().for_each(lengthen);
     }
+    app.wallets.detail.imports.iter_mut().for_each(lengthen);
     if let Some(live) = app.wallets.node.live.as_mut() {
         lengthen(live);
     }
@@ -278,7 +279,8 @@ fn lengthen(v: &mut serde_json::Value) {
                         );
                     }
                     (
-                        "file" | "fileName" | "file_name" | "filename" | "path" | "sourceFile",
+                        "file" | "fileName" | "file_name" | "filename" | "path" | "sourceFile"
+                        | "source_filename",
                         Value::String(s),
                     ) if !s.is_empty() => {
                         *s = format!("2024-12-31_full-year-statement_export_account-0042_{s}");

@@ -9,6 +9,7 @@ use crate::icons as I;
 use crate::theme::Tk;
 use crate::txdetail::widgets::{Size, Variant, button, icon_button};
 use crate::ui::ic;
+use crate::ui::oneline::{Cut, revealed};
 
 pub fn h(s: &str) -> Color {
     rune::color::hex(s).expect("hex")
@@ -327,41 +328,67 @@ pub fn select_trigger(tk: &Tk, key: &str, label: &str, value: &str, expanded: bo
         .child(ic(&I::CHEVRON_DOWN, tk.r(1.0), tk.fg))
 }
 
+/// What a [`detail_row`] shows, which says how it gives way in a narrow row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Val {
+    /// A label or description ("Watch-only", "Native SegWit"): cut at the end.
+    Prose,
+    /// A name: a backend, an account or group label. Cut in the middle, so "Cold Storage" and
+    /// "Cold Storage 2024" stay told apart.
+    Name,
+    /// An id or path in `font-mono text-xs`: cut in the middle.
+    Id,
+    /// A count, amount or date: never cut. The label beside it gives way instead.
+    Number,
+}
+
 /// `DetailRow`: `flex items-center gap-3 text-sm`; the label `text-xs font-medium muted`, the
-/// value right-aligned and truncated (`font-mono text-xs` when `mono`), an optional trailing
-/// element (a copy button).
-pub fn detail_row(tk: &Tk, label: &str, value: &str, mono: bool, trailing: Option<El>) -> El {
-    let style = if mono {
+/// value right-aligned (`font-mono text-xs` for [`Val::Id`]), an optional trailing element
+/// (a copy button). Whichever of label and value gives way shows its whole text on hover.
+pub fn detail_row(tk: &Tk, label: &str, value: &str, kind: Val, trailing: Option<El>) -> El {
+    let style = if kind == Val::Id {
         tk.txs(400.0).mono()
     } else {
         tk.tsm(400.0)
+    };
+    let label_el = |cut: bool| {
+        let l = if cut {
+            revealed(label.to_owned(), Cut::End)
+        } else {
+            text(label.to_owned())
+        };
+        l.font(tk.txs(500.0)).color(tk.muted_fg)
     };
     let mut r = row()
         .w_full()
         .min_w(0.0)
         .gap(tk.r(0.75))
         .center_y()
-        .min_h(tk.r(1.25))
-        .child(
-            text(label.to_owned())
-                .font(tk.txs(500.0))
-                .color(tk.muted_fg),
-        )
-        .child(
-            row()
-                .grow(1.0)
-                .min_w(0.0)
-                .justify_end()
-                // Values are ids, backend names, account labels and dates: a cut keeps both
-                // ends, and the whole value shows on hover.
-                .child(
-                    text(value.to_owned())
-                        .font(style)
-                        .color(tk.fg)
-                        .truncate_middle()
-                        .help_when_truncated(value.to_owned()),
-                ),
-        );
+        .min_h(tk.r(1.25));
+    r = match kind {
+        Val::Number => r.child(label_el(true)).child(
+            row().grow(1.0).justify_end().child(
+                text(value.to_owned())
+                    .font(style.features("'tnum' 1"))
+                    .color(tk.fg)
+                    .single_line(),
+            ),
+        ),
+        Val::Prose | Val::Name | Val::Id => r.child(label_el(false)).child(
+            row().grow(1.0).shrink().justify_end().child(
+                revealed(
+                    value.to_owned(),
+                    if kind == Val::Prose {
+                        Cut::End
+                    } else {
+                        Cut::Middle
+                    },
+                )
+                .font(style)
+                .color(tk.fg),
+            ),
+        ),
+    };
     if let Some(t) = trailing {
         r = r.child(t);
     }
