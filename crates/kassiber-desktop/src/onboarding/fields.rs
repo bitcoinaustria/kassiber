@@ -222,6 +222,11 @@ fn badge(tk: &Tk, s: &str) -> El {
         .child(text(s.to_owned()).font(tk.txs(500.0)).color(tk.fg))
 }
 
+/// The width `badge` takes beside its label.
+fn badge_w(tk: &Tk, s: &str) -> f32 {
+    tk.r(0.375) + 2.0 * tk.r(0.5) + 2.0 + rune::text::measure(s, &[], tk.txs(500.0), None).0
+}
+
 /// A `SelectField`: the label, a full-width trigger (`h-9 rounded-md border-line`), the list in
 /// `layer` while open, then an optional description.
 #[allow(clippy::too_many_arguments)]
@@ -250,7 +255,9 @@ pub fn select(
         .as_ref()
         .map(|o| o.label.clone())
         .unwrap_or_else(|| current.to_owned());
-    let mut value = row().gap(tk.r(0.5)).center_y().min_w(0.0).child(
+    // The value gives way to the chevron: a long method name cuts instead of pushing the
+    // chevron out of the trigger.
+    let mut value = row().gap(tk.r(0.5)).center_y().min_w(0.0).shrink().child(
         text(value_text.clone())
             .font(tk.tsm(400.0))
             .color(tk.fg)
@@ -317,15 +324,27 @@ fn menu(
     let idx = options.iter().position(|o| o.value == current).unwrap_or(0) as f32;
     let gap = -tk.r(2.25) - tk.r(0.25) - 1.0 - idx * tk.r(2.0) + tk.r(0.125);
     let mut p = crate::ui::popup::Popup::listbox(anchor, |a: &mut App| a.onboarding.select = None);
+    let widest = options
+        .iter()
+        .map(|o| {
+            rune::text::measure(&o.label, &[], tk.tsm(400.0), None).0
+                + o.badge.as_deref().map_or(0.0, |b| badge_w(tk, b))
+                + tk.r(0.5)
+                + tk.r(2.0)
+                + 2.0 * tk.r(0.25)
+                + 1.0
+        })
+        .fold(0.0, f32::max);
     for o in options {
         let checked = o.value == current;
         let pick = choose.clone();
         let val = o.value.clone();
-        let mut name = row()
-            .gap(0.0)
-            .center_y()
-            .grow(1.0)
-            .child(text(o.label.clone()).font(tk.tsm(400.0)).color(tk.fg));
+        let mut name = row().gap(0.0).center_y().grow(1.0).min_w(0.0).child(
+            text(o.label.clone())
+                .font(tk.tsm(400.0))
+                .color(tk.fg)
+                .truncate(),
+        );
         if let Some(b) = o.badge.as_deref() {
             name = name.child(badge(tk, b));
         }
@@ -369,8 +388,10 @@ fn menu(
             checked,
         );
     }
+    // The popup's scroller sizes the list to its minimum width, not its widest option: ask
+    // for the widest option (label, badge, the check's gutter) so no badge is cut.
     let list = col()
-        .min_w(tk.r(12.0))
+        .min_w(widest.max(tk.r(12.0)))
         .padding(tk.r(0.25))
         .label(anchor.to_owned());
     let p = p.max_h(tk.r(24.0));

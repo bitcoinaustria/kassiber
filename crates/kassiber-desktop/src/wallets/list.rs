@@ -1381,6 +1381,10 @@ fn table(
         .unwrap_or(1100.0);
     let table_w = (card_w - 2.0 * pad_x).max(1080.0);
     let w = columns(tk, table_w, tax_col, lg);
+    // Longer (German) headers can take more than the Connection column can give up before it
+    // reaches its 260 pt floor; the table then widens to its columns (and scrolls) rather than
+    // leaving the last ones past its rows' borders and hover.
+    let table_w = table_w.max(w.iter().sum::<f32>().ceil());
     let mut head = row()
         .w(table_w)
         .fill(tk.muted.alpha(0.5))
@@ -1598,14 +1602,16 @@ fn wallet_row(
     let mut name_col = col()
         .min_w(0.0)
         .grow(1.0)
-        .child(crate::ui::table::cell_text(
-            c.label.clone(),
-            tk.tsm(500.0),
-            tk.fg,
-        ));
+        // Names that differ only at the end ("Cold Storage", "Cold Storage 2024") stay told
+        // apart: the cut keeps both ends.
+        .child(
+            crate::ui::table::cell_text(c.label.clone(), tk.tsm(500.0), tk.fg).truncate_middle(),
+        );
     if !meta.is_empty() {
+        // A backend's endpoint leads its metadata: cut in the middle to keep host and port.
         name_col = name_col.child(
             crate::ui::table::cell_text(meta.join(" · "), tk.txs(400.0), tk.muted_fg)
+                .truncate_middle()
                 .mt(tk.r(0.25)),
         );
     }
@@ -1665,6 +1671,7 @@ fn wallet_row(
             )
             .font(tk.txs(400.0))
             .color(tk.muted_fg)
+            .truncate_middle()
         } else {
             let track_w = comp_w - 2.0 * tk.r(0.5);
             let mut bar = row()
@@ -1684,8 +1691,10 @@ fn wallet_row(
             bar
         };
         // The cell is `align-top`; the 0.5 rem bar sits at the top of its line box.
-        r = r
-            .child(cell(comp_w, tk.r(0.5), tk.r(0.5)).child(row().help(comp_title).child(content)));
+        r = r.child(
+            cell(comp_w, tk.r(0.5), tk.r(0.5))
+                .child(row().min_w(0.0).help(comp_title).child(content)),
+        );
     }
     if tax_col {
         r = r.child(
@@ -1934,6 +1943,17 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("wallets-list-empty-filter", |a| {
         super::scene_route(a, "/connections");
         a.wallets.list.status = Some("error");
+    }),
+    // Worst-case names, backend URLs and file names (`super::scene_long_values`): every
+    // one cuts inside its column instead of running into the next.
+    ("wallets-list-long", |a| {
+        super::scene_route(a, "/connections");
+        super::scene_long_values(a);
+    }),
+    ("wallets-list-long-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        super::scene_route(a, "/connections");
+        super::scene_long_values(a);
     }),
     ("wallets-list-sorted", |a| {
         super::scene_route(a, "/connections");

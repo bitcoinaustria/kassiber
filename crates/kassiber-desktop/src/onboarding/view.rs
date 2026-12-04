@@ -646,7 +646,11 @@ fn essentials(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     )
                     .font(tk.txs(400.0).lh(tk.r(1.25)))
                     .color(ink(tk).ink)
-                    .wrap(),
+                    .wrap()
+                    // A row doesn't narrow wrapped text by itself: without this the notice
+                    // stayed one line and ran out of its box.
+                    .grow(1.0)
+                    .shrink(),
                 ),
         );
     }

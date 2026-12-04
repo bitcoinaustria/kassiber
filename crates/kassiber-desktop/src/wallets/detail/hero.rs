@@ -84,7 +84,8 @@ pub fn header(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Con
                     text(c.label.clone())
                         .font(tk.tlg(600.0).lh(tk.r(1.4)))
                         .color(tk.fg)
-                        .truncate()
+                        .truncate_middle()
+                        .help_when_truncated(c.label.clone())
                         .role("heading"),
                 )
                 .child(meta.mt(tk.r(0.25))),

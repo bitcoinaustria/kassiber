@@ -238,6 +238,54 @@ pub fn scene_route(app: &mut App, route: &str) {
     prime(app);
 }
 
+/// Stretches every name, endpoint and file name the loaded reads carry (scene helper): the
+/// overflow scenes render the real pages with worst-case values, so a label, backend URL or
+/// file name that would run out of its box shows up in a snapshot. Ids stay as they are, so
+/// routes and lookups still resolve.
+pub fn scene_long_values(app: &mut App) {
+    common::settle(app);
+    for reply in app.reads.values_mut() {
+        lengthen(&mut reply.data);
+    }
+    if let detail::Read::Ready(rows) = &mut app.wallets.detail.wallets {
+        rows.iter_mut().for_each(lengthen);
+    }
+}
+
+fn lengthen(v: &mut serde_json::Value) {
+    use serde_json::Value;
+    match v {
+        Value::Array(a) => a.iter_mut().for_each(lengthen),
+        Value::Object(o) => {
+            for (k, x) in o.iter_mut() {
+                match (k.as_str(), &mut *x) {
+                    ("label" | "name" | "walletLabel" | "wallet_label", Value::String(s))
+                        if !s.is_empty() =>
+                    {
+                        *s = format!("{s} — multisig vault kept at the notary's office in Vienna");
+                    }
+                    (
+                        "syncSource" | "endpoint" | "url" | "host" | "backendUrl",
+                        Value::String(s),
+                    ) if !s.is_empty() => {
+                        *s = format!(
+                            "ssl://electrum.a-very-long-self-hosted-hostname.home.example.internal:50002/{s}"
+                        );
+                    }
+                    (
+                        "file" | "fileName" | "file_name" | "filename" | "path" | "sourceFile",
+                        Value::String(s),
+                    ) if !s.is_empty() => {
+                        *s = format!("2024-12-31_full-year-statement_export_account-0042_{s}");
+                    }
+                    _ => lengthen(x),
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 /// The id of the snapshot connection labelled `label` (scenes pick by label: ids differ
 /// between book copies).
 pub fn scene_id_by_label(app: &mut App, label: &str) -> Option<String> {

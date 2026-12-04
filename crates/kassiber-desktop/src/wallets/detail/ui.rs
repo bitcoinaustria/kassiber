@@ -352,7 +352,15 @@ pub fn detail_row(tk: &Tk, label: &str, value: &str, mono: bool, trailing: Optio
                 .grow(1.0)
                 .min_w(0.0)
                 .justify_end()
-                .child(text(value.to_owned()).font(style).color(tk.fg).truncate()),
+                // Values are ids, backend names, account labels and dates: a cut keeps both
+                // ends, and the whole value shows on hover.
+                .child(
+                    text(value.to_owned())
+                        .font(style)
+                        .color(tk.fg)
+                        .truncate_middle()
+                        .help_when_truncated(value.to_owned()),
+                ),
         );
     if let Some(t) = trailing {
         r = r.child(t);

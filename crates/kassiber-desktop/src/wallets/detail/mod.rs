@@ -991,6 +991,34 @@ pub const SCENES: &[crate::app::Scene] = &[
         open_by_label(a, SPENDING);
         super::sources::scene_sample(a, true);
     }),
+    // Worst-case names, backend URLs and file names (`super::scene_long_values`).
+    ("wallets-detail-long", |a| {
+        open_by_label(a, SPENDING);
+        super::scene_long_values(a);
+    }),
+    ("wallets-detail-long-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        open_by_label(a, SPENDING);
+        super::scene_long_values(a);
+    }),
+    ("wallets-detail-long-details", |a| {
+        with_tab(a, SPENDING, Tab::Details);
+        super::scene_long_values(a);
+    }),
+    ("wallets-detail-long-coins", |a| {
+        with_tab(a, SPENDING, Tab::Coins);
+        super::scene_long_values(a);
+    }),
+    ("wallets-detail-long-edit", |a| {
+        open_by_label(a, SPENDING);
+        super::scene_long_values(a);
+        actions::open_edit(a);
+    }),
+    ("wallets-detail-long-coverage", |a| {
+        open_by_label(a, SPENDING);
+        super::sources::scene_sample(a, false);
+        super::scene_long_values(a);
+    }),
     ("wallets-detail-notfound", |a| {
         super::scene_route(a, "/connections/does-not-exist")
     }),
