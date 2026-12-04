@@ -255,7 +255,13 @@ fn freshness(app: &App, tk: &Tk, narrow: bool) -> El {
     if narrow {
         return r;
     }
-    r = r.child(text(label).font(tk.txs(400.0)).color(tk.muted_fg));
+    // The running step gives way first; with none the status words themselves are cut.
+    let words = text(label).font(tk.txs(400.0)).color(tk.muted_fg);
+    r = r.child(if detail.is_some() {
+        words
+    } else {
+        words.truncate()
+    });
     if let Some(d) = detail {
         r = r.child(
             text(format!("· {d}"))
