@@ -510,10 +510,9 @@ fn panel(app: &App, tk: &Tk) -> El {
             };
             // The name, and in the demo its **Sample** tag (the demo's amber flask).
             let mut name_line = row().w_full().min_w(0.0).gap(tk.r(0.5)).center_y().child(
-                text(display.to_owned())
+                crate::ui::oneline::revealed(display.to_owned(), crate::ui::oneline::Cut::Middle)
                     .font(tk.tsm(500.0))
                     .color(tk.fg)
-                    .truncate_middle()
                     .shrink(),
             );
             if in_demo {
@@ -533,7 +532,12 @@ fn panel(app: &App, tk: &Tk) -> El {
                         .font(tk.txs(400.0))
                         .color(tk.muted_fg)
                         .truncate()
-                        .help(title.clone()),
+                        // The whole line (protocol and state, or the failure reason).
+                        .help(if title == state_text {
+                            subtitle.clone()
+                        } else {
+                            format!("{subtitle}\n{title}")
+                        }),
                 );
             // Endpoint cut in the middle at the column's width: scheme and host on the left,
             // port and path on the right (`abbreviateEndpointMiddle`).
@@ -611,13 +615,20 @@ fn panel(app: &App, tk: &Tk) -> El {
             .py(tk.r(0.75))
             .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
             .border_layout()
-            .child(text(t(key)).font(tk.txs(400.0)).color(tk.muted_fg).wrap())
+            .child(
+                text(t(key))
+                    .font(tk.txs(400.0))
+                    .color(tk.muted_fg)
+                    .wrap()
+                    .shrink(),
+            )
     };
-    if in_demo {
-        out = out.child(note("chrome:network.sample.note").key("sh-net-sample-note"));
-    }
+    // Offline first, so a demo panel still ends with its sample note.
     if is_offline {
         out = out.child(note("chrome:network.offlineMode.on"));
+    }
+    if in_demo {
+        out = out.child(note("chrome:network.sample.note").key("sh-net-sample-note"));
     }
     out
 }
@@ -678,11 +689,7 @@ mod demo_tests {
     }
 
     fn in_demo(app: &mut App) {
-        app.demo.active = Some(crate::demo::Session {
-            data_root: "/d/data".into(),
-            state_root: "/d".into(),
-            env: Vec::new(),
-        });
+        app.demo.active = Some(crate::demo::display_only());
     }
 
     #[test]

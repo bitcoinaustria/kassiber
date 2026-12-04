@@ -69,8 +69,7 @@ set backend setup to manual, and tombstoned the built-in public defaults, so
 none of them is added on open. It also removed the generator's wallet
 `backend` and `source_file` keys. As a result:
 
-- wallet sync and **Check connections** fail closed with
-  `backend_not_configured`;
+- wallet sync fails closed with `backend_not_configured`;
 - the desktop's title-bar **Outbound connections** dropdown lists three
   sample rows (an Electrum/Fulcrum server and Explorer API/Esplora for Bitcoin
   and Liquid, on made-up regtest hosts), each tagged **Sample**, with no

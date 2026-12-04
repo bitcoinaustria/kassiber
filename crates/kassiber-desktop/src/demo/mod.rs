@@ -377,6 +377,19 @@ pub fn leave_then(app: &mut App, then: Then) {
     );
 }
 
+/// A session that only marks the open book as the demo, for scenes and tests. Its root is a
+/// directory nobody creates, unique to this process, so leaving it removes nothing: the
+/// cleanup ([`remove_copy`]) only deletes a root that holds the demo marker.
+pub fn display_only() -> Session {
+    let root =
+        std::env::temp_dir().join(format!("kassiber-display-only-demo-{}", std::process::id()));
+    Session {
+        data_root: root.join("data"),
+        state_root: root,
+        env: Vec::new(),
+    }
+}
+
 /// The daemon left the demo's environment (any switch away from it): the tag, the saved
 /// state and the copy go. Nothing of the demo is kept.
 pub fn ended(app: &mut App) {
@@ -686,6 +699,23 @@ mod tests {
 
     #[cfg_attr(not(unix), allow(dead_code))] // used by the unix-only stub-daemon tests
     /// A demo copy on disk (with its marker) and its preference files.
+    /// A scene's or test's display-only demo owns no directory: its root does not exist, and
+    /// ending it leaves every directory, including a marked copy elsewhere, in place.
+    #[test]
+    fn a_display_only_demo_removes_nothing_when_it_ends() {
+        let marked = copy("display-only-neighbour");
+        let session = display_only();
+        assert!(!session.state_root.exists());
+        assert_ne!(session.state_root, marked.state_root);
+        let mut app = crate::app::tests::quiet_app();
+        app.demo.active = Some(session.clone());
+        ended(&mut app);
+        assert!(app.demo.active.is_none());
+        assert!(!session.state_root.exists());
+        assert!(marked.state_root.join("config/demo.json").is_file());
+        let _ = std::fs::remove_dir_all(&marked.state_root);
+    }
+
     fn copy(name: &str) -> Session {
         let root =
             std::env::temp_dir().join(format!("kassiber-demo-exit-{}-{name}", std::process::id()));
