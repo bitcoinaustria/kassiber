@@ -22,6 +22,7 @@ use crate::pseudonym::Pseudonymizer;
 use crate::registry;
 use crate::swap;
 use crate::typed;
+use kassiber_custody::interpretation::platforms;
 use kassiber_pyjson::{Key, PyStr, Value as Py};
 use serde_json::{Map, Value};
 use std::cell::RefCell;
@@ -604,7 +605,7 @@ const SAMOURAI: Schema = &[
 
 /// The on-chain and Lightning payload fields the graph, confirmation,
 /// network and channel interpreters read from `raw_json`.
-static RAW_FIELDS: [(&str, F); 100] = [
+static RAW_FIELDS: [(&str, F); 99] = [
     ("txid", F::External),
     ("hash", F::External),
     ("tx_hash", F::External),
@@ -647,7 +648,9 @@ static RAW_FIELDS: [(&str, F); 100] = [
     ("txinwitness", F::List(&EXTERNAL_LIST)),
     // Swap provider evidence (custody/src/interpretation/matcher/providers.rs).
     ("provider", F::Parsed(swap::provider)),
-    ("source", F::Parsed(swap::provider)),
+    // A swap provider's name, or River's deposit address column (a
+    // `Destination` keeps provider names as written).
+    ("source", F::Destination),
     ("source_format", F::Parsed(swap::provider)),
     ("id", F::External),
     ("swap_id", F::External),
@@ -657,7 +660,9 @@ static RAW_FIELDS: [(&str, F); 100] = [
     ("boltz_id", F::External),
     ("boltzId", F::External),
     ("flow", F::Parsed(swap::flow)),
-    ("type", F::Parsed(swap::flow)),
+    // A swap flow, Coinbase's movement type or Bitstamp's internal types
+    // (amount_time.rs `off_chain`).
+    ("type", F::Parsed(platform_type)),
     ("swap_type", F::Parsed(swap::flow)),
     ("swapType", F::Parsed(swap::flow)),
     ("kind", F::Parsed(swap::flow)),
@@ -706,36 +711,126 @@ static RAW_FIELDS: [(&str, F); 100] = [
     // other than `bitcoin` (a pseudonymous label included) is off chain,
     // and a Coinbase send to an email address stays inside Coinbase.
     ("_strike_lightning", F::Bool),
-    (
-        "normalized_network",
-        F::Enum(&["bitcoin", "lightning", "liquid", "internal"]),
-    ),
+    ("normalized_network", F::Parsed(rail)),
     ("to", F::Or(&F::Text, COUNTERPARTY)),
     ("from", F::Or(&F::Text, COUNTERPARTY)),
     // The importers' shared fee, time precision and address markers the
     // hardened links read (amount_time.rs, destination.rs).
     ("_kassiber_fee_included", F::Bool),
-    ("_kassiber_time_precision", F::Enum(&["day"])),
+    ("_kassiber_time_precision", F::Parsed(day_precision)),
     ("_kassiber_address", F::Destination),
-    // River's, Strike's and Bitcoin.de's address columns and River's rail
-    // (custody/src/interpretation/destination.rs, amount_time.rs); River's
-    // importer reads them in any case, the usual spellings are kept here.
+    // Strike's and Bitcoin.de's address columns
+    // (custody/src/interpretation/destination.rs); River's columns under any
+    // spelling are `RIVER_COLUMNS`.
     ("Destination", F::Destination),
-    ("destination", F::Destination),
-    ("Source", F::Destination),
     ("BTC-Adresse", F::Destination),
-    ("Method", F::Parsed(river_method)),
-    ("chain", F::Enum(CHAINS)),
-    // A network name, or Coinbase's settlement object, which custody reads
-    // for its scope, chain transaction and off-chain moves.
-    ("network", F::Or(&NETWORK_NAME, COINBASE_NETWORK)),
+    ("chain", F::Parsed(raw_chain)),
+    // A network name (a Binance rail among them), or Coinbase's settlement
+    // object, which custody reads for its scope, chain transaction and
+    // off-chain moves.
+    ("network", F::Or(&RAW_NETWORK, COINBASE_NETWORK)),
+    // Binance's chain transaction and its transfer type (0 on chain, any
+    // other value between Binance accounts): custody/src/evidence.rs
+    // `binance_on_chain`, `binance_internal`; amount_time.rs `names_txid`.
+    ("txId", F::External),
+    ("transferType", F::Parsed(transfer_type)),
     ("asset", F::Enum(ASSETS)),
     ("direction", F::Enum(DIRECTIONS)),
     ("tag", F::Enum(CHANNEL_TAGS)),
     ("part", F::Enum(&["principal", "fee"])),
 ];
 const RAW: Schema = &RAW_FIELDS;
-static NETWORK_NAME: F = F::Enum(NETWORKS);
+static RAW_NETWORK: F = F::Parsed(raw_network);
+
+/// River's columns, which its importer and custody read under any spelling
+/// of the key (`platforms::river_column`: ` METHOD `, `destination`,
+/// `SOURCE`), kept under the spelling written: the rail, and the address
+/// columns the named-address veto reads.
+const RIVER_COLUMNS: Schema = &[
+    ("method", F::Parsed(river_method)),
+    ("destination", F::Destination),
+    ("source", F::Destination),
+];
+
+/// The class of `key` in `schema`: its own entry, or in a `raw_json` object
+/// a River column under any spelling.
+fn entry(schema: Schema, key: &str) -> Option<F> {
+    if let Some((_, class)) = schema.iter().find(|(name, _)| *name == key) {
+        return Some(*class);
+    }
+    if !std::ptr::eq(schema.as_ptr(), RAW_FIELDS.as_ptr()) {
+        return None;
+    }
+    let column = platforms::river_column(key);
+    RIVER_COLUMNS
+        .iter()
+        .find(|(name, _)| *name == column)
+        .map(|(_, class)| *class)
+}
+
+/// `text` as written when custody reads it as one of `values` (its own
+/// `platforms::fold`: stripped, lowercased), so every reader, exact or
+/// folded, decides as on the book. Only a spelling of a constant is kept.
+fn spelled(values: &[&str], text: &str) -> Option<String> {
+    values
+        .contains(&platforms::fold(text).as_str())
+        .then(|| text.to_owned())
+}
+/// A raw `network` name: the names custody's network reader accepts
+/// (`evidence::network`, `""` main), the replay list's own, and Binance's
+/// rails (`evidence::BINANCE_BITCOIN_RAILS`, compared exactly for the scope
+/// and folded for the off-chain check).
+fn raw_network(text: &str) -> Option<String> {
+    let rails = kassiber_custody::evidence::BINANCE_BITCOIN_RAILS.map(platforms::fold);
+    let mut values: Vec<&str> = vec!["", "elements"];
+    values.extend(NETWORKS);
+    values.extend(rails.iter().map(String::as_str));
+    spelled(&values, text)
+}
+/// A raw `chain` name custody's chain reader accepts (`evidence::chain`).
+fn raw_chain(text: &str) -> Option<String> {
+    spelled(
+        &[
+            "",
+            "bitcoin",
+            "btc",
+            "onchain",
+            "liquid",
+            "lbtc",
+            "elements",
+            "lightning",
+            "ln",
+        ],
+        text,
+    )
+}
+/// The shared rail marker: custody reads anything but `bitcoin` (or
+/// nothing) as off chain.
+fn rail(text: &str) -> Option<String> {
+    spelled(&["", "bitcoin", "lightning", "liquid", "internal"], text)
+}
+/// A raw `type`: a swap flow or Coinbase's movement type (`swap::flow`), or
+/// one of Bitstamp's internal transfer types.
+fn platform_type(text: &str) -> Option<String> {
+    swap::flow(text).or_else(|| spelled(&platforms::BITSTAMP_INTERNAL_TYPES, text))
+}
+/// Binance's `transferType` as text: `"0"` (trimmed) is on chain, any other
+/// text a move between Binance accounts, which its label still is.
+fn transfer_type(text: &str) -> Option<String> {
+    (text.trim() == "0").then(|| text.to_owned())
+}
+/// The day-precision marker.
+fn day_precision(text: &str) -> Option<String> {
+    spelled(&["day"], text)
+}
+/// A transaction kind: a listed one, or a spelling of a movement kind the
+/// exchange rules read (`platforms::MOVEMENT_KINDS`, folded).
+fn tx_kind(text: &str) -> Option<String> {
+    TX_KINDS
+        .contains(&text)
+        .then(|| text.to_owned())
+        .or_else(|| spelled(&platforms::MOVEMENT_KINDS, text))
+}
 /// Coinbase's transaction `network` object, as custody reads it
 /// (custody/src/evidence.rs `coinbase_bitcoin_rail`, `coinbase_internal`,
 /// `coinbase_on_chain`; interpretation/amount_time.rs `coinbase_repair`):
@@ -865,7 +960,7 @@ const TRANSACTION: Schema = &[
     ("taxability_override", F::Int),
     ("at_regime_override", F::Enum(AT_REGIMES)),
     ("at_category_override", F::Enum(AT_CATEGORIES)),
-    ("kind", F::Enum(TX_KINDS)),
+    ("kind", F::Parsed(tx_kind)),
     ("kind_override", F::Enum(TX_KINDS)),
     ("privacy_boundary", F::Enum(PRIVACY_BOUNDARIES)),
     ("description", F::Text),
@@ -1075,7 +1170,7 @@ const QUANTITY: Schema = &[
 const PAYLOAD: Schema = &[
     ("confirmed_at", F::Time),
     ("fingerprint", F::Digest),
-    ("kind", F::Enum(TX_KINDS)),
+    ("kind", F::Parsed(tx_kind)),
     ("occurred_at", F::Time),
     ("payment_hash", F::External),
     ("payment_hash_source", F::Enum(PAYMENT_HASH_SOURCES)),
@@ -1307,9 +1402,9 @@ pub fn section(name: &str) -> Option<Schema> {
 pub fn class_of(name: &str, path: &[&str]) -> Option<F> {
     fn at(schema: Schema, path: &[&str]) -> Option<F> {
         let (first, rest) = path.split_first()?;
-        let (_, class) = schema.iter().find(|(n, _)| n == first)?;
+        let class = entry(schema, first)?;
         if rest.is_empty() {
-            return Some(*class);
+            return Some(class);
         }
         match class {
             F::Doc(schema) | F::Obj(schema) | F::IntOr(schema) | F::Or(_, schema) => {
@@ -1326,6 +1421,7 @@ pub fn kept(name: &str, path: &[&str], value: &str) -> bool {
     let leaf = |class: &F| match class {
         F::Enum(values) => values.contains(&value),
         F::Parsed(parse) => parse(value).as_deref() == Some(value),
+        F::Destination => swap::provider(value).as_deref() == Some(value),
         _ => false,
     };
     match class_of(name, path) {
@@ -1660,8 +1756,8 @@ impl<'a> Projection<'a> {
                 fields
                     .iter()
                     .filter_map(|(key, value)| {
-                        let (name, class) = schema.iter().find(|(name, _)| name == key)?;
-                        Some(((*name).to_owned(), self.value(*class, value)))
+                        let class = entry(schema, key)?;
+                        Some((key.clone(), self.value(class, value)))
                     })
                     .collect(),
             ),
@@ -1764,6 +1860,9 @@ impl<'a> Projection<'a> {
             F::Row | F::External | F::Digest => self.id(text),
             F::Destination => {
                 use kassiber_custody::interpretation::destination;
+                if let Some(provider) = swap::provider(text) {
+                    return provider;
+                }
                 match destination::resolve(text) {
                     Some(resolved) => {
                         destination::reference(&resolved.networks, &self.id(&resolved.script))
@@ -1820,8 +1919,8 @@ impl<'a> Projection<'a> {
                     .filter_map(|(key, value)| {
                         let Key::Str(name) = key else { return None };
                         let name = name.as_str()?;
-                        let (name, class) = schema.iter().find(|(n, _)| *n == name)?;
-                        Some((Key::from(*name), self.py_value(*class, value)))
+                        let class = entry(schema, name)?;
+                        Some((Key::from(name), self.py_value(class, value)))
                     })
                     .collect(),
             ),
@@ -2010,9 +2109,9 @@ pub fn unclassified(schema: Schema, value: &Value) -> Vec<String> {
             Value::Object(fields) => {
                 for (key, value) in fields {
                     let here = format!("{path}.{key}");
-                    match schema.iter().find(|(name, _)| name == key) {
+                    match entry(schema, key) {
                         None => out.push(here),
-                        Some((_, class)) => nested(*class, value, &here, out),
+                        Some(class) => nested(class, value, &here, out),
                     }
                 }
             }

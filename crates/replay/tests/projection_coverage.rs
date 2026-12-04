@@ -557,3 +557,62 @@ fn every_canonical_platform_binding_is_kept_as_written() {
         );
     }
 }
+
+/// The values custody's exchange rules compare raw platform fields against
+/// survive as written under every spelling custody's own fold reads
+/// (`platforms::fold`), and River's columns under every spelling of the key
+/// (`platforms::river_column`). The literal-key scan above cannot see these:
+/// their keys are camel case, hyphenated or read through a fold.
+#[test]
+fn every_platform_value_the_exchange_rules_compare_is_kept_as_written() {
+    use kassiber_custody::interpretation::platforms;
+    use kassiber_replay::projection::{class_of, kept};
+    let raw = |key: &str, value: &str| kept("transactions", &["raw_json", key], value);
+    for rail in kassiber_custody::evidence::BINANCE_BITCOIN_RAILS {
+        for spelling in [rail.to_owned(), rail.to_lowercase(), format!(" {rail} ")] {
+            assert!(raw("network", &spelling), "{spelling:?}");
+        }
+    }
+    for network in [
+        "main", " Main", "", "testnet", "signet", "regtest", "liquidv1",
+    ] {
+        assert!(raw("network", network), "{network:?}");
+    }
+    for chain in ["bitcoin", "BTC", " onchain", "lbtc", "ln", ""] {
+        assert!(raw("chain", chain), "{chain:?}");
+    }
+    for kind in platforms::BITSTAMP_INTERNAL_TYPES {
+        assert!(
+            raw("type", kind) && raw("type", &format!(" {kind} ")),
+            "{kind}"
+        );
+    }
+    assert!(raw("type", " Send ") || raw("type", "send"));
+    assert!(raw("transferType", "0") && raw("transferType", " 0 "));
+    assert!(!raw("transferType", "1"));
+    for rail in ["bitcoin", " Bitcoin ", "lightning", "internal", ""] {
+        assert!(raw("normalized_network", rail), "{rail:?}");
+    }
+    assert!(raw("_kassiber_time_precision", "day") && raw("_kassiber_time_precision", " Day"));
+    for kind in platforms::MOVEMENT_KINDS {
+        for spelling in [kind.to_owned(), kind.to_uppercase()] {
+            assert!(kept("transactions", &["kind"], &spelling), "{spelling:?}");
+        }
+    }
+    assert!(class_of("transactions", &["raw_json", "txId"]).is_some());
+    for column in platforms::RIVER_COLUMNS {
+        let title = format!("{}{}", column[..1].to_uppercase(), &column[1..]);
+        for key in [
+            column.to_owned(),
+            column.to_uppercase(),
+            title,
+            format!(" {column} "),
+        ] {
+            assert!(
+                class_of("transactions", &["raw_json", &key]).is_some(),
+                "{key:?}"
+            );
+        }
+    }
+    assert!(raw(" METHOD ", "Lightning") && raw("source", "Boltz"));
+}

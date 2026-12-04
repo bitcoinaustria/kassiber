@@ -78,27 +78,46 @@ pub fn canonical_binding(value: &Value) -> Option<&'static str> {
     KINDS.iter().copied().find(|kind| *kind == value)
 }
 
+/// Bitstamp's `type` values of a move inside Bitstamp (sub-account and
+/// inter-account transfers), compared after [`fold`]: such a row is off
+/// chain (`amount_time::off_chain`).
+pub const BITSTAMP_INTERNAL_TYPES: [&str; 2] = ["14", "35"];
+
+/// How the exchange rules read a raw platform value they compare against a
+/// constant (a rail, a type, a marker): stripped and lowercased. The replay
+/// projection keeps a value as written when this reads it as such a
+/// constant (`crates/replay/src/projection.rs`).
+pub fn fold(text: &str) -> String {
+    text.py_strip().py_lower()
+}
+
+/// The column a raw key names for River's importer: it strips keys and
+/// compares them casefolded (`file_import::river::column`), so `Method`,
+/// `method` and ` METHOD ` are one column.
+pub fn river_column(key: &str) -> String {
+    fold(key)
+        .replace('ſ', "s")
+        .replace('ß', "ss")
+        .replace('ﬀ', "ff")
+        .replace('ﬁ', "fi")
+        .replace('ﬂ', "fl")
+        .replace('ﬃ', "ffi")
+        .replace('ﬄ', "ffl")
+        .replace(['ﬅ', 'ﬆ'], "st")
+}
+
+/// River's columns the exchange rules read under any spelling
+/// ([`river_columns`]): its rail and its address columns.
+pub const RIVER_COLUMNS: [&str; 3] = ["method", "destination", "source"];
+
 /// The values of every key of `raw` that River's importer would read as the
-/// column `name` (lowercase): it strips keys and compares them casefolded
-/// (`file_import::river::column`), so `Method`, `method` and `METHOD` are one
-/// column. All spellings are returned; a row rarely carries two.
+/// column `name` (lowercase, one of [`RIVER_COLUMNS`]; [`river_column`]).
+/// All spellings are returned; a row rarely carries two.
 pub(super) fn river_columns<'a>(raw: &'a Value, name: &str) -> Vec<&'a Value> {
-    let fold = |key: &str| {
-        key.py_strip()
-            .py_lower()
-            .replace('ſ', "s")
-            .replace('ß', "ss")
-            .replace('ﬀ', "ff")
-            .replace('ﬁ', "fi")
-            .replace('ﬂ', "fl")
-            .replace('ﬃ', "ffi")
-            .replace('ﬄ', "ffl")
-            .replace(['ﬅ', 'ﬆ'], "st")
-    };
     raw.as_object()
         .into_iter()
         .flatten()
-        .filter(|(key, _)| fold(key) == name)
+        .filter(|(key, _)| river_column(key) == name)
         .map(|(_, value)| value)
         .collect()
 }
