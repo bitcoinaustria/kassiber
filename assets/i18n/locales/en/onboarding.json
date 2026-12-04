@@ -269,7 +269,8 @@
       "aiLocal": "Local · {{name}}",
       "aiRemote": "Remote · {{name}}",
       "encrypted": "Encrypted",
-      "plaintext": "Not encrypted"
+      "plaintext": "Not encrypted",
+      "aiLater": "Later"
     }
   },
   "steps": {
@@ -385,28 +386,10 @@
     "credentialsWarning": "Don't paste tokens, passwords or cookies here. Add them after setup."
   },
   "ai": {
-    "local": {
-      "title": "Local model",
-      "description": "Ollama, oMLX or another OpenAI-compatible server on this device."
-    },
-    "remote": {
-      "title": "Remote provider",
-      "description": "An OpenAI-compatible API or a subscription app (Codex, Claude, OpenCode, GitHub Copilot). Prompts and book context leave this device."
-    },
     "disabled": {
       "title": "No AI",
       "description": "Hides the Assistant and chat."
     },
-    "providerPrivacy": "Provider privacy",
-    "providerPrivacyDescription": "TEE providers claim a trusted-execution path. Kassiber still treats them as off-device.",
-    "providerName": "Provider name",
-    "providerNamePlaceholderLocal": "ollama or omlx",
-    "providerNamePlaceholderRemote": "openai or maple",
-    "baseUrl": "Base URL",
-    "baseUrlPlaceholderRemote": "https://…/v1 or claude-cli://default",
-    "baseUrlDescription": "An OpenAI Responses-compatible /v1 address, or a CLI locator such as claude-cli://default.",
-    "remoteAck": "I understand prompts may leave this device.",
-    "remoteAckDescription": "Labels, notes, hostnames and report details can be sensitive.",
     "offlineNote": "AI is off while offline."
   },
   "essentials": {
@@ -468,7 +451,7 @@
     "updateChecksDescription": "GitHub sees your IP address, Kassiber version and the time."
   },
   "aiStep": {
-    "title": "Choose AI assistance"
+    "title": "Set up the assistant"
   },
   "review": {
     "title": "Review setup",
@@ -505,8 +488,8 @@
     "ai": {
       "valueDisabled": "Disabled",
       "value": "{{kind}}: {{name}}",
-      "fallbackName": "assistant",
-      "noteRemote": "Receives the book context you approve."
+      "noteRemote": "Receives the book context you approve.",
+      "valueLater": "Set up later in the assistant"
     },
     "updates": {
       "valueEnabled": "GitHub checks allowed",
@@ -554,8 +537,6 @@
     "offOffline": "Off while offline",
     "offUntilSetUp": "Off until you set it up",
     "loadingServers": "Loading the server list…",
-    "customPending": "The server you enter",
-    "localPending": "A server on this device",
-    "remotePending": "The provider you choose"
+    "customPending": "The server you enter"
   }
 }

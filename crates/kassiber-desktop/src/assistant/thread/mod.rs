@@ -19,6 +19,7 @@ pub mod md;
 pub mod message;
 pub mod tool;
 pub mod visual;
+pub mod work;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -56,6 +57,8 @@ pub struct State {
     pub width: [f32; 2],
     /// The approval row whose More menu is open (its call id).
     pub consent_menu: Option<String>,
+    /// The visual card whose More menu is open (its call id).
+    pub visual_menu: Option<String>,
     /// A turn was just sent: scroll both threads to their end on the next poll.
     pub anchor_new_turn: bool,
     /// The question of the turn being anchored near the thread's top (`anchorIdRef`).
@@ -70,9 +73,10 @@ pub struct State {
     /// The visual chart under the pointer and its hovered point (chart key, index): the
     /// recharts tooltip's state.
     pub chart_hover: Option<(String, usize)>,
-    /// Reasoning panes seen being written (`wasStreamingRef`): key → (start, whole seconds so
-    /// far), for "Thought for 3s".
-    pub thought: HashMap<String, (f64, u64)>,
+    /// When the work timeline's steps showed, started and ended, as this window watched them.
+    pub timing: work::Timing,
+    /// Consents the user answered here (call id): the card fades out and the timeline notes it.
+    pub decided: HashMap<String, work::Decided>,
     /// The native change cards' transaction reads and undos.
     pub actions: action::State,
 }
@@ -329,42 +333,6 @@ pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, page: bool, layer: &mut Vec<E
     frame
 }
 
-/// `ChatReasoning`'s timer: the pane being written counts whole seconds from when it started;
-/// once it stops (a later round, the answer, the end) its count stays.
-pub fn poll_thought(app: &mut App, tx: &mut Tx) -> bool {
-    if app.assistant.messages.is_empty() {
-        let had = !app.assistant.thread.thought.is_empty();
-        app.assistant.thread.thought.clear();
-        return had;
-    }
-    let Some(key) = app
-        .assistant
-        .messages
-        .iter()
-        .rev()
-        .find(|m| m.role == Role::Assistant)
-        .and_then(message::active_thinking)
-    else {
-        return false;
-    };
-    let now = app.clock;
-    let (start, shown) = *app
-        .assistant
-        .thread
-        .thought
-        .entry(key.clone())
-        .or_insert((now, 0));
-    let secs = (now - start).max(0.0).floor() as u64;
-    tx.wake_after(std::time::Duration::from_secs_f64(
-        (start + secs as f64 + 1.0 - now).max(0.05),
-    ));
-    if secs != shown {
-        app.assistant.thread.thought.insert(key, (start, secs));
-        return true;
-    }
-    false
-}
-
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     action::on_reply(app, tag, r);
 }
@@ -374,7 +342,9 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, _tx: &mut Tx) -> bool {
     if !matches!(ev.key, Key::Escape) {
         return false;
     }
-    if app.assistant.thread.consent_menu.take().is_some() {
+    if app.assistant.thread.consent_menu.take().is_some()
+        || app.assistant.thread.visual_menu.take().is_some()
+    {
         return true;
     }
     if app.assistant.thread.expanded_visual.take().is_some() {

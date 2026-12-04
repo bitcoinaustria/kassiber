@@ -173,6 +173,40 @@ impl OwnerNamespace {
         let _ = prune_owner_locks(p.lock_path.parent().unwrap_or(&self.root), now());
         Ok(lease)
     }
+    /// Inspect the project's canonical desktop lock and return `(pid, generation)`
+    /// when a live desktop owner currently holds it for `project.identity`.
+    pub fn active_desktop_owner(
+        &self,
+        project: &CanonicalProject,
+    ) -> Result<Option<(u32, String)>> {
+        let desktop_lock = suffixed(&project.lock_path, OwnerKind::Desktop.as_str());
+        if !desktop_lock.exists() {
+            return Ok(None);
+        }
+        let Some(record) = active_record(&desktop_lock, &project.public_id)? else {
+            return Ok(None);
+        };
+        if record.get("owner").and_then(Value::as_str) != Some(OwnerKind::Desktop.as_str()) {
+            return Ok(None);
+        }
+        if record.get("identity").and_then(Value::as_str) != Some(project.identity.as_str()) {
+            return Ok(None);
+        }
+        let Some(pid) = record
+            .get("pid")
+            .and_then(Value::as_u64)
+            .and_then(|value| u32::try_from(value).ok())
+            .filter(|pid| *pid > 0)
+        else {
+            return Ok(None);
+        };
+        let generation = record
+            .get("generation")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        Ok(Some((pid, generation)))
+    }
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OwnerKind {

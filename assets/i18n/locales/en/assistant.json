@@ -51,6 +51,7 @@
     "loadingBook": "Loading this book…",
     "queueMessage": "Queue message",
     "attach": "Attach a file",
+    "sharePage": "Share {{page}} with the next question",
     "removeAttachment": "Remove attachment",
     "removeAttachmentNamed": "Remove {{filename}}",
     "dropToAttach": "Drop to attach",
@@ -182,6 +183,59 @@
     "toolGroup_other": "Used {{count}} tools",
     "toolGroupRunning_one": "Using {{count}} tool",
     "toolGroupRunning_other": "Using {{count}} tools"
+  },
+  "work": {
+    "thinking": "Thinking",
+    "thought": "Thought",
+    "workedFor": "Worked for {{duration}}",
+    "worked_one": "Worked through {{count}} step",
+    "worked_other": "Worked through {{count}} steps",
+    "reading": "Reading {{area}}",
+    "read": "Read {{area}}",
+    "updating": "Updating {{area}}",
+    "updated": "Updated {{area}}",
+    "drawing": "Drawing a figure",
+    "drew": "Drew a figure",
+    "loadingTools": "Loading tools",
+    "loadedTools": "Loaded tools",
+    "using": "Using {{tool}}",
+    "used": "Used {{tool}}",
+    "seconds": "{{value}}s",
+    "minutes": "{{minutes}}m {{seconds}}s",
+    "stepWithDuration": "{{label}}, {{duration}}",
+    "steps": "Work steps",
+    "area": {
+      "transactions": "transactions",
+      "reports": "reports",
+      "report": "report readiness",
+      "wallets": "wallets",
+      "journals": "journals",
+      "review": "review cases",
+      "custody": "custody",
+      "source_funds": "source of funds",
+      "transfers": "transfers",
+      "chain_analysis": "chain analysis",
+      "rates": "rates",
+      "loans": "loans",
+      "btcpay": "BTCPay",
+      "attachments": "attachments",
+      "saved_views": "saved views",
+      "maintenance": "maintenance",
+      "imports": "imports",
+      "workspace": "the workspace",
+      "sources": "sources",
+      "documents": "documents",
+      "audit": "changes",
+      "activity": "activity",
+      "profiles": "books",
+      "overview": "the overview",
+      "egress": "network activity",
+      "connections": "connections",
+      "backends": "backends",
+      "next_actions": "next steps"
+    },
+    "allowed": "Allowed: {{action}}",
+    "denied": "Denied: {{action}}"
   },
   "facts": {
     "asset": "Asset",
@@ -635,7 +689,9 @@
       "waiting_other": "{{count}} approvals waiting:",
       "review": "Review"
     },
-    "announce": "Approval needed: {{summary}}"
+    "announce": "Approval needed: {{summary}}",
+    "allow": "Allow",
+    "deny": "Deny"
   },
   "evidence": {
     "label": "Evidence needed",
@@ -690,7 +746,7 @@
     "toggle": "Side panel",
     "resize": "Resize side panel",
     "emptyTitle": "Ask about your books",
-    "emptyBody": "The assistant reads this book through Kassiber's tools and knows which page you are on. Your question goes to the model you pick below.",
+    "emptyBody": "The assistant reads this book through Kassiber's tools and knows which page you are on. Your question goes to the model you choose.",
     "launcher": "Ask Kassiber",
     "openConversation": "Open conversation",
     "focusLabel": "About",
@@ -700,8 +756,6 @@
     "focusGap": "Custody gap · {{date}}",
     "seesLabel": "The assistant sees:",
     "contextOpen": "Open · {{label}}",
-    "contextPage": "Page · {{page}}",
-    "contextPageItem": "Page · {{page}} and the transaction it shows",
     "removeContext": "Don't share {{label}}",
     "askAbout": "Ask about this",
     "askAboutTransactionPrompt": "Explain this transaction and whether anything about it needs my attention.",
@@ -786,6 +840,7 @@
     },
     "drawing": "Drawing {{source}} from your books…",
     "provenance": "Drawn by Kassiber from your local books, not from the model's text.",
+    "provenanceShort": "Drawn by Kassiber from your books",
     "asOf": "as of {{date}}",
     "unknownValue": "unknown",
     "measure": {
@@ -836,7 +891,8 @@
       "copyCsv": "Copy as CSV",
       "copied": "Copied",
       "expand": "Open larger",
-      "openInApp": "Open in Kassiber"
+      "openInApp": "Open in Kassiber",
+      "more": "More actions"
     },
     "followUp": {
       "balanceOverTime": "Show my balance over time",
@@ -1077,15 +1133,6 @@
       "binance": "A Binance API connection is needed."
     }
   },
-  "modelSetup": {
-    "title": "Choose a model to start",
-    "body": "A coding agent you're already signed into works best. Nothing is contacted until you choose one.",
-    "use": "Use",
-    "retry": "Check again",
-    "useAria": "Use {{name}}",
-    "other": "Local models, servers and API keys are set up in Settings.",
-    "openSettings": "Open Settings"
-  },
   "action": {
     "proposed": "Proposed by the assistant",
     "applied": "Applied with the assistant",
@@ -1198,5 +1245,38 @@
       "classified": "Amount classified",
       "statusNow": "Gap status"
     }
+  },
+  "setup": {
+    "title": "Set up the assistant",
+    "body": "Choose how Kassiber reaches a model. Nothing is contacted until you test or use one.",
+    "way": {
+      "local": {
+        "title": "On this computer",
+        "body": "A model server running here, like Ollama or LM Studio. Prompts stay on this machine.",
+        "which": "Which server?"
+      },
+      "app": {
+        "title": "Through your subscription",
+        "body": "The Claude, Codex, Copilot or OpenCode app you're already signed in to.",
+        "which": "Which app?"
+      },
+      "api": {
+        "title": "With an API key",
+        "body": "A hosted model service you have an API key for.",
+        "which": "Which service?"
+      }
+    },
+    "offline": "Not available while offline mode is on.",
+    "use": "Use",
+    "retry": "Check again",
+    "useAria": "Use {{name}}",
+    "setUp": "Set up",
+    "proxyLine": "One address for the subscriptions signed in to a CLIProxyAPI server.",
+    "chooseModel": "Choose a model",
+    "useModel": "Use {{model}}",
+    "useModelEmpty": "Choose a model first",
+    "testLater": "Nothing is contacted now. Once setup is done, test the connection and choose a model in the assistant.",
+    "checkLater": "Nothing is contacted now. Kassiber checks the app the first time you use the assistant.",
+    "savedUpdates": "{{name}} is already one of your providers; saving updates it."
   }
 }

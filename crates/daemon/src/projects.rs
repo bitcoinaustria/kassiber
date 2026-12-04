@@ -128,6 +128,11 @@ fn create(daemon: &mut Daemon, args: &Value) -> Result<Value, AppError> {
     let secret = passphrase(args).map(new_passphrase).transpose()?;
     let name = utf8(name, "project name")?;
     let project_id = project_id.map(|id| utf8(id, "project id")).transpose()?;
+    if select {
+        // Confirm revoking the current project's desktop agent lease BEFORE
+        // publishing the new project as selected in the catalog.
+        daemon.agent_access.end_lease(true)?;
+    }
     let mut entry = daemon.store.project_catalog(ProjectCatalog::Create {
         name,
         project_id,
@@ -294,6 +299,10 @@ fn select(daemon: &mut Daemon, args: &Value, request_id: &RequestId) -> Handled 
                 owner.refresh_after_open()?;
             }
             daemon.reap_freshness(true)?;
+            // Confirm revoking any desktop agent session on the old project
+            // before committing the project switch (on failure, rollback closes
+            // `target_book` and keeps the old project open).
+            daemon.agent_access.end_lease(true)?;
             entry = daemon
                 .store
                 .project_catalog(ProjectCatalog::Select(&entry_id))?;

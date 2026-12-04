@@ -181,8 +181,9 @@ jobs:
             printf '%s  %s\n' "$(release_sha256 "$artifact")" "$artifact"
           done > channels/release-checksums.txt
 
-          test "$(dpkg-deb -f release/kassiber-linux-x64.deb Version)" = "$version"
-          test "$(dpkg-deb -f release/kassiber-cli-linux-x64.deb Version)" = "$version"
+          deb_version="${version//-/\~}"
+          test "$(dpkg-deb -f release/kassiber-linux-x64.deb Version)" = "$deb_version"
+          test "$(dpkg-deb -f release/kassiber-cli-linux-x64.deb Version)" = "$deb_version"
           for artifact in \
             kassiber-linux-x64.rpm \
             kassiber-cli-linux-x64.rpm; do

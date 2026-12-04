@@ -65,13 +65,14 @@ fn back_label(forward: bool) -> String {
     tr(key, &[("shortcut", shortcut)])
 }
 
-/// The pre-alpha tag, Omarchy-style: a solid accent block with "ALPHA" cut out of it in the
-/// wordmark's pixel letters (the owner's pick of six variants). `cell` points per pixel.
+/// The pre-alpha tag, Omarchy-style: a solid Bitcoin-orange block (the website's accent) with
+/// "ALPHA" cut out of it in the wordmark's pixel letters (the owner's pick of six variants).
+/// `cell` points per pixel.
 pub(crate) fn alpha_block(tk: &Tk, cell: f32) -> El {
     row()
         .padding(2.0 * cell)
         .radius(cell)
-        .fill(tk.kb_accent)
+        .fill(crate::art::orange())
         .child(super::wordmark::alpha_mark(cell, tk.chrome))
 }
 
@@ -89,14 +90,14 @@ pub(crate) fn alpha_chip(app: &App, tk: &Tk, layer: &mut Vec<El>, folded: bool) 
             .help(t("chrome:preAlpha.label"))
             .focusable(true)
             .on_press(|s: &mut App| s.shell.toggle(Popup::Alpha))
-            .child(crate::ui::dot(tk.r(0.4), tk.kb_accent))
+            .child(crate::ui::dot(tk.r(0.4), crate::art::orange()))
     } else {
         let tag = alpha_block(tk, 1.0);
         row()
             .key("sh-alpha")
             .padding(tk.r(0.125))
             .radius(tk.r(0.25))
-            .hover(tk.kb_accent.alpha(0.10))
+            .hover(crate::art::orange().alpha(0.10))
             .role("button")
             .label(t("chrome:preAlpha.label"))
             .help(t("chrome:preAlpha.label"))

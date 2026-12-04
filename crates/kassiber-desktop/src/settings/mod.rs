@@ -258,9 +258,9 @@ pub struct Ui {
     /// kept outside the form, which starts over when it opens.
     pub backend_tests: std::collections::VecDeque<String>,
     pub aiform: aiform::AiForm,
-    /// The tested values (`aiform::TestRun::target`) of each provider test in flight, oldest
-    /// first; kept outside the form, which starts over each time it opens.
-    pub aiform_tests: std::collections::VecDeque<String>,
+    /// The form copy and tested values (`aiform::TestRun::target`) of each provider test in
+    /// flight, oldest first; kept outside the forms, which start over each time they open.
+    pub aiform_tests: std::collections::VecDeque<(aiform::Slot, String)>,
     /// Counts openings of the provider form.
     pub aiform_opens: u64,
     /// The provider save in flight, outside the form (which starts over when it reopens).
@@ -1198,7 +1198,26 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("settings-ai-form", |a| {
         open_scene(a, AI);
         aiform::open_add(a);
-        aiform::scene_pick(a, "local", "ollama");
+        aiform::scene_pick(a, aiform::Slot::Settings, "local", "ollama");
+        subpage::rebase(a);
+    }),
+    ("settings-ai-form-subscription", |a| {
+        open_scene(a, AI);
+        aiform::open_add(a);
+        prime(a);
+        crate::assistant::settle(a);
+        aiform::choose_route(a, aiform::Slot::Settings, "app");
+        subpage::rebase(a);
+    }),
+    ("settings-ai-form-api", |a| {
+        open_scene(a, AI);
+        aiform::open_add(a);
+        aiform::scene_pick(a, aiform::Slot::Settings, "api", "openai");
+        subpage::rebase(a);
+    }),
+    ("settings-ai-edit", |a| {
+        open_scene(a, AI);
+        aiform::open_edit(a, "ollama");
         subpage::rebase(a);
     }),
     // Sub-pages (owner request: flows open as pages inside the modal, not stacked dialogs).
@@ -1266,14 +1285,14 @@ pub const SCENES: &[crate::app::Scene] = &[
         a.prefs.theme = crate::app::ThemeMode::Light;
         open_scene(a, AI);
         aiform::open_add(a);
-        aiform::scene_pick(a, "local", "ollama");
+        aiform::scene_pick(a, aiform::Slot::Settings, "local", "ollama");
         subpage::rebase(a);
     }),
     ("settings-page-ai-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
         open_scene(a, AI);
         aiform::open_add(a);
-        aiform::scene_pick(a, "local", "ollama");
+        aiform::scene_pick(a, aiform::Slot::Settings, "local", "ollama");
         subpage::rebase(a);
     }),
     ("settings-page-ai-link", |a| {

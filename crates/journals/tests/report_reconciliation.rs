@@ -213,7 +213,7 @@ fn the_review_rounds_an_exact_half_cent_as_the_austrian_form_does() {
         "101.00499999999999999",
     );
     case.process();
-    let (codes, _) =
+    let codes =
         review_figures::kennzahl_summary(case.book.connection(), &case.profile().1, 2024).unwrap();
     assert_eq!(codes.iter().find(|(n, _)| *n == 174).unwrap().1, 100.into());
     let cut = tax_years::Cut::of(case.book.connection(), &case.profile().1).unwrap();

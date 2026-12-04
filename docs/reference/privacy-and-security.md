@@ -131,7 +131,7 @@ configurable.
 | Explicit BTCPay, Lightning, or other configured service sync; or background freshness after its matching source class is enabled in Settings | the configured service | its configured HTTP(S), RPC, or proxy transport | IP, request timing, and the service/account identifiers required by that integration |
 | Explicit BTCPay **Check key and stores** during setup, or CLI `btcpay inspect` / `btcpay setup` | the BTCPay server of that instance | Greenfield HTTP(S) GET through the instance's proxy setting | IP, request timing, the API key, and that Kassiber read the server version, the key's own permissions, the store list, each store's enabled payment methods, and the first receive addresses BTCPay previews for on-chain store wallets. Kassiber never requests payment-method configuration (derivation schemes, Lightning connection strings); preview addresses stay in memory for local wallet recognition. BTCPay wallet and payment-ledger syncs also read that store's invoices, payment requests, and payouts. `btcpay key-url` and the desktop key link make no request; the user's browser opens BTCPay |
 | `ai models`, `chat`, or **Check** / **Check all** in Settings → Assistant against a configured remote/TEE provider after setup/settings acknowledgement | your configured provider URL or CLI provider | OpenAI-compatible HTTP(S) (the Responses API or Chat Completions, per the provider's API format) or the configured local CLI's own transport | prompt/tool context (with full agent access, the attached images and PDF text or page images of the chat), model request metadata, IP/provider account context according to that provider. A Settings check sends no prompt; it starts that one provider's CLI (version, sign-in state, models) or lists an HTTP provider's models. An `auto` provider whose server has no `/responses` gets the same turn once at `/chat/completions` of the same base URL. The model picker and Settings do not auto-poll providers or run a timer; opening Settings reads only the daemon's cached results. Remote model discovery and checks fail closed until acknowledgement on both the desktop and the CLI (`kassiber ai providers update <name> --acknowledge`) |
-| Clicking **Test connection** in a Settings provider form (`ai.test_connection`, for the values in the form), or `kassiber ai providers test <name>` for a saved provider after acknowledgement | the base URL being tested, or the CLI provider | the provider's model listing, then, for an HTTP provider with a model to ask, one fixed request to `/responses` and, if the server does not speak that format, `/chat/completions`, each repeated once without the tool if the tool is refused | IP, the API key, request timing, the model listing request, and one fixed prompt, `Reply with OK`, with at most 16 output tokens, one trivial `connection_check` tool definition and no book data, which the provider bills as a tiny generation. A CLI provider gets only its status and model probe. Nothing is sent on its own: the click or command is the trigger, a switched-off saved provider is refused, and offline mode refuses every provider not marked local. A target off this device (anything but a provider marked local at a loopback URL, CLI agents included) is refused before any request until it is acknowledged: the form's checkbox, sent as `acknowledged: true`, or the saved remote or TEE provider's own acknowledgement. A Chat Completions endpoint that refuses `store: false` gets the fixed prompt once more without it, reported as `store_accepted: false`; no chat is sent that way unless the user chooses `omit_store_field` |
+| Clicking **Test connection** in the assistant setup (Settings → Assistant → Add or edit provider, or the Assistant page and panel while no model is chosen; `ai.test_connection`, for the values in the form; onboarding's copy never tests), or `kassiber ai providers test <name>` for a saved provider after acknowledgement | the base URL being tested, or the CLI provider | the provider's model listing, then, for an HTTP provider with a model to ask, one fixed request to `/responses` and, if the server does not speak that format, `/chat/completions`, each repeated once without the tool if the tool is refused | IP, the API key, request timing, the model listing request, and one fixed prompt, `Reply with OK`, with at most 16 output tokens, one trivial `connection_check` tool definition and no book data, which the provider bills as a tiny generation. A CLI provider gets only its status and model probe. Nothing is sent on its own: the click or command is the trigger, a switched-off saved provider is refused, and offline mode refuses every provider not marked local. A target off this device (anything but a provider marked local at a loopback URL, CLI agents included) is refused before any request until it is acknowledged: the form's checkbox, sent as `acknowledged: true`, or the saved remote or TEE provider's own acknowledgement. A Chat Completions endpoint that refuses `store: false` gets the fixed prompt once more without it, reported as `store_accepted: false`; no chat is sent that way unless the user chooses `omit_store_field` |
 | A CLI proxy provider (`kind: "cli_proxy"`, [CLI proxy providers](ai-cli-proxy.md)): **Test & discover** in its provider form, **Refresh models** on its Settings row, saving a new CLI proxy or one whose address or key changed (one listing as part of that save), `kassiber ai models` or `kassiber ai providers test`, and chats with it, after acknowledgement | the proxy's base URL you entered (no default address; typically loopback or a tailnet host) | `GET /v1/models` with the proxy's optional client key as `Authorization: Bearer`, then, for a chat or a test with a model, `/v1/responses` (Codex models) or `/v1/chat/completions` (every other known family), always with `store: false` | IP, the client key, request timing, the model list request, and, for chats, the prompt and tool context; the proxy forwards prompts to the upstream services of the subscriptions signed in to it (Anthropic, OpenAI, Google, …) under those accounts. Never on launch, display reads, Settings, idle or provider edits that keep the address and key; the management API and its key are never used. A chat reads each model's format from the list saved by the last of these explicit actions and contacts nothing to find it |
 | A Claude chat turn the user sends with **Fast** on (the `opus` alias, Claude Code 2.1.205 or later), in the desktop or with `kassiber chat --fast` | `api.anthropic.com`, Claude Code's own fast-mode availability check, in addition to the CLI's normal inference destination; the check does not follow `ANTHROPIC_BASE_URL`, so it leaves even when inference goes through a gateway | HTTPS from the Claude CLI process, through the CLI's configured HTTP proxy, with the CLI's credential | IP, request timing, the Claude account or key, and that fast mode was requested. Kassiber passes `fastMode: true` only on such a turn; status checks and model listing pass no fast setting, and every other turn passes `fastMode: false`, so none of them turns fast mode on in the CLI |
 | Clicking an external documentation, explorer, release, or evidence link | the selected URL in the system browser | browser HTTP(S) | normal browser IP, cookies, referrer policy, and request metadata; Kassiber never preloads those pages |
@@ -1220,19 +1220,34 @@ cover the tool, and a call never starts a broker. Unattended books open per
 call with the remembered credential, like any CLI command in that mode. See
 [MCP](mcp.md).
 
-**Unlock for agents** in that Settings row lets the desktop hand the open
-book's passphrase to the operator broker: on the user's click, the desktop
-daemon sends the passphrase it already holds to the per-user broker over the
-broker's secret frame, as an agent session at the user's External agents
-grant. Unlike a terminal lease, it is not usable by every process of the same
-OS user. It admits only MCP tool calls within that grant,
-only from `kassiber mcp serve` processes the user allowed in the desktop
-(bound to the process id the OS reports, not to a name), and it ends after 15
-minutes without a call, with the desktop session, or after at most 8 hours.
-Only the desktop holds the control secret that allows an agent. The renderer
-never sees the passphrase or that secret. While the session exists, the
-desktop polls the local broker to show waiting agents and activity; without
-one, it contacts no broker.
+**Access to this book** (*Unlock for agents* on encrypted books, *Allow on this
+book* on plaintext and Demo books) lets the desktop open a scoped agent session
+in the per-user operator broker (`AF_UNIX` / Windows named pipe, never TCP or
+loopback HTTP): on the user's click, the desktop daemon sends the passphrase it
+already holds (for encrypted books) and a random control secret over the
+broker's secret frame, pinned to the active book and External agents grant (for
+plaintext and Demo books, no passphrase is sent and the broker verifies via OS
+peer PID that the caller holds the live exclusive desktop ownership lock for
+that open book and that the database is plaintext, failing closed on encrypted
+databases or non-owner callers). The session is bound to a live desktop-owner
+IPC watch connection and carries all three resolved preference-file paths plus
+any `KASSIBER_NO_EGRESS` restriction. Unlike a terminal lease, it is not usable
+by every process of the same OS user. It admits only MCP tool calls within that
+grant and pinned `(workspace, profile)` (for both `--desktop` and legacy pinned
+clients), only from `kassiber mcp serve` processes the user allowed in the
+desktop (bound to the process id the OS reports, not to a name), and it ends
+immediately—withholding outstanding agent results—after 15 minutes without a
+call, on book/project/Demo switch, encryption, lock, quit, crash/disconnect, or
+after at most 8 hours. `kassiber mcp serve --desktop` never opens SQLite
+directly, never starts a broker, serves `initialize` locally without contacting
+a broker or creating its runtime directory, and fails closed without an active
+unique desktop session. Only the desktop holds the control secret that allows
+an agent. The renderer never sees the passphrase or that secret. While the
+session exists, the desktop polls the local broker to show waiting agents and
+activity; without one, it contacts no broker. On plaintext books, stopping
+access or closing Kassiber stops MCP access, while encrypting the book is still
+required to protect the database file on disk from other local programs running
+as the same OS user.
 
 This raises the bar from "connect to a socket" to "go after the allowed
 process". It is not a boundary against code running as the same user that

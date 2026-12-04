@@ -429,64 +429,73 @@ the binary and its models. It does not run Kassiber's own tools, so an
 explicitly started chat remains the final check. Endpoints that speak only Chat
 Completions work through the detected or chosen format.
 
-### Adding a provider in the desktop
+### Setting up the assistant in the desktop
 
-**Add provider** in Settings → Assistant opens a wizard, laid out after
-T3 Code's add-provider wizard, with a step track: **Provider**, **Connection**,
-**Privacy** (only for a provider whose prompts leave this device) and
-**Model**. Nothing contacts the provider until **Test connection** on the last
-step, and no step needs a test to finish.
+One setup, **Set up the assistant**, chooses how Kassiber reaches a model. It
+is drawn the same in three places, sized to its host: the Assistant page and
+side panel while no model is chosen (in place of the composer, which only
+appears once a model is chosen), Settings → Assistant → **Add provider**
+(with Cancel and Add or Save in the page footer), and onboarding's AI step.
+Drawing it contacts nothing.
 
-**Provider** first asks how the model is reached, which is also where prompts
-go, each card with its posture badge:
+It offers three ways, each a card with its posture badge (Local or Remote),
+which opens in place when chosen:
 
 - **On this computer**: Ollama, LM Studio, vLLM, llama.cpp, oMLX, or
   **Other compatible server**. Each local server shows the command that
   starts it the way the assistant needs, to copy; Kassiber never runs it.
   vLLM and llama.cpp refuse tools unless started with a tool parser
-  (`--enable-auto-tool-choice --tool-call-parser …`) or `--jinja`.
-- **Through your subscription app**: the Claude, Codex, OpenCode and GitHub
-  Copilot CLI agents, and **CLI proxy**, a CLIProxyAPI server serving the
-  subscriptions signed in to it as one API: its address, an optional client
-  key, then **Test & discover** (Rust backend only; see
+  (`--enable-auto-tool-choice --tool-call-parser …`) or `--jinja`. A known
+  server keeps its address, name and optional key under **Advanced**; only
+  **Other compatible server** shows the address field directly.
+- **Through your subscription**: the saved Claude, Codex, GitHub Copilot and
+  OpenCode CLI agents as rows, each with **Use** (below), and **CLI proxy**, a
+  CLIProxyAPI server serving the subscriptions signed in to it as one API:
+  its address, an optional client key, then **Test & discover** (see
   [CLI proxy providers](ai-cli-proxy.md)).
 - **With an API key**: OpenAI (`https://api.openai.com/v1`), OpenRouter
-  (`https://openrouter.ai/api/v1`), or **Other OpenAI-compatible API**.
+  (`https://openrouter.ai/api/v1`), or **Other OpenAI-compatible API**, with
+  the API key field (kept in the system keychain).
 
 "OpenAI-compatible" covers any server that speaks the OpenAI API; the two
 "other" entries differ only in posture: the server on this computer starts
 local and follows its address, the hosted API starts remote. A preset fills
 the name, base URL, posture and notes, and says in one line what it is for;
-none brings a model list. **Connection** holds the name, the address and the
-API key (kept in the system keychain), with the posture, API format, store
-choice and notes under **Advanced**. A new OpenAI or OpenRouter provider does
-not get past it without an API key, and leaving it runs the same address
-checks as the address field (below). **Privacy** says that prompts leave this
-device and what does not (descriptors, xpubs, secrets and wallet files), and
-holds the acknowledgement; the wizard does not move on without it. It also
-holds **Restrict what the assistant can use**, unticked, which sets the
-provider's [agent access](#agent-access) to restricted. **Model**
-holds the default model and **Test connection**. Editing a provider opens the
-same wizard at **Connection**, without the provider step, and saves from any
-step.
+none brings a model list. A preset that stands for a provider the book
+already has (the seeded Ollama and oMLX rows, or an OpenAI row added earlier)
+edits that row instead of adding a second one. **Advanced** also holds the
+posture, API format, store choice, notes and a model typed by hand. A new
+OpenAI or OpenRouter provider is not saved without an API key. For a provider
+whose prompts leave this device the way says so and what does not leave
+(descriptors, xpubs, secrets and wallet files), holds the acknowledgement,
+which test and save require, and **Restrict what the assistant can use**,
+unticked, which sets the provider's [agent access](#agent-access) to
+restricted. **Test connection** is the only thing that contacts the provider;
+once it lists models they appear as choices, and on the Assistant page
+**Use** *model* saves the provider, makes it the default and the chat's model.
+In Settings the footer saves without a test. Editing a saved provider opens
+its fields in one column (name, address, key, privacy, model and test).
+Onboarding has no book to ask yet, so its copy never tests or checks: it saves
+the choice when setup finishes. The desktop test
+`assistant::setup::tests::showing_and_choosing_contacts_no_provider` draws the
+setup in every host, opens each way and chooses a preset, and fails on any
+request that would reach a provider.
 
-The posture follows the URL one way only. When the URL field is left, the
-Connection step is left, or the form is tested or saved, a local provider
+The posture follows the URL one way only. When the form is tested or
+saved, a local provider
 whose address is not on this device, or a CLI agent, moves to remote with a
 note saying why ("This address isn't on this device, so it's treated as
-remote."), and the acknowledgement is asked for again; a save that moves it
-returns to the Privacy step. On this device means `localhost`, `127.0.0.0/8`
+remote."), and the acknowledgement is asked for again before a test or save. On this device means `localhost`, `127.0.0.0/8`
 or an IPv6 loopback, read as written like the daemon's own check, so `127.1`
 is not loopback. The form never moves a provider to local and never changes a
 remote or TEE choice.
 
 To use an OpenRouter key, choose **With an API key** → **OpenRouter**, paste
-the key, acknowledge, and press **Test connection** on the Model step.
+the key, acknowledge, and press **Test connection**.
 OpenRouter lists hundreds of models, so without a default model the test lists
 them but checks no reply ("Choose a model to check that it can answer."). The
-Default model field then suggests the listed models that can run the
-assistant, and testing again with one of them checks a reply, the format and
-tools. OpenAI works the same way.
+listed models that can run the assistant then appear as choices, and testing
+again with one of them checks a reply, the format and tools. OpenAI works the same way.
 
 **Advanced** holds the API format: **Auto (recommended)**, **Responses API** or
 **Chat Completions** (see [Choosing the format](#choosing-the-format)). It is
@@ -878,10 +887,11 @@ Stored configuration and cached models remain visible without discovery.
 First use still requires Kassiber's off-device acknowledgement.
 
 Until a model is chosen, the empty chat (the Assistant page and the panel)
-shows **Choose a model to start**: the coding agents (Claude, Codex, GitHub
-Copilot, OpenCode) as rows with **Use**, and a link to Settings for local
-models, servers and API keys. Showing it reads only the provider list and
-cached check results. **Use** switches the agent on if needed and runs the
+shows **Set up the assistant** (see
+[Setting up the assistant](#setting-up-the-assistant-in-the-desktop)) in place
+of the composer. Showing it reads only the provider list and cached check
+results. In its subscription way, the coding agents (Claude, Codex, GitHub
+Copilot, OpenCode) are rows with **Use**. **Use** switches the agent on if needed and runs the
 same check as Settings, after the off-device confirmation and refused in
 offline mode; a ready agent becomes the default provider and the chat's
 model, and one that is not ready says why in its row (not installed,
@@ -1599,9 +1609,9 @@ Tax figures come from the core, never from the model's recall of tax law:
   that base is negative. Any report blocker withholds the figure
   (`status: "withheld"`, `estimated_tax_eur_cents: null`). A year before 2022
   has no crypto Kennzahlen: `status: "not_applicable"` with no rate, basis or
-  base, and a note that a Steuerberater states that year. A 2022 with rows
-  from January or February is withheld (`crypto_rows_before_2022_03`), since
-  those rows have no field. KZ 801 Altbestand
+  base, and a note that a Steuerberater states that year. 2022 is estimated
+  whole, as if the taxpayer opted for the new rules from January (§ 124b
+  Z 384 lit. c EStG), and its notes say so. KZ 801 Altbestand
   speculation is listed as an amount and never estimated, because it is taxed
   at the progressive rate. The notes say the figure covers this book only and
   does not deduct KESt an Austrian provider withheld. The desktop's own tax
@@ -1668,7 +1678,12 @@ it.
 The context is
 inserted as untrusted navigation state immediately before the current user
 turn; it never grants filesystem access and is not a replacement for a typed
-read tool. The desktop composer shows what the next question shares in a
+read tool. Every question shares the page it is asked on, named by a checked
+page chip in the composer's toolbar; unchecking it leaves the page (route,
+filters, counts and the chart selection) out of the next question only, so a
+pinned or open item then travels as its typed entity and capability packs
+alone, and with no item the turn carries no `screen_context`. When a question
+shares more than the page, the desktop composer shows that in a
 "The assistant sees:" tray, built from the app's typed state by one function
 (`tray::build` in `crates/kassiber-desktop/src/assistant/tray.rs`) that also
 produces the `screen_context`, so the chips and the request cannot disagree.
@@ -1679,7 +1694,7 @@ panel on any page, else the custody gap under review once its review packet
 has named it in the open book; the user can remove that open item until another
 one opens, and removing it also stops the page's address from naming it), the Transactions chart selection (as the
 bounded filters `chart_flows`, `chart_segment` and `chart_bucket`, removable
-until the selection changes), and the page (not removable). The item adds its
+until the selection changes). The item adds its
 typed entity and capability pack to the page's route and filters; a pinned
 item is also read for the model each turn (see the pre-read router above). Chip
 labels name the item by date and kind and stay on the device; the item's
@@ -2295,14 +2310,14 @@ visual the router drew and the model then drew again with the same data is
 shown once, as the model's.
 
 The desktop renders each visual as a card under the work log, above the answer
-(`crates/kassiber-desktop/src/assistant/thread/visual.rs`), with a placeholder
-while the daemon draws it. A transaction flow is drawn as input and output
+(`crates/kassiber-desktop/src/assistant/thread/visual.rs`), with dots rising
+into bars in its place while the daemon draws it. A transaction flow is drawn as input and output
 columns from the visual's own payload (positions, wallet labels and amounts),
 never the panel's 3D glass view; the payload, like the model's summary, has no
 outpoints or addresses. Every card has a table view, "Copy as CSV"
 (raw numbers; a text cell that starts with a formula character gets a leading apostrophe),
 "Open larger", and "Open in Kassiber" for the matching page or transaction.
-Follow-up chips and each readiness action send an ordinary prompt through the
+Follow-up suggestions and each readiness action send an ordinary prompt through the
 assistant's send path, so a write it leads to still needs consent. The desktop
 accepts only a version 1 payload with known sources, units, checks and actions
 and shows the tool card for anything else. Series are keyed `s0`, `s1`, …, so no

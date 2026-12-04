@@ -529,10 +529,14 @@
     "agentsAdminNever": "Admin-Aufgaben (Geheimnisse, Backups, Löschungen, Passphrasen) stehen Agenten nie zur Verfügung.",
     "agentsHostApproval": "Die Werkzeugfreigabe deines Agenten ist die einzige Rückfrage vor einer Änderung. Admin-Aufgaben (Geheimnisse, Backups, Löschungen, Passphrasen) stehen Agenten nie zur Verfügung. Ein laufender Agent braucht eventuell einen Neustart, um geänderte Werkzeuge anzuzeigen.",
     "agentsSessionLocked": "Dieses Buch ist verschlüsselt. Agenten können es nur nutzen, solange du es für sie entsperrst.",
-    "agentsSessionActive": "Agenten, die du erlaubst, können dieses Buch nutzen, bis du Kassiber sperrst, nach {{minutes}} Minuten ohne Aufruf oder höchstens 8 Stunden.",
-    "agentsSessionExisting": "Bereits in einem Terminal für Agenten entsperrt.",
+    "agentsSessionActive": "Agenten, die du erlaubst, können dieses Buch nutzen, solange Kassiber darin offen bleibt, bis du es sperrst, nach {{minutes}} Minuten ohne Aufruf oder höchstens 8 Stunden.",
+    "agentsSessionPlaintextOff": "Agenten können sich nur verbinden, solange Kassiber in diesem Buch offen ist und du den Zugriff hier erlaubst. Verschlüssle das Buch unter Sicherheit, wenn auch die Datei auf der Festplatte vor anderen lokalen Programmen geschützt sein soll.",
+    "agentsSessionPlaintextActive": "Agenten, die du erlaubst, können dieses Buch nutzen, solange Kassiber darin offen bleibt, bis du den Zugriff beendest, nach {{minutes}} Minuten ohne Aufruf oder höchstens 8 Stunden.",
+    "agentsSessionExisting": "Für dieses Buch ist bereits eine Terminal-Broker-Freigabe aktiv. Führe dort zuerst `kassiber operator lock` aus, um den Desktop-Agentenzugriff hier zu starten.",
     "agentsSessionUnlock": "Für Agenten entsperren",
     "agentsSessionLock": "Sperren",
+    "agentsSessionAllow": "Für dieses Buch erlauben",
+    "agentsSessionStop": "Beenden",
     "agentsSessionError": "Der Agentenzugriff auf dieses Buch konnte nicht geändert werden.",
     "agentsSessionWaiting": "Starte deinen Agenten; er erscheint hier, damit du ihn erlauben kannst.",
     "agentsPairingRequest": "{{name}} möchte dieses Buch nutzen",
@@ -706,8 +710,6 @@
     "exemptionResetForAddress": "Ausnahme vom Kein-Speichern-Kennzeichen für die neue Adresse zurückgesetzt.",
     "formatResetForAddress": "API-Format für die neue Adresse auf Auto zurückgesetzt.",
     "defaultModelLabel": "Standardmodell (optional)",
-    "modelSuggestions_one": "Tippe, um das Modell zu wählen, das der Test abgerufen hat.",
-    "modelSuggestions_other": "Tippe, um aus den {{count}} Modellen zu wählen, die der Test abgerufen hat.",
     "notesLabel": "Notizen (optional)",
     "notesPlaceholder": "Notizen zu deiner Referenz",
     "advancedLabel": "Erweitert",
@@ -762,36 +764,7 @@
     "errorApiKeyRequired": "Gib vor dem Speichern deinen API-Schlüssel für {{label}} ein.",
     "errorKeyForAnotherAddress": "Gib den API-Schlüssel für die neue Adresse erneut ein.",
     "errorSettingsResetForAddress": "Einstellungen für die alte Adresse wurden zurückgesetzt; prüfe sie und speichere erneut.",
-    "wizardDescription": "Wähle, wie Kassiber ein Modell erreicht. Kontaktiert wird erst, wenn du testest oder chattest.",
-    "step": {
-      "provider": "Anbieter",
-      "connect": "Verbindung",
-      "privacy": "Datenschutz",
-      "check": "Modell"
-    },
-    "routeLabel": "Wie Kassiber das Modell erreicht",
-    "route": {
-      "local": {
-        "title": "Auf diesem Computer",
-        "description": "Ein Modellserver, der hier läuft, etwa Ollama, oMLX oder LM Studio.",
-        "reach": "Prompts bleiben auf diesem Computer.",
-        "which": "Welcher Server?"
-      },
-      "app": {
-        "title": "Über deine Abo-App",
-        "description": "Die Claude-, Codex-, OpenCode- oder Copilot-App, bei der du schon angemeldet bist.",
-        "reach": "Prompts gehen an den Modelldienst der App.",
-        "which": "Welche App?"
-      },
-      "api": {
-        "title": "Mit einem API-Schlüssel",
-        "description": "Ein gehosteter Modelldienst, für den du einen API-Schlüssel hast.",
-        "reach": "Prompts gehen an die Server des Dienstes.",
-        "which": "Welcher Dienst?"
-      }
-    },
     "presetCustomApi": "Andere OpenAI-kompatible API",
-    "nameHint": "Wird in der Modellauswahl angezeigt.",
     "apiKeyStorageHint": "Wird im Schlüsselbund deines Systems aufbewahrt und nur an diese Adresse gesendet.",
     "postureName": {
       "local": "Auf diesem Computer",
@@ -810,11 +783,7 @@
     },
     "checkHint": "Verbindung testen listet die Modelle dieses Anbieters und prüft, ob eines antwortet. Dabei wird ein kurzer Test-Prompt gesendet.",
     "testHint": "Sendet einen kurzen Test-Prompt an diesen Anbieter.",
-    "back": "Zurück",
-    "next": "Weiter",
-    "errorChooseProvider": "Wähle einen Anbieter, um fortzufahren.",
     "errorNameRequired": "Gib diesem Anbieter einen Namen.",
-    "errorAckRequiredNext": "Bestätige, dass Prompts dieses Gerät verlassen können, um fortzufahren.",
     "testDiscover": "Testen & abrufen",
     "checkHintCliProxy": "Testen & abrufen listet die Modelle, die der Proxy bereitstellt. Ist ein Standardmodell gewählt, prüft es mit einem kurzen Test-Prompt auch, ob dieses antwortet.",
     "discovered_one": "{{count}} Modell am Proxy gefunden.",
@@ -826,7 +795,8 @@
     "testModelNotListed": "Der Proxy listet {{model}} nicht. Wähle eines seiner Modelle.",
     "testModelNotChat": "{{model}} ist kein Chat-Modell. Wähle ein anderes.",
     "testModelUnknownFamily": "Kassiber weiß nicht, welches Format {{model}} braucht. Wähle ein anderes.",
-    "testFormatUsed": "Im Format {{format}} gefragt."
+    "testFormatUsed": "Im Format {{format}} gefragt.",
+    "editDescription": "Ändere, wie Kassiber diesen Provider erreicht. Kontaktiert wird erst, wenn du testest oder chattest."
   },
   "backendModal": {
     "edit": {

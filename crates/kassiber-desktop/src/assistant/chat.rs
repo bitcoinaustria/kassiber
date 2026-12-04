@@ -345,6 +345,8 @@ pub fn send_prompt(app: &mut App, prompt: &str, explicit: Option<Parked>) -> boo
         ),
         None => {
             let shared = super::tray::build(app);
+            // An unchecked page chip leaves out this question's page only.
+            app.assistant.page_off = false;
             (shared.item, shared.screen)
         }
     };
@@ -534,6 +536,7 @@ pub fn run_turn(
         Some(a) => (a.context.clone(), a.pin.clone()),
         None => {
             let shared = super::tray::build(app);
+            app.assistant.page_off = false;
             (shared.screen, shared.item)
         }
     };
@@ -890,6 +893,7 @@ pub fn clear_chat(app: &mut App) {
     app.assistant.menu = None;
     app.assistant.queued.clear();
     app.assistant.focus = None;
+    app.assistant.page_off = false;
     start_fresh(app);
 }
 
@@ -899,6 +903,20 @@ pub fn clear_chat(app: &mut App) {
 pub fn send_consent(app: &mut App, call_id: &str, decision: &str) {
     if !app.prefs.ai_features {
         return;
+    }
+    // The card fades out from here and the timeline notes the decision (`thread::work`).
+    if let Some(c) = app
+        .assistant
+        .pending_consents
+        .iter()
+        .find(|c| c.call_id == call_id)
+    {
+        let d = super::thread::work::Decided {
+            consent: c.clone(),
+            allowed: decision != "deny",
+            at: app.clock,
+        };
+        app.assistant.thread.decided.insert(call_id.to_owned(), d);
     }
     // A SYNTHETIC scene has no running request to answer: its rows take the answer as a
     // recorded one would, so the scene shows what follows; nothing is sent.
@@ -1112,6 +1130,7 @@ pub fn edit(app: &mut App, id: &str, next: &str) {
             return;
         };
         let shared = super::tray::build(app);
+        app.assistant.page_off = false;
         let item = Queued {
             prompt: trimmed,
             pin: shared.item,

@@ -294,7 +294,13 @@ while IFS= read -r line; do
     test.noid) echo '{"kind":"test.noid","schema_version":1}' ;;
     test.delta) echo "{\"kind\":\"test.delta.part\",\"schema_version\":1,\"request_id\":\"$id\"}" ;;
     test.auth) echo "{\"kind\":\"auth_required\",\"schema_version\":1,\"request_id\":\"$id\",\"data\":{\"scope\":\"unlock_database\"}}" ;;
-    daemon.shutdown) echo "{\"kind\":\"daemon.shutdown\",\"schema_version\":1,\"request_id\":\"$id\"}"; exit 0 ;;
+    daemon.shutdown)
+      if [ -n "${KASSIBER_STUB_SHUTDOWN_MARKER:-}" ]; then
+        printf '%s\n' "$$" > "$KASSIBER_STUB_SHUTDOWN_MARKER"
+      fi
+      echo "{\"kind\":\"daemon.shutdown\",\"schema_version\":1,\"request_id\":\"$id\"}"
+      exit 0
+      ;;
     *) echo "{\"kind\":\"$kind\",\"schema_version\":1,\"request_id\":\"$id\",\"data\":{\"pid\":$$}}" ;;
   esac
 done
@@ -570,6 +576,41 @@ fn switch_root_warms_the_replacement_then_replaces() {
     assert!(s.begin_switch(Some("other".into()), Vec::new()).unwrap());
     finish_switch(&mut s).unwrap();
     assert!(s.launch.env.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn switch_root_sends_daemon_shutdown_to_the_replaced_daemon() {
+    let tmp = std::env::temp_dir().join(format!("rune-switch-shutdown-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let marker = tmp.join("shutdown-marker");
+
+    let mut s = Supervisor::new(Launch {
+        data_root: Some("normal".into()),
+        explicit_root: true,
+        bin_flag: Some(stub()),
+        binary: stub(),
+        env: vec![(
+            "KASSIBER_STUB_SHUTDOWN_MARKER".to_owned(),
+            marker.to_string_lossy().into_owned(),
+        )],
+    });
+    s.ready_timeout = Duration::from_secs(10);
+    s.start().unwrap();
+    let old_pid = s.pid().unwrap();
+    assert!(!marker.exists());
+
+    // Switch into another root (like entering Demo): the replaced daemon must
+    // receive `daemon.shutdown` rather than being SIGKILLed immediately so its
+    // cleanup (including desktop agent lease revocation) runs cleanly.
+    assert!(s.begin_switch(Some("demo".into()), Vec::new()).unwrap());
+    finish_switch(&mut s).unwrap();
+
+    let recorded = std::fs::read_to_string(&marker)
+        .expect("replaced daemon must receive daemon.shutdown before exit");
+    assert_eq!(recorded.trim(), old_pid.to_string());
+    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 #[cfg(unix)]

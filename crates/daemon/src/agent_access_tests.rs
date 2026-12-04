@@ -7,7 +7,14 @@ use std::sync::{Arc, Mutex};
 
 #[derive(Clone, Debug, PartialEq)]
 enum Call {
-    Unlock(String, Vec<u8>),
+    Unlock {
+        data_root: String,
+        passphrase: Option<Vec<u8>>,
+        preserve_unlock_mode: bool,
+        workspace: Option<String>,
+        profile: Option<String>,
+        preference_env: Vec<(String, String)>,
+    },
     Status(String),
     Decide(String, String, bool),
     Lock(String, String, bool),
@@ -27,6 +34,8 @@ struct BrokerState {
     decisions: Vec<(String, bool, Vec<u8>)>,
     /// Lock looks "stopped" but the broker lives.
     connection_lost: bool,
+    /// Ping fails with a transient I/O error (`TimedOut` or `Eof`) rather than absent broker.
+    ping_transient_error: Option<&'static str>,
     /// Status reads fail as an unreachable broker's do.
     status_fails: bool,
     /// The capability each grant request asked for.
@@ -53,7 +62,7 @@ impl FakeBroker {
         self.calls()
             .iter()
             .map(|call| match call {
-                Call::Unlock(..) => "unlock",
+                Call::Unlock { .. } => "unlock",
                 Call::Status(_) => "status",
                 Call::Decide(..) => "decide",
                 Call::Lock(..) => "lock",
@@ -74,26 +83,37 @@ fn app(code: &str) -> kassiber_operator::Error {
 impl AgentBroker for FakeBroker {
     fn unlock(
         &self,
-        data_root: &str,
-        passphrase: &[u8],
-        _control: &[u8],
-        capability: &str,
-    ) -> kassiber_operator::Result<Value> {
+        spec: &UnlockSpec<'_>,
+    ) -> kassiber_operator::Result<(Value, Option<kassiber_operator::client::DesktopLeaseWatch>)>
+    {
         let mut state = self.state();
-        state
-            .calls
-            .push(Call::Unlock(data_root.to_owned(), passphrase.to_vec()));
-        state.capabilities.push(capability.to_owned());
+        state.calls.push(Call::Unlock {
+            data_root: spec.data_root.to_owned(),
+            passphrase: spec.passphrase.map(<[u8]>::to_vec),
+            preserve_unlock_mode: spec.preserve_unlock_mode,
+            workspace: spec.workspace.map(str::to_owned),
+            profile: spec.profile.map(str::to_owned),
+            preference_env: spec.preference_env.to_vec(),
+        });
+        state.capabilities.push(spec.capability.to_owned());
         if state.lease_id.is_some() {
             return Err(app("operator_lease_exists"));
         }
         state.lease_id = Some("desktop-lease".into());
-        Ok(dict([
-            ("lease", s("unlocked")),
-            ("lease_id", s("desktop-lease")),
-            ("expires_at", s("2026-09-28T18:00:00Z")),
-            ("previous_mode", s(state.previous_mode)),
-        ]))
+        let previous_mode = if spec.preserve_unlock_mode {
+            Value::Null
+        } else {
+            s(state.previous_mode)
+        };
+        Ok((
+            dict([
+                ("lease", s("unlocked")),
+                ("lease_id", s("desktop-lease")),
+                ("expires_at", s("2026-09-28T18:00:00Z")),
+                ("previous_mode", previous_mode),
+            ]),
+            None,
+        ))
     }
     fn status(&self, data_root: &str) -> kassiber_operator::Result<Value> {
         let mut state = self.state();
@@ -197,6 +217,14 @@ impl AgentBroker for FakeBroker {
     fn ping(&self) -> kassiber_operator::Result<Value> {
         let mut state = self.state();
         state.calls.push(Call::Ping);
+        if let Some(kind) = state.ping_transient_error {
+            return Err(match kind {
+                "timeout" => {
+                    kassiber_operator::Error::Io(std::io::Error::from(std::io::ErrorKind::TimedOut))
+                }
+                _ => kassiber_operator::Error::Eof("broker busy"),
+            });
+        }
         if state.stopped {
             return Err(refused());
         }
@@ -239,6 +267,8 @@ struct Fixture {
     book_open: bool,
     passphrase: Option<String>,
     mode: &'static str,
+    scope: Option<(String, String)>,
+    preference_env: Vec<(String, String)>,
 }
 
 const CONTROL: [u8; 32] = [7; 32];
@@ -281,6 +311,8 @@ impl Fixture {
             book_open: true,
             passphrase: Some("correct horse".into()),
             mode: "manual",
+            scope: Some(("ws-1".into(), "prof-1".into())),
+            preference_env: Vec::new(),
         }
     }
 
@@ -296,6 +328,8 @@ impl Fixture {
             book_open: self.book_open,
             passphrase: self.passphrase.as_deref(),
             unlock_mode: &unlock_mode,
+            scope: self.scope.clone(),
+            preference_env: self.preference_env.clone(),
         };
         body(&mut self.access, &desktop)
     }
@@ -332,7 +366,7 @@ fn test_status_never_contacts_the_broker() {
     fixture.refuse_broker("status must not construct a broker client");
     assert_eq!(
         fixture.state(false),
-        json(r#"{"needed": true, "active": false, "expires_at": null}"#)
+        json(r#"{"needed": true, "active": false, "encrypted": true, "expires_at": null}"#)
     );
     let payload = fixture
         .payload("ui.agent_access.status", json("{}"))
@@ -351,15 +385,19 @@ fn test_unlock_grants_a_read_lease_only_if_none_exists() {
     assert_eq!(
         state,
         json(
-            r#"{"needed": true, "active": true, "expires_at": "2026-09-28T18:00:00Z", "idle_timeout_seconds": 900}"#
+            r#"{"needed": true, "active": true, "encrypted": true, "expires_at": "2026-09-28T18:00:00Z", "idle_timeout_seconds": 900}"#
         )
     );
     assert_eq!(
         fixture.broker.calls(),
-        [Call::Unlock(
-            fixture.data_root.clone(),
-            b"correct horse".to_vec()
-        )]
+        [Call::Unlock {
+            data_root: fixture.data_root.clone(),
+            passphrase: Some(b"correct horse".to_vec()),
+            preserve_unlock_mode: false,
+            workspace: Some("ws-1".into()),
+            profile: Some("prof-1".into()),
+            preference_env: Vec::new(),
+        }]
     );
     // A fresh random control secret, kept only in the daemon.
     assert_eq!(fixture.lease().control.as_slice(), CONTROL);
@@ -577,34 +615,82 @@ fn test_unlock_requires_agents_on() {
 }
 
 #[test]
-fn test_unlock_requires_an_unlocked_encrypted_book() {
+fn test_unlock_requires_an_open_book_and_supports_plaintext_and_unattended_books() {
+    // Closed book refuses without touching the broker.
     let mut fixture = Fixture::new();
-    fixture.refuse_broker("no broker contact without a passphrase");
-    fixture.passphrase = None;
+    fixture.refuse_broker("no broker contact without an open book");
+    fixture.book_open = false;
     assert_eq!(field(&fixture.state(false), "needed"), &Value::Bool(false));
     let error = fixture.unlock().unwrap_err();
     assert_eq!(error.code, "agent_unlock_unavailable");
+
+    // Plaintext / Demo book opens a desktop agent session with passphrase=None,
+    // preserve_unlock_mode=true, and preference_env carried through.
+    let mut plain = Fixture::new();
+    plain.passphrase = None;
+    plain.preference_env = vec![(
+        "KASSIBER_AGENT_ACCESS_FILE".into(),
+        "/tmp/demo/agent-access.json".into(),
+    )];
     assert_eq!(
-        error.hint.as_deref(),
-        Some("Open and unlock the encrypted book first; plaintext books need no unlock.")
+        plain.state(false),
+        json(r#"{"needed": true, "active": false, "encrypted": false, "expires_at": null}"#)
     );
-    fixture.passphrase = Some("pw".into());
-    fixture.book_open = false;
+    let state = plain.unlock().unwrap();
+    assert_eq!(field(&state, "active"), &Value::Bool(true));
+    assert_eq!(field(&state, "encrypted"), &Value::Bool(false));
     assert_eq!(
-        fixture.unlock().unwrap_err().code,
-        "agent_unlock_unavailable"
+        plain.broker.calls(),
+        [Call::Unlock {
+            data_root: plain.data_root.clone(),
+            passphrase: None,
+            preserve_unlock_mode: true,
+            workspace: Some("ws-1".into()),
+            profile: Some("prof-1".into()),
+            preference_env: vec![(
+                "KASSIBER_AGENT_ACCESS_FILE".into(),
+                "/tmp/demo/agent-access.json".into(),
+            )],
+        }]
+    );
+    // Locking never writes `manual` mode back onto a plaintext book.
+    plain.lock().unwrap();
+    assert_eq!(
+        plain.broker.calls().last(),
+        Some(&Call::Lock(
+            plain.data_root.clone(),
+            "desktop-lease".into(),
+            false,
+        ))
     );
 }
 
 #[test]
-fn test_a_remembered_unlock_book_needs_no_agent_unlock() {
+fn test_a_remembered_unlock_book_opens_a_session_without_clobbering_unattended() {
     let mut fixture = Fixture::new();
-    fixture.refuse_broker("no broker contact for unattended books");
     fixture.mode = "unattended";
-    assert_eq!(field(&fixture.state(false), "needed"), &Value::Bool(false));
+    assert_eq!(field(&fixture.state(false), "needed"), &Value::Bool(true));
+    let state = fixture.unlock().unwrap();
+    assert_eq!(field(&state, "active"), &Value::Bool(true));
     assert_eq!(
-        fixture.unlock().unwrap_err().code,
-        "agent_unlock_not_needed"
+        fixture.broker.calls(),
+        [Call::Unlock {
+            data_root: fixture.data_root.clone(),
+            passphrase: Some(b"correct horse".to_vec()),
+            preserve_unlock_mode: true,
+            workspace: Some("ws-1".into()),
+            profile: Some("prof-1".into()),
+            preference_env: Vec::new(),
+        }]
+    );
+    fixture.lock().unwrap();
+    assert_eq!(
+        fixture.broker.calls().last(),
+        Some(&Call::Lock(
+            fixture.data_root.clone(),
+            "desktop-lease".into(),
+            false,
+        ))
     );
 }
 
@@ -626,7 +712,7 @@ fn test_turning_agents_off_ends_the_agent_lease() {
     );
     assert_eq!(
         kassiber_envelope::daemon_line(&payload).unwrap(),
-        "{\"mcp_enabled\":false,\"ai_features_enabled\":null,\"mcp_available\":false,\"reason\":\"mcp_disabled\",\"grant\":\"read\",\"agent_access\":\"restricted\",\"access_recorded\":false,\"session\":{\"needed\":true,\"active\":false,\"expires_at\":null}}\n"
+        "{\"mcp_enabled\":false,\"ai_features_enabled\":null,\"mcp_available\":false,\"reason\":\"mcp_disabled\",\"grant\":\"read\",\"agent_access\":\"restricted\",\"access_recorded\":false,\"session\":{\"needed\":true,\"active\":false,\"encrypted\":true,\"expires_at\":null}}\n"
     );
 }
 
@@ -666,7 +752,7 @@ fn test_a_refresh_shows_waiting_agents_and_activity() {
     let state = fixture.state(true);
     assert_eq!(
         kassiber_envelope::daemon_line(&state).unwrap(),
-        "{\"needed\":true,\"active\":true,\"expires_at\":\"2026-09-28T18:00:00Z\",\"idle_timeout_seconds\":900,\"calls\":3,\"last_call_at\":null,\"idle_remaining_seconds\":800,\"agents\":[{\"id\":\"s1\",\"label\":\"claude\",\"pid\":41,\"state\":\"pending\",\"calls\":0,\"last_call_at\":null},{\"id\":\"s2\",\"label\":\"codex\",\"pid\":42,\"state\":\"allowed\",\"calls\":3,\"last_call_at\":null}]}\n"
+        "{\"needed\":true,\"active\":true,\"encrypted\":true,\"expires_at\":\"2026-09-28T18:00:00Z\",\"idle_timeout_seconds\":900,\"calls\":3,\"last_call_at\":null,\"idle_remaining_seconds\":800,\"agents\":[{\"id\":\"s1\",\"label\":\"claude\",\"pid\":41,\"state\":\"pending\",\"calls\":0,\"last_call_at\":null},{\"id\":\"s2\",\"label\":\"codex\",\"pid\":42,\"state\":\"allowed\",\"calls\":3,\"last_call_at\":null}]}\n"
     );
 }
 
@@ -972,12 +1058,134 @@ fn test_the_desktop_grant_asks_for_an_agent_only_read_lease() {
         )]]),
         sent: Arc::clone(&sent),
     });
-    let refused = AgentBroker::unlock(&client, "/book", b"pw", &CONTROL, "read");
+    let refused = AgentBroker::unlock(
+        &client,
+        &UnlockSpec {
+            data_root: "/book",
+            passphrase: Some(b"pw"),
+            control: &CONTROL,
+            capability: "read",
+            preserve_unlock_mode: false,
+            workspace: Some("ws-1"),
+            profile: Some("prof-1"),
+            preference_env: &[],
+        },
+    );
     assert!(refused.unwrap_err().is_connection());
     let sent = sent.lock().unwrap();
     assert_eq!(field(&sent[0], "action"), &s("ping"));
     assert_eq!(
         kassiber_envelope::daemon_line(&sent[1]).unwrap(),
-        "{\"version\":3,\"action\":\"unlock\",\"data_root\":\"/book\",\"duration_seconds\":28800,\"capability\":\"read\",\"authentication_method\":\"password\",\"only_if_locked\":true,\"agent_scope\":true,\"idle_timeout_seconds\":900}\n"
+        "{\"version\":3,\"action\":\"unlock\",\"data_root\":\"/book\",\"duration_seconds\":28800,\"capability\":\"read\",\"authentication_method\":\"password\",\"only_if_locked\":true,\"agent_scope\":true,\"idle_timeout_seconds\":900,\"desktop_owner_watch\":true,\"workspace\":\"ws-1\",\"profile\":\"prof-1\"}\n"
     );
+}
+
+#[test]
+fn test_the_desktop_plaintext_grant_sends_desktop_plaintext_method_and_preferences() {
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let client = BrokerClient::new(Grant {
+        connections: Mutex::new(vec![vec![json(
+            r#"{"ok": true, "data": {"generation": "g", "build": {"version": "1"}}}"#,
+        )]]),
+        sent: Arc::clone(&sent),
+    });
+    let pref_env = vec![(
+        "KASSIBER_AGENT_ACCESS_FILE".to_owned(),
+        "/tmp/demo/agent-access.json".to_owned(),
+    )];
+    let refused = AgentBroker::unlock(
+        &client,
+        &UnlockSpec {
+            data_root: "/demo",
+            passphrase: None,
+            control: &CONTROL,
+            capability: "read",
+            preserve_unlock_mode: true,
+            workspace: Some("ws-demo"),
+            profile: Some("prof-demo"),
+            preference_env: &pref_env,
+        },
+    );
+    assert!(refused.unwrap_err().is_connection());
+    let sent = sent.lock().unwrap();
+    assert_eq!(field(&sent[0], "action"), &s("ping"));
+    assert_eq!(
+        kassiber_envelope::daemon_line(&sent[1]).unwrap(),
+        "{\"version\":3,\"action\":\"unlock\",\"data_root\":\"/demo\",\"duration_seconds\":28800,\"capability\":\"read\",\"authentication_method\":\"desktop_plaintext\",\"only_if_locked\":true,\"agent_scope\":true,\"idle_timeout_seconds\":900,\"preserve_unlock_mode\":true,\"desktop_owner_watch\":true,\"workspace\":\"ws-demo\",\"profile\":\"prof-demo\",\"preference_env\":{\"KASSIBER_AGENT_ACCESS_FILE\":\"/tmp/demo/agent-access.json\"}}\n"
+    );
+}
+
+#[test]
+fn test_lock_retains_lease_when_ping_sees_transient_timeout_or_eof() {
+    for kind in ["timeout", "eof"] {
+        let mut fixture = Fixture::new();
+        fixture.unlock().unwrap();
+        {
+            let mut state = fixture.broker.state();
+            state.connection_lost = true;
+            state.ping_transient_error = Some(kind);
+        }
+        let err = fixture.access.end_lease(true).unwrap_err();
+        assert_eq!(err.code, "agent_lease_lock_failed", "{kind}: {err:?}");
+        // Must NOT forget the lease on transient ping timeout/EOF: the broker
+        // may still be alive and serving paired agents.
+        assert!(
+            fixture.access.lease.is_some(),
+            "{kind}: lease must be retained until revocation is confirmed"
+        );
+
+        // Once the broker is genuinely absent (ConnectionRefused), end_lease clears it.
+        {
+            let mut state = fixture.broker.state();
+            state.ping_transient_error = None;
+            state.stopped = true;
+        }
+        fixture.access.end_lease(true).unwrap();
+        assert!(fixture.access.lease.is_none());
+    }
+}
+
+#[test]
+fn test_unlock_requires_complete_workspace_and_profile_scope() {
+    for bad_scope in [
+        None,
+        Some(("".to_owned(), "prof-1".to_owned())),
+        Some(("ws-1".to_owned(), "".to_owned())),
+    ] {
+        let mut fixture = Fixture::new();
+        fixture.refuse_broker("incomplete scope must fail before contacting the broker");
+        fixture.scope = bad_scope;
+        let err = fixture.unlock().unwrap_err();
+        assert_eq!(err.code, "agent_unlock_unavailable");
+    }
+}
+
+#[test]
+fn test_effective_preference_env_fails_closed_when_offline_preference_cannot_resolve() {
+    // An unresolvable/invalid offline preference override must fail closed
+    // instead of silently omitting KASSIBER_OFFLINE_PREFERENCE_FILE.
+    let mut environ = std::collections::BTreeMap::new();
+    environ.insert(
+        std::ffi::OsString::from("KASSIBER_OFFLINE_PREFERENCE_FILE"),
+        std::ffi::OsString::from("~nonexistent_user_for_kassiber_test/offline.json"),
+    );
+    let ctx = kassiber_paths::Context {
+        platform: kassiber_paths::Platform::Macos,
+        home: PathBuf::from("/tmp"),
+        environ,
+    };
+    let err = effective_preference_env_for(&ctx).unwrap_err();
+    assert_eq!(err.code, "agent_unlock_unavailable");
+}
+
+#[test]
+fn test_daemon_lock_fails_on_unconfirmed_broker_revocation_while_wiping_passphrase() {
+    let mut fixture = Fixture::new();
+    fixture.unlock().unwrap();
+    fixture.broker.state().lock_fails = true;
+    let mut daemon = desktop_daemon(&mut fixture);
+    let err = daemon.lock().unwrap_err();
+    assert_eq!(err.code, "agent_lease_lock_failed");
+    assert!(daemon.unlocked_passphrase.is_none());
+    assert!(daemon.agent_access.lease.is_some());
 }

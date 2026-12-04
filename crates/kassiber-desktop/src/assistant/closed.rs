@@ -180,8 +180,8 @@ fn bar(app: &App, cx: &mut rune::Cx<App>, tk: &Tk, mode: &'static str, layer: &m
         // A question sent from the dock shares the same context as the panel's: show the tray
         // (and its remove buttons) whenever it shares more than the page, so nothing is shared
         // that the user cannot see before Send.
-        if bar_shares_more_than_the_page(app) {
-            column = column.child(composer::context_tray(app, tk, false).mb(tk.r(0.375)));
+        if let Some(tray) = composer::context_tray(app, tk, false) {
+            column = column.child(tray.mb(tk.r(0.375)));
         }
         r = r.child(column.child(comp));
         place(r)
@@ -196,14 +196,6 @@ fn bar(app: &App, cx: &mut rune::Cx<App>, tk: &Tk, mode: &'static str, layer: &m
         .role("region")
         .label(t("assistant:dock.label"))
         .child(inner)
-}
-
-/// Whether the next question shares an item or a chart selection, not only the page.
-fn bar_shares_more_than_the_page(app: &App) -> bool {
-    super::tray::build(app)
-        .chips
-        .iter()
-        .any(|c| c.part != super::tray::Part::Page)
 }
 
 /// The "N messages" / "Working" button that opens the conversation (only with messages).
@@ -319,7 +311,8 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
             .any(|seg| seg.starts_with("asst-approval-"));
         let menu = app.assistant.menu.is_some()
             || app.assistant.picker.open.is_some()
-            || app.assistant.thread.consent_menu.is_some();
+            || app.assistant.thread.consent_menu.is_some()
+            || app.assistant.thread.visual_menu.is_some();
         if !typing && !other_row && !menu {
             tx.focus(format!("asst-approval-{id}"), true);
         }
@@ -344,10 +337,11 @@ mod dock_tray_tests {
     fn the_dock_shows_the_tray_when_it_shares_an_item() {
         let mut app = crate::app::tests::quiet_app();
         app.route = crate::app::Route("/reports".into());
-        assert!(!bar_shares_more_than_the_page(&app));
+        let shows = |app: &crate::app::App| composer::context_tray(app, &app.tk(), false).is_some();
+        assert!(!shows(&app));
         let book = ("w".to_owned(), "p".to_owned());
         app.assistant.focus =
             super::super::transaction_focus("tx-1", Some("2025-03-05"), false, book);
-        assert!(bar_shares_more_than_the_page(&app));
+        assert!(shows(&app));
     }
 }

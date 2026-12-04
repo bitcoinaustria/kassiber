@@ -18,7 +18,9 @@ Read from the repository root:
 | `assets/logos/integrations/` | connection and rail logos (`src/logos.rs`, `src/overview/catalog.rs`) |
 
 The fonts (`assets/fonts/`, DM Sans and JetBrains Mono) and the app icons
-(`packaging/icons/`) are this crate's own.
+(`packaging/icons/`) are this crate's own. The icon is the wordmark's K standing in the
+dawn light of the lock screen; `icon.svg` is its source, and the PNG, `.icns` and `.ico`
+files are rasters of it (the `-dark` files are the same image).
 
 ## Run it
 

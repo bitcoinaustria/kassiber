@@ -112,20 +112,32 @@ long-lived and is refused as a broker operation, but it submits each tool call
 as a finite `mcp call` operation, so it works under a lease; see
 [MCP](mcp.md).
 
-The desktop can grant an **agent session** for the encrypted book it has open,
-from the passphrase of its own unlock, when the user enables external agents
-and clicks *Unlock for agents*. Its capability is the user's External agents
-grant (`read`, `operator`, or `accounting_decisions`, never `admin`), with
-three limits (`agent_scope` in `status`):
+The desktop can grant an **agent session** for whichever book it has open —
+encrypted (`manual`, `brokered`, or `unattended`, from the passphrase of its
+own unlock) or plaintext / Demo (`authentication_method: "desktop_plaintext"`,
+no passphrase frame, verifying the database is plaintext and failing closed on
+encrypted databases) — when the user enables external agents and clicks *Unlock
+for agents* or *Allow on this book*. Its capability is the user's External
+agents grant (`read`, `operator`, or `accounting_decisions`, never `admin`),
+pinned to the active `(workspace, profile)` and any allowlisted preference-file
+overrides (`KASSIBER_AGENT_ACCESS_FILE`, `KASSIBER_OFFLINE_PREFERENCE_FILE`,
+`KASSIBER_WALLET_BACKEND_LOOKUP_FILE`), with three limits (`agent_scope` in
+`status`):
 
 - it admits only `mcp call` operations;
 - it admits them only from processes allowed with a control secret the
-  desktop sent as a second secret frame at unlock (`agent_session_decide`);
+  desktop sent as a secret frame at unlock (`agent_session_decide`);
 - it expires after an idle timeout (15 minutes from the desktop), on top of
   its duration.
 
 A `kassiber mcp serve` process asks for approval with `agent_session_open`
-on a connection it keeps open with heartbeats. The broker binds the session
+(passing `desktop: true` instead of `data_root` for `kassiber mcp serve
+--desktop`, which binds to the single active desktop agent session and fails
+closed when zero or multiple desktop agent sessions are open) on a connection
+it keeps open with heartbeats. Forward-only desktop MCP bridges also call
+`desktop_agent_descriptor` (tool catalog/instructions from the broker's own
+build) and `desktop_mcp_call` (broker-validated tool calls without
+`expected_build` pin). The broker binds the session
 to the peer process id the OS reports for that connection (`SO_PEERCRED`,
 `LOCAL_PEERPID`, or `GetNamedPipeClientProcessId`) and to the lease epoch, and
 ends it at end of file, after 30 seconds without a frame, or with the lease.
@@ -139,11 +151,13 @@ has queued, and withholds the results of those that ran (`output_withheld`).
 
 The desktop also asks the broker to grant only if no lease exists, and to end
 only that lease (by its `lease_id` from `status`) while putting a previously
-`manual` book back into `manual` mode if it is still `brokered`. Each of these
+`manual` book back into `manual` mode if it is still `brokered` (`unattended`,
+plaintext, and Demo desktop sessions pass `preserve_unlock_mode: true` and
+never alter on-disk unlock mode). Each of these
 is decided inside the project's broker transition, so a terminal unlock can
 neither be replaced nor ended, nor lose its mode. The desktop ends its
-session with the desktop session and cleans up after it expires; see
-[MCP](mcp.md#books-and-encrypted-databases).
+session on lock, quit, book switch (`ui.profiles.switch`), project switch, or
+expiry; see [MCP](mcp.md#books-and-encrypted-databases).
 
 On macOS, an enrolled operator-specific Keychain item may authorize an unlock
 after Touch ID through the signed desktop app's native LocalAuthentication

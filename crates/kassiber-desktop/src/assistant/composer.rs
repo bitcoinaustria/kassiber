@@ -1,5 +1,5 @@
 //! The composer (components/ai-02.tsx): the frosted `kb-composer-glass` box with the chat's
-//! files, the auto-growing text field, the toolbar (attach, model picker, send) and the starter
+//! files, the auto-growing text field, the toolbar (attach, page chip, model picker, send) and the starter
 //! suggestions; plus the file card (ChatAttachmentCard.tsx) and the "The assistant sees" tray
 //! (`tray`), which replaced the web's single "About" chip (AssistantFocusChip.tsx).
 //!
@@ -364,7 +364,8 @@ fn recall_key(s: &mut App, ev: &KeyEvent) -> bool {
     true
 }
 
-/// The toolbar: attach, the model picker, then send (`min-h-[44px] px-2.5 pb-2.5 gap-1`).
+/// The toolbar: attach, the page chip, the model picker, then send
+/// (`min-h-[44px] px-2.5 pb-2.5 gap-1`).
 fn toolbar(app: &App, cx: &mut Cx<App>, tk: &Tk, o: Opts, layer: &mut Vec<El>) -> El {
     let attach = row()
         .key(format!("asst-attach-{}", o.host))
@@ -399,32 +400,76 @@ fn toolbar(app: &App, cx: &mut Cx<App>, tk: &Tk, o: Opts, layer: &mut Vec<El>) -
     if !streaming || !app.assistant.draft.text.trim().is_empty() {
         actions = actions.child(send_button(app, tk, o.host));
     }
-    row()
+    let mut bar = row()
         .w_full()
         .min_h(44.0)
         .px(tk.r(0.625))
         .pb(tk.r(0.625))
         .gap(tk.r(0.25))
         .center_y()
-        .child(attach)
-        .child(pick)
-        .child(actions)
+        .child(attach);
+    if let Some(chip) = page_chip(app, tk, o.host) {
+        bar = bar.child(chip);
+    }
+    bar.child(pick).child(actions)
 }
 
-/// The round Stop button (`bg-destructive/90 text-white`).
+/// The page the next question shares (`tray::page_chip`): checked, it is shared; a press leaves
+/// it out of the next question (struck through), another shares it again.
+fn page_chip(app: &App, tk: &Tk, host: &str) -> Option<El> {
+    let (page, on) = tray::page_chip(app)?;
+    let label = tr("assistant:composer.sharePage", &[("page", page)]);
+    let mut name = text(page).font(tk.txs(500.0)).truncate();
+    name = if on {
+        name.color(tk.muted_fg)
+    } else {
+        name.color(tk.muted_fg.alpha(0.7))
+            .strike(0, page.len(), None)
+    };
+    let mut chip = row()
+        .key(format!("asst-page-chip-{host}"))
+        .min_w(0.0)
+        .h(tk.r(1.75))
+        .px(tk.r(0.5))
+        .gap(tk.r(0.25))
+        .center_y()
+        .radius(999.0)
+        .border(1.0, tk.border.alpha(tk.border.a * 0.7))
+        .border_layout()
+        .hover(if tk.dark {
+            tk.accent.alpha(0.5)
+        } else {
+            tk.accent
+        })
+        .role("checkbox")
+        .checked(on)
+        .label(label.clone())
+        .help(label)
+        .focusable(true)
+        .on_press(tray::toggle_page);
+    if on {
+        chip = chip.child(ic(&I::CHECK, tk.r(0.75), tk.muted_fg));
+    }
+    Some(chip.child(name))
+}
+
+/// The round Stop button, in the Bitcoin orange of the working assistant (its loader and the
+/// composer's rim) rather than a destructive red: stopping an answer loses nothing. Hover
+/// darkens to the orange's shaded face.
 fn stop_button(tk: &Tk, host: &str) -> El {
     let label = t("assistant:composer.stopGenerating");
+    let orange = crate::art::orange();
     row()
         .key(format!("asst-stop-{host}"))
         .size(tk.r(2.0), tk.r(2.0))
         .center()
         .radius(999.0)
-        .fill(tk.destructive.alpha(0.9))
-        .hover(tk.destructive)
+        .fill(orange)
+        .hover(rune::color::hex("#d97d0e").expect("hex"))
         .box_shadow(Shadow {
             y: 1.0,
             blur: 2.0,
-            color: tk.destructive.alpha(0.24),
+            color: orange.alpha(0.30),
             ..Shadow::default()
         })
         .role("button")
@@ -536,9 +581,13 @@ pub fn fill_prompt(s: &mut App, prompt: &str) {
     s.assistant.parked = None;
 }
 
-/// "The assistant sees: …" (`tray::build`): one chip per part the next question shares, in the
-/// order it is listed there; each but the page has a remove button.
-pub fn context_tray(app: &App, tk: &Tk, centered: bool) -> El {
+/// "The assistant sees: …" (`tray::build`): one removable chip per part the next question
+/// shares beyond the page, in the order it is listed there. None while it shares the page alone.
+pub fn context_tray(app: &App, tk: &Tk, centered: bool) -> Option<El> {
+    let chips = tray::build(app).chips;
+    if chips.is_empty() {
+        return None;
+    }
     let heading = t("assistant:panel.seesLabel");
     let mut list = row()
         .min_w(0.0)
@@ -547,7 +596,7 @@ pub fn context_tray(app: &App, tk: &Tk, centered: bool) -> El {
         .center_y()
         .role("list")
         .label(heading.clone());
-    for (i, c) in tray::build(app).chips.into_iter().enumerate() {
+    for (i, c) in chips.into_iter().enumerate() {
         list = list.child(context_chip(tk, i, c));
     }
     let mut r = row()
@@ -560,12 +609,12 @@ pub fn context_tray(app: &App, tk: &Tk, centered: bool) -> El {
     if centered {
         r = r.justify_center();
     }
-    r
+    Some(r)
 }
 
 fn context_chip(tk: &Tk, i: usize, c: tray::Chip) -> El {
-    let removable = c.part != tray::Part::Page;
-    let mut chip = row()
+    let part = c.part;
+    row()
         .key(format!("asst-context-{i}"))
         .min_w(0.0)
         .gap(tk.r(0.25))
@@ -573,21 +622,19 @@ fn context_chip(tk: &Tk, i: usize, c: tray::Chip) -> El {
         .radius(999.0)
         .border(1.0, tk.border.alpha(tk.border.a * 0.7))
         .border_layout()
-        .fill(tk.muted.alpha(if removable { 0.6 } else { 0.3 }))
+        .fill(tk.muted.alpha(0.6))
         .py(tk.r(0.125))
-        .pr(tk.r(if removable { 0.125 } else { 0.5 }))
+        .pr(tk.r(0.125))
         .pl(tk.r(0.5))
         .role("listitem")
         .label(c.label.clone())
         .child(
             text(c.label.clone())
                 .font(tk.txs(500.0))
-                .color(if removable { tk.fg } else { tk.muted_fg })
+                .color(tk.fg)
                 .truncate(),
-        );
-    if removable {
-        let part = c.part;
-        chip = chip.child(
+        )
+        .child(
             row()
                 .key(format!("asst-context-remove-{i}"))
                 .size(tk.r(1.0), tk.r(1.0))
@@ -599,9 +646,7 @@ fn context_chip(tk: &Tk, i: usize, c: tray::Chip) -> El {
                 .focusable(true)
                 .on_press(move |s: &mut App| tray::remove(s, part))
                 .child(ic(&I::X, tk.r(0.75), tk.muted_fg)),
-        );
-    }
-    chip
+        )
 }
 
 /// `ChatAttachmentCard`: a type tile, the name, the type and size (or `note`), and a remove

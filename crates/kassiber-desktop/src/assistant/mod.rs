@@ -23,10 +23,12 @@ pub mod composer;
 pub mod empty;
 pub mod evidence;
 pub mod model;
+pub mod motion;
 pub mod page;
 pub mod panel;
 pub mod picker;
 pub mod screen;
+pub mod setup;
 pub mod stream;
 pub mod synthetic;
 pub mod think;
@@ -193,6 +195,8 @@ pub struct Ui {
     pub hidden_open: Option<(Kind, String)>,
     /// The Transactions chart selection removed from the tray, kept out until it changes.
     pub hidden_chart: Option<crate::transactions::model::ChartSel>,
+    /// The page chip is unchecked: the next question leaves the page out (`tray::toggle_page`).
+    pub page_off: bool,
     /// Bumped by every fresh conversation (`generationRef`) and every submit (`promptRevisionRef`).
     pub generation: u64,
     pub prompt_revision: u64,
@@ -209,6 +213,9 @@ pub struct Ui {
     pub resume_asked: std::collections::VecDeque<u64>,
     pub evidence: evidence::State,
     pub checks: checks::State,
+    /// "Set up the assistant" on the page and panel while no model is chosen (its own copy of
+    /// the provider form; nothing is contacted until Test connection or an agent's Use).
+    pub setup: crate::settings::aiform::AiForm,
     /// The answer being read aloud (its key) and the system voice process.
     pub speaking: Option<(String, std::process::Child)>,
     // ---- The right panel (useUiStore / useRightPanelStore) ----
@@ -243,6 +250,8 @@ pub struct Ui {
     pub recent_requested: bool,
     /// A SYNTHETIC scene filled the conversation.
     pub synthetic: bool,
+    /// A SYNTHETIC scene plays a turn out on the clock (`synthetic::replay_poll`).
+    pub replay: bool,
     /// A file is dragged over the composer (the "Drop to attach" hint).
     pub thread_drop: bool,
     /// The recalled prompt's index among this conversation's user prompts (ArrowUp/Down).
@@ -257,6 +266,8 @@ pub struct Ui {
     pub upload_sent: std::collections::VecDeque<String>,
     pub thread: thread::State,
     pub picker: picker::State,
+    /// The loader and figure placeholder while the assistant works.
+    pub motion: motion::State,
     // ---- Below the page (AssistantLayout) ----
     /// The closed bar's compact composer is unfolded (focus or the pointer in it).
     pub bar_unfolded: bool,
@@ -296,6 +307,7 @@ impl Default for Ui {
             last_screen: None,
             hidden_open: None,
             hidden_chart: None,
+            page_off: false,
             generation: 0,
             prompt_revision: 0,
             turn_generation: 0,
@@ -307,6 +319,7 @@ impl Default for Ui {
             resume_asked: Default::default(),
             evidence: Default::default(),
             checks: Default::default(),
+            setup: Default::default(),
             speaking: None,
             tab_open: false,
             surfaces: vec![],
@@ -324,6 +337,7 @@ impl Default for Ui {
             mounted: false,
             recent_requested: false,
             synthetic: false,
+            replay: false,
             thread_drop: false,
             recall: None,
             next_file: 0,
@@ -332,6 +346,7 @@ impl Default for Ui {
             upload_sent: Default::default(),
             thread: Default::default(),
             picker: Default::default(),
+            motion: Default::default(),
             bar_unfolded: false,
             bar_hover: false,
             announced: Default::default(),
@@ -641,10 +656,12 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     }
     changed |= picker::poll(app, tx);
     changed |= closed::poll(app, tx);
-    changed |= thread::poll_thought(app, tx);
     changed |= thread::action::poll(app);
     changed |= chat::poll(app);
+    changed |= synthetic::replay_poll(app);
+    changed |= thread::work::poll(app, tx);
     changed |= evidence::poll(app, tx);
+    changed |= motion::poll(app, tx);
     if std::mem::take(&mut app.assistant.thread.anchor_new_turn) {
         app.assistant.thread.far = [false, false];
         app.assistant.thread.free = [false, false];
@@ -1194,10 +1211,93 @@ fn scene_bar(a: &mut App, mode: &'static str, position: &'static str, working: b
     }
 }
 
+/// The finished turn's timeline opened, with one read opened to its card.
+fn worked_open(a: &mut App) {
+    for k in ["asst-work-wa1", "asst-step-wc1-open"] {
+        a.assistant.thread.toggles.insert(k.into(), true);
+    }
+    synthetic::load_worked(a);
+}
+
 fn scene_panel(a: &mut App) {
     a.prefs.right_panel_open = true;
     a.assistant.tab_open = true;
     prime(a);
+}
+
+/// The assistant page with one way of the setup opened, and a preset chosen.
+fn setup_way(a: &mut App, route: &'static str, preset: Option<&str>) {
+    use crate::settings::aiform::{self as af, Slot};
+    scene_page(a);
+    match preset {
+        Some(p) => af::scene_pick(a, Slot::Assistant, route, p),
+        None => af::choose_route(a, Slot::Assistant, route),
+    }
+}
+
+/// SYNTHETIC: the answer of a Test connection for the values shown.
+fn setup_tested(a: &mut App) {
+    use crate::settings::aiform::{self as af, Slot, TestRun};
+    let f = af::form_mut(a, Slot::Assistant);
+    f.test = TestRun {
+        state: "ok",
+        target: af::test_fingerprint(f),
+        listing: af::listing_fingerprint(f),
+        data: json!({
+            "model_count": 3,
+            "models": [{"id": "qwen3.6:35b"}, {"id": "gpt-oss:20b"}, {"id": "llama3.3:70b"}],
+            "probe": {"status": "ok", "model": "qwen3.6:35b", "api_format": "responses"},
+            "api_format": "auto",
+            "detected_api_format": "responses",
+            "tools_accepted": true,
+        }),
+        message: String::new(),
+    };
+}
+
+/// SYNTHETIC: the first agent's check running, the second installed but signed out, the third
+/// not installed.
+fn setup_agent_states(a: &mut App) {
+    let agents: Vec<String> = a
+        .assistant
+        .providers
+        .ready()
+        .into_iter()
+        .flatten()
+        .filter(|p| p.is_cli())
+        .map(|p| p.name.clone())
+        .collect();
+    let state = |s: &str, msg: &str| json!({"providers": [{"state": s, "message": msg}], "checked_at": "2026-12-03T10:00:00Z"});
+    if let Some(n) = agents.iter().find(|n| *n == "claude") {
+        a.assistant.checks.runtime_pending.insert(n.clone());
+    }
+    if let Some(n) = agents.iter().find(|n| *n == "codex") {
+        a.assistant.runtime.retain(|(r, _)| r != n);
+        a.assistant.runtime.push((
+            n.clone(),
+            state("authentication_required", "Run `codex login`."),
+        ));
+    }
+    if let Some(n) = agents.iter().find(|n| *n == "copilot") {
+        a.assistant.runtime.retain(|(r, _)| r != n);
+        a.assistant
+            .runtime
+            .push((n.clone(), state("missing_executable", "")));
+    }
+}
+
+/// SYNTHETIC: offline mode on, as the daemon would report it.
+fn setup_offline(a: &mut App) {
+    a.reads.insert(
+        "ui.network.offline".into(),
+        crate::app::Reply {
+            kind: "ui.network.offline".into(),
+            data: json!({"offline": true, "environment_blocked": false}),
+            error: None,
+            error_detail: Value::Null,
+            elapsed: Default::default(),
+        },
+    );
 }
 
 /// Named states for `--scene` (headless snapshots and the parity harness); prefix names with
@@ -1281,6 +1381,13 @@ pub const SCENES: &[crate::app::Scene] = &[
         a.navigate("/transactions");
         crate::transactions::prime(a, false);
         scene_panel(a);
+    }),
+    // The toolbar's page chip unchecked: the next question leaves the page out.
+    ("assistant-panel-transactions-page-off", |a| {
+        a.navigate("/transactions");
+        crate::transactions::prime(a, false);
+        scene_panel(a);
+        a.assistant.page_off = true;
     }),
     // The panel's own surfaces (developer tools on, as their pages need).
     ("assistant-panel-logs", |a| scene_surface(a, Surface::Logs)),
@@ -1396,8 +1503,8 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_page(a);
         synthetic::load_basics(a);
         for k in [
-            "asst-think-s1",
-            "asst-group-tools:c1",
+            "asst-work-a1",
+            "asst-step-c1-open",
             "asst-tool-c5",
             "asst-tool-c4",
             "asst-visual-c7-table",
@@ -1409,6 +1516,30 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_model(a);
         scene_page(a);
         synthetic::load_visuals(a);
+    }),
+    // A short finished answer with two figures (the website's screenshot): the overview and the
+    // cash flow, nothing still drawing.
+    ("assistant-thread-showcase", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_visuals(a);
+        for m in &mut a.assistant.messages {
+            if m.role == model::Role::User {
+                m.content = "Give me an overview and my cash flow for the last six months.".into();
+            }
+            m.tool_calls
+                .retain(|c| c.call_id == "v1" || c.call_id == "v5");
+            if m.role == model::Role::Assistant {
+                m.content = "Your books at a glance, then the last six months of cash flow. Kassiber drew both figures from the local book.".into();
+            }
+        }
+    }),
+    // The first figure's More menu open: table, CSV and the page it came from.
+    ("assistant-thread-visuals-menu", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_visuals(a);
+        a.assistant.thread.visual_menu = Some("v1".into());
     }),
     ("assistant-thread-approvals", |a| {
         scene_model(a);
@@ -1501,14 +1632,122 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_page(a);
         synthetic::load_pending(a);
     }),
+    // SYNTHETIC: the loader while a tool reads the books, and while a figure is drawn.
+    ("assistant-thread-reading", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_reading(a);
+    }),
+    ("assistant-thread-drawing", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_drawing(a);
+    }),
+    // SYNTHETIC: the work timeline. Live, the thinking step peeks at its reasoning.
+    ("assistant-thread-thinking", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_thinking(a);
+    }),
+    ("assistant-panel-thinking", |a| {
+        scene_model(a);
+        scene_panel(a);
+        synthetic::load_thinking(a);
+    }),
+    // A turn that plays itself out on the clock: reasoning streams into the peek, two reads
+    // slide in, more reasoning, then the answer folds the timeline (for videos of the motion).
+    ("assistant-thread-replay", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_replay(a);
+    }),
+    // A consent in the middle of the work: the steps so far, then the request as a card.
+    ("assistant-thread-consent", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_consent(a);
+    }),
+    ("assistant-thread-consent-light", |a| {
+        a.prefs.theme = crate::app::ThemeMode::Light;
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_consent(a);
+    }),
+    ("assistant-thread-consent-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_consent(a);
+    }),
+    ("assistant-panel-consent", |a| {
+        scene_model(a);
+        scene_panel(a);
+        synthetic::load_consent(a);
+    }),
+    // The same request answered: the card has left and the timeline notes the decision.
+    ("assistant-thread-consent-allowed", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_consent(a);
+        chat::send_consent(a, "cc2", "allow_once");
+    }),
+    ("assistant-thread-consent-denied", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_consent(a);
+        chat::send_consent(a, "cc2", "deny");
+    }),
+    ("assistant-thread-consent-denied-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_consent(a);
+        chat::send_consent(a, "cc2", "deny");
+    }),
+    // A finished turn: its work folded into "Worked for 12s", and opened again.
+    ("assistant-thread-worked", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_worked(a);
+    }),
+    ("assistant-thread-worked-open", |a| {
+        scene_model(a);
+        scene_page(a);
+        worked_open(a);
+    }),
+    ("assistant-thread-worked-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_worked(a);
+    }),
+    ("assistant-thread-worked-open-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        scene_model(a);
+        scene_page(a);
+        worked_open(a);
+    }),
+    ("assistant-thread-worked-light", |a| {
+        a.prefs.theme = crate::app::ThemeMode::Light;
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_worked(a);
+    }),
+    ("assistant-thread-worked-open-light", |a| {
+        a.prefs.theme = crate::app::ThemeMode::Light;
+        scene_model(a);
+        scene_page(a);
+        worked_open(a);
+    }),
+    ("assistant-panel-worked-open", |a| {
+        scene_model(a);
+        scene_panel(a);
+        worked_open(a);
+    }),
     ("assistant-thread-streaming", |a| {
         scene_model(a);
         scene_page(a);
         synthetic::load_streaming(a);
-        a.assistant
-            .thread
-            .toggles
-            .insert("asst-think-ls1".into(), true);
         let mut e = TextEdit::new("And the Liquid peg?");
         e.focused = true;
         a.assistant.draft = e;
@@ -1596,17 +1835,74 @@ pub const SCENES: &[crate::app::Scene] = &[
             ));
         }
     }),
-    // SYNTHETIC: the setup card while an agent's check runs (no probe is started).
+    // "Set up the assistant" with one way opened in place (nothing is contacted).
+    ("assistant-setup-local", |a| {
+        setup_way(a, "local", Some("ollama"))
+    }),
+    ("assistant-setup-local-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        setup_way(a, "local", Some("ollama"));
+    }),
+    ("assistant-setup-local-light", |a| {
+        a.prefs.theme = crate::app::ThemeMode::Light;
+        setup_way(a, "local", Some("ollama"));
+    }),
+    ("assistant-setup-local-other", |a| {
+        setup_way(a, "local", Some("openai-compatible"))
+    }),
+    // SYNTHETIC: Test connection answered with three models (no probe is started).
+    ("assistant-setup-local-tested", |a| {
+        setup_way(a, "local", Some("ollama"));
+        setup_tested(a);
+    }),
+    ("assistant-setup-local-tested-light", |a| {
+        a.prefs.theme = crate::app::ThemeMode::Light;
+        setup_way(a, "local", Some("ollama"));
+        setup_tested(a);
+    }),
+    ("assistant-setup-local-tested-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        setup_way(a, "local", Some("ollama"));
+        setup_tested(a);
+    }),
+    ("assistant-setup-subscription", |a| {
+        setup_way(a, "app", None)
+    }),
+    ("assistant-setup-subscription-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        setup_way(a, "app", None);
+    }),
+    // SYNTHETIC: an agent's check running, and earlier checks that found one installed but
+    // signed out and one not installed (no probe is started).
     ("assistant-setup-checking", |a| {
+        setup_way(a, "app", None);
+        setup_agent_states(a);
+    }),
+    ("assistant-setup-api", |a| {
+        setup_way(a, "api", Some("openai"))
+    }),
+    ("assistant-setup-api-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        setup_way(a, "api", Some("openai"));
+    }),
+    // SYNTHETIC: offline mode on (the daemon's answer, injected): the remote ways are blocked.
+    ("assistant-setup-offline", |a| {
         scene_page(a);
-        if let Some(p) = a
-            .assistant
-            .providers
-            .ready()
-            .and_then(|l| l.iter().find(|p| p.is_cli()).cloned())
-        {
-            a.assistant.checks.runtime_pending.insert(p.name.clone());
-        }
+        setup_offline(a);
+    }),
+    ("assistant-panel-setup-local", |a| {
+        scene_panel(a);
+        crate::settings::aiform::scene_pick(
+            a,
+            crate::settings::aiform::Slot::Assistant,
+            "local",
+            "ollama",
+        );
+    }),
+    ("assistant-panel-setup-subscription", |a| {
+        scene_panel(a);
+        crate::settings::aiform::choose_route(a, crate::settings::aiform::Slot::Assistant, "app");
+        setup_agent_states(a);
     }),
     // SYNTHETIC: Check models running for the open provider (no probe is started).
     ("assistant-picker-checking", |a| {

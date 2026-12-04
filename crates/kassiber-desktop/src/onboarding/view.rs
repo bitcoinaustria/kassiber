@@ -8,7 +8,9 @@ use rune_kit::TextInput;
 use serde_json::Value;
 
 use super::fields::{self as f, Choice, Text, ink, opt};
-use super::model::{self as m, AiKind, AiMode, BackendKind, BackendMode, DbMode, Reach, Strength};
+use super::model::{
+    self as m, BackendKind, BackendMode, DbMode, Reach, Strength, is_native_locator,
+};
 use super::{BackendRow, Flow, STEPS, Test};
 use crate::app::App;
 use crate::i18n::{Lang, t, tc, tr};
@@ -40,7 +42,11 @@ fn win(app: &App) -> (f32, f32) {
 pub fn root(app: &App, cx: &mut Cx<App>, layer: &mut Vec<El>) -> El {
     cx.web_focus();
     crate::shell::wordmark::observe(app, cx);
-    let tk = app.tk();
+    let mut tk = app.tk();
+    if tk.dark {
+        // Secondary text stays readable over the dawn light behind these screens.
+        tk.muted_fg = rune::color::hex("#b4b4b8").expect("hex");
+    }
     let (w, h) = win(app);
     let mut bar = row()
         .key("titlebar")
@@ -58,6 +64,10 @@ pub fn root(app: &App, cx: &mut Cx<App>, layer: &mut Vec<El>) -> El {
     let gutter = if wide { tk.r(0.375) } else { 0.0 };
     let panel_h = (h - 40.0 - gutter).max(tk.r(20.0));
     let page = page(app, &tk, layer, panel_h - 2.0);
+    // The dawn light behind the start page and setup (`crate::art`), inside the border.
+    let (field_w, field_h) = (w - 2.0 * gutter - 2.0, panel_h - 2.0);
+    let light = crate::art::welcome_light(app, &tk, field_w, field_h, [gutter + 1.0, 41.0])
+        .map(|l| crate::art::backdrop(app, field_w, field_h, &l));
     let panel = col()
         .key("onb-panel")
         .w_full()
@@ -70,6 +80,7 @@ pub fn root(app: &App, cx: &mut Cx<App>, layer: &mut Vec<El>) -> El {
         )
         .border_layout()
         .clip_rounded(if wide { tk.r(1.0) } else { 0.0 })
+        .children(light)
         .child(page);
     let body = col()
         .w_full()
@@ -209,18 +220,16 @@ fn start(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
     if !ui.importing {
         open = open.on_press_tx(|a: &mut App, tx: &mut rune::Tx| super::begin_import(a, tx));
     }
-    let mut buttons = row()
+    // The bundled demo book (`crate::demo`) sits beside them, so anyone can look around before
+    // setting up books of their own (the lock screen offers it too).
+    let buttons = row()
         .w_full()
         .flex_wrap()
         .gaps(tk.r(0.75), tk.r(0.75))
         .center_y()
         .child(create)
-        .child(open);
-    // The bundled demo book (`crate::demo`): with developer tools on (the lock screen offers it
-    // too).
-    if app.prefs.developer_tools {
-        buttons = buttons.child(demo_button(app, tk, ui.importing));
-    }
+        .child(open)
+        .child(demo_button(app, tk, ui.importing));
     actions = actions.child(buttons);
     // `text-balance`: two lines of even length where the column holds it in two.
     let words = t("onboarding:start.headline");
@@ -239,6 +248,7 @@ fn start(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
     let left = col()
         .w(inner_w)
         .gap(tk.r(2.25))
+        .on_layout(|s: &mut App, r: [f32; 4]| s.dawn.hero = Some(r))
         .child(crate::shell::wordmark::animated(
             app,
             crate::shell::wordmark::Site::Start,
@@ -248,14 +258,6 @@ fn start(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
         ))
         .child(headline)
         .child(actions);
-
-    // The chain spans the page as a band above the content.
-    let art = crate::art::calm::view(
-        tk,
-        app.clock,
-        inner_w,
-        if lg { tk.r(17.0) } else { tk.r(11.0) },
-    );
 
     let mut highlights = row().gap(tk.r(1.5)).role("list");
     for (glyph, key) in [
@@ -286,7 +288,8 @@ fn start(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
         .child(highlights)
         .child(language_select(app, tk, layer));
 
-    let grid = col().gap(gap).child(art).child(left).child(footer);
+    let grid = col().gap(gap).child(left).child(footer);
+    // The page sits above the dawn light's limb, as the website's hero does.
     col()
         .key("onb-start")
         .w_full()
@@ -294,7 +297,8 @@ fn start(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
         .items_center()
         .justify_center()
         .px(px)
-        .py(tk.r(2.5))
+        .pt(tk.r(2.5))
+        .pb(tk.r(2.5).max(panel_h * 0.16))
         .child(grid)
 }
 
@@ -494,7 +498,7 @@ fn setup(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
         .gap(tk.r(1.0))
         .px(if sm { tk.r(1.5) } else { tk.r(1.25) })
         .py(tk.r(1.5))
-        .fill(tk.background.alpha(0.6))
+        .fill(tk.background.alpha(0.3))
         .border_sides([1.0, 0.0, 0.0, 0.0], tk.border.alpha(tk.border.a * 0.7))
         .border_layout();
     if let Some(e) = &ui.finish_error {
@@ -507,17 +511,16 @@ fn setup(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
         3 => security_step(app, tk),
         _ => review_step(app, tk),
     });
-    let card = col()
-        .key("onb-card")
-        .w_full()
-        .radius(tk.r(1.0))
-        .border(1.0, tk.border)
-        .border_layout()
-        .fill(tk.card)
-        .shadow(1.0, 2.0, Color::BLACK.alpha(0.05))
-        .clip_rounded(tk.r(1.0))
-        .child(header)
-        .child(body);
+    // Real glass over the dawn light: fairly opaque, so the limb shows only as a soft band.
+    let card = crate::art::glass(
+        tk,
+        col().key("onb-card").w_full().radius(tk.r(1.0)),
+        "#101010",
+        0.74,
+    )
+    .clip_rounded(tk.r(1.0))
+    .child(header)
+    .child(body);
     let brand = row()
         .w_full()
         .gap(tk.r(0.75))
@@ -1257,7 +1260,8 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .child(skip_card)
 }
 
-/// "AI".
+/// "AI": the shared assistant setup (`crate::assistant::setup`) with a fourth choice, No AI. It
+/// contacts nothing; the choice is saved when setup finishes.
 fn ai_step(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let form = &app.onboarding.form;
     let content = if form.backend_mode == Some(BackendMode::Skip) {
@@ -1278,7 +1282,7 @@ fn ai_step(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     .grow(1.0),
             )
     } else {
-        ai_fields(app, tk, layer)
+        crate::assistant::setup::view(app, tk, crate::assistant::setup::Host::Onboarding, layer)
     };
     f::step_page(
         tk,
@@ -1286,201 +1290,6 @@ fn ai_step(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         None,
         form_body(vec![content, actions(app, tk, None, None)], tk),
     )
-}
-
-/// `AiFields`'s provider fields, inside whichever endpoint card is chosen.
-fn provider_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
-    let form = &app.onboarding.form;
-    let local = form.ai_mode == AiMode::Local;
-    let remote = form.ai_mode == AiMode::Remote;
-    let hint = match form.ai_mode {
-        AiMode::Disabled => None,
-        AiMode::Local => m::local_ai_url_hint(&form.ai_url.text),
-        AiMode::Remote => m::ai_url_hint(&form.ai_url.text),
-    };
-    let mut v: Vec<El> = vec![];
-    if remote {
-        let kinds = vec![
-            opt(AiKind::Remote.id(), AiKind::Remote.id()),
-            opt(AiKind::Tee.id(), AiKind::Tee.id()),
-        ];
-        v.push(f::select(
-            app,
-            tk,
-            layer,
-            "onb-ai-kind",
-            &t("onboarding:ai.providerPrivacy"),
-            form.ai_kind.id(),
-            kinds,
-            Some(t("onboarding:ai.providerPrivacyDescription")),
-            |a: &mut App, v: &str| {
-                if let Some(k) = AiKind::from_id(v) {
-                    a.onboarding.form.ai_kind = k;
-                }
-            },
-        ));
-    }
-    let name_ph = t(if local {
-        "onboarding:ai.providerNamePlaceholderLocal"
-    } else {
-        "onboarding:ai.providerNamePlaceholderRemote"
-    });
-    v.push(
-        Text::new(
-            "aiProviderName",
-            t("onboarding:ai.providerName"),
-            &form.ai_name,
-            name_ph,
-            |a| &mut a.onboarding.form.ai_name,
-        )
-        .build(tk),
-    );
-    let url_ph = if local {
-        m::DEFAULT_AI_BASE_URL.to_owned()
-    } else {
-        t("onboarding:ai.baseUrlPlaceholderRemote")
-    };
-    let mut url = Text::new(
-        "aiBaseUrl",
-        t("onboarding:ai.baseUrl"),
-        &form.ai_url,
-        url_ph,
-        |a| &mut a.onboarding.form.ai_url,
-    );
-    url.hint = hint.map(str::to_owned);
-    url.touched = touched(app, "aiBaseUrl");
-    url.description = Some(t("onboarding:ai.baseUrlDescription"));
-    v.push(url.build(tk));
-    if remote {
-        v.push(f::check_row(
-            tk,
-            "ai-remote-ack",
-            form.ai_remote_ack,
-            &t("onboarding:ai.remoteAck"),
-            f::check_desc(tk, &t("onboarding:ai.remoteAckDescription")),
-            |a| a.onboarding.form.ai_remote_ack = !a.onboarding.form.ai_remote_ack,
-        ));
-    }
-    v
-}
-
-/// `AiFields`.
-fn ai_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
-    let form = &app.onboarding.form;
-    let local = form.ai_mode == AiMode::Local;
-    let remote = form.ai_mode == AiMode::Remote;
-    // What each option would contact. The URL field is shared, so an option that isn't
-    // chosen shows its default rather than the other one's entry.
-    let network_note = |url: String, pending: String| {
-        let reach = if url.is_empty() {
-            Reach::Internet
-        } else {
-            m::endpoint_reach(&url)
-        };
-        m::Network {
-            reach,
-            label: f::reach_label(reach, "assistant"),
-            hosts: if url.is_empty() {
-                vec![]
-            } else {
-                vec![(m::endpoint_host(&url), None)]
-            },
-            pending: Some(pending),
-        }
-    };
-    let local_url = if local {
-        form.ai_url.text.trim().to_owned()
-    } else {
-        m::DEFAULT_AI_BASE_URL.to_owned()
-    };
-    let remote_url = if remote {
-        form.ai_url.text.trim().to_owned()
-    } else {
-        String::new()
-    };
-    let local_children = if local {
-        provider_fields(app, tk, layer)
-    } else {
-        vec![]
-    };
-    let local_card = f::choice(
-        tk,
-        Choice {
-            key: "onb-ai-local",
-            active: local,
-            glyph: Some(&I::BRAIN_CIRCUIT),
-            title: t("onboarding:ai.local.title"),
-            description: t("onboarding:ai.local.description"),
-            detail: None,
-            network: Some(network_note(
-                local_url,
-                t("onboarding:network.localPending"),
-            )),
-            warning: false,
-            on_press: |a| {
-                let f = &mut a.onboarding.form;
-                f.ai_mode = AiMode::Local;
-                f.ai_kind = AiKind::Local;
-                m::set_text(&mut f.ai_name, m::DEFAULT_AI_PROVIDER_NAME);
-                m::set_text(&mut f.ai_url, m::DEFAULT_AI_BASE_URL);
-            },
-        },
-        local_children,
-    );
-    let remote_children = if remote {
-        provider_fields(app, tk, layer)
-    } else {
-        vec![]
-    };
-    let remote_card = f::choice(
-        tk,
-        Choice {
-            key: "onb-ai-remote",
-            active: remote,
-            glyph: Some(&I::CLOUD),
-            title: t("onboarding:ai.remote.title"),
-            description: t("onboarding:ai.remote.description"),
-            detail: None,
-            network: Some(network_note(
-                remote_url,
-                t("onboarding:network.remotePending"),
-            )),
-            warning: true,
-            on_press: |a| {
-                let f = &mut a.onboarding.form;
-                f.ai_mode = AiMode::Remote;
-                if f.ai_kind == AiKind::Local {
-                    f.ai_kind = AiKind::Remote;
-                }
-                if f.ai_name.text == m::DEFAULT_AI_PROVIDER_NAME {
-                    m::set_text(&mut f.ai_name, "");
-                    m::set_text(&mut f.ai_url, "");
-                }
-            },
-        },
-        remote_children,
-    );
-    let off_card = f::choice(
-        tk,
-        Choice {
-            key: "onb-ai-off",
-            active: form.ai_mode == AiMode::Disabled,
-            glyph: Some(&I::POWER),
-            title: t("onboarding:ai.disabled.title"),
-            description: t("onboarding:ai.disabled.description"),
-            detail: None,
-            network: Some(m::no_connections()),
-            warning: false,
-            on_press: |a| a.onboarding.form.ai_mode = AiMode::Disabled,
-        },
-        vec![],
-    );
-    col()
-        .w_full()
-        .gap(tk.r(0.75))
-        .child(local_card)
-        .child(remote_card)
-        .child(off_card)
 }
 
 /// "Security".
@@ -1765,33 +1574,40 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
             "sync",
         )
     };
-    let ai_off = offline || form.ai_mode == AiMode::Disabled;
-    let ai_url = form.ai_url.text.trim().to_owned();
-    let ai_value = if ai_off {
-        t("onboarding:review.ai.valueDisabled")
-    } else {
-        tr(
+    let ai_off = offline || form.ai_off;
+    let choice = if ai_off { None } else { form.ai_choice() };
+    let ai_url = choice
+        .as_ref()
+        .filter(|c| !is_native_locator(&c.base_url))
+        .map(|c| c.base_url.clone())
+        .unwrap_or_default();
+    let ai_value = match &choice {
+        _ if ai_off => t("onboarding:review.ai.valueDisabled"),
+        None => t("onboarding:review.ai.valueLater"),
+        Some(c) => tr(
             "onboarding:review.ai.value",
             &[
-                ("kind", form.ai_kind.label()),
                 (
-                    "name",
-                    &fallback(&form.ai_name.text, "onboarding:review.ai.fallbackName"),
+                    "kind",
+                    &t(&format!(
+                        "assistant:modelPicker.posture.{}",
+                        if c.kind == "local" { "local" } else { "remote" }
+                    )),
                 ),
+                ("name", &c.display_name),
             ],
-        )
+        ),
     };
-    let ai_network = if ai_off {
-        m::no_connections()
-    } else {
-        quiet_network(
-            if ai_url.is_empty() {
+    let ai_network = match &choice {
+        None => m::no_connections(),
+        Some(c) => quiet_network(
+            if c.kind != "local" || ai_url.is_empty() {
                 Reach::Internet
             } else {
                 m::endpoint_reach(&ai_url)
             },
             "assistant",
-        )
+        ),
     };
     let enc = form.db_mode == DbMode::Sqlcipher;
     let books = tr(
@@ -1856,13 +1672,15 @@ fn review_rows(app: &App) -> Vec<ReviewRow> {
             area: "ai",
             network_group: true,
             value: ai_value,
-            note: (!offline && form.ai_mode == AiMode::Remote)
-                .then(|| t("onboarding:review.ai.noteRemote")),
+            note: choice
+                .as_ref()
+                .filter(|c| c.kind != "local")
+                .map(|_| t("onboarding:review.ai.noteRemote")),
             step: Some(2),
-            details: if ai_off || ai_url.is_empty() {
+            details: if ai_url.is_empty() {
                 vec![]
             } else {
-                vec![(t("onboarding:ai.baseUrl"), ai_url.clone())]
+                vec![(t("settings:aiProvider.urlLabel"), ai_url.clone())]
             },
             network: Some(ai_network),
         },

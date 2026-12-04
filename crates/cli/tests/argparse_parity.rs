@@ -124,19 +124,32 @@ fn rust_only(got: String, expected: String) -> (String, String) {
     (collapse(&got), collapse(&expected))
 }
 
-/// `--changed-rows` (`spec::CHANGED_ROWS_LEAVES`) is a Rust-only flag: its
-/// usage and help are dropped from the Rust text, whitespace collapsed, and
-/// the rest must still match Python's.
+/// Rust-only flags (`--changed-rows`, `mcp serve --desktop`): their usage and
+/// help are dropped from the Rust text, whitespace collapsed, and the rest
+/// must still match Python's.
 fn rust_only_flag(got: String, expected: String) -> (String, String) {
-    if !got.contains("--changed-rows") || expected.contains("--changed-rows") {
-        return (got, expected);
-    }
     let collapse = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let help = collapse(kassiber_cli::spec::CHANGED_ROWS_HELP);
-    let got = collapse(&got)
-        .replace(&format!(" --changed-rows {{skip,import}} {help}"), "")
-        .replace(" [--changed-rows {skip,import}]", "");
-    (got, collapse(&expected))
+    let mut changed = false;
+    let mut out = got;
+    if out.contains("--changed-rows") && !expected.contains("--changed-rows") {
+        let help = collapse(kassiber_cli::spec::CHANGED_ROWS_HELP);
+        out = collapse(&out)
+            .replace(&format!(" --changed-rows {{skip,import}} {help}"), "")
+            .replace(" [--changed-rows {skip,import}]", "");
+        changed = true;
+    }
+    if out.contains("--desktop") && !expected.contains("--desktop") {
+        let help = collapse(kassiber_cli::spec::MCP_SERVE_DESKTOP_HELP);
+        out = collapse(&out)
+            .replace(&format!(" --desktop {help}"), "")
+            .replace(" [--desktop]", "");
+        changed = true;
+    }
+    if changed {
+        (out, collapse(&expected))
+    } else {
+        (out, expected)
+    }
 }
 
 /// `--cost-basis-pool-scope` has no parser default in Rust (the country
@@ -257,11 +270,17 @@ fn matches_python_argparse() {
                                 .collect(),
                         );
                         let got = dumps(&dict, &Options::new().compact().sort_keys(true)).unwrap();
-                        // The Rust-only `--changed-rows` defaults to null.
+                        // The Rust-only `--changed-rows` defaults to null, and
+                        // `mcp serve --desktop` defaults to false.
                         let got = if text(ok).contains("changed_rows") {
                             got
                         } else {
                             got.replace("\"changed_rows\":null,", "")
+                        };
+                        let got = if text(ok).contains("\"desktop\"") {
+                            got
+                        } else {
+                            got.replace("\"desktop\":false,", "")
                         };
                         if write && got != registry_default(&argv, &got, text(ok)) {
                             replacement = Some((text(ok), got.clone()));

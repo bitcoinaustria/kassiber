@@ -2,7 +2,7 @@
 # scripts/fetch-test-data.sh; never edit by hand (see
 # docs/reference/testing.md#generated-test-data). <git blob id> <path>
 branch t3code/test-data
-commit ad7e97f687a755abf3494f2795dda54050597541
+commit cea2f16f621a8bb0f0936e4ff37cbc9eaf45b432
 ab2bfbb90cc8996dcee6933efaf1a0fd9ea88f89 crates/ai/tests/data/vectors.json
 b02df587ab3b14801a923c1049f1ce4062b1188e crates/chain/fixtures/python_btcpay.json
 76906734c1ea7bd4f09690ad90894cfcadf9f333 crates/chain/fixtures/python_cln.json
@@ -143,7 +143,7 @@ f2dc0da08919ec120726e388ef05c2b196147762 crates/release/tests/data/sshsig_vector
 b63676fcab94da0a1a01e31e480b3f26e4e2f053 crates/reports/tests/data/export_sequences.json
 ae5775e0fa0c1b6ef5ad5c68d9b952e4d5283bf3 crates/reports/tests/data/full_pdf.json
 4c3c24dc3e5099917f4c779013136efd6370d1b8 crates/reports/tests/data/full_xlsx.json
-6924c692b1adc1c06ce3c9e9017870a1dbbb5e78 crates/reports/tests/data/gain_reads.json
+8c2656833fa7d2152f07a3b42e3c3f21e05c5af9 crates/reports/tests/data/gain_reads.json
 f6a67a55b5b0cc474ccbdd422fd403a22818aaef crates/reports/tests/data/legacy_privacy.json
 d6807280592737a32393687126461fc5359f7ae6 crates/reports/tests/data/lightning.json
 6ed2d79352994ae54326465afb0e63f9a5f2b341 crates/reports/tests/data/liquid_confirmations.json
@@ -175,8 +175,8 @@ b5be982cc2e823c5d4262530384e7453fb3096b3 crates/reports/tests/data/source_funds_
 41514cd56062b7187ba2b9c78fd6c71c45e0dfa0 crates/reports/tests/data/source_funds_suggest.json
 4b2c8db71a48041bef8a796326515d979fe05841 crates/reports/tests/data/source_funds_traversal.json
 70c99b11797e651625df533e3f1f0bad80bb8816 crates/reports/tests/data/summary_model.json
-4fd97765b19b436de40c6bfa720dd9b1924587a3 crates/reports/tests/data/vectors.json
-499299990c5d154ec458f6a4c40d9c181406e0d1 crates/reports/tests/data/year_handoff.json
+17239d920614742a53ec317551e1124e068ca57e crates/reports/tests/data/vectors.json
+18cd6fabab763ca41b201385a95fa8bd879177c8 crates/reports/tests/data/year_handoff.json
 b356971470abfd48ce8e63727b8efa333837cb0d crates/runtime/tests/data/capabilities.json
 c3c14e550f251aae34a87b5b7479a7ad47c63919 crates/setup/fixtures/python_backends.json
 10f4b4262109f40866723bc7058e92704f280c91 crates/setup/fixtures/python_desktop.json
@@ -269,14 +269,14 @@ bdf8594a3703932d921a9721556697b7b46ee4f2 crates/transfers/tests/gap_worklists.js
 d9d1a4a81deccb1be75af252eb131aa01aa2eaf5 crates/transfers/tests/pairs.json
 3f95b69b313f7fd177b832129bf37ecc61d6dd58 crates/transfers/tests/payout_create.json
 b53de6103daa8cac48dd59e5c9d7e9d03a70baf8 crates/transfers/tests/payout_delete.json
-94a07d147b6a067a8a767ec822ba9d0bcfb6268a crates/transfers/tests/review_apply.json
+fa22de297b98ca900b6b6b4b60978f5542b4a1ff crates/transfers/tests/review_apply.json
 5ae82ecef96542b9442f53eba5c50e3da30dcd99 crates/transfers/tests/review_artifacts.json
 b24acd866afbbb4680528da0e332faf4a06841b8 crates/transfers/tests/review_cases.json
 3a77a8164bbaeb5b6ea0e8a4b65c86fe57b034c5 crates/transfers/tests/review_delta.json
 305b6bfd4f826dee3727aca19cdea076862bb7be crates/transfers/tests/review_effects.json
 6bd5f7d7adfcee7da1fff90ca6c03489b503a797 crates/transfers/tests/review_inputs.json
 18d15098aaaffcd5754fcd93fa498f5c4a98509b crates/transfers/tests/review_operations.json
-805a9a7e467e060782888e7c8602d6f23e2f24d4 crates/transfers/tests/review_plans.json
+c6f4a1959372b6f89ce44029f2de9bc6a28e8203 crates/transfers/tests/review_plans.json
 3e37a553f79d9ae9417b26b8fac8b4e2539afe04 crates/wallets/tests/data/analysis_acquisition.json
 dea13499c63cdcb3f51621ac9d08cda44ae2c73f crates/wallets/tests/data/analysis_analytics.json
 e288118e1f0e3233643153778e4fa4d77c28cef9 crates/wallets/tests/data/analysis_dataset_import.json
@@ -361,17 +361,17 @@ e34cee35d2bd3f0a19750dd2a9c5018283b708d8 docs/reference/tax-country-ie-vectors.j
 31880f97f7dae43ec53841f1eb55a75125d7152a docs/reference/tax-country-jp-vectors.json
 9d61c8df144465ff8bfd95193370d5cc4e828a9e docs/reference/tax-country-us-vectors.json
 925f522a471bdddc300b4dbf9c7c4233731ac009 tax-engine/core/tests/data/us_fixtures.json
-c1d2c3067afa959de35f2b6a5a7cfce61a996dd0 tests/data/sessions/blobs-00.tar.gz
-88f5e35eb8b2326603479aa43b9adb5477342634 tests/data/sessions/blobs-01.tar.gz
+8b11e4228860fee391593f4be1cf56a501e4d76e tests/data/sessions/blobs-00.tar.gz
+b2eebc71c43590bf860a5da777d496f5effea60e tests/data/sessions/blobs-01.tar.gz
 29ca5963c8c531260f9bb07442b087a261611877 tests/data/sessions/blobs-02.tar.gz
 9a5d88353cb8dc0106332f49a7fc7f81dbfcb27a tests/data/sessions/blobs-03.tar.gz
-fc4073d40898ef575e4895ad059e46728da72d0e tests/data/sessions/blobs-04.tar.gz
-3e7ab133400bba4135644994d8092a2c39573477 tests/data/sessions/blobs-05.tar.gz
-e6a0c8eed7b74f21b11cd46766790a47b400a8cd tests/data/sessions/blobs-06.tar.gz
-274a562830c82e57293b4e646201efbf4c523f1b tests/data/sessions/blobs-07.tar.gz
+f2a3518f3d5deb78bd8ceb8d6145b3f58cc416c6 tests/data/sessions/blobs-04.tar.gz
+d51a1eff4610361727c56bd6d37c384b18e875a8 tests/data/sessions/blobs-05.tar.gz
+def8fd5b0500783f9edf48d7b94ea5c04833846f tests/data/sessions/blobs-06.tar.gz
+e6a591a309c7c97b7cb83aeeb35b1eba6cc59a47 tests/data/sessions/blobs-07.tar.gz
 e79dd2da525d0b6506e5bb2cdbffb79e196e5ab8 tests/data/sessions/blobs-08.tar.gz
 f40fe9eb01288db1730d52e97276034eef693704 tests/data/sessions/dropped.tsv
-59cb19b284154d91050d5ee5dfbae3f14f661f90 tests/data/sessions/sessions.tar.gz
+a2728d8b72a6d4de256490e9f79813b11927ad33 tests/data/sessions/sessions.tar.gz
 c11fcc0f65d3774dba1b50d9073e021445108cfa tests/fixtures/btcpay_bark/0.13.0/invoice.4kA2cCQDoB29RhTSKEMMK1.payment-methods.accounted.json
 42cc6ab29f70c797cd2a005d7f4012e8e9ed6fc6 tests/fixtures/btcpay_bark/0.13.0/invoice.6zTrmwy5tNVt5gzCBmCXvy.payment-methods.accounted.json
 58e6a62b68c6ed0b56157f6775cbba73850e29ed tests/fixtures/btcpay_bark/0.13.0/invoice.E5mxtedvENirbwt55k2V1m.payment-methods.accounted.json

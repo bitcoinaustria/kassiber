@@ -180,6 +180,9 @@ pub const CHANGED_ROWS_LEAVES: &[&str] = &[
 ];
 /// The `--changed-rows` help.
 pub const CHANGED_ROWS_HELP: &str = "For rows that look like a stored row under another id, or under its id with another amount or fee: skip keeps the book's rows, import adds them as new transactions. Without it such an import refuses.";
+/// The `--desktop` help on `mcp serve`, a flag only the Rust backend accepts
+/// (docs/reference/mcp.md#books-and-encrypted-databases).
+pub const MCP_SERVE_DESKTOP_HELP: &str = "Forward MCP calls through the running Kassiber desktop app's active agent session (cannot be combined with --data-root, --project, --env-file, --workspace, or --profile)";
 /// Backend kinds only the Rust backend accepts, extra `--kind` choices of
 /// `backends create` and `backends update`.
 pub const RUST_ONLY_BACKEND_KINDS: &[&str] =

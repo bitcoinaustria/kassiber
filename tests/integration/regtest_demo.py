@@ -3572,11 +3572,6 @@ def _export_reports(data_root: Path, export_dir: Path, scenario: dict[str, Any])
         "transactions_csv": export_dir / "transactions.csv",
         "transactions_xlsx": export_dir / "transactions.xlsx",
     }
-    # An Austrian book's summary lists each year's E 1kv Kennzahlen, which refuse a year with
-    # rows from before they began (1 March 2022); the summary's own range starts after that.
-    summary_start = str(scenario["base_time"])
-    if str((scenario.get("profile") or {}).get("tax_country") or "").lower() == "at":
-        summary_start = max(summary_start, "2023-01-01T00:00:00Z")
     results = {
         "report_pdf": run_cli(data_root, "reports", "export-pdf", *scope, "--file", str(exports["report_pdf"]))[
             "data"
@@ -3587,7 +3582,7 @@ def _export_reports(data_root: Path, export_dir: Path, scenario: dict[str, Any])
             "export-summary-pdf",
             *scope,
             "--start",
-            summary_start,
+            str(scenario["base_time"]),
             "--end",
             str(scenario["latest_time"]),
             "--include-snapshot",
