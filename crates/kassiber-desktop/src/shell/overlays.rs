@@ -292,9 +292,9 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
         .on_press(open_other_books)
         .child(ic(&I::ARROW_LEFT, tk.r(0.875), ink2(tk)))
         .child(text(footer_label).font(tk.tsm(500.0)).color(ink2(tk)));
-    // With developer tools on, the demo book opens from here too (a separate local copy; Leave
-    // demo comes back to this lock screen's books).
-    let demo = app.prefs.developer_tools.then(|| {
+    // The demo book opens from here too (a separate local copy; Leave demo comes back to this
+    // lock screen's books).
+    let demo = {
         let busy = app.demo.busy() || l.submitting;
         let label = t(if app.demo.busy() {
             "onboarding:start.tryDemo.titleOpening"
@@ -321,7 +321,7 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
             d = d.on_press(crate::demo::start);
         }
         d
-    });
+    };
     // `m-auto`: centred in the panel, scrolling to the wordmark in a short window.
     let panel_h = (app.shell.window_h - 40.0 - tk.r(0.375) - 2.0).max(tk.r(30.0));
     let footer = if l.submitting {
@@ -342,8 +342,11 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
         .child(center)
         .child(el().grow(1.0))
         .child(
+            // Wraps where the two links don't fit side by side (German, a narrow window).
             row()
                 .w(inner_w)
+                .flex_wrap()
+                .gaps(tk.r(1.0), tk.r(0.25))
                 .center_y()
                 .justify_between()
                 .pt(tk.r(1.5))
@@ -351,7 +354,7 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
                 .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
                 .border_layout()
                 .child(footer)
-                .children(demo),
+                .child(demo),
         )
 }
 
