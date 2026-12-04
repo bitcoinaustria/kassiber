@@ -11,6 +11,7 @@ use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::txdetail::widgets::{Variant, button_surface};
+use crate::ui::oneline::{Cut, revealed};
 use crate::ui::popup::TriggerExt;
 use crate::ui::{ic, sensitive};
 use crate::wallets::conn::{Conn, kind_label};
@@ -79,13 +80,11 @@ pub fn header(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Con
         ))
         .child(
             col()
-                .min_w(0.0)
+                .shrink()
                 .child(
-                    text(c.label.clone())
+                    revealed(c.label.clone(), Cut::Middle)
                         .font(tk.tlg(600.0).lh(tk.r(1.4)))
                         .color(tk.fg)
-                        .truncate_middle()
-                        .help_when_truncated(c.label.clone())
                         .role("heading"),
                 )
                 .child(meta.mt(tk.r(0.25))),

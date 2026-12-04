@@ -15,6 +15,7 @@ use crate::app::{App, Currency, Reply};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::oneline::{Cut, revealed};
 use crate::ui::popup::{self, TriggerExt};
 use crate::ui::{ic, sensitive, surface};
 
@@ -1346,6 +1347,15 @@ fn columns(tk: &Tk, table_w: f32, tax_col: bool, lg: bool) -> Vec<f32> {
     w
 }
 
+/// The table's width: `avail`, or the sum of its columns when that is more. Longer (German)
+/// headers can take more than the Connection column can give up before it reaches its 260 pt
+/// floor; the table then widens to its columns (and scrolls) rather than leaving the last ones
+/// past its rows' borders and hover. The sum is not rounded up: columns that fit `avail` give
+/// back `avail` give or take float noise, inside the scroll helper's 0.5 pt tolerance.
+fn fitted_width(avail: f32, w: &[f32]) -> f32 {
+    avail.max(w.iter().sum::<f32>())
+}
+
 fn table(
     app: &App,
     cx: &mut Cx<App>,
@@ -1381,10 +1391,7 @@ fn table(
         .unwrap_or(1100.0);
     let table_w = (card_w - 2.0 * pad_x).max(1080.0);
     let w = columns(tk, table_w, tax_col, lg);
-    // Longer (German) headers can take more than the Connection column can give up before it
-    // reaches its 260 pt floor; the table then widens to its columns (and scrolls) rather than
-    // leaving the last ones past its rows' borders and hover.
-    let table_w = table_w.max(w.iter().sum::<f32>().ceil());
+    let table_w = fitted_width(table_w, &w);
     let mut head = row()
         .w(table_w)
         .fill(tk.muted.alpha(0.5))
@@ -1551,10 +1558,10 @@ fn wallet_row(
     };
     let btc_label = format!("₿ {}", format_btc8(c.balance));
     let mut meta: Vec<String> = Vec::new();
+    // A backend's endpoint gets its own line, cut in the middle (host and port stay); the
+    // rest of the metadata carries counts, which wrap rather than cut.
+    let endpoint = c.endpoint.clone().filter(|_| backend);
     if backend {
-        if let Some(e) = &c.endpoint {
-            meta.push(e.clone());
-        }
         if c.is_default_backend {
             meta.push(t("connections:table.meta.defaultBackend"));
         }
@@ -1600,18 +1607,29 @@ fn wallet_row(
     };
     // Connection cell: `min-w-[260px] pr-6`, badge `mt-0.5`, name + metadata.
     let mut name_col = col()
-        .min_w(0.0)
+        .shrink()
         .grow(1.0)
         // Names that differ only at the end ("Cold Storage", "Cold Storage 2024") stay told
         // apart: the cut keeps both ends.
         .child(
-            crate::ui::table::cell_text(c.label.clone(), tk.tsm(500.0), tk.fg).truncate_middle(),
+            revealed(c.label.clone(), Cut::Middle)
+                .font(tk.tsm(500.0))
+                .color(tk.fg),
         );
-    if !meta.is_empty() {
-        // A backend's endpoint leads its metadata: cut in the middle to keep host and port.
+    if let Some(e) = endpoint {
         name_col = name_col.child(
-            crate::ui::table::cell_text(meta.join(" · "), tk.txs(400.0), tk.muted_fg)
-                .truncate_middle()
+            revealed(e, Cut::Middle)
+                .font(tk.txs(400.0))
+                .color(tk.muted_fg)
+                .mt(tk.r(0.25)),
+        );
+    }
+    if !meta.is_empty() {
+        name_col = name_col.child(
+            text(meta.join(" · "))
+                .font(tk.txs(400.0))
+                .color(tk.muted_fg)
+                .wrap()
                 .mt(tk.r(0.25)),
         );
     }
@@ -1641,12 +1659,19 @@ fn wallet_row(
     r = r.on_press(move |a: &mut App| a.navigate(&format!("/connections/{id}")));
     r = r.child(cell(next(), tk.r(0.5), tk.r(1.5)).child(name_row));
     // Kind: a muted label.
-    r = r.child(cell(next(), tk.r(0.5), tk.r(0.5)).child(crate::ui::tag(
-        tk,
-        tk.muted_fg,
-        None,
-        super::conn::category_display(c.category_label()),
-    )));
+    // The tag gives way in a narrow Kind column ("Infrastructure" at 1100 pt): it cuts and
+    // shows its whole label on hover.
+    r = r.child(
+        cell(next(), tk.r(0.5), tk.r(0.5)).child(
+            crate::ui::tag(
+                tk,
+                tk.muted_fg,
+                None,
+                super::conn::category_display(c.category_label()),
+            )
+            .shrink(),
+        ),
+    );
     r = r.child(
         cell(next(), tk.r(0.5), tk.r(0.5))
             .justify_end()
@@ -1663,15 +1688,14 @@ fn wallet_row(
     r = r.child(cell(next(), tk.r(0.5), tk.r(0.5)).child(coverage_cell(app, tk, c)));
     let comp_w = next();
     if lg {
+        let source = c
+            .sync_source
+            .clone()
+            .unwrap_or_else(|| t("connections:table.backendEndpoint"));
         let content = if backend {
-            text(
-                c.sync_source
-                    .clone()
-                    .unwrap_or_else(|| t("connections:table.backendEndpoint")),
-            )
-            .font(tk.txs(400.0))
-            .color(tk.muted_fg)
-            .truncate_middle()
+            crate::ui::oneline::line(source.clone(), Cut::Middle)
+                .font(tk.txs(400.0))
+                .color(tk.muted_fg)
         } else {
             let track_w = comp_w - 2.0 * tk.r(0.5);
             let mut bar = row()
@@ -1690,11 +1714,14 @@ fn wallet_row(
             }
             bar
         };
-        // The cell is `align-top`; the 0.5 rem bar sits at the top of its line box.
-        r = r.child(
-            cell(comp_w, tk.r(0.5), tk.r(0.5))
-                .child(row().min_w(0.0).help(comp_title).child(content)),
-        );
+        // The cell is `align-top`; the 0.5 rem bar sits at the top of its line box. A
+        // backend's hover shows its whole sync source above what the cell means.
+        let tip = if backend {
+            row().help(source).help_row(comp_title)
+        } else {
+            row().help(comp_title)
+        };
+        r = r.child(cell(comp_w, tk.r(0.5), tk.r(0.5)).child(tip.shrink().child(content)));
     }
     if tax_col {
         r = r.child(
@@ -1949,17 +1976,44 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("wallets-list-long", |a| {
         super::scene_route(a, "/connections");
         super::scene_long_values(a);
+        scene_long_backend(a);
     }),
     ("wallets-list-long-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
         super::scene_route(a, "/connections");
         super::scene_long_values(a);
+        scene_long_backend(a);
     }),
     ("wallets-list-sorted", |a| {
         super::scene_route(a, "/connections");
         a.wallets.list.sort = Some((SortKey::Balance, false));
     }),
 ];
+
+/// Adds a backend row with a long endpoint and sync source to the loaded snapshot (scene
+/// helper): the render book has no backend rows, and their endpoint line and sync-source cell
+/// are where a long URL runs out of its column.
+fn scene_long_backend(app: &mut App) {
+    let Some(rows) = app
+        .reads
+        .get_mut("ui.overview.snapshot")
+        .and_then(|r| r.data.get_mut("connections"))
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    rows.push(serde_json::json!({
+        "id": "scene-long-backend",
+        "label": "Home node — Fulcrum on the basement server behind the office VPN",
+        "kind": "backend",
+        "role": "backend",
+        "backendKind": "electrum",
+        "isDefaultBackend": true,
+        "balance": 0.0,
+        "syncSource": "ssl://fulcrum.a-very-long-self-hosted-hostname.home.example.internal:50002",
+        "endpoint": "ssl://electrum.a-very-long-self-hosted-hostname.home.example.internal:50002",
+    }));
+}
 
 #[cfg(test)]
 mod tests {
@@ -1986,6 +2040,23 @@ mod tests {
         let labels: Vec<_> = v.iter().map(|c| c.label.as_str()).collect();
         // On-chain before Liquid; Address list before Wallet export.
         assert_eq!(labels, ["Z", "a", "b"]);
+    }
+
+    /// A table whose columns fit its card is exactly as wide as the card, so it doesn't
+    /// scroll (R1-BUG-01: rounding the column sum up made 1942 pt read as 1943).
+    #[test]
+    fn a_table_that_fits_does_not_scroll() {
+        let tk = Tk::new(false, 1.0);
+        for avail in [1080.0_f32, 1100.0, 1337.5, 1942.0, 2400.0] {
+            for (tax, lg) in [(false, true), (true, true), (false, false)] {
+                let w = columns(&tk, avail, tax, lg);
+                let table_w = fitted_width(avail, &w);
+                let (_, overflow) = crate::ui::table::fit(avail, table_w);
+                assert!(!overflow, "{avail} pt (tax {tax}, lg {lg}) -> {table_w} pt");
+            }
+        }
+        // Columns that need more than the card still widen the table.
+        assert_eq!(fitted_width(1000.0, &[600.0, 500.0]), 1100.0);
     }
 
     #[test]
