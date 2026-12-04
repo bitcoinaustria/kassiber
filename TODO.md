@@ -2699,6 +2699,8 @@ on the CLI, daemon and desktop.
   in docs/reference/ai.md) in the next reviewed re-record of its sessions.
   Remove a pin trusted from the Add backend form that was never saved (and a
   deleted backend's pin) once no backend names it; both stay on disk today.
+  Editing a saved backend's URL or proxy keeps its pinned certificate (the
+  Add form drops a pin on any endpoint change); drop or re-review it there too.
 
 - [ ] Harden against infostealers running as the user: `exports/` and
   `attachments/` sit outside SQLCipher, CLI remembered unlock on Linux is
