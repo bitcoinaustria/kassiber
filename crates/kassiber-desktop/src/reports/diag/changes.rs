@@ -359,17 +359,20 @@ pub fn change_row(tk: &Tk, ev: &Value, c: &RowCtx) -> El {
                 .help(t("assistant:panel.changes.openTransaction"))
                 .focusable(true)
                 .on_press(move |a: &mut App| crate::txdetail::open(a, &txid, "details"))
+                // The whole id, cut in the middle to about twenty characters; while cut, its
+                // hover shows the whole id (never while hidden), elsewhere "Open transaction".
                 .child(
-                    sens(
-                        tk,
-                        short_id(&tx_label(ev)),
+                    revealed_sensitive(
+                        tx_label(ev),
+                        Cut::Middle,
                         rune::TextStyle::new(tk.r(0.6875), 400.0)
                             .lh(tk.r(1.0))
                             .mono(),
                         tk.muted_fg,
                         c.hide,
                     )
-                    .truncate(),
+                    .max_w(tk.r(8.5))
+                    .shrink(),
                 ),
         );
     if !s(ev, "wallet_label").is_empty() {
