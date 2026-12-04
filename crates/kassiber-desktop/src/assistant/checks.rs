@@ -389,7 +389,12 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         .gap(tk.r(1.0))
         .role("alertdialog")
         .label(msg.clone())
-        .child(text(msg.clone()).font(tk.tsm(400.0)).color(tk.fg).wrap())
+        .child(
+            text(msg.clone())
+                .font(tk.tsm(400.0))
+                .color(tk.fg)
+                .wrap_anywhere(),
+        )
         .child(
             row()
                 .w_full()

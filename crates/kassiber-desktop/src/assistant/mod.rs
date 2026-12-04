@@ -1219,6 +1219,35 @@ fn worked_open(a: &mut App) {
     synthetic::load_worked(a);
 }
 
+/// SYNTHETIC: every name the assistant shows made too long for its box: staged and sent files,
+/// the model id, and an item pinned with a long label. `panel`: in the side panel over the
+/// Transactions page instead of the assistant page.
+fn scene_overflow(a: &mut App, panel: bool) {
+    a.assistant.selection = Some(("ollama".into(), synthetic::LONG_MODEL.into()));
+    a.navigate("/transactions");
+    crate::transactions::prime(a, false);
+    let first = a
+        .snapshot()
+        .and_then(|s| s.txs.first())
+        .map(|t| (t.id.clone(), t.date.clone()));
+    if let Some((id, date)) = first {
+        pin_transaction(a, &id, Some(&date), false);
+    }
+    if let Some(f) = a.assistant.focus.as_mut() {
+        f.label = format!(
+            "{} · Kraken withdrawal to cold storage multisig vault (2-of-3)",
+            f.label
+        );
+    }
+    if panel {
+        scene_panel(a);
+    } else {
+        scene_page(a);
+    }
+    synthetic::load_long(a);
+    a.assistant.files = synthetic::long_files();
+}
+
 fn scene_panel(a: &mut App) {
     a.prefs.right_panel_open = true;
     a.assistant.tab_open = true;
@@ -1338,6 +1367,29 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_model(a);
         scene_page(a);
         a.assistant.files = synthetic::files();
+    }),
+    // SYNTHETIC: long names everywhere a name is shown (a 70-character report in the composer
+    // and in a sent message, a long model id, a long pinned item): each cuts inside its box.
+    ("assistant-overflow", |a| scene_overflow(a, false)),
+    ("assistant-overflow-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        scene_overflow(a, false);
+    }),
+    ("assistant-panel-overflow", |a| scene_overflow(a, true)),
+    ("assistant-panel-overflow-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        scene_overflow(a, true);
+    }),
+    // SYNTHETIC: a failure whose message carries a long unbroken path: it wraps in its box.
+    ("assistant-overflow-error", |a| {
+        scene_model(a);
+        scene_page(a);
+        a.assistant.error = Some(synthetic::LONG_ERROR.into());
+    }),
+    ("assistant-panel-overflow-error", |a| {
+        scene_model(a);
+        scene_panel(a);
+        a.assistant.error = Some(synthetic::LONG_ERROR.into());
     }),
     ("assistant-panel", scene_panel),
     ("assistant-panel-model", |a| {
@@ -1571,6 +1623,13 @@ pub const SCENES: &[crate::app::Scene] = &[
     ),
     ("assistant-picker-remote", picker::scene_remote),
     ("assistant-picker-warning", picker::scene_warning),
+    ("assistant-picker-overflow", picker::scene_overflow),
+    ("assistant-picker-overflow-panel", |a| {
+        picker::scene_overflow(a);
+        a.navigate("/overview");
+        scene_panel(a);
+        picker::open(a, "panel", false);
+    }),
     ("assistant-picker-panel", picker::scene_panel),
     ("assistant-picker-panel-max", picker::scene_panel_max),
     ("assistant-thread-light", |a| {

@@ -19,7 +19,7 @@ use crate::assistant::model::{ToolCall, ToolStatus};
 use crate::i18n::{Lang, lang, t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::ui::ic;
+use crate::ui::{ic, oneline};
 
 pub const TOOL: &str = "ui.visuals.render";
 const SOURCES: [&str; 8] = [
@@ -1456,7 +1456,12 @@ pub fn expanded_dialog(app: &App, tk: &Tk, v: &Visual, layer: &mut Vec<El>) {
                 .gap(tk.r(0.5))
                 .center_y()
                 .child(ic(source_icon(v.source), tk.r(1.0), tk.muted_fg).a11y_hidden())
-                .child(text(title).font(tk.tbase(600.0)).color(tk.fg).grow(1.0))
+                .child(
+                    oneline::revealed(title, oneline::Cut::End)
+                        .font(tk.tbase(600.0))
+                        .color(tk.fg)
+                        .grow(1.0),
+                )
                 .child(
                     crate::txdetail::widgets::icon_button(
                         tk,
@@ -1470,7 +1475,12 @@ pub fn expanded_dialog(app: &App, tk: &Tk, v: &Visual, layer: &mut Vec<El>) {
                     .on_press(close),
                 ),
         )
-        .child(text(subtitle(v)).font(tk.txs(400.0)).color(tk.muted_fg))
+        .child(
+            text(subtitle(v))
+                .font(tk.txs(400.0))
+                .color(tk.muted_fg)
+                .wrap(),
+        )
         .child(
             col()
                 .w_full()
@@ -1573,7 +1583,12 @@ pub fn skeleton(app: &App, tk: &Tk, call_id: &str, source: Option<&str>) -> El {
                     )
                     .a11y_hidden(),
                 )
-                .child(text(label).font(tk.txs(600.0)).color(tk.muted_fg)),
+                .child(
+                    text(label)
+                        .font(tk.txs(600.0))
+                        .color(tk.muted_fg)
+                        .truncate(),
+                ),
         )
         .child(crate::assistant::motion::figure(
             app,
@@ -2829,7 +2844,7 @@ fn tax_years(app: &App, tk: &Tk, v: &Visual, key: &str, expanded: bool) -> El {
                         row()
                             .w(tk.r(10.0))
                             .min_w(0.0)
-                            .child(text(asset).font(tk.txs(500.0)).color(tk.fg))
+                            .child(text(asset).font(tk.txs(500.0)).color(tk.fg).truncate())
                             .child(
                                 text(if tlabel.is_empty() {
                                     String::new()
@@ -3591,7 +3606,7 @@ fn readiness(app: &App, tk: &Tk, v: &Visual) -> El {
         let mut info = col()
             .grow(1.0)
             .min_w(0.0)
-            .child(text(title).font(tk.txs(500.0)).color(tk.fg));
+            .child(text(title).font(tk.txs(500.0)).color(tk.fg).wrap_anywhere());
         if let Some(d) = detail.filter(|d| !d.is_empty()) {
             info = info.child(text(d).font(tk.t2xs(400.0)).color(tk.muted_fg).wrap());
         }
@@ -3993,11 +4008,15 @@ pub fn table_csv(t: &Table) -> String {
     lines.join("\n")
 }
 
+/// The widest a table column grows to fit its cells, in rem (`max-w-64`).
+const CELL_CAP: f32 = 16.0;
+
 fn table_view(app: &App, tk: &Tk, v: &Visual) -> El {
     let tb = table(v);
     let hide = app.prefs.hide_sensitive();
-    // `overflow-auto` around a `w-full` auto table: each column is at least its widest cell, and
-    // past the message's width the table scrolls sideways (and down, past `max-h-72`).
+    // `overflow-auto` around a `w-full` auto table: each column is at least its widest cell (up
+    // to `CELL_CAP`, past which a cell cuts: an id in its middle, words at their end), and past
+    // the message's width the table scrolls sideways (and down, past `max-h-72`).
     let measure = |s: &str, style: rune::TextStyle| rune::text::measure(s, &[], style, None).0;
     let least: Vec<f32> = (0..tb.columns.len())
         .map(|i| {
@@ -4007,7 +4026,10 @@ fn table_view(app: &App, tk: &Tk, v: &Visual) -> El {
                 .filter_map(|r| r.get(i))
                 .map(|(d, _, _)| measure(d, tk.txs(400.0)))
                 .fold(0.0, f32::max);
-            measure(&tb.columns[i], tk.txs(500.0)).max(body) + tk.r(1.0)
+            measure(&tb.columns[i], tk.txs(500.0))
+                .max(body)
+                .min(tk.r(CELL_CAP))
+                + tk.r(1.0)
         })
         .collect();
     let total: f32 = least.iter().sum();
@@ -4025,13 +4047,14 @@ fn table_view(app: &App, tk: &Tk, v: &Visual) -> El {
             c = c.justify_end();
         }
         let e = if numeric && !head {
-            crate::ui::sensitive(s, style.features("'tnum' 1"), tk.fg, hide)
+            crate::ui::sensitive(s, style.features("'tnum' 1"), tk.fg, hide).truncate()
         } else {
-            text(s)
+            let cut = oneline::Cut::of(&s);
+            oneline::revealed(s, cut)
                 .font(style)
                 .color(if head { tk.muted_fg } else { tk.fg })
         };
-        c.child(e.truncate())
+        c.child(e)
     };
     let mut head = row()
         .w_full()

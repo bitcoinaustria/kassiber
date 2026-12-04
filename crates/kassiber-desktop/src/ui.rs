@@ -8,11 +8,13 @@ pub mod button;
 pub mod date_picker;
 pub mod feedback;
 pub mod kit_menu;
+pub mod oneline;
 pub mod popup;
 pub mod table;
 
 pub use button::{copied, copy_button};
 pub use feedback::{destructive_tint, error_box, error_line, field_error, icon_note, tinted_box};
+pub use oneline::Cut;
 
 /// `.kb-surface`: 0.75 rem radius, 1 px border at 70 %, card fill, soft two-layer shadow.
 pub fn surface(tk: &Tk) -> El {
