@@ -7,7 +7,7 @@
 //! Transaction History CSV export is Binance's complete ledger.
 use super::*;
 use assets::Class;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 
 pub(super) mod history;
@@ -843,7 +843,10 @@ fn same_amount(stored: &Py, fetched: &Py) -> bool {
 /// the reservation's takes the stored id back, so the re-sync reclaims the
 /// old transaction id and its kept metadata and decisions bind again (as
 /// Coinbase's compatibility path does). Two such reservations refuse the
-/// sync like two stored rows. Whether any record changed. Runs inside the
+/// sync like two stored rows. A reservation two fetched movements fit is
+/// not reclaimed: it keeps no movement id, so the response order would pick
+/// which movement inherits it; both keep Binance's own ids and the
+/// reservation stays pending. Whether any record changed. Runs inside the
 /// sync's write.
 pub(super) fn stored_ids(
     conn: &Connection,
@@ -864,6 +867,15 @@ pub(super) fn stored_ids(
             |r| r.get(0),
         )
         .map_err(database_error)?;
+    // After a reset, how many fetched movements each reservation shape fits.
+    let mut fits: BTreeMap<ReservationKey, usize> = BTreeMap::new();
+    if reset {
+        for record in records.iter() {
+            if let Some(key) = reservation_key(record)? {
+                *fits.entry(key).or_default() += 1;
+            }
+        }
+    }
     for record in records.iter_mut() {
         if !matches!(
             lossy(&text(at(record, "kind"))).as_str(),
@@ -915,6 +927,16 @@ pub(super) fn stored_ids(
                 .into_iter()
                 .filter(|row| !taken.contains(row))
                 .collect();
+            // A reservation keeps no movement id: when two fetched movements
+            // fit it, the response order would pick which inherits it, so
+            // neither does (both keep Binance's own ids).
+            let fitting = match reservation_key(record)? {
+                Some(key) => fits.get(&key).copied().unwrap_or(0),
+                None => 0,
+            };
+            if fitting > 1 {
+                idless.clear();
+            }
         }
         let row = match (same.first(), idless.as_slice()) {
             (Some(row), _) => row.clone(),
@@ -938,6 +960,38 @@ pub(super) fn stored_ids(
         changed = true;
     }
     Ok(changed)
+}
+
+/// The txid, direction, asset and amount (msat) a pending reset reservation
+/// is matched by ([`reserved`]).
+type ReservationKey = (String, String, String, i64);
+
+/// The [`ReservationKey`] of a fetched deposit or withdrawal that carries a
+/// legacy txid other than its stored external id; `None` for any other
+/// record or an amount that is not a number.
+fn reservation_key(record: &Py) -> Result<Option<ReservationKey>, AppError> {
+    if !matches!(
+        lossy(&text(at(record, "kind"))).as_str(),
+        "deposit" | "withdrawal"
+    ) {
+        return Ok(None);
+    }
+    let raw = kassiber_pytext::loads(&lossy(&text(at(record, "raw_json")))).unwrap_or(Py::Null);
+    let Some(legacy) = str_or_none(either(&raw, &["txId", "id", "withdrawOrderId"])) else {
+        return Ok(None);
+    };
+    if text(at(record, "txid")) == legacy {
+        return Ok(None);
+    }
+    let Ok(PriceNumber::Finite(amount)) = decimal(at(&raw, "amount"), "") else {
+        return Ok(None);
+    };
+    Ok(Some((
+        lossy(&legacy),
+        lossy(&text(at(record, "direction"))),
+        lossy(&text(at(record, "asset"))),
+        crate::file_import::msat(&amount)?,
+    )))
 }
 
 /// The pending reset reservations of rows an earlier build stored under the

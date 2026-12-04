@@ -199,6 +199,39 @@ fn a_reimport_keeping_the_stored_time_keeps_its_day_marker() {
     );
 }
 
+/// A dated withdrawal imported into a generic wallet before the owner bound
+/// it to River gains its destination address and its day marker together on
+/// one re-import of the same file: the address does not leave the day out.
+#[test]
+fn a_reimport_after_binding_learns_the_address_and_the_day_together() {
+    let conn = book();
+    conn.execute_batch("INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('generic','ws','p','Generic','custom','{}','2025-01-01');").unwrap();
+    let stored = |conn: &Connection| -> Vec<Json> {
+        conn.prepare("SELECT raw_json FROM transactions")
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .map(|raw| serde_json::from_str(&raw.unwrap()).unwrap())
+            .collect()
+    };
+    let csv = format!("{RIVER}2025-01-15,0.001,BTC,,,{MAIN},\n");
+    import_into(&conn, &csv, Format::River, "Generic").unwrap();
+    let raw = stored(&conn);
+    assert_eq!(raw.len(), 1);
+    assert_eq!(raw[0].get(markers::ADDRESS), None, "{raw:?}");
+    assert_eq!(raw[0].get(TIME_PRECISION), None);
+    conn.execute(
+        "UPDATE wallets SET config_json='{\"exchange_platform_binding\":\"river\"}' WHERE id='generic'",
+        [],
+    )
+    .unwrap();
+    import_into(&conn, &csv, Format::River, "Generic").unwrap();
+    let raw = stored(&conn);
+    assert_eq!(raw.len(), 1);
+    assert_eq!(raw[0][markers::ADDRESS], MAIN, "{raw:?}");
+    assert_eq!(raw[0][TIME_PRECISION], "day");
+}
+
 /// Strike: a withdrawal's Bitcoin address is kept; a Lightning address or
 /// LNURL is Lightning and a username a Strike-internal transfer, unless a
 /// transaction hash names the move.

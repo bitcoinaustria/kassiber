@@ -1822,7 +1822,10 @@ const LEARNED_MARKERS: [&str; 3] = [
 ];
 /// Whether `incoming` is the `existing` raw object plus row markers it did
 /// not have, and nothing else changed: a re-import of an export a newer
-/// build marks (a Binance statement row's remark) takes them.
+/// build marks (a Binance statement row's remark) takes them. [`LEARNED`]
+/// fields that arrive with them (the destination address a newly bound
+/// wallet's River row takes alongside its day marker) are taken too, so
+/// the markers are not left behind.
 fn markers_learned(existing: &Json, incoming: &Json) -> bool {
     let (Some(old), Some(new)) = (existing.as_object(), incoming.as_object()) else {
         return false;
@@ -1833,6 +1836,9 @@ fn markers_learned(existing: &Json, incoming: &Json) -> bool {
         if !old.contains_key(key) && stripped.remove(key).is_some() {
             learned = true;
         }
+    }
+    for key in learned_keys(existing, incoming) {
+        stripped.remove(key);
     }
     learned && stripped == *old
 }

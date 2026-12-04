@@ -1172,7 +1172,8 @@ custody rules decide what follows.
 A row stored before its wallet took markers (imported into a generic wallet
 the owner bound afterwards, or by a build before 2026-12-03, when a bound
 wallet's rows got none) has no markers. Importing the same file again adds
-the ones it lacks, `_kassiber_time_precision` included, unless a custody
+the ones it lacks, `_kassiber_time_precision` included and together with a
+destination address the row learns at the same time, unless a custody
 review anchors the row; the changed row then rebuilds its links. There is no
 one-time invalidation for it: until that re-import the stored rows are
 unchanged, so a rebuild would book them the same way.
@@ -2739,7 +2740,11 @@ After "Reset book data" only such a row's pending reset reservation remains
 amount is exactly the reservation's takes the txid back, so the re-sync
 reclaims the old transaction id and the note, metadata and decisions kept
 with it bind again; two such reservations refuse the sync like two stored
-rows (2026-12-03, as Coinbase's re-sync does).
+rows (2026-12-03, as Coinbase's re-sync does). A reservation keeps no
+movement `id`, so when two fetched movements of that txid, direction and
+asset have its amount, neither takes it back: both keep Binance's own ids
+and the reservation stays pending, rather than the response order deciding
+which movement inherits the old note and decisions.
 
 ### Binance Transaction History CSV
 

@@ -928,3 +928,66 @@ fn binance_resync_after_a_reset_reclaims_the_legacy_id() {
         0
     );
 }
+
+/// Two fetched movements of one txid with the same amount both fit a
+/// reservation "Reset book data" kept, which names no movement id: neither
+/// inherits it by the response's order. Both keep Binance's own ids and the
+/// reservation stays pending.
+#[test]
+fn binance_resync_after_a_reset_reclaims_nothing_two_movements_fit() {
+    let txid = "cd".repeat(32);
+    let deposit = |id: &str| {
+        json!({"coin": "BTC", "network": "BTC", "status": 1, "amount": "0.005",
+            "insertTime": T, "id": id, "txId": txid, "transferType": 0})
+    };
+    let fake = binance(Histories {
+        deposits: vec![deposit("d-1"), deposit("d-2")],
+        ..Histories::default()
+    });
+    let run = sync(&fake, "bitcoin", true);
+    run.result.unwrap();
+    let conn = &run.conn;
+    // An earlier build stored one of them under the txid, without an id
+    // (so under another fingerprint than either fetched movement's).
+    let raw = json!({"coin": "BTC", "network": "BTC", "status": 1, "amount": "0.005",
+        "insertTime": T, "txId": txid, "transferType": 0})
+    .to_string();
+    conn.execute_batch(&format!(
+        "DELETE FROM transactions WHERE external_id='d-2';
+         UPDATE transactions SET external_id='{txid}', external_id_kind='txid', raw_json='{raw}', fingerprint='legacy', note='Kept';"
+    ))
+    .unwrap();
+    let legacy: String = conn
+        .query_row("SELECT id FROM transactions", [], |r| r.get(0))
+        .unwrap();
+    kassiber_setup::book_reset::park_profile(conn, "ws", "p", "2026-01-01T00:00:00Z").unwrap();
+    conn.execute("DELETE FROM transactions WHERE profile_id='p'", [])
+        .unwrap();
+    let result = loopback::sync(
+        conn,
+        &backend("binance", &fake.url),
+        "binance",
+        "",
+        true,
+        online(),
+    )
+    .unwrap();
+    assert_eq!(at(&result, "imported"), &Py::from(2), "{}", dumped(&result));
+    let rows: Vec<(String, String)> = conn
+        .prepare("SELECT id, external_id FROM transactions ORDER BY external_id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let ids: Vec<&str> = rows.iter().map(|(_, external)| external.as_str()).collect();
+    assert_eq!(ids, ["d-1", "d-2"], "{rows:?}");
+    assert!(rows.iter().all(|(id, _)| *id != legacy), "{rows:?}");
+    assert_eq!(
+        count(
+            conn,
+            &format!("SELECT count(*) FROM book_reset_transactions WHERE state='pending' AND transaction_id='{legacy}'")
+        ),
+        1
+    );
+}
