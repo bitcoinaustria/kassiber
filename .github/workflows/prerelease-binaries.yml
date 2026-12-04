@@ -513,6 +513,8 @@ jobs:
             --output release
           test -s release/kassiber-windows-x64.msi
           test -s release/kassiber-windows-x64.exe
+          # release/* is uploaded as is: no WiX debug database beside the MSI.
+          test ! -e release/kassiber-windows-x64.wixpdb
 
       - name: Upload desktop artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

@@ -24,7 +24,7 @@ The Tauri 2 + React shell it replaced was removed; commit
 [original stack decision](../plan/01-stack-decision.md) and
 [desktop plan](../plan/04-desktop-ui.md) are kept as history.
 
-The desktop shell is a pre-alpha preview. It already uses real daemon-backed
+The desktop shell is an alpha. It already uses real daemon-backed
 paths for the main setup, review, report, export, assistant, and diagnostics
 workflows, but the CLI is still the most complete and scriptable control
 surface. See [../quickstart.md](../quickstart.md) for the end-to-end

@@ -128,8 +128,13 @@ app="$stage/$product.app"
 contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources/bin" "$contents/Resources/binaries/kassiber-cli"
 
+# CFBundleShortVersionString keeps the release version (the release signer checks it).
+# CFBundleVersion is compared as integers, so a SemVer pre-release (1.0.0-alpha.0) gives it
+# only its core (1.0.0).
+bundle_version="${version%%[-+]*}"
 sed -e "s|@@PRODUCT_NAME@@|$product|g" -e "s|@@BUNDLE_ID@@|$bundle_id|g" \
-    -e "s|@@VERSION@@|$version|g" -e "s|@@MIN_OS@@|$min_os|g" \
+    -e "s|@@VERSION@@|$version|g" -e "s|@@BUNDLE_VERSION@@|$bundle_version|g" \
+    -e "s|@@MIN_OS@@|$min_os|g" \
     "$here/Info.plist.in" > "$contents/Info.plist"
 plutil -lint -s "$contents/Info.plist"
 printf 'APPL????' > "$contents/PkgInfo"

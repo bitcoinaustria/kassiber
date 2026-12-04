@@ -2508,7 +2508,7 @@ dependencies = [
 
 [[package]]
 name = "kassiber"
-version = "1.0.0"
+version = "1.0.0-alpha.0"
 dependencies = [
  "flate2",
  "kassiber-ai",
