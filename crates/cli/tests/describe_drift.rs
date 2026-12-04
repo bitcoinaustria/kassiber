@@ -220,6 +220,14 @@ fn registry_catalog() -> Value {
         2,
         "the provider kind choices"
     );
+    // The book environment gained `testnet4` (docs/reference/book-networks.md#testnet3-and-testnet4);
+    // chain-analysis `--network` choices stay as Python listed them.
+    let environment_choices = "\"name\": \"environment\",\n            \"flags\": [\n              \"--environment\"\n            ],\n            \"positional\": false,\n            \"required\": true,\n            \"repeatable\": false,\n            \"choices\": [\n              \"main\",\n              \"test\",\n              \"signet\",";
+    assert_eq!(
+        text.matches(environment_choices).count(),
+        4,
+        "the book environment choices"
+    );
     let text = text
         .replace(
             "Tax country for the book (CLI profile; currently supported: generic, at)",
@@ -232,6 +240,10 @@ fn registry_catalog() -> Value {
         .replace(
             kind_choices,
             "\"choices\": [\"local\", \"remote\", \"tee\", \"cli_proxy\"],",
+        )
+        .replace(
+            environment_choices,
+            &environment_choices.replace("\"test\",", "\"test\", \"testnet4\","),
         )
         .replace(
             "local = on-machine, remote = data leaves the device, tee = encrypted attestation provider. Default: local for a loopback URL, else remote (tee is never inferred; remote still needs --acknowledge)",

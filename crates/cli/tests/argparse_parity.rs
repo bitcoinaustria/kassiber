@@ -288,10 +288,16 @@ fn matches_python_argparse() {
                         got == registry_default(&argv, &got, text(ok))
                     }
                     (Err(Stop::Error { parser, message }), _, Some(error), _) => {
+                        let expected_text = text(get(error, "message").unwrap());
                         let (got, expected) =
-                            cli_proxy_kind(message.clone(), text(get(error, "message").unwrap()));
+                            cli_proxy_kind(message.clone(), expected_text.clone());
                         let (got, expected) = rust_only(got, expected);
-                        *parser == number(get(error, "parser").unwrap()) && got == expected
+                        let same_parser = *parser == number(get(error, "parser").unwrap());
+                        // A reviewed choice change rewrites the message only.
+                        if write && same_parser && got != expected {
+                            replacement = Some((expected_text, message.clone()));
+                        }
+                        same_parser && got == expected
                     }
                     (Err(Stop::Exit { stdout }), _, _, Some(exit)) => {
                         let (stdout, expected) = cli_proxy_kind(stdout.clone(), text(exit));
