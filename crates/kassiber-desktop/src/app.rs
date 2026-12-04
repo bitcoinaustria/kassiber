@@ -262,8 +262,8 @@ pub struct App {
     pub next_toast: u64,
     /// App clock (seconds) as of the last poll.
     pub clock: f64,
-    /// When the artwork variant on screen next changes (`crate::art::poll`).
-    pub art_due: f64,
+    /// The dawn light behind the lock, the unlock, setup and the start page (`crate::art`).
+    pub dawn: crate::art::State,
     /// The one-time GitHub star hint (`crate::star`).
     pub star: crate::star::State,
     /// Whether `cx.system_dark()` said dark at the last view (for ThemeMode::System).
@@ -316,6 +316,9 @@ pub struct App {
     meta: HashMap<String, Meta>,
     #[cfg(test)]
     pub(crate) sent_args: HashMap<String, Value>,
+    /// Every request registered, in order: (kind, args). Tests read what a screen sent.
+    #[cfg(test)]
+    pub(crate) sent: Vec<(String, Value)>,
     /// Requests whose answers are dropped (made before a lock, an unlock or a book switch):
     /// request_id → (kind, process generation).
     orphaned: HashMap<String, (String, u64)>,
@@ -547,7 +550,7 @@ impl App {
             toasts: vec![],
             next_toast: 0,
             clock: 0.0,
-            art_due: 0.0,
+            dawn: Default::default(),
             star: Default::default(),
             system_dark: true,
             locked: false,
@@ -581,6 +584,8 @@ impl App {
             meta: HashMap::new(),
             #[cfg(test)]
             sent_args: HashMap::new(),
+            #[cfg(test)]
+            sent: Vec::new(),
             orphaned: HashMap::new(),
             parked: HashMap::new(),
             next_seq: 0,
@@ -898,6 +903,8 @@ impl App {
             .insert(id.to_owned(), (tag, kind.to_owned(), Instant::now()));
         #[cfg(test)]
         self.sent_args.insert(id.to_owned(), args.clone());
+        #[cfg(test)]
+        self.sent.push((kind.to_owned(), args.clone()));
         self.meta.insert(
             id.to_owned(),
             Meta {
@@ -1331,6 +1338,8 @@ impl App {
         self.daemon_auth_required = false;
         self.locked = false;
         self.lock = Default::default();
+        // The sun breaks over the lock's limb, then the page fades in.
+        crate::art::begin_sunrise(self);
         // Whatever screens did behind the lock starts over now.
         self.reset_book_state();
         if status.is_object() {

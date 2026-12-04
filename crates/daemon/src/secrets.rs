@@ -196,6 +196,11 @@ fn init(daemon: &mut Daemon, args: Option<&Value>, request_id: &RequestId) -> Ha
         ])
     } else {
         daemon.ensure_owner()?;
+        // Revoke this desktop's own plaintext agent lease BEFORE acquiring
+        // exclusive maintenance (which needs the broker ownership lock that
+        // the active lease holds). An independent terminal lease is untouched
+        // and still causes `restore_maintenance` to fail closed.
+        daemon.agent_access.end_lease(true)?;
         // Exclusive maintenance precedes retiring the open connection.
         let maintenance = daemon.store.restore_maintenance(&daemon.data_root)?;
         daemon.reap_freshness(true)?;

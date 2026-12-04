@@ -73,6 +73,31 @@ pub(crate) fn require_complete_pin(args: &Namespace) -> Result<(), AppError> {
     Ok(())
 }
 
+/// Refuse `--desktop` combined with any explicit book/project pinning flags.
+pub(crate) fn require_desktop_unpinned(
+    selection: &Selection,
+    args: &Namespace,
+) -> Result<(), AppError> {
+    let has_selection = selection
+        .data_root
+        .as_deref()
+        .is_some_and(|v| !v.is_empty())
+        || selection.project.as_deref().is_some_and(|v| !v.is_empty())
+        || selection.env_file.as_deref().is_some_and(|v| !v.is_empty());
+    let has_scope = args.text("workspace").is_some_and(|v| !v.is_empty())
+        || args.text("profile").is_some_and(|v| !v.is_empty());
+    if has_selection || has_scope {
+        return Err(AppError::new(
+            "validation",
+            "--desktop cannot be combined with --data-root, --project, --env-file, --workspace, or --profile",
+        )
+        .with_hint(
+            "Run `kassiber mcp serve --desktop` without book-pinning flags; Kassiber Desktop chooses the active book.",
+        ));
+    }
+    Ok(())
+}
+
 fn not_initialized(message: &str) -> AppError {
     AppError::new("not_initialized", message)
         .with_hint("Ask the user to set Kassiber up first (desktop app or `kassiber init`).")
@@ -665,41 +690,243 @@ impl<H: Host + 'static> BookTools<H> {
             }
             Err(error) => return Err(error),
         };
-        let Some(operation_id) = as_str(get(&accepted, "operation_id")).cloned() else {
-            return Err(AppError::new(
-                "operator_protocol_error",
-                "broker did not return an operation id",
-            ));
-        };
-        let terminal = |status: &Value| matches!(get(status, "state"), Some(Value::Str(state)) if TERMINAL_OPERATION_STATES.iter().any(|t| state.is(t)));
-        let mut completed = accepted;
-        let mut polled = false;
-        while !terminal(&completed) {
-            if cancelled.is_set() {
-                // Queued work is cancelled; a running call (a write too)
-                // simply finishes.
-                client
-                    .cancel(&operation_id)
-                    .map_err(crate::operator_cli::app_error)?;
-                return Err(AppError::new("cancelled", "the tool call was cancelled"));
+        poll_brokered_operation(&client, accepted, cancelled)
+    }
+}
+
+fn poll_brokered_operation<H: Host>(
+    client: &BrokerClient<H>,
+    accepted: Value,
+    cancelled: &Cancelled,
+) -> Result<Value, AppError> {
+    let Some(operation_id) = as_str(get(&accepted, "operation_id")).cloned() else {
+        return Err(AppError::new(
+            "operator_protocol_error",
+            "broker did not return an operation id",
+        ));
+    };
+    let terminal = |status: &Value| matches!(get(status, "state"), Some(Value::Str(state)) if TERMINAL_OPERATION_STATES.iter().any(|t| state.is(t)));
+    let mut completed = accepted;
+    let mut polled = false;
+    while !terminal(&completed) {
+        if cancelled.is_set() {
+            // Queued work is cancelled; a running call (a write too)
+            // simply finishes.
+            client
+                .cancel(&operation_id)
+                .map_err(crate::operator_cli::app_error)?;
+            return Err(AppError::new("cancelled", "the tool call was cancelled"));
+        }
+        std::thread::sleep(BROKER_POLL);
+        completed = client
+            .operation_status(&operation_id)
+            .map_err(crate::operator_cli::app_error)?;
+        polled = true;
+    }
+    if !polled
+        && get(&completed, "stdout").is_none()
+        && get(&completed, "output_error").is_none()
+        && get(&completed, "output_withheld").is_none()
+    {
+        // A replayed id can be answered terminal at admission, without
+        // output.
+        completed = client
+            .operation_status(&operation_id)
+            .map_err(crate::operator_cli::app_error)?;
+    }
+    brokered_result(&operation_id, &completed)
+}
+
+/// Forward-only MCP provider for `kassiber mcp serve --desktop`. Never opens
+/// SQLite directly and never requires a matching build with the running
+/// broker: every call forwards to the single active desktop agent session.
+pub(crate) struct DesktopBridgeTools<H: Host + 'static> {
+    store: Arc<dyn BookStore>,
+    client: Box<dyn Fn() -> BrokerClient<H> + Send + Sync>,
+    session: Mutex<Option<Arc<Session>>>,
+    advertised_tools: Mutex<Vec<String>>,
+}
+
+impl<H: Host + 'static> DesktopBridgeTools<H> {
+    pub(crate) fn new(
+        store: Arc<dyn BookStore>,
+        client: Box<dyn Fn() -> BrokerClient<H> + Send + Sync>,
+    ) -> Self {
+        DesktopBridgeTools {
+            store,
+            client,
+            session: Mutex::new(None),
+            advertised_tools: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn fetch_descriptor(&self) -> Option<Value> {
+        let client = (self.client)();
+        let descriptor = client.desktop_agent_descriptor().ok()?;
+        if get(&descriptor, "active") != Some(&Value::Bool(true)) {
+            return None;
+        }
+        if let Some(Value::List(tools)) = get(&descriptor, "tools") {
+            let names: Vec<String> = tools
+                .iter()
+                .filter_map(|tool| match get(tool, "name") {
+                    Some(Value::Str(name)) => name.as_str().map(str::to_owned),
+                    _ => None,
+                })
+                .collect();
+            if let Ok(mut cached) = self.advertised_tools.lock() {
+                *cached = names;
             }
-            std::thread::sleep(BROKER_POLL);
-            completed = client
-                .operation_status(&operation_id)
-                .map_err(crate::operator_cli::app_error)?;
-            polled = true;
         }
-        if !polled
-            && get(&completed, "stdout").is_none()
-            && get(&completed, "output_error").is_none()
+        Some(descriptor)
+    }
+
+    fn desktop_session(
+        &self,
+        client: &BrokerClient<H>,
+        replacing: Option<&Arc<Session>>,
+    ) -> Result<Arc<Session>, AppError> {
+        let mut slot = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(existing) = slot.as_ref() {
+            let is_stale = replacing.is_some_and(|stale| Arc::ptr_eq(stale, existing));
+            if existing.alive() && !is_stale {
+                return Ok(Arc::clone(existing));
+            }
+            existing.close();
+            *slot = None;
+        }
+        let handle = client
+            .open_desktop_agent_session()
+            .map_err(crate::operator_cli::app_error)?;
+        let session = Arc::new(Session {
+            token: handle.token.clone(),
+            handle: Mutex::new(handle),
+        });
+        *slot = Some(Arc::clone(&session));
+        Ok(session)
+    }
+
+    fn clear_session(&self, target: &Arc<Session>) {
+        let mut slot = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        if slot
+            .as_ref()
+            .is_some_and(|existing| Arc::ptr_eq(existing, target))
         {
-            // A replayed id can be answered terminal at admission, without
-            // output.
-            completed = client
-                .operation_status(&operation_id)
-                .map_err(crate::operator_cli::app_error)?;
+            target.close();
+            *slot = None;
         }
-        brokered_result(&operation_id, &completed)
+    }
+
+    fn call(
+        &self,
+        name: &PyStr,
+        arguments: &Value,
+        cancelled: &Cancelled,
+        client_name: Option<String>,
+    ) -> Result<Value, AppError> {
+        let Some(tool_name) = name.as_str() else {
+            return Err(AppError::new("unknown_tool", "unknown Kassiber MCP tool")
+                .with_python_message(join("unknown Kassiber MCP tool: ", name)));
+        };
+        let client = (self.client)();
+        let mut session = self.desktop_session(&client, None)?;
+        let submit = |session: &Arc<Session>| -> Result<Value, AppError> {
+            let token: String = session
+                .token
+                .code_points()
+                .map(|point| char::from_u32(point).unwrap_or('\u{fffd}'))
+                .collect();
+            client
+                .submit_desktop_mcp_call(tool_name, arguments, client_name.as_deref(), &token)
+                .map_err(crate::operator_cli::app_error)
+        };
+        let reason_is = |error: &AppError, expected: &str| {
+            error.details.as_ref().is_some_and(|details| {
+                matches!(get(details, "reason"), Some(Value::Str(reason)) if reason.is(expected))
+            })
+        };
+        let accepted = match submit(&session) {
+            Ok(accepted) => accepted,
+            Err(error) if reason_is(&error, "agent_session_required") => {
+                // Desktop started a fresh session since we registered: open a
+                // fresh session for the new lease (which requires Allow again).
+                session = self.desktop_session(&client, Some(&session))?;
+                submit(&session)?
+            }
+            Err(error)
+                if reason_is(&error, "desktop_session_required")
+                    || error.code == "agent_pairing_denied" =>
+            {
+                self.clear_session(&session);
+                return Err(error);
+            }
+            Err(error) => return Err(error),
+        };
+        let result = poll_brokered_operation(&client, accepted, cancelled);
+        if let Err(error) = &result {
+            if reason_is(error, "agent_session_ended") || error.code == "agent_pairing_denied" {
+                self.clear_session(&session);
+            }
+        }
+        result
+    }
+}
+
+impl<H: Host + 'static> ToolProvider for DesktopBridgeTools<H> {
+    fn instructions(&self) -> String {
+        // Keep initial handshake (`initialize`) completely local with zero
+        // broker connections; per-book grant/tool updates are read on tool
+        // listing when a broker endpoint already exists and enforced by the
+        // broker on every `tools/call`.
+        instructions_for(recorded(self.store.as_ref()).grant)
+    }
+
+    fn tool_definitions(&self) -> Vec<Value> {
+        if let Some(descriptor) = self.fetch_descriptor() {
+            if let Some(Value::List(tools)) = get(&descriptor, "tools") {
+                return tools.clone();
+            }
+        }
+        let status = recorded(self.store.as_ref());
+        kassiber_mcp::tools::tool_definitions(status.grant, status.agent_access)
+    }
+
+    fn has_tool(&self, name: &PyStr) -> bool {
+        if entry_for(name).is_some() {
+            return true;
+        }
+        let Some(name_str) = name.as_str() else {
+            return false;
+        };
+        if self
+            .advertised_tools
+            .lock()
+            .is_ok_and(|cached| cached.iter().any(|known| known == name_str))
+        {
+            return true;
+        }
+        let _ = self.fetch_descriptor();
+        self.advertised_tools
+            .lock()
+            .is_ok_and(|cached| cached.iter().any(|known| known == name_str))
+    }
+
+    fn call_tool(
+        &self,
+        name: &PyStr,
+        arguments: &Value,
+        cancelled: &Cancelled,
+        client_name: Option<&Value>,
+    ) -> Result<ToolOutcome, Internal> {
+        let called = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.call(name, arguments, cancelled, client_label(client_name))
+        }));
+        match called {
+            Ok(Ok(structured)) => finish(structured),
+            Ok(Err(error)) if error.code == "internal_error" => Ok(error_outcome(&unexpected())),
+            Ok(Err(error)) => Ok(error_outcome(&error)),
+            Err(_) => Ok(error_outcome(&unexpected())),
+        }
     }
 }
 
@@ -784,6 +1011,43 @@ fn app_error(code: PyStr, message: PyStr) -> AppError {
 
 /// `_brokered_result(operation_id, completed)`.
 fn brokered_result(operation_id: &PyStr, completed: &Value) -> Result<Value, AppError> {
+    if let Some(Value::Str(withheld)) = get(completed, "output_withheld") {
+        if withheld.is("agent_session_ended") {
+            return Err(AppError::new(
+                "interaction_required",
+                "the desktop agent session ended before the result could be returned",
+            )
+            .with_hint(
+                "Start agent access again in Kassiber under Settings -> Assistant -> External agents, then retry.",
+            )
+            .with_details(dict([
+                ("reason", s("agent_session_ended")),
+                ("operation_id", Value::Str(operation_id.clone())),
+            ]))
+            .retryable(true));
+        }
+        if withheld.is("agent_denied") {
+            return Err(AppError::new(
+                "agent_pairing_denied",
+                "this agent process was denied access to the book",
+            )
+            .with_hint(
+                "Lock the book for agents in Kassiber and unlock it again if you want to allow it.",
+            )
+            .with_details(dict([
+                ("reason", s("agent_denied")),
+                ("operation_id", Value::Str(operation_id.clone())),
+            ])));
+        }
+        return Err(AppError::new(
+            "operator_output_unavailable",
+            "the operator result output was withheld",
+        )
+        .with_details(dict([
+            ("reason", Value::Str(withheld.clone())),
+            ("operation_id", Value::Str(operation_id.clone())),
+        ])));
+    }
     if let Some(output_error @ Value::Dict(_)) = get(completed, "output_error") {
         return Err(app_error(
             text_or(get(output_error, "code"), "operator_output_unavailable"),
@@ -890,8 +1154,8 @@ impl<H: Host + 'static> ToolProvider for BookTools<H> {
 }
 
 /// `run_server(args)`: the stdio server until end of input; exit code 0.
-pub(crate) fn serve<H: Host + 'static>(
-    tools: BookTools<H>,
+pub(crate) fn serve<P: ToolProvider + 'static>(
+    tools: P,
     version: &str,
     input: Box<dyn std::io::Read + Send>,
     output: Box<dyn Write + Send>,

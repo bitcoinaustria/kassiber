@@ -57,13 +57,13 @@ pub fn year_totals(
 }
 
 /// `build_austrian_kennzahl_summary` amounts in its code order (a year
-/// before 2022 states only KZ 801) and `austrian_rows_before_crypto_kennzahlen`,
-/// read through the same functions as the Reports screen, as the review does.
+/// before 2022 states only KZ 801), read through the same function as the
+/// Reports screen, as the review does.
 pub fn kennzahl_summary(
     conn: &Connection,
     profile: &Value,
     year: i64,
-) -> Result<(Vec<(i64, kassiber_pyjson::BigInt)>, i64)> {
+) -> Result<Vec<(i64, kassiber_pyjson::BigInt)>> {
     let mut amounts = Vec::new();
     for row in austrian::kennzahl_summary(conn, profile, year)? {
         amounts.push((
@@ -71,8 +71,5 @@ pub fn kennzahl_summary(
             austrian::py_int(value(&row, "amount_eur_cents"))?,
         ));
     }
-    Ok((
-        amounts,
-        austrian::rows_before_crypto_kennzahlen(conn, profile, year)?,
-    ))
+    Ok(amounts)
 }

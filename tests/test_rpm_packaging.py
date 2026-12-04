@@ -86,6 +86,20 @@ class RpmVersionContractTest(unittest.TestCase):
         ).read_text(encoding="utf-8")
         self.assertIn('rpm_version="${version//-/\\~}"', workflow)
 
+    def test_deb_builders_use_the_same_tilde_mapping(self):
+        for path in (
+            "scripts/package-cli-deb.sh",
+            "crates/kassiber-desktop/packaging/linux/build-packages.sh",
+        ):
+            script = (ROOT / path).read_text(encoding="utf-8")
+            self.assertIn('deb_version="${version//-/\\~}"', script)
+        desktop_rpm = (ROOT / "scripts/package-desktop-rpm.sh").read_text(encoding="utf-8")
+        self.assertIn('[ "$deb_version" = "${version//-/\\~}" ]', desktop_rpm)
+        workflow = (
+            ROOT / ".github/workflows/publish-linux-channels.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn('deb_version="${version//-/\\~}"', workflow)
+
 
 class RpmRepositoryScriptSafetyTest(unittest.TestCase):
     def test_failed_package_discovery_cannot_publish_partial_input(self):
@@ -591,7 +605,8 @@ class RpmPackagingTest(unittest.TestCase):
                 [
                     str(ROOT / "scripts/package-desktop-rpm.sh"),
                     "--deb",
-                    str(build_desktop_deb(root, version=version)),
+                    # build-packages.sh writes Debian's spelling of the pre-release.
+                    str(build_desktop_deb(root, version=version.replace("-", "~"))),
                     "--version",
                     version,
                     "--architecture",

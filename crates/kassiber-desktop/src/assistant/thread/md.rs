@@ -519,6 +519,11 @@ fn host_of(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_owned())
 }
 
+/// A reasoning line's height (`text-xs` on an 18 pt line, as the work timeline's peek counts).
+pub fn reasoning_line(tk: &Tk) -> f32 {
+    tk.r(1.125)
+}
+
 /// Styles for one look.
 struct Styles {
     body: TextStyle,
@@ -535,7 +540,7 @@ fn styles(tk: &Tk, look: Look) -> Styles {
             headings: [heading(1.125), heading(1.0), heading(0.875), heading(0.875)],
         },
         Look::Reasoning => Styles {
-            body: tk.txs(400.0).lh(tk.r(1.5)),
+            body: tk.txs(400.0).lh(reasoning_line(tk)),
             ink: tk.muted_fg,
             headings: [heading(0.875), heading(0.875), heading(0.75), heading(0.75)],
         },

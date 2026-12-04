@@ -662,8 +662,8 @@
   {
     "id": "DI-lock-clear",
     "file": "crates/daemon/src/lib.rs",
-    "find": "        self.backup_sessions.clear();\n        self.document_sessions.clear();\n        Ok(())",
-    "replace": "        self.backup_sessions.clear();\n        Ok(())",
+    "find": "        self.backup_sessions.clear();\n        self.document_sessions.clear();\n        lease_result",
+    "replace": "        self.backup_sessions.clear();\n        lease_result",
     "expect_failing": [
       "kassiber/desktop_onboarding:onboarding_document_grants_previews_and_refusals_match_python"
     ],

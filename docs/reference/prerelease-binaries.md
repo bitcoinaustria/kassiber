@@ -133,6 +133,14 @@ Tag and publishing runs fail before building when the tag without its leading
 tag, Debian/RPM package metadata, Homebrew definition, and embedded build
 identity from advertising different versions.
 
+A SemVer pre-release such as `1.0.0-alpha.0` is a valid product version. The
+package formats that cannot carry it verbatim map it so the stable release
+still upgrades it: Debian and RPM write `1.0.0~alpha.0`; the Windows MSI takes
+the numeric core `1.0.0` and allows same-version upgrades; macOS keeps the full
+version in `CFBundleShortVersionString` and the core in `CFBundleVersion`. The
+NSIS setup, Homebrew and `BUILD_INFO.json` keep the full version. The AUR and
+Nix renderers (manual channel publishing) do not accept a pre-release yet.
+
 Pull requests that change the release workflow, backend crate inputs, or the
 desktop app and its packaging run the same cross-platform CLI and desktop build matrix without
 publishing. These CI artifacts identify themselves as `dev`; tag and manual
@@ -341,15 +349,36 @@ refuses, so switch back and forth only between apps built from the same
 commit. The helper warns when an installed Kassiber Dev or Kassiber app
 reports another commit.
 
-Before finishing, the helper snapshots every local book with
-`scripts/macos-kassiber-data.sh snapshot --if-changed`, unless `--no-backup` is
-given. A snapshot copies both state roots
+Before finishing (and before `--install` replaces an installed app), the helper
+snapshots every local book with `scripts/macos-kassiber-data.sh snapshot
+--if-changed`, unless `--no-backup` is given; if the snapshot fails, the build
+exits non-zero and skips `--install`. A snapshot copies both state roots
 (`~/Library/Application Support/at.bitcoinaustria.kassiber` and a legacy
 `~/.kassiber`) and every project directory their catalogs point to, into
 `~/Library/Application Support/at.bitcoinaustria.kassiber-snapshots/`. The
-copy is private to the account and skips live lock and socket files. Snapshots
-need every Kassiber app and CLI closed, so the files are consistent; encrypted
-books stay encrypted. Keychain items are not included. To roll back:
+copy is private to the account and skips live lock/socket files (`run/`) and
+marked disposable demo copies (`demo/<gen>` carrying `config/demo.json` with
+`"kassiber_demo": 1` or `.kassiber-demo-partial`). Encrypted books stay
+encrypted.
+
+Each snapshot stages into a private temporary directory, re-enumerates its
+sources and fingerprints the snapshotted files (`stat` type, size, mtime,
+ctime, inode, symlink target) before and after copying, and verifies every
+copied root's paths, types, regular-file SHA-256 contents, and exact symlink
+targets (`verify.tsv`) before publishing exclusively and writing `COMPLETE`; it
+retries up to three times if anything changed during the copy and exits `4`
+instead of writing an inconsistent backup. `--if-changed` compares against the
+newest complete snapshot's `fingerprint.sha256` (taking a fresh fingerprinted
+snapshot if an older snapshot lacks one). `restore` verifies `verify.tsv` before
+moving any live data aside. `check` and `snapshot` refuse while the
+Kassiber app, its daemon, the operator broker, a non-MCP CLI, or an MCP server
+with an open file under a snapshotted book runs, naming each process and its
+parent. Idle `kassiber mcp serve` (including `kassiber-ui --cli mcp serve`) and
+provider-broker processes with no open snapshotted files do not block builds,
+snapshots, or `--install`; after `--install`, the builder warns if any
+background process is still executing from the replaced bundle's `Contents/`.
+`restore` requires every Kassiber process (including MCP servers) to be stopped.
+Keychain items are not included. To roll back:
 
 ```bash
 ./scripts/macos-kassiber-data.sh list

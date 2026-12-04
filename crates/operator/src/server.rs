@@ -10,7 +10,10 @@
 use crate::build::{current_build_identity, BuildInputs};
 use crate::error::{Error, Result};
 use crate::protocol::{new_challenge, token_hex, FrameChannel, PROTOCOL_VERSION};
-use crate::service::{Backend, Capability, OperatorService, SubmitRequest, UnlockRequest};
+use crate::service::{
+    validate_preference_env, Backend, Capability, DesktopMcpCallRequest, OperatorService,
+    SubmitRequest, UnlockRequest,
+};
 use crate::session::{LoginRuntime, TrustRuntime};
 use crate::telemetry::{LogRing, Telemetry};
 use crate::values::{py_eq, truthy};
@@ -490,6 +493,12 @@ impl BrokerServer {
                 self.serve_agent_session(channel, &request);
                 return Err(Error::Eof("agent session ended"));
             }
+            if get(&request, "action") == Some(&s("unlock"))
+                && get(&request, "desktop_owner_watch") == Some(&Value::Bool(true))
+            {
+                self.serve_watched_desktop_unlock(channel, &request);
+                return Err(Error::Eof("desktop owner watch ended"));
+            }
             let response = self.handle(channel, &request)?;
             restart_after_response = get(&request, "action") == Some(&s("restart_for_native_auth"))
                 && get(&response, "ok") == Some(&Value::Bool(true));
@@ -511,12 +520,27 @@ impl BrokerServer {
     /// connection lives and sends heartbeats.
     fn serve_agent_session(&self, channel: &mut dyn FrameChannel, request: &Value) {
         let service = &self.inner.service;
-        let opened = required_string(request, "data_root")
-            .and_then(|data_root| self.canonical_data_root(&data_root))
-            .and_then(|data_root| {
-                let pid = channel.peer_pid();
-                service.open_agent_session(&data_root, pid, (self.inner.labels)(pid))
-            });
+        let desktop = match get(request, "desktop") {
+            None | Some(Value::Bool(false)) => Ok(false),
+            Some(Value::Bool(true)) => Ok(true),
+            Some(_) => Err(protocol("invalid broker agent session request")),
+        };
+        let opened = desktop.and_then(|desktop| {
+            let pid = channel.peer_pid();
+            let label = (self.inner.labels)(pid);
+            if desktop {
+                if get(request, "data_root").is_some_and(|v| !matches!(v, Value::Null)) {
+                    return Err(protocol(
+                        "desktop agent session request cannot also specify data_root",
+                    ));
+                }
+                service.open_desktop_agent_session(pid, label)
+            } else {
+                let data_root = required_string(request, "data_root")
+                    .and_then(|data_root| self.canonical_data_root(&data_root))?;
+                service.open_agent_session(&data_root, pid, label)
+            }
+        });
         let ticket = match opened {
             Ok(ticket) => ticket,
             Err(error) => {
@@ -540,6 +564,47 @@ impl BrokerServer {
             }
         }
         service.close_agent_session(&ticket.id);
+    }
+
+    /// Hold a desktop-owned agent lease's owner connection open with
+    /// heartbeats and immediately revoke that lease if the desktop daemon
+    /// disconnects, crashes, or is replaced.
+    fn serve_watched_desktop_unlock(&self, channel: &mut dyn FrameChannel, request: &Value) {
+        let response = match self.handle(channel, request) {
+            Ok(response) => response,
+            Err(Error::Eof(_)) => return,
+            Err(error) => response_for_error(&error),
+        };
+        let sent = channel.send_json(&response);
+        if get(&response, "ok") != Some(&Value::Bool(true)) {
+            channel.close();
+            return;
+        }
+        let lease_id = get(&response, "data")
+            .and_then(|data| get(data, "lease_id"))
+            .and_then(|value| match value {
+                Value::Str(text) => text_of(text).ok(),
+                _ => None,
+            });
+        let data_root = required_string(request, "data_root")
+            .and_then(|root| self.canonical_data_root(&root))
+            .ok();
+        let (Some(data_root), Some(lease_id)) = (data_root, lease_id) else {
+            channel.close();
+            return;
+        };
+        let service = &self.inner.service;
+        if sent.is_ok() {
+            while service.desktop_lease_alive(&data_root, &lease_id) {
+                match channel.receive_json() {
+                    Ok(message)
+                        if get(&message, "action") == Some(&s("desktop_owner_heartbeat")) => {}
+                    _ => break,
+                }
+            }
+        }
+        channel.close();
+        service.lock_watched_desktop_lease(&data_root, &lease_id);
     }
 
     /// `_canonical_data_root`.
@@ -602,12 +667,6 @@ impl BrokerServer {
             let method = get(request, "authentication_method")
                 .cloned()
                 .unwrap_or_else(|| s("password"));
-            if !py_eq(&method, &s("password")) {
-                return Err(Error::App(AppError::new(
-                    "operator_invalid_authentication_method",
-                    "password unlock cannot claim another authentication method",
-                )));
-            }
             let agent_scope = get(request, "agent_scope")
                 .cloned()
                 .unwrap_or(Value::Bool(false));
@@ -622,6 +681,65 @@ impl BrokerServer {
                 Value::Int(seconds) => Some(clamp(&seconds)),
                 _ => return Err(protocol("invalid broker agent session request")),
             };
+            let preserve_unlock_mode = match get(request, "preserve_unlock_mode") {
+                None => false,
+                Some(Value::Bool(flag)) if agent_scope => *flag,
+                Some(_) => return Err(protocol("invalid broker agent session request")),
+            };
+            let desktop_owner_watch = match get(request, "desktop_owner_watch") {
+                None | Some(Value::Bool(false)) => false,
+                Some(Value::Bool(true)) if agent_scope => true,
+                Some(_) => return Err(protocol("invalid broker agent session request")),
+            };
+            let no_egress = match get(request, "no_egress") {
+                None => false,
+                Some(Value::Bool(flag)) if agent_scope => *flag,
+                Some(_) => return Err(protocol("invalid broker egress flag")),
+            };
+            let workspace = optional_agent_scope_text(request, "workspace", agent_scope)?;
+            let profile = optional_agent_scope_text(request, "profile", agent_scope)?;
+            let preference_env = optional_preference_env(request, agent_scope)?;
+            let plaintext_agent = if py_eq(&method, &s("password")) {
+                false
+            } else if py_eq(&method, &s("desktop_plaintext")) && agent_scope {
+                true
+            } else {
+                return Err(Error::App(AppError::new(
+                    "operator_invalid_authentication_method",
+                    "password unlock cannot claim another authentication method",
+                )));
+            };
+            let (duration, capability) = lease_request_args(request)?;
+            let only_if_locked = match get(request, "only_if_locked") {
+                None => false,
+                Some(Value::Bool(flag)) => *flag,
+                Some(_) => return Err(protocol("invalid broker unlock condition")),
+            };
+            if plaintext_agent {
+                let control_challenge = new_challenge()?;
+                channel.send_json(&self.continue_secret("agent_control", &control_challenge))?;
+                let control = channel.receive_secret(&control_challenge)?;
+                return Ok(ok(service.unlock_plaintext_agent(
+                    &data_root,
+                    UnlockRequest {
+                        duration_seconds: duration,
+                        capability,
+                        authentication_method: "desktop_plaintext",
+                        only_if_locked,
+                        agent_scope: true,
+                        idle_timeout_seconds: idle_timeout,
+                        agent_control: Some(control.as_slice()),
+                        preserve_unlock_mode: true,
+                        workspace: workspace.as_deref(),
+                        profile: profile.as_deref(),
+                        preference_env,
+                        peer_pid: channel.peer_pid(),
+                        no_egress,
+                        desktop_watched: desktop_owner_watch,
+                        ..UnlockRequest::default()
+                    },
+                )?));
+            }
             let challenge = new_challenge()?;
             let control_challenge = if agent_scope {
                 Some(new_challenge()?)
@@ -640,12 +758,6 @@ impl BrokerServer {
                 Some(challenge) => Some(channel.receive_secret(challenge)?),
                 None => None,
             };
-            let (duration, capability) = lease_request_args(request)?;
-            let only_if_locked = match get(request, "only_if_locked") {
-                None => false,
-                Some(Value::Bool(flag)) => *flag,
-                Some(_) => return Err(protocol("invalid broker unlock condition")),
-            };
             return Ok(ok(service.unlock(
                 &data_root,
                 &passphrase,
@@ -657,6 +769,13 @@ impl BrokerServer {
                     agent_scope,
                     idle_timeout_seconds: idle_timeout,
                     agent_control: control.as_deref().map(Vec::as_slice),
+                    preserve_unlock_mode,
+                    workspace: workspace.as_deref(),
+                    profile: profile.as_deref(),
+                    preference_env,
+                    peer_pid: channel.peer_pid(),
+                    no_egress,
+                    desktop_watched: desktop_owner_watch,
                     ..UnlockRequest::default()
                 },
             )?));
@@ -714,6 +833,12 @@ impl BrokerServer {
                 expected.as_deref(),
                 restore_manual,
             )?));
+        }
+        if is("desktop_agent_descriptor") {
+            return Ok(ok(service.desktop_agent_descriptor()?));
+        }
+        if is("desktop_mcp_call") {
+            return self.handle_desktop_mcp_call(channel, request);
         }
         if is("submit") {
             return self.handle_submit(channel, request);
@@ -904,11 +1029,107 @@ impl BrokerServer {
                 no_egress,
                 peer_pid: channel.peer_pid(),
                 agent_session_token,
+                desktop_mcp_guard: None,
             },
         )?;
         set(&mut accepted, "build", self.inner.build.clone());
         Ok(ok(accepted))
     }
+
+    /// Handle a forward-only desktop MCP tool call: no `expected_build` check,
+    /// because the broker validates the tool and runs the worker using its own
+    /// build.
+    fn handle_desktop_mcp_call(
+        &self,
+        channel: &mut dyn FrameChannel,
+        request: &Value,
+    ) -> Result<Value> {
+        let operation_id = required_string(request, "operation_id")?;
+        let agent_session_token = match get(request, "agent_session_token") {
+            Some(Value::Str(text))
+                if text.code_points().next().is_some() && text.code_points().count() <= 128 =>
+            {
+                text_of(text)?
+            }
+            _ => return Err(protocol("invalid agent session token")),
+        };
+        let tool = match get(request, "tool") {
+            Some(Value::Str(text))
+                if text.code_points().next().is_some() && text.code_points().count() <= 128 =>
+            {
+                text_of(text)?
+            }
+            _ => return Err(protocol("invalid desktop MCP tool name")),
+        };
+        let Some(arguments @ Value::Dict(_)) = get(request, "arguments") else {
+            return Err(protocol("desktop MCP arguments must be an object"));
+        };
+        let client_name = match get(request, "client_name") {
+            None | Some(Value::Null) => None,
+            Some(Value::Str(text)) if text.code_points().count() <= 64 => {
+                let value = text_of(text)?;
+                if value.chars().any(|c| c.is_control()) {
+                    return Err(protocol("invalid desktop MCP client name"));
+                }
+                (!value.is_empty()).then_some(value)
+            }
+            Some(_) => return Err(protocol("invalid desktop MCP client name")),
+        };
+        let no_egress = match get(request, "no_egress") {
+            None => false,
+            Some(Value::Bool(flag)) => *flag,
+            Some(_) => return Err(protocol("invalid broker egress flag")),
+        };
+        let mut accepted = self
+            .inner
+            .service
+            .submit_desktop_mcp_call(DesktopMcpCallRequest {
+                operation_id,
+                tool: &tool,
+                arguments,
+                client_name: client_name.as_deref(),
+                no_egress,
+                peer_pid: channel.peer_pid(),
+                agent_session_token: &agent_session_token,
+            })?;
+        set(&mut accepted, "build", self.inner.build.clone());
+        Ok(ok(accepted))
+    }
+}
+
+fn optional_agent_scope_text(
+    request: &Value,
+    key: &str,
+    agent_scope: bool,
+) -> Result<Option<String>> {
+    match get(request, key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Str(text))
+            if agent_scope
+                && text.code_points().next().is_some()
+                && text.code_points().count() <= 256 =>
+        {
+            Ok(Some(text_of(text)?))
+        }
+        Some(_) => Err(protocol("invalid broker agent session request")),
+    }
+}
+
+fn optional_preference_env(request: &Value, agent_scope: bool) -> Result<Vec<(String, String)>> {
+    let entries = match get(request, "preference_env") {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Dict(pairs)) if agent_scope && pairs.len() <= 8 => pairs,
+        Some(_) => return Err(protocol("invalid broker preference environment override")),
+    };
+    let mut parsed = Vec::with_capacity(entries.len());
+    for (key, value) in entries {
+        let (Key::Str(key), Value::Str(value)) = (key, value) else {
+            return Err(protocol("invalid broker preference environment override"));
+        };
+        parsed.push((text_of(key)?, text_of(value)?));
+    }
+    validate_preference_env(&parsed)?;
+    Ok(parsed)
 }
 
 fn protocol(message: &str) -> Error {

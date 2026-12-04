@@ -41,7 +41,7 @@ case "$release" in
 esac
 # RPM uses `~` for a version that sorts before the corresponding stable
 # version. Map SemVer's prerelease separator accordingly (1.2.3-rc.1 becomes
-# 1.2.3~rc.1) while keeping the Debian/package build version unchanged.
+# 1.2.3~rc.1), as the Debian package already does.
 rpm_version="${version//-/\~}"
 for command in basename cmp dirname dpkg-deb install ln mktemp rpmbuild tar; do
   command -v "$command" >/dev/null 2>&1 || die "$command is required"
@@ -51,7 +51,7 @@ package_name="$(dpkg-deb -f "$deb" Package)"
 deb_version="$(dpkg-deb -f "$deb" Version)"
 deb_architecture="$(dpkg-deb -f "$deb" Architecture)"
 [ "$package_name" = "kassiber" ] || die "Expected package kassiber, got: $package_name"
-[ "$deb_version" = "$version" ] || die "Debian package version $deb_version does not match $version"
+[ "$deb_version" = "${version//-/\~}" ] || die "Debian package version $deb_version does not match $version"
 case "$deb_architecture" in
   amd64) expected_architecture="x86_64" ;;
   arm64) expected_architecture="aarch64" ;;

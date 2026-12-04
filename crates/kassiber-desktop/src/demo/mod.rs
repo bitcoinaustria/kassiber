@@ -91,11 +91,6 @@ pub fn persisted_route(app: &App) -> String {
     }
 }
 
-/// The demo's preference environment, for the agent command in Settings → Assistant.
-pub fn agent_env(app: &App) -> Option<&[(String, String)]> {
-    app.demo.active.as_ref().map(|s| s.env.as_slice())
-}
-
 // ---- Creating a copy ---------------------------------------------------------------------
 
 const TIMEOUT: Duration = Duration::from_secs(180);
