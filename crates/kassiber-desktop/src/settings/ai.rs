@@ -16,7 +16,7 @@ use super::controls::{
 };
 use super::model::{self, is_native_locator};
 use super::send;
-use crate::app::{App, Reply};
+use crate::app::{App, Reply, Ticket};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
@@ -48,8 +48,10 @@ pub struct AiUi {
     pub ack_error: Option<String>,
     /// Providers awaiting the off-device confirmation.
     pub pending_confirm: Vec<String>,
-    /// A removed subscription app being written again by **Set up** (`restore`).
-    pub restoring: Option<String>,
+    /// A removed subscription app being written again by **Set up** (`restore`), with the
+    /// ticket of its request in flight (the write, then the list read that follows it): a
+    /// book reset drops this state and with it the answers.
+    pub restoring: Option<(String, Ticket)>,
 }
 
 #[derive(Default)]
@@ -286,6 +288,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             );
         }
         "settings.ai_restore" => {
+            if !restore_answered(app) {
+                return;
+            }
             app.settings.ai.updating = None;
             match &r.error {
                 Some(e) => {
@@ -293,18 +298,24 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     app.settings.ai.update_error = Some(e.clone());
                 }
                 None => {
-                    send(
+                    let ticket = send_held(
                         app,
                         "ai.providers.list",
                         Value::Null,
                         "settings.ai_restored",
                     );
+                    if let Some(r) = app.settings.ai.restoring.as_mut() {
+                        r.1 = ticket;
+                    }
                 }
             }
         }
         // The list now has the written row: its set-up goes on.
         "settings.ai_restored" => {
-            if let Some(n) = app.settings.ai.restoring.take() {
+            if !restore_answered(app) {
+                return;
+            }
+            if let Some((n, _)) = app.settings.ai.restoring.take() {
                 check_many(app, vec![n]);
             }
         }
@@ -1170,8 +1181,25 @@ fn restore(app: &mut App, name: &str) {
     }
     app.settings.ai.updating = Some(name.to_owned());
     app.settings.ai.update_error = None;
-    app.settings.ai.restoring = Some(name.to_owned());
-    send(app, "ai.providers.create", args, "settings.ai_restore");
+    let ticket = send_held(app, "ai.providers.create", args, "settings.ai_restore");
+    app.settings.ai.restoring = Some((name.to_owned(), ticket));
+}
+
+/// [`send`] for the restoration chain: the answer reaches Settings only while `restoring`
+/// still holds the ticket (`App::send_ticket`).
+fn send_held(app: &mut App, kind: &str, args: Value, tag: &'static str) -> Ticket {
+    let ticket = app.send_ticket(kind, args, tag);
+    *app.settings.busy.entry(tag).or_insert(0) += 1;
+    ticket
+}
+
+/// Whether the answer being handled is the restoration's request in flight.
+fn restore_answered(app: &App) -> bool {
+    app.settings
+        .ai
+        .restoring
+        .as_ref()
+        .is_some_and(|(_, t)| t.answers(app))
 }
 
 fn not_set_up(app: &App, tk: &Tk, rows: &[Value]) -> El {
@@ -2044,7 +2072,38 @@ mod restore_tests {
             .expect("Codex is offered");
         assert_eq!(codex["name"], "codex-3");
         set_up(&mut app, "codex-3");
-        assert_eq!(app.settings.ai.restoring.as_deref(), Some("codex-3"));
+        assert_eq!(
+            app.settings.ai.restoring.as_ref().map(|(n, _)| n.as_str()),
+            Some("codex-3")
+        );
         assert_eq!(app.settings.ai.updating.as_deref(), Some("codex-3"));
+    }
+
+    /// The restoration goes on only from its own requests' answers: another list read's
+    /// answer neither consumes it nor starts its check, the chain's own one does.
+    #[test]
+    fn the_restoration_goes_on_only_from_its_own_answers() {
+        let mut app = with_rows(json!([]));
+        let (stray, _other) =
+            crate::app::tests::inject_ticket(&mut app, "ai.providers.list", "settings.ai_restored");
+        let (own, ticket) =
+            crate::app::tests::inject_ticket(&mut app, "ai.providers.list", "settings.ai_restored");
+        app.settings.ai.restoring = Some(("codex".into(), ticket));
+        crate::app::tests::answer(
+            &mut app,
+            &stray,
+            "ai.providers.list",
+            json!({"providers": []}),
+        );
+        app.pump();
+        assert!(app.settings.ai.restoring.is_some());
+        crate::app::tests::answer(
+            &mut app,
+            &own,
+            "ai.providers.list",
+            json!({"providers": []}),
+        );
+        app.pump();
+        assert!(app.settings.ai.restoring.is_none());
     }
 }

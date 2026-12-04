@@ -177,9 +177,12 @@ pub struct Ui {
     pub focus: Option<Focus>,
     /// `assistantModelSelection`: (provider, model).
     pub selection: Option<(String, String)>,
-    /// The subscription app (`picker::data::native_runtime`) the selection last resolved to,
-    /// so the choice can follow the user into another book's row of the same app.
-    pub selection_runtime: Option<&'static str>,
+    /// The provider name a selection was last resolved for and the subscription app
+    /// (`picker::data::native_runtime`) its row ran on, `None` for a server or an API-key
+    /// provider, so the choice can follow the user into another book's row of the same app.
+    /// Only an entry for the selected name counts: a name never resolved falls back to the
+    /// names Kassiber gives the apps, one resolved as a server never does.
+    pub selection_runtime: Option<(String, Option<&'static str>)>,
     /// `AssistantThinkingEffort` id (`auto`, `low` … `ultra`).
     pub effort: String,
     pub fast_mode: bool,

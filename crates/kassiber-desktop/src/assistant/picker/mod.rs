@@ -789,10 +789,10 @@ fn carry_selection(app: &mut App) -> bool {
         .iter()
         .find(|p| p.name == sp)
         .map(|p| (p.enabled, data::native_runtime(&p.base_url)));
-    let runtime = app
-        .assistant
-        .selection_runtime
-        .or_else(|| known_runtime(&sp));
+    let runtime = match &app.assistant.selection_runtime {
+        Some((name, rt)) if *name == sp => *rt,
+        _ => known_runtime(&sp),
+    };
     let target = runtime.and_then(|rt| {
         all.iter()
             .find(|p| {
@@ -804,7 +804,7 @@ fn carry_selection(app: &mut App) -> bool {
     });
     match here {
         Some((true, rt)) => {
-            app.assistant.selection_runtime = rt;
+            app.assistant.selection_runtime = Some((sp, rt));
             false
         }
         Some((false, _)) => {
@@ -812,8 +812,8 @@ fn carry_selection(app: &mut App) -> bool {
             true
         }
         None => {
-            if target.is_some() {
-                app.assistant.selection_runtime = runtime;
+            if let Some(name) = &target {
+                app.assistant.selection_runtime = Some((name.clone(), runtime));
             }
             app.assistant.selection = target.map(|name| (name, sm));
             true
@@ -1092,6 +1092,13 @@ mod carry_tests {
         a
     }
 
+    /// The app the current selection's entry resolved to (none unless it names the selection).
+    fn runtime(a: &App) -> Option<&'static str> {
+        let (name, rt) = a.assistant.selection_runtime.as_ref()?;
+        let (sp, _) = a.assistant.selection.as_ref()?;
+        if name == sp { *rt } else { None }
+    }
+
     fn sel(a: &App) -> Option<(&str, &str)> {
         a.assistant
             .selection
@@ -1111,7 +1118,7 @@ mod carry_tests {
         );
         assert!(carry_selection(&mut a));
         assert_eq!(sel(&a), Some(("codex", "gpt-6.2-sol")));
-        assert_eq!(a.assistant.selection_runtime, Some("codex"));
+        assert_eq!(runtime(&a), Some("codex"));
     }
 
     /// The off-device notice is each book's: an unacknowledged row does not take the choice,
@@ -1175,9 +1182,9 @@ mod carry_tests {
             ("work-codex", "gpt-6.2-sol"),
         );
         assert!(!carry_selection(&mut a));
-        assert_eq!(a.assistant.selection_runtime, Some("codex"));
+        assert_eq!(runtime(&a), Some("codex"));
         a.reset_book_state();
-        assert_eq!(a.assistant.selection_runtime, Some("codex"));
+        assert_eq!(runtime(&a), Some("codex"));
         a.assistant.providers = Load::Ready(vec![provider(
             "codex",
             "codex-cli://default",
@@ -1185,6 +1192,48 @@ mod carry_tests {
             true,
             true,
         )]);
+        assert!(carry_selection(&mut a));
+        assert_eq!(sel(&a), Some(("codex", "gpt-6.2-sol")));
+    }
+
+    /// A server that happens to carry a subscription app's name (`codex-cli` pointed at an
+    /// HTTP endpoint) was resolved as a server: in a book without it, its model does not move
+    /// to that book's Codex.
+    #[test]
+    fn a_server_named_like_an_app_stays_a_server() {
+        let mut a = app(
+            vec![provider(
+                "codex-cli",
+                "https://llm.example.net/v1",
+                "remote",
+                true,
+                true,
+            )],
+            ("codex-cli", "server-model"),
+        );
+        assert!(!carry_selection(&mut a));
+        a.reset_book_state();
+        a.assistant.providers = Load::Ready(vec![provider(
+            "codex",
+            "codex-cli://default",
+            "remote",
+            true,
+            true,
+        )]);
+        assert!(carry_selection(&mut a));
+        assert_eq!(sel(&a), None);
+        // Never resolved here, the same name still stands for the app.
+        let mut a = app(
+            vec![provider(
+                "codex",
+                "codex-cli://default",
+                "remote",
+                true,
+                true,
+            )],
+            ("codex-cli", "gpt-6.2-sol"),
+        );
+        a.assistant.selection_runtime = Some(("ollama".into(), None));
         assert!(carry_selection(&mut a));
         assert_eq!(sel(&a), Some(("codex", "gpt-6.2-sol")));
     }
