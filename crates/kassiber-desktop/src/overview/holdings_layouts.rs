@@ -15,6 +15,7 @@ use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::model::Rail;
 use crate::theme::Tk;
+use crate::ui::oneline::{Cut, revealed};
 use crate::ui::{hairline, ic, sensitive};
 
 fn row_key(c: &Ctx, item: &Item) -> String {
@@ -97,19 +98,17 @@ fn source_name(c: &Ctx, item: &Item, show_sync: bool) -> El {
     } else {
         item.name.clone()
     };
-    let mut n = text(name)
+    // Wallet names often differ only at the end ("Cold Storage 2024"): keep both ends. The
+    // "Other sources" label is prose and cuts at the end.
+    let cut = if item.other { Cut::End } else { Cut::Middle };
+    let n = revealed(name, cut)
         .font(tk.txs(400.0))
         .color(if item.other || item.empty {
             tk.muted_fg
         } else {
             tk.fg
         })
-        // Wallet names often differ only at the end ("Cold Storage 2024"): keep both ends.
-        .truncate_middle()
         .min_w(0.0);
-    if !item.other {
-        n = n.help(item.name.clone());
-    }
     let mut r = row().min_w(0.0).gap(tk.r(0.375)).center_y().child(n);
     if let Some(state) = item.sync_state {
         let label = t(&format!("overview:holdings.syncState.{state}"));
