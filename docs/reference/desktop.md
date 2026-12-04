@@ -785,7 +785,10 @@ address, kind and counts; "Show N empty addresses" adds the rest. A row opens to
 button for the outpoint (what a wallet's coin control selects), its full
 address, and its public key folded away. A folded "What this is about" explains
 Q-day, when each script type shows its key, and that the check is local. Amounts blur while amounts are
-hidden, and the squares' labels then omit them. The read is local and read-only like Privacy Mirror's (refetched on
+hidden; addresses blur too (named "Hidden address"), the squares' labels then
+omit both, and with shares hidden the bar is left out. A kind holding an
+output of unknown amount shows "Amount unknown" and no bar. The read goes out
+with `App::send_ticket`, so a newer read or a book change drops an older answer. The read is local and read-only like Privacy Mirror's (refetched on
 mount and each book refresh cycle, retried before an error shows); nothing of
 it reaches the assistant, which sees the page as Privacy Mirror's privacy
 context.

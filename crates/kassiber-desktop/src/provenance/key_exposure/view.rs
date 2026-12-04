@@ -154,6 +154,7 @@ fn headline(p: &Value) -> String {
         ),
         "clean" if complete => t("keyExposure:headline.clean"),
         "clean" => t("keyExposure:headline.cleanPartial"),
+        _ if !complete => t("keyExposure:headline.noneAssessable"),
         _ => t("keyExposure:headline.no_addresses"),
     }
 }
@@ -162,19 +163,16 @@ fn headline(p: &Value) -> String {
 /// incomplete) and other chains (muted).
 fn signals(tk: &Tk, p: &Value) -> Vec<El> {
     let coverage = p.get("coverage").cloned().unwrap_or(Value::Null);
-    let state = p
-        .get("summary")
-        .and_then(|x| s(x, "state"))
-        .unwrap_or("no_addresses");
     let complete = coverage
         .get("complete")
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let mut out = Vec::new();
-    if !complete && state != "no_addresses" {
-        let unchecked = n(&coverage, "transactions_without_graph")
-            + n(&coverage, "transactions_without_ownership")
-            + n(&coverage, "transactions_unreadable");
+    let unchecked = n(&coverage, "transactions_without_graph")
+        + n(&coverage, "transactions_without_ownership")
+        + n(&coverage, "transactions_unreadable")
+        + n(&coverage, "inventory_unreadable");
+    if !complete && unchecked > 0 {
         out.push(
             crate::ui::tag(
                 tk,
@@ -397,10 +395,14 @@ fn payload_view(app: &App, tk: &Tk, p: &Value) -> El {
                 .w_full()
                 .padding(tk.card_pad())
                 .child(
-                    text(t("keyExposure:headlineBody.no_addresses"))
-                        .font(tk.tsm(400.0))
-                        .color(tk.muted_fg)
-                        .wrap(),
+                    text(t(if p["coverage"]["complete"] == false {
+                        "keyExposure:headlineBody.noneAssessable"
+                    } else {
+                        "keyExposure:headlineBody.no_addresses"
+                    }))
+                    .font(tk.tsm(400.0))
+                    .color(tk.muted_fg)
+                    .wrap(),
                 ),
         );
     }
@@ -425,7 +427,10 @@ fn address_list(app: &App, tk: &Tk, p: &Value) -> El {
                 .center_y()
                 .role("heading")
                 .level(2)
-                .label(format!("{} {}", t("keyExposure:list.title"), rows.len()))
+                .label(tr(
+                    "keyExposure:list.titleCount",
+                    &[("count", &num(rows.len() as u64))],
+                ))
                 .child(ic(&I::LIST, tk.r(0.875), tk.muted_fg).a11y_hidden())
                 .child(
                     text(t("keyExposure:list.title"))
@@ -626,7 +631,20 @@ fn address_row(app: &App, tk: &Tk, a: &Value, i: usize) -> El {
         .gap(tk.r(0.75))
         .center_y()
         .role("button")
-        .label(format!("{shown} — {status_label}"))
+        .label(tr(
+            "keyExposure:row.label",
+            &[
+                (
+                    "address",
+                    &if hide {
+                        t("common:privacy.hiddenAddress")
+                    } else {
+                        shown.clone()
+                    },
+                ),
+                ("kind", &status_label),
+            ],
+        ))
         .expanded(open)
         .focusable(true)
         .hover(tk.muted.alpha(0.35))
@@ -638,15 +656,13 @@ fn address_row(app: &App, tk: &Tk, a: &Value, i: usize) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(tk.r(0.125))
-                .child(
-                    text(middle(&shown, 18, 12))
-                        .font(tk.tsm(500.0).mono())
-                        .color(tk.fg)
-                        .single_line()
-                        .truncate()
-                        .min_w(0.0)
-                        .help(shown.clone()),
-                )
+                .child(address_text(
+                    middle(&shown, 18, 12),
+                    tk.tsm(500.0).mono(),
+                    tk.fg,
+                    hide,
+                    Some(shown.clone()),
+                ))
                 .child(
                     text(status_label.clone())
                         .font(small)
@@ -693,7 +709,11 @@ fn address_row(app: &App, tk: &Tk, a: &Value, i: usize) -> El {
             app,
             tk,
             format!("ke-copy-{i}"),
-            t("keyExposure:row.copyAddress"),
+            t(if s(a, "address").is_some() {
+                "keyExposure:row.copyAddress"
+            } else {
+                "keyExposure:row.copyScript"
+            }),
             shown.clone(),
         ));
     let mut c = col().key(format!("ke-item-{i}")).w_full().role("listitem");
@@ -717,6 +737,34 @@ fn fact(tk: &Tk, label: String, value: El) -> El {
         .gap(tk.r(0.125))
         .child(text(label).font(tk.txs(500.0)).color(tk.muted_fg))
         .child(value)
+}
+
+/// An address as text: blurred and named "Hidden address" while amounts and addresses are
+/// hidden (Settings → Privacy), else with the whole address on hover when `full` is given.
+fn address_text(
+    shown: String,
+    style: rune::TextStyle,
+    ink: Color,
+    hide: bool,
+    full: Option<String>,
+) -> El {
+    if hide {
+        return sensitive(shown, style, ink, true)
+            .label(t("common:privacy.hiddenAddress"))
+            .single_line()
+            .truncate()
+            .min_w(0.0);
+    }
+    let el = text(shown)
+        .font(style)
+        .color(ink)
+        .single_line()
+        .truncate()
+        .min_w(0.0);
+    match full {
+        Some(f) => el.help(f),
+        None => el,
+    }
 }
 
 fn mono_wrap(tk: &Tk, s: &str) -> El {
@@ -843,7 +891,12 @@ fn details(app: &App, tk: &Tk, a: &Value, i: usize) -> El {
     ));
     match s(a, "address") {
         Some(addr) => {
-            body = body.child(fact(tk, t("keyExposure:row.address"), mono_wrap(tk, addr)));
+            let value = if hide {
+                address_text(addr.to_owned(), tk.tsm(400.0).mono(), tk.fg, true, None)
+            } else {
+                mono_wrap(tk, addr)
+            };
+            body = body.child(fact(tk, t("keyExposure:row.address"), value));
         }
         None => {
             body = body.child(fact(
@@ -860,10 +913,13 @@ fn details(app: &App, tk: &Tk, a: &Value, i: usize) -> El {
 fn public_key(app: &App, tk: &Tk, a: &Value, i: usize) -> El {
     let fold = format!("key-{}", row_id(a));
     let open = is_open(app, &fold);
-    let mut label = t("keyExposure:row.publicKey");
-    if let Some(enc) = s(a, "public_key_encoding") {
-        label = format!("{label} · {}", t(&format!("keyExposure:encoding.{enc}")));
-    }
+    let label = match s(a, "public_key_encoding") {
+        Some(enc) => tr(
+            "keyExposure:row.publicKeyEncoding",
+            &[("encoding", &t(&format!("keyExposure:encoding.{enc}")))],
+        ),
+        None => t("keyExposure:row.publicKey"),
+    };
     let k = fold.clone();
     let head = row()
         .key(format!("ke-key-toggle-{i}"))
@@ -906,6 +962,13 @@ fn public_key(app: &App, tk: &Tk, a: &Value, i: usize) -> El {
                 t("keyExposure:row.copyKey"),
                 key.to_owned(),
             )),
+        // A Taproot key is in its output; with Taproot counting off it is only not counted.
+        None if s(a, "script_type") == Some("p2tr") => {
+            text(t("keyExposure:row.noKey.taprootUncounted"))
+                .font(tk.txs(400.0))
+                .color(tk.muted_fg)
+                .wrap()
+        }
         None => text(t(&format!(
             "keyExposure:row.noKey.{}",
             s(a, "exposure").unwrap_or("hidden")

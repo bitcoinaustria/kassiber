@@ -80,7 +80,7 @@ fn bar(tk: &Tk, parts: &[(Risk, i128, u64)]) -> El {
 
 /// The bar's legend: per funded kind its total, address count and what to do about it. Each
 /// entry with addresses narrows the list to its kind (a second press clears the filter).
-fn legend(app: &App, tk: &Tk, parts: &[(Risk, i128, u64)], hide: bool) -> El {
+fn legend(app: &App, tk: &Tk, parts: &[(Risk, Option<i128>, u64)], hide: bool) -> El {
     let filter = app.provenance.key_exposure.filter;
     row()
         .key("ke-map-legend")
@@ -90,7 +90,8 @@ fn legend(app: &App, tk: &Tk, parts: &[(Risk, i128, u64)], hide: bool) -> El {
         .role("group")
         .label(t("keyExposure:map.barLabel"))
         .children(parts.iter().map(|&(r, m, count)| {
-            let amount = crate::custody::model::msat_btc(m);
+            // A kind holding an output of unknown amount has no total (`null`), never ₿0.
+            let amount = m.map(crate::custody::model::msat_btc);
             let label = risk_label(r);
             let muted = count == 0;
             let on = filter == Some(r);
@@ -141,20 +142,29 @@ fn legend(app: &App, tk: &Tk, parts: &[(Risk, i128, u64)], hide: bool) -> El {
                                 .min_w(0.0),
                         ),
                 )
-                .child(
-                    sensitive(
+                .child(match amount {
+                    Some(amount) => sensitive(
                         amount,
                         crate::overview::grid::frame::figure(tk, 1.375),
                         if muted { tk.muted_fg } else { tk.fg },
                         hide,
                     )
                     .single_line(),
-                )
+                    None => text(t("keyExposure:amountUnknown"))
+                        .font(crate::overview::grid::frame::figure(tk, 1.375))
+                        .color(tk.muted_fg)
+                        .single_line(),
+                })
                 .child(
-                    text(format!(
-                        "{} · {}",
-                        tc("keyExposure:map.addresses", count as usize, &[]),
-                        t(&format!("keyExposure:map.hint.{}", r.code()))
+                    text(tr(
+                        "keyExposure:map.entryNote",
+                        &[
+                            (
+                                "addresses",
+                                &tc("keyExposure:map.addresses", count as usize, &[]),
+                            ),
+                            ("hint", &t(&format!("keyExposure:map.hint.{}", r.code()))),
+                        ],
                     ))
                     .font(tk.txs(400.0))
                     .color(tk.muted_fg)
@@ -225,6 +235,7 @@ fn cell(app: &App, tk: &Tk, a: &Value, hide: bool) -> El {
                 ("amount", &amount),
             ],
         ),
+        _ if hide => risk_label(r),
         _ => tr(
             "keyExposure:map.cellNoAmount",
             &[("address", &shown), ("risk", &risk_label(r))],
@@ -385,17 +396,18 @@ pub fn coins_card(app: &App, tk: &Tk, p: &Value) -> El {
     let hide = app.prefs.hide_sensitive();
     let summary = p.get("summary").cloned().unwrap_or(Value::Null);
     let n = |k: &str| summary.get(k).and_then(Value::as_u64).unwrap_or(0);
-    let parts: Vec<(Risk, i128, u64)> = Risk::FUNDED
+    let parts: Vec<(Risk, Option<i128>, u64)> = Risk::FUNDED
         .iter()
         .map(|&(r, field)| {
             (
                 r,
-                msat(&summary, &format!("{field}_msat")).unwrap_or(0),
+                msat(&summary, &format!("{field}_msat")),
                 n(&format!("{field}_count")),
             )
         })
         .collect();
-    let funded = parts.iter().any(|p| p.1 > 0);
+    // Funded by count: an address holding an output of unknown amount is funded too.
+    let funded = parts.iter().any(|p| p.2 > 0);
     let title = t("keyExposure:map.barLabel");
     let mut card = crate::ui::surface(tk)
         .key("ke-summary")
@@ -406,8 +418,17 @@ pub fn coins_card(app: &App, tk: &Tk, p: &Value) -> El {
         .label(title.clone())
         .child(caption(tk, &I::KEY_ROUND, &title, None));
     card = if funded {
-        card.child(legend(app, tk, &parts, hide))
-            .child(bar(tk, &parts))
+        let card = card.child(legend(app, tk, &parts, hide));
+        // The bar shows shares: none while shares are hidden, and only over known totals.
+        if app.prefs.hide_shares() || parts.iter().any(|p| p.2 > 0 && p.1.is_none()) {
+            card
+        } else {
+            let known: Vec<(Risk, i128, u64)> = parts
+                .iter()
+                .map(|&(r, m, c)| (r, m.unwrap_or(0), c))
+                .collect();
+            card.child(bar(tk, &known))
+        }
     } else {
         card.child(
             text(t("keyExposure:map.noFunds"))

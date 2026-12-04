@@ -170,7 +170,7 @@
     },
     "keyExposure": {
       "label": "Key Exposure durchsuchen",
-      "placeholder": "Adressen, Wiederverwendung, Public Keys suchen…"
+      "placeholder": "Seiten, Aktionen, Transaktionen suchen…"
     },
     "exitTax": {
       "label": "Wegzugsbesteuerung durchsuchen",

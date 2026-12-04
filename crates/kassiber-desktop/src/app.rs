@@ -1427,7 +1427,10 @@ impl App {
         // material waiting for the clipboard.
         crate::custody::unlink::common::forget_running();
         crate::wallets::detail::forget_pending_copy();
+        // The Key exposure Taproot choice is the user's for the session, not the book's.
+        let taproot_hidden = self.provenance.key_exposure.taproot_hidden;
         self.provenance = Default::default();
+        self.provenance.key_exposure.taproot_hidden = taproot_hidden;
         let diag = std::mem::take(&mut self.reports.diag);
         self.reports = Default::default();
         self.reports.diag = diag;
@@ -2187,6 +2190,10 @@ pub(crate) mod tests {
 
     pub(crate) fn answer(app: &mut App, id: &str, kind: &str, data: Value) {
         app.local.push_back((0, Incoming::Record { request_id: id.to_owned(), envelope: json!({"kind": kind, "schema_version": 1, "request_id": id, "data": data}) }));
+    }
+
+    pub(crate) fn refuse_with(app: &mut App, id: &str, code: &str) {
+        refuse(app, id, code)
     }
 
     fn refuse(app: &mut App, id: &str, code: &str) {

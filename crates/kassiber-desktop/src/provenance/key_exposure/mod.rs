@@ -6,13 +6,14 @@
 //!
 //! The read follows Privacy Mirror's (`super::mirror`): it carries the book's `expected_scope`,
 //! reads again on every mount and book refresh cycle, retries a failed read before it shows an
-//! error, and drops answers for another book or an older read.
+//! error, and takes an answer only for the read it holds the ticket of ([`App::send_ticket`]):
+//! a newer read, a book change or a reset drops the ticket and with it the older answer.
 
 mod map;
 pub mod scenes;
 mod view;
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 
 use rune::{KeyEvent, Tx};
 use serde_json::{Value, json};
@@ -37,10 +38,9 @@ pub struct State {
     pub loading: bool,
     /// The read failed after its retries.
     pub error: Option<String>,
-    /// Bumped on every mount, book change and refetch: answers of older reads are dropped.
-    pub epoch: u64,
-    /// The epoch of each report read in flight, oldest first (the daemon answers in order).
-    pub inflight: VecDeque<u64>,
+    /// The claim on the answer of the current read; a newer read or a book change replaces or
+    /// drops it, and the older answer reaches nobody.
+    pub ticket: Option<crate::app::Ticket>,
     /// Failed attempts of the current read, and when the next retry goes out (`app.clock`).
     pub failures: u32,
     pub retry_at: Option<f64>,
@@ -147,9 +147,14 @@ pub fn select(app: &mut App, id: &str) {
     let mut at = filtered(p, filter, show_empty)
         .iter()
         .position(|a| row_id(a) == id);
-    if at.is_none() {
-        (filter, show_empty) = (None, true);
-        at = filtered(p, None, true).iter().position(|a| row_id(a) == id);
+    // Out of view: drop the filter first, and show empty rows only when the address is one.
+    for empty in [show_empty, true] {
+        if at.is_none() {
+            (filter, show_empty) = (None, empty);
+            at = filtered(p, None, empty)
+                .iter()
+                .position(|a| row_id(a) == id);
+        }
     }
     let Some(at) = at else {
         return;
@@ -164,13 +169,10 @@ pub fn select(app: &mut App, id: &str) {
 }
 
 impl State {
-    /// Nothing of the old book stays; its reads still in flight are dropped when they answer.
-    /// The Taproot choice is the user's, not the book's.
-    fn reset_for_another_book(&mut self) {
-        let (epoch, inflight) = (self.epoch + 1, std::mem::take(&mut self.inflight));
+    /// Nothing of the old book stays (its read's ticket goes with it, so the answer is
+    /// dropped). The Taproot choice is the user's, not the book's.
+    pub fn reset_for_another_book(&mut self) {
         *self = State {
-            epoch,
-            inflight,
             taproot_hidden: self.taproot_hidden,
             ..State::default()
         };
@@ -196,7 +198,6 @@ fn load(app: &mut App) {
     {
         let s = st(app);
         s.started = Some(clock);
-        s.epoch += 1;
         s.failures = 0;
         s.retry_at = None;
     }
@@ -204,21 +205,18 @@ fn load(app: &mut App) {
 }
 
 fn send_read(app: &mut App, scope: Value) {
-    let s = &app.provenance.key_exposure;
-    let epoch = s.epoch;
-    let args = json!({"expected_scope": scope, "taproot_hidden": s.taproot_hidden});
-    if app
-        .send(
-            "ui.reports.key_exposure",
-            args,
-            "provenance.key_exposure.report",
-        )
-        .is_some()
-    {
-        let s = st(app);
-        s.inflight.push_back(epoch);
-        s.loading = true;
-    }
+    let args = json!({
+        "expected_scope": scope,
+        "taproot_hidden": app.provenance.key_exposure.taproot_hidden,
+    });
+    let ticket = app.send_ticket(
+        "ui.reports.key_exposure",
+        args,
+        "provenance.key_exposure.report",
+    );
+    let s = st(app);
+    s.ticket = Some(ticket);
+    s.loading = true;
 }
 
 /// The refresh button and the error state's retry: disabled while a read is fetching.
@@ -394,14 +392,18 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     if tag != "provenance.key_exposure.report" {
         return;
     }
-    let clock = app.clock;
-    let s = st(app);
-    let Some(epoch) = s.inflight.pop_front() else {
-        return;
-    };
-    if epoch != s.epoch {
+    let current = app
+        .provenance
+        .key_exposure
+        .ticket
+        .as_ref()
+        .is_some_and(|t| t.answers(app));
+    if !current {
         return;
     }
+    let clock = app.clock;
+    let s = st(app);
+    s.ticket = None;
     match &r.error {
         Some(e) => {
             s.failures += 1;
@@ -411,6 +413,10 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     s.loading = false;
                     s.failures = 0;
                     s.error = Some(e.clone());
+                    // The switch shows the counting of the report still on screen.
+                    if let Some(p) = &s.payload {
+                        s.taproot_hidden = p["options"]["taproot_exposed"] == false;
+                    }
                 }
             }
         }
@@ -450,14 +456,24 @@ pub fn prime(app: &mut App) {
 mod tests {
     use super::*;
 
-    fn reply(data: Value, error: Option<&str>) -> Reply {
-        Reply {
-            kind: "ui.reports.key_exposure".into(),
-            data,
-            error: error.map(str::to_owned),
-            error_detail: Value::Null,
-            elapsed: Default::default(),
-        }
+    /// A failure while the page is mounted retries before it shows.
+    #[test]
+    fn a_failure_retries_before_it_shows() {
+        let mut app = crate::app::tests::quiet_app();
+        app.route = crate::app::Route(ROUTE.into());
+        let (id, ticket) = crate::app::tests::inject_ticket(
+            &mut app,
+            "ui.reports.key_exposure",
+            "provenance.key_exposure.report",
+        );
+        let s = st(&mut app);
+        s.mounted_for = Some("b".into());
+        s.ticket = Some(ticket);
+        s.loading = true;
+        crate::app::tests::refuse_with(&mut app, &id, "database_busy");
+        app.pump();
+        let s = &app.provenance.key_exposure;
+        assert!(s.error.is_none() && s.retry_at.is_some() && s.loading);
     }
 
     /// The list shows funded addresses unless asked for the empty ones; a filter narrows to one
@@ -509,16 +525,40 @@ mod tests {
         let mut app = crate::app::tests::quiet_app();
         let s = st(&mut app);
         s.filter = Some(Risk::ByType);
-        let epoch = s.epoch;
         toggle_taproot(&mut app);
         let s = &app.provenance.key_exposure;
         assert!(s.taproot_hidden);
         assert_eq!(s.filter, None);
-        assert_eq!(s.epoch, epoch + 1);
+        assert!(s.ticket.is_some() && s.loading);
         let s = st(&mut app);
         s.filter = Some(Risk::Safe);
         s.reset_for_another_book();
-        assert!(s.taproot_hidden && s.filter.is_none());
+        assert!(s.taproot_hidden && s.filter.is_none() && s.ticket.is_none());
+        // The app's own book switch keeps it too.
+        app.begin_book_session();
+        assert!(app.provenance.key_exposure.taproot_hidden);
+    }
+
+    /// A failed re-read leaves the switch on the counting of the report still shown.
+    #[test]
+    fn a_failed_taproot_read_puts_the_switch_back() {
+        let mut app = crate::app::tests::quiet_app();
+        app.route = crate::app::Route(ROUTE.into());
+        let (id, ticket) = crate::app::tests::inject_ticket(
+            &mut app,
+            "ui.reports.key_exposure",
+            "provenance.key_exposure.report",
+        );
+        let s = st(&mut app);
+        s.payload = Some(json!({"options": {"taproot_exposed": true}}));
+        s.taproot_hidden = true;
+        s.ticket = Some(ticket);
+        s.loading = true;
+        crate::app::tests::refuse_with(&mut app, &id, "invalid_args");
+        app.pump();
+        let s = &app.provenance.key_exposure;
+        assert!(s.error.is_some() && !s.loading);
+        assert!(!s.taproot_hidden);
     }
 
     #[test]
@@ -586,6 +626,8 @@ mod tests {
         select(&mut app, "addr-main:0230");
         let s = &app.provenance.key_exposure;
         assert_eq!(s.filter, None);
+        // A funded row needs no empty ones shown.
+        assert!(!s.show_empty);
         assert_eq!(s.shown, 300);
         assert!(s.open.contains("addr-main:0230"));
         assert_eq!(s.selected.as_deref(), Some("addr-main:0230"));
@@ -605,35 +647,38 @@ mod tests {
     }
 
     /// An answer for an older read (a refresh superseded it) or another book never replaces
-    /// what the page shows; a failure retries before it shows.
+    /// what the page shows; only the held ticket's answer counts.
     #[test]
-    fn stale_answers_are_dropped_and_failures_retry() {
+    fn stale_answers_are_dropped() {
         let mut app = crate::app::tests::quiet_app();
         app.route = crate::app::Route(ROUTE.into());
+        let kind = "ui.reports.key_exposure";
+        let tag = "provenance.key_exposure.report";
+        let (old, _superseded) = crate::app::tests::inject_ticket(&mut app, kind, tag);
+        let (new, ticket) = crate::app::tests::inject_ticket(&mut app, kind, tag);
         let s = st(&mut app);
         s.mounted_for = Some("b".into());
-        s.epoch = 2;
-        s.inflight = VecDeque::from([1, 2]);
+        s.ticket = Some(ticket);
         s.loading = true;
-        on_reply(
-            &mut app,
-            "provenance.key_exposure.report",
-            &reply(json!({"old": true}), None),
-        );
+        crate::app::tests::answer(&mut app, &old, kind, json!({"old": true}));
+        app.pump();
         assert!(app.provenance.key_exposure.payload.is_none());
-        on_reply(
-            &mut app,
-            "provenance.key_exposure.report",
-            &reply(Value::Null, Some("Database is busy")),
-        );
-        let s = &app.provenance.key_exposure;
-        assert!(s.error.is_none() && s.retry_at.is_some() && s.loading);
-        st(&mut app).inflight.push_back(2);
-        on_reply(
-            &mut app,
-            "provenance.key_exposure.report",
-            &reply(json!({"summary": {}}), None),
-        );
+        // A book change drops the ticket: the newer answer reaches nobody either.
+        let (other, ticket) = crate::app::tests::inject_ticket(&mut app, kind, tag);
+        st(&mut app).ticket = Some(ticket);
+        st(&mut app).reset_for_another_book();
+        crate::app::tests::answer(&mut app, &other, kind, json!({"other_book": true}));
+        app.pump();
+        assert!(app.provenance.key_exposure.payload.is_none());
+        // The superseded read answers too (the daemon answers every request); nobody takes it.
+        crate::app::tests::answer(&mut app, &new, kind, json!({"superseded": true}));
+        app.pump();
+        assert!(app.provenance.key_exposure.payload.is_none());
+        let (current, ticket) = crate::app::tests::inject_ticket(&mut app, kind, tag);
+        st(&mut app).ticket = Some(ticket);
+        st(&mut app).loading = true;
+        crate::app::tests::answer(&mut app, &current, kind, json!({"summary": {}}));
+        app.pump();
         let s = &app.provenance.key_exposure;
         assert!(s.payload.is_some() && !s.loading && s.error.is_none());
     }

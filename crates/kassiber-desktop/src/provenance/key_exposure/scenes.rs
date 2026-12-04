@@ -37,7 +37,9 @@ pub fn with_rows(a: &mut App) {
         .is_none_or(|v| v.is_empty());
     if empty {
         let s = &mut a.provenance.key_exposure;
-        s.payload = Some(sample());
+        let mut sample = sample();
+        sample["options"]["taproot_exposed"] = json!(!s.taproot_hidden);
+        s.payload = Some(sample);
         s.loading = false;
         s.error = None;
     }

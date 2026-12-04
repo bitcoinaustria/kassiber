@@ -170,7 +170,7 @@
     },
     "keyExposure": {
       "label": "Search key exposure",
-      "placeholder": "Search addresses, reuse, public keys…"
+      "placeholder": "Search pages, actions, transactions…"
     },
     "exitTax": {
       "label": "Search exit tax",

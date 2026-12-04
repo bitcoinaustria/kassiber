@@ -19,10 +19,12 @@
     "reused_other": "{{count}} Adressen haben mehr als einmal empfangen",
     "clean": "Keine Adress-Wiederverwendung und keine offengelegten Keys mit Guthaben gefunden",
     "cleanPartial": "In den prüfbaren Transaktionen wurde nichts gefunden",
-    "no_addresses": "Noch keine Adressen zum Prüfen"
+    "no_addresses": "Noch keine Adressen zum Prüfen",
+    "noneAssessable": "Noch keine Adressen prüfbar"
   },
   "headlineBody": {
-    "no_addresses": "Nach dem Sync einer Wallet werden die Adressen, auf die sie empfangen hat, hier geprüft."
+    "no_addresses": "Nach dem Sync einer Wallet werden die Adressen, auf die sie empfangen hat, hier geprüft.",
+    "noneAssessable": "Die gespeicherten Transaktionen haben keinen Transaktionsgraphen und keine Adressliste zum Prüfen; ein Wallet-Sync ergänzt sie."
   },
   "coverage": {
     "incomplete_one": "{{count}} Transaktion konnte nicht geprüft werden; das Ergebnis ist womöglich unvollständig.",
@@ -39,7 +41,8 @@
     "noneFunded": "Keine dieser Adressen hält gerade Guthaben.",
     "showEmpty_one": "{{count}} leere Adresse anzeigen",
     "showEmpty_other": "{{count}} leere Adressen anzeigen",
-    "hideEmpty": "Leere Adressen ausblenden"
+    "hideEmpty": "Leere Adressen ausblenden",
+    "titleCount": "Adressen, {{count}}"
   },
   "row": {
     "counts": "{{received}}× empfangen · {{spent}}× ausgegeben",
@@ -51,12 +54,16 @@
     "copyKey": "Public Key kopieren",
     "noKey": {
       "on_receive": "Im Skript enthalten, nicht aufgeführt",
-      "spent": "Durch eine Ausgabe offengelegt; diese Ausgabeart zeigt keinen einzelnen Key (Multisig oder Skript)",
-      "hidden": "Noch nicht on-chain"
+      "spent": "Durch eine Ausgabe offengelegt; kein einzelner Key zum Anzeigen (keiner gespeichert, oder eine Multisig- bzw. Skript-Ausgabe)",
+      "hidden": "Noch nicht on-chain",
+      "taprootUncounted": "Steht im Output selbst; wird nicht gezählt, solange Taproot-Keys nicht als offengelegt zählen"
     },
     "outputs": "Outputs",
     "outputsHead": "Outputs: {{count}}, davon {{unspent}} unausgegeben",
-    "copyOutpoint": "Outpoint kopieren (txid:vout)"
+    "copyOutpoint": "Outpoint kopieren (txid:vout)",
+    "label": "{{address}} – {{kind}}",
+    "copyScript": "Skript kopieren",
+    "publicKeyEncoding": "Public Key · {{encoding}}"
   },
   "encoding": {
     "compressed": "komprimiert",
@@ -69,7 +76,7 @@
   },
   "why": {
     "title": "Worum es geht",
-    "body": "Der Q-Day ist der Tag, an dem ein Quantencomputer aus einem Public Key den privaten Key berechnen könnte. Heute kann das niemand, niemand weiß, ob oder wann es so weit ist, und noch ist kein Adresstyp quantensicher. Die meisten Adresstypen zeigen bis zur Ausgabe nur einen Hash des Keys; Taproot und Bare Pay-to-Pubkey zeigen den Key ab dem ersten Empfang.",
+    "body": "Der Q-Day ist der Tag, an dem ein Quantencomputer aus einem Public Key den Private Key berechnen könnte. Heute kann das niemand, niemand weiß, ob oder wann es so weit ist, und noch ist kein Adresstyp quantensicher. Die meisten Adresstypen zeigen bis zur Ausgabe nur einen Hash des Keys; Taproot und Bare Pay-to-Pubkey zeigen den Key ab dem ersten Empfang.",
     "tableLabel": "Wann der Public Key on-chain erscheint",
     "when": "Key on-chain",
     "types": "Skripttypen",
@@ -79,7 +86,7 @@
     "local": "Läuft auf diesem Gerät aus der gesyncten Historie; kein Server wird kontaktiert.",
     "checked_one": "{{count}} Transaktion auf diesem Gerät geprüft; kein Server wurde kontaktiert.",
     "checked_other": "{{count}} Transaktionen auf diesem Gerät geprüft; kein Server wurde kontaktiert.",
-    "move": "Zur Vorsorge verschieb Guthaben hinter öffentlichen Keys auf frische Native-SegWit-Adressen (P2WPKH), in Etappen: Viele Adressen zusammenzulegen verknüpft sie on-chain."
+    "move": "Wer vorsorgen will, verschiebt Guthaben hinter öffentlichen Keys auf frische Native-SegWit-Adressen (P2WPKH), in Etappen, wenn überhaupt: Viele Adressen zusammenzulegen verknüpft sie on-chain, und jede Verschiebung kostet Gebühren."
   },
   "map": {
     "barLabel": "Guthaben nach Key-Offenlegung",
@@ -99,7 +106,7 @@
       "emptyClean": "Leer · einmal verwendet"
     },
     "hint": {
-      "revealed": "verschieben, in Etappen",
+      "revealed": "optional: verschieben, in Etappen",
       "byType": "nur ein anderer Adresstyp hilft",
       "reusedHidden": "jede auf einmal leeren",
       "safe": "nichts zu tun"
@@ -112,7 +119,8 @@
     },
     "more_one": "+{{count}} weitere",
     "more_other": "+{{count}} weitere",
-    "fewer": "Weniger anzeigen"
+    "fewer": "Weniger anzeigen",
+    "entryNote": "{{addresses}} · {{hint}}"
   },
   "filter": {
     "show": "Nur anzeigen: {{kind}}",
