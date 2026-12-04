@@ -380,7 +380,7 @@ pub fn change_row(tk: &Tk, ev: &Value, c: &RowCtx) -> El {
                 tk.muted_fg,
                 c.hide,
             )
-            .truncate()
+            .truncate_middle()
             .shrink()
             .min_w(0.0),
         );

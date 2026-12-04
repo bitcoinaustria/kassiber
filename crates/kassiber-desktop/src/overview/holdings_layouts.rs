@@ -104,7 +104,8 @@ fn source_name(c: &Ctx, item: &Item, show_sync: bool) -> El {
         } else {
             tk.fg
         })
-        .truncate()
+        // Wallet names often differ only at the end ("Cold Storage 2024"): keep both ends.
+        .truncate_middle()
         .min_w(0.0);
     if !item.other {
         n = n.help(item.name.clone());

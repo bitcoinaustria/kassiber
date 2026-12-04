@@ -991,7 +991,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
                                 .font(tk.txs(400.0).mono())
                                 .color(if bad { tk.destructive } else { tk.fg })
                                 .single_line()
-                                .truncate()
+                                .truncate_middle()
                                 .min_w(0.0),
                         )
                         .child(

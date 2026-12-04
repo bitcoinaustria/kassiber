@@ -1149,7 +1149,7 @@ fn coverage_notice(app: &App, tk: &Tk) -> Option<El> {
                         .font(tk.tsm(500.0))
                         .color(tk.fg)
                         .single_line()
-                        .truncate()
+                        .truncate_middle()
                         .min_w(0.0)
                         .grow(1.0)
                         .w(0.0)

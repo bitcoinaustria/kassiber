@@ -1025,13 +1025,14 @@ fn entries(app: &App, cx: &mut Cx<App>, tk: &Tk, snap: &Snapshot, fallback_w: f3
         if is_transfer_direction(&e.kind) {
             kind_cell = kind_cell.child(tb::cell_text(side(&e.kind), xs, tk.muted_fg));
         }
+        // Wallet names often differ only at the end ("Cold Storage 2024"): keep both ends.
         let wallet_cell = if hidden {
             sens(wallet, sm, tk.fg, true)
                 .single_line()
-                .truncate()
+                .truncate_middle()
                 .min_w(0.0)
         } else {
-            tb::cell_text(wallet, sm, tk.fg)
+            tb::cell_text(wallet, sm, tk.fg).truncate_middle()
         };
         let cells = vec![
             td(0, date_cell),

@@ -760,9 +760,23 @@ fn refresh_panel(tk: &Tk, s: &State, win: f32) -> El {
             }
         };
         lines = lines.child(
-            boxed(row().w_full().px(tk.r(0.75)).py(tk.r(0.5)))
-                .child(text(book).font(tk.tsm(500.0)).color(tk.fg))
-                .child(text(rest).font(tk.tsm(400.0)).color(tk.muted_fg).truncate()),
+            boxed(row().w_full().min_w(0.0).px(tk.r(0.75)).py(tk.r(0.5)))
+                .child(
+                    text(book)
+                        .font(tk.tsm(500.0))
+                        .color(tk.fg)
+                        .truncate()
+                        .min_w(0.0)
+                        .shrink(),
+                )
+                .child(
+                    text(rest)
+                        .font(tk.tsm(400.0))
+                        .color(tk.muted_fg)
+                        .truncate()
+                        .min_w(0.0)
+                        .shrink(),
+                ),
         );
     }
     let summary = match &s.summary {
@@ -1385,19 +1399,23 @@ fn recent_row(
             col()
                 .grow(1.0)
                 .min_w(0.0)
-                .child(
+                .child(if r.counterparty.is_empty() {
                     sensitive(
-                        if r.counterparty.is_empty() {
-                            r.txid.clone()
-                        } else {
-                            counterparty
-                        },
+                        r.txid.clone(),
                         TextStyle::new(13.0, 500.0).lh(13.0 * 1.25),
                         tk.fg,
                         hide,
                     )
-                    .truncate(),
-                )
+                    .truncate_middle()
+                    .min_w(0.0)
+                } else {
+                    crate::overview::counterparty_el(
+                        tk,
+                        &counterparty,
+                        TextStyle::new(13.0, 500.0).lh(13.0 * 1.25),
+                        hide,
+                    )
+                })
                 .child(meta),
         )
         .child(col().items_end().pl(tk.r(0.5)).child(amount).child(

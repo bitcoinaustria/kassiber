@@ -1403,13 +1403,13 @@ fn quarantine_notice(tk: &Tk, q: &super::Quarantine, draft_fmt: Option<Fmt>) -> 
                             text(tx["wallet"].as_str().unwrap_or("").to_owned())
                                 .font(tk.txs(500.0))
                                 .color(tk.fg)
-                                .truncate(),
+                                .truncate_middle(),
                         )
                         .child(
                             text(short_txid(id))
                                 .font(rune::TextStyle::new(tk.r(0.75), 400.0).mono())
                                 .color(tk.muted_fg)
-                                .truncate(),
+                                .truncate_middle(),
                         ),
                 )
                 .child(
@@ -1506,7 +1506,8 @@ fn export_status(app: &App, tk: &Tk, s: &Status) -> El {
             text(p.clone())
                 .font(rune::TextStyle::new(tk.r(0.75), 400.0).mono().lh(tk.r(1.0)))
                 .color(ink.alpha(ink.a * 0.8))
-                .truncate()
+                // A path's file name is at the end: keep both ends.
+                .truncate_middle()
                 .w_full()
                 .mt(tk.r(0.25))
                 .help(p.clone()),

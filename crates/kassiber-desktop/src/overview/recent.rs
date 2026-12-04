@@ -272,24 +272,52 @@ fn row_el(app: &App, tk: &Tk, s: &Snapshot, r: &RecentRow, i: usize, slot: &Slot
             col()
                 .grow(1.0)
                 .min_w(0.0)
-                .child(
-                    sensitive(
-                        if r.counterparty.is_empty() {
-                            r.txid.clone()
-                        } else {
-                            counterparty.clone()
-                        },
-                        line1,
-                        tk.fg,
-                        hide,
-                    )
-                    .truncate(),
-                )
+                .child(if r.counterparty.is_empty() {
+                    sensitive(r.txid.clone(), line1, tk.fg, hide)
+                        .truncate_middle()
+                        .min_w(0.0)
+                } else {
+                    counterparty_el(tk, &counterparty, line1, hide)
+                })
                 .child(meta),
         )
         .child(col().items_end().pl(tk.r(0.5)).child(amount).child(
             sensitive(secondary, small.features("'tnum' 1"), tk.muted_fg, hide).mt(tk.r(0.125)),
         ))
+}
+
+/// A row's title: a wallet name, or a transfer's "from -> to". Wallet names often differ only
+/// at the end ("Cold Storage 2024"), so each name keeps both ends, and a transfer cuts each side
+/// on its own so the arrow and the destination stay in view.
+pub fn counterparty_el(tk: &Tk, name: &str, style: TextStyle, hide: bool) -> El {
+    let cut = |s: &str| {
+        sensitive(s.to_owned(), style, tk.fg, hide)
+            .truncate_middle()
+            .min_w(0.0)
+    };
+    match name.split_once(" -> ") {
+        Some((from, to)) if !from.is_empty() && !to.is_empty() => {
+            // Flex shrinks both sides by their widths, which also cut a short name beside a
+            // long one; a short side (a typical wallet name) keeps its width instead.
+            const SHORT: usize = 24;
+            let (f, t) = (from.chars().count(), to.chars().count());
+            // A cut text may shrink to nothing, so a kept side holds its measured width.
+            let side = |s: &str, keep: bool| {
+                if keep {
+                    cut(s).min_w(rune::text::measure(s, &[], style, None).0.ceil())
+                } else {
+                    cut(s).shrink()
+                }
+            };
+            row()
+                .min_w(0.0)
+                .gap(tk.r(0.25))
+                .child(side(from, f <= SHORT && t > f))
+                .child(text("->").font(style).color(tk.fg))
+                .child(side(to, t <= SHORT && f >= t))
+        }
+        _ => cut(name),
+    }
 }
 
 /// A row's height: the taller of the 21.6 pt glyph tile and the two text lines, with breathing room.

@@ -714,17 +714,18 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                             .child(if hidden {
                                 sens(r.account.clone(), xs, tk.muted_fg, true)
                                     .single_line()
-                                    .truncate()
+                                    .truncate_middle()
                                     .min_w(0.0)
                             } else {
-                                tb::cell_text(r.account.clone(), xs, tk.muted_fg)
+                                tb::cell_text(r.account.clone(), xs, tk.muted_fg).truncate_middle()
                             }),
                     ),
             );
         let evidence = col()
             .w_full()
             .min_w(0.0)
-            .child(tb::cell_text(r.source.clone(), tk.tsm(400.0), tk.fg))
+            // "wallet · AT bucket": keep the wallet's distinguishing end and the bucket.
+            .child(tb::cell_text(r.source.clone(), tk.tsm(400.0), tk.fg).truncate_middle())
             .child(tb::cell_text(r.evidence.clone(), xs, tk.muted_fg));
         let amount = col()
             .items_end()
