@@ -69,6 +69,10 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         &t("settings:privacy.offlineLabel"),
         known && !pending,
         |a, on| {
+            // A display-only demo has no preference files of its own (`demo::show_as_demo`).
+            if !crate::demo::may_write_preferences(a) {
+                return;
+            }
             a.settings.offline_failed = false;
             send(
                 a,

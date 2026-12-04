@@ -6,7 +6,8 @@
 //! and **Reset demo** ([`switcher_rows`]); a notice says so once, when it opens.
 //!
 //! - Nothing here reaches the network: the CLI writes local files, and the demo book has no
-//!   sync backend (sync and connection checks fail closed with "no backend"). AI and agents
+//!   sync backend: wallet sync fails closed with "no backend", and the title bar's connection
+//!   check never starts (it lists view-only sample rows instead). AI and agents
 //!   keep their usual explicit gates; the demo's providers are its own (they live in its
 //!   database).
 //! - The demo never becomes the remembered book: while it is open the preferences file keeps
@@ -246,6 +247,26 @@ fn identity() -> Identity {
     }
 }
 
+/// What Leave demo goes back to: the book, identity and route open now.
+fn saved_now(app: &App) -> Saved {
+    Saved {
+        root: app.daemon.launch.data_root.clone(),
+        identity: app.onboarding.identity.clone(),
+        route: app.route.0.clone(),
+    }
+}
+
+/// Whether the app may write the machine-wide preference files (offline mode) now. Outside the
+/// demo it may; inside it only through the demo's own files ([`Session::env`]), so a session
+/// without them (a display-only scene or test, [`show_as_demo`]) never changes the launch's.
+pub fn may_write_preferences(app: &App) -> bool {
+    app.demo.active.as_ref().is_none_or(|s| {
+        s.env
+            .iter()
+            .any(|(k, _)| k == "KASSIBER_OFFLINE_PREFERENCE_FILE")
+    })
+}
+
 /// Restarts the daemon on the new copy with the demo's preference files (in the background:
 /// the tag and switcher show "Preparing" until it is ready).
 fn open(app: &mut App, session: Session) {
@@ -255,11 +276,7 @@ fn open(app: &mut App, session: Session) {
     let saved = if reset {
         app.demo.saved.clone()
     } else {
-        Some(Saved {
-            root: app.daemon.launch.data_root.clone(),
-            identity: app.onboarding.identity.clone(),
-            route: app.route.0.clone(),
-        })
+        Some(saved_now(app))
     };
     app.demo.switching = true;
     let (root, env) = (Some(session.data_root.clone()), session.env.clone());
@@ -386,11 +403,7 @@ pub fn leave_then(app: &mut App, then: Then) {
 /// Leave demo goes back to this book, identity and route, as after a real demo.
 pub fn show_as_demo(app: &mut App) {
     let root = app.daemon.launch.data_root.clone().unwrap_or_default();
-    app.demo.saved = Some(Saved {
-        root: app.daemon.launch.data_root.clone(),
-        identity: app.onboarding.identity.clone(),
-        route: app.route.0.clone(),
-    });
+    app.demo.saved = Some(saved_now(app));
     app.demo.active = Some(Session {
         data_root: root.clone(),
         state_root: root,
@@ -736,7 +749,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&marked.state_root);
     }
 
-    #[cfg_attr(not(unix), allow(dead_code))] // used by the unix-only stub-daemon tests
+    /// Offline mode is written outside the demo and through a real demo's own files, never
+    /// while a display-only session (no files of its own) is open.
+    #[test]
+    fn only_a_demo_with_its_own_files_may_write_preferences() {
+        let mut app = crate::app::tests::quiet_app();
+        assert!(may_write_preferences(&app));
+        show_as_demo(&mut app);
+        assert!(!may_write_preferences(&app));
+        let real = copy("own-files");
+        app.demo.active = Some(real.clone());
+        assert!(may_write_preferences(&app));
+        let _ = std::fs::remove_dir_all(&real.state_root);
+    }
+
     /// A demo copy on disk (with its marker) and its preference files.
     fn copy(name: &str) -> Session {
         let root =

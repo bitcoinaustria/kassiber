@@ -336,7 +336,11 @@ fn panel(app: &App, tk: &Tk) -> El {
         !is_offline,
         &t("chrome:network.offlineMode.label"),
     )
+    .disabled(!crate::demo::may_write_preferences(app))
     .on_press(move |s: &mut App| {
+        if !crate::demo::may_write_preferences(s) {
+            return;
+        }
         let now_offline = offline(s);
         s.send(
             "ui.network.offline.set",
@@ -688,14 +692,10 @@ mod demo_tests {
         app.sent.clear();
     }
 
-    fn in_demo(app: &mut App) {
-        crate::demo::show_as_demo(app);
-    }
-
     #[test]
     fn the_demo_lists_sample_rows_in_a_neutral_state() {
         let mut app = quiet_app();
-        in_demo(&mut app);
+        crate::demo::show_as_demo(&mut app);
         let rows = listed(&app);
         let shape: Vec<(&str, &str, &str)> = rows
             .iter()
@@ -742,7 +742,7 @@ mod demo_tests {
         let mut app = quiet_app();
         // Even a backend list left from the book before the demo is never probed.
         with_backend(&mut app);
-        in_demo(&mut app);
+        crate::demo::show_as_demo(&mut app);
         check_connections(&mut app);
         app.pump();
         assert!(app.sent.is_empty(), "{:?}", app.sent);
@@ -780,7 +780,7 @@ mod demo_tests {
         let kinds: Vec<&str> = app.sent.iter().map(|(k, _)| k.as_str()).collect();
         assert_eq!(kinds, ["ui.backends.electrum.test"]);
         // Leaving the demo is the same book again: the sample rows go with it.
-        in_demo(&mut app);
+        crate::demo::show_as_demo(&mut app);
         assert_eq!(listed(&app).len(), 3);
         app.demo.active = None;
         assert_eq!(listed(&app).len(), 1);
