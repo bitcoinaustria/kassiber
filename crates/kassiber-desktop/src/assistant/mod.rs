@@ -1564,6 +1564,18 @@ pub const SCENES: &[crate::app::Scene] = &[
             a.assistant.thread.toggles.insert(k.into(), true);
         }
     }),
+    // A long cash flow in the side panel: period labels thin out, bar values give way to the
+    // tooltip instead of truncating.
+    ("assistant-panel-cash-flow-long", |a| {
+        scene_model(a);
+        scene_panel(a);
+        synthetic::load_long_cash_flow(a);
+    }),
+    ("assistant-thread-cash-flow-long", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_long_cash_flow(a);
+    }),
     ("assistant-thread-visuals", |a| {
         scene_model(a);
         scene_page(a);

@@ -732,6 +732,29 @@ pub fn load_basics(a: &mut App) {
     a.assistant.synthetic = true;
 }
 
+/// A cash flow over nine years of quarters: more bars than a side panel has room to label.
+pub fn load_long_cash_flow(a: &mut App) {
+    let u = Msg::new("u9", Role::User, "Show my cash flow since I started.");
+    let mut m = assistant("a9", "Here is every quarter since your first transaction.");
+    let rows: Vec<Value> = (0..38)
+        .map(|i| {
+            let wave = (i as f64 * 0.9).sin().abs();
+            json!({"period": format!("{}-{:02}-01", 2017 + (i + 2) / 4, ((i + 2) % 4) * 3 + 1), "bucket": "quarter", "in_btc": 0.08 + wave * 1.6 + if i == 6 { 5.0 } else { 0.0 }, "out_btc": 0.05 + (i as f64 * 0.4).cos().abs() * 0.9, "in_fiat": 9_000.0 + wave * 40_000.0, "out_fiat": 5_000.0 + i as f64 * 300.0, "in_count": 4 + i % 9, "out_count": 3 + i % 7, "transfer_count": i % 4, "swap_count": 0, "missing_prices": 0})
+        })
+        .collect();
+    let stats = |btc: f64, fiat: f64, count: u64| json!({"count": count, "btc": btc, "fiat": fiat, "missing_prices": 0, "largest": null});
+    m.tool_calls = vec![visual(
+        "v9",
+        "cash_flow",
+        "quantity",
+        json!({"kind": "fiat", "code": "EUR"}),
+        json!({"period": "all", "bucket": "quarter"}),
+        json!({"rows": rows, "totals": {"incoming": stats(30.9, 459_046.77, 441), "outgoing": stats(17.6, 244_604.19, 779), "transfers": stats(0.0, 0.0, 99), "swaps": stats(0.0, 0.0, 4), "review": 0, "pending": 0}}),
+    )];
+    a.assistant.messages = vec![u, m];
+    a.assistant.synthetic = true;
+}
+
 /// Only the visuals turn: every visual source.
 pub fn load_visuals(a: &mut App) {
     a.assistant.messages = visuals();
