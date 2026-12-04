@@ -220,18 +220,16 @@ fn start(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
     if !ui.importing {
         open = open.on_press_tx(|a: &mut App, tx: &mut rune::Tx| super::begin_import(a, tx));
     }
-    let mut buttons = row()
+    // The bundled demo book (`crate::demo`) sits beside them, so anyone can look around before
+    // setting up books of their own (the lock screen offers it too).
+    let buttons = row()
         .w_full()
         .flex_wrap()
         .gaps(tk.r(0.75), tk.r(0.75))
         .center_y()
         .child(create)
-        .child(open);
-    // The bundled demo book (`crate::demo`): with developer tools on (the lock screen offers it
-    // too).
-    if app.prefs.developer_tools {
-        buttons = buttons.child(demo_button(app, tk, ui.importing));
-    }
+        .child(open)
+        .child(demo_button(app, tk, ui.importing));
     actions = actions.child(buttons);
     // `text-balance`: two lines of even length where the column holds it in two.
     let words = t("onboarding:start.headline");
