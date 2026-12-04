@@ -492,7 +492,11 @@ Binance `transferType` and `network`, Bitstamp types, Coinbase moves) and
 the address columns the platform names (River `Destination`/`Source`,
 Binance `address`, ...) are read as the bound platform's, so a bound
 River row marked Lightning or naming another `Destination` never links.
-Setting or clearing the binding marks the book's journals stale, like any
+A file import into a bound wallet also stores the shared row markers a
+platform wallet's rows get (`_kassiber_time_precision` and the others,
+[imports](imports.md#transfer-markers)), so a date-only row links the same
+way in either; rows imported before the binding take them on a re-import
+of the same file. Setting or clearing the binding marks the book's journals stale, like any
 wallet update, and leaves the wallet's sync state (observers, cached
 outputs, freshness) as it was; the binding is configuration the user sets,
 never inferred from rows. No stored book carries the key before this

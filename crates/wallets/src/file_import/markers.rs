@@ -62,28 +62,6 @@ fn day_only(row: &Json) -> bool {
         .is_some_and(|v| kassiber_pytext::strip(&v).chars().count() <= 10)
 }
 
-/// Wallet kinds whose rows the exchange-transfer links read: custody's
-/// custodial platforms and brokers (`KINDS` in
-/// `crates/custody/src/interpretation/platforms.rs`, pinned by
-/// `tests::platform_kinds_match_custody`). Rows of other wallets get no
-/// markers; the links never read them.
-const PLATFORM_KINDS: [&str; 14] = [
-    "21bitcoin",
-    "binance",
-    "bitcoinde",
-    "bitfinex",
-    "bitpanda",
-    "bitstamp",
-    "bitvavo",
-    "bullbitcoin",
-    "coinbase",
-    "coinfinity",
-    "kraken",
-    "pocketbitcoin",
-    "river",
-    "strike",
-];
-
 /// The row-data key under which an importer hands its markers to
 /// [`apply`]; it is not stored itself.
 pub(super) const ROW_KEY: &str = "_kassiber_markers";
@@ -101,8 +79,12 @@ pub(super) fn hand(data: &mut Json, key: &str, value: &str) {
     data[ROW_KEY][key] = json!(value);
 }
 
-/// The markers of a file import's rows into `wallet`, for a wallet of a
-/// platform kind only. Runs under the import's write lock, so the book's
+/// The markers of a file import's rows into `wallet`, for a wallet whose
+/// rows the exchange-transfer links read as a custodial platform's only: one
+/// of a platform kind, or a generic wallet the owner bound to a platform
+/// (`exchange_platform_binding`), decided by custody's own registry
+/// (`kassiber_custody::interpretation::platforms`). Rows of other wallets get
+/// no markers; the links never read them. Runs under the import's write lock, so the book's
 /// network the addresses are checked against cannot change before the rows
 /// are stored, and after normalization, so the normalized rows stay as the
 /// reference produced them.
@@ -111,9 +93,8 @@ pub(super) fn hand(data: &mut Json, key: &str, value: &str) {
 /// [`ADDRESS`] only when it is an address of the book's network (mainnet in
 /// a book without a network binding), a [`MOVEMENT`] kind only under the
 /// same check of its address, and [`TIME_PRECISION`] `"day"` for a source
-/// date without a clock (it books at midnight UTC of that day; custody reads
-/// the day as a whole once its day-precision rule lands, until then as that
-/// instant). A key the raw object already has is kept, and an [`ADDRESS`]
+/// date without a clock (it books at midnight UTC of that day; custody's
+/// amount-and-time window covers the whole day). A key the raw object already has is kept, and an [`ADDRESS`]
 /// already in the raw object (Bitcoin.de) passes the same network check.
 pub(super) fn apply(
     lock: &kassiber_store::WriteLock<'_>,
@@ -123,12 +104,10 @@ pub(super) fn apply(
     records: &mut [Record],
 ) -> Result<(), AppError> {
     let conn: &Connection = lock;
-    let kind: String = conn
-        .query_row("SELECT kind FROM wallets WHERE id=?", [wallet], |r| {
-            r.get(0)
-        })
-        .map_err(database_error)?;
-    if !PLATFORM_KINDS.contains(&kind.as_str()) {
+    if exchange::wallet_kind_and_platform(conn, wallet)?
+        .1
+        .is_none()
+    {
         return Ok(());
     }
     let network = book_network(lock, profile)?;
@@ -216,15 +195,6 @@ fn book_network(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The marker admission follows custody's platform registry.
-    #[test]
-    fn platform_kinds_match_custody() {
-        assert_eq!(
-            kassiber_custody::interpretation::platforms::KINDS,
-            PLATFORM_KINDS
-        );
-    }
 
     #[test]
     fn lightning_destinations_are_not_addresses() {
