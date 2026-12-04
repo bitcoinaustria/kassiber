@@ -46,6 +46,7 @@ pub fn reason(code: &str) -> Option<&'static str> {
         "configured_balance_source" => "Kassiber already takes this payment method's balance from a wallet set up here. Archive that wallet to set it up differently.",
         "mapped_to_wallet" => "This payment method is mapped to a wallet Kassiber tracks. Skip the mapping first so the wallet is not counted twice.",
         "network_mismatch" => "This store's wallet is on a different network than this book.",
+        "network_ambiguous" => "This store's addresses do not say whether it runs on testnet3, testnet4 or signet, so Kassiber cannot import its balance. Keep the invoices only, or map the store to a wallet Kassiber already tracks.",
         "wallet_recognised" => "Kassiber already tracks the wallet this store pays into.",
         "shared_wallet_already_imported" => "Another store already imports this same wallet.",
         "shared_wallet" => "Another store in this setup pays into the same wallet; it is imported once.",
@@ -568,8 +569,19 @@ fn entry(available: bool, code: Option<&str>) -> Value {
     ])
 }
 
-/// `_action_availability`.
-fn action_availability(method: &Value, caps: &Value) -> Value {
+/// The test networks BTCPay cannot tell apart: it names every `tb1` server
+/// `test`, and testnet3, testnet4 and signet share that prefix.
+const AMBIGUOUS_NETWORKS: [&str; 3] = ["test", "testnet4", "signet"];
+
+/// Whether a Bitcoin route's network rests only on a shared test prefix.
+fn ambiguous_network(chain: &Value, network: &Value) -> bool {
+    !matches!(chain, Value::Str(c) if c.as_str() == Some("liquid"))
+        && AMBIGUOUS_NETWORKS.contains(&text(network).as_str())
+}
+
+/// `_action_availability`. `ambiguous_store`: the store's on-chain network is
+/// only a shared test prefix, which a payment ledger would take as its own.
+fn action_availability(method: &Value, caps: &Value, ambiguous_store: bool) -> Value {
     let onchain =
         field(method, "rail") == &s(RAIL_ONCHAIN) && truthy(field(method, "sync_supported"));
     let bark = field(method, "payment_method_id") == &s(methods::BARK_PAYMENT_METHOD_ID);
@@ -582,6 +594,10 @@ fn action_availability(method: &Value, caps: &Value) -> Value {
         entry(false, Some("wallet_history_permission_missing"))
     } else if bark && field(method, "wallet_history_available") != &Value::Bool(true) {
         entry(false, Some("bark_wallet_history_unavailable"))
+    } else if ambiguous_network(field(method, "chain"), field(method, "network"))
+        || bark && ambiguous_store
+    {
+        entry(false, Some("network_ambiguous"))
     } else if !network_ok {
         entry(false, Some("network_mismatch"))
     } else {
@@ -605,6 +621,8 @@ fn action_availability(method: &Value, caps: &Value) -> Value {
         entry(false, Some("invoices_permission_missing"))
     } else if field(caps, "payouts") == &Value::Bool(false) {
         entry(false, Some("payouts_permission_missing"))
+    } else if ambiguous_store {
+        entry(false, Some("network_ambiguous"))
     } else {
         entry(true, None)
     };
@@ -787,6 +805,8 @@ pub fn plan(
             text(field(m, "payment_method_id")),
         )
     });
+    // A ledger or Bark source takes the server's on-chain network (see the routes).
+    let ambiguous_store = ambiguous_network(&s("bitcoin"), &detected_network(&public));
     let mut planned: Vec<String> = Vec::new();
     for index in order {
         let method = &mut methods_list[index];
@@ -881,7 +901,7 @@ pub fn plan(
         }
         set(method, "shared_with", Value::List(shared_with));
         let bark_method = method_id == methods::BARK_PAYMENT_METHOD_ID;
-        let mut actions = action_availability(method, &caps);
+        let mut actions = action_availability(method, &caps, ambiguous_store);
         lock_configured(&mut actions, &own, &other);
         set(method, "actions", actions);
         let rail = text(field(method, "rail"));
@@ -1141,6 +1161,19 @@ pub fn normalize_routes(raw: &Value, allow_only_skips: bool) -> Result<Vec<Value
                 return Err(validation(format!(
                     "Unsupported BTCPay route network '{network}'"
                 )));
+            }
+            // BTCPay names testnet3, testnet4 and signet alike; a balance
+            // must not be booked on a guessed one.
+            if ["wallet_source", "payment_ledger"].contains(&action.as_str())
+                && AMBIGUOUS_NETWORKS.contains(&network.as_str())
+            {
+                return Err(AppError::new(
+                    "btcpay_network_ambiguous",
+                    format!(
+                        "BTCPay cannot show whether store '{store}' runs on testnet3, testnet4 or signet"
+                    ),
+                )
+                .with_hint("Keep the store's invoices as provenance only, or map it to a wallet Kassiber already tracks on the right network."));
             }
         }
         let key = (
@@ -1932,4 +1965,79 @@ pub fn routes_from_plan(
         ));
     }
     Ok(routes)
+}
+
+#[cfg(test)]
+mod network_tests {
+    use super::*;
+
+    fn route(action: &str, network: &str) -> Value {
+        dict([
+            ("action", s(action)),
+            ("store_id", s("store")),
+            ("payment_method_id", s("BTC-CHAIN")),
+            ("network", s(network)),
+        ])
+    }
+
+    /// BTCPay names every `tb1` server `test`; testnet3, testnet4 and signet
+    /// share that prefix. A route that would book a balance on such a
+    /// network is refused instead of guessing one; mainnet and regtest
+    /// prefixes are unambiguous and Liquid's testnet has its own.
+    #[test]
+    fn balance_routes_refuse_a_test_network_btcpay_cannot_prove() {
+        for network in ["test", "testnet4", "signet"] {
+            for action in ["wallet_source", "payment_ledger"] {
+                let method = if action == "payment_ledger" {
+                    "BTC-LN"
+                } else {
+                    "BTC-CHAIN"
+                };
+                let mut item = route(action, network);
+                set(&mut item, "payment_method_id", s(method));
+                let error = normalize_routes(&Value::List(vec![item]), false).unwrap_err();
+                assert_eq!(error.code, "btcpay_network_ambiguous", "{action} {network}");
+            }
+            // Provenance and a mapping onto a tracked wallet import no balance.
+            normalize_routes(&Value::List(vec![route("provenance_only", network)]), false).unwrap();
+        }
+        for network in ["main", "regtest", "liquidtestnet"] {
+            normalize_routes(&Value::List(vec![route("wallet_source", network)]), false).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_tb1_store_offers_no_balance_import() {
+        let caps = dict([("invoices", Value::Bool(true))]);
+        let method = |network: &str| {
+            dict([
+                ("chain", s("bitcoin")),
+                ("network", s(network)),
+                ("rail", s(RAIL_ONCHAIN)),
+                ("sync_supported", Value::Bool(true)),
+                ("payment_method_id", s("BTC-CHAIN")),
+            ])
+        };
+        let actions = action_availability(&method("test"), &caps, true);
+        assert_eq!(
+            field(field(&actions, "wallet_source"), "reason"),
+            &s("network_ambiguous")
+        );
+        let actions = action_availability(&method("main"), &caps, false);
+        assert_eq!(
+            field(field(&actions, "wallet_source"), "available"),
+            &Value::Bool(true)
+        );
+        let ledger = dict([
+            ("ledger_group", s("lightning")),
+            ("rail", s(RAIL_LIGHTNING)),
+            ("payment_method_id", s("BTC-LN")),
+        ]);
+        let actions = action_availability(&ledger, &caps, true);
+        assert_eq!(
+            field(field(&actions, "payment_ledger"), "reason"),
+            &s("network_ambiguous")
+        );
+        assert!(reason("network_ambiguous").is_some());
+    }
 }
