@@ -142,7 +142,8 @@ pub struct Focus {
     pub kind: Kind,
     pub id: String,
     /// The label's string key and day, translated when drawn so a language switch after
-    /// pinning renames the card too (`Focus::label`).
+    /// pinning renames the card too (`Focus::label`). An empty day is a placeholder time,
+    /// drawn as "Unconfirmed".
     pub label_key: &'static str,
     pub day: String,
     pub context: Value,
@@ -157,7 +158,11 @@ pub struct Focus {
 impl Focus {
     /// The item in plain words, by kind and day, in the current language.
     pub fn label(&self) -> String {
-        crate::i18n::tr(self.label_key, &[("date", &self.day)])
+        let day = match self.day.as_str() {
+            "" => crate::i18n::t("common:state.unconfirmed"),
+            d => d.to_owned(),
+        };
+        crate::i18n::tr(self.label_key, &[("date", &day)])
     }
 }
 
@@ -1046,15 +1051,14 @@ pub fn ask_about_gap(app: &mut App, gap_id: &str, started: Option<&str>) {
     open_panel(app);
 }
 
-/// The chip's day: the first ten characters of a date ("unconfirmed" for a placeholder time),
-/// or a dash.
+/// The chip's day: the first ten characters of a date, empty for a placeholder time (worded
+/// when drawn, `Focus::label`), or a dash.
 fn day(date: Option<&str>) -> String {
-    date.map(|d| match crate::format::is_unknown_time(d) {
-        true => crate::format::tx_date(d, false),
-        false => d.chars().take(10).collect::<String>(),
-    })
-    .filter(|d| !d.is_empty())
-    .unwrap_or_else(|| "—".into())
+    match date {
+        Some(d) if crate::format::is_unknown_time(d) => String::new(),
+        Some(d) if !d.is_empty() => d.chars().take(10).collect(),
+        _ => "—".into(),
+    }
 }
 
 /// A transaction as the item of a turn: its typed context, its date label (the chip's words,

@@ -1706,7 +1706,10 @@ read tool. Every question shares the page it is asked on, shown as a page card
 beside the attached files in the composer; removing it leaves the page (route,
 filters, counts and the chart selection) out of the next question only, so a
 pinned or open item then travels as its typed entity and capability packs
-alone, and with no item the turn carries no `screen_context`. Whatever else a
+alone, and with no item the turn carries no `screen_context`. A page's
+question asked before a model was chosen waits in the composer with the page
+it was asked on, shown as its page card; removing that card sends the draft
+without a page. Whatever else a
 question shares shows as more removable cards in the same row (the folded dock
 shows only these), built from the app's typed state by one function
 (`tray::build` in `crates/kassiber-desktop/src/assistant/tray.rs`) that also

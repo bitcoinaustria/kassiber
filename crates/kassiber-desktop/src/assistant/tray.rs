@@ -61,19 +61,25 @@ pub fn build(app: &App) -> Shared {
     )
 }
 
-/// The page card: the page's title and whether the next question shares it. None
-/// while a page's request waits for a model (it shares its own page).
+/// The page card: the page's title and whether the next question shares it. While a page's
+/// request waits for a model, the page it was asked on (which it shares).
 pub fn page_chip(app: &App) -> Option<(&'static str, bool)> {
-    if app.assistant.parked.is_some() {
-        return None;
+    if let Some(p) = &app.assistant.parked {
+        let route = p.context.as_ref().and_then(|c| c["route"].as_str());
+        return Some((crate::shell::page_title(route.unwrap_or("/overview")), true));
     }
     let page = screen::current(app);
     let route = page["route"].as_str().unwrap_or("/overview");
     Some((crate::shell::page_title(route), !app.assistant.page_off))
 }
 
-/// The page card's remove or restore press: leave the page out of the next question, or share it again.
+/// The page card's remove or restore press: leave the page out of the next question, or share it
+/// again. Removing a waiting request's page lets it go: the draft stays and shares no page.
 pub fn toggle_page(app: &mut App) {
+    if app.assistant.parked.take().is_some() {
+        app.assistant.page_off = true;
+        return;
+    }
     app.assistant.page_off = !app.assistant.page_off;
 }
 
@@ -466,6 +472,60 @@ mod tests {
         assert_eq!(build(&app).screen["route"], "/reports");
         assert!(super::super::chat::send_prompt(&mut app, "And now?", None));
         assert_eq!(app.assistant.queued[1].context["route"], "/reports");
+    }
+
+    /// A page's request that waited for a model shows its page as a card, and removing the card
+    /// sends the draft without it.
+    #[test]
+    fn a_waiting_request_shows_and_drops_its_page() {
+        let mut app = crate::app::tests::quiet_app();
+        open_book(&mut app, "p");
+        app.prefs.ai_features = true;
+        app.route = crate::app::Route("/reports".into());
+        let handoff = super::super::chat::Parked {
+            context: Some(screen::context_for("/journals", "")),
+            book: super::super::chat::book_now(&app).expect("book"),
+        };
+        assert!(super::super::chat::send_prompt(
+            &mut app,
+            "Why?",
+            Some(handoff)
+        ));
+        assert!(app.assistant.parked.is_some(), "waits for a model");
+        assert_eq!(
+            page_chip(&app),
+            Some((crate::shell::page_title("/journals"), true))
+        );
+        app.assistant.selection = Some(("stub".into(), "stub-model".into()));
+        app.assistant.streaming = true;
+        toggle_page(&mut app);
+        assert!(app.assistant.parked.is_none());
+        assert_eq!(page_chip(&app).map(|(_, on)| on), Some(false));
+        assert!(super::super::chat::send_prompt(&mut app, "Why?", None));
+        assert_eq!(app.assistant.queued[0].context, Value::Null);
+    }
+
+    /// An unconfirmed transaction's card is worded in the language it is drawn in.
+    #[test]
+    fn an_unconfirmed_pin_is_worded_when_drawn() {
+        let f = transaction_focus("tx-1", Some("1970-01-01T00:00:00Z"), false, book())
+            .expect("safe id");
+        crate::i18n::set_lang(crate::i18n::Lang::De);
+        let de = f.label();
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let en = f.label();
+        assert!(
+            en.contains(&crate::i18n::t("common:state.unconfirmed")),
+            "{en}"
+        );
+        assert!(
+            de.contains(&crate::i18n::t_in(
+                "common:state.unconfirmed",
+                crate::i18n::Lang::De
+            )),
+            "{de}"
+        );
+        assert_ne!(en, de);
     }
 
     /// A page whose address names a transaction sends it, and stops sending it once the user
