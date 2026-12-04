@@ -437,6 +437,21 @@ pub fn scene_filter_first(app: &mut App) {
     }
 }
 
+/// Scene: every recent entry's wallet renamed to a long name (synthetic, never in the book).
+pub fn scene_long_names(app: &mut App) {
+    if let Load::Ready(snap) = &mut app.reports.ledger.journals.snapshot {
+        let lists = std::iter::once(&mut snap.recent).chain(
+            snap.recent_by_type
+                .iter_mut()
+                .flatten()
+                .map(|(_, rows)| rows),
+        );
+        for row in lists.flatten() {
+            row.wallet = crate::overview::long_name(&row.wallet);
+        }
+    }
+}
+
 /// Scene: the loaded status with `quarantines` held rows and the stale flag set (synthetic).
 pub fn scene_status(app: &mut App, quarantines: f64, stale: bool) {
     if let Load::Ready(snap) = &mut app.reports.ledger.journals.snapshot {
