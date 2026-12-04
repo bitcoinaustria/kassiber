@@ -847,7 +847,7 @@ fn link_line(app: &App, tk: &Tk, i: usize, l: &LinkLeg, planned: Option<&Value>)
         .w(0.0)
         .min_w(0.0)
         .gap(tk.r(0.125))
-        .child(sensitive(route, tk.tsm(500.0), tk.fg, hidden).truncate())
+        .child(kit::wallet_name(tk, &route, tk.tsm(500.0), tk.fg, hidden))
         .child(
             text(link_model::date_time(l.occurred_at.as_deref()))
                 .font(tk.txs(400.0).features("'tnum' 1"))
@@ -858,6 +858,7 @@ fn link_line(app: &App, tk: &Tk, i: usize, l: &LinkLeg, planned: Option<&Value>)
             text(tm)
                 .font(tk.txs(400.0).features("'tnum' 1"))
                 .color(tk.muted_fg)
+                .truncate()
                 .key(format!("link-plan-op-{i}")),
         );
     }

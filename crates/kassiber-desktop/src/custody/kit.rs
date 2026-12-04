@@ -689,7 +689,7 @@ fn menu_of(
                         .w_full()
                         .px(tk.r(0.5))
                         .py(row_pad)
-                        .child(text(l).font(tk.tsm(500.0)).color(tk.fg)),
+                        .child(text(l).font(tk.tsm(500.0)).color(tk.fg).truncate()),
                 );
             }
             Entry::Sep => {
@@ -730,10 +730,12 @@ fn menu_of(
                 if let Some(g) = glyph {
                     r = r.child(ic(g, tk.r(1.0), tk.muted_fg));
                 }
-                let mut line = row()
-                    .gap(tk.r(0.5))
-                    .center_y()
-                    .child(text(label.clone()).font(tk.tsm(400.0)).color(tk.fg));
+                let mut line = row().min_w(0.0).shrink().gap(tk.r(0.5)).center_y().child(
+                    text(label.clone())
+                        .font(tk.tsm(400.0))
+                        .color(tk.fg)
+                        .truncate(),
+                );
                 if badge {
                     line = line.child(dev_badge(tk));
                 }
@@ -798,6 +800,7 @@ fn menu_of(
                     text(label.clone())
                         .font(tk.tsm(400.0))
                         .color(tk.fg)
+                        .truncate()
                         .grow(1.0),
                 );
                 if let Some(t) = trailing {

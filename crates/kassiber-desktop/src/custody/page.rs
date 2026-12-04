@@ -2180,7 +2180,12 @@ fn held_question(app: &App, tk: &Tk, layer: &mut Vec<El>, d: &Dismissal) -> El {
                     .w_full()
                     .flex_wrap()
                     .gap(tk.r(0.25))
-                    .child(sensitive(why, tk.tsm(400.0), tk.muted_fg, hidden).wrap())
+                    .child(
+                        sensitive(why, tk.tsm(400.0), tk.muted_fg, hidden)
+                            .wrap()
+                            .shrink()
+                            .min_w(0.0),
+                    )
                     .child(
                         text(t("review:transfersPage.held.ask"))
                             .font(tk.tsm(400.0))
@@ -3915,6 +3920,50 @@ fn note_view(app: &App, tk: &Tk, n: &Note, compact: bool) -> El {
 }
 
 // ---- Headless states the demo book cannot reach ---------------------------------------------
+
+/// Scene-only: every wallet name the page shows made long, its real name kept as the
+/// distinguishing end, so cuts and wraps can be checked against the demo book.
+pub fn lengthen_wallet_names(app: &mut App) {
+    fn long(name: &mut String) {
+        if !name.is_empty() {
+            *name = format!("Familie Huber Langzeit-Kaltspeicher Tresor Wien Hauptbank {name}");
+        }
+    }
+    let s = stm(app);
+    for l in s.lineage.iter_mut() {
+        long(&mut l.from_wallet_label);
+        long(&mut l.to_wallet_label);
+    }
+    for p in s
+        .pairs
+        .iter_mut()
+        .flatten()
+        .chain(s.unlinked_pairs.iter_mut())
+    {
+        long(&mut p.out.wallet);
+        long(&mut p.inn.wallet);
+    }
+    for d in s.dismissals.iter_mut().flatten() {
+        long(&mut d.out.wallet);
+        long(&mut d.inn.wallet);
+    }
+    fn long_key(v: &mut Value, key: &str) {
+        if let Some(w) = v.get_mut(key)
+            && let Some(name) = w.as_str()
+        {
+            let mut name = name.to_owned();
+            long(&mut name);
+            *w = Value::String(name);
+        }
+    }
+    for v in s.held_items.iter_mut() {
+        long_key(v, "wallet");
+    }
+    if let Some(ps) = s.pairs.clone() {
+        s.parts = Some(link_model::open_parts(&ps));
+    }
+    derive(app);
+}
 
 /// Scene-only: what waits on the owner, from synthetic rows over the real book's moves — a
 /// held undone pairing, the unlinked rest of a send linked in part, and a missing-wallet hold.
