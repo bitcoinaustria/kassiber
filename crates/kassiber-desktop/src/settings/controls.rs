@@ -839,10 +839,10 @@ pub fn confirm_dialog(
         .gap(tk.r(1.25));
     let mut words = col().w_full().gap(tk.r(0.5));
     if let Some(title) = title {
-        words = words.child(dialog_title(tk, title).wrap());
+        // A long unbroken name (a provider URL) breaks inside itself rather than overflow.
+        words = words.child(dialog_title(tk, title).wrap_anywhere());
     }
     if !body.is_empty() {
-        // A long unbroken name (a provider URL) breaks inside itself rather than overflow.
         words = words.child(
             text(body)
                 .font(tk.tsm(400.0))
@@ -880,13 +880,17 @@ pub fn confirm_dialog(
 }
 
 /// A confirmation's question and the rest: "Check Codex now? It starts …" →
-/// (`Check Codex now?`, `It starts …`). A message without a leading question is all body.
+/// (`Check Codex now?`, `It starts …`). Every confirmation leads with its question, however
+/// long the names in it make it (the title wraps); one without a question is all body.
 fn split_question(msg: &str) -> (Option<String>, String) {
     let msg = msg.trim();
-    match msg.find("? ") {
-        Some(i) if i < 120 => (Some(msg[..=i].to_owned()), msg[i + 2..].trim().to_owned()),
-        _ if msg.ends_with('?') && msg.len() < 120 => (Some(msg.to_owned()), String::new()),
-        _ => (None, msg.to_owned()),
+    let end = msg
+        .char_indices()
+        .find(|&(i, c)| c == '?' && msg[i + 1..].chars().next().is_none_or(char::is_whitespace))
+        .map(|(i, _)| i);
+    match end {
+        Some(i) => (Some(msg[..=i].to_owned()), msg[i + 1..].trim().to_owned()),
+        None => (None, msg.to_owned()),
     }
 }
 
@@ -924,6 +928,27 @@ mod confirm_tests {
         assert_eq!(
             split_question("Remove the backend."),
             (None, "Remove the backend.".to_owned())
+        );
+        // **Check all**'s question names every provider: it stays the title however long.
+        let names = (0..12)
+            .map(|i| format!("Provider number {i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let msg = format!("Check {names} now? Prompts are not sent.");
+        assert_eq!(
+            split_question(&msg),
+            (
+                Some(format!("Check {names} now?")),
+                "Prompts are not sent.".to_owned()
+            )
+        );
+        // A question mark inside a name (a URL's query) does not end the question.
+        assert_eq!(
+            split_question("Delete AI provider 'http://h/v1?x=1'?\n\nCannot be undone."),
+            (
+                Some("Delete AI provider 'http://h/v1?x=1'?".to_owned()),
+                "Cannot be undone.".to_owned()
+            )
         );
     }
 }
