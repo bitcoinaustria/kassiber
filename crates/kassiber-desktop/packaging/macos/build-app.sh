@@ -7,7 +7,7 @@
 #     Info.plist                      packaging/macos/Info.plist.in (bundle id, kassiber:// scheme)
 #     PkgInfo
 #     MacOS/kassiber-ui               the Rune app, built WITHOUT Rune's `tooling` feature
-#     Resources/icon.icns             packaging/icons/icon.icns (the Tauri app's icon)
+#     Resources/icon.icns             packaging/icons/icon.icns (built from icon.svg)
 #     Resources/bin/kassiber          terminal launcher (packaging/macos/kassiber-launcher)
 #     Resources/binaries/kassiber-cli/kassiber-cli-aarch64-apple-darwin   the `kassiber` daemon/CLI
 #     Resources/binaries/kassiber-cli/BUILD_INFO.json                     build provenance

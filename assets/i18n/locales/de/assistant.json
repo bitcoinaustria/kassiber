@@ -1133,15 +1133,6 @@
       "binance": "Eine Binance-API-Verbindung wird benötigt."
     }
   },
-  "modelSetup": {
-    "title": "Wähle ein Modell aus",
-    "body": "Am besten ein Coding-Agent, bei dem du schon angemeldet bist. Kontaktiert wird erst, wenn du einen auswählst.",
-    "use": "Verwenden",
-    "retry": "Erneut prüfen",
-    "useAria": "{{name}} verwenden",
-    "other": "Lokale Modelle, Server und API-Schlüssel richtest du in den Einstellungen ein.",
-    "openSettings": "Einstellungen öffnen"
-  },
   "action": {
     "proposed": "Vom Assistenten vorgeschlagen",
     "applied": "Mit dem Assistenten angewendet",
@@ -1254,5 +1245,38 @@
       "classified": "Eingeordneter Betrag",
       "statusNow": "Status der Lücke"
     }
+  },
+  "setup": {
+    "title": "Assistent einrichten",
+    "body": "Wähle, wie Kassiber ein Modell erreicht. Kontaktiert wird erst, wenn du eines testest oder verwendest.",
+    "way": {
+      "local": {
+        "title": "Auf diesem Computer",
+        "body": "Ein Modellserver, der hier läuft, etwa Ollama oder LM Studio. Prompts bleiben auf diesem Computer.",
+        "which": "Welcher Server?"
+      },
+      "app": {
+        "title": "Über dein Abo",
+        "body": "Die Claude-, Codex-, Copilot- oder OpenCode-App, bei der du schon angemeldet bist.",
+        "which": "Welche App?"
+      },
+      "api": {
+        "title": "Mit einem API-Schlüssel",
+        "body": "Ein gehosteter Modelldienst, für den du einen API-Schlüssel hast.",
+        "which": "Welcher Dienst?"
+      }
+    },
+    "offline": "Nicht verfügbar, solange der Offline-Modus an ist.",
+    "use": "Verwenden",
+    "retry": "Erneut prüfen",
+    "useAria": "{{name}} verwenden",
+    "setUp": "Einrichten",
+    "proxyLine": "Eine Adresse für die Abos, die bei einem CLIProxyAPI-Server angemeldet sind.",
+    "chooseModel": "Modell wählen",
+    "useModel": "{{model}} verwenden",
+    "useModelEmpty": "Zuerst ein Modell wählen",
+    "testLater": "Jetzt wird nichts kontaktiert. Nach dem Setup testest du die Verbindung und wählst ein Modell im Assistenten.",
+    "checkLater": "Jetzt wird nichts kontaktiert. Kassiber prüft die App, wenn du den Assistenten zum ersten Mal verwendest.",
+    "savedUpdates": "{{name}} ist schon einer deiner Provider; Speichern aktualisiert ihn."
   }
 }

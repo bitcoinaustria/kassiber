@@ -22,6 +22,7 @@ use std::cell::Cell;
 use rune::{Color, Cx, El, Shape, Tx, canvas, row};
 
 use crate::app::App;
+pub(crate) use grid::{COLUMNS, ROWS};
 use grid::{Frame, Motion, Reveal};
 use play::{Env, Slot, Want};
 

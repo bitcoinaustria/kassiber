@@ -746,7 +746,7 @@
     "toggle": "Side panel",
     "resize": "Resize side panel",
     "emptyTitle": "Ask about your books",
-    "emptyBody": "The assistant reads this book through Kassiber's tools and knows which page you are on. Your question goes to the model you pick below.",
+    "emptyBody": "The assistant reads this book through Kassiber's tools and knows which page you are on. Your question goes to the model you choose.",
     "launcher": "Ask Kassiber",
     "openConversation": "Open conversation",
     "focusLabel": "About",
@@ -1133,15 +1133,6 @@
       "binance": "A Binance API connection is needed."
     }
   },
-  "modelSetup": {
-    "title": "Choose a model to start",
-    "body": "A coding agent you're already signed into works best. Nothing is contacted until you choose one.",
-    "use": "Use",
-    "retry": "Check again",
-    "useAria": "Use {{name}}",
-    "other": "Local models, servers and API keys are set up in Settings.",
-    "openSettings": "Open Settings"
-  },
   "action": {
     "proposed": "Proposed by the assistant",
     "applied": "Applied with the assistant",
@@ -1254,5 +1245,38 @@
       "classified": "Amount classified",
       "statusNow": "Gap status"
     }
+  },
+  "setup": {
+    "title": "Set up the assistant",
+    "body": "Choose how Kassiber reaches a model. Nothing is contacted until you test or use one.",
+    "way": {
+      "local": {
+        "title": "On this computer",
+        "body": "A model server running here, like Ollama or LM Studio. Prompts stay on this machine.",
+        "which": "Which server?"
+      },
+      "app": {
+        "title": "Through your subscription",
+        "body": "The Claude, Codex, Copilot or OpenCode app you're already signed in to.",
+        "which": "Which app?"
+      },
+      "api": {
+        "title": "With an API key",
+        "body": "A hosted model service you have an API key for.",
+        "which": "Which service?"
+      }
+    },
+    "offline": "Not available while offline mode is on.",
+    "use": "Use",
+    "retry": "Check again",
+    "useAria": "Use {{name}}",
+    "setUp": "Set up",
+    "proxyLine": "One address for the subscriptions signed in to a CLIProxyAPI server.",
+    "chooseModel": "Choose a model",
+    "useModel": "Use {{model}}",
+    "useModelEmpty": "Choose a model first",
+    "testLater": "Nothing is contacted now. Once setup is done, test the connection and choose a model in the assistant.",
+    "checkLater": "Nothing is contacted now. Kassiber checks the app the first time you use the assistant.",
+    "savedUpdates": "{{name}} is already one of your providers; saving updates it."
   }
 }

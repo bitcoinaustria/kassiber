@@ -75,6 +75,7 @@ enum Finish {
     Complete,
     AiCreate(Value),
     AiUpdate(Value),
+    AiKey(Value),
     AiDefault,
 }
 
@@ -476,7 +477,11 @@ fn finish(app: &mut App) -> Result<(), String> {
         .backend_mode
         .ok_or_else(|| t("onboarding:shell.finishError"))?;
     let offline = mode == BackendMode::Skip;
-    let ai_mode = if offline { AiMode::Disabled } else { f.ai_mode };
+    let ai_mode = if offline {
+        AiMode::Disabled
+    } else {
+        f.ai_mode()
+    };
     let allowed = model::gains_for(&f.tax_country);
     let gains = if allowed.contains(&f.gains) {
         f.gains.clone()
@@ -532,16 +537,48 @@ fn send_complete(app: &mut App) {
     app.send("ui.onboarding.complete", args, TAG_COMPLETE);
 }
 
-/// The provider the assistant step configured, or None to skip that part.
+/// The provider the assistant step chose, or None to skip that part.
 fn provider_args(app: &App, ai_mode: AiMode) -> Option<Value> {
-    let f = &app.onboarding.form;
-    if ai_mode == AiMode::Disabled || f.ai_url.text.trim().is_empty() {
+    if ai_mode == AiMode::Disabled {
         return None;
     }
-    let name = model::or(f.ai_name.text.trim(), f.ai_kind.id()).to_owned();
-    Some(
-        json!({"name": name, "base_url": f.ai_url.text.trim(), "kind": f.ai_kind.id(), "acknowledged": f.ai_remote_ack}),
-    )
+    let c = app.onboarding.form.ai_choice()?;
+    Some(json!({
+        "name": c.name,
+        "display_name": c.display_name,
+        "base_url": c.base_url,
+        "kind": c.kind,
+        "acknowledged": c.acknowledged,
+    }))
+}
+
+/// After the provider is saved: its API key (to the daemon's keychain store), then the default.
+fn after_provider(app: &mut App, args: &Value) {
+    let key = app.onboarding.form.ai_choice().and_then(|c| c.api_key);
+    match key {
+        Some(k) => {
+            if let Some(f) = app.onboarding.finishing.as_mut() {
+                f.stage = Finish::AiKey(args.clone());
+            }
+            app.send(
+                "ai.providers.set_api_key",
+                json!({"name": args["name"], "api_key": k}),
+                TAG_AI,
+            );
+        }
+        None => set_default_provider(app, args),
+    }
+}
+
+fn set_default_provider(app: &mut App, args: &Value) {
+    if let Some(f) = app.onboarding.finishing.as_mut() {
+        f.stage = Finish::AiDefault;
+    }
+    app.send(
+        "ai.providers.set_default",
+        json!({"name": args["name"]}),
+        TAG_AI,
+    );
 }
 
 fn finish_failed(app: &mut App, msg: String) {
@@ -584,6 +621,11 @@ fn finish_done(app: &mut App) {
     app.onboarding.submitting = false;
     app.onboarding.celebrate = true;
     enter_app(app, identity);
+    // Setup ends as an unlock does: the sun breaks over the limb into the app, the wordmark
+    // centred (no lock screen placed it).
+    app.dawn.mark = None;
+    app.dawn.content = None;
+    crate::art::begin_sunrise(app);
 }
 
 // ---- Opening an existing folder -----------------------------------------------------------------
@@ -996,15 +1038,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     app.send("ai.providers.update", args, TAG_AI);
                 }
                 (Some(Finish::AiCreate(args) | Finish::AiUpdate(args)), None) => {
-                    if let Some(f) = app.onboarding.finishing.as_mut() {
-                        f.stage = Finish::AiDefault;
-                    }
-                    app.send(
-                        "ai.providers.set_default",
-                        json!({"name": args["name"]}),
-                        TAG_AI,
-                    );
+                    after_provider(app, &args)
                 }
+                (Some(Finish::AiKey(args)), None) => set_default_provider(app, &args),
                 (Some(Finish::AiDefault), None) => finish_done(app),
                 (Some(_), Some(_)) => finish_failed(app, msg),
                 _ => {}
@@ -1215,8 +1251,6 @@ fn track_touched(app: &mut App) -> bool {
         ("backendCertificate", f.certificate.focused),
         ("backendProxyHost", f.proxy_host.focused),
         ("backendProxyPort", f.proxy_port.focused),
-        ("aiProviderName", f.ai_name.focused),
-        ("aiBaseUrl", f.ai_url.focused),
     ]
     .into_iter()
     .find(|(_, on)| *on)
