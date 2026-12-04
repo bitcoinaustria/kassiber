@@ -345,7 +345,7 @@ pub fn send_prompt(app: &mut App, prompt: &str, explicit: Option<Parked>) -> boo
         ),
         None => {
             let shared = super::tray::build(app);
-            // An unchecked page chip leaves out this question's page only.
+            // A removed page card leaves out this question's page only.
             app.assistant.page_off = false;
             (shared.item, shared.screen)
         }

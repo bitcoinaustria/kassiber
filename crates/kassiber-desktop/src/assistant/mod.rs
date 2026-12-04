@@ -141,7 +141,10 @@ impl Kind {
 pub struct Focus {
     pub kind: Kind,
     pub id: String,
-    pub label: String,
+    /// The label's string key and day, translated when drawn so a language switch after
+    /// pinning renames the card too (`Focus::label`).
+    pub label_key: &'static str,
+    pub day: String,
     pub context: Value,
     pub book: chat::Book,
     /// The user asked about it ("Ask about this", the panel's Assistant surface): the daemon
@@ -149,6 +152,13 @@ pub struct Focus {
     /// in the detail panel travels as its typed entity; the model reads it when the question
     /// needs it, so unrelated questions don't pay for the packet.
     pub read: bool,
+}
+
+impl Focus {
+    /// The item in plain words, by kind and day, in the current language.
+    pub fn label(&self) -> String {
+        crate::i18n::tr(self.label_key, &[("date", &self.day)])
+    }
 }
 
 /// This area's UI state (`app.assistant`): the web's `AssistantSessionProvider` state plus the
@@ -198,7 +208,7 @@ pub struct Ui {
     pub hidden_open: Option<(Kind, String)>,
     /// The Transactions chart selection removed from the tray, kept out until it changes.
     pub hidden_chart: Option<crate::transactions::model::ChartSel>,
-    /// The page chip is unchecked: the next question leaves the page out (`tray::toggle_page`).
+    /// The page card is removed: the next question leaves the page out (`tray::toggle_page`).
     pub page_off: bool,
     /// Bumped by every fresh conversation (`generationRef`) and every submit (`promptRevisionRef`).
     pub generation: u64,
@@ -1051,7 +1061,8 @@ pub fn transaction_focus(
     Some(Focus {
         kind: Kind::Transaction,
         id: context["entity_id"].as_str()?.to_owned(),
-        label: crate::i18n::tr(label_key, &[("date", &day(date))]),
+        label_key,
+        day: day(date),
         context,
         book,
         read: true,
@@ -1065,7 +1076,8 @@ pub fn gap_focus(gap_id: &str, started: Option<&str>, book: chat::Book) -> Optio
     Some(Focus {
         kind: Kind::CustodyGap,
         id: context["entity_id"].as_str()?.to_owned(),
-        label: crate::i18n::tr("assistant:panel.focusGap", &[("date", &day(started))]),
+        label_key: "assistant:panel.focusGap",
+        day: day(started),
         context,
         book,
         read: true,
@@ -1384,12 +1396,14 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("assistant-panel-transactions", |a| {
         a.navigate("/transactions");
         crate::transactions::prime(a, false);
+        scene_model(a);
         scene_panel(a);
     }),
-    // The toolbar's page chip unchecked: the next question leaves the page out.
+    // The page card removed: the next question leaves the page out.
     ("assistant-panel-transactions-page-off", |a| {
         a.navigate("/transactions");
         crate::transactions::prime(a, false);
+        scene_model(a);
         scene_panel(a);
         a.assistant.page_off = true;
     }),
@@ -1482,6 +1496,7 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("assistant-ask-about", |a| {
         a.navigate("/transactions");
         crate::transactions::prime(a, false);
+        scene_model(a);
         let first = a
             .snapshot()
             .and_then(|s| s.txs.first())

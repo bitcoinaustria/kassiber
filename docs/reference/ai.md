@@ -1695,15 +1695,15 @@ it.
 The context is
 inserted as untrusted navigation state immediately before the current user
 turn; it never grants filesystem access and is not a replacement for a typed
-read tool. Every question shares the page it is asked on, named by a checked
-page chip in the composer's toolbar; unchecking it leaves the page (route,
+read tool. Every question shares the page it is asked on, shown as a page card
+beside the attached files in the composer; removing it leaves the page (route,
 filters, counts and the chart selection) out of the next question only, so a
 pinned or open item then travels as its typed entity and capability packs
-alone, and with no item the turn carries no `screen_context`. When a question
-shares more than the page, the desktop composer shows that in a
-"The assistant sees:" tray, built from the app's typed state by one function
+alone, and with no item the turn carries no `screen_context`. Whatever else a
+question shares shows as more removable cards in the same row (the folded dock
+shows only these), built from the app's typed state by one function
 (`tray::build` in `crates/kassiber-desktop/src/assistant/tray.rs`) that also
-produces the `screen_context`, so the chips and the request cannot disagree.
+produces the `screen_context`, so the cards and the request cannot disagree.
 In order it lists the item (a transaction, or a custody gap from its review on
 the Transfers page, pinned with "Ask about this" for the following turns until
 the user removes it; with nothing pinned, the transaction open in the detail
@@ -1713,14 +1713,14 @@ one opens, and removing it also stops the page's address from naming it), the Tr
 bounded filters `chart_flows`, `chart_segment` and `chart_bucket`, removable
 until the selection changes). The item adds its
 typed entity and capability pack to the page's route and filters; a pinned
-item is also read for the model each turn (see the pre-read router above). Chip
+item is also read for the model each turn (see the pre-read router above). Card
 labels name the item by date and kind and stay on the device; the item's
 identity travels only as that typed entity, never interpolated into the prompt
 text, and nothing is sent before the user presses Send. The
 transaction panel's Assistant surface pins the transaction on screen the same
 way as "Ask about this" without replacing the user's draft. A question queued
 while an answer streams, or held until the open book's provider settings have
-seeded the reasoning effort, keeps the item and chart selection the tray showed
+seeded the reasoning effort, keeps the item and chart selection the cards showed
 when it was submitted and the page it was asked on (route, capability hints, and counts
 with the book state they were counted on, which the daemon still checks);
 navigating, or pinning or clearing another item, before it runs does not

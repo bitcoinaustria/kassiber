@@ -112,9 +112,6 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, host: Host, layer: &mut Vec<El
             .key(format!("asst-empty-composer-{}", host.composer()))
             .w_full()
             .transition(swap());
-        if let Some(tray) = composer::context_tray(app, tk, true) {
-            box_col = box_col.child(tray.mb(tk.r(0.5)));
-        }
         box_col = box_col.child(composer::view(
             app,
             cx,

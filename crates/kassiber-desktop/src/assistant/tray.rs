@@ -1,12 +1,11 @@
-//! "The assistant sees: …": what the next question shares, built from typed state so the tray
-//! the composer shows and the `screen_context` the turn sends are one value.
+//! What the next question shares, built from typed state so the context cards the composer
+//! shows and the `screen_context` the turn sends are one value.
 //!
-//! Every question shares the page it is asked on, named by the checked page chip in the
-//! composer's toolbar; unchecking it leaves the page (and the chart selection on it) out of the
-//! next question. Beyond the page, in order: the item (the pinned one, or else the transaction
-//! open in the detail panel, or else the custody gap under review on the Transfers page) and the
-//! Transactions chart selection as bounded filters; each has a removable chip, and the tray shows
-//! only while one does. Chip labels name
+//! Every question shares the page it is asked on, shown as the page card beside the attached
+//! files; removing it leaves the page (and the chart selection on it) out of the next question.
+//! Beyond the page, in order: the item (the pinned one, or else the transaction open in the
+//! detail panel, or else the custody gap under review on the Transfers page) and the
+//! Transactions chart selection as bounded filters; each has a removable card. Card labels name
 //! things in plain words and stay on this device; only the typed entity, the route's capability
 //! packs and bounded filters travel, and nothing travels before the user sends. Only a pinned
 //! item's review packet is read for the model (`Focus::read`).
@@ -15,7 +14,6 @@ use serde_json::{Map, Value, json};
 
 use super::{Focus, Kind, gap_focus, screen, transaction_focus};
 use crate::app::App;
-use crate::i18n::tr;
 use crate::transactions::model::ChartSel;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,7 +61,7 @@ pub fn build(app: &App) -> Shared {
     )
 }
 
-/// The toolbar's page chip: the page's title and whether the next question shares it. None
+/// The page card: the page's title and whether the next question shares it. None
 /// while a page's request waits for a model (it shares its own page).
 pub fn page_chip(app: &App) -> Option<(&'static str, bool)> {
     if app.assistant.parked.is_some() {
@@ -74,7 +72,7 @@ pub fn page_chip(app: &App) -> Option<(&'static str, bool)> {
     Some((crate::shell::page_title(route), !app.assistant.page_off))
 }
 
-/// The page chip's press: leave the page out of the next question, or share it again.
+/// The page card's remove or restore press: leave the page out of the next question, or share it again.
 pub fn toggle_page(app: &mut App) {
     app.assistant.page_off = !app.assistant.page_off;
 }
@@ -152,7 +150,7 @@ fn chart_filters(c: &ChartSel) -> Vec<(&'static str, Value)> {
 /// added, and the chips that name each part. `hidden`: an item the user removed from the tray;
 /// a page whose own address names it (`/source-of-funds?tx=`, `/review?tx=`,
 /// `/transfers?…&gap=`) does not send it either. A transaction the page names that is still
-/// shared is said on the page chip.
+/// shared is said on the page card.
 fn compose(
     mut screen: Value,
     item: Option<(Part, Focus)>,
@@ -187,11 +185,10 @@ fn compose(
             }
         }
         screen["capabilities"] = Value::Array(caps);
-        let label = match part {
-            Part::Open => tr("assistant:panel.contextOpen", &[("label", &f.label)]),
-            _ => f.label.clone(),
-        };
-        chips.push(Chip { part: *part, label });
+        chips.push(Chip {
+            part: *part,
+            label: f.label(),
+        });
     }
     if let Some(c) = chart.filter(|_| screen["route"] == "/transactions") {
         let mut f: Map<String, Value> = screen["filters"].as_object().cloned().unwrap_or_default();
@@ -415,7 +412,7 @@ mod tests {
         assert!(s.chips.is_empty());
     }
 
-    /// The page chip unchecked: no route, filters or chart selection travel; a pinned item keeps
+    /// The page card removed: no route, filters or chart selection travel; a pinned item keeps
     /// only its typed entity and capability packs, and with no item there is no context at all.
     #[test]
     fn an_unchecked_page_leaves_the_page_out() {
@@ -444,8 +441,8 @@ mod tests {
         assert_eq!(s.screen, Value::Null);
     }
 
-    /// The page chip leaves out one question's page: the submitted question queues without it,
-    /// and the chip is checked again for the next one.
+    /// The page card leaves out one question's page: the submitted question queues without it,
+    /// and the card is shared again for the next one.
     #[test]
     fn the_page_chip_applies_to_the_next_question() {
         let mut app = crate::app::tests::quiet_app();
@@ -526,10 +523,14 @@ mod tests {
             crate::i18n::set_lang(app.prefs.lang);
             let tk = app.tk();
             rune_kit::root(
-                rune::col().w_full().padding(16.0).child(
-                    super::super::composer::context_tray(app, &tk, false)
-                        .expect("an item and a chart selection show the tray"),
-                ),
+                rune::row()
+                    .w_full()
+                    .padding(16.0)
+                    .role("list")
+                    .label("tray")
+                    .children(super::super::composer::context_cards(
+                        app, &tk, "panel", false,
+                    )),
                 vec![],
             )
         }
@@ -551,7 +552,7 @@ mod tests {
                 assert!(found.is_empty(), "{lang:?}: {found:?}");
                 let missing: Vec<String> = crate::i18n::missing()
                     .into_iter()
-                    .filter(|k| k.contains("assistant:panel."))
+                    .filter(|k| k.contains("assistant:panel.") || k.contains("assistant:composer."))
                     .collect();
                 assert!(missing.is_empty(), "{lang:?}: {missing:?}");
                 let tree = rt.accessibility_json().to_string();
