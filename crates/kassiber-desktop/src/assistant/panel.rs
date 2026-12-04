@@ -638,11 +638,11 @@ fn add_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             .opacity(if ok { 1.0 } else { 0.5 })
             .child(ic(glyph, tk.r(1.0), tk.muted_fg))
             .child(
-                text(label.clone())
+                oneline::revealed(label.clone(), Cut::of(&label))
                     .font(tk.tsm(400.0))
-                    .color(tk.fg)
-                    .grow(1.0),
+                    .color(tk.fg),
             )
+            .child(el().grow(1.0))
             .child(crate::shell::menu_shortcut(tk, key));
         if ok {
             r = r

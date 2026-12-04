@@ -15,6 +15,7 @@ use crate::custody::kit::{self, Var};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::oneline::{Cut, revealed};
 use crate::ui::{ic, sensitive};
 
 /// The text fields a leg edits.
@@ -652,13 +653,13 @@ fn select_menu(
         if let Some(role) = dot {
             opt = opt.child(role_dot(tk, &role));
         }
-        opt = opt.child(
-            text(label.clone())
-                .font(tk.tsm(400.0))
-                .color(tk.fg)
-                .truncate()
-                .grow(1.0),
-        );
+        opt = opt
+            .child(
+                revealed(label.clone(), Cut::of(&label))
+                    .font(tk.tsm(400.0))
+                    .color(tk.fg),
+            )
+            .child(el().grow(1.0));
         opt = opt.child(row().size(tk.r(1.0), tk.r(1.0)).center().child(if checked {
             ic(&I::CHECK, tk.r(1.0), tk.fg)
         } else {

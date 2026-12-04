@@ -384,7 +384,8 @@ pub fn destructive_item(tk: &Tk, key: &str, label: &str) -> El {
             text(label.to_owned())
                 .font(tk.tsm(400.0))
                 .color(tk.destructive)
-                .grow(1.0),
+                .wrap_anywhere()
+                .shrink(),
         )
 }
 

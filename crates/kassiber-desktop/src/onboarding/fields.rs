@@ -12,6 +12,7 @@ use crate::icons as I;
 use crate::theme::Tk;
 use crate::txdetail::widgets::{Size, Variant, button_surface, button_with, field, form_kit};
 use crate::ui::ic;
+use crate::ui::oneline::{Cut, revealed};
 
 use super::model::{Network, Reach};
 
@@ -321,11 +322,11 @@ fn menu(
         let checked = o.value == current;
         let pick = choose.clone();
         let val = o.value.clone();
-        let mut name = row()
-            .gap(0.0)
-            .center_y()
-            .grow(1.0)
-            .child(text(o.label.clone()).font(tk.tsm(400.0)).color(tk.fg));
+        let mut name = row().gap(0.0).center_y().shrink().child(
+            revealed(o.label.clone(), Cut::of(&o.label))
+                .font(tk.tsm(400.0))
+                .color(tk.fg),
+        );
         if let Some(b) = o.badge.as_deref() {
             name = name.child(badge(tk, b));
         }

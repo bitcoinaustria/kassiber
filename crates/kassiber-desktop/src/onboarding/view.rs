@@ -18,6 +18,7 @@ use crate::icons as I;
 use crate::theme::Tk;
 use crate::txdetail::widgets::{Size, Variant, button_surface, field, form_kit};
 use crate::ui::ic;
+use crate::ui::oneline::{Cut, revealed};
 
 const SM: f32 = 640.0;
 const MD: f32 = 768.0;
@@ -432,10 +433,9 @@ fn language_select(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                         a.onboarding.lang_open = false;
                     })
                     .child(
-                        text(lang.label())
+                        revealed(lang.label(), Cut::End)
                             .font(tk.tsm(400.0))
-                            .color(tk.fg)
-                            .grow(1.0),
+                            .color(tk.fg),
                     )
                     .child(
                         row()
@@ -646,7 +646,9 @@ fn essentials(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     )
                     .font(tk.txs(400.0).lh(tk.r(1.25)))
                     .color(ink(tk).ink)
-                    .wrap(),
+                    // A row keeps a child at its one-line width unless it may shrink.
+                    .wrap()
+                    .shrink(),
                 ),
         );
     }
