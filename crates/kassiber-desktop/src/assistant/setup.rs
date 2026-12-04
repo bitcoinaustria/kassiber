@@ -1622,6 +1622,18 @@ fn subscription(app: &App, tk: &Tk, host: Host, f: &AiForm) -> El {
             .filter(|p| p.is_cli())
             .cloned()
             .collect();
+        // An app whose row this book no longer has (removed in Settings) is still offered:
+        // **Use** writes its row again (`checks::set_up`).
+        if matches!(app.assistant.providers, crate::app::Load::Ready(_)) {
+            for (name, label, url) in AGENTS {
+                if !v.iter().any(|p| p.base_url.eq_ignore_ascii_case(url)) {
+                    v.extend(Provider::parse_list(&serde_json::json!({"providers": [{
+                        "name": name, "display_name": label, "base_url": url,
+                        "kind": "remote", "enabled": true, "set_up": false,
+                    }]})));
+                }
+            }
+        }
         let order = |p: &Provider| {
             AGENTS
                 .iter()

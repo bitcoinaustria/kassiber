@@ -567,6 +567,16 @@ deletes it; a later check that fails reports it marked stale. `cached_only`
 with `refresh` is refused. `ai.providers.list` also reports each provider's
 `last_checked_at` and `set_up`.
 
+The chosen model is one desktop preference (provider row and model), but
+provider rows belong to each book. In another book the choice stays if that
+book has the row switched on. A subscription app's choice moves to that
+book's row for the same app (the same `*-cli://` locator, which uses this
+computer's own sign-in) once that row is acknowledged there, since the
+off-device acknowledgement is per book. Any other provider, such as one with
+an API key or a server, does not carry over: the book starts without a model
+and the assistant shows its setup instead of naming a provider the book does
+not have.
+
 The model picker restores these saved checks too, including local HTTP model
 lists and CLI runtime inventories. When both kinds exist, the newer check
 wins; a newer not-ready runtime clears an older model list. The picker keeps
@@ -582,6 +592,13 @@ acknowledged. Each row has **Set up**, which switches it on if needed and runs
 its check, asking for the acknowledgement first as any check does, and a
 remove button that shows on hover or keyboard focus. The group is display only; it never decides whether a provider
 may be contacted, and the model picker still lists every enabled provider.
+A subscription app (Claude, Codex, GitHub Copilot, OpenCode) whose row the
+book no longer has, because it was removed, stays in the group without a
+remove button, and in the assistant's setup: **Set up** or **Use** writes its
+row again as Kassiber seeds it, unacknowledged, then checks it, asking first.
+A successful check from Settings also fills the assistant's picker, and when
+the book has no usable model the chat takes this provider's, as **Use** in the
+assistant's setup does.
 Providers the user added are always shown as rows. CLI rows
 also show a **Check models** result from the picker: when it is newer than
 the last runtime check, the row lists its models (and fast mode where one

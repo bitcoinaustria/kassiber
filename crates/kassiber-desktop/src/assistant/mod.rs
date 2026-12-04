@@ -167,6 +167,9 @@ pub struct Ui {
     pub focus: Option<Focus>,
     /// `assistantModelSelection`: (provider, model).
     pub selection: Option<(String, String)>,
+    /// The subscription app (`picker::data::native_runtime`) the selection last resolved to,
+    /// so the choice can follow the user into another book's row of the same app.
+    pub selection_runtime: Option<&'static str>,
     /// `AssistantThinkingEffort` id (`auto`, `low` … `ultra`).
     pub effort: String,
     pub fast_mode: bool,
@@ -291,6 +294,7 @@ impl Default for Ui {
             files: vec![],
             focus: None,
             selection: None,
+            selection_runtime: None,
             effort: "auto".into(),
             fast_mode: false,
             // DEFAULT_ASSISTANT_PERMISSION_MODE.

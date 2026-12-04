@@ -112,7 +112,9 @@ Providers, their keys and chats are stored in each book's database, so the
 demo starts with only the seeded local defaults. A hosted model is added in
 the demo's **Settings → Assistant**, exactly as in a real book. Providers are
 not copied from the user's books, so no key reference or remote
-acknowledgement crosses books.
+acknowledgement crosses books. The assistant starts the demo without a chosen
+model, so its setup shows. A model chosen in the demo is never remembered,
+and leaving the demo brings back the real book's choice.
 
 ## External agents (MCP)
 

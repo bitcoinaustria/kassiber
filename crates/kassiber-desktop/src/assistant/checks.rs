@@ -15,7 +15,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use rune::{El, col, row, text};
+use rune::El;
 use serde_json::{Value, json};
 
 use super::model::Provider;
@@ -53,6 +53,8 @@ pub struct State {
     pub runtime_ids: Vec<(String, String)>,
     pub refusals: HashMap<String, &'static str>,
     pub enable_ids: Vec<(String, String)>,
+    /// Removed subscription apps being written again by **Use** (`restore_agent`).
+    pub create_ids: Vec<(String, String)>,
 }
 
 fn find(app: &App, name: &str) -> Option<Provider> {
@@ -129,7 +131,10 @@ pub fn set_up(app: &mut App, name: &str) {
     if !app.prefs.ai_features || app.assistant.checks.starting.is_some() {
         return;
     }
-    let Some(p) = find(app, name) else { return };
+    let Some(p) = find(app, name) else {
+        restore_agent(app, name);
+        return;
+    };
     let s = &mut app.assistant.checks;
     s.starting = Some(name.to_owned());
     s.failure = None;
@@ -145,6 +150,29 @@ pub fn set_up(app: &mut App, name: &str) {
         return;
     }
     check_runtime(app, &p);
+}
+
+/// **Use** on a subscription app whose row this book no longer has (removed in Settings): the
+/// row is written again as Kassiber seeds it (not acknowledged, so the check still asks first),
+/// then set up as usual. Writing it contacts nothing.
+fn restore_agent(app: &mut App, name: &str) {
+    let Some((_, label, url)) = super::setup::AGENTS.iter().find(|(n, _, _)| *n == name) else {
+        return;
+    };
+    let default_model = super::picker::data::native_runtime(url)
+        .and_then(|rt| crate::settings::aiform::preset(&format!("{rt}-cli")))
+        .map(|p| p.default_model)
+        .filter(|m| !m.is_empty());
+    let mut args = json!({"name": name, "display_name": label, "base_url": url, "kind": "remote"});
+    if let Some(m) = default_model {
+        args["default_model"] = json!(m);
+    }
+    app.assistant.checks.starting = Some(name.to_owned());
+    app.assistant.checks.failure = None;
+    match app.send("ai.providers.create", args, "assistant.setup_create") {
+        Some(id) => app.assistant.checks.create_ids.push((id, name.to_owned())),
+        None => app.assistant.checks.starting = None,
+    }
 }
 
 /// `check(row)` of `useAiProviderChecks`: offline refusal, acknowledgement, then the check.
@@ -282,6 +310,23 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 }
             }
         }
+        "assistant.setup_create" => {
+            let mut list = std::mem::take(&mut app.assistant.checks.create_ids);
+            let name = take(app, &mut list);
+            app.assistant.checks.create_ids = list;
+            let Some(name) = name else { return };
+            super::load_providers(app);
+            if let Some(e) = &r.error {
+                app.assistant.checks.failure = Some((name, e.clone()));
+                app.assistant.checks.starting = None;
+                return;
+            }
+            // The reply is the new row: its check goes on from it (the list is still reloading).
+            match Provider::parse_list(&json!({"providers": [r.data.clone()]})).pop() {
+                Some(p) => check_runtime(app, &p),
+                None => app.assistant.checks.starting = None,
+            }
+        }
         "assistant.setup_check" => {
             let mut list = std::mem::take(&mut app.assistant.checks.runtime_ids);
             let name = take(app, &mut list);
@@ -342,6 +387,63 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
 }
 
+/// A check run from Settings › Assistant (`settings::ai`), successful: the assistant shows what
+/// it found (the models, the agent's state, the row now set up), and when the open book has no
+/// usable model the chat takes this provider's, as **Use** on the assistant's setup does.
+/// `runtime` is a coding agent's `ai.provider_runtime.status`, else an `ai.list_models` reply;
+/// `default_model` is the provider row's.
+pub fn settings_checked(
+    app: &mut App,
+    name: &str,
+    runtime: bool,
+    data: &Value,
+    default_model: Option<&str>,
+) {
+    super::load_providers(app);
+    let listing = if runtime {
+        app.assistant.runtime.retain(|(n, _)| n != name);
+        app.assistant.runtime.push((name.to_owned(), data.clone()));
+        let st = data["providers"]
+            .as_array()
+            .and_then(|a| a.first())
+            .cloned()
+            .unwrap_or(Value::Null);
+        if st["state"] != "ready" {
+            app.assistant.picker.listings.remove(name);
+            return;
+        }
+        json!({"provider": name, "models": st["models"], "checked_at": data["checked_at"], "stale": data["stale"], "error": data["error"]})
+    } else {
+        data.clone()
+    };
+    store_listing(app, name, &listing);
+    if listing["stale"].as_bool() == Some(true) || listing["error"].is_object() {
+        return;
+    }
+    let chosen = app.assistant.selection.as_ref().is_some_and(|(sp, _)| {
+        app.assistant
+            .providers
+            .ready()
+            .is_some_and(|all| all.iter().any(|p| p.name == *sp && p.enabled))
+    });
+    if chosen {
+        return;
+    }
+    let models = ModelRow::parse_list(&listing["models"]);
+    let model = default_model
+        .filter(|m| !m.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            models
+                .iter()
+                .find(|m| runtime || super::picker::data::runs_assistant(m))
+                .map(|m| m.id.clone())
+        });
+    if let Some(m) = model {
+        app.assistant.selection = Some((name.to_owned(), m));
+    }
+}
+
 pub fn store_listing(app: &mut App, name: &str, d: &Value) {
     let snap = Snapshot {
         models: ModelRow::parse_list(&d["models"]),
@@ -378,48 +480,30 @@ pub fn busy(app: &App, name: &str) -> bool {
             .any(|(_, a)| matches!(a, After::SetUp(n) if n == name))
 }
 
-/// The confirmation as an alert dialog (`window.confirm`): the message, Cancel and OK.
+/// The confirmation as an alert dialog (`window.confirm`): the question, Cancel and OK.
 pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     let Some((msg, _)) = &app.assistant.checks.confirm else {
         return;
     };
     use crate::settings::controls::{Btn, btn_lg};
-    let c = col()
-        .w_full()
-        .gap(tk.r(1.0))
-        .role("alertdialog")
-        .label(msg.clone())
-        .child(text(msg.clone()).font(tk.tsm(400.0)).color(tk.fg).wrap())
-        .child(
-            row()
-                .w_full()
-                .gap(tk.r(0.5))
-                .justify_end()
-                .child(
-                    btn_lg(
-                        tk,
-                        "asst-confirm-cancel",
-                        &t("common:actions.cancel"),
-                        Btn::Outline,
-                        true,
-                    )
-                    .on_press(cancel),
-                )
-                .child(
-                    btn_lg(tk, "asst-confirm-ok", "OK", Btn::Primary, true)
-                        .autofocus()
-                        .on_press(accept),
-                ),
-        );
-    crate::settings::controls::dialog(
+    crate::settings::controls::confirm_dialog(
         app,
         tk,
         layer,
         "asst-confirm-dialog",
-        tk.r(26.0),
-        c,
+        msg,
+        btn_lg(
+            tk,
+            "asst-confirm-cancel",
+            &t("common:actions.cancel"),
+            Btn::Outline,
+            true,
+        )
+        .on_press(cancel),
+        btn_lg(tk, "asst-confirm-ok", "OK", Btn::Primary, true)
+            .autofocus()
+            .on_press(accept),
         cancel,
-        true,
     );
 }
 

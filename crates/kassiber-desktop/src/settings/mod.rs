@@ -1532,6 +1532,12 @@ pub const SCENES: &[crate::app::Scene] = &[
         }
         prime(a);
     }),
+    // Set up on a not-yet-set-up off-device built-in: the confirmation before its first check.
+    ("settings-ai-setup-confirm", |a| {
+        open_scene(a, AI);
+        a.settings.open.insert("set-ai-notsetup".into(), true);
+        ai::check_many(a, vec!["codex".into()]);
+    }),
     ("settings-ai-expanded", |a| {
         open_scene(a, AI);
         a.settings.open.insert("set-ai-card-ollama".into(), true);

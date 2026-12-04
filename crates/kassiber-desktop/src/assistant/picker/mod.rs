@@ -706,15 +706,7 @@ pub fn poll(app: &mut App, _tx: &mut Tx) -> bool {
         }
         changed = true;
     }
-    // A remembered selection whose provider was switched off falls back to the default.
-    if let Some((sp, _)) = &app.assistant.selection
-        && app
-            .assistant
-            .providers
-            .ready()
-            .is_some_and(|all| all.iter().any(|p| p.name == *sp && !p.enabled))
-    {
-        app.assistant.selection = None;
+    if carry_selection(app) {
         changed = true;
     }
     // Seed a selection from the default provider's saved default model, or the first usable
@@ -772,6 +764,72 @@ pub fn poll(app: &mut App, _tx: &mut Tx) -> bool {
         changed = true;
     }
     changed
+}
+
+/// The remembered model in the book that is open. The choice is one preference for every
+/// book, but providers are each book's own rows:
+///
+/// - its row is here and switched on: it stays;
+/// - its row is here and switched off: the default's model takes over;
+/// - a subscription app's choice (`claude-cli://`, `codex-cli://` …, which use this computer's
+///   own sign-in) moves to this book's row of the same app, once that row is acknowledged
+///   here (the off-device notice is each book's);
+/// - anything else (a server, a provider with an API key) is another book's, so this book
+///   starts without one and its setup shows, rather than naming a provider it does not have.
+///
+/// True when the selection changed.
+fn carry_selection(app: &mut App) -> bool {
+    let Some((sp, sm)) = app.assistant.selection.clone() else {
+        return false;
+    };
+    let Some(all) = app.assistant.providers.ready() else {
+        return false;
+    };
+    let here = all
+        .iter()
+        .find(|p| p.name == sp)
+        .map(|p| (p.enabled, data::native_runtime(&p.base_url)));
+    let runtime = app
+        .assistant
+        .selection_runtime
+        .or_else(|| known_runtime(&sp));
+    let target = runtime.and_then(|rt| {
+        all.iter()
+            .find(|p| {
+                p.enabled
+                    && data::native_runtime(&p.base_url) == Some(rt)
+                    && (p.kind == "local" || p.acknowledged_at.is_some())
+            })
+            .map(|p| p.name.clone())
+    });
+    match here {
+        Some((true, rt)) => {
+            app.assistant.selection_runtime = rt;
+            false
+        }
+        Some((false, _)) => {
+            app.assistant.selection = None;
+            true
+        }
+        None => {
+            if target.is_some() {
+                app.assistant.selection_runtime = runtime;
+            }
+            app.assistant.selection = target.map(|name| (name, sm));
+            true
+        }
+    }
+}
+
+/// The subscription app a provider row name stands for when the row is not in this book: the
+/// names Kassiber gives them (the seeded `codex`, Add provider's `codex-cli`).
+fn known_runtime(name: &str) -> Option<&'static str> {
+    super::setup::AGENTS
+        .iter()
+        .find(|(n, _, _)| *n == name)
+        .map(|(_, _, url)| *url)
+        .or_else(|| crate::settings::aiform::preset(name).map(|p| p.base_url))
+        .and_then(data::native_runtime)
 }
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
@@ -991,4 +1049,100 @@ pub fn scene_trigger_traits(a: &mut App) {
     a.assistant.permission = crate::assistant::PermissionMode::FullAccess;
     a.navigate("/assistant");
     crate::assistant::prime(a);
+}
+
+#[cfg(test)]
+mod carry_tests {
+    use super::*;
+    use crate::assistant::model::Provider;
+    use serde_json::{Value, json};
+
+    fn provider(name: &str, url: &str, kind: &str, acknowledged: bool, enabled: bool) -> Provider {
+        let ack = if acknowledged {
+            json!("2026-12-04T00:00:00Z")
+        } else {
+            Value::Null
+        };
+        Provider::parse_list(
+            &json!({"providers": [{"name": name, "base_url": url, "kind": kind,
+            "acknowledged_at": ack, "enabled": enabled}]}),
+        )
+        .pop()
+        .unwrap()
+    }
+
+    fn app(providers: Vec<Provider>, selection: (&str, &str)) -> App {
+        let mut a = crate::app::tests::quiet_app();
+        a.assistant.providers = Load::Ready(providers);
+        a.assistant.selection = Some((selection.0.into(), selection.1.into()));
+        a
+    }
+
+    fn sel(a: &App) -> Option<(&str, &str)> {
+        a.assistant
+            .selection
+            .as_ref()
+            .map(|(p, m)| (p.as_str(), m.as_str()))
+    }
+
+    /// Another book's Codex (Add provider's `codex-cli`) is this book's acknowledged `codex`.
+    #[test]
+    fn a_subscription_choice_follows_into_the_same_app_acknowledged_here() {
+        let mut a = app(
+            vec![
+                provider("ollama", "http://localhost:11434/v1", "local", false, true),
+                provider("codex", "codex-cli://default", "remote", true, true),
+            ],
+            ("codex-cli", "gpt-6.2-sol"),
+        );
+        assert!(carry_selection(&mut a));
+        assert_eq!(sel(&a), Some(("codex", "gpt-6.2-sol")));
+        assert_eq!(a.assistant.selection_runtime, Some("codex"));
+    }
+
+    /// The off-device notice is each book's: an unacknowledged row does not take the choice,
+    /// and a provider this book does not have (an API key, a server) is not carried at all.
+    #[test]
+    fn a_choice_this_book_cannot_use_leaves_the_book_without_a_model() {
+        let rows = || {
+            vec![
+                provider("ollama", "http://localhost:11434/v1", "local", false, true),
+                provider("codex", "codex-cli://default", "remote", false, true),
+            ]
+        };
+        let mut a = app(rows(), ("codex-cli", "gpt-6.2-sol"));
+        assert!(carry_selection(&mut a));
+        assert_eq!(sel(&a), None);
+        let mut a = app(rows(), ("openrouter", "some/model"));
+        assert!(carry_selection(&mut a));
+        assert_eq!(sel(&a), None);
+    }
+
+    #[test]
+    fn a_choice_whose_row_is_here_stays_unless_it_is_switched_off() {
+        let mut a = app(
+            vec![provider(
+                "codex-cli",
+                "codex-cli://default",
+                "remote",
+                true,
+                true,
+            )],
+            ("codex-cli", "gpt-6.2-sol"),
+        );
+        assert!(!carry_selection(&mut a));
+        assert_eq!(sel(&a), Some(("codex-cli", "gpt-6.2-sol")));
+        let mut a = app(
+            vec![provider(
+                "codex-cli",
+                "codex-cli://default",
+                "remote",
+                true,
+                false,
+            )],
+            ("codex-cli", "gpt-6.2-sol"),
+        );
+        assert!(carry_selection(&mut a));
+        assert_eq!(sel(&a), None);
+    }
 }

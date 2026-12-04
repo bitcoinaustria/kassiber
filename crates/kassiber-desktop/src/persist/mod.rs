@@ -373,7 +373,7 @@ fn capture(app: &App, store: &mut Store) -> UiPrefs {
         developer_tools: a.developer_tools,
         alpha_visible: a.alpha_visible,
         nav_collapsed: a.nav_collapsed,
-        model_selection: app.assistant.selection.clone(),
+        model_selection: crate::demo::persisted_selection(app),
         model_favorites: app.assistant.picker.favorites.clone(),
         dock_position: s.dock_position,
         closed_bar: s.closed_bar,

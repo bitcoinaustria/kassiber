@@ -48,6 +48,8 @@ pub struct AiUi {
     pub ack_error: Option<String>,
     /// Providers awaiting the off-device confirmation.
     pub pending_confirm: Vec<String>,
+    /// A removed subscription app being written again by **Set up** (`restore`).
+    pub restoring: Option<String>,
 }
 
 #[derive(Default)]
@@ -215,7 +217,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 return;
             };
             let cli = tag == "settings.ai_check_runtime";
-            let c = app.settings.ai.checks.entry(name).or_default();
+            let default_model =
+                find(app, &name).and_then(|p| p["default_model"].as_str().map(str::to_owned));
+            let c = app.settings.ai.checks.entry(name.clone()).or_default();
             c.pending = false;
             match &r.error {
                 Some(e) => c.error = Some(e.clone()),
@@ -226,6 +230,14 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     } else {
                         apply_models(c, &r.data, false)
                     }
+                    // The assistant's picker and setup see the result too.
+                    crate::assistant::checks::settings_checked(
+                        app,
+                        &name,
+                        cli,
+                        &r.data,
+                        default_model.as_deref(),
+                    );
                 }
             }
             send(
@@ -272,6 +284,29 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 Value::Null,
                 "settings.ai_providers_after",
             );
+        }
+        "settings.ai_restore" => {
+            app.settings.ai.updating = None;
+            match &r.error {
+                Some(e) => {
+                    app.settings.ai.restoring = None;
+                    app.settings.ai.update_error = Some(e.clone());
+                }
+                None => {
+                    send(
+                        app,
+                        "ai.providers.list",
+                        Value::Null,
+                        "settings.ai_restored",
+                    );
+                }
+            }
+        }
+        // The list now has the written row: its set-up goes on.
+        "settings.ai_restored" => {
+            if let Some(n) = app.settings.ai.restoring.take() {
+                check_many(app, vec![n]);
+            }
         }
         "settings.ai_setup_enable" => {
             app.settings.ai.updating = None;
@@ -452,7 +487,10 @@ pub fn acknowledge_and_check(app: &mut App, names: Vec<String>) {
 
 /// `setUp`: a switched-off built-in is switched on first, then checked.
 fn set_up(app: &mut App, name: &str) {
-    let Some(p) = find(app, name) else { return };
+    let Some(p) = find(app, name) else {
+        restore(app, name);
+        return;
+    };
     if !enabled(&p) {
         app.settings.ai.updating = Some(name.to_owned());
         app.settings.ai.update_error = None;
@@ -1092,6 +1130,51 @@ fn card(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Value) -> El {
 }
 
 /// `NotSetUpProviders`.
+/// The subscription apps this book has no row for (one was removed): still offered under
+/// "more providers", marked `missing`; **Set up** writes the row again ([`restore`]).
+fn missing_agents(app: &App) -> Vec<Value> {
+    let rows = providers(app);
+    crate::assistant::setup::AGENTS
+        .iter()
+        .filter(|(_, _, url)| {
+            !rows.iter().any(|p| {
+                p["base_url"]
+                    .as_str()
+                    .is_some_and(|u| u.eq_ignore_ascii_case(url))
+            })
+        })
+        .map(|(name, label, url)| {
+            json!({"name": name, "display_name": label, "base_url": url, "kind": "remote",
+                "enabled": true, "set_up": false, "missing": true})
+        })
+        .collect()
+}
+
+/// **Set up** on a subscription app this book has no row for: the row is written as Kassiber
+/// seeds it (not acknowledged), then set up once the list has it. Writing contacts nothing.
+fn restore(app: &mut App, name: &str) {
+    let Some(row) = missing_agents(app)
+        .into_iter()
+        .find(|p| p["name"].as_str() == Some(name))
+    else {
+        return;
+    };
+    let url = row["base_url"].as_str().unwrap_or("");
+    let mut args = json!({"name": name, "display_name": row["display_name"], "base_url": url,
+        "kind": "remote"});
+    if let Some(m) = crate::assistant::picker::data::native_runtime(url)
+        .and_then(|rt| super::aiform::preset(&format!("{rt}-cli")))
+        .map(|p| p.default_model)
+        .filter(|m| !m.is_empty())
+    {
+        args["default_model"] = json!(m);
+    }
+    app.settings.ai.updating = Some(name.to_owned());
+    app.settings.ai.update_error = None;
+    app.settings.ai.restoring = Some(name.to_owned());
+    send(app, "ai.providers.create", args, "settings.ai_restore");
+}
+
 fn not_set_up(app: &App, tk: &Tk, rows: &[Value]) -> El {
     let key = "set-ai-notsetup";
     let open = super::is_open(app, key, false);
@@ -1176,8 +1259,10 @@ fn not_set_up(app: &App, tk: &Tk, rows: &[Value]) -> El {
             );
         }
         let pn = pname.clone();
-        let del_ok =
-            !app.settings.is_busy("settings.ai_delete") && p["is_default"].as_bool() != Some(true);
+        let missing = p["missing"].as_bool() == Some(true);
+        let del_ok = !missing
+            && !app.settings.is_busy("settings.ai_delete")
+            && p["is_default"].as_bool() != Some(true);
         let trash = crate::txdetail::widgets::button_surface(
             tk,
             row()
@@ -1352,9 +1437,10 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     } else if list.is_empty() {
         models = models.row(para(tk, t("settings:ai.noProviders"), tk.muted_fg));
     } else {
-        let (in_use, not_set): (Vec<Value>, Vec<Value>) = list
+        let (in_use, mut not_set): (Vec<Value>, Vec<Value>) = list
             .into_iter()
             .partition(|p| p["set_up"].as_bool() != Some(false));
+        not_set.extend(missing_agents(app));
         for p in &in_use {
             models = models.row(card(app, tk, layer, p));
         }
@@ -1898,4 +1984,47 @@ fn agents(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     }
     let built = g.build(app, tk);
     if ai_on { built } else { built.opacity(0.6) }
+}
+
+#[cfg(test)]
+mod restore_tests {
+    use super::*;
+    use crate::app::Reply;
+    use std::time::Duration;
+
+    fn with_rows(rows: Value) -> App {
+        let mut app = crate::app::tests::quiet_app();
+        app.reads.insert(
+            "ai.providers.list".into(),
+            Reply {
+                kind: "ai.providers.list".into(),
+                data: json!({"providers": rows}),
+                error: None,
+                error_detail: Value::Null,
+                elapsed: Duration::ZERO,
+            },
+        );
+        app
+    }
+
+    /// A removed subscription app is still offered under "more providers"; one the book has
+    /// under another name (Add provider's `codex-cli`) is not offered twice.
+    #[test]
+    fn removed_subscription_apps_are_offered_again() {
+        let app = with_rows(json!([
+            {"name": "ollama", "base_url": "http://localhost:11434/v1", "kind": "local"},
+            {"name": "claude", "base_url": "claude-cli://default", "kind": "remote"},
+            {"name": "codex-cli", "base_url": "codex-cli://default", "kind": "remote"},
+        ]));
+        let names: Vec<String> = missing_agents(&app)
+            .iter()
+            .map(|p| p["name"].as_str().unwrap().to_owned())
+            .collect();
+        assert_eq!(names, ["copilot", "opencode"]);
+        assert!(
+            missing_agents(&app)
+                .iter()
+                .all(|p| p["missing"] == true && p["set_up"] == false)
+        );
+    }
 }

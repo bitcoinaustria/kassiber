@@ -809,6 +809,77 @@ pub fn dialog(
     layer.push(crate::shell::centered(surface, win_w, width, top));
 }
 
+/// A yes/no confirmation (`window.confirm`, `AlertDialog`): centred in the window over the
+/// faint backdrop, the message's question as its title and the rest below it, then Cancel and
+/// OK. No close mark: Cancel, Escape and the backdrop close it. Shared by Settings and the
+/// assistant so both ask the same way.
+#[allow(clippy::too_many_arguments)]
+pub fn confirm_dialog(
+    app: &App,
+    tk: &Tk,
+    layer: &mut Vec<El>,
+    key: &str,
+    msg: &str,
+    cancel: El,
+    ok: El,
+    close: fn(&mut App),
+) {
+    let (title, body) = split_question(msg);
+    let width = tk.r(28.0);
+    let mut c = col()
+        .w(width)
+        .key(key.to_owned())
+        .role("alertdialog")
+        .label(title.clone().unwrap_or_else(|| body.clone()))
+        .padding(tk.r(1.5))
+        .gap(tk.r(1.25));
+    let mut words = col().w_full().gap(tk.r(0.5));
+    if let Some(title) = title {
+        words = words.child(dialog_title(tk, title).wrap());
+    }
+    if !body.is_empty() {
+        words = words.child(text(body).font(tk.tsm(400.0)).color(tk.muted_fg).wrap());
+    }
+    c = c.child(words).child(
+        row()
+            .w_full()
+            .gap(tk.r(0.5))
+            .justify_end()
+            .child(cancel)
+            .child(ok),
+    );
+    let surface = crate::shell::glass_dialog(tk, c.modal(true, close)).clip_rounded(tk.r(1.0));
+    let wash = if tk.dark {
+        Color::BLACK.alpha(0.22)
+    } else {
+        tk.fg.alpha(0.06)
+    };
+    let _ = app;
+    layer.push(
+        crate::shell::window_backdrop(format!("{key}-scrim"), wash)
+            .on_press(close)
+            .role("none"),
+    );
+    // A full-window layer that only centres the surface (it takes no presses of its own).
+    layer.push(crate::shell::layer_root(
+        crate::shell::window_backdrop(format!("{key}-place"), Color::TRANSPARENT)
+            .role("none")
+            .center()
+            .child(surface),
+    ));
+}
+
+/// A confirmation's question and the rest: "Check Codex now? It starts …" →
+/// (`Check Codex now?`, `It starts …`). A message without a leading question is all body.
+fn split_question(msg: &str) -> (Option<String>, String) {
+    let msg = msg.trim();
+    match msg.find("? ") {
+        Some(i) if i < 120 => (Some(msg[..=i].to_owned()), msg[i + 2..].trim().to_owned()),
+        _ if msg.ends_with('?') && msg.len() < 120 => (Some(msg.to_owned()), String::new()),
+        _ => (None, msg.to_owned()),
+    }
+}
+
 /// `DialogTitle` (`text-lg leading-none font-semibold`).
 pub fn dialog_title(tk: &Tk, s: impl Into<String>) -> El {
     text(s.into())
@@ -821,4 +892,28 @@ pub fn dialog_title(tk: &Tk, s: impl Into<String>) -> El {
 /// A small inline icon + text note in one ink (`crate::ui::icon_note`).
 pub fn note(tk: &Tk, glyph: &'static Icon, s: impl Into<String>, color: Color) -> El {
     crate::ui::icon_note(tk, glyph, color, color, s)
+}
+
+#[cfg(test)]
+mod confirm_tests {
+    use super::split_question;
+
+    #[test]
+    fn a_confirmation_leads_with_its_question() {
+        assert_eq!(
+            split_question("Check Codex now? Kassiber starts its CLI. Prompts are not sent."),
+            (
+                Some("Check Codex now?".to_owned()),
+                "Kassiber starts its CLI. Prompts are not sent.".to_owned()
+            )
+        );
+        assert_eq!(
+            split_question("Codex jetzt prüfen?"),
+            (Some("Codex jetzt prüfen?".to_owned()), String::new())
+        );
+        assert_eq!(
+            split_question("Remove the backend."),
+            (None, "Remove the backend.".to_owned())
+        );
+    }
 }
