@@ -18,9 +18,11 @@ Read from the repository root:
 | `assets/logos/integrations/` | connection and rail logos (`src/logos.rs`, `src/overview/catalog.rs`) |
 
 The fonts (`assets/fonts/`, DM Sans and JetBrains Mono) and the app icons
-(`packaging/icons/`) are this crate's own. The icon is the wordmark's K standing in the
-dawn light of the lock screen; `icon.svg` is its source, and the PNG, `.icns` and `.ico`
-files are rasters of it (the `-dark` files are the same image).
+(`packaging/icons/`) are this crate's own. The icon is the wordmark's K standing on the
+dawn's planet rim, the same art as the website's `kassiber-icon.svg`; `icon.svg` is its
+source, and the PNG, `.icns` and `.ico` files are rasters of it (the `-dark` files are the
+same image). The `.icns` sits the tile on macOS's 824 px icon grid inside the 1024 canvas, so
+it matches other apps in the Dock; the other formats fill the canvas.
 
 ## Run it
 
