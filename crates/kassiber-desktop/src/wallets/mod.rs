@@ -250,6 +250,9 @@ pub fn scene_long_values(app: &mut App) {
     if let detail::Read::Ready(rows) = &mut app.wallets.detail.wallets {
         rows.iter_mut().for_each(lengthen);
     }
+    if let Some(live) = app.wallets.node.live.as_mut() {
+        lengthen(live);
+    }
 }
 
 fn lengthen(v: &mut serde_json::Value) {
@@ -259,9 +262,11 @@ fn lengthen(v: &mut serde_json::Value) {
         Value::Object(o) => {
             for (k, x) in o.iter_mut() {
                 match (k.as_str(), &mut *x) {
-                    ("label" | "name" | "walletLabel" | "wallet_label", Value::String(s))
-                        if !s.is_empty() =>
-                    {
+                    (
+                        "label" | "name" | "walletLabel" | "wallet_label" | "alias" | "peerAlias"
+                        | "inPeerAlias" | "outPeerAlias",
+                        Value::String(s),
+                    ) if !s.is_empty() => {
                         *s = format!("{s} — multisig vault kept at the notary's office in Vienna");
                     }
                     (

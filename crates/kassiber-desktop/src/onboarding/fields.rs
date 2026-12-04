@@ -878,8 +878,17 @@ pub fn stepper(
         };
         let mut b = row()
             .key(format!("onb-step-{n}"))
-            .w(0.0)
-            .grow(1.0)
+            // Steps share the track in proportion to their own widths (`grow` sizes from 0): a
+            // long German label takes room the short ones ("KI", "Sync") don't need, and is
+            // cut only when the labels together can't fit.
+            .grow(if narrow {
+                1.0
+            } else {
+                tk.r(1.25)
+                    + tk.r(0.5)
+                    + 2.0 * tk.r(0.625)
+                    + rune::text::measure(label_text, &[], tk.tsm(500.0), None).0
+            })
             .min_w(0.0)
             .px(if narrow { tk.r(0.5) } else { tk.r(0.625) })
             .py(tk.r(0.5))

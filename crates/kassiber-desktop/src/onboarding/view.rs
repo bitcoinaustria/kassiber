@@ -1903,11 +1903,13 @@ fn import_panel(app: &App, tk: &Tk, panel_h: f32) -> El {
     if count > 0 {
         chips = chips.child(pill(tc("onboarding:import.bookCount", count, &[])));
     }
+    // The folder being opened shows whole (it's what the passphrase unlocks), wrapping inside
+    // a path segment too: a path with no spaces would otherwise run out of the card.
     let mono = |s: &str| {
         text(s.to_owned())
             .font(tk.txs(400.0).mono().lh(tk.r(1.0)))
             .color(i.ink3)
-            .wrap()
+            .wrap_anywhere()
     };
     let surface = col()
         .w_full()
