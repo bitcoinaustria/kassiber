@@ -4,7 +4,7 @@
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PROJECT="${KASSIBER_REGTEST_COMPOSE_PROJECT:-}"
 if [ -z "$PROJECT" ]; then
-  PROJECT="$(cd "$ROOT" && python3 -c 'import hashlib, os; print("kassiber-regtest-" + hashlib.sha256(os.getcwd().encode()).hexdigest()[:12])')"
+  PROJECT="$(cd "$ROOT" && python3 -I -c 'import hashlib, os; print("kassiber-regtest-" + hashlib.sha256(os.getcwd().encode()).hexdigest()[:12])')"
 fi
 PROJECT="${PROJECT:-kassiber-regtest}"
 
@@ -64,7 +64,7 @@ ensure_core_wallet() {
 
 faucet_balance_ok() {
   local balance="$1"
-  python3 -c 'import sys; sys.exit(0 if float(sys.argv[1]) >= 20 else 1)' "$balance"
+  python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[1]) >= 20 else 1)' "$balance"
 }
 
 mine_to_faucet() {
@@ -110,14 +110,14 @@ ensure_faucet_funds() {
 }
 
 sat_to_btc() {
-  python3 -c 'from decimal import Decimal; import sys
+  python3 -I -c 'from decimal import Decimal; import sys
 sat = Decimal(int(sys.argv[1]))
 print(f"{sat / Decimal(100000000):.8f}")' "$1"
 }
 
 wallet_balance_sat() {
   local wallet="$1"
-  btc -rpcwallet="$wallet" getbalance | python3 -c 'from decimal import Decimal; import sys
+  btc -rpcwallet="$wallet" getbalance | python3 -I -c 'from decimal import Decimal; import sys
 print(int(Decimal(sys.stdin.read().strip() or "0") * Decimal(100000000)))'
 }
 
@@ -134,7 +134,7 @@ lnd() {
 
 json_get() {
   local key="$1"
-  python3 -c 'import json, sys
+  python3 -I -c 'import json, sys
 data = json.load(sys.stdin)
 value = data
 for part in sys.argv[1].split("."):
@@ -152,7 +152,7 @@ else:
 }
 
 json_msat_to_sat() {
-  python3 -c 'import json, sys
+  python3 -I -c 'import json, sys
 allowed_statuses = set(sys.argv[1:] or ["confirmed", "unconfirmed"])
 def parse_msat(value):
     if value in (None, ""):
@@ -185,23 +185,23 @@ print(total // 1000)' "$@"
 }
 
 cln_id() {
-  cln "$1" getinfo | python3 -c 'import json, sys; print(json.load(sys.stdin).get("id") or "")'
+  cln "$1" getinfo | python3 -I -c 'import json, sys; print(json.load(sys.stdin).get("id") or "")'
 }
 
 lnd_id() {
-  lnd getinfo | python3 -c 'import json, sys; print(json.load(sys.stdin).get("identity_pubkey") or "")'
+  lnd getinfo | python3 -I -c 'import json, sys; print(json.load(sys.stdin).get("identity_pubkey") or "")'
 }
 
 cln_alias() {
-  cln "$1" getinfo | python3 -c 'import json, sys; print(json.load(sys.stdin).get("alias") or "")'
+  cln "$1" getinfo | python3 -I -c 'import json, sys; print(json.load(sys.stdin).get("alias") or "")'
 }
 
 cln_new_address() {
-  cln "$1" newaddr bech32 | python3 -c 'import json, sys; data=json.load(sys.stdin); print(data.get("bech32") or data.get("p2tr") or data.get("address") or "")'
+  cln "$1" newaddr bech32 | python3 -I -c 'import json, sys; data=json.load(sys.stdin); print(data.get("bech32") or data.get("p2tr") or data.get("address") or "")'
 }
 
 lnd_new_address() {
-  lnd newaddress p2wkh | python3 -c 'import json, sys; print(json.load(sys.stdin).get("address") or "")'
+  lnd newaddress p2wkh | python3 -I -c 'import json, sys; print(json.load(sys.stdin).get("address") or "")'
 }
 
 cln_onchain_sat() {
@@ -213,13 +213,13 @@ cln_any_onchain_sat() {
 }
 
 lnd_onchain_sat() {
-  lnd walletbalance | python3 -c 'import json, sys
+  lnd walletbalance | python3 -I -c 'import json, sys
 data = json.load(sys.stdin)
 print(int(data.get("confirmed_balance") or 0))'
 }
 
 lnd_any_onchain_sat() {
-  lnd walletbalance | python3 -c 'import json, sys
+  lnd walletbalance | python3 -I -c 'import json, sys
 data = json.load(sys.stdin)
 print(int(data.get("total_balance") or 0))'
 }
@@ -227,7 +227,7 @@ print(int(data.get("total_balance") or 0))'
 cln_has_channel_with_peer() {
   local service="$1"
   local peer_id="$2"
-  cln "$service" listpeerchannels | python3 -c 'import json, sys
+  cln "$service" listpeerchannels | python3 -I -c 'import json, sys
 peer_id = sys.argv[1]
 data = json.load(sys.stdin)
 for channel in data.get("channels", []):
@@ -243,7 +243,7 @@ sys.exit(1)' "$peer_id"
 cln_has_normal_channel_with_peer() {
   local service="$1"
   local peer_id="$2"
-  cln "$service" listpeerchannels | python3 -c 'import json, sys
+  cln "$service" listpeerchannels | python3 -I -c 'import json, sys
 peer_id = sys.argv[1]
 data = json.load(sys.stdin)
 for channel in data.get("channels", []):
@@ -255,7 +255,7 @@ sys.exit(1)' "$peer_id"
 }
 
 cln_channel_count_normal() {
-  cln "$1" listpeerchannels | python3 -c 'import json, sys
+  cln "$1" listpeerchannels | python3 -I -c 'import json, sys
 data = json.load(sys.stdin)
 count = 0
 for channel in data.get("channels", []):
@@ -265,7 +265,7 @@ print(count)'
 }
 
 lnd_channel_count_active() {
-  lnd listchannels | python3 -c 'import json, sys
+  lnd listchannels | python3 -I -c 'import json, sys
 data = json.load(sys.stdin)
 count = 0
 for channel in data.get("channels", []):
@@ -276,7 +276,7 @@ print(count)'
 
 lnd_has_channel_with_peer() {
   local peer_id="$1"
-  lnd listchannels | python3 -c 'import json, sys
+  lnd listchannels | python3 -I -c 'import json, sys
 peer_id = sys.argv[1]
 data = json.load(sys.stdin)
 for channel in data.get("channels", []):
@@ -287,7 +287,7 @@ sys.exit(1)' "$peer_id"
 
 lnd_has_pending_channel_with_peer() {
   local peer_id="$1"
-  lnd pendingchannels | python3 -c 'import json, sys
+  lnd pendingchannels | python3 -I -c 'import json, sys
 peer_id = sys.argv[1]
 data = json.load(sys.stdin)
 for key in ("pending_open_channels", "waiting_close_channels", "pending_closing_channels"):

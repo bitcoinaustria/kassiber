@@ -8,14 +8,14 @@ STATE_FILE="${KASSIBER_LIGHTNING_BUSINESS_STATE:-${PLAN_FILE%.json}.state.json}"
 PLAN_ROWS_FILE=""
 
 ensure_plan() {
-  python3 "$ROOT/dev/regtest/lightning-business-plan.py" --output "$PLAN_FILE"
+  python3 -I "$ROOT/dev/regtest/lightning-business-plan.py" --output "$PLAN_FILE"
   echo "Lightning business plan: $PLAN_FILE"
 }
 
 plan_rows() {
   local path="$1"
   shift
-  python3 - "$PLAN_FILE" "$path" "$@" <<'PY'
+  python3 -I - "$PLAN_FILE" "$path" "$@" <<'PY'
 import json
 import sys
 
@@ -34,7 +34,7 @@ PY
 
 plan_value() {
   local path="$1"
-  python3 - "$PLAN_FILE" "$path" <<'PY'
+  python3 -I - "$PLAN_FILE" "$path" <<'PY'
 import json
 import sys
 
@@ -74,7 +74,7 @@ state_json_get() {
     printf '%s\n' "$fallback"
     return 0
   fi
-  python3 - "$STATE_FILE" "$key" "$fallback" <<'PY'
+  python3 -I - "$STATE_FILE" "$key" "$fallback" <<'PY'
 import json
 import sys
 
@@ -99,7 +99,7 @@ ensure_state_for_plan() {
   expected_hash="$(plan_hash)"
   mkdir -p "$(dirname "$STATE_FILE")"
   if [ ! -f "$STATE_FILE" ]; then
-    python3 - "$STATE_FILE" "$expected_hash" <<'PY'
+    python3 -I - "$STATE_FILE" "$expected_hash" <<'PY'
 import json
 import os
 import sys
@@ -114,7 +114,7 @@ PY
     return 0
   fi
   existing_hash="$(state_json_get plan_hash)"
-  completed_count="$(python3 - "$STATE_FILE" <<'PY'
+  completed_count="$(python3 -I - "$STATE_FILE" <<'PY'
 import json
 import sys
 
@@ -127,7 +127,7 @@ print(len(data.get("completed") or {}))
 PY
 )"
   if [ -z "$existing_hash" ] && [ "$completed_count" -eq 0 ]; then
-    python3 - "$STATE_FILE" "$expected_hash" <<'PY'
+    python3 -I - "$STATE_FILE" "$expected_hash" <<'PY'
 import json
 import os
 import sys
@@ -159,7 +159,7 @@ PY
 state_done() {
   local label="$1"
   [ -f "$STATE_FILE" ] || return 1
-  python3 - "$STATE_FILE" "$label" <<'PY'
+  python3 -I - "$STATE_FILE" "$label" <<'PY'
 import json
 import sys
 
@@ -175,7 +175,7 @@ PY
 state_pending() {
   local label="$1"
   [ -f "$STATE_FILE" ] || return 1
-  python3 - "$STATE_FILE" "$label" <<'PY'
+  python3 -I - "$STATE_FILE" "$label" <<'PY'
 import json
 import sys
 
@@ -195,7 +195,7 @@ state_mark() {
   local txid="${3:-}"
   local wallet="${4:-}"
   mkdir -p "$(dirname "$STATE_FILE")"
-  python3 - "$STATE_FILE" "$label" "$status" "$txid" "$wallet" "$(plan_hash)" <<'PY'
+  python3 -I - "$STATE_FILE" "$label" "$status" "$txid" "$wallet" "$(plan_hash)" <<'PY'
 import json
 import os
 import sys
@@ -237,7 +237,7 @@ confirm_pending_state() {
   ensure_core_wallet "$wallet"
   local tx_json
   if tx_json="$(btc -rpcwallet="$wallet" gettransaction "$txid" 2>/dev/null)"; then
-    current="$(printf '%s\n' "$tx_json" | python3 -c 'import json, sys
+    current="$(printf '%s\n' "$tx_json" | python3 -I -c 'import json, sys
 data = json.load(sys.stdin)
 print(int(data.get("confirmations") or 0))')"
   else
@@ -254,7 +254,7 @@ print(int(data.get("confirmations") or 0))')"
 invoice_status_once() {
   local service="$1"
   local label="$2"
-  cln "$service" listinvoices "$label" | python3 -c 'import json, sys
+  cln "$service" listinvoices "$label" | python3 -I -c 'import json, sys
 try:
     data = json.load(sys.stdin)
 except ValueError:
@@ -280,7 +280,7 @@ invoice_status() {
 invoice_bolt11_once() {
   local service="$1"
   local label="$2"
-  cln "$service" listinvoices "$label" | python3 -c 'import json, sys
+  cln "$service" listinvoices "$label" | python3 -I -c 'import json, sys
 try:
     data = json.load(sys.stdin)
 except ValueError:
@@ -306,7 +306,7 @@ invoice_bolt11() {
 invoice_payment_hash_once() {
   local service="$1"
   local label="$2"
-  cln "$service" listinvoices "$label" | python3 -c 'import json, sys
+  cln "$service" listinvoices "$label" | python3 -I -c 'import json, sys
 try:
     data = json.load(sys.stdin)
 except ValueError:
@@ -334,7 +334,7 @@ invoice_matches_plan_once() {
   local label="$2"
   local expected_amount_msat="$3"
   local expected_description="$4"
-  cln "$service" listinvoices "$label" | python3 -c '
+  cln "$service" listinvoices "$label" | python3 -I -c '
 import json
 import sys
 
@@ -393,7 +393,7 @@ payment_status_by_hash() {
   if [ -z "$payment_hash" ]; then
     return 1
   fi
-  cln "$service" listpays | python3 -c 'import json, sys
+  cln "$service" listpays | python3 -I -c 'import json, sys
 payment_hash = sys.argv[1]
 data = json.load(sys.stdin)
 for pay in data.get("pays", []):
@@ -492,7 +492,7 @@ lnd_create_invoice_bolt11() {
   lnd addinvoice \
     --amt_msat="$amount_msat" \
     --memo="$description" \
-    --expiry="$expiry" | python3 -c 'import json, sys
+    --expiry="$expiry" | python3 -I -c 'import json, sys
 data = json.load(sys.stdin)
 print(data.get("payment_request") or "")'
 }
@@ -721,7 +721,7 @@ run_mainchain_withdrawals() {
     local address result txid
     address="$(btc -rpcwallet="$wallet" getnewaddress "$label" bech32)"
     result="$(cln cln_merchant withdraw "$address" "${amount_sat}sat")"
-    txid="$(printf '%s\n' "$result" | python3 -c 'import json, sys
+    txid="$(printf '%s\n' "$result" | python3 -I -c 'import json, sys
 data = json.load(sys.stdin)
 print(data.get("txid") or "")')"
     state_mark_pending "$label" "$txid" "$wallet"
