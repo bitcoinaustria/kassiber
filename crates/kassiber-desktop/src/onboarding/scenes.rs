@@ -91,11 +91,16 @@ fn import(a: &mut App) {
 /// SYNTHETIC: an encrypted folder waiting for its passphrase (no daemon restart; the paths are
 /// placeholders).
 fn import_encrypted(a: &mut App) {
+    encrypted_at(a, "/Users/me/Kassiber");
+}
+
+/// The welcome screen with the encrypted folder at `root` picked, its passphrase focused.
+fn encrypted_at(a: &mut App, root: &str) {
     welcome(a);
     a.onboarding.import_selection = Some(projects::Selection {
-        state_root: "/Users/me/Kassiber".into(),
-        data_root: "/Users/me/Kassiber/data".into(),
-        database: "/Users/me/Kassiber/data/kassiber.sqlite3".into(),
+        state_root: root.into(),
+        data_root: format!("{root}/data"),
+        database: format!("{root}/data/kassiber.sqlite3"),
         encrypted: true,
     });
     a.onboarding.import_pass.focused = true;
@@ -111,8 +116,10 @@ fn long_values(a: &mut App, step: usize) {
     f.backend_kind = BackendKind::Electrum;
     f.backend_name =
         TextEdit::new("Home node behind the garage router — Fulcrum on the Raspberry Pi 5");
-    f.backend_host =
-        TextEdit::new("fulcrum.a-very-long-self-hosted-hostname.home.example.internal");
+    // One full 63-character DNS label with no hyphen: nothing to break at but the dots.
+    f.backend_host = TextEdit::new(
+        "averylongselfhostedhostnamewithnohyphensthatfillsawholednslabel.home.example.internal",
+    );
     f.backend_url =
         TextEdit::new("https://mempool.a-very-long-self-hosted-hostname.home.example.internal/api");
     f.passphrase = TextEdit::new("correct horse battery staple");
@@ -122,15 +129,10 @@ fn long_values(a: &mut App, step: usize) {
 
 /// SYNTHETIC: an encrypted folder at a deep path waiting for its passphrase.
 fn import_long(a: &mut App) {
-    welcome(a);
-    let root = "/Users/me/Library/Mobile Documents/com~apple~CloudDocs/Steuer/Kassiber Archiv 2017–2026/Familie Musterhuber";
-    a.onboarding.import_selection = Some(projects::Selection {
-        state_root: root.into(),
-        data_root: format!("{root}/data"),
-        database: format!("{root}/data/kassiber.sqlite3"),
-        encrypted: true,
-    });
-    a.onboarding.import_pass.focused = true;
+    encrypted_at(
+        a,
+        "/Users/me/Library/Mobile Documents/com~apple~CloudDocs/Steuer/Kassiber Archiv 2017–2026/Familie Musterhuber",
+    );
 }
 
 pub static SCENES: &[crate::app::Scene] = &[

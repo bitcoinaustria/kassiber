@@ -12,6 +12,7 @@ use crate::icons as I;
 use crate::theme::Tk;
 use crate::txdetail::widgets::{Size, Variant, button_surface, button_with, field, form_kit};
 use crate::ui::ic;
+use crate::ui::oneline::{Cut, revealed};
 
 use super::model::{Network, Reach};
 
@@ -257,11 +258,10 @@ pub fn select(
         .unwrap_or_else(|| current.to_owned());
     // The value gives way to the chevron: a long method name cuts instead of pushing the
     // chevron out of the trigger.
-    let mut value = row().gap(tk.r(0.5)).center_y().min_w(0.0).shrink().child(
-        text(value_text.clone())
+    let mut value = row().gap(tk.r(0.5)).center_y().shrink().child(
+        revealed(value_text.clone(), Cut::End)
             .font(tk.tsm(400.0))
-            .color(tk.fg)
-            .truncate(),
+            .color(tk.fg),
     );
     if let Some(b) = shown.as_ref().and_then(|o| o.badge.as_deref()) {
         value = value.child(badge(tk, b));
@@ -339,11 +339,10 @@ fn menu(
         let checked = o.value == current;
         let pick = choose.clone();
         let val = o.value.clone();
-        let mut name = row().gap(0.0).center_y().grow(1.0).min_w(0.0).child(
-            text(o.label.clone())
+        let mut name = row().gap(0.0).center_y().grow(1.0).shrink().child(
+            revealed(o.label.clone(), Cut::End)
                 .font(tk.tsm(400.0))
-                .color(tk.fg)
-                .truncate(),
+                .color(tk.fg),
         );
         if let Some(b) = o.badge.as_deref() {
             name = name.child(badge(tk, b));
@@ -558,11 +557,13 @@ pub fn choice(tk: &Tk, c: Choice, children: Vec<El>) -> El {
             let mut hosts = col().mt(tk.r(0.375)).gap(tk.r(0.125));
             for (h, l) in &n.hosts {
                 let mut r = row().w_full().gap(tk.r(1.0)).child(
+                    // A host is one unbreakable token (a 63-character DNS label fits in
+                    // one): it breaks anywhere rather than run past its 15 rem box.
                     text(h.clone())
                         .font(tk.t2xs(400.0).mono().lh(tk.r(1.25)))
                         .color(i.ink2)
                         .w(tk.r(15.0))
-                        .wrap(),
+                        .wrap_anywhere(),
                 );
                 if let Some(l) = l {
                     r = r.child(
@@ -905,10 +906,9 @@ pub fn stepper(
             b = b.justify_center();
         } else {
             b = b.child(
-                text(label_text.clone())
+                revealed(label_text.clone(), Cut::End)
                     .font(tk.tsm(500.0))
-                    .color(if active { i.ink } else { i.ink3 })
-                    .truncate(),
+                    .color(if active { i.ink } else { i.ink3 }),
             );
         }
         if active {

@@ -1767,11 +1767,13 @@ fn review_step(app: &App, tk: &Tk) -> El {
             if let Some(n) = &r.network {
                 d = d.child(f::network_status(tk, n.reach, &n.label));
             }
+            // The value can name an endpoint, one unbreakable token inside the sentence: it
+            // breaks anywhere rather than run past the card.
             d = d.child(
                 text(r.value.clone())
                     .font(tk.tsm(400.0))
                     .color(i.ink2)
-                    .wrap(),
+                    .wrap_anywhere(),
             );
             if !r.details.is_empty() {
                 let mut list = col().w_full().gap(tk.r(0.125));
@@ -1782,13 +1784,13 @@ fn review_step(app: &App, tk: &Tk) -> El {
                     let vt = text(v.clone())
                         .font(tk.t2xs(400.0).mono().lh(tk.r(1.25)))
                         .color(i.ink2)
-                        .wrap();
+                        .wrap_anywhere();
                     list = list.child(if w >= SM {
                         row()
                             .w_full()
                             .gap(tk.r(0.75))
                             .child(col().w(tk.r(10.0)).child(lt))
-                            .child(col().grow(1.0).min_w(0.0).child(vt))
+                            .child(col().grow(1.0).shrink().child(vt))
                     } else {
                         col().w_full().child(lt).child(vt)
                     });
