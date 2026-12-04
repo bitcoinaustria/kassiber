@@ -546,6 +546,67 @@ fn electrum_probe_checks_the_servers_chain_when_given_a_network() {
     assert_eq!(requests, 2, "no check without a known genesis");
 }
 
+/// Testnet4 is its own chain: a testnet4 server passes the check for a
+/// `testnet4` backend, and a testnet3 server fails it (and the other way round),
+/// although both use the same address formats.
+#[test]
+fn electrum_probe_tells_testnet4_from_testnet3() {
+    use probes::{ProbeConsent, Probes};
+    let service = Probes::new(gate(Offline::Online), "fixture");
+    let kind = "ui.backends.electrum.test";
+    let testnet3 = genesis::hash("bitcoin", "test").unwrap();
+    let testnet4 = genesis::hash("bitcoin", "testnet4").unwrap();
+    assert_eq!(
+        testnet4,
+        "00000000da84f2bafbbc53dee25a72ae507ff4914b867c565be350b0da8bf043"
+    );
+    let run = |server_genesis: &str, network: &str| {
+        let server = FakeElectrum::script(vec![
+            (
+                1,
+                "{\"id\":1,\"result\":[\"fixture\",\"1.6\"]}\n".to_owned(),
+            ),
+            (1, "{\"id\":2,\"result\":\"\"}\n".to_owned()),
+            (
+                1,
+                format!(
+                    "{}\n",
+                    json!({"id":3,"result":{"genesis_hash":server_genesis}})
+                ),
+            ),
+        ])
+        .unwrap();
+        let args = json!({"url":server.url(),"chain":"bitcoin","network":network});
+        let grant = ProbeConsent::explicit(kind, &args, "book");
+        let result = service
+            .run(kind, &args, "book", None, Some(&grant))
+            .unwrap();
+        let last = result["logs"].as_array().unwrap().last().unwrap().clone();
+        (result["ok"].clone(), last)
+    };
+    assert_eq!(
+        run(testnet4, "testnet4"),
+        (
+            json!(true),
+            json!("Chain check: the server follows Bitcoin testnet4 (testnet4).")
+        )
+    );
+    assert_eq!(
+        run(testnet3, "testnet4"),
+        (
+            json!(false),
+            json!("Wrong network: the server follows Bitcoin testnet3, but this backend is for Bitcoin testnet4 (testnet4).")
+        )
+    );
+    assert_eq!(
+        run(testnet4, "test"),
+        (
+            json!(false),
+            json!("Wrong network: the server follows Bitcoin testnet4, but this backend is for Bitcoin testnet3 (test).")
+        )
+    );
+}
+
 #[test]
 fn core_probe_preserves_unknown_pruned_coverage_and_single_snapshot() {
     let server=FakeProvider::replies(vec![
