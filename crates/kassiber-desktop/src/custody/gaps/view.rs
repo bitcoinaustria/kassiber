@@ -543,8 +543,10 @@ fn gap_card(
         .gap(tk.r(0.25))
         .center_y()
         .label(format!("{} → {}", g.source_wallet_label, g.destinations()))
-        .child(sensitive(
-            g.source_wallet_label.clone(),
+        .shrink()
+        .child(kit::wallet_name(
+            tk,
+            &g.source_wallet_label,
             tk.tbase(600.0).lh(tk.r(1.0)),
             tk.fg,
             hidden,
@@ -554,12 +556,15 @@ fn gap_card(
                 .mx(tk.r(0.25))
                 .a11y_hidden(),
         )
-        .child(sensitive(
-            g.destinations(),
-            tk.tbase(600.0).lh(tk.r(1.0)),
-            tk.fg,
-            hidden,
-        ));
+        .child(
+            sensitive(
+                g.destinations(),
+                tk.tbase(600.0).lh(tk.r(1.0)),
+                tk.fg,
+                hidden,
+            )
+            .truncate(),
+        );
     let conf = badge(
         tk,
         Badge::Outline,
