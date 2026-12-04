@@ -236,12 +236,23 @@ mod tests {
                 []
             )
             .is_err());
-        assert!(conn
+        // A value the wider CHECK does not list is still refused, for a profile
+        // without a binding (so only the CHECK can refuse it).
+        conn.execute(
+            "INSERT INTO profiles(id,workspace_id,label,created_at) VALUES('p4','ws','Four','2026-01-01')",
+            [],
+        )
+        .unwrap();
+        let refused = conn
             .execute(
-                "INSERT INTO book_network_bindings(profile_id,environment_id,environment,domains_json,acknowledgements_json,inventory_digest,created_at) VALUES('p3','env-4','testnet5','[]','[]','d','t')",
+                "INSERT INTO book_network_bindings(profile_id,environment_id,environment,domains_json,acknowledgements_json,inventory_digest,created_at) VALUES('p4','env-4','testnet5','[]','[]','d','t')",
                 [],
             )
-            .is_err());
+            .unwrap_err();
+        assert!(
+            refused.to_string().contains("CHECK constraint failed"),
+            "{refused}"
+        );
     }
 
     #[test]
@@ -250,11 +261,33 @@ mod tests {
         let conn = book.connection();
         conn.execute_batch(SEED).unwrap();
         let fingerprint = crate::schema::fingerprint(conn).unwrap();
+        let before = rows(conn);
         conn.execute_batch("BEGIN IMMEDIATE").unwrap();
         ensure_testnet4(conn).unwrap();
         conn.execute_batch("ROLLBACK").unwrap();
         assert!(!testnet4_allowed(conn).unwrap());
         assert_eq!(crate::schema::fingerprint(conn).unwrap(), fingerprint);
+        // As `networks bind` does: widen inside its savepoint, then the
+        // binding insert fails (here a second binding for a bound profile);
+        // dropping the write rolls the savepoint back and restores the manifest's
+        // table and rows.
+        {
+            let lock = crate::WriteLock::begin(conn, "setup_network_bind").unwrap();
+            ensure_testnet4(&lock).unwrap();
+            assert!(testnet4_allowed(&lock).unwrap());
+            assert!(lock
+                .execute(
+                    "INSERT INTO book_network_bindings(profile_id,environment_id,environment,domains_json,acknowledgements_json,inventory_digest,created_at) VALUES('p1','env-9','testnet4','[]','[]','d','t')",
+                    [],
+                )
+                .is_err());
+            // Dropped without commit: the savepoint rolls back.
+        }
+        assert!(!testnet4_allowed(conn).unwrap());
+        assert_eq!(stored_sql(conn).unwrap().as_deref(), Some(narrow_sql()));
+        assert_eq!(rows(conn), before);
+        assert_eq!(crate::schema::fingerprint(conn).unwrap(), fingerprint);
+        crate::schema::verify(conn).unwrap();
     }
 
     #[test]
