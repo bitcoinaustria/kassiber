@@ -96,7 +96,6 @@ struct Received {
     vout: u32,
     network: String,
     script: Vec<u8>,
-    address: Option<String>,
     amount_msat: Option<i128>,
     wallets: BTreeSet<String>,
     occurred_at: Option<String>,
@@ -261,18 +260,6 @@ fn confirmed(raw: &Value, graph: &Value) -> bool {
         || [&raw["block_height"], &graph["block_height"], &raw["height"]]
             .into_iter()
             .any(|h| h.as_i64().is_some_and(|n| n > 0))
-}
-
-fn observed_address(output: &Value) -> Option<String> {
-    let nested = &output["scriptPubKey"];
-    [
-        &output["scriptpubkey_address"],
-        &output["address"],
-        &nested["address"],
-    ]
-    .into_iter()
-    .find_map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()))
-    .map(str::to_owned)
 }
 
 fn amount_msat(output: &Value) -> Option<i128> {
@@ -540,7 +527,6 @@ fn observe(conn: &Connection, profile: &str, wallet: Option<&str>) -> Result<Obs
             entry.vout = vout;
             entry.network = network.clone();
             entry.script = bytes;
-            entry.address = entry.address.take().or_else(|| observed_address(output));
             entry.amount_msat = entry.amount_msat.or_else(|| amount_msat(output));
             entry.wallets.insert(wallet_id.clone());
             if entry.occurred_at.is_none() {
@@ -639,7 +625,6 @@ fn inventory(
             entry.script = script;
             entry.occurred_at = block_time.or(first_seen);
         }
-        entry.address = entry.address.take().or(address);
         // `wallet_utxos.amount` is stored in msat.
         entry.amount_msat = entry
             .amount_msat
@@ -696,7 +681,6 @@ fn assess(seen: &Observations, options: Options) -> Vec<Assessed> {
     for ((network, script), outputs) in groups {
         let kind = analysis_features::script_type(&json!(hex(&script)));
         let mut wallets = BTreeSet::new();
-        let mut address = None;
         let mut spent = 0;
         let mut funded_outputs = 0;
         let mut received_msat = Some(0);
@@ -707,7 +691,6 @@ fn assess(seen: &Observations, options: Options) -> Vec<Assessed> {
         let mut rows = Vec::new();
         for output in &outputs {
             wallets.extend(output.wallets.iter().cloned());
-            address = address.or_else(|| output.address.clone());
             received_msat = add(received_msat, output.amount_msat);
             let key = (network.clone(), output.txid.clone(), output.vout);
             let spend = seen.spends.get(&key);
@@ -741,8 +724,10 @@ fn assess(seen: &Observations, options: Options) -> Vec<Assessed> {
         // Spends from this address whose funding output is not stored (found by
         // the input's `prevout` script) reveal its key all the same.
         if let Some(extra) = seen.script_spends.get(&(network.clone(), script.clone())) {
+            let known: BTreeSet<(&str, u32)> =
+                outputs.iter().map(|o| (o.txid.as_str(), o.vout)).collect();
             for ((txid, vout), spend) in extra {
-                if outputs.iter().any(|o| &o.txid == txid && o.vout == *vout) {
+                if known.contains(&(txid.as_str(), *vout)) {
                     continue;
                 }
                 spent += 1;
@@ -772,9 +757,9 @@ fn assess(seen: &Observations, options: Options) -> Vec<Assessed> {
             Status::Clean
         };
         out.push(Assessed {
-            // The script decides; stored address text only fills in where the
-            // script has no address form.
-            address: address_of(&script, &network).or(address),
+            // The script decides; a script without an address form (bare P2PK)
+            // shows none, whatever text was stored beside it.
+            address: address_of(&script, &network),
             network,
             kind,
             wallets,

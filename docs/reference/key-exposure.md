@@ -87,8 +87,8 @@ The report reads, inside one read-only savepoint:
 Outpoints are kept apart per network (`main` and `mainnet` are one network),
 and receives are grouped by network and locking script, so one address watched
 by two wallets counts once and names both. The script decides the address
-shown; stored address text only fills in a script without an address form,
-and an inventory row with an address but no script is read by that address. An
+shown (a script without an address form, bare P2PK, shows none), and an
+inventory row with an address but no script is read by that address. An
 outpoint the inventory reports as no longer unspent counts as spent even
 without a stored spending input; it is then exposed without a key to show. An
 input whose `prevout` names one of the book's scripts counts as a spend from
