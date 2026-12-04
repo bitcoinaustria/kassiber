@@ -977,7 +977,8 @@
     "environment": "Umgebung",
     "environments": {
       "main": "Mainnet",
-      "test": "Testnet",
+      "test": "Testnet3",
+      "testnet4": "Testnet4",
       "signet": "Signet",
       "regtest": "Lokales Regtest"
     },

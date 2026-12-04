@@ -61,6 +61,7 @@ contacted until the user tests or saves it. The Bitcoin list:
 | --- | --- |
 | `main` | `index.bitcoin-austria.at:50002`, `electrum.blockstream.info:50002`, `electrum.emzy.de:50002`, `fulcrum.sethforprivacy.com:50002`, `bitcoin.lu.ke:50002`, `electrum.bitaroo.net:50002`, `blackie.c3-soft.com:57002` (plus the `mempool.bitcoin-austria.at` Explorer API) |
 | `test` (testnet3) | `electrum.blockstream.info:60002`, `testnet.aranguren.org:51002`, `blackie.c3-soft.com:57006` |
+| `testnet4` | `mempool.space:40002` |
 | `signet` | `mempool.space:60602` |
 
 Mutinynet (`electrum.mutinynet.com:50002`) is a custom signet on the
