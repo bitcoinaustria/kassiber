@@ -690,6 +690,49 @@ fn cash_flow_visuals_read_the_dashboard_between_exact_bounds() {
 }
 
 #[test]
+fn size_rankings_read_payments_not_own_wallet_transfers() {
+    // A transfer between the book's own wallets shows only its fee but sorts
+    // by the whole amount moved; "largest outgoing" must not rank those.
+    for (direction, flows) in [
+        (Some("outbound"), vec!["outgoing"]),
+        (Some("inbound"), vec!["incoming"]),
+        (None, vec!["incoming", "outgoing"]),
+    ] {
+        for sort in ["largest", "smallest"] {
+            let mut fake = book();
+            fake.payload = Some(dict([
+                ("txs", Value::List(Vec::new())),
+                ("total", Value::from(7)),
+            ]));
+            let mut arguments = vec![("source", s("transactions")), ("sort", s(sort))];
+            if let Some(direction) = direction {
+                arguments.push(("direction", s(direction)));
+            }
+            let mut state = empty();
+            let result = run(
+                &mut fake,
+                &mut state,
+                "ui_visuals_render",
+                dict(arguments),
+                false,
+            );
+            assert_eq!(get(&result, "ok"), Some(&Value::Bool(true)), "{result:?}");
+            let read: Vec<Value> = fake
+                .reads
+                .iter()
+                .zip(&fake.read_args)
+                .filter(|(kind, _)| kind.starts_with("ui.transactions.list:"))
+                .map(|(_, args)| args.clone())
+                .collect();
+            assert_eq!(read.len(), flows.len(), "{sort} {direction:?}: {read:?}");
+            for (args, flow) in read.iter().zip(&flows) {
+                assert_eq!(get(args, "flow"), Some(&s(*flow)), "{sort}: {args:?}");
+            }
+        }
+    }
+}
+
+#[test]
 fn stale_journal_figures_never_reach_the_model() {
     // #681: an AI read of unprocessed journals gets an explicit state and
     // `null` figures, never zeros that read as "nothing booked".

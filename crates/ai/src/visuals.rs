@@ -1941,18 +1941,32 @@ fn transactions_payload(book: &mut dyn Book, spec: &Value) -> Result<Value, Tool
         Some(direction) if kassiber_envelope::truthy(direction) => vec![text_of(direction)],
         _ => vec!["inbound".into(), "outbound".into()],
     };
+    // A size ranking reads payments in and out, as the Transactions page's
+    // Incoming and Outgoing tiles count them: a transfer between the book's
+    // own wallets or a swap moves no value out of the book, and its row shows
+    // only the fee while the list sorts it by the whole amount moved.
+    let flow = |direction: &str| {
+        if direction == "inbound" {
+            "incoming"
+        } else {
+            "outgoing"
+        }
+    };
     let mut candidates: Vec<(String, Value)> = Vec::new();
+    let mut total = 0i64;
     for direction in &directions {
         let page = book.read(
             "ui.transactions.list",
             &with(vec![
                 ("direction", s(direction.as_str())),
+                ("flow", s(flow(direction))),
                 ("limit", limit.clone()),
                 ("sort", s("amount")),
                 ("order", s(order(direction))),
             ]),
             "gui",
         )?;
+        total += int(field(&page, "total")).unwrap_or(0);
         if let Some(Value::List(txs)) = get(&page, "txs") {
             for tx in txs {
                 // `{str(tx.get("id")): tx ...}`: a later copy replaces an
@@ -1984,14 +1998,9 @@ fn transactions_payload(book: &mut dyn Book, spec: &Value) -> Result<Value, Tool
     });
     let keep = int(&limit).unwrap_or(0).max(0) as usize;
     ordered.truncate(keep);
-    let total = book.read(
-        "ui.transactions.list",
-        &with(vec![("limit", Value::from(1))]),
-        "gui",
-    )?;
     Ok(dict([
         ("txs", Value::List(ordered)),
-        ("total", field(&total, "total").clone()),
+        ("total", Value::from(total)),
     ]))
 }
 
