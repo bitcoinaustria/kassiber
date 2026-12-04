@@ -298,13 +298,16 @@ pub fn counterparty_el(tk: &Tk, name: &str, style: TextStyle, hide: bool) -> El 
     match name.split_once(" -> ") {
         Some((from, to)) if !from.is_empty() && !to.is_empty() => {
             // Flex shrinks both sides by their widths, which also cut a short name beside a
-            // long one; a short side (a typical wallet name) keeps its width instead.
+            // long one. A short side (a typical wallet name) keeps its width, and the other
+            // side gets only the space left over. With no room even for the short side, the
+            // other side is already empty and the short side is cut as well.
             const SHORT: usize = 24;
             let (f, t) = (from.chars().count(), to.chars().count());
-            // A cut text may shrink to nothing, so a kept side holds its measured width.
-            let side = |s: &str, keep: bool| {
-                if keep {
-                    cut(s).min_w(rune::text::measure(s, &[], style, None).0.ceil())
+            let keep_from = f <= SHORT && t > f;
+            let keep_to = t <= SHORT && f >= t;
+            let side = |s: &str, other_kept: bool| {
+                if other_kept {
+                    cut(s).grow(1.0)
                 } else {
                     cut(s).shrink()
                 }
@@ -312,9 +315,9 @@ pub fn counterparty_el(tk: &Tk, name: &str, style: TextStyle, hide: bool) -> El 
             row()
                 .min_w(0.0)
                 .gap(tk.r(0.25))
-                .child(side(from, f <= SHORT && t > f))
+                .child(side(from, keep_to))
                 .child(text("->").font(style).color(tk.fg))
-                .child(side(to, t <= SHORT && f >= t))
+                .child(side(to, keep_from))
         }
         _ => cut(name),
     }
