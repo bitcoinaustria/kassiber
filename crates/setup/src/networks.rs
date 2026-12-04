@@ -90,6 +90,7 @@ fn domain(v: &Value) -> Option<&'static str> {
         "main" | "mainnet" | "bitcoin" | "liquid" | "liquidv1" => Some("main"),
         "test" | "testnet" | "liquidtestnet" => Some("test"),
         "regtest" | "elements" | "elementsregtest" => Some("regtest"),
+        "testnet4" => Some("testnet4"),
         "signet" => Some("signet"),
         _ => None,
     }
@@ -350,6 +351,7 @@ pub fn require_chain_domain(
         match normalized.as_str() {
             "main" | "mainnet" | "bitcoin" => "main",
             "test" | "testnet" => "test",
+            "testnet4" => "testnet4",
             "signet" => "signet",
             "regtest" => "regtest",
             _ => return Err(error("validation", "Unsupported chain domain")),
@@ -720,6 +722,7 @@ fn networks(environment: &str) -> Option<&'static [(&'static str, &'static str)]
     match environment {
         "main" => Some(&[("bitcoin", "main"), ("liquid", "liquidv1")]),
         "test" => Some(&[("bitcoin", "test"), ("liquid", "liquidtestnet")]),
+        "testnet4" => Some(&[("bitcoin", "testnet4")]),
         "signet" => Some(&[("bitcoin", "signet")]),
         "regtest" => Some(&[("bitcoin", "regtest"), ("liquid", "elementsregtest")]),
         _ => None,
@@ -880,6 +883,10 @@ pub fn bind(
             "Book network binding needs review",
         )
         .with_details(dict([("blockers", value(&plan, "blockers").clone())])));
+    }
+    if text(&plan, "environment") == "testnet4" {
+        // Only a testnet4 book gets the bindings table that allows it.
+        kassiber_store::network_bindings::ensure_testnet4(conn).map_err(storage_error)?;
     }
     conn.execute("INSERT INTO book_network_bindings(profile_id,environment_id,environment,revision,chain_instance_id,domains_json,acknowledgements_json,inventory_digest,created_at) VALUES(?,?,?,1,?,?,?,?,?)", rusqlite::params![profile, sources.uuid(conn)?, text(&plan,"environment"), optional(&plan,"chain_instance_id").map(py_str), json(value(&plan,"domains"),false,true)?, json(value(&plan,"declared_wallet_ids"),false,false)?, text(&plan,"inventory_digest"), sources.now(conn)?]).map_err(sql_error)?;
     conn.execute("UPDATE profiles SET last_processed_at=NULL,last_processed_tx_count=0,journal_input_version=journal_input_version+1,ownership_review_counts_json=NULL WHERE id=?", [profile]).map_err(sql_error)?;

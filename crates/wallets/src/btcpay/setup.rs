@@ -452,6 +452,9 @@ fn network_compatible(book: &Value, chain: &Value, network: &Value) -> Option<bo
         ("main", "liquid") => Some(&["liquidv1"]),
         ("test", "bitcoin") => Some(&["test"]),
         ("test", "liquid") => Some(&["liquidtestnet"]),
+        // BTCPay names every `tb1` server `test` (testnet3); a testnet4 book
+        // takes only routes that name testnet4, never a guessed one.
+        ("testnet4", "bitcoin") => Some(&["testnet4"]),
         ("signet", "bitcoin") => Some(&["test", "signet"]),
         ("regtest", "bitcoin") => Some(&["regtest"]),
         ("regtest", "liquid") => Some(&["elementsregtest"]),
@@ -1045,9 +1048,10 @@ pub fn plan(
 
 // --- Validating and applying reviewed routes -------------------------------------------
 
-const ROUTE_NETWORKS: [&str; 7] = [
+const ROUTE_NETWORKS: [&str; 8] = [
     "main",
     "test",
+    "testnet4",
     "signet",
     "regtest",
     "liquidv1",

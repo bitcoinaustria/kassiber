@@ -27,6 +27,7 @@ fn domain(v: &Value) -> Option<&'static str> {
         "main" | "mainnet" | "bitcoin" | "liquid" | "liquidv1" => Some("main"),
         "test" | "testnet" | "liquidtestnet" => Some("test"),
         "regtest" | "elements" | "elementsregtest" => Some("regtest"),
+        "testnet4" => Some("testnet4"),
         "signet" => Some("signet"),
         _ => None,
     }

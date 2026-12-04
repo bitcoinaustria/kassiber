@@ -1,4 +1,4 @@
-use kassiber_envelope::{get, s};
+use kassiber_envelope::{get, py_str, s};
 use kassiber_setup::core_credentials::{candidates, reference, resolve};
 #[test]
 fn core_references_reselect_current_local_credentials_without_password_in_identity() {
@@ -8,7 +8,8 @@ fn core_references_reselect_current_local_credentials_without_password_in_identi
     let conf = dir.join("bitcoin.conf");
     std::fs::write(&conf,"rpcuser=alice\nrpcpassword=synthetic-old\n[main]\nrpcport=18444\n[test]\nrpcconnect=example.test\n").unwrap();
     let found = candidates(root.path()).unwrap();
-    assert_eq!(found.len(), 3);
+    // main, testnet4, regtest and signet; `[test]` points off this machine.
+    assert_eq!(found.len(), 4);
     assert_eq!(get(&found[0], "url"), Some(&s("http://127.0.0.1:18444")));
     assert_eq!(reference(&found[0]), "local-core:6f4c276aca76e7d5258e05f0");
     let id = reference(&found[0]);
@@ -51,9 +52,83 @@ fn core_candidate_alias_precedence_cookie_dedup_and_ipv6_match_python() {
     std::fs::write(dir.join("testnet4/.cookie"), "synthetic-cookie").unwrap();
     std::fs::write(dir.join("bitcoin.conf"),"rpcuser=alice\nrpcpassword=synthetic-secret\n[main]\nrpcconnect=[::1]:18445\n[test]\nrpcport=18333\n[testnet4]\nrpcport=18334\n").unwrap();
     let found = candidates(root.path()).unwrap();
-    assert_eq!(found.len(), 6);
-    assert_eq!(get(&found[0], "url"), Some(&s("http://[::1]:18445")));
-    assert_eq!(get(&found[1], "url"), Some(&s("http://127.0.0.1:18334")));
-    assert_eq!(get(&found[2], "auth_source"), Some(&s("cookiefile")));
-    assert_eq!(get(&found[3], "auth_source"), Some(&s("cookiefile")));
+    // `test` is testnet3 only: its own `[test]` section and `testnet3`
+    // cookie. Testnet4 is its own network with its own section and cookie.
+    let summary: Vec<_> = found
+        .iter()
+        .map(|c| {
+            (
+                py_str(get(c, "network").unwrap()),
+                py_str(get(c, "url").unwrap()),
+                py_str(get(c, "auth_source").unwrap()),
+                get(c, "cookiefile").map(py_str).unwrap_or_default(),
+            )
+        })
+        .collect();
+    let cookie = |part: &str| {
+        dir.join(part)
+            .join(".cookie")
+            .to_string_lossy()
+            .into_owned()
+    };
+    assert_eq!(
+        summary,
+        [
+            (
+                "main".into(),
+                "http://[::1]:18445".into(),
+                "basic".into(),
+                String::new()
+            ),
+            (
+                "test".into(),
+                "http://127.0.0.1:18333".into(),
+                "basic".into(),
+                String::new()
+            ),
+            (
+                "test".into(),
+                "http://127.0.0.1:18333".into(),
+                "cookiefile".into(),
+                cookie("testnet3")
+            ),
+            (
+                "testnet4".into(),
+                "http://127.0.0.1:18334".into(),
+                "basic".into(),
+                String::new()
+            ),
+            (
+                "testnet4".into(),
+                "http://127.0.0.1:18334".into(),
+                "cookiefile".into(),
+                cookie("testnet4")
+            ),
+            (
+                "regtest".into(),
+                "http://127.0.0.1:18443".into(),
+                "basic".into(),
+                String::new()
+            ),
+            (
+                "signet".into(),
+                "http://127.0.0.1:38332".into(),
+                "basic".into(),
+                String::new()
+            ),
+        ]
+    );
+}
+
+#[test]
+fn testnet4_core_uses_its_own_port_and_never_the_testnet3_cookie() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join(".bitcoin");
+    std::fs::create_dir_all(dir.join("testnet4")).unwrap();
+    std::fs::write(dir.join("testnet4/.cookie"), "synthetic-cookie").unwrap();
+    let found = candidates(root.path()).unwrap();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(get(&found[0], "network"), Some(&s("testnet4")));
+    assert_eq!(get(&found[0], "url"), Some(&s("http://127.0.0.1:48332")));
+    assert_eq!(get(&found[0], "name"), Some(&s("local-core-testnet4")));
 }

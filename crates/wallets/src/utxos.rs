@@ -25,6 +25,7 @@ const BITCOIN_NETWORKS: &[(&str, &str)] = &[
     ("bitcoin", "main"),
     ("test", "test"),
     ("testnet", "test"),
+    ("testnet4", "testnet4"),
     ("regtest", "regtest"),
     ("signet", "signet"),
 ];

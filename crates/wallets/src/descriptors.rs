@@ -91,6 +91,7 @@ pub fn normalize_network(chain: &str, value: &str) -> Result<String> {
         match normalized.as_str() {
             "" | "main" | "mainnet" | "bitcoin" => "main",
             "test" | "testnet" => "test",
+            "testnet4" => "testnet4",
             "signet" => "signet",
             "regtest" => "regtest",
             _ => {
@@ -926,6 +927,7 @@ impl Plan {
                     })?;
                 let network = match self.network.as_str() {
                     "test" => Network::Testnet,
+                    "testnet4" => Network::Testnet4,
                     "signet" => Network::Signet,
                     "regtest" => Network::Regtest,
                     _ => Network::Bitcoin,

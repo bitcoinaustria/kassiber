@@ -261,6 +261,8 @@ pub fn invalidate_journals(conn: &Connection, profile_id: &str) -> Result<(), Ap
 }
 
 #[cfg(test)]
+mod testnet4_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
 

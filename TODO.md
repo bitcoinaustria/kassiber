@@ -2153,6 +2153,17 @@ See [tax countries](docs/reference/tax-countries.md) and
 
 ## Imports, source evidence, and wallet workflows
 
+- [ ] Testnet4 follow-ups ([book networks](docs/reference/book-networks.md#testnet3-and-testnet4)):
+  chain analysis (`chain-analysis … --network`, graph queries, labels, watches,
+  acquisition, PSBT reads and the assistant's graph tools) still refuses
+  `testnet4` (owner decision pending): its network lists are pinned by frozen
+  goldens (`analysis_traversal.json`, `analysis_watches.json`, the AI
+  `vectors.json`, then the MCP `registry.json`), and acquisition's `genesis()`
+  allowlist leaves `testnet4` out although `kassiber_chain::genesis` has its
+  hash; and a bare `tpub`/`upub`/`vpub` pasted without
+  an explicit network is labelled `test` (testnet3) by `ui.wallets.create` and
+  script-type detection, so in a testnet4 (or signet/regtest) book the desktop
+  should pass the book's bound network instead of leaving it to the key prefix.
 - [x] Import bank statements (CAMT.053, bank CSV) as source-of-funds evidence:
   exact amounts, masked IBANs, deduped re-imports, rollback, exact unique
   purchase suggestions, accept into a reviewed `fiat_purchase` source, report

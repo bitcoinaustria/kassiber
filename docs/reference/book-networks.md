@@ -1,10 +1,10 @@
 # Book network scope
 
 A book is a profile inside a local project database. Settings → Bitcoin binds
-that book to one environment: main, test, public signet, or a named regtest
-instance. Bitcoin and Lightning share the Bitcoin domain; Liquid has its own
-compatible domain. Signet does not imply a Liquid network. The binding is
-immutable. Switching active books changes scope; it never relabels saved data.
+that book to one environment: main, test (testnet3), testnet4, public signet,
+or a named regtest instance. Bitcoin and Lightning share the Bitcoin domain;
+Liquid has its own compatible domain. Signet and testnet4 do not imply a Liquid
+network. The binding is immutable. Switching active books changes scope; it never relabels saved data.
 
 Existing books start unbound. Local historical inspection remains available.
 Accounting and report preparation reject mixed or contradictory histories.
@@ -27,6 +27,34 @@ chain history. Genesis and the word `regtest` cannot identify an instance.
 After a reset, use a new instance and book; never reuse an old identity to
 reinterpret historical transactions. Custom signet challenges are not configured
 by this interface; the signet choice denotes the standard public network.
+
+## Testnet3 and testnet4
+
+`test` is testnet3, and so is its alias `testnet`; existing `test` books,
+wallets and backends keep that meaning. `testnet4` is a separate environment
+(`networks plan|bind --environment testnet4`): it has its own genesis block,
+so a testnet4 Electrum server cannot sync a testnet3 wallet, and a binding,
+wallet, backend or observation of one is refused in a book of the other
+(`book_network_mismatch`). Liquid has no testnet4 counterpart.
+
+Both testnets, and signet, share the same address and key prefixes (`tb1`,
+`m`/`n`, `2`, `tpub`). Kassiber never infers which testnet a prefix belongs
+to: an address named by an import is valid in each test network and only the
+book's binding decides, and BTCPay, which labels every `tb1` server `test`,
+routes into a testnet3 book only, never a testnet4 one. Local Bitcoin Core
+detection offers `test` from the `[test]` section, port 18332 and
+`testnet3/.cookie`, and `testnet4` from `[testnet4]`, port 48332 and
+`testnet4/.cookie`. The desktop offers `mempool.space:40002` as the testnet4
+public Electrum server and `mempool.space/testnet4` for explorer links.
+
+Chain-analysis reads and acquisition (`chain-analysis … --network`, the
+assistant's graph tools) do not take `testnet4` yet; they refuse it like any
+other unsupported network.
+
+The first testnet4 binding of a project rebuilds its bindings table with an
+environment list that allows `testnet4`, copying the existing bindings
+unchanged. Older Kassiber builds refuse such a project; see
+[database compatibility](database-compatibility.md#testnet4-network-bindings).
 
 Wallet creation, updates, import batches, sync preflight/publication, journal
 construction and report preparation share the same policy. Reviewed unknown connections use the book's routing default without

@@ -27,6 +27,7 @@ fn standard_network(environment: &str, chain: &str) -> Option<&'static str> {
         ("main", "liquid") => Some("liquidv1"),
         ("test", "bitcoin") => Some("test"),
         ("test", "liquid") => Some("liquidtestnet"),
+        ("testnet4", "bitcoin") => Some("testnet4"),
         ("signet", "bitcoin") => Some("signet"),
         ("regtest", "bitcoin") => Some("regtest"),
         ("regtest", "liquid") => Some("elementsregtest"),
@@ -116,6 +117,7 @@ fn evidence(config: &Value, raw: &Value, asset: &str) -> Evidence {
                 let domain = match network.to_lowercase().as_str() {
                     "main" | "mainnet" | "bitcoin" | "liquid" | "liquidv1" => "main",
                     "test" | "testnet" | "liquidtestnet" => "test",
+                    "testnet4" => "testnet4",
                     "signet" => "signet",
                     "regtest" | "elements" | "elementsregtest" => "regtest",
                     _ => {

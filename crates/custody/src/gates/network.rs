@@ -101,6 +101,7 @@ fn domains(raw: &Payload, config: &Payload, asset: &SqlValue) -> (Option<String>
                     "main" | "mainnet" | "bitcoin" | "liquid" | "liquidv1" => "main",
                     "test" | "testnet" | "liquidtestnet" => "test",
                     "regtest" | "elements" | "elementsregtest" => "regtest",
+                    "testnet4" => "testnet4",
                     "signet" => "signet",
                     _ => return (None, false),
                 };
@@ -698,6 +699,7 @@ mod tests {
                 json!(null),
                 json!("main"),
                 json!("regtest"),
+                json!("testnet4"),
                 json!("signet"),
                 json!("invalid"),
                 json!(false),
