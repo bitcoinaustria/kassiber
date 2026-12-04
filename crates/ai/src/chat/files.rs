@@ -731,7 +731,6 @@ mod tests {
     fn pdf_tools_are_found_outside_a_finder_path() {
         // A Finder-started app's PATH has no Homebrew directory; Poppler there
         // must still be found, and PATH keeps precedence.
-        use std::os::unix::fs::PermissionsExt;
         let root = std::env::temp_dir().join(format!(
             "kassiber-pdf-tools-{}-{}",
             std::process::id(),
@@ -744,8 +743,7 @@ mod tests {
             let directory = root.join(dir);
             std::fs::create_dir_all(&directory).unwrap();
             let file = directory.join("pdftotext");
-            std::fs::write(&file, "#!/bin/sh\n").unwrap();
-            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            kassiber_test_support::write_executable(&file, "#!/bin/sh\n").unwrap();
             file
         };
         let brew = tool("brew");
