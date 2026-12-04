@@ -1212,7 +1212,10 @@ fn case_brief(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
                 wallet
             ))
             .font(tk.tsm(400.0))
-            .color(tk.muted_fg),
+            .color(tk.muted_fg)
+            .wrap()
+            .shrink()
+            .min_w(0.0),
         )
         .child(crate::ui::sensitive(
             model::format_btc(amount, &asset),
@@ -1399,10 +1402,13 @@ fn case_brief(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
                 .border(1.0, tk.border)
                 .border_layout()
                 .fill(tk.background)
+                .min_w(0.0)
+                .shrink()
                 .child(
                     text(format!("{} · {n}", model::s(d, "label")))
                         .font(tk.txs(400.0))
-                        .color(tk.muted_fg),
+                        .color(tk.muted_fg)
+                        .truncate(),
                 ),
         );
     }
