@@ -127,6 +127,10 @@ pub struct ChartUi {
     /// The visible time window per view; `None` is the range chip's.
     pub brush: [Option<Win>; 2],
     pub drag: [Option<BrushDrag>; 2],
+    /// Where (window x) a press on the navigator's dimmed track just brought the window,
+    /// until the pointer moves away: the track stays on top there, so a second click pairs
+    /// with the first as a double-click instead of landing on the window.
+    pub track_press: [Option<f32>; 2],
     pub brush_hover: [bool; 2],
     pub hover: [Option<usize>; 2],
     pub hover_dot: [Option<usize>; 2],
@@ -176,6 +180,7 @@ impl Default for ChartUi {
             show_last: true,
             brush: [None; 2],
             drag: [None; 2],
+            track_press: [None; 2],
             brush_hover: [false; 2],
             hover: [None; 2],
             hover_dot: [None; 2],
