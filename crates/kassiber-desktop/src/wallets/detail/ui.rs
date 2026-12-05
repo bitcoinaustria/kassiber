@@ -300,7 +300,14 @@ pub fn checkbox_row(
 
 /// A native `<select>` trigger (`h-9 w-full rounded-md border border-input bg-background px-3
 /// text-sm`), drawn as the platform draws it in Chromium: value left, chevron right.
-pub fn select_trigger(tk: &Tk, key: &str, label: &str, value: &str, expanded: bool) -> El {
+pub fn select_trigger(
+    tk: &Tk,
+    key: &str,
+    label: &str,
+    value: &str,
+    cut: Cut,
+    expanded: bool,
+) -> El {
     row()
         .key(key.to_owned())
         .w_full()
@@ -318,10 +325,11 @@ pub fn select_trigger(tk: &Tk, key: &str, label: &str, value: &str, expanded: bo
         .a11y_value(value.to_owned())
         .expanded(expanded)
         .focusable(true)
-        // A backend or BTCPay instance is a name: cut in the middle, so two that differ only at
-        // the end stay told apart, and shown whole on hover. The chevron keeps its place.
+        // A backend or BTCPay instance is a name (`Cut::Middle`), so two that differ only at the
+        // end stay told apart; an instruction such as "Keep current backend" is prose
+        // (`Cut::End`). Whole on hover either way; the chevron keeps its place.
         .child(
-            revealed(value.to_owned(), Cut::Middle)
+            revealed(value.to_owned(), cut)
                 .font(tk.tsm(400.0))
                 .color(tk.fg)
                 .shrink(),

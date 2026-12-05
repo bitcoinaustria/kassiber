@@ -11,6 +11,7 @@ use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::txdetail::widgets::{Variant, button_surface};
+use crate::ui::oneline::{Cut, revealed};
 use crate::ui::{ic, sensitive};
 
 /// `UTXO_PAGE_SIZE`.
@@ -521,6 +522,16 @@ fn location(r: &Value) -> String {
         .unwrap_or_else(|| t("connections:utxos.watchTarget"))
 }
 
+/// How [`location`] gives way: a branch with its index or an address label is a name whose end
+/// tells coins apart (cut in the middle); the "Watch target" fallback is prose.
+fn location_cut(r: &Value) -> Cut {
+    if s(r, "branch_label").is_some() || s(r, "address_label").is_some() {
+        Cut::Middle
+    } else {
+        Cut::End
+    }
+}
+
 fn status_label(r: &Value) -> String {
     if confirmed(r) {
         match r
@@ -844,14 +855,25 @@ fn table(
     let shown_rows = &sorted_rows[..shown];
     let chars = |s: &str| s.chars().count() as f32;
     let hdr = |k: &str| chars(&t(k)) * 7.4 + 20.0;
+    // Amounts are measured in their own font: they are never cut.
     let amount_w = shown_rows
         .iter()
-        .map(|r| chars(&utxo_amount_text(r)) * 7.0)
+        .map(|r| {
+            rune::text::measure(
+                &utxo_amount_text(r),
+                &[],
+                tk.tsm(500.0).features("'tnum' 1"),
+                None,
+            )
+            .0
+        })
         .fold(hdr("connections:utxos.column.amount"), f32::max);
+    // A location label asks for at most 18 rem; a longer one cuts in the middle (whole on
+    // hover) rather than widening the table.
     let loc_w = shown_rows
         .iter()
         .map(|r| {
-            (chars(&location(r)) * 6.6).max(
+            (chars(&location(r)) * 6.6).min(tk.r(18.0)).max(
                 s(r, "address")
                     .map(|a| chars(&fmt_address(a)) * 6.5 + 22.0)
                     .unwrap_or(0.0),
@@ -944,11 +966,11 @@ fn table(
         let copied_op = d.is_copied(&format!("op-{key}"), app.clock);
         let copied_ad = d.is_copied(&format!("ad-{key}"), app.clock);
         let mempool = !confirmed(r);
-        let mut loc = col().min_w(0.0).child(crate::ui::table::cell_text(
-            location(r),
-            tk.tsm(400.0),
-            tk.fg,
-        ));
+        let mut loc = col().shrink().child(
+            revealed(location(r), location_cut(r))
+                .font(tk.tsm(400.0))
+                .color(tk.fg),
+        );
         if let Some(addr) = s(r, "address") {
             loc = loc.child(
                 row()
@@ -957,7 +979,8 @@ fn table(
                     .center_y()
                     .child(
                         sensitive(fmt_address(addr), tk.txs(400.0).mono(), tk.muted_fg, hide)
-                            .truncate(),
+                            .truncate()
+                            .shrink(),
                     )
                     .child(ui::copy_button(
                         tk,
