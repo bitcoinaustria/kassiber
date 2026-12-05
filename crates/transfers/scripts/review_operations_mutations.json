@@ -82,7 +82,7 @@
   {
     "id": "channel-close-asset",
     "file": "crates/transfers/src/channel_close.rs",
-    "find": "    if spec::asset(&value(&out, \"asset\")) != spec::asset(&value(&inbound, \"asset\")) {",
+    "find": "    if spec::asset(&value(&out, \"asset\")) != \"BTC\"\n        || spec::asset(&value(&inbound, \"asset\")) != \"BTC\"\n    {",
     "replace": "    if false {",
     "expect_failing": ["a_channel_close_intent_refuses_rows_that_do_not_fit"],
     "rule": "A channel close moves one asset."
@@ -130,8 +130,8 @@
   {
     "id": "channel-close-platform-credit",
     "file": "crates/transfers/src/channel_close.rs",
-    "find": "        && !review::is_platform_row(&codec::to_json(&inbound));",
-    "replace": "        && true;",
+    "find": "        && !review::is_platform_row(&codec::to_json(&inbound))\n",
+    "replace": "\n",
     "expect_failing": ["a_channel_close_intent_refuses_rows_that_do_not_fit"],
     "rule": "An exchange or platform credit is never a channel close's on-chain sweep."
   },
@@ -166,5 +166,37 @@
     "replace": "                || false",
     "expect_failing": ["a_gap_residual_classifies_as_an_attested_network_fee"],
     "rule": "A batch preview names a gap residual's attested network fee too."
+  },
+  {
+    "id": "channel-close-btc-only",
+    "file": "crates/transfers/src/channel_close.rs",
+    "find": "    if spec::asset(&value(&out, \"asset\")) != \"BTC\"\n        || spec::asset(&value(&inbound, \"asset\")) != \"BTC\"\n",
+    "replace": "    if spec::asset(&value(&out, \"asset\")) != spec::asset(&value(&inbound, \"asset\"))\n",
+    "expect_failing": ["a_channel_close_intent_refuses_rows_that_do_not_fit"],
+    "rule": "Only bitcoin closes a Lightning channel."
+  },
+  {
+    "id": "channel-close-payment",
+    "file": "crates/transfers/src/channel_close.rs",
+    "find": "        || PAYMENT_KINDS.contains(&kind.as_str())",
+    "replace": "        || false",
+    "expect_failing": ["a_channel_close_intent_refuses_rows_that_do_not_fit"],
+    "rule": "A settled Lightning payment is never a channel close."
+  },
+  {
+    "id": "channel-close-self-custody",
+    "file": "crates/transfers/src/channel_close.rs",
+    "find": "            || chain_observed(c, scope, &text(&inbound, \"id\"))?);",
+    "replace": "            || true);",
+    "expect_failing": ["a_channel_close_intent_refuses_rows_that_do_not_fit"],
+    "rule": "A generic or tax-import container's credit proves no owned sweep without the owner's own chain observation."
+  },
+  {
+    "id": "channel-close-never-shares",
+    "file": "crates/transfers/src/pair_authoring.rs",
+    "find": "        && text(r, \"pair_source\") != CLOSE_SOURCE",
+    "replace": "        && true",
+    "expect_failing": ["a_later_pair_cannot_split_an_exact_close"],
+    "rule": "A channel close never shares a leg with a later pair."
   }
 ]

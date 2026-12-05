@@ -689,16 +689,15 @@ fn details(app: &App, tk: &Tk, key: String, summary: String, body: impl FnOnce()
 
 fn raw_json(app: &App, tk: &Tk, key: String, v: &Value) -> El {
     let body = serde_json::to_string_pretty(v).unwrap_or_default();
+    // The raw call names every amount it books (fees included): hidden like any amount.
+    let hide = app.prefs.hide_sensitive();
     details(app, tk, key, t("assistant:review.rawJson"), || {
         super::nested_scroll(col().w_full().max_h(tk.r(16.0)))
             .radius(tk.r(0.375))
             .fill(tk.muted)
             .padding(tk.r(0.75))
             .child(
-                text(body)
-                    .font(tk.txs(400.0).mono())
-                    .color(tk.muted_fg)
-                    .wrap_anywhere(),
+                crate::ui::sensitive(body, tk.txs(400.0).mono(), tk.muted_fg, hide).wrap_anywhere(),
             )
     })
 }

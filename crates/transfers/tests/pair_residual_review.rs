@@ -45,7 +45,7 @@ fn book() -> (tempfile::TempDir, Book) {
             r#"INSERT INTO workspaces(id,label,created_at) VALUES('w','Main','2025-01-01T00:00:00Z');
              INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,created_at) VALUES('p','w','Book','EUR','generic','2025-01-01T00:00:00Z');
              INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('breez','w','p','Breez','custom','{"chain":"lightning","network":"main"}','2025-01-01T00:00:00Z');
-             INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('sparrow','w','p','Sparrow','custom','{"chain":"bitcoin","network":"main"}','2025-01-01T00:00:00Z');
+             INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('sparrow','w','p','Sparrow','address','{"chain":"bitcoin","network":"main","addresses":["bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"]}','2025-01-01T00:00:00Z');
              INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,external_id,asset,direction,amount,fee,amount_includes_fee,occurred_at,kind,fiat_currency,fiat_rate,fiat_value_exact,raw_json,created_at)
                VALUES('fund','w','p','breez','fp-fund','breez:receive','BTC','inbound',63968000,0,0,'2025-01-10T00:00:00Z','deposit','EUR','50000','31.984','{}','2025-01-01T00:00:00Z');
              INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,external_id,asset,direction,amount,fee,amount_includes_fee,occurred_at,kind,fiat_currency,fiat_rate,fiat_value_exact,raw_json,created_at)
@@ -387,7 +387,7 @@ fn a_channel_close_intent_refuses_rows_that_do_not_fit() {
         "close_fee_msat",
         Value::Int("1".repeat(60).parse().unwrap()),
     );
-    let cases: [(&str, &str, Value); 12] = [
+    let cases: [(&str, &str, Value); 18] = [
         // A stated fee that is not the difference.
         (
             "",
@@ -429,6 +429,46 @@ fn a_channel_close_intent_refuses_rows_that_do_not_fit() {
         (
             r#"UPDATE wallets SET kind='kraken' WHERE id='sparrow'"#,
             "channel_close_rail",
+            channel_close(None),
+        ),
+        // An exchange wallet's credit stays the exchange's even when a chain
+        // backend observed it.
+        (
+            "UPDATE wallets SET kind='kraken' WHERE id='sparrow';
+             INSERT INTO chain_observation_provenance(transaction_id,workspace_id,profile_id,wallet_id,authority_version,observer_ids_json,observer_kinds_json,chain,network,application_revision,graph_hash,quantity_hash,fee_attribution,observed_at,updated_at)
+             VALUES('sweep','w','p','sparrow',1,'[\"obs-1\"]','[\"esplora\"]','bitcoin','main','test-rev','0000000000000000000000000000000000000000000000000000000000000000','1111111111111111111111111111111111111111111111111111111111111111','exact','2025-03-10T00:00:00Z','2025-03-10T00:00:00Z');",
+            "channel_close_rail",
+            channel_close(None),
+        ),
+        // A tax-import container's deposit is no owned sweep, even with a txid.
+        (
+            "UPDATE wallets SET kind='blockpit' WHERE id='sparrow'",
+            "channel_close_rail",
+            channel_close(None),
+        ),
+        // A generic import (a Strike CSV in a custom wallet) the owner's own
+        // backend never observed proves no sweep either.
+        (
+            "UPDATE wallets SET kind='custom' WHERE id='sparrow'",
+            "channel_close_rail",
+            channel_close(None),
+        ),
+        // A settled Lightning payment closed no channel.
+        (
+            "UPDATE transactions SET payment_hash='aa', kind='lnd_pay' WHERE id='close'",
+            "channel_close_payment",
+            channel_close(None),
+        ),
+        (
+            "UPDATE transactions SET kind='lnd_pay' WHERE id='close'",
+            "channel_close_payment",
+            channel_close(None),
+        ),
+        // Only bitcoin closes a Lightning channel.
+        (
+            r#"UPDATE wallets SET config_json='{"chain":"liquid","network":"liquidv1"}' WHERE id IN ('sparrow','breez');
+               UPDATE transactions SET asset='LBTC' WHERE id IN ('sweep','close','fund')"#,
+            "channel_close_asset",
             channel_close(None),
         ),
         // A credit without a txid has no on-chain evidence.
@@ -531,4 +571,56 @@ fn the_assistant_applies_a_plan_with_an_attested_fee_unchanged() {
         attested(conn),
         vec![(FEES, "lightning".into(), "user".into())]
     );
+}
+
+/// An exact close books no fee but still takes both rows whole: a later pair
+/// in the same batch cannot re-slice its send.
+#[test]
+fn a_later_pair_cannot_split_an_exact_close() {
+    let (_dir, book) = book();
+    let conn = book.connection();
+    conn.execute_batch(
+        "UPDATE transactions SET amount=63608000 WHERE id='close';
+         INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,external_id_kind,external_id,asset,direction,amount,fee,amount_includes_fee,occurred_at,kind,fiat_currency,fiat_rate,fiat_value_exact,raw_json,created_at)
+         VALUES('other','w','p','sparrow','fp-other','txid','a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7','BTC','inbound',1000000,0,0,'2025-03-02T00:00:00Z','deposit','EUR','60000','0.6','{}','2025-01-01T00:00:00Z');",
+    )
+    .unwrap();
+    let later = dict([
+        ("type", s("pair")),
+        ("out_transaction_id", s("close")),
+        ("in_transaction_id", s("other")),
+        ("policy", s("carrying-value")),
+        ("reason", s("Same send, another receipt")),
+    ]);
+    let error = refusal(plan_and_apply(
+        conn,
+        Value::List(vec![channel_close(None), later]),
+        "split",
+    ));
+    assert_eq!(error.code, "conflict", "{error:?}");
+}
+
+/// The assistant applies a channel-close plan unchanged, with a fee and
+/// without one.
+#[test]
+fn the_assistant_applies_channel_close_plans_unchanged() {
+    let (_dir, first) = book();
+    let conn = first.connection();
+    assistant_round_trip(
+        conn,
+        Value::List(vec![channel_close(Some(FEES))]),
+        "ai-close",
+    );
+    assert!(held(conn).is_empty(), "{:?}", held(conn));
+    assert_eq!(
+        attested(conn),
+        vec![(FEES, "lightning".into(), "user".into())]
+    );
+    let (_dir2, exact) = book();
+    let conn = exact.connection();
+    conn.execute_batch("UPDATE transactions SET amount=63608000 WHERE id='close'")
+        .unwrap();
+    assistant_round_trip(conn, Value::List(vec![channel_close(None)]), "ai-exact");
+    assert!(held(conn).is_empty(), "{:?}", held(conn));
+    assert!(attested(conn).is_empty());
 }

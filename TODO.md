@@ -2022,6 +2022,13 @@ See [tax countries](docs/reference/tax-countries.md) and
   `supported_operations`. The frozen review-case vectors pin the list, so
   it needs the reviewed regeneration flow and owner sign-off; until then
   the docs say such a case accepts it.
+- [ ] Accept a Bull Bitcoin self-custodial wallet's on-chain receipt as a
+  `channel_close` sweep. Deferred (edge case): the `bullbitcoin` kind is a
+  platform for every row, and telling its wallet export from its exchange
+  ledger needs the import's own route evidence.
+- [ ] Reuse one active-reference read for a `channel_close`'s shared-leg
+  check and its pair authoring. Deferred (off-topic): a performance change
+  without a measured problem.
 - [ ] Send the assistant consent card's attestable-fee read
   (`ui.transfers.pair_options`) with `App::send_ticket`. Deferred (edge
   case): a book reset clears the read and its id, and no wrong amount

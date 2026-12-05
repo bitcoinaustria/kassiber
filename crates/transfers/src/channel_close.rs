@@ -22,6 +22,32 @@ fn row(c: &Connection, scope: &Scope<'_>, reference: &Value) -> Result<Value> {
     .ok_or_else(|| AppError::new("not_found", "Channel close transaction was not found"))
 }
 
+/// Wallet kinds that watch an owner's own on-chain keys or addresses. Any
+/// other wallet (an exchange, a tax-import or migration container, a
+/// generic import) proves a sweep only when the owner's own backend observed
+/// the receipt on chain.
+const SELF_CUSTODY_KINDS: &[&str] = &[
+    "descriptor",
+    "xpub",
+    "address",
+    "silent-payment",
+    "wasabi",
+    "samourai",
+];
+
+/// Row kinds of a settled Lightning payment.
+const PAYMENT_KINDS: &[&str] = &["lnd_pay", "cln_pay", "payment", "lightning_payment", "pay"];
+
+/// Whether the owner's own chain backend observed this transaction.
+fn chain_observed(c: &Connection, scope: &Scope<'_>, id: &str) -> Result<bool> {
+    Ok(!rows(
+        c,
+        "SELECT 1 FROM chain_observation_provenance WHERE profile_id=? AND transaction_id=? LIMIT 1",
+        [scope.profile_id, id],
+    )?
+    .is_empty())
+}
+
 fn refuse(code: &str, message: &str, hint: &str, details: Vec<(&str, Value)>) -> AppError {
     AppError::new(code, message)
         .with_hint(hint)
@@ -69,11 +95,32 @@ pub(super) fn execute(
             ids(),
         ));
     }
-    if spec::asset(&value(&out, "asset")) != spec::asset(&value(&inbound, "asset")) {
+    // A Lightning channel holds bitcoin: both rows are BTC.
+    if spec::asset(&value(&out, "asset")) != "BTC"
+        || spec::asset(&value(&inbound, "asset")) != "BTC"
+    {
         return Err(refuse(
             "channel_close_asset",
-            "A channel close moves one asset",
-            "Pick the receipt of the same asset; a swap between assets is a pair of its own kind.",
+            "A channel close moves bitcoin (BTC) on both rows",
+            "Pick the BTC receipt of the sweep; a swap between assets is a pair of its own kind.",
+            ids(),
+        ));
+    }
+    // A settled Lightning payment names its payment hash: it paid someone,
+    // it closed no channel. The owner attests the rest by choosing the intent.
+    let kind = if truthy(&value(&out, "kind")) {
+        kassiber_pytext::lower(kassiber_pytext::strip(&text(&out, "kind")))
+    } else {
+        String::new()
+    };
+    let hash = value(&out, "payment_hash");
+    if (truthy(&hash) && !kassiber_pytext::strip(&py_str(&hash)).is_empty())
+        || PAYMENT_KINDS.contains(&kind.as_str())
+    {
+        return Err(refuse(
+            "channel_close_payment",
+            "The closing row is a Lightning payment, not a channel close",
+            "Name the Lightning wallet's channel-close row; a payment to someone else is not a move between own wallets.",
             ids(),
         ));
     }
@@ -83,7 +130,10 @@ pub(super) fn execute(
     let (out_rail, in_rail) = (rail(&out), rail(&inbound));
     let on_chain = in_rail == "bitcoin"
         && review::matching_scope(&codec::to_json(&inbound)).is_some()
-        && !review::is_platform_row(&codec::to_json(&inbound));
+        && !review::is_platform_row(&codec::to_json(&inbound))
+        && (SELF_CUSTODY_KINDS
+            .contains(&kassiber_pytext::lower(&text(&inbound, "wallet_kind")).as_str())
+            || chain_observed(c, scope, &text(&inbound, "id"))?);
     if out_rail != "lightning" || !on_chain {
         let mut details = ids();
         details.push(("out_rail", s(&out_rail)));
@@ -203,12 +253,14 @@ pub(super) fn execute(
         ("policy", s("carrying-value")),
         ("notes", value(args, "notes")),
         ("authored_source", value(args, "authored_source")),
+        // Never shares a leg: a later pair cannot re-slice the close.
+        ("pair_source", s(pair_authoring::CLOSE_SOURCE)),
     ]);
     let shortfall = &principal - &received;
     if shortfall > zero {
         set(&mut pair, "residual", s("network_fee"));
     }
-    let mut result = pair_authoring::execute(c, scope, "transfers.pair", &pair, sources)?;
+    let mut result = pair_authoring::create_channel_close(c, scope, &pair, sources)?;
     set(&mut result, "network_fee_msat", Value::Int(shortfall));
     Ok(result)
 }
