@@ -794,3 +794,182 @@ fn a_key_revealed_under_one_script_exposes_its_other_scripts() {
     assert_eq!(a["exposure"], "spent");
     assert_eq!(a["public_key"], hex(&k));
 }
+
+#[test]
+fn an_own_input_whose_funding_was_never_stored_counts_as_a_receive() {
+    let conn = book();
+    let s = p2wpkh(&key(32));
+    // Only the spend was synced; its input names our script and the amount.
+    let spend = json!({"txid": id(2),
+        "vin": [{"txid": id(0x81), "vout": 3, "witness": reveal(32),
+                 "prevout": {"scriptpubkey": &s, "value": 700}}],
+        "vout": [{"scriptpubkey": FOREIGN, "value": 600}],
+        "observer_owned_scripts": [&s]});
+    insert(&conn, "hot", 2, &spend.to_string());
+    let report = run(&conn, None);
+    let a = find(&report, &s);
+    assert_eq!(a["receive_count"], 1);
+    assert_eq!(a["spend_count"], 1);
+    assert_eq!(a["received_msat"], "700000");
+    assert_eq!(a["outputs"][0]["outpoint"], format!("{}:3", id(0x81)));
+    assert_eq!(a["outputs"][0]["spent_by"], id(2));
+    assert_eq!(a["public_key"], hex(&key(32)));
+    // Another wallet's input with our script is no receive of ours.
+    let foreign = p2wpkh(&key(33));
+    let other = json!({"txid": id(3),
+        "vin": [{"txid": id(0x82), "vout": 0, "witness": reveal(33),
+                 "prevout": {"scriptpubkey": &foreign, "value": 700}}],
+        "vout": [{"scriptpubkey": FOREIGN, "value": 600}],
+        "observer_owned_scripts": []});
+    insert(&conn, "hot", 3, &other.to_string());
+    let report = run(&conn, None);
+    assert!(report["addresses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|a| a["script_pubkey"] != foreign));
+}
+
+#[test]
+fn a_replaced_transaction_moves_nothing_but_its_broadcast_reveals_the_key() {
+    let conn = book();
+    let (a_key, b_key) = (key(34), key(35));
+    let (a, b, change) = (p2wpkh(&a_key), p2wpkh(&b_key), p2wpkh(&key(36)));
+    tx(&conn, "hot", 1, &[], &[(&a, 1_000), (&b, 2_000)], &[&a, &b]);
+    // An unconfirmed spend of both coins with change back to us, then a
+    // confirmed replacement that spends only the first coin.
+    let replaced = json!({"txid": id(2), "confirmations": 0,
+        "vin": [{"txid": id(1), "vout": 0, "witness": reveal(34)},
+                {"txid": id(1), "vout": 1, "witness": reveal(35)}],
+        "vout": [{"scriptpubkey": FOREIGN, "value": 2_000}, {"scriptpubkey": &change, "value": 900}],
+        "observer_owned_scripts": [&a, &b, &change]});
+    insert(&conn, "hot", 2, &replaced.to_string());
+    let replacement = json!({"txid": id(3), "confirmations": 3,
+        "vin": [{"txid": id(1), "vout": 0, "witness": reveal(34)}],
+        "vout": [{"scriptpubkey": FOREIGN, "value": 800}],
+        "observer_owned_scripts": [&a]});
+    insert(&conn, "hot", 3, &replacement.to_string());
+    let report = run(&conn, None);
+    // The change of the replaced transaction never existed.
+    assert!(report["addresses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|x| x["script_pubkey"] != change));
+    assert_eq!(report["coverage"]["transactions_replaced"], 1);
+    assert_eq!(find(&report, &a)["outputs"][0]["spent_by"], id(3));
+    // The second coin is still there, its key out since the broadcast.
+    let second = find(&report, &b);
+    assert_eq!(second["spend_count"], 0);
+    assert_eq!(second["funded_msat"], "2000000");
+    assert_eq!(second["status"], "in_danger");
+    assert_eq!(second["public_key"], hex(&b_key));
+}
+
+#[test]
+fn wallets_that_disagree_on_an_amount_leave_it_unknown() {
+    let conn = book();
+    let s = p2wpkh(&key(37));
+    tx(&conn, "hot", 1, &[], &[(&s, 1_000)], &[&s]);
+    tx(&conn, "cold", 1, &[], &[(&s, 1_001)], &[&s]);
+    let report = run(&conn, None);
+    let a = find(&report, &s);
+    assert_eq!(a["received_msat"], Value::Null);
+    assert_eq!(a["outputs"][0]["amount_msat"], Value::Null);
+    assert_eq!(report["coverage"]["amount_conflicts"], 1);
+    assert_eq!(report["coverage"]["complete"], false);
+}
+
+#[test]
+fn a_wallet_report_takes_the_rest_of_the_books_spends_and_keys() {
+    let conn = book();
+    let k = key(38);
+    let (wpkh, pkh) = (
+        p2wpkh(&k),
+        format!("76a914{}88ac", hex(hash160::Hash::hash(&k).as_byte_array())),
+    );
+    let shared = p2wpkh(&key(39));
+    // Hot watches the P2PKH form of a key cold spent from as P2WPKH.
+    tx(
+        &conn,
+        "hot",
+        1,
+        &[],
+        &[(&pkh, 2_000), (&shared, 3_000)],
+        &[&pkh, &shared],
+    );
+    tx(&conn, "cold", 2, &[], &[(&wpkh, 1_000)], &[&wpkh]);
+    tx(
+        &conn,
+        "cold",
+        3,
+        &[(id(2), 0, reveal(38))],
+        &[(FOREIGN, 900)],
+        &[&wpkh],
+    );
+    // Only cold's inventory knows the shared coin was spent.
+    conn.execute(
+        "INSERT INTO wallet_utxos(id,workspace_id,profile_id,wallet_id,chain,network,asset,amount,txid,vout,outpoint,confirmation_status,script_pubkey,anon_history_json,first_seen_at,last_seen_at,spent_by,raw_json)
+         VALUES('c1','w','p','cold','bitcoin','main','BTC',3000000,?,1,?,'confirmed',?,'[]','2025','2025',?,'{}')",
+        kassiber_store::rusqlite::params![id(1), format!("{}:1", id(1)), shared, id(9)],
+    )
+    .unwrap();
+    let hot = run(&conn, Some("hot"));
+    let a = find(&hot, &pkh);
+    assert_eq!(a["status"], "in_danger");
+    assert_eq!(a["public_key"], hex(&k));
+    let b = find(&hot, &shared);
+    assert_eq!(b["outputs"][0]["spent_by"], id(9));
+    assert_eq!(b["funded_output_count"], 0);
+    // Cold's inventory row adds no receive or coverage to hot's report.
+    assert_eq!(hot["coverage"]["inventory_outputs"], 0);
+    assert_eq!(hot["summary"]["address_count"], 2);
+}
+
+#[test]
+fn a_key_only_the_raw_transaction_carries_counts_for_a_missing_parent() {
+    use bitcoin::{
+        absolute::LockTime, consensus, script::PushBytesBuf, transaction::Version, Amount,
+        OutPoint, ScriptBuf, Sequence, Transaction, TxIn, TxOut, Txid, Witness,
+    };
+    let conn = book();
+    let pk = key(40);
+    let s = format!(
+        "76a914{}88ac",
+        hex(hash160::Hash::hash(&pk).as_byte_array())
+    );
+    let push = |bytes: &[u8]| PushBytesBuf::try_from(bytes.to_vec()).unwrap();
+    let spend = Transaction {
+        version: Version::TWO,
+        lock_time: LockTime::ZERO,
+        input: vec![TxIn {
+            previous_output: OutPoint::new(id(0x83).parse::<Txid>().unwrap(), 0),
+            script_sig: bitcoin::script::Builder::new()
+                .push_slice(push(&[0x30; 71]))
+                .push_slice(push(&pk))
+                .into_script(),
+            sequence: Sequence::MAX,
+            witness: Witness::new(),
+        }],
+        output: vec![TxOut {
+            value: Amount::from_sat(900),
+            script_pubkey: ScriptBuf::from_bytes(hex_bytes(FOREIGN).unwrap()),
+        }],
+    };
+    let spend_id = spend.compute_txid().to_string();
+    // The graph names the prevout script but no unlocking data; the
+    // funding transaction was never stored. A later receive is funded.
+    let graph = json!({
+        "txid": spend_id,
+        "raw_hex": hex(&consensus::serialize(&spend)),
+        "vin": [{"txid": id(0x83), "vout": 0, "prevout": {"scriptpubkey": &s, "value": 1_000}}],
+        "vout": [{"scriptpubkey": FOREIGN, "value": 900}],
+        "observer_owned_scripts": [],
+    });
+    insert(&conn, "hot", 2, &graph.to_string());
+    tx(&conn, "hot", 3, &[], &[(&s, 5_000)], &[&s]);
+    let report = run(&conn, None);
+    let a = find(&report, &s);
+    assert_eq!(a["status"], "in_danger");
+    assert_eq!(a["public_key"], hex(&pk));
+}

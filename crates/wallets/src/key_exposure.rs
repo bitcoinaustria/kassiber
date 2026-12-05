@@ -103,6 +103,24 @@ struct Received {
     inventory_spent: bool,
     /// The inventory reports this outpoint as currently unspent.
     inventory_unspent: bool,
+    /// Two observations named different amounts: the amount stays unknown.
+    amount_conflict: bool,
+}
+
+impl Received {
+    /// Takes `amount` for this output; observations that disagree leave the
+    /// amount unknown instead of keeping the first one.
+    fn observe_amount(&mut self, amount: Option<i128>) {
+        match (self.amount_msat, amount) {
+            _ if self.amount_conflict => {}
+            (None, found) => self.amount_msat = found,
+            (Some(known), Some(found)) if known != found => {
+                self.amount_msat = None;
+                self.amount_conflict = true;
+            }
+            _ => {}
+        }
+    }
 }
 
 /// An observed input spending an outpoint.
@@ -119,12 +137,23 @@ struct Spend {
 impl Spend {
     /// Records `id` as the spender: the first one, or a confirmed one over an
     /// unconfirmed (replaced) one. Unlocking data fills in from any input of
-    /// the same spender.
-    fn record(&mut self, id: &str, confirmed: bool, witness: Vec<Vec<u8>>, sig: Option<Vec<u8>>) {
-        match self.txid.as_deref() {
+    /// the same spender. Returns the unconfirmed spender a confirmed one
+    /// conflicts with: that transaction was replaced.
+    fn record(
+        &mut self,
+        id: &str,
+        confirmed: bool,
+        witness: Vec<Vec<u8>>,
+        sig: Option<Vec<u8>>,
+    ) -> Option<String> {
+        let mut replaced = None;
+        match self.txid.clone() {
             Some(t) if t == id => {}
-            Some(_) if confirmed && !self.confirmed => *self = Spend::default(),
-            Some(_) => return,
+            Some(t) if confirmed && !self.confirmed => {
+                *self = Spend::default();
+                replaced = Some(t);
+            }
+            Some(_) => return (!confirmed && self.confirmed).then(|| id.to_owned()),
             None => {}
         }
         self.txid = Some(id.to_owned());
@@ -135,6 +164,7 @@ impl Spend {
         if self.script_sig.is_none() {
             self.script_sig = sig.filter(|b| !b.is_empty());
         }
+        replaced
     }
 }
 
@@ -158,6 +188,9 @@ struct Coverage {
     inventory_outputs: usize,
     /// Inventory outputs with neither a script nor an address that yields one.
     inventory_unreadable: usize,
+    /// Unconfirmed transactions a confirmed one replaced (a spend of the same
+    /// input); their outputs never existed.
+    replaced: usize,
 }
 
 /// Everything read from the book, before classification.
@@ -168,7 +201,26 @@ struct Observations {
     /// Spends by the script of the output they spent (an input's `prevout`),
     /// for spends from the book's addresses whose funding output is not stored.
     script_spends: BTreeMap<(String, Vec<u8>), SpendsByOutpoint>,
+    /// `(network, txid)` of unconfirmed transactions a confirmed one replaced.
+    replaced: BTreeSet<(String, String)>,
     coverage: Coverage,
+}
+
+impl Observations {
+    /// The spend was made by a replaced transaction: it never moved the coin,
+    /// but its broadcast put the unlocking data out all the same.
+    fn by_replaced(&self, network: &str, spend: &Spend) -> bool {
+        spend
+            .txid
+            .as_ref()
+            .is_some_and(|t| self.replaced.contains(&(network.to_owned(), t.clone())))
+    }
+
+    fn note_replaced(&mut self, network: &str, txid: Option<String>) {
+        if let Some(txid) = txid {
+            self.replaced.insert((network.to_owned(), txid));
+        }
+    }
 }
 
 fn hex_bytes(text: &str) -> Option<Vec<u8>> {
@@ -452,6 +504,17 @@ fn observe(conn: &Connection, profile: &str, wallet: Option<&str>) -> Result<Obs
         };
         let network = network_name(&network);
         let settled = confirmed(&raw, graph);
+        let owned: Option<BTreeSet<String>> =
+            raw["observer_owned_scripts"].as_array().map(|owned| {
+                owned
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .collect()
+            });
+        // Prevout scripts by outpoint, for unlocking data only the raw
+        // transaction carries.
+        let mut prevouts: BTreeMap<(String, u32), Vec<u8>> = BTreeMap::new();
         for input in bitcoin_records::entries(graph, "vin") {
             let (Some(parent), Some(vout)) = (txid(&input["txid"]), index(&input["vout"])) else {
                 continue;
@@ -461,17 +524,36 @@ fn observe(conn: &Connection, profile: &str, wallet: Option<&str>) -> Result<Obs
                 .trim()
                 .to_ascii_lowercase();
             if let Some(script) = hex_bytes(&prevout).filter(|b| !b.is_empty()) {
-                seen.script_spends
-                    .entry((network.clone(), script))
+                let replaced = seen
+                    .script_spends
+                    .entry((network.clone(), script.clone()))
                     .or_default()
                     .entry((parent.clone(), vout))
                     .or_default()
                     .record(&id, settled, w.clone(), sig.clone());
+                seen.note_replaced(&network, replaced);
+                // An own input whose funding was never stored still received
+                // to the address: the input's prevout names the output.
+                if in_scope && own && owned.as_ref().is_some_and(|o| o.contains(&prevout)) {
+                    let entry = seen
+                        .received
+                        .entry((network.clone(), parent.clone(), vout))
+                        .or_default();
+                    entry.txid = parent.clone();
+                    entry.vout = vout;
+                    entry.network = network.clone();
+                    entry.script = script.clone();
+                    entry.observe_amount(amount_msat(&input["prevout"]));
+                    entry.wallets.insert(wallet_id.clone());
+                }
+                prevouts.insert((parent.clone(), vout), script);
             }
-            seen.spends
+            let replaced = seen
+                .spends
                 .entry((network.clone(), parent, vout))
                 .or_default()
                 .record(&id, settled, w, sig);
+            seen.note_replaced(&network, replaced);
         }
         if let Some(tx) = [&graph["raw_hex"], &raw["raw_hex"], &graph["hex"]]
             .into_iter()
@@ -480,16 +562,27 @@ fn observe(conn: &Connection, profile: &str, wallet: Option<&str>) -> Result<Obs
             // Graphs that keep inputs without their unlocking data (Electrum)
             // still carry the raw transaction.
             for input in &tx.input {
-                let point = &input.previous_output;
-                seen.spends
-                    .entry((network.clone(), point.txid.to_string(), point.vout))
+                let point = (
+                    input.previous_output.txid.to_string(),
+                    input.previous_output.vout,
+                );
+                let (w, sig) = (input.witness.to_vec(), Some(input.script_sig.to_bytes()));
+                if let Some(script) = prevouts.get(&point) {
+                    let replaced = seen
+                        .script_spends
+                        .entry((network.clone(), script.clone()))
+                        .or_default()
+                        .entry(point.clone())
+                        .or_default()
+                        .record(&id, settled, w.clone(), sig.clone());
+                    seen.note_replaced(&network, replaced);
+                }
+                let replaced = seen
+                    .spends
+                    .entry((network.clone(), point.0, point.1))
                     .or_default()
-                    .record(
-                        &id,
-                        settled,
-                        input.witness.to_vec(),
-                        Some(input.script_sig.to_bytes()),
-                    );
+                    .record(&id, settled, w, sig);
+                seen.note_replaced(&network, replaced);
             }
         }
         if !in_scope || !own {
@@ -500,16 +593,11 @@ fn observe(conn: &Connection, profile: &str, wallet: Option<&str>) -> Result<Obs
             seen.coverage.without_graph += 1;
             continue;
         }
-        let Some(owned) = raw["observer_owned_scripts"].as_array() else {
+        let Some(owned) = owned else {
             seen.coverage.without_ownership += 1;
             continue;
         };
         seen.coverage.with_graph += 1;
-        let owned: BTreeSet<String> = owned
-            .iter()
-            .filter_map(Value::as_str)
-            .map(|s| s.trim().to_ascii_lowercase())
-            .collect();
         for (position, output) in outputs.iter().enumerate() {
             let script = bitcoin_records::script(output).trim().to_ascii_lowercase();
             if script.is_empty() || !owned.contains(&script) {
@@ -527,7 +615,7 @@ fn observe(conn: &Connection, profile: &str, wallet: Option<&str>) -> Result<Obs
             entry.vout = vout;
             entry.network = network.clone();
             entry.script = bytes;
-            entry.amount_msat = entry.amount_msat.or_else(|| amount_msat(output));
+            entry.observe_amount(amount_msat(output));
             entry.wallets.insert(wallet_id.clone());
             if entry.occurred_at.is_none() {
                 entry.occurred_at = occurred_at.clone();
@@ -535,6 +623,13 @@ fn observe(conn: &Connection, profile: &str, wallet: Option<&str>) -> Result<Obs
         }
     }
     inventory(conn, profile, wallet, &mut seen)?;
+    // Outputs of a replaced transaction never existed, unless the inventory
+    // still reports one unspent.
+    let replaced = &seen.replaced;
+    seen.received.retain(|(network, txid, _), r| {
+        r.inventory_unspent || !replaced.contains(&(network.clone(), txid.clone()))
+    });
+    seen.coverage.replaced = seen.replaced.len();
     Ok(seen)
 }
 
@@ -546,24 +641,18 @@ fn inventory(
     wallet: Option<&str>,
     seen: &mut Observations,
 ) -> Result<()> {
-    let mut params = vec![Sql::Text(profile.into())];
-    if let Some(wallet) = wallet {
-        params.push(Sql::Text(wallet.into()));
-    }
+    // Every wallet's rows: another wallet's spent state of a shared outpoint
+    // counts for a `--wallet` report too.
     let mut statement = conn
-        .prepare(&format!(
+        .prepare(
             "SELECT wallet_id, chain, network, txid, vout, amount, address, script_pubkey,
                     spent_by, spent_at, block_time, first_seen_at
-             FROM wallet_utxos WHERE profile_id = ?{} ORDER BY wallet_id, txid, vout",
-            if wallet.is_some() {
-                " AND wallet_id = ?"
-            } else {
-                ""
-            }
-        ))
+             FROM wallet_utxos WHERE profile_id = ? ORDER BY wallet_id, txid, vout",
+        )
         .map_err(database_error)?;
+    let mut spent_elsewhere = BTreeSet::new();
     let rows = statement
-        .query_map(params_from_iter(params), |row| {
+        .query_map(params_from_iter([Sql::Text(profile.into())]), |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, Option<String>>(1)?,
@@ -605,6 +694,21 @@ fn inventory(
         let network = network_name(network.as_deref().unwrap_or("main"));
         let address = address.filter(|a| !a.trim().is_empty());
         let key = (network.clone(), id.clone(), vout);
+        let spender = spent_by.as_deref().and_then(|s| txid(&json!(s)));
+        let spent = spender.is_some() || spent_at.as_deref().is_some_and(|s| !s.trim().is_empty());
+        if wallet.is_some_and(|w| w != wallet_id) {
+            if let Some(spender) = spender {
+                seen.spends
+                    .entry(key.clone())
+                    .or_default()
+                    .txid
+                    .get_or_insert(spender);
+            }
+            if spent {
+                spent_elsewhere.insert(key);
+            }
+            continue;
+        }
         let known = seen.received.contains_key(&key);
         let Some(script) = script
             .as_deref()
@@ -626,20 +730,24 @@ fn inventory(
             entry.occurred_at = block_time.or(first_seen);
         }
         // `wallet_utxos.amount` is stored in msat.
-        entry.amount_msat = entry
-            .amount_msat
-            .or_else(|| amount.filter(|a| *a >= 0).map(i128::from));
+        entry.observe_amount(amount.filter(|a| *a >= 0).map(i128::from));
         entry.wallets.insert(wallet_id);
-        if let Some(spender) = spent_by.as_deref().and_then(|s| txid(&json!(s))) {
-            let spend = seen.spends.entry(key).or_default();
-            if spend.txid.is_none() {
-                spend.txid = Some(spender);
-            }
-            entry.inventory_spent = true;
-        } else if spent_at.is_some_and(|s| !s.trim().is_empty()) {
+        if spent {
             entry.inventory_spent = true;
         } else {
             entry.inventory_unspent = true;
+        }
+        if let Some(spender) = spender {
+            seen.spends
+                .entry(key)
+                .or_default()
+                .txid
+                .get_or_insert(spender);
+        }
+    }
+    for key in spent_elsewhere {
+        if let Some(entry) = seen.received.get_mut(&key) {
+            entry.inventory_spent = true;
         }
     }
     Ok(())
@@ -665,13 +773,11 @@ struct Assessed {
     outputs: Vec<Value>,
 }
 
-/// A key one script put on chain exposes the other single-key scripts of the
-/// same key (a multi-script xpub watch wraps one key in P2PKH, P2WPKH and
-/// P2SH-P2WPKH): such an address counts as revealed by a spend, with that key.
-/// Taproot output keys are tweaked and never match.
-fn share_revealed_keys(out: &mut [Assessed]) {
+/// The single-key scripts of every key the addresses put on chain, with that
+/// key. Taproot output keys are tweaked and never match.
+fn key_scripts(assessed: &[Assessed]) -> BTreeMap<(String, Vec<u8>), Vec<u8>> {
     let mut by_script: BTreeMap<(String, Vec<u8>), Vec<u8>> = BTreeMap::new();
-    for a in out.iter() {
+    for a in assessed {
         let Some(key) = a.public_key.as_ref().filter(|k| is_key(k)) else {
             continue;
         };
@@ -686,6 +792,13 @@ fn share_revealed_keys(out: &mut [Assessed]) {
                 .or_insert_with(|| key.clone());
         }
     }
+    by_script
+}
+
+/// A key one script put on chain exposes the other single-key scripts of the
+/// same key (a multi-script xpub watch wraps one key in P2PKH, P2WPKH and
+/// P2SH-P2WPKH): such an address counts as revealed by a spend, with that key.
+fn share_revealed_keys(out: &mut [Assessed], by_script: &BTreeMap<(String, Vec<u8>), Vec<u8>>) {
     for a in out.iter_mut().filter(|a| a.exposure == Exposure::Hidden) {
         if let Some(key) = by_script.get(&(a.network.clone(), a.script.clone())) {
             a.exposure = Exposure::Spent;
@@ -701,7 +814,35 @@ fn add(total: Option<i128>, amount: Option<i128>) -> Option<i128> {
     total?.checked_add(amount?)
 }
 
-fn assess(seen: &Observations, options: Options) -> Vec<Assessed> {
+/// The report's addresses. `book` holds the whole book's observations when
+/// `seen` covers one wallet: a key another wallet revealed counts too.
+fn assess(seen: &Observations, options: Options, book: Option<&Observations>) -> Vec<Assessed> {
+    let mut out = addresses(seen, options);
+    let keys = match book {
+        Some(book) => key_scripts(&addresses(book, options)),
+        None => key_scripts(&out),
+    };
+    share_revealed_keys(&mut out, &keys);
+    out.sort_by(|a, b| {
+        a.status
+            .cmp(&b.status)
+            // A key a spend revealed leads; moving the coins helps there.
+            .then_with(|| (b.exposure == Exposure::Spent).cmp(&(a.exposure == Exposure::Spent)))
+            .then_with(|| {
+                b.funded_msat
+                    .unwrap_or(-1)
+                    .cmp(&a.funded_msat.unwrap_or(-1))
+            })
+            .then_with(|| b.received.cmp(&a.received))
+            .then_with(|| a.network.cmp(&b.network))
+            .then_with(|| a.address.cmp(&b.address))
+            .then_with(|| a.script.cmp(&b.script))
+    });
+    out
+}
+
+/// Every address `seen` received to, assessed on its own.
+fn addresses(seen: &Observations, options: Options) -> Vec<Assessed> {
     let mut groups: BTreeMap<(String, Vec<u8>), Vec<&Received>> = BTreeMap::new();
     for received in seen.received.values() {
         groups
@@ -718,6 +859,8 @@ fn assess(seen: &Observations, options: Options) -> Vec<Assessed> {
         let mut received_msat = Some(0);
         let mut funded_msat = Some(0);
         let mut revealed = None;
+        // A replaced spend moved nothing, but broadcast the unlocking data.
+        let mut leaked = false;
         let mut first_seen: Option<String> = None;
         let mut last_seen: Option<String> = None;
         let mut rows = Vec::new();
@@ -725,7 +868,14 @@ fn assess(seen: &Observations, options: Options) -> Vec<Assessed> {
             wallets.extend(output.wallets.iter().cloned());
             received_msat = add(received_msat, output.amount_msat);
             let key = (network.clone(), output.txid.clone(), output.vout);
-            let spend = seen.spends.get(&key);
+            let mut spend = seen.spends.get(&key);
+            if let Some(s) = spend.filter(|s| seen.by_replaced(&network, s)) {
+                leaked = true;
+                if revealed.is_none() {
+                    revealed = revealed_key(kind, &script, s);
+                }
+                spend = None;
+            }
             let is_spent = spend.is_some() || output.inventory_spent;
             if is_spent {
                 spent += 1;
@@ -762,7 +912,11 @@ fn assess(seen: &Observations, options: Options) -> Vec<Assessed> {
                 if known.contains(&(txid.as_str(), *vout)) {
                     continue;
                 }
-                spent += 1;
+                if seen.by_replaced(&network, spend) {
+                    leaked = true;
+                } else {
+                    spent += 1;
+                }
                 if revealed.is_none() {
                     revealed = revealed_key(kind, &script, spend);
                 }
@@ -772,7 +926,7 @@ fn assess(seen: &Observations, options: Options) -> Vec<Assessed> {
         let carried = carried_key(kind, &script);
         let exposure = if counts_type && (carried.is_some() || matches!(kind, "p2tr" | "p2pk")) {
             Exposure::OnReceive
-        } else if spent > 0 {
+        } else if spent > 0 || leaked {
             Exposure::Spent
         } else {
             Exposure::Hidden
@@ -814,22 +968,6 @@ fn assess(seen: &Observations, options: Options) -> Vec<Assessed> {
             script,
         });
     }
-    share_revealed_keys(&mut out);
-    out.sort_by(|a, b| {
-        a.status
-            .cmp(&b.status)
-            // A key a spend revealed leads; moving the coins helps there.
-            .then_with(|| (b.exposure == Exposure::Spent).cmp(&(a.exposure == Exposure::Spent)))
-            .then_with(|| {
-                b.funded_msat
-                    .unwrap_or(-1)
-                    .cmp(&a.funded_msat.unwrap_or(-1))
-            })
-            .then_with(|| b.received.cmp(&a.received))
-            .then_with(|| a.network.cmp(&b.network))
-            .then_with(|| a.address.cmp(&b.address))
-            .then_with(|| a.script.cmp(&b.script))
-    });
     out
 }
 
@@ -849,15 +987,26 @@ pub fn report(
     let outermost = conn.is_autocommit();
     conn.execute_batch("SAVEPOINT key_exposure_read")
         .map_err(database_error)?;
-    let seen = observe(conn, profile, wallet);
+    let seen = observe(conn, profile, wallet).and_then(|seen| {
+        // One wallet's report still takes keys and spends the rest of the
+        // book revealed.
+        let book = wallet.map(|_| observe(conn, profile, None)).transpose()?;
+        Ok((seen, book))
+    });
     kassiber_store::debug_assert_no_write(conn, outermost, "key_exposure_read");
     conn.execute_batch("RELEASE SAVEPOINT key_exposure_read")
         .map_err(database_error)?;
-    Ok(render(&seen?, wallets, options))
+    let (seen, book) = seen?;
+    Ok(render(&seen, book.as_ref(), wallets, options))
 }
 
-fn render(seen: &Observations, wallets: &BTreeMap<String, String>, options: Options) -> Value {
-    let assessed = assess(seen, options);
+fn render(
+    seen: &Observations,
+    book: Option<&Observations>,
+    wallets: &BTreeMap<String, String>,
+    options: Options,
+) -> Value {
+    let assessed = assess(seen, options, book);
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
     let mut types: BTreeMap<&str, usize> = BTreeMap::new();
     let mut exposed_funded = Some(0);
@@ -906,6 +1055,7 @@ fn render(seen: &Observations, wallets: &BTreeMap<String, String>, options: Opti
         "clean"
     };
     let c = &seen.coverage;
+    let amount_conflicts = seen.received.values().filter(|r| r.amount_conflict).count();
     let addresses: Vec<Value> = assessed
         .iter()
         .map(|a| {
@@ -968,10 +1118,13 @@ fn render(seen: &Observations, wallets: &BTreeMap<String, String>, options: Opti
             "transactions_unreadable": c.unreadable,
             "inventory_outputs": c.inventory_outputs,
             "inventory_unreadable": c.inventory_unreadable,
+            "transactions_replaced": c.replaced,
+            "amount_conflicts": amount_conflicts,
             "complete": c.without_graph == 0
                 && c.without_ownership == 0
                 && c.unreadable == 0
-                && c.inventory_unreadable == 0,
+                && c.inventory_unreadable == 0
+                && amount_conflicts == 0,
         },
         "addresses": addresses,
     })
