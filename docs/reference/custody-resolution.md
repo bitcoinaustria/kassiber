@@ -871,6 +871,7 @@ Supported operations:
 | `price_override`, `exclude` | `transaction_id`, a price (exactly one of `fiat_rate`/`fiat_value`, in the book's fiat currency, which `review cases` reports as `fiat_currency`) for the former, `reason` | quarantine resolution, current cases only |
 | `unpair` | `pair_id`, `expected_fingerprint`, `reason` | pair-review removal (below) |
 | `pair` | `out_transaction_id`, `in_transaction_id`, optional `pair_kind`, `policy`, `out_amount_msat`, `residual` (`network_fee`), `reason` (stored as the pair's note) | `transfers pair` |
+| `channel_close` | `out_transaction_id` (the Lightning wallet's closing row), `in_transaction_id` (the owned on-chain receipt), optional `close_fee_msat`, `reason` | a carrying-value `pair` with `residual` `network_fee`, refusing rows that do not fit ([channel close](custody-components.md#a-channel-close-to-your-own-wallet)) |
 | `classify_pair_residual` | `pair_id`, `expected_fingerprint`, `residual` (`network_fee`), `reason` | `transfers update --residual`, for a pair that still holds its suspense |
 | `dismiss_pair` | both legs, `reason`, `expires_in_days` 1 to 3650 (default 90) | `transfers dismiss`; journals are invalidated because dismissals also stop native transitions |
 | `undismiss_pair` | both legs, `reason` | `transfers dismissals delete`; removes that dismissal and invalidates journals; a missing dismissal fails with `not_found` |

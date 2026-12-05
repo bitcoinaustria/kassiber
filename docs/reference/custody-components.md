@@ -272,6 +272,33 @@ the exact amount; the transfer list counts it as linked, the transfer audit
 (`journals transfers list`) reports it in the move's fee beside the observed
 one, and the desktop's linked move shows both together.
 
+In one reviewed step, the review operation `channel_close` does both:
+`out_transaction_id` (the Lightning wallet's closing row),
+`in_transaction_id` (the owned on-chain receipt of the sweep), an optional
+`close_fee_msat` (the fee the owner read for the close, the whole difference
+between the closing debit and the receipt) and a `reason`. It pairs the rows
+at carrying value, books the shortfall as above (nothing when there is
+none), and refuses rows that do not fit, each with a hint:
+`channel_close_direction` (not an outbound and an inbound row),
+`channel_close_asset` (either row is not BTC), `channel_close_payment` (the
+closing row is a settled Lightning payment: it names a payment hash or a
+payment kind such as `lnd_pay`), `channel_close_rail` (the outbound is not
+on a Lightning wallet, or the receipt has no affirmative evidence of an
+owned on-chain receipt: a Bitcoin rail, a txid identity, no exchange or
+platform wallet, and a self-custody wallet kind (`descriptor`, `xpub`,
+`address`, `silent-payment`, `wasabi`, `samourai`) or the owner's own
+backend's chain observation; a tax-import, migration or generic import
+container never qualifies on its own),
+`channel_close_chronology` (the receipt predates the close, or either row
+has no date: the epoch placeholder an export without a time leaves),
+`channel_close_shared_leg` (either row already belongs to another pair or
+custody review) and `channel_close_conservation` (no receipt, a receipt
+beyond the close's principal, or a stated close fee that is not the
+difference, compared at full precision). Its pair records `pair_source`
+`channel_close` and never shares a leg, so a later pair in the same batch
+cannot re-slice an exact close. A closing row without payment evidence is
+taken as the close on the owner's word.
+
 The same choice is a review operation: `pair` with `residual`
 `network_fee`, or `classify_pair_residual` (`pair_id`,
 `expected_fingerprint`, `residual`, `reason`) for a held pair, bound to its

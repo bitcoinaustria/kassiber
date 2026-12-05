@@ -1111,7 +1111,12 @@ fn undo_unpair(app: &mut App, n: &NoteKind) {
             "tx_in": mv.in_transaction_id,
             "kind": p.kind,
             "policy": p.policy,
-            "pair_source": p.pair_source.clone().unwrap_or_else(|| "manual".into()),
+            // A source only an intent sets (a channel close) is restored as the owner's own pair.
+            "pair_source": p
+                .pair_source
+                .clone()
+                .filter(|s| s != "channel_close")
+                .unwrap_or_else(|| "manual".into()),
         });
         if let Some(notes) = &p.notes {
             args["notes"] = json!(notes);

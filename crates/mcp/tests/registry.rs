@@ -129,7 +129,8 @@ fn every_tool_is_classified_as_python_classifies_it() {
 /// (docs/reference/custody-components.md#a-channel-close-to-your-own-wallet)
 /// leaves the Python definitions as they were: a `residual` property on
 /// `transfers_pair`, `transfers_update` and `review_plan`'s operations, the
-/// `classify_pair_residual` operation and the `network_fee` classification.
+/// `classify_pair_residual` and `channel_close` operations (with its
+/// `close_fee_msat`) and the `network_fee` classification.
 fn frozen_residuals(definition: &mut Value) {
     fn at<'a>(value: &'a mut Value, key: &str) -> Option<&'a mut Value> {
         match value {
@@ -159,6 +160,10 @@ fn frozen_residuals(definition: &mut Value) {
         {
             Some(items) => {
                 drop_choice(items, "type", "classify_pair_residual");
+                drop_choice(items, "type", "channel_close");
+                if let Value::Dict(fields) = items {
+                    fields.retain(|(k, _)| *k != Key::from("close_fee_msat"));
+                }
                 drop_choice(items, "classification", "network_fee");
                 items
             }
