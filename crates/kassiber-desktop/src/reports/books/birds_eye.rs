@@ -19,7 +19,7 @@ use crate::icons as I;
 use crate::model::{self, Flow, RecentRow, Snapshot, TxStatus};
 use crate::theme::Tk;
 use crate::txdetail::widgets::{Variant, spinner};
-use crate::ui::oneline::{Cut, line, revealed};
+use crate::ui::oneline::{Cut, revealed};
 use crate::ui::{hairline, ic, sensitive, surface};
 
 /// One refresh progress line.
@@ -743,42 +743,24 @@ fn refresh_panel(tk: &Tk, s: &State, win: f32) -> El {
         );
     }
     for p in &s.progress {
-        let book = p
-            .book
-            .clone()
-            .unwrap_or_else(|| t("overview:birdsEye.refreshPanel.fallbackBook"));
-        let rest = match &p.line {
-            Some(l) => format!(" · {l}"),
-            None => {
-                let phase = p.phase.as_deref().map_or_else(
-                    || t("chrome:syncProgress.inProgress"),
-                    crate::shell::maint::phase_label,
-                );
-                format!(
-                    " · {phase}{}",
-                    p.source
-                        .as_ref()
-                        .map(|s| format!(" · {s}"))
-                        .unwrap_or_default()
-                )
-            }
-        };
-        lines = lines.child(
-            boxed(row().w_full().min_w(0.0).px(tk.r(0.75)).py(tk.r(0.5)))
-                .child(
-                    revealed(book, Cut::Middle)
-                        .font(tk.tsm(500.0))
-                        .color(tk.fg)
-                        .shrink(),
-                )
-                .child(
-                    line(rest.clone(), Cut::End)
-                        .help_when_truncated(rest.trim_start_matches(" · ").to_owned())
-                        .font(tk.tsm(400.0))
-                        .color(tk.muted_fg)
-                        .shrink(),
-                ),
+        let mut r = boxed(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .px(tk.r(0.75))
+                .py(tk.r(0.5))
+                .gap(4.0),
         );
+        for (i, (part, how)) in progress_parts(p).into_iter().enumerate() {
+            let (font, color) = if i == 0 {
+                (tk.tsm(500.0), tk.fg)
+            } else {
+                r = r.child(text("·").font(tk.tsm(400.0)).color(tk.muted_fg));
+                (tk.tsm(400.0), tk.muted_fg)
+            };
+            r = r.child(revealed(part, how).font(font).color(color).shrink());
+        }
+        lines = lines.child(r);
     }
     let summary = match &s.summary {
         Some(x) => {
@@ -1400,6 +1382,31 @@ fn flow_icon(f: Flow) -> &'static Icon {
     }
 }
 
+/// What a refresh progress line shows, in order, and where each part is cut. A book's name
+/// is cut in the middle (names often differ at their end), the "Selected book" placeholder and
+/// the phase or the shell's line at their end (prose), and a wallet or backend source is its
+/// own part, cut in the middle.
+fn progress_parts(p: &Progress) -> Vec<(String, Cut)> {
+    let mut parts = vec![match &p.book {
+        Some(book) => (book.clone(), Cut::Middle),
+        None => (t("overview:birdsEye.refreshPanel.fallbackBook"), Cut::End),
+    }];
+    match &p.line {
+        Some(l) => parts.push((l.clone(), Cut::End)),
+        None => {
+            let phase = p.phase.as_deref().map_or_else(
+                || t("chrome:syncProgress.inProgress"),
+                crate::shell::maint::phase_label,
+            );
+            parts.push((phase, Cut::End));
+            if let Some(source) = &p.source {
+                parts.push((source.clone(), Cut::Middle));
+            }
+        }
+    }
+    parts
+}
+
 /// SYNTHETIC scene state: a finished run's panel (two progress records and a summary), without
 /// sending the refresh.
 pub fn scene_refresh_panel(app: &mut App) {
@@ -1436,6 +1443,70 @@ mod refresh_tests {
             error_detail: Value::Null,
             elapsed: Default::default(),
         }
+    }
+
+    /// A progress line cuts a book's name in the middle and the "Selected book" placeholder at
+    /// its end; the phase is prose, and a source is its own part, cut in the middle.
+    #[test]
+    fn progress_cuts_each_part_by_what_it_is() {
+        let fallback = t("overview:birdsEye.refreshPanel.fallbackBook");
+        let structured = Progress {
+            book: Some("Family Foundation Treasury Book 2".into()),
+            phase: Some("backend_fetch".into()),
+            source: Some("Cold Storage Multisig Vault 2024".into()),
+            line: None,
+        };
+        assert_eq!(
+            progress_parts(&structured),
+            [
+                ("Family Foundation Treasury Book 2".into(), Cut::Middle),
+                (crate::shell::maint::phase_label("backend_fetch"), Cut::End),
+                ("Cold Storage Multisig Vault 2024".into(), Cut::Middle),
+            ]
+        );
+        let unstructured = Progress {
+            book: None,
+            phase: None,
+            source: None,
+            line: Some("Syncing wallets 3 of 7".into()),
+        };
+        assert_eq!(
+            progress_parts(&unstructured),
+            [
+                (fallback, Cut::End),
+                ("Syncing wallets 3 of 7".into(), Cut::End),
+            ]
+        );
+    }
+
+    /// In a narrow panel every part of a progress line stays inside it, and a cut source
+    /// shows its whole name on hover.
+    #[test]
+    fn a_narrow_progress_line_reveals_its_cut_source() {
+        const SOURCE: &str = "Family Foundation Treasury Multisig Vault Spending 2";
+        let els = crate::ui::oneline::probe::elements(220.0, || {
+            let tk = Tk::new(true, 1.0);
+            let mut r = row().w_full().min_w(0.0).gap(4.0);
+            for (part, how) in progress_parts(&Progress {
+                book: Some("Regtest Demo".into()),
+                phase: Some("backend_fetch".into()),
+                source: Some(SOURCE.into()),
+                line: None,
+            }) {
+                r = r.child(revealed(part, how).font(tk.tsm(400.0)).shrink());
+            }
+            r
+        });
+        let source = els
+            .iter()
+            .find(|e| e.text.as_deref() == Some(SOURCE))
+            .expect("the source is its own text");
+        assert!(
+            source.rect[0] + source.rect[2] <= 220.5,
+            "{:?}",
+            source.rect
+        );
+        assert!(crate::ui::oneline::probe::hovers(&els).contains(&SOURCE.to_owned()));
     }
 
     /// A book refresh (an exclusion elsewhere) reads the same set again; the answer from
