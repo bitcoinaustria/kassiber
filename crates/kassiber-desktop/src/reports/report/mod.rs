@@ -1323,6 +1323,29 @@ fn scene_austrian(a: &mut App) {
     });
 }
 
+/// A quarantine-blocked export, as the daemon reports one (the demo book has none).
+fn scene_blocked(a: &mut App) {
+    open(a, "/reports");
+    let year = effective_year(a).unwrap_or(2025);
+    a.reports.report.status = Some(Status {
+        year,
+        tone: StatusTone::Error,
+        message: "Year handoff blocked: 2 transactions are quarantined.".into(),
+        notes: vec![],
+        path: None,
+        open_path: None,
+        actions: vec![],
+        can_export_draft: Some(Fmt::YearHandoff),
+        quarantine: Some(Quarantine {
+            count: 2,
+            rows: vec![
+                json!({"transaction_id": "5f0db9cd8a1b2c3d4e5f60718293a4b5c6d7e8f9", "wallet": "Spending", "occurred_at": "2025-03-02T10:00:00Z", "reason": "missing_price"}),
+                json!({"transaction_id": "ef6b457e9a8b7c6d5e4f30211203f4e5d6c7b8a9", "wallet": "Treasury", "occurred_at": "2025-04-11T08:15:00Z", "reason": "unpaired_transfer"}),
+            ],
+        }),
+    });
+}
+
 pub const SCENES: &[super::Scene] = &[
     // SYNTHETIC (see `scene_patch`): an Austrian E 1kv year.
     ("reports-reports-at", scene_austrian),
@@ -1430,26 +1453,11 @@ pub const SCENES: &[super::Scene] = &[
         scene_export(a, Fmt::YearHandoff)
     }),
     // SYNTHETIC: a quarantine-blocked export, as the daemon reports one (the demo book has none).
-    ("reports-reports-blocked", |a| {
-        open(a, "/reports");
-        let year = effective_year(a).unwrap_or(2025);
-        a.reports.report.status = Some(Status {
-            year,
-            tone: StatusTone::Error,
-            message: "Year handoff blocked: 2 transactions are quarantined.".into(),
-            notes: vec![],
-            path: None,
-            open_path: None,
-            actions: vec![],
-            can_export_draft: Some(Fmt::YearHandoff),
-            quarantine: Some(Quarantine {
-                count: 2,
-                rows: vec![
-                    json!({"transaction_id": "5f0db9cd8a1b2c3d4e5f60718293a4b5c6d7e8f9", "wallet": "Spending", "occurred_at": "2025-03-02T10:00:00Z", "reason": "missing_price"}),
-                    json!({"transaction_id": "ef6b457e9a8b7c6d5e4f30211203f4e5d6c7b8a9", "wallet": "Treasury", "occurred_at": "2025-04-11T08:15:00Z", "reason": "unpaired_transfer"}),
-                ],
-            }),
-        });
+    ("reports-reports-blocked", scene_blocked),
+    // SYNTHETIC (as above) with amounts hidden: the quarantined ids blur and show no hover.
+    ("reports-reports-blocked-hidden", |a| {
+        a.prefs.privacy = crate::app::Privacy::HideAmounts;
+        scene_blocked(a);
     }),
     // SYNTHETIC: Austrian book in German with a blocked export and "Als Entwurf exportieren".
     ("reports-draft-blocked-de", |a| {

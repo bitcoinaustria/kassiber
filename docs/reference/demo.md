@@ -69,8 +69,12 @@ set backend setup to manual, and tombstoned the built-in public defaults, so
 none of them is added on open. It also removed the generator's wallet
 `backend` and `source_file` keys. As a result:
 
-- wallet sync and **Check connections** fail closed with
-  `backend_not_configured`;
+- wallet sync fails closed with `backend_not_configured`;
+- the desktop's title-bar **Outbound connections** dropdown lists three
+  sample rows (an Electrum/Fulcrum server and Explorer API/Esplora for Bitcoin
+  and Liquid, on made-up regtest hosts), each tagged **Sample**, with no
+  **Check connections** button. They exist only in the desktop view, are never
+  written to the book or sent to the daemon, and are never probed;
 - transaction graphs need no lookup: the bundled graph cache values every
   outside input, and the explicit **Look up on-chain** has no backend;
 - AI and external agents work as in any book, behind the same
@@ -112,7 +116,10 @@ Providers, their keys and chats are stored in each book's database, so the
 demo starts with only the seeded local defaults. A hosted model is added in
 the demo's **Settings → Assistant**, exactly as in a real book. Providers are
 not copied from the user's books, so no key reference or remote
-acknowledgement crosses books.
+acknowledgement crosses books. The assistant starts the demo without a chosen
+model, so its setup shows. A model chosen in the demo is never remembered,
+and leaving the demo brings back the real book's choice with the row it was
+made on, which the real book's rows then judge as at a launch.
 
 ## External agents (MCP)
 

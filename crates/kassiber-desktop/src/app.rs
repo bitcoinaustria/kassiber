@@ -227,8 +227,6 @@ pub struct Busy {
     pub processing: bool,
     /// `ui.rates.latest` in flight.
     pub rate_refresh: bool,
-    /// Foreground reads in flight (route progress line).
-    pub reads: usize,
     /// The latest progress event of a running job, for the sync card / progress line.
     pub progress: Option<String>,
 }
@@ -775,9 +773,15 @@ impl App {
         false
     }
 
+    /// Something the screen waits for is in flight (the route progress line): a request other
+    /// than an assistant answer, or a book refresh's replies held until they swap in together.
+    /// Read from the requests themselves, so no path can leave it on (or off) by miscounting.
+    pub fn foreground_busy(&self) -> bool {
+        !self.cycle.held.is_empty() || self.pending.values().any(|(_, kind, _)| kind != "ai.chat")
+    }
+
     fn deliver_held(&mut self) {
         for (tag, id, reply) in std::mem::take(&mut self.cycle.held) {
-            self.busy.reads = self.busy.reads.saturating_sub(1);
             self.deliver_as(tag, &id, reply);
         }
     }
@@ -917,7 +921,6 @@ impl App {
                 rereads: 0,
             },
         );
-        self.busy.reads += 1;
     }
 
     /// Drains daemon output; true when anything changed. Each record is handled on its own: a
@@ -1086,7 +1089,6 @@ impl App {
                 {
                     // The challenge locked the app: every screen starts over behind the lock, so
                     // only a caller whose state survives a lock (Logs, Network monitor …) hears it.
-                    self.busy.reads = self.busy.reads.saturating_sub(1);
                     self.release_parked(tag);
                     return;
                 }
@@ -1095,7 +1097,6 @@ impl App {
                     self.release_parked(tag);
                     return;
                 }
-                self.busy.reads = self.busy.reads.saturating_sub(1);
                 // A write the daemon refused because another book is open (or a request refused
                 // behind the lock) is not an error to show: the screens re-read instead.
                 let quiet = code == LOCKED_CODE || (stale && rec_kind == "error");
@@ -1153,7 +1154,6 @@ impl App {
         let Some(args) = meta.reread.clone().filter(|_| meta.rereads < MAX_REREADS) else {
             return false;
         };
-        self.busy.reads = self.busy.reads.saturating_sub(1);
         let id = self.daemon.alloc_id();
         self.register(&id, kind, tag, &args);
         if let Some(ticket) = self.tickets.remove(old) {
@@ -1389,6 +1389,8 @@ impl App {
     }
 
     pub(crate) fn reset_book_state(&mut self) {
+        // A scene's sample-connections preview belongs to the book it was set on.
+        self.demo.preview = false;
         let ids: Vec<String> = self
             .pending
             .iter()
@@ -1407,10 +1409,7 @@ impl App {
         self.reads.clear();
         self.overview = Load::Idle;
         self.badges = None;
-        self.busy = Busy {
-            reads: self.pending.len(),
-            ..Busy::default()
-        };
+        self.busy = Busy::default();
 
         let sort = self.txs.filters.sort;
         self.txs = Default::default();
@@ -1438,6 +1437,7 @@ impl App {
         self.reports.diag.replay = Default::default();
         let a = std::mem::take(&mut self.assistant);
         self.assistant.selection = a.selection;
+        self.assistant.selection_row = a.selection_row;
         self.assistant.effort = a.effort;
         self.assistant.fast_mode = a.fast_mode;
         self.assistant.permission = a.permission;

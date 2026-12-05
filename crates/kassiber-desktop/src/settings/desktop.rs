@@ -160,14 +160,19 @@ pub fn terminal_view(app: &App, tk: &Tk) -> El {
     let mut controls = vec![
         btn(tk, "set-term-install", &action, Btn::Outline, can_install)
             .press_if(can_install, install),
-        btn(
-            tk,
-            "set-term-refresh",
-            &t("common:actions.refresh"),
-            Btn::Outline,
-            !term.pending,
-        )
-        .press_if(!term.pending, load_terminal),
+        {
+            let refresh = crate::ui::icon_button(
+                tk,
+                "set-term-refresh",
+                &crate::icons::REFRESH_CW,
+                &t("common:actions.refresh"),
+            );
+            if term.pending {
+                refresh.disabled(true).focusable(false).opacity(0.5)
+            } else {
+                refresh.hover(tk.accent).on_press(load_terminal)
+            }
+        },
     ];
     if s.is_some_and(|s| s.managed) {
         controls.push(
@@ -278,7 +283,6 @@ pub fn developer_view(app: &App, tk: &Tk) -> El {
     }
     let records = crate::format::count(10_000);
     group()
-        .footer(t("settings:developer.intro"))
         .row(srow_a(
             app,
             tk,

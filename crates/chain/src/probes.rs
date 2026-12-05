@@ -313,7 +313,19 @@ impl Probes {
                     Err(error) => logs.push(format!("Server banner unavailable: {error}")),
                     _ => {}
                 }
-                Ok(json!({"ok":true,"url":url,"trust_self_signed":insecure,"logs":logs}))
+                // The chain check runs only when the caller names the network the backend
+                // is for; it adds at most two reads to the same connection.
+                let ok = match optional(args, "network") {
+                    Some(network) => chain_check(
+                        &mut client,
+                        optional(args, "chain").unwrap_or("bitcoin"),
+                        network,
+                        deadline,
+                        &mut logs,
+                    ),
+                    None => true,
+                };
+                Ok(json!({"ok":ok,"url":url,"trust_self_signed":insecure,"logs":logs}))
             }
         }
     }
@@ -450,6 +462,64 @@ fn same_origin(a: &str, b: &str) -> bool {
         _ => false,
     }
 }
+/// Compare the server's genesis block with the one `chain`/`network` expects. A
+/// different chain (testnet3 against testnet4, mainnet against a signet) fails the test.
+fn chain_check(
+    client: &mut ElectrumClient,
+    chain: &str,
+    network: &str,
+    deadline: std::time::Instant,
+    logs: &mut Vec<String>,
+) -> bool {
+    let Some(expected) = genesis::hash(chain, network) else {
+        logs.push(format!(
+            "Chain check skipped: no known genesis block for {chain} network {network}."
+        ));
+        return true;
+    };
+    let reported = client
+        .call("server.features", None, deadline)
+        .map(|features| {
+            features
+                .get("genesis_hash")
+                .and_then(Value::as_str)
+                .and_then(genesis::normalized)
+        });
+    let found = match reported {
+        Ok(Some(hash)) => Ok(Some(hash)),
+        Ok(None) | Err(_) if chain == "bitcoin" => client
+            .call("blockchain.block.header", Some(&json!([0])), deadline)
+            .map(|header| header.as_str().and_then(genesis::bitcoin_header_hash)),
+        other => other,
+    };
+    match found {
+        Ok(Some(hash)) if hash == expected => {
+            logs.push(format!(
+                "Chain check: the server follows {} ({network}).",
+                genesis::label(expected).unwrap_or(network)
+            ));
+            true
+        }
+        Ok(Some(hash)) => {
+            let other = genesis::label(&hash)
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("an unknown chain (genesis {hash})"));
+            logs.push(format!(
+                "Wrong network: the server follows {other}, but this backend is for {} ({network}).",
+                genesis::label(expected).unwrap_or(network)
+            ));
+            false
+        }
+        Ok(None) => {
+            logs.push("Chain check failed: the server did not report its genesis block.".into());
+            false
+        }
+        Err(error) => {
+            logs.push(format!("Chain check failed: {error}"));
+            false
+        }
+    }
+}
 fn py(value: &Value) -> String {
     kassiber_envelope::py_str(&details(value.clone()))
 }
@@ -467,9 +537,8 @@ fn required<'a>(args: &'a Value, key: &str, label: &str) -> Result<&'a str> {
 }
 fn validate_args(kind: &str, args: &Value) -> Result<()> {
     let fields = match kind {
-        "ui.backends.http.test" | "ui.backends.electrum.test" => {
-            &["url", "proxy", "certificate"][..]
-        }
+        "ui.backends.http.test" => &["url", "proxy", "certificate"][..],
+        "ui.backends.electrum.test" => &["url", "proxy", "certificate", "chain", "network"][..],
         "ui.backends.bitcoinrpc.test" => &[
             "backend",
             "url",

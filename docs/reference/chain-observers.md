@@ -338,7 +338,10 @@ scan. Ordinary refreshes reveal a complete unused gap beyond every known used
 index and use `start_sync_with_revealed_spks`; discovery widens and repeats the
 incremental request only when a newly revealed address is used. This prevents
 full descriptor rescans on every refresh without reintroducing a manual gap
-engine.
+engine. Within one refresh, widening at the same tip queries newly revealed
+scripts. A tip change also rechecks earlier scripts. A mempool transaction
+arriving after its script was read is picked up on the next sync even if the
+block tip stays the same.
 
 The exact 3.0.0 Python binding bundles an Electrum client from before the
 upstream stale-anchor rollback fix. Before an incremental Electrum sync,
@@ -478,7 +481,20 @@ Kassiber's HTTP transport before connection on both chains.
 Dependency-contract tests fail if an ordinary supported BDK route calls one of
 those adapters or retries through one after a BDK error.
 
+Multiple wallets can fetch in waves during an authorized sync: up to 21 at
+once, and per backend host no more than its
+[parallel-wallet limit](backends.md#parallel-wallet-syncs), one by default on
+a public Electrum server. Each wallet keeps its own backend scope and
+consent. Freshness workers check live job authority with the database owner
+before continuing network work.
+Publication still runs in wallet order inside the caller's write transactions.
+
 ### Esplora and Electrum history checkpoints
+
+Esplora and its mempool alias send the SHA-256 digest of the script in
+digest order, for Bitcoin and Liquid. Electrum reverses those bytes. The
+first Esplora sync after upgrading fetches fresh histories before it can reuse
+script statistics or use memberships as an absence baseline.
 
 - Compatibility Esplora uses `esplora_scripthash_stats`,
   `esplora_stats_fingerprint`, `fetch_esplora_history`,
@@ -634,6 +650,9 @@ or network access:
 - BSMS descriptor records via `parse_bsms_descriptor_record`.
 - Bare xpub/tpub plus explicit script types and SLIP-132 ypub/zpub/upub/vpub
   compatibility input.
+  When the user requests script-type detection for a bare xpub, Esplora probes
+  one script type at a time. A failed probe stops detection and returns the
+  manual fallback with its reason.
 - Samourai/Whirlpool public source sets via
   `core.samourai.import_samourai_wallet_group`, explicit descriptor sources,
   and account-xpub rendering.

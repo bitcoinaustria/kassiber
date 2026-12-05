@@ -65,6 +65,41 @@ pub const AGENTS: [(&str, &str, &str); 4] = [
     ("opencode", "OpenCode", "opencode-cli://default"),
 ];
 
+/// The subscription apps a book's rows lack (no row has their endpoint), each with the name its
+/// row would be written under: Kassiber's own name, or the first free `name-2`, `name-3`… when a
+/// row with another endpoint holds it, so restoring an app never resolves to that other row.
+/// `rows`: each row's (name, base URL).
+pub fn missing_agents(rows: &[(String, String)]) -> Vec<(String, &'static str, &'static str)> {
+    let taken = |n: &str| rows.iter().any(|(r, _)| r == n);
+    AGENTS
+        .iter()
+        .filter(|(_, _, url)| !rows.iter().any(|(_, u)| u.eq_ignore_ascii_case(url)))
+        .map(|&(name, label, url)| {
+            let free = std::iter::once(name.to_owned())
+                .chain((2..).map(|i| format!("{name}-{i}")))
+                .find(|n| !taken(n))
+                .unwrap_or_default();
+            (free, label, url)
+        })
+        .collect()
+}
+
+/// The `ai.providers.create` arguments that write a missing app's row again as Kassiber seeds
+/// it: under `name`, not acknowledged, with the app's own default model. Settings' **Set up**
+/// and the assistant's **Use** both restore with it.
+pub fn restore_args(name: &str, label: &str, url: &str) -> Value {
+    let mut args = serde_json::json!({"name": name, "display_name": label, "base_url": url,
+        "kind": "remote"});
+    if let Some(m) = super::picker::data::native_runtime(url)
+        .and_then(|rt| preset(&format!("{rt}-cli")))
+        .map(|p| p.default_model)
+        .filter(|m| !m.is_empty())
+    {
+        args["default_model"] = serde_json::json!(m);
+    }
+    args
+}
+
 /// The cards' soft fill (no border): a little ink over whatever they sit on.
 fn soft(tk: &Tk) -> rune::Color {
     tk.fg.alpha(if tk.dark { 0.045 } else { 0.035 })
@@ -1479,7 +1514,19 @@ fn probe_note(tk: &Tk, reason: &str, d: &Value) -> El {
 /// `runtimeSummary` of a cached check: (headline key under `settings:ai.status`, tone is error,
 /// detail).
 fn runtime_status(app: &App, name: &str) -> Option<(String, bool, Option<String>)> {
-    let (_, data) = app.assistant.runtime.iter().find(|(n, _)| n == name)?;
+    let url = app
+        .assistant
+        .providers
+        .ready()?
+        .iter()
+        .find(|p| p.name == name)?
+        .base_url
+        .clone();
+    let (_, data) = app
+        .assistant
+        .runtime
+        .iter()
+        .find(|(n, v)| n == name && super::picker::data::stamped_for(v, &url))?;
     let status = data["providers"].as_array()?.first()?;
     let detail = status["message"]
         .as_str()
@@ -1638,6 +1685,20 @@ fn subscription(app: &App, tk: &Tk, host: Host, f: &AiForm) -> El {
             .filter(|p| p.is_cli())
             .cloned()
             .collect();
+        // An app whose row this book no longer has (removed in Settings) is still offered:
+        // **Use** writes its row again (`checks::set_up`).
+        if let crate::app::Load::Ready(all) = &app.assistant.providers {
+            let rows: Vec<(String, String)> = all
+                .iter()
+                .map(|p| (p.name.clone(), p.base_url.clone()))
+                .collect();
+            for (name, label, url) in missing_agents(&rows) {
+                v.extend(Provider::parse_list(&serde_json::json!({"providers": [{
+                    "name": name, "display_name": label, "base_url": url,
+                    "kind": "remote", "enabled": true, "set_up": false,
+                }]})));
+            }
+        }
         let order = |p: &Provider| {
             AGENTS
                 .iter()
@@ -1747,6 +1808,45 @@ fn edit_panel(app: &App, tk: &Tk, f: &AiForm) -> El {
     c.child(model_field(tk, slot, f))
         .child(test_area(tk, host, f))
         .child(advanced(tk, slot, f, false, false, false, false))
+}
+
+#[cfg(test)]
+mod missing_tests {
+    use super::missing_agents;
+
+    fn rows(r: &[(&str, &str)]) -> Vec<(String, String)> {
+        r.iter().map(|(n, u)| ((*n).into(), (*u).into())).collect()
+    }
+
+    /// An app is missing when no row has its endpoint, whatever the row is called; its name is
+    /// Kassiber's own unless another row holds it.
+    #[test]
+    fn missing_apps_take_a_name_no_row_holds() {
+        let names = |r: &[(&str, &str)]| -> Vec<String> {
+            missing_agents(&rows(r))
+                .into_iter()
+                .map(|(n, _, _)| n)
+                .collect()
+        };
+        assert_eq!(names(&[]), ["claude", "codex", "copilot", "opencode"]);
+        assert_eq!(
+            names(&[
+                ("codex-cli", "CODEX-CLI://default"),
+                ("claude", "claude-cli://default")
+            ]),
+            ["copilot", "opencode"]
+        );
+        assert_eq!(
+            names(&[
+                ("claude", "claude-cli://default"),
+                ("copilot", "copilot-cli://default"),
+                ("opencode", "opencode-cli://default"),
+                ("codex", "https://llm.example.net/v1"),
+                ("codex-2", "http://localhost:8080/v1"),
+            ]),
+            ["codex-3"]
+        );
+    }
 }
 
 #[cfg(test)]

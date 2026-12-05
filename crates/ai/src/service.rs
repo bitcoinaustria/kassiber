@@ -709,7 +709,9 @@ pub fn daemon(
             refresh_native_states(conn, host, &args)?;
             redacted(conn, &store::get(conn, &name)?)
         }
-        "ai.providers.acknowledge" => store::acknowledge(conn, &name_arg(&args, kind)?),
+        "ai.providers.acknowledge" => {
+            store::acknowledge(conn, &name_arg(&args, kind)?, field(&args, "base_url"))
+        }
         "ai.provider_runtime.status" => runtime_status(conn, host, &args),
         "ai.list_models" => list_models(conn, host, &args),
         "ai.test_connection" => test_connection(conn, host, &args),
@@ -1940,5 +1942,58 @@ esac
                 r#"{"command": "models", "provider": "codex"}"#,
             ]
         );
+    }
+    /// The desktop's confirmation names the endpoint it asked about: an acknowledgement that
+    /// arrives after the row was pointed elsewhere writes nothing.
+    #[test]
+    fn an_acknowledgement_for_a_replaced_endpoint_writes_nothing() {
+        let book = book();
+        let mut desk = Desk::default();
+        call(
+            &book.conn,
+            &mut desk,
+            "ai.providers.create",
+            r#"{"name": "work", "base_url": "https://a.example/v1", "kind": "remote"}"#,
+        )
+        .unwrap();
+        call(
+            &book.conn,
+            &mut desk,
+            "ai.providers.update",
+            r#"{"name": "work", "base_url": "https://b.example/v1"}"#,
+        )
+        .unwrap();
+        let refused = call(
+            &book.conn,
+            &mut desk,
+            "ai.providers.acknowledge",
+            r#"{"name": "work", "base_url": "https://a.example/v1"}"#,
+        )
+        .unwrap_err();
+        assert_eq!(refused.code, "ai_provider_changed");
+        let row = call(
+            &book.conn,
+            &mut desk,
+            "ai.providers.get",
+            r#"{"name": "work"}"#,
+        )
+        .unwrap();
+        assert_eq!(text(&row, "acknowledged_at"), None);
+        // Without an endpoint (the CLI names the row itself) the row is acknowledged as is.
+        call(
+            &book.conn,
+            &mut desk,
+            "ai.providers.acknowledge",
+            r#"{"name": "work"}"#,
+        )
+        .unwrap();
+        let row = call(
+            &book.conn,
+            &mut desk,
+            "ai.providers.get",
+            r#"{"name": "work"}"#,
+        )
+        .unwrap();
+        assert!(text(&row, "acknowledged_at").is_some());
     }
 }

@@ -427,19 +427,29 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
         })
         .fold(hdr("connections:detail.transactionsTable.type"), f32::max)
         + tk.r(1.0);
+    // Amounts and values are measured in their own font, never cut: a character estimate ran
+    // an 8-decimal amount past its cell.
+    let measure =
+        |s: &str, style: rune::TextStyle| rune::text::measure(s, &[], style, None).0 + 1.0;
     let w_amount = visible
         .iter()
-        .map(|r| chars(&btc(r.amount_btc, 8, r.amount_btc != 0.0)) * 7.0)
+        .map(|r| {
+            measure(
+                &btc(r.amount_btc, 8, r.amount_btc != 0.0),
+                tk.tsm(500.0).features("'tnum' 1"),
+            )
+        })
         .fold(hdr("connections:detail.transactionsTable.amount"), f32::max)
         + tk.r(1.0);
     let w_value = visible
         .iter()
         .map(|r| {
-            chars(
+            measure(
                 &r.fiat
                     .map(|x| crate::format::fiat(x.abs(), r.fiat_cur.as_deref().unwrap_or(&cur)))
                     .unwrap_or_else(|| t("common:state.unpriced")),
-            ) * 5.7
+                tk.txs(400.0).features("'tnum' 1"),
+            )
         })
         .fold(hdr("connections:detail.transactionsTable.value"), f32::max)
         + tk.r(1.0);

@@ -51,6 +51,7 @@ const CONFIG_FIELDS: &[&str] = &[
     "insecure",
     "lightning_cli",
     "lightning_dir",
+    "parallel_wallets",
     "password",
     "rpc_file",
     "silent_payments",
@@ -71,6 +72,7 @@ const CLEAR_FIELDS: &[&str] = &[
     "display_name",
     "lightning_cli",
     "lightning_dir",
+    "parallel_wallets",
     "rpc_file",
     "username",
     "password",
@@ -107,6 +109,26 @@ fn boolean(v: &Value) -> Result<Value> {
         )),
     }
 }
+/// Shared bound for backend config validation and the wallet fetch scheduler:
+/// simultaneous wallets per sync and the largest per-host override.
+pub const MAX_PARALLEL_WALLETS: usize = 21;
+fn parallel_wallets(v: &Value) -> Result<Value> {
+    let parsed = match v {
+        Value::Int(n) => usize::try_from(n).ok(),
+        Value::Str(_) => string(v).and_then(|t| t.parse::<usize>().ok()),
+        _ => None,
+    };
+    match parsed {
+        Some(n) if (1..=MAX_PARALLEL_WALLETS).contains(&n) => Ok(Value::Int(n.into())),
+        _ => Err(AppError::new(
+            "validation",
+            format!(
+                "Backend parallel wallets must be a whole number from 1 to {MAX_PARALLEL_WALLETS}"
+            ),
+        )
+        .with_hint("Use 1 for a public server; a server you run yourself can take more.")),
+    }
+}
 fn normalize_config(config: &Value, patch: bool) -> Result<(Value, BTreeSet<String>)> {
     let mut result = dict::<&str>([]);
     let mut cleared = BTreeSet::new();
@@ -133,6 +155,14 @@ fn normalize_config(config: &Value, patch: bool) -> Result<(Value, BTreeSet<Stri
                         boolean(v)?
                     },
                 );
+            } else if key == "parallel_wallets" {
+                if string(v).is_none() {
+                    if patch {
+                        cleared.insert(key);
+                    }
+                    continue;
+                }
+                replace(&mut result, &key, parallel_wallets(v)?);
             } else if let Some(v) = string(v) {
                 replace(&mut result, &key, s(v));
             } else if patch {

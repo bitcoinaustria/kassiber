@@ -117,7 +117,7 @@ configurable.
 | `wallets sync` against the built-in `liquid` default | `ssl://les.bullbitcoin.com:995` (BullBitcoin) | Electrum JSON-RPC over TLS | IP, queried Liquid scripthashes, query timing |
 | `wallets sync` against the built-in `liquid-blockstream` default | `ssl://blockstream.info:995` (Blockstream) | Electrum JSON-RPC over TLS | IP, queried Liquid scripthashes, query timing |
 | `wallets sync` against a user-configured Esplora backend | your configured URL | Esplora over HTTP(S) | same categories as `mempool` above |
-| `wallets sync` against a user-configured Electrum backend | your configured `ssl://` or `tcp://` URL | Electrum JSON-RPC over raw TCP/TLS | IP, queried scripthashes, query timing |
+| `wallets sync` against a user-configured Electrum backend, including one saved from the Settings **Public servers** list ([which servers](backends.md#built-in-defaults); choosing one contacts nothing until a test or save) | your configured `ssl://` or `tcp://` URL | Electrum JSON-RPC over raw TCP/TLS | IP, queried scripthashes, query timing, to whoever runs that server |
 | `wallets sync` against a `bitcoinrpc` backend | your configured URL | HTTP(S) POST with Basic auth | nothing leaves your machine if the node is local |
 | Successful daemon wallet sync explicitly requested by the user (including a consented Assistant sync), or sync under its enabled automatic-sync feature; follow-up starts after sync returns | only that synced wallet's selected backend, including an explicitly chosen default; no fallback to another server | existing Esplora HTTP(S), Core RPC, or Electrum transport, with its proxy policy and no redirects | transaction IDs and spent previous-transaction IDs from that wallet's incomplete graph rows, IP and request timing; at most 50 transactions and 250 uncached prevout fetches per pass; launch, display, status and idle paths do not grant this access |
 | Opening a transaction in the desktop's detail panel whose stored graph lacks spent-output amounts (or inputs and outputs), while **Settings → Privacy → Fill in transaction details from the wallet's backend** is on (the default) and offline mode and `KASSIBER_NO_EGRESS` are off; the owner-approved exception to "display reads send nothing", because the user already syncs that wallet through that backend | only the backend that transaction's own Bitcoin on-chain wallet syncs from (its chosen backend or the book default it uses), and only once that wallet has synced; never the book's default or another backend in its place, never for Liquid, file-import, BTCPay, Lightning, exchange or never-synced wallets | existing Esplora HTTP(S), Core RPC, or Electrum transport through `kassiber-net` with a narrowly scoped grant, its proxy policy and no redirects; 6-second budget, at most 250 uncached prevout fetches | the transaction id and the ids of the transactions it spends, IP and request timing (which tells that server which transaction the user opened); local, stored and cached references answer first, and the sanitized result is cached so reopening sends nothing. One request per transaction opened; the AI's graph tool, MCP and the CLI cannot ask for it. Rows without such a backend keep the explicit **Look up on-chain** |
@@ -146,6 +146,11 @@ An already transmitted request cannot be recalled.
 Saved freshness cancellation is rechecked before each subsequent compatibility
 HTTP request or Electrum batch, including active-book prefetch. Network workers
 wait for that check on the thread owning the book's SQLite connection.
+Each multi-wallet sync limits simultaneous wallet fetches per configured host.
+The public defaults are one Electrum wallet and two Esplora wallets. See
+[parallel wallet syncs](backends.md#parallel-wallet-syncs) for overrides and scope.
+The transport reads the live offline preference before sending a request,
+including on pooled HTTP sockets.
 HTTP retry backoff with an active cancellation check sleeps in at most 100 ms
 slices and rechecks between slices; it keeps the same retry and total-wait caps.
 Native BDK/LWK Electrum observers check before opening connections, between
@@ -405,10 +410,10 @@ with an unknown evidence label and a limitation; it cannot claim an exact zero.
 **Online** in the title-bar connection panel (off means offline), **Settings →
 Privacy → Work offline**, and `kassiber offline on|off|status` set one machine-wide switch,
 in the manner of Sparrow Wallet's offline mode. It is stored in an owner-only
-`config/offline-mode.json` under the state root, so the desktop daemon and
-every CLI process read it before connecting. A file that exists but is
-unreadable, symlinked, or of an unknown schema counts as offline. Reading or
-changing the switch contacts nothing and needs no unlocked book.
+`config/offline-mode.json` under the state root. The desktop daemon and every
+CLI process resolve the same path and read it before connecting. A file that
+exists but is unreadable, symlinked, or of an unknown schema counts as offline.
+Reading or changing the switch contacts nothing and needs no unlocked book.
 
 While it is on, every boundary `KASSIBER_NO_EGRESS` covers refuses with
 `network_egress_disabled`, loopback nodes included. So do the paths that
