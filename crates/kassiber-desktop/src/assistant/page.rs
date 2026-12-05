@@ -108,9 +108,6 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             .px(tk.r(1.25))
             .pt(tk.r(1.5))
             .pb(tk.r(0.75));
-        if let Some(tray) = composer::context_tray(app, tk, false) {
-            dock = dock.child(tray.mb(tk.r(0.5)));
-        }
         dock = dock.child(composer::view(
             app,
             cx,
@@ -384,7 +381,8 @@ pub fn destructive_item(tk: &Tk, key: &str, label: &str) -> El {
             text(label.to_owned())
                 .font(tk.tsm(400.0))
                 .color(tk.destructive)
-                .grow(1.0),
+                .wrap_anywhere()
+                .shrink(),
         )
 }
 

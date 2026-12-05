@@ -165,6 +165,36 @@ fn python_catalog() -> Value {
         }
         *field(command, "arguments") = Value::List(arguments);
     }
+    // `--parallel-wallets` is a Rust-only flag, the last argument of
+    // `backends create` and `backends update`, and a `--clear` choice of the
+    // latter (docs/reference/backends.md#parallel-wallet-syncs).
+    let parallel = kassiber_pytext::loads(&format!(
+        r#"{{"name":"parallel_wallets","flags":["--parallel-wallets"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":{}}}"#,
+        dumps(&Value::Str(kassiber_cli::spec::PARALLEL_WALLETS_HELP.into()), &Options::new()).unwrap()
+    ))
+    .unwrap();
+    for command in commands.iter_mut() {
+        let Some(Value::Str(kind)) = get(command, "kind").cloned() else {
+            continue;
+        };
+        if !["backends.create", "backends.update"].contains(&kind.as_str().unwrap()) {
+            continue;
+        }
+        let Value::List(arguments) = field(command, "arguments") else {
+            panic!("arguments")
+        };
+        for argument in arguments.iter_mut() {
+            if get(argument, "name") != Some(&Value::Str("clear".into())) {
+                continue;
+            }
+            let Value::List(choices) = field(argument, "choices") else {
+                panic!("clear choices")
+            };
+            choices.push(Value::Str("parallel-wallets".into()));
+            choices.sort_by_key(compact);
+        }
+        arguments.push(parallel.clone());
+    }
     // Rust-only leaves without a Python sibling are described by their own
     // reviewed entry (`data/rust_only_describe.jsonl`), placed after the last
     // Python leaf of their command group, where the grammar appends them.

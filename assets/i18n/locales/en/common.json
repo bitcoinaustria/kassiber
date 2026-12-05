@@ -2,6 +2,7 @@
   "actions": {
     "save": "Save",
     "cancel": "Cancel",
+    "ok": "OK",
     "close": "Close",
     "reset": "Reset",
     "retry": "Retry",

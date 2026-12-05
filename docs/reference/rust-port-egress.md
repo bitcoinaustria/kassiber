@@ -271,9 +271,13 @@ separately from endpoint metadata and are redacted from Debug.
 
 ### Client API
 
-Blocking I/O fits the existing gate and the binary's worker-thread model:
-there is no executor, connection pool, idle task, preconnect, retry, cookie jar
-or background discovery. Async callers must dispatch it on a blocking worker.
+Blocking I/O fits the existing gate and the binary's worker-thread model.
+Async callers must dispatch it on a blocking worker. A client can opt into a
+caller-owned HTTP keep-alive pool. Wallet discovery and acquisition can share
+one pool during a single wallet fetch. Reuse rechecks the route and its consent.
+A replay-safe request can retry a stale pooled connection once on a fresh
+socket. Other requests start on a fresh socket. The pool opens no connections
+on its own and has no idle task or cookie jar.
 `Connection` implements guarded `Read`/`Write` for raw TLS protocols and future
 WebSocket codecs. `HttpRequest::allow_upgrade` permits a 101 response;
 `HttpResponse::into_upgrade` preserves buffered bytes and returns a guarded
@@ -541,6 +545,11 @@ IDs. Core/Electrum methods that sign, spend or broadcast are not exposed.
 | Backend certificate fetch / trust (`kassiber_chain::certificates`) | `CertificateConsent::explicit(<backend>)` at the CLI command or one desktop request; the grant names one saved backend | `refusals_before_any_connection`, `fetch_refuses_plaintext_offline_and_missing_consent_before_any_attempt`; end to end `cli_shows_the_fingerprint_then_pins_only_the_confirmed_certificate`, `daemon_fetch_and_trust_and_a_changed_certificate_is_never_repinned_alone`, `offline_mode_refuses_the_fetch_before_any_connection` (reads, status and settings listings make no connection) |
 | Core detection candidates | explicit detect action, local candidates only | same grant test; `detect_candidates_ignore_remote_configuration_and_refs_exclude_secrets`; hybrid detection fixture |
 
+If an Electrum batch exceeds the reply size limit, the client discards the
+connection, rechecks authority, repeats the version handshake on a fresh
+connection to the same backend and retries the reads in two smaller batches.
+A single oversized reply ends the request.
+
 The hybrid offline regression supplies a configured local Core candidate and
 both HTTP and Electrum loopback fakes. All five native probe kinds refuse or
 return an empty discovery result with no fake-server hits. Unrepresentable
@@ -576,11 +585,14 @@ descriptor or reading its saved checkpoint opens no connection. Explicit
 the action includes the backend route/trust/proxy, descriptor, checkpoint and
 database/profile/wallet/environment/source scope. A different action or changed
 current scope refuses before network access. Saving a backend or pending job
-never grants consent. There is no timer, pool or background scan.
+never grants consent. Discovery starts only from an authorized action. HTTP
+requests can reuse a connection within the same wallet fetch and authorized
+route. Each sync also limits simultaneous wallet fetches per host under the
+[backend concurrency policy](backends.md#parallel-wallet-syncs).
 
 | Preparation path | Exact authority | Regression |
 | --- | --- | --- |
-| Esplora/mempool GET `/scripthash/{reversed_sha256}` with at most eight workers | explicit discovery grant, rechecked by the shared client before connect/write | `every_discovery_path_requires_exact_action_consent_and_current_scope_before_traffic` |
+| Esplora/mempool GET `/scripthash/{sha256_digest}` with at most eight workers | explicit discovery grant, rechecked by the shared client before connect/write | `every_discovery_path_requires_exact_action_consent_and_current_scope_before_traffic` |
 | Compatibility Electrum TCP/TLS connect/version and `blockchain.scripthash.subscribe` batches | same grant and request deadline; no ordinary BDK route substitution | same regression; `electrum_status_batches_preserve_cached_non_null_and_requery_null` |
 | Cached/fixed discovery, including loopback | offline/unavailable policy refuses even without a needed probe | `offline_refuses_both_paths_including_cached_and_fixed_scans` |
 | Already transmitted discovery | cancellation prevents later batches; in-flight I/O remains deadline-bounded | `cancelled_discovery_returns_no_partial_result_and_stops_before_the_next_batch`; `revocation_between_http_batches_prevents_further_requests` |

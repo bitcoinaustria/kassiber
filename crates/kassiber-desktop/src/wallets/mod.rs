@@ -238,6 +238,107 @@ pub fn scene_route(app: &mut App, route: &str) {
     prime(app);
 }
 
+/// Stretches every name, endpoint and file name the loaded reads carry (scene helper): the
+/// overflow scenes render the real pages with worst-case values, so a label, backend URL or
+/// file name that would run out of its box shows up in a snapshot. Ids stay as they are, so
+/// routes and lookups still resolve.
+pub fn scene_long_values(app: &mut App) {
+    common::settle(app);
+    for reply in app.reads.values_mut() {
+        lengthen(&mut reply.data);
+    }
+    if let detail::Read::Ready(rows) = &mut app.wallets.detail.wallets {
+        rows.iter_mut().for_each(lengthen);
+    }
+    // Coins renders its location labels from its own copy of the UTXO inventory.
+    if let detail::Read::Ready(inv) = &mut app.wallets.detail.utxos {
+        lengthen(inv);
+    }
+    app.wallets.detail.imports.iter_mut().for_each(lengthen);
+    // The Edit dialog's backend and BTCPay choices: their `name` is the id the wallet points
+    // at, so the shown name (`display_name`) grows instead.
+    for b in &mut app.wallets.detail.backends {
+        if let Some(o) = b.as_object_mut() {
+            let shown = ["display_name", "name"]
+                .iter()
+                .find_map(|k| o.get(*k).and_then(serde_json::Value::as_str))
+                .unwrap_or_default()
+                .to_owned();
+            o.insert(
+                "display_name".into(),
+                format!("{shown} — self-hosted at the notary's office in Vienna").into(),
+            );
+        }
+    }
+    if let Some(live) = app.wallets.node.live.as_mut() {
+        lengthen(live);
+    }
+}
+
+/// Gives the snapshot's wallet labelled `label` (else its first wallet) a 10,000 BTC balance
+/// (scene helper, nothing is written): an amount wider than the room most layouts give it.
+pub fn scene_large_balance(app: &mut App, label: Option<&str>) {
+    use serde_json::Value;
+    common::settle(app);
+    let Some(rows) = app
+        .reads
+        .get_mut("ui.overview.snapshot")
+        .and_then(|r| r.data.get_mut("connections"))
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    if let Some(w) = rows.iter_mut().find(|w| match label {
+        Some(l) => w.get("label").and_then(Value::as_str) == Some(l),
+        None => w.get("role").and_then(Value::as_str) != Some("backend"),
+    }) {
+        w["balance"] = serde_json::json!(10_000.123_456_78);
+    }
+}
+
+fn lengthen(v: &mut serde_json::Value) {
+    use serde_json::Value;
+    match v {
+        Value::Array(a) => a.iter_mut().for_each(lengthen),
+        Value::Object(o) => {
+            // A backend row's sync source is its endpoint. A wallet's names where it syncs from
+            // ("btcpay" picks its badge), so it stays as it is.
+            let backend_row = ["role", "kind"]
+                .iter()
+                .any(|k| o.get(*k).and_then(Value::as_str) == Some("backend"));
+            for (k, x) in o.iter_mut() {
+                match (k.as_str(), &mut *x) {
+                    ("syncSource" | "endpoint", Value::String(_)) if !backend_row => {}
+                    (
+                        "label" | "name" | "walletLabel" | "wallet_label" | "alias" | "peerAlias"
+                        | "inPeerAlias" | "outPeerAlias" | "branch_label" | "address_label",
+                        Value::String(s),
+                    ) if !s.is_empty() => {
+                        *s = format!("{s} — multisig vault kept at the notary's office in Vienna");
+                    }
+                    (
+                        "syncSource" | "endpoint" | "url" | "host" | "backendUrl",
+                        Value::String(s),
+                    ) if !s.is_empty() => {
+                        *s = format!(
+                            "ssl://electrum.a-very-long-self-hosted-hostname.home.example.internal:50002/{s}"
+                        );
+                    }
+                    (
+                        "file" | "fileName" | "file_name" | "filename" | "path" | "sourceFile"
+                        | "source_filename",
+                        Value::String(s),
+                    ) if !s.is_empty() => {
+                        *s = format!("2024-12-31_full-year-statement_export_account-0042_{s}");
+                    }
+                    _ => lengthen(x),
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 /// The id of the snapshot connection labelled `label` (scenes pick by label: ids differ
 /// between book copies).
 pub fn scene_id_by_label(app: &mut App, label: &str) -> Option<String> {
@@ -246,4 +347,42 @@ pub fn scene_id_by_label(app: &mut App, label: &str) -> Option<String> {
         .into_iter()
         .find(|c| c.label == label)
         .map(|c| c.id)
+}
+
+/// The page a long-value wallet scene exists to draw, for the scene check: a render counts
+/// only when the app shows that page afterwards, not Welcome or the page it was on.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScenePage {
+    /// The wallets list (`/connections`). A book without an identity draws Welcome instead.
+    List,
+    /// The page of the wallet with this label ([`detail::scene_wallet`]).
+    Wallet(&'static str),
+}
+
+/// The page scene `scene` must draw, if it is a long-value wallet scene.
+#[cfg(test)]
+pub fn scene_page(scene: &str) -> Option<ScenePage> {
+    if let Some(label) = detail::scene_wallet(scene) {
+        return Some(ScenePage::Wallet(label));
+    }
+    list::scene_is_long(scene).then_some(ScenePage::List)
+}
+
+#[cfg(test)]
+impl ScenePage {
+    /// Whether `app` shows this page; `wallet` is the id the book gives a [`ScenePage::Wallet`]'s
+    /// label.
+    pub fn drawn(self, app: &App, wallet: Option<&str>) -> bool {
+        if app.onboarding.identity.is_none() || crate::onboarding::shows(app) {
+            return false;
+        }
+        let path = app.route.path();
+        match self {
+            ScenePage::List => path == "/connections",
+            ScenePage::Wallet(_) => wallet.is_some_and(|id| {
+                path.strip_prefix("/connections/") == Some(id) && app.wallets.detail.wallet == id
+            }),
+        }
+    }
 }

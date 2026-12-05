@@ -688,10 +688,11 @@ pub fn plot(
 
     // Activity dots.
     let dots: Vec<El> = if c.vis.events {
+        let counts = shown_counts(c, &geo.markers);
         geo.markers
             .iter()
             .enumerate()
-            .map(|(i, m)| dot_el(c, i, m))
+            .map(|(i, m)| dot_el(c, i, m, counts[i]))
             .collect()
     } else {
         vec![]
@@ -972,8 +973,103 @@ fn region_x(c: &Ctx, from: f64) -> f32 {
     }
 }
 
-/// One activity dot: hit area, the dot (or a mixed-flow pie), and a count label when merged.
-fn dot_el(c: &Ctx, i: usize, m: &Pt) -> El {
+/// Which merged dots draw their count above them. Dense ranges put dots closer than their
+/// counts are wide ("1311" for 13 and 11), so the counts thin out left to right: a count closer
+/// than a digit to any drawn one at about the same height is skipped, and every drawn count
+/// stays whole. A skipped dot keeps its count in its name and hover card. Widths are measured
+/// in the count's style with the app's fonts, not estimated: the system UI font's tabular
+/// digits are wider than a fixed share of an em.
+fn shown_counts(c: &Ctx, markers: &[Pt]) -> Vec<bool> {
+    let st = count_style(c.tk);
+    let labels: Vec<Option<CountLabel>> = markers
+        .iter()
+        .map(|m| {
+            let e = m.ev.as_ref().filter(|e| e.count > 1)?;
+            let y = c.y_btc(e.marker_bal);
+            if !y.is_finite() {
+                return None;
+            }
+            let r = dot_radius(c, e);
+            Some(CountLabel {
+                x: c.marker_x(m),
+                half: count_w(&e.count.to_string(), st) / 2.0,
+                // The hover lifts the count with the grown dot: the label claims both places,
+                // so what is thinned does not depend on which dot is hovered.
+                top: count_top(y, r, HOVER_SCALE, st),
+                bottom: count_top(y, r, 1.0, st) + st.line_px(),
+            })
+        })
+        .collect();
+    // A digit apart: closer, two counts read as one number.
+    thin_counts(&labels, count_w("0", st))
+}
+
+/// The drawn width of `s` (a count, or a digit) in the count's style `st`.
+fn count_w(s: &str, st: rune::TextStyle) -> f32 {
+    rune::text::measure(s, &[], st, None).0
+}
+
+/// The style of a merged dot's count.
+fn count_style(tk: &Tk) -> rune::TextStyle {
+    tk.t2xs(600.0).features("'tnum' 1")
+}
+
+/// How much a hovered dot grows (the web's `scale-110`).
+const HOVER_SCALE: f32 = 1.1;
+
+/// The top of a dot's count line box, in plot coordinates, for a dot centred at height `y` of
+/// radius `r` drawn at `scale`: its baseline sits 4 pt above the dot, as the web's SVG text at
+/// `cy - r - 4`. Both the thinning and the painting place counts with it.
+fn count_top(y: f32, r: f32, scale: f32, st: rune::TextStyle) -> f32 {
+    // Baseline offset inside a DM Sans line box: half-leading + ascent (0.992 em).
+    let baseline = (st.line_px() - 1.302 * st.size) / 2.0 + 0.992 * st.size;
+    y - r * scale - 4.0 - baseline
+}
+
+/// A dot's count label: its centre x, half its width, and the span from its highest top (on a
+/// hovered dot) to its lowest bottom.
+#[derive(Clone, Copy, Debug)]
+struct CountLabel {
+    x: f32,
+    half: f32,
+    top: f32,
+    bottom: f32,
+}
+
+/// Draws each label in order unless it comes within `gap` horizontally of a label already
+/// drawn whose vertical span it overlaps. Every drawn label counts, not only the last: labels
+/// at alternating heights would otherwise let the third run into the first.
+fn thin_counts(labels: &[Option<CountLabel>], gap: f32) -> Vec<bool> {
+    let mut drawn: Vec<CountLabel> = Vec::new();
+    labels
+        .iter()
+        .map(|l| {
+            let Some(l) = *l else {
+                return false;
+            };
+            let collides = drawn.iter().any(|d| {
+                (l.x - d.x).abs() < l.half + d.half + gap && l.top < d.bottom && d.top < l.bottom
+            });
+            if !collides {
+                drawn.push(l);
+            }
+            !collides
+        })
+        .collect()
+}
+
+/// A dot's radius: its area grows with its share of the largest dot's volume.
+fn dot_radius(c: &Ctx, e: &super::data::Ev) -> f32 {
+    let (amin, amax) = if c.view == View::Expanded {
+        (80.0, 620.0)
+    } else {
+        (80.0, 480.0)
+    };
+    let area = amin + (amax - amin) * (e.size / c.geo.max_size.max(1e-12)) as f32;
+    (area / std::f32::consts::PI).sqrt().max(3.0)
+}
+
+fn dot_el(c: &Ctx, i: usize, m: &Pt, show_count: bool) -> El {
     let tk = c.tk;
     let e = m.ev.as_ref().unwrap();
     let x = c.marker_x(m);
@@ -981,13 +1077,7 @@ fn dot_el(c: &Ctx, i: usize, m: &Pt) -> El {
     if !y.is_finite() {
         return el().size(0.0, 0.0);
     }
-    let (amin, amax) = if c.view == View::Expanded {
-        (80.0, 620.0)
-    } else {
-        (80.0, 480.0)
-    };
-    let area = amin + (amax - amin) * (e.size / c.geo.max_size.max(1e-12)) as f32;
-    let r = (area / std::f32::consts::PI).sqrt().max(3.0);
+    let r = dot_radius(c, e);
     let merged = e.count > 1;
     let hit = if merged {
         (r + 2.0).max(8.0)
@@ -1000,10 +1090,9 @@ fn dot_el(c: &Ctx, i: usize, m: &Pt) -> El {
     } else {
         0.92
     };
-    let scale = if hovered { 1.1 } else { 1.0 };
+    let scale = if hovered { HOVER_SCALE } else { 1.0 };
     // The hover grows the dot by a transform, as the web's `scale-110` does, so its layout stays
     // put; only that scale eases (`duration-150 ease-out`). The label still sits on the grown dot.
-    let rr = r * scale;
     // The ring is `stroke=\"var(--background)\"`, the page colour, not the card's.
     let bg = tk.background;
     let body: El = if e.mixed {
@@ -1076,16 +1165,14 @@ fn dot_el(c: &Ctx, i: usize, m: &Pt) -> El {
             }
         })
         .child(body);
-    if merged {
+    if merged && show_count {
         // The count's SVG baseline sits at `cy - r - 4`; the web paints a 3 px stroke in the page
         // background under the digits (`paint-order: stroke`). Rune text has no stroke, so one
         // heavier, slightly blurred copy in the background colour stands in for it.
         let label = e.count.to_string();
-        let st = tk.t2xs(600.0).features("'tnum' 1");
-        let line = st.line_px();
-        // Baseline offset inside a DM Sans line box: half-leading + ascent (0.992 em).
-        let baseline = (line - 1.302 * st.size) / 2.0 + 0.992 * st.size;
-        let top = hit - rr - 4.0 - baseline;
+        let st = count_style(tk);
+        // `count_top` is in plot coordinates; this hit area's top sits at `y - hit`.
+        let top = count_top(y, r, scale, st) - (y - hit);
         let halo = text(label.clone())
             .font(rune::TextStyle {
                 weight: 1000.0,
@@ -1113,7 +1200,107 @@ fn dot_el(c: &Ctx, i: usize, m: &Pt) -> El {
 mod tests {
     use rune::{App as RuneApp, AppSpec, Cx, El, Env, Runtime, canvas, el, text};
 
-    use super::{Color, Shape, last_tag, surface};
+    use super::{
+        Color, CountLabel, HOVER_SCALE, Shape, count_style, count_top, count_w, last_tag, surface,
+        thin_counts,
+    };
+
+    #[test]
+    fn counts_check_every_drawn_label_not_only_the_last() {
+        // Three close merged dots at upper, lower and upper heights: the lower count clears the
+        // first, but the third sits on the first and must not draw over it.
+        let at = |x: f32, top: f32| {
+            Some(CountLabel {
+                x,
+                half: 6.0,
+                top,
+                bottom: top + 12.0,
+            })
+        };
+        let labels = [at(0.0, 0.0), at(8.0, 20.0), at(14.0, 0.0)];
+        assert_eq!(thin_counts(&labels, 4.0), [true, true, false]);
+        // Far enough from the first, the third draws.
+        let labels = [at(0.0, 0.0), at(8.0, 20.0), at(17.0, 0.0)];
+        assert_eq!(thin_counts(&labels, 4.0), [true, true, true]);
+        // A dot without a count draws nothing and blocks nothing.
+        assert_eq!(
+            thin_counts(&[at(0.0, 0.0), None, at(30.0, 0.0)], 4.0),
+            [true, false, true]
+        );
+    }
+
+    /// Two counts at the same height, measured with the app's fonts, as `shown_counts` measures
+    /// them: wherever both draw, at least one digit's width separates their ink boxes, which a
+    /// fixed 0.56 em estimate did not ensure for the system UI font's wider digits.
+    #[test]
+    fn drawn_counts_keep_a_measured_digit_apart() {
+        let _fonts = rune::text::with_families(crate::sans_stack(), crate::MONO);
+        let st = count_style(&crate::theme::Tk::new(true, 1.0));
+        let digit = count_w("0", st);
+        assert!(digit > 0.0);
+        let (a, b) = ("13", "11");
+        let (wa, wb) = (count_w(a, st), count_w(b, st));
+        let label = |x: f32, w: f32| {
+            Some(CountLabel {
+                x,
+                half: w / 2.0,
+                top: 0.0,
+                bottom: 12.0,
+            })
+        };
+        let mut both = 0;
+        for step in 0..400 {
+            let d = step as f32 * 0.25;
+            let drawn = thin_counts(&[label(0.0, wa), label(d, wb)], digit);
+            assert!(drawn[0]);
+            let gap = d - wa / 2.0 - wb / 2.0;
+            if drawn[1] {
+                both += 1;
+                assert!(gap >= digit - 1e-3, "{d}: {gap} < {digit}");
+            } else {
+                assert!(gap < digit, "{d}: skipped with {gap} to spare");
+            }
+        }
+        assert!(both > 0, "far apart, both draw");
+    }
+
+    /// Two close counts that clear each other at rest, but would touch once the lower dot is
+    /// hovered and lifts its count: the thinning places them as the painting does, hover
+    /// included, so the second is skipped rather than drawn into the first on hover.
+    #[test]
+    fn counts_clear_each_other_on_hover_too() {
+        let st = rune::TextStyle::new(10.0, 600.0);
+        let line = st.line_px();
+        let r = 20.0;
+        let label = |x: f32, y: f32| {
+            Some(CountLabel {
+                x,
+                half: 6.0,
+                top: count_top(y, r, HOVER_SCALE, st),
+                bottom: count_top(y, r, 1.0, st) + line,
+            })
+        };
+        // At rest the second count's top sits just below the first count's bottom.
+        let y0 = 100.0;
+        let y1 = y0 + line + 0.5;
+        let rest = |y| count_top(y, r, 1.0, st);
+        assert!(rest(y1) >= rest(y0) + line, "they clear at rest");
+        let hovered = count_top(y1, r, HOVER_SCALE, st);
+        assert!(
+            hovered < rest(y0) + line,
+            "hovering the lower dot lifts it into the first"
+        );
+        assert_eq!(
+            thin_counts(&[label(0.0, y0), label(8.0, y1)], 4.0),
+            [true, false]
+        );
+        // Far enough apart that even the hovered count clears, both draw.
+        let y2 = y0 + line + r * (HOVER_SCALE - 1.0) + 0.5;
+        assert_eq!(
+            thin_counts(&[label(0.0, y0), label(8.0, y2)], 4.0),
+            [true, true]
+        );
+    }
 
     /// A plot whose range decides how many unkeyed children (tick labels, dots) come before the
     /// tag, and a full-plot layer after it, as `plot` lays them out; a button switches range.

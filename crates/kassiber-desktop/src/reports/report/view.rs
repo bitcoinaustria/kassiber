@@ -14,6 +14,7 @@ use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::reports::ledger::common::{self as lc, Col, ColW, avail, column_widths, tw};
 use crate::theme::Tk;
+use crate::ui::oneline::{Cut, revealed};
 use crate::ui::table::{EDGE, PX};
 use crate::ui::{ic, sensitive, surface};
 
@@ -379,6 +380,8 @@ fn metrics(
         model::method_short(&r.method),
     ));
     let mut parts = vec![];
+    // The amounts in the line, which the tile never cuts.
+    let mut amounts = vec![];
     if r.income > 0.0 {
         let amount = if hidden {
             "—".into()
@@ -386,6 +389,7 @@ fn metrics(
             money(r.income)
         };
         parts.push(tr("reports:metrics.income", &[("amount", &amount)]));
+        amounts.push(amount);
     }
     let tf = r.tax_free_gain();
     if tf.abs() >= 0.005 {
@@ -395,6 +399,7 @@ fn metrics(
             model::signed_fiat(tf, cur)
         };
         parts.push(tr("reports:metrics.taxFree", &[("amount", &amount)]));
+        amounts.push(amount);
     }
     let includes = if parts.is_empty() {
         t("reports:metrics.realised")
@@ -415,7 +420,7 @@ fn metrics(
         gain.line_with(provisional_label.clone(), Some(amber), false)
             .help(format!("{provisional_help} {includes}."))
     } else {
-        gain.line(includes)
+        gain.line(includes).line_keep_whole(amounts)
     };
     stats.push(gain);
     if let Some((amount, progressive, notes)) = &r.tax {
@@ -427,19 +432,19 @@ fn metrics(
         } else {
             "reports:metrics.taxSub"
         });
+        let rate = model::tax_rate(r.tax_rate.as_deref());
         let mut s = Stat::new(
             "rep-metric-3",
             &I::LANDMARK,
-            {
-                let rate = model::tax_rate(r.tax_rate.as_deref());
-                if rate.is_empty() {
-                    t("assistant:review.tax.indicative")
-                } else {
-                    tr("reports:metrics.indicativeTaxRate", &[("rate", &rate)])
-                }
+            if rate.is_empty() {
+                t("assistant:review.tax.indicative")
+            } else {
+                tr("reports:metrics.indicativeTaxRate", &[("rate", &rate)])
             },
             value,
         )
+        // A narrow tile cuts "Indicative tax", never the rate.
+        .keep_whole(rate)
         .sensitive(amount.is_some());
         s = if provisional {
             s.line_with(provisional_label.clone(), Some(amber), false)
@@ -1145,11 +1150,9 @@ fn coverage_notice(app: &App, tk: &Tk) -> Option<El> {
             line(format!("rep-coverage-row-{id}"))
                 .role("listitem")
                 .child(
-                    text(name.clone())
+                    revealed(name.clone(), Cut::Middle)
                         .font(tk.tsm(500.0))
                         .color(tk.fg)
-                        .single_line()
-                        .truncate()
                         .min_w(0.0)
                         .grow(1.0)
                         .w(0.0)

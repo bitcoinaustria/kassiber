@@ -113,6 +113,45 @@ fn electrum_batches_reorder_ignore_notifications_and_split_at_configured_size() 
     assert_eq!(serde_json::from_str::<Value>(&lines[3]).unwrap()["id"], 4);
 }
 #[test]
+fn electrum_splits_oversized_responses_on_a_fresh_session() {
+    let payload = "a".repeat(RESPONSE_LIMIT / 2);
+    let hello = "{\"id\":1,\"result\":[\"fixture\",\"1.6\"]}\n";
+    let large = format!("{{\"id\":2,\"result\":\"{payload}\"}}\n");
+    let server = FakeElectrum::sessions(vec![
+        vec![
+            (1, hello.into()),
+            (2, format!("{large}{{\"id\":3,\"result\":\"{payload}\"}}\n")),
+        ],
+        vec![
+            (1, hello.into()),
+            (1, large),
+            (1, "{\"id\":3,\"result\":\"second\"}\n".into()),
+        ],
+    ])
+    .unwrap();
+    let config = backend(server.url(), true);
+    let proof = Consent::explicit_trigger(config.request());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut client =
+        ElectrumClient::connect(config, &gate(Offline::Online), Some(proof), deadline).unwrap();
+    let requests = [
+        ("blockchain.transaction.get".into(), json!(["first"])),
+        ("blockchain.transaction.get".into(), json!(["second"])),
+    ];
+    let responses = client.batch_call(&requests, deadline).unwrap();
+    assert_eq!(responses, [json!(payload), json!("second")]);
+    let sent: Vec<Value> = server
+        .requests()
+        .iter()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(sent.len(), 6);
+    assert_eq!(sent[3]["method"], "server.version");
+    assert_eq!(sent[4]["params"], json!(["first"]));
+    assert_eq!(sent[5]["params"], json!(["second"]));
+}
+
+#[test]
 fn electrum_policy_change_stops_existing_session_and_write() {
     use std::sync::{
         atomic::{AtomicBool, Ordering},
@@ -487,6 +526,63 @@ fn probes_use_one_session_and_one_http_or_store_request() {
     assert_eq!(result["ok"], true);
     assert_eq!(result["logs"][4], "Server version: ['fixture', '1.6']");
     assert_eq!(server.requests().len(), 2);
+}
+
+/// With a network, the Electrum test compares the server's genesis block: a server on
+/// another chain fails the test, and a server without `genesis_hash` in its features is
+/// checked through its height-0 header.
+#[test]
+fn electrum_probe_checks_the_servers_chain_when_given_a_network() {
+    use probes::{ProbeConsent, Probes};
+    let service = Probes::new(gate(Offline::Online), "fixture");
+    let kind = "ui.backends.electrum.test";
+    let testnet3 = genesis::hash("bitcoin", "test").unwrap();
+    let mainnet_header = "01000000000000000000000000000000000000000000000000000000000000000000\
+                          00003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a\
+                          29ab5f49ffff001d1dac2b7c";
+    let run = |replies: Vec<String>, network: &str| {
+        let mut script = vec![
+            (
+                1,
+                "{\"id\":1,\"result\":[\"fixture\",\"1.6\"]}\n".to_owned(),
+            ),
+            (1, "{\"id\":2,\"result\":\"\"}\n".to_owned()),
+        ];
+        script.extend(replies.into_iter().map(|r| (1, format!("{r}\n"))));
+        let server = FakeElectrum::script(script).unwrap();
+        let args = json!({"url":server.url(),"chain":"bitcoin","network":network});
+        let grant = ProbeConsent::explicit(kind, &args, "book");
+        let result = service
+            .run(kind, &args, "book", None, Some(&grant))
+            .unwrap();
+        (result, server.requests().len())
+    };
+    let features = json!({"id":3,"result":{"genesis_hash":testnet3}}).to_string();
+    let (result, requests) = run(vec![features.clone()], "test");
+    assert_eq!(result["ok"], true);
+    assert_eq!(
+        result["logs"].as_array().unwrap().last().unwrap(),
+        "Chain check: the server follows Bitcoin testnet3 (test)."
+    );
+    assert_eq!(requests, 3);
+    let (result, _) = run(vec![features], "main");
+    assert_eq!(result["ok"], false);
+    assert_eq!(
+        result["logs"].as_array().unwrap().last().unwrap(),
+        "Wrong network: the server follows Bitcoin testnet3, but this backend is for Bitcoin mainnet (main)."
+    );
+    let (result, requests) = run(
+        vec![
+            json!({"id":3,"result":{}}).to_string(),
+            json!({"id":4,"result":mainnet_header}).to_string(),
+        ],
+        "main",
+    );
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(requests, 4);
+    let (result, requests) = run(vec![], "liquidtestnet");
+    assert_eq!(result["ok"], true);
+    assert_eq!(requests, 2, "no check without a known genesis");
 }
 
 #[test]

@@ -48,6 +48,7 @@
     "stopGenerating": "Stop generating",
     "sendMessage": "Send message",
     "loadingProviderSettings": "Loading this book's AI provider settings…",
+    "providerSettingsFailed": "Couldn't load this book's AI provider settings. Open Settings › Assistant to load them again.",
     "loadingBook": "Loading this book…",
     "queueMessage": "Queue message",
     "attach": "Attach a file",
@@ -133,7 +134,13 @@
       "title_other": "{{count}} attached files expired",
       "body_one": "{{filenames}} was attached too long ago and the assistant could no longer read it, so it left this chat. Attach it again if it is still needed.",
       "body_other": "{{filenames}} were attached too long ago and the assistant could no longer read them, so they left this chat. Attach them again if they are still needed."
-    }
+    },
+    "contextLabel": "Shared with the next question",
+    "contextPage": "This page",
+    "contextPinned": "Asked about",
+    "contextOpen": "Open now",
+    "contextChart": "Chart selection",
+    "contextLeftOut": "Left out · click to share"
   },
   "prompts": {
     "reviewQuarantine": {
@@ -754,8 +761,6 @@
     "focusTransaction": "Transaction · {{date}}",
     "focusQuarantine": "Quarantined transaction · {{date}}",
     "focusGap": "Custody gap · {{date}}",
-    "seesLabel": "The assistant sees:",
-    "contextOpen": "Open · {{label}}",
     "removeContext": "Don't share {{label}}",
     "askAbout": "Ask about this",
     "askAboutTransactionPrompt": "Explain this transaction and whether anything about it needs my attention.",

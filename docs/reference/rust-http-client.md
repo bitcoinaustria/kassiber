@@ -25,7 +25,7 @@ Nothing was added to the workspace.
 
 ## Requirements
 
-| Requirement | Current `kassiber-net` | `ureq` 3.5.1 | `hyper` 1.12.0 (client, http1) |
+| Requirement | `kassiber-net` at the time of evaluation | `ureq` 3.5.1 | `hyper` 1.12.0 (client, http1) |
 | --- | --- | --- | --- |
 | No proxy from the environment | Never reads it; `Proxy` comes only from saved settings | **Fails by default**: `Config::default()` sets `proxy: Proxy::try_from_env()`; must be overridden on every agent | Has no proxy support at all; Kassiber would keep its own |
 | No redirects | `RedirectPolicy::Refuse` by default; AI uses exact-origin with urllib's limits | Default `max_redirects: 10`; settable to 0, but same-origin-only with urllib's POST rules would need our own loop anyway | None; our redirect loop stays |
@@ -36,6 +36,10 @@ Nothing was added to the workspace.
 | Cancellation | Consent revocation and the offline/no-egress switches are rechecked before every connect, DNS lookup, TLS record and write (`Route::check`) | Only through timeouts, unless a custom `Transport` re-implements our checks | Driven by our IO, so our checks survive, but the request future and the connection future need an executor |
 | Egress ledger and consent check on every request | Every DNS, connect, proxy handshake and write records into `Ledger` after `Route::check` | Only with a custom `Connector`/`Resolver` (`Agent::with_parts`), both under `ureq::unversioned`, which the crate exempts from semver | Preserved, because hyper writes through our `Connection` |
 | No socket outside `kassiber-net` | `Route::connect_inner` is the only `TcpStream::connect_timeout` call; the chokepoint scanner enforces it | **Fails**: the crate ships `DefaultConnector` (`TcpStream::connect*`) and public one-liners (`ureq::get`, `Agent::new_with_defaults`) that dial directly with the environment proxy; any crate holding the dependency can call them. It also trips `other_crates_cannot_open_connections_or_depend_on_network_clients` and the explicit `ureq` ban in `crates/net/tests/dependencies.rs` | Opens no sockets |
+
+Wallet sync now supports a request-scoped keep-alive pool. Each reuse checks
+the current route and consent. Mutating Core requests use fresh connections.
+See [the current client contract](rust-port-egress.md#client-api).
 
 ## What a switch would remove
 

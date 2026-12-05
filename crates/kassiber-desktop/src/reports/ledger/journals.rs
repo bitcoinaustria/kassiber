@@ -437,6 +437,21 @@ pub fn scene_filter_first(app: &mut App) {
     }
 }
 
+/// Scene: every recent entry's wallet renamed to a long name (synthetic, never in the book).
+pub fn scene_long_names(app: &mut App) {
+    if let Load::Ready(snap) = &mut app.reports.ledger.journals.snapshot {
+        let lists = std::iter::once(&mut snap.recent).chain(
+            snap.recent_by_type
+                .iter_mut()
+                .flatten()
+                .map(|(_, rows)| rows),
+        );
+        for row in lists.flatten() {
+            row.wallet = crate::overview::long_name(&row.wallet);
+        }
+    }
+}
+
 /// Scene: the loaded status with `quarantines` held rows and the stale flag set (synthetic).
 pub fn scene_status(app: &mut App, quarantines: f64, stale: bool) {
     if let Load::Ready(snap) = &mut app.reports.ledger.journals.snapshot {
@@ -1025,13 +1040,14 @@ fn entries(app: &App, cx: &mut Cx<App>, tk: &Tk, snap: &Snapshot, fallback_w: f3
         if is_transfer_direction(&e.kind) {
             kind_cell = kind_cell.child(tb::cell_text(side(&e.kind), xs, tk.muted_fg));
         }
+        // Wallet names often differ only at the end ("Cold Storage 2024"): keep both ends.
         let wallet_cell = if hidden {
             sens(wallet, sm, tk.fg, true)
                 .single_line()
-                .truncate()
+                .truncate_middle()
                 .min_w(0.0)
         } else {
-            tb::cell_text(wallet, sm, tk.fg)
+            tb::cell_text(wallet, sm, tk.fg).truncate_middle()
         };
         let cells = vec![
             td(0, date_cell),
