@@ -817,44 +817,60 @@ version come from the same book state. The result has:
 - the row's balance effect:
   - `wallet_msat`: its signed wallet movement, from the shared
     `boundary_amounts` arithmetic;
-  - `posted_msat`: what the book actually posted to its wallet. A custody hold
-    posts nothing, while a price or tax hold can keep the quantity;
+  - `posted_msat`: what the book actually posted to the row's own wallet
+    and asset. A custody hold posts nothing, while a price or tax hold can
+    keep the quantity. Another wallet's posting anchored on the same row (a
+    channel close's synthetic leg) is not counted;
   - `left_out_msat`: the part of the movement the wallet's book balance
     lacks.
 - `principal_msat` from the same arithmetic. An outbound amount that includes
-  its fee has that fee deducted.
+  its fee has that fee deducted. An included fee larger than the amount is an
+  invalid leg: the amounts are null and `amounts_invalid` is true.
 - every effective transfer pair the row is a leg of, from the current pair
   reviews selected through effective component membership.
 - the authored components with a leg on the row (drafts and the effective
-  revision), with their legs and their authored allocations as stored. The
+  revision), with their legs, their authored `allocations` as stored, and
+  whether each is `effective` (named by the book's effective membership; a
+  conflicting authored-active revision is not). The
   compiler may infer further edges, so what stays unclaimed is the issues'
   unresolved quantity, not a sum the explanation computes.
 - the custody issues that name the row. `unresolved.total_msat` sums the
   issues in `custody_suspense` or `conflicting`; a legacy `custody_candidate`
   issue is listed but not counted. `compile_failure` names the component, the
   compiler rule (the issue reason), the message and the compiler's details.
-- the root the row waits on, and the rows waiting on it. Only this row and
+- every held row it waits on (`roots`: the earliest root and every other
+  held row its detail names), and the rows waiting on it. Only this row and
   its dependents are explained; the book's other held rows are not.
 - `next_steps`: existing workflows, each with its tool, the arguments already
   known and the fields still required:
   - stale journals put `ui_journals_process` first;
-  - a waiting row points at its root only;
+  - a waiting row points at each held row it waits on, and nothing else;
   - a compile failure leads with revising the component, with
     `activate: true` (a revision otherwise stays a draft) and `spec`
     required;
   - a new component needs only `components`;
   - a request for input needs no explanation (an explanation is optional);
-  - each missing or unconfirmed wallet gets its own sync, naming that
-    wallet;
+  - each missing or unconfirmed wallet gets one sync, naming that wallet;
+  - a custody-gap decision names `classification` as required for
+    `classify_residual`;
   - a kind override is offered only for inbound rows;
   - the list otherwise ends with `ui_review_cases`, to confirm the case's
     supported operations.
-- `journals.input_version` and `journals.freshness`. The assistant's copy of
-  a stale explanation also carries the quarantine reads' `projection` marker.
+- `journals.input_version` and `journals.freshness`.
+
+The assistant's copy follows the quarantine reads:
+- a stale explanation carries their `projection` marker;
+- for a book whose journals were never processed, it gets their
+  `unavailable` marker, the row's id and only the step that processes the
+  journals.
+
+A restricted provider gets custody-gap issues without their details, since
+those link a source and its returns. Over MCP, `next_steps` name MCP tools
+and list only those the agent's grant and access offer.
 
 Every list is bounded and gives its full count and an `_omitted` count:
-dependents, pairs, components, legs, allocations, unresolved slices and
-issues.
+dependents, pairs, components, legs, allocations, unresolved slices, issues
+and next steps.
 
 It writes nothing and contacts nothing. Another book's rows and issues are
 never read.

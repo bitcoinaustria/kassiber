@@ -378,6 +378,39 @@ pub fn balance_trace_for_ai(payload: Value) -> Value {
     payload
 }
 
+/// `ui.journals.quarantine_explain` for the assistant. Custody-gap issues
+/// link a source and its returns across wallet history, so a restricted
+/// provider (whose custody-gap reads are refused) gets their type, state and
+/// amount without their details.
+pub fn quarantine_explain_for_ai(payload: Value, full_access: bool) -> Value {
+    if full_access {
+        return payload;
+    }
+    let mut custody = match get(&payload, "custody") {
+        Some(custody @ Value::Dict(_)) => custody.clone(),
+        _ => return payload,
+    };
+    if let Some(Value::List(issues)) = get(&custody, "issues").cloned() {
+        let issues = issues
+            .into_iter()
+            .map(|issue| {
+                let gap = matches!(get(&issue, "issue_type"), Some(Value::Str(kind)) if kind.as_str().is_some_and(|kind| kind.contains("custody_gap")));
+                if !gap {
+                    return issue;
+                }
+                let mut issue = issue;
+                set(&mut issue, "details", Value::Null);
+                set(&mut issue, "details_withheld", Value::Bool(true));
+                issue
+            })
+            .collect();
+        set(&mut custody, "issues", Value::List(issues));
+    }
+    let mut payload = payload;
+    set(&mut payload, "custody", custody);
+    payload
+}
+
 /// `core_ownership.redact_result_for_ai(item)`: the ownership verdict, without
 /// scripts, derivation paths or address indexes.
 pub fn identify_result_for_ai(item: &Value) -> Value {
@@ -943,6 +976,10 @@ pub fn read_for_ai(
         "ui.wallets.checkpoints.list" => Ok(checkpoints_for_ai(book.read(kind, arguments, "gui")?)),
         // The trace's checkpoints are projected like the list's.
         "ui.wallets.balance_trace" => Ok(balance_trace_for_ai(book.read(kind, arguments, "gui")?)),
+        "ui.journals.quarantine_explain" => Ok(quarantine_explain_for_ai(
+            book.read(kind, arguments, "gui")?,
+            crate::executor::full_access(state),
+        )),
         "ui.transactions.history" => {
             refuse_unknown(arguments, &HISTORY_FIELDS, "ui.transactions.history")?;
             if !has_text(arguments, "transaction") {
@@ -1448,14 +1485,30 @@ pub fn stale_journal_figures_for_ai(kind: &str, payload: Value) -> Value {
                 return payload;
             }
             let as_of = field(&freshness, "last_processed_at");
-            let projection = if kassiber_envelope::truthy(&as_of) {
-                journal_stale(as_of)
-            } else {
-                Value::Dict(journal_unavailable("journals_never_processed", Value::Null))
+            if kassiber_envelope::truthy(&as_of) {
+                let mut payload = payload;
+                set(&mut payload, "projection", journal_stale(as_of));
+                return payload;
+            }
+            // Never processed: no figures, only the row and the step that
+            // processes the journals.
+            let process = match field(&payload, "next_steps") {
+                Value::List(steps) => Value::List(
+                    steps
+                        .into_iter()
+                        .filter(|step| get(step, "tool") == Some(&s("ui_journals_process")))
+                        .collect(),
+                ),
+                _ => Value::List(vec![]),
             };
-            let mut payload = payload;
-            set(&mut payload, "projection", projection);
-            payload
+            marked(
+                journal_unavailable("journals_never_processed", Value::Null),
+                vec![
+                    ("transaction", field(&payload, "transaction")),
+                    ("journals", field(&payload, "journals")),
+                    ("next_steps", process),
+                ],
+            )
         }
         "ui.journals.quarantine.groups" => {
             if !flag(&payload, "needs_processing") {

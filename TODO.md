@@ -2017,6 +2017,26 @@ See [tax countries](docs/reference/tax-countries.md) and
   bundled skill references (`journal-processing.md`, `troubleshooting.md`)
   once a reviewed session re-record can follow. Recorded sessions read those
   references verbatim, so new text needs owner sign-off.
+- [ ] Deferred (edge case): a plan preview whose target is past the
+  100-row effects cut produces no failure record; detecting it needs the
+  full after-state from the planner.
+- [ ] Deferred (edge case): MCP refusals the stdio server or the protocol
+  answer before the daemon (a known tool above the grant, an unknown name)
+  are not recorded and carry no trace; the refusal text names the cause.
+- [ ] Deferred (off-topic): the daemon ring's ordinary request records
+  (`request started`/`finished`) carry the caller's request id unfloored;
+  failure records already pass it through the secret floor.
+
+- [ ] Deferred (edge case): `ui_journals_quarantine_explain` selects the
+  active profile after the turn's book check, like the other journal reads;
+  a broker switching books in between could explain the other book's row.
+  Passing the frozen scope into journal reads would cover all of them.
+- [ ] Deferred (edge case): the explanation bounds its top-level lists but
+  not nested compiler details or missing-wallet evidence; no realistic book
+  has produced an oversized one.
+- [ ] Deferred (performance, unmeasured): explaining a root still computes
+  pair guidance for every paired dependent, including those past the
+  25-row display limit.
 
 ## Quarantine follow-ups
 

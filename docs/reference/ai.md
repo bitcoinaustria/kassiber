@@ -2291,12 +2291,19 @@ record has:
   - for the allowlisted id-level codes (see `ERROR_DETAIL_CODES` above);
   - for plan previews.
 
-  Otherwise the record says `details_withheld`. The log ring keeps the
-  id-level details for support.
+  The size bound applies too: details the result cut to `details_truncated`
+  stay withheld. Otherwise the record says `details_withheld`. The log ring
+  keeps the id-level details for support.
 
-It takes an optional `limit` (1–50, default 10), `tool` and `trace_id`. The
-`tool` filter accepts the dotted name, the wire name and MCP's name
-(`journals_quarantine`). Over MCP, a failed call's error carries the same
+A record of a tool only full-access providers are offered (custody lineage
+and gap tools, the on-device chain-analysis tools) shows a restricted reader
+only its trace and tool, with `code: "[withheld]"` and `access_withheld`.
+This also holds when a saved chat is resumed with another provider.
+
+It takes an optional `limit` (1–50, default 10), `tool` and `trace_id`. A
+given filter filters even when it is empty (an empty one matches nothing).
+The `tool` filter accepts the dotted name, the wire name and MCP's name
+(`journals_quarantine`); MCP names its tools with the same function. Over MCP, a failed call's error carries the same
 `details.trace_id`.
 
 The executor answers the call itself, from RAM; the call never reaches a book
@@ -2335,7 +2342,7 @@ quarantined transaction what `journals quarantine explain` answers (see
   and allocations;
 - the unresolved msat and any component compile failure with its compiler
   rule;
-- the root the row waits on and the rows waiting on it;
+- every held row it waits on and the rows waiting on it;
 - `next_steps`, each naming an existing tool, the known arguments and the
   required fields;
 - `journals.input_version`, to use as `expected_input_version` in a later
@@ -2351,7 +2358,11 @@ failure, and its hint points here. Before retrying such a plan, read
 what still blocks it.
 
 MCP lists the tool at every grant, classified like `ui.journals.quarantine`.
-Its results pass the usual result redaction. It reads the stored journals
+Its results pass the usual result redaction. Over MCP, `next_steps` use MCP
+tool names and list only the tools the agent's grant offers. A restricted
+provider gets custody-gap issues without their details. For a book whose
+journals were never processed, the assistant gets the `unavailable` marker
+and only the processing step. It reads the stored journals
 without refreshing them. Stale journals are reported in `journals.freshness`,
 in the quarantine reads' `projection` marker and as a first
 `ui_journals_process` step. The `core` tool profile also allows the tool

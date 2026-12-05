@@ -6412,7 +6412,7 @@ pub(crate) static PARSERS: [Parser; 424] = [
     },
     Parser {
         prog: "kassiber journals quarantine explain",
-        description: Some("Explain why one transaction is quarantined: its reason and evidence, its msat effect left out of the wallet's book balance, its transfer pair and custody components, unresolved msat and any component compile failure, the rows waiting on it, and the review steps that would resolve it. Read-only."),
+        description: Some("Explain why one transaction is quarantined: its reason and evidence, its msat movement and what the book posted for it to its wallet, its transfer pairs and custody components, unresolved msat and any component compile failure, the rows it waits on and the rows waiting on it, and the review steps that would resolve it. Read-only."),
         actions: &[
         Action { kind: ActionKind::Help, option_strings: &["-h", "--help"], dest: Some("help"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::Suppress, value_type: ValueType::Str, required: false, help: Help::Text("show this help message and exit"), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--workspace"], dest: Some("workspace"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },

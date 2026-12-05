@@ -202,9 +202,12 @@ not recorded.
 
 A `ui.review.plan` preview that answers but would not resolve what it
 targets is recorded too. Its operations leave a transaction they name
-quarantined, or quarantine a row that was not quarantined before. A plan's
-effects list at most 100 held rows. When either list is cut, new rows are
-not named, and the record says `sample_truncated`.
+quarantined, or quarantine a row that was not quarantined before. A
+component leg names its row as `transaction`. A target that only the plan
+would hold counts as a new row, not as still held. A plan's effects list at
+most 100 held rows. When the before-list is cut, new rows are not named;
+when either list is cut, the record says `sample_truncated`, and a target
+listed past the cut is not seen.
 
 A record holds:
 
@@ -222,9 +225,12 @@ A record holds:
   - `*_msat` and `*_count` numbers, such as a custody compiler rule's
     amounts.
 
-  Each string must be identifier-shaped. Echoed argument values (a rejected
-  tag, unknown keys, a transaction reference), wallet labels of ambiguous
-  matches and another book's ids are dropped. What remains passes the
+  An activation refusal's per-issue `issues[].code` (the custody compiler
+  rule) stays. Each string must be identifier-shaped, and a string the
+  caller itself sent is dropped, even when identifier-shaped. Echoed argument
+  values (a rejected tag or transaction id, a missing component id, unknown
+  keys, a transaction reference), wallet labels of ambiguous matches and
+  another book's ids are dropped. What remains passes the
   assistant's result redaction and the secret floor, and is capped at 4,000
   characters of compact JSON (`details_truncated` beyond that);
 - a `trace_id`.
@@ -251,6 +257,8 @@ desktop daemon mirrors its own data root's records into its log ring as
 `kassiber.ai.failure` records. They appear on the Logs page and in the support
 bundle like any other ring record. Their fields are all text: the book is a
 `book#…` pseudonym, and export tiers pseudonymize the amounts in `details`.
+Their timestamp is when the failure was recorded, not when the request loop
+copied it. The turn's request id on them passes the secret floor.
 Nothing is written to disk. As with every other record, an export stays an
 explicit user action.
 

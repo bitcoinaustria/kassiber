@@ -1182,7 +1182,8 @@ memory. Kassiber sends no app attribution headers, such as OpenRouter's
   agent, this chat's (or this MCP server's) recorded failures for the open
   book. A record holds the tool, its argument key names (never values), the
   error code and hint, and id-level details only where the failed result had
-  them. The records are in RAM, per process, and other books' and chats'
+  them. A restricted provider sees a full-access-only tool's record without
+  its code, hint or details. The records are in RAM, per process, and other books' and chats'
   records are never sent
   ([AI tool failures](logging.md#ai-tool-failures)).
 - **AI read tools use redacted daemon surfaces.** They must not expose secrets,

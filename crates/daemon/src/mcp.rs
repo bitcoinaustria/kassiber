@@ -102,7 +102,6 @@ pub fn run_tool(
             ]);
             let trace = kassiber_ai::failures::record(
                 entry,
-                &PyStr::from(call_id()),
                 request.arguments,
                 &data_root,
                 &state,
@@ -429,6 +428,38 @@ fn run(
         ("book", book),
         ("kind", field("kind")),
         ("schema_version", field("schema_version")),
-        ("data", field("data")),
+        ("data", mcp_next_steps(field("data"), request)),
     ]))
+}
+
+/// A result's `next_steps` as this agent can follow them: each tool under
+/// its MCP name, and only the tools its grant and access list (a desktop
+/// handoff such as `review_request_input` is not one).
+fn mcp_next_steps(data: Value, request: &ToolRequest<'_>) -> Value {
+    let explains = kassiber_mcp::tools::entry_for(request.name)
+        .is_some_and(|tool| tool.entry.name == "ui.journals.quarantine_explain");
+    let Some(Value::List(steps)) = get(&data, "next_steps").cloned().filter(|_| explains) else {
+        return data;
+    };
+    let available: Vec<_> =
+        kassiber_mcp::tools::available_tools(request.grant, request.agent_access).collect();
+    let steps: Vec<Value> = steps
+        .into_iter()
+        .filter_map(|step| {
+            let name = match get(&step, "tool") {
+                Some(Value::Str(name)) => kassiber_envelope::py_str(&Value::Str(name.clone())),
+                _ => return None,
+            };
+            let entry = kassiber_ai::get_tool(&name)?;
+            let tool = available
+                .iter()
+                .find(|tool| std::ptr::eq(tool.entry, entry))?;
+            let mut step = step;
+            kassiber_envelope::set(&mut step, "tool", s(tool.name.as_str()));
+            Some(step)
+        })
+        .collect();
+    let mut data = data;
+    kassiber_envelope::set(&mut data, "next_steps", Value::List(steps));
+    data
 }
