@@ -2497,6 +2497,14 @@ See [tax countries](docs/reference/tax-countries.md) and
 - [ ] Desktop "import again" for Bisq (owner decision pending): the saved
   re-import keeps only the file path, so re-importing a Bisq source refuses
   for lack of the Funds > Transactions export and the time zone.
+- [x] coinos v3 history CSV (`wallets import-coinosv3`, wallet kind
+  `coinosv3`; [coinos v3](docs/reference/coinosv3.md)): Spending (Ark) rows
+  book, Savings rows are left to a descriptor wallet of the zpub, coins spent
+  elsewhere are held for review. Open: a real export to confirm the
+  docs-only row types; an exact board/offboard/exit rule against the Savings
+  wallet's observed transaction (today both legs are held for review; the
+  export omits the board service fee); a receive later relabelled or hidden as a Lightning receive's coin
+  between two exports ([spec](docs/exchanges/coinosv3.md#7-open-questions--follow-ups)).
 - [ ] Coinbase API keys: Coinbase expired the legacy HMAC keys the sync
   signs with in February 2025 and accepts only CDP keys, which sign a
   short-lived JWT per request (ES256 or Ed25519), so `wallets sync-coinbase`
