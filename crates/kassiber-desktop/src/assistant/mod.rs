@@ -1967,7 +1967,7 @@ pub const SCENES: &[crate::app::Scene] = &[
                 .cloned()
         }) {
             a.assistant.checks.confirm = Some((
-                crate::i18n::tr(
+                crate::settings::controls::Ask::tr(
                     "assistant:modelPicker.remoteConfirm",
                     &[("provider", &p.label())],
                 ),
@@ -1986,7 +1986,7 @@ pub const SCENES: &[crate::app::Scene] = &[
                 .cloned()
         }) {
             a.assistant.checks.confirm = Some((
-                crate::i18n::tr(
+                crate::settings::controls::Ask::tr(
                     "assistant:modelPicker.remoteConfirm",
                     &[("provider", &p.label())],
                 ),

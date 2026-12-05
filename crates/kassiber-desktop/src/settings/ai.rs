@@ -503,7 +503,7 @@ fn check_at(app: &mut App, at: Vec<(String, String)>) {
             .map(|p| name_of(p))
             .collect::<Vec<_>>()
             .join(", ");
-        let msg = tc(
+        let msg = super::controls::Ask::tc(
             "settings:ai.checkConfirm",
             unack.len(),
             &[("names", &names_str)],
@@ -1193,7 +1193,7 @@ fn card(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Value) -> El {
             let n = find(a, &pn).map(|p| name_of(&p)).unwrap_or_default();
             super::dialogs::confirm(
                 a,
-                tr("settings:ai.deleteConfirm", &[("name", &n)]),
+                super::controls::Ask::tr("settings:ai.deleteConfirm", &[("name", &n)]),
                 super::dialogs::Confirmed::DeleteProvider(pn.clone()),
             );
         }),
@@ -1418,7 +1418,7 @@ fn not_set_up(app: &App, tk: &Tk, rows: &[Value]) -> El {
                 let n = find(a, &pn).map(|p| name_of(&p)).unwrap_or_default();
                 super::dialogs::confirm(
                     a,
-                    tr("settings:ai.deleteConfirm", &[("name", &n)]),
+                    super::controls::Ask::tr("settings:ai.deleteConfirm", &[("name", &n)]),
                     super::dialogs::Confirmed::DeleteProvider(pn.clone()),
                 );
             })

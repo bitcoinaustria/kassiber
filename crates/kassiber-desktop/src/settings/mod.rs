@@ -1346,7 +1346,7 @@ pub const SCENES: &[crate::app::Scene] = &[
             backend::open_edit(a, &b);
             dialogs::confirm(
                 a,
-                crate::i18n::tr("settings:deleteBackend.confirm", &[("name", &b.name)]),
+                controls::Ask::tr("settings:deleteBackend.confirm", &[("name", &b.name)]),
                 dialogs::Confirmed::DeleteBackend(b.id.clone()),
             );
         }
@@ -1567,7 +1567,22 @@ pub const SCENES: &[crate::app::Scene] = &[
         crate::i18n::set_lang(a.prefs.lang);
         dialogs::confirm(
             a,
-            crate::i18n::tc("settings:ai.checkConfirm", 1, &[("names", name)]),
+            controls::Ask::tc("settings:ai.checkConfirm", 1, &[("names", name)]),
+            dialogs::Confirmed::CheckProviders(vec![]),
+        );
+    }),
+    // SYNTHETIC: **Check**'s question for a provider whose name asks a question of its own:
+    // the name stays whole in the title.
+    ("settings-ai-check-question-name", |a| {
+        open_scene(a, AI);
+        crate::i18n::set_lang(a.prefs.lang);
+        dialogs::confirm(
+            a,
+            controls::Ask::tc(
+                "settings:ai.checkConfirm",
+                1,
+                &[("names", "Which model? Local")],
+            ),
             dialogs::Confirmed::CheckProviders(vec![]),
         );
     }),
@@ -1581,7 +1596,7 @@ pub const SCENES: &[crate::app::Scene] = &[
         crate::i18n::set_lang(a.prefs.lang);
         dialogs::confirm(
             a,
-            crate::i18n::tc(
+            controls::Ask::tc(
                 "settings:ai.checkConfirm",
                 names.len(),
                 &[("names", &names.join(", "))],

@@ -628,7 +628,7 @@ pub fn view(app: &App, tk: &Tk, _layer: &mut Vec<El>) -> El {
                 .on_press(|a: &mut App| {
                     super::dialogs::confirm(
                         a,
-                        t("settings:resetWelcome.confirm"),
+                        super::controls::Ask::t("settings:resetWelcome.confirm"),
                         super::dialogs::Confirmed::ResetWelcome,
                     )
                 }),

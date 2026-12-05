@@ -227,7 +227,8 @@ content changes size grows downward rather than jumping. Yes/no confirmations
 are the exception (`confirm_dialog` in `src/settings/controls.rs`, shared by
 Settings and the assistant): they are centred in the window, show the
 message's question as the title with the explanation below, and have no close
-mark; Cancel, Escape and the backdrop close them. A message too long for the
+mark. The question is found in the translation before names are put in
+(`Ask`), so a name with a question mark of its own stays whole in the title; Cancel, Escape and the backdrop close them. A message too long for the
 window (**Check all** names every provider) scrolls above the buttons, which
 stay in reach. The assistant's confirmations focus OK; Settings' confirmations,
 which include deleting a backend or a provider and forgetting remembered

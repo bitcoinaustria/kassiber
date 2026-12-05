@@ -813,6 +813,74 @@ pub fn dialog(
     layer.push(crate::shell::centered(surface, win_w, width, top));
 }
 
+/// A confirmation's words: the question it leads with (its title) and the rest. Built from the
+/// translation before the names are put in, so a name with a question mark of its own (a URL's
+/// query, a provider called `Which model? Local`) stays whole inside the title instead of
+/// ending the question.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ask {
+    pub title: Option<String>,
+    pub body: String,
+}
+
+impl Ask {
+    pub fn t(key: &str) -> Ask {
+        Ask::tr(key, &[])
+    }
+
+    pub fn tr(key: &str, vars: &[(&str, &str)]) -> Ask {
+        Ask::fill(vars, |v| crate::i18n::tr(key, v))
+    }
+
+    pub fn tc(key: &str, count: usize, vars: &[(&str, &str)]) -> Ask {
+        Ask::fill(vars, |v| crate::i18n::tc(key, count, v))
+    }
+
+    /// Translates with a stand-in for each value (a `count` stays itself: it picks the plural
+    /// form), splits that at its question, then puts the values in.
+    fn fill(vars: &[(&str, &str)], translate: impl Fn(&[(&str, &str)]) -> String) -> Ask {
+        const OPEN: char = '\u{E000}';
+        const CLOSE: char = '\u{E001}';
+        let stand: Vec<String> = (0..vars.len())
+            .map(|i| format!("{OPEN}{i}{CLOSE}"))
+            .collect();
+        let marked: Vec<(&str, &str)> = vars
+            .iter()
+            .zip(&stand)
+            .map(|((k, v), s)| (*k, if *k == "count" { *v } else { s.as_str() }))
+            .collect();
+        let put = |s: &str| {
+            let mut out = String::with_capacity(s.len());
+            let mut rest = s;
+            while let Some(i) = rest.find(OPEN) {
+                out.push_str(&rest[..i]);
+                let after = &rest[i + OPEN.len_utf8()..];
+                let value = after.find(CLOSE).and_then(|j| {
+                    let v = vars.get(after[..j].parse::<usize>().ok()?)?.1;
+                    Some((v, j))
+                });
+                match value {
+                    Some((v, j)) => {
+                        out.push_str(v);
+                        rest = &after[j + CLOSE.len_utf8()..];
+                    }
+                    None => {
+                        out.push(OPEN);
+                        rest = after;
+                    }
+                }
+            }
+            out.push_str(rest);
+            out
+        };
+        let (title, body) = split_question(&translate(&marked));
+        Ask {
+            title: title.as_deref().map(put),
+            body: put(&body),
+        }
+    }
+}
+
 /// A yes/no confirmation (`window.confirm`, `AlertDialog`): centred in the window over the
 /// faint backdrop, the message's question as its title and the rest below it, then Cancel and
 /// OK. No close mark: Cancel, Escape and the backdrop close it. Shared by Settings and the
@@ -824,12 +892,12 @@ pub fn confirm_dialog(
     tk: &Tk,
     layer: &mut Vec<El>,
     key: &str,
-    msg: &str,
+    msg: &Ask,
     cancel: El,
     ok: El,
     close: fn(&mut App),
 ) {
-    let (title, body) = split_question(msg);
+    let Ask { title, body } = msg.clone();
     let width = tk.r(28.0);
     let win_h = if app.shell.window_h > 0.0 {
         app.shell.window_h
@@ -895,9 +963,10 @@ pub fn confirm_dialog(
     ));
 }
 
-/// A confirmation's question and the rest: "Check Codex now? It starts …" →
-/// (`Check Codex now?`, `It starts …`). Every confirmation leads with its question, however
-/// long the names in it make it (the title wraps); one without a question is all body.
+/// A confirmation's question and the rest: "Check {{names}} now? It starts …" →
+/// (`Check {{names}} now?`, `It starts …`). Every confirmation leads with its question, however
+/// long the names put in it make it (the title wraps); one without a question is all body.
+/// Applied to the translation before the names are put in ([`Ask`]).
 fn split_question(msg: &str) -> (Option<String>, String) {
     let msg = msg.trim();
     let end = msg
@@ -926,8 +995,42 @@ pub fn note(tk: &Tk, glyph: &'static Icon, s: impl Into<String>, color: Color) -
 
 #[cfg(test)]
 mod confirm_tests {
-    use super::split_question;
+    use super::{Ask, split_question};
     use crate::app::App;
+
+    /// A provider whose display name asks a question of its own stays whole in the title, in
+    /// both languages: the question is found in the translation, not in the name.
+    #[test]
+    fn a_name_with_a_question_mark_stays_in_the_title() {
+        let name = "Which model? Local";
+        for (lang, title, body_starts) in [
+            (
+                crate::i18n::Lang::En,
+                format!("Check {name} now?"),
+                "Kassiber starts its CLI",
+            ),
+            (
+                crate::i18n::Lang::De,
+                format!("{name} jetzt prüfen?"),
+                "Kassiber startet dessen CLI",
+            ),
+        ] {
+            crate::i18n::set_lang(lang);
+            let ask = Ask::tc("settings:ai.checkConfirm", 1, &[("names", name)]);
+            assert_eq!(ask.title.as_deref(), Some(title.as_str()), "{lang:?}");
+            assert!(ask.body.starts_with(body_starts), "{lang:?}: {}", ask.body);
+        }
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let ask = Ask::tr("assistant:modelPicker.remoteConfirm", &[("provider", name)]);
+        assert_eq!(ask.title, Some(format!("Use {name} for chat?")));
+        // A value that looks like a stand-in is put in as it is.
+        let odd = "x\u{E000}0\u{E001}y";
+        let ask = Ask::tr(
+            "assistant:modelPicker.remoteDiscoveryConfirm",
+            &[("provider", odd)],
+        );
+        assert_eq!(ask.title, Some(format!("Check models from {odd}?")));
+    }
 
     /// **Check all**'s question for many providers in a short window: the names scroll and both
     /// buttons stay inside the window.
@@ -955,7 +1058,10 @@ mod confirm_tests {
             .join(", ");
         crate::settings::dialogs::confirm(
             &mut rt.state,
-            format!("Check {names} now? Prompts are not sent."),
+            super::Ask {
+                title: Some(format!("Check {names} now?")),
+                body: "Prompts are not sent.".into(),
+            },
             crate::settings::dialogs::Confirmed::CheckProviders(vec![]),
         );
         for _ in 0..3 {

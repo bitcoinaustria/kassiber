@@ -48,10 +48,10 @@ pub struct Dialogs {
     pub touch_open: bool,
     pub touch_pass: TextEdit,
     pub touch_error: Option<String>,
-    pub confirm: Option<(String, Confirmed)>,
+    pub confirm: Option<(super::controls::Ask, Confirmed)>,
 }
 
-pub fn confirm(app: &mut App, message: String, action: Confirmed) {
+pub fn confirm(app: &mut App, message: super::controls::Ask, action: Confirmed) {
     app.settings.dialog.confirm = Some((message, action));
 }
 
@@ -664,7 +664,7 @@ pub fn touch_page(app: &App, tk: &Tk) -> Parts {
 }
 
 /// `window.confirm` as an in-app dialog: the question, Cancel and OK.
-fn confirm_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>, msg: &str) {
+fn confirm_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>, msg: &super::controls::Ask) {
     super::controls::confirm_dialog(
         app,
         tk,

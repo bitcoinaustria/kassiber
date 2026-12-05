@@ -21,7 +21,8 @@ use serde_json::{Value, json};
 use super::model::{Provider, RowId};
 use super::picker::data::{ModelRow, Snapshot};
 use crate::app::{App, Reply, Ticket};
-use crate::i18n::{t, tc, tr};
+use crate::i18n::t;
+use crate::settings::controls::Ask;
 use crate::theme::Tk;
 
 /// What an accepted confirmation goes on to do.
@@ -38,7 +39,7 @@ pub enum After {
 #[derive(Default)]
 pub struct State {
     /// The open confirmation: its message and what OK does.
-    pub confirm: Option<(String, After)>,
+    pub confirm: Option<(Ask, After)>,
     /// Acknowledgements in flight: request id → what follows.
     pub acks: Vec<(String, After)>,
     /// Model checks in flight (provider names) and their errors, each with the endpoint it
@@ -107,7 +108,7 @@ pub fn pick(app: &mut App, provider: &str, model: &str) {
         super::picker::commit_pick(app, &p, model);
         return;
     }
-    let msg = tr(
+    let msg = Ask::tr(
         "assistant:modelPicker.remoteConfirm",
         &[("provider", &p.label())],
     );
@@ -124,7 +125,7 @@ pub fn check_models(app: &mut App, provider: &str) {
     }
     let Some(p) = find(app, provider) else { return };
     if p.kind != "local" && p.acknowledged_at.is_none() {
-        let msg = tr(
+        let msg = Ask::tr(
             "assistant:modelPicker.remoteDiscoveryConfirm",
             &[("provider", &p.label())],
         );
@@ -222,7 +223,7 @@ fn check_runtime(app: &mut App, p: &Provider) {
         return;
     }
     if p.kind != "local" && p.acknowledged_at.is_none() {
-        let msg = tc("settings:ai.checkConfirm", 1, &[("names", &p.label())]);
+        let msg = Ask::tc("settings:ai.checkConfirm", 1, &[("names", &p.label())]);
         app.assistant.checks.confirm =
             Some((msg, After::SetUp(p.name.clone(), p.base_url.clone())));
         return;
