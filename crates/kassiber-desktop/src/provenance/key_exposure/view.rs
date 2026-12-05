@@ -762,8 +762,9 @@ fn fact(tk: &Tk, label: String, value: El) -> El {
         .child(value)
 }
 
-/// An address as text: blurred and named "Hidden address" while amounts and addresses are
-/// hidden (Settings → Privacy), else with the whole address on hover when `full` is given.
+/// An address (or another chain identifier: outpoint, script, key) as text: a blurred mask
+/// named "Hidden address" while amounts and addresses are hidden (Settings → Privacy), else
+/// with the whole value on hover when `full` is given.
 fn address_text(
     shown: String,
     style: rune::TextStyle,
@@ -876,14 +877,14 @@ fn details(app: &App, tk: &Tk, a: &Value, i: usize) -> El {
             .center_y()
             .role("row")
             .child(
-                text(middle(outpoint, 16, 6))
-                    .font(small.mono())
-                    .color(if was_spent { tk.muted_fg } else { tk.fg })
-                    .single_line()
-                    .truncate()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .help(outpoint.to_owned()),
+                address_text(
+                    middle(outpoint, 16, 6),
+                    small.mono(),
+                    if was_spent { tk.muted_fg } else { tk.fg },
+                    hide,
+                    Some(outpoint.to_owned()),
+                )
+                .grow(1.0),
             )
             .child(
                 text(
@@ -931,7 +932,17 @@ fn details(app: &App, tk: &Tk, a: &Value, i: usize) -> El {
             body = body.child(fact(
                 tk,
                 t("keyExposure:row.script"),
-                mono_wrap(tk, s(a, "script_pubkey").unwrap_or("")),
+                if hide {
+                    address_text(
+                        s(a, "script_pubkey").unwrap_or("").to_owned(),
+                        tk.tsm(400.0).mono(),
+                        tk.fg,
+                        true,
+                        None,
+                    )
+                } else {
+                    mono_wrap(tk, s(a, "script_pubkey").unwrap_or(""))
+                },
             ));
         }
     }
@@ -983,7 +994,11 @@ fn public_key(app: &App, tk: &Tk, a: &Value, i: usize) -> El {
             .w_full()
             .gap(tk.r(0.5))
             .center_y()
-            .child(mono_wrap(tk, key))
+            .child(if app.prefs.hide_sensitive() {
+                address_text(key.to_owned(), tk.tsm(400.0).mono(), tk.fg, true, None)
+            } else {
+                mono_wrap(tk, key)
+            })
             .child(copy_button(
                 app,
                 tk,
