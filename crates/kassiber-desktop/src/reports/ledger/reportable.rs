@@ -564,37 +564,24 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             );
         if let Some(m) = ms.iter().find(|m| Some(m.3) == ui.metric.as_deref()) {
             let label = m.4.to_owned();
+            let name = tr(
+                "journals:review.filters.clearMetricAria",
+                &[("label", &label)],
+            );
             strip = strip.child(
-                row()
-                    .key("lg-rep-clear-metric")
-                    .h(tk.r(1.75))
-                    .px(tk.r(0.5))
-                    .gap(tk.r(0.375))
-                    .center_y()
-                    .radius(tk.r(0.375))
-                    .border(1.0, tk.border)
-                    .border_layout()
-                    .fill(tk.background)
-                    .hover(tk.muted)
-                    .role("button")
-                    .label(tr(
-                        "journals:review.filters.clearMetricAria",
-                        &[("label", &label)],
-                    ))
-                    .focusable(true)
-                    .on_press(|a: &mut App| {
+                crate::ui::filter_chip(tk, "lg-rep-clear-metric", &label, name).on_press(
+                    |a: &mut App| {
                         a.reports.ledger.journals.table.metric = None;
                         a.reports.ledger.journals.table.page = 0;
-                    })
-                    .child(text(label).font(tk.txs(400.0)).color(tk.fg))
-                    .child(ic(&I::X, tk.r(0.75), tk.fg)),
+                    },
+                ),
             );
         }
         strip = strip.child(
             w::button(
                 tk,
                 "lg-rep-clear",
-                Variant::Ghost,
+                Variant::Link,
                 w::Size::Xs,
                 None,
                 &t("journals:review.filters.clearAll"),
@@ -779,7 +766,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             Variant::Outline,
             tk.r(1.75),
             glyph,
-            tk.r(1.0),
+            tk.r(0.875),
             label,
         )
         .disabled(!enabled)

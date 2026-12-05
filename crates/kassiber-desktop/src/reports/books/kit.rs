@@ -17,6 +17,19 @@ pub fn close_popup(a: &mut App) {
     a.reports.books.popup = None;
 }
 
+/// A dialog's close ×: the shared ghost icon button at 1.75 rem.
+fn close_button(tk: &Tk, key: &str) -> El {
+    crate::ui::button::icon_button(
+        tk,
+        format!("{key}-close"),
+        crate::ui::button::Variant::Ghost,
+        tk.r(1.75),
+        &I::X,
+        tk.r(0.875),
+        t("common:actions.close"),
+    )
+}
+
 /// `DialogContent className="sm:max-w-md"`: a faint `kb-glass-backdrop`, then the
 /// `kb-glass-dialog` surface (`background` at 80 % over a 12 px blur, 1 rem radius, hairline,
 /// deep shadow), `p-(--kb-card-padding)` and `gap-4`, centred at `top: inset + max(1rem, 8vh)`,
@@ -58,18 +71,10 @@ pub fn dialog(
             .on_press(close)
             .a11y_hidden(),
     );
-    let close_btn = row()
-        .key(format!("{key}-close"))
-        .size(tk.r(1.75), tk.r(1.75))
-        .center()
-        .radius(tk.r(0.375))
-        .hover(tk.accent)
-        .role("button")
-        .label(t("common:actions.close"))
-        .focusable(true)
-        .on_press(close)
-        .child(ic(&I::X, tk.r(1.0), tk.muted_fg))
-        .pin(None, Some(tk.r(0.75)), Some(tk.r(0.75)), None);
+    let close_btn =
+        close_button(tk, key)
+            .on_press(close)
+            .pin(None, Some(tk.r(0.75)), Some(tk.r(0.75)), None);
     let width = (win_w - tk.r(2.0)).min(tk.r(28.0));
     let surface = crate::shell::glass_dialog(
         tk,
@@ -129,18 +134,10 @@ pub fn dialog_scroll(
             .on_press(close)
             .a11y_hidden(),
     );
-    let close_btn = row()
-        .key(format!("{key}-close"))
-        .size(tk.r(1.75), tk.r(1.75))
-        .center()
-        .radius(tk.r(0.375))
-        .hover(tk.accent)
-        .role("button")
-        .label(t("common:actions.close"))
-        .focusable(true)
-        .on_press(close)
-        .child(ic(&I::X, tk.r(1.0), tk.muted_fg))
-        .pin(None, Some(tk.r(0.75)), Some(tk.r(0.75)), None);
+    let close_btn =
+        close_button(tk, key)
+            .on_press(close)
+            .pin(None, Some(tk.r(0.75)), Some(tk.r(0.75)), None);
     let width = (win_w - tk.r(2.0)).min(width);
     let max_h = (win_h - top - tk.r(1.0)).max(tk.r(12.0));
     let body = col()

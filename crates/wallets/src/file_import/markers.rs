@@ -186,6 +186,7 @@ fn book_network(
         .map_err(database_error)?;
     Ok(match environment.as_deref() {
         Some("test") => bitcoin::Network::Testnet,
+        Some("testnet4") => bitcoin::Network::Testnet4,
         Some("signet") => bitcoin::Network::Signet,
         Some("regtest") => bitcoin::Network::Regtest,
         _ => bitcoin::Network::Bitcoin,

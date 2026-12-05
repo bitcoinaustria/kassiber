@@ -4,7 +4,7 @@
 use rune::{Color, Cx, El, col, el, row, text};
 use serde_json::Value;
 
-use super::kit::{self, Var};
+use super::kit;
 use super::model::{self, s};
 use super::state::{self, Review};
 use super::{Popup, cards, dialogs, toggle};
@@ -12,6 +12,7 @@ use crate::app::App;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::button::{self as btn, Size, Variant};
 use crate::ui::popup::TriggerExt;
 use crate::ui::{ic, sensitive, surface};
 
@@ -176,10 +177,11 @@ fn transfers(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Optio
     let chosen = state::chosen(trs).len();
     if chosen > 0 {
         let enabled = trs.saving == 0 && !bulk_busy;
-        let mut b = kit::btn(
+        let mut b = btn::button(
             tk,
             "rv-dismiss-selected",
-            Var::Outline,
+            Variant::Outline,
+            Size::Sm,
             None,
             &tc("review:inbox.transfers.dismissSelected", chosen, &[]),
             enabled,
@@ -193,10 +195,11 @@ fn transfers(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Optio
     // step waits for the fresh list.
     if !exact.is_empty() {
         let enabled = !refreshing && trs.saving == 0 && !bulk_busy;
-        let mut b = kit::btn(
+        let mut b = btn::button(
             tk,
             "rv-pair-exact",
-            Var::Default,
+            Variant::Default,
+            Size::Sm,
             None,
             &tc("review:inbox.transfers.pairExact", exact.len(), &[]),
             enabled,
@@ -207,26 +210,18 @@ fn transfers(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Optio
         right = right.child(b);
     }
     // "Link manually" on Transfers, on a new link.
-    let manual = t("review:inbox.transfers.linkManually");
     right = right.child(
-        row()
-            .key("rv-link-manually")
-            .h(tk.r(2.0))
-            .px(tk.r(0.75))
-            .gap(tk.r(0.375))
-            .center_y()
-            .radius(tk.r(0.375))
-            .hover(if tk.dark {
-                tk.accent.alpha(0.5)
-            } else {
-                tk.accent
-            })
-            .role("link")
-            .label(manual.clone())
-            .focusable(true)
-            .on_press(|a: &mut App| a.navigate("/transfers?link=new"))
-            .child(ic(&I::LINK_2, tk.r(0.875), tk.fg))
-            .child(text(manual).font(tk.tsm(500.0)).color(tk.fg)),
+        btn::button(
+            tk,
+            "rv-link-manually",
+            Variant::Outline,
+            Size::Sm,
+            Some(&I::LINK_2),
+            &t("review:inbox.transfers.linkManually"),
+            true,
+        )
+        .role("link")
+        .on_press(|a: &mut App| a.navigate("/transfers?link=new")),
     );
     let mut sec = col()
         .key("rv-transfers")
@@ -271,8 +266,16 @@ fn transfers(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Optio
                 hidden,
             ))
             .child(
-                kit::link(tk, "rv-undo", &t("review:inbox.transfers.undo"), true)
-                    .on_press(state::run_undo),
+                btn::button(
+                    tk,
+                    "rv-undo",
+                    Variant::Link,
+                    Size::Xs,
+                    None,
+                    &t("review:inbox.transfers.undo"),
+                    true,
+                )
+                .on_press(state::run_undo),
             );
     }
     // `empty:hidden`: an empty live region takes no room (nor the gap above it).
@@ -318,9 +321,17 @@ fn transfers(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Optio
             tc("review:inbox.transfers.showMore", cands.len() - SHOWN, &[])
         };
         sec = sec.child(
-            kit::btn(tk, "rv-moves-more", Var::Ghost, None, &label, true)
-                .expanded(trs.expanded)
-                .on_press(|a: &mut App| a.review.rv.tr.expanded = !a.review.rv.tr.expanded),
+            btn::button(
+                tk,
+                "rv-moves-more",
+                Variant::Ghost,
+                Size::Sm,
+                None,
+                &label,
+                true,
+            )
+            .expanded(trs.expanded)
+            .on_press(|a: &mut App| a.review.rv.tr.expanded = !a.review.rv.tr.expanded),
         );
     }
     Some(sec)
@@ -729,11 +740,11 @@ fn candidate_row(
     // picker on Transfers, where the alternatives are the choice.
     let first = if review {
         let href = format!("/transfers?link={}", s(c, "out_id"));
-        crate::ui::button::button(
+        btn::button(
             tk,
             primary_key(c),
-            Var::Outline,
-            crate::ui::button::Size::Xs,
+            Variant::Outline,
+            Size::Xs,
             None,
             &t("review:inbox.transfers.review"),
             true,
@@ -746,11 +757,11 @@ fn candidate_row(
         .on_press(move |a: &mut App| a.navigate(&href))
     } else {
         let c1 = c.clone();
-        crate::ui::button::button(
+        btn::button(
             tk,
             primary_key(c),
-            Var::Default,
-            crate::ui::button::Size::Xs,
+            Variant::Outline,
+            Size::Xs,
             Some(&I::CHECK),
             &t("review:inbox.transfers.pair"),
             true,
@@ -761,10 +772,10 @@ fn candidate_row(
     let anchor = format!("rv-more-{key}");
     let open = app.review.popup == Some(Popup::MoveMenu(key.clone()));
     let k2 = key.clone();
-    let more = crate::txdetail::widgets::icon_button(
+    let more = btn::icon_button(
         tk,
         anchor.clone(),
-        Var::Ghost,
+        Variant::Ghost,
         tk.r(1.75),
         &I::ELLIPSIS,
         tk.r(0.875),

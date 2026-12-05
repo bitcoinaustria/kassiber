@@ -244,8 +244,8 @@ fn mount_level(
                         "menuitem"
                     })
                     .label(it.label.clone())
-                    .radius(4.0)
-                    .gap(8.0)
+                    .radius(tk.r(0.25))
+                    .gap(tk.r(0.5))
                     .center_y();
                 if let Some(on) = it.checked {
                     e = e.checked(on);
@@ -259,9 +259,12 @@ fn mount_level(
                     (None, None) => {}
                 }
                 e = if it.description.is_some() {
-                    e.min_h(28.0).py(6.0).pl(12.0).pr(6.0)
+                    e.min_h(tk.r(1.75))
+                        .py(tk.r(0.375))
+                        .pl(tk.r(0.75))
+                        .pr(tk.r(0.375))
                 } else {
-                    e.h(28.0).pl(12.0).pr(6.0)
+                    e.h(tk.r(1.75)).pl(tk.r(0.75)).pr(tk.r(0.375))
                 };
                 e = if sub_open {
                     e.fill(c.hover)

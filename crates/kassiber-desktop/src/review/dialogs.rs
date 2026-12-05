@@ -6,12 +6,13 @@
 use rune::{El, col, row, text};
 use serde_json::{Value, json};
 
-use super::kit::{self, Var};
+use super::kit;
 use super::model::{self, Snap, s};
 use super::state::{self, Phase, PropKind};
 use crate::app::{App, Reply, ToastTone};
 use crate::i18n::{t, tc, tr};
 use crate::theme::{MASK, Tk};
+use crate::ui::button::{self as btn, Size, Variant};
 
 const LISTED: usize = 5;
 
@@ -717,10 +718,11 @@ fn fix_view(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     let applying = matches!(f.phase, Phase::Applying(..));
     let closing = matches!(f.phase, Phase::Changed(_) | Phase::Nothing);
     let mut footer = kit::dialog_footer(tk).child(
-        kit::btn_md(
+        btn::button(
             tk,
             "rv-fix-cancel",
-            Var::Outline,
+            Variant::Outline,
+            Size::Sm,
             None,
             &if closing {
                 t("journals:quarantine.fix.close")
@@ -737,10 +739,11 @@ fn fix_view(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     );
     if retry {
         footer = footer.child(
-            kit::btn_md(
+            btn::button(
                 tk,
                 "rv-fix-retry",
-                Var::Default,
+                Variant::Default,
+                Size::Sm,
                 None,
                 &t("journals:quarantine.fix.retry"),
                 true,
@@ -764,7 +767,16 @@ fn fix_view(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                 &[],
             )
         };
-        let mut b = busy_md(tk, "rv-fix-confirm", applying, &label, ready);
+        let mut b = btn::button_busy(
+            tk,
+            "rv-fix-confirm",
+            Variant::Default,
+            Size::Sm,
+            applying,
+            None,
+            &label,
+            ready && !applying,
+        );
         if ready {
             b = b.on_press(fix_confirm);
         }
@@ -772,17 +784,6 @@ fn fix_view(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     }
     c = c.child(footer);
     kit::dialog(app, tk, layer, "rv-fix-dialog", 42.0, c, fix_close);
-}
-
-/// A default-size button with the spinner while busy.
-fn busy_md(tk: &Tk, key: &str, busy: bool, label: &str, enabled: bool) -> El {
-    if busy {
-        kit::btn_busy(tk, key, Var::Default, true, None, label, false)
-            .h(tk.r(2.25))
-            .px(tk.r(0.75))
-    } else {
-        kit::btn_md(tk, key, Var::Default, None, label, enabled)
-    }
 }
 
 fn prop_view(app: &App, tk: &Tk, layer: &mut Vec<El>) {
@@ -876,10 +877,11 @@ fn prop_view(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     c = c.child(text(foot).font(tk.txs(400.0)).color(tk.muted_fg).wrap());
     let applying = matches!(p.phase, Phase::Applying(..));
     let mut footer = kit::dialog_footer(tk).child(
-        kit::btn_md(
+        btn::button(
             tk,
             "rv-prop-cancel",
-            Var::Outline,
+            Variant::Outline,
+            Size::Sm,
             None,
             &t("journals:quarantine.pair.cancel"),
             !applying,
@@ -891,10 +893,11 @@ fn prop_view(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         Phase::Uncertain(..) | Phase::Stale | Phase::Failed(_)
     ) {
         footer = footer.child(
-            kit::btn_md(
+            btn::button(
                 tk,
                 "rv-prop-retry",
-                Var::Default,
+                Variant::Default,
+                Size::Sm,
                 None,
                 &t("journals:quarantine.fix.retry"),
                 true,
@@ -903,12 +906,15 @@ fn prop_view(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         );
     } else {
         let ready = matches!(p.phase, Phase::Ready(..));
-        let mut b = busy_md(
+        let mut b = btn::button_busy(
             tk,
             "rv-prop-confirm",
+            Variant::Default,
+            Size::Sm,
             applying,
+            None,
             if applying { &applying_label } else { &confirm },
-            ready,
+            ready && !applying,
         );
         if ready {
             b = b.on_press(prop_confirm);
@@ -963,22 +969,22 @@ fn bulk_view(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     }
     let enabled = !b.busy && b.preview.is_some();
     let mut confirm = if b.applying {
-        kit::btn_busy(
+        btn::button_busy(
             tk,
             "rv-bulk-confirm",
-            Var::Default,
+            Variant::Default,
+            Size::Sm,
             true,
             None,
             &tc("review:inbox.transfers.bulk.confirm", count, &[]),
             false,
         )
-        .h(tk.r(2.25))
-        .px(tk.r(0.75))
     } else {
-        kit::btn_md(
+        btn::button(
             tk,
             "rv-bulk-confirm",
-            Var::Default,
+            Variant::Default,
+            Size::Sm,
             None,
             &tc("review:inbox.transfers.bulk.confirm", count, &[]),
             enabled,
@@ -990,10 +996,11 @@ fn bulk_view(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     c = c.child(
         kit::dialog_footer(tk)
             .child(
-                kit::btn_md(
+                btn::button(
                     tk,
                     "rv-bulk-cancel",
-                    Var::Outline,
+                    Variant::Outline,
+                    Size::Sm,
                     None,
                     &t("review:inbox.transfers.bulk.cancel"),
                     !b.busy,

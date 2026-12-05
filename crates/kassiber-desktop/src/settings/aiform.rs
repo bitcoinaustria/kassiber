@@ -12,12 +12,13 @@
 use rune::{El, TextEdit, col, text};
 use serde_json::{Value, json};
 
-use super::controls::{Btn, PressIf, btn_lg};
+use super::controls::PressIf;
 use super::model::{auto_remote_reason, http_origin, is_native_locator};
 use super::send;
 use crate::app::{App, Reply};
 use crate::i18n::{t, tr};
 use crate::theme::Tk;
+use crate::ui::button::{Size, Variant, button};
 
 pub struct Preset {
     pub id: &'static str,
@@ -1100,15 +1101,17 @@ pub fn page(app: &App, tk: &Tk, layer: &mut Vec<El>) -> super::subpage::Parts {
     let can_submit = form_way && !busy && (!needs_ack || f.remote_ack);
     let actions = vec![
         super::subpage::cancel_button(tk, "set-aif-cancel", !busy),
-        btn_lg(
+        button(
             tk,
             "set-aif-add",
+            Variant::Default,
+            Size::Sm,
+            None,
             &t(if editing(f) {
                 "common:actions.save"
             } else {
                 "settings:aiProvider.addProviderButton"
             }),
-            Btn::Primary,
             can_submit,
         )
         .press_if(can_submit, |a| submit(a, Slot::Settings)),

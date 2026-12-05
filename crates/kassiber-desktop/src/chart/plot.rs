@@ -788,28 +788,34 @@ pub fn plot(
     if geo.zoomed {
         // Shown only while zoomed: the way back, next to the range it undoes.
         let label = strings::reset_zoom();
-        let w = label.chars().count() as f32 * tk.t2xs(500.0).size * 0.58 + 18.0;
+        let reset = crate::ui::button::button(
+            tk,
+            format!("zoom-reset-{}", view as usize),
+            crate::ui::button::Variant::Outline,
+            crate::ui::button::Size::Xs,
+            None,
+            &label,
+            true,
+        )
+        .help(format!("{label} (0)"))
+        .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+            s.chart.reset_zoom(view);
+            tx.instant();
+        });
+        // Bottom right: the lines and dots gather at the top, the zero line is quiet. The soft
+        // button sits on a popover-coloured plate so the lines do not show through it.
+        let h = tk.r(1.75);
         root = root.child(
             row()
-                .key(format!("zoom-reset-{}", view as usize))
-                // Bottom right: the lines and dots gather at the top, the zero line is quiet.
-                .absolute(f.right - w - 6.0, f.bottom - 26.0)
-                .size(w, 20.0)
-                .center()
-                .radius(10.0)
+                .pin(
+                    None,
+                    None,
+                    Some(f.w - f.right + 6.0),
+                    Some(f.h - f.bottom + 6.0),
+                )
+                .radius(h / 2.0)
                 .fill(tk.popover)
-                .hover(tk.muted)
-                .border(1.0, tk.border)
-                .role("button")
-                .label(label.clone())
-                .help(format!("{label} (0)"))
-                .focusable(true)
-                .cursor(rune::Cursor::Pointer)
-                .on_press_tx(move |s: &mut App, tx: &mut Tx| {
-                    s.chart.reset_zoom(view);
-                    tx.instant();
-                })
-                .child(text(label).font(tk.t2xs(500.0)).color(tk.fg)),
+                .child(reset),
         );
     }
     if ui.measure_armed && gesture.is_none() {

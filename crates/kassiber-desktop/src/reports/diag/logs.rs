@@ -19,8 +19,7 @@ use crate::app::{App, Reply, ToastTone};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant, button, button_surface};
-use crate::ui::ic;
+use crate::txdetail::widgets::{Size, Variant, button, icon_button};
 
 const RENDER_STEP: usize = 1000;
 const MAX_RENDERED: usize = 8000;
@@ -537,7 +536,8 @@ fn copy_last(app: &mut App, tx: &mut Tx) {
 
 // ---- View ----------------------------------------------------------------------------------
 
-/// A `size-8` icon button: outline, or `secondary` with `border-primary` and a dot when active.
+/// A `size-8` menu icon button: ghost, or in the secondary fill with a dot while a filter or a
+/// view setting is on.
 fn menu_button(
     tk: &Tk,
     key: &'static str,
@@ -548,32 +548,23 @@ fn menu_button(
     popup: Popup,
 ) -> El {
     let side = tk.r(2.0);
-    let mut b = if active {
-        row()
-            .key(key)
-            .size(side, side)
-            .center()
-            .radius(tk.r(0.375))
-            .fill(tk.muted)
-            .border(1.0, tk.primary)
-            .hover(tk.muted.alpha(0.8))
-    } else {
-        button_surface(
-            tk,
-            row().key(key).size(side, side).center(),
-            Variant::Outline,
-            side,
-        )
-    };
-    b = b
-        .role("button")
-        .label(label.clone())
-        .help(label)
-        .focusable(true)
-        .child(ic(glyph, tk.r(1.0), tk.fg));
-    b = crate::ui::popup::trigger(b, crate::ui::popup::Kind::Menu, open, move |a: &mut App| {
-        widgets::toggle(a, popup)
-    });
+    let b = icon_button(
+        tk,
+        key,
+        if active {
+            Variant::Outline
+        } else {
+            Variant::Ghost
+        },
+        side,
+        glyph,
+        tk.r(1.0),
+        label,
+    );
+    let mut b =
+        crate::ui::popup::trigger(b, crate::ui::popup::Kind::Menu, open, move |a: &mut App| {
+            widgets::toggle(a, popup)
+        });
     if active {
         b = b.child(
             row()
@@ -582,37 +573,6 @@ fn menu_button(
         );
     }
     b
-}
-
-/// `ActiveFilterChip`: `h-7 rounded-sm border border-primary/40 bg-primary/10 px-2 font-mono
-/// text-xs text-primary`, an × after.
-fn chip(
-    tk: &Tk,
-    key: &'static str,
-    aria: String,
-    label: String,
-    on: impl Fn(&mut App) + 'static,
-) -> El {
-    row()
-        .key(key)
-        .h(tk.r(1.75))
-        .px(tk.r(0.5))
-        .gap(tk.r(0.25))
-        .center_y()
-        .radius(tk.r(0.375))
-        .hover(tk.accent)
-        .role("button")
-        .label(aria)
-        .focusable(true)
-        .on_press(on)
-        .child(
-            text(label)
-                .font(tk.txs(400.0).mono())
-                .color(tk.fg)
-                .truncate()
-                .shrink(),
-        )
-        .child(ic(&I::X, tk.r(0.75), tk.muted_fg))
 }
 
 /// The card header's controls: the search (substring or regex) and one menu for the filters and
@@ -663,25 +623,29 @@ fn chips(app: &App, tk: &Tk) -> El {
         .flex_wrap();
     if has_filters(s) {
         if let Some(l) = s.level {
-            left = left.child(chip(
-                tk,
-                "logs-chip-level",
-                tr("review:logsControls.clearLevelAria", &[("level", l)]),
-                tr(
-                    "review:logsControls.levelChip",
-                    &[("level", &l.to_uppercase())],
-                ),
-                |a| a.reports.diag.logs.level = None,
-            ));
+            left = left.child(
+                crate::ui::filter_chip(
+                    tk,
+                    "logs-chip-level",
+                    &tr(
+                        "review:logsControls.levelChip",
+                        &[("level", &l.to_uppercase())],
+                    ),
+                    tr("review:logsControls.clearLevelAria", &[("level", l)]),
+                )
+                .on_press(|a: &mut App| a.reports.diag.logs.level = None),
+            );
         }
         if let Some(m) = &s.module {
-            left = left.child(chip(
-                tk,
-                "logs-chip-module",
-                tr("review:logsControls.clearModuleAria", &[("module", m)]),
-                tr("review:logsControls.moduleChip", &[("module", m)]),
-                |a| a.reports.diag.logs.module = None,
-            ));
+            left = left.child(
+                crate::ui::filter_chip(
+                    tk,
+                    "logs-chip-module",
+                    &tr("review:logsControls.moduleChip", &[("module", m)]),
+                    tr("review:logsControls.clearModuleAria", &[("module", m)]),
+                )
+                .on_press(|a: &mut App| a.reports.diag.logs.module = None),
+            );
         }
         if !q.is_empty() {
             let shown = format!(
@@ -692,16 +656,18 @@ fn chips(app: &App, tk: &Tk) -> El {
                     String::new()
                 }
             );
-            left = left.child(chip(
-                tk,
-                "logs-chip-search",
-                t("review:logsControls.clearSearchAria"),
-                tr("review:logsControls.searchChip", &[("query", &shown)]),
-                |a| {
+            left = left.child(
+                crate::ui::filter_chip(
+                    tk,
+                    "logs-chip-search",
+                    &tr("review:logsControls.searchChip", &[("query", &shown)]),
+                    t("review:logsControls.clearSearchAria"),
+                )
+                .on_press(|a: &mut App| {
                     a.reports.diag.logs.query = TextEdit::new("");
                     a.reports.diag.logs.regex = false;
-                },
-            ));
+                }),
+            );
         }
     }
     left
@@ -968,6 +934,8 @@ fn support_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         .take(PREVIEW_LINES)
         .collect::<Vec<_>>()
         .join("\n");
+    // A choice card (docs/buttons.md "stay special"): a title over a wrapping description, which
+    // no button holds.
     let mode_button = |key: &'static str, mode: Mode, title: String, desc: String| {
         let active = s.support_mode == mode;
         row()
@@ -1030,9 +998,9 @@ fn support_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         900.0
     };
     // `max-h-[88vh] grid-rows-[auto_minmax(0,1fr)_auto]`: the body scrolls inside what the
-    // header (`py-4`, title + description) and footer (`py-4`, `h-9` buttons) leave.
+    // header (`py-4`, title + description) and footer (`py-4`, `Sm` buttons) leave.
     let chrome =
-        2.0 * tk.r(1.0) + tk.r(1.125) + tk.r(0.5) + tk.r(1.25) + 2.0 * tk.r(1.0) + tk.r(2.25) + 4.0;
+        2.0 * tk.r(1.0) + tk.r(1.125) + tk.r(0.5) + tk.r(1.25) + 2.0 * tk.r(1.0) + tk.r(2.0) + 4.0;
     let body = col()
         .w_full()
         .max_h(win_h * 0.88 - chrome)
@@ -1131,7 +1099,7 @@ fn support_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         tk,
         "logs-bundle-save",
         Variant::Default,
-        Size::Default,
+        Size::Sm,
         None,
         &t("review:logs.support.saveBundle"),
         can,
@@ -1187,7 +1155,7 @@ fn support_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                         tk,
                         "logs-bundle-cancel",
                         Variant::Outline,
-                        Size::Default,
+                        Size::Sm,
                         None,
                         &t("common:actions.cancel"),
                         true,
@@ -1197,17 +1165,18 @@ fn support_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                 .child(save),
         )
         .child(
-            row()
-                .key("logs-support-close")
-                .absolute(dw - tk.r(1.0) - tk.r(1.0), tk.r(1.0))
-                .size(tk.r(1.0), tk.r(1.0))
-                .center()
-                .opacity(0.7)
-                .role("button")
-                .label(t("common:actions.close"))
-                .focusable(true)
-                .on_press(close)
-                .child(ic(&I::X, tk.r(1.0), tk.fg)),
+            // The shared close ×, centred where the header's `top-4 right-4` glyph was.
+            icon_button(
+                tk,
+                "logs-support-close",
+                Variant::Ghost,
+                tk.r(1.75),
+                &I::X,
+                tk.r(0.875),
+                t("common:actions.close"),
+            )
+            .absolute(dw - tk.r(2.375), tk.r(0.625))
+            .on_press(close),
         );
     layer.push(
         row()
@@ -1236,11 +1205,9 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     // One toolbar: the search and its active filters; the count (the RAM note on hover); the
     // filter menu and Export (its menu also copies the newest records and clears). The log
     // fills the rest; the page title already names it.
-    let export = button(
+    let export = crate::ui::button::trigger(
         tk,
         "logs-export",
-        Variant::Outline,
-        Size::Sm,
         Some(&I::DOWNLOAD),
         &t("common:actions.export"),
         true,
@@ -1377,7 +1344,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             &[("count", &s.new_while_paused.to_string())],
         );
         let [vw, vh] = cx.layout_size("logs-viewport").unwrap_or([800.0, 400.0]);
-        let bw = tk.r(1.5) + rune::text::measure(&label, &[], tk.tsm(500.0), None).0;
+        // The shared `Sm` button without a glyph: 0.875 rem either side of the label.
+        let bw = tk.r(1.75) + rune::text::measure(&label, &[], tk.tsm(500.0), None).0;
         body = body.child(
             row()
                 .absolute((vw - bw) / 2.0, vh - tk.r(1.0) - tk.r(2.0))
@@ -1391,12 +1359,6 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                         &label,
                         true,
                     )
-                    .box_shadow(rune::Shadow {
-                        y: 10.0,
-                        blur: 15.0,
-                        color: Color::BLACK.alpha(0.2),
-                        ..Default::default()
-                    })
                     .on_press_tx(|a: &mut App, tx: &mut Tx| {
                         a.reports.diag.logs.autoscroll = true;
                         a.reports.diag.logs.new_while_paused = 0;

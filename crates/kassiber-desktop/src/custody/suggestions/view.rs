@@ -10,10 +10,11 @@ use serde_json::Value;
 use super::model::{self, candidate_key, s};
 use super::{Popup, SHOWN};
 use crate::app::{App, ThemeMode};
-use crate::custody::kit::{self, Entry, Var};
+use crate::custody::kit::{self, Entry};
 use crate::i18n::{Lang, t, tc, tr};
 use crate::icons as I;
 use crate::theme::{MASK, Tk};
+use crate::ui::button::{self as btn, Size, Variant};
 use crate::ui::{ic, sensitive};
 
 /// Tailwind v4 colours the rows' chips use.
@@ -120,43 +121,6 @@ fn checkbox(tk: &Tk, key: String, checked: bool, label: String) -> El {
     })
 }
 
-/// `InfoNote`: an info button whose notes open in a popover (`w-72 p-3 text-xs space-y-1`).
-fn info_note(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
-    let key = "tp-sugg-about";
-    let open = app.custody.sugg.popup == Some(Popup::Info);
-    let button = row()
-        .key(key)
-        .center()
-        .radius(tk.r(0.125))
-        .role("button")
-        .label(t("review:inbox.transfers.aboutLabel"))
-        .expanded(open)
-        .focusable(true)
-        .hover_group()
-        .on_press(|a: &mut App| super::toggle_popup(a, Popup::Info))
-        .child(ic(&I::INFO, tk.r(0.875), tk.muted_fg).group_color(tk.fg));
-    if open {
-        let mut body = col().w(tk.r(18.0)).padding(tk.r(0.75)).gap(tk.r(0.25));
-        for n in [
-            t("review:inbox.transfers.why"),
-            t("review:inbox.transfers.policyNote"),
-        ] {
-            body = body.child(text(n).font(tk.txs(400.0)).color(tk.fg).wrap());
-        }
-        let surface = crate::shell::glass(tk, body)
-            .modal(true, super::close_popup)
-            .focus_return(key.to_owned());
-        layer.push(crate::shell::anchored(
-            tk,
-            surface,
-            key,
-            Placement::BottomStart,
-            4.0,
-        ));
-    }
-    button
-}
-
 pub fn card(
     app: &App,
     cx: &mut Cx<App>,
@@ -206,10 +170,11 @@ pub fn card(
     let mut actions = row().gap(tk.r(0.5)).center_y().flex_wrap();
     if chosen > 0 {
         let enabled = st.saving == 0 && !bulk_busy;
-        let mut b = kit::btn(
+        let mut b = btn::button(
             tk,
             "tp-sugg-dismiss-selected",
-            Var::Outline,
+            Variant::Outline,
+            Size::Sm,
             None,
             &tc("review:inbox.transfers.dismissSelected", chosen, &[]),
             enabled,
@@ -221,10 +186,11 @@ pub fn card(
     }
     if !exact.is_empty() {
         let enabled = !refreshing && st.saving == 0 && !bulk_busy;
-        let mut b = kit::btn(
+        let mut b = btn::button(
             tk,
             "tp-sugg-pair-exact",
-            Var::Default,
+            Variant::Default,
+            Size::Sm,
             None,
             &tc("review:inbox.transfers.pairExact", exact.len(), &[]),
             enabled,
@@ -234,10 +200,21 @@ pub fn card(
         }
         actions = actions.child(b);
     }
-    let mut extras = vec![info_note(app, tk, layer)];
+    let mut extras = vec![crate::review::kit::info_note(
+        tk,
+        "tp-sugg-about",
+        t("review:inbox.transfers.aboutLabel"),
+        &[
+            t("review:inbox.transfers.why"),
+            t("review:inbox.transfers.policyNote"),
+        ],
+        st.popup == Some(Popup::Info),
+        layer,
+        |a: &mut App, _: &str| super::toggle_popup(a, Popup::Info),
+    )];
     if let Some(name) = filter_label {
         extras.push(
-            kit::filter_chip(
+            crate::ui::filter_chip(
                 tk,
                 "tp-sugg-view-chip",
                 &tr("review:inbox.transfers.view", &[("name", name)]),
@@ -305,19 +282,16 @@ pub fn card(
                     hidden,
                 ))
                 .child(
-                    row()
-                        .key("tp-sugg-undo")
-                        .role("button")
-                        .label(t("review:inbox.transfers.undo"))
-                        .focusable(true)
-                        .hover_group()
-                        .on_press(super::run_undo)
-                        .child(
-                            text(t("review:inbox.transfers.undo"))
-                                .font(tk.txs(500.0))
-                                .color(tk.primary)
-                                .group_opacity(1.0, 0.8),
-                        ),
+                    btn::button(
+                        tk,
+                        "tp-sugg-undo",
+                        Variant::Link,
+                        Size::Xs,
+                        None,
+                        &t("review:inbox.transfers.undo"),
+                        true,
+                    )
+                    .on_press(super::run_undo),
                 ),
         );
     }
@@ -364,11 +338,19 @@ pub fn card(
             };
             c = c.child(
                 row().w_full().child(
-                    kit::btn(tk, "tp-sugg-more", Var::Ghost, None, &label, true)
-                        .mx(tk.r(0.5))
-                        .my(tk.r(0.5))
-                        .expanded(st.expanded)
-                        .on_press(|a: &mut App| a.custody.sugg.expanded = !a.custody.sugg.expanded),
+                    btn::button(
+                        tk,
+                        "tp-sugg-more",
+                        Variant::Ghost,
+                        Size::Sm,
+                        None,
+                        &label,
+                        true,
+                    )
+                    .mx(tk.r(0.5))
+                    .my(tk.r(0.5))
+                    .expanded(st.expanded)
+                    .on_press(|a: &mut App| a.custody.sugg.expanded = !a.custody.sugg.expanded),
                 ),
             );
         }
@@ -645,15 +627,15 @@ fn candidate_row(
     let in_id = s(c, "in_id");
     let primary = if review {
         let o = out_id.clone();
-        kit::btn_xs(
+        btn::button(
             tk,
             format!("tp-sugg-review-{key}"),
-            Var::Outline,
+            Variant::Outline,
+            Size::Xs,
             None,
             &t("review:inbox.transfers.review"),
             true,
         )
-        .gap(tk.r(0.25))
         .label(tr(
             "review:inbox.transfers.reviewLabel",
             &[("route", &route_label)],
@@ -661,15 +643,15 @@ fn candidate_row(
         .on_press(move |a: &mut App| crate::custody::page::open_link(a, Some(o.clone())))
     } else {
         let cc = c.clone();
-        kit::btn_xs(
+        btn::button(
             tk,
             format!("tp-sugg-pair-{key}"),
-            Var::Default,
+            Variant::Outline,
+            Size::Xs,
             Some(&I::CHECK),
             &t("review:inbox.transfers.pair"),
             true,
         )
-        .gap(tk.r(0.25))
         .label(tr(
             "review:inbox.transfers.pairLabel",
             &[("route", &route_label)],
@@ -723,10 +705,10 @@ fn candidate_row(
         );
     }
     let k2 = key.clone();
-    let menu = kit::icon_btn(
+    let menu = btn::icon_button(
         tk,
         menu_key,
-        Var::Ghost,
+        Variant::Ghost,
         tk.r(1.75),
         &I::ELLIPSIS,
         tk.r(0.875),
@@ -933,22 +915,22 @@ fn bulk_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>, exact: usize) {
     let enabled = !b.busy && b.preview.is_some();
     let label = tc("review:inbox.transfers.bulk.confirm", count, &[]);
     let mut confirm = if b.applying {
-        kit::btn_busy(
+        btn::button_busy(
             tk,
             "tp-sugg-bulk-confirm",
-            Var::Default,
+            Variant::Default,
+            Size::Sm,
             true,
             None,
             &label,
             false,
         )
-        .h(tk.r(2.25))
-        .px(tk.r(0.75))
     } else {
-        kit::btn_md(
+        btn::button(
             tk,
             "tp-sugg-bulk-confirm",
-            Var::Default,
+            Variant::Default,
+            Size::Sm,
             None,
             &label,
             enabled,
@@ -957,10 +939,11 @@ fn bulk_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>, exact: usize) {
     if enabled {
         confirm = confirm.on_press(super::pair_all_exact);
     }
-    let cancel = kit::btn_md(
+    let cancel = btn::button(
         tk,
         "tp-sugg-bulk-cancel",
-        Var::Outline,
+        Variant::Outline,
+        Size::Sm,
         None,
         &t("review:inbox.transfers.bulk.cancel"),
         !b.busy,

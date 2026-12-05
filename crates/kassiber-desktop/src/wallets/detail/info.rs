@@ -11,8 +11,7 @@ use crate::app::App;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant, button, button_surface};
-use crate::ui::ic;
+use crate::ui::button::{Size, Variant, button};
 use crate::ui::oneline::{Cut, line, revealed};
 use crate::wallets::conn::Conn;
 
@@ -181,21 +180,16 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
                 "connections:detail.reveal.descriptorOnly"
             },
         );
-        let copy = button_surface(
+        let copy = crate::ui::button::icon_button(
             tk,
-            row()
-                .key("wd-reveal-inline")
-                .size(tk.r(1.75), tk.r(1.75))
-                .center(),
+            "wd-reveal-inline",
             Variant::Outline,
             tk.r(1.75),
+            &I::COPY,
+            tk.r(0.75),
+            t("connections:detail.reveal.menuItem"),
         )
-        .role("button")
-        .label(t("connections:detail.reveal.menuItem"))
-        .help(t("connections:detail.reveal.menuItem"))
-        .focusable(true)
-        .on_press(super::actions::open_reveal)
-        .child(ic(&I::COPY, tk.r(0.75), tk.fg));
+        .on_press(super::actions::open_reveal);
         rows.push(
             row()
                 .w_full()
@@ -259,27 +253,16 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
         )),
     ));
 
-    let edit = button_surface(
+    let edit = button(
         tk,
-        row()
-            .key("wd-details-edit")
-            .h(tk.r(1.75))
-            .px(tk.r(0.5))
-            .gap(tk.r(0.375))
-            .center(),
+        "wd-details-edit",
         Variant::Ghost,
-        tk.r(1.75),
+        Size::Xs,
+        Some(&I::PENCIL),
+        &t("common:actions.edit"),
+        true,
     )
-    .role("button")
-    .label(t("common:actions.edit"))
-    .focusable(true)
-    .on_press(super::actions::open_edit)
-    .child(ic(&I::PENCIL, tk.r(0.875), tk.fg))
-    .child(
-        text(t("common:actions.edit"))
-            .font(tk.txs(500.0))
-            .color(tk.fg),
-    );
+    .on_press(super::actions::open_edit);
     // `grid gap-x-10 gap-y-3 @3xl/wallet:grid-cols-2`, row-major.
     let two = width >= tk.r(48.0);
     let grid: El = if two {

@@ -256,14 +256,23 @@ impl<'a> Node<'a> {
         )))
     }
 
-    /// `bitcoinrpc_prune_coverage`.
-    fn coverage(&self, birthday: i64) -> Result<Value> {
+    fn blockchain_info(&self) -> Result<Value> {
         let info = self.call("getblockchaininfo", json!([]), None)?;
         if !info.is_object() {
             return Err(unexpected(
                 "Bitcoin Core getblockchaininfo returned an unexpected payload",
             ));
         }
+        Ok(info)
+    }
+
+    /// `bitcoinrpc_prune_coverage`.
+    fn coverage(&self, birthday: i64) -> Result<Value> {
+        let info = self.blockchain_info()?;
+        self.coverage_of(&info, birthday)
+    }
+
+    fn coverage_of(&self, info: &Value, birthday: i64) -> Result<Value> {
         let pruned = descriptors::truthy(&info["pruned"]);
         let birthday_iso = if birthday > 0 {
             iso(&json!(birthday))?
@@ -305,9 +314,25 @@ impl<'a> Node<'a> {
         Ok(coverage)
     }
 
-    /// `bitcoinrpc_require_rescan_coverage`.
-    fn require_coverage(&self, birthday: i64) -> Result<()> {
-        let coverage = self.coverage(birthday)?;
+    /// `bitcoinrpc_require_rescan_coverage`, and the node's chain: Core names
+    /// its chains as Kassiber stores networks, so a `test` backend that reaches a
+    /// testnet4 node (or the reverse) is refused before it watches anything.
+    /// It reads the same `getblockchaininfo` the coverage check always read.
+    fn require_coverage(&self, birthday: i64, network: &str) -> Result<()> {
+        let info = self.blockchain_info()?;
+        let chain = info["chain"].as_str().unwrap_or_default();
+        if chain != network {
+            return Err(AppError::new(
+                "backend_network_mismatch",
+                format!(
+                    "Bitcoin Core backend '{}' follows the '{chain}' chain, but this wallet is on {network}",
+                    self.name()
+                ),
+            )
+            .with_hint("Point the backend at a node on the wallet's network, or use a backend saved for that network.")
+            .with_details(details(json!({"backend_chain": chain, "wallet_network": network}))));
+        }
+        let coverage = self.coverage_of(&info, birthday)?;
         if coverage["pruned"] == true && birthday <= 0 {
             return Err(AppError::new(
                 "bitcoinrpc_birthday_required",
@@ -447,7 +472,15 @@ pub(super) fn sync(node: &Node<'_>, input: &Input<'_>) -> Result<(Vec<Value>, Va
     let mut targets = input.targets.to_vec();
     let mut range_ends = None;
     let imported = if let Some(plan) = input.plan {
-        let (count, ends) = import_ranges(node, &wallet, plan, &checkpoint, birthday, !attested)?;
+        let (count, ends) = import_ranges(
+            node,
+            &wallet,
+            plan,
+            &checkpoint,
+            birthday,
+            !attested,
+            input.network,
+        )?;
         targets = targets_for_ends(plan, &ends)?;
         range_ends = Some(ends);
         count
@@ -459,6 +492,7 @@ pub(super) fn sync(node: &Node<'_>, input: &Input<'_>) -> Result<(Vec<Value>, Va
             &addresses,
             birthday,
             !attested,
+            input.network,
         )?
     };
     let addresses: Vec<String> = targets
@@ -652,6 +686,7 @@ fn import_ranges(
     checkpoint: &Value,
     birthday: i64,
     force: bool,
+    network: &str,
 ) -> Result<(usize, BTreeMap<String, i64>)> {
     let previous = int_mapping(&checkpoint["bitcoinrpc_descriptor_range_ends"]);
     let mut next = previous.clone();
@@ -685,7 +720,7 @@ fn import_ranges(
     if requests.is_empty() {
         return Ok((0, next));
     }
-    node.require_coverage(birthday)?;
+    node.require_coverage(birthday, network)?;
     let count = requests.len();
     let mut results = node.import_into("importdescriptors", json!([requests]), wallet)?;
     if let Some(retry) = widened_to_core_ranges(&requests, &results) {
@@ -751,6 +786,7 @@ fn import_addresses(
     addresses: &[&str],
     birthday: i64,
     force: bool,
+    network: &str,
 ) -> Result<usize> {
     let label = format!("kassiber:{wallet_id}");
     let mut missing = vec![];
@@ -774,7 +810,7 @@ fn import_addresses(
     if missing.is_empty() {
         return Ok(0);
     }
-    node.require_coverage(birthday)?;
+    node.require_coverage(birthday, network)?;
     match node.import_into("importdescriptors", json!([descriptors]), wallet) {
         Ok(results) => {
             if let Some(failure) = first_failure(&results) {

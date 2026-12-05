@@ -60,21 +60,24 @@ pub fn toolbar(app: &App, tk: &Tk, g: &Geo, view: View, layer: &mut Vec<El>) -> 
         };
         let open = ui.popup == Some(ChartPopup::Year(view));
         let active = matches!(ui.period, Period::Year(_)) && !g.zoomed;
-        // PeriodYearMenu: `inline-flex gap-1`, the label then a `size-3.5` chevron at 70 %.
+        // PeriodYearMenu: `ui::chip`'s look with a chevron after the label (the chevron is why
+        // it is built here), chosen while a year is shown or its menu is open.
         let ink = if active || open { tk.fg } else { tk.muted_fg };
+        let chip_h = tk.r(1.5);
         let trigger = row()
             .key(format!("year-chip-{v}"))
-            .px(tk.r(0.375))
-            .py(tk.r(0.125))
+            .h(chip_h)
+            .pl(tk.r(0.625))
+            .pr(tk.r(0.5))
             .gap(tk.r(0.25))
             .center_y()
-            .radius(tk.r(0.375))
+            .radius(chip_h / 2.0)
             .fill(if active || open {
-                tk.muted
+                crate::ui::button::soft_fill(tk)
             } else {
                 rune::Color::TRANSPARENT
             })
-            .hover(tk.muted.alpha(0.45))
+            .hover(crate::ui::button::soft_fill(tk))
             .role("button")
             .label(t("common:period.yearMenuAria"))
             .focusable(true)
@@ -83,7 +86,7 @@ pub fn toolbar(app: &App, tk: &Tk, g: &Geo, view: View, layer: &mut Vec<El>) -> 
                     .font(tk.txs(500.0).features("'tnum' 1"))
                     .color(ink),
             )
-            .child(ic(&I::CHEVRON_DOWN, tk.r(0.875), ink.alpha(ink.a * 0.7)))
+            .child(ic(&I::CHEVRON_DOWN, tk.r(0.75), ink.alpha(ink.a * 0.7)))
             .menu_trigger(open, move |a: &mut App| {
                 a.chart.popup = if a.chart.popup == Some(ChartPopup::Year(view)) {
                     None
@@ -228,39 +231,27 @@ fn gear(app: &App, tk: &Tk, g: &Geo, view: View, layer: &mut Vec<El>) -> El {
     let ui = &app.chart;
     let v = view as usize;
     let open = matches!(ui.popup, Some(ChartPopup::Gear(x) | ChartPopup::GearIncoming(x) | ChartPopup::GearOutgoing(x)) if x == view);
-    // `chipClass` + `inline-flex`: px-1.5 py-0.5 around a size-3.5 icon.
-    let trigger = row()
-        .key(format!("gear-{v}"))
-        .px(tk.r(0.375))
-        .py(tk.r(0.125))
-        .center()
-        .fill(if open {
-            tk.muted
+    // A ghost icon button, the menu's trigger.
+    let label = t("overview:controls.scaleMenuAria");
+    let trigger = crate::ui::button::icon_button(
+        tk,
+        format!("gear-{v}"),
+        crate::ui::button::Variant::Ghost,
+        tk.r(1.75),
+        &I::SETTINGS,
+        tk.r(0.875),
+        label,
+    )
+    .menu_trigger(open, move |a: &mut App| {
+        a.chart.popup = if matches!(
+            a.chart.popup,
+            Some(ChartPopup::Gear(_) | ChartPopup::GearIncoming(_) | ChartPopup::GearOutgoing(_))
+        ) {
+            None
         } else {
-            rune::Color::TRANSPARENT
-        })
-        .radius(tk.r(0.375))
-        .hover(tk.muted.alpha(0.45))
-        .role("button")
-        .label(t("overview:controls.scaleMenuAria"))
-        .focusable(true)
-        .child(ic(
-            &I::SETTINGS,
-            tk.r(0.875),
-            if open { tk.fg } else { tk.muted_fg },
-        ))
-        .menu_trigger(open, move |a: &mut App| {
-            a.chart.popup = if matches!(
-                a.chart.popup,
-                Some(
-                    ChartPopup::Gear(_) | ChartPopup::GearIncoming(_) | ChartPopup::GearOutgoing(_)
-                )
-            ) {
-                None
-            } else {
-                Some(ChartPopup::Gear(view))
-            }
-        });
+            Some(ChartPopup::Gear(view))
+        }
+    });
     if !open {
         return trigger;
     }

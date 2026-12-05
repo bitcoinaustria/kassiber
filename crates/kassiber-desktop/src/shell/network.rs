@@ -4,7 +4,7 @@
 //! has no backend, the dropdown lists `demo_samples` instead: view-only rows, never sent to the
 //! daemon, never probed.
 
-use rune::{El, col, row, text};
+use rune::{Color, El, col, row, text};
 use rune_kit::Placement;
 use serde_json::{Value, json};
 
@@ -12,7 +12,8 @@ use super::{Popup, Probe, mount_popup};
 use crate::app::{App, Reply};
 use crate::i18n::t;
 use crate::icons as I;
-use crate::theme::{Tk, Tone};
+use crate::theme::Tk;
+use crate::ui::button;
 use crate::ui::{dot, ic};
 
 fn offline(app: &App) -> bool {
@@ -243,22 +244,13 @@ pub fn on_offline_set(app: &mut App, r: &Reply) {
     app.send("ui.network.offline", Value::Null, "app.offline");
 }
 
-fn tone(tk: &Tk, s: State) -> Tone {
+/// The connection state's ink, for the network button's glyph.
+fn tone(tk: &Tk, s: State) -> Color {
     match s {
-        State::Failures => tk.alert,
-        State::Issue => tk.warn,
-        State::Online => Tone {
-            bg: tk.accent.alpha(0.4),
-            border: tk.good.solid.alpha(0.2),
-            text: tk.good.text,
-            solid: tk.good.solid,
-        },
-        _ => Tone {
-            bg: tk.accent.alpha(0.3),
-            border: tk.border,
-            text: tk.muted_fg,
-            solid: tk.muted_fg,
-        },
+        State::Failures => tk.alert.text,
+        State::Issue => tk.warn.text,
+        State::Online => tk.good.text,
+        _ => tk.muted_fg,
     }
 }
 
@@ -271,22 +263,25 @@ pub fn button(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     } else {
         &I::WIFI
     };
-    let b = row()
-        .key("sh-network")
-        .size(tk.r(2.0), tk.r(2.0))
-        .center()
-        .radius(tk.r(0.375))
-        .fill(tn.bg)
-        .border(1.0, tn.border)
-        .border_layout()
-        .hover(tk.row_hover)
+    // A ghost icon button; the connection's tone colours only its glyph.
+    let h = tk.r(2.0);
+    let mut b = button::sized_surface(
+        tk,
+        row().key("sh-network").size(h, h).center(),
+        button::Variant::Ghost,
+        h,
+    );
+    if open {
+        b = b.fill(button::soft_fill(tk));
+    }
+    let b = b
         .role("button")
         .label(label(s))
         .help(label(s))
         .expanded(open)
         .focusable(true)
         .on_press(|s: &mut App| s.shell.toggle(Popup::Network))
-        .child(ic(glyph, tk.r(1.0), tn.text));
+        .child(ic(glyph, tk.r(1.0), tn));
     if open {
         mount_popup(
             tk,
@@ -352,32 +347,30 @@ fn panel(app: &App, tk: &Tk) -> El {
             "shell.offline_set",
         );
     });
-    // Ghost `size-7` icon button with a `size-3.5` RefreshCw.
-    let check = row()
-        .key("sh-check-connections")
-        .size(tk.r(1.75), tk.r(1.75))
-        .center()
-        .radius(tk.r(0.375))
-        .hover(if tk.dark {
-            tk.accent.alpha(0.5)
+    // A ghost 1.75 rem icon button on the shared surface: its RefreshCw spins while probing,
+    // which `button::icon_button` has no busy state for.
+    let side = tk.r(1.75);
+    let check = button::sized_surface(
+        tk,
+        row().key("sh-check-connections").size(side, side).center(),
+        button::Variant::Ghost,
+        side,
+    )
+    .role("button")
+    .label(t("chrome:network.checkConnections"))
+    .help(t("chrome:network.checkConnections"))
+    .focusable(true)
+    .disabled(is_offline || app.shell.probing)
+    .opacity(if is_offline { 0.5 } else { 1.0 })
+    .on_press(check_connections)
+    .child({
+        let g = ic(&I::REFRESH_CW, tk.r(0.875), tk.muted_fg);
+        if app.shell.probing {
+            g.looping(rune::LoopSpec::rotation(1.0))
         } else {
-            tk.accent
-        })
-        .role("button")
-        .label(t("chrome:network.checkConnections"))
-        .help(t("chrome:network.checkConnections"))
-        .focusable(true)
-        .disabled(is_offline || app.shell.probing)
-        .opacity(if is_offline { 0.5 } else { 1.0 })
-        .on_press(check_connections)
-        .child({
-            let g = ic(&I::REFRESH_CW, tk.r(0.875), tk.muted_fg);
-            if app.shell.probing {
-                g.looping(rune::LoopSpec::rotation(1.0))
-            } else {
-                g
-            }
-        });
+            g
+        }
+    });
     // The glass header: the title, then a `gap-3` group of the switch (with its `text-xs
     // font-medium` caption after it) and the check button.
     // The demo's rows are samples: nothing to check.
@@ -731,7 +724,7 @@ mod demo_tests {
         }
         // Not online, not "nothing connected": the demo's own neutral state.
         assert!(state(&app) == State::Sample);
-        assert!(tone(&Tk::new(true, 1.0), State::Sample).text == Tk::new(true, 1.0).muted_fg);
+        assert!(tone(&Tk::new(true, 1.0), State::Sample) == Tk::new(true, 1.0).muted_fg);
         // Building the button and dropdown reads nothing and stores nothing.
         app.shell.popup = Some(Popup::Network);
         let mut layer = Vec::new();
