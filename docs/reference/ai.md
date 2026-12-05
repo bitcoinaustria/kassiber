@@ -2301,8 +2301,8 @@ into a typed specification, long-format `rows` and source-specific extras:
 | `balance_history` | `ui.reports.balance_history` | balance per asset over time; amount, value, cost basis, or value vs cost basis | `interval`, `start`, `end`, `wallet`, `asset`, `limit` (buckets, default 60, at most 240) |
 | `portfolio` | `ui.reports.portfolio_summary` | holdings by wallet or asset; value, amount, cost basis or unrealized | `group_by`, `asset` |
 | `tax_summary` | `ui.reports.tax_summary` | realized result per tax year, with each year's breakdown by asset and holding period | none |
-| `cash_flow` | `ui.transactions.dashboard`, with the page's transfer suggestions | received and sent per period, in BTC or fiat; transfers and swaps counted apart | `period`, `wallet` |
-| `transactions` | `ui.transactions.list` | a list of up to 25 transactions that open in the app | `query`, `direction`, `wallet`, `period`, `status`, `sort` (recent, oldest, largest, smallest), `limit` |
+| `cash_flow` | `ui.transactions.dashboard`, with the page's transfer suggestions, between the period's exact bounds | received and sent per period, in BTC or fiat; transfers and swaps counted apart | `period`, `wallet` |
+| `transactions` | `ui.transactions.list` | a list of up to 25 transactions that open in the app; `largest` and `smallest` rank payments in and out only (the Transactions page's Incoming and Outgoing), leaving out transfers between the book's own wallets and swaps | `query`, `direction`, `wallet`, `period`, `status`, `sort` (recent, oldest, largest, smallest), `limit` |
 | `transaction_flow` | `ui.transactions.graph`, local only, and `ui.transactions.resolve` | the transaction detail panel's own graph, with the change to the user's wallets, the amount moved and the fee above it, or the transaction itself when there is no graph | `transaction` (required) |
 | `readiness` | `ui.report.blockers` | a checklist of what blocks reports, each open item with an action | none |
 
