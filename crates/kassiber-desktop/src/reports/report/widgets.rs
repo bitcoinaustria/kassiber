@@ -27,20 +27,18 @@ pub fn tnum(s: rune::TextStyle) -> rune::TextStyle {
     s.features("'tnum' 1")
 }
 
-/// `SelectTrigger` at `h-8` (`size="sm"` or `h-8` classes): `gap-2 rounded-md border
-/// border-input px-3 shadow-xs`, `dark:bg-input/30`, the value and a 50 % chevron. `xs` is
-/// `text-xs`, else `text-sm`. Named by `label` (its `aria-label`), or by the value.
-#[allow(clippy::too_many_arguments)]
+/// A form select field (`SelectTrigger` at `h-8`, `text-xs`): `gap-2 rounded-md border
+/// border-input px-3 shadow-xs`, `dark:bg-input/30`, the value and a 50 % chevron. It sits in a
+/// form under its label, so it keeps the field look (a toolbar menu is `button::trigger`). Named
+/// by `label` (its `aria-label`), or by the value.
 pub fn select_trigger(
     tk: &Tk,
     key: &str,
     label: Option<&str>,
     value: &str,
     placeholder: bool,
-    xs: bool,
     enabled: bool,
     open: bool,
-    full: bool,
 ) -> El {
     let (fill, hover) = if tk.dark {
         (
@@ -50,7 +48,7 @@ pub fn select_trigger(
     } else {
         (Color::TRANSPARENT, Color::TRANSPARENT)
     };
-    let font = tnum(if xs { tk.txs(400.0) } else { tk.tsm(400.0) });
+    let font = tnum(tk.txs(400.0));
     let mut r = row()
         .key(key.to_owned())
         .h(tk.r(2.0))
@@ -86,7 +84,7 @@ pub fn select_trigger(
     if let Some(l) = label {
         r = r.help(l.to_owned());
     }
-    if full { r.w_full() } else { r }
+    r
 }
 
 /// `SelectContent` (`position="item-aligned"`, Radix's default): the current option sits over
@@ -181,7 +179,8 @@ pub fn select_menu(
 }
 
 /// `InfoNote`: a small info button whose notes open on click (`PopoverContent` `w-72 p-3
-/// text-xs`, `align="start"`).
+/// text-xs`, `align="start"`). It stays its own 0.875 rem glyph button: it sits inline in a
+/// table header, where an icon button would grow the row.
 pub fn info_note(
     app: &App,
     tk: &Tk,
@@ -269,26 +268,20 @@ pub fn checkbox(tk: &Tk, on: bool) -> El {
     }
 }
 
-/// A muted `text-xs` link with a trailing `ArrowUpRight` (`inline-flex items-center gap-1`).
+/// A text link (`Variant::Link`) with a trailing `ArrowUpRight` that navigates to `href`.
 pub fn arrow_link(tk: &Tk, key: &str, label: &str, href: String) -> El {
-    row()
-        .key(key.to_owned())
-        .gap(tk.r(0.25))
-        .center_y()
-        .role("link")
-        .label(label.to_owned())
-        .focusable(true)
-        .on_press(move |a: &mut App| a.navigate(&href))
-        // `hover:text-foreground`: label and arrow brighten under the pointer.
-        .cursor(rune::Cursor::Pointer)
-        .hover_group()
-        .child(
-            text(label.to_owned())
-                .font(tk.txs(400.0))
-                .color(tk.muted_fg)
-                .group_color(tk.fg),
-        )
-        .child(ic(&I::ARROW_UP_RIGHT, tk.r(0.875), tk.muted_fg).group_color(tk.fg))
+    crate::ui::button::button_trailing(
+        tk,
+        key,
+        crate::ui::button::Variant::Link,
+        crate::ui::button::Size::Xs,
+        None,
+        label,
+        &I::ARROW_UP_RIGHT,
+        true,
+    )
+    .role("link")
+    .on_press(move |a: &mut App| a.navigate(&href))
 }
 
 /// The page's cards: `kb-surface overflow-hidden`.

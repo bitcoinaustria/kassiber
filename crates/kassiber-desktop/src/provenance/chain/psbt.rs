@@ -16,7 +16,7 @@ use crate::app::{App, Reply};
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::Variant;
+use crate::ui::button::{Size, Variant, button};
 use crate::ui::ic;
 
 #[derive(Default)]
@@ -187,10 +187,11 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         }
         Bind::Failed(_) => {
             return row().child(
-                kit::btn(
+                button(
                     tk,
                     "psbt-retry",
                     Variant::Default,
+                    Size::Sm,
                     None,
                     &t("common:actions.retry"),
                     true,
@@ -225,10 +226,11 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let busy = p.busy;
     let ai = assistant_input(app);
     let can_ask = ai.is_some() && app.prefs.ai_features && !app.assistant.streaming;
-    let ask = kit::btn(
+    let ask = button(
         tk,
         "psbt-ask",
         Variant::Outline,
+        Size::Sm,
         Some(&I::SPARKLES),
         &t("chainAnalysis:ask"),
         can_ask,
@@ -302,10 +304,11 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 )
             })
             .unwrap_or_else(|| t("chainAnalysis:psbt.noFile"));
-        let choose = kit::btn(
+        let choose = button(
             tk,
             format!("psbt-pick-{side}"),
             Variant::Outline,
+            Size::Sm,
             None,
             &t("chainAnalysis:workbench.chooseFile"),
             !busy,
@@ -316,10 +319,11 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             choose.on_press_tx(move |a: &mut App, tx: &mut Tx| pick(a, tx, side))
         });
         if source.is_some() {
-            let clear = kit::btn(
+            let clear = button(
                 tk,
                 format!("psbt-clear-{side}"),
                 Variant::Ghost,
+                Size::Sm,
                 None,
                 &t("chainAnalysis:workbench.clearSelection"),
                 !busy,
@@ -467,18 +471,20 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let valid_pj = !p.payjoin || constraints(app).is_some();
     let can_analyze = p.before.is_some() && !busy;
     let can_compare = p.before.is_some() && p.after.is_some() && !busy && valid_pj;
-    let analyze = kit::btn(
+    let analyze = button(
         tk,
         "psbt-analyze",
         Variant::Default,
+        Size::Sm,
         None,
         &t("chainAnalysis:psbt.analyze"),
         can_analyze,
     );
-    let compare = kit::btn(
+    let compare = button(
         tk,
         "psbt-compare",
         Variant::Outline,
+        Size::Sm,
         None,
         &t("chainAnalysis:psbt.compare"),
         can_compare,
@@ -688,10 +694,11 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             c = c.child(cc);
         }
         let mut eb = row().gap(8.0).child(
-            kit::btn(
+            button(
                 tk,
                 "psbt-ent-before",
                 Variant::Outline,
+                Size::Sm,
                 None,
                 &t("chainAnalysis:psbt.entropyOriginal"),
                 true,
@@ -700,10 +707,11 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         );
         if *cmp {
             let has_pj = v.get("payjoin").is_some_and(Value::is_object);
-            let b = kit::btn(
+            let b = button(
                 tk,
                 "psbt-ent-after",
                 Variant::Outline,
+                Size::Sm,
                 None,
                 &t("chainAnalysis:psbt.entropyProposal"),
                 !has_pj,

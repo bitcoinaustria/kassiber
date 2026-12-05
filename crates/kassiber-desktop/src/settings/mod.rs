@@ -889,21 +889,9 @@ fn header(tk: &Tk, sec: usize, page: Option<String>) -> El {
             .gap(tk.r(0.5))
             .center_y()
             .child(
-                crate::txdetail::widgets::button_surface(
-                    tk,
-                    row()
-                        .key("set-page-back")
-                        .size(tk.r(2.0), tk.r(2.0))
-                        .center(),
-                    crate::txdetail::widgets::Variant::Ghost,
-                    tk.r(2.0),
-                )
-                .role("button")
-                .label(back.clone())
-                .help(format!("{back} (Esc)"))
-                .focusable(true)
-                .on_press(|a: &mut App| subpage::leave(a, subpage::After::Back))
-                .child(ic(&I::CHEVRON_LEFT, tk.r(1.0), tk.fg).a11y_hidden()),
+                crate::ui::icon_button(tk, "set-page-back", &I::CHEVRON_LEFT, &back)
+                    .help(format!("{back} (Esc)"))
+                    .on_press(|a: &mut App| subpage::leave(a, subpage::After::Back)),
             )
             .child(crumbs);
     }
@@ -918,18 +906,9 @@ fn header(tk: &Tk, sec: usize, page: Option<String>) -> El {
         .border_layout()
         .child(crumbs)
         .child(
-            crate::txdetail::widgets::button_surface(
-                tk,
-                row().key("set-close").size(tk.r(2.0), tk.r(2.0)).center(),
-                crate::txdetail::widgets::Variant::Ghost,
-                tk.r(2.0),
-            )
-            .role("button")
-            .label(close_label.clone())
-            .help(format!("{close_label} (Esc)"))
-            .focusable(true)
-            .on_press(|a: &mut App| subpage::leave(a, subpage::After::Close))
-            .child(ic(&I::X, tk.r(1.0), tk.fg)),
+            crate::ui::icon_button(tk, "set-close", &I::X, &close_label)
+                .help(format!("{close_label} (Esc)"))
+                .on_press(|a: &mut App| subpage::leave(a, subpage::After::Close)),
         )
 }
 

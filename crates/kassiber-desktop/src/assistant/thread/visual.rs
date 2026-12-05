@@ -19,6 +19,7 @@ use crate::assistant::model::{ToolCall, ToolStatus};
 use crate::i18n::{Lang, lang, t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::button::{self, Size, Variant};
 use crate::ui::{ic, oneline};
 
 pub const TOOL: &str = "ui.visuals.render";
@@ -510,7 +511,7 @@ fn stat_tile_delta(
     c
 }
 
-/// `Segmented`: a radio group of small pills.
+/// `Segmented`: the chart's options as a radio group on the shared segmented control.
 fn segmented(
     tk: &Tk,
     key: String,
@@ -522,47 +523,21 @@ fn segmented(
     if options.len() < 2 {
         return el();
     }
-    let mut r = row()
-        .gap(2.0)
-        .center_y()
-        .radius(tk.r(0.375))
-        .border(1.0, tk.border.alpha(tk.border.a * 0.6))
-        .border_layout()
-        .fill(tk.background.alpha(0.4))
-        .padding(2.0)
-        .role("radiogroup")
-        .label(label);
-    for (value, text_label) in options {
-        let on = value == current;
-        let k = key.clone();
-        let v = value.clone();
-        r = r.child(
-            row()
-                .key(format!("{key}-{value}"))
-                .h(tk.r(1.5))
-                .px(tk.r(0.5))
-                .center_y()
-                .radius(tk.r(0.25))
-                .fill(if on {
-                    tk.fg.alpha(0.1)
-                } else {
-                    Color::TRANSPARENT
-                })
+    let items = options
+        .into_iter()
+        .map(|(value, text_label)| {
+            let k = key.clone();
+            let v = value.clone();
+            crate::ui::segment(tk, &format!("{key}-{value}"), text_label, value == current)
                 .role("radio")
-                .checked(on)
-                .label(text_label.clone())
-                .focusable(true)
                 .on_press(move |a: &mut App| {
                     a.assistant.thread.choices.insert(k.clone(), v.clone());
                 })
-                .child(text(text_label).font(tk.t2xs(500.0)).color(if on {
-                    tk.fg
-                } else {
-                    tk.muted_fg
-                })),
-        );
-    }
-    r
+        })
+        .collect();
+    crate::ui::segmented(tk, items)
+        .role("radiogroup")
+        .label(label)
 }
 
 fn choice(app: &App, key: &str, default: &str) -> String {
@@ -1105,31 +1080,15 @@ pub fn card(app: &App, tk: &Tk, v: &Visual, wide: bool, layer: &mut Vec<El>) -> 
         .copied
         .as_ref()
         .is_some_and(|(k, until)| *k == copy_key && *until > app.clock);
+    // Ghost icon buttons; a pressed one (its menu open) takes the soft fill.
     let action = |k: String, glyph: &'static rune::Icon, label: String, pressed: bool| {
-        row()
-            .key(k)
-            .size(tk.r(1.75), tk.r(1.75))
-            .center()
-            .radius(tk.r(0.375))
-            .fill(if pressed {
-                tk.muted
-            } else {
-                Color::TRANSPARENT
-            })
-            .hover(tk.muted)
-            .role("button")
-            .label(label.clone())
-            .help(label)
-            .checked(pressed)
-            .focusable(true)
-            .child(
-                ic(
-                    glyph,
-                    tk.r(0.875),
-                    if pressed { tk.fg } else { tk.muted_fg },
-                )
-                .a11y_hidden(),
-            )
+        let b = button::icon_button(tk, k, Variant::Ghost, tk.r(1.75), glyph, tk.r(0.875), label)
+            .checked(pressed);
+        if pressed {
+            b.fill(button::soft_fill(tk))
+        } else {
+            b
+        }
     };
     let csv = table_csv(&table(v));
     let tk_ = table_key.clone();
@@ -1463,10 +1422,10 @@ pub fn expanded_dialog(app: &App, tk: &Tk, v: &Visual, layer: &mut Vec<El>) {
                         .grow(1.0),
                 )
                 .child(
-                    crate::txdetail::widgets::icon_button(
+                    button::icon_button(
                         tk,
                         format!("{key}-dialog-close"),
-                        crate::txdetail::widgets::Variant::Ghost,
+                        Variant::Ghost,
                         tk.r(1.75),
                         &I::X,
                         tk.r(1.0),
@@ -3663,23 +3622,16 @@ fn readiness(app: &App, tk: &Tk, v: &Visual) -> El {
             let label = t(&format!("assistant:visual.readiness.action.{action}"));
             let prompt = t(&format!("assistant:visual.readiness.prompt.{action}"));
             li = li.child(
-                row()
-                    .key(format!("asst-visual-{}-check-{check}-{action}", v.call_id))
-                    .gap(tk.r(0.25))
-                    .center_y()
-                    .radius(999.0)
-                    .border(1.0, tk.border.alpha(tk.border.a * 0.6))
-                    .border_layout()
-                    .fill(tk.background.alpha(0.6))
-                    .hover(tk.muted)
-                    .px(tk.r(0.5))
-                    .py(2.0)
-                    .role("button")
-                    .label(label.clone())
-                    .focusable(true)
-                    .on_press(move |a: &mut App| ask(a, &prompt))
-                    .child(ic(&I::SPARKLES, tk.r(0.75), tk.fg).a11y_hidden())
-                    .child(text(label).font(tk.t2xs(500.0)).color(tk.fg)),
+                button::button(
+                    tk,
+                    format!("asst-visual-{}-check-{check}-{action}", v.call_id),
+                    Variant::Outline,
+                    Size::Xs,
+                    Some(&I::SPARKLES),
+                    &label,
+                    true,
+                )
+                .on_press(move |a: &mut App| ask(a, &prompt)),
             );
         }
         let _ = app;

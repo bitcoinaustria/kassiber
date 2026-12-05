@@ -6,14 +6,14 @@ use rune::{El, TextEdit, col, row, text};
 use serde_json::{Value, json};
 
 use super::controls::{
-    Btn, PressIf, amber, btn, desc, disclosure, group, input, opt, para, select, srow,
-    summary_title, switch,
+    PressIf, amber, desc, disclosure, group, input, opt, para, select, srow, summary_title, switch,
 };
 use super::model::{self, Backend, Layer};
 use super::send;
 use crate::app::{App, Reply};
 use crate::i18n::{t, tc, tr};
 use crate::theme::Tk;
+use crate::ui::button::{Size, Variant, button};
 use crate::ui::error_line;
 
 const ENVIRONMENTS: [&str; 5] = ["main", "test", "testnet4", "signet", "regtest"];
@@ -280,11 +280,13 @@ fn layer_group(app: &App, tk: &Tk, backends: &[Backend], l: Layer) -> El {
         Layer::Lightning => "lnd",
         Layer::Liquid => "liquid",
     };
-    let add = btn(
+    let add = button(
         tk,
         format!("set-add-{id}"),
+        Variant::Outline,
+        Size::Sm,
+        None,
         &t(&format!("settings:networkLayer.{id}.add")),
-        Btn::Outline,
         true,
     )
     .on_press(move |a: &mut App| super::backend::open_add(a, Some(type_id)));
@@ -377,7 +379,6 @@ fn backend_row(tk: &Tk, b: &Backend) -> El {
         &crate::icons::PENCIL,
         &tr("settings:networkLayer.editAria", &[("name", &b.name)]),
     )
-    .hover(tk.accent)
     .on_press(move |a: &mut App| super::backend::open_edit(a, &edit));
     row()
         .w_full()
@@ -416,11 +417,13 @@ fn book_network(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             t("settings:bookNetwork.loadError"),
             None,
             vec![
-                btn(
+                button(
                     tk,
                     "set-bn-retry",
+                    Variant::Outline,
+                    Size::Sm,
+                    None,
                     &t("common:actions.retry"),
-                    Btn::Outline,
                     true,
                 )
                 .on_press(|a: &mut App| load(a)),
@@ -477,11 +480,13 @@ fn book_network(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 |a: &mut App| &mut a.settings.bn.instance,
             )
             .w(tk.r(18.0));
-            let newb = btn(
+            let newb = button(
                 tk,
                 "set-bn-new-instance",
+                Variant::Outline,
+                Size::Sm,
+                None,
                 &t("settings:bookNetwork.newInstance"),
-                Btn::Outline,
                 true,
             )
             .on_press(|a: &mut App| a.settings.bn.instance = TextEdit::new(model::uuid_v4()));
@@ -619,11 +624,13 @@ fn book_network(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         let busy =
             app.settings.is_busy("settings.bn_plan") || app.settings.is_busy("settings.bn_bind");
         let mut actions = vec![
-            btn(
+            button(
                 tk,
                 "set-bn-preview",
+                Variant::Outline,
+                Size::Sm,
+                None,
                 &t("settings:bookNetwork.preview"),
-                Btn::Outline,
                 !busy,
             )
             .press_if(!busy, |a| {
@@ -635,11 +642,13 @@ fn book_network(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         if can_apply {
             let bind_busy = app.settings.is_busy("settings.bn_bind");
             actions.push(
-                btn(
+                button(
                     tk,
                     "set-bn-bind",
+                    Variant::Outline,
+                    Size::Sm,
+                    None,
                     &t("settings:bookNetwork.bind"),
-                    Btn::Outline,
                     !bind_busy,
                 )
                 .press_if(!bind_busy, |a| {
@@ -754,11 +763,13 @@ fn partition(app: &App, tk: &Tk, inv: &Value) -> El {
             .py(tk.r(0.75))
             .justify_end()
             .child(
-                btn(
+                button(
                     tk,
                     "set-split-preview",
+                    Variant::Outline,
+                    Size::Sm,
+                    None,
                     &t("settings:bookNetwork.preview"),
-                    Btn::Outline,
                     can_preview,
                 )
                 .press_if(can_preview, |a| {
@@ -884,11 +895,13 @@ fn partition(app: &App, tk: &Tk, inv: &Value) -> El {
             ));
             // The destination field, and the desktop's native Save dialog that fills it
             // (`saveFile({ defaultPath: "network-partition.kassiber" })`).
-            let pick = btn(
+            let pick = button(
                 tk,
                 "set-split-dest-pick",
+                Variant::Outline,
+                Size::Sm,
+                None,
                 &t("common:actions.save"),
-                Btn::Outline,
                 true,
             )
             .on_press_tx(|_a: &mut App, tx: &mut rune::Tx| {
@@ -937,11 +950,13 @@ fn partition(app: &App, tk: &Tk, inv: &Value) -> El {
                     .py(tk.r(0.75))
                     .justify_end()
                     .child(
-                        btn(
+                        button(
                             tk,
                             "set-split-export",
+                            Variant::Outline,
+                            Size::Sm,
+                            None,
                             &t("settings:bookNetwork.partition.export"),
-                            Btn::Outline,
                             ok,
                         )
                         .press_if(ok, move |a| {
@@ -978,13 +993,9 @@ fn partition(app: &App, tk: &Tk, inv: &Value) -> El {
         rows.push(para(tk, t("settings:bookNetwork.partition.saved"), tk.fg).role("status"));
         if !bn.part_saved_actions.is_empty() {
             rows.push(
-                crate::toastopen::links(
-                    tk,
-                    &bn.part_saved_actions,
-                    |a| format!("set-split-{}", a.id),
-                    tk.muted_fg,
-                    tk.fg,
-                )
+                crate::toastopen::links(tk, &bn.part_saved_actions, |a| {
+                    format!("set-split-{}", a.id)
+                })
                 .px(tk.r(1.0))
                 .pb(tk.r(0.75)),
             );

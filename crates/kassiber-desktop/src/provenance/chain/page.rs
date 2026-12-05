@@ -14,7 +14,8 @@ use crate::app::App;
 use crate::i18n::t;
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{self as w, Variant};
+use crate::txdetail::widgets as w;
+use crate::ui::button::{self, Size, Variant};
 use crate::ui::{ic, sensitive};
 
 fn win_w(app: &App, cx: &Cx<App>) -> f32 {
@@ -112,43 +113,23 @@ fn hero(app: &App, cx: &Cx<App>, tk: &Tk, busy: bool) -> El {
     c
 }
 
-/// Graph | Table: one segmented control (the pressed side filled).
+/// Graph | Table: the shared segmented control.
 fn view_toggle(tk: &Tk, table: bool) -> El {
-    let side = |k: &'static str, label: String, on: bool, to: bool| {
-        let e = row()
-            .key(k)
-            .h(tk.r(1.5))
-            .px(tk.r(0.625))
-            .center()
-            .radius(tk.r(0.3125))
-            .role("button")
-            .label(label.clone())
-            .focusable(true)
-            .checked(on)
-            .child(
-                text(label)
-                    .font(tk.txs(500.0))
-                    .color(if on { tk.fg } else { tk.muted_fg }),
-            );
+    let side = |k: &str, label: String, on: bool, to: bool| {
+        let e = crate::ui::segment(tk, k, label, on);
         if on {
-            e.fill(tk.background).border(1.0, tk.border)
+            e
         } else {
-            e.hover(tk.background.alpha(0.6))
-                .on_press(move |a: &mut App| st(a).table = to)
+            e.on_press(move |a: &mut App| st(a).table = to)
         }
     };
-    row()
-        .padding(2.0)
-        .gap(2.0)
-        .radius(tk.r(0.4375))
-        .fill(tk.muted)
-        .child(side(
-            "ca-view-graph",
-            t("chainAnalysis:graphView"),
-            !table,
-            false,
-        ))
-        .child(side("ca-view-table", t("chainAnalysis:table"), table, true))
+    crate::ui::segmented(
+        tk,
+        vec![
+            side("ca-view-graph", t("chainAnalysis:graphView"), !table, false),
+            side("ca-view-table", t("chainAnalysis:table"), table, true),
+        ],
+    )
 }
 
 pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
@@ -231,13 +212,9 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                     // `toastopen`: the export's Open / Show in Finder under its "saved" notice.
                     let mut c = rune::col().grow(1.0).min_w(0.0).gap(tk.r(0.375)).child(msg);
                     if !s.export_actions.is_empty() && *n == t("chainAnalysis:exportSaved") {
-                        c = c.child(crate::toastopen::links(
-                            tk,
-                            &s.export_actions,
-                            |a| format!("ca-export-{}", a.id),
-                            tk.muted_fg,
-                            tk.fg,
-                        ));
+                        c = c.child(crate::toastopen::links(tk, &s.export_actions, |a| {
+                            format!("ca-export-{}", a.id)
+                        }));
                     }
                     c
                 })
@@ -466,7 +443,7 @@ fn section(tk: &Tk, k: &str, title: &str, close: fn(&mut App)) -> El {
                         .level(2),
                 )
                 .child(
-                    w::icon_button(
+                    button::icon_button(
                         tk,
                         format!("{k}-close"),
                         Variant::Ghost,
@@ -480,20 +457,61 @@ fn section(tk: &Tk, k: &str, title: &str, close: fn(&mut App)) -> El {
         )
 }
 
+/// A header button with a count after its label (Filters, the watch inbox), on the shared
+/// secondary surface at the `Sm` metrics: the shared `button` has no slot for a count. `label`
+/// is drawn only when given (Filters drops it on narrow windows); the glyph takes `ink`, so a
+/// state colour sits on the icon and never on the fill.
+fn counted(
+    tk: &Tk,
+    k: &str,
+    glyph: &'static rune::Icon,
+    ink: Color,
+    label: Option<String>,
+    n: u64,
+) -> El {
+    let h = tk.r(2.0);
+    let mut b = button::sized_surface(
+        tk,
+        row().key(k.to_owned()).h(h).gap(tk.r(0.375)).center(),
+        Variant::Outline,
+        h,
+    )
+    .role("button")
+    .focusable(true)
+    .child(ic(glyph, tk.r(0.875), ink));
+    b = if label.is_none() && n == 0 {
+        b.w(h)
+    } else {
+        b.px(tk.r(0.75))
+    };
+    if let Some(l) = label {
+        b = b.child(text(l).font(tk.tsm(500.0)).color(tk.fg));
+    }
+    if n > 0 {
+        b = b.child(
+            text(n.to_string())
+                .font(tk.tsm(500.0).features("'tnum' 1"))
+                .color(tk.muted_fg)
+                .a11y_hidden(),
+        );
+    }
+    b
+}
+
 /// The page header: the query (starting point, Run, Advanced) as the one primary entry, then
 /// the assistant hand-off and the Tools menu. Unread watch events show as the only chip.
 fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let s = &app.provenance.chain;
     let wide = win_w(app, cx) >= 1180.0;
-    let mut bar = row().w_full().min_h(tk.r(2.25)).gap(tk.r(0.5)).center_y();
+    let mut bar = row().w_full().min_h(tk.r(2.0)).gap(tk.r(0.5)).center_y();
     if s.workspace != Workspace::Graph {
         bar = bar
             .child(
-                w::button(
+                button::button(
                     tk,
                     "ca-back",
                     Variant::Ghost,
-                    w::Size::Sm,
+                    Size::Sm,
                     Some(&I::ARROW_LEFT),
                     &t("chainAnalysis:backToInvestigation"),
                     true,
@@ -508,62 +526,34 @@ fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         } else {
             "chainAnalysis:run"
         });
-        let run = w::button_with(
+        let run = button::button_busy(
             tk,
             "ca-run",
             Variant::Default,
-            w::Size::Sm,
+            Size::Sm,
+            busy,
             Some(&I::PLAY),
-            Some(tk.r(0.875)),
             &run_label,
             !busy,
-        )
-        .h(tk.r(2.25))
-        .busy(busy);
+        );
         let open = kit::is_open(app, "filters");
         let n = s.query.active_filter_count();
         let label = t("chainAnalysis:filters");
-        let mut adv = w::button_surface(
+        let adv = counted(
             tk,
-            row()
-                .key("filters-summary")
-                .h(tk.r(2.25))
-                .px(tk.r(0.625))
-                .gap(tk.r(0.375))
-                .center(),
-            Variant::Outline,
-            tk.r(2.25),
+            "filters-summary",
+            &I::SLIDERS_HORIZONTAL,
+            tk.fg,
+            wide.then(|| label.clone()),
+            n as u64,
         )
-        .role("button")
         .label(if n > 0 {
             format!("{label} ({n})")
         } else {
             label.clone()
         })
         .expanded(open)
-        .focusable(true)
-        .on_press(|a: &mut App| kit::toggle_open(a, "filters"))
-        .child(ic(&I::SLIDERS_HORIZONTAL, tk.r(0.875), tk.fg));
-        if wide {
-            adv = adv.child(text(label).font(tk.tsm(500.0)).color(tk.fg));
-        }
-        if n > 0 {
-            adv = adv.child(
-                row()
-                    .min_w(tk.r(1.125))
-                    .h(tk.r(1.125))
-                    .px(tk.r(0.25))
-                    .center()
-                    .radius(tk.r(0.5625))
-                    .fill(tk.muted)
-                    .child(
-                        text(n.to_string())
-                            .font(tk.px(10.0, 600.0).features("'tnum' 1"))
-                            .color(tk.fg),
-                    )
-                    .a11y_hidden(),
-            );
-        }
+        .on_press(|a: &mut App| kit::toggle_open(a, "filters"));
         bar = bar
             .child(
                 input(
@@ -573,7 +563,7 @@ fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                     &t("chainAnalysis:subject"),
                     &t("chainAnalysis:subjectPlaceholder"),
                     true,
-                    tk.r(2.25),
+                    tk.r(2.0),
                     true,
                     Some(super::on_subject),
                 )
@@ -592,57 +582,36 @@ fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         if unread > 0 {
             let label = format!("{} ({unread})", t("chainAnalysis:watch.inbox"));
             bar = bar.child(
-                w::button_surface(
-                    tk,
-                    row()
-                        .key("ca-inbox-chip")
-                        .h(tk.r(2.25))
-                        .px(tk.r(0.625))
-                        .gap(tk.r(0.375))
-                        .center(),
-                    Variant::Outline,
-                    tk.r(2.25),
-                )
-                .role("button")
-                .label(label)
-                .focusable(true)
-                .on_press(|a: &mut App| {
-                    st(a).open.insert("inbox".into());
-                })
-                .child(ic(&I::BELL, tk.r(0.875), kit::amber(tk)))
-                .child(
-                    text(unread.to_string())
-                        .font(tk.tsm(600.0).features("'tnum' 1"))
-                        .color(kit::amber(tk)),
-                ),
+                counted(tk, "ca-inbox-chip", &I::BELL, kit::amber(tk), None, unread)
+                    .label(label)
+                    .on_press(|a: &mut App| {
+                        st(a).open.insert("inbox".into());
+                    }),
             );
         }
         if s.result.is_some() {
             let enabled = app.prefs.ai_features && !s.asking && !app.assistant.streaming;
             let b = if wide {
-                w::button_with(
+                button::button_busy(
                     tk,
                     "ca-ask",
                     Variant::Outline,
-                    w::Size::Sm,
+                    Size::Sm,
+                    s.asking,
                     Some(&I::SPARKLES),
-                    Some(tk.r(0.875)),
                     &t("chainAnalysis:ask"),
                     enabled,
                 )
-                .h(tk.r(2.25))
-                .busy(s.asking)
             } else {
-                let b = w::icon_button(
+                let b = button::icon_button(
                     tk,
                     "ca-ask",
-                    Variant::Outline,
-                    tk.r(2.25),
+                    Variant::Ghost,
+                    tk.r(2.0),
                     &I::SPARKLES,
                     tk.r(0.875),
                     t("chainAnalysis:ask"),
                 )
-                .help(t("chainAnalysis:ask"))
                 .busy(s.asking);
                 if enabled {
                     b
@@ -654,27 +623,13 @@ fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         }
     }
     let open = s.popup.as_deref() == Some("ca-tools");
-    let tools = w::button_surface(
+    let tools = button::trigger(
         tk,
-        row()
-            .key("ca-tools")
-            .h(tk.r(2.25))
-            .px(tk.r(0.625))
-            .gap(tk.r(0.375))
-            .center(),
-        Variant::Outline,
-        tk.r(2.25),
-    )
-    .role("button")
-    .label(t("chainAnalysis:tools"))
-    .focusable(true)
-    .child(ic(&I::WRENCH, tk.r(0.875), tk.fg))
-    .child(
-        text(t("chainAnalysis:tools"))
-            .font(tk.tsm(500.0))
-            .color(tk.fg),
-    )
-    .child(ic(&I::CHEVRON_DOWN, tk.r(0.875), tk.muted_fg));
+        "ca-tools",
+        Some(&I::WRENCH),
+        &t("chainAnalysis:tools"),
+        true,
+    );
     let tools =
         crate::ui::popup::trigger(tools, crate::ui::popup::Kind::Menu, open, |a: &mut App| {
             let p = &mut st(a).popup;
@@ -812,7 +767,6 @@ fn tools_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
 /// `ExecutedQueryStrip`: the boundary facts of the executed query, and (only when it is not
 /// within observed coverage) the coverage chip that opens the Coverage results.
 fn strip(tk: &Tk, q: &model::Query, coverage: &Value, nodes: usize, edges: usize) -> El {
-    use crate::ui::table as tb;
     let (relations, hypotheses) = q.effective_layers();
     let style = tk.px(11.0, 400.0);
     let mut r = row()
@@ -879,24 +833,29 @@ fn strip(tk: &Tk, q: &model::Query, coverage: &Value, nodes: usize, edges: usize
             "chainAnalysis:incomplete"
         },
     );
-    let chip = if complete {
-        text(label.clone())
-            .font(style)
-            .color(tk.muted_fg)
-            .px(tk.r(0.25))
-            .py(2.0)
-            .radius(6.0)
-            .hover(tk.muted.alpha(0.6))
-    } else {
-        tb::chip(tk, tb::Tone::Warning, None, &label)
-    };
-    r.child(
-        chip.key("ca-coverage-chip")
-            .role("button")
-            .label(label)
-            .focusable(true)
-            .on_press(|a: &mut App| st(a).tab = "coverage"),
+    // One text action opens the Coverage results; an incomplete coverage puts the amber on a
+    // glyph before it, never on the action.
+    let chip = button::button(
+        tk,
+        "ca-coverage-chip",
+        Variant::Link,
+        Size::Xs,
+        None,
+        &label,
+        true,
     )
+    .on_press(|a: &mut App| st(a).tab = "coverage");
+    if complete {
+        r.child(chip)
+    } else {
+        r.child(
+            row()
+                .gap(tk.r(0.25))
+                .center_y()
+                .child(ic(&I::TRIANGLE_ALERT, tk.r(0.75), kit::amber(tk)).a11y_hidden())
+                .child(chip),
+        )
+    }
 }
 
 /// The Advanced controls of the query (the header's disclosure).

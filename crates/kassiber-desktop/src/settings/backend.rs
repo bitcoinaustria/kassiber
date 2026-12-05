@@ -10,14 +10,14 @@ use rune::{Color, El, TextEdit, col, row, text};
 use serde_json::{Value, json};
 
 use super::controls::{
-    Btn, PressIf, btn, btn_lg, disclosure, emerald, group, input, labelled, muted, opt, select,
-    srow, switch,
+    PressIf, disclosure, emerald, group, input, labelled, muted, opt, select, srow, switch,
 };
 use super::model::{self, Backend, Net, Owner, Posture, Proxy};
 use super::{certtrust, send};
 use crate::app::{App, Reply, ToastTone};
 use crate::i18n::{t, tr};
 use crate::theme::Tk;
+use crate::ui::button::{Size, Variant, button};
 
 pub struct Preset {
     pub id: &'static str,
@@ -2468,15 +2468,17 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
     };
     let can_test =
         !d.blocked && !d.proxy_incomplete && !d.effective_url.is_empty() && !testing && !f.saving;
-    let test_btn = btn(
+    let test_btn = button(
         tk,
         "set-be-test",
+        Variant::Outline,
+        Size::Sm,
+        None,
         &t(if testing {
             "settings:backendModal.testing"
         } else {
             "settings:backendModal.testConnection"
         }),
-        Btn::Outline,
         can_test,
     )
     .press_if(can_test, test_connection);
@@ -2528,15 +2530,13 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
         });
         let enabled = !f.saving && !cert.unsaved;
         let problem = cert.problem;
-        let check = btn(
+        let check = button(
             tk,
             CERT_HOST.trigger,
+            Variant::Outline,
+            Size::Sm,
+            None,
             &t("settings:certificateTrust.checkButton"),
-            if problem.is_some() {
-                Btn::Primary
-            } else {
-                Btn::Outline
-            },
             enabled,
         )
         .press_if(enabled, move |a: &mut App| {
@@ -2572,11 +2572,14 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
         // A new backend: nothing is fetched until the dialog's Fetch certificate.
         let enabled = !f.saving && !testing;
         let problem = cert.failure;
-        let check = btn(
+        // Outline: Save stays the page's one primary (docs/buttons.md).
+        let check = button(
             tk,
             CERT_HOST.trigger,
+            Variant::Outline,
+            Size::Sm,
+            None,
             &t("settings:certificateTrust.checkButton"),
-            Btn::Primary,
             enabled,
         )
         .press_if(enabled, move |a: &mut App| {
@@ -2623,11 +2626,13 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
     }
     if let Some(b) = &f.initial {
         let del_label = tr("settings:backendModal.deleteBackend", &[("name", &b.name)]);
-        let del = btn(
+        let del = button(
             tk,
             "set-be-delete",
+            Variant::Outline,
+            Size::Sm,
+            None,
             &t("common:actions.delete"),
-            Btn::Outline,
             f.deleting.is_none(),
         )
         .label(del_label.clone())
@@ -2644,15 +2649,17 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
             let enabled = app.settings.setting_default.is_none();
             let id = b.id.clone();
             actions = actions.child(
-                btn(
+                button(
                     tk,
                     "set-be-default",
+                    Variant::Outline,
+                    Size::Sm,
+                    None,
                     &t(if pending {
                         "settings:networkLayer.settingDefault"
                     } else {
                         "settings:networkLayer.setDefault"
                     }),
-                    Btn::Outline,
                     enabled,
                 )
                 .press_if(enabled, move |a| {
@@ -2710,7 +2717,16 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
         side,
         actions: vec![
             super::subpage::cancel_button(tk, "set-be-cancel", true),
-            btn_lg(tk, "set-be-save", &save_label, Btn::Primary, ok).press_if(ok, save),
+            button(
+                tk,
+                "set-be-save",
+                Variant::Default,
+                Size::Sm,
+                None,
+                &save_label,
+                ok,
+            )
+            .press_if(ok, save),
         ],
         scroll_key: "set-be-scroll".into(),
     }

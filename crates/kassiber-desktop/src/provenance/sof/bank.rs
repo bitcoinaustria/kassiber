@@ -15,7 +15,7 @@ use crate::app::{App, Reply, ToastTone};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant};
+use crate::ui::button::{Size, Variant, button};
 
 pub const SUGGEST: &str = "ui.source_funds.bank_lines.suggest";
 pub const LIST: &str = "ui.source_funds.bank_lines.list";
@@ -449,20 +449,20 @@ fn suggestion_card(tk: &Tk, i: usize, s: &Value, pending: bool) -> El {
         );
     let accept = s.clone();
     let reject = s.clone();
-    let ok = kit::button(
+    let ok = button(
         tk,
         format!("sof-bank-accept-{i}"),
-        Variant::Default,
-        Size::Sm,
+        Variant::Outline,
+        Size::Xs,
         Some(&I::CHECK),
         &t("sourceFunds:bank.accept"),
         !pending,
     );
-    let no = kit::button(
+    let no = button(
         tk,
         format!("sof-bank-reject-{i}"),
         Variant::Outline,
-        Size::Sm,
+        Size::Xs,
         Some(&I::X),
         &t("sourceFunds:bank.reject"),
         !pending,
@@ -520,7 +520,7 @@ fn load_error(tk: &Tk, retry: Option<&'static str>, message: String) -> El {
     );
     match retry {
         Some(id) => alert.child(
-            kit::button(
+            button(
                 tk,
                 id,
                 Variant::Outline,
@@ -565,7 +565,7 @@ fn body(app: &App, tk: &Tk) -> El {
                 ))
                 .child(small(tk, t("sourceFunds:bank.accountHelp"))),
         );
-    let choose = kit::button(
+    let choose = button(
         tk,
         "sof-bank-import",
         Variant::Outline,

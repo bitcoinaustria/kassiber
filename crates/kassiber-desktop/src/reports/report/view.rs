@@ -6,7 +6,7 @@ use rune::{Color, Cx, El, col, row, text};
 use serde_json::Value;
 
 use super::model::{self, Completeness, CoreReadiness, Glyph, Region, Report, Tone};
-use super::widgets::{arrow_link, card, info_note, select_menu, select_trigger, tnum, toggle};
+use super::widgets::{arrow_link, card, info_note, select_menu, tnum, toggle};
 use super::{Popup, files};
 use crate::app::{App, Load};
 use crate::format;
@@ -14,6 +14,7 @@ use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::reports::ledger::common::{self as lc, Col, ColW, avail, column_widths, tw};
 use crate::theme::Tk;
+use crate::ui::button::{self as w, Size, Variant};
 use crate::ui::oneline::{Cut, revealed};
 use crate::ui::table::{EDGE, PX};
 use crate::ui::{ic, sensitive, surface};
@@ -217,17 +218,15 @@ fn readiness_signal(tk: &Tk, r: &model::Readiness) -> Option<(&'static rune::Ico
 fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, report: &Report, year: i32) -> El {
     let locked = app.reports.report.active.is_some();
     let open = app.reports.report.popup == Some(Popup::Year);
-    let trigger = select_trigger(
-        tk,
-        "rep-year",
-        Some(&t("reports:page.taxYear")),
-        &report.period_of(year),
-        false,
-        false,
-        !locked,
-        open,
-        false,
-    );
+    // A toolbar menu, so a button with its chevron after the label (docs/buttons.md); it keeps
+    // the select's semantics: named "Tax year", valued by the period.
+    let period = report.period_of(year);
+    let trigger =
+        crate::ui::button::trigger(tk, "rep-year", Some(&I::CALENDAR_DAYS), &period, !locked)
+            .role("combobox")
+            .label(t("reports:page.taxYear"))
+            .a11y_value(period.clone())
+            .help(t("reports:page.taxYear"));
     let trigger = if locked {
         trigger
     } else {
@@ -491,18 +490,20 @@ fn transactions_link(tk: &Tk, key: String, row_: &model::BreakdownRow) -> El {
             .unwrap_or_default(),
         row_.label
     );
-    row()
-        .key(key)
-        .gap(tk.r(0.125))
-        .center_y()
-        .radius(tk.r(0.125))
-        .role("link")
-        .label(name)
-        .help(label)
-        .focusable(true)
-        .on_press(move |a: &mut App| a.navigate(&href))
-        .child(text(count).font(tnum(tk.tsm(400.0))).color(tk.fg))
-        .child(ic(&I::ARROW_UP_RIGHT, tk.r(0.75), tk.muted_fg))
+    crate::ui::button::button_trailing(
+        tk,
+        key,
+        Variant::Link,
+        Size::Sm,
+        None,
+        &count,
+        &I::ARROW_UP_RIGHT,
+        true,
+    )
+    .role("link")
+    .label(name)
+    .help(label)
+    .on_press(move |a: &mut App| a.navigate(&href))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1174,12 +1175,17 @@ fn coverage_notice(app: &App, tk: &Tk) -> Option<El> {
     if rest > 0 {
         list = list.child(
             line("rep-coverage-more".into()).child(
-                text(tc("connections:coverage.report.more", rest, &[]))
-                    .font(tk.tsm(400.0))
-                    .color(tk.muted_fg)
-                    .role("link")
-                    .focusable(true)
-                    .on_press(move |a: &mut App| a.navigate(&to)),
+                w::button(
+                    tk,
+                    "rep-coverage-more-link",
+                    Variant::Link,
+                    Size::Sm,
+                    None,
+                    &tc("connections:coverage.report.more", rest, &[]),
+                    true,
+                )
+                .role("link")
+                .on_press(move |a: &mut App| a.navigate(&to)),
             ),
         );
     }

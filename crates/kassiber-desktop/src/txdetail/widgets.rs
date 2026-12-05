@@ -34,10 +34,7 @@ pub fn hint_named(tk: &Tk, name: String, body: String, color: Color) -> El {
         .child(ic(&I::INFO, tk.r(0.75), color.alpha(color.a * 0.6)))
 }
 
-pub use crate::ui::button::{Size, Variant, button, button_with, icon_button};
-
-/// Fill, border, hover and corners of a button variant on a caller-built element `h` tall.
-pub use crate::ui::button::sized_surface as button_surface;
+pub use crate::ui::button::{Size, Variant, button, icon_button};
 
 /// `kb-surface-inset`: card fill, 1 px border at 70 %, 0.5 rem radius.
 pub fn surface_inset(tk: &Tk) -> El {
@@ -220,41 +217,6 @@ pub fn muted_badge(tk: &Tk, label: &str) -> El {
     badge(tk, label, tk.muted_fg, tk.muted, tk.border)
 }
 
-/// A small button (`h-7 px-2 text-xs`), outline or ghost.
-pub fn small_button(
-    tk: &Tk,
-    key: impl Into<String>,
-    glyph: Option<&'static Icon>,
-    label: &str,
-    outline: bool,
-    enabled: bool,
-) -> El {
-    button(
-        tk,
-        key,
-        if outline {
-            Variant::Outline
-        } else {
-            Variant::Ghost
-        },
-        Size::Xs,
-        glyph,
-        label,
-        enabled,
-    )
-}
-
-/// A square ghost icon button with a name.
-pub fn icon_btn(
-    tk: &Tk,
-    key: impl Into<String>,
-    glyph: &'static Icon,
-    label: String,
-    size: f32,
-) -> El {
-    icon_button(tk, key, Variant::Ghost, size, glyph, size * 0.5, label)
-}
-
 /// A `SelectTrigger` (`w-fit h-9 rounded-md border border-input px-3 py-2 text-sm`,
 /// `dark:bg-input/30 dark:hover:bg-input/50`, a muted 1 rem chevron); `.w_full()` where the web
 /// says `w-full`.
@@ -367,53 +329,6 @@ pub fn toggle_select(a: &mut App, s: super::Select) {
     if let Some(o) = a.detail.open.as_mut() {
         o.select = if o.select == Some(s) { None } else { Some(s) };
     }
-}
-
-/// shadcn `Switch`: a `w-8 h-[1.15rem]` pill (`bg-primary` on; off `bg-foreground/20`, dark
-/// `bg-input/80`) with a `size-4` thumb (`bg-card`; dark off `bg-foreground`, on
-/// `bg-primary-foreground`) that slides `100% - 2px`.
-pub fn ui_switch(
-    tk: &Tk,
-    key: &str,
-    on: bool,
-    label: &str,
-    toggle: impl Fn(&mut App) + 'static,
-) -> El {
-    let (w, h, knob) = (tk.r(2.0), tk.r(1.15), tk.r(1.0));
-    let track = if on {
-        tk.primary
-    } else if tk.dark {
-        tk.input.alpha((tk.input.a * 0.8).min(1.0))
-    } else {
-        tk.fg.alpha(0.2)
-    };
-    let thumb = if !tk.dark {
-        tk.card
-    } else if on {
-        tk.primary_fg
-    } else {
-        tk.fg
-    };
-    let x = if on { knob - 2.0 } else { 0.0 };
-    row()
-        .key(key.to_owned())
-        .size(w, h)
-        .radius(h / 2.0)
-        .fill(track)
-        .border(1.0, Color::TRANSPARENT)
-        .center_y()
-        .role("switch")
-        .checked(on)
-        .label(label.to_owned())
-        .focusable(true)
-        .on_press(toggle)
-        .child(
-            el().size(knob, knob)
-                .radius(knob / 2.0)
-                .fill(thumb)
-                .ml(x)
-                .motion(rune::tok::motion::SNAPPY),
-        )
 }
 
 /// A keyboard hint chip.
