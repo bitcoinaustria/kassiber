@@ -233,20 +233,6 @@ pub fn tx_label(ev: &Value) -> String {
     .to_owned()
 }
 
-/// `shortId`.
-pub fn short_id(id: &str) -> String {
-    let c: Vec<char> = id.chars().collect();
-    if c.len() > 18 {
-        format!(
-            "{}…{}",
-            c[..10].iter().collect::<String>(),
-            c[c.len() - 6..].iter().collect::<String>()
-        )
-    } else {
-        id.to_owned()
-    }
-}
-
 /// `SOURCE_ICON` and `SOURCE_TONE`.
 pub(super) fn source_glyph(tk: &Tk, source: &str) -> (&'static rune::Icon, Color) {
     match source {

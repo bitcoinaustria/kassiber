@@ -399,13 +399,4 @@ mod tests {
         assert!(Level::Error.keeps("error") && !Level::Error.keeps("warning"));
         assert_eq!(level_short("warning"), "WRN");
     }
-
-    #[test]
-    fn short_ids_keep_head_and_tail() {
-        assert_eq!(super::super::changes::short_id("abc"), "abc");
-        assert_eq!(
-            super::super::changes::short_id("0123456789abcdefghijkl"),
-            "0123456789…ghijkl"
-        );
-    }
 }
