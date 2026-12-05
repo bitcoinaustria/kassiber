@@ -284,6 +284,49 @@ fn bitvavo_check_reads_the_balance_and_one_history_row_and_cannot_tell_the_scope
     assert!(seen.ends_with("&page=1&maxItems=1"), "{seen}");
 }
 
+/// The Coinos check: the local token check, one payment, then `/me`, which
+/// the read-only token must be refused; a token that reads it can spend.
+#[test]
+fn coinos_check_reads_one_payment_and_proves_the_token_cannot_spend() {
+    let coinos = |me: u16| {
+        serve("coinos", move |_, _, target| match target {
+            "/payments?limit=1" => (
+                200,
+                r#"{"payments":[],"count":0,"incoming":{},"outgoing":{}}"#.into(),
+            ),
+            "/me" if me == 200 => (200, r#"{"username":"me"}"#.into()),
+            _ => (me, "Unauthorized".into()),
+        })
+    };
+    let fake = coinos(401);
+    let result = check(&backend("coinos", &fake.url), true, false).0.unwrap();
+    assert_eq!(at(&result, "read_only"), &Py::Bool(true));
+    let seen: Vec<String> = fake
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|r| r.target.clone())
+        .collect();
+    assert_eq!(seen, ["/payments?limit=1", "/me"]);
+    assert!(fake.seen.lock().unwrap().iter().all(|r| r.signed));
+    let fake = coinos(200);
+    let error = check(&backend("coinos", &fake.url), true, false)
+        .0
+        .unwrap_err();
+    assert_eq!(error.code, "auth_error");
+    assert!(error.message.contains("can spend"), "{}", error.message);
+    // The main token is refused before any request.
+    let fake = coinos(401);
+    let mut main = backend("coinos", &fake.url);
+    main["token"] = json!(loopback::jwt(
+        r#"{"id":"5f0c3a2e-8d1b-4c6e-9a7f-2b4d6e8f0a1c"}"#
+    ));
+    let error = check(&main, true, false).0.unwrap_err();
+    assert!(error.message.contains("can spend"), "{}", error.message);
+    assert!(fake.seen.lock().unwrap().is_empty());
+}
+
 #[test]
 fn checks_need_consent_an_open_gate_and_credentials() {
     for kind in [
@@ -293,6 +336,7 @@ fn checks_need_consent_an_open_gate_and_credentials() {
         "bitpanda",
         "bitvavo",
         "bitcoinde",
+        "coinos",
     ] {
         let fake = serve(kind, |_, _, _| (500, "{}".into()));
         let refused = check(&backend(kind, &fake.url), false, false)
@@ -325,6 +369,7 @@ fn checks_withhold_an_echoed_key_and_secret() {
         "bitpanda",
         "bitvavo",
         "bitcoinde",
+        "coinos",
     ] {
         let stored = backend(kind, "http://127.0.0.1:9");
         // The secret as the backend stores it (Kraken's is base64).
@@ -350,9 +395,10 @@ fn checks_withhold_an_echoed_key_and_secret() {
         let shown = kassiber_pyjson::dumps(&error.envelope(None), &Default::default()).unwrap();
         assert!(!shown.contains(loopback::KEY), "{kind}: {shown}");
         assert!(!shown.contains(&secret), "{kind}: {shown}");
-        // Bitpanda, Bitvavo and Bitcoin.de keep only a known error code, so their free
-        // text (and the echo in it) is dropped rather than shown redacted.
-        if !matches!(kind, "bitpanda" | "bitvavo" | "bitcoinde") {
+        // Bitpanda, Bitvavo and Bitcoin.de keep only a known error code, and
+        // Coinos only the status, so their free text (and the echo in it) is
+        // dropped rather than shown redacted.
+        if !matches!(kind, "bitpanda" | "bitvavo" | "bitcoinde" | "coinos") {
             assert!(shown.contains("<redacted>"), "{kind}: {shown}");
         }
     }

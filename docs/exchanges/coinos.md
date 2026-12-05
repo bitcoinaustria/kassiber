@@ -11,8 +11,9 @@ Intake decisions for the custodial coinos.io account; the contract lives in
   (`static/images/icon.svg` of the coinos-ui repository on git.coinos.io,
   commit 374afce1), set on a white disc so it reads on light and dark tiles.
   The mark is Coinos's trademark; the repository is AGPL-3.0.
-- **Spec status:** implemented (API sync), 2026-12-05. Row types are `docs`
-  (read from the server source) until the regtest fixtures confirm them.
+- **Spec status:** implemented (API sync), 2026-12-05. Row types are
+  `sample` where the regtest recording (official coinos-server d1db874a)
+  confirmed them, `docs` (read from the server source) otherwise.
 
 ## 1. Custodial model
 
@@ -56,13 +57,13 @@ counted in `skipped.unconfirmed_payments` and read again by a later sync.
 
 | Provider type value | Meaning | Kassiber `kind` | `direction` | Action | Source | Notes |
 |---|---|---|---|---|---|---|
-| `lightning`, amount > 0 | Lightning invoice paid to the account | `deposit` | inbound | import | docs | `normalized_network: "lightning"`; a 64-hex `payment_hash` kept in raw_json; preimage (`ref`) and invoice (`hash`) dropped |
-| `lightning`, amount < 0 | Lightning payment | `withdrawal` | outbound | import | docs | fee = `fee` + `ourfee`; invoice (`hash`) and preimage dropped |
-| `bolt12`, amount > 0 / < 0 | BOLT12 offer receipt / payment | `deposit` / `withdrawal` | in / out | import | docs | as `lightning` |
-| `bitcoin`, amount > 0 | On-chain deposit | `deposit` | inbound | import | docs | `txid` and `vout` from `ref` (`…:txid:vout`), receiving address (`hash`) as `_kassiber_address` |
-| `bitcoin`, amount < 0 | On-chain withdrawal | `withdrawal` | outbound | import | docs | `txid` = `hash`; fee = `fee` + `ourfee` |
-| `liquid`, amount > 0 / < 0 | Liquid deposit / withdrawal of the sats balance | `deposit` / `withdrawal` | in / out | import | docs | asset `BTC`, `normalized_network: "liquid"`, Liquid txid as `liquid_txid` (never `txid`) |
-| `internal`, amount > 0 / < 0 | Payment from / to another Coinos user | `deposit` / `withdrawal` | in / out | import | docs | `normalized_network: "internal"`; a send's `tip` joins its fee; counterparty (`ref`, `with`) dropped |
+| `lightning`, amount > 0 | Lightning invoice paid to the account | `deposit` | inbound | import | sample | `normalized_network: "lightning"`; a 64-hex `payment_hash` kept in raw_json; preimage (`ref`) and invoice (`hash`) dropped |
+| `lightning`, amount < 0 | Lightning payment | `withdrawal` | outbound | import | sample | fee = `fee` + `ourfee` (`ourfee` as charged, net of Coinos's free-tier credit); invoice (`hash`) and preimage dropped; listed `confirmed: false` while in flight and deleted if it fails |
+| `bolt12`, amount > 0 / < 0 | BOLT12 offer receipt / payment | `deposit` / `withdrawal` | in / out | import | sample (receipt), docs (payment) | as `lightning`; a receipt's `hash` is the BOLT12 invoice (`lni1…`) |
+| `bitcoin`, amount > 0 | On-chain deposit | `deposit` | inbound | import | sample | `txid` and `vout` from `ref` (`txid:vout`), receiving address (`hash`) as `_kassiber_address`; `confirmed: false` until one confirmation |
+| `bitcoin`, amount < 0 | On-chain withdrawal | `withdrawal` | outbound | import | sample | `txid` = `hash`; fee = `fee` + `ourfee`; `confirmed: true` already in the mempool; the raw transaction (`hex`) is dropped |
+| `liquid`, amount > 0 / < 0 | Liquid deposit / withdrawal of the sats balance | `deposit` / `withdrawal` | in / out | import | sample | asset `BTC`, `normalized_network: "liquid"`, Liquid txid as `liquid_txid` (never `txid`), a receipt's unconfidential address as `liquid_address`; `hex` dropped |
+| `internal`, amount > 0 / < 0 | Payment from / to another Coinos user | `deposit` / `withdrawal` | in / out | import | sample | `normalized_network: "internal"`; a send's `tip` joins its fee; counterparty (`ref`, `with`) and the invoice Coinos made for it (`hash`, a BOLT11) dropped |
 | `fund`, amount > 0 / < 0 | Withdrawal from / payment into a fund (pot) | `deposit` / `withdrawal` | in / out | import | docs | `normalized_network: "internal"` |
 | `ecash`, amount > 0 / < 0 | Cashu token redeemed / minted | `deposit` / `withdrawal` | in / out | import | docs | `normalized_network: "ecash"` |
 | `reconcile`, amount > 0 / < 0 | Admin balance correction | `deposit` / `withdrawal` | in / out | import | docs | `normalized_network: "internal"` |
@@ -74,17 +75,24 @@ counted in `skipped.unconfirmed_payments` and read again by a later sync.
   the sync, naming the payment.
 - **Fallback for unrecognized types:** none: an unknown `type` refuses the
   sync by payment id; no sign-based guess.
-- **Types still unverified (`docs`-only):** all; `fund` is discontinued
-  upstream but its history stays listed.
+- **Types still unverified (`docs`-only):** `ecash` (needs a Cashu mint),
+  `fund` (discontinued upstream, "Funds have been discontinued"; its
+  history stays listed), `reconcile`, BOLT12 payments.
 - **Types whose meaning is unknown:** none known.
 
 ## 4. Sample exports
 
-- **Files / location:** none committed yet. The loopback tests build
-  `/payments` answers from the server source (`lib/payments.ts` `debit` and
-  `credit`); regtest fixtures from a recording worker will replace them.
-- **Row types covered:** every type above, synthetic.
-- **Row types NOT yet covered by real data:** all.
+- **Files / location:** [samples/coinos/](samples/coinos/): `payments.json`,
+  the read-only `GET /payments` answer of one regtest account after every
+  scenario (17 payments; regtest values only), and `payments-inflight.json`,
+  the same account while a failing Lightning payment was in flight. The
+  loopback tests read both and also build synthetic records for the types
+  regtest did not reach.
+- **Row types covered:** Lightning receipts and payments, a BOLT12 receipt,
+  on-chain and Liquid receipts and payments, internal receipts (with a tip)
+  and payments.
+- **Row types NOT yet covered by real data:** ecash, fund, reconcile,
+  BOLT12 payments.
 
 ## 5. Export format details
 
@@ -115,7 +123,9 @@ counted in `skipped.unconfirmed_payments` and read again by a later sync.
   without `-ro`) can spend: Kassiber refuses it locally, before any request,
   by decoding the JWT payload.
 - **Endpoints:** `GET /payments` (no `limit`: the whole list plus the
-  archive, newest first, `{payments, count, incoming, outgoing}`); the key
+  archive, newest first, `{payments, count, incoming, outgoing}`; paging
+  with `limit`/`offset` is broken upstream, later pages come back empty and
+  `count` is the page size, so the sync never pages); the key
   check adds `GET /payments?limit=1` and `GET /me`, which the read-only token
   must be refused.
 - **Balance:** none; the read-only token cannot read `/me`.
@@ -128,5 +138,4 @@ counted in `skipped.unconfirmed_payments` and read again by a later sync.
 - C: merchant evidence (invoices, items, fiat price) in a source-neutral
   provenance table.
 - D: BTCPay-style Coinos onboarding replacing the plain key dialog.
-- Confirm every row type against the regtest fixtures and flip `docs` to
-  `sample`.
+- Confirm ecash, fund, reconcile and BOLT12 payments with real records.

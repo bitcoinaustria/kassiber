@@ -156,6 +156,12 @@
     "config_fields": "backend, source_file, source_format"
   },
   {
+    "kind": "coinos",
+    "summary": "Coinos (coinos.io) read-only API sync for the custodial account's Lightning, on-chain, Liquid and internal payments.",
+    "requires": "",
+    "config_fields": "backend"
+  },
+  {
     "kind": "wasabi",
     "summary": "Wasabi Wallet sanitized RPC/export bundle importer with CoinJoin and anonymity evidence.",
     "requires": "",
