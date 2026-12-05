@@ -447,10 +447,11 @@ fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                 .checked(true),
         ));
     }
-    let wallet_value = if current.is_empty() {
-        t("transactions:table.filter.allWallets")
+    // A selected wallet's name keeps both ends, as in its submenu; "All wallets" is prose.
+    let (wallet_value, wallet_cut) = if current.is_empty() {
+        (t("transactions:table.filter.allWallets"), Cut::End)
     } else {
-        current.clone()
+        (current.clone(), Cut::Middle)
     };
     let check =
         |label: String, glyph: Option<&'static rune::Icon>, on: bool, flip: fn(&mut App)| {
@@ -486,6 +487,7 @@ fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         Entry::Item(
             Item::new(t("review:activity.wallet"))
                 .description(wallet_value)
+                .description_revealed(wallet_cut)
                 .submenu(
                     wallets,
                     sub == Some("wallet"),
@@ -1176,6 +1178,36 @@ mod tests {
         }
         assert_eq!(hovers(&els), [ID.to_owned(), WALLET.to_owned()]);
         assert!(hovers(&elements(240.0, meta(true))).is_empty());
+    }
+
+    /// With its submenu closed, the Filters menu's Wallet item names the selected wallet in
+    /// its subtitle, cut inside the menu and shown in full on hover; "All wallets" is not.
+    #[test]
+    fn the_filters_menu_reveals_the_selected_wallet() {
+        use crate::ui::oneline::probe::{elements, hovers};
+        const WALLET: &str = "Family Foundation Treasury Multisig Vault Spending Wallet 2";
+        let menu = |wallet: &'static str| {
+            elements(400.0, move || {
+                let mut app = crate::app::tests::quiet_app();
+                app.reports.diag.act.wallet = TextEdit::new(wallet);
+                let tk = Tk::new(true, 1.0);
+                let mut layer = Vec::new();
+                filters_menu(&app, &tk, &mut layer);
+                let mut c = col().child(rune::el().key("act-filters").size(10.0, 10.0));
+                for e in layer {
+                    c = c.child(e);
+                }
+                c
+            })
+        };
+        let els = menu(WALLET);
+        let d = els
+            .iter()
+            .find(|e| e.text.as_deref() == Some(WALLET))
+            .expect("the subtitle names the wallet");
+        assert!(d.rect[0] + d.rect[2] <= 400.5, "{:?}", d.rect);
+        assert_eq!(hovers(&els), [WALLET.to_owned()]);
+        assert!(hovers(&menu("")).is_empty());
     }
 
     #[test]
