@@ -483,6 +483,7 @@ pub fn tool_capabilities(tool: &ToolEntry) -> BTreeSet<&'static str> {
     }
     if name.contains("privacy")
         || name == "ui.egress.snapshot"
+        || name == "ui.reports.key_exposure"
         || name.starts_with("ui.chain_analysis.")
     {
         capabilities.insert("privacy");

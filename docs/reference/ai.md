@@ -2265,6 +2265,19 @@ Python parity tests and the MCP registry test list them as Rust only.
 MCP lists the read at every grant and the writes from `operator` up, with
 removal marked destructive.
 
+### Key exposure
+
+`ui_reports_key_exposure` (MCP `reports_key_exposure`; read, local, Rust
+only, appended last in the catalog) reads the [key-exposure
+report](key-exposure.md#assistant-and-mcp) with its optional `wallet` and
+`taproot_hidden` arguments. The projection keeps fields by name: `options`,
+the scope wallet's id and label, the summary counts and msat totals, the
+coverage counts, and per wallet the address counts by status and script type,
+exposed keys and funded msat. Addresses, scripts, outpoints, transaction ids,
+public keys and timestamps stay on the Key Exposure page. The tool is in the
+`privacy` and `reports` areas, and the page asks the assistant under its own
+screen route, `/key-exposure`.
+
 ### Backend certificate errors
 
 A sync or connection failure `tls_certificate_untrusted` means the user's own

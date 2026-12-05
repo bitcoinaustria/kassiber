@@ -72,6 +72,8 @@ key not on chain). Each has a `_count` of addresses and a `_msat` total.
 - Desktop: `ui.reports.key_exposure` with optional `wallet` (id or label) and
   `taproot_hidden` (boolean); the page's Taproot switch sets the latter.
 - The report is a read with capability `read`, beside Privacy Mirror.
+- Assistant and MCP: `ui_reports_key_exposure` (MCP `reports_key_exposure`),
+  redacted; see [below](#assistant-and-mcp).
 
 ## What it reads
 
@@ -146,3 +148,20 @@ The report runs locally and contacts nothing (`coverage.egress` is `none`). Its
 desktop and CLI payloads carry addresses, scripts, outpoints and public keys
 already visible on chain so the owner can act on them; they never carry
 descriptors, xpubs, derivation paths, or wallet configuration.
+
+## Assistant and MCP
+
+The assistant and MCP read the report through `ui_reports_key_exposure`
+(MCP `reports_key_exposure`, at every grant), with the same `wallet` and
+`taproot_hidden` arguments. It gets the counts, not the chain identities:
+`options`, the scope wallet's id and label, every `summary` field, every
+`coverage` field, and `wallets`, one entry per wallet with its address counts
+by status (`in_danger_count`, `reused_funded_count`, `reused_count`,
+`clean_count`), `exposed_key_count`, `funded_msat`, `in_danger_msat`,
+`reused_funded_msat` and `script_type_counts`. An address two wallets watch
+counts for both. Fields are kept by name, so a field the report gains later
+stays out of the assistant's view until it is added to the projection
+(`crates/ai/src/key_exposure.rs`). Addresses, scripts, outpoints, transaction
+ids, public keys and timestamps are left out; the page shows them to the
+user. The desktop page asks the assistant under its own screen route,
+`/key-exposure`, with the `privacy` pack.
