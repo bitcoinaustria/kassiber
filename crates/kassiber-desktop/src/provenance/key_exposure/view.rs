@@ -45,7 +45,7 @@ fn refresh_button(tk: &Tk, refreshing: bool) -> El {
     if refreshing {
         glyph = glyph.looping(rune::LoopSpec::rotation(1.0));
     }
-    let b = w::button_surface(
+    let b = crate::ui::button::sized_surface(
         tk,
         row().key("ke-refresh").size(tk.r(2.0), tk.r(2.0)).center(),
         Variant::Ghost,
