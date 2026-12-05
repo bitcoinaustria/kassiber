@@ -232,6 +232,32 @@ const EXCHANGE_LIGHTNING_HASH_ROW_SQL: &str = concat!(
           AND o.wallet_id != t.wallet_id \
           AND lower(trim(coalesce(o.payment_hash, ''))) = lower(trim(t.payment_hash))))"
 );
+const BTCPAY_CHAIN_LINKS: &str = "btcpay-chain-links-v1";
+/// Profile `?1` holds an active row of a BTCPay on-chain wallet source (a
+/// `custom` wallet whose config names `sync_source = btcpay`, not the Bark
+/// wallet) naming a 64-character txid that an active row of another wallet
+/// names too, as its external id or anywhere in its raw object. Since
+/// 2026-12-05 custody holds such a send no rule links
+/// (`kassiber_custody` `btcpay_chain`), where earlier builds booked a
+/// disposal beside the other wallets' receipts. Wider than the rule (either
+/// direction, any fee, txids compared as text), never narrower.
+const BTCPAY_CHAIN_LINKS_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions t \
+    JOIN wallets w ON w.id = t.wallet_id \
+    WHERE t.profile_id = ?1 \
+      AND t.excluded = 0 \
+      AND lower(trim(coalesce(w.kind, ''))) = 'custom' \
+      AND (CASE WHEN json_valid(w.config_json) AND json_type(w.config_json) = 'object' \
+        THEN lower(trim(coalesce(json_extract(w.config_json, '$.sync_source'), ''))) = 'btcpay' \
+          AND upper(replace(trim(coalesce(json_extract(w.config_json, '$.payment_method_id'), '')), '_', '-')) != 'BTC-ARK' \
+        ELSE 0 END) \
+      AND upper(trim(coalesce(t.asset, ''))) = 'BTC' \
+      AND length(trim(coalesce(t.external_id, ''))) = 64 \
+      AND EXISTS (SELECT 1 FROM transactions o \
+        WHERE o.profile_id = ?1 \
+          AND o.excluded = 0 \
+          AND o.wallet_id != t.wallet_id \
+          AND (lower(trim(coalesce(o.external_id, ''))) = lower(trim(t.external_id)) \
+            OR instr(lower(coalesce(o.raw_json, '')), lower(trim(t.external_id))) > 0)))";
 const BARK_ACTIVE_ONCHAIN_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions t \
     WHERE t.profile_id = ?1 \
       AND t.excluded = 0 \
@@ -315,6 +341,7 @@ pub(crate) fn migrate_with_observer(
     crate::fee_reading::migrate(conn, observer)?;
     coinbase_network_scope(conn, observer)?;
     exchange_lightning_hash(conn, observer)?;
+    btcpay_chain_links(conn, observer)?;
     crate::stored_errors::migrate(conn, observer)
 }
 
@@ -847,6 +874,14 @@ const EXCHANGE_AMOUNT_TIME_LINKS: OneTime = OneTime {
     current_explanation: "Recorded after rebuilding journals with amount-and-time exchange links.",
 };
 
+const BTCPAY_CHAIN: OneTime = OneTime {
+    name: BTCPAY_CHAIN_LINKS,
+    requires: None,
+    row_sql: BTCPAY_CHAIN_LINKS_ROW_SQL,
+    explanation: "Marks previously processed books with an active BTCPay on-chain wallet-source row whose txid another wallet's row names stale so journals rebuild: a BTCPay send no rule links is held, with the rows naming its transaction, instead of booking a disposal beside them.",
+    current_explanation: "Recorded after rebuilding journals with the BTCPay on-chain wallet-source rule.",
+};
+
 const COINBASE_NETWORK: OneTime = OneTime {
     name: COINBASE_NETWORK_SCOPE,
     requires: None,
@@ -923,6 +958,25 @@ pub(crate) fn coinbase_network_scope(
     observer: &mut impl FnMut(&str) -> Result<()>,
 ) -> Result<()> {
     invalidate_once(conn, observer, &COINBASE_NETWORK)
+}
+
+/// One-time invalidation for previously processed books holding an active
+/// BTCPay on-chain wallet-source row whose txid another wallet's row names
+/// (`BTCPAY_CHAIN_LINKS_ROW_SQL`). Earlier builds booked a BTCPay send to
+/// the owner's own wallets or an exchange deposit as a
+/// disposal beside new acquisitions; this build holds it. Like
+/// `binance_onchain_scope`.
+pub(crate) fn btcpay_chain_links(
+    conn: &mut Connection,
+    observer: &mut impl FnMut(&str) -> Result<()>,
+) -> Result<()> {
+    invalidate_once(conn, observer, &BTCPAY_CHAIN)
+}
+
+/// Record `btcpay-chain-links-v1` when a current build finishes processing
+/// a profile it selects, like `mark_binance_onchain_scope_current`.
+pub fn mark_btcpay_chain_links_current(conn: &Connection, profile_id: &str) -> Result<bool> {
+    mark_current(conn, profile_id, &BTCPAY_CHAIN)
 }
 
 fn invalidate_once(
@@ -1863,6 +1917,59 @@ mod tests {
         assert_eq!(stale, ["affected"]);
         crate::schema::verify(&book.connection).unwrap();
         assert!(!mark_exchange_lightning_hash_current(&book.connection, "affected").unwrap());
+    }
+
+    /// `btcpay-chain-links-v1` selects, once, a processed book whose BTCPay
+    /// on-chain wallet-source row names a txid another wallet's row names
+    /// (as its id or in its raw object); not a Bark wallet's, an excluded
+    /// counterpart's, a row of the same wallet's, or a lone send's book.
+    #[test]
+    fn btcpay_chain_links_invalidates_books_sharing_a_btcpay_txid_once() {
+        let current = JOURNAL_CALCULATION_SEMANTICS_VERSION;
+        let txid = "c".repeat(64);
+        let upper = txid.to_uppercase();
+        let raw = format!(r#"{{"txid": "{txid}"}}"#);
+        let (_root, mut book) = book();
+        let mut sql = String::from("INSERT INTO workspaces VALUES('ws','synthetic','fixed');");
+        // (profile, BTCPay config, other row's external id, its raw json,
+        // its excluded flag, whether it sits in the BTCPay wallet).
+        let chain = r#"{"sync_source": "btcpay", "payment_method_id": "BTC-CHAIN"}"#;
+        let bark = r#"{"sync_source": "btcpay", "payment_method_id": "btc_ark"}"#;
+        for (profile, config, other, other_raw, excluded, same) in [
+            ("affected", chain, &*upper, "{}", 0, false),
+            ("raw", chain, "kraken:LD1", &*raw, 0, false),
+            ("lonely", chain, "x", "{}", 0, false),
+            ("bark", bark, &*txid, "{}", 0, false),
+            ("plain", "{}", &*txid, "{}", 0, false),
+            ("broken", "not json", &*txid, "{}", 0, false),
+            ("excluded", chain, &*txid, "{}", 1, false),
+            ("same", chain, &*txid, "{}", 0, true),
+        ] {
+            sql.push_str(&format!(
+                "INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,gains_algorithm,last_processed_at,last_processed_tx_count,journal_semantics_version,required_journal_semantics_version,created_at) VALUES('{profile}','ws','{profile}','EUR','generic','FIFO','fixed',1,{current},{current},'fixed');
+                 INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('p-{profile}','ws','{profile}','BTCPay','custom','{config}','fixed');
+                 INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('o-{profile}','ws','{profile}','Cold','address','fixed');
+                 INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,fingerprint,occurred_at,direction,asset,amount,amount_includes_fee,excluded,created_at) VALUES('tp-{profile}','ws','{profile}','p-{profile}','{txid}','fp-{profile}','fixed','outbound','BTC',1,1,0,'fixed');
+                 INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,fingerprint,occurred_at,direction,asset,amount,raw_json,excluded,created_at) VALUES('to-{profile}','ws','{profile}','{}-{profile}','{other}','fo-{profile}','fixed','inbound','BTC',1,'{other_raw}',{excluded},'fixed');",
+                if same { "p" } else { "o" }
+            ));
+        }
+        book.connection.execute_batch(&sql).unwrap();
+        btcpay_chain_links(&mut book.connection, &mut |_| Ok(())).unwrap();
+        let after_first = book.connection.total_changes();
+        btcpay_chain_links(&mut book.connection, &mut |_| Ok(())).unwrap();
+        assert_eq!(book.connection.total_changes(), after_first);
+        let stale: Vec<String> = book
+            .connection
+            .prepare("SELECT id FROM profiles WHERE last_processed_at IS NULL ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert_eq!(stale, ["affected", "raw"]);
+        crate::schema::verify(&book.connection).unwrap();
+        assert!(!mark_btcpay_chain_links_current(&book.connection, "affected").unwrap());
     }
 
     /// `exchange-link-hardening-v1` invalidates, once, every processed book

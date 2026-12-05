@@ -1774,13 +1774,15 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
   in-transit custody, and cross-period balances/basis/reports. Looser matching
   or quarantine exclusion is not a fix.
 - [ ] Resolve the remaining BTCPay folded-in-fee disposal cases. Sends that
-  completed BTCPay payouts explain now book their fee separately; a send BTCPay
-  did not create as a payout (for example from its wallet send page) still
-  carries the fee inside the amount and can overstate proceeds, and an
-  owned-plus-external batched payment can absorb the external outflow into
-  transfer fees. Recover fee evidence from an authoritative source or expose
-  an explicit fee-unknown state; correct net holdings alone do not prove
-  correct tax treatment.
+  completed BTCPay payouts explain now book their fee separately, and a
+  wallet-source send whose transaction another wallet names is held as
+  `btcpay_send_unproven` (2026-12-05). A payment to someone else BTCPay did
+  not create as a payout (for example from its wallet send page) still
+  carries the fee inside the amount and can overstate proceeds. Recover fee
+  evidence from an authoritative source; correct net holdings alone do not
+  prove correct tax treatment. The same unknown-fee hold could cover other
+  graphless fee-inclusive sends (generic imports) naming an own wallet's
+  transaction.
 - [ ] Resolve the deferred unknown-change-script case: a self-transfer's change
   outside the ownership index can appear as an external disposal. Archived
   policies, historical derivation floors, and bounded deeper scans mitigate

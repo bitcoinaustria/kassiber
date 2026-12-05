@@ -530,6 +530,11 @@
         "title": "This Coinbase transfer was stored wrongly by an earlier version",
         "why": "An earlier Kassiber version stored this Coinbase deposit or withdrawal before Coinbase had completed it, or stored a send with its network fee still inside the amount. Kassiber does not book it, so tax reports wait until it is corrected.",
         "provide": "Sync the Coinbase wallet again to correct it. If Coinbase never completed it, exclude this transaction."
+      },
+      "btcpaySendUnproven": {
+        "title": "BTCPay does not say where this send went",
+        "why": "BTCPay's wallet history gives only the total that left the wallet, not the outputs and often not the network fee. Another of your wallets names the same transaction, so this may be a move between your own wallets rather than a payment. Kassiber books neither until it can tell; tax reports wait.",
+        "provide": "Sync the wallet that received it so its chain data can prove the move, or link it to the matching receipt in the matching tools. If it paid someone else, set its kind on the transaction."
       }
     },
     "category": {

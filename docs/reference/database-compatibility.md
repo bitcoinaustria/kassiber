@@ -472,6 +472,33 @@ before amount-and-time links. No released build carried amount-and-time
 links, so no stored journal needs that ordering repaired; a book a
 development build of them processed is covered by rebuilding it.
 
+## BTCPay on-chain wallet-source sends
+
+Before 2026-12-05 a BTCPay on-chain wallet source's send (BTCPay states only
+its net debit, a manual send with the fee inside) booked as a disposal when its
+transaction paid two of the owner's wallets or an exchange deposit, beside
+new acquisitions, and those journals passed freshness checks. This build
+holds it as `btcpay_send_unproven`
+([BTCPay on-chain wallet history](custody-resolution.md#btcpay-on-chain-wallet-history)).
+
+Opening a processed book runs the one-time `btcpay-chain-links-v1`
+invalidation (`crates/store/src/semantics.rs`, via `Book::open_migrating`,
+after `exchange-lightning-hash-v1`) when it holds an active BTC row of a
+`custom` wallet whose config names `sync_source = btcpay` (not the Bark
+wallet `BTC-ARK`) with a 64-character external id that an active row of
+another wallet names too, as its external id or anywhere in its raw object
+(compared case-insensitively). The selection is wider than the rule (either
+direction, any fee), so some books merely rebuild to the same figures. Its
+audit row and cleared processing markers block reports until `journals
+process` rebuilds; a book this build processes records the audit itself
+(`mark_btcpay_chain_links_current`), so reopening it changes nothing, and
+other books get no audit row. Older Rust builds refuse a book with the audit
+row (`schema::verify`); the released Python app (v0.22.78) opens it and
+would rebuild it with the old figures, like every correction since its
+release. The calculation semantics version is not bumped, for the reason
+given for `binance-onchain-scope-v1` above
+(`btcpay_chain_links_invalidates_books_sharing_a_btcpay_txid_once`).
+
 ## BTCPay Bark on-chain settlements
 
 [BTCPay Bark on-chain sends](custody-resolution.md#exchange-withdrawals-that-name-their-txid)

@@ -256,12 +256,20 @@ impl StageSnapshot {
                     "chain_instance_id",
                     "samourai",
                     crate::interpretation::platforms::BINDING,
+                    crate::interpretation::btcpay_chain::WALLET_SOURCE,
                 ]
                 .contains(&key.as_str())
             }) {
                 return Err(
                     "custody configuration contains fields outside normalized facts".into(),
                 );
+            }
+            // The BTCPay wallet-source fact crosses only as `true`.
+            if config
+                .get(crate::interpretation::btcpay_chain::WALLET_SOURCE)
+                .is_some_and(|v| *v != Value::Bool(true))
+            {
+                return Err("custody BTCPay wallet-source fact is not true".into());
             }
             // A binding crosses only in its canonical form.
             if config

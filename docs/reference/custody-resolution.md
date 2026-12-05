@@ -69,6 +69,7 @@ establish an external origin.
 | A platform row's counterpart is a record, not an observation: an own wallet's file-imported row (Ledger Live, Wasabi, BTCPay export, Bull wallet, generic import) naming a valid txid, or another platform wallet's movement row; both name the same txid and the exact principal, or the platform row names none and the record is its only exact amount-and-time candidate | Automatic MOVE with the `exchange_recorded_counterpart` evidence, after the observer-backed rules and only among the rows they left free; several candidates hold as `exchange_transfer_ambiguous`. See [recorded counterparts](#recorded-counterparts). |
 | A custodial platform's Lightning withdrawal or deposit row and one of the owner's Lightning wallet rows (LND, Core Lightning, Phoenix, NWC, BTCPay Lightning ledger, Bark) name the same settled payment hash, in opposite directions, for exactly the same principal, and at least one hash comes from an adapter | Automatic MOVE with the `exchange_lightning_hash` evidence; a hash naming more rows holds them as `exchange_lightning_hash_ambiguous`. See [exchange Lightning payments](#exchange-lightning-payments). |
 | A BTCPay Bark on-chain send (`send-onchain`, `offboard`, or `onchain-send`) names the txid of an owned wallet's observed receipt, and its principal is exactly that receipt's one owned output | Automatic MOVE with the `bark_txid_exact` evidence; see [exchange withdrawals and Bark sends](#exchange-withdrawals-that-name-their-txid). Anything less exact keeps today's hold or candidate. |
+| A BTCPay on-chain wallet source's send (BTCPay states only its net debit, usually with the fee inside) names a transaction another wallet of the book names (an observed receipt, an exchange deposit, a file record), and no rule links it | Held as `btcpay_send_unproven`, the other rows as `transfer_pair_dependency_blocked`; never a disposal beside new acquisitions. A send naming a transaction no other wallet names stays a payment. See [BTCPay on-chain wallet history](#btcpay-on-chain-wallet-history). |
 | The recipient synced first and its native inputs imply a missing debit from another connected wallet | `ownership_transfer_source_missing` holds the receipt until the sender's history is available. It does not invent a new acquisition or an absent debit. |
 | A collaborative transaction returns a wallet's entire contribution while another participant funds the recipient or pays the fee | Complete native wallet-net evidence rules out a missing debit. A proven zero-movement observer row is non-economic; foreign-paid fees are not attributed to the owner. |
 | An address list and a later descriptor overlap on some receipt outputs | Complete current native evidence and canonical script ownership apportion the receipt once per output. Imported rows remain unchanged. Incomplete or conflicting evidence produces a targeted quantity hold. |
@@ -502,6 +503,37 @@ outputs, freshness) as it was; the binding is configuration the user sets,
 never inferred from rows. No stored book carries the key before this
 build, so no upgrade invalidation is needed.
 
+
+## BTCPay on-chain wallet history
+
+A classic BTCPay on-chain wallet (`BTC-CHAIN`) synced as a wallet source
+(`btcpay setup --route STORE=wallet_source`: a `custom` wallet with
+`sync_source = btcpay`, neither the Bark wallet nor a payment ledger) reads
+Greenfield's wallet history, which states only the net amount that left the
+wallet: no fee, outputs or addresses. A send that completed payouts explain
+stores its fee apart ([imports](imports.md#btcpay)); any other send (a sweep
+from BTCPay's wallet send page) is stored with the fee inside its amount
+and fee 0, so its amount alone never says what part reached whom. Custody
+never reads the wallet configuration: the journal loader passes it only the
+derived fact `btcpay_wallet_source: true` beside the chain and network (the
+snapshot refuses any other value), as it passes a platform binding.
+
+A send (either kind) whose transaction another wallet of the book names
+(an own wallet's observed receipt, an exchange deposit row naming the txid,
+a file-imported row), left free by every other rule, is held as
+`btcpay_send_unproven` (report-blocking; detail `txid` and
+`counterpart_transaction_ids`), and each of those rows as
+`transfer_pair_dependency_blocked`, instead of booking a disposal beside new
+acquisitions (`crates/custody/src/interpretation/btcpay_chain.rs`). Earlier
+builds booked a batch sweep to two own wallets as a disposal and two
+acquisitions, and a sweep to a Kraken deposit (BTCPay's gross 500,418,000
+msat against the deposit's 500,000,000) as a disposal. A sweep to one own
+wallet already formed a same-txid pair and keeps its
+`recorded_transfer_authority_conflict` hold. A send naming a transaction no
+other wallet of the book names stays a presumed disposal, and a send the
+owner classified (a kind, taxability or Austrian override, or an applied
+commercial document) is not held. Linking it by hand (`transfers pair`),
+classifying it, or excluding it resolves the hold; the rows it held follow.
 
 ## Exchange Lightning payments
 

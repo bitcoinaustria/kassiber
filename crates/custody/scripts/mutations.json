@@ -26207,5 +26207,86 @@
       "recorded_split_receipts_hold_only_when_they_add_up"
     ],
     "rule": "Dismissed pairings release a same-txid hold."
+  },
+  {
+    "id": "btcpay-chain-hold",
+    "file": "crates/custody/src/interpretation/safety.rs",
+    "find": "        let mut unproven = btcpay_chain::hold(context, snapshot, &claimed)?;\n",
+    "replace": "        let mut unproven = btcpay_chain::Held::default();\n",
+    "expect_failing": [
+      "btcpay_batch_sweep_without_provenance_is_held",
+      "btcpay_batch_payout_with_a_known_fee_is_held"
+    ],
+    "rule": "A BTCPay wallet-source send no rule links, naming a transaction another wallet names, is held, never a silent disposal."
+  },
+  {
+    "id": "btcpay-chain-hold-needs-counterpart",
+    "file": "crates/custody/src/interpretation/btcpay_chain.rs",
+    "find": "        if others.is_empty() {\n",
+    "replace": "        if false {\n",
+    "expect_failing": [
+      "btcpay_send_without_a_counterpart_is_not_held"
+    ],
+    "rule": "A BTCPay send naming a transaction no other wallet names stays a payment."
+  },
+  {
+    "id": "btcpay-chain-hold-decided",
+    "file": "crates/custody/src/interpretation/btcpay_chain.rs",
+    "find": "                && !amount_time::decided(row)\n",
+    "replace": "",
+    "expect_failing": [
+      "btcpay_send_the_owner_classified_is_not_held"
+    ],
+    "rule": "A BTCPay send the owner classified is not held."
+  },
+  {
+    "id": "btcpay-chain-hold-dependents",
+    "file": "crates/custody/src/interpretation/btcpay_chain.rs",
+    "find": "            if free(other) {\n",
+    "replace": "            if false {\n",
+    "expect_failing": [
+      "btcpay_batch_sweep_without_provenance_is_held"
+    ],
+    "rule": "The rows naming a held BTCPay send's transaction wait on it instead of booking as acquisitions."
+  },
+  {
+    "id": "btcpay-chain-wallet-source-fact",
+    "file": "crates/custody/src/interpretation/btcpay_chain.rs",
+    "find": "    *config.field(WALLET_SOURCE) == Value::Bool(true)\n",
+    "replace": "    true\n",
+    "expect_failing": [
+      "only_btcpay_on_chain_wallet_sources_are_held"
+    ],
+    "rule": "Only a wallet the journal loader marks as a BTCPay on-chain wallet source is one."
+  },
+  {
+    "id": "btcpay-chain-wallet-source-custom",
+    "file": "crates/custody/src/interpretation/btcpay_chain.rs",
+    "find": "    if text(row.at(\"wallet_kind\")).py_strip().py_lower() != \"custom\" {\n        return false;\n    }\n    let config",
+    "replace": "    let config",
+    "expect_failing": [
+      "only_btcpay_on_chain_wallet_sources_are_held"
+    ],
+    "rule": "A BTCPay on-chain wallet source is a custom wallet."
+  },
+  {
+    "id": "btcpay-chain-wallet-source-fact-refused",
+    "file": "crates/custody/src/snapshot/book.rs",
+    "find": "                .is_some_and(|b| *b != Value::Bool(true))\n",
+    "replace": "                .is_some_and(|_| false)\n",
+    "expect_failing": [
+      "a_btcpay_wallet_source_fact_other_than_true_is_refused"
+    ],
+    "rule": "The BTCPay wallet-source fact crosses into custody only as true."
+  },
+  {
+    "id": "btcpay-chain-hold-inert-row-match",
+    "file": "crates/custody/src/interpretation/safety.rs",
+    "find": "                pairs::source_name(pair) != \"row_matched\"\n",
+    "replace": "                true\n",
+    "expect_failing": [
+      "btcpay_sweep_to_an_exchange_deposit_is_held"
+    ],
+    "rule": "A same-txid row match between two unobserved rows claims nothing, so a BTCPay send to an exchange deposit is held."
   }
 ]

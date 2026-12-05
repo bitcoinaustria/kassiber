@@ -430,6 +430,7 @@ fn reason_cause(reason: &str) -> Option<&'static str> {
         "exchange_transfer_ambiguous" => "exchangeTransferAmbiguous",
         "exchange_lightning_hash_ambiguous" => "exchangeLightningHashAmbiguous",
         "coinbase_movement_repair_required" => "coinbaseMovementRepair",
+        "btcpay_send_unproven" => "btcpaySendUnproven",
         "book_reset_decision_held" => "resetDecisionHeld",
         "custody_basis_barrier" => "basisBarrier",
         "transfer_pair_dependency_blocked" => "pairDependency",
