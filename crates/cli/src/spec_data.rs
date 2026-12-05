@@ -4,7 +4,7 @@
 use crate::spec::*;
 
 /// Every parser `build_parser()` builds, depth first; index 0 is `kassiber`.
-pub(crate) static PARSERS: [Parser; 422] = [
+pub(crate) static PARSERS: [Parser; 423] = [
     Parser {
         prog: "kassiber",
         description: Some("Open-source, local-first Bitcoin accounting with wallet buckets and multi-wallet support. CLI surface of the Kassiber suite; a desktop GUI is also available."),
@@ -4942,7 +4942,7 @@ pub(crate) static PARSERS: [Parser; 422] = [
         description: None,
         actions: &[
         Action { kind: ActionKind::Help, option_strings: &["-h", "--help"], dest: Some("help"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::Suppress, value_type: ValueType::Str, required: false, help: Help::Text("show this help message and exit"), metavar: None, choices: None, subparsers: None },
-        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("reports_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("summary", 327), ("tax-summary", 328), ("balance-sheet", 329), ("portfolio-summary", 330), ("capital-gains", 331), ("journal-entries", 332), ("privacy-hygiene", 333), ("privacy-mirror", 334), ("explain-capital-gain", 335), ("psbt-privacy", 336), ("austrian-e1kv", 337), ("austrian-tax-summary", 338), ("exit-tax", 339), ("filed-snapshots", 340), ("balance-history", 343), ("export-pdf", 344), ("export-summary-pdf", 345), ("export-csv", 346), ("export-xlsx", 347), ("export-year-handoff", 348), ("cross-check", 349), ("lightning-profitability", 350), ("export-lightning-profitability-csv", 351), ("commercial-subledger", 352), ("export-commercial-subledger-csv", 353), ("source-funds", 354), ("export-source-funds-pdf", 355), ("export-source-funds-bundle", 356), ("export-austrian-e1kv-pdf", 357), ("export-austrian", 358), ("export-austrian-e1kv-xlsx", 359), ("export-austrian-e1kv-csv", 360), ("export-exit-tax-pdf", 361), ("export-exit-tax-xlsx", 362), ("wealth", 412), ("export-wealth-pdf", 413), ("export-wealth-xlsx", 414), ("export-wealth-csv", 415)], choice_help: &[ChoiceHelp { dest: "export-year-handoff", metavar: "export-year-handoff", help: Help::Text("Write one year's transactions, journal rows, opening/closing balances, roll-forward, and reconciliation to XLSX for EA / Jahresabschluss work.") }, ChoiceHelp { dest: "cross-check", metavar: "cross-check", help: Help::Text("Compare a CoinTracking or Blockpit transaction export with the book: matches, tax-relevant differences, and rows only one side has.") }] }) },
+        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("reports_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("summary", 327), ("tax-summary", 328), ("balance-sheet", 329), ("portfolio-summary", 330), ("capital-gains", 331), ("journal-entries", 332), ("privacy-hygiene", 333), ("privacy-mirror", 334), ("key-exposure", 422), ("explain-capital-gain", 335), ("psbt-privacy", 336), ("austrian-e1kv", 337), ("austrian-tax-summary", 338), ("exit-tax", 339), ("filed-snapshots", 340), ("balance-history", 343), ("export-pdf", 344), ("export-summary-pdf", 345), ("export-csv", 346), ("export-xlsx", 347), ("export-year-handoff", 348), ("cross-check", 349), ("lightning-profitability", 350), ("export-lightning-profitability-csv", 351), ("commercial-subledger", 352), ("export-commercial-subledger-csv", 353), ("source-funds", 354), ("export-source-funds-pdf", 355), ("export-source-funds-bundle", 356), ("export-austrian-e1kv-pdf", 357), ("export-austrian", 358), ("export-austrian-e1kv-xlsx", 359), ("export-austrian-e1kv-csv", 360), ("export-exit-tax-pdf", 361), ("export-exit-tax-xlsx", 362), ("wealth", 412), ("export-wealth-pdf", 413), ("export-wealth-xlsx", 414), ("export-wealth-csv", 415)], choice_help: &[ChoiceHelp { dest: "export-year-handoff", metavar: "export-year-handoff", help: Help::Text("Write one year's transactions, journal rows, opening/closing balances, roll-forward, and reconciliation to XLSX for EA / Jahresabschluss work.") }, ChoiceHelp { dest: "cross-check", metavar: "cross-check", help: Help::Text("Compare a CoinTracking or Blockpit transaction export with the book: matches, tax-relevant differences, and rows only one side has.") }] }) },
         ],
         options: &[("-h", 0), ("--help", 0)],
         mutex_groups: &[],
@@ -6408,6 +6408,21 @@ pub(crate) static PARSERS: [Parser; 422] = [
         Action { kind: ActionKind::Store, option_strings: &["--file"], dest: Some("file"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Write the CSV to this new file instead of the output"), metavar: None, choices: None, subparsers: None },
         ],
         options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--wallet", 3), ("--file", 4)],
+        mutex_groups: &[],
+        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4] }],
+        defaults: &[],
+    },
+    Parser {
+        prog: "kassiber reports key-exposure",
+        description: Some("Optional Q-day preparation for the extra careful: check the book's own Bitcoin addresses for address reuse and public keys already on chain (harmless today). Local only: reads synced history, never contacts a backend."),
+        actions: &[
+        Action { kind: ActionKind::Help, option_strings: &["-h", "--help"], dest: Some("help"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::Suppress, value_type: ValueType::Str, required: false, help: Help::Text("show this help message and exit"), metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--workspace"], dest: Some("workspace"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--profile"], dest: Some("profile"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--wallet"], dest: Some("wallet"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Only this wallet's addresses (id or label)"), metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::StoreTrue, option_strings: &["--taproot-hidden"], dest: Some("taproot_hidden"), nargs: Nargs::Zero, constant: Lit::Bool(true), default: Lit::Bool(false), value_type: ValueType::Str, required: false, help: Help::Text("Count a Taproot key as exposed only once its address is spent from, like hashed types (default: exposed from the first receive)"), metavar: None, choices: None, subparsers: None },
+        ],
+        options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--wallet", 3), ("--taproot-hidden", 4)],
         mutex_groups: &[],
         sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4] }],
         defaults: &[],
