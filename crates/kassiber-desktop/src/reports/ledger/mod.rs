@@ -186,6 +186,12 @@ pub const SCENES: &[super::Scene] = &[
         a.reports.ledger.journals.tab = journals::Tab::Reportable;
         journals::prime(a);
     }),
+    ("reports-journals-reportable-hidden", |a| {
+        a.prefs.privacy = crate::app::Privacy::HideAmounts;
+        open(a, "/journals");
+        a.reports.ledger.journals.tab = journals::Tab::Reportable;
+        journals::prime(a);
+    }),
     ("reports-journals-reportable-filtered", |a| {
         open(a, "/journals");
         a.reports.ledger.journals.tab = journals::Tab::Reportable;

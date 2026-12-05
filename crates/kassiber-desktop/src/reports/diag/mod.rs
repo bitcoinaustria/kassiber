@@ -217,6 +217,19 @@ pub const SCENES: &[super::Scene] = &[
         a.reports.diag.popup = Some(Popup::ActFilters);
         a.reports.diag.act.sub = Some("source");
     }),
+    // SYNTHETIC (as above), with the Filters menu's Wallet submenu open.
+    ("reports-activity-filters-wallet", |a| {
+        go(a, "/activity");
+        activity::inject_sample(a);
+        a.reports.diag.popup = Some(Popup::ActFilters);
+        a.reports.diag.act.sub = Some("wallet");
+    }),
+    // SYNTHETIC (as above) with sensitive details hidden: ids and wallets blur, no hover.
+    ("reports-activity-sample-hidden", |a| {
+        a.prefs.privacy = crate::app::Privacy::HideAmounts;
+        go(a, "/activity");
+        activity::inject_sample(a);
+    }),
     // SYNTHETIC (as above), with the first edit's "⋯" menu open.
     ("reports-activity-row-menu", |a| {
         go(a, "/activity");
