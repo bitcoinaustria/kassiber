@@ -477,6 +477,7 @@ fn cause_category(key: &str) -> &'static str {
         | "channelOpen"
         | "channelClose"
         | "gapHold"
+        | "gapCompile"
         | "implicitDelta" => "missing_wallet_history",
         "ownershipFeeEvidence"
         | "ownershipAssetEvidence"
@@ -515,9 +516,15 @@ pub fn cause_key(reason: &str, evidence: &Value, detail: &Value) -> Option<&'sta
         if let Some(k) = blocker_cause(blocker) {
             return Some(k);
         }
-        // A reviewed component the compiler refuses: the backend names the rule.
-        if evidence["compile_failure"]["message"].is_string() {
-            return Some("componentCompile");
+        // A refused compilation the backend names: an owner-authored component, or a gap
+        // hold Kassiber proposed itself (which the owner never authored).
+        let failure = &evidence["compile_failure"];
+        if failure["rule"].is_string() {
+            return Some(if failure["component_id"].is_string() {
+                "componentCompile"
+            } else {
+                "gapCompile"
+            });
         }
         if blocker.starts_with("custody_component_") {
             return Some("componentProblem");
@@ -679,45 +686,141 @@ pub fn cause_copy_full(
     }
 }
 
+/// One observed fact the user can check; `amounts` when it quotes amounts, so Hide amounts
+/// masks it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fact {
+    pub text: String,
+    pub amounts: bool,
+}
+
+impl Fact {
+    fn plain(text: String) -> Self {
+        Fact {
+            text,
+            amounts: false,
+        }
+    }
+}
+
 /// `causeFacts`: observed facts the user can check.
-pub fn cause_facts(evidence: &Value) -> Vec<String> {
+pub fn cause_facts(evidence: &Value) -> Vec<Fact> {
     let mut f = vec![];
     if let Some(fact) = compile_failure_fact(&evidence["compile_failure"]) {
         f.push(fact);
     }
     if evidence["pair_txids_differ"].as_bool() == Some(true) {
-        f.push(t("journals:quarantine.fact.pairTxidsDiffer"));
+        f.push(Fact::plain(t("journals:quarantine.fact.pairTxidsDiffer")));
     }
     if evidence["pair_receipt_before_spend"].as_bool() == Some(true) {
-        f.push(t("journals:quarantine.fact.pairReceiptFirst"));
+        f.push(Fact::plain(t("journals:quarantine.fact.pairReceiptFirst")));
     }
     f
 }
 
-/// Why a reviewed component does not compile, from the rule and amounts the backend names
-/// (`compile_failure`). The two amount comparisons read in the owner's words; any other rule
-/// is quoted as the backend states it.
-pub fn compile_failure_fact(failure: &Value) -> Option<String> {
-    let rule = failure["message"].as_str()?;
-    let amount = |k: &str| failure[k].as_f64().filter(|n| n.is_finite()).map(msat);
+/// The compile rules the backend names (`kassiber_custody::quantity::compile_failure::RULES`)
+/// that have their own copy; any other reads as `unlisted`.
+pub const COMPILE_RULES: [&str; 25] = [
+    "component_id_required",
+    "component_not_effective",
+    "evidence_drift",
+    "explicit_allocations_required",
+    "allocation_endpoints_invalid",
+    "observation_unavailable",
+    "source_principal_exceeded",
+    "target_principal_exceeded",
+    "source_principal_unclaimed",
+    "fee_mismatch",
+    "sink_role_unsupported",
+    "fee_not_conserved",
+    "source_not_observed",
+    "target_not_observed",
+    "allocation_not_conserved",
+    "source_not_outbound",
+    "target_not_inbound",
+    "route_unterminated",
+    "route_ambiguous",
+    "conversion_source_unobserved",
+    "route_location_missing",
+    "quantity_slice_invalid",
+    "retained_custody_invalid",
+    "gap_hold_invalid",
+    "unlisted",
+];
+
+/// An exact integer amount: msat as sats (and the msat remainder) for Bitcoin, and other
+/// assets in their 10^-11 unit as an exact decimal with the asset's code.
+pub fn exact_amount(units: i128, asset: &str) -> String {
+    let upper = asset.to_ascii_uppercase();
+    if matches!(upper.as_str(), "" | "BTC" | "LBTC") {
+        let signed = crate::format::signed_msat_sats(units);
+        let unsigned = signed
+            .split_once(' ')
+            .map_or(signed.as_str(), |(_, rest)| rest);
+        return if units < 0 {
+            format!("\u{2212} {unsigned}")
+        } else {
+            unsigned.to_owned()
+        };
+    }
+    let abs = units.unsigned_abs();
+    let whole = abs / 100_000_000_000;
+    let fraction = format!("{:011}", abs % 100_000_000_000);
+    let fraction = fraction.trim_end_matches('0');
+    let lead = if units < 0 { "\u{2212} " } else { "" };
+    if fraction.is_empty() {
+        format!("{lead}{whole} {upper}")
+    } else {
+        format!("{lead}{whole}.{fraction} {upper}")
+    }
+}
+
+/// Why a reviewed component (or a gap hold) does not compile, from the rule code and exact
+/// amounts the backend names (`compile_failure`). Never the backend's English text.
+pub fn compile_failure_fact(failure: &Value) -> Option<Fact> {
+    let rule = failure["rule"].as_str()?;
+    let asset = failure["asset"].as_str().unwrap_or("");
+    let amount = |k: &str| {
+        let v = &failure[k];
+        v.as_i64()
+            .map(i128::from)
+            .or_else(|| v.as_u64().map(i128::from))
+            .map(|n| exact_amount(n, asset))
+    };
+    let quoting = |key: &str, args: &[(&str, &str)]| {
+        Some(Fact {
+            text: tr(key, args),
+            amounts: true,
+        })
+    };
     if let (Some(claimed), Some(observed)) =
         (amount("claimed_fee_msat"), amount("observed_fee_msat"))
     {
-        return Some(tr(
+        return quoting(
             "journals:quarantine.fact.compileFee",
             &[("claimed", &claimed), ("observed", &observed)],
-        ));
+        );
     }
     if let (Some(claimed), Some(principal)) = (amount("claimed_msat"), amount("principal_msat")) {
-        return Some(tr(
+        return quoting(
             "journals:quarantine.fact.compileClaim",
             &[("claimed", &claimed), ("principal", &principal)],
-        ));
+        );
     }
-    Some(tr(
-        "journals:quarantine.fact.compileRule",
-        &[("rule", rule)],
-    ))
+    if let Some(stranded) = amount("stranded_msat") {
+        return quoting(
+            "journals:quarantine.fact.compileStranded",
+            &[("amount", &stranded)],
+        );
+    }
+    let code = if COMPILE_RULES.contains(&rule) {
+        rule
+    } else {
+        "unlisted"
+    };
+    Some(Fact::plain(t(&format!(
+        "journals:quarantine.compileRule.{code}"
+    ))))
 }
 
 /// `exclusionFitsReason`: excluding is an answer for prices and explicit classification
@@ -1420,9 +1523,11 @@ mod tests {
         let fee = serde_json::json!({
             "blocker_code": "custody_component_claim_compile",
             "compile_failure": {
-                "message": "component fee allocation does not match the observed fee",
-                "claimed_fee_msat": 359_000,
-                "observed_fee_msat": 0,
+                "rule": "fee_mismatch",
+                "component_id": "c-1",
+                "asset": "BTC",
+                "claimed_fee_msat": 359_001,
+                "observed_fee_msat": 359_000,
             }
         });
         assert_eq!(
@@ -1430,19 +1535,46 @@ mod tests {
             Some("componentCompile")
         );
         let facts = cause_facts(&fee);
+        assert_eq!(facts.len(), 1);
+        // Exact: one msat apart reads as different amounts, and Hide amounts masks it.
+        assert!(facts[0].amounts);
+        assert!(facts[0].text.contains("359 sats 1 msat"), "{facts:?}");
+        assert!(facts[0].text.contains("359 sats."), "{facts:?}");
+        assert_eq!(exact_amount(1, "BTC"), "0 sats 1 msat");
+        assert_eq!(exact_amount(0, ""), "0 sats");
+        assert_eq!(exact_amount(150_000_000_000, "usdt"), "1.5 USDT");
+        assert_eq!(exact_amount(7, "USDT"), "0.00000000007 USDT");
+        // A rule without amounts reads in the UI language from its code, never as English
+        // backend text.
+        let rule = serde_json::json!({"rule": "allocation_endpoints_invalid",
+            "message": "component allocation endpoints are invalid"});
+        let fact = compile_failure_fact(&rule).unwrap();
+        assert!(!fact.amounts);
         assert_eq!(
-            facts,
-            [tr(
-                "journals:quarantine.fact.compileFee",
-                &[("claimed", &msat(359_000.0)), ("observed", &msat(0.0))]
-            )]
+            fact.text,
+            t("journals:quarantine.compileRule.allocation_endpoints_invalid")
         );
-        assert!(facts[0].contains(&msat(359_000.0)), "{facts:?}");
-        let rule = serde_json::json!({"message": "component allocation endpoints are invalid"});
-        assert!(
-            compile_failure_fact(&rule)
-                .unwrap()
-                .contains("component allocation endpoints are invalid")
+        let unknown = serde_json::json!({"rule": "something_new"});
+        assert_eq!(
+            compile_failure_fact(&unknown).unwrap().text,
+            t("journals:quarantine.compileRule.unlisted")
+        );
+        for code in COMPILE_RULES {
+            for lang in [crate::i18n::Lang::En, crate::i18n::Lang::De] {
+                let key = format!("journals:quarantine.compileRule.{code}");
+                assert_ne!(crate::i18n::tr_in(&key, lang, &[]), key, "{code}");
+            }
+        }
+        // A gap hold Kassiber proposed is not described as an owner-authored component.
+        let gap = serde_json::json!({"blocker_code": "custody_gap_hold_compile",
+            "compile_failure": {"rule": "gap_hold_invalid", "gap_id": "g-1"}});
+        assert_eq!(
+            cause_key("custody_quantity_unresolved", &gap, &Value::Null),
+            Some("gapCompile")
+        );
+        assert_eq!(
+            category_for_reason("custody_quantity_unresolved", &gap, &Value::Null),
+            "missing_wallet_history"
         );
         // Without the backend's reason, the stored-blocker copy stays.
         let bare = serde_json::json!({"blocker_code": "custody_component_claim_compile"});
