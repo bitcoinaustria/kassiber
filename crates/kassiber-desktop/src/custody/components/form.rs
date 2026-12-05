@@ -1351,7 +1351,7 @@ fn alloc_row(app: &App, tk: &Tk, layer: &mut Vec<El>, f: &FormUi, idx: usize, wi
         tk,
         format!("cc-alloc-rm-{key}"),
         Variant::Ghost,
-        tk.r(2.25),
+        tk.r(2.0),
         &I::TRASH_2,
         tk.r(1.0),
         t("review:swap.components.form.allocations.remove"),

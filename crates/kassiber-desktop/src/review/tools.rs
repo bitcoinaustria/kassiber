@@ -420,23 +420,25 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .as_ref()
         .is_some_and(|k| s.queue.iter().any(|(q, _)| q == k));
     let tool_label = s.tool.map(tool_name).unwrap_or("");
-    // The file bar.
-    let mut file_btn = row()
-        .key("rc-tools-file")
-        .h(tk.r(2.0))
-        .max_w(tk.r(30.0))
-        .pl(tk.r(0.25))
-        .pr(tk.r(0.625))
-        .gap(tk.r(0.5))
-        .center_y()
-        .radius(tk.r(0.375))
-        .border(1.0, tk.border)
-        .fill(tk.background.alpha(0.7))
-        .hover(tk.muted.alpha(0.6))
-        .role("button")
-        .label(format!("{name} {}", t("review:reconcile.tools.changeFile")))
-        .focusable(true)
-        .on_press_tx(choose_file);
+    // The file bar: a secondary `Sm` button drawn by hand only because it shows the tool's logo
+    // and the file name with a muted "change" after it.
+    let mut file_btn = btn::sized_surface(
+        tk,
+        row()
+            .key("rc-tools-file")
+            .h(tk.r(2.0))
+            .max_w(tk.r(30.0))
+            .pl(tk.r(0.25))
+            .pr(tk.r(0.875))
+            .gap(tk.r(0.5))
+            .center_y(),
+        Variant::Outline,
+        tk.r(2.0),
+    )
+    .role("button")
+    .label(format!("{name} {}", t("review:reconcile.tools.changeFile")))
+    .focusable(true)
+    .on_press_tx(choose_file);
     file_btn = match s.tool {
         Some(tool) => file_btn.child(mark(app, cx, tk, tool, tk.r(1.5), tk.r(0.125))),
         None => file_btn.child(ic(&I::FILE_UP, tk.r(1.0), tk.muted_fg).ml(tk.r(0.25))),
@@ -487,18 +489,19 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let Some(tool) = s.tool else {
         // `ToolQuestion`.
         let mut btns = row().gap(tk.r(0.5)).justify_center().flex_wrap();
+        // Choice buttons on the shared secondary surface, drawn by hand for the tool logos.
         for option in TOOLS {
             btns = btns.child(
-                crate::txdetail::widgets::button_surface(
+                btn::sized_surface(
                     tk,
                     row()
                         .key(format!("rc-tools-pick-{option}"))
-                        .h(tk.r(2.25))
+                        .h(tk.r(2.0))
                         .px(tk.r(0.75))
                         .gap(tk.r(0.5))
                         .center_y(),
                     Variant::Outline,
-                    tk.r(2.25),
+                    tk.r(2.0),
                 )
                 .role("button")
                 .label(tool_name(option))
@@ -561,7 +564,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             );
         for option in TOOLS.iter().copied().filter(|o| *o != tool) {
             c = c.child(
-                crate::txdetail::widgets::button_surface(
+                btn::sized_surface(
                     tk,
                     row()
                         .key(format!("rc-tools-readas-{option}"))
@@ -641,7 +644,7 @@ fn year_picker(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                  left: bool| {
         let mut b = row()
             .key(key.to_owned())
-            .size(tk.r(2.0) - 2.0, tk.r(2.0) - 2.0)
+            .size(tk.r(2.0), tk.r(2.0))
             .center()
             .border_sides(
                 if left {
@@ -659,7 +662,7 @@ fn year_picker(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             .child(ic(glyph, tk.r(1.0), tk.muted_fg));
         if let Some(y) = target {
             b = b
-                .hover(tk.muted.alpha(0.6))
+                .hover(tk.fg.alpha(0.05))
                 .on_press(move |a: &mut App| st(a).year = y);
         }
         b
@@ -667,12 +670,12 @@ fn year_picker(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let open = app.review.popup == Some(Popup::Year);
     let center = row()
         .key("rc-tools-year")
-        .h(tk.r(2.0) - 2.0)
+        .h(tk.r(2.0))
         .min_w(tk.r(6.0))
         .px(tk.r(0.75))
         .gap(tk.r(0.375))
         .center()
-        .hover(tk.muted.alpha(0.6))
+        .hover(tk.fg.alpha(0.05))
         .role("button")
         .label(tr(
             "transactions:dashboard.export.yearPicker.label",
@@ -705,14 +708,17 @@ fn year_picker(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 });
             b = if full { b.w_full() } else { b.grow(1.0).w(0.0) };
             b = if checked {
-                b.fill(tk.primary)
+                b.fill(btn::soft_fill(tk))
             } else {
                 b.hover(tk.muted.alpha(0.6))
             };
             b.child(
                 text(label)
-                    .font(tk.tsm(400.0).features("'tnum' 1"))
-                    .color(if checked { tk.primary_fg } else { tk.fg }),
+                    .font(
+                        tk.tsm(if checked { 500.0 } else { 400.0 })
+                            .features("'tnum' 1"),
+                    )
+                    .color(tk.fg),
             )
         };
         let mut body = col()
@@ -762,13 +768,14 @@ fn year_picker(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             4.0,
         ));
     }
+    // A stepper (its own shape: arrows either side of the year menu) on the secondary button's
+    // soft pill, so it reads as one `Sm` control.
     row()
         .h(tk.r(2.0))
         .center_y()
-        .radius(tk.r(0.375))
-        .border(1.0, tk.border)
-        .fill(tk.background.alpha(0.7))
-        .clip_rounded(tk.r(0.375))
+        .radius(btn::radius(tk, tk.r(2.0)))
+        .fill(btn::soft_fill(tk))
+        .clip_rounded(btn::radius(tk, tk.r(2.0)))
         .child(arrow(
             "rc-year-older",
             &I::CHEVRON_LEFT,
@@ -853,72 +860,34 @@ fn comparison(
         .child(headline(
             tk, result, selected, &attention, &pairs, tool_label, loading,
         ));
-    // Views and search.
-    // The views on the page's segmented track (Transfers, Journals, the Reconcile modes).
-    let mut views = row()
-        .h(tk.r(2.0))
-        .padding(tk.r(0.125))
-        .gap(tk.r(0.25))
-        .center_y()
-        .radius(tk.r(0.5))
-        .fill(tk.muted)
-        .role("radiogroup")
-        .label(t("review:reconcile.tools.views.label"));
+    // Views and search: the views on the shared segmented track, keeping the radio semantics.
+    let mut items = Vec::new();
     for (key, count) in [
         ("attention", attention.len()),
         ("matched", matched),
         ("all", scoped.len()),
     ] {
-        let on = view == key;
-        let mut b = row()
-            .key(format!("rc-view-{key}"))
-            .h(tk.r(1.75))
-            .px(tk.r(0.75))
-            .gap(tk.r(0.375))
-            .center_y()
-            .radius(tk.r(0.375))
-            .cursor(rune::Cursor::Pointer)
-            .role("radio")
-            .checked(on)
-            .label(format!(
-                "{} {}",
-                t(&format!("review:reconcile.tools.views.{key}")),
-                count
-            ))
-            .focusable(true)
-            .on_press(move |a: &mut App| {
-                st(a).view = key;
-                st(a).limit = PAGE;
-            });
-        b = if on {
-            b.fill(tk.card).box_shadow(rune::Shadow {
-                y: 1.0,
-                blur: 2.0,
-                color: Color::BLACK.alpha(0.08),
-                ..Default::default()
-            })
-        } else {
-            b.hover(tk.background.alpha(0.5))
-        };
-        let chip = row()
-            .px(tk.r(0.375))
-            .radius(999.0)
-            .fill(if on { tk.muted } else { Color::TRANSPARENT })
-            .a11y_hidden()
-            .child(
-                text(crate::format::count(count))
-                    .font(tk.t2xs(400.0).features("'tnum' 1"))
-                    .color(if on { tk.fg } else { tk.muted_fg }),
-            );
-        b = b
-            .child(
-                text(t(&format!("review:reconcile.tools.views.{key}")))
-                    .font(tk.tsm(500.0))
-                    .color(if on { tk.fg } else { tk.muted_fg }),
-            )
-            .child(chip);
-        views = views.child(b);
+        let label = t(&format!("review:reconcile.tools.views.{key}"));
+        items.push(
+            crate::ui::segment(tk, &format!("rc-view-{key}"), label.clone(), view == key)
+                .role("radio")
+                .gap(tk.r(0.375))
+                .label(format!("{label} {count}"))
+                .on_press(move |a: &mut App| {
+                    st(a).view = key;
+                    st(a).limit = PAGE;
+                })
+                .child(
+                    text(crate::format::count(count))
+                        .font(tk.txs(400.0).features("'tnum' 1"))
+                        .color(tk.muted_fg)
+                        .a11y_hidden(),
+                ),
+        );
     }
+    let views = crate::ui::segmented(tk, items)
+        .role("radiogroup")
+        .label(t("review:reconcile.tools.views.label"));
     let fk = crate::txdetail::widgets::form_kit(tk);
     let search = crate::txdetail::widgets::field(
         tk,

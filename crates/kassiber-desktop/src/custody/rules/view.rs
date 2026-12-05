@@ -333,18 +333,17 @@ fn sheet_view(app: &App, _cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
                 .color(tk.muted_fg)
                 .wrap(),
         );
-    let close = row()
-        .key("tp-rules-close")
-        .size(tk.r(1.25), tk.r(1.25))
-        .center()
-        .radius(tk.r(0.125))
-        .opacity(0.7)
-        .role("button")
-        .label(t("common:actions.close"))
-        .focusable(true)
-        .on_press(super::close)
-        .child(ic(&I::X, tk.r(1.0), tk.fg))
-        .pin(None, Some(tk.r(1.0)), Some(tk.r(1.0)), None);
+    let close = btn::icon_button(
+        tk,
+        "tp-rules-close",
+        Variant::Ghost,
+        tk.r(1.75),
+        &I::X,
+        tk.r(1.0),
+        t("common:actions.close"),
+    )
+    .on_press(super::close)
+    .pin(None, Some(tk.r(0.75)), Some(tk.r(0.75)), None);
     let surface = col()
         .key("tp-rules-sheet")
         .w(w)
@@ -751,8 +750,6 @@ fn create_dialog(app: &App, tk: &Tk, out: &mut Vec<El>) {
             &t("review:swap.createRule.createButton"),
             false,
         )
-        .h(tk.r(2.25))
-        .px(tk.r(1.0))
     } else {
         btn::button(
             tk,

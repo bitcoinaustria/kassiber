@@ -559,21 +559,24 @@ fn verify_actions(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Option<El> {
             tc("review:reconcile.verifyOnChain", vcount, &[])
         };
         let name = backend.as_ref().map(model_display).unwrap_or_default();
-        let mut v = crate::reports::ledger::common::action(
+        let mut v = btn::button_busy(
             tk,
             "rc-verify",
             Variant::Outline,
-            &I::GLOBE,
-            &label,
+            Size::Sm,
             rc.verifying,
+            Some(&I::GLOBE),
+            &label,
             !busy,
         )
         .help(tr("review:reconcile.verifyHint", &[("backend", &name)]));
         if !busy {
             v = v.on_press(on_verify);
         }
+        // A split button: one pill cut in two, the backend menu on the right half.
+        let round = btn::radius(tk, tk.r(2.0));
         let mut group = row().center_y().child(if backends.len() > 1 {
-            v.corners([tk.r(0.375), 0.0, 0.0, tk.r(0.375)])
+            v.corners([round, 0.0, 0.0, round])
         } else {
             v
         });
@@ -584,12 +587,11 @@ fn verify_actions(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Option<El> {
                 Variant::Outline,
                 tk.r(2.0),
                 &I::CHEVRON_DOWN,
-                tk.r(1.0),
+                tk.r(0.875),
                 t("review:reconcile.verifyBackend"),
             )
-            .w(tk.r(2.0))
-            .ml(-1.0)
-            .corners([0.0, tk.r(0.375), tk.r(0.375), 0.0])
+            .ml(1.0)
+            .corners([0.0, round, round, 0.0])
             .expanded(app.review.popup == Some(Popup::VerifyBackend));
             if !busy {
                 chev = crate::ui::popup::trigger(
@@ -1254,7 +1256,7 @@ fn results_column(
                             tk,
                             format!("rc-copy-{index}"),
                             Variant::Ghost,
-                            tk.r(1.5),
+                            tk.r(1.75),
                             &I::COPY,
                             tk.r(0.75),
                             t("review:reconcile.copyInputAria"),

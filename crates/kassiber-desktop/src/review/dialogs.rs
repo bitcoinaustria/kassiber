@@ -979,8 +979,6 @@ fn bulk_view(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             &tc("review:inbox.transfers.bulk.confirm", count, &[]),
             false,
         )
-        .h(tk.r(2.25))
-        .px(tk.r(0.75))
     } else {
         btn::button(
             tk,

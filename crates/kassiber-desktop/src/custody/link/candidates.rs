@@ -1056,7 +1056,7 @@ fn candidate_row(
                     tk,
                     format!("link-cand-open-{i}"),
                     Variant::Ghost,
-                    tk.r(1.5),
+                    tk.r(1.75),
                     &I::ARROW_UP_RIGHT,
                     tk.r(0.875),
                     t("review:transfersPage.showInTransactions"),

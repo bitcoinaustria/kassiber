@@ -1234,7 +1234,7 @@ pub fn move_leg(
                 tk,
                 format!("{key}-copy"),
                 Variant::Ghost,
-                tk.r(1.5),
+                tk.r(1.75),
                 &I::COPY,
                 tk.r(0.875),
                 t("review:transfersPage.leg.copyTxid"),
@@ -1253,25 +1253,21 @@ pub fn move_leg(
     if let Some(l) = leg {
         let id = l.id.clone();
         foot = foot.child(el().grow(1.0)).child(
-            row()
-                .key(format!("{key}-open"))
-                .gap(tk.r(0.125))
-                .center_y()
-                .radius(tk.r(0.125))
-                .role("link")
-                .label(t("review:transfersPage.showInTransactions"))
-                .focusable(true)
-                .hover_group()
-                .on_press(move |a: &mut App| {
-                    on_open(a);
-                    super::super::show_transaction(a, &id, None);
-                })
-                .child(
-                    text(t("review:transfersPage.showInTransactions"))
-                        .font(tk.txs(500.0))
-                        .color(tk.fg),
-                )
-                .child(ic(&I::ARROW_UP_RIGHT, tk.r(0.75), tk.fg)),
+            btn::button_trailing(
+                tk,
+                format!("{key}-open"),
+                Variant::Link,
+                Size::Xs,
+                None,
+                &t("review:transfersPage.showInTransactions"),
+                &I::ARROW_UP_RIGHT,
+                true,
+            )
+            .role("link")
+            .on_press(move |a: &mut App| {
+                on_open(a);
+                super::super::show_transaction(a, &id, None);
+            }),
         );
     }
     c.child(foot)

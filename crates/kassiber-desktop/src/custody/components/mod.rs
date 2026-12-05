@@ -660,15 +660,6 @@ fn component_row(app: &App, tk: &Tk, c: &Value, wide: bool) -> El {
     }
     // Actions by state.
     let mut actions = row().gap(tk.r(0.5)).flex_wrap();
-    let spin = |glyph: &'static rune::Icon| if pending_here { None } else { Some(glyph) };
-    let lead_spinner = |b: El, fg: Color| {
-        if pending_here {
-            b.child(kit::spinner(tk, tk.r(1.0), fg))
-        } else {
-            b
-        }
-    };
-    let _ = lead_spinner;
     if (state == "draft" || state == "active") && model::is_guided_editable(ctype) {
         let cc = c.clone();
         actions = actions.child(
@@ -701,7 +692,7 @@ fn component_row(app: &App, tk: &Tk, c: &Value, wide: bool) -> El {
             variant,
             Size::Sm,
             pending_here,
-            spin(glyph),
+            Some(glyph),
             &label,
             enabled,
         )
@@ -713,7 +704,7 @@ fn component_row(app: &App, tk: &Tk, c: &Value, wide: bool) -> El {
             actions = actions
                 .child(act_btn(
                     format!("cc-activate-{id}"),
-                    Variant::Default,
+                    Variant::Outline,
                     &I::CHECK,
                     t("review:swap.components.activate"),
                     !busy_any && activatable,
@@ -1221,9 +1212,7 @@ fn confirm_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         None,
         &confirm_label,
         !c.applying,
-    )
-    .h(tk.r(2.25))
-    .px(tk.r(1.0));
+    );
     if !c.applying {
         confirm = confirm.on_press(confirm_action);
     }

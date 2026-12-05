@@ -222,7 +222,7 @@ fn cause_panel(
                 ),
         );
         if waiting > 0 {
-            let mut w = row().gap(tk.r(0.25)).items_end().flex_wrap().child(
+            let mut w = row().gap(tk.r(0.25)).center_y().flex_wrap().child(
                 text(tc("journals:quarantine.summary.waiting", waiting, &[]))
                     .font(tk.txs(400.0))
                     .color(tk.muted_fg),
@@ -334,7 +334,7 @@ fn not_loaded(app: &App, tk: &Tk, msg: String) -> El {
     let q = &app.review.rv.q;
     let mut r = row()
         .gap(tk.r(0.5))
-        .items_end()
+        .center_y()
         .flex_wrap()
         .child(text(msg).font(tk.txs(400.0)).color(tk.muted_fg));
     if q.has_more() {
@@ -501,7 +501,6 @@ fn card(app: &App, cx: &mut Cx<App>, tk: &Tk, snap: &Snap, g: &Group, layer: &mu
         // general cannot bring that link back.
         .filter(|a| !(unlinked && a.kind == "sync_wallet"))
         .collect();
-    let primary_taken = accept || (!price_rows.is_empty() && !entering);
     let provide_inline = !rows.pairs.is_empty()
         || (!accept
             && price_rows.is_empty()
@@ -763,7 +762,7 @@ fn card(app: &App, cx: &mut Cx<App>, tk: &Tk, snap: &Snap, g: &Group, layer: &mu
         if accept {
             let scope = scope.clone().unwrap();
             r = r.child(
-                btn::button(tk, format!("{key_id}-accept"), Variant::Default, Size::Sm, None, &tc("journals:quarantine.accept.action", rows.root_count, &[]), true).on_press(move |a: &mut App| {
+                btn::button(tk, format!("{key_id}-accept"), Variant::Outline, Size::Sm, None, &tc("journals:quarantine.accept.action", rows.root_count, &[]), true).on_press(move |a: &mut App| {
                     state::start_proposal(a, PropKind::Accept, scope.clone(), vec![serde_json::json!({ "type": "accept_coarse_prices", "reason": model::ACCEPT_PRICES_REASON })]);
                 }),
             );
@@ -779,11 +778,7 @@ fn card(app: &App, cx: &mut Cx<App>, tk: &Tk, snap: &Snap, g: &Group, layer: &mu
                 btn::button(
                     tk,
                     format!("{key_id}-enter"),
-                    if accept {
-                        Variant::Outline
-                    } else {
-                        Variant::Default
-                    },
+                    Variant::Outline,
                     Size::Sm,
                     None,
                     &label,
@@ -796,11 +791,6 @@ fn card(app: &App, cx: &mut Cx<App>, tk: &Tk, snap: &Snap, g: &Group, layer: &mu
             let sync = a.kind == "sync_wallet";
             let busy = sync && app.review.rv.sync_pending;
             let disabled = a.kind == "wait_for_confirmation" || busy;
-            let variant = if i == 0 && !primary_taken {
-                Variant::Default
-            } else {
-                Variant::Outline
-            };
             let label = if unlinked && a.kind == "pair_transfer" {
                 t("journals:quarantine.cta.linkDifferently")
             } else {
@@ -809,7 +799,7 @@ fn card(app: &App, cx: &mut Cx<App>, tk: &Tk, snap: &Snap, g: &Group, layer: &mu
             let mut b = btn::button_busy(
                 tk,
                 format!("{key_id}-act-{i}"),
-                variant,
+                Variant::Outline,
                 Size::Sm,
                 busy,
                 None,

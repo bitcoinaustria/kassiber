@@ -1,6 +1,6 @@
 //! Building blocks every part of the Transfers screen shares (buttons come from `crate::ui::button`):
 //! the titled card header and its count, the stat tile, rail icons, the cut wallet
-//! name, exact bitcoin figures, row hints, the readiness pill, the developer badge, dropdown
+//! name, exact bitcoin figures, row hints, the readiness action, the developer badge, dropdown
 //! menus and dialogs. Each part keeps its own popup state; a menu or dialog is told how to close.
 
 use std::rc::Rc;
@@ -114,28 +114,6 @@ pub fn count_chip(tk: &Tk, label: String) -> El {
         .color(tk.muted_fg)
 }
 
-/// `surfaceFilterChipClassName` with an X: a removable filter chip.
-pub fn filter_chip(tk: &Tk, key: impl Into<String>, label: &str, name: String) -> El {
-    row()
-        .key(key.into())
-        .gap(tk.r(0.25))
-        .center_y()
-        .px(tk.r(0.5))
-        .py(tk.r(0.25))
-        .radius(tk.r(0.375))
-        .border(1.0, tk.border)
-        .fill(tk.background)
-        .hover(tk.muted)
-        .role("button")
-        .label(name)
-        .focusable(true)
-        .child(
-            text(label.to_owned())
-                .font(tk.txs(500.0))
-                .color(tk.muted_fg),
-        )
-        .child(ic(&I::X, tk.r(0.75), tk.muted_fg))
-}
 /// The amber icon box of a held question (`size-8 rounded-md border-amber-600/20 bg-amber-50`).
 pub fn amber_box(tk: &Tk, glyph: &'static Icon) -> El {
     let (bg, fg) = if tk.dark {
@@ -154,51 +132,39 @@ pub fn amber_box(tk: &Tk, glyph: &'static Icon) -> El {
         .child(ic(glyph, tk.r(1.0), fg))
 }
 
-#[derive(Clone, Copy)]
-pub enum PillTone {
-    Warning,
-}
-
-/// `ReadinessPill` as a button (`h-7 rounded-md border px-2 text-xs font-medium`).
-#[allow(clippy::too_many_arguments)]
-pub fn readiness_pill(
+/// The readiness action (`ReadinessPill`): an amber warning icon for the state, then a secondary
+/// button that recalculates or retries (`description` is its tooltip), the spinner while `busy`.
+pub fn readiness_action(
     tk: &Tk,
     key: &str,
-    _tone: PillTone,
-    glyph: &'static Icon,
     title: &str,
     description: &str,
     busy: bool,
     busy_title: Option<&str>,
+    on_press: fn(&mut App),
 ) -> El {
-    let fg = ink(tk, "amber");
-    let mut icon = ic(glyph, tk.r(1.0), fg);
-    if busy {
-        icon = icon.looping(rune::LoopSpec::rotation(0.9));
-    }
     let label = if busy {
         busy_title.unwrap_or(title)
     } else {
         title
     };
     row()
-        .key(key.to_owned())
-        .h(tk.r(1.75))
         .gap(tk.r(0.375))
         .center_y()
-        .role("button")
-        .label(label.to_owned())
-        .help(description.to_owned())
-        .focusable(!busy)
-        .disabled(busy)
-        .opacity(if busy { 0.6 } else { 1.0 })
-        .hover_group()
-        .child(icon)
+        .child(ic(&I::TRIANGLE_ALERT, tk.r(0.875), amber_icon(tk)).a11y_hidden())
         .child(
-            text(label.to_owned())
-                .font(tk.tsm(500.0))
-                .color(fg)
-                .group_opacity(1.0, 0.8),
+            btn::button_busy(
+                tk,
+                key.to_owned(),
+                Variant::Outline,
+                btn::Size::Sm,
+                busy,
+                Some(&I::REFRESH_CW),
+                label,
+                !busy,
+            )
+            .help(description.to_owned())
+            .on_press(on_press),
         )
 }
 

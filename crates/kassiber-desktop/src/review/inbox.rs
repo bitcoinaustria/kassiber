@@ -210,26 +210,18 @@ fn transfers(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Optio
         right = right.child(b);
     }
     // "Link manually" on Transfers, on a new link.
-    let manual = t("review:inbox.transfers.linkManually");
     right = right.child(
-        row()
-            .key("rv-link-manually")
-            .h(tk.r(2.0))
-            .px(tk.r(0.75))
-            .gap(tk.r(0.375))
-            .center_y()
-            .radius(tk.r(0.375))
-            .hover(if tk.dark {
-                tk.accent.alpha(0.5)
-            } else {
-                tk.accent
-            })
-            .role("link")
-            .label(manual.clone())
-            .focusable(true)
-            .on_press(|a: &mut App| a.navigate("/transfers?link=new"))
-            .child(ic(&I::LINK_2, tk.r(0.875), tk.fg))
-            .child(text(manual).font(tk.tsm(500.0)).color(tk.fg)),
+        btn::button(
+            tk,
+            "rv-link-manually",
+            Variant::Outline,
+            Size::Sm,
+            Some(&I::LINK_2),
+            &t("review:inbox.transfers.linkManually"),
+            true,
+        )
+        .role("link")
+        .on_press(|a: &mut App| a.navigate("/transfers?link=new")),
     );
     let mut sec = col()
         .key("rv-transfers")
@@ -768,7 +760,7 @@ fn candidate_row(
         btn::button(
             tk,
             primary_key(c),
-            Variant::Default,
+            Variant::Outline,
             Size::Xs,
             Some(&I::CHECK),
             &t("review:inbox.transfers.pair"),
