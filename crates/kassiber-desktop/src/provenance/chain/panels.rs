@@ -15,7 +15,7 @@ use super::{Bind, report, st};
 use crate::app::{App, Reply};
 use crate::i18n::{t, tr};
 use crate::theme::Tk;
-use crate::txdetail::widgets::Variant;
+use crate::ui::button::{Size, Variant, button};
 
 // ---- Watches ----------------------------------------------------------------------------
 
@@ -92,10 +92,11 @@ pub fn watch_action(
     let rule = ui.rule.clone().unwrap_or_else(|| options[0].to_owned());
     let k = key.to_owned();
     let mut c = col().min_w(0.0).items_start().child(
-        kit::btn(
+        button(
             tk,
             format!("ca-watch-{key}"),
             Variant::Ghost,
+            Size::Sm,
             None,
             &t("chainAnalysis:watch.action"),
             true,
@@ -149,7 +150,7 @@ pub fn watch_action(
                 tk,
                 format!("ca-watch-bind-{key}"),
                 &t("chainAnalysis:watch.bindBook"),
-                small,
+                Size::Xs,
                 "/settings/bitcoin",
             )),
         });
@@ -220,10 +221,11 @@ pub fn watch_action(
                 scoped.clone(),
                 rule.clone(),
             );
-            let btn = kit::btn(
+            let btn = button(
                 tk,
                 format!("ca-watch-preview-{key}"),
                 Variant::Outline,
+                Size::Sm,
                 None,
                 &t("chainAnalysis:watch.preview"),
                 enabled,
@@ -274,10 +276,11 @@ pub fn watch_action(
                 .color(tk.fg),
             );
             let (k, p) = (key.to_owned(), plan.clone());
-            let btn = kit::btn(
+            let btn = button(
                 tk,
                 format!("ca-watch-enable-{key}"),
-                Variant::Default,
+                Variant::Outline,
+                Size::Sm,
                 None,
                 &t("chainAnalysis:watch.enable"),
                 !busy,
@@ -304,7 +307,7 @@ pub fn watch_action(
             tk,
             format!("ca-watch-enc-{key}"),
             &t("chainAnalysis:watch.encryption"),
-            small,
+            Size::Xs,
             "/settings/security",
         ));
     }
@@ -414,10 +417,15 @@ pub fn inbox(app: &App, tk: &Tk) -> El {
                     .child(text(meta).font(small.mono()).color(tk.muted_fg).wrap()),
             );
         let (did, drev) = (id.clone(), rev.clone());
-        let del = kit::btn(
+        let del = button(
             tk,
             format!("ca-w-del-{id}"),
-            Variant::Ghost,
+            if removing {
+                Variant::Destructive
+            } else {
+                Variant::Outline
+            },
+            Size::Xs,
             None,
             &t(if removing {
                 "chainAnalysis:watch.confirmDelete"
@@ -447,10 +455,11 @@ pub fn inbox(app: &App, tk: &Tk) -> El {
         });
         if let Some(q) = q.clone() {
             r = r.child(
-                kit::btn(
+                button(
                     tk,
                     format!("ca-w-open-{id}"),
-                    Variant::Ghost,
+                    Variant::Outline,
+                    Size::Xs,
                     None,
                     &t("chainAnalysis:watch.open"),
                     true,
@@ -459,10 +468,11 @@ pub fn inbox(app: &App, tk: &Tk) -> El {
             );
         }
         let (cid, crev) = (id.clone(), rev);
-        let toggle = kit::btn(
+        let toggle = button(
             tk,
             format!("ca-w-toggle-{id}"),
-            Variant::Ghost,
+            Variant::Outline,
+            Size::Xs,
             None,
             &t(if enabled {
                 "chainAnalysis:watch.pause"
@@ -489,10 +499,11 @@ pub fn inbox(app: &App, tk: &Tk) -> El {
         body = body.child(r);
     }
     if !watches.is_empty() {
-        let b = kit::btn(
+        let b = button(
             tk,
             "ca-w-check",
             Variant::Outline,
+            Size::Sm,
             None,
             &t("chainAnalysis:watch.check"),
             !busy,
@@ -577,10 +588,11 @@ pub fn inbox(app: &App, tk: &Tk) -> El {
             .cloned();
         if let Some(q) = wq {
             r = r.child(
-                kit::btn(
+                button(
                     tk,
                     format!("ca-e-open-{id}"),
-                    Variant::Ghost,
+                    Variant::Outline,
+                    Size::Xs,
                     None,
                     &t("chainAnalysis:watch.open"),
                     true,
@@ -590,10 +602,11 @@ pub fn inbox(app: &App, tk: &Tk) -> El {
         }
         if ev.get("acknowledged_at").is_none_or(Value::is_null) {
             let aid = id.clone();
-            let b = kit::btn(
+            let b = button(
                 tk,
                 format!("ca-e-ack-{id}"),
-                Variant::Ghost,
+                Variant::Outline,
+                Size::Xs,
                 None,
                 &t("chainAnalysis:watch.acknowledge"),
                 !busy,
@@ -618,10 +631,11 @@ pub fn inbox(app: &App, tk: &Tk) -> El {
     }
     if ib.before.is_some() {
         body = body.child(
-            kit::btn(
+            button(
                 tk,
                 "ca-w-latest",
                 Variant::Ghost,
+                Size::Sm,
                 None,
                 &t("chainAnalysis:watch.latest"),
                 true,
@@ -639,10 +653,11 @@ pub fn inbox(app: &App, tk: &Tk) -> El {
         .and_then(Value::as_i64)
     {
         body = body.child(
-            kit::btn(
+            button(
                 tk,
                 "ca-w-older",
                 Variant::Ghost,
+                Size::Sm,
                 None,
                 &t("chainAnalysis:watch.older"),
                 true,
@@ -800,14 +815,9 @@ fn report_impact(app: &App, tk: &Tk, k: &str, impact: &Value, observation: &Valu
             .to_owned();
         let label = t("chainAnalysis:watch.report.transaction");
         links = links.child(
-            kit::underlined(&label, small, tk.fg)
-                .key(format!("{k}-tx"))
-                .role("link")
-                .label(label.clone())
-                .focusable(true)
-                .on_press(move |a: &mut App| {
-                    crate::shell::go(a, &format!("/transactions?tx={tx_id}"))
-                }),
+            kit::text_link(tk, format!("{k}-tx"), &label, Size::Xs).on_press(move |a: &mut App| {
+                crate::shell::go(a, &format!("/transactions?tx={tx_id}"))
+            }),
         );
     }
     links = links
@@ -815,14 +825,14 @@ fn report_impact(app: &App, tk: &Tk, k: &str, impact: &Value, observation: &Valu
             tk,
             format!("{k}-journals"),
             &t("chainAnalysis:watch.report.journals"),
-            small,
+            Size::Xs,
             "/journals",
         ))
         .child(kit::link(
             tk,
             format!("{k}-reports"),
             &t("chainAnalysis:watch.report.reports"),
-            small,
+            Size::Xs,
             "/reports",
         ));
     c = c.child(body.child(links));
@@ -875,10 +885,11 @@ pub fn saved(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let title = val(app, "case.title");
     let busy = s.busy;
     let can_save = result.is_some() && !title.trim().is_empty() && !busy;
-    let save = kit::btn(
+    let save = button(
         tk,
         "ca-case-save",
         Variant::Outline,
+        Size::Sm,
         None,
         &t("chainAnalysis:case.save"),
         can_save,
@@ -978,18 +989,20 @@ pub fn saved(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             r = r.border_sides([0.0, 0.0, 1.0, 0.0], tk.border);
         }
         let (gid, cid) = (id.clone(), id.clone());
-        let load = kit::btn(
+        let load = button(
             tk,
             format!("ca-case-load-{id}"),
-            Variant::Ghost,
+            Variant::Outline,
+            Size::Xs,
             None,
             &t("chainAnalysis:case.load"),
             !busy,
         );
-        let cmp = kit::btn(
+        let cmp = button(
             tk,
             format!("ca-case-cmp-{id}"),
-            Variant::Ghost,
+            Variant::Outline,
+            Size::Xs,
             None,
             &t("chainAnalysis:case.compare"),
             !busy,
@@ -1035,9 +1048,12 @@ pub fn saved(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         ));
         if s.confirm_delete.as_deref() == Some(id.as_str()) {
             let did = id.clone();
-            let del = kit::btn_destructive(
+            let del = button(
                 tk,
                 format!("ca-case-del-{id}"),
+                Variant::Destructive,
+                Size::Xs,
+                None,
                 &t("chainAnalysis:case.delete"),
                 !busy,
             );
@@ -1066,10 +1082,11 @@ pub fn saved(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                         })
                     })
                     .child(
-                        kit::btn(
+                        button(
                             tk,
                             format!("ca-case-keep-{id}"),
-                            Variant::Ghost,
+                            Variant::Outline,
+                            Size::Xs,
                             None,
                             &t("chainAnalysis:dismiss"),
                             true,
@@ -1079,10 +1096,11 @@ pub fn saved(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             );
         } else {
             let did = id.clone();
-            let del = kit::btn(
+            let del = button(
                 tk,
                 format!("ca-case-askdel-{id}"),
-                Variant::Ghost,
+                Variant::Outline,
+                Size::Xs,
                 None,
                 &t("chainAnalysis:case.delete"),
                 !busy,
@@ -1110,10 +1128,11 @@ pub fn saved(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .and_then(Value::as_str)
         .map(str::to_owned)
     {
-        let more = kit::btn(
+        let more = button(
             tk,
             "ca-case-more",
             Variant::Ghost,
+            Size::Sm,
             None,
             &t("chainAnalysis:case.more"),
             !s.loading,
@@ -1498,16 +1517,16 @@ pub fn acquisition(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     tk,
                     "ca-acq-bind",
                     &t("settings:bookNetwork.title"),
-                    small,
+                    Size::Sm,
                     "/settings/bitcoin",
                 ))
                 .child(
                     row().child(
-                        crate::txdetail::widgets::button(
+                        button(
                             tk,
                             "ca-acq-retry",
                             Variant::Outline,
-                            crate::txdetail::widgets::Size::Sm,
+                            Size::Sm,
                             None,
                             &t("common:actions.retry"),
                             true,
@@ -1537,7 +1556,7 @@ pub fn acquisition(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 tk,
                 "ca-acq-bind",
                 &t("settings:bookNetwork.title"),
-                small,
+                Size::Sm,
                 "/settings/bitcoin",
             ));
     }
@@ -1611,7 +1630,7 @@ pub fn acquisition(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         tk,
         "ca-acq-netlink",
         &t("settings:bookNetwork.title"),
-        tk.txs(400.0),
+        Size::Xs,
         "/settings/bitcoin",
     ));
     if let Some(f) = kit::fact(
@@ -1757,15 +1776,16 @@ pub fn acquisition(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     tk,
                     "ca-acq-none",
                     &t("chainAnalysis:acquire.backend"),
-                    tk.txs(400.0),
+                    Size::Xs,
                     to,
                 )),
         );
     }
-    let preview = kit::btn(
+    let preview = button(
         tk,
         "ca-acq-preview",
         Variant::Outline,
+        Size::Sm,
         None,
         &t("chainAnalysis:acquire.preview"),
         !busy && ready,
@@ -1841,10 +1861,11 @@ pub fn acquisition(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             );
         }
         let ok = !busy && ready && !changed;
-        let apply = kit::btn(
+        let apply = button(
             tk,
             "ca-acq-apply",
-            Variant::Default,
+            Variant::Outline,
+            Size::Sm,
             None,
             &t("chainAnalysis:acquire.apply"),
             ok,
@@ -2086,10 +2107,11 @@ pub fn sources(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 )
                 .child(
                     row().child(
-                        kit::btn(
+                        button(
                             tk,
                             "ca-src-retry",
                             Variant::Outline,
+                            Size::Sm,
                             None,
                             &t("chainAnalysis:sources.retry"),
                             true,
@@ -2131,7 +2153,7 @@ pub fn sources(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 tk,
                 "ca-src-bind",
                 &t("chainAnalysis:sources.bindBook"),
-                small,
+                Size::Sm,
                 "/settings/bitcoin",
             ))
         }
@@ -2143,7 +2165,7 @@ pub fn sources(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 tk,
                 "ca-src-core",
                 &t("chainAnalysis:sources.connectCore"),
-                small,
+                Size::Sm,
                 "/connections",
             ))
         }
@@ -2328,10 +2350,11 @@ pub fn sources(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         };
         let enabled = !busy && has_backend && txid_ok;
         let (sp, ik) = (spec.clone(), input_key.clone());
-        let btn = kit::btn(
+        let btn = button(
             tk,
             "ca-src-preview",
             Variant::Outline,
+            Size::Sm,
             None,
             &t("chainAnalysis:sources.preview"),
             !busy && has_backend,
@@ -2384,10 +2407,11 @@ pub fn sources(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         };
         let mb = spec.get("max_bytes").and_then(Value::as_f64).unwrap_or(0.0) / 1024.0 / 1024.0;
         let p = plan.clone();
-        let auth = kit::btn(
+        let auth = button(
             tk,
             "ca-src-authorize",
-            Variant::Default,
+            Variant::Outline,
+            Size::Sm,
             None,
             &t("chainAnalysis:sources.authorize"),
             !busy,
@@ -2548,18 +2572,20 @@ pub fn sources(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 id.clone(),
                 item.get("revision").cloned().unwrap_or(json!(0)),
             );
-            let run = kit::btn(
+            let run = button(
                 tk,
                 format!("ca-src-run-{id}"),
-                Variant::Ghost,
+                Variant::Outline,
+                Size::Xs,
                 None,
                 &t("chainAnalysis:sources.run"),
                 !busy,
             );
-            let revoke = kit::btn(
+            let revoke = button(
                 tk,
                 format!("ca-src-revoke-{id}"),
                 Variant::Outline,
+                Size::Xs,
                 None,
                 &t("chainAnalysis:sources.revoke"),
                 !busy,
