@@ -308,6 +308,12 @@ pub fn default_api_url(kind: &str) -> &'static str {
     contract::registry::by_kind(kind).map_or("", |exchange| exchange.default_url)
 }
 
+/// Whether the exchange authenticates with the key alone (Bitpanda's key,
+/// Coinos's read-only token): it takes no secret.
+pub fn key_only(kind: &str) -> bool {
+    contract::registry::by_kind(kind).is_some_and(|exchange| exchange.key_only)
+}
+
 /// Attaches backend `backend` to an existing wallet of exchange `kind` that
 /// has none yet, such as a CSV-imported Bitvavo wallet, keeping its file
 /// source. The sync then imports into it and deduplicates against the file.
