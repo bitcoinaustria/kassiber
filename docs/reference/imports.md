@@ -1196,7 +1196,7 @@ and is not marked:
 | Generic CSV, JSON and ledger | UTC |
 | River | UTC (the export names no zone) |
 | 21bitcoin | UTC (the export names no zone) |
-| Strike | UTC (`Date & Time (UTC)`) |
+| Strike | UTC (`Date & Time (UTC)`; month first in the Activity export) |
 | CoinTracking, Blockpit | UTC (`Date (UTC)`) |
 | Bitcoin.de CSV | Europe/Berlin; a time the clock change skips or repeats is refused |
 | Bitvavo CSV | Europe/Amsterdam or UTC as the export states |
@@ -2214,10 +2214,41 @@ kassiber wallets import-strike \
   --file /path/to/strike-export.csv
 ```
 
+Strike's API cannot replace the export: it lists no outgoing payments and no
+currency exchanges (each is readable only by an id already known), and its
+receives cover only receive requests created through the API.
+
 Behavior:
 
+- the Activity export (`Date & Time (UTC)` as `M/D/YYYY H:MM`, seconds
+  optional) and the older `Mon DD YYYY HH:MM:SS` layout are both read; a
+  file with a byte-order mark is read like one without; a file whose first
+  date field passes 12 was written day first and is refused, because rows
+  whose day is 12 or less could not be told apart
 - positive `Amount BTC` rows become inbound transactions
 - negative `Amount BTC` rows become outbound transactions
+- `Amount BTC` is the whole balance change: an outbound row with a `Fee BTC`
+  is stored fee-inclusive (`amount_includes_fee`), its principal the amount
+  less the fee, and a fee larger than the amount is refused. Strike's
+  numbers show it: an executed target order credits the amount less the fee
+  at its price, and a cancelled one gives back exactly the amount. Importing
+  the export again repairs a send an earlier build stored with the fee on
+  top, unless a custody review anchors it
+- `Sale` and `Sell` rows are sales, `Buy` and `Purchase` rows buys. A sale's
+  fiat value is the proceeds Strike credited after its fiat fee (its `Amount`
+  and `Fee` add up to the bitcoin at `BTC Price`); a buy's is its `Amount`
+  plus the fee. When `BTC Price` shows that the `Amount` column already
+  states the other side of the fee (a sale before it, a buy with it), the
+  fee is taken off, or not added, accordingly
+- a target (limit) sale spans two rows under one `Reference`: `Initiated
+  target order` reserves the bitcoin with the fee in it, then `Executed
+  target order` credits the fiat or `Cancelled/expired target order` returns
+  the bitcoin. An executed pair is one sale at the execution's time and
+  price, sold for the fiat it credited, with both rows in its `raw_json`
+  (`_strike_execution`); a cancelled pair and an open order (only the
+  reservation, the bitcoin still the owner's) book nothing. An execution
+  without the row that reserved its bitcoin, and any other set of sale rows
+  under one reference, is refused: export the complete history
 - buy and sell rows preserve exact exchange execution pricing when the export
   includes `BTC Price` or fiat amount columns
 - Lightning invoice rows use a provider-scoped id (`strike:<Reference>`) and
@@ -2227,12 +2258,12 @@ Behavior:
   ([exchange Lightning payments](custody-resolution.md#exchange-lightning-payments))
 - on-chain rows use `Transaction Hash` as the transaction id when Strike
   provides one
-- `Amount BTC` is the amount sent on chain and `Fee BTC` Strike's charge on
-  top; a withdrawal whose amount is exactly an owned wallet's observed output
-  in that transaction books as an
+- a withdrawal whose principal (`Amount BTC` less `Fee BTC`) is exactly an
+  owned wallet's observed output in that transaction books as an
   [automatic own-account transfer](custody-resolution.md#exchange-withdrawals-that-name-their-txid)
 - `BTC Price` is used as the exact CSV rate when present; fiat amount columns
   and buy-row cost basis can fill pricing when Strike does not export a price
+  (a rate derived from fiat is per bitcoin of principal)
 - fiat-only deposit and reversal rows are ignored by the importer
 - a withdrawal's Bitcoin `Destination` is kept as `_kassiber_address`; a row
   without a `Transaction Hash` whose `Destination` is a Lightning address,

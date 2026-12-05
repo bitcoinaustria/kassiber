@@ -203,7 +203,7 @@ impl Format {
                 &mut Default::default(),
             ),
             Self::TwentyOne => twentyone::parse(csv::load(file)?),
-            Self::Strike => strike::parse(csv::load(file)?),
+            Self::Strike => strike::parse(csv::rows(&csv::read_sig(file)?)?),
             Self::Pocket => pocket::parse(csv::load(file)?),
             Self::LedgerLive => ledgerlive::parse(
                 csv::rows(&csv::read_sig(file)?)?,

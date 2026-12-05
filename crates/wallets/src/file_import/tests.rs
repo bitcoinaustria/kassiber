@@ -2750,6 +2750,16 @@ fn python_strike_import_vectors() {
         "../../tests/vectors/python_strike_imports.json"
     ))
     .unwrap();
+    if write_import_vectors(
+        concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/vectors/python_strike_imports.json"
+        ),
+        &cases,
+        |_| None,
+    ) {
+        return;
+    }
     assert_import_vectors(&cases);
 }
 
@@ -2901,6 +2911,131 @@ fn ledgerlive_refusals_and_late_failure_leave_the_book_unchanged() {
 const STRIKE_HEADER: &str = "Reference,Date & Time (UTC),Transaction Type,Amount EUR,Fee EUR,Amount BTC,Fee BTC,BTC Price,Cost Basis (EUR),Destination,Description,Transaction Hash,Note\n";
 const STRIKE_BUY: &str =
     "buy,Mar 08 2026 09:15:00,Buy,-100,1,0.001,0,,100,balance,purchase,,note\n";
+/// Strike's Activity export: month-first dates without seconds, CRLF, no
+/// cost basis, newest first, and target sales spread over two rows.
+const STRIKE_ACTIVITY_HEADER: &str = "Reference,Date & Time (UTC),Transaction Type,Amount EUR,Fee EUR,Amount BTC,Fee BTC,BTC Price,Destination,Description,Transaction Hash,Note\r\n";
+fn strike_activity() -> String {
+    let rows = [
+        "s-open,8/23/2026 10:00,Sale,,,-0.00404,0.00004,100000,,Initiated target order,,",
+        "s-sale,8/22/2026 9:39,Sale,99,1,-0.001,,100000,,,,",
+        "s-fiat,8/21/2026 21:57,Withdrawal,-500,,,,,,,,",
+        "s-done,8/21/2026 21:45,Sale,198,,,,99000,,Executed target order,,",
+        "s-done,8/21/2026 21:42,Sale,,,-0.00202,0.00002,100000,,Initiated target order,,",
+        "s-gone,8/21/2026 21:30,Sale,,,0.00303,,100000,,Cancelled/expired target order,,",
+        "s-gone,8/21/2026 20:47,Sale,,,-0.00303,0.00003,100000,,Initiated target order,,",
+        &format!(
+            "s-send,4/10/2026 11:59,Send,,,-0.00025418,0.00000418,,,,{},",
+            "cd".repeat(32)
+        ),
+        &format!(
+            "s-in,4/6/2026 11:09,Receive,,,0.01,,,,,{},",
+            "ef".repeat(32)
+        ),
+        "s-ln,3/8/2026 11:38,Receive,,,0.002,,,lnbc1invoice,,,",
+    ];
+    let mut text = STRIKE_ACTIVITY_HEADER.to_owned();
+    for row in rows {
+        text.push_str(row);
+        text.push_str("\r\n");
+    }
+    text
+}
+#[test]
+fn strike_activity_export_books_sales_once_and_sends_fee_inclusive() {
+    let conn = fixture();
+    conn.execute("UPDATE profiles SET fiat_currency='EUR' WHERE id='p'", [])
+        .unwrap();
+    let result = import_kind(&conn, &strike_activity(), Format::Strike).unwrap();
+    assert_eq!(
+        kassiber_envelope::get(&result, "imported"),
+        Some(&Py::from(5)),
+        "{result:?}"
+    );
+    // An instant sale's fiat is what Strike credited, after its fee.
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions WHERE external_id='strike:s-sale' AND direction='outbound' AND kind='sell' AND amount=100000000 AND fee=0 AND amount_includes_fee=0 AND fiat_value_exact='99' AND occurred_at='2026-08-22T09:39:00Z'"), 1);
+    // An executed target sale is one sale at its execution: the reserved
+    // bitcoin with the fee in it, sold for the fiat the execution credited.
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT count(*) FROM transactions WHERE external_id='strike:s-done'"
+        ),
+        1
+    );
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions WHERE external_id='strike:s-done' AND direction='outbound' AND kind='sell' AND amount=202000000 AND fee=2000000 AND amount_includes_fee=1 AND fiat_value_exact='198' AND fiat_rate_exact='99000' AND occurred_at='2026-08-21T21:45:00Z' AND raw_json LIKE '%_strike_execution%Executed target order%'"), 1);
+    // A cancelled order and an open one move nothing.
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions WHERE external_id IN ('strike:s-gone','strike:s-open','strike:s-fiat')"), 0);
+    // A send's BTC amount already has its fee in it.
+    assert_eq!(scalar(&conn, &format!("SELECT count(*) FROM transactions WHERE external_id='{}' AND direction='outbound' AND amount=25418000 AND fee=418000 AND amount_includes_fee=1 AND occurred_at='2026-04-10T11:59:00Z'", "cd".repeat(32))), 1);
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions WHERE external_id='strike:s-ln' AND direction='inbound' AND amount=200000000 AND occurred_at='2026-03-08T11:38:00Z'"), 1);
+    // What is left is what the export moved: 0.012 in, 0.00327418 out.
+    assert_eq!(scalar(&conn, "SELECT sum(CASE direction WHEN 'inbound' THEN amount ELSE -amount - CASE amount_includes_fee WHEN 1 THEN 0 ELSE fee END END) FROM transactions WHERE excluded=0"), 872582000);
+
+    // A send an earlier build stored with the fee on top is repaired by
+    // importing the export again.
+    conn.execute(
+        "UPDATE transactions SET amount_includes_fee=0 WHERE fee>0",
+        [],
+    )
+    .unwrap();
+    let again = import_kind(&conn, &strike_activity(), Format::Strike).unwrap();
+    assert_eq!(
+        kassiber_envelope::get(&again, "imported"),
+        Some(&Py::from(0))
+    );
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT count(*) FROM transactions WHERE fee>0 AND amount_includes_fee=1"
+        ),
+        2
+    );
+}
+#[test]
+fn strike_sale_and_buy_fiat_read_the_fee_their_price_shows() {
+    let conn = fixture();
+    conn.execute("UPDATE profiles SET fiat_currency='EUR' WHERE id='p'", [])
+        .unwrap();
+    // 0.001 BTC at 100000 is worth 100: a sale stating 100 states it before
+    // its fee of 1; a buy stating 101 already paid its fee, one stating 100
+    // pays it on top.
+    let text = format!("{STRIKE_ACTIVITY_HEADER}gross,8/22/2026 9:39,Sale,100,1,-0.001,,100000,,,,\r\npaid,8/22/2026 9:40,Purchase,-101,1,0.001,,100000,,,,\r\nontop,8/22/2026 9:41,Purchase,-100,1,0.001,,100000,,,,\r\n");
+    import_kind(&conn, &text, Format::Strike).unwrap();
+    for (id, value) in [("gross", "99"), ("paid", "101"), ("ontop", "101")] {
+        assert_eq!(
+            scalar(&conn, &format!("SELECT count(*) FROM transactions WHERE external_id='strike:{id}' AND fiat_value_exact='{value}'")),
+            1,
+            "{id}"
+        );
+    }
+}
+#[test]
+fn strike_activity_export_refuses_day_first_dates_and_orphan_executions() {
+    let conn = fixture();
+    let day_first = format!("{STRIKE_ACTIVITY_HEADER}s-in,4/6/2026 11:09,Receive,,,0.01,,,,,,\r\ns-late,13/8/2026 10:00,Receive,,,0.01,,,,,,\r\n");
+    let refused = import_kind(&conn, &day_first, Format::Strike).unwrap_err();
+    assert_eq!(refused.code, "validation");
+    assert!(
+        refused.message.contains("not month first"),
+        "{}",
+        refused.message
+    );
+    let orphan = format!("{STRIKE_ACTIVITY_HEADER}s-done,8/21/2026 21:45,Sale,198,,,,99000,,Executed target order,,\r\n");
+    let refused = import_kind(&conn, &orphan, Format::Strike).unwrap_err();
+    assert!(
+        refused.message.contains("without the row that reserved"),
+        "{}",
+        refused.message
+    );
+    let partial = format!("{STRIKE_ACTIVITY_HEADER}s-part,8/21/2026 21:45,Sale,99,,,,99000,,Executed target order,,\r\ns-part,8/21/2026 21:44,Sale,,,0.001,,100000,,Cancelled/expired target order,,\r\ns-part,8/21/2026 21:42,Sale,,,-0.00202,0.00002,100000,,Initiated target order,,\r\n");
+    let refused = import_kind(&conn, &partial, Format::Strike).unwrap_err();
+    assert!(
+        refused.message.contains("are not a sale Kassiber reads"),
+        "{}",
+        refused.message
+    );
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 0);
+}
 #[test]
 fn strike_active_ledger_dedupe_updates_identity_runs_and_readiness() {
     let conn = fixture();

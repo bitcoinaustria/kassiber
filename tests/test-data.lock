@@ -2,7 +2,7 @@
 # scripts/fetch-test-data.sh; never edit by hand (see
 # docs/reference/testing.md#generated-test-data). <git blob id> <path>
 branch t3code/test-data
-commit f52240893b245b186ff9b22ac30d1e1a5847855b
+commit cd4729d40655bb6c5717865549009bafe671c0e6
 ab2bfbb90cc8996dcee6933efaf1a0fd9ea88f89 crates/ai/tests/data/vectors.json
 b02df587ab3b14801a923c1049f1ce4062b1188e crates/chain/fixtures/python_btcpay.json
 76906734c1ea7bd4f09690ad90894cfcadf9f333 crates/chain/fixtures/python_cln.json
@@ -347,7 +347,7 @@ c8932d3de9b2a7be962f4c7d15f8295c417be18a crates/wallets/tests/vectors/python_poc
 d62f59a7bd14cc17c2507ff63f3d3cd648775ef0 crates/wallets/tests/vectors/python_reports.json
 fb3aa5e0b1943a3227504ca69fabac8019c1efe3 crates/wallets/tests/vectors/python_samourai_codepoints.json
 89938fec9a9f24b9a4844c6357f05c4be348d0ff crates/wallets/tests/vectors/python_samourai_imports.json
-7e68c9200f2d8b9c6328cb03dd7226b3a4a5afa4 crates/wallets/tests/vectors/python_strike_imports.json
+7337bc0b152930901a991b9add65928f1ba53067 crates/wallets/tests/vectors/python_strike_imports.json
 051c1476f8cd72c817ba56ddf4c4a6a6fcfe672e crates/wallets/tests/vectors/python_twentyone_imports.json
 0b09407ae5d10fd1487787c660d5e766240b6a7b crates/wallets/tests/vectors/python_wallet_publication.json
 36ee13481496a2d04e4942b890724d0759741118 crates/wallets/tests/vectors/python_wasabi_codepoints.json
