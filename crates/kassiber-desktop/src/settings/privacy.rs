@@ -358,7 +358,6 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     &crate::icons::CHEVRON_RIGHT,
                     &t("settings:privacy.reviewAi"),
                 )
-                .hover(tk.accent)
                 .on_press(|a: &mut App| {
                     super::open_index(a, super::AI);
                 }),
@@ -428,7 +427,6 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 &crate::icons::PENCIL,
                 &tr("settings:privacy.editEndpoint", &[("name", &b.name)]),
             )
-            .hover(tk.accent)
             .on_press(move |a: &mut App| {
                 if market {
                     super::open_index(a, super::MARKET);

@@ -3,7 +3,7 @@
 //! catalog's sources as integration cards). Choosing a ready source opens the Add connection
 //! dialog on its setup step.
 
-use rune::{Color, Cx, El, KeyEvent, Shadow, Tx, col, row, text};
+use rune::{Color, Cx, El, KeyEvent, Tx, col, row, text};
 
 use super::add::meta::{SetupKind, meta};
 use super::add::picker;
@@ -13,7 +13,6 @@ use crate::icons as I;
 use crate::overview::add_connection::{Art, Frame, Source};
 use crate::overview::catalog::{CATEGORIES, SOURCES};
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Variant, button_surface};
 use crate::ui::{ic, surface};
 
 pub struct State {
@@ -133,33 +132,17 @@ fn card(app: &App, cx: &Cx<App>, tk: &Tk, src: &'static Source) -> El {
         action
     };
     let id = src.id;
-    // `Button size="sm"`: `secondary` when selected, else `default`.
-    let btn = if selected {
-        row()
-            .key(format!("imports-action-{id}"))
-            .h(tk.r(2.0))
-            .px(tk.r(0.75))
-            .center()
-            .radius(tk.r(0.375))
-            .fill(tk.muted)
-            .hover(tk.muted.alpha(0.8))
-            .child(text(label.clone()).font(tk.tsm(500.0)).color(tk.fg))
-    } else {
-        button_surface(
-            tk,
-            row()
-                .key(format!("imports-action-{id}"))
-                .h(tk.r(2.0))
-                .px(tk.r(0.75))
-                .center(),
-            Variant::Default,
-            tk.r(2.0),
-        )
-        .child(text(label.clone()).font(tk.tsm(500.0)).color(tk.primary_fg))
-    }
-    .role("button")
-    .label(label)
-    .focusable(true)
+    // A row action on every card (`Outline Xs`, docs/buttons.md); the selected card's shows a
+    // check.
+    let btn = crate::ui::button::button(
+        tk,
+        format!("imports-action-{id}"),
+        crate::ui::button::Variant::Outline,
+        crate::ui::button::Size::Xs,
+        selected.then_some(&I::CHECK),
+        &label,
+        true,
+    )
     .on_press(move |a: &mut App| select(a, id));
     row()
         .key(format!("imports-card-{id}"))
@@ -231,59 +214,20 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
             .child(row().child(back))
     };
     let act = active(app);
-    // The tab strip: `inline-flex h-9 rounded-lg bg-muted p-[3px]`.
-    let mut tabs = row()
-        .h(tk.r(2.25))
-        .padding(3.0)
-        .radius(tk.r(0.5))
-        .fill(tk.muted)
-        .role("tablist")
-        .focus_group();
-    for c in categories(app) {
-        let on = c == act;
-        let name = category_label(c);
-        let mut b = row()
-            .key(format!("imports-tab-{c}"))
-            .h_full()
-            .px(tk.r(0.5))
-            .py(tk.r(0.25))
-            .center()
-            .radius(tk.r(0.375))
-            .border(
-                1.0,
-                if on && tk.dark {
-                    tk.input
-                } else {
-                    Color::TRANSPARENT
-                },
-            )
-            .border_layout()
-            .role("tab")
-            .checked(on)
-            .label(name.clone())
-            .focusable(true)
-            .on_press(move |a: &mut App| a.wallets.imports.category = Some(c))
-            .child(
-                text(name)
-                    .font(tk.tsm(500.0))
-                    .color(if on { tk.fg } else { tk.muted_fg }),
-            );
-        if on {
-            b = b
-                .fill(if tk.dark {
-                    tk.input.alpha(tk.input.a * 0.3)
-                } else {
-                    tk.background
-                })
-                .box_shadow(Shadow {
-                    y: 1.0,
-                    blur: 2.0,
-                    color: Color::BLACK.alpha(0.05),
-                    ..Shadow::default()
-                });
-        }
-        tabs = tabs.child(b);
-    }
+    // The category tabs: the shared segmented control, keeping the tab roles.
+    let tabs = crate::ui::segmented(
+        tk,
+        categories(app)
+            .into_iter()
+            .map(|c| {
+                crate::ui::segment(tk, &format!("imports-tab-{c}"), category_label(c), c == act)
+                    .role("tab")
+                    .on_press(move |a: &mut App| a.wallets.imports.category = Some(c))
+            })
+            .collect(),
+    )
+    .role("tablist")
+    .focus_group();
     let mut list = col().w_full().padding(tk.r(1.0)).gap(tk.r(0.75));
     for s in items(app).into_iter().filter(|s| s.category == act) {
         list = list.child(card(app, cx, tk, s));

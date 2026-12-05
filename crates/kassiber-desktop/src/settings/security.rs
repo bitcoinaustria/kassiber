@@ -8,12 +8,11 @@
 
 use rune::{El, col, text};
 
-use super::controls::{
-    Btn, PressIf, amber, btn, desc, emerald, group, opt, select, srow, srow_a, switch,
-};
+use super::controls::{PressIf, amber, desc, emerald, group, opt, select, srow, srow_a, switch};
 use crate::app::App;
 use crate::i18n::{t, tc};
 use crate::theme::Tk;
+use crate::ui::button::{Size, Variant, button};
 
 const IDLE: [u32; 5] = [1, 5, 15, 30, 60];
 
@@ -31,11 +30,13 @@ pub fn touch_id_supported() -> bool {
 pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let p = &app.settings.prefs;
     let enc = encrypted(app);
-    let lock_now = btn(
+    let lock_now = button(
         tk,
         "set-lock-now",
+        Variant::Outline,
+        Size::Sm,
+        None,
         &t("settings:security.lockNow"),
-        Btn::Outline,
         true,
     )
     .on_press(|a: &mut App| {
@@ -84,11 +85,13 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             // disabled button.
             if enc {
                 vec![
-                    btn(
+                    button(
                         tk,
                         "set-change-pass",
+                        Variant::Outline,
+                        Size::Sm,
+                        None,
                         &t("settings:security.changePassphrase"),
-                        Btn::Outline,
                         true,
                     )
                     .on_press(super::dialogs::open_change_passphrase),
@@ -229,20 +232,24 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         tk.muted_fg
     };
     let action = if configured {
-        btn(
+        button(
             tk,
             "set-touchid-forget",
+            Variant::Outline,
+            Size::Sm,
+            None,
             &t("settings:security.forget"),
-            Btn::Outline,
             actionable,
         )
         .press_if(actionable, crate::secrets::settings_forget)
     } else {
-        btn(
+        button(
             tk,
             "set-touchid-setup",
+            Variant::Outline,
+            Size::Sm,
+            None,
             &t("settings:security.setUp"),
-            Btn::Outline,
             actionable,
         )
         .press_if(actionable, super::dialogs::open_touch_id)
@@ -285,7 +292,6 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     &crate::icons::REFRESH_CW,
                     &label,
                 )
-                .hover(tk.accent)
                 .on_press(crate::secrets::settings_refresh),
             ],
         ));
@@ -311,11 +317,13 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             t("settings:security.savedUnlockLabel"),
             desc(tk, t("settings:security.forgetAllDescription")),
             vec![
-                btn(
+                button(
                     tk,
                     "set-forget-all",
+                    Variant::Outline,
+                    Size::Sm,
+                    None,
                     &t("settings:security.forgetAll"),
-                    Btn::Outline,
                     !forget_busy,
                 )
                 .press_if(!forget_busy, |a| {

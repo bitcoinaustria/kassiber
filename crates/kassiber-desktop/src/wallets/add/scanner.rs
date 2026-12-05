@@ -402,39 +402,25 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
                 .w_full(),
         );
 
-    // Mode buttons (`size="sm"`, secondary when active) and the status badge (`ml-auto`).
-    let mut modes = row().w_full().flex_wrap().gap(tk.r(0.5)).center_y();
-    for m in Mode::ALL {
-        let active = s.mode == m;
-        let label = m.label();
-        let b = if active {
-            row()
-                .key(format!("scanner-mode-{}", m.key()))
-                .h(tk.r(2.0))
-                .px(tk.r(0.75))
-                .center()
-                .radius(tk.r(0.375))
-                .fill(tk.muted)
-                .hover(tk.muted.alpha(0.8))
-                .role("button")
-                .label(label.clone())
-                .checked(true)
-                .focusable(true)
-                .child(text(label).font(tk.tsm(500.0)).color(tk.fg))
-        } else {
-            button(
+    // The mode toggle (one segmented control) and the status badge (`ml-auto`).
+    let segments = Mode::ALL
+        .into_iter()
+        .map(|m| {
+            crate::ui::segment(
                 tk,
-                format!("scanner-mode-{}", m.key()),
-                Variant::Outline,
-                Size::Sm,
-                None,
-                &label,
-                true,
+                &format!("scanner-mode-{}", m.key()),
+                m.label(),
+                s.mode == m,
             )
-            .checked(false)
-        };
-        modes = modes.child(b.on_press(move |a: &mut App| set_mode(a, m)));
-    }
+            .on_press(move |a: &mut App| set_mode(a, m))
+        })
+        .collect();
+    let mut modes = row()
+        .w_full()
+        .flex_wrap()
+        .gap(tk.r(0.5))
+        .center_y()
+        .child(crate::ui::segmented(tk, segments));
     let status = s.status.text();
     modes = modes.child(el().grow(1.0)).child(
         row()
