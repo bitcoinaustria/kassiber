@@ -6,14 +6,14 @@
 use rune::{Color, Cx, El, col, el, row, text};
 use serde_json::Value;
 
-use super::kit::{self, amber, emerald, rose};
+use super::kit::{self, amber};
 use super::model::{self, REVEAL_MODES};
 use super::target::{stage_header, toggle_open};
 use crate::app::App;
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant};
+use crate::ui::button::{Size, Variant, button};
 use crate::ui::ic;
 
 fn case(a: &mut App) -> &mut super::Case {
@@ -328,11 +328,11 @@ fn txid_list(tk: &Tk, p: &Value) -> El {
             Some(l) => {
                 let url = model::s(l, "url").to_owned();
                 let label = model::s(l, "label").to_owned();
-                kit::button(
+                button(
                     tk,
                     format!("sof-explorer-{i}"),
                     Variant::Outline,
-                    Size::Sm,
+                    Size::Xs,
                     Some(&I::EXTERNAL_LINK),
                     &label,
                     true,
@@ -409,44 +409,13 @@ fn node_overrides(app: &App, tk: &Tk, r: &Value) -> El {
         }
         let ext = model::s(n, "external_id");
         let decision = c.reveal_overrides.get(&id).cloned();
+        // Show / Hide are a pair of toggle chips: the chosen one takes the soft fill.
         let btn = |tone: &str, label: String| {
             let active = decision.as_deref() == Some(tone);
-            let (fill, border, ink) = match (active, tone) {
-                (true, "show") => (
-                    if tk.dark {
-                        emerald().c950.alpha(0.4)
-                    } else {
-                        emerald().c50
-                    },
-                    emerald().c500,
-                    kit::ink(tk, &emerald()),
-                ),
-                (true, _) => (
-                    if tk.dark {
-                        rose().c950.alpha(0.4)
-                    } else {
-                        rose().c50
-                    },
-                    rose().c500,
-                    kit::ink(tk, &rose()),
-                ),
-                _ => (Color::TRANSPARENT, tk.border, tk.muted_fg),
-            };
             let id2 = id.clone();
             let tone2 = tone.to_owned();
-            row()
-                .key(format!("sof-ovr-{tone}-{id}"))
-                .px(tk.r(0.5))
-                .py(2.0)
-                .radius(tk.r(0.375))
-                .fill(fill)
-                .border(1.0, border)
-                .border_layout()
-                .hover(if active { fill } else { tk.muted.alpha(0.5) })
-                .role("button")
+            crate::ui::chip(tk, &format!("sof-ovr-{tone}-{id}"), &label, active)
                 .label(format!("{label} {}", model::s(n, "label")))
-                .checked(active)
-                .focusable(true)
                 .on_press(move |a: &mut App| {
                     let o = &mut case(a).reveal_overrides;
                     if o.get(&id2).map(String::as_str) == Some(tone2.as_str()) {
@@ -455,7 +424,6 @@ fn node_overrides(app: &App, tk: &Tk, r: &Value) -> El {
                         o.insert(id2.clone(), tone2.clone());
                     }
                 })
-                .child(text(label).font(tk.txs(400.0)).color(ink))
         };
         let label = {
             let l = model::s(n, "label");
@@ -940,7 +908,7 @@ fn report_options(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                         .fill(tk.muted.alpha(0.3))
                         .child(rich(tk, &raw))
                         .child(
-                            kit::button(
+                            button(
                                 tk,
                                 "sof-apply-pref",
                                 Variant::Outline,
@@ -1087,15 +1055,18 @@ pub fn export(app: &App, tk: &Tk) -> El {
                         ),
                 )
                 .child(
-                    text(t("sourceFunds:workstation.goToTheTraceWork"))
-                        .font(tk.txs(500.0))
-                        .color(tone.2)
-                        .mt(tk.r(0.25))
-                        .role("button")
-                        .label(t("sourceFunds:workstation.goToTheTraceWork"))
-                        .focusable(true)
-                        .cursor(rune::Cursor::Pointer)
+                    row().mt(tk.r(0.25)).child(
+                        button(
+                            tk,
+                            "sof-export-blocked-trace",
+                            Variant::Link,
+                            Size::Xs,
+                            None,
+                            &t("sourceFunds:workstation.goToTheTraceWork"),
+                            true,
+                        )
                         .on_press(|a: &mut App| super::go_stage(a, super::Stage::Trace)),
+                    ),
                 ),
         );
     }
@@ -1112,7 +1083,7 @@ pub fn export(app: &App, tk: &Tk) -> El {
         "sourceFunds:export.saveAndExport"
     });
     let can = exportable && running.is_none();
-    let pdf_btn = kit::button(
+    let pdf_btn = button(
         tk,
         "sof-export-pdf",
         Variant::Default,
@@ -1184,7 +1155,7 @@ pub fn export(app: &App, tk: &Tk) -> El {
     } else {
         "sourceFunds:case.exportBundle"
     });
-    let zip_btn = kit::button(
+    let zip_btn = button(
         tk,
         "sof-export-bundle",
         Variant::Outline,

@@ -11,7 +11,7 @@ use crate::app::App;
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant};
+use crate::ui::button::{Size, Variant, button};
 use crate::ui::ic;
 
 /// `StageHeader`: `border-b pb-4`, an `h2` (`text-lg font-semibold tracking-tight`), the lede.
@@ -77,7 +77,7 @@ pub fn toggle_open(a: &mut App, k: &str) {
     }
 }
 
-/// `PurposeButton`.
+/// `PurposeButton`. Stays special: a choice card (a title over a description), not a button.
 fn purpose(
     tk: &Tk,
     key: &str,
@@ -294,7 +294,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         } else {
             "sourceFunds:case.loadMore"
         });
-        let b = kit::button(
+        let b = button(
             tk,
             "sof-load-more",
             Variant::Outline,
@@ -401,9 +401,9 @@ pub fn optional_section(
         .child(
             ic(
                 if open {
-                    &I::CHEVRON_UP
-                } else {
                     &I::CHEVRON_DOWN
+                } else {
+                    &I::CHEVRON_RIGHT
                 },
                 tk.r(1.0),
                 tk.muted_fg,
@@ -463,7 +463,7 @@ fn picker(app: &App, tk: &Tk, layer: &mut Vec<El>, ww: f32, target_label: &str) 
             col().w(220.0).child(search)
         })
         .child(
-            kit::button(
+            button(
                 tk,
                 "sof-filters",
                 Variant::Outline,
@@ -477,10 +477,10 @@ fn picker(app: &App, tk: &Tk, layer: &mut Vec<El>, ww: f32, target_label: &str) 
         );
     if c.filters.active() || !c.search.text.is_empty() {
         bar = bar.child(
-            kit::button(
+            button(
                 tk,
                 "sof-filters-clear",
-                Variant::Outline,
+                Variant::Link,
                 Size::Sm,
                 Some(&I::X),
                 &t("sourceFunds:filters.clear"),
@@ -913,20 +913,26 @@ fn target_row(tk: &Tk, r: &Value, active: bool, md: bool, hidden: bool, last: bo
     };
     let open_id = id.clone();
     let eye_l = t("sourceFunds:workstation.viewTransactionDetails");
+    // The row's own cell (a hairline before it) around the shared ghost icon button.
     let eye = row()
-        .key(format!("sof-row-eye-{id}"))
         .w(44.0)
         .h_full()
         .center()
         .border_sides([0.0, 0.0, 0.0, 1.0], tk.border)
         .border_layout()
-        .hover(tk.muted.alpha(0.45))
-        .role("button")
-        .label(eye_l)
-        .help(t("sourceFunds:workstation.viewDetails"))
-        .focusable(true)
-        .on_press(move |a: &mut App| super::open_tx(a, &open_id))
-        .child(ic(&I::EYE, tk.r(1.0), tk.muted_fg));
+        .child(
+            crate::ui::button::icon_button(
+                tk,
+                format!("sof-row-eye-{id}"),
+                Variant::Ghost,
+                tk.r(1.75),
+                &I::EYE,
+                tk.r(0.875),
+                eye_l,
+            )
+            .help(t("sourceFunds:workstation.viewDetails"))
+            .on_press(move |a: &mut App| super::open_tx(a, &open_id)),
+        );
     let mut r = row()
         .w_full()
         .items_stretch()
