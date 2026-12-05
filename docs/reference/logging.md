@@ -192,43 +192,74 @@ message.
 
 ## AI tool failures
 
-Every assistant or MCP tool call that fails, and every `ui.review.plan`
-preview that answers but would not resolve what it targets, becomes one
-structured record in a process-wide, bounded RAM store
+Every assistant or MCP tool call that fails becomes one structured record in
+a process-wide, bounded RAM store
 ([`crates/ai/src/failures.rs`](../../crates/ai/src/failures.rs), 256
-records). A failed preview is one whose operations leave a transaction they
-name quarantined, or quarantine a row that was not quarantined before. Calls
-the user denied, let time out or cancelled are decisions, not failures, and are
+records). This includes MCP refusals that happen before the executor runs:
+an unknown tool, the grant, a missing pin, a stale analysis index. Calls the
+user denied, let time out or cancelled are decisions, not failures, and are
 not recorded.
+
+A `ui.review.plan` preview that answers but would not resolve what it
+targets is recorded too. Its operations leave a transaction they name
+quarantined, or quarantine a row that was not quarantined before. A plan's
+effects list at most 100 held rows. When either list is cut, new rows are
+not named, and the record says `sample_truncated`.
 
 A record holds:
 
 - the tool's catalog name, kind class and caller (`chat`, `auto_read`,
   `mcp`, `direct`);
 - the argument **key paths** (`operations[].transaction_id`), never a value.
-  A key that is not identifier-shaped is shown as `[key]`;
-- the error code and hint;
-- the error details (including a custody compiler rule and msat amounts),
-  through the assistant's result redaction and the secret floor, and capped at
-  4,000 characters of compact JSON (`details_truncated` beyond that);
+  A key that is not identifier-shaped, or that the secret floor would mask,
+  is shown as `[key]`. The walk stops at 48 paths or 4,096 nodes, and it runs
+  before the store's lock is taken;
+- the error code and hint, through the secret floor;
+- the error details' **id-level fields** only:
+  - codes, rules, states, reasons;
+  - transaction, component, gap, pair, issue and case ids;
+  - input versions;
+  - `*_msat` and `*_count` numbers, such as a custody compiler rule's
+    amounts.
+
+  Each string must be identifier-shaped. Echoed argument values (a rejected
+  tag, unknown keys, a transaction reference), wallet labels of ambiguous
+  matches and another book's ids are dropped. What remains passes the
+  assistant's result redaction and the secret floor, and is capped at 4,000
+  characters of compact JSON (`details_truncated` beyond that);
 - a `trace_id`.
 
 It never holds a prompt, a model answer or an argument value.
 
-The `trace_id` is derived from the chat turn's daemon request id and the
-model's call id. The same id appears in three places: on the failed
-`ai.chat.tool_result` record, in the model's copy of the result, and on the log
-record. That log record also carries the turn's `request_id`, so the chat
-turn, the daemon request and the log record can be matched.
+Each record gets its own `trace_id`, built from the record's process-unique
+id. Two failed calls that share a provider call id therefore never share a
+trace. The same id appears:
 
-The store also keeps each record's book (data root, workspace and profile)
-and its chat turn and saved session. It uses them only to filter what a
-reader may see. The desktop daemon mirrors its own data root's records into
-its log ring as `kassiber.ai.failure` records. They appear on the Logs page and
-in the support bundle like any other ring record. Their fields are all text:
-the book is a `book#…` pseudonym, and export tiers pseudonymize the amounts in
-`details`. Nothing is written to disk. As with every other record, an export
-stays an explicit user action.
+- on the failed `ai.chat.tool_result` record;
+- in the model's copy of the result;
+- in an MCP error's `details.trace_id`;
+- on the log record.
+
+That log record also carries the turn's `request_id`, so the chat turn, the
+daemon request and the log record can be matched.
+
+The store keeps each record's book (data root, workspace and profile), the
+chat turn's internal identity and the saved session. It uses them only to
+filter what a reader may see. The turn identity is issued per turn by the
+process and never reused. A caller-chosen request id decides nothing. The
+desktop daemon mirrors its own data root's records into its log ring as
+`kassiber.ai.failure` records. They appear on the Logs page and in the support
+bundle like any other ring record. Their fields are all text: the book is a
+`book#…` pseudonym, and export tiers pseudonymize the amounts in `details`.
+Nothing is written to disk. As with every other record, an export stays an
+explicit user action.
+
+The store is per process. An MCP call that the operator broker runs in a
+child process records the failure in that child, so the record is gone when
+the call ends. This applies to a paired desktop call and to
+`mcp serve --desktop`. Such failures do not reach the desktop's Logs page or
+support bundle. Carrying them over needs a reviewed broker-to-desktop channel
+(see TODO.md).
 
 ## Tracebacks in error envelopes
 
