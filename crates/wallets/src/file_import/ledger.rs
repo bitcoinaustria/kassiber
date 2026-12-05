@@ -156,7 +156,18 @@ fn get<'a>(row: &'a csv::Row, names: &[&str]) -> &'a Json {
     }
     &Json::Null
 }
-fn record(row: csv::Row, index: usize) -> Result<csv::Row, AppError> {
+/// Marks a mapped row whose total `mapped` derived from a stated unit rate;
+/// [`record`] takes it off the stored row and hands it on as
+/// `ledger_rate_given`, so a fee-inclusive send keeps the rate and reprices
+/// its principal.
+const RATE_GIVEN: &str = "__rate_given";
+
+fn record(mut row: csv::Row, index: usize) -> Result<csv::Row, AppError> {
+    let rate_given = row
+        .data
+        .as_object_mut()
+        .and_then(|object| object.remove(RATE_GIVEN))
+        .is_some();
     let label = format!("Ledger row {index}");
     if let Some(direction) = cell(&row.data["__unreadable_direction"]) {
         return Err(fail(format!("{label}: unknown direction '{direction}'"),"Kassiber could not tell whether this row is incoming or outgoing. Map the direction column's values with column_map.type_map, or map a Type column instead."));
@@ -352,7 +363,7 @@ fn record(row: csv::Row, index: usize) -> Result<csv::Row, AppError> {
         ],
     ));
     Ok(csv::Row {
-        data: json!({"txid":txid.clone().unwrap_or_default(),"occurred_at":occurred,"direction":direction,"asset":asset,"amount":repr(&amount),"fee":repr(&network_fee),"fiat_value":value.as_ref().map(repr),"fiat_rate":rate.as_ref().map(repr),"fiat_currency":if priced {cash_asset.as_deref()} else {None},"pricing_source_kind":if priced {Some("exchange_execution")} else {None},"pricing_provider":if priced {counterparty.as_deref()} else {None},"pricing_pair":if priced {Some(format!("{asset}-{}",cash_asset.as_deref().unwrap()))} else {None},"pricing_method":if priced {Some("generic_ledger")} else {None},"pricing_external_ref":txid,"pricing_quality":if priced {Some("exact")} else {None},"kind":entry[1],"description":cell(get(&row,&["Note","Comment","Description"])),"counterparty":counterparty,"payment_hash":hash,"payment_hash_source":hash_source,"swap_refund_funding_txid":funding,"swap_refund_funding_vout":vout,"raw_json":config::stored_json(&row.data)}),
+        data: json!({"txid":txid.clone().unwrap_or_default(),"occurred_at":occurred,"direction":direction,"asset":asset,"amount":repr(&amount),"fee":repr(&network_fee),"fiat_value":value.as_ref().map(repr),"fiat_rate":rate.as_ref().map(repr),"fiat_currency":if priced {cash_asset.as_deref()} else {None},"pricing_source_kind":if priced {Some("exchange_execution")} else {None},"pricing_provider":if priced {counterparty.as_deref()} else {None},"pricing_pair":if priced {Some(format!("{asset}-{}",cash_asset.as_deref().unwrap()))} else {None},"pricing_method":if priced {Some("generic_ledger")} else {None},"pricing_external_ref":txid,"pricing_quality":if priced {Some("exact")} else {None},"kind":entry[1],"description":cell(get(&row,&["Note","Comment","Description"])),"counterparty":counterparty,"payment_hash":hash,"payment_hash_source":hash_source,"swap_refund_funding_txid":funding,"swap_refund_funding_vout":vout,"raw_json":config::stored_json(&row.data),"ledger_rate_given":rate_given.then_some(true)}),
         headers: vec![],
         rest: None,
         original: None,
@@ -768,6 +779,8 @@ fn remap(row: csv::Row, plan: &Json) -> Result<csv::Row, AppError> {
                 // The rate is per BTC: price a sats quantity in Bitcoin units.
                 let amount = btc(amount, &kassiber_pytext::upper(&asset))?;
                 value = Some(fixed(&arithmetic(&rate, &amount, '*')?));
+                // The rate is the stated price; the total is derived from it.
+                out[RATE_GIVEN] = json!(true);
             }
         }
         let (side, opposing) = if direction == Some("outbound") {

@@ -10287,6 +10287,16 @@
     "rule": "A file wallet's saved fee reading applies to its own source format only."
   },
   {
+    "id": "W-fee-convention-mapped-rate",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "if row.get(\"ledger_rate_given\").and_then(Json::as_bool) == Some(true) {",
+    "replace": "if false {",
+    "expect_failing": [
+      "a_mapped_unit_rate_stays_and_reprices_the_principal"
+    ],
+    "rule": "A mapped unit rate stays the stated price of a fee-inclusive send; its total reprices the principal."
+  },
+  {
     "id": "W-fee-convention-ledger-rate",
     "file": "crates/wallets/src/file_import.rs",
     "find": "            if text(row, \"pricing_method\") == \"generic_ledger\"\n",

@@ -845,19 +845,25 @@ fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> 
             })
             .transpose()?,
     };
-    // The generic ledger derives its rate from the whole debit; a
-    // fee-inclusive send's rate prices the principal it moved.
-    let rate = match (&rate, &value) {
-        (Some(_), Some(PriceNumber::Finite(total)))
+    // The generic ledger pairs a rate and a total over the whole debit; a
+    // fee-inclusive send prices the principal it moved. A stated total (a
+    // cash leg) keeps its value and takes the principal's rate; a stated unit
+    // rate (a mapped rate column) keeps its rate and reprices the principal.
+    let (rate, value) = match (&rate, &value) {
+        (Some(unit), Some(PriceNumber::Finite(total)))
             if text(row, "pricing_method") == "generic_ledger"
                 && priced_amount != amount
                 && !priced_amount.is_zero() =>
         {
-            Some(PriceNumber::Finite(
-                total.div(&priced_amount, &CTX).map_err(decimal_error)?,
-            ))
+            if row.get("ledger_rate_given").and_then(Json::as_bool) == Some(true) {
+                let repriced = unit.multiply(&priced_amount)?.finite("fiat_value")?;
+                (rate, Some(repriced))
+            } else {
+                let unit = total.div(&priced_amount, &CTX).map_err(decimal_error)?;
+                (Some(PriceNumber::Finite(unit)), value)
+            }
         }
-        _ => rate,
+        _ => (rate, value),
     };
     // A value-only price stays a total assertion: its unit rate is validated
     // but not stored, so a later amount correction cannot rescale it.

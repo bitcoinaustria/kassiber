@@ -126,6 +126,52 @@ fn a_fee_inclusive_ledger_sale_prices_its_principal() {
 }
 
 #[test]
+fn a_mapped_unit_rate_stays_and_reprices_the_principal() {
+    // A mapped rate column states the price per BTC: 0.002 BTC debited,
+    // 0.00001 of it the fee, at 50,000 is worth 99.5, at the same rate.
+    let conn = fixture();
+    let path = std::env::temp_dir().join(format!("ledger-mapped-rate-{}.csv", std::process::id()));
+    std::fs::write(
+        &path,
+        "When,Units,Side,Fee,Rate,Currency,Ref\n2025-01-02,0.002,OUT,0.00001,50000,USD,mapped-send\n",
+    )
+    .unwrap();
+    let mapping = ledger::ColumnMap::from_json(
+        &json!({"date":"When","amount":"Units","type":"Side",
+        "fee":"Fee","fiat_rate":"Rate","fiat_currency":"Currency","txid":"Ref","type_map":{"OUT":"Sell"}}),
+    );
+    let result = execute_with_ledger_map(
+        &conn,
+        Request {
+            profile_id: "p".into(),
+            wallet: "Source".into(),
+            file: path.to_string_lossy().into_owned(),
+            format: Format::Ledger,
+            mode: None,
+            companion: None,
+            timezone: None,
+            changed_rows: None,
+            amount_includes_fee: Some(true),
+        },
+        Some(&mapping),
+        None,
+    );
+    std::fs::remove_file(&path).unwrap();
+    result.unwrap();
+    let (rate, value, raw): (String, String, String) = conn
+        .query_row(
+            "SELECT fiat_rate_exact,fiat_value_exact,raw_json FROM transactions",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(rate.parse::<f64>().unwrap(), 50000.0, "{rate}");
+    assert_eq!(value.parse::<f64>().unwrap(), 99.5, "{value}");
+    // The marker never reaches the stored row.
+    assert!(!raw.contains("rate_given"), "{raw}");
+}
+
+#[test]
 fn the_ledger_preview_counts_the_sends_that_need_a_statement() {
     let path = std::env::temp_dir().join(format!(
         "ledger-preview-fee-convention-{}.csv",
