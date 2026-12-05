@@ -929,9 +929,10 @@ fn assess(seen: &Observations, options: Options, book: Option<&Observations>) ->
     out
 }
 
-/// The keys on chain, by network: those of the assessed addresses, and those a
-/// replaced transaction's outputs carried or their spends revealed (the
-/// outputs never existed, the broadcasts did).
+/// The keys on chain, by network: those of the assessed addresses, those any
+/// stored input revealed for the script it spent (whether or not the book
+/// watches that script), and those a replaced transaction's outputs carried
+/// or their spends revealed (the outputs never existed, the broadcasts did).
 fn revealed_keys(assessed: &[Assessed], seen: &Observations) -> Vec<(String, Vec<u8>)> {
     let mut keys: Vec<(String, Vec<u8>)> = assessed
         .iter()
@@ -946,6 +947,15 @@ fn revealed_keys(assessed: &[Assessed], seen: &Observations) -> Vec<(String, Vec
         if let Some(key) = key {
             keys.push((output.network.clone(), key));
         }
+    }
+    for ((network, script), spends) in &seen.script_spends {
+        let kind = analysis_features::script_type(&json!(hex(script)));
+        keys.extend(
+            spends
+                .values()
+                .filter_map(|spend| revealed_key(kind, script, spend))
+                .map(|key| (network.clone(), key)),
+        );
     }
     keys
 }
