@@ -466,6 +466,15 @@ ledger. The user's own `wallets sync-bitcoinde` (a read-only key in a
 `bitcoinde` backend) maps the same bookings to the same records. The
 assistant cannot run exchange API syncs.
 
+Coinos (coinos.io custodial account) has no file import: the user runs
+`wallets sync-coinos` with the read-only token from coinos.io/docs in a
+`coinos` backend (Kassiber refuses the main token, which can spend). Every
+payment books as a BTC deposit or withdrawal without a price; Lightning,
+Liquid, internal and ecash payments carry their rail and never pair with an
+on-chain row by amount and time, on-chain payments pair by txid. Unconfirmed
+payments wait for a later sync. Coinos Savings is an on-chain wallet: add it
+as a descriptor wallet, not through the Coinos sync.
+
 CoinTracking / Blockpit migration history:
 
 ```bash

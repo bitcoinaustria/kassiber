@@ -916,6 +916,24 @@ projections stay Python. Progress and remaining work for this slice:
   an `api` balance checkpoint against the CSV-imported wallet (BTC `total`
   plus `stacks`), user-triggered only. The API cannot replace the export (no
   payment or currency-exchange listing).
+- [x] Add the Rust-only Coinos API sync (`wallets sync-coinos`, the
+  read-only token checked locally before any request, every payment a BTC
+  deposit or withdrawal with its rail; the main token refused). See
+  [Coinos](docs/reference/coinos.md).
+- [ ] Coinos follow-ups:
+  - A2: link Coinos Lightning payments by payment hash (typed
+    `payment_hash` and `payment_hash_source`, the hash decoded from a send's
+    BOLT11 before it is dropped, adapter provenance in
+    `crates/custody/src/interpretation/exchange_lightning.rs`).
+  - B: the Coinos v3 history CSV (`coinos-history-YYYY-MM-DD.csv`, the Ark
+    spending account; Savings rows stay with the descriptor wallet).
+  - C: merchant evidence (invoices, POS items, the invoice's fiat price) in
+    a source-neutral provenance table, not in the importer.
+  - D: a BTCPay-style Coinos onboarding in the desktop replacing the plain
+    token dialog.
+  - Confirm ecash, fund, reconcile and BOLT12 payments with real records
+    (regtest covered every other type); decide whether an on-chain send
+    Coinos lists before it confirms needs a later check for replacement.
 - [ ] Exchange contract follow-ups: bring Bull Bitcoin, Coinfinity, Pocket,
   River, Strike and 21bitcoin onto the [exchange contract](docs/reference/exchange-contract.md)
   where they are exchange-shaped (they keep their Python-pinned identities and
