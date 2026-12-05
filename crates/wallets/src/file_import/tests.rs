@@ -3204,6 +3204,23 @@ fn strike_refuses_fees_it_cannot_place() {
             refused.message
         );
     }
+    // A bitcoin fee on the execution row of a target order (the reservation
+    // carries the order's fee) is refused, as is one that is not a number.
+    for fee in ["0.00001", "NaN"] {
+        let rows = [
+            format!("exec-fee,8/21/2026 21:45,Sale,198,,,{fee},99000,,Executed target order,,"),
+            "exec-fee,8/21/2026 21:42,Sale,,,-0.002,,100000,,Initiated target order,,".into(),
+        ];
+        let rows = rows.iter().map(String::as_str).collect::<Vec<_>>();
+        let refused = import_kind(&conn, &strike_rows(&rows), Format::Strike).unwrap_err();
+        assert!(
+            refused
+                .message
+                .contains("with a bitcoin fee on the execution"),
+            "{fee}: {}",
+            refused.message
+        );
+    }
     assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 2);
 }
 #[test]

@@ -390,6 +390,18 @@ fn orders(rows: &[csv::Row]) -> Result<Vec<Role>, AppError> {
                         cash: Some(credit),
                         ..
                     } if positive(credit)? => {
+                        // An executed order's bitcoin fee is the reservation's
+                        // (its BTC amount has it in it); one on the execution
+                        // row, or one that is not a number, has nowhere to go.
+                        if decimal(Columns::new(&rows[then.at]).get(&["Fee BTC"]))?.is_some_and(
+                            |fee| !matches!(fee, PriceNumber::Finite(_)) || truth(&fee),
+                        ) {
+                            return Err(AppError::new(
+                                "validation",
+                                format!("Strike CSV executes the target order {reference} with a bitcoin fee on the execution"),
+                            )
+                            .with_hint("Kassiber reads a target order's bitcoin fee from the row that reserved the bitcoin; record this sale by hand or ask for support"));
+                        }
                         roles[reservation.at] = Role::Executed(then.at);
                         roles[then.at] = Role::Held;
                     }
