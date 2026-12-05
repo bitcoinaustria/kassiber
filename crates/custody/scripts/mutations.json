@@ -26207,5 +26207,25 @@
       "recorded_split_receipts_hold_only_when_they_add_up"
     ],
     "rule": "Dismissed pairings release a same-txid hold."
+  },
+  {
+    "id": "compile-failure-allowlist",
+    "file": "crates/custody/src/quantity/compile_failure.rs",
+    "find": "    let compiler = &details[\"compiler_details\"];\n",
+    "replace": "    let compiler = &details[\"compiler_details\"];\n    if let Some(all) = compiler.as_object() {\n        for (key, value) in all {\n            out.insert(key.clone(), value.clone());\n        }\n    }\n",
+    "expect_failing": [
+      "names_the_rule_ids_and_amounts_and_nothing_unlisted"
+    ],
+    "rule": "A compile failure reaches readers only through its allowlist; an unreviewed compiler detail is dropped."
+  },
+  {
+    "id": "compile-failure-message-bound",
+    "file": "crates/custody/src/quantity/compile_failure.rs",
+    "find": ".take(MAX_MESSAGE_CHARS)",
+    "replace": ".take(usize::MAX)",
+    "expect_failing": [
+      "other_issues_and_unsafe_values_are_left_out"
+    ],
+    "rule": "A compile failure's message is bounded."
   }
 ]

@@ -349,6 +349,11 @@
         "why": "A custody route you reviewed earlier no longer matches the current transactions (for example after a new sync).",
         "provide": "Review the custody component and create a new revision."
       },
+      "componentCompile": {
+        "title": "A reviewed custody route does not add up",
+        "why": "Kassiber cannot book the custody component you reviewed for this transaction, so the amounts it moves stay unresolved.",
+        "provide": "Revise the custody component so its legs match the recorded amounts. The fact below names what does not match."
+      },
       "reviewedSuspense": {
         "title": "Part of a reviewed transfer is unexplained",
         "why": "A transfer you reviewed moved less than it took, and the difference is held open, so cost basis from here on can't be final.",
@@ -617,7 +622,10 @@
     },
     "fact": {
       "pairTxidsDiffer": "The two sides are different on-chain transactions. A direct move between your wallets has one, but a move through a wallet Kassiber doesn't track has two, so this alone doesn't make the link wrong.",
-      "pairReceiptFirst": "The receipt is dated before the payment it is linked to."
+      "pairReceiptFirst": "The receipt is dated before the payment it is linked to.",
+      "compileFee": "The component books {{claimed}} as the fee of this send, but the send's recorded fee is {{observed}}. A fee leg must equal the recorded fee.",
+      "compileClaim": "The component claims {{claimed}} from a transaction that moved {{principal}}.",
+      "compileRule": "The component does not compile: {{rule}}"
     },
     "pair": {
       "title_one": "The linked transfer",

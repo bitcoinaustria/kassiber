@@ -515,6 +515,10 @@ pub fn cause_key(reason: &str, evidence: &Value, detail: &Value) -> Option<&'sta
         if let Some(k) = blocker_cause(blocker) {
             return Some(k);
         }
+        // A reviewed component the compiler refuses: the backend names the rule.
+        if evidence["compile_failure"]["message"].is_string() {
+            return Some("componentCompile");
+        }
         if blocker.starts_with("custody_component_") {
             return Some("componentProblem");
         }
@@ -678,6 +682,9 @@ pub fn cause_copy_full(
 /// `causeFacts`: observed facts the user can check.
 pub fn cause_facts(evidence: &Value) -> Vec<String> {
     let mut f = vec![];
+    if let Some(fact) = compile_failure_fact(&evidence["compile_failure"]) {
+        f.push(fact);
+    }
     if evidence["pair_txids_differ"].as_bool() == Some(true) {
         f.push(t("journals:quarantine.fact.pairTxidsDiffer"));
     }
@@ -685,6 +692,32 @@ pub fn cause_facts(evidence: &Value) -> Vec<String> {
         f.push(t("journals:quarantine.fact.pairReceiptFirst"));
     }
     f
+}
+
+/// Why a reviewed component does not compile, from the rule and amounts the backend names
+/// (`compile_failure`). The two amount comparisons read in the owner's words; any other rule
+/// is quoted as the backend states it.
+pub fn compile_failure_fact(failure: &Value) -> Option<String> {
+    let rule = failure["message"].as_str()?;
+    let amount = |k: &str| failure[k].as_f64().filter(|n| n.is_finite()).map(msat);
+    if let (Some(claimed), Some(observed)) =
+        (amount("claimed_fee_msat"), amount("observed_fee_msat"))
+    {
+        return Some(tr(
+            "journals:quarantine.fact.compileFee",
+            &[("claimed", &claimed), ("observed", &observed)],
+        ));
+    }
+    if let (Some(claimed), Some(principal)) = (amount("claimed_msat"), amount("principal_msat")) {
+        return Some(tr(
+            "journals:quarantine.fact.compileClaim",
+            &[("claimed", &claimed), ("principal", &principal)],
+        ));
+    }
+    Some(tr(
+        "journals:quarantine.fact.compileRule",
+        &[("rule", rule)],
+    ))
 }
 
 /// `exclusionFitsReason`: excluding is an answer for prices and explicit classification
@@ -1381,6 +1414,44 @@ mod tests {
         ));
     }
     use super::*;
+
+    #[test]
+    fn a_compile_failure_names_its_rule_and_amounts() {
+        let fee = serde_json::json!({
+            "blocker_code": "custody_component_claim_compile",
+            "compile_failure": {
+                "message": "component fee allocation does not match the observed fee",
+                "claimed_fee_msat": 359_000,
+                "observed_fee_msat": 0,
+            }
+        });
+        assert_eq!(
+            cause_key("custody_quantity_unresolved", &fee, &Value::Null),
+            Some("componentCompile")
+        );
+        let facts = cause_facts(&fee);
+        assert_eq!(
+            facts,
+            [tr(
+                "journals:quarantine.fact.compileFee",
+                &[("claimed", &msat(359_000.0)), ("observed", &msat(0.0))]
+            )]
+        );
+        assert!(facts[0].contains(&msat(359_000.0)), "{facts:?}");
+        let rule = serde_json::json!({"message": "component allocation endpoints are invalid"});
+        assert!(
+            compile_failure_fact(&rule)
+                .unwrap()
+                .contains("component allocation endpoints are invalid")
+        );
+        // Without the backend's reason, the stored-blocker copy stays.
+        let bare = serde_json::json!({"blocker_code": "custody_component_claim_compile"});
+        assert_eq!(
+            cause_key("custody_quantity_unresolved", &bare, &Value::Null),
+            Some("componentProblem")
+        );
+        assert!(cause_facts(&bare).is_empty());
+    }
 
     #[test]
     fn typed_prices_read_like_the_web() {

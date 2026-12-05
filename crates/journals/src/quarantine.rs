@@ -817,6 +817,47 @@ fn evidence(
     Ok(evidence)
 }
 
+/// The quantity issues that record a refused compilation (each with its id),
+/// from the last processing. A quarantine names its issue; the reader adds
+/// why it failed (see `kassiber_custody::quantity::compile_failure`).
+fn compile_failures(
+    conn: &Connection,
+    profile_id: &Sql,
+) -> Result<Vec<serde_json::Value>, AppError> {
+    let rows = query(
+        conn,
+        "SELECT issue_id, reason, detail_json FROM journal_quantity_issues
+         WHERE profile_id = ? AND detail_json LIKE '%\"message\"%'
+         ORDER BY issue_id",
+        std::slice::from_ref(profile_id),
+    )?;
+    Ok(rows
+        .iter()
+        .filter_map(|row| {
+            let Sql::Text(details) = row.get("detail_json") else {
+                return None;
+            };
+            let details: serde_json::Value = serde_json::from_str(details).ok()?;
+            Some(serde_json::json!({
+                "issue_id": py_str(&py(row.get("issue_id"))).as_str(),
+                "reason": py_str(&py(row.get("reason"))).as_str(),
+                "details": details,
+            }))
+        })
+        .collect())
+}
+
+/// Why the compilation behind a held row failed, for its evidence.
+fn compile_failure(detail: &Py, failures: &[serde_json::Value]) -> Option<Py> {
+    if failures.is_empty() {
+        return None;
+    }
+    let detail = kassiber_custody::codec::to_json(detail);
+    let ids = kassiber_custody::quantity::compile_failure::quarantine_issue_ids(&detail);
+    let summary = kassiber_custody::quantity::compile_failure::for_issue_ids(failures, &ids)?;
+    kassiber_custody::codec::from_json(&summary).ok()
+}
+
 fn ev<'a>(evidence: &'a [(Key, Py)], key: &str) -> Option<&'a Py> {
     evidence
         .iter()
@@ -1337,6 +1378,7 @@ fn review(
     let wallets = wallets(conn, &id_param)?;
     let blocking = blocking_ids(conn, &id_param)?;
     let dismissals = active_dismissals(conn, &id_param)?;
+    let failures = compile_failures(conn, &id_param)?;
     let workspace = py_str(&py(profile.get("workspace_id")));
     let mut pairs: HashMap<String, Py> = HashMap::new();
     for record in kassiber_transfers::pair_review_records(conn, &workspace, &profile_id)? {
@@ -1400,6 +1442,9 @@ fn review(
             None => Py::Null,
         };
         let mut evidence = evidence(&detail, row, &wallets)?;
+        if let Some(failure) = compile_failure(&detail, &failures) {
+            evidence.push((Key::from("compile_failure"), failure));
+        }
         if ev(&evidence, "blocker_code")
             .is_some_and(|code| py_str(code) == "reviewed_residual_suspense")
         {

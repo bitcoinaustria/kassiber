@@ -2322,16 +2322,27 @@ impl Book for RealBook {
         let sources = journals::Sources;
         #[cfg(not(feature = "test-harness"))]
         let sources = kassiber_transfers::SystemSources;
-        kassiber_transfers::execute_with_sources(
-            self.conn()?,
-            &kassiber_transfers::Scope {
-                workspace_id: &workspace_id,
-                profile_id: &profile_id,
-            },
-            operation,
-            args,
-            &sources,
-        )
+        let scope = kassiber_transfers::Scope {
+            workspace_id: &workspace_id,
+            profile_id: &profile_id,
+        };
+        let conn = self.conn()?;
+        let result =
+            kassiber_transfers::execute_with_sources(conn, &scope, operation, args, &sources)
+                .map_err(|error| {
+                    if CUSTODY_REVIEW_OPERATIONS.contains(&operation) {
+                        kassiber_journals::review_workflow::coded_failure(error)
+                    } else {
+                        error
+                    }
+                })?;
+        if operation == "transfers.components.plan" {
+            // Name the planned components the compiler would refuse.
+            return Ok(kassiber_journals::component_preview::with_compile_failures(
+                conn, &scope, args, result, &sources,
+            ));
+        }
+        Ok(result)
     }
     fn review(
         &mut self,
@@ -2358,7 +2369,7 @@ impl Book for RealBook {
             authored_source,
             &sources,
         )
-        .map_err(review_error)
+        .map_err(|error| kassiber_journals::review_workflow::coded_failure(review_error(error)))
     }
     fn review_plan_job(
         &mut self,
@@ -3506,12 +3517,23 @@ fn review_error(error: kassiber_journals::review_workflow::Error) -> AppError {
     }
 }
 
+/// The custody plan and apply operations whose uncoded failures are coded
+/// as review failures (`review_workflow::coded_failure`).
+const CUSTODY_REVIEW_OPERATIONS: [&str; 4] = [
+    "transfers.components.plan",
+    "transfers.components.apply",
+    "transfers.gaps.plan",
+    "transfers.gaps.apply",
+];
+
 /// A desktop review preview: the plan runs on the daemon's worker.
 struct ReviewPlan(kassiber_journals::review_workflow::PlanJob);
 
 impl kassiber_runtime::store::ReviewPlanJob for ReviewPlan {
     fn run(self: Box<Self>, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Value, AppError> {
-        self.0.run(&REVIEW_SOURCES, cancelled).map_err(review_error)
+        self.0
+            .run(&REVIEW_SOURCES, cancelled)
+            .map_err(|error| kassiber_journals::review_workflow::coded_failure(review_error(error)))
     }
 }
 
