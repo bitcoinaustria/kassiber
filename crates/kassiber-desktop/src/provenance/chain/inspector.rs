@@ -10,8 +10,8 @@ use crate::app::App;
 use crate::i18n::t;
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{self as w, Variant};
-use crate::ui::{ic, sensitive};
+use crate::ui::button::{self, Size, Variant, button};
+use crate::ui::sensitive;
 
 pub const WIDTH: f32 = 310.0;
 
@@ -88,7 +88,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Option<El> {
         "chainAnalysis:copy"
     });
     let id = selected_id.clone();
-    let copy = w::icon_button(
+    let copy = button::icon_button(
         tk,
         "ca-insp-copy",
         Variant::Ghost,
@@ -102,7 +102,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Option<El> {
         st(a).copied = Some(a.clock + 1.5);
         tx.wake_after(std::time::Duration::from_millis(1550));
     });
-    let close = w::icon_button(
+    let close = button::icon_button(
         tk,
         "ca-insp-close",
         Variant::Ghost,
@@ -143,33 +143,35 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Option<El> {
                 .mt(4.0),
             );
         }
-        let back = kit::btn(
+        let back = button(
             tk,
             "ca-insp-back",
             Variant::Outline,
+            Size::Sm,
             Some(&I::ARROW_DOWN_LEFT),
             &t("chainAnalysis:backward"),
             !busy,
         );
-        let fwd = kit::btn(
+        let fwd = button(
             tk,
             "ca-insp-fwd",
             Variant::Outline,
+            Size::Sm,
             Some(&I::ARROW_UP_RIGHT),
             &t("chainAnalysis:forward"),
             !busy,
         );
         let subject = n.id.clone();
-        let target = w::button(
+        let target = button::button_trailing(
             tk,
             "ca-insp-target",
             Variant::Ghost,
-            w::Size::Sm,
+            Size::Sm,
             None,
             &t("chainAnalysis:setTarget"),
+            &I::CHEVRON_RIGHT,
             true,
         )
-        .child(ic(&I::CHEVRON_RIGHT, tk.r(0.875), tk.fg))
         .w_full()
         .on_press(move |a: &mut App| {
             let q = &mut st(a).query;
