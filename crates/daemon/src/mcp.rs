@@ -102,7 +102,6 @@ pub fn run_tool(
             ]);
             let trace = kassiber_ai::failures::record(
                 entry,
-                &PyStr::from(call_id()),
                 request.arguments,
                 &data_root,
                 &state,

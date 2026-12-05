@@ -195,7 +195,7 @@ pub const ERROR_DETAIL_CODES: [&str; 12] = [
 ];
 
 /// `_AI_TOOL_ERROR_DETAILS_MAX_CHARS`.
-const ERROR_DETAILS_MAX_CHARS: usize = 12_000;
+pub(crate) const ERROR_DETAILS_MAX_CHARS: usize = 12_000;
 
 /// `_ai_default_remediation(code, entry)`: code-level remediation for errors
 /// raised without a specific target.
@@ -593,7 +593,6 @@ pub(crate) fn observe(
     let surface = surface_of(runtime.state, planned_auto_read);
     if let Some(trace) = record(
         entry,
-        &call.call_id,
         &call.arguments,
         runtime.data_root,
         runtime.state,

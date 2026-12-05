@@ -100,7 +100,11 @@ impl LogRing {
         request_id: Option<&str>,
     ) {
         self.append_from(
-            (REQUEST_MODULE, "crates/daemon/src/lib.rs"),
+            (
+                REQUEST_MODULE,
+                "crates/daemon/src/lib.rs",
+                SystemTime::now(),
+            ),
             level,
             line,
             msg,
@@ -162,7 +166,12 @@ impl LogRing {
         self.append_from(
             // The statement that makes this record, so the Logs page's
             // file and line point at it.
-            (FAILURE_MODULE, "crates/daemon/src/diagnostics.rs"),
+            // When the failure happened, not when the request loop copied it.
+            (
+                FAILURE_MODULE,
+                "crates/daemon/src/diagnostics.rs",
+                failure.recorded,
+            ),
             "warning",
             line!(),
             msg,
@@ -173,7 +182,7 @@ impl LogRing {
 
     fn append_from(
         &mut self,
-        (module, file): (&str, &str),
+        (module, file, at): (&str, &str, SystemTime),
         level: &str,
         line: u32,
         msg: &str,
@@ -194,7 +203,7 @@ impl LogRing {
         }
         let record = dict([
             ("id", Value::Int(self.next_id.into())),
-            ("ts", s(stamp(SystemTime::now(), true))),
+            ("ts", s(stamp(at, true))),
             ("level", s(level)),
             ("module", s(module)),
             ("file", s(file)),
@@ -846,7 +855,6 @@ mod tests {
         let before = kassiber_ai::failures::last_id();
         let trace = record(
             kassiber_ai::get_tool("ui.review.plan"),
-            &"call_1".into(),
             &arguments,
             root,
             &state,

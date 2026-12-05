@@ -1300,7 +1300,6 @@ impl Worker {
             }
             crate::failures::record(
                 entry,
-                &call.call_id,
                 &call.arguments,
                 &self.turn.data_root,
                 &self.turn.state,
