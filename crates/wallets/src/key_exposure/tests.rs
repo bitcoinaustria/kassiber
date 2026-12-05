@@ -973,3 +973,72 @@ fn a_key_only_the_raw_transaction_carries_counts_for_a_missing_parent() {
     assert_eq!(a["status"], "in_danger");
     assert_eq!(a["public_key"], hex(&pk));
 }
+
+#[test]
+fn an_unconfirmed_child_of_a_replaced_transaction_never_existed_either() {
+    let conn = book();
+    let (a, change, grandchild) = (p2wpkh(&key(41)), p2wpkh(&key(42)), p2wpkh(&key(43)));
+    tx(&conn, "hot", 1, &[], &[(&a, 1_000)], &[&a]);
+    let unconfirmed = |n: u8, parent: String, out: &str| {
+        json!({"txid": id(n), "confirmations": 0,
+               "vin": [{"txid": parent, "vout": 0, "witness": reveal(41)}],
+               "vout": [{"scriptpubkey": out, "value": 800}],
+               "observer_owned_scripts": [out]})
+        .to_string()
+    };
+    // Parent spends `a` with change; the child spends that change on.
+    insert(&conn, "hot", 2, &unconfirmed(2, id(1), &change));
+    insert(&conn, "hot", 3, &unconfirmed(3, id(2), &grandchild));
+    // A confirmed replacement of the parent spends `a` elsewhere.
+    let replacement = json!({"txid": id(4), "confirmations": 2,
+        "vin": [{"txid": id(1), "vout": 0, "witness": reveal(41)}],
+        "vout": [{"scriptpubkey": FOREIGN, "value": 900}],
+        "observer_owned_scripts": [&a]});
+    insert(&conn, "hot", 4, &replacement.to_string());
+    let report = run(&conn, None);
+    for gone in [&change, &grandchild] {
+        assert!(report["addresses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|x| &x["script_pubkey"] != gone));
+    }
+    assert_eq!(report["coverage"]["transactions_replaced"], 2);
+    assert_eq!(report["summary"]["funded_msat"], "0");
+}
+
+#[test]
+fn an_uncompressed_key_on_chain_exposes_the_compressed_keys_scripts() {
+    use bitcoin::secp256k1::{PublicKey, Secp256k1, SecretKey};
+    let conn = book();
+    let point = PublicKey::from_secret_key(
+        &Secp256k1::new(),
+        &SecretKey::from_slice(&[44; 32]).unwrap(),
+    );
+    let long = point.serialize_uncompressed().to_vec();
+    let pkh_long = format!(
+        "76a914{}88ac",
+        hex(hash160::Hash::hash(&long).as_byte_array())
+    );
+    let wpkh = p2wpkh(&point.serialize());
+    tx(
+        &conn,
+        "hot",
+        1,
+        &[],
+        &[(&pkh_long, 1_000), (&wpkh, 2_000)],
+        &[&pkh_long, &wpkh],
+    );
+    // A legacy spend reveals the uncompressed key in its scriptSig.
+    let sig = format!("47{}41{}", "30".repeat(71), hex(&long));
+    let spend = json!({"txid": id(2),
+        "vin": [{"txid": id(1), "vout": 0, "scriptsig": sig}],
+        "vout": [{"scriptpubkey": FOREIGN, "value": 900}],
+        "observer_owned_scripts": [&pkh_long]});
+    insert(&conn, "hot", 2, &spend.to_string());
+    let report = run(&conn, None);
+    assert_eq!(find(&report, &pkh_long)["public_key"], hex(&long));
+    let a = find(&report, &wpkh);
+    assert_eq!(a["status"], "in_danger");
+    assert_eq!(a["public_key"], hex(&point.serialize()));
+}

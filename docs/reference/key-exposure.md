@@ -100,14 +100,16 @@ transaction. When two observations name different amounts for one output, the
 amount stays unknown (`coverage.amount_conflicts`) instead of keeping the
 first. Removed or conflicted transactions are skipped. When two stored
 transactions spend the same output, a confirmed one wins over an unconfirmed
-one, which counts as replaced (`coverage.transactions_replaced`): its outputs
+one, which counts as replaced (`coverage.transactions_replaced`, with its
+unconfirmed descendants): its outputs
 never existed (unless the inventory still reports one unspent), and its other
 inputs stay unspent but count as exposed, since its broadcast put their
 unlocking data out. A zero-value output counts as received but never as
 funded. A key one script put on chain also exposes
 the other single-key scripts of that key (P2PKH, P2WPKH, P2SH-P2WPKH), as a
-multi-script xpub watch wraps one key in each; Taproot output keys are tweaked
-and never match. `--wallet` restricts the receives to that wallet; spends,
+multi-script xpub watch wraps one key in each, whichever encoding of the key
+was revealed (SegWit scripts use the compressed one); Taproot output keys are
+tweaked and never match. `--wallet` restricts the receives to that wallet; spends,
 other wallets' inventory spent state of a shared outpoint, and keys another
 wallet put on chain are still read book-wide.
 

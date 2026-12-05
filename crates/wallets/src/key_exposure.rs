@@ -201,8 +201,11 @@ struct Observations {
     /// Spends by the script of the output they spent (an input's `prevout`),
     /// for spends from the book's addresses whose funding output is not stored.
     script_spends: BTreeMap<(String, Vec<u8>), SpendsByOutpoint>,
-    /// `(network, txid)` of unconfirmed transactions a confirmed one replaced.
+    /// `(network, txid)` of unconfirmed transactions a confirmed one replaced,
+    /// and of their unconfirmed descendants.
     replaced: BTreeSet<(String, String)>,
+    /// The parents (by txid) of each unconfirmed transaction, by `(network, txid)`.
+    unconfirmed_parents: BTreeMap<(String, String), BTreeSet<String>>,
     coverage: Coverage,
 }
 
@@ -548,6 +551,12 @@ fn observe(conn: &Connection, profile: &str, wallet: Option<&str>) -> Result<Obs
                 }
                 prevouts.insert((parent.clone(), vout), script);
             }
+            if !settled {
+                seen.unconfirmed_parents
+                    .entry((network.clone(), id.clone()))
+                    .or_default()
+                    .insert(parent.clone());
+            }
             let replaced = seen
                 .spends
                 .entry((network.clone(), parent, vout))
@@ -576,6 +585,12 @@ fn observe(conn: &Connection, profile: &str, wallet: Option<&str>) -> Result<Obs
                         .or_default()
                         .record(&id, settled, w.clone(), sig.clone());
                     seen.note_replaced(&network, replaced);
+                }
+                if !settled {
+                    seen.unconfirmed_parents
+                        .entry((network.clone(), id.clone()))
+                        .or_default()
+                        .insert(point.0.clone());
                 }
                 let replaced = seen
                     .spends
@@ -623,6 +638,24 @@ fn observe(conn: &Connection, profile: &str, wallet: Option<&str>) -> Result<Obs
         }
     }
     inventory(conn, profile, wallet, &mut seen)?;
+    // An unconfirmed child of a replaced transaction can never confirm either.
+    loop {
+        let children: Vec<(String, String)> = seen
+            .unconfirmed_parents
+            .iter()
+            .filter(|(child, parents)| {
+                !seen.replaced.contains(*child)
+                    && parents
+                        .iter()
+                        .any(|p| seen.replaced.contains(&(child.0.clone(), p.clone())))
+            })
+            .map(|(child, _)| child.clone())
+            .collect();
+        if children.is_empty() {
+            break;
+        }
+        seen.replaced.extend(children);
+    }
     // Outputs of a replaced transaction never existed, unless the inventory
     // still reports one unspent.
     let replaced = &seen.replaced;
@@ -775,21 +808,35 @@ struct Assessed {
 
 /// The single-key scripts of every key the addresses put on chain, with that
 /// key. Taproot output keys are tweaked and never match.
+/// Both encodings of a key count: a curve point revealed uncompressed also
+/// controls the compressed key's scripts (SegWit takes only that one).
 fn key_scripts(assessed: &[Assessed]) -> BTreeMap<(String, Vec<u8>), Vec<u8>> {
     let mut by_script: BTreeMap<(String, Vec<u8>), Vec<u8>> = BTreeMap::new();
     for a in assessed {
         let Some(key) = a.public_key.as_ref().filter(|k| is_key(k)) else {
             continue;
         };
-        let hash = *hash160::Hash::hash(key).as_byte_array();
+        let Ok(point) = bitcoin::secp256k1::PublicKey::from_slice(key) else {
+            continue;
+        };
+        let compressed = point.serialize().to_vec();
+        let uncompressed = point.serialize_uncompressed().to_vec();
+        let hash = *hash160::Hash::hash(&compressed).as_byte_array();
         let wpkh = [&[0x00, 0x14][..], &hash].concat();
         let pkh = [&[0x76, 0xa9, 0x14][..], &hash, &[0x88, 0xac]].concat();
         let wrapped = *hash160::Hash::hash(&wpkh).as_byte_array();
         let sh = [&[0xa9, 0x14][..], &wrapped, &[0x87]].concat();
-        for script in [wpkh, pkh, sh] {
+        let long = *hash160::Hash::hash(&uncompressed).as_byte_array();
+        let pkh_long = [&[0x76, 0xa9, 0x14][..], &long, &[0x88, 0xac]].concat();
+        for (script, encoding) in [
+            (wpkh, &compressed),
+            (pkh, &compressed),
+            (sh, &compressed),
+            (pkh_long, &uncompressed),
+        ] {
             by_script
                 .entry((a.network.clone(), script))
-                .or_insert_with(|| key.clone());
+                .or_insert_with(|| encoding.clone());
         }
     }
     by_script
