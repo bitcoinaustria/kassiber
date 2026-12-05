@@ -141,12 +141,22 @@ pub fn image_view(path: &Path) -> std::io::Result<ChatFileView> {
     Ok(ChatFileView::not_shown("not shown: the image is too large"))
 }
 
-/// `shutil.which(name)`.
+/// `shutil.which(name)`, then the package-manager directories
+/// (`kassiber_paths::tool_fallback_dirs`): a Finder-started app's `PATH`
+/// has no Homebrew directory.
 #[cfg(unix)]
 fn which(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    find_tool(name, &path, &kassiber_paths::tool_fallback_dirs())
+}
+
+/// The first executable file `name` in `path`'s directories, then in `fallbacks`.
+#[cfg(unix)]
+fn find_tool(name: &str, path: &std::ffi::OsStr, fallbacks: &[PathBuf]) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
+    std::env::split_paths(path)
+        .filter(|directory| !directory.as_os_str().is_empty())
+        .chain(fallbacks.iter().cloned())
         .map(|directory| directory.join(name))
         .find(|candidate| {
             std::fs::metadata(candidate)
@@ -715,6 +725,39 @@ pub fn label(entry: &Value) -> Option<PyStr> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn pdf_tools_are_found_outside_a_finder_path() {
+        // A Finder-started app's PATH has no Homebrew directory; Poppler there
+        // must still be found, and PATH keeps precedence.
+        let root = std::env::temp_dir().join(format!(
+            "kassiber-pdf-tools-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let tool = |dir: &str| {
+            let directory = root.join(dir);
+            std::fs::create_dir_all(&directory).unwrap();
+            let file = directory.join("pdftotext");
+            kassiber_test_support::write_executable(&file, "#!/bin/sh\n").unwrap();
+            file
+        };
+        let brew = tool("brew");
+        let fallbacks = [root.join("brew")];
+        // A PATH without Poppler (an empty directory: a runner's /usr/bin may have it).
+        std::fs::create_dir_all(root.join("system")).unwrap();
+        let system = std::env::join_paths([root.join("system")]).unwrap();
+        assert_eq!(find_tool("pdftotext", &system, &fallbacks), Some(brew));
+        let first = tool("first");
+        let path = std::env::join_paths([root.join("first")]).unwrap();
+        assert_eq!(find_tool("pdftotext", &path, &fallbacks), Some(first));
+        assert_eq!(find_tool("pdfinfo", &system, &fallbacks), None);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     fn entry(id: &str, filename: &str, kind: &str, new: bool) -> Value {
         dict([
