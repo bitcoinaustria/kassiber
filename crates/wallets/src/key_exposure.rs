@@ -665,6 +665,38 @@ struct Assessed {
     outputs: Vec<Value>,
 }
 
+/// A key one script put on chain exposes the other single-key scripts of the
+/// same key (a multi-script xpub watch wraps one key in P2PKH, P2WPKH and
+/// P2SH-P2WPKH): such an address counts as revealed by a spend, with that key.
+/// Taproot output keys are tweaked and never match.
+fn share_revealed_keys(out: &mut [Assessed]) {
+    let mut by_script: BTreeMap<(String, Vec<u8>), Vec<u8>> = BTreeMap::new();
+    for a in out.iter() {
+        let Some(key) = a.public_key.as_ref().filter(|k| is_key(k)) else {
+            continue;
+        };
+        let hash = *hash160::Hash::hash(key).as_byte_array();
+        let wpkh = [&[0x00, 0x14][..], &hash].concat();
+        let pkh = [&[0x76, 0xa9, 0x14][..], &hash, &[0x88, 0xac]].concat();
+        let wrapped = *hash160::Hash::hash(&wpkh).as_byte_array();
+        let sh = [&[0xa9, 0x14][..], &wrapped, &[0x87]].concat();
+        for script in [wpkh, pkh, sh] {
+            by_script
+                .entry((a.network.clone(), script))
+                .or_insert_with(|| key.clone());
+        }
+    }
+    for a in out.iter_mut().filter(|a| a.exposure == Exposure::Hidden) {
+        if let Some(key) = by_script.get(&(a.network.clone(), a.script.clone())) {
+            a.exposure = Exposure::Spent;
+            a.public_key = Some(key.clone());
+            if a.funded_outputs > 0 {
+                a.status = Status::InDanger;
+            }
+        }
+    }
+}
+
 fn add(total: Option<i128>, amount: Option<i128>) -> Option<i128> {
     total?.checked_add(amount?)
 }
@@ -782,6 +814,7 @@ fn assess(seen: &Observations, options: Options) -> Vec<Assessed> {
             script,
         });
     }
+    share_revealed_keys(&mut out);
     out.sort_by(|a, b| {
         a.status
             .cmp(&b.status)

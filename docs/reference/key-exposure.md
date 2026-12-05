@@ -95,7 +95,10 @@ input whose `prevout` names one of the book's scripts counts as a spend from
 that address even when the funding output is not stored. Removed or conflicted
 transactions are skipped; when two stored transactions spend the same output,
 a confirmed one wins over an unconfirmed (replaced) one. A zero-value output
-counts as received but never as funded. `--wallet` restricts the receives to that wallet; spends are still
+counts as received but never as funded. A key one script put on chain also exposes
+the other single-key scripts of that key (P2PKH, P2WPKH, P2SH-P2WPKH), as a
+multi-script xpub watch wraps one key in each; Taproot output keys are tweaked
+and never match. `--wallet` restricts the receives to that wallet; spends are still
 read book-wide.
 
 The report covers only what sync has found: addresses beyond the gap limit or
