@@ -485,8 +485,14 @@ pub struct Worker {
 
 impl Worker {
     pub fn new(mut turn: Turn) -> Self {
-        // Failures this turn records name its request and saved session
+        // Failures this turn records name its internal turn identity, its
+        // request (for the log record) and saved session
         // (`crate::failures`); internal state, never shown to the model.
+        set(
+            &mut turn.state,
+            crate::failures::STATE_CHAT_TURN,
+            s(crate::failures::next_turn()),
+        );
         if let Some(key) = &turn.key {
             set(
                 &mut turn.state,
@@ -1360,8 +1366,11 @@ impl Worker {
         );
         let session_id = self.persist(host, finish_reason.as_deref(), content, &provenance);
         // A new chat's id arrives now: this turn's failures join its session.
-        if let (Some(key), Some(session)) = (self.turn.key.as_deref(), session_id.as_ref()) {
-            crate::failures::bind_session(key, &lossy(session));
+        if let (Some(Value::Str(turn)), Some(session)) = (
+            get(&self.turn.state, crate::failures::STATE_CHAT_TURN),
+            session_id.as_ref(),
+        ) {
+            crate::failures::bind_session(&lossy(turn), &lossy(session));
         }
         // A new chat gets its id only now; its allows carry to the next turn.
         self.turn.registry.remember_session_allows(

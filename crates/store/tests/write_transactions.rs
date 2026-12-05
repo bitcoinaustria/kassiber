@@ -198,6 +198,11 @@ const DEFERRED_ALLOWED: &[(&str, &str, &str)] = &[
         "read-only snapshot",
     ),
     (
+        "crates/journals/src/quarantine/explain.rs",
+        "explain_row",
+        "read-only snapshot: one quarantined row's explanation and its input version, rolled back",
+    ),
+    (
         "crates/journals/src/review_workflow.rs",
         "request_input",
         "read-only snapshot",

@@ -2284,10 +2284,20 @@ record has:
 - the tool;
 - its argument key paths (never values);
 - the error code and hint;
-- redacted details, such as a custody compiler rule and msat amounts;
-- `plan_preview`.
+- `plan_preview`;
+- the record's id-level details (such as a custody compiler rule and msat
+  amounts), shown only where the failed result itself showed details to the
+  model:
+  - for the allowlisted id-level codes (see `ERROR_DETAIL_CODES` above);
+  - for plan previews.
 
-It takes an optional `limit` (1–50, default 10), `tool` and `trace_id`.
+  Otherwise the record says `details_withheld`. The log ring keeps the
+  id-level details for support.
+
+It takes an optional `limit` (1–50, default 10), `tool` and `trace_id`. The
+`tool` filter accepts the dotted name, the wire name and MCP's name
+(`journals_quarantine`). Over MCP, a failed call's error carries the same
+`details.trace_id`.
 
 The executor answers the call itself, from RAM; the call never reaches a book
 service. The scope comes from the turn and never from the arguments:
@@ -2295,15 +2305,22 @@ service. The scope comes from the turn and never from the arguments:
 - The open book must still be the turn's frozen book.
 - Only that book's records are shown.
 - For a chat, only records of the same saved session are shown, or of the
-  current turn while a new chat has no id yet.
+  current turn while a new chat has no id yet. A turn is identified by an
+  internal identity the process issues per turn, never by the caller's
+  request id.
 - Over MCP, only the server's own records are shown.
 
-Another book's or chat's failures never reach it.
+Another book's or chat's failures never reach it. Records are per process.
+An MCP connection that the operator broker serves through child processes
+(paired desktop calls, `mcp serve --desktop`) keeps no records from one call
+to the next (see TODO.md).
 
-The tool is in the always-offered `core` pack. Its description tells the
-model to read it before retrying a failed call or plan. MCP lists it at
-every grant, classified like `ui.logs.snapshot`. It has no CLI leaf because a
-CLI process holds no earlier failures.
+The tool is in the always-offered `core` pack. The `core` tool profile also
+allows it, through the Rust-only `RUST_CORE_TOOL_NAMES`; Python's frozen
+`CORE_TOOL_NAMES` is unchanged. Its description tells the model to read it
+before retrying a failed call or plan. MCP lists it at every grant,
+classified like `ui.logs.snapshot`. It has no CLI leaf because a CLI process
+holds no earlier failures.
 
 ### Explaining a quarantined row
 
@@ -2312,9 +2329,10 @@ quarantined transaction what `journals quarantine explain` answers (see
 [explaining one quarantined row](custody-resolution.md#explaining-one-quarantined-row)):
 
 - the reason and its evidence;
-- the row's msat effect, which its wallet's book balance leaves out while
-  the row is quarantined;
-- the pair and components with their claims (legs and allocations);
+- the row's msat effect, what the book posted for it and what its wallet's
+  book balance lacks;
+- the effective transfer pairs and the authored components with their legs
+  and allocations;
 - the unresolved msat and any component compile failure with its compiler
   rule;
 - the root the row waits on and the rows waiting on it;
@@ -2334,8 +2352,11 @@ what still blocks it.
 
 MCP lists the tool at every grant, classified like `ui.journals.quarantine`.
 Its results pass the usual result redaction. It reads the stored journals
-without refreshing them; stale journals are reported in
-`journals.freshness` and as a first `ui_journals_process` step.
+without refreshing them. Stale journals are reported in `journals.freshness`,
+in the quarantine reads' `projection` marker and as a first
+`ui_journals_process` step. The `core` tool profile also allows the tool
+(`RUST_CORE_TOOL_NAMES`), so the plan-failure hint names a tool every
+profile can call.
 
 ### Tracing a wallet balance
 

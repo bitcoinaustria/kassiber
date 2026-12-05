@@ -1421,6 +1421,23 @@ pub fn stale_journal_figures_for_ai(kind: &str, payload: Value) -> Value {
                 ],
             )
         }
+        // One row's explanation stays useful when the journals are stale;
+        // it carries the same projection marker as the quarantine reads.
+        "ui.journals.quarantine_explain" => {
+            let freshness = section(&section(&payload, "journals"), "freshness");
+            if !flag(&freshness, "needs_processing") {
+                return payload;
+            }
+            let as_of = field(&freshness, "last_processed_at");
+            let projection = if kassiber_envelope::truthy(&as_of) {
+                journal_stale(as_of)
+            } else {
+                Value::Dict(journal_unavailable("journals_never_processed", Value::Null))
+            };
+            let mut payload = payload;
+            set(&mut payload, "projection", projection);
+            payload
+        }
         "ui.journals.quarantine.groups" => {
             if !flag(&payload, "needs_processing") {
                 return payload;

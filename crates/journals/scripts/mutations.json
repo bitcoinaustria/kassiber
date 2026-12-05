@@ -6213,5 +6213,25 @@
       "a_waiting_row_points_at_its_root_and_unknown_rows_refuse"
     ],
     "rule": "A row waiting on a root is resolved through its root, not its own operations."
+  },
+  {
+    "id": "JR-explain-posted",
+    "file": "crates/journals/src/quarantine/explain.rs",
+    "find": "    let counted = posted != BigInt::from(0);\n",
+    "replace": "    let counted = false;\n",
+    "expect_failing": [
+      "a_price_hold_reports_its_posting_and_the_shared_principal"
+    ],
+    "rule": "A quarantine explanation reports the wallet posting the book actually made for the row."
+  },
+  {
+    "id": "JR-explain-candidate-uncounted",
+    "file": "crates/journals/src/quarantine/explain.rs",
+    "find": "const UNRESOLVED_STATES: [&str; 2] = [\"custody_suspense\", \"conflicting\"];",
+    "replace": "const UNRESOLVED_STATES: [&str; 3] = [\"custody_suspense\", \"conflicting\", \"custody_candidate\"];",
+    "expect_failing": [
+      "a_compile_failure_names_its_rule_slices_dependents_and_next_steps"
+    ],
+    "rule": "Legacy custody_candidate issues are listed but not counted as unresolved quantity."
   }
 ]
