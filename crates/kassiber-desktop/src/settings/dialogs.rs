@@ -679,7 +679,12 @@ fn confirm_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>, msg: &str) {
         .gap(tk.r(1.0))
         .role("alertdialog")
         .label(msg.lines().next().unwrap_or("").to_owned())
-        .child(text(msg.to_owned()).font(tk.tsm(400.0)).color(tk.fg).wrap())
+        .child(
+            text(msg.to_owned())
+                .font(tk.tsm(400.0))
+                .color(tk.fg)
+                .wrap_anywhere(),
+        )
         .child(footer(
             tk,
             btn_lg(

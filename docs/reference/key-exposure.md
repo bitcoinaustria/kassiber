@@ -92,14 +92,24 @@ inventory row with an address but no script is read by that address. An
 outpoint the inventory reports as no longer unspent counts as spent even
 without a stored spending input; it is then exposed without a key to show. An
 input whose `prevout` names one of the book's scripts counts as a spend from
-that address even when the funding output is not stored. Removed or conflicted
-transactions are skipped; when two stored transactions spend the same output,
-a confirmed one wins over an unconfirmed (replaced) one. A zero-value output
-counts as received but never as funded. A key one script put on chain also exposes
+that address even when the funding output is not stored, and when the input is
+the wallet's own (its script is in the sync's owned list) it also counts as a
+receive of that outpoint, with the prevout's amount. A spend's key is read from
+the stored input or, when the graph left the unlocking data out, from the raw
+transaction. When two observations name different amounts for one output, the
+amount stays unknown (`coverage.amount_conflicts`) instead of keeping the
+first. Removed or conflicted transactions are skipped. When two stored
+transactions spend the same output, a confirmed one wins over an unconfirmed
+one, which counts as replaced (`coverage.transactions_replaced`): its outputs
+never existed (unless the inventory still reports one unspent), and its other
+inputs stay unspent but count as exposed, since its broadcast put their
+unlocking data out. A zero-value output counts as received but never as
+funded. A key one script put on chain also exposes
 the other single-key scripts of that key (P2PKH, P2WPKH, P2SH-P2WPKH), as a
 multi-script xpub watch wraps one key in each; Taproot output keys are tweaked
-and never match. `--wallet` restricts the receives to that wallet; spends are still
-read book-wide.
+and never match. `--wallet` restricts the receives to that wallet; spends,
+other wallets' inventory spent state of a shared outpoint, and keys another
+wallet put on chain are still read book-wide.
 
 The report covers only what sync has found: addresses beyond the gap limit or
 of script types the wallet's descriptors do not watch are not checked. Keyhole
@@ -113,8 +123,11 @@ wallet does not watch.
 rows without a transaction graph (CSV imports, custodial records), graphs
 without the sync's owned-script list, removed transactions, other chains
 (Liquid is not assessed), unreadable rows, and inventory outputs with neither a
-script nor an address that yields one (`inventory_unreadable`). `complete` is
-false when any Bitcoin row lacked a graph or ownership or any of these was unreadable, so a `clean` summary over incomplete
+script nor an address that yields one (`inventory_unreadable`), outputs whose
+observations disagree on the amount (`amount_conflicts`), and replaced
+transactions (`transactions_replaced`, informational). `complete` is false
+when any Bitcoin row lacked a graph or ownership, any of these was unreadable,
+or an amount conflicted, so a `clean` summary over incomplete
 coverage is not a guarantee. Amounts are integer msat strings; an output
 without a known amount leaves the totals `null`.
 

@@ -1174,6 +1174,7 @@ fn table(app: &App, tk: &Tk, r: &model::AResult) -> El {
                     text(n.kind.clone())
                         .font(tk.txs(400.0))
                         .color(tk.fg)
+                        .truncate()
                         .padding(pad),
                     0.45,
                 ))

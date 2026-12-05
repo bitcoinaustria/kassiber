@@ -247,7 +247,7 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
                 text(e.clone())
                     .font(tk.txs(400.0).lh(tk.r(1.25)))
                     .color(tk.destructive)
-                    .wrap()
+                    .wrap_anywhere()
                     .max_w(FORM_W - tk.r(1.5)),
             ),
         None => {
@@ -326,9 +326,9 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
         .on_press(open_other_books)
         .child(ic(&I::ARROW_LEFT, tk.r(0.875), ink2(tk)))
         .child(text(footer_label).font(tk.tsm(500.0)).color(ink2(tk)));
-    // With developer tools on, the demo book opens from here too (a separate local copy; Leave
-    // demo comes back to this lock screen's books).
-    let demo = app.prefs.developer_tools.then(|| {
+    // The demo book opens from here too (a separate local copy; Leave demo comes back to this
+    // lock screen's books).
+    let demo = {
         let busy = app.demo.busy() || l.submitting;
         let label = t(if app.demo.busy() {
             "onboarding:start.tryDemo.titleOpening"
@@ -355,7 +355,7 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
             d = d.on_press(crate::demo::start);
         }
         d
-    });
+    };
     // `m-auto`: centred in the panel, scrolling to the wordmark in a short window.
     let panel_h = (app.shell.window_h - 40.0 - tk.r(0.375) - 2.0).max(tk.r(30.0));
     let footer = if l.submitting {
@@ -373,13 +373,16 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
         .child(center)
         .child(el().grow(1.0))
         .child(
+            // Wraps where the two links don't fit side by side (German, a narrow window).
             row()
                 .w_full()
+                .flex_wrap()
+                .gaps(tk.r(1.0), tk.r(0.25))
                 .center_y()
                 .justify_between()
                 .pb(tk.r(1.25))
                 .child(footer)
-                .children(demo),
+                .child(demo),
         )
 }
 
@@ -442,7 +445,7 @@ pub fn import_root_screen(app: &App, tk: &Tk) -> El {
             text(error)
                 .font(tk.txs(400.0).lh(tk.r(1.25)))
                 .color(tk.destructive)
-                .wrap()
+                .wrap_anywhere()
                 .max_w(MARK_WIDTH - tk.r(1.5)),
         );
     let center = col()
@@ -521,7 +524,7 @@ fn touch_id_notes(app: &App, tk: &Tk, mut form: El) -> El {
             text(note)
                 .font(tk.txs(400.0).lh(tk.r(1.25)))
                 .color(ink2(tk))
-                .wrap()
+                .wrap_anywhere()
                 .max_w(320.0)
                 .align(rune::Align::Center)
                 .key("sh-lock-touch-note"),
@@ -560,7 +563,7 @@ fn touch_id_notes(app: &App, tk: &Tk, mut form: El) -> El {
                     .grow(1.0)
                     .min_w(0.0)
                     .gap(tk.r(0.25))
-                    .child(text(title).font(tk.tsm(500.0)).color(tk.fg).wrap())
+                    .child(text(title).font(tk.tsm(500.0)).color(tk.fg).wrap_anywhere())
                     .child(
                         text(t("chrome:lock.useTouchIdNextTimeBody"))
                             .font(tk.txs(400.0).lh(tk.r(1.125)))
@@ -1005,10 +1008,15 @@ pub fn toasts(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             text(toast.title.clone())
                 .font(tk.tsm(500.0))
                 .color(tk.fg)
-                .wrap(),
+                .wrap_anywhere(),
         );
         if let Some(b) = toast.shown_body(&app.prefs) {
-            texts = texts.child(text(b).font(tk.txs(400.0)).color(tk.muted_fg).wrap());
+            texts = texts.child(
+                text(b)
+                    .font(tk.txs(400.0))
+                    .color(tk.muted_fg)
+                    .wrap_anywhere(),
+            );
         }
         // `toastopen`: text actions on one line under the body. The announcement (the status
         // region) stays the title and body alone; the actions follow it.

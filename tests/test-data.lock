@@ -2,7 +2,7 @@
 # scripts/fetch-test-data.sh; never edit by hand (see
 # docs/reference/testing.md#generated-test-data). <git blob id> <path>
 branch t3code/test-data
-commit cea2f16f621a8bb0f0936e4ff37cbc9eaf45b432
+commit a48148b3b506d29ae87a4604b08a67b844e34f37
 ab2bfbb90cc8996dcee6933efaf1a0fd9ea88f89 crates/ai/tests/data/vectors.json
 b02df587ab3b14801a923c1049f1ce4062b1188e crates/chain/fixtures/python_btcpay.json
 76906734c1ea7bd4f09690ad90894cfcadf9f333 crates/chain/fixtures/python_cln.json
@@ -367,11 +367,11 @@ b2eebc71c43590bf860a5da777d496f5effea60e tests/data/sessions/blobs-01.tar.gz
 9a5d88353cb8dc0106332f49a7fc7f81dbfcb27a tests/data/sessions/blobs-03.tar.gz
 f2a3518f3d5deb78bd8ceb8d6145b3f58cc416c6 tests/data/sessions/blobs-04.tar.gz
 d51a1eff4610361727c56bd6d37c384b18e875a8 tests/data/sessions/blobs-05.tar.gz
-def8fd5b0500783f9edf48d7b94ea5c04833846f tests/data/sessions/blobs-06.tar.gz
+def36432496e7aab7b5e9e9afb85cf77a3256a79 tests/data/sessions/blobs-06.tar.gz
 e6a591a309c7c97b7cb83aeeb35b1eba6cc59a47 tests/data/sessions/blobs-07.tar.gz
 e79dd2da525d0b6506e5bb2cdbffb79e196e5ab8 tests/data/sessions/blobs-08.tar.gz
 f40fe9eb01288db1730d52e97276034eef693704 tests/data/sessions/dropped.tsv
-a2728d8b72a6d4de256490e9f79813b11927ad33 tests/data/sessions/sessions.tar.gz
+db49bd4cf24e563c3f361a8e2d2bec00c83f41be tests/data/sessions/sessions.tar.gz
 c11fcc0f65d3774dba1b50d9073e021445108cfa tests/fixtures/btcpay_bark/0.13.0/invoice.4kA2cCQDoB29RhTSKEMMK1.payment-methods.accounted.json
 42cc6ab29f70c797cd2a005d7f4012e8e9ed6fc6 tests/fixtures/btcpay_bark/0.13.0/invoice.6zTrmwy5tNVt5gzCBmCXvy.payment-methods.accounted.json
 58e6a62b68c6ed0b56157f6775cbba73850e29ed tests/fixtures/btcpay_bark/0.13.0/invoice.E5mxtedvENirbwt55k2V1m.payment-methods.accounted.json

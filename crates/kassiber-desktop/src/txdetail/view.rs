@@ -143,7 +143,7 @@ fn panel_tab(app: &App, tk: &Tk, i: usize, label: String, active: bool, preview:
     let mut name = row()
         .key(format!("txd-tab-label-{i}"))
         .h_full()
-        .min_w(0.0)
+        .shrink()
         .center_y()
         .radius(tk.r(0.25))
         .role("tab")
@@ -170,6 +170,8 @@ fn panel_tab(app: &App, tk: &Tk, i: usize, label: String, active: bool, preview:
         .key(format!("txd-tab-{i}"))
         .h(tk.r(1.5))
         .max_w(tk.r(11.0))
+        // Several tabs share a narrow bar: each gives way, its label cut.
+        .shrink()
         .pl(tk.r(0.25))
         .pr(tk.r(0.5))
         .gap(tk.r(0.125))
@@ -205,7 +207,7 @@ fn tab_bar(app: &App, tk: &Tk, o: &Open, sheet: bool, layer: &mut Vec<El>) -> El
     let mut tabs = row()
         .gap(tk.r(0.25))
         .center_y()
-        .min_w(0.0)
+        .shrink()
         .role("tablist")
         .label(t("assistant:panel.tabs"))
         .children(crate::assistant::panel::detail_bar_tab(app, tk));
@@ -585,11 +587,14 @@ fn footer(app: &App, tk: &Tk, o: &Open) -> El {
             row()
                 .gap(tk.r(0.375))
                 .center_y()
+                .min_w(0.0)
+                .shrink()
                 .child(el().size(6.0, 6.0).radius(3.0).fill(tk.warn.solid))
                 .child(
                     text(super::unsaved_label(dirt.count))
                         .font(tk.txs(500.0))
-                        .color(tk.warn.text),
+                        .color(tk.warn.text)
+                        .truncate(),
                 ),
         );
     }
@@ -597,10 +602,14 @@ fn footer(app: &App, tk: &Tk, o: &Open) -> El {
     if wide {
         // `<kbd>⌘S</kbd> save · <kbd>1-5</kbd> tabs · <kbd>e</kbd> exclude` (text-xs, gap-1.5).
         let words = |s: String| text(s).font(tk.txs(400.0)).color(tk.muted_fg);
+        // German hints outgrow a narrow panel: they wrap within the footer.
         left = left.child(
             row()
                 .gap(tk.r(0.375))
                 .center_y()
+                .min_w(0.0)
+                .shrink()
+                .flex_wrap()
                 .child(kbd(tk, "⌘S"))
                 .child(words(format!(
                     "{} ·",
@@ -732,7 +741,7 @@ fn status_body(tk: &Tk, o: &Open) -> El {
                 text(e.clone())
                     .font(tk.txs(400.0))
                     .color(tk.muted_fg)
-                    .wrap(),
+                    .wrap_anywhere(),
             );
         }
         c = c.child(

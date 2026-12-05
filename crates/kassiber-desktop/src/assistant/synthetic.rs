@@ -732,6 +732,29 @@ pub fn load_basics(a: &mut App) {
     a.assistant.synthetic = true;
 }
 
+/// A cash flow over nine years of quarters: more bars than a side panel has room to label.
+pub fn load_long_cash_flow(a: &mut App) {
+    let u = Msg::new("u9", Role::User, "Show my cash flow since I started.");
+    let mut m = assistant("a9", "Here is every quarter since your first transaction.");
+    let rows: Vec<Value> = (0..38)
+        .map(|i| {
+            let wave = (i as f64 * 0.9).sin().abs();
+            json!({"period": format!("{}-{:02}-01", 2017 + (i + 2) / 4, ((i + 2) % 4) * 3 + 1), "bucket": "quarter", "in_btc": 0.08 + wave * 1.6 + if i == 6 { 5.0 } else { 0.0 }, "out_btc": 0.05 + (i as f64 * 0.4).cos().abs() * 0.9, "in_fiat": 9_000.0 + wave * 40_000.0, "out_fiat": 5_000.0 + i as f64 * 300.0, "in_count": 4 + i % 9, "out_count": 3 + i % 7, "transfer_count": i % 4, "swap_count": 0, "missing_prices": 0})
+        })
+        .collect();
+    let stats = |btc: f64, fiat: f64, count: u64| json!({"count": count, "btc": btc, "fiat": fiat, "missing_prices": 0, "largest": null});
+    m.tool_calls = vec![visual(
+        "v9",
+        "cash_flow",
+        "quantity",
+        json!({"kind": "fiat", "code": "EUR"}),
+        json!({"period": "all", "bucket": "quarter"}),
+        json!({"rows": rows, "totals": {"incoming": stats(30.9, 459_046.77, 441), "outgoing": stats(17.6, 244_604.19, 779), "transfers": stats(0.0, 0.0, 99), "swaps": stats(0.0, 0.0, 4), "review": 0, "pending": 0}}),
+    )];
+    a.assistant.messages = vec![u, m];
+    a.assistant.synthetic = true;
+}
+
 /// Only the visuals turn: every visual source.
 pub fn load_visuals(a: &mut App) {
     a.assistant.messages = visuals();
@@ -1125,6 +1148,76 @@ pub fn files() -> Vec<ChatFile> {
             book: None,
         },
     ]
+}
+
+/// A 70-character report name, the kind a PDF export gets: long enough that every surface that
+/// shows a file name has to cut it.
+pub const LONG_PDF: &str =
+    "kassiber-report-austria-2025-full-accounting-export-2026-12-04-111434.pdf";
+
+/// A failure that names a long path without a space to break at.
+pub const LONG_ERROR: &str = "Could not read the attachment: /private/var/folders/xy/kassiber-staging-0f3a9c1e2d4b6a7f/kassiber-report-austria-2025-full-accounting-export-2026-12-04-111434.pdf (permission denied).";
+
+/// A model id longer than the picker trigger is wide.
+pub const LONG_MODEL: &str = "hf.co/unsloth/Qwen3.6-35B-A3B-Instruct-2507-GGUF:UD-Q4_K_XL-extended";
+
+/// Files staged in the composer whose names are longer than the card: the long report, a CSV
+/// with no extension break, and one name without spaces or separators.
+pub fn long_files() -> Vec<ChatFile> {
+    let file = |key: &str, name: &str, kind: &str, size: u64, state: FileState| ChatFile {
+        key: key.into(),
+        view: AttachmentView {
+            filename: name.into(),
+            kind: Some(kind.into()),
+            size_bytes: Some(size),
+        },
+        state,
+        book: None,
+    };
+    vec![
+        file("file-l1", LONG_PDF, "pdf", 2_481_220, FileState::Ready),
+        file(
+            "file-l2",
+            "Bitpanda Trade History Kontoauszug Jänner bis Dezember 2025 (alle Konten).csv",
+            "delimited",
+            96_400,
+            FileState::Uploading,
+        ),
+        file(
+            "file-l3",
+            "bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh-utxo-snapshot.xlsx",
+            "spreadsheet",
+            31_020,
+            FileState::Sent,
+        ),
+    ]
+}
+
+/// A sent question carrying the long report, then a short answer.
+pub fn load_long(a: &mut App) {
+    let mut u = Msg::new(
+        "ou1",
+        Role::User,
+        "Here is the report I exported. Does it match the book?",
+    );
+    u.attachments = vec![
+        AttachmentView {
+            filename: LONG_PDF.into(),
+            kind: Some("pdf".into()),
+            size_bytes: Some(2_481_220),
+        },
+        AttachmentView {
+            filename: "receipt.png".into(),
+            kind: Some("image".into()),
+            size_bytes: Some(212_400),
+        },
+    ];
+    let ans = assistant(
+        "oa1",
+        "The report's totals match the book for 2025.\n\n`tx-2025-0311-kraken-withdrawal-8f3a9c1e2d4b6a7f0e1d2c3b4a5f6e7d8c9b0a1f2e3d4c5b6a7f8e9d0c1b2a3f4e5d6c7b8a9f0e1d2c3b4a5f6e7d8c9b0` is the only withdrawal still without a price.",
+    );
+    a.assistant.messages = vec![u, ans];
+    a.assistant.synthetic = true;
 }
 
 /// Saved chats for the History submenu and the quick-resume list.

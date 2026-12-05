@@ -660,14 +660,14 @@ pub(crate) fn popover_header(tk: &Tk, title: &str, desc: Option<&str>, trailing:
             .color(tk.fg)
             .role("heading")
             .level(2)
-            .wrap(),
+            .wrap_anywhere(),
     );
     if let Some(d) = desc {
         texts = texts.child(
             text(d.to_owned())
                 .font(tk.tsm(400.0))
                 .color(tk.muted_fg)
-                .wrap(),
+                .wrap_anywhere(),
         );
     }
     let mut r = row()
@@ -804,7 +804,7 @@ pub(crate) fn menu_row_spaced(
             text(label.to_owned())
                 .font(tk.tsm(400.0))
                 .color(tk.fg)
-                .wrap()
+                .wrap_anywhere()
                 .grow(1.0)
                 .min_w(0.0),
         );
@@ -843,7 +843,7 @@ pub(crate) fn menu_row(
         text(label.to_owned())
             .font(tk.tsm(400.0))
             .color(tk.fg)
-            .wrap()
+            .wrap_anywhere()
             .grow(1.0)
             .min_w(0.0),
     );
@@ -876,14 +876,14 @@ pub(crate) fn check_row(
         text(label.to_owned())
             .font(tk.tsm(400.0))
             .color(tk.fg)
-            .wrap(),
+            .wrap_anywhere(),
     );
     if let Some(d) = detail {
         label_col = label_col.child(
             text(d.to_owned())
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg)
-                .wrap(),
+                .wrap_anywhere(),
         );
     }
     let mut content = row()

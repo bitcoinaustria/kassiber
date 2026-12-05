@@ -806,11 +806,6 @@ projections stay Python. Progress and remaining work for this slice:
   `feesAmount` is the sender's network fee, and how the funding histories'
   `amount` and `timestamp` relate to the ledger row (the txid correlation
   accepts either amount reading within a day).
-- [ ] Bitvavo rows with a funding-history txid carry a chain scope, which
-  takes them out of the amount-and-time links; add `bitvavo` to the exact
-  txid rule's wallet kinds (`custody/src/interpretation/exchange.rs`) so
-  they link by txid. Rows an earlier sync stored keep their evidence
-  without the txid or address.
 - [ ] Platform file imports take an unbound generic (`custom`) wallet again
   and refuse only another platform's wallet (owner, 2026-12-02); exchange
   API syncs still need a wallet of the exchange's kind. Decide whether a
@@ -2290,11 +2285,7 @@ See [tax countries](docs/reference/tax-countries.md) and
   shared registry, the named-address veto and the day window in the AI
   reference with a reviewed re-record, and prove one book across CLI,
   daemon, desktop and AI projections (R1-STD-04); give the receipt/deposit
-  match a named type instead of `(outputs, spent scripts)` (R1-STD-05); the
-  replay projection keeps River's columns only in their usual spellings
-  (`Method`, `Destination`/`destination`, `Source`; lowercase `method` is a
-  computed matcher key and lowercase `source` a swap provider), so another spelling makes a bundle
-  unfaithful and export refuses it.
+  match a named type instead of `(outputs, spent scripts)` (R1-STD-05).
   From the PR #893 review: describe fee-inclusive and split withdrawals
   without a txid (the lower of 1 % and 100,000 sat; dismissing one split
   leg removes the candidate) in the AI reference with a reviewed re-record

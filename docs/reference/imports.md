@@ -1163,13 +1163,24 @@ removed rows go with them; export them first if they matter.
 ### Transfer markers
 
 File imports add these keys to the stored raw object of a row in a wallet
-of a custodial platform or broker kind (the kinds the amount-and-time links
-read; rows of other wallets get none). They state what the export says; the
+whose rows the exchange-transfer links read as a platform's: a wallet of a
+custodial platform or broker kind, or a generic `custom` wallet bound to one
+(`exchange_platform_binding`), decided by custody's own platform registry.
+Rows of other wallets get none. They state what the export says; the
 custody rules decide what follows.
+
+A row stored before its wallet took markers (imported into a generic wallet
+the owner bound afterwards, or by a build before 2026-12-03, when a bound
+wallet's rows got none) has no markers. Importing the same file again adds
+the ones it lacks, `_kassiber_time_precision` included and together with a
+destination address the row learns at the same time, unless a custody
+review anchors the row; the changed row then rebuilds its links. There is no
+one-time invalidation for it: until that re-import the stored rows are
+unchanged, so a rebuild would book them the same way.
 
 | Key | Set by | Meaning |
 | --- | --- | --- |
-| `_kassiber_time_precision: "day"` | every file import whose date has no clock (generic CSV, JSON and ledger rows imported into an exchange's wallet, a JSON integer date such as `20250115` included, River ISO dates), 21bitcoin rows without a time | The row's `occurred_at` is midnight UTC of a day the source names without a time. A clockless row whose `raw_json` is not an object cannot carry the marker and is refused. A re-import that keeps the stored `occurred_at` (reported in `corrections_ignored`) keeps the stored row's marker state, so the marker always describes the stored time. Custody reads the whole day once its day-precision rule lands; until then it reads the midnight instant. |
+| `_kassiber_time_precision: "day"` | every file import whose date has no clock (generic CSV, JSON and ledger rows imported into an exchange's wallet, a JSON integer date such as `20250115` included, River ISO dates), 21bitcoin rows without a time | The row's `occurred_at` is midnight UTC of a day the source names without a time. A clockless row whose `raw_json` is not an object cannot carry the marker and is refused. A re-import that keeps the stored `occurred_at` (reported in `corrections_ignored`) keeps the stored row's marker state, so the marker always describes the stored time. Custody's amount-and-time window covers the whole day. |
 | `_kassiber_address` | Strike `Destination`, River `Destination` (withdrawals only), Bitcoin.de `BTC-Adresse` (payouts only, CSV) | The Bitcoin address the platform paid, as given. Kept only when it is an address of the book's network (mainnet when the book has no network binding), checked under the import's write lock. |
 | `normalized_network: "lightning"` | Strike and River rows whose destination (or River deposit source) is a Lightning address, LNURL or invoice and that no other mark names off chain | The movement stayed off chain. |
 | `normalized_network: "internal"` | Strike withdrawals to anything other than a Bitcoin address or a Lightning destination (a Strike username), without a txid | A transfer inside Strike. |
@@ -2724,6 +2735,16 @@ be it; two such rows refuse the sync, naming the transaction, rather than
 guess, and a stored row answers for one movement only. The row learns
 `raw_json.txid` unless a custody review anchors it; the other movement of
 the transaction, which the book never held, is stored under its own id.
+After "Reset book data" only such a row's pending reset reservation remains
+(no raw row): a fetched movement of the same txid, direction and asset whose
+amount is exactly the reservation's takes the txid back, so the re-sync
+reclaims the old transaction id and the note, metadata and decisions kept
+with it bind again; two such reservations refuse the sync like two stored
+rows (2026-12-03, as Coinbase's re-sync does). A reservation keeps no
+movement `id`, so when two fetched movements of that txid, direction and
+asset have its amount, neither takes it back: both keep Binance's own ids
+and the reservation stays pending, rather than the response order deciding
+which movement inherits the old note and decisions.
 
 ### Binance Transaction History CSV
 

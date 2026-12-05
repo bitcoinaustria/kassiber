@@ -827,7 +827,8 @@ fn component_row(app: &App, tk: &Tk, c: &Value, wide: bool) -> El {
                         ))
                         .font(tk.txs(400.0))
                         .color(tk.muted_fg)
-                        .mt(tk.r(0.25)),
+                        .mt(tk.r(0.25))
+                        .wrap(),
                     );
                 }
                 let reference = leg["transaction_id"]
@@ -839,7 +840,7 @@ fn component_row(app: &App, tk: &Tk, c: &Value, wide: bool) -> El {
                         .font(tk.txs(400.0).mono())
                         .color(tk.muted_fg)
                         .mt(tk.r(0.25))
-                        .truncate(),
+                        .truncate_middle(),
                 );
                 line = line.child(b);
             }

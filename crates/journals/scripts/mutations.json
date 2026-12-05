@@ -5452,8 +5452,8 @@
   {
     "id": "exchange-amount-time-bitstamp-internal",
     "file": "crates/custody/src/interpretation/amount_time.rs",
-    "find": "\"bitstamp\" => matches!(lower(&raw.field(\"type\")).as_str(), \"14\" | \"35\"),",
-    "replace": "\"bitstamp\" => matches!(lower(&raw.field(\"type\")).as_str(), \"14\"),",
+    "find": "platforms::BITSTAMP_INTERNAL_TYPES.contains(&lower(&raw.field(\"type\")).as_str())",
+    "replace": "[\"14\"].contains(&lower(&raw.field(\"type\")).as_str())",
     "expect_failing": [
       "off_chain_platform_movements_never_match"
     ],
@@ -5945,7 +5945,7 @@
   {
     "id": "exchange-river-any-case",
     "file": "crates/custody/src/interpretation/platforms.rs",
-    "find": "        .filter(|(key, _)| fold(key) == name)\n",
+    "find": "        .filter(|(key, _)| river_column(key) == name)\n",
     "replace": "        .filter(|(key, _)| key.as_str() == name)\n",
     "expect_failing": [
       "off_chain_platform_movements_never_match",

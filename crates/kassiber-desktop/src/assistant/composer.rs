@@ -23,7 +23,7 @@ use crate::app::{App, ToastTone};
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::ui::ic;
+use crate::ui::{Cut, ic, oneline};
 
 /// T3 Code's stop mark (ai-02.tsx `StopIcon`).
 static STOP_MARK: Icon = Icon {
@@ -428,7 +428,7 @@ fn page_chip(app: &App, tk: &Tk, host: &str) -> Option<El> {
     };
     let mut chip = row()
         .key(format!("asst-page-chip-{host}"))
-        .min_w(0.0)
+        .shrink()
         .h(tk.r(1.75))
         .px(tk.r(0.5))
         .gap(tk.r(0.25))
@@ -590,7 +590,7 @@ pub fn context_tray(app: &App, tk: &Tk, centered: bool) -> Option<El> {
     }
     let heading = t("assistant:panel.seesLabel");
     let mut list = row()
-        .min_w(0.0)
+        .shrink()
         .flex_wrap()
         .gap(tk.r(0.25))
         .center_y()
@@ -616,7 +616,7 @@ fn context_chip(tk: &Tk, i: usize, c: tray::Chip) -> El {
     let part = c.part;
     row()
         .key(format!("asst-context-{i}"))
-        .min_w(0.0)
+        .shrink()
         .gap(tk.r(0.25))
         .center_y()
         .radius(999.0)
@@ -629,10 +629,9 @@ fn context_chip(tk: &Tk, i: usize, c: tray::Chip) -> El {
         .role("listitem")
         .label(c.label.clone())
         .child(
-            text(c.label.clone())
+            oneline::revealed(c.label.clone(), Cut::End)
                 .font(tk.txs(500.0))
-                .color(tk.fg)
-                .truncate(),
+                .color(tk.fg),
         )
         .child(
             row()
@@ -700,7 +699,7 @@ pub fn attachment_card(
     let mut card = row()
         .key(key.clone())
         .max_w(tk.r(16.0))
-        .min_w(0.0)
+        .shrink()
         .gap(tk.r(0.625))
         .center_y()
         .radius(tk.r(0.75))
@@ -714,20 +713,19 @@ pub fn attachment_card(
         .label(f.filename.clone())
         .child(tile.a11y_hidden())
         .child(
+            // `shrink`, not just `min_w(0)`: the name cuts inside the card only when this column
+            // may narrow below the name's width.
             col()
-                .min_w(0.0)
+                .shrink()
                 .child(
-                    text(f.filename.clone())
+                    oneline::revealed(f.filename.clone(), Cut::Middle)
                         .font(tk.txs(500.0))
-                        .color(tk.fg)
-                        .truncate()
-                        .help(f.filename.clone()),
+                        .color(tk.fg),
                 )
                 .child(
-                    text(details)
+                    oneline::line(details, Cut::End)
                         .font(tk.t2xs(400.0))
-                        .color(tk.muted_fg)
-                        .truncate(),
+                        .color(tk.muted_fg),
                 ),
         );
     if let Some(k) = remove {
