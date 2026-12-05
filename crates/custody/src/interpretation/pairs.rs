@@ -751,6 +751,22 @@ pub(super) fn native_audits<P: std::borrow::Borrow<Value>>(
     Ok(audits)
 }
 
+/// A board, offboard or exit the coinos v3 history import stored in a
+/// `coinosv3` wallet, naming the Savings wallet's transaction
+/// (docs/reference/coinosv3.md#links-to-other-wallets). The wallet kind alone
+/// is no evidence: the row must carry the importer's reserved mark, which
+/// the wallets import strips from every other input.
+fn coinosv3_row(row: &Value) -> bool {
+    use crate::python_text::PythonText;
+    let raw = crate::graph::transfer_object_ref(&row["raw_json"]);
+    text(&row["wallet_kind"]).py_strip().py_lower() == "coinosv3"
+        && *raw.field(crate::evidence::COINOSV3_IMPORT_MARK) == "coinosv3_csv"
+        && matches!(
+            raw.field("type").as_str(),
+            Some("board" | "offboard" | "exit")
+        )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -902,12 +918,4 @@ mod tests {
         pair_proof_float_amount => "proof_float_amount",
         pair_proof_string_amount => "proof_string_amount",
     }
-}
-
-/// A coinos v3 file row (`coinosv3` wallet): one with a chain scope is a
-/// board, offboard or exit naming the Savings wallet's transaction
-/// (docs/reference/coinosv3.md#links-to-other-wallets).
-fn coinosv3_row(row: &Value) -> bool {
-    use crate::python_text::PythonText;
-    text(&row["wallet_kind"]).py_strip().py_lower() == "coinosv3"
 }

@@ -211,6 +211,11 @@ pub(crate) fn binance_bitcoin_rail(
 /// gates, the wallets import and update guards, book network planning)
 /// shares this list.
 pub const BINANCE_BITCOIN_RAILS: [&str; 3] = ["BTC", "SEGWITBTC", "LIGHTNING"];
+/// The reserved raw key the coinos v3 history import (`coinosv3_csv`) writes
+/// on its own rows, valued `coinosv3_csv`. The wallets import strips it from
+/// every other input, so custody may read it as that importer's provenance
+/// (the two-leg hold of a board, offboard or exit).
+pub const COINOSV3_IMPORT_MARK: &str = "_kassiber_coinosv3";
 /// Binance's names of the on-chain Bitcoin rail.
 pub(crate) fn binance_chain_rail(network: &Value) -> bool {
     *network == "BTC" || *network == "SEGWITBTC"

@@ -2379,6 +2379,7 @@ fn run(
     if request.format == Format::CoinosV3 {
         for (record, row) in records.iter_mut().zip(&rows) {
             record.hold = coinosv3::hold(&row.data);
+            coinosv3::stamp(record)?;
         }
     }
     // Identical ID-less rows of a generic file stay separate rows.

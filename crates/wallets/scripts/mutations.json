@@ -10525,8 +10525,8 @@
   {
     "id": "W-bark-sync-stamp-stripped",
     "file": "crates/wallets/src/file_import/generic_json.rs",
-    "find": "\n                || s.as_str() == Some(BARK_SYNC))",
-    "replace": ")",
+    "find": "                || s.as_str() == Some(BARK_SYNC)\n",
+    "replace": "",
     "expect_failing": [
       "only_the_bark_sync_stamps_a_lightning_row_it_owns"
     ],
@@ -10763,5 +10763,25 @@
       "coinosv3_sample_books_every_spending_type_and_leaves_savings_out"
     ],
     "rule": "A held coinos v3 row is stored excluded from accounting."
+  },
+  {
+    "id": "W-coinosv3-import-mark-stamped",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "            coinosv3::stamp(record)?;\n",
+    "replace": "",
+    "expect_failing": [
+      "coinosv3_rows_carry_the_import_mark_a_generic_file_cannot"
+    ],
+    "rule": "Every coinos v3 import row carries the importer's reserved mark custody reads."
+  },
+  {
+    "id": "W-coinosv3-import-mark-stripped",
+    "file": "crates/wallets/src/file_import/generic_json.rs",
+    "find": "\n                || s.as_str() == Some(kassiber_custody::evidence::COINOSV3_IMPORT_MARK))",
+    "replace": ")",
+    "expect_failing": [
+      "coinosv3_rows_carry_the_import_mark_a_generic_file_cannot"
+    ],
+    "rule": "No input but the coinos v3 import can supply its reserved mark."
   }
 ]
