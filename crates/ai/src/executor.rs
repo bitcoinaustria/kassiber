@@ -679,6 +679,10 @@ fn read(
     if call.name.is(LOAD_TOOLS_NAME) {
         return Ok(load_tool_areas(call, runtime.state));
     }
+    if entry.name == crate::failures::RECENT_FAILURES_TOOL {
+        // In-memory records, filtered to the open book and this reader.
+        return crate::failures::read_recent(&call.arguments, runtime, host);
+    }
     let Some(kind) = entry.daemon_kind.as_deref() else {
         return Ok(tool_result_denied("tool_not_allowed", None));
     };

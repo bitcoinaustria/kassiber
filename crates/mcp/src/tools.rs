@@ -87,6 +87,9 @@ fn registry_aliases(name: &str) -> Option<&'static [&'static str]> {
         "read_skill_reference" => &["read"],
         "ui.journals.quarantine.groups" => &["daemon:ui.journals.quarantine"],
         "ui.transactions.verify" => &["cli:transactions.verify"],
+        // Rust only: the server's own failed calls for its book, read from
+        // RAM like the desktop's log snapshot.
+        "ui.diagnostics.recent_failures" => &["daemon:ui.logs.snapshot"],
         "ui.reports.export" => &REPORT_EXPORT_KINDS,
         "ui.source_funds.export" => &[
             "daemon:ui.source_funds.export_pdf",

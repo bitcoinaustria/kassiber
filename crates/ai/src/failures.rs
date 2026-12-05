@@ -562,6 +562,77 @@ pub fn visible(
         .collect()
 }
 
+/// The read tool over this store.
+pub const RECENT_FAILURES_TOOL: &str = "ui.diagnostics.recent_failures";
+const DEFAULT_RECENT: usize = 10;
+
+/// `ui.diagnostics.recent_failures`: this reader's records for the open
+/// book, newest first. The scope comes from the turn the call runs in (the
+/// frozen book, its chat turn and session, or the MCP server), never from
+/// the model's arguments; the open book is checked against it first.
+pub(crate) fn read_recent(
+    arguments: &Value,
+    runtime: &mut crate::executor::Runtime<'_>,
+    host: &mut dyn crate::executor::ReadHost,
+) -> Result<Value, ToolError> {
+    let data_root = runtime.data_root.to_owned();
+    let state = &*runtime.state;
+    let scope = host.on_request_loop(&mut |book| {
+        crate::executor::assert_scope(book, &data_root, state)?;
+        let (workspace, profile) = book.context()?;
+        Ok(Value::List(vec![workspace, profile]))
+    })?;
+    let (workspace_id, profile_id) = match &scope {
+        Value::List(ids) if ids.len() == 2 => (text(Some(&ids[0])), text(Some(&ids[1]))),
+        _ => (None, None),
+    };
+    let viewer = Viewer::from_state(state);
+    let wanted_tool = text(get(arguments, "tool"));
+    let wanted_trace = text(get(arguments, "trace_id"));
+    let limit = match get(arguments, "limit") {
+        Some(Value::Int(limit)) => usize::try_from(limit.clone()).unwrap_or(DEFAULT_RECENT),
+        _ => DEFAULT_RECENT,
+    };
+    let records: Vec<Failure> = match (workspace_id, profile_id) {
+        (Some(workspace_id), Some(profile_id)) => {
+            visible(&data_root, &workspace_id, &profile_id, &viewer)
+        }
+        // No open book: nothing is anyone's.
+        _ => Vec::new(),
+    };
+    let matching: Vec<&Failure> = records
+        .iter()
+        .filter(|record| {
+            wanted_tool
+                .as_deref()
+                .is_none_or(|tool| record.tool == tool || record.wire_name.as_deref() == Some(tool))
+        })
+        .filter(|record| {
+            wanted_trace
+                .as_deref()
+                .is_none_or(|trace| record.trace_id == trace)
+        })
+        .collect();
+    let shown: Vec<Value> = matching.iter().take(limit).map(|r| for_ai(r)).collect();
+    let payload = dict([
+        ("scope", s(viewer.as_str())),
+        ("count", Value::Int(shown.len().into())),
+        ("omitted", Value::Int((matching.len() - shown.len()).into())),
+        ("failures", Value::List(shown)),
+        (
+            "note",
+            s("In-memory records of this app session only; they end when Kassiber closes."),
+        ),
+    ]);
+    Ok(redact_ai_tool_result(&dict([
+        ("ok", Value::Bool(true)),
+        (
+            "envelope",
+            kassiber_envelope::success(RECENT_FAILURES_TOOL, payload),
+        ),
+    ])))
+}
+
 /// The assistant's view of one record.
 pub fn for_ai(record: &Failure) -> Value {
     let mut row = vec![
