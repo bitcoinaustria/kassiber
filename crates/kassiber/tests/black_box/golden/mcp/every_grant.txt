@@ -1,9 +1,9 @@
 # grant read, access full
 $ mcp serve --workspace w --profile p
 < {"jsonrpc":"2.0","id":"init","result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},… [965 bytes fnv128 da91ee6521ceeb139f9b6f99a15c8ff7]
-< {"jsonrpc":"2.0","id":"legacy-list","result":{"tools":[{"name":"status","title":"Status","descript… [89351 bytes fnv128 f2d445a6c9411c1f210813642bb2ee33]
+< {"jsonrpc":"2.0","id":"legacy-list","result":{"tools":[{"name":"status","title":"Status","descript… [89577 bytes fnv128 686551444a397654c1ffe3bfac82ddfe]
 < {"jsonrpc":"2.0","id":1,"result":{"supportedVersions":["2026-07-28"],"capabilities":{"tools":{}},"… [1058 bytes fnv128 eb81c857469cca39e589ca23d4720c6c]
-< {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"status","title":"Status","description":"Read K… [89492 bytes fnv128 525b49f55df6cf2e1f7f41ddfc41ad7d]
+< {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"status","title":"Status","description":"Read K… [89718 bytes fnv128 699800bc63aaa0d79ea61bc4ccdd9faa]
 < {"jsonrpc":"2.0","error":{"code":-32602,"message":"Invalid cursor"},"id":3}
 < {"jsonrpc":"2.0","id":4,"result":{}}
 < {"jsonrpc":"2.0","error":{"code":-32601,"message":"Method not found: resources/list"},"id":5}
@@ -201,9 +201,9 @@ $ mcp serve --workspace w --profile p
 # grant read, access restricted
 $ mcp serve --workspace w --profile p
 < {"jsonrpc":"2.0","id":"init","result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},… [965 bytes fnv128 da91ee6521ceeb139f9b6f99a15c8ff7]
-< {"jsonrpc":"2.0","id":"legacy-list","result":{"tools":[{"name":"status","title":"Status","descript… [81365 bytes fnv128 0f2bbb4e81bed9ddca3a5cc323965795]
+< {"jsonrpc":"2.0","id":"legacy-list","result":{"tools":[{"name":"status","title":"Status","descript… [81591 bytes fnv128 b102f5900eaa84c1b7a654965bd857d4]
 < {"jsonrpc":"2.0","id":1,"result":{"supportedVersions":["2026-07-28"],"capabilities":{"tools":{}},"… [1058 bytes fnv128 eb81c857469cca39e589ca23d4720c6c]
-< {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"status","title":"Status","description":"Read K… [81506 bytes fnv128 f427ec5480ec01cd12d1594e2e1cd52b]
+< {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"status","title":"Status","description":"Read K… [81732 bytes fnv128 e1f5e1b42d3032fa5d896b9141c97dac]
 < {"jsonrpc":"2.0","error":{"code":-32602,"message":"Invalid cursor"},"id":3}
 < {"jsonrpc":"2.0","id":4,"result":{}}
 < {"jsonrpc":"2.0","error":{"code":-32601,"message":"Method not found: resources/list"},"id":5}
@@ -385,9 +385,9 @@ $ mcp serve --workspace w --profile p
 # grant operator, access full
 $ mcp serve --workspace w --profile p
 < {"jsonrpc":"2.0","id":"init","result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},… [1351 bytes fnv128 3b66ac6937de583eee50b8df26969b0d]
-< {"jsonrpc":"2.0","id":"legacy-list","result":{"tools":[{"name":"status","title":"Status","descript… [121077 bytes fnv128 e37c3d45b18872d571c6ced344d0f444]
+< {"jsonrpc":"2.0","id":"legacy-list","result":{"tools":[{"name":"status","title":"Status","descript… [121303 bytes fnv128 e549422c587b91957d632a59b192ee69]
 < {"jsonrpc":"2.0","id":1,"result":{"supportedVersions":["2026-07-28"],"capabilities":{"tools":{}},"… [1444 bytes fnv128 4051991f7ea6dd3d34d7bd8558aef862]
-< {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"status","title":"Status","description":"Read K… [121218 bytes fnv128 fbebd0df840bb97946a5a99a61d955fc]
+< {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"status","title":"Status","description":"Read K… [121444 bytes fnv128 f3af4ad890bf7ad0d66c00c7a270f4b7]
 < {"jsonrpc":"2.0","error":{"code":-32602,"message":"Invalid cursor"},"id":3}
 < {"jsonrpc":"2.0","id":4,"result":{}}
 < {"jsonrpc":"2.0","error":{"code":-32601,"message":"Method not found: resources/list"},"id":5}
@@ -663,9 +663,9 @@ $ mcp serve --workspace w --profile p
 # grant operator, access restricted
 $ mcp serve --workspace w --profile p
 < {"jsonrpc":"2.0","id":"init","result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},… [1351 bytes fnv128 3b66ac6937de583eee50b8df26969b0d]
-< {"jsonrpc":"2.0","id":"legacy-list","result":{"tools":[{"name":"status","title":"Status","descript… [110650 bytes fnv128 5b5e3e530b31a760ac2c6e0391708080]
+< {"jsonrpc":"2.0","id":"legacy-list","result":{"tools":[{"name":"status","title":"Status","descript… [110876 bytes fnv128 10106659e21bb85934f9884a7f4edb05]
 < {"jsonrpc":"2.0","id":1,"result":{"supportedVersions":["2026-07-28"],"capabilities":{"tools":{}},"… [1444 bytes fnv128 4051991f7ea6dd3d34d7bd8558aef862]
-< {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"status","title":"Status","description":"Read K… [110791 bytes fnv128 f6d05fff34da4b54f4dad3c55b007380]
+< {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"status","title":"Status","description":"Read K… [111017 bytes fnv128 46f097ed6c4c48c8d2c0af7ab8980abb]
 < {"jsonrpc":"2.0","error":{"code":-32602,"message":"Invalid cursor"},"id":3}
 < {"jsonrpc":"2.0","id":4,"result":{}}
 < {"jsonrpc":"2.0","error":{"code":-32601,"message":"Method not found: resources/list"},"id":5}
@@ -917,9 +917,9 @@ $ mcp serve --workspace w --profile p
 # grant accounting_decisions, access full
 $ mcp serve --workspace w --profile p
 < {"jsonrpc":"2.0","id":"init","result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},… [1393 bytes fnv128 d333d48876b29199ffde41063e4a938d]
-< {"jsonrpc":"2.0","id":"legacy-list","result":{"tools":[{"name":"status","title":"Status","descript… [153134 bytes fnv128 5ccd24803ff1ad1c9c8f2f11a7dad3e4]
+< {"jsonrpc":"2.0","id":"legacy-list","result":{"tools":[{"name":"status","title":"Status","descript… [153360 bytes fnv128 f1cc95894a4f222d5b8a28dac1a18f09]
 < {"jsonrpc":"2.0","id":1,"result":{"supportedVersions":["2026-07-28"],"capabilities":{"tools":{}},"… [1486 bytes fnv128 714a01a494617a4d8d205492143dcdaa]
-< {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"status","title":"Status","description":"Read K… [153275 bytes fnv128 0b8002e5c5f7c8f2c6e999cddf9a40dc]
+< {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"status","title":"Status","description":"Read K… [153501 bytes fnv128 bf55f3bf0a127bd67ad907d3d71c1817]
 < {"jsonrpc":"2.0","error":{"code":-32602,"message":"Invalid cursor"},"id":3}
 < {"jsonrpc":"2.0","id":4,"result":{}}
 < {"jsonrpc":"2.0","error":{"code":-32601,"message":"Method not found: resources/list"},"id":5}
@@ -1242,9 +1242,9 @@ $ mcp serve --workspace w --profile p
 # grant accounting_decisions, access restricted
 $ mcp serve --workspace w --profile p
 < {"jsonrpc":"2.0","id":"init","result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},… [1393 bytes fnv128 d333d48876b29199ffde41063e4a938d]
-< {"jsonrpc":"2.0","id":"legacy-list","result":{"tools":[{"name":"status","title":"Status","descript… [141811 bytes fnv128 35e474f7dd1208edabb606c939d4683a]
+< {"jsonrpc":"2.0","id":"legacy-list","result":{"tools":[{"name":"status","title":"Status","descript… [142037 bytes fnv128 5dca078f7974b6e5affa75f384885a23]
 < {"jsonrpc":"2.0","id":1,"result":{"supportedVersions":["2026-07-28"],"capabilities":{"tools":{}},"… [1486 bytes fnv128 714a01a494617a4d8d205492143dcdaa]
-< {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"status","title":"Status","description":"Read K… [141952 bytes fnv128 b3a24a8ec41fd77b55bee12d939f0c5e]
+< {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"status","title":"Status","description":"Read K… [142178 bytes fnv128 c23ddf2ba995fe07a538de4c80a3d12d]
 < {"jsonrpc":"2.0","error":{"code":-32602,"message":"Invalid cursor"},"id":3}
 < {"jsonrpc":"2.0","id":4,"result":{}}
 < {"jsonrpc":"2.0","error":{"code":-32601,"message":"Method not found: resources/list"},"id":5}

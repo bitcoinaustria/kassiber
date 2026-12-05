@@ -25,8 +25,6 @@ const DEFAULT_LIMIT: usize = 100;
 const MAX_LIMIT: usize = 500;
 /// Checkpoints the trace compares and lists, newest first.
 const MAX_CHECKPOINTS: usize = 50;
-/// Counterpart pairs listed per row.
-const MAX_ROW_PAIRS: usize = 5;
 
 fn db(error: kassiber_store::rusqlite::Error) -> AppError {
     kassiber_wallets::database_error(error)
@@ -85,9 +83,11 @@ enum Status {
     Quarantined,
     Excluded,
     NotBooked,
-    /// Its postings are in this wallet, but the row now belongs to another
-    /// one (the journals predate the change).
-    MovedAway,
+    /// A posting in this wallet anchored on another wallet's row: a channel
+    /// close's channel-wallet leg anchored on the receipt, or a row that
+    /// moved wallets before the journals were processed again. Its effect
+    /// here is the posting itself.
+    PostedViaOtherRow,
 }
 
 impl Status {
@@ -97,7 +97,7 @@ impl Status {
             Status::Quarantined => "quarantined",
             Status::Excluded => "excluded",
             Status::NotBooked => "not_booked",
-            Status::MovedAway => "moved_to_other_wallet",
+            Status::PostedViaOtherRow => "posted_via_other_wallet_row",
         }
     }
 }
@@ -106,6 +106,7 @@ struct Row {
     id: String,
     external_id: String,
     occurred_at: String,
+    posted_at: Option<i64>,
     /// The walk time: the first posting's time, else the row's own time.
     at: Option<i64>,
     direction: String,
@@ -268,7 +269,7 @@ pub fn trace(conn: &Connection, profile: &str, args: &Value) -> Result<Value> {
     let mut rows: Vec<Row> = Vec::new();
     {
         let mut statement = conn
-            .prepare(
+            .prepare(&format!(
                 "SELECT t.id, COALESCE(t.external_id,''), t.occurred_at, t.direction, t.amount,
                         t.fee, t.amount_includes_fee, t.excluded, q.reason, t.wallet_id
                  FROM transactions t
@@ -277,8 +278,11 @@ pub fn trace(conn: &Connection, profile: &str, args: &Value) -> Result<Value> {
                  WHERE t.profile_id=? AND t.asset=? AND (t.wallet_id=? OR t.id IN
                    (SELECT transaction_id FROM journal_quantity_postings
                     WHERE profile_id=? AND location_kind='wallet' AND location_id=? AND asset=?
-                      AND transaction_id IS NOT NULL))",
-            )
+                      AND transaction_id IS NOT NULL))
+                 ORDER BY {}",
+                // Same-time rows keep the source order (docs/reference/tax.md).
+                kassiber_store::transaction_order::transaction_order_sql("t", false)
+            ))
             .map_err(db)?;
         let mut found = statement
             .query(params![
@@ -288,8 +292,8 @@ pub fn trace(conn: &Connection, profile: &str, args: &Value) -> Result<Value> {
         while let Some(row) = found.next().map_err(db)? {
             let id: String = row.get(0).map_err(db)?;
             let occurred_at: Option<String> = row.get(2).map_err(db)?;
-            let direction: String = row.get(3).map_err(db)?;
-            let raw = movement(
+            let mut direction: String = row.get(3).map_err(db)?;
+            let mut raw = movement(
                 &direction,
                 row.get(4).map_err(db)?,
                 row.get(5).map_err(db)?,
@@ -299,8 +303,14 @@ pub fn trace(conn: &Connection, profile: &str, args: &Value) -> Result<Value> {
             let quarantine: Option<String> = row.get(8).map_err(db)?;
             let here = row.get::<_, String>(9).map_err(db)? == wallet.id;
             let (counted, posted_at) = posted.get(&id).copied().unwrap_or((0, None));
+            if !here {
+                // The posting here is the book's own attribution to this
+                // wallet; the other wallet's row says nothing about it.
+                raw = counted;
+                direction = if counted < 0 { "outbound" } else { "inbound" }.into();
+            }
             let status = if !here {
-                Status::MovedAway
+                Status::PostedViaOtherRow
             } else if excluded {
                 Status::Excluded
             } else if quarantine.is_some() {
@@ -318,9 +328,10 @@ pub fn trace(conn: &Connection, profile: &str, args: &Value) -> Result<Value> {
                 },
                 external_id: row.get(1).map_err(db)?,
                 occurred_at: occurred_at.unwrap_or_default(),
+                posted_at,
                 direction,
                 status,
-                should: if excluded || !here { 0 } else { raw },
+                should: if excluded { 0 } else { raw },
                 raw,
                 counted,
                 quarantine,
@@ -331,17 +342,20 @@ pub fn trace(conn: &Connection, profile: &str, args: &Value) -> Result<Value> {
     }
     // The walk: dated events in time order; undated ones are outside every
     // bounded window and come last otherwise.
-    let mut events: Vec<(Option<i64>, String, Event)> = rows
+    // Equal times keep the rows' source order (the query's order), then the
+    // postings no row carries.
+    let mut events: Vec<(Option<i64>, (u8, usize), Event)> = rows
         .iter()
         .enumerate()
-        .map(|(index, row)| (row.at, row.id.clone(), Event::Row(index)))
+        .map(|(index, row)| (row.at, (0, index), Event::Row(index)))
         .chain(
             unanchored
                 .iter()
-                .map(|(at, amount)| (*at, String::new(), Event::Posting(*amount))),
+                .enumerate()
+                .map(|(index, (at, amount))| (*at, (1, index), Event::Posting(*amount))),
         )
         .collect();
-    events.sort_by(|a, b| (a.0.is_none(), a.0, &a.1).cmp(&(b.0.is_none(), b.0, &b.1)));
+    events.sort_by_key(|event| (event.0.is_none(), event.0, event.1));
     let before = |at: Option<i64>| matches!((start, at), (Some(start), Some(at)) if at < start);
     let after = |at: Option<i64>| matches!((end, at), (Some(end), Some(at)) if at > end);
     let inside = |at: Option<i64>| {
@@ -407,6 +421,13 @@ pub fn trace(conn: &Connection, profile: &str, args: &Value) -> Result<Value> {
                 ("transaction_id", s(row.id.as_str())),
                 ("external_id", s(row.external_id.as_str())),
                 ("occurred_at", s(row.occurred_at.as_str())),
+                (
+                    "posted_at",
+                    match row.posted_at {
+                        Some(us) => s(checkpoints::iso(us)?),
+                        None => Value::Null,
+                    },
+                ),
                 ("direction", s(row.direction.as_str())),
                 ("status", s(row.status.as_str())),
                 (
@@ -418,7 +439,6 @@ pub fn trace(conn: &Connection, profile: &str, args: &Value) -> Result<Value> {
                     Value::List(
                         row.pairs
                             .iter()
-                            .take(MAX_ROW_PAIRS)
                             .map(|(pair, other)| {
                                 dict([
                                     ("pair_id", s(pair.as_str())),
@@ -455,6 +475,10 @@ pub fn trace(conn: &Connection, profile: &str, args: &Value) -> Result<Value> {
         .filter_map(|c| time::parse(&c.as_of).map(|at| (at, c)))
         .filter(|(at, _)| !before(Some(*at)) && !after(Some(*at)))
         .collect();
+    // Newest first; on equal times and creation, the later-inserted row
+    // first (stored rows arrive oldest first, so reverse before the stable
+    // sort), as the checkpoint history orders them.
+    candidates.reverse();
     candidates.sort_by(|(a, x), (b, y)| b.cmp(a).then_with(|| y.created_at.cmp(&x.created_at)));
     let checkpoints_in_window = candidates.len();
     let journals = checkpoints::journal_status(conn, profile)?;
@@ -537,7 +561,10 @@ pub fn trace(conn: &Connection, profile: &str, args: &Value) -> Result<Value> {
                 ("quarantined", total(Status::Quarantined)),
                 ("excluded", total(Status::Excluded)),
                 ("not_booked", total(Status::NotBooked)),
-                ("moved_to_other_wallet", total(Status::MovedAway)),
+                (
+                    "posted_via_other_wallet_row",
+                    total(Status::PostedViaOtherRow),
+                ),
                 ("postings_without_row_msat", int(postings_without_row)),
                 ("undated", undated.value()),
             ]),
@@ -563,7 +590,7 @@ pub fn trace(conn: &Connection, profile: &str, args: &Value) -> Result<Value> {
         ),
         (
             "note",
-            s("book_balance is the sum of the wallet's journal postings by their own dates, the figure checkpoints are compared with. counted_msat is what the book posted for a row: a custody hold posts nothing, a price hold may keep the quantity, and an excluded row that still has an old posting counts until journals are processed. left_out_msat is what the row should move minus what was posted. Undated rows belong to no window. The desktop may show a chain-synced wallet's UTXO balance instead."),
+            s("book_balance is the sum of the wallet's journal postings by their own dates, the figure checkpoints are compared with. counted_msat is what the book actually posted for a row to this wallet, whatever its status: a quarantined row may or may not keep its quantity, and an excluded row that still has an old posting counts until journals are processed. A posting anchored on another wallet's row (a channel close's leg anchored on the receipt) is listed as posted_via_other_wallet_row, its effect being the posting. left_out_msat is what the row should move minus what was posted. Undated rows belong to no window. The desktop may show a chain-synced wallet's UTXO balance instead."),
         ),
     ]))
 }
@@ -745,6 +772,50 @@ UPDATE profiles SET last_processed_at='2025-06-01T00:00:00Z',
             at(&windowed, &["totals", "undated", "count"]),
             &Value::Int(1.into())
         );
+    }
+
+    #[test]
+    fn a_channel_close_leg_and_same_time_rows_walk_as_the_book_posts_them() {
+        let conn = book();
+        conn.execute_batch(
+            "-- The channel wallet's outbound leg, anchored on the receipt in
+             -- another wallet (as a booked channel close posts it).
+             INSERT INTO journal_quantity_postings(posting_id,workspace_id,profile_id,transaction_id,occurred_at,asset,location_kind,location_id,amount_msat,state,created_at)
+               VALUES('observed:close-leg','ws','p','recv','2025-03-01T01:00:00Z','BTC','wallet','ln',-63000000,'booked','2025');
+             -- Two rows at the same second: the deposit comes first in the
+             -- source order although its id sorts last.
+             INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
+               VALUES('same','ws','p','Same','custom','{}','2025');
+             INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,external_id,occurred_at,direction,asset,amount,fee,created_at) VALUES
+               ('z-deposit','ws','p','same','z-deposit','e1','2025-06-01T00:00:00Z','inbound','BTC',5000,0,'2025'),
+               ('a-withdraw','ws','p','same','a-withdraw','e2','2025-06-01T00:00:00Z','outbound','BTC',4000,0,'2025');
+             INSERT INTO journal_quantity_postings(posting_id,workspace_id,profile_id,transaction_id,occurred_at,asset,location_kind,location_id,amount_msat,state,created_at) VALUES
+               ('observed:z','ws','p','z-deposit','2025-06-01T00:00:00Z','BTC','wallet','same',5000,'booked','2025'),
+               ('observed:a','ws','p','a-withdraw','2025-06-01T00:00:00Z','BTC','wallet','same',-4000,'booked','2025');",
+        )
+        .unwrap();
+        let payload = trace_of(&conn, &[("wallet", s("ln"))]).unwrap();
+        let Value::List(rows) = at(&payload, &["rows"]) else {
+            panic!()
+        };
+        let leg = rows
+            .iter()
+            .find(|r| at(r, &["transaction_id"]) == &s("recv"))
+            .unwrap();
+        assert_eq!(at(leg, &["status"]), &s("posted_via_other_wallet_row"));
+        assert_eq!(at(leg, &["effect_msat"]), &int(-63_000_000));
+        assert_eq!(at(leg, &["direction"]), &s("outbound"));
+        assert_eq!(at(leg, &["left_out_msat"]), &int(0));
+        let same = trace_of(
+            &conn,
+            &[("wallet", s("same")), ("limit", Value::Int(1.into()))],
+        )
+        .unwrap();
+        let Value::List(first) = at(&same, &["rows"]) else {
+            panic!()
+        };
+        assert_eq!(at(&first[0], &["transaction_id"]), &s("z-deposit"));
+        assert_eq!(at(&first[0], &["book_balance_msat"]), &int(5000));
     }
 
     #[test]

@@ -6426,7 +6426,7 @@ pub(crate) static PARSERS: [Parser; 424] = [
     },
     Parser {
         prog: "kassiber wallets checkpoints trace",
-        description: Some("Walk one wallet's computed book balance over a window: each row's msat effect and what the book counted for it (quarantined, excluded and unprocessed rows count nothing), the balance after each row, and the wallet's checkpoints with the effect of the rows left out up to each one. Reads stored data only."),
+        description: Some("Walk one wallet's computed book balance over a window: each row's msat effect and what the book actually posted for it to this wallet (a quarantined row may or may not keep its quantity; unprocessed rows post nothing), the balance after each row, and the wallet's checkpoints with the effect of the rows left out up to each one. Reads stored data only."),
         actions: &[
         Action { kind: ActionKind::Help, option_strings: &["-h", "--help"], dest: Some("help"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::Suppress, value_type: ValueType::Str, required: false, help: Help::Text("show this help message and exit"), metavar: None, choices: None, subparsers: None },
         Action { kind: ActionKind::Store, option_strings: &["--workspace"], dest: Some("workspace"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },

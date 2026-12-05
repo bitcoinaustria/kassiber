@@ -8631,7 +8631,7 @@
   {
    "name": "ui.wallets.balance_trace",
    "wire_name": "ui_wallets_balance_trace",
-   "description": "Walk one wallet's computed book balance (the sum of its journal postings, the figure balance checkpoints are compared with) over an optional window: every row with its signed msat effect, what the book counted for it and its status (booked, quarantined, excluded, not_booked; quarantined and unprocessed rows count nothing), its transfer pair, and the balance after it; opening and closing balances with the effect of the rows left out; and the wallet's checkpoints in the window with their difference and the left-out effect up to each one. Use it when a wallet's balance looks wrong, e.g. an outflow that still seems to be in the wallet. Local read; never contacts a source. Returns journals.input_version.",
+   "description": "Walk one wallet's computed book balance (the sum of its journal postings, the figure balance checkpoints are compared with) over an optional window: every row with its signed msat effect, what the book actually posted for it to this wallet and its status (booked, quarantined, excluded, not_booked, posted_via_other_wallet_row; a quarantined row may or may not keep its quantity, an unprocessed one posts nothing), every transfer pair on it, and the balance after it; opening and closing balances with the effect of the rows left out; and the wallet's checkpoints in the window with their difference and the left-out effect up to each one. Use it when a wallet's balance looks wrong, e.g. an outflow that still seems to be in the wallet. Local read; never contacts a source. Returns journals.input_version.",
    "parameters": {
     "type": "object",
     "additionalProperties": false,

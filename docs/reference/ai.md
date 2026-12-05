@@ -2378,7 +2378,8 @@ book balance, the figure checkpoints are compared with:
 
 - each row's msat effect next to what the book actually posted for it, with
   a status of `booked`, `quarantined`, `excluded`, `not_booked` or
-  `moved_to_other_wallet`;
+  `posted_via_other_wallet_row` (a channel close's leg anchored on the
+  receipt);
 - every current transfer pair on it;
 - the balance after each row;
 - the opening and closing balances, and the effect of the rows left out;
@@ -2386,8 +2387,8 @@ book balance, the figure checkpoints are compared with:
   left-out effect up to its time.
 
 It answers "why does this wallet still show this balance": a quarantined
-outflow under a custody hold posts nothing until it is resolved. A price
-hold may keep its posting, and the trace shows which. Its explanation then comes from
+outflow may post nothing until it is resolved, and the trace shows whether
+it did. Its explanation then comes from
 `ui_journals_quarantine_explain`.
 
 The tool is in the wallets, operations, reports and review packs, and the
