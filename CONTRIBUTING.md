@@ -73,6 +73,8 @@ packaging/ci/rune-checks.sh --scenes-only --kassiber-bin ../../target/debug/kass
 
 The last runs every scene headless against a disposable book and fails on
 accessibility-tree problems and missing translations (offline, temporary `HOME`).
+Scenes that need a demo wallet are skipped by name on the default empty book; pass
+`--book <demo data root>` to run them.
 
 Before push or PR, run the full gate:
 

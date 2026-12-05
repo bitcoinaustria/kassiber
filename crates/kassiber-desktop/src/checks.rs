@@ -352,6 +352,24 @@ fn a11y_findings_match_the_python_checker() {
 /// Scenes that write to the book (`tools/pilot-eval.sh` skips the same).
 const WRITES: [&str; 1] = ["detail-acq-apply"];
 
+/// A headless app over the configured book, as every scene render starts.
+fn headless() -> rune::Runtime<crate::app::App> {
+    let app = rune::App::new(rune::AppSpec::<crate::app::App> {
+        fonts: crate::FONTS,
+        families: (crate::sans_stack(), crate::MONO),
+        setup: Some(crate::setup),
+        poll: Some(crate::poll),
+        on_key: Some(crate::on_key),
+        ..rune::AppSpec::new(
+            "Kassiber",
+            (1440.0, 900.0),
+            crate::app::App::new,
+            crate::view,
+        )
+    });
+    app.headless_runtime((1440.0, 900.0), rune::Env::new(true, 1.0))
+}
+
 #[test]
 #[ignore = "drives the daemon over a disposable book: packaging/ci/rune-checks.sh"]
 fn scenes_are_accessible_and_translated() {
@@ -376,29 +394,33 @@ fn scenes_are_accessible_and_translated() {
     let mut ran = 0;
     let mut sizes: Vec<usize> = Vec::new();
     let mut named_total = 0;
+    // Scenes that only mean something on a demo wallet (`wallets::detail::scene_wallet`) fail
+    // loudly without it. The default book (`kassiber init`) has none, nor a book identity, so
+    // every app route there draws Welcome: those scenes are skipped by name, and run with
+    // `rune-checks.sh --book <demo data root>`.
+    let mut has_wallet: BTreeMap<&str, bool> = BTreeMap::new();
+    let mut skipped = 0;
     for &(name, scene) in crate::all_scenes() {
         if WRITES.contains(&name) || only.as_ref().is_some_and(|o| !o.iter().any(|s| s == name)) {
             continue;
+        }
+        if let Some(label) = crate::wallets::detail::scene_wallet(name) {
+            let present = *has_wallet.entry(label).or_insert_with(|| {
+                let mut rt = headless();
+                crate::wallets::scene_id_by_label(&mut rt.state, label).is_some()
+            });
+            if !present {
+                eprintln!("scene check: {name} skipped (the book has no wallet {label:?})");
+                skipped += 1;
+                continue;
+            }
         }
         for lang in [crate::i18n::Lang::En, crate::i18n::Lang::De] {
             // Progress, so a scene that stalls is named in the log.
             eprintln!("scene check: {name} ({})", lang.code());
             // A `crash` scene's recovery state must not carry into the next render.
             crate::shell::crash::reset();
-            let app = rune::App::new(rune::AppSpec::<crate::app::App> {
-                fonts: crate::FONTS,
-                families: (crate::sans_stack(), crate::MONO),
-                setup: Some(crate::setup),
-                poll: Some(crate::poll),
-                on_key: Some(crate::on_key),
-                ..rune::AppSpec::new(
-                    "Kassiber",
-                    (1440.0, 900.0),
-                    crate::app::App::new,
-                    crate::view,
-                )
-            });
-            let mut rt = app.headless_runtime((1440.0, 900.0), rune::Env::new(true, 1.0));
+            let mut rt = headless();
             rt.state.prefs.lang = lang;
             scene(&mut rt.state);
             for _ in 0..4 {
@@ -429,10 +451,14 @@ fn scenes_are_accessible_and_translated() {
             ran += 1;
         }
     }
-    assert!(ran > 0, "no scene ran");
+    assert!(
+        ran > 0,
+        "no scene ran ({skipped} skipped for want of their demo wallet: pass --book)"
+    );
     sizes.sort_unstable();
     eprintln!(
-        "{ran} scene renders; a11y nodes per render: min {}, median {}, max {}",
+        "{ran} scene renders, {skipped} scene(s) skipped without their demo wallet; a11y nodes \
+         per render: min {}, median {}, max {}",
         sizes[0],
         sizes[sizes.len() / 2],
         sizes[sizes.len() - 1]
