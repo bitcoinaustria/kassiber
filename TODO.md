@@ -2712,7 +2712,9 @@ on the CLI, daemon and desktop.
   marked still counts as received (conflict derivation lives in journal
   processing; Core's `confirmed_at` is not read); two wallets disagreeing on
   one outpoint keep the first amount; `--wallet` drops another wallet's
-  inventory `spent_by` for a shared outpoint; a missing parent's key in raw
+  inventory `spent_by` for a shared outpoint, and another wallet's revealed
+  key for a script of the same key (build both indexes book-wide before the
+  receive filter); a missing parent's key in raw
   hex only is not read; an inventory `spent_at` without a spender and a
   hashlock-only P2WSH spend count as exposed (cautious by design until the
   owner decides otherwise); amounts stay in the accessibility value under
