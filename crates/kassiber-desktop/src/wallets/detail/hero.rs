@@ -244,8 +244,14 @@ pub fn month_year_of(y: i32, m: u32) -> String {
 /// `WalletFact`: label left, value and its context right, a hairline below (not the last).
 /// The value is a number or a time and keeps its width: only when the row cannot hold both
 /// does the label wrap beside it. The context is cut as `detail`'s [`Cut`] says (a backend name
-/// in the middle), whole on hover.
-fn fact(tk: &Tk, label: &str, value: &str, detail: Option<(String, Cut)>, last: bool) -> El {
+/// in the middle), whole on hover, or wraps when it has none (a date range: never cut).
+fn fact(
+    tk: &Tk,
+    label: &str,
+    value: &str,
+    detail: Option<(String, Option<Cut>)>,
+    last: bool,
+) -> El {
     let value_style = tk.tsm(500.0).features("'tnum' 1");
     let value_w = rune::text::measure(value, &[], value_style, None).0;
     // The value side takes the room the label leaves (no width of its own, so a long backend
@@ -256,8 +262,22 @@ fn fact(tk: &Tk, label: &str, value: &str, detail: Option<(String, Cut)>, last: 
         .min_w(value_w.ceil())
         .items_end()
         .child(text(value.to_owned()).font(value_style).color(tk.fg));
-    if let Some((d, how)) = detail {
-        dd = dd.child(revealed(d, how).font(tk.t2xs(400.0)).color(tk.muted_fg));
+    let detail_style = tk.t2xs(400.0);
+    match detail {
+        Some((d, Some(how))) => {
+            dd = dd.child(revealed(d, how).font(detail_style).color(tk.muted_fg))
+        }
+        Some((d, None)) => {
+            dd = dd.child(
+                text(d)
+                    .w_full()
+                    .font(detail_style)
+                    .color(tk.muted_fg)
+                    .align(rune::Align::End)
+                    .wrap(),
+            )
+        }
+        None => {}
     }
     row()
         .w_full()
@@ -416,17 +436,18 @@ pub fn hero(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
         (
             t("connections:detail.metric.utxos"),
             uv,
-            ud.map(|d| (d, Cut::End)),
+            ud.map(|d| (d, Some(Cut::End))),
         ),
         (
             t("connections:detail.metric.transactions"),
             count(tx_count),
-            Some((span, Cut::End)),
+            // A date range: never cut, it wraps below the count.
+            Some((span, None)),
         ),
         (
             t("connections:detail.metric.lastSync"),
             c.last.clone(),
-            Some(backend),
+            Some((backend.0, Some(backend.1))),
         ),
     ];
     let facts: El = if three {
@@ -489,5 +510,59 @@ pub fn hero(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
                 .border_layout()
                 .child(chart),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fact pane too narrow for the activity range: both dates stay whole, the range wraps
+    /// inside the pane below the count, and the label beside them gives way.
+    #[test]
+    fn a_narrow_fact_wraps_the_activity_range_instead_of_cutting_it() {
+        const SPAN: &str = "Sep. 2017 – Nov. 2026";
+        // The window is the pane: the label and the count leave the range less than its width.
+        const W: f32 = 160.0;
+        fn view(app: &App, _cx: &mut rune::Cx<App>) -> El {
+            let tk = app.tk();
+            rune_kit::root(
+                fact(
+                    &tk,
+                    "Transaktionen",
+                    "341",
+                    Some((SPAN.to_owned(), None)),
+                    true,
+                ),
+                vec![],
+            )
+        }
+        let mut rt = rune::App::new(rune::AppSpec::new(
+            "fact",
+            (W, 200.0),
+            crate::app::tests::quiet_app,
+            view,
+        ))
+        .headless_runtime((W, 200.0), rune::Env::new(true, 1.0));
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        let els = rt.elements();
+        let span = els
+            .iter()
+            .find(|e| e.text.as_deref() == Some(SPAN))
+            .expect("the whole range is drawn");
+        let one_line = rune::text::measure(SPAN, &[], rt.state.tk().t2xs(400.0), None);
+        assert!(
+            span.rect[0] >= 0.0 && span.rect[0] + span.rect[2] <= W && span.rect[2] < one_line.0,
+            "inside the pane, narrower than one line: {:?}",
+            span.rect
+        );
+        assert!(
+            span.rect[3] > one_line.1 * 1.5,
+            "wrapped onto more lines, not cut: {:?}",
+            span.rect
+        );
+        assert_eq!(span.help, None, "nothing hidden to hover");
     }
 }
