@@ -380,6 +380,8 @@ fn metrics(
         model::method_short(&r.method),
     ));
     let mut parts = vec![];
+    // The amounts in the line, which the tile never cuts.
+    let mut amounts = vec![];
     if r.income > 0.0 {
         let amount = if hidden {
             "—".into()
@@ -387,6 +389,7 @@ fn metrics(
             money(r.income)
         };
         parts.push(tr("reports:metrics.income", &[("amount", &amount)]));
+        amounts.push(amount);
     }
     let tf = r.tax_free_gain();
     if tf.abs() >= 0.005 {
@@ -396,6 +399,7 @@ fn metrics(
             model::signed_fiat(tf, cur)
         };
         parts.push(tr("reports:metrics.taxFree", &[("amount", &amount)]));
+        amounts.push(amount);
     }
     let includes = if parts.is_empty() {
         t("reports:metrics.realised")
@@ -416,7 +420,7 @@ fn metrics(
         gain.line_with(provisional_label.clone(), Some(amber), false)
             .help(format!("{provisional_help} {includes}."))
     } else {
-        gain.line(includes)
+        gain.line(includes).line_keep_whole(amounts)
     };
     stats.push(gain);
     if let Some((amount, progressive, notes)) = &r.tax {

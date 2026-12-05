@@ -37,6 +37,8 @@ struct Line {
     ink: Option<Color>,
     sensitive: bool,
     cut: Cut,
+    /// Parts of the text (amounts) the line never cuts; the prose around them gives way.
+    keep: Vec<String>,
 }
 
 pub struct Stat {
@@ -145,7 +147,18 @@ impl Stat {
             ink,
             sensitive,
             cut: Cut::End,
+            keep: Vec::new(),
         });
+        self
+    }
+
+    /// Parts of the muted line that are never cut, such as the amounts in "Includes € 1.234,56
+    /// income": only the prose around them is cut at its end, and the whole line shows on
+    /// hover while it is cut. Parts not in the line are ignored.
+    pub fn line_keep_whole(mut self, parts: Vec<String>) -> Stat {
+        if let Some(l) = &mut self.line {
+            l.keep = parts;
+        }
         self
     }
 
@@ -325,6 +338,64 @@ fn caption(
     }
 }
 
+/// One run of a muted line: its text without the spaces around it, whether it is a kept part
+/// (never cut), and whether a space came before it.
+#[derive(Debug, PartialEq)]
+struct Segment {
+    text: String,
+    whole: bool,
+    space_before: bool,
+}
+
+/// `text` split around the first occurrence of each of `keep`, in order.
+fn line_segments(text: &str, keep: &[String]) -> Vec<Segment> {
+    fn push(out: &mut Vec<Segment>, s: &str, whole: bool, space_before: bool) {
+        if !s.trim().is_empty() {
+            out.push(Segment {
+                text: s.trim().to_owned(),
+                whole,
+                space_before,
+            });
+        }
+    }
+    let starts_spaced = |s: &str| s.starts_with(char::is_whitespace);
+    let mut out = Vec::new();
+    let mut rest = text;
+    for k in keep.iter().filter(|k| !k.trim().is_empty()) {
+        if let Some(at) = rest.find(k.as_str()) {
+            let before = &rest[..at];
+            push(&mut out, before, false, starts_spaced(before));
+            // The space before a kept part ends the prose before it.
+            push(&mut out, k, true, before.ends_with(char::is_whitespace));
+            rest = &rest[at + k.len()..];
+        }
+    }
+    push(&mut out, rest, false, starts_spaced(rest));
+    out
+}
+
+/// A muted line whose kept parts stay whole: the prose between them is cut at its end, and
+/// each cut run shows the whole line on hover.
+fn kept_line(tk: &Tk, whole: &str, segs: &[Segment], ink: Color) -> El {
+    let style = tk.txs(400.0);
+    let space = tk.r(0.25);
+    let mut r = row().w_full().min_w(0.0).center_y();
+    for (i, s) in segs.iter().enumerate() {
+        let t = text(s.text.clone()).font(style).color(ink);
+        let t = if s.whole {
+            t.single_line()
+        } else {
+            t.truncate().shrink().help_when_truncated(whole.to_owned())
+        };
+        r = r.child(if i > 0 && s.space_before {
+            t.ml(space)
+        } else {
+            t
+        });
+    }
+    r
+}
+
 fn tile(app: &App, tk: &Tk, s: Stat, style: TextStyle, inner_w: f32, room_for_spark: bool) -> El {
     let hide = app.prefs.hide_sensitive();
     let (a, b) = if tk.dark { (0.30, 0.22) } else { (0.06, 0.07) };
@@ -394,17 +465,21 @@ fn tile(app: &App, tk: &Tk, s: Stat, style: TextStyle, inner_w: f32, room_for_sp
         .child(figure.opacity(s.fade));
     if let Some(l) = s.line {
         // Shows in full on hover while cut, but never what the blur hides.
-        body = body.child(
+        let blurred = hide && l.sensitive;
+        let segs = line_segments(&l.text, &l.keep);
+        body = body.child(if !blurred && segs.iter().any(|s| s.whole) {
+            kept_line(tk, &l.text, &segs, l.ink.unwrap_or(tk.muted_fg))
+        } else {
             revealed_sensitive(
                 l.text,
                 l.cut,
                 tk.txs(400.0),
                 l.ink.unwrap_or(tk.muted_fg),
-                hide && l.sensitive,
+                blurred,
             )
             .single_line()
-            .min_w(0.0),
-        );
+            .min_w(0.0)
+        });
     }
     c = c.child(body);
     if let Some((values, ink)) = s.spark {
@@ -487,6 +562,86 @@ mod tests {
                 hovers(p)
             );
         }
+    }
+
+    /// A line splits around its kept amounts, which keep the spaces that set them apart.
+    #[test]
+    fn a_line_splits_around_its_amounts() {
+        let keep = vec!["€ 1.234,56".to_owned(), "−€ 567,89".to_owned()];
+        let segs = line_segments(
+            "Enthält € 1.234,56 Einkünfte · −€ 567,89 steuerfrei (Altbestand)",
+            &keep,
+        );
+        let got: Vec<_> = segs
+            .iter()
+            .map(|s| (s.text.as_str(), s.whole, s.space_before))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("Enthält", false, false),
+                ("€ 1.234,56", true, true),
+                ("Einkünfte ·", false, true),
+                ("−€ 567,89", true, true),
+                ("steuerfrei (Altbestand)", false, true),
+            ]
+        );
+        // An amount the line does not hold is ignored; nothing is kept.
+        let segs = line_segments("Realised in the period", &keep);
+        assert!(segs.iter().all(|s| !s.whole), "{segs:?}");
+    }
+
+    const INCLUDES: &str = "Includes € 1,234.56 income · −€ 567.89 tax-free (Altbestand)";
+    const AMOUNTS: [&str; 2] = ["€ 1,234.56", "−€ 567.89"];
+
+    fn gain_tile(app: &App, _: &mut Cx<App>) -> El {
+        let tk = Tk::new(true, 1.0);
+        let s = Stat::new("t", &crate::icons::TRENDING_UP, "Gain", "€ 9,876.54")
+            .line(INCLUDES)
+            .line_keep_whole(AMOUNTS.iter().map(|a| (*a).to_owned()).collect());
+        col().child(
+            col()
+                .w(190.0)
+                .min_w(0.0)
+                .child(tile(app, &tk, s, TextStyle::new(20.0, 600.0), 150.0, false).key("tile")),
+        )
+    }
+
+    /// In a narrow tile the "Includes …" line cuts its prose and keeps each amount whole and
+    /// inside the tile; the whole line shows on hover.
+    #[test]
+    fn a_narrow_gain_line_keeps_its_amounts_whole() {
+        let spec = rune::AppSpec::new(
+            "tile",
+            (600.0, 300.0),
+            crate::app::tests::quiet_app,
+            gain_tile,
+        );
+        let mut rt =
+            rune::App::new(spec).headless_runtime((600.0, 300.0), rune::Env::new(true, 1.0));
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        let els = rt.elements();
+        let tile = els
+            .iter()
+            .find(|e| e.key.as_deref() == Some("tile"))
+            .unwrap();
+        let right = tile.rect[0] + tile.rect[2];
+        let tk = Tk::new(true, 1.0);
+        for a in AMOUNTS {
+            let e = els
+                .iter()
+                .find(|e| e.text.as_deref() == Some(a))
+                .unwrap_or_else(|| panic!("{a} is its own text"));
+            let w = rune::text::measure(a, &[], tk.txs(400.0), None).0;
+            assert!(e.rect[2] >= w - 0.5, "{a} stays whole: {:?}", e.rect);
+            assert!(e.rect[0] + e.rect[2] <= right + 0.5, "{a}: {:?}", e.rect);
+        }
+        assert!(
+            crate::ui::oneline::probe::hovers(&els).contains(&INCLUDES.to_owned()),
+            "the whole line on hover"
+        );
     }
 
     #[test]
