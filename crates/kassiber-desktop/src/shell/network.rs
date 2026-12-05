@@ -338,9 +338,11 @@ fn panel(app: &App, tk: &Tk) -> El {
     )
     // While the daemon switches books (opening or leaving the demo), a write would land in
     // whichever book's preference files come next: wait for the switch.
-    .disabled(app.switching())
+    // The scenes' preview has no preference files of its own: its switch would write the
+    // launch's, so it stays off there.
+    .disabled(app.switching() || app.demo.preview)
     .on_press(move |s: &mut App| {
-        if s.switching() {
+        if s.switching() || s.demo.preview {
             return;
         }
         let now_offline = offline(s);
@@ -737,6 +739,35 @@ mod demo_tests {
         assert!(!layer.is_empty(), "the dropdown is mounted");
         assert!(app.read("ui.backends.settings.list").is_none());
         assert!(app.sent.is_empty(), "{:?}", app.sent);
+    }
+
+    /// The production condition: an open demo (not the scenes' preview) lists the samples and
+    /// probes nothing, and its book comes back after it ends.
+    #[test]
+    fn an_open_demo_lists_samples_and_probes_nothing() {
+        let mut app = quiet_app();
+        with_backend(&mut app);
+        app.demo.active = Some(crate::demo::Session {
+            data_root: "/d/data".into(),
+            state_root: "/d".into(),
+            env: Vec::new(),
+        });
+        assert!(!app.demo.preview);
+        assert_eq!(listed(&app).len(), 3);
+        check_connections(&mut app);
+        app.pump();
+        assert!(app.sent.is_empty(), "{:?}", app.sent);
+        app.demo.active = None;
+        assert_eq!(listed(&app).len(), 1);
+    }
+
+    /// The preview is the scene's book only: a book switch clears it.
+    #[test]
+    fn a_book_switch_ends_the_preview() {
+        let mut app = quiet_app();
+        app.demo.preview = true;
+        app.reset_book_state();
+        assert!(!app.demo.preview);
     }
 
     #[test]

@@ -428,21 +428,11 @@ fn scene_visual_hover(a: &mut App, call: &str, chart: &str, index: usize) {
 
 /// The network dropdown as a demo visitor sees it. SYNTHETIC: `demo.preview` shows the demo's
 /// sample connections on the open book without opening a demo (nothing is created, and nothing
-/// else treats the book as the demo), and once the real reads landed offline mode reads as off,
-/// as in a demo started online (scenes run with `KASSIBER_NO_EGRESS`). Nothing is sent.
+/// else treats the book as the demo). Scenes run with `KASSIBER_NO_EGRESS`, so the dropdown
+/// also shows the offline notice above the sample note. Nothing is sent.
 fn scene_network_demo(a: &mut App) {
     a.settle(std::time::Duration::from_secs(20));
     a.demo.preview = true;
-    a.reads.insert(
-        "ui.network.offline".into(),
-        app::Reply {
-            kind: "ui.network.offline".into(),
-            data: serde_json::json!({"offline": false, "environment_blocked": false}),
-            error: None,
-            error_detail: serde_json::Value::Null,
-            elapsed: std::time::Duration::ZERO,
-        },
-    );
     a.shell.toggle(shell::Popup::Network);
 }
 

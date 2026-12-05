@@ -1389,6 +1389,8 @@ impl App {
     }
 
     pub(crate) fn reset_book_state(&mut self) {
+        // A scene's sample-connections preview belongs to the book it was set on.
+        self.demo.preview = false;
         let ids: Vec<String> = self
             .pending
             .iter()
