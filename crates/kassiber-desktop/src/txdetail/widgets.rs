@@ -34,10 +34,7 @@ pub fn hint_named(tk: &Tk, name: String, body: String, color: Color) -> El {
         .child(ic(&I::INFO, tk.r(0.75), color.alpha(color.a * 0.6)))
 }
 
-pub use crate::ui::button::{Size, Variant, button, button_with, icon_button};
-
-/// Fill, border, hover and corners of a button variant on a caller-built element `h` tall.
-pub use crate::ui::button::sized_surface as button_surface;
+pub use crate::ui::button::{Size, Variant, button, icon_button};
 
 /// `kb-surface-inset`: card fill, 1 px border at 70 %, 0.5 rem radius.
 pub fn surface_inset(tk: &Tk) -> El {

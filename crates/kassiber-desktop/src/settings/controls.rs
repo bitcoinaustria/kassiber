@@ -255,31 +255,6 @@ pub fn desc(tk: &Tk, s: impl Into<String>) -> Option<El> {
     Some(muted(tk, s))
 }
 
-/// The old settings button wrapper, kept only for callers outside settings (`assistant`,
-/// `overview::goal`) until their areas move to `crate::ui::button::button`; settings itself calls
-/// the shared button directly. `Btn` mirrors `Variant` (`Primary` is `Variant::Default`).
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Btn {
-    Outline,
-    Primary,
-    Ghost,
-}
-
-/// `Btn`'s shared button at `Size::Sm`, without a glyph.
-pub fn btn(tk: &Tk, key: impl Into<String>, label: &str, kind: Btn, enabled: bool) -> El {
-    let variant = match kind {
-        Btn::Outline => Variant::Outline,
-        Btn::Primary => Variant::Default,
-        Btn::Ghost => Variant::Ghost,
-    };
-    crate::ui::button::button(tk, key, variant, Size::Sm, None, label, enabled)
-}
-
-/// `btn` under its old dialog-footer name (both are `Size::Sm` since the button overhaul).
-pub fn btn_lg(tk: &Tk, key: impl Into<String>, label: &str, kind: Btn, enabled: bool) -> El {
-    btn(tk, key, label, kind, enabled)
-}
-
 /// A press handler only while enabled.
 pub trait PressIf {
     fn press_if(self, enabled: bool, f: impl Fn(&mut App) + 'static) -> Self;
