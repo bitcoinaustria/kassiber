@@ -12,8 +12,8 @@ use kassiber_envelope::{dict, get, py_str, s, AppError};
 use kassiber_pyjson::{BigInt, Key, Value as Py};
 use kassiber_store::rusqlite::{types::Value as Sql, Connection};
 
-use super::{journal_freshness, parse_detail, review};
-use crate::views::{args_object, int_or_zero, int_py, py, query, unknown, Row};
+use super::{journal_freshness, parse_detail, review_focus};
+use crate::views::{args_object, int_or_zero, int_py, py, query, sql_error, unknown, Row};
 
 const KIND: &str = "ui.journals.quarantine_explain";
 /// Rows waiting on this one that the payload names.
@@ -23,13 +23,20 @@ const MAX_ISSUES: usize = 20;
 const MAX_COMPONENTS: usize = 5;
 const MAX_LEGS: usize = 24;
 const MAX_ISSUE_TRANSACTIONS: usize = 10;
+/// Allocations per component, unresolved slices and pairs the payload lists;
+/// totals always cover every one.
+const MAX_ALLOCATIONS: usize = 50;
+const MAX_SLICES: usize = 50;
+const MAX_PAIRS: usize = 10;
 /// Issue types that mean an authored component did not compile into claims.
 const COMPILE_FAILURES: [&str; 2] = [
     "component_claim_compile_failed",
     "custody_component_evidence_drift",
 ];
-/// Issue states whose quantity has no accepted claim.
-const UNRESOLVED_STATES: [&str; 3] = ["custody_suspense", "conflicting", "custody_candidate"];
+/// Issue states whose quantity has no accepted claim. A legacy
+/// `custody_candidate` issue stays listed among the issues but is not
+/// counted.
+const UNRESOLVED_STATES: [&str; 2] = ["custody_suspense", "conflicting"];
 
 fn text(value: Option<&Py>) -> Option<String> {
     match value {
@@ -59,17 +66,38 @@ fn int(value: &Sql) -> Result<BigInt, AppError> {
     int_or_zero(value)
 }
 
-/// The signed msat effect the row would have on its wallet's balance, as
-/// the quantity arbitration posts it (`custody::quantity::delta`).
-fn wallet_effect(row: &Row) -> Result<BigInt, AppError> {
-    let amount = int(row.get("amount"))?;
-    let fee = int(row.get("fee"))?;
-    let includes_fee = crate::views::truthy(row.get("amount_includes_fee"));
-    Ok(match py_str(&py(row.get("direction"))).as_str() {
-        "inbound" => amount,
-        _ if includes_fee => -amount,
-        _ => -(amount + fee),
-    })
+/// The row's principal and its signed wallet movement, from the shared
+/// boundary arithmetic (`kassiber_custody::components::review::boundary_amounts`).
+fn boundary(row: &Row) -> Result<(BigInt, BigInt), AppError> {
+    let number = |value: &Sql| -> Result<serde_json::Value, AppError> {
+        Ok(serde_json::Value::Number(
+            int(value)?
+                .to_string()
+                .parse()
+                .map_err(|_| AppError::new("internal_error", "invalid msat amount"))?,
+        ))
+    };
+    let direction = py_str(&py(row.get("direction")));
+    let amounts = kassiber_custody::components::review::boundary_amounts(&serde_json::json!({
+        "amount": number(row.get("amount"))?,
+        "fee": number(row.get("fee"))?,
+        "direction": direction,
+        "amount_includes_fee": crate::views::truthy(row.get("amount_includes_fee")),
+    }))
+    .map_err(|error| AppError::new("internal_error", error.to_string()))?;
+    let field = |key: &str| -> Result<BigInt, AppError> {
+        amounts[key]
+            .to_string()
+            .parse()
+            .map_err(|_| AppError::new("internal_error", "invalid msat amount"))
+    };
+    let movement = field("wallet_movement_msat")?;
+    // As boundary_amounts reads it: only an outbound row leaves the wallet.
+    let outbound = kassiber_pytext::lower(kassiber_pytext::strip(&direction)) == "outbound";
+    Ok((
+        field("principal_msat")?,
+        if outbound { -movement } else { movement },
+    ))
 }
 
 /// The custody issues that name the row, directly or through the issue ids
@@ -167,9 +195,16 @@ fn compile_failure(issues: &[Py]) -> Py {
 }
 
 /// The authored components with a leg on the row (drafts and the effective
-/// revision; superseded revisions are history), with their legs and
-/// allocations, and the msat the row's legs allocate.
-fn components(conn: &Connection, profile_id: &str, txid: &str) -> Result<Vec<Py>, AppError> {
+/// revision; superseded revisions are history), with their legs and their
+/// authored allocations as stored. The compiler may infer further edges and
+/// deducts included fees; what stays unclaimed is the issues' unresolved
+/// quantity, not a sum computed here. Returns the listed components and how
+/// many more there are.
+fn components(
+    conn: &Connection,
+    profile_id: &str,
+    txid: &str,
+) -> Result<(Vec<Py>, usize), AppError> {
     let headers = query(
         conn,
         "SELECT DISTINCT c.id, c.state, c.component_type, c.conservation_mode, c.revision
@@ -180,6 +215,7 @@ fn components(conn: &Connection, profile_id: &str, txid: &str) -> Result<Vec<Py>
          ORDER BY c.state, c.revision DESC, c.id",
         &[param(profile_id), param(txid), param(txid)],
     )?;
+    let omitted = headers.len().saturating_sub(MAX_COMPONENTS);
     let mut out = Vec::new();
     for header in headers.into_iter().take(MAX_COMPONENTS) {
         let id = py_str(&py(header.get("id")));
@@ -200,34 +236,28 @@ fn components(conn: &Connection, profile_id: &str, txid: &str) -> Result<Vec<Py>
             &[param(&id)],
         )?;
         let leg = |leg_id: &Sql| legs.iter().find(|leg| leg.get("id") == leg_id);
-        let on_row = |leg_id: &Sql| {
-            leg(leg_id).is_some_and(|leg| py_str(&py(leg.get("transaction_id"))) == txid)
+        let end = |leg_id: &Sql| match leg(leg_id) {
+            Some(leg) => dict([
+                ("role", py(leg.get("role"))),
+                ("transaction_id", py(leg.get("transaction_id"))),
+            ]),
+            None => Py::Null,
         };
-        let mut claimed = BigInt::from(0);
-        let mut allocation_rows = Vec::new();
-        for allocation in &allocations {
-            if on_row(allocation.get("source_leg_id")) {
-                claimed += int(allocation.get("source_amount_msat"))?;
-            } else if on_row(allocation.get("sink_leg_id")) {
-                claimed += int(allocation.get("sink_amount_msat"))?;
-            }
-            let end = |leg_id: &Sql| match leg(leg_id) {
-                Some(leg) => dict([
-                    ("role", py(leg.get("role"))),
-                    ("transaction_id", py(leg.get("transaction_id"))),
-                ]),
-                None => Py::Null,
-            };
-            allocation_rows.push(dict([
-                ("source", end(allocation.get("source_leg_id"))),
-                ("sink", end(allocation.get("sink_leg_id"))),
-                (
-                    "source_amount_msat",
-                    py(allocation.get("source_amount_msat")),
-                ),
-                ("sink_amount_msat", py(allocation.get("sink_amount_msat"))),
-            ]));
-        }
+        let allocation_rows: Vec<Py> = allocations
+            .iter()
+            .take(MAX_ALLOCATIONS)
+            .map(|allocation| {
+                dict([
+                    ("source", end(allocation.get("source_leg_id"))),
+                    ("sink", end(allocation.get("sink_leg_id"))),
+                    (
+                        "source_amount_msat",
+                        py(allocation.get("source_amount_msat")),
+                    ),
+                    ("sink_amount_msat", py(allocation.get("sink_amount_msat"))),
+                ])
+            })
+            .collect();
         let leg_rows: Vec<Py> = legs
             .iter()
             .take(MAX_LEGS)
@@ -248,42 +278,59 @@ fn components(conn: &Connection, profile_id: &str, txid: &str) -> Result<Vec<Py>
             ("conservation_mode", py(header.get("conservation_mode"))),
             ("revision", py(header.get("revision"))),
             ("legs", Py::List(leg_rows)),
+            ("leg_count", Py::Int(legs.len().into())),
             (
                 "legs_omitted",
                 Py::Int(legs.len().saturating_sub(MAX_LEGS).into()),
             ),
-            ("allocations", Py::List(allocation_rows)),
-            ("allocated_on_this_row_msat", int_py(claimed)),
+            ("authored_allocations", Py::List(allocation_rows)),
+            ("allocation_count", Py::Int(allocations.len().into())),
+            (
+                "allocations_omitted",
+                Py::Int(allocations.len().saturating_sub(MAX_ALLOCATIONS).into()),
+            ),
         ]));
     }
-    Ok(out)
+    Ok((out, omitted))
 }
 
-/// The active transfer pair the row is a leg of, if any.
-fn pair(conn: &Connection, profile_id: &str, txid: &str) -> Result<Py, AppError> {
-    let row = query(
-        conn,
-        "SELECT id, out_transaction_id, in_transaction_id, kind, policy, out_amount, component_id
-         FROM transaction_pairs
-         WHERE profile_id = ? AND deleted_at IS NULL
-           AND (out_transaction_id = ? OR in_transaction_id = ?)
-         ORDER BY created_at, id LIMIT 1",
-        &[param(profile_id), param(txid), param(txid)],
-    )?
-    .into_iter()
-    .next();
-    Ok(match row {
-        Some(row) => dict([
-            ("pair_id", py(row.get("id"))),
-            ("out_transaction_id", py(row.get("out_transaction_id"))),
-            ("in_transaction_id", py(row.get("in_transaction_id"))),
-            ("kind", py(row.get("kind"))),
-            ("policy", py(row.get("policy"))),
-            ("out_amount_msat", py(row.get("out_amount"))),
-            ("component_id", py(row.get("component_id"))),
-        ]),
-        None => Py::Null,
-    })
+/// The effective transfer pairs the row is a leg of (`kassiber_transfers`'
+/// current pair reviews, selected through effective component membership),
+/// every one of them: a reviewed same-asset link may reuse one side.
+fn pairs(conn: &Connection, profile: &Row, txid: &str) -> Result<(Vec<Py>, usize), AppError> {
+    let workspace = py_str(&py(profile.get("workspace_id")));
+    let profile_id = py_str(&py(profile.get("id")));
+    let records = kassiber_transfers::pair_review_records(conn, &workspace, &profile_id)?;
+    let mine: Vec<&Py> = records
+        .iter()
+        .filter(|record| {
+            [
+                text(get(record, "out_transaction_id")),
+                text(get(record, "in_transaction_id")),
+            ]
+            .iter()
+            .any(|id| id.as_deref() == Some(txid))
+        })
+        .collect();
+    let field = |record: &Py, key: &str| get(record, key).cloned().unwrap_or(Py::Null);
+    Ok((
+        mine.iter()
+            .take(MAX_PAIRS)
+            .map(|record| {
+                dict([
+                    ("pair_id", field(record, "id")),
+                    ("component_id", field(record, "component_id")),
+                    ("out_transaction_id", field(record, "out_transaction_id")),
+                    ("in_transaction_id", field(record, "in_transaction_id")),
+                    ("kind", field(record, "kind")),
+                    ("policy", field(record, "policy")),
+                    ("out_amount_msat", field(record, "out_amount_msat")),
+                    ("in_amount_msat", field(record, "in_amount_msat")),
+                ])
+            })
+            .collect(),
+        mine.len().saturating_sub(MAX_PAIRS),
+    ))
 }
 
 fn step(tool: &str, arguments: Py, required: &[&str], why: &str) -> Py {
@@ -298,22 +345,49 @@ fn step(tool: &str, arguments: Py, required: &[&str], why: &str) -> Py {
     ])
 }
 
+/// The price step: a reviewed price through the review plan.
+fn price_step(txid: &str, version: &Py) -> Py {
+    step(
+        "ui_review_plan",
+        dict([
+            (
+                "operations",
+                Py::List(vec![dict([
+                    ("type", s("price_override")),
+                    ("transaction_id", s(txid)),
+                ])]),
+            ),
+            ("expected_input_version", version.clone()),
+        ]),
+        &[
+            "operations[].reason",
+            "operations[].fiat_rate or operations[].fiat_value",
+        ],
+        "A reviewed price (from the user or a statement) resolves a missing or unaccepted price.",
+    )
+}
+
+/// What the next steps read from the explained row.
+struct Focus<'a> {
+    txid: &'a str,
+    item: &'a Py,
+    root: Option<&'a str>,
+    compile: &'a Py,
+    has_components: bool,
+    input_version: &'a Py,
+    stale: bool,
+}
+
 /// The existing workflows that would resolve the row, in the order to try
 /// them. Each names a tool, the arguments already known, the fields the
 /// caller must still supply and why it applies. Nothing here is applied.
-fn next_steps(
-    txid: &str,
-    item: &Py,
-    root: Option<&str>,
-    compile: &Py,
-    components: &[Py],
-    input_version: &Py,
-    stale: bool,
-) -> Vec<Py> {
+fn next_steps(row: &Focus<'_>) -> Vec<Py> {
+    let txid = row.txid;
+    let item = row.item;
     let case = format!("quarantine:{txid}");
-    let version = input_version.clone();
+    let version = row.input_version.clone();
     let mut steps = Vec::new();
-    if stale {
+    if row.stale {
         steps.push(step(
             "ui_journals_process",
             dict::<&str>([]),
@@ -321,7 +395,7 @@ fn next_steps(
             "The stored journals are not current, so this explanation may be out of date; processing them (with consent) rebuilds the quarantine first.",
         ));
     }
-    if let Some(root) = root {
+    if let Some(root) = row.root {
         steps.push(step(
             "ui_journals_quarantine_explain",
             dict([("transaction", s(root))]),
@@ -330,46 +404,49 @@ fn next_steps(
         ));
         return steps;
     }
-    if !matches!(compile, Py::Null) {
-        let component = get(compile, "component_id").cloned().unwrap_or(Py::Null);
+    if !matches!(row.compile, Py::Null) {
+        let component = get(row.compile, "component_id")
+            .cloned()
+            .unwrap_or(Py::Null);
         steps.push(step(
             "ui_transfers_components_plan",
             dict([
                 ("action", s("revise")),
                 ("component_id", component),
+                // A revision is saved as a draft unless it is activated; the
+                // failed revision would stay in effect.
+                ("activate", Py::Bool(true)),
             ]),
-            &["spec", "reason"],
+            &["spec"],
             "The authored component does not compile into quantity claims (see custody.compile_failure.rule). Revise it so its legs and allocations cover the row, preview the plan, then apply it with consent.",
         ));
     }
-    let mut seen = Vec::new();
+    let wallet_label = get(item, "wallet").cloned().unwrap_or(Py::Null);
+    let inbound = text(get(item, "direction"))
+        .is_some_and(|direction| kassiber_pytext::lower(&direction) == "inbound");
+    let mut priced = false;
+    let mut seen: Vec<(String, String)> = Vec::new();
     let actions = match get(item, "actions") {
         Some(Py::List(actions)) => actions.clone(),
         _ => Vec::new(),
     };
     for action in &actions {
         let kind = text(get(action, "kind")).unwrap_or_default();
-        if seen.contains(&kind) && kind != "review_custody_gap" {
+        // One step per action and target: two missing wallets are two syncs.
+        let target = ["wallet_id", "gap_id", "pair_id"]
+            .iter()
+            .find_map(|key| get(action, key).map(py_str))
+            .unwrap_or_default();
+        if seen.contains(&(kind.clone(), target.clone())) {
             continue;
         }
-        seen.push(kind.clone());
+        seen.push((kind.clone(), target));
         let field = |key: &str| get(action, key).cloned().unwrap_or(Py::Null);
         match kind.as_str() {
-            "set_price" => steps.push(step(
-                "ui_review_plan",
-                dict([
-                    (
-                        "operations",
-                        Py::List(vec![dict([
-                            ("type", s("price_override")),
-                            ("transaction_id", s(txid)),
-                        ])]),
-                    ),
-                    ("expected_input_version", version.clone()),
-                ]),
-                &["operations[].reason", "operations[].fiat_rate or operations[].fiat_value"],
-                "A reviewed price (from the user or a statement) resolves a missing or unaccepted price.",
-            )),
+            "set_price" if !priced => {
+                priced = true;
+                steps.push(price_step(txid, &version));
+            }
             "review_custody_gap" => {
                 let gap = field("gap_id");
                 steps.push(step(
@@ -401,11 +478,11 @@ fn next_steps(
                     ("case_ids", Py::List(vec![s(case.as_str())])),
                     ("expected_input_version", version.clone()),
                 ]),
-                &["explanation"],
+                &[],
                 match kind.as_str() {
-                    "connect_wallet" => "The other side is in a wallet the book does not have; the user connects it in the desktop.",
-                    "import_history" => "The wallet's history is incomplete; the user imports the missing history.",
-                    _ => "The user attaches the evidence that shows what happened.",
+                    "connect_wallet" => "The other side is in a wallet the book does not have; the user connects it in the desktop (an explanation is optional).",
+                    "import_history" => "The wallet's history is incomplete; the user imports the missing history (an explanation is optional).",
+                    _ => "The user attaches the evidence that shows what happened (an explanation is optional).",
                 },
             )),
             "sync_wallet" => steps.push(step(
@@ -420,7 +497,8 @@ fn next_steps(
                 &[],
                 "Read the case's supported operations and pair evidence; a pair, unpair or restored pairing is planned through ui_review_plan.",
             )),
-            "classify" => steps.push(step(
+            // A kind override describes inbound rows only.
+            "classify" if inbound => steps.push(step(
                 "ui_review_plan",
                 dict([
                     (
@@ -437,40 +515,26 @@ fn next_steps(
             )),
             "wait_for_confirmation" => steps.push(step(
                 "ui_wallets_sync",
-                dict::<&str>([]),
+                dict([("wallet", wallet_label.clone())]),
                 &[],
-                "The transaction is unconfirmed; it resolves once a later sync sees it confirmed.",
+                "The transaction is unconfirmed; it resolves once a later sync of its wallet sees it confirmed.",
             )),
             _ => {}
         }
     }
     let reason = text(get(item, "reason")).unwrap_or_default();
     // As the review case offers it: any price reason takes a reviewed price.
-    if reason.contains("price") && !seen.iter().any(|kind| kind == "set_price") {
-        steps.push(step(
-            "ui_review_plan",
-            dict([
-                (
-                    "operations",
-                    Py::List(vec![dict([
-                        ("type", s("price_override")),
-                        ("transaction_id", s(txid)),
-                    ])]),
-                ),
-                ("expected_input_version", version.clone()),
-            ]),
-            &["operations[].reason", "operations[].fiat_rate or operations[].fiat_value"],
-            "A reviewed price (from the user or a statement) resolves a missing or unaccepted price.",
-        ));
+    if reason.contains("price") && !priced {
+        steps.push(price_step(txid, &version));
     }
-    if matches!(compile, Py::Null)
+    if matches!(row.compile, Py::Null)
         && reason == "custody_quantity_unresolved"
-        && components.is_empty()
+        && !row.has_components
     {
         steps.push(step(
             "ui_transfers_components_plan",
             dict([("action", s("create"))]),
-            &["components", "reason"],
+            &["components"],
             "No authored component covers the row: describe where its quantity went (destination legs and allocations), preview, then apply with consent.",
         ));
     }
@@ -519,6 +583,13 @@ pub fn explain(conn: &Connection, profile_id: &str, reference: &str) -> Result<P
 }
 
 fn explain_row(conn: &Connection, profile: &Row, reference: &str) -> Result<Py, AppError> {
+    // One read snapshot: the explanation, the issues, the postings and the
+    // input version a later plan binds to all come from the same book state.
+    let _read = if conn.is_autocommit() {
+        Some(conn.unchecked_transaction().map_err(sql_error)?)
+    } else {
+        None
+    };
     let profile_id = py_str(&py(profile.get("id")));
     let found =
         kassiber_transactions::lookup::resolve_transaction_str(conn, &profile_id, reference, None)?;
@@ -538,9 +609,11 @@ fn explain_row(conn: &Connection, profile: &Row, reference: &str) -> Result<Py, 
             "not_found",
             format!("Transaction '{reference}' has no active quarantine"),
         )
-        .with_hint("Only transactions held during journal processing are quarantined; ui_journals_quarantine lists them.")
+        .with_hint("Only transactions held during journal processing are quarantined; ui_journals_quarantine lists them. A row only a plan's after-effects hold is not quarantined yet.")
     })?;
-    let (_, page) = review(conn, profile, i64::MAX, &BigInt::from(0), "all")?;
+    // The row and the rows waiting on it, without explaining every other
+    // held row of the book.
+    let page = review_focus(conn, profile, &txid)?;
     let item = page
         .iter()
         .find(|item| text(get(item, "transaction_id")).as_deref() == Some(txid.as_str()))
@@ -559,44 +632,46 @@ fn explain_row(conn: &Connection, profile: &Row, reference: &str) -> Result<Py, 
     let detail = parse_detail(row.get("detail_json"));
     let issues = issues(conn, &profile_id, &txid, &detail)?;
     let compile = compile_failure(&issues);
-    let components = components(conn, &profile_id, &txid)?;
-    let pair = pair(conn, &profile_id, &txid)?;
+    let (components, components_omitted) = components(conn, &profile_id, &txid)?;
+    let (pairs, pairs_omitted) = pairs(conn, profile, &txid)?;
     let mut unresolved_total = BigInt::from(0);
-    let unresolved: Vec<Py> = issues
+    let unresolved: Vec<&Py> = issues
         .iter()
         .filter(|issue| {
             text(get(issue, "state"))
                 .is_some_and(|state| UNRESOLVED_STATES.contains(&state.as_str()))
         })
+        .collect();
+    for issue in &unresolved {
+        if let Some(Py::Int(amount)) = get(issue, "amount_msat") {
+            unresolved_total += amount.clone();
+        }
+    }
+    let slices: Vec<Py> = unresolved
+        .iter()
+        .take(MAX_SLICES)
         .map(|issue| {
-            if let Some(Py::Int(amount)) = get(issue, "amount_msat") {
-                unresolved_total += amount.clone();
-            }
+            let field = |key: &str| get(issue, key).cloned().unwrap_or(Py::Null);
             dict([
-                (
-                    "issue_id",
-                    get(issue, "issue_id").cloned().unwrap_or(Py::Null),
-                ),
-                ("state", get(issue, "state").cloned().unwrap_or(Py::Null)),
-                ("reason", get(issue, "reason").cloned().unwrap_or(Py::Null)),
-                (
-                    "amount_msat",
-                    get(issue, "amount_msat").cloned().unwrap_or(Py::Null),
-                ),
+                ("issue_id", field("issue_id")),
+                ("state", field("state")),
+                ("reason", field("reason")),
+                ("amount_msat", field("amount_msat")),
             ])
         })
         .collect();
-    let principal = int(row.get("amount"))?;
-    let allocated = components
-        .iter()
-        .filter(|component| text(get(component, "state")).as_deref() == Some("active"))
-        .filter_map(
-            |component| match get(component, "allocated_on_this_row_msat") {
-                Some(Py::Int(amount)) => Some(amount.clone()),
-                _ => None,
-            },
-        )
-        .fold(BigInt::from(0), |sum, amount| sum + amount);
+    let (principal, effect) = boundary(&row)?;
+    // What the book actually posted to the row's wallet: a price or tax hold
+    // can still carry a wallet posting; a custody hold carries none.
+    let posted = query(
+        conn,
+        "SELECT COALESCE(SUM(amount_msat), 0) AS posted FROM journal_quantity_postings
+         WHERE profile_id = ? AND transaction_id = ? AND location_kind = 'wallet'",
+        &[param(&profile_id), param(&txid)],
+    )?
+    .into_iter()
+    .next()
+    .map_or(Ok(BigInt::from(0)), |row| int(row.get("posted")))?;
     let input_version = query(
         conn,
         "SELECT journal_input_version FROM profiles WHERE id = ?",
@@ -608,16 +683,17 @@ fn explain_row(conn: &Connection, profile: &Row, reference: &str) -> Result<Py, 
     let field = |key: &str| get(&item, key).cloned().unwrap_or(Py::Null);
     let freshness = journal_freshness(conn, &profile_id)?;
     let stale = get(&freshness, "needs_processing") == Some(&Py::Bool(true));
-    let next = next_steps(
-        &txid,
-        &item,
-        root.as_deref(),
-        &compile,
-        &components,
-        &input_version,
+    let next = next_steps(&Focus {
+        txid: &txid,
+        item: &item,
+        root: root.as_deref(),
+        compile: &compile,
+        has_components: !components.is_empty(),
+        input_version: &input_version,
         stale,
-    );
-    let effect = wallet_effect(&row)?;
+    });
+    let counted = posted != BigInt::from(0);
+    let left_out = effect.clone() - posted.clone();
     Ok(dict([
         ("schema_version", Py::Int(1.into())),
         (
@@ -649,10 +725,16 @@ fn explain_row(conn: &Connection, profile: &Row, reference: &str) -> Result<Py, 
             "balance_effect",
             dict([
                 ("wallet_msat", int_py(effect)),
-                ("counted_in_book_balance", Py::Bool(false)),
+                ("posted_msat", int_py(posted)),
+                ("left_out_msat", int_py(left_out)),
+                ("counted_in_book_balance", Py::Bool(counted)),
                 (
                     "note",
-                    s("A quarantined row gets no quantity posting: its wallet's book balance leaves this amount out until the row is resolved."),
+                    s(if counted {
+                        "The book posted this row to its wallet despite the hold (a price or tax hold keeps the quantity); left_out_msat is what its balance still lacks."
+                    } else {
+                        "The book posted nothing for this row: its wallet's book balance leaves wallet_msat out until the row is resolved."
+                    }),
                 ),
             ]),
         ),
@@ -668,7 +750,8 @@ fn explain_row(conn: &Connection, profile: &Row, reference: &str) -> Result<Py, 
                             .iter()
                             .take(MAX_DEPENDENTS)
                             .map(|other| {
-                                let field = |key: &str| get(other, key).cloned().unwrap_or(Py::Null);
+                                let field =
+                                    |key: &str| get(other, key).cloned().unwrap_or(Py::Null);
                                 dict([
                                     ("transaction_id", field("transaction_id")),
                                     ("reason", field("reason")),
@@ -688,26 +771,21 @@ fn explain_row(conn: &Connection, profile: &Row, reference: &str) -> Result<Py, 
         (
             "custody",
             dict([
-                ("pair", pair),
+                ("pairs", Py::List(pairs)),
+                ("pairs_omitted", Py::Int(pairs_omitted.into())),
                 ("components", Py::List(components)),
-                (
-                    "principal_msat",
-                    int_py(principal.clone()),
-                ),
-                ("allocated_by_active_components_msat", int_py(allocated.clone())),
-                (
-                    "unallocated_msat",
-                    int_py(if allocated > principal {
-                        BigInt::from(0)
-                    } else {
-                        principal - allocated
-                    }),
-                ),
+                ("components_omitted", Py::Int(components_omitted.into())),
+                ("principal_msat", int_py(principal)),
                 (
                     "unresolved",
                     dict([
                         ("total_msat", int_py(unresolved_total)),
-                        ("slices", Py::List(unresolved)),
+                        ("slice_count", Py::Int(unresolved.len().into())),
+                        ("slices", Py::List(slices)),
+                        (
+                            "slices_omitted",
+                            Py::Int(unresolved.len().saturating_sub(MAX_SLICES).into()),
+                        ),
                     ]),
                 ),
                 ("compile_failure", compile),
@@ -715,6 +793,7 @@ fn explain_row(conn: &Connection, profile: &Row, reference: &str) -> Result<Py, 
                     "issues",
                     Py::List(issues.iter().take(MAX_ISSUES).cloned().collect()),
                 ),
+                ("issue_count", Py::Int(issues.len().into())),
                 (
                     "issues_omitted",
                     Py::Int(issues.len().saturating_sub(MAX_ISSUES).into()),
@@ -724,10 +803,7 @@ fn explain_row(conn: &Connection, profile: &Row, reference: &str) -> Result<Py, 
         ("next_steps", Py::List(next)),
         (
             "journals",
-            dict([
-                ("input_version", input_version),
-                ("freshness", freshness),
-            ]),
+            dict([("input_version", input_version), ("freshness", freshness)]),
         ),
     ]))
 }
@@ -770,7 +846,8 @@ INSERT INTO journal_quarantines(transaction_id,workspace_id,profile_id,reason,de
 INSERT INTO journal_quantity_issues(issue_id,workspace_id,profile_id,issue_type,state,asset,amount_msat,occurred_at,transaction_ids_json,reason,detail_json,created_at) VALUES
  ('iss-compile','ws','p','component_claim_compile_failed','conflicting','BTC',NULL,'2025-03-01T00:00:00Z','["close","recv"]','custody_component_allocation_required','{"component_id":"cmp-1","message":"suspense components require explicit allocations","compiler_details":{"projection_code":"custody_component_allocation_required","component_id":"cmp-1"}}','2025'),
  ('iss-slice','ws','p','unresolved_quantity','custody_suspense','BTC',63968000,'2025-03-01T00:00:00Z','["close"]','unclaimed_source_residual','{"selected_claim_id":null,"contender_claim_ids":[]}','2025'),
- ('iss-other','ws','q','unresolved_quantity','custody_suspense','BTC',5000,'2025-03-01T00:00:00Z','["close","qrow"]','unclaimed_source_residual','{}','2025');
+ ('iss-other','ws','q','unresolved_quantity','custody_suspense','BTC',5000,'2025-03-01T00:00:00Z','["close","qrow"]','unclaimed_source_residual','{}','2025'),
+ ('iss-candidate','ws','p','unresolved_quantity','custody_candidate','BTC',777,'2025-03-01T00:00:00Z','["close"]','legacy_candidate','{}','2025');
 INSERT INTO custody_components(id,lineage_id,workspace_id,profile_id,revision,component_type,state,created_at) VALUES
  ('cmp-1','lin-1','ws','p',1,'channel_close','active','2025');
 INSERT INTO custody_component_legs(id,component_id,workspace_id,profile_id,ordinal,role,rail,asset,exposure,conservation_unit,amount_msat,transaction_id,anchor_transaction_id,wallet_id,created_at) VALUES
@@ -831,10 +908,24 @@ UPDATE profiles SET last_processed_at='2025-06-01T00:00:00Z',
             at(&payload, &["custody", "unresolved", "total_msat"]),
             &Py::Int(63_968_000.into())
         );
-        // The component claims nothing on the row: no allocation.
         assert_eq!(
-            at(&payload, &["custody", "unallocated_msat"]),
+            at(&payload, &["custody", "principal_msat"]),
             &Py::Int(63_968_000.into())
+        );
+        // A custody hold posts nothing to the wallet.
+        assert_eq!(
+            at(&payload, &["balance_effect", "counted_in_book_balance"]),
+            &Py::Bool(false)
+        );
+        assert_eq!(
+            at(&payload, &["balance_effect", "left_out_msat"]),
+            &Py::Int((-63_968_000).into())
+        );
+        // A legacy candidate issue is listed but not counted.
+        assert!(json(at(&payload, &["custody", "issues"])).contains("iss-candidate"));
+        assert_eq!(
+            at(&payload, &["custody", "unresolved", "slice_count"]),
+            &Py::Int(2.into())
         );
         let components = json(at(&payload, &["custody", "components"]));
         assert!(
@@ -845,7 +936,7 @@ UPDATE profiles SET last_processed_at='2025-06-01T00:00:00Z',
         assert!(json(at(&payload, &["dependents", "rows"])).contains("\"later\""));
         let steps = json(at(&payload, &["next_steps"]));
         assert!(
-            steps.starts_with("[{\"arguments\":{\"action\":\"revise\",\"component_id\":\"cmp-1\"}"),
+            steps.starts_with(r#"[{"arguments":{"action":"revise","activate":true,"component_id":"cmp-1"},"required":["spec"]"#),
             "{steps}"
         );
         assert!(steps.contains("ui_transfers_components_plan"), "{steps}");
@@ -867,6 +958,64 @@ UPDATE profiles SET last_processed_at='2025-06-01T00:00:00Z',
         assert!(
             steps.starts_with(r#"[{"arguments":{},"required":[],"tool":"ui_journals_process""#),
             "{steps}"
+        );
+    }
+
+    #[test]
+    fn a_price_hold_reports_its_posting_and_the_shared_principal() {
+        let conn = book();
+        conn.execute_batch(
+            "INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,fee,amount_includes_fee,created_at)
+               VALUES('unpriced','ws','p','cold','unpriced','2025-05-01T00:00:00Z','outbound','BTC',1000,10,1,'2025');
+             INSERT INTO journal_quarantines(transaction_id,workspace_id,profile_id,reason,detail_json,created_at)
+               VALUES('unpriced','ws','p','missing_spot_price','{}','2025');
+             INSERT INTO journal_quantity_postings(posting_id,workspace_id,profile_id,transaction_id,occurred_at,asset,location_kind,location_id,amount_msat,state,created_at)
+               VALUES('observed:unpriced','ws','p','unpriced','2025-05-01T00:00:00Z','BTC','wallet','cold',-1000,'booked','2025');",
+        )
+        .unwrap();
+        let payload = explain(&conn, "unpriced").unwrap();
+        // The amount includes the fee: 990 msat principal, a 1,000 msat debit.
+        assert_eq!(
+            at(&payload, &["custody", "principal_msat"]),
+            &Py::Int(990.into())
+        );
+        assert_eq!(
+            at(&payload, &["balance_effect", "wallet_msat"]),
+            &Py::Int((-1000).into())
+        );
+        assert_eq!(
+            at(&payload, &["balance_effect", "counted_in_book_balance"]),
+            &Py::Bool(true)
+        );
+        assert_eq!(
+            at(&payload, &["balance_effect", "left_out_msat"]),
+            &Py::Int(0.into())
+        );
+        // One price step, though both the action and the reason ask for it.
+        let steps = json(at(&payload, &["next_steps"]));
+        assert_eq!(steps.matches("price_override").count(), 1, "{steps}");
+    }
+
+    #[test]
+    fn components_beyond_the_bound_are_counted() {
+        let conn = book();
+        for n in 2..=7 {
+            conn.execute_batch(&format!(
+                "INSERT INTO custody_components(id,lineage_id,workspace_id,profile_id,revision,component_type,state,created_at)
+                   VALUES('cmp-{n}','lin-{n}','ws','p',1,'channel_close','draft','2025');
+                 INSERT INTO custody_component_legs(id,component_id,workspace_id,profile_id,ordinal,role,rail,asset,exposure,conservation_unit,amount_msat,transaction_id,anchor_transaction_id,wallet_id,created_at)
+                   VALUES('leg-{n}','cmp-{n}','ws','p',0,'source','lightning','BTC','btc','msat',1,'close','close','ln','2025');"
+            ))
+            .unwrap();
+        }
+        let payload = explain(&conn, "close").unwrap();
+        let Py::List(listed) = at(&payload, &["custody", "components"]) else {
+            panic!()
+        };
+        assert_eq!(listed.len(), MAX_COMPONENTS);
+        assert_eq!(
+            at(&payload, &["custody", "components_omitted"]),
+            &Py::Int(2.into())
         );
     }
 

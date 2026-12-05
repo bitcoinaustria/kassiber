@@ -809,34 +809,55 @@ offers exclusion only for price and decision questions.
 ### Explaining one quarantined row
 
 `kassiber journals quarantine explain --transaction <id>` and the assistant's
-`ui_journals_quarantine_explain` read the stored journals and return, for one
-quarantined row, its causal chain:
+`ui_journals_quarantine_explain` explain one quarantined row. They read the
+stored journals in one read snapshot, so the explanation and the input
+version come from the same book state. The result has:
 
-- the quarantine reason, evidence and category;
-- the row's signed msat effect (outbound `amount + fee`, or `amount` when the
-  amount includes the fee). A quarantined row gets no quantity posting, so
-  its wallet's book balance leaves this effect out until the row is resolved;
-- the transfer pair the row is a leg of, and the authored components with a
-  leg on it (drafts and the effective revision), with their legs and
-  allocations and the msat allocated on this row. `unallocated_msat` is the
-  principal no active component allocates;
+- the quarantine reason, evidence and category.
+- the row's balance effect:
+  - `wallet_msat`: its signed wallet movement, from the shared
+    `boundary_amounts` arithmetic;
+  - `posted_msat`: what the book actually posted to its wallet. A custody hold
+    posts nothing, while a price or tax hold can keep the quantity;
+  - `left_out_msat`: the part of the movement the wallet's book balance
+    lacks.
+- `principal_msat` from the same arithmetic. An outbound amount that includes
+  its fee has that fee deducted.
+- every effective transfer pair the row is a leg of, from the current pair
+  reviews selected through effective component membership.
+- the authored components with a leg on the row (drafts and the effective
+  revision), with their legs and their authored allocations as stored. The
+  compiler may infer further edges, so what stays unclaimed is the issues'
+  unresolved quantity, not a sum the explanation computes.
 - the custody issues that name the row. `unresolved.total_msat` sums the
-  issues in `custody_suspense` or `conflicting`. `compile_failure` names the
-  component, the compiler rule (the issue reason), the message and the
-  compiler's details when the component did not compile into claims;
-- the root the row waits on, and the rows waiting on it;
+  issues in `custody_suspense` or `conflicting`; a legacy `custody_candidate`
+  issue is listed but not counted. `compile_failure` names the component, the
+  compiler rule (the issue reason), the message and the compiler's details.
+- the root the row waits on, and the rows waiting on it. Only this row and
+  its dependents are explained; the book's other held rows are not.
 - `next_steps`: existing workflows, each with its tool, the arguments already
-  known (transaction, gap, component, case id, `expected_input_version`) and
-  the fields still required. Stale journals put `ui_journals_process` first.
-  A waiting row points at its root only. A compile failure leads with
-  revising the component. The list always ends with `ui_review_cases` to
-  confirm the case's supported operations;
-- `journals.input_version` and `journals.freshness`.
+  known and the fields still required:
+  - stale journals put `ui_journals_process` first;
+  - a waiting row points at its root only;
+  - a compile failure leads with revising the component, with
+    `activate: true` (a revision otherwise stays a draft) and `spec`
+    required;
+  - a new component needs only `components`;
+  - a request for input needs no explanation (an explanation is optional);
+  - each missing or unconfirmed wallet gets its own sync, naming that
+    wallet;
+  - a kind override is offered only for inbound rows;
+  - the list otherwise ends with `ui_review_cases`, to confirm the case's
+    supported operations.
+- `journals.input_version` and `journals.freshness`. The assistant's copy of
+  a stale explanation also carries the quarantine reads' `projection` marker.
+
+Every list is bounded and gives its full count and an `_omitted` count:
+dependents, pairs, components, legs, allocations, unresolved slices and
+issues.
 
 It writes nothing and contacts nothing. Another book's rows and issues are
-never read. Slice bounds for booked rows live in
-`journal_quantity_postings`; a quarantined row has no postings, so its
-unresolved quantity comes from its issues.
+never read.
 
 ## Desktop review
 

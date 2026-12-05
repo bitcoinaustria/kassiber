@@ -2329,9 +2329,10 @@ quarantined transaction what `journals quarantine explain` answers (see
 [explaining one quarantined row](custody-resolution.md#explaining-one-quarantined-row)):
 
 - the reason and its evidence;
-- the row's msat effect, which its wallet's book balance leaves out while
-  the row is quarantined;
-- the pair and components with their claims (legs and allocations);
+- the row's msat effect, what the book posted for it and what its wallet's
+  book balance lacks;
+- the effective transfer pairs and the authored components with their legs
+  and allocations;
 - the unresolved msat and any component compile failure with its compiler
   rule;
 - the root the row waits on and the rows waiting on it;
@@ -2351,8 +2352,11 @@ what still blocks it.
 
 MCP lists the tool at every grant, classified like `ui.journals.quarantine`.
 Its results pass the usual result redaction. It reads the stored journals
-without refreshing them; stale journals are reported in
-`journals.freshness` and as a first `ui_journals_process` step.
+without refreshing them. Stale journals are reported in `journals.freshness`,
+in the quarantine reads' `projection` marker and as a first
+`ui_journals_process` step. The `core` tool profile also allows the tool
+(`RUST_CORE_TOOL_NAMES`), so the plan-failure hint names a tool every
+profile can call.
 
 The bundled skill references do not mention `ui_diagnostics_recent_failures`
 or `ui_journals_quarantine_explain` yet. Recorded sessions read those

@@ -1333,6 +1333,36 @@ fn review(
     offset: &BigInt,
     scope: &str,
 ) -> Result<Page, AppError> {
+    review_scoped(conn, profile, limit, offset, scope, None)
+}
+
+/// The explained items of one held row and of the rows waiting on it, for
+/// `explain`: the rest of the book's held rows are not explained (their pair
+/// guidance would reload the book once per paired row).
+pub(super) fn review_focus(
+    conn: &Connection,
+    profile: &Row,
+    transaction_id: &str,
+) -> Result<Vec<Py>, AppError> {
+    let (_, page) = review_scoped(
+        conn,
+        profile,
+        i64::MAX,
+        &BigInt::from(0),
+        "all",
+        Some(transaction_id),
+    )?;
+    Ok(page)
+}
+
+fn review_scoped(
+    conn: &Connection,
+    profile: &Row,
+    limit: i64,
+    offset: &BigInt,
+    scope: &str,
+    only: Option<&str>,
+) -> Result<Page, AppError> {
     let profile_id = py_str(&py(profile.get("id")));
     let id_param = Sql::Text(profile_id.clone());
     let wallets = wallets(conn, &id_param)?;
@@ -1381,6 +1411,11 @@ fn review(
     let mut items = Vec::new();
     for row in &rows {
         let transaction_id = py_str(&py(row.get("transaction_id")));
+        if only.is_some_and(|only| {
+            transaction_id != only && roots.get(&transaction_id).map(String::as_str) != Some(only)
+        }) {
+            continue;
+        }
         let reason_name = py_str(&py(row.get("reason")));
         let detail = details[&transaction_id].clone();
         let info = reason_info(&reason_name, &detail);

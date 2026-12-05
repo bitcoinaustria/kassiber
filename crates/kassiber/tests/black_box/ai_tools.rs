@@ -799,6 +799,10 @@ fn test_quarantine_explain_reads_one_row_of_the_turns_book() {
     assert_eq!(data["balance_effect"]["wallet_msat"], -100_002, "{data}");
     assert_eq!(data["balance_effect"]["counted_in_book_balance"], false);
     assert!(data["journals"]["input_version"].is_i64(), "{data}");
+    // The fixture's journals were never processed: the assistant's copy is
+    // marked like the quarantine reads, and processing comes first.
+    assert!(data["projection"].is_object(), "{data}");
+    assert_eq!(data["next_steps"][0]["tool"], "ui_journals_process", "{data}");
     let steps = data["next_steps"].as_array().unwrap();
     assert!(!steps.is_empty(), "{data}");
     assert!(
