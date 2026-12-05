@@ -1165,7 +1165,8 @@
       "notes": "Notiz",
       "residual": "Von dir bestätigte Netzwerkgebühr",
       "residualLoading": "Exakter Betrag wird gelesen …",
-      "residualNone": "Keine Differenz zu verbuchen: Kassiber lehnt das ab"
+      "residualNone": "Keine Differenz zu verbuchen: Kassiber lehnt das ab",
+      "residualFailed": "Der exakte Betrag ließ sich nicht lesen; bestätige, sobald er angezeigt wird"
     },
     "dismiss": {
       "title": "Diese zwei nicht mehr als Übertragung vorschlagen",

@@ -154,6 +154,35 @@ fn held(conn: &Connection) -> Vec<(String, String, i64)> {
     )
 }
 
+/// The same-asset transfers of the transfer audit: (sent, received, fee) msat.
+fn audit(conn: &Connection) -> Vec<(i64, i64, i64)> {
+    let audit = kassiber_journals::cli::transfer_audit(
+        conn,
+        kassiber_journals::cli::Scope {
+            workspace_id: "w",
+            profile_id: "p",
+        },
+    )
+    .unwrap();
+    let Some(Py::List(rows)) = kassiber_envelope::get(&audit, "same_asset_transfers").cloned()
+    else {
+        panic!("transfers")
+    };
+    let int = |row: &Py, key: &str| match kassiber_envelope::get(row, key) {
+        Some(Py::Int(n)) => i64::try_from(n.clone()).unwrap(),
+        other => panic!("{key}: {other:?}"),
+    };
+    rows.iter()
+        .map(|row| {
+            (
+                int(row, "sent_msat"),
+                int(row, "received_msat"),
+                int(row, "fee_msat"),
+            )
+        })
+        .collect()
+}
+
 /// The cost basis the later sale of the whole sweep from Sparrow carries.
 fn sale_basis(conn: &Connection) -> String {
     conn.query_row(
@@ -229,6 +258,10 @@ fn an_attested_close_fee_books_like_an_observed_transfer_fee() {
     run_journals(&observed);
     assert!(held(&observed).is_empty(), "{:?}", held(&observed));
 
+    // The transfer audit (`journals transfers list`) reads the same move:
+    // the complete debit sent, the sweep received, the fee in between.
+    assert_eq!(audit(&attested), audit(&observed));
+    assert_eq!(audit(&attested), vec![(CLOSED, SWEPT, FEES)]);
     let (a, o) = (entries(&attested), entries(&observed));
     assert!(!a.is_empty());
     assert_eq!(a, o, "attested:\n{a:#?}\nobserved:\n{o:#?}");
@@ -475,4 +508,63 @@ fn pair_options_name_the_attestable_network_fee() {
         kassiber_envelope::get(&options, "attestable_network_fee_msat"),
         Some(&Py::Null)
     );
+}
+
+/// Only the owner attests: storage trims the source, so a padded `import` or
+/// a `migration` is no owner either. Two assets get the documented refusal.
+#[test]
+fn padded_import_migration_and_two_assets_are_refused() {
+    for source in [" import ", "migration", "MIGRATION"] {
+        let conn = book(CLOSED, 0);
+        let error = pair(
+            &conn,
+            &[
+                ("residual", s("network_fee")),
+                ("notes", s("fees")),
+                ("authored_source", s(source)),
+            ],
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.code, "pair_residual_owner_only",
+            "{source}: {error:?}"
+        );
+    }
+    let conn = book(CLOSED, 0);
+    conn.execute_batch("UPDATE transactions SET asset='LBTC' WHERE id='sparrow-in'")
+        .unwrap();
+    let error = pair(
+        &conn,
+        &[("residual", s("network_fee")), ("notes", s("fees"))],
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "pair_residual_unsupported", "{error:?}");
+}
+
+/// A restore (Undo) is bound to the fee the owner attested: a corrected
+/// observation since then is refused, never attested as another fee.
+#[test]
+fn a_restored_attestation_is_bound_to_its_fee() {
+    let conn = book(CLOSED, 0);
+    let restore = |fee: i64| {
+        pair(
+            &conn,
+            &[
+                ("residual", s("network_fee")),
+                ("notes", s("Channel close and sweep fees")),
+                ("expected_network_fee_msat", Py::Int(fee.into())),
+            ],
+        )
+    };
+    let error = restore(FEES - 1_000).unwrap_err();
+    assert_eq!(error.code, "pair_residual_changed", "{error:?}");
+    restore(FEES).unwrap();
+    // Without residual the bound means nothing and is refused.
+    let other = book(CLOSED, 0);
+    let error = pair(
+        &other,
+        &[("expected_network_fee_msat", Py::Int(FEES.into()))],
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "validation", "{error:?}");
 }

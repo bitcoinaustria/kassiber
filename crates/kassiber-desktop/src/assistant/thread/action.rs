@@ -375,6 +375,28 @@ pub struct State {
     pub fee_ids: Vec<(String, String)>,
 }
 
+/// Whether a consent may be approved as far as an attested fee goes: a pair with `residual`
+/// waits until its exact fee is read, and a pair with no fee to attest is never approved
+/// (Kassiber would refuse it). Every other call is unaffected.
+pub fn attested_fee_ready(app: &App, name: &str, args: &Value) -> bool {
+    match parse(name, args) {
+        Some(Action::Pair {
+            out,
+            inn,
+            residual: true,
+            ..
+        }) => app
+            .assistant
+            .thread
+            .actions
+            .fees
+            .get(&fee_key(&out, &inn))
+            .and_then(|r| r.tx.as_ref())
+            .is_some_and(|d| !d["attestable_network_fee_msat"].is_null()),
+        _ => true,
+    }
+}
+
 /// The key of a pair's attestable-fee read.
 fn fee_key(out: &str, inn: &str) -> String {
     format!("{out}\u{1f}{inn}")
@@ -910,6 +932,10 @@ pub fn body(app: &App, tk: &Tk, a: &Action, pending: bool) -> El {
                     (Some(r), None) if r.loading => {
                         value_text(tk, t("assistant:action.pair.residualLoading"))
                     }
+                    (Some(r), None) if r.failed || r.tx.is_none() => {
+                        value_text(tk, t("assistant:action.pair.residualFailed"))
+                    }
+                    (None, None) => value_text(tk, t("assistant:action.pair.residualLoading")),
                     _ => value_text(tk, t("assistant:action.pair.residualNone")),
                 };
                 c = c.child(fact(tk, t("assistant:action.pair.residual"), shown));

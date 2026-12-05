@@ -367,6 +367,7 @@ fn attested_fees(conn: &Connection, scope: &Scope<'_>, operations: &Value) -> Re
             kind.is("channel_close")
                 || kind.is("classify_pair_residual")
                 || (kind.is("pair") && get(op, "residual").is_some())
+                || (kind.is("custody_gap") && get(op, "classification") == Some(&s("network_fee")))
         }
         _ => false,
     };
@@ -378,6 +379,33 @@ fn attested_fees(conn: &Connection, scope: &Scope<'_>, operations: &Value) -> Re
     let mut out = Vec::new();
     for (index, op) in ops.iter().enumerate() {
         if !attests(op) {
+            continue;
+        }
+        if get(op, "type") == Some(&s("custody_gap")) {
+            // The fee leg guided gap review wrote for this gap, as the book holds it.
+            let gap = text(get(op, "gap_id"));
+            let (asset, fee): (Option<String>, Option<i64>) = conn
+                .query_row(
+                    "SELECT MIN(leg.asset), SUM(leg.amount_msat) FROM custody_component_legs leg
+                     JOIN custody_components c ON c.id=leg.component_id
+                     WHERE c.profile_id=? AND c.state='active' AND leg.role='fee'
+                       AND leg.notes='reviewed_residual:network_fee' AND leg.location_ref=?",
+                    kassiber_store::rusqlite::params![
+                        scope.profile_id,
+                        format!("network-fee:{gap}")
+                    ],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .map_err(|e| AppError::new("internal_error", e.to_string()))?;
+            out.push(dict([
+                ("operation", Value::Int(index.into())),
+                ("gap_id", s(gap.as_str())),
+                ("asset", asset.map_or(Value::Null, |a| s(a.as_str()))),
+                (
+                    "network_fee_msat",
+                    fee.map_or(Value::Null, |f| Value::Int(f.into())),
+                ),
+            ]));
             continue;
         }
         let pair = if get(op, "type") == Some(&s("classify_pair_residual")) {

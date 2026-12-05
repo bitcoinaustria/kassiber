@@ -3221,6 +3221,11 @@
        "network_fee"
       ],
       "description": "Same-asset carrying-value transfer only (kind manual, coinjoin or whirlpool): book the shortfall (the outbound debit beyond the receipt and its observed fee) as network fees the user attests, e.g. a Lightning channel close and sweep the source row does not state. Requires notes stating the reason; refused when there is no shortfall. Omit to keep the shortfall a reviewed suspense."
+     },
+     "expected_network_fee_msat": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "With residual only: the exact fee the user attested before (an undo restores it); the pair is refused (pair_residual_changed) if the shortfall is now different."
      }
     }
    },
@@ -5756,6 +5761,14 @@
          },
          "accounting_totals": {
           "type": "array"
+         },
+         "attested_fees": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+           "type": "object"
+          },
+          "description": "Network fees the owner attests in this batch, as the plan computed them; pass them back unchanged."
          }
         }
        },
@@ -5842,6 +5855,14 @@
          },
          "accounting_totals": {
           "type": "array"
+         },
+         "attested_fees": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+           "type": "object"
+          },
+          "description": "Network fees the owner attests in this batch, as the plan computed them; pass them back unchanged."
          }
         }
        },

@@ -310,3 +310,42 @@ fn review_operations_take_the_residual_only_where_it_applies() {
     assert!(normalize(&classify("network_fee")).is_ok());
     assert!(normalize(&classify("suspense_continuation")).is_err());
 }
+
+/// What the assistant sends back after consent: the plan's artifact,
+/// unchanged, must pass the published `ui.review.apply` schema (and the
+/// planned-artifact checks), then apply.
+fn assistant_round_trip(conn: &Connection, operations: Value, key: &str) {
+    let plan = kassiber_ai::get_tool("ui.review.plan").unwrap();
+    let plan_args = dict([
+        ("operations", operations.clone()),
+        ("expected_input_version", input_version(conn)),
+    ]);
+    kassiber_ai::validate::validate_arguments(plan, &plan_args)
+        .unwrap_or_else(|e| panic!("plan arguments: {e:?}"));
+    let artifact = run(conn, "review.plan", plan_args).unwrap_or_else(|_| panic!("plan refused"));
+    kassiber_ai::review::check_planned_artifact(&artifact).unwrap();
+    let apply = kassiber_ai::get_tool("ui.review.apply").unwrap();
+    let apply_args = dict([
+        ("artifact", kassiber_envelope::json_ready(artifact.clone())),
+        ("idempotency_key", s(key)),
+    ]);
+    kassiber_ai::validate::validate_arguments(apply, &apply_args)
+        .unwrap_or_else(|e| panic!("apply arguments: {e:?}"));
+    run(conn, "review.apply", apply_args).unwrap_or_else(|_| panic!("apply refused"));
+}
+
+#[test]
+fn the_assistant_applies_a_plan_with_an_attested_fee_unchanged() {
+    let (_dir, book) = book();
+    let conn = book.connection();
+    assistant_round_trip(
+        conn,
+        Value::List(vec![pair_operation(Some("network_fee"))]),
+        "assistant-close",
+    );
+    assert!(held(conn).is_empty(), "{:?}", held(conn));
+    assert_eq!(
+        attested(conn),
+        vec![(FEES, "lightning".into(), "user".into())]
+    );
+}

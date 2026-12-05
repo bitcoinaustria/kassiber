@@ -348,17 +348,8 @@ fn operations(app: &App, send: &LinkLeg, receipt: &LinkLeg, c: &Check) -> Option
     if let RelinkPortion::Part(m) = c.portion {
         op["out_amount_msat"] = json!(m as i64);
     }
-    // Linking a pair again keeps the network fee its owner attested.
-    let attested = app.custody.link.start.as_ref().is_some_and(|s| {
-        s.relink
-            && s.preset
-                .as_ref()
-                .and_then(|p| p.terms.as_ref())
-                .is_some_and(|t| t.attested_residual)
-    });
-    if attested {
-        op["residual"] = json!("network_fee");
-    }
+    // Link again never carries an earlier network-fee attestation: the legs or amounts may
+    // differ now, so the owner attests the shortfall anew (it stays reviewed suspense until then).
     Some(json!([op]))
 }
 

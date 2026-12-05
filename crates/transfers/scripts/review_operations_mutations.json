@@ -78,5 +78,13 @@
     "replace": "    if false {",
     "expect_failing": ["a_pair_review_books_the_close_shortfall_as_an_attested_network_fee"],
     "rule": "A review preview names each exact network fee the owner attests before consent."
+  },
+  {
+    "id": "review-effects-gap-fee",
+    "file": "crates/journals/src/review_effects.rs",
+    "find": "                || (kind.is(\"custody_gap\") && get(op, \"classification\") == Some(&s(\"network_fee\")))",
+    "replace": "                || false",
+    "expect_failing": ["a_gap_residual_classifies_as_an_attested_network_fee"],
+    "rule": "A batch preview names a gap residual's attested network fee too."
   }
 ]

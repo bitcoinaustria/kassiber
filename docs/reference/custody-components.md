@@ -260,12 +260,17 @@ that shares a leg with another pair, a pair that carries only part of its
 receipt (`pair_residual_partial_receipt`), a pair with no shortfall, an
 attestation without a reason, and one from an import
 (`pair_residual_owner_only`). The attested pair keeps that shape: unpair it
-to change it; Undo after unpairing and Link again restore it with its
-residual. The authored source is the person or tool that confirmed it
-(`cli`, `gui`, `ai_tool` or `user`), never an import. A review plan's
-`before`/`after` effects list each attested fee under `attested_fees`
-(operation index, legs, asset, `network_fee_msat`), so the consent preview
-shows the exact amount; the transfer list counts it as linked.
+to change it. Undo right after unpairing restores it with its residual,
+bound to the same fee (`expected_network_fee_msat`; a changed shortfall is
+refused with `pair_residual_changed`); Link again never carries the
+attestation, so the owner attests the shortfall anew. The authored source
+is the person or tool that confirmed it (`cli`, `gui`, `ai_tool` or `user`),
+never an import or a migration. A review plan's `before`/`after` effects
+list each attested fee under `attested_fees` (operation index, the pair's
+legs or the gap, asset, `network_fee_msat`), so the consent preview shows
+the exact amount; the transfer list counts it as linked, the transfer audit
+(`journals transfers list`) reports it in the move's fee beside the observed
+one, and the desktop's linked move shows both together.
 
 The same choice is a review operation: `pair` with `residual`
 `network_fee`, or `classify_pair_residual` (`pair_id`,

@@ -183,15 +183,7 @@ pub(super) fn options(c: &Connection, scope: &Scope<'_>, args: &Value) -> Result
     }
     // What `residual` `network_fee` would attest for this pair on its own:
     // the debit's principal beyond the whole receipt, when there is one.
-    let principal = |row: &Value| -> Result<i128> {
-        let amounts = review::boundary_amounts(&codec::to_json(row))
-            .map_err(|e| AppError::new("validation", e.message))?;
-        amounts["principal_msat"]
-            .to_string()
-            .parse()
-            .map_err(|_| AppError::new("validation", "a pair amount exceeds the supported range"))
-    };
-    let shortfall = principal(&out)? - principal(&inbound)?;
+    let shortfall = spec::row_principal(&out)? - spec::row_principal(&inbound)?;
     let attestable = if same && shortfall > 0 {
         spec::num(shortfall)
     } else {
@@ -352,6 +344,7 @@ fn create(
         validate_choice(&chosen, "pair policy", POLICIES)?;
     }
     let residual = residual_choice(args)?;
+    expected_needs_residual(args, residual.as_deref())?;
     let source = present(args, "pair_source")
         .cloned()
         .unwrap_or_else(|| s("manual"));
@@ -384,7 +377,12 @@ fn create(
     let policy_text = py_str(&chosen);
     if residual.is_some() {
         residual_owner_only(args, provider_swap)?;
-        residual_policy(&policy_text, value(&out, "id"), value(&inbound, "id"))?;
+        residual_policy(
+            &policy_text,
+            [&value(&out, "asset"), &value(&inbound, "asset")],
+            value(&out, "id"),
+            value(&inbound, "id"),
+        )?;
     }
     network(&out, &inbound, &policy_text)?;
     policy(
@@ -485,7 +483,7 @@ fn create(
         if let Some(other) = related.first() {
             return Err(residual_grouped(&text(other, "id")));
         }
-        attest_residual(&mut row)?;
+        attest_residual(&mut row, present(args, "expected_network_fee_msat"))?;
     }
     let mut plan = if related.is_empty() {
         let mut plan = spec::group(std::slice::from_ref(&row), false)?;
@@ -534,6 +532,7 @@ fn update(c: &Connection, scope: &Scope<'_>, args: &Value, sources: &dyn Sources
         .find(|r| text(r, "id") == id)
         .ok_or_else(|| AppError::new("not_found", format!("Pair '{id}' not found")))?;
     let residual = residual_choice(args)?;
+    expected_needs_residual(args, residual.as_deref())?;
     if residual.is_some()
         && kassiber_pytext::strip(&present(args, "notes").map(py_str).unwrap_or_default())
             .is_empty()
@@ -552,6 +551,7 @@ fn update(c: &Connection, scope: &Scope<'_>, args: &Value, sources: &dyn Sources
         residual_owner_only(args, false)?;
         residual_policy(
             &text(&revised, "policy"),
+            [&value(old, "out_asset"), &value(old, "in_asset")],
             value(old, "out_transaction_id"),
             value(old, "in_transaction_id"),
         )?;
@@ -599,7 +599,7 @@ fn update(c: &Connection, scope: &Scope<'_>, args: &Value, sources: &dyn Sources
         {
             return Err(residual_grouped(&text(other, "id")));
         }
-        attest_residual(&mut row)?;
+        attest_residual(&mut row, present(args, "expected_network_fee_msat"))?;
     }
     let group = current
         .iter()
@@ -736,7 +736,10 @@ fn residual_choice(args: &Value) -> Result<Option<String>> {
 
 /// An attested fee is the owner's statement: an import never makes one.
 fn residual_owner_only(args: &Value, provider_swap: bool) -> Result<()> {
-    if provider_swap || text_source(args) == "import" {
+    // Compared as storage keeps it (trimmed): an import or a migration never
+    // stands for the owner.
+    let source = kassiber_pytext::lower(kassiber_pytext::strip(&text_source(args)));
+    if provider_swap || ["import", "migration"].contains(&source.as_str()) {
         return Err(AppError::new(
             "pair_residual_owner_only",
             "Only the owner can attest a pair's shortfall as a network fee; an import cannot",
@@ -750,17 +753,29 @@ fn residual_owner_only(args: &Value, provider_swap: bool) -> Result<()> {
 
 /// The documented refusal for a pair that cannot carry an attested fee,
 /// before the generic policy checks answer with their own code.
-fn residual_policy(chosen: &str, out: Value, inbound: Value) -> Result<()> {
-    if chosen != "carrying-value" {
+fn residual_policy(chosen: &str, assets: [&Value; 2], out: Value, inbound: Value) -> Result<()> {
+    if chosen != "carrying-value" || spec::asset(assets[0]) != spec::asset(assets[1]) {
         return Err(AppError::new(
             "pair_residual_unsupported",
             "Only a same-asset carrying-value transfer pair can book its shortfall as a network fee",
         )
-        .with_hint("A taxable pair books a disposal; pair it at carrying value or leave the shortfall in suspense.")
+        .with_hint("A taxable pair books a disposal and a conversion its own fee; pair one asset at carrying value or leave the shortfall in suspense.")
         .with_details(dict([
             ("out_transaction_id", out),
             ("in_transaction_id", inbound),
         ])));
+    }
+    Ok(())
+}
+
+/// `expected_network_fee_msat` binds a restored attestation; alone it means
+/// nothing and is refused.
+fn expected_needs_residual(args: &Value, residual: Option<&str>) -> Result<()> {
+    if present(args, "expected_network_fee_msat").is_some() && residual.is_none() {
+        return Err(AppError::new(
+            "validation",
+            "expected_network_fee_msat applies only with residual network_fee",
+        ));
     }
     Ok(())
 }
@@ -789,7 +804,7 @@ fn residual_grouped(other: &str) -> AppError {
 /// network fees: its term carries exactly that amount, so the residual is
 /// allocated as a fee of the source's own asset and rail instead of a
 /// suspense. Never more than the shortfall, and only with a reason.
-fn attest_residual(row: &mut Value) -> Result<()> {
+fn attest_residual(row: &mut Value, expected: Option<&Value>) -> Result<()> {
     let ids = || {
         vec![
             ("out_transaction_id", value(row, "out_transaction_id")),
@@ -837,6 +852,21 @@ fn attest_residual(row: &mut Value) -> Result<()> {
         )
         .with_hint("Pair the transactions without --residual.")
         .with_details(dict(details)));
+    }
+    // A restore (Undo) names the fee the owner attested before: a corrected
+    // observation since then makes it another fee, which needs a new review.
+    if let Some(expected) = expected {
+        if expected != &spec::num(shortfall) {
+            let mut details = ids();
+            details.push(("expected_network_fee_msat", expected.clone()));
+            details.push(("network_fee_msat", spec::num(shortfall)));
+            return Err(AppError::new(
+                "pair_residual_changed",
+                "The shortfall is no longer the network fee the owner attested",
+            )
+            .with_hint("Review the transactions again and attest the fee anew, or pair them without residual.")
+            .with_details(dict(details)));
+        }
     }
     set(row, "swap_fee_msat", spec::num(shortfall));
     set(row, "swap_fee_kind", s(spec::ATTESTED_FEE));

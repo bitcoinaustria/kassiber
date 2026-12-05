@@ -1375,7 +1375,8 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
                 Some("applied") => review_receipt(&p["receipt"]).is_some(),
                 _ => false,
             }),
-        "tool" => true,
+        // A pair attesting its shortfall waits for the exact fee it would book.
+        "tool" => super::action::attested_fee_ready(app, &r.name, &r.arguments_preview),
         _ => r.arguments_preview["status"].as_str() == Some("ready"),
     };
     let can_session = can_approve && r.can_allow_session;

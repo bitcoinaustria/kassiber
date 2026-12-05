@@ -1165,7 +1165,8 @@
       "notes": "Note",
       "residual": "Network fee you attest",
       "residualLoading": "Reading the exact amount…",
-      "residualNone": "No shortfall to book: Kassiber will refuse this"
+      "residualNone": "No shortfall to book: Kassiber will refuse this",
+      "residualFailed": "Could not read the exact fee; approve once it shows"
     },
     "dismiss": {
       "title": "Stop suggesting these two as a transfer",
