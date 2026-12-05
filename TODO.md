@@ -2700,6 +2700,8 @@ on the CLI, daemon and desktop.
   Still open from the #927/#928 external review: a replaced transaction is
   recognized only when the book stores the confirmed spender of the same
   input or retracted the replaced one (otherwise its change still counts);
+  a bare P2PK key carried by an unwatched input's prevout does not join the
+  key index yet (only keys an input's unlocking data revealed do);
   an inventory `spent_at` without a spender on a confirmed coin or in an
   inventory-only wallet, and a hashlock-only P2WSH spend, count as exposed
   (cautious by design until the owner decides otherwise);
