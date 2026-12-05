@@ -832,6 +832,15 @@ fn card(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Value) -> El {
     if is_default && on {
         sw = sw.help(t("settings:ai.defaultCannotDisable"));
     }
+    let pn = pname.clone();
+    let edit = crate::ui::icon_button(
+        tk,
+        &format!("{key}-edit"),
+        &I::PENCIL,
+        &tr("settings:ai.editProvider", &[("name", &name)]),
+    )
+    .hover(tk.accent)
+    .on_press(move |a: &mut App| super::aiform::open_edit(a, &pn));
     let mut c = col()
         .w_full()
         .key(key.clone())
@@ -845,6 +854,7 @@ fn card(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Value) -> El {
                 .gap(tk.r(0.75))
                 .center_y()
                 .child(head_btn)
+                .child(edit)
                 .child(sw),
         );
     if !open {
@@ -1121,18 +1131,6 @@ fn card(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Value) -> El {
             }),
         );
     }
-    let pn = pname.clone();
-    actions = actions.child(
-        btn(
-            tk,
-            format!("{key}-edit"),
-            &t("settings:ai.edit"),
-            Btn::Outline,
-            true,
-        )
-        .label(tr("settings:ai.editProvider", &[("name", &name)]))
-        .on_press(move |a: &mut App| super::aiform::open_edit(a, &pn)),
-    );
     let policy = app
         .read("ai.providers.list")
         .map(|d| d["secret_store_policy"]["default"].clone())
@@ -1544,19 +1542,24 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let any_pending = app.settings.ai.checks.values().any(|c| c.pending)
         || app.settings.is_busy("settings.ai_ack");
     let can_all = ai_on && !any_pending && !enabled_names.is_empty();
-    let check_all = btn(
+    let check_all = crate::ui::icon_button(
         tk,
         "set-ai-check-all",
+        &I::REFRESH_CW,
         &t("settings:ai.checkAll"),
-        Btn::Outline,
-        can_all,
     )
     .help(if ai_on {
         t("settings:ai.checkAllHint")
     } else {
         t("settings:ai.status.aiOff")
-    })
-    .press_if(can_all, move |a| check_many(a, enabled_names.clone()));
+    });
+    let check_all = if can_all {
+        check_all
+            .hover(tk.accent)
+            .on_press(move |a: &mut App| check_many(a, enabled_names.clone()))
+    } else {
+        check_all.disabled(true).focusable(false).opacity(0.5)
+    };
     let add = btn(
         tk,
         "set-ai-add",

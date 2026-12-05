@@ -2438,6 +2438,18 @@ Remaining:
 
 ## Desktop and handoffs
 
+- [ ] Dropdown and menu text fit follow-ups (review of `t3/dropdown-text-fit`):
+  the trailing spacer in `kit_menu` and similar rows adds one extra row gap
+  (Rune has no `ml-auto`); submenus (`kit_menu` sub path, `Popup::mount_sub`)
+  skip the window cap of `ui::popup::surface_width`; the overview menu's
+  separators keep a fixed width and its sub-trigger labels still `grow`;
+  `custody/kit.rs` `menu_of` sets `.w` on rows while the surface may now be
+  wider. Still cut outside dropdowns (German): onboarding stepper, AI preset
+  cards, journals sort button, overview goal value, assistant picker hints and
+  reasoning column. Headless scenes never learn the window size
+  (`shell.window_w` stays 0), so window-sized surfaces render at their
+  fallback widths: the Settings modal at 1440 pt in a 980×700 render, the
+  network popover (`network`, `overflow-network`) at 2 pt.
 - [ ] Add `--draft` and `--privacy-mode` to the non-wealth CLI report exports
   (`crates/cli/src/spec_data.rs`, forwarded by `crates/cli/src/reports.rs`).
   The desktop and assistant exports already accept both, and the CLI has them

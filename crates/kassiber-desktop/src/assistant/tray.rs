@@ -564,6 +564,64 @@ mod tests {
         assert!(sent[0].get("read_pinned_entity").is_none());
     }
 
+    /// A finished answer leaves nothing in flight, so the route progress line goes: it showed
+    /// a count once that the answer's terminal could leave at one with nothing pending, and the
+    /// line's looping slide then kept sweeping (and the window drawing) on an idle screen. An
+    /// ordinary read alongside keeps it on until that read is answered, in either order.
+    #[test]
+    fn a_finished_answer_leaves_the_progress_line_off() {
+        // None: the answer alone; Some(true): a read answered before the answer's terminal;
+        // Some(false): a read answered after it.
+        for read_first in [None, Some(true), Some(false)] {
+            let mut app = crate::app::tests::quiet_app();
+            open_book(&mut app, "p");
+            app.prefs.ai_features = true;
+            app.route = crate::app::Route("/overview".into());
+            let stub = crate::assistant::model::Provider::parse_list(&json!({"providers": [
+                {"name": "stub", "base_url": "http://localhost:9/v1", "kind": "local"}]}));
+            let row = crate::assistant::model::RowId::of(&stub[0]);
+            app.assistant.providers = crate::app::Load::Ready(stub);
+            crate::assistant::choose(&mut app, row, "stub-model".into());
+            app.assistant.selection_settled = true;
+            let read = read_first
+                .map(|_| crate::app::tests::inject(&mut app, "ui.review.badges", "app.badges"));
+            if let (Some(true), Some(id)) = (read_first, &read) {
+                crate::app::tests::answer(&mut app, id, "ui.review.badges", json!({}));
+            }
+            // The unit app has no daemon: the answer ends at once with the transport's error,
+            // the same terminal path a finished answer takes.
+            assert!(super::super::chat::send_prompt(&mut app, "Why?", None));
+            assert!(
+                app.sent.iter().any(|(k, _)| k == "ai.chat"),
+                "{:?}",
+                app.sent
+            );
+            if let (Some(false), Some(id)) = (read_first, &read) {
+                crate::app::tests::answer(&mut app, id, "ui.review.badges", json!({}));
+            }
+            assert_eq!(app.foreground_busy(), read.is_some(), "{read_first:?}");
+            for _ in 0..4 {
+                app.pump();
+            }
+            assert!(app.pending.is_empty(), "{read_first:?}: {:?}", app.pending);
+            assert!(!app.assistant.streaming, "{read_first:?}");
+            assert!(!app.foreground_busy(), "{read_first:?}");
+        }
+    }
+
+    /// An answer streaming on its own does not hold the line; a read beside it does.
+    #[test]
+    fn a_streaming_answer_alone_does_not_hold_the_progress_line() {
+        let mut app = crate::app::tests::quiet_app();
+        crate::app::tests::inject(&mut app, "ai.chat", "assistant.chat");
+        assert!(!app.foreground_busy());
+        let id = crate::app::tests::inject(&mut app, "ui.review.badges", "app.badges");
+        assert!(app.foreground_busy());
+        crate::app::tests::answer(&mut app, &id, "ui.review.badges", json!({}));
+        app.pump();
+        assert!(!app.foreground_busy());
+    }
+
     /// After a book switch the remembered model may be another book's until this book's rows
     /// are read and checked: a list that failed to load leaves the chat waiting (and says
     /// so), and so does one not yet checked. A refetch that fails keeps the rows it had.
