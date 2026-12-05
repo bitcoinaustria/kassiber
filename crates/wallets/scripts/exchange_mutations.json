@@ -3471,8 +3471,8 @@
   {
     "id": "reversed-funding-stored-excluded",
     "file": "crates/wallets/src/file_import.rs",
-    "find": "            if review.is_some() || booked_back {",
-    "replace": "            if review.is_some() {",
+    "find": "            if review.is_some() || r.hold.is_some() || booked_back {",
+    "replace": "            if review.is_some() || r.hold.is_some() {",
     "expect_failing": [
       "kraken_reversed_funding_books_neither_row"
     ],

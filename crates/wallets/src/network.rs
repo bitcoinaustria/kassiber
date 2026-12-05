@@ -57,7 +57,7 @@ pub fn new_config(
         ]
         .iter()
         .any(|k| value.get(k).is_some_and(descriptors::truthy))
-            || ["coreln", "lnd", "lightning", "nwc", "phoenix"].contains(&kind)
+            || ["coreln", "lnd", "lightning", "nwc", "phoenix", "coinosv3"].contains(&kind)
         {
             let chain = if ["liquid", "lbtc", "elements"]
                 .contains(&descriptors::field(&value, "chain").as_str())

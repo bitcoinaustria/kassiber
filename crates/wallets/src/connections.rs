@@ -10,6 +10,7 @@ pub const SOURCE_FORMATS: &[&str] = &[
     "btcpay_json",
     "btcpay_csv",
     "phoenix_csv",
+    "coinosv3_csv",
     "river_csv",
     "bullbitcoin_csv",
     "bullbitcoin_wallet_csv",

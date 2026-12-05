@@ -10501,5 +10501,207 @@
       "a_file_wallet_keeps_the_answer_for_its_own_format_only"
     ],
     "rule": "A file wallet's saved fee reading applies to every import of its own source format."
+  },
+  {
+    "id": "W-coinosv3-account-shape",
+    "file": "crates/wallets/src/file_import/coinosv3.rs",
+    "find": "    if savings_label != savings_shape {",
+    "replace": "    if false {",
+    "expect_failing": [
+      "coinosv3_refuses_rows_the_app_cannot_have_written"
+    ],
+    "rule": "A Savings or Spending label must fit the row's shape; Savings rows are on-chain sends and receives only."
+  },
+  {
+    "id": "W-coinosv3-unknown-label",
+    "file": "crates/wallets/src/file_import/coinosv3.rs",
+    "find": "    if !savings_label && !SPENDING.contains(&account.as_str()) {",
+    "replace": "    if false {",
+    "expect_failing": [
+      "coinosv3_refuses_rows_the_app_cannot_have_written"
+    ],
+    "rule": "An Account label the app never writes refuses the file."
+  },
+  {
+    "id": "W-coinosv3-savings-skipped",
+    "file": "crates/wallets/src/file_import/coinosv3.rs",
+    "find": "    if savings_label {\n        return Ok(Read::Savings);",
+    "replace": "    if false {\n        return Ok(Read::Savings);",
+    "expect_failing": [
+      "coinosv3_sample_books_every_spending_type_and_leaves_savings_out"
+    ],
+    "rule": "Savings rows are never booked: the descriptor wallet observes them."
+  },
+  {
+    "id": "W-coinosv3-unknown-type",
+    "file": "crates/wallets/src/file_import/coinosv3.rs",
+    "find": "        _ => return None,",
+    "replace": "        _ => (true, \"receive\", &[\"ark\"], Ref::Vtxo { optional: true }),",
+    "expect_failing": [
+      "coinosv3_refuses_rows_the_app_cannot_have_written"
+    ],
+    "rule": "An unknown Spending type refuses the file instead of booking a guessed movement."
+  },
+  {
+    "id": "W-coinosv3-rail",
+    "file": "crates/wallets/src/file_import/coinosv3.rs",
+    "find": "    if !rails.contains(&rail.as_str()) {",
+    "replace": "    if false {",
+    "expect_failing": [
+      "coinosv3_refuses_rows_the_app_cannot_have_written"
+    ],
+    "rule": "A Spending type on a rail the app never writes for it refuses the file."
+  },
+  {
+    "id": "W-coinosv3-pending",
+    "file": "crates/wallets/src/file_import/coinosv3.rs",
+    "find": "        \"pending\" => return Ok(Read::Pending),",
+    "replace": "        \"pending\" => (),",
+    "expect_failing": [
+      "coinosv3_sample_books_every_spending_type_and_leaves_savings_out"
+    ],
+    "rule": "Pending rows are skipped until a later export completes them."
+  },
+  {
+    "id": "W-coinosv3-outgoing-sum",
+    "file": "crates/wallets/src/file_import/coinosv3.rs",
+    "find": "net == amount - fee",
+    "replace": "net == amount + fee",
+    "expect_failing": [
+      "coinosv3_sample_books_every_spending_type_and_leaves_savings_out",
+      "coinosv3_refuses_rows_the_app_cannot_have_written"
+    ],
+    "rule": "An outgoing row's Net is its Amount less its Fee."
+  },
+  {
+    "id": "W-coinosv3-incoming-fee",
+    "file": "crates/wallets/src/file_import/coinosv3.rs",
+    "find": "amount >= 0 && fee == 0 && net == amount",
+    "replace": "amount >= 0 && net == amount",
+    "expect_failing": [
+      "coinosv3_refuses_rows_the_app_cannot_have_written"
+    ],
+    "rule": "An incoming row states no fee."
+  },
+  {
+    "id": "W-coinosv3-integer",
+    "file": "crates/wallets/src/file_import/coinosv3.rs",
+    "find": "    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {",
+    "replace": "    if digits.is_empty() {",
+    "expect_failing": [
+      "coinosv3_refuses_rows_the_app_cannot_have_written"
+    ],
+    "rule": "Amounts are whole sats; anything else refuses the file."
+  },
+  {
+    "id": "W-coinosv3-free-renewal",
+    "file": "crates/wallets/src/file_import/coinosv3.rs",
+    "find": "        if kind == \"refresh\" {\n            // A free renewal",
+    "replace": "        if false {\n            // A free renewal",
+    "expect_failing": [
+      "coinosv3_a_free_renewal_and_pending_rows_book_nothing"
+    ],
+    "rule": "A free renewal is counted, not booked; any other row that moves nothing refuses."
+  },
+  {
+    "id": "W-coinosv3-round-txid",
+    "file": "crates/wallets/src/file_import/coinosv3.rs",
+    "find": "                    \"ark_round_txid\"\n",
+    "replace": "                    \"txid\"\n",
+    "expect_failing": [
+      "coinosv3_sample_books_every_spending_type_and_leaves_savings_out"
+    ],
+    "rule": "A renewal's Ark round txid never becomes a pairing txid."
+  },
+  {
+    "id": "W-coinosv3-invoice-hash",
+    "file": "crates/wallets/src/file_import/coinosv3.rs",
+    "find": "payment_hash = stated.or(invoiced);",
+    "replace": "payment_hash = stated;",
+    "expect_failing": [
+      "coinosv3_sample_books_every_spending_type_and_leaves_savings_out"
+    ],
+    "rule": "An ln-receive's payment hash is decoded from its invoice."
+  },
+  {
+    "id": "W-coinosv3-hash-mismatch",
+    "file": "crates/wallets/src/file_import/coinosv3.rs",
+    "find": "                if stated != invoiced {",
+    "replace": "                if false {",
+    "expect_failing": [
+      "coinosv3_refuses_rows_the_app_cannot_have_written"
+    ],
+    "rule": "A payment hash its invoice contradicts refuses the file."
+  },
+  {
+    "id": "W-coinosv3-onchain-to",
+    "file": "crates/wallets/src/file_import/coinosv3.rs",
+    "find": "!to.is_empty() && crate::identify::address_script(&to).is_some()",
+    "replace": "!to.is_empty()",
+    "expect_failing": [
+      "coinosv3_sample_books_every_spending_type_and_leaves_savings_out",
+      "coinosv3_invoice_and_off_chain_addresses_never_reach_a_stored_row"
+    ],
+    "rule": "Only an on-chain To address is kept."
+  },
+  {
+    "id": "W-coinosv3-duplicate",
+    "file": "crates/wallets/src/file_import/coinosv3.rs",
+    "find": "rows[earlier].data != row.data || ",
+    "replace": "",
+    "expect_failing": [
+      "coinosv3_one_movement_twice_is_one_row_and_two_that_disagree_refuse"
+    ],
+    "rule": "Two rows with one id and different values refuse the file."
+  },
+  {
+    "id": "W-coinosv3-anonymous-duplicate",
+    "file": "crates/wallets/src/file_import/coinosv3.rs",
+    "find": " || row.data[MARK][\"anonymous\"] == json!(true)",
+    "replace": "",
+    "expect_failing": [
+      "coinosv3_one_movement_twice_is_one_row_and_two_that_disagree_refuse"
+    ],
+    "rule": "Two rows without a reference cannot be told apart and refuse the file."
+  },
+  {
+    "id": "W-coinosv3-hold",
+    "file": "crates/wallets/src/file_import/coinosv3.rs",
+    "find": "(row[MARK][\"hold\"].as_str() == Some(SPENT_ELSEWHERE)).then_some(SPENT_ELSEWHERE)",
+    "replace": "None",
+    "expect_failing": [
+      "coinosv3_sample_books_every_spending_type_and_leaves_savings_out"
+    ],
+    "rule": "A coin spent elsewhere is held excluded for review, never a guessed disposal."
+  },
+  {
+    "id": "W-coinosv3-header",
+    "file": "crates/wallets/src/file_import/coinosv3.rs",
+    "find": "    if matches {\n        Ok(())",
+    "replace": "    if true {\n        Ok(())",
+    "expect_failing": [
+      "coinosv3_refuses_another_header_and_another_wallet_kind"
+    ],
+    "rule": "The header must be the app's history export header."
+  },
+  {
+    "id": "W-coinosv3-wallet-kind",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "            exchange::require_kind(&lock, wallet, \"coinos v3\", \"coinosv3\")?;",
+    "replace": "            let _ = wallet;",
+    "expect_failing": [
+      "coinosv3_refuses_another_header_and_another_wallet_kind"
+    ],
+    "rule": "coinos v3 rows import only into a coinosv3 wallet."
+  },
+  {
+    "id": "W-coinosv3-hold-excluded",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "            if review.is_some() || r.hold.is_some() || booked_back {",
+    "replace": "            if review.is_some() || booked_back {",
+    "expect_failing": [
+      "coinosv3_sample_books_every_spending_type_and_leaves_savings_out"
+    ],
+    "rule": "A held coinos v3 row is stored excluded from accounting."
   }
 ]

@@ -1,0 +1,18 @@
+Date (UTC),Account,Type,Rail,Amount (sats),Fee (sats),Net (sats),Net (EUR at the time),Status,Transaction / payment hash,To,Invoice,Note
+2026-01-05 09:00:00,Savings,receive,onchain,200000,0,200000,180.00,complete,7ced38bf942e2687e683214dd8e776382c2d31be57f1654eb1984c2e34236a7e,,,
+2026-01-06 10:00:00,Savings,send,onchain,-100000,300,-100300,-90.27,complete,e268b9b4aec632f82850c83b8e7be0c25e7506564bcee6cc80dd5d39afd59540,,,
+2026-01-06 10:20:00,Spending,board,onchain,99500,0,99500,89.55,complete,e268b9b4aec632f82850c83b8e7be0c25e7506564bcee6cc80dd5d39afd59540,,,
+2026-01-07 12:00:00,Spending,receive,ark,5000,0,5000,4.50,complete,5d33e1134a2f51720b81ee226431ada9300b5fbd1ba44ebb8e05f0b7f254536d:0,,,
+2026-01-07 12:30:00,Spending,receive,ark,3000,0,3000,2.70,complete,,,,
+2026-01-08 08:00:00,Spending,receive,lightning,2100,0,2100,1.89,complete,5cd44c95961b5b5dc0a2cd1b30d5471fdae6f35ab0960948e7f4db01d4f2ef65:1,,,
+2026-01-08 09:00:00,Spending,ln-receive,lightning,2100,0,2100,1.89,complete,,,lnbc21u1p547usspp5uwv0wf9mx72nvuppuavdrg3uv972m5gy3n6ld87xdnqf68er972qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqeyzlfe,
+2026-01-09 10:00:00,Spending,send,ark,-1500,0,-1500,-1.35,complete,576e8bc3a70d854a51c9d0152772be02321c701f541fdd7a875ea440ecbadacd:0,ark1qq4hfssprtcgnjzf8qlw2f78yvjau5kldfugg29k34y7j96q2w4t567uy9ukgfl2h2u79zpatsq6fjnp33xzp7d2v4w5p89v9fc,,
+2026-01-09 11:00:00,Spending,ln-send,lightning,-1000,4,-1004,-0.90,complete,50927c899f9516110c6f070a074c411c8b3bb26d47d31b8aae0f9c2bab3aebf7,,lnbc10u1p5kp5dqpp52zf8ezvlj5tpzrr0qu9qwnzprj9nhvndglf3hz4wp7wzh2e6a0msqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq0qc7m,
+2026-01-10 10:00:00,Spending,refresh,ark,0,12,-12,-0.01,complete,dd54a6b008336169bcf52968d81ee11e7bef9e5bf184ef83eabe003620b97642,,,
+2026-01-11 10:00:00,Spending,offboard,onchain,-20000,250,-20250,-18.23,complete,732991d33620ad1c475e394ec183356a9d4a1b5326aa153ba9b4780140ec6318,bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4,,
+2026-01-11 10:30:00,Savings,receive,onchain,20000,0,20000,18.00,complete,732991d33620ad1c475e394ec183356a9d4a1b5326aa153ba9b4780140ec6318,,,
+2026-01-12 10:00:00,Spending,exit,onchain,-10000,400,-10400,-9.36,complete,4787030abdfc26837cb78bdea0ae554e016c079bcd088c1322de2510484b9b60,,,
+2026-01-12 10:30:00,Savings,receive,onchain,10000,0,10000,9.00,complete,4787030abdfc26837cb78bdea0ae554e016c079bcd088c1322de2510484b9b60,,,
+2026-01-13 10:00:00,Spending,spent-elsewhere,ark,-700,0,-700,-0.63,complete,81ebed6136e7d6990ae66621dfc1a74282efc463c95b5317ef4383087b79e066:2,,,Payment details not synced
+2026-01-14 10:00:00,Spending,ln-send,lightning,-300,0,-300,,pending,b99fecf6b77f73b125f83e25e6829d50c837bb474ff204895e815bbcebb8f454,,lnbc3u1p5kw6fqpp5hx07ea4h0aemzf0c8cj7dq5a2ryr0w68fleqfz27s9dme6ac732qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqhuzvke,
+2026-01-15 10:00:00,Savings,receive,onchain,5000,0,5000,,pending,c78a686d7cf5224908a78db81aad8ee8bc987f4b2bab7eceebae29bfad601c58,,,
