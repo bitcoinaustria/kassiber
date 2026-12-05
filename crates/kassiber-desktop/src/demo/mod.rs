@@ -30,6 +30,7 @@ use rune::{El, Tx, col, row, text};
 use serde_json::Value;
 
 use crate::app::{App, ToastTone};
+use crate::assistant::model::RowId;
 use crate::i18n::t;
 use crate::icons as I;
 use crate::onboarding::model::Identity;
@@ -51,6 +52,10 @@ pub struct Saved {
     root: Option<PathBuf>,
     identity: Option<Identity>,
     route: String,
+    /// The assistant's model choice (`assistant.selection`) and the row it was made on
+    /// (`assistant.selection_row`): the demo starts without one and leaving gives this one back.
+    selection: Option<(String, String)>,
+    selection_row: Option<RowId>,
 }
 
 #[derive(Default)]
@@ -80,6 +85,18 @@ pub fn persisted_identity(app: &App) -> Option<Identity> {
         (Some(_), Some(saved)) => saved.identity.clone(),
         _ => app.onboarding.identity.clone(),
     }
+}
+
+/// The assistant model choice the preferences file keeps, with the row it was made on: the real
+/// book's while the demo is open.
+pub fn persisted_selection(app: &App) -> Option<(String, String, Option<RowId>)> {
+    let (selection, row) = match (&app.demo.active, &app.demo.saved) {
+        (Some(_), Some(saved)) => (&saved.selection, &saved.selection_row),
+        _ => (&app.assistant.selection, &app.assistant.selection_row),
+    };
+    let (p, m) = selection.clone()?;
+    let row = row.clone().filter(|r| r.name == p);
+    Some((p, m, row))
 }
 
 /// The route the preferences file keeps: the real book's while the demo is open.
@@ -255,6 +272,8 @@ fn open(app: &mut App, session: Session) {
             root: app.daemon.launch.data_root.clone(),
             identity: app.onboarding.identity.clone(),
             route: app.route.0.clone(),
+            selection: app.assistant.selection.clone(),
+            selection_row: app.assistant.selection_row.clone(),
         })
     };
     app.demo.switching = true;
@@ -276,6 +295,9 @@ fn open(app: &mut App, session: Session) {
             app.demo.saved = saved;
             app.demo.active = Some(session);
             app.demo.goal = None;
+            // The demo's providers are its own rows: it starts without the real book's model.
+            app.assistant.selection = None;
+            app.assistant.selection_row = None;
             crate::onboarding::enter_app(app, identity());
             // The one notice: the tag in the title bar marks the demo from here on.
             let (tone, key) = if reset {
@@ -383,7 +405,12 @@ pub fn ended(app: &mut App) {
     let Some(session) = app.demo.active.take() else {
         return;
     };
-    app.demo.saved = None;
+    // The real book's model choice comes back with its book.
+    if let Some(saved) = app.demo.saved.take() {
+        app.assistant.selection = saved.selection;
+        app.assistant.selection_row = saved.selection_row;
+        app.assistant.selection_settled = false;
+    }
     app.demo.error = None;
     app.demo.goal = None;
     remove_copy(&session.state_root);
@@ -732,6 +759,14 @@ mod tests {
             Exit::SelectProject,
         ] {
             let mut app = stub_app();
+            let home_model = Some(("codex-cli".to_owned(), "gpt-6.2-sol".to_owned()));
+            let home_row = RowId {
+                name: "codex-cli".into(),
+                kind: "remote".into(),
+                base_url: "codex-cli://default".into(),
+            };
+            app.assistant.selection = home_model.clone();
+            app.assistant.selection_row = Some(home_row.clone());
             let session = copy(&format!("{exit:?}"));
             open(&mut app, session.clone());
             // Opening never blocks: the banner's spinner shows while the copy's daemon warms.
@@ -746,6 +781,20 @@ mod tests {
                 "the real book stays the remembered one"
             );
             assert_eq!(persisted_route(&app), "/transactions");
+            // The demo's providers are its own: it starts without the real book's model, and
+            // a model chosen in the demo is never remembered.
+            assert_eq!(app.assistant.selection, None, "{exit:?}");
+            assert_eq!(app.assistant.selection_row, None, "{exit:?}");
+            app.assistant.selection = Some(("codex".into(), "default".into()));
+            assert_eq!(
+                persisted_selection(&app),
+                Some((
+                    "codex-cli".into(),
+                    "gpt-6.2-sol".into(),
+                    Some(home_row.clone())
+                )),
+                "the real choice is remembered with its row"
+            );
             let demo_pid = app.daemon.pid();
 
             match exit {
@@ -781,6 +830,16 @@ mod tests {
                 "{exit:?}"
             );
             assert!(!session.state_root.exists(), "{exit:?}: the copy is gone");
+            assert_eq!(
+                app.assistant.selection, home_model,
+                "{exit:?}: the real model is back"
+            );
+            // With the row it was made on, so the real book's rows judge it as itself.
+            assert_eq!(
+                app.assistant.selection_row.as_ref(),
+                Some(&home_row),
+                "{exit:?}"
+            );
             assert_ne!(app.daemon.pid(), demo_pid);
             match exit {
                 Exit::Leave => {

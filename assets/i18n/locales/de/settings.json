@@ -606,6 +606,7 @@
       "checkedAgo": "geprüft {{ago}}",
       "stale": "Die letzte Prüfung ist fehlgeschlagen; das frühere Ergebnis wird angezeigt.",
       "offline": "Der Offline-Modus ist an. Nur lokale Anbieter können geprüft werden.",
+      "changed": "Dieser Anbieter hat sich geändert, bevor seine Prüfung beginnen konnte, deshalb wurde nichts kontaktiert. Prüfe ihn erneut.",
       "aiOff": "Schalte den Assistenten ein, um Anbieter zu prüfen.",
       "switchedOff": "Aus. Schalte ihn ein, um ihn zu prüfen."
     },
