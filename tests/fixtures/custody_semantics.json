@@ -143,9 +143,9 @@
       "asset": "BTC",
       "wallet_kind": "descriptor",
       "config_json": "{}",
-      "raw_json": "{\"network\": \"Testnet4\"}"
+      "raw_json": "{\"network\": \"Testnet5\"}"
     },
-    "error": "Unsupported bitcoin network 'testnet4'"
+    "error": "Unsupported bitcoin network 'testnet5'"
   },
   {
     "case": "contextual_lowercase_network_error",
