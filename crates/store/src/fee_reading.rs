@@ -213,6 +213,19 @@ pub fn classify(row: &Row<'_>) -> Reading {
                 ),
             };
         }
+        // The statement a generic import took from the file for a blank
+        // cell (`_kassiber_amount_includes_fee`): the row's reading as the
+        // user stated it, whatever the cell says.
+        if let Some(Value::Bool(stated)) = raw.get("_kassiber_amount_includes_fee") {
+            return if *stated == row.includes_fee {
+                Reading::Current
+            } else {
+                Reading::Unprovable(
+                    Source::Generic,
+                    "its stored flag differs from the file's statement",
+                )
+            };
+        }
         if let Some(value) = raw.get("amount_includes_fee") {
             return match flag_text(value) {
                 Some(flag) if flag == row.includes_fee => Reading::Current,
@@ -817,5 +830,27 @@ mod tests {
             classify(&unrecorded),
             Reading::Unprovable(Source::LedgerLive, _)
         ));
+    }
+
+    #[test]
+    fn classify_reads_a_stated_file_convention_over_the_blank_cell() {
+        let row = |includes_fee: bool, raw: &'static str| Row {
+            direction: "outbound",
+            asset: "BTC",
+            amount: 200_000,
+            fee: 1_000,
+            includes_fee,
+            raw_json: raw,
+            batch_format: Some("csv"),
+        };
+        // The file said "includes the fee"; the blank cell is not the old default.
+        let stated = r#"{"amount_includes_fee":"","_kassiber_amount_includes_fee":true}"#;
+        assert_eq!(classify(&row(true, stated)), Reading::Current);
+        assert!(matches!(
+            classify(&row(false, stated)),
+            Reading::Unprovable(Source::Generic, _)
+        ));
+        let on_top = r#"{"_kassiber_amount_includes_fee":false}"#;
+        assert_eq!(classify(&row(false, on_top)), Reading::Current);
     }
 }

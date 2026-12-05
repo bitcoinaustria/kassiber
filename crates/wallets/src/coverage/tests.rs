@@ -83,6 +83,7 @@ fn import(conn: &Connection, wallet: &str, file: &TempFile) -> kassiber_pyjson::
             companion: None,
             timezone: None,
             changed_rows: None,
+            amount_includes_fee: None,
         },
         None,
     )

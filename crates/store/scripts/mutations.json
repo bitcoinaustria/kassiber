@@ -619,5 +619,15 @@
       "fee_reading::tests::upgrade_repairs_provable_rows_holds_the_rest_and_runs_once"
     ],
     "rule": "Every processed book with a repaired or held row is marked stale once."
+  },
+  {
+    "id": "S-fee-reading-file-statement",
+    "file": "crates/store/src/fee_reading.rs",
+    "find": "            return if *stated == row.includes_fee {",
+    "replace": "            return if false {",
+    "expect_failing": [
+      "fee_reading::tests::classify_reads_a_stated_file_convention_over_the_blank_cell"
+    ],
+    "rule": "A generic row that took the file-wide fee statement is read by that statement, not by its blank cell."
   }
 ]
