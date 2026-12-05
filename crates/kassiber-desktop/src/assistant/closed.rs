@@ -172,15 +172,9 @@ fn bar(app: &App, cx: &mut rune::Cx<App>, tk: &Tk, mode: &'static str, layer: &m
             },
             layer,
         );
-        let mut column = col().grow(1.0).min_w(0.0).on_hover_change(
+        let column = col().grow(1.0).min_w(0.0).on_hover_change(
             |s: &mut App, inside: bool, _tx: &mut Tx| s.assistant.bar_hover = inside,
         );
-        // A question sent from the dock shares the same context as the panel's: show the tray
-        // (and its remove buttons) whenever it shares more than the page, so nothing is shared
-        // that the user cannot see before Send.
-        if let Some(tray) = composer::context_tray(app, tk, false) {
-            column = column.child(tray.mb(tk.r(0.375)));
-        }
         r = r.child(column.child(comp));
         place(r)
     };
@@ -330,12 +324,14 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 mod dock_tray_tests {
     use super::*;
 
-    /// The dock's composer shows the tray as soon as the next question shares more than the page.
+    /// The folded dock shows context cards as soon as the next question shares more than the page.
     #[test]
     fn the_dock_shows_the_tray_when_it_shares_an_item() {
         let mut app = crate::app::tests::quiet_app();
         app.route = crate::app::Route("/reports".into());
-        let shows = |app: &crate::app::App| composer::context_tray(app, &app.tk(), false).is_some();
+        let shows = |app: &crate::app::App| {
+            !composer::context_cards(app, &app.tk(), "panel", true).is_empty()
+        };
         assert!(!shows(&app));
         let book = ("w".to_owned(), "p".to_owned());
         app.assistant.focus =

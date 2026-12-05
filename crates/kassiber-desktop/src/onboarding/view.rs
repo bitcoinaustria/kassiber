@@ -646,8 +646,10 @@ fn essentials(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     )
                     .font(tk.txs(400.0).lh(tk.r(1.25)))
                     .color(ink(tk).ink)
-                    // A row keeps a child at its one-line width unless it may shrink.
                     .wrap()
+                    // A row doesn't narrow wrapped text by itself: without this the notice
+                    // stayed one line and ran out of its box.
+                    .grow(1.0)
                     .shrink(),
                 ),
         );
@@ -1765,11 +1767,13 @@ fn review_step(app: &App, tk: &Tk) -> El {
             if let Some(n) = &r.network {
                 d = d.child(f::network_status(tk, n.reach, &n.label));
             }
+            // The value can name an endpoint, one unbreakable token inside the sentence: it
+            // breaks anywhere rather than run past the card.
             d = d.child(
                 text(r.value.clone())
                     .font(tk.tsm(400.0))
                     .color(i.ink2)
-                    .wrap(),
+                    .wrap_anywhere(),
             );
             if !r.details.is_empty() {
                 let mut list = col().w_full().gap(tk.r(0.125));
@@ -1780,13 +1784,13 @@ fn review_step(app: &App, tk: &Tk) -> El {
                     let vt = text(v.clone())
                         .font(tk.t2xs(400.0).mono().lh(tk.r(1.25)))
                         .color(i.ink2)
-                        .wrap();
+                        .wrap_anywhere();
                     list = list.child(if w >= SM {
                         row()
                             .w_full()
                             .gap(tk.r(0.75))
                             .child(col().w(tk.r(10.0)).child(lt))
-                            .child(col().grow(1.0).min_w(0.0).child(vt))
+                            .child(col().grow(1.0).shrink().child(vt))
                     } else {
                         col().w_full().child(lt).child(vt)
                     });
@@ -1901,11 +1905,13 @@ fn import_panel(app: &App, tk: &Tk, panel_h: f32) -> El {
     if count > 0 {
         chips = chips.child(pill(tc("onboarding:import.bookCount", count, &[])));
     }
+    // The folder being opened shows whole (it's what the passphrase unlocks), wrapping inside
+    // a path segment too: a path with no spaces would otherwise run out of the card.
     let mono = |s: &str| {
         text(s.to_owned())
             .font(tk.txs(400.0).mono().lh(tk.r(1.0)))
             .color(i.ink3)
-            .wrap()
+            .wrap_anywhere()
     };
     let surface = col()
         .w_full()
@@ -2151,12 +2157,14 @@ fn profile_list(app: &App, tk: &Tk) -> El {
                 .gaps(tk.r(0.25), tk.r(0.5))
                 .px(tk.r(0.25))
                 .center_y()
+                // A book name: cut in the middle inside the card, whole on hover.
                 .child(
-                    text(w["name"].as_str().unwrap_or_default().to_owned())
+                    revealed(w["name"].as_str().unwrap_or_default(), Cut::Middle)
                         .font(tk.tsm(600.0))
                         .color(i.ink)
                         .role("heading")
-                        .level(4),
+                        .level(4)
+                        .shrink(),
                 )
                 .child(
                     text(meta)
@@ -2170,11 +2178,13 @@ fn profile_list(app: &App, tk: &Tk) -> El {
             let busy = ui.opening_profile.is_some();
             let active = p["active"] == true;
             let name = p["name"].as_str().unwrap_or_default().to_owned();
-            let mut head = row().gap(tk.r(0.5)).center_y().child(
-                text(name.clone())
+            // Profiles told apart by their ends ("Steuer 2024", "Steuer 2025"): cut in the
+            // middle, whole on hover.
+            let mut head = row().min_w(0.0).gap(tk.r(0.5)).center_y().child(
+                revealed(name.clone(), Cut::Middle)
                     .font(tk.tsm(500.0))
                     .color(i.ink)
-                    .truncate(),
+                    .shrink(),
             );
             if active {
                 head = head.child(

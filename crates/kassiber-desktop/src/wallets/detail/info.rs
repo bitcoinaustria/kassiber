@@ -13,6 +13,7 @@ use crate::icons as I;
 use crate::theme::Tk;
 use crate::txdetail::widgets::{Size, Variant, button, button_surface};
 use crate::ui::ic;
+use crate::ui::oneline::{Cut, line, revealed};
 use crate::wallets::conn::Conn;
 
 /// shadcn `Card` (default variant): `py-(--kb-card-padding) gap-4`; its header `border-b px-4`
@@ -54,10 +55,13 @@ fn sync_mode_label(v: &str) -> Option<String> {
     Some(t(&format!("connections:detail.syncMode.{k}")))
 }
 
-/// `formatBackendDetail`: `name · kind (source)`.
-fn backend_detail(b: Option<&Value>) -> String {
+/// `formatBackendDetail`: `name · kind (source)`, a name; "Not configured" is prose.
+fn backend_detail(b: Option<&Value>) -> (String, ui::Val) {
     let Some(name) = b.and_then(|b| s(b, "name")) else {
-        return t("connections:detail.backendDetail.notConfigured");
+        return (
+            t("connections:detail.backendDetail.notConfigured"),
+            ui::Val::Prose,
+        );
     };
     let kind = b
         .and_then(|b| s(b, "kind"))
@@ -68,7 +72,7 @@ fn backend_detail(b: Option<&Value>) -> String {
         .filter(|x| *x != "none")
         .map(|x| format!(" ({x})"))
         .unwrap_or_default();
-    format!("{name}{kind}{source}")
+    (format!("{name}{kind}{source}"), ui::Val::Name)
 }
 
 pub fn panel(app: &App, tk: &Tk, c: &Conn, width: f32) -> Vec<El> {
@@ -101,14 +105,15 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
                 mode.clone()
             }
         }),
-        false,
+        ui::Val::Prose,
         None,
     ));
+    let (backend, backend_kind) = backend_detail(wd.and_then(|w| w.get("backend")));
     rows.push(ui::detail_row(
         tk,
         &t("connections:detail.connectionDetails.backend"),
-        &backend_detail(wd.and_then(|w| w.get("backend"))),
-        false,
+        &backend,
+        backend_kind,
         None,
     ));
     let account = wd.and_then(|w| w.get("account"));
@@ -125,7 +130,7 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
             tk,
             &t("connections:detail.connectionDetails.account"),
             &acct,
-            false,
+            ui::Val::Name,
             None,
         ));
     }
@@ -142,7 +147,7 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
             tk,
             &t("connections:detail.connectionDetails.network"),
             &chain_network,
-            false,
+            ui::Val::Prose,
             None,
         ));
     }
@@ -156,7 +161,7 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
                 .map(|v| script_type_label(v))
                 .collect::<Vec<_>>()
                 .join(" · "),
-            false,
+            ui::Val::Prose,
             None,
         ));
     }
@@ -203,7 +208,7 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
                         .color(tk.muted_fg),
                 )
                 .child(
-                    row().grow(1.0).min_w(0.0).justify_end().child(
+                    row().grow(1.0).shrink().justify_end().child(
                         text(status)
                             .font(tk.tsm(400.0))
                             .color(tk.muted_fg)
@@ -218,7 +223,7 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
             tk,
             &t("connections:detail.metric.gapLimit"),
             &count(g),
-            false,
+            ui::Val::Number,
             None,
         ));
     }
@@ -227,7 +232,7 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
             tk,
             &t("connections:detail.edit.birthday"),
             &b.chars().take(10).collect::<String>(),
-            false,
+            ui::Val::Number,
             None,
         ));
     }
@@ -235,7 +240,7 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
         tk,
         &t("connections:detail.connectionDetails.created"),
         &crate::format::short_date(wd.and_then(|w| s(w, "created_at"))),
-        false,
+        ui::Val::Number,
         None,
     ));
     let copied = app.wallets.detail.is_copied("wd-copy-id", app.clock);
@@ -243,7 +248,7 @@ fn details(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
         tk,
         &t("connections:detail.connectionDetails.kassiberId"),
         &c.id,
-        true,
+        ui::Val::Id,
         Some(ui::copy_button(
             tk,
             "wd-copy-id",
@@ -327,10 +332,13 @@ fn imports(app: &App, tk: &Tk) -> Option<El> {
         let date = s(b, "imported_at")
             .map(super::coins::date_label)
             .unwrap_or_default();
-        let mut title = row()
-            .gap(tk.r(0.5))
-            .center_y()
-            .child(text(name).font(tk.tsm(500.0)).color(tk.fg).truncate());
+        // File names that differ only in their suffix stay told apart beside their rollback
+        // buttons: the cut keeps both ends, and the whole name shows on hover.
+        let mut title = row().min_w(0.0).gap(tk.r(0.5)).center_y().child(
+            crate::ui::oneline::revealed(name, crate::ui::oneline::Cut::Middle)
+                .font(tk.tsm(500.0))
+                .color(tk.fg),
+        );
         if b.get("column_map").is_some_and(|m| m.is_object()) {
             title = title.child(ui::badge_outline(
                 tk,
@@ -357,7 +365,7 @@ fn imports(app: &App, tk: &Tk) -> Option<El> {
             .center_y()
             .justify_between()
             .child(
-                col().min_w(0.0).child(title).child(
+                col().shrink().child(title).child(
                     text(tc(
                         "connections:detail.imports.summary",
                         present as usize,
@@ -419,23 +427,30 @@ fn samourai(app: &App, tk: &Tk, c: &Conn, m: &Value) -> El {
         title = title.child(ui::badge_outline(tk, "BIP47"));
     }
     let mut rows: Vec<El> = vec![];
-    let source = match s(m, "source") {
-        Some("source_set") => t("connections:detail.samourai.sourceLabel.sourceSet"),
-        Some(x) => x.to_owned(),
-        None => t("connections:detail.samourai.sourceLabel.imported"),
+    // The translated labels are prose; a source the daemon names is a name.
+    let (source, source_kind) = match s(m, "source") {
+        Some("source_set") => (
+            t("connections:detail.samourai.sourceLabel.sourceSet"),
+            ui::Val::Prose,
+        ),
+        Some(x) => (x.to_owned(), ui::Val::Name),
+        None => (
+            t("connections:detail.samourai.sourceLabel.imported"),
+            ui::Val::Prose,
+        ),
     };
     rows.push(ui::detail_row(
         tk,
         &t("connections:detail.samourai.source"),
         &source,
-        false,
+        source_kind,
         None,
     ));
     rows.push(ui::detail_row(
         tk,
         &t("connections:detail.samourai.group"),
         s(m, "group_label").unwrap_or(&c.label),
-        false,
+        ui::Val::Name,
         None,
     ));
     if !parent {
@@ -443,21 +458,21 @@ fn samourai(app: &App, tk: &Tk, c: &Conn, m: &Value) -> El {
             tk,
             &t("connections:detail.samourai.section"),
             &section_label(s(m, "section")),
-            false,
+            ui::Val::Prose,
             None,
         ));
         rows.push(ui::detail_row(
             tk,
             &t("connections:detail.samourai.script"),
             s(m, "script_type").unwrap_or("—"),
-            false,
+            ui::Val::Prose,
             None,
         ));
         rows.push(ui::detail_row(
             tk,
             &t("connections:detail.samourai.root"),
             s(m, "root_path").unwrap_or("—"),
-            true,
+            ui::Val::Id,
             None,
         ));
         rows.push(ui::detail_row(
@@ -467,7 +482,7 @@ fn samourai(app: &App, tk: &Tk, c: &Conn, m: &Value) -> El {
                 .or(c.gap)
                 .map(count)
                 .unwrap_or_else(|| "—".into()),
-            false,
+            ui::Val::Number,
             None,
         ));
     } else {
@@ -485,7 +500,7 @@ fn samourai(app: &App, tk: &Tk, c: &Conn, m: &Value) -> El {
             tk,
             &t("connections:detail.samourai.sections"),
             &secs,
-            false,
+            ui::Val::Prose,
             None,
         ));
     }
@@ -506,7 +521,7 @@ fn samourai(app: &App, tk: &Tk, c: &Conn, m: &Value) -> El {
                     ),
                 ],
             ),
-            false,
+            ui::Val::Number,
             None,
         ));
     }
@@ -526,7 +541,7 @@ fn samourai(app: &App, tk: &Tk, c: &Conn, m: &Value) -> El {
                     ),
                 ],
             ),
-            false,
+            ui::Val::Number,
             None,
         ));
     }
@@ -535,7 +550,7 @@ fn samourai(app: &App, tk: &Tk, c: &Conn, m: &Value) -> El {
             tk,
             &t("connections:detail.samourai.targetMixes"),
             &count(v),
-            false,
+            ui::Val::Number,
             None,
         ));
     }
@@ -547,7 +562,7 @@ fn samourai(app: &App, tk: &Tk, c: &Conn, m: &Value) -> El {
                 "connections:detail.samourai.poolValue",
                 &[("value", &count(v))],
             ),
-            false,
+            ui::Val::Number,
             None,
         ));
     }
@@ -559,7 +574,7 @@ fn samourai(app: &App, tk: &Tk, c: &Conn, m: &Value) -> El {
             &inv.and_then(super::hero::active_count)
                 .map(count)
                 .unwrap_or_else(|| "—".into()),
-            false,
+            ui::Val::Number,
             None,
         ));
     }
@@ -654,12 +669,19 @@ fn samourai(app: &App, tk: &Tk, c: &Conn, m: &Value) -> El {
 }
 
 fn provenance(tk: &Tk, routes: &[Value]) -> El {
+    // A header is a label (cut at the end); a route's backend, store id and payment method id
+    // are names (cut in the middle, whole on hover), so two routes whose store ids differ only
+    // at the end stay told apart.
     let cell = |s: &str, head: bool| {
-        row().grow(1.0).min_w(0.0).px(tk.r(0.5)).child(
-            text(s.to_owned())
+        let value = if head {
+            line(s, Cut::End)
+        } else {
+            revealed(s, Cut::Middle)
+        };
+        row().grow(1.0).shrink().px(tk.r(0.5)).child(
+            value
                 .font(tk.tsm(if head { 500.0 } else { 400.0 }))
-                .color(tk.fg)
-                .truncate(),
+                .color(tk.fg),
         )
     };
     let mut table = col().w_full();

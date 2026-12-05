@@ -1362,7 +1362,7 @@ pub const SCENES: &[crate::app::Scene] = &[
             backend::open_edit(a, &b);
             dialogs::confirm(
                 a,
-                crate::i18n::tr("settings:deleteBackend.confirm", &[("name", &b.name)]),
+                controls::Ask::tr("settings:deleteBackend.confirm", &[("name", &b.name)]),
                 dialogs::Confirmed::DeleteBackend(b.id.clone()),
             );
         }
@@ -1548,10 +1548,77 @@ pub const SCENES: &[crate::app::Scene] = &[
         }
         prime(a);
     }),
+    // Set up on a not-yet-set-up off-device built-in: the confirmation before its first check.
+    ("settings-ai-setup-confirm", |a| {
+        open_scene(a, AI);
+        a.settings.open.insert("set-ai-notsetup".into(), true);
+        ai::check_many(a, vec!["codex".into()]);
+    }),
     ("settings-ai-expanded", |a| {
         open_scene(a, AI);
         a.settings.open.insert("set-ai-card-ollama".into(), true);
         a.settings.open.insert("set-ai-notsetup".into(), true);
+    }),
+    // SYNTHETIC: a book with no provider rows left still offers the removed subscription apps,
+    // without a remove button.
+    ("settings-ai-no-rows", |a| {
+        open_scene(a, AI);
+        a.reads.insert(
+            "ai.providers.list".into(),
+            crate::app::Reply {
+                kind: "ai.providers.list".into(),
+                data: serde_json::json!({"providers": []}),
+                error: None,
+                error_detail: serde_json::Value::Null,
+                elapsed: std::time::Duration::ZERO,
+            },
+        );
+        a.settings.open.insert("set-ai-notsetup".into(), true);
+    }),
+    // SYNTHETIC: **Check**'s question for a provider with a long unbroken name: the title wraps.
+    ("settings-ai-check-long-name", |a| {
+        open_scene(a, AI);
+        let name = "SelfHostedInferenceGatewayInternalExampleCompanyClusterEuCentral1Node7";
+        // Worded as a press would word it: in the language the app is drawn in.
+        crate::i18n::set_lang(a.prefs.lang);
+        dialogs::confirm(
+            a,
+            controls::Ask::tc("settings:ai.checkConfirm", 1, &[("names", name)]),
+            dialogs::Confirmed::CheckProviders(vec![]),
+        );
+    }),
+    // SYNTHETIC: **Check**'s question for a provider whose name asks a question of its own:
+    // the name stays whole in the title.
+    ("settings-ai-check-question-name", |a| {
+        open_scene(a, AI);
+        crate::i18n::set_lang(a.prefs.lang);
+        dialogs::confirm(
+            a,
+            controls::Ask::tc(
+                "settings:ai.checkConfirm",
+                1,
+                &[("names", "Which model? Local")],
+            ),
+            dialogs::Confirmed::CheckProviders(vec![]),
+        );
+    }),
+    // SYNTHETIC: **Check all**'s one question for many off-device providers: in a short window
+    // the names scroll above the buttons, which stay in reach.
+    ("settings-ai-check-all-long", |a| {
+        open_scene(a, AI);
+        let names = (1..=40)
+            .map(|i| format!("Self-hosted inference gateway {i}"))
+            .collect::<Vec<_>>();
+        crate::i18n::set_lang(a.prefs.lang);
+        dialogs::confirm(
+            a,
+            controls::Ask::tc(
+                "settings:ai.checkConfirm",
+                names.len(),
+                &[("names", &names.join(", "))],
+            ),
+            dialogs::Confirmed::CheckProviders(vec![]),
+        );
     }),
     // External agents' host setup: a terminal command and a pasted config. They show while the
     // book's agent preference has agents on (`KASSIBER_AGENT_ACCESS_FILE`).

@@ -91,14 +91,74 @@ fn import(a: &mut App) {
 /// SYNTHETIC: an encrypted folder waiting for its passphrase (no daemon restart; the paths are
 /// placeholders).
 fn import_encrypted(a: &mut App) {
+    encrypted_at(a, "/Users/me/Kassiber");
+}
+
+/// The welcome screen with the encrypted folder at `root` picked, its passphrase focused.
+fn encrypted_at(a: &mut App, root: &str) {
     welcome(a);
     a.onboarding.import_selection = Some(projects::Selection {
-        state_root: "/Users/me/Kassiber".into(),
-        data_root: "/Users/me/Kassiber/data".into(),
-        database: "/Users/me/Kassiber/data/kassiber.sqlite3".into(),
+        state_root: root.into(),
+        data_root: format!("{root}/data"),
+        database: format!("{root}/data/kassiber.sqlite3"),
         encrypted: true,
     });
     a.onboarding.import_pass.focused = true;
+}
+
+/// Worst-case values for the overflow scenes: a long book name, a custom backend with a long
+/// name and host, then the step `step` shows them.
+fn long_values(a: &mut App, step: usize) {
+    setup_at(a, step);
+    let f = &mut a.onboarding.form;
+    f.workspace = TextEdit::new("Familie Musterhuber Holding — Bitcoin-Buchhaltung 2017 bis 2026");
+    f.backend_mode = Some(BackendMode::Custom);
+    f.backend_kind = BackendKind::Electrum;
+    f.backend_name =
+        TextEdit::new("Home node behind the garage router — Fulcrum on the Raspberry Pi 5");
+    // One full 63-character DNS label with no hyphen: nothing to break at but the dots.
+    f.backend_host = TextEdit::new(
+        "averylongselfhostedhostnamewithnohyphensthatfillsawholednslabel.home.example.internal",
+    );
+    f.backend_url =
+        TextEdit::new("https://mempool.a-very-long-self-hosted-hostname.home.example.internal/api");
+    f.passphrase = TextEdit::new("correct horse battery staple");
+    f.confirm = TextEdit::new("correct horse battery staple");
+    f.recovery_ack = true;
+}
+
+/// SYNTHETIC: an encrypted folder at a deep path waiting for its passphrase.
+fn import_long(a: &mut App) {
+    encrypted_at(
+        a,
+        "/Users/me/Library/Mobile Documents/com~apple~CloudDocs/Steuer/Kassiber Archiv 2017–2026/Familie Musterhuber",
+    );
+}
+
+/// SYNTHETIC: [`import_long`] unlocked: a book with a long unbroken name and two profiles
+/// whose names differ only at the end (nothing is opened; the books are placeholders).
+fn import_long_unlocked(a: &mut App) {
+    import_long(a);
+    a.onboarding.import_pass.focused = false;
+    let profile = |id: &str, year: &str, active: bool| {
+        json!({
+            "id": id,
+            "name": format!("Familie Musterhuber Holding — Steuererklärung Einkommen {year}"),
+            "active": active,
+            "taxPolicy": "Austrian moving average (Gleitender Durchschnittspreis)",
+            "accounts": 4,
+            "wallets": 12,
+        })
+    };
+    a.onboarding.import_snapshot = Some(json!({"workspaces": [{
+        "name": "FamilieMusterhuberHoldingBitcoinBuchhaltungArchiv2017bis2026WienInnereStadtNotariat",
+        "currency": "eur",
+        "jurisdiction": "at",
+        "profiles": [
+            profile("scene-profile-2024", "2024", true),
+            profile("scene-profile-2025", "2025", false),
+        ],
+    }]}));
 }
 
 pub static SCENES: &[crate::app::Scene] = &[
@@ -280,6 +340,20 @@ pub static SCENES: &[crate::app::Scene] = &[
     ("onboarding-finish-error", |a| {
         review(a);
         a.onboarding.finish_error = Some(crate::i18n::t("onboarding:shell.finishError"));
+    }),
+    // Worst-case names, hosts and paths: each cuts or wraps inside its box.
+    ("onboarding-essentials-long", |a| long_values(a, 0)),
+    ("onboarding-sync-long", |a| long_values(a, 1)),
+    ("onboarding-review-long", |a| long_values(a, 4)),
+    ("onboarding-review-long-de", |a| {
+        de(a);
+        long_values(a, 4);
+    }),
+    ("onboarding-import-long", import_long),
+    ("onboarding-import-long-unlocked", import_long_unlocked),
+    ("onboarding-import-long-unlocked-de", |a| {
+        de(a);
+        import_long_unlocked(a);
     }),
     ("onboarding-import", import),
     ("onboarding-import-light", |a| {
