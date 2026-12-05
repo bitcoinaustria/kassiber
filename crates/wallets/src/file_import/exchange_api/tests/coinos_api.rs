@@ -521,6 +521,7 @@ fn unknown_types_and_inexact_amounts_refuse_the_sync() {
         (with(2, "created", J::Null), "no creation time"),
         (with(4, "hash", json!("not-a-txid")), "no transaction id"),
         (with(3, "ref", json!("abc:1")), "no transaction id"),
+        (with(3, "ref", json!(TX_IN)), "no transaction id"),
         (
             with(5, "ref", json!(format!("{LIQUID_IN}:x"))),
             "no transaction id",
@@ -637,6 +638,10 @@ fn the_regtest_history_imports_to_the_accounts_balance() {
         json!("defb8d626c84c457a86df12fa2622e84f249e56375f7d9dacb4bdda59486970e")
     );
     assert_eq!(deposit["vout"], json!(0));
+    assert_eq!(
+        deposit["_kassiber_address"],
+        json!("bcrt1qe2ykhr83djn673q4jqt78lqpvcs4y7jr3cea54")
+    );
     let liquid = raw("d8ea3b7b-e808-47fe-b822-553ddaea546b");
     assert_eq!(
         liquid["liquid_txid"],
