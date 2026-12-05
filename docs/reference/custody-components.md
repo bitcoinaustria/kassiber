@@ -276,10 +276,14 @@ at carrying value, books the shortfall as above (nothing when there is
 none), and refuses rows that do not fit, each with a hint:
 `channel_close_direction` (not an outbound and an inbound row),
 `channel_close_asset` (two assets), `channel_close_rail` (the outbound is not
-on a Lightning wallet or the receipt not on an on-chain Bitcoin wallet),
-`channel_close_chronology` (the receipt predates the close) and
-`channel_close_conservation` (the receipt exceeds the debit, or a stated
-close fee is not the difference).
+on a Lightning wallet, or the receipt has no affirmative on-chain evidence:
+a Bitcoin rail, a txid identity and no exchange or platform wallet),
+`channel_close_chronology` (the receipt predates the close, or either row
+has no date: the epoch placeholder an export without a time leaves),
+`channel_close_shared_leg` (either row already belongs to another pair or
+custody review) and `channel_close_conservation` (no receipt, a receipt
+beyond the close's principal, or a stated close fee that is not the
+difference, compared at full precision).
 
 The same choice is a review operation: `pair` with `residual`
 `network_fee`, or `classify_pair_residual` (`pair_id`,

@@ -50,8 +50,8 @@ fn book() -> (tempfile::TempDir, Book) {
                VALUES('fund','w','p','breez','fp-fund','breez:receive','BTC','inbound',63968000,0,0,'2025-01-10T00:00:00Z','deposit','EUR','50000','31.984','{}','2025-01-01T00:00:00Z');
              INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,external_id,asset,direction,amount,fee,amount_includes_fee,occurred_at,kind,fiat_currency,fiat_rate,fiat_value_exact,raw_json,created_at)
                VALUES('close','w','p','breez','fp-close','breez:close','BTC','outbound',63967000,0,0,'2025-03-01T00:00:00Z','withdrawal','EUR','60000','38.3802','{}','2025-01-01T00:00:00Z');
-             INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,external_id,asset,direction,amount,fee,amount_includes_fee,occurred_at,kind,fiat_currency,fiat_rate,fiat_value_exact,raw_json,created_at)
-               VALUES('sweep','w','p','sparrow','fp-sweep','e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5','BTC','inbound',63608000,0,0,'2025-03-10T00:00:00Z','deposit','EUR','61000','38.80088','{}','2025-01-01T00:00:00Z');"#,
+             INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,external_id_kind,external_id,asset,direction,amount,fee,amount_includes_fee,occurred_at,kind,fiat_currency,fiat_rate,fiat_value_exact,raw_json,created_at)
+               VALUES('sweep','w','p','sparrow','fp-sweep','txid','e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5','BTC','inbound',63608000,0,0,'2025-03-10T00:00:00Z','deposit','EUR','61000','38.80088','{}','2025-01-01T00:00:00Z');"#,
         )
         .unwrap();
     (dir, book)
@@ -330,6 +330,16 @@ fn a_channel_close_intent_pairs_and_books_its_fee_in_one_plan() {
     for (key, fee) in [("intent", None), ("intent-stated", Some(FEES))] {
         let (_dir, book) = book();
         let conn = book.connection();
+        let artifact = run(
+            conn,
+            "review.plan",
+            dict([
+                ("operations", Value::List(vec![channel_close(fee)])),
+                ("expected_input_version", input_version(conn)),
+            ]),
+        )
+        .unwrap_or_else(|_| panic!("plan refused"));
+        assert_eq!(attested_preview(&artifact), vec![(0, FEES)]);
         plan_and_apply(conn, Value::List(vec![channel_close(fee)]), key)
             .unwrap_or_else(|_| panic!("channel close refused"));
         assert!(held(conn).is_empty(), "{:?}", held(conn));
@@ -340,9 +350,44 @@ fn a_channel_close_intent_pairs_and_books_its_fee_in_one_plan() {
     }
 }
 
+/// A close whose receipt is the whole principal books no fee, and its
+/// preview names none.
+#[test]
+fn an_exact_channel_close_books_no_fee() {
+    let (_dir, book) = book();
+    let conn = book.connection();
+    conn.execute_batch("UPDATE transactions SET amount=63608000 WHERE id='close'")
+        .unwrap();
+    let artifact = run(
+        conn,
+        "review.plan",
+        dict([
+            ("operations", Value::List(vec![channel_close(None)])),
+            ("expected_input_version", input_version(conn)),
+        ]),
+    )
+    .unwrap_or_else(|_| panic!("plan refused"));
+    let Some(Value::List(fees)) =
+        get(&get(&artifact, "after").cloned().unwrap(), "attested_fees").cloned()
+    else {
+        panic!("the close is listed")
+    };
+    assert_eq!(get(&fees[0], "network_fee_msat"), Some(&Value::Null));
+    plan_and_apply(conn, Value::List(vec![channel_close(None)]), "exact")
+        .unwrap_or_else(|_| panic!("exact close refused"));
+    assert!(held(conn).is_empty(), "{:?}", held(conn));
+    assert!(attested(conn).is_empty());
+}
+
 #[test]
 fn a_channel_close_intent_refuses_rows_that_do_not_fit() {
-    let cases: [(&str, &str, Value); 6] = [
+    let mut huge = channel_close(None);
+    kassiber_envelope::set(
+        &mut huge,
+        "close_fee_msat",
+        Value::Int("1".repeat(60).parse().unwrap()),
+    );
+    let cases: [(&str, &str, Value); 12] = [
         // A stated fee that is not the difference.
         (
             "",
@@ -377,12 +422,65 @@ fn a_channel_close_intent_refuses_rows_that_do_not_fit() {
             "channel_close_conservation",
             channel_close(None),
         ),
+        // A stated fee beyond any machine integer is refused, not a panic.
+        ("", "channel_close_conservation", huge),
+        // An exchange credit is the platform's ledger, not an owned sweep,
+        // even with a txid.
+        (
+            r#"UPDATE wallets SET kind='kraken' WHERE id='sparrow'"#,
+            "channel_close_rail",
+            channel_close(None),
+        ),
+        // A credit without a txid has no on-chain evidence.
+        (
+            "UPDATE transactions SET external_id='sparrow:credit', external_id_kind=NULL WHERE id='sweep'",
+            "channel_close_rail",
+            channel_close(None),
+        ),
+        // An undated close (the epoch placeholder) orders nothing.
+        (
+            "UPDATE transactions SET occurred_at='1970-01-01T00:00:00Z' WHERE id='close'",
+            "channel_close_chronology",
+            channel_close(None),
+        ),
+        // A receipt between the principal and the debit with its observed fee.
+        (
+            "UPDATE transactions SET amount=63000000, fee=967000 WHERE id='close'; UPDATE transactions SET amount=63500000 WHERE id='sweep'",
+            "channel_close_conservation",
+            channel_close(None),
+        ),
+        // A leg another pair already uses (an exact close books no fee and
+        // would otherwise re-slice it).
+        (
+            "UPDATE transactions SET amount=63608000 WHERE id='close'",
+            "channel_close_shared_leg",
+            channel_close(None),
+        ),
     ];
     for (setup, code, operation) in cases {
         let (_dir, book) = book();
         let conn = book.connection();
         if !setup.is_empty() {
             conn.execute_batch(setup).unwrap();
+        }
+        if code == "channel_close_shared_leg" {
+            // An earlier review takes the closing row with another receipt.
+            conn.execute_batch(
+                "INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,external_id,asset,direction,amount,fee,amount_includes_fee,occurred_at,kind,fiat_currency,fiat_rate,fiat_value_exact,raw_json,created_at)
+                 VALUES('other','w','p','sparrow','fp-other','a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7','BTC','inbound',1000000,0,0,'2025-03-02T00:00:00Z','deposit','EUR','60000','0.6','{}','2025-01-01T00:00:00Z');",
+            )
+            .unwrap();
+            kassiber_transfers::execute(
+                conn,
+                &scope(),
+                "transfers.pair",
+                &dict([
+                    ("tx_out", s("close")),
+                    ("tx_in", s("other")),
+                    ("policy", s("carrying-value")),
+                ]),
+            )
+            .unwrap();
         }
         let error = refusal(plan_and_apply(conn, Value::List(vec![operation]), code));
         assert_eq!(error.code, code, "{error:?}");

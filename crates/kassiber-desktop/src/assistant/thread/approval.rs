@@ -1641,6 +1641,22 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn an_operation_finds_the_fee_its_plan_attests() {
+        let a = json!({"after": {"attested_fees": [
+            {"operation": 0, "asset": "BTC", "network_fee_msat": 359_000},
+            {"operation": 2, "asset": "BTC", "network_fee_msat": null}
+        ]}});
+        assert_eq!(
+            attested_fee(&a, 0).unwrap()["network_fee_msat"],
+            json!(359_000)
+        );
+        assert!(attested_fee(&a, 1).is_none());
+        // A close with no shortfall is listed without an amount: no fee is shown.
+        assert!(attested_fee(&a, 2).unwrap()["network_fee_msat"].is_null());
+        assert_eq!(custody_msat(&json!(359_000), "BTC"), "0.00000359 BTC");
+    }
+
+    #[test]
     fn custody_amounts_are_exact() {
         assert_eq!(
             custody_msat(&json!(123_456_789_000_i64), "BTC"),

@@ -90,8 +90,8 @@
   {
     "id": "channel-close-rail",
     "file": "crates/transfers/src/channel_close.rs",
-    "find": "    if out_rail != \"lightning\" || in_rail != \"bitcoin\" {",
-    "replace": "    if false {",
+    "find": "    if out_rail != \"lightning\" || !on_chain {",
+    "replace": "    if out_rail != \"lightning\" {",
     "expect_failing": ["a_channel_close_intent_refuses_rows_that_do_not_fit"],
     "rule": "A channel close moves value from a Lightning wallet to an on-chain Bitcoin wallet."
   },
@@ -106,7 +106,7 @@
   {
     "id": "channel-close-receipt-exceeds",
     "file": "crates/transfers/src/channel_close.rs",
-    "find": "    if received <= 0 || difference < 0 || received > spec::principal(&out) {",
+    "find": "    if received > principal {",
     "replace": "    if false {",
     "expect_failing": ["a_channel_close_intent_refuses_rows_that_do_not_fit"],
     "rule": "A channel close never pays out more than it debits."
@@ -114,15 +114,49 @@
   {
     "id": "channel-close-stated-fee",
     "file": "crates/transfers/src/channel_close.rs",
-    "find": "        if spec::n(stated) != difference {",
+    "find": "        if stated != &Value::Int(difference.clone()) {",
     "replace": "        if false {",
     "expect_failing": ["a_channel_close_intent_refuses_rows_that_do_not_fit"],
-    "rule": "A stated close fee must be exactly the difference between the debit and the receipt.",
+    "rule": "A stated close fee must be exactly the difference between the debit and the receipt."
+  },
+  {
     "id": "review-effects-attested-fees",
     "file": "crates/journals/src/review_effects.rs",
     "find": "    if !attested.is_empty() {",
     "replace": "    if false {",
     "expect_failing": ["a_pair_review_books_the_close_shortfall_as_an_attested_network_fee"],
     "rule": "A review preview names each exact network fee the owner attests before consent."
+  },
+  {
+    "id": "channel-close-platform-credit",
+    "file": "crates/transfers/src/channel_close.rs",
+    "find": "        && !review::is_platform_row(&codec::to_json(&inbound));",
+    "replace": "        && true;",
+    "expect_failing": ["a_channel_close_intent_refuses_rows_that_do_not_fit"],
+    "rule": "An exchange or platform credit is never a channel close's on-chain sweep."
+  },
+  {
+    "id": "channel-close-txid-evidence",
+    "file": "crates/transfers/src/channel_close.rs",
+    "find": "        && review::matching_scope(&codec::to_json(&inbound)).is_some()",
+    "replace": "        && true",
+    "expect_failing": ["a_channel_close_intent_refuses_rows_that_do_not_fit"],
+    "rule": "A sweep needs a txid identity: a credit whose chain is merely unstated proves nothing."
+  },
+  {
+    "id": "channel-close-undated",
+    "file": "crates/transfers/src/channel_close.rs",
+    "find": "        if kassiber_pytext::strip(&at).starts_with(\"1970-01-01T00:00:00\") {",
+    "replace": "        if false {",
+    "expect_failing": ["a_channel_close_intent_refuses_rows_that_do_not_fit"],
+    "rule": "An undated close (the epoch placeholder) cannot order its sweep."
+  },
+  {
+    "id": "channel-close-shared-leg",
+    "file": "crates/transfers/src/channel_close.rs",
+    "find": "    if let Some(other) = taken.first() {",
+    "replace": "    if let Some(other) = None::<&Value> {",
+    "expect_failing": ["a_channel_close_intent_refuses_rows_that_do_not_fit"],
+    "rule": "A channel close takes both rows whole and never re-slices another review."
   }
 ]

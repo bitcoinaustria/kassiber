@@ -2010,13 +2010,14 @@ See [tax countries](docs/reference/tax-countries.md) and
 
 - [ ] Teach the assistant the owner-attested network-fee residual
   (`pair` with `residual`, `classify_pair_residual`, guided gap
-  `classify_residual` with `network_fee`;
+  `classify_residual` with `network_fee`, and the `channel_close` intent;
   [a channel close to your own wallet](docs/reference/custody-components.md#a-channel-close-to-your-own-wallet)).
   The catalog schemas describe them, but
   `crates/ai/skill_references/journal-processing.md` still lacks them: an
   edit changes the verbatim read-tools output, so it waits for a reviewed
   re-record of the affected sessions and a test-data lock bump. The text
-  should prefer these to a hand-authored `manual_bridge`.
+  should prefer these, and `channel_close` for a Lightning channel closed
+  to an own wallet, to a hand-authored `manual_bridge`.
 - [ ] List `classify_pair_residual` among a pair suspense case's
   `supported_operations`. The frozen review-case vectors pin the list, so
   it needs the reviewed regeneration flow and owner sign-off; until then
