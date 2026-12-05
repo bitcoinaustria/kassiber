@@ -364,7 +364,7 @@ pub fn button(tk: &Tk, key: &str, label: &str, primary: bool, enabled: bool) -> 
     } else {
         Variant::Outline
     };
-    crate::ui::button::button(tk, key, variant, Size::Default, None, label, enabled)
+    crate::ui::button::button(tk, key, variant, Size::Sm, None, label, enabled)
 }
 
 /// The source step's body (`renderSourceStep`): categories, the searchable source list, and the

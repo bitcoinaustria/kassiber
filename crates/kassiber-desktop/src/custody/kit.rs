@@ -133,7 +133,7 @@ pub fn btn_md(
     label: &str,
     enabled: bool,
 ) -> El {
-    widgets::button(tk, key, variant, Size::Default, glyph, label, enabled)
+    widgets::button(tk, key, variant, Size::Sm, glyph, label, enabled)
 }
 
 /// A button whose leading glyph is the spinner while `busy`.

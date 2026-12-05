@@ -898,31 +898,7 @@ fn row_menu(app: &App, tk: &Tk, id: &str, layer: &mut Vec<El>) {
 /// ring (`bg-gray-50 text-gray-600 ring-gray-500/10`, dark `bg-gray-800/50 text-gray-400
 /// ring-gray-400/20`), and a 0.75 rem ×.
 fn chip(tk: &Tk, key: String, label: String, aria: String, clear: fn(&mut App)) -> El {
-    let (bg, fg, ring) = if tk.dark {
-        (
-            tw("gray", 800).alpha(0.5),
-            tw("gray", 400),
-            tw("gray", 400).alpha(0.2),
-        )
-    } else {
-        (tw("gray", 50), tw("gray", 600), tw("gray", 500).alpha(0.1))
-    };
-    row()
-        .key(key)
-        .h(tk.r(1.5))
-        .px(tk.r(0.5))
-        .gap(tk.r(0.25))
-        .center_y()
-        .radius(tk.r(0.375))
-        .fill(bg)
-        .border(1.0, ring)
-        .role("button")
-        .label(aria)
-        .focusable(true)
-        .cursor(rune::Cursor::Pointer)
-        .on_press(clear)
-        .child(text(label).font(tk.txs(500.0)).color(fg).truncate())
-        .child(ic(&I::X, tk.r(0.75), fg))
+    crate::ui::filter_chip(tk, key, &label, aria).on_press(clear)
 }
 
 /// The active-filter chips ("Filters:" … "Clear all"), or None.
@@ -1063,20 +1039,19 @@ fn chips(app: &App, tk: &Tk) -> Option<El> {
         ));
     }
     r = r.child(
-        row()
-            .key("txs-clear-all")
-            .role("button")
-            .label(t("transactions:table.clearAll"))
-            .focusable(true)
-            .on_press(|a: &mut App| {
-                a.txs.filters.clear_all();
-                changed(a);
-            })
-            .child(
-                text(t("transactions:table.clearAll"))
-                    .font(tk.txs(400.0))
-                    .color(tk.destructive),
-            ),
+        crate::ui::button::button(
+            tk,
+            "txs-clear-all",
+            crate::ui::button::Variant::Link,
+            crate::ui::button::Size::Xs,
+            None,
+            &t("transactions:table.clearAll"),
+            true,
+        )
+        .on_press(|a: &mut App| {
+            a.txs.filters.clear_all();
+            changed(a);
+        }),
     );
     Some(r)
 }
@@ -1222,7 +1197,7 @@ fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         tk,
         "txs-filters",
         crate::ui::button::Variant::Outline,
-        crate::ui::button::Size::Default,
+        crate::ui::button::Size::Sm,
         Some(&I::SLIDERS_HORIZONTAL),
         &t("transactions:table.filter.menuTrigger"),
         true,

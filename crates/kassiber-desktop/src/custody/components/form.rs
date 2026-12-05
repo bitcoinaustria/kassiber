@@ -2542,7 +2542,7 @@ pub fn md_busy(
         tk,
         key,
         variant,
-        crate::ui::button::Size::Default,
+        crate::ui::button::Size::Sm,
         busy,
         Some(glyph),
         label,

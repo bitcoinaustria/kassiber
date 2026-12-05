@@ -305,7 +305,8 @@ pub fn button(
         Variant::Secondary | Variant::Outline => V::Outline,
         Variant::Ghost => V::Ghost,
     };
-    let size = if small { Size::Sm } else { Size::Default };
+    // One size since the button overhaul (docs/buttons.md); `small` goes with the area's pass.
+    let (size, _) = (Size::Sm, small);
     let busy = glyph.is_some_and(|g| g.2);
     crate::ui::button::button_busy(tk, key, v, size, busy, glyph.map(|g| g.0), label, enabled)
 }

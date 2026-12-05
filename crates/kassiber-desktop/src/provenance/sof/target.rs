@@ -298,7 +298,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             tk,
             "sof-load-more",
             Variant::Outline,
-            Size::Default,
+            Size::Sm,
             None,
             &label,
             !c.pages_loading,

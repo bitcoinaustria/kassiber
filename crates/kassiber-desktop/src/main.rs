@@ -205,6 +205,8 @@ fn view_app(app: &App, cx: &mut Cx<App>) -> El {
         "/dev/graph" => txdetail::graph::dev_page(app, cx, &tk, &mut layer),
         #[cfg(feature = "tooling")]
         "/dev/typo" => ui::typo_page(&tk),
+        #[cfg(feature = "tooling")]
+        "/dev/buttons" => ui::button_gallery(app),
         p if wallets::owns(p) => wallets::view(app, cx, &tk, &mut layer),
         p if review::owns(p) => review::view(app, cx, &tk, &mut layer),
         p if reports::owns(p) => reports::view(app, cx, &tk, &mut layer),
@@ -616,6 +618,7 @@ static SCENES: &[crate::app::Scene] = &[
     }),
     ("dark", |a| a.prefs.theme = app::ThemeMode::Dark),
     ("typo", |a| a.navigate("/dev/typo")),
+    ("buttons", |a| a.navigate("/dev/buttons")),
     ("hide-amounts", |a| {
         a.prefs.privacy = app::Privacy::HideAmounts
     }),

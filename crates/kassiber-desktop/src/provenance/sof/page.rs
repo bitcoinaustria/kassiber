@@ -369,7 +369,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         tk,
         "sof-back",
         Variant::Ghost,
-        Size::Default,
+        Size::Sm,
         Some(&I::ARROW_LEFT),
         &t("sourceFunds:journey.back"),
         position > 0,
