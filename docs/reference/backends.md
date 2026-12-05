@@ -814,16 +814,27 @@ Use this when you run your own node.
   over a smaller range. Kassiber then imports that descriptor again over the
   range Core reports and keeps scanning its own range; any other import
   failure still stops the sync
-- Core's wallet RPCs describe only the inputs the wallet itself spent. When
-  another wallet's send in the book names a receipt of this wallet (a BTCPay
-  Bark on-chain send's `transaction_hash`, an exchange withdrawal's txid), the
-  sync asks Core for that receipt's inputs from the block's undo data
-  (`getrawtransaction txid 2 blockhash`, no transaction index needed), so the
-  pair can book as an exact transfer
-  ([custody resolution](custody-resolution.md#exchange-withdrawals-that-name-their-txid)).
-  A receipt stored before the send was synced is refreshed once. When Core
-  cannot supply the inputs (a pruned block), the receipt stays as it was and
-  is not asked for again; review that pair by hand
+- Core's wallet RPCs describe only the inputs the wallet itself spent, and
+  custody pairs a receipt with another wallet's send only when every input
+  of the receipt is valued. So the sync asks Core for a receipt's inputs
+  from the block's undo data (`getrawtransaction txid 2 blockhash`, no
+  transaction index needed) when another wallet's send in the book may pair
+  with it:
+  - the send names the receipt's txid: a BTCPay Bark on-chain send's
+    `transaction_hash`, an exchange withdrawal's txid (`txid`, Coinbase's
+    `network.hash`, a typed external id), another wallet's own send
+    ([exact txid links](custody-resolution.md#exchange-withdrawals-that-name-their-txid));
+  - a platform withdrawal names no txid, and the receipt is at most its
+    amount and falls between one day before and four days after it, a
+    superset of the [amount and time](custody-resolution.md#exchange-movements-without-a-txid)
+    window.
+
+  Books without such sends make no extra request. The Core wallet has to
+  sync after the send is in the book: a confirmed receipt it stored earlier
+  is refreshed once by replaying the wallet's history, and an unconfirmed
+  one when a block confirms it. When Core cannot supply the inputs (a pruned
+  block), the receipt stays as it was and is not asked for again; review
+  that pair by hand
 - local desktop detection understands default cookie files plus `bitcoin.conf`
   RPC auth/ports, and the health probe reports peers, sync state, wallet RPC
   support, pruning, IBD, and BIP158 filter-index availability

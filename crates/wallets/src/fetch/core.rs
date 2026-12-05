@@ -434,18 +434,45 @@ pub(super) struct Input<'a> {
     pub named: &'a Named,
 }
 
-/// Txids that another wallet's outbound row names: a Bark on-chain send's
-/// `transaction_hash`, a platform withdrawal's txid. Custody pairs such a
-/// send with this wallet's receipt automatically only when the receipt's
-/// graph values every input (custody-resolution.md, D2), which Core's wallet
-/// RPCs leave out for inputs the wallet never owned. For these receipts alone
-/// the sync asks Core for the inputs from the block's undo data.
+/// Receipts another wallet's outbound row may pair with. Custody books such
+/// a pair as a transfer only when the receipt's graph values every input
+/// (custody-resolution.md, D2), which Core's wallet RPCs leave out for inputs
+/// the wallet never owned. For these receipts alone the sync asks Core for
+/// the inputs from the block's undo data:
+/// - the txid a send names: a Bark on-chain send's `transaction_hash`, a
+///   platform withdrawal's txid (`txid`, a Coinbase `network.hash`, a typed
+///   external id), any other wallet's own send;
+/// - a receipt of at most a platform withdrawal's amount around its time,
+///   when that withdrawal names no txid (`exchange_amount_time_unique` may
+///   pair them).
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Named {
     pub txids: BTreeSet<String>,
-    /// Named receipts this wallet already stored without every input's script
-    /// and value; their history is replayed once to fill them in.
+    /// Unix-second windows and the largest receipt (msat) of platform
+    /// withdrawals naming no txid.
+    pub windows: Vec<(i64, i64, i64)>,
+    /// Such confirmed receipts this wallet already stored without every
+    /// input's script and value; their history is replayed once to fill them
+    /// in. (An unconfirmed one is listed again when a block holds it.)
     pub incomplete: BTreeSet<String>,
+}
+
+/// How far a receipt may come before (and after) a platform withdrawal
+/// naming no txid: a superset of custody's amount-and-time window (two hours
+/// before, 72 hours after, widened to the whole day for a day-only time).
+const WINDOW_BEFORE: i64 = 24 * 3600;
+const WINDOW_AFTER: i64 = 4 * 24 * 3600;
+
+impl Named {
+    /// Whether the receipt `txid` of `msat` at `at` (unix seconds) is one
+    /// another wallet's send may name.
+    pub(crate) fn wants(&self, txid: &str, at: Option<i64>, msat: Option<i64>) -> bool {
+        self.txids.contains(txid)
+            || matches!((at, msat), (Some(at), Some(msat)) if msat > 0
+            && self.windows.iter().any(|&(from, to, most)| {
+                (from..=to).contains(&at) && msat <= most
+            }))
+    }
 }
 
 const BLOCK_PREVOUTS_UNAVAILABLE: &str = "bitcoinrpc_block_prevouts_unavailable";
@@ -456,55 +483,89 @@ pub(crate) fn named(
     profile_id: &str,
     wallet_id: &str,
 ) -> Result<Named> {
+    use kassiber_store::semantics::{EXCHANGE_MOVEMENT_KINDS_SQL, EXCHANGE_PLATFORM_KINDS_SQL};
     let hex64 = |value: Option<String>| {
         value
             .map(|v| v.trim().to_lowercase())
             .filter(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
     };
-    let mut txids = BTreeSet::new();
-    let mut statement = conn
-        .prepare(
-            "SELECT external_id,
-                CASE WHEN json_valid(raw_json) AND json_type(raw_json)='object' THEN json_extract(raw_json,'$.txid') END,
-                CASE WHEN json_valid(raw_json) AND json_type(raw_json)='object' THEN json_extract(raw_json,'$.transaction_hash') END
-             FROM transactions WHERE profile_id=? AND wallet_id<>? AND direction='outbound'",
+    let raw = |path: &str| {
+        format!(
+            "CASE WHEN json_valid(t.raw_json) AND json_type(t.raw_json)='object' \
+             THEN json_extract(t.raw_json,'{path}') END"
         )
-        .map_err(crate::database_error)?;
+    };
+    // A platform's BTC movement (`kassiber_custody::interpretation::platforms`;
+    // a generic import counts when bound to a platform), not excluded.
+    let platform_movement = format!(
+        "CASE WHEN (lower(trim(coalesce(w.kind,''))) IN {EXCHANGE_PLATFORM_KINDS_SQL} \
+             OR (lower(trim(coalesce(w.kind,'')))='custom' AND json_valid(w.config_json) \
+                 AND json_type(w.config_json,'$.exchange_platform_binding')='text')) \
+           AND upper(trim(coalesce(t.asset,'')))='BTC' \
+           AND lower(trim(coalesce(t.kind,''))) IN {EXCHANGE_MOVEMENT_KINDS_SQL} \
+           AND t.excluded=0 THEN 1 ELSE 0 END"
+    );
+    let sql = format!(
+        "SELECT t.external_id, {}, {}, {}, {}, {}, {platform_movement}, \
+            CAST(strftime('%s', t.occurred_at) AS INTEGER), t.amount \
+         FROM transactions t JOIN wallets w ON w.id=t.wallet_id \
+         WHERE t.profile_id=? AND t.wallet_id<>? AND t.direction='outbound'",
+        raw("$.txid"),
+        raw("$.transaction_hash"),
+        raw("$.tx.txid"),
+        raw("$.ownership_graph.txid"),
+        raw("$.network.hash"),
+    );
+    let mut txids = BTreeSet::new();
+    let mut windows = vec![];
+    let mut statement = conn.prepare(&sql).map_err(crate::database_error)?;
     let rows = statement
         .query_map([profile_id, wallet_id], |row| {
-            Ok([
-                row.get::<_, Option<String>>(0).ok().flatten(),
-                row.get::<_, Option<String>>(1).ok().flatten(),
-                row.get::<_, Option<String>>(2).ok().flatten(),
-            ])
+            let text = |i| row.get::<_, Option<String>>(i).ok().flatten();
+            let int = |i| row.get::<_, Option<i64>>(i).ok().flatten();
+            Ok((
+                [text(0), text(1), text(2), text(3), text(4), text(5)],
+                int(6) == Some(1),
+                int(7),
+                int(8),
+            ))
         })
         .map_err(crate::database_error)?;
     for row in rows {
-        txids.extend(
-            row.map_err(crate::database_error)?
-                .into_iter()
-                .filter_map(hex64),
-        );
+        let (names, platform, at, msat) = row.map_err(crate::database_error)?;
+        let before = txids.len();
+        txids.extend(names.into_iter().filter_map(hex64));
+        if let (true, true, Some(at), Some(msat)) = (platform, txids.len() == before, at, msat) {
+            windows.push((at - WINDOW_BEFORE, at + WINDOW_AFTER, msat));
+        }
     }
     let mut incomplete = BTreeSet::new();
-    if !txids.is_empty() {
+    let named = Named {
+        txids,
+        windows,
+        incomplete: BTreeSet::new(),
+    };
+    if !named.txids.is_empty() || !named.windows.is_empty() {
         let mut statement = conn
             .prepare(
-                "SELECT external_id, raw_json FROM transactions
-                 WHERE profile_id=? AND wallet_id=? AND direction='inbound'",
+                "SELECT external_id, raw_json, CAST(strftime('%s', occurred_at) AS INTEGER), amount
+                 FROM transactions WHERE profile_id=? AND wallet_id=? AND direction='inbound'
+                   AND trim(coalesce(confirmed_at,''))<>''",
             )
             .map_err(crate::database_error)?;
         let rows = statement
             .query_map([profile_id, wallet_id], |row| {
                 Ok((
-                    row.get::<_, Option<String>>(0)?,
-                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(0).ok().flatten(),
+                    row.get::<_, Option<String>>(1).ok().flatten(),
+                    row.get::<_, Option<i64>>(2).ok().flatten(),
+                    row.get::<_, Option<i64>>(3).ok().flatten(),
                 ))
             })
             .map_err(crate::database_error)?;
         for row in rows {
-            let (external, raw) = row.map_err(crate::database_error)?;
-            let Some(txid) = hex64(external).filter(|t| txids.contains(t)) else {
+            let (external, raw, at, msat) = row.map_err(crate::database_error)?;
+            let Some(txid) = hex64(external).filter(|t| named.wants(t, at, msat)) else {
                 continue;
             };
             let graph: Value = raw
@@ -515,7 +576,10 @@ pub(crate) fn named(
             }
         }
     }
-    Ok(Named { txids, incomplete })
+    Ok(Named {
+        incomplete,
+        ..named
+    })
 }
 
 /// Every input of a Core graph carries its previous output's script and value.
@@ -532,19 +596,43 @@ fn inputs_valued(graph: &Value) -> bool {
     })
 }
 
+/// What Core's block undo data says about a named receipt's inputs.
+enum Prevouts {
+    /// `graph` with every input valued.
+    Valued(Value),
+    /// Unconfirmed: asked again once a block holds it.
+    Pending,
+    /// Core cannot supply the inputs (a pruned block, a reply that does not
+    /// fit the graph): not asked again by a replay.
+    Unavailable,
+}
+
 /// `graph` with every input valued from Core's block undo data
 /// (`getrawtransaction txid 2 blockhash`, which needs no transaction index).
-/// `None` when the receipt is unconfirmed or Core cannot supply the inputs,
-/// for example a pruned block.
-fn block_prevouts(node: &Node<'_>, txid: &str, graph: &Value, cache: &Cache) -> Option<Value> {
-    let inputs = graph["vin"].as_array()?;
-    let blockhash = cache
+fn block_prevouts(node: &Node<'_>, txid: &str, graph: &Value, cache: &Cache) -> Result<Prevouts> {
+    let Some(blockhash) = cache
         .get(txid)
         .and_then(|payload| payload["blockhash"].as_str())
-        .filter(|hash| !hash.is_empty())?;
-    let raw = node
-        .call("getrawtransaction", json!([txid, 2, blockhash]), None)
-        .ok()?;
+        .filter(|hash| !hash.is_empty())
+    else {
+        return Ok(Prevouts::Pending);
+    };
+    let raw = match node.call("getrawtransaction", json!([txid, 2, blockhash]), None) {
+        Ok(raw) => raw,
+        Err(_) => {
+            // A cancelled or timed-out sync stops; an RPC refusal does not.
+            node.control.check(node.deadline)?;
+            return Ok(Prevouts::Unavailable);
+        }
+    };
+    Ok(block_inputs(graph, txid, &raw).map_or(Prevouts::Unavailable, Prevouts::Valued))
+}
+
+/// `graph` with its inputs valued from Core's verbose (2) transaction `raw`,
+/// or `None` unless `raw` is that transaction, spending the same coins, each
+/// with its previous output's script and value.
+fn block_inputs(graph: &Value, txid: &str, raw: &Value) -> Option<Value> {
+    let inputs = graph["vin"].as_array()?;
     if !raw["txid"]
         .as_str()
         .is_some_and(|found| found.eq_ignore_ascii_case(txid))
@@ -1644,16 +1732,24 @@ fn records(
             }
         }
         let key = txid.to_lowercase();
+        let received = summary
+            .amount
+            .is_positive()
+            .then(|| summary.amount.to_fixed_string().ok())
+            .flatten()
+            .and_then(|amount| crate::checkpoints::parse_btc_msat(&amount));
+        let at = list.iter().map(time).max().filter(|at| *at > 0);
         if let Some(found) = graph
             .clone()
-            .filter(|g| named.txids.contains(&key) && !inputs_valued(g))
+            .filter(|g| !inputs_valued(g) && named.wants(&key, at, received))
         {
-            match block_prevouts(node, txid, &found, &cache) {
-                Some(valued) => {
+            match block_prevouts(node, txid, &found, &cache)? {
+                Prevouts::Valued(valued) => {
                     prevouts_unavailable.remove(&key);
                     graph = Some(valued);
                 }
-                None => {
+                Prevouts::Pending => {}
+                Prevouts::Unavailable => {
                     prevouts_unavailable.insert(key);
                 }
             }
@@ -1939,19 +2035,63 @@ mod named_tests {
     const NAMED: &str = "4c2c835b985eb7a27619a898f1921b714b564910c2083fc07baa517b5256e7e6";
     const OTHER: &str = "be393efd9958c0832e889fc9fb49e87339f00e56ba783a40e92b7bc8f14b5dc7";
 
+    const AT: &str = "2026-12-03T10:00:00Z";
+    /// 2026-12-03T10:00:00Z in unix seconds.
+    const AT_UNIX: i64 = 1_796_292_000;
+
     fn book() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
-            "CREATE TABLE transactions (profile_id TEXT, wallet_id TEXT, direction TEXT,
-                external_id TEXT, raw_json TEXT);",
+            "CREATE TABLE wallets (id TEXT PRIMARY KEY, kind TEXT, config_json TEXT DEFAULT '{}');
+             INSERT INTO wallets (id, kind) VALUES ('bark', 'btcpay'), ('strike', 'strike'),
+                ('core', 'descriptor'), ('kraken', 'kraken'), ('csv', 'custom');
+             INSERT INTO wallets VALUES ('bound', 'custom', '{\"exchange_platform_binding\": \"river\"}');
+             CREATE TABLE transactions (profile_id TEXT, wallet_id TEXT, direction TEXT,
+                external_id TEXT, raw_json TEXT, asset TEXT DEFAULT 'BTC',
+                kind TEXT DEFAULT 'withdrawal', excluded INTEGER DEFAULT 0,
+                occurred_at TEXT DEFAULT '2026-12-03T10:00:00Z', amount INTEGER DEFAULT 0,
+                confirmed_at TEXT DEFAULT '2026-12-03T10:00:00Z');",
         )
         .unwrap();
         conn
     }
     fn row(conn: &Connection, wallet: &str, direction: &str, external: &str, raw: &Value) {
         conn.execute(
-            "INSERT INTO transactions VALUES ('p', ?, ?, ?, ?)",
+            "INSERT INTO transactions (profile_id, wallet_id, direction, external_id, raw_json)
+             VALUES ('p', ?, ?, ?, ?)",
             [wallet, direction, external, &raw.to_string()],
+        )
+        .unwrap();
+    }
+    /// A row naming no txid: `(wallet, direction, external id, kind,
+    /// occurred_at, msat, confirmed_at)`, not excluded unless `excluded`.
+    #[allow(clippy::too_many_arguments)]
+    fn movement(
+        conn: &Connection,
+        wallet: &str,
+        direction: &str,
+        external: &str,
+        kind: &str,
+        occurred: &str,
+        msat: i64,
+        confirmed: Option<&str>,
+        excluded: bool,
+    ) {
+        conn.execute(
+            "INSERT INTO transactions (profile_id, wallet_id, direction, external_id, raw_json,
+                kind, occurred_at, amount, confirmed_at, excluded)
+             VALUES ('p', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            kassiber_store::rusqlite::params![
+                wallet,
+                direction,
+                external,
+                json!({"vin": [{"txid": "bb", "vout": 0}]}).to_string(),
+                kind,
+                occurred,
+                msat,
+                confirmed,
+                excluded
+            ],
         )
         .unwrap();
     }
@@ -2030,6 +2170,196 @@ mod named_tests {
         );
         let named = super::named(&empty, "p", "core").unwrap();
         assert!(named.txids.is_empty() && named.incomplete.is_empty());
+    }
+
+    #[test]
+    fn receipts_around_a_withdrawal_naming_no_txid_are_named_too() {
+        let conn = book();
+        // A Kraken withdrawal of 300,000 sat naming no txid, and a bound
+        // generic import's of 100,000 sat a week later.
+        movement(
+            &conn,
+            "kraken",
+            "outbound",
+            "kraken:L1",
+            "withdrawal",
+            AT,
+            300_000_000,
+            Some(AT),
+            false,
+        );
+        movement(
+            &conn,
+            "bound",
+            "outbound",
+            "csv:1",
+            "withdrawal",
+            "2026-12-10T10:00:00Z",
+            100_000_000,
+            Some(AT),
+            false,
+        );
+        // No window: an excluded withdrawal, a trade, an unbound generic import.
+        movement(
+            &conn,
+            "kraken",
+            "outbound",
+            "kraken:L2",
+            "withdrawal",
+            "2026-12-20T10:00:00Z",
+            900_000_000,
+            None,
+            true,
+        );
+        movement(
+            &conn,
+            "kraken",
+            "outbound",
+            "kraken:L3",
+            "sell",
+            "2026-12-20T10:00:00Z",
+            900_000_000,
+            None,
+            false,
+        );
+        movement(
+            &conn,
+            "csv",
+            "outbound",
+            "csv:2",
+            "withdrawal",
+            "2026-12-20T10:00:00Z",
+            900_000_000,
+            None,
+            false,
+        );
+        let receipt = |n: u8| format!("{n:02x}").repeat(32);
+        // This wallet's stored receipts, all with an unvalued input.
+        movement(
+            &conn,
+            "core",
+            "inbound",
+            &receipt(1),
+            "deposit",
+            "2026-12-03T12:00:00Z",
+            299_000_000,
+            Some(AT),
+            false,
+        );
+        movement(
+            &conn,
+            "core",
+            "inbound",
+            &receipt(2),
+            "deposit",
+            "2026-12-03T12:00:00Z",
+            300_000_001,
+            Some(AT),
+            false,
+        );
+        movement(
+            &conn,
+            "core",
+            "inbound",
+            &receipt(3),
+            "deposit",
+            "2026-12-08T10:00:01Z",
+            1_000,
+            Some(AT),
+            false,
+        );
+        movement(
+            &conn,
+            "core",
+            "inbound",
+            &receipt(4),
+            "deposit",
+            "2026-12-03T12:00:00Z",
+            1_000,
+            None,
+            false,
+        );
+        movement(
+            &conn,
+            "core",
+            "inbound",
+            &receipt(5),
+            "deposit",
+            "2026-12-10T09:00:00Z",
+            100_000_000,
+            Some(AT),
+            false,
+        );
+        movement(
+            &conn,
+            "core",
+            "inbound",
+            &receipt(6),
+            "deposit",
+            "2026-12-20T10:00:00Z",
+            900_000_000,
+            Some(AT),
+            false,
+        );
+        let named = named(&conn, "p", "core").unwrap();
+        assert!(named.txids.is_empty());
+        assert_eq!(
+            named.windows,
+            vec![
+                (AT_UNIX - 86_400, AT_UNIX + 4 * 86_400, 300_000_000),
+                (
+                    AT_UNIX + 7 * 86_400 - 86_400,
+                    AT_UNIX + 11 * 86_400,
+                    100_000_000
+                ),
+            ]
+        );
+        // At most the withdrawal, inside its window, confirmed.
+        assert_eq!(named.incomplete, BTreeSet::from([receipt(1), receipt(5)]));
+        let wants = |at: i64, msat: i64| named.wants(&receipt(9), Some(at), Some(msat));
+        assert!(wants(AT_UNIX - 86_400, 300_000_000) && wants(AT_UNIX + 4 * 86_400, 1));
+        assert!(!wants(AT_UNIX - 86_401, 1) && !wants(AT_UNIX + 4 * 86_400 + 1, 1));
+        assert!(!wants(AT_UNIX, 300_000_001) && !wants(AT_UNIX, 0));
+        assert!(
+            !named.wants(&receipt(9), None, Some(1))
+                && !named.wants(&receipt(9), Some(AT_UNIX), None)
+        );
+        // A withdrawal naming its txid names only that receipt.
+        let conn = book();
+        movement(
+            &conn,
+            "core",
+            "inbound",
+            &receipt(1),
+            "deposit",
+            "2026-12-03T12:00:00Z",
+            299_000_000,
+            Some(AT),
+            false,
+        );
+        row(
+            &conn,
+            "kraken",
+            "outbound",
+            "kraken:L1",
+            &json!({"txid": receipt(7)}),
+        );
+        let named = super::named(&conn, "p", "core").unwrap();
+        assert!(named.windows.is_empty() && named.incomplete.is_empty());
+        assert_eq!(named.txids, BTreeSet::from([receipt(7)]));
+        // Coinbase names it in `network.hash`.
+        let conn = book();
+        row(
+            &conn,
+            "strike",
+            "outbound",
+            "cb-1",
+            &json!({"network": {"hash": receipt(8)}}),
+        );
+        assert_eq!(
+            super::named(&conn, "p", "core").unwrap().txids,
+            BTreeSet::from([receipt(8)])
+        );
     }
 
     #[test]
