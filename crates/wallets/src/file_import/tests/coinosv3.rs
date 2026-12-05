@@ -1,0 +1,367 @@
+//! coinos v3's history export (docs/reference/coinosv3.md): Spending rows
+//! book as movements, Savings rows are left to a descriptor wallet, the
+//! bolt11 and any address that is not on chain never reach a stored row, and
+//! everything the app could not have written refuses the whole file.
+use super::*;
+
+const SAMPLE: &str =
+    include_str!("../../../../../docs/exchanges/samples/coinosv3/coinos-history-2026-01-15.csv");
+const HEADER: &str = "Date (UTC),Account,Type,Rail,Amount (sats),Fee (sats),Net (sats),Net (EUR at the time),Status,Transaction / payment hash,To,Invoice,Note\r\n";
+const TXID: &str = "e268b9b4aec632f82850c83b8e7be0c25e7506564bcee6cc80dd5d39afd59540";
+const VTXO: &str = "5d33e1134a2f51720b81ee226431ada9300b5fbd1ba44ebb8e05f0b7f254536d:0";
+/// The sample's ln-receive invoice, whose payment hash the Ref column omits.
+const LN_IN_HASH: &str = "e398f724bb3795367021e758d1a23c617cadd1048cf5f69fc66cc09d1f232f94";
+const LN_OUT_HASH: &str = "50927c899f9516110c6f070a074c411c8b3bb26d47d31b8aae0f9c2bab3aebf7";
+
+fn book() -> Connection {
+    let conn = fixture();
+    conn.execute("UPDATE wallets SET kind='coinosv3' WHERE id='wallet'", [])
+        .unwrap();
+    conn
+}
+
+fn run(conn: &Connection, content: &str) -> Result<Py, AppError> {
+    import_with(conn, content, Format::CoinosV3, "Source", None)
+}
+
+fn file(rows: &[&str]) -> String {
+    format!("{HEADER}{}\r\n", rows.join("\r\n"))
+}
+
+fn get(result: &Py, key: &str) -> String {
+    kassiber_pyjson::dumps(
+        kassiber_envelope::get(result, key).unwrap_or(&Py::Null),
+        &kassiber_pyjson::Options::new().sort_keys(true),
+    )
+    .unwrap()
+}
+
+type Stored = (String, String, String, i64, i64, Option<String>, i64);
+
+/// (external id, direction, kind, amount msat, fee msat, payment hash, excluded).
+fn stored(conn: &Connection) -> Vec<Stored> {
+    let mut statement = conn
+        .prepare("SELECT external_id,direction,kind,amount,fee,payment_hash,excluded FROM transactions WHERE wallet_id='wallet' ORDER BY occurred_at,external_id")
+        .unwrap();
+    statement
+        .query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            ))
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+fn raw(conn: &Connection, external: &str) -> Json {
+    let text: String = conn
+        .query_row(
+            "SELECT raw_json FROM transactions WHERE external_id=?",
+            [external],
+            |r| r.get(0),
+        )
+        .unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+fn row(
+    id: &str,
+    direction: &str,
+    kind: &str,
+    sats: i64,
+    fee: i64,
+    hash: Option<&str>,
+    excluded: i64,
+) -> Stored {
+    (
+        id.into(),
+        direction.into(),
+        kind.into(),
+        sats * 1000,
+        fee * 1000,
+        hash.map(str::to_owned),
+        excluded,
+    )
+}
+
+#[test]
+fn coinosv3_sample_books_every_spending_type_and_leaves_savings_out() {
+    let conn = book();
+    let result = run(&conn, SAMPLE).unwrap();
+    assert_eq!(get(&result, "imported"), "11");
+    // Savings: a receive, the board's funding, the offboard's and the
+    // exit's receipts and an unconfirmed receive; pending: a Lightning send.
+    assert_eq!(get(&result, "skipped"), "6");
+    assert_eq!(
+        get(&result, "coinosv3_skipped"),
+        r#"{"pending": 1, "savings": 5}"#
+    );
+    assert_eq!(get(&result, "coinosv3_held"), "1");
+    assert!(get(&result, "next_step").contains("zpub as a descriptor wallet"));
+    assert_eq!(
+        stored(&conn),
+        vec![
+            row(&format!("coinosv3:board:{TXID}"), "inbound", "deposit", 99_500, 0, None, 0),
+            row(&format!("coinosv3:receive:{VTXO}"), "inbound", "receive", 5_000, 0, None, 0),
+            row("coinosv3:receive:2026-01-07T12:30:00Z:3000", "inbound", "receive", 3_000, 0, None, 0),
+            row("coinosv3:receive:5cd44c95961b5b5dc0a2cd1b30d5471fdae6f35ab0960948e7f4db01d4f2ef65:1", "inbound", "receive", 2_100, 0, None, 0),
+            row(&format!("coinosv3:ln-receive:{LN_IN_HASH}"), "inbound", "receive", 2_100, 0, Some(LN_IN_HASH), 0),
+            row("coinosv3:send:576e8bc3a70d854a51c9d0152772be02321c701f541fdd7a875ea440ecbadacd:0", "outbound", "send", 1_500, 0, None, 0),
+            row(&format!("coinosv3:ln-send:{LN_OUT_HASH}"), "outbound", "send", 1_000, 4, Some(LN_OUT_HASH), 0),
+            row("coinosv3:refresh:dd54a6b008336169bcf52968d81ee11e7bef9e5bf184ef83eabe003620b97642", "outbound", "fee", 0, 12, None, 0),
+            row("coinosv3:offboard:732991d33620ad1c475e394ec183356a9d4a1b5326aa153ba9b4780140ec6318", "outbound", "withdrawal", 20_000, 250, None, 0),
+            row("coinosv3:exit:4787030abdfc26837cb78bdea0ae554e016c079bcd088c1322de2510484b9b60", "outbound", "withdrawal", 10_000, 400, None, 0),
+            row("coinosv3:spent-elsewhere:81ebed6136e7d6990ae66621dfc1a74282efc463c95b5317ef4383087b79e066:2", "outbound", "send", 700, 0, None, 1),
+        ]
+    );
+    // On-chain moves name their transaction where custody reads a txid; a
+    // renewal's round transaction and an Ark coin never do.
+    assert_eq!(raw(&conn, &format!("coinosv3:board:{TXID}"))["txid"], TXID);
+    let refresh = raw(
+        &conn,
+        "coinosv3:refresh:dd54a6b008336169bcf52968d81ee11e7bef9e5bf184ef83eabe003620b97642",
+    );
+    assert!(refresh.get("txid").is_none());
+    assert!(raw(&conn, &format!("coinosv3:receive:{VTXO}"))
+        .get("txid")
+        .is_none());
+    // Only an on-chain `To` survives.
+    let offboard = raw(
+        &conn,
+        "coinosv3:offboard:732991d33620ad1c475e394ec183356a9d4a1b5326aa153ba9b4780140ec6318",
+    );
+    assert_eq!(
+        offboard["address"],
+        "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"
+    );
+    let send = raw(
+        &conn,
+        "coinosv3:send:576e8bc3a70d854a51c9d0152772be02321c701f541fdd7a875ea440ecbadacd:0",
+    );
+    assert!(send.get("address").is_none());
+    let tags: String = conn
+        .query_row(
+            "SELECT group_concat(g.code, ',') FROM transaction_tags t JOIN tags g ON g.id=t.tag_id JOIN transactions x ON x.id=t.transaction_id WHERE x.external_id LIKE 'coinosv3:spent-elsewhere:%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(tags, "coinosv3-review,coinosv3-spent-elsewhere");
+    // The import run records the format custody trusts for the hash.
+    assert_eq!(
+        scalar(&conn, "SELECT count(*) FROM import_batch_transactions m JOIN import_batches b ON b.id=m.batch_id WHERE b.source_format='coinosv3_csv'"),
+        11
+    );
+}
+
+#[test]
+fn coinosv3_invoice_and_off_chain_addresses_never_reach_a_stored_row() {
+    let conn = book();
+    run(&conn, SAMPLE).unwrap();
+    let mut statement = conn.prepare("SELECT * FROM transactions").unwrap();
+    let columns = statement.column_count();
+    let cells: Vec<String> = statement
+        .query_map([], |r| {
+            Ok((0..columns)
+                .map(|i| match r.get_ref(i).unwrap() {
+                    kassiber_store::rusqlite::types::ValueRef::Text(t) => {
+                        String::from_utf8_lossy(t).into_owned()
+                    }
+                    other => format!("{other:?}"),
+                })
+                .collect::<Vec<_>>()
+                .join("|"))
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let all = cells.join("\n").to_lowercase();
+    for needle in ["lnbc", "ark1q", "payment details", "89.55", "180.00"] {
+        assert!(!all.contains(needle), "{needle} reached a stored row");
+    }
+}
+
+#[test]
+fn coinosv3_reimporting_the_export_or_a_newer_one_adds_only_new_rows() {
+    let conn = book();
+    run(&conn, SAMPLE).unwrap();
+    let again = run(&conn, SAMPLE).unwrap();
+    assert_eq!(get(&again, "imported"), "0");
+    assert_eq!(stored(&conn).len(), 11);
+    // A later export: the pending payment completed, everything else alike.
+    let newer = SAMPLE.replace("-300,0,-300,,pending", "-300,0,-300,,complete");
+    let result = run(&conn, &newer).unwrap();
+    assert_eq!(get(&result, "imported"), "1");
+    assert_eq!(stored(&conn).len(), 12);
+}
+
+#[test]
+fn coinosv3_reads_every_language_the_app_labels_its_balances_in() {
+    let conn = book();
+    let rows = [
+        format!("2026-01-07 12:00:00,Ausgaben,receive,ark,5000,0,5000,,complete,{VTXO},,,"),
+        format!(
+            "2026-01-06 10:00:00,Einsparungen,send,onchain,-100000,300,-100300,,complete,{TXID},,,"
+        ),
+        format!("2026-01-06 10:00:00,ログイン,board,onchain,99500,0,99500,,complete,{TXID},,,"),
+    ];
+    let result = run(
+        &conn,
+        &file(&rows.iter().map(String::as_str).collect::<Vec<_>>()),
+    )
+    .unwrap();
+    assert_eq!(get(&result, "imported"), "2");
+    assert_eq!(get(&result, "coinosv3_skipped"), r#"{"savings": 1}"#);
+}
+
+#[test]
+fn coinosv3_refuses_rows_the_app_cannot_have_written() {
+    let receive =
+        format!("2026-01-07 12:00:00,Spending,receive,ark,5000,0,5000,,complete,{VTXO},,,");
+    let cases: Vec<(String, &str)> = vec![
+        (receive.replace("Spending", "Wallet"), "neither Savings nor Spending"),
+        (receive.replace("Spending", "Savings"), "does not fit"),
+        (format!("2026-01-06 10:00:00,Spending,send,onchain,-1000,1,-1001,,complete,{TXID},,,"), "does not fit"),
+        (receive.replace("receive,ark", "gift,ark"), "unknown Spending type 'gift'"),
+        (receive.replace("receive,ark", "receive,onchain"), "does not fit"),
+        (receive.replace("receive,ark", "board,ark"), "a board row on rail 'ark'"),
+        (receive.replace("5000,0,5000", "5000,0,4999"), "do not add up"),
+        (receive.replace("5000,0,5000", "5000,1,5000"), "do not add up"),
+        (receive.replace("5000,0,5000", "-5000,0,-5000"), "do not add up"),
+        (format!("2026-01-09 10:00:00,Spending,send,ark,-1500,10,-1500,,complete,{VTXO},,,"), "do not add up"),
+        (format!("2026-01-10 10:00:00,Spending,refresh,ark,-5,12,-17,,complete,{TXID},,,"), "do not add up"),
+        (receive.replace("5000,0,5000", "5000.5,0,5000.5"), "not a whole number"),
+        (receive.replace("5000,0,5000", "5e3,0,5000"), "not a whole number"),
+        (receive.replace("5000,0,5000", "0,0,0"), "moves nothing"),
+        (receive.replace("complete", "settled"), "unknown status 'settled'"),
+        (receive.replace("2026-01-07 12:00:00", "2026-01-07T12:00:00Z"), "not YYYY-MM-DD HH:MM:SS"),
+        (receive.replace(VTXO, TXID), "names no Ark coin"),
+        (format!("2026-01-06 10:00:00,Spending,board,onchain,99500,0,99500,,complete,{VTXO},,,"), "names no transaction id"),
+        (format!("2026-01-06 10:00:00,Spending,offboard,onchain,-100,1,-101,,complete,,,,"), "names no transaction id"),
+        (format!("2026-01-09 11:00:00,Spending,ln-send,lightning,-1000,4,-1004,,complete,{LN_IN_HASH},,{},", invoice_of(LN_OUT_HASH)), "names a payment hash its invoice does not"),
+        (format!("{receive},extra"), "more cells than the header"),
+    ];
+    for (line, expected) in cases {
+        let conn = book();
+        let error = run(&conn, &file(&[&line])).unwrap_err();
+        assert!(
+            error.message.contains(expected),
+            "{line}: {}",
+            error.message
+        );
+        assert_eq!(
+            scalar(&conn, "SELECT count(*) FROM transactions"),
+            0,
+            "{line}"
+        );
+    }
+}
+
+fn invoice_of(hash: &str) -> String {
+    let line = SAMPLE
+        .lines()
+        .find(|l| l.contains(",ln-send,") && l.contains(hash))
+        .unwrap();
+    line.split(',').nth(11).unwrap().to_owned()
+}
+
+#[test]
+fn coinosv3_refuses_another_header_and_another_wallet_kind() {
+    let conn = book();
+    let error = run(&conn, &SAMPLE.replace("Net (EUR at the time)", "Net (EUR)")).unwrap_err();
+    assert!(
+        error.message.contains("header does not match"),
+        "{}",
+        error.message
+    );
+    let error = run(&conn, &SAMPLE.replace(",Note\r\n", "\r\n")).unwrap_err();
+    assert!(
+        error.message.contains("header does not match"),
+        "{}",
+        error.message
+    );
+    // Any currency the app may name.
+    assert!(run(
+        &conn,
+        &SAMPLE.replace("Net (EUR at the time)", "Net (CHF at the time)")
+    )
+    .is_ok());
+    let conn = fixture();
+    conn.execute("UPDATE wallets SET kind='descriptor' WHERE id='wallet'", [])
+        .unwrap();
+    let error = run(&conn, SAMPLE).unwrap_err();
+    assert_eq!(error.code, WALLET_KIND_MISMATCH, "{}", error.message);
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 0);
+}
+
+#[test]
+fn coinosv3_one_movement_twice_is_one_row_and_two_that_disagree_refuse() {
+    let receive =
+        format!("2026-01-07 12:00:00,Spending,receive,ark,5000,0,5000,,complete,{VTXO},,,");
+    let conn = book();
+    let result = run(&conn, &file(&[&receive, &receive])).unwrap();
+    assert_eq!(get(&result, "imported"), "1");
+    assert_eq!(get(&result, "coinosv3_skipped"), r#"{"duplicate": 1}"#);
+    let other = receive.replace("5000,0,5000", "6000,0,6000");
+    let error = run(&book(), &file(&[&receive, &other])).unwrap_err();
+    assert!(
+        error.message.contains("row 2: repeats"),
+        "{}",
+        error.message
+    );
+    // Two receives without a reference cannot be told apart.
+    let folded = "2026-01-07 12:30:00,Spending,receive,ark,3000,0,3000,,complete,,,,";
+    let error = run(&book(), &file(&[folded, folded])).unwrap_err();
+    assert!(error.message.contains("repeats"), "{}", error.message);
+}
+
+#[test]
+fn coinosv3_a_free_renewal_and_pending_rows_book_nothing() {
+    let conn = book();
+    let rows = [
+        format!("2026-01-10 10:00:00,Spending,refresh,ark,0,0,0,,complete,{TXID},,,"),
+        format!("2026-01-07 12:00:00,Spending,receive,ark,5000,0,5000,,pending,{VTXO},,,"),
+    ];
+    let result = run(
+        &conn,
+        &file(&rows.iter().map(String::as_str).collect::<Vec<_>>()),
+    )
+    .unwrap();
+    assert_eq!(get(&result, "imported"), "0");
+    assert_eq!(
+        get(&result, "coinosv3_skipped"),
+        r#"{"free_renewal": 1, "pending": 1}"#
+    );
+    assert_eq!(get(&result, "next_step"), "null");
+}
+
+/// docs/reference/coinosv3.md#setting-it-up: the Savings zpub wrapped for the
+/// CLI derives the addresses the desktop's pasted zpub does.
+#[test]
+fn coinosv3_savings_zpub_wrapped_in_wpkh_derives_the_pasted_zpubs_addresses() {
+    let zpub = "zpub6qvRHJQEqEKSCfb8Lwh1ypCMGoHySB6cixgR91DjtA4Pp6boXFanP2rJE3tU38514x5u8tJEcZRynDpcyM14ETFTucDzwb3Ga4FL36cDWPY";
+    let wrapped = crate::descriptors::load(&serde_json::json!({
+        "descriptor": format!("wpkh({zpub}/0/*)"),
+        "change_descriptor": format!("wpkh({zpub}/1/*)"),
+    }))
+    .ok()
+    .flatten()
+    .unwrap();
+    let pasted = crate::material::normalize(zpub, &serde_json::json!({}))
+        .ok()
+        .unwrap();
+    let pasted = crate::descriptors::load(&pasted).ok().flatten().unwrap();
+    for branch in [0, 1] {
+        assert_eq!(
+            wrapped.derive(Some(branch), 0, 3).ok().unwrap(),
+            pasted.derive(Some(branch), 0, 3).ok().unwrap()
+        );
+    }
+}

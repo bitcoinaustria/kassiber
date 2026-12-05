@@ -440,6 +440,7 @@ mod tests {
             ("custom", r#"{"source_format":" "}"#, "manual"),
             ("custom", r#"{"source_format":"bisq"}"#, "file-import"),
             ("phoenix", "{}", "file-import"),
+            ("coinosv3", "{}", "file-import"),
         ];
         for (kind, raw, expected) in cases {
             assert_eq!(class(kind, &object(raw)), expected, "{kind} {raw}");
