@@ -11,6 +11,7 @@ use crate::i18n::t;
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::txdetail::widgets::{field, form_kit};
+use crate::ui::button::{self, Size, Variant};
 use crate::ui::ic;
 
 /// The lock screen's state (LockScreen.tsx); reset by every lock and unlock.
@@ -133,42 +134,37 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
     } else if required {
         // The app's own text field (the setup's passphrase field), not a pill of its own.
         let show = t("common:passphraseReveal.show");
-        let reveal = row()
-            .key("sh-lock-reveal")
-            .size(tk.r(2.0), tk.r(2.0))
-            .center()
-            .radius(tk.r(0.375))
-            .hover(tk.accent)
-            .role("button")
-            .label(show.clone())
-            .help(t(if l.revealed {
-                "common:passphraseReveal.hide"
-            } else {
-                "common:passphraseReveal.show"
-            }))
-            .checked(l.revealed)
-            .focusable(!busy)
-            .disabled(busy)
-            .on_press(|a: &mut App| a.lock.revealed = !a.lock.revealed)
-            .child(ic(
-                if l.revealed { &I::EYE_OFF } else { &I::EYE },
-                tk.r(1.0),
-                tk.muted_fg,
-            ));
-        let mut submit = row()
-            .key("sh-lock-submit")
-            .size(tk.r(2.0), tk.r(2.0))
-            .center()
-            .radius(tk.r(0.375))
-            .fill(tk.primary)
-            .hover(tk.primary_fg.alpha(0.1))
-            .role("button")
-            .label(unlock_label.clone())
-            .help(unlock_label.clone())
-            .focusable(!busy)
-            .disabled(busy)
-            .on_press(unlock)
-            .child(go_icon(l.submitting));
+        let reveal = crate::ui::icon_button(
+            tk,
+            "sh-lock-reveal",
+            if l.revealed { &I::EYE_OFF } else { &I::EYE },
+            &show,
+        )
+        .help(t(if l.revealed {
+            "common:passphraseReveal.hide"
+        } else {
+            "common:passphraseReveal.show"
+        }))
+        .checked(l.revealed)
+        .focusable(!busy)
+        .disabled(busy)
+        .on_press(|a: &mut App| a.lock.revealed = !a.lock.revealed);
+        // The primary icon button on the shared surface: its glyph turns into a spinner while
+        // the unlock runs.
+        let side = tk.r(2.0);
+        let mut submit = button::sized_surface(
+            tk,
+            row().key("sh-lock-submit").size(side, side).center(),
+            Variant::Default,
+            side,
+        )
+        .role("button")
+        .label(unlock_label.clone())
+        .help(unlock_label.clone())
+        .focusable(!busy)
+        .disabled(busy)
+        .on_press(unlock)
+        .child(go_icon(l.submitting));
         if busy {
             submit = submit.opacity(0.5);
         }
@@ -205,30 +201,30 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
         field(tk, input).w_full()
     } else {
         // A plaintext book: the app's primary button.
-        let mut open = row()
-            .key("sh-lock-open")
-            .w_full()
-            .h(tk.r(2.5))
-            .gap(tk.r(0.5))
-            .center()
-            .radius(tk.r(0.375))
-            .fill(tk.primary)
-            .hover(tk.primary_fg.alpha(0.1))
-            .role("button")
-            .label(unlock_label.clone())
-            .focusable(!busy)
-            .disabled(busy)
-            .default_button()
-            .autofocus()
-            .on_press(unlock);
-        if l.submitting {
-            open = open.opacity(0.5).child(go_icon(true));
-        }
-        open = open.child(text(unlock_label).font(tk.tsm(500.0)).color(tk.primary_fg));
-        if !l.submitting {
-            open = open.child(go_icon(false));
-        }
-        open
+        let open = if l.submitting {
+            button::button_busy(
+                tk,
+                "sh-lock-open",
+                Variant::Default,
+                Size::Lg,
+                true,
+                None,
+                &unlock_label,
+                !busy,
+            )
+        } else {
+            button::button_trailing(
+                tk,
+                "sh-lock-open",
+                Variant::Default,
+                Size::Lg,
+                None,
+                &unlock_label,
+                &I::ARROW_RIGHT,
+                !busy,
+            )
+        };
+        open.w_full().default_button().autofocus().on_press(unlock)
     };
     form = form.child(main);
     // One line under the field, reserved so a refusal does not jolt the form: the error, or the
@@ -312,20 +308,16 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
         .child(mark)
         .child(form);
     let footer_label = t("chrome:lock.openOtherBooks");
-    let footer = row()
-        .key("sh-lock-other")
-        .gap(tk.r(0.375))
-        .px(tk.r(0.25))
-        .py(tk.r(0.125))
-        .center_y()
-        .radius(tk.r(0.375))
-        .role("button")
-        .label(footer_label.clone())
-        .focusable(!l.submitting)
-        .disabled(l.submitting)
-        .on_press(open_other_books)
-        .child(ic(&I::ARROW_LEFT, tk.r(0.875), ink2(tk)))
-        .child(text(footer_label).font(tk.tsm(500.0)).color(ink2(tk)));
+    let footer = button::button(
+        tk,
+        "sh-lock-other",
+        Variant::Link,
+        Size::Sm,
+        Some(&I::ARROW_LEFT),
+        &footer_label,
+        !l.submitting,
+    )
+    .on_press(open_other_books);
     // The demo book opens from here too (a separate local copy; Leave demo comes back to this
     // lock screen's books).
     let demo = {
@@ -335,26 +327,21 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
         } else {
             "onboarding:start.tryDemo.title"
         });
-        let mut d = row()
-            .key("sh-lock-demo")
-            .gap(tk.r(0.375))
-            .px(tk.r(0.25))
-            .py(tk.r(0.125))
-            .center_y()
-            .radius(tk.r(0.375))
-            .role("button")
-            .label(label.clone())
-            .help(t("onboarding:start.tryDemo.tooltip"))
-            .focusable(!busy)
-            .disabled(busy)
-            .child(ic(&I::FLASK_CONICAL, tk.r(0.875), ink2(tk)))
-            .child(text(label).font(tk.tsm(500.0)).color(ink2(tk)));
+        let d = button::button(
+            tk,
+            "sh-lock-demo",
+            Variant::Link,
+            Size::Sm,
+            Some(&I::FLASK_CONICAL),
+            &label,
+            !busy,
+        )
+        .help(t("onboarding:start.tryDemo.tooltip"));
         if busy {
-            d = d.opacity(0.5);
+            d
         } else {
-            d = d.on_press(crate::demo::start);
+            d.on_press(crate::demo::start)
         }
-        d
     };
     // `m-auto`: centred in the panel, scrolling to the wordmark in a short window.
     let panel_h = (app.shell.window_h - 40.0 - tk.r(0.375) - 2.0).max(tk.r(30.0));
@@ -465,20 +452,17 @@ pub fn import_root_screen(app: &App, tk: &Tk) -> El {
         .child(header)
         .child(alert);
     let back = t("chrome:importRoot.backToSetup");
-    let footer = row()
-        .key("sh-import-root-back")
-        .gap(tk.r(0.375))
-        .px(tk.r(0.25))
-        .py(tk.r(0.125))
-        .center_y()
-        .radius(tk.r(0.375))
-        .role("button")
-        .label(back.clone())
-        .focusable(true)
-        .autofocus()
-        .on_press(crate::onboarding::reset_local_session)
-        .child(ic(&I::ARROW_LEFT, tk.r(0.875), ink2(tk)))
-        .child(text(back).font(tk.tsm(500.0)).color(ink2(tk)));
+    let footer = button::button(
+        tk,
+        "sh-import-root-back",
+        Variant::Link,
+        Size::Sm,
+        Some(&I::ARROW_LEFT),
+        &back,
+        true,
+    )
+    .autofocus()
+    .on_press(crate::onboarding::reset_local_session);
     let panel_h = (app.shell.window_h - 40.0 - tk.r(0.375) - 2.0).max(tk.r(30.0));
     col()
         .key("sh-import-root-screen")
@@ -500,19 +484,10 @@ fn touch_id_button(app: &App, tk: &Tk, busy: bool) -> Option<El> {
     }
     let label = t("chrome:lock.unlockWithTouchId");
     Some(
-        row()
-            .key("sh-lock-touch")
-            .size(tk.r(2.0), tk.r(2.0))
-            .center()
-            .radius(tk.r(0.375))
-            .hover(tk.accent)
-            .role("button")
-            .label(label.clone())
-            .help(label)
+        crate::ui::icon_button(tk, "sh-lock-touch", &I::FINGERPRINT, &label)
             .focusable(!busy)
             .disabled(busy)
-            .on_press(crate::secrets::start_touch_unlock)
-            .child(ic(&I::FINGERPRINT, tk.r(1.0), tk.muted_fg)),
+            .on_press(crate::secrets::start_touch_unlock),
     )
 }
 
@@ -889,27 +864,23 @@ pub fn sync_card(app: &App, tk: &Tk, at: Option<[f32; 4]>) -> El {
     } else {
         "chrome:firstSync.continueInBackground"
     });
-    // `Button variant="secondary" size="sm" className="rounded-full text-xs"`.
-    let close = row()
-        .key("sh-sync-close")
-        .h(tk.r(2.0))
-        .px(tk.r(0.75))
-        .center()
-        .radius(tk.r(1.0))
-        .fill(tk.muted)
-        .hover(tk.accent)
-        .role("button")
-        .label(close_label.clone())
-        .focusable(true)
-        .on_press(|s: &mut App| {
-            // A failure's card goes for good; a running one only steps back to the line.
-            if s.shell.maint.as_ref().is_some_and(|m| m.failed) {
-                super::maint::clear(s, super::maint::Job::BookRefresh);
-            } else {
-                s.shell.sync_card_open = false;
-            }
-        })
-        .child(text(close_label).font(tk.txs(500.0)).color(tk.fg));
+    let close = button::button(
+        tk,
+        "sh-sync-close",
+        Variant::Outline,
+        Size::Sm,
+        None,
+        &close_label,
+        true,
+    )
+    .on_press(|s: &mut App| {
+        // A failure's card goes for good; a running one only steps back to the line.
+        if s.shell.maint.as_ref().is_some_and(|m| m.failed) {
+            super::maint::clear(s, super::maint::Job::BookRefresh);
+        } else {
+            s.shell.sync_card_open = false;
+        }
+    });
     let footer = col()
         .w_full()
         .mt(tk.r(1.25))
@@ -1073,17 +1044,19 @@ pub fn toasts(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             );
         }
         r = r.child(
-            row()
-                .key(format!("sh-toast-x-{id}"))
-                .size(tk.r(1.25), tk.r(1.25))
-                .center()
-                .radius(tk.r(0.25))
-                .hover(tk.accent)
-                .role("button")
-                .label(dismiss.clone())
-                .focusable(true)
-                .on_press(move |s: &mut App| s.toasts.retain(|x| x.id != id))
-                .child(ic(&I::X, tk.r(0.875), tk.muted_fg)),
+            button::icon_button(
+                tk,
+                format!("sh-toast-x-{id}"),
+                Variant::Ghost,
+                tk.r(1.75),
+                &I::X,
+                tk.r(0.875),
+                dismiss.clone(),
+            )
+            // Pulled into the corner so the 1.75 rem button does not grow a one-line toast.
+            .my(-tk.r(0.25))
+            .mr(-tk.r(0.25))
+            .on_press(move |s: &mut App| s.toasts.retain(|x| x.id != id)),
         );
         stack = stack.child(glass(tk, r));
     }

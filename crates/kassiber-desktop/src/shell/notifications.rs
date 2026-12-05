@@ -623,20 +623,11 @@ pub fn button(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     } else {
         tc("chrome:notifications.labelActive", conds.len(), &[])
     };
-    let mut b = bar_button(tk, "sh-bell", &I::BELL, &label, false)
+    let mut b = bar_button(tk, "sh-bell", &I::BELL, &label, open)
         .expanded(open)
         .on_press(|s: &mut App| s.shell.toggle(Popup::Notifications));
-    if blocking {
-        b = b
-            .fill(tk.alert.solid.alpha(0.10))
-            .border(1.0, tk.alert.solid.alpha(0.35))
-            .border_layout();
-    } else if !conds.is_empty() {
-        b = b
-            .fill(tk.warn.solid.alpha(0.10))
-            .border(1.0, tk.warn.solid.alpha(0.35))
-            .border_layout();
-    }
+    // The tone sits on the count badge only (red while something blocks, else amber); the
+    // button itself stays a plain ghost icon button.
     if !conds.is_empty() {
         b = b.child(
             row()
@@ -644,7 +635,11 @@ pub fn button(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .size(tk.r(1.0), tk.r(1.0))
                 .center()
                 .radius(tk.r(0.5))
-                .fill(tk.destructive)
+                .fill(if blocking {
+                    tk.alert.solid
+                } else {
+                    tk.warn.solid
+                })
                 .a11y_hidden()
                 .child(
                     text(format!("{}", conds.len()))

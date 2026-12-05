@@ -11,10 +11,12 @@ use crate::app::{App, Currency, Privacy, ThemeMode};
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::button;
 use crate::ui::popup::{Popup as Popup_, TriggerExt};
 use crate::ui::{dot, ic};
 
-/// A title-bar icon button (`size-8 rounded-md`, muted glyph, row-hover fill, open = active).
+/// A title-bar icon button: the shared 2 rem ghost icon button, in the soft fill while `active`
+/// (its menu or panel open).
 pub(crate) fn bar_button(
     tk: &Tk,
     key: &str,
@@ -22,32 +24,12 @@ pub(crate) fn bar_button(
     label: &str,
     active: bool,
 ) -> El {
-    row()
-        .key(key.to_owned())
-        .size(tk.r(2.0), tk.r(2.0))
-        .center()
-        .radius(tk.r(0.375))
-        .fill(if active {
-            tk.row_active
-        } else {
-            Color::TRANSPARENT
-        })
-        .border(1.0, Color::TRANSPARENT)
-        .border_layout()
-        .hover(tk.row_hover)
-        .role("button")
-        .label(label.to_owned())
-        .help(label.to_owned())
-        .focusable(true)
-        .child(ic(
-            glyph,
-            tk.r(1.0),
-            if active {
-                tk.sidebar_fg
-            } else {
-                tk.sidebar_muted_fg
-            },
-        ))
+    let b = crate::ui::icon_button(tk, key, glyph, label);
+    if active {
+        b.fill(button::soft_fill(tk))
+    } else {
+        b
+    }
 }
 
 fn back_label(forward: bool) -> String {
@@ -274,52 +256,53 @@ fn freshness(app: &App, tk: &Tk, narrow: bool) -> El {
     r
 }
 
+/// Refresh and its menu as one split pill: it stays special (two pressables sharing one
+/// shape), but uses the ghost icon button's height, ink and hover, rounded only on the outside.
 fn refresh_split(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let open = app.shell.popup == Some(Popup::RefreshMenu);
-    let mut spin = ic(&I::REFRESH_CW, tk.r(1.0), tk.sidebar_muted_fg);
+    let h = tk.r(2.0);
+    let mut spin = ic(&I::REFRESH_CW, tk.r(1.0), tk.muted_fg);
     if app.busy.syncing {
         spin = spin.looping(LoopSpec::rotation(1.0));
     }
-    let left = row()
-        .key("sh-refresh")
-        .size(tk.r(2.0), tk.r(2.0))
-        .center()
-        .corners([tk.r(0.375), 0.0, 0.0, tk.r(0.375)])
-        .hover(tk.row_hover)
-        .role("button")
-        .label(t("chrome:shell.refresh"))
-        // The freshness lives here while it's fine: "Up to date · Refresh book set (⌘R)".
-        .help(format!(
-            "{} · {}",
-            freshness_look(tk, freshness_state(app)).1,
-            tr(
-                "chrome:shell.refreshTitle",
-                &[("shortcut", &shortcut("R", false))]
-            )
-        ))
-        .focusable(true)
-        .busy(app.busy.syncing)
-        .on_press(|s: &mut App| s.refresh_book_from_title_bar(false))
-        .child(spin);
-    let caret = row()
-        .key("sh-refresh-caret")
-        .w(tk.r(1.25))
-        .h(tk.r(2.0))
-        .center()
-        .corners([0.0, tk.r(0.375), tk.r(0.375), 0.0])
-        .border_sides([0.0, 0.0, 0.0, 1.0], tk.border.alpha(tk.border.a * 0.6))
-        .border_layout()
-        .fill(if open {
-            tk.row_active
-        } else {
-            Color::TRANSPARENT
-        })
-        .hover(tk.row_hover)
+    let left = button::surface(
+        tk,
+        row().key("sh-refresh").size(h, h).center(),
+        button::Variant::Ghost,
+    )
+    .corners([h / 2.0, 0.0, 0.0, h / 2.0])
+    .role("button")
+    .label(t("chrome:shell.refresh"))
+    // The freshness lives here while it's fine: "Up to date · Refresh book set (⌘R)".
+    .help(format!(
+        "{} · {}",
+        freshness_look(tk, freshness_state(app)).1,
+        tr(
+            "chrome:shell.refreshTitle",
+            &[("shortcut", &shortcut("R", false))]
+        )
+    ))
+    .focusable(true)
+    .busy(app.busy.syncing)
+    .on_press(|s: &mut App| s.refresh_book_from_title_bar(false))
+    .child(spin);
+    let mut caret = button::surface(
+        tk,
+        row().key("sh-refresh-caret").w(tk.r(1.25)).h(h).center(),
+        button::Variant::Ghost,
+    )
+    .corners([0.0, h / 2.0, h / 2.0, 0.0])
+    .border_sides([0.0, 0.0, 0.0, 1.0], tk.border.alpha(tk.border.a * 0.6))
+    .border_layout();
+    if open {
+        caret = caret.fill(button::soft_fill(tk));
+    }
+    let caret = caret
         .role("button")
         .label(t("chrome:shell.refreshMenu.options"))
         .help(t("chrome:shell.refreshMenu.options"))
         .focusable(true)
-        .child(ic(&I::CHEVRON_DOWN, tk.r(0.75), tk.sidebar_muted_fg))
+        .child(ic(&I::CHEVRON_DOWN, tk.r(0.75), tk.muted_fg))
         .menu_trigger(open, |s: &mut App| s.shell.toggle(Popup::RefreshMenu));
     if open {
         let processing = app.busy.processing;
@@ -476,31 +459,33 @@ fn currency_toggle(app: &App, tk: &Tk) -> El {
     } else {
         (fiat_symbol, euro, bitcoin)
     };
-    row()
-        .key("sh-currency")
-        .size(tk.r(2.0), tk.r(2.0))
-        .center()
-        .radius(tk.r(0.375))
-        .hover(tk.row_hover)
-        .role("button")
-        .checked(btc)
-        .label(tr(
-            "chrome:currencyToggle.label",
-            &[("current", &current), ("next", &next)],
-        ))
-        .help(tr(
-            "chrome:currencyToggle.title",
-            &[("current", &current), ("next", &next)],
-        ))
-        .focusable(true)
-        .on_press(|s: &mut App| {
-            s.prefs.currency = if s.prefs.currency == Currency::Btc {
-                Currency::Fiat
-            } else {
-                Currency::Btc
-            };
-        })
-        .child(text(glyph).font(tk.tsm(600.0)).color(tk.sidebar_fg))
+    // A ghost icon button whose glyph is the currency's symbol (text, not an icon).
+    let h = tk.r(2.0);
+    button::sized_surface(
+        tk,
+        row().key("sh-currency").size(h, h).center(),
+        button::Variant::Ghost,
+        h,
+    )
+    .role("button")
+    .checked(btc)
+    .label(tr(
+        "chrome:currencyToggle.label",
+        &[("current", &current), ("next", &next)],
+    ))
+    .help(tr(
+        "chrome:currencyToggle.title",
+        &[("current", &current), ("next", &next)],
+    ))
+    .focusable(true)
+    .on_press(|s: &mut App| {
+        s.prefs.currency = if s.prefs.currency == Currency::Btc {
+            Currency::Fiat
+        } else {
+            Currency::Btc
+        };
+    })
+    .child(text(glyph).font(tk.tsm(600.0)).color(tk.sidebar_fg))
 }
 
 fn theme_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {

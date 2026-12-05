@@ -20,11 +20,10 @@ use crate::app::App;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::settings::aiform::{self as af, AiForm, Preset, ROUTES, Slot, preset};
-use crate::settings::controls::{
-    Btn, PressIf, amber_soft, btn, checkbox, copy_button, emerald, input, note,
-};
+use crate::settings::controls::{PressIf, amber_soft, checkbox, copy_button, emerald, input, note};
 use crate::settings::model::{is_loopback_http, is_native_locator};
 use crate::theme::Tk;
+use crate::ui::button::{self, Size, Variant};
 use crate::ui::{Cut, ic, oneline};
 
 /// Where the setup is drawn.
@@ -851,38 +850,29 @@ fn advanced(tk: &Tk, slot: Slot, f: &AiForm, url: bool, name: bool, key: bool, m
     };
     let mut c = col().w_full().child(
         row()
-            .key(format!("{k}-advanced"))
             .w_full()
             .px(tk.r(0.25))
-            .py(tk.r(0.375))
             .gap(tk.r(0.375))
             .center_y()
-            .radius(tk.r(0.375))
-            .role("button")
-            .label(t("settings:aiProvider.advancedLabel"))
-            .expanded(open)
-            .focusable(true)
-            .cursor(rune::Cursor::Pointer)
-            .on_press(move |a: &mut App| {
-                let f = af::form_mut(a, slot);
-                f.advanced_open = !f.advanced_open;
-            })
             .child(
-                ic(
-                    if open {
+                button::button(
+                    tk,
+                    format!("{k}-advanced"),
+                    Variant::Link,
+                    Size::Xs,
+                    Some(if open {
                         &I::CHEVRON_DOWN
                     } else {
                         &I::CHEVRON_RIGHT
-                    },
-                    tk.r(0.875),
-                    tk.muted_fg,
+                    }),
+                    &t("settings:aiProvider.advancedLabel"),
+                    true,
                 )
-                .a11y_hidden(),
-            )
-            .child(
-                text(t("settings:aiProvider.advancedLabel"))
-                    .font(tk.txs(500.0))
-                    .color(tk.muted_fg),
+                .expanded(open)
+                .on_press(move |a: &mut App| {
+                    let f = af::form_mut(a, slot);
+                    f.advanced_open = !f.advanced_open;
+                }),
             )
             .child(el().grow(1.0))
             .child(
@@ -914,46 +904,28 @@ fn advanced(tk: &Tk, slot: Slot, f: &AiForm, url: bool, name: bool, key: bool, m
             .gap(tk.r(0.375))
             .child(label_text(tk, t("settings:aiProvider.postureLabel")));
         if !proxy {
-            let mut seg = row()
-                .w_full()
-                .gap(tk.r(0.25))
-                .padding(tk.r(0.1875))
-                .radius(tk.r(0.5))
-                .fill(tk.fg.alpha(0.05))
-                .role("group")
-                .label(t("settings:aiProvider.postureLabel"));
-            for kind in ["local", "remote", "tee"] {
-                let on = f.kind == kind;
-                seg = seg.child(
-                    row()
-                        .key(format!("{k}-kind-{kind}"))
-                        .grow(1.0)
-                        .py(tk.r(0.3125))
-                        .center()
-                        .radius(tk.r(0.375))
-                        .fill(if on {
-                            tk.card
-                        } else {
-                            rune::Color::TRANSPARENT
-                        })
-                        .hover(if on { tk.card } else { tk.fg.alpha(0.05) })
-                        .role("button")
-                        .checked(on)
-                        .label(t(&format!("settings:aiProvider.posture.{kind}")))
-                        .focusable(true)
-                        .on_press(move |a: &mut App| {
-                            let f = af::form_mut(a, slot);
-                            f.kind = kind.to_owned();
-                            f.auto_remote = None;
-                        })
-                        .child(
-                            text(t(&format!("settings:aiProvider.posture.{kind}")))
-                                .font(tk.txs(500.0))
-                                .color(if on { tk.fg } else { tk.muted_fg }),
-                        ),
-                );
-            }
-            posture = posture.child(seg);
+            let segs = ["local", "remote", "tee"]
+                .into_iter()
+                .map(|kind| {
+                    crate::ui::segment(
+                        tk,
+                        &format!("{k}-kind-{kind}"),
+                        t(&format!("settings:aiProvider.posture.{kind}")),
+                        f.kind == kind,
+                    )
+                    .grow(1.0)
+                    .on_press(move |a: &mut App| {
+                        let f = af::form_mut(a, slot);
+                        f.kind = kind.to_owned();
+                        f.auto_remote = None;
+                    })
+                })
+                .collect();
+            posture = posture.child(
+                crate::ui::segmented(tk, segs)
+                    .w_full()
+                    .label(t("settings:aiProvider.postureLabel")),
+            );
         }
         posture = posture.child(muted(
             tk,
@@ -1194,25 +1166,22 @@ fn test_area(tk: &Tk, host: Host, f: &AiForm) -> El {
     .then(|| t("settings:aiProvider.errorTestDisabled"));
     let running = f.test.state == "running" && f.test.target == af::test_fingerprint(f);
     let ok = !busy && disabled_reason.is_none() && !running;
-    let mut test_btn = btn(
+    let test_btn = button::button_busy(
         tk,
         format!("{k}-test"),
+        Variant::Outline,
+        Size::Sm,
+        running,
+        None,
         &t(if proxy {
             "settings:aiProvider.testDiscover"
         } else {
             "settings:aiProvider.testConnection"
         }),
-        Btn::Outline,
         ok,
     )
-    .h(tk.r(2.0))
     .help(disabled_reason.unwrap_or_else(|| t("settings:aiProvider.testHint")))
     .press_if(ok, move |a| af::handle_test(a, slot));
-    if running {
-        test_btn = test_btn.child(
-            ic(&I::LOADER_CIRCLE, tk.r(0.875), tk.fg).looping(rune::LoopSpec::rotation(0.9)),
-        );
-    }
     let mut c = col().w_full().gap(tk.r(0.625));
     let mut line = row().w_full().gap(tk.r(0.75)).center_y().child(test_btn);
     if f.test.state == "idle" || f.test.listing != af::listing_fingerprint(f) {
@@ -1303,15 +1272,17 @@ fn use_button(tk: &Tk, host: Host, f: &AiForm) -> Option<El> {
             &[("model", f.model.text.trim())],
         )
     };
-    let mut b = btn(tk, format!("{}-use", slot.key()), &label, Btn::Primary, ok)
-        .h(tk.r(2.0))
-        .press_if(ok, move |a| af::submit(a, slot));
-    if f.saving.is_some() {
-        b = b.child(
-            ic(&I::LOADER_CIRCLE, tk.r(0.875), tk.primary_fg)
-                .looping(rune::LoopSpec::rotation(0.9)),
-        );
-    }
+    let b = button::button_busy(
+        tk,
+        format!("{}-use", slot.key()),
+        Variant::Default,
+        Size::Sm,
+        f.saving.is_some(),
+        None,
+        &label,
+        ok,
+    )
+    .press_if(ok, move |a| af::submit(a, slot));
     Some(row().w_full().justify_end().child(b))
 }
 
@@ -1742,15 +1713,18 @@ fn subscription(app: &App, tk: &Tk, host: Host, f: &AiForm) -> El {
             && app.assistant.checks.runtime_pending.is_empty()
             && app.prefs.ai_features;
         let pname = p.name.clone();
-        let mut use_btn = btn(tk, format!("{k}-use-{i}"), &label, Btn::Outline, enabled)
-            .label(tr("assistant:setup.useAria", &[("name", &name)]));
-        if pending {
-            use_btn = use_btn.child(
-                ic(&I::LOADER_CIRCLE, tk.r(0.75), tk.fg).looping(rune::LoopSpec::rotation(0.9)),
-            );
-        }
-        let use_btn =
-            use_btn.press_if(enabled, move |s: &mut App| super::checks::set_up(s, &pname));
+        let use_btn = button::button_busy(
+            tk,
+            format!("{k}-use-{i}"),
+            Variant::Outline,
+            Size::Xs,
+            pending,
+            None,
+            &label,
+            enabled,
+        )
+        .label(tr("assistant:setup.useAria", &[("name", &name)]))
+        .press_if(enabled, move |s: &mut App| super::checks::set_up(s, &pname));
         list = list.child(agent_line(
             tk,
             format!("{k}-row-{i}"),
@@ -1772,11 +1746,13 @@ fn subscription(app: &App, tk: &Tk, host: Host, f: &AiForm) -> El {
         if chosen {
             ic(&I::CHECK, tk.r(1.0), tk.fg).a11y_hidden()
         } else {
-            btn(
+            button::button(
                 tk,
                 format!("{k}-proxy"),
+                Variant::Outline,
+                Size::Xs,
+                None,
                 &t("assistant:setup.setUp"),
-                Btn::Outline,
                 true,
             )
             .label(tr("assistant:setup.useAria", &[("name", proxy.label)]))

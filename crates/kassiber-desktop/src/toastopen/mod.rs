@@ -23,7 +23,7 @@ use std::rc::Rc;
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use rune::{El, Tx, row, text};
+use rune::{El, Tx, row};
 
 use crate::app::{App, ToastTone};
 use crate::i18n::{Lang, t, tr};
@@ -519,58 +519,40 @@ pub fn toast_key(action: &ToastAction, toast_id: u64) -> String {
     format!("sh-toast-{}-{toast_id}", action.id)
 }
 
-/// The actions on one line: text controls in the `rest` colour (`hover` while the pointer or
-/// keyboard focus is on one), or buttons for an [`ActionLook`] that asks for one.
+/// The actions on one line: shared `Link` buttons, or a primary button for an [`ActionLook`]
+/// that asks for one. `_rest` and `_hover` were the links' own inks; links now take the shared
+/// `Link` ink (the parameters stay until the callers in other areas drop them).
 pub fn links(
     tk: &Tk,
     actions: &[ToastAction],
     key: impl Fn(&ToastAction) -> String,
-    rest: rune::Color,
-    hover: rune::Color,
+    _rest: rune::Color,
+    _hover: rune::Color,
 ) -> El {
     let mut r = row().gap(tk.r(0.75)).center_y();
     for a in actions.iter().take(2) {
         let run = a.run.clone();
-        let button = match a.look {
-            ActionLook::Link => None,
-            ActionLook::Primary(icon) => Some((crate::ui::button::Variant::Default, icon)),
+        let (variant, icon) = match a.look {
+            ActionLook::Link => (crate::ui::button::Variant::Link, None),
+            ActionLook::Primary(icon) => (crate::ui::button::Variant::Default, icon),
         };
-        if let Some((variant, icon)) = button {
-            let mut b = crate::ui::button::button(
-                tk,
-                key(a),
-                variant,
-                crate::ui::button::Size::Xs,
-                icon,
-                &a.label,
-                true,
-            )
-            .label(a.name.clone())
-            .cursor(rune::Cursor::Pointer)
-            .on_press(move |s: &mut App| run(s));
-            // A name that says more than the label (where the button leads) is its tooltip.
-            if a.name != a.label {
-                b = b.help(a.name.clone());
-            }
-            r = r.child(b);
-            continue;
+        let mut b = crate::ui::button::button(
+            tk,
+            key(a),
+            variant,
+            crate::ui::button::Size::Xs,
+            icon,
+            &a.label,
+            true,
+        )
+        .label(a.name.clone())
+        .cursor(rune::Cursor::Pointer)
+        .on_press(move |s: &mut App| run(s));
+        // A name that says more than the label (where a button leads) is its tooltip.
+        if variant != crate::ui::button::Variant::Link && a.name != a.label {
+            b = b.help(a.name.clone());
         }
-        r = r.child(
-            row()
-                .key(key(a))
-                .role("button")
-                .label(a.name.clone())
-                .focusable(true)
-                .cursor(rune::Cursor::Pointer)
-                .hover_group()
-                .on_press(move |s: &mut App| run(s))
-                .child(
-                    text(a.label.clone())
-                        .font(tk.txs(500.0))
-                        .color(rest)
-                        .group_color(hover),
-                ),
-        );
+        r = r.child(b);
     }
     r
 }
