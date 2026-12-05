@@ -2406,6 +2406,11 @@ fn run(
         // into the Savings descriptor wallet or another source's.
         if request.format == Format::CoinosV3 {
             exchange::require_kind(&lock, wallet, "coinos v3", "coinosv3")?;
+            // Under the lock, as the book's network and the stored rows a
+            // newer export is compared with cannot change before it writes.
+            let network = markers::book_network(&lock, &request.profile_id)?;
+            coinosv3::check_networks(network, &rows)?;
+            coinosv3::hold_possible_duplicates(&lock, &wallet.id, &rows, &mut records)?;
         }
     }
     // Under the lock: the book's network the addresses are checked against

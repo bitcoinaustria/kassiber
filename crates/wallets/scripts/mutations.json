@@ -10606,8 +10606,8 @@
   {
     "id": "W-coinosv3-round-txid",
     "file": "crates/wallets/src/file_import/coinosv3.rs",
-    "find": "                    \"ark_round_txid\"\n",
-    "replace": "                    \"txid\"\n",
+    "find": "raw.insert(\"ark_round_txid\".into()",
+    "replace": "raw.insert(\"txid\".into()",
     "expect_failing": [
       "coinosv3_sample_books_every_spending_type_and_leaves_savings_out"
     ],
@@ -10647,7 +10647,7 @@
   {
     "id": "W-coinosv3-duplicate",
     "file": "crates/wallets/src/file_import/coinosv3.rs",
-    "find": "rows[earlier].data != row.data || ",
+    "find": "same(&rows[earlier].data) != same(&row.data)\n                || ",
     "replace": "",
     "expect_failing": [
       "coinosv3_one_movement_twice_is_one_row_and_two_that_disagree_refuse"
@@ -10657,7 +10657,7 @@
   {
     "id": "W-coinosv3-anonymous-duplicate",
     "file": "crates/wallets/src/file_import/coinosv3.rs",
-    "find": " || row.data[MARK][\"anonymous\"] == json!(true)",
+    "find": "\n                || row.data[MARK][\"anonymous\"] == json!(true)",
     "replace": "",
     "expect_failing": [
       "coinosv3_one_movement_twice_is_one_row_and_two_that_disagree_refuse"
@@ -10703,6 +10703,86 @@
       "coinosv3_sample_books_every_spending_type_and_leaves_savings_out"
     ],
     "rule": "A held coinos v3 row is stored excluded from accounting."
+  },
+  {
+    "id": "W-coinosv3-renewal-number",
+    "file": "crates/wallets/src/file_import/coinosv3.rs",
+    "find": "            id = format!(\"{id}:{alike}\");\n",
+    "replace": "",
+    "expect_failing": [
+      "coinosv3_paid_renewals_of_one_round_stay_apart"
+    ],
+    "rule": "Paid renewals alike in round, date and fee are numbered apart, never merged as one."
+  },
+  {
+    "id": "W-coinosv3-renewal-identity",
+    "file": "crates/wallets/src/file_import/coinosv3.rs",
+    "find": "Some(format!(\"{txid}:{occurred}:{fee}\"))",
+    "replace": "Some(txid)",
+    "expect_failing": [
+      "coinosv3_paid_renewals_of_one_round_stay_apart"
+    ],
+    "rule": "A renewal is identified by its round txid, date and fee, so renewals of one round never refuse the file."
+  },
+  {
+    "id": "W-coinosv3-possible-duplicate",
+    "file": "crates/wallets/src/file_import/coinosv3.rs",
+    "find": "            record.hold = Some(POSSIBLE_DUPLICATE);\n",
+    "replace": "",
+    "expect_failing": [
+      "coinosv3_a_folded_lightning_receipt_is_held_as_a_possible_duplicate"
+    ],
+    "rule": "A newer export's ln-receive that may tell a stored Ark receive again is held for review."
+  },
+  {
+    "id": "W-coinosv3-possible-duplicate-listed",
+    "file": "crates/wallets/src/file_import/coinosv3.rs",
+    "find": "                && !listed.contains(id.as_str())\n",
+    "replace": "",
+    "expect_failing": [
+      "coinosv3_a_folded_lightning_receipt_is_held_as_a_possible_duplicate"
+    ],
+    "rule": "A stored receive the newer export still lists makes no possible duplicate."
+  },
+  {
+    "id": "W-coinosv3-possible-duplicate-range",
+    "file": "crates/wallets/src/file_import/coinosv3.rs",
+    "find": "\n                && (first.as_str()..=last.as_str()).contains(&at.as_str());",
+    "replace": ";",
+    "expect_failing": [
+      "coinosv3_a_folded_lightning_receipt_is_held_as_a_possible_duplicate"
+    ],
+    "rule": "Only a stored receive inside the newer export's dates can be a possible duplicate."
+  },
+  {
+    "id": "W-coinosv3-possible-duplicate-amount",
+    "file": "crates/wallets/src/file_import/coinosv3.rs",
+    "find": ".filter(|(_, _, amount)| Some(*amount) == sats)",
+    "replace": ".filter(|_| sats.is_some())",
+    "expect_failing": [
+      "coinosv3_a_folded_lightning_receipt_is_held_as_a_possible_duplicate"
+    ],
+    "rule": "Only a stored receive of the same amount can be a possible duplicate."
+  },
+  {
+    "id": "W-coinosv3-invoice-network",
+    "file": "crates/wallets/src/file_import/coinosv3.rs",
+    "find": "            if invoice != book {",
+    "replace": "            if false {",
+    "expect_failing": [
+      "coinosv3_refuses_an_invoice_or_address_of_another_network"
+    ],
+    "rule": "An invoice of another network than the book's refuses the file."
+  },
+  {
+    "id": "W-coinosv3-address-network",
+    "file": "crates/wallets/src/file_import/coinosv3.rs",
+    "find": "            if !on_network {",
+    "replace": "            if false {",
+    "expect_failing": [
+      "coinosv3_refuses_an_invoice_or_address_of_another_network"
+    ],
+    "rule": "An on-chain To of another network than the book's refuses the file."
   },
   {
     "id": "W-coinosv3-import-mark-stamped",
