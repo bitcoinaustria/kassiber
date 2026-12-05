@@ -14,6 +14,7 @@ use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::model::{Snapshot, TxStatus};
 use crate::theme::Tk;
+use crate::ui::oneline::{Cut, line};
 use crate::ui::{dot, ic, sensitive};
 
 fn card(tk: &Tk, min_w: f32, max_w: f32, pad: f32) -> El {
@@ -290,6 +291,25 @@ fn basis_hint() -> String {
     t("overview:completeness.hint.incomplete")
 }
 
+/// A grouped event's flow and its wallet or counterparty, "Outgoing · Cold Storage 2024". The
+/// flow stays whole and the name is cut in the middle in what is left: names often differ only
+/// at the end. The card is itself the hover, so a cut name has no hover of its own.
+fn member_label(tk: &Tk, flow: String, who: &str) -> El {
+    let style = tk.t2xs(400.0);
+    let mut r = row()
+        .grow(1.0)
+        .shrink()
+        .gap(4.0)
+        .center_y()
+        .child(text(flow).font(style).color(tk.fg).single_line());
+    if !who.is_empty() {
+        r = r
+            .child(text("·").font(style).color(tk.fg))
+            .child(line(who, Cut::Middle).font(style).color(tk.fg).shrink());
+    }
+    r
+}
+
 fn event_card(c: &Ctx, p: &Pt, max_rows: usize) -> El {
     let tk = c.tk;
     let hide = c.hide;
@@ -401,11 +421,7 @@ fn event_card(c: &Ctx, p: &Pt, max_rows: usize) -> El {
                 .clone()
                 .or(me.account.clone())
                 .unwrap_or_default();
-            let label = if who.is_empty() {
-                me.flow.label()
-            } else {
-                format!("{} · {}", me.flow.label(), who)
-            };
+            let label = member_label(tk, me.flow.label(), &who);
             let amt = match me.flow {
                 AFlow::Movement => format::btc(me.activity_btc, 6, false),
                 _ => format::btc(me.signed, 6, true),
@@ -416,14 +432,7 @@ fn event_card(c: &Ctx, p: &Pt, max_rows: usize) -> El {
                     .gap(6.0)
                     .center_y()
                     .child(dot(6.0, flow_color(tk, me.flow)))
-                    .child(
-                        text(label)
-                            .font(tk.t2xs(400.0))
-                            .color(tk.fg)
-                            .truncate()
-                            .grow(1.0)
-                            .min_w(0.0),
-                    )
+                    .child(label)
                     .child(sensitive(
                         amt,
                         tk.t2xs(500.0).features("'tnum' 1"),
@@ -757,4 +766,35 @@ pub fn basis_gap_popover(tk: &Tk, s: &Snapshot, anchor: &str, layer: &mut Vec<El
         6.0,
     ));
     let _ = View::Compact;
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::theme::Tk;
+    use crate::ui::oneline::probe::elements;
+
+    /// A grouped member keeps its flow whole and cuts its wallet name in what is left, inside
+    /// the row: the name is its own text, so the cut keeps both of its ends.
+    #[test]
+    fn a_member_cuts_its_name_not_its_flow() {
+        const NAME: &str = "Family Foundation Treasury Multisig Vault Spending 2";
+        let els = elements(160.0, || {
+            super::member_label(&Tk::new(true, 1.0), "Outgoing".into(), NAME)
+        });
+        let find = |s: &str| els.iter().find(|e| e.text.as_deref() == Some(s)).unwrap();
+        let (flow, name) = (find("Outgoing"), find(NAME));
+        let tk = Tk::new(true, 1.0);
+        let flow_w = rune::text::measure("Outgoing", &[], tk.t2xs(400.0), None).0;
+        assert!(
+            flow.rect[2] >= flow_w - 0.5,
+            "the flow stays whole: {:?}",
+            flow.rect
+        );
+        assert!(name.rect[0] + name.rect[2] <= 160.5, "{:?}", name.rect);
+        assert!(
+            name.rect[2] > 20.0,
+            "the name keeps some width: {:?}",
+            name.rect
+        );
+    }
 }
