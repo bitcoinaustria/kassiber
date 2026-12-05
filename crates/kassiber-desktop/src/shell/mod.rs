@@ -1040,7 +1040,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
             .as_ref()
             .is_some_and(|m| m.job == maint::Job::BookRefresh);
     let job_running = app.shell.maint.as_ref().is_some_and(|m| !m.failed);
-    if (app.busy.reads > 0 || job_running) && !app.locked {
+    if (app.foreground_busy() || job_running) && !app.locked {
         panel = panel.child(overlays::route_progress(app, tk, !card));
     }
     if card {

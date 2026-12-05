@@ -640,8 +640,6 @@ pub fn run_turn(
         );
         return false;
     };
-    // A streaming answer is not a foreground read: it does not hold the route progress line.
-    app.busy.reads = app.busy.reads.saturating_sub(1);
     app.assistant.streaming = true;
     app.assistant.turn = Some(Turn {
         request_id,
@@ -729,8 +727,6 @@ fn on_mutation(app: &mut App, _kind: &str) {
 
 /// The terminal `ai.chat` record.
 fn on_chat_reply(app: &mut App, r: &Reply) {
-    // The send took this one back off the foreground count; `handle` just took it again.
-    app.busy.reads += 1;
     let Some(turn) = app.assistant.turn.as_ref() else {
         return;
     };
