@@ -307,7 +307,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .press_if(!forget_busy, |a| {
                     super::dialogs::confirm(
                         a,
-                        t("settings:touchId.forgetAllConfirm"),
+                        super::controls::Ask::t("settings:touchId.forgetAllConfirm"),
                         super::dialogs::Confirmed::ForgetAllUnlock,
                     )
                 }),

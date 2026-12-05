@@ -606,6 +606,7 @@
       "checkedAgo": "checked {{ago}}",
       "stale": "The last check failed; showing the earlier result.",
       "offline": "Offline mode is on. Only local providers can be checked.",
+      "changed": "This provider changed before its check could start, so nothing was contacted. Check it again.",
       "aiOff": "Turn on the assistant to check providers.",
       "switchedOff": "Off. Turn it on to check it."
     },

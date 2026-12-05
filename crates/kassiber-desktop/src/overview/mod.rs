@@ -23,6 +23,7 @@ pub(crate) mod holdings_model;
 pub(crate) mod l10n;
 mod menu;
 mod recent;
+pub use recent::{counterparty_el, counterparty_label};
 mod stats;
 mod welcome;
 mod widgets;
@@ -308,6 +309,37 @@ fn conn_mut<'a>(v: &'a mut serde_json::Value, label: &str) -> Option<&'a mut ser
         .find(|c| c["label"].as_str() == Some(label))
 }
 
+/// A wallet name far longer than its column, ending in the part that tells it apart.
+pub(crate) fn long_name(label: &str) -> String {
+    format!("Family Foundation Treasury Multisig Vault {label}")
+}
+
+/// SYNTHETIC: every source renamed to a long name (never in the book), in the holdings and in
+/// the transactions' wallets, so the cut names can be looked at.
+fn long_names(a: &mut App) {
+    edit_raw(a, |v| {
+        let mut renamed = std::collections::HashMap::new();
+        for c in v["connections"].as_array_mut().into_iter().flatten() {
+            if let Some(label) = c["label"].as_str().map(str::to_owned) {
+                let long = long_name(&label);
+                c["label"] = long.clone().into();
+                renamed.insert(label, long);
+            }
+        }
+        for tx in v["txs"].as_array_mut().into_iter().flatten() {
+            if let Some(account) = tx["account"].as_str() {
+                // A transfer names both wallets: "from -> to".
+                let account = account
+                    .split(" -> ")
+                    .map(|w| renamed.get(w).map(String::as_str).unwrap_or(w))
+                    .collect::<Vec<_>>()
+                    .join(" -> ");
+                tx["account"] = account.into();
+            }
+        }
+    });
+}
+
 fn layout(a: &mut App, l: holdings_model::Layout) {
     a.ov.holdings.layout = l;
 }
@@ -553,6 +585,14 @@ pub static SCENES: &[crate::app::Scene] = &[
         a.ov.holdings.rails = vec![holdings_model::Group::Lightning];
         a.ov.menu_open = true;
         a.ov.menu_sub = Some("rails");
+    }),
+    ("overview-holdings-synthetic-long-names", |a| {
+        long_names(a);
+        layout(a, holdings_model::Layout::Table);
+    }),
+    ("overview-holdings-synthetic-long-names-de", |a| {
+        long_names(a);
+        a.prefs.lang = crate::i18n::Lang::De;
     }),
     ("overview-holdings-synthetic-sync-states", |a| {
         edit_raw(a, |v| {

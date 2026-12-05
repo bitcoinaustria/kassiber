@@ -1300,7 +1300,7 @@ fn delete(app: &mut App) {
     }
     super::dialogs::confirm(
         app,
-        tr("settings:deleteBackend.confirm", &[("name", &b.name)]),
+        super::controls::Ask::tr("settings:deleteBackend.confirm", &[("name", &b.name)]),
         super::dialogs::Confirmed::DeleteBackend(b.id.clone()),
     );
 }

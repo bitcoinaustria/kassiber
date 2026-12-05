@@ -357,12 +357,14 @@ fn reconcile_card(tk: &Tk, imported: i64, utxo: i64, delta: i64, hide: bool) -> 
                             )),
                     ),
             )
+            // The gap and its cause wrap beside the figures rather than run past the card.
             .child(
                 col()
                     .items_end()
-                    .min_w(0.0)
+                    .shrink()
                     .child(
                         row()
+                            .shrink()
                             .gap(tk.r(0.375))
                             .px(tk.r(0.625))
                             .py(tk.r(0.25))
@@ -371,7 +373,13 @@ fn reconcile_card(tk: &Tk, imported: i64, utxo: i64, delta: i64, hide: bool) -> 
                             .border(1.0, h("#d97706").alpha(0.2))
                             .center_y()
                             .child(ic(&I::TRIANGLE_ALERT, tk.r(0.875), pill_ink))
-                            .child(text(pill).font(tk.txs(500.0)).color(pill_ink)),
+                            .child(
+                                text(pill)
+                                    .font(tk.txs(500.0))
+                                    .color(pill_ink)
+                                    .wrap()
+                                    .shrink(),
+                            ),
                     )
                     .child(
                         text(hint)

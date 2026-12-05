@@ -19,6 +19,7 @@ use crate::icons as I;
 use crate::model::{self, Flow, RecentRow, Snapshot, TxStatus};
 use crate::theme::Tk;
 use crate::txdetail::widgets::{Variant, spinner};
+use crate::ui::oneline::{Cut, revealed};
 use crate::ui::{hairline, ic, sensitive, surface};
 
 /// One refresh progress line.
@@ -742,28 +743,24 @@ fn refresh_panel(tk: &Tk, s: &State, win: f32) -> El {
         );
     }
     for p in &s.progress {
-        let book = p
-            .book
-            .clone()
-            .unwrap_or_else(|| t("overview:birdsEye.refreshPanel.fallbackBook"));
-        let rest = match &p.line {
-            Some(l) => format!(" · {l}"),
-            None => {
-                let phase = p.phase.as_deref().map(phase_label).unwrap_or("In progress");
-                format!(
-                    " · {phase}{}",
-                    p.source
-                        .as_ref()
-                        .map(|s| format!(" · {s}"))
-                        .unwrap_or_default()
-                )
-            }
-        };
-        lines = lines.child(
-            boxed(row().w_full().px(tk.r(0.75)).py(tk.r(0.5)))
-                .child(text(book).font(tk.tsm(500.0)).color(tk.fg))
-                .child(text(rest).font(tk.tsm(400.0)).color(tk.muted_fg).truncate()),
+        let mut r = boxed(
+            row()
+                .w_full()
+                .min_w(0.0)
+                .px(tk.r(0.75))
+                .py(tk.r(0.5))
+                .gap(4.0),
         );
+        for (i, (part, how)) in progress_parts(p).into_iter().enumerate() {
+            let (font, color) = if i == 0 {
+                (tk.tsm(500.0), tk.fg)
+            } else {
+                r = r.child(text("·").font(tk.tsm(400.0)).color(tk.muted_fg));
+                (tk.tsm(400.0), tk.muted_fg)
+            };
+            r = r.child(revealed(part, how).font(font).color(color).shrink());
+        }
+        lines = lines.child(r);
     }
     let summary = match &s.summary {
         Some(x) => {
@@ -825,23 +822,6 @@ fn refresh_panel(tk: &Tk, s: &State, win: f32) -> El {
         .live_region(rune::LiveRegion::Polite)
         .child(head)
         .child(body.px(tk.card_pad()))
-}
-
-/// `PHASE_LABELS` (lib/syncProgress.ts), hard-coded English in the web too.
-fn phase_label(phase: &str) -> &str {
-    match phase {
-        "discovery" => "Discovering wallet history",
-        "backend_fetch" => "Fetching source history",
-        "decode_enrich" => "Decoding and enriching transactions",
-        "import" | "importing" => "Importing transactions",
-        "rate_coverage" => "Checking market-rate coverage",
-        "auto_pair" => "Pairing swaps and transfers",
-        "journal_refresh" => "Refreshing journals",
-        "rate_limited" => "Waiting out rate limit",
-        "done" => "Refresh complete",
-        "error" => "Refresh needs attention",
-        other => other,
-    }
 }
 
 /// One book: name, its sources and transactions, what needs attention (only then), BTC and fiat
@@ -1352,11 +1332,7 @@ fn recent_row(
             Currency::Btc
         }
     });
-    let counterparty = if r.counterparty == "Unassigned" {
-        t("overview:recentTx.unassigned")
-    } else {
-        r.counterparty.clone()
-    };
+    let counterparty = crate::overview::counterparty_label(r);
     let (id, book) = (r.id.clone(), scope);
     row()
         .key(format!("be-recent-row-{i}"))
@@ -1385,19 +1361,12 @@ fn recent_row(
             col()
                 .grow(1.0)
                 .min_w(0.0)
-                .child(
-                    sensitive(
-                        if r.counterparty.is_empty() {
-                            r.txid.clone()
-                        } else {
-                            counterparty
-                        },
-                        TextStyle::new(13.0, 500.0).lh(13.0 * 1.25),
-                        tk.fg,
-                        hide,
-                    )
-                    .truncate(),
-                )
+                .child(crate::overview::counterparty_el(
+                    tk,
+                    &r.title,
+                    TextStyle::new(13.0, 500.0).lh(13.0 * 1.25),
+                    hide,
+                ))
                 .child(meta),
         )
         .child(col().items_end().pl(tk.r(0.5)).child(amount).child(
@@ -1411,6 +1380,31 @@ fn flow_icon(f: Flow) -> &'static Icon {
         Flow::Outgoing => &I::ARROW_UP_RIGHT,
         Flow::Transfer | Flow::Swap => &I::ARROW_LEFT_RIGHT,
     }
+}
+
+/// What a refresh progress line shows, in order, and where each part is cut. A book's name
+/// is cut in the middle (names often differ at their end), the "Selected book" placeholder and
+/// the phase or the shell's line at their end (prose), and a wallet or backend source is its
+/// own part, cut in the middle.
+fn progress_parts(p: &Progress) -> Vec<(String, Cut)> {
+    let mut parts = vec![match &p.book {
+        Some(book) => (book.clone(), Cut::Middle),
+        None => (t("overview:birdsEye.refreshPanel.fallbackBook"), Cut::End),
+    }];
+    match &p.line {
+        Some(l) => parts.push((l.clone(), Cut::End)),
+        None => {
+            let phase = p.phase.as_deref().map_or_else(
+                || t("chrome:syncProgress.inProgress"),
+                crate::shell::maint::phase_label,
+            );
+            parts.push((phase, Cut::End));
+            if let Some(source) = &p.source {
+                parts.push((source.clone(), Cut::Middle));
+            }
+        }
+    }
+    parts
 }
 
 /// SYNTHETIC scene state: a finished run's panel (two progress records and a summary), without
@@ -1451,6 +1445,70 @@ mod refresh_tests {
         }
     }
 
+    /// A progress line cuts a book's name in the middle and the "Selected book" placeholder at
+    /// its end; the phase is prose, and a source is its own part, cut in the middle.
+    #[test]
+    fn progress_cuts_each_part_by_what_it_is() {
+        let fallback = t("overview:birdsEye.refreshPanel.fallbackBook");
+        let structured = Progress {
+            book: Some("Family Foundation Treasury Book 2".into()),
+            phase: Some("backend_fetch".into()),
+            source: Some("Cold Storage Multisig Vault 2024".into()),
+            line: None,
+        };
+        assert_eq!(
+            progress_parts(&structured),
+            [
+                ("Family Foundation Treasury Book 2".into(), Cut::Middle),
+                (crate::shell::maint::phase_label("backend_fetch"), Cut::End),
+                ("Cold Storage Multisig Vault 2024".into(), Cut::Middle),
+            ]
+        );
+        let unstructured = Progress {
+            book: None,
+            phase: None,
+            source: None,
+            line: Some("Syncing wallets 3 of 7".into()),
+        };
+        assert_eq!(
+            progress_parts(&unstructured),
+            [
+                (fallback, Cut::End),
+                ("Syncing wallets 3 of 7".into(), Cut::End),
+            ]
+        );
+    }
+
+    /// In a narrow panel every part of a progress line stays inside it, and a cut source
+    /// shows its whole name on hover.
+    #[test]
+    fn a_narrow_progress_line_reveals_its_cut_source() {
+        const SOURCE: &str = "Family Foundation Treasury Multisig Vault Spending 2";
+        let els = crate::ui::oneline::probe::elements(220.0, || {
+            let tk = Tk::new(true, 1.0);
+            let mut r = row().w_full().min_w(0.0).gap(4.0);
+            for (part, how) in progress_parts(&Progress {
+                book: Some("Regtest Demo".into()),
+                phase: Some("backend_fetch".into()),
+                source: Some(SOURCE.into()),
+                line: None,
+            }) {
+                r = r.child(revealed(part, how).font(tk.tsm(400.0)).shrink());
+            }
+            r
+        });
+        let source = els
+            .iter()
+            .find(|e| e.text.as_deref() == Some(SOURCE))
+            .expect("the source is its own text");
+        assert!(
+            source.rect[0] + source.rect[2] <= 220.5,
+            "{:?}",
+            source.rect
+        );
+        assert!(crate::ui::oneline::probe::hovers(&els).contains(&SOURCE.to_owned()));
+    }
+
     /// A book refresh (an exclusion elsewhere) reads the same set again; the answer from
     /// before the refresh does not land as current.
     #[test]
@@ -1468,5 +1526,82 @@ mod refresh_tests {
         on_reply(&mut app, "reports.books.be.snapshot", &snapshot("ws-1", 2));
         assert!(app.reports.books.be.data.is_some());
         assert!(!app.reports.books.be.loading);
+    }
+}
+
+#[cfg(test)]
+mod recent_tests {
+    use crate::model::{Pair, RowTitle, Snapshot, Tx, recent_rows};
+    use crate::theme::Tk;
+    use crate::ui::oneline::probe;
+
+    const ARROWED: &str = "Cold -> Storage";
+    const LONG: &str = "Family Foundation Treasury Multisig Vault Spending";
+
+    /// A plain row whose wallet is named "Cold -> Storage -> …" and a transfer from the wallet
+    /// "Cold -> Storage" to a long one.
+    fn book() -> Snapshot {
+        let account = format!("{ARROWED} -> {LONG}");
+        Snapshot {
+            txs: vec![
+                Tx {
+                    id: "plain".into(),
+                    account: account.clone(),
+                    amount_sat: 10_000.0,
+                    ..Tx::default()
+                },
+                Tx {
+                    id: "paired".into(),
+                    account,
+                    pair: Some(Pair {
+                        out_wallet: ARROWED.into(),
+                        in_wallet: LONG.into(),
+                        ..Pair::default()
+                    }),
+                    ..Tx::default()
+                },
+            ],
+            ..Snapshot::default()
+        }
+    }
+
+    /// The title texts of the bird's-eye recent row for transaction `id`, `width` wide.
+    fn row_texts(id: &'static str, width: f32) -> Vec<(String, f32, f32)> {
+        let els = probe::elements(width, move || {
+            let app = crate::app::tests::quiet_app();
+            let s = book();
+            let r = recent_rows(&s).into_iter().find(|r| r.id == id).unwrap();
+            super::recent_row(&app, &Tk::new(true, 1.0), &s, &r, 0, "p".into(), "b".into())
+        });
+        // The title line: the topmost texts left to right, without the amount beside it.
+        let top = els
+            .iter()
+            .filter(|e| e.text.as_deref().is_some_and(|t| !t.is_empty()))
+            .map(|e| e.rect[1])
+            .fold(f32::MAX, f32::min);
+        let mut t: Vec<_> = els
+            .into_iter()
+            .filter(|e| (e.rect[1] - top).abs() < 2.0)
+            .filter_map(|e| Some((e.text?, e.rect[0], e.rect[2])))
+            .filter(|t| !t.0.contains('₿'))
+            .collect();
+        t.sort_by(|a, b| a.1.total_cmp(&b.1));
+        t
+    }
+
+    /// Bird's-eye titles a row as Overview does: a wallet named with an arrow is one name, and
+    /// a transfer splits where its pair does, not at the first arrow.
+    #[test]
+    fn a_title_splits_where_the_pair_does() {
+        let s = book();
+        let rows = recent_rows(&s);
+        assert!(matches!(rows[0].title, RowTitle::Name(_)));
+        let whole = format!("{ARROWED} -> {LONG}");
+        let plain = row_texts("plain", 320.0);
+        let names: Vec<_> = plain.iter().map(|x| x.0.as_str()).collect();
+        assert_eq!(names, [whole.as_str()], "one name: {plain:?}");
+        let paired = row_texts("paired", 320.0);
+        let names: Vec<_> = paired.iter().map(|x| x.0.as_str()).collect();
+        assert_eq!(names, [ARROWED, "->", LONG], "{paired:?}");
     }
 }

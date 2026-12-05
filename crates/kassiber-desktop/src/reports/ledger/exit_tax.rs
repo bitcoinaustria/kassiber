@@ -1226,6 +1226,9 @@ fn t4xl(tk: &Tk) -> rune::TextStyle {
 /// A cell of the exit-tax tables: plain or blurred text, or a badge.
 enum Cell {
     Text(String, rune::TextStyle, Color),
+    /// A wallet name: it sizes its column only up to `NAME_MAX` rem and keeps both ends when
+    /// cut, so a long name leaves the amounts beside it in view.
+    Name(String, rune::TextStyle, Color),
     Sens(String, rune::TextStyle, Color),
     Badge(String, Color, Color, Color),
 }
@@ -1234,17 +1237,29 @@ impl Cell {
     fn width(&self, tk: &Tk) -> f32 {
         match self {
             Cell::Text(s, st, _) | Cell::Sens(s, st, _) => c::tw(s, *st),
+            Cell::Name(s, st, _) => c::tw(s, *st).min(tk.r(NAME_MAX)),
             Cell::Badge(s, ..) => c::tw(s, tk.txs(500.0)) + tk.r(1.0) + 2.0,
         }
     }
     fn el(self, tk: &Tk, hidden: bool) -> El {
         match self {
             Cell::Text(s, st, col) => text(s).font(st).color(col),
+            Cell::Name(s, st, col) => text(s.clone())
+                .font(st)
+                .color(col)
+                .truncate_middle()
+                .w_full()
+                .min_w(0.0)
+                .help_when_truncated(s),
             Cell::Sens(s, st, col) => sens(s, st, col, hidden),
             Cell::Badge(s, ink, fill, border) => c::badge(tk, &s, ink, fill, border),
         }
     }
 }
+
+/// The widest a [`Cell::Name`] sizes its column, in rem; wider space still goes to it when the
+/// table has room.
+const NAME_MAX: f32 = 16.0;
 
 /// A `kb-surface` table section: the icon title (`px-5 pt-4`), then the table (`px-1 pb-2
 /// sm:px-2`) laid out as the browser sizes it.
@@ -1414,7 +1429,7 @@ fn holdings(app: &App, cx: &Cx<App>, tk: &Tk, r: &Value, ccy: &str) -> El {
         .iter()
         .map(|h| {
             vec![
-                Cell::Text(
+                Cell::Name(
                     h["wallet"].as_str().unwrap_or("").to_owned(),
                     tk.tsm(500.0),
                     tk.fg,
