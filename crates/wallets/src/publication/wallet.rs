@@ -163,6 +163,7 @@ fn network_wallet_config(
         ("main", true) => "liquidv1",
         ("test", false) => "test",
         ("test", true) => "liquidtestnet",
+        ("testnet4", false) => "testnet4",
         ("signet", false) => "signet",
         ("regtest", false) => "regtest",
         ("regtest", true) => "elementsregtest",

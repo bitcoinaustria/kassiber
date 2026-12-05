@@ -1373,7 +1373,7 @@ Source findings that shape the import:
   explicit descriptors or already-imported transactions that prove the addresses.
 
 Samourai source roots are interpreted as follows. Mainnet uses coin type `0'`;
-testnet, signet, and regtest use coin type `1'`. The descriptor sync branches
+testnet3, testnet4, signet, and regtest use coin type `1'`. The descriptor sync branches
 remain normal receive/change branches (`/0/*` and `/1/*`) under each account
 root.
 
@@ -2709,7 +2709,7 @@ a BTC row in a Binance wallet:
 
 Every bitcoin rail counts as mainnet evidence, since Binance runs on mainnet
 only: such a row imports into a mainnet or unbound book and is refused in a
-test, signet or regtest book; a wallet update and a book network plan read
+test, testnet4, signet or regtest book; a wallet update and a book network plan read
 stored rows the same way ([book networks](book-networks.md)). The stored raw
 row keeps Binance's own value. For custody (2026-11-30), an on-chain row with
 a 64-hex `txId` is Bitcoin on chain in that transaction, so a withdrawal or

@@ -36,6 +36,20 @@ pub struct Psbt {
     pub seeded: bool,
 }
 
+/// The networks chain analysis accepts. A book bound to another Bitcoin network (testnet4)
+/// keeps its binding and gets no PSBT analysis, never a mainnet stand-in.
+const ANALYSIS_NETWORKS: [&str; 4] = ["main", "test", "signet", "regtest"];
+
+/// Whether this book's bound network is one chain analysis cannot take.
+fn unavailable(app: &App) -> bool {
+    app.provenance
+        .chain
+        .binding
+        .ready()
+        .and_then(book_network)
+        .is_some_and(|n| !ANALYSIS_NETWORKS.contains(&n.as_str()))
+}
+
 /// The book's bound Bitcoin network, if it is bound.
 pub fn book_network(binding: &Value) -> Option<String> {
     binding
@@ -120,7 +134,10 @@ fn assistant_input(app: &App) -> Option<Value> {
     if p.payjoin && c.is_none() {
         return None;
     }
-    let network = p.network.clone()?;
+    let network = p
+        .network
+        .clone()
+        .filter(|n| ANALYSIS_NETWORKS.contains(&n.as_str()))?;
     let key = input_key(app);
     let mut v = json!({"before_token": before, "network": network});
     if let Some(a) = &after {
@@ -194,6 +211,12 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         && b != i
     {
         return text(t("settings:bookNetwork.inspectionMismatch"))
+            .font(small)
+            .color(tk.fg)
+            .role("alert");
+    }
+    if unavailable(app) {
+        return text(t("chainAnalysis:psbt.networkUnavailable"))
             .font(small)
             .color(tk.fg)
             .role("alert");
@@ -955,9 +978,12 @@ pub fn poll(app: &mut App) -> bool {
         let book = s.binding.ready().and_then(book_network);
         let ready = book.is_some() || (s.binding.ready().is_some() && s.inventory.is_some());
         if ready {
-            let initial = book.or(s.initial_network.clone());
+            let initial = book.clone().or(s.initial_network.clone());
+            // The bound network is kept even where analysis is unavailable (testnet4).
             let n = initial
-                .filter(|n| ["main", "test", "signet", "regtest"].contains(&n.as_str()))
+                .filter(|n| {
+                    ANALYSIS_NETWORKS.contains(&n.as_str()) || book.as_deref() == Some(n.as_str())
+                })
                 .unwrap_or_else(|| evidence_network(s.inventory.as_ref()));
             st(app).psbt.network = Some(n);
             changed = true;
@@ -1051,6 +1077,24 @@ pub fn on_reply(app: &mut App, sub: &str, r: &Reply) {
 #[cfg(test)]
 mod answer_tests {
     use super::*;
+
+    /// A testnet4 book keeps its binding: PSBT analysis is unavailable, it never falls back
+    /// to mainnet, and the assistant gets no input. A testnet3 book still analyzes as `test`.
+    #[test]
+    fn a_testnet4_book_never_analyzes_as_mainnet() {
+        for (network, supported) in [("testnet4", false), ("test", true)] {
+            let mut app = crate::app::tests::quiet_app();
+            app.provenance.chain.binding = super::super::Bind::Ready(serde_json::json!({
+                "state": "bound",
+                "domains": [{"chain": "bitcoin", "network": network}],
+            }));
+            poll(&mut app);
+            assert_eq!(app.provenance.chain.psbt.network.as_deref(), Some(network));
+            assert_eq!(unavailable(&app), !supported, "{network}");
+            app.provenance.chain.psbt.before = Some(serde_json::json!({"source_token": "tok"}));
+            assert_eq!(assistant_input(&app).is_some(), supported, "{network}");
+        }
+    }
 
     /// Comparing one pair, leaving, coming back and comparing another before the first answer:
     /// the first answer does not fill the second comparison's result.

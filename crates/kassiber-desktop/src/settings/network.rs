@@ -16,7 +16,7 @@ use crate::theme::Tk;
 use crate::ui::button::{Size, Variant, button};
 use crate::ui::error_line;
 
-const ENVIRONMENTS: [&str; 4] = ["main", "test", "signet", "regtest"];
+const ENVIRONMENTS: [&str; 5] = ["main", "test", "testnet4", "signet", "regtest"];
 
 #[derive(Default)]
 pub struct BookNet {

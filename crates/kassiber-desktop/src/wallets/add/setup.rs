@@ -3128,6 +3128,11 @@ fn core_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
         ("main".into(), t("connections:add.core.networkMain"), true),
         ("test".into(), t("connections:add.core.networkTest"), true),
         (
+            "testnet4".into(),
+            t("connections:add.core.networkTestnet4"),
+            true,
+        ),
+        (
             "signet".into(),
             t("connections:add.core.networkSignet"),
             true,

@@ -27,7 +27,7 @@ pub struct Preset {
     pub label: &'static str,
     pub provider: Option<&'static str>,
     pub public: bool,
-    /// The network the endpoint serves (`main`, `test`, `signet`, `liquidv1`). The public
+    /// The network the endpoint serves (`main`, `test`, `testnet4`, `signet`, `liquidv1`). The public
     /// server list shows only the presets for the book's network.
     pub network: &'static str,
 }
@@ -172,6 +172,14 @@ pub static TYPES: [Type; 4] = [
                 "ssl://blackie.c3-soft.com:57006",
                 "c3-soft",
                 "test",
+            ),
+            // Testnet4 is its own book network: a testnet3 wallet cannot sync from it.
+            electrum(
+                "electrum-mempool-testnet4",
+                "mempool.space Electrum (testnet4)",
+                "ssl://mempool.space:40002",
+                "mempool.space",
+                "testnet4",
             ),
             // Mutinynet (a custom signet on the signet genesis) is left out while its
             // certificate is expired.
@@ -2769,7 +2777,7 @@ mod tests {
                 assert!(ids.insert(p.id), "duplicate preset id {}", p.id);
                 let nets: &[&str] = match tp.net_kind {
                     Net::Liquid => &["liquidv1"],
-                    _ => &["main", "test", "signet"],
+                    _ => &["main", "test", "testnet4", "signet"],
                 };
                 assert!(nets.contains(&p.network), "{} on {}", p.id, p.network);
                 if p.public && p.protocol == "electrum" {
@@ -2810,6 +2818,7 @@ mod tests {
                 "ssl://blackie.c3-soft.com:57006",
             ]
         );
+        assert_eq!(hosts("testnet4"), ["ssl://mempool.space:40002"]);
         assert_eq!(hosts("signet"), ["ssl://mempool.space:60602"]);
         assert!(hosts("regtest").is_empty());
         let types: Vec<&str> = endpoint_types(btc).iter().map(|p| p.protocol).collect();

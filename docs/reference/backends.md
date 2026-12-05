@@ -61,6 +61,7 @@ contacted until the user tests or saves it. The Bitcoin list:
 | --- | --- |
 | `main` | `index.bitcoin-austria.at:50002`, `electrum.blockstream.info:50002`, `electrum.emzy.de:50002`, `fulcrum.sethforprivacy.com:50002`, `bitcoin.lu.ke:50002`, `electrum.bitaroo.net:50002`, `blackie.c3-soft.com:57002` (plus the `mempool.bitcoin-austria.at` Explorer API) |
 | `test` (testnet3) | `electrum.blockstream.info:60002`, `testnet.aranguren.org:51002`, `blackie.c3-soft.com:57006` |
+| `testnet4` | `mempool.space:40002` |
 | `signet` | `mempool.space:60602` |
 
 Mutinynet (`electrum.mutinynet.com:50002`) is a custom signet on the
@@ -666,7 +667,11 @@ Network. No Bark field names the network; setup takes the server's on-chain
 network for the wallet, as for ledgers, and every sync checks the Ark
 addresses the store's Bark payments went to (`ark1…` mainnet, `tark1…` any
 test network). A book bound to another network refuses the import with
-`book_network_mismatch` before anything is booked.
+`book_network_mismatch` before anything is booked. A server whose on-chain
+network is only a `tb1` prefix (testnet3, testnet4 and signet look alike) sets
+up no Bark wallet, wallet source or payment ledger at all: setup lists them as
+unavailable (`network_ambiguous`) and refuses such routes with
+`btcpay_network_ambiguous` ([book networks](book-networks.md#testnet3-and-testnet4)).
 
 Bark's own exports and wallets outside BTCPay are not imported here (#353).
 The plugin's behaviour above was checked against a regtest Ark server

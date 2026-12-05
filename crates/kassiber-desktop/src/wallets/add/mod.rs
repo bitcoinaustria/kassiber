@@ -104,9 +104,10 @@ pub struct Form {
     pub sync_after: bool,
 }
 
-pub const CORE_DEFAULT_RPC_URLS: [(&str, &str); 4] = [
+pub const CORE_DEFAULT_RPC_URLS: [(&str, &str); 5] = [
     ("main", "http://127.0.0.1:8332"),
     ("test", "http://127.0.0.1:18332"),
+    ("testnet4", "http://127.0.0.1:48332"),
     ("signet", "http://127.0.0.1:38332"),
     ("regtest", "http://127.0.0.1:18443"),
 ];
