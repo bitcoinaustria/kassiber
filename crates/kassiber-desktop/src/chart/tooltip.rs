@@ -14,6 +14,7 @@ use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::model::{Snapshot, TxStatus};
 use crate::theme::Tk;
+use crate::ui::oneline::{Cut, line};
 use crate::ui::{dot, ic, sensitive};
 
 fn card(tk: &Tk, min_w: f32, max_w: f32, pad: f32) -> El {
@@ -41,35 +42,81 @@ fn card(tk: &Tk, min_w: f32, max_w: f32, pad: f32) -> El {
         })
 }
 
+/// A label and its value on one row. The label and an amount stay whole.
 fn kv(tk: &Tk, label: &str, value: String, hidden: bool, tone: Option<Color>) -> El {
+    kv_row(
+        tk,
+        label,
+        sensitive(
+            value,
+            tk.txs(500.0).features("'tnum' 1"),
+            tone.unwrap_or(tk.fg),
+            hidden,
+        ),
+    )
+}
+
+/// [`kv`] for a wallet or counterparty name: the name takes what the label leaves and is cut
+/// in the middle, since names often differ only at the end. The card is itself the hover and
+/// takes no pointer, so a cut name has no hover of its own.
+fn kv_name(tk: &Tk, label: &str, name: &str) -> El {
+    kv_row(
+        tk,
+        label,
+        line(name, Cut::Middle)
+            .font(tk.txs(500.0))
+            .color(tk.fg)
+            .shrink(),
+    )
+}
+
+fn kv_row(tk: &Tk, label: &str, value: El) -> El {
     row()
         .w_full()
+        .min_w(0.0)
         .gap(12.0)
         .justify_between()
         .child(
             text(label.to_owned())
                 .font(tk.txs(400.0))
-                .color(tk.muted_fg),
+                .color(tk.muted_fg)
+                .single_line(),
         )
-        .child(sensitive(
-            value,
-            tk.txs(500.0).features("'tnum' 1"),
-            tone.unwrap_or(tk.fg),
-            hidden,
-        ))
+        .child(value)
 }
 
-fn chip(tk: &Tk, label: String, mono: bool) -> El {
-    let mut st = tk.t2xs(500.0);
-    if mono {
-        st = st.mono();
+fn chip(tk: &Tk, label: String) -> El {
+    chip_box(tk).child(text(label).font(tk.t2xs(500.0)).color(tk.muted_fg))
+}
+
+fn chip_box(tk: &Tk) -> El {
+    row().px(6.0).py(1.0).radius(tk.r(0.25)).fill(tk.muted)
+}
+
+/// The tag and transaction-id chips under a single event. The id is whole and cut in the
+/// middle to the card's width, so both of its ends stay. While amounts or everything is
+/// hidden the id chip is left out: no part of the id shows, not even blurred.
+fn chips(tk: &Tk, tag: Option<&str>, id: Option<&str>, hide: bool) -> Option<El> {
+    let tag = tag.filter(|t| !t.is_empty());
+    let id = id.filter(|i| !i.is_empty() && !hide);
+    if tag.is_none() && id.is_none() {
+        return None;
     }
-    row()
-        .px(6.0)
-        .py(1.0)
-        .radius(tk.r(0.25))
-        .fill(tk.muted)
-        .child(text(label).font(st).color(tk.muted_fg))
+    let mut chips = row().w_full().min_w(0.0).gap(6.0).flex_wrap();
+    if let Some(tag) = tag {
+        chips = chips.child(chip(tk, tag.to_owned()));
+    }
+    if let Some(id) = id {
+        chips = chips.child(
+            chip_box(tk).shrink().child(
+                line(id, Cut::Middle)
+                    .font(tk.t2xs(500.0).mono())
+                    .color(tk.muted_fg)
+                    .shrink(),
+            ),
+        );
+    }
+    Some(chips)
 }
 
 /// What the view measured for the hover card: its last laid-out size and event-list height,
@@ -290,6 +337,25 @@ fn basis_hint() -> String {
     t("overview:completeness.hint.incomplete")
 }
 
+/// A grouped event's flow and its wallet or counterparty, "Outgoing · Cold Storage 2024". The
+/// flow stays whole and the name is cut in the middle in what is left: names often differ only
+/// at the end. The card is itself the hover, so a cut name has no hover of its own.
+fn member_label(tk: &Tk, flow: String, who: &str) -> El {
+    let style = tk.t2xs(400.0);
+    let mut r = row()
+        .grow(1.0)
+        .shrink()
+        .gap(4.0)
+        .center_y()
+        .child(text(flow).font(style).color(tk.fg).single_line());
+    if !who.is_empty() {
+        r = r
+            .child(text("·").font(style).color(tk.fg))
+            .child(line(who, Cut::Middle).font(style).color(tk.fg).shrink());
+    }
+    r
+}
+
 fn event_card(c: &Ctx, p: &Pt, max_rows: usize) -> El {
     let tk = c.tk;
     let hide = c.hide;
@@ -340,13 +406,9 @@ fn event_card(c: &Ctx, p: &Pt, max_rows: usize) -> El {
         .child(dot(10.0, flow_color(tk, e.flow)))
         .child(text(e.flow.label()).font(tk.txs(600.0)).color(tk.fg));
     if merged {
-        head_left = head_left.child(chip(
-            tk,
-            tc("overview:tooltip.mergedEvents", e.count, &[]),
-            false,
-        ));
+        head_left = head_left.child(chip(tk, tc("overview:tooltip.mergedEvents", e.count, &[])));
     } else if let Some(kind) = &e.tx_type {
-        head_left = head_left.child(chip(tk, type_label(kind), false));
+        head_left = head_left.child(chip(tk, type_label(kind)));
     }
     let mut right = col().items_end();
     if let Some(cap) = caption {
@@ -401,11 +463,7 @@ fn event_card(c: &Ctx, p: &Pt, max_rows: usize) -> El {
                 .clone()
                 .or(me.account.clone())
                 .unwrap_or_default();
-            let label = if who.is_empty() {
-                me.flow.label()
-            } else {
-                format!("{} · {}", me.flow.label(), who)
-            };
+            let label = member_label(tk, me.flow.label(), &who);
             let amt = match me.flow {
                 AFlow::Movement => format::btc(me.activity_btc, 6, false),
                 _ => format::btc(me.signed, 6, true),
@@ -416,14 +474,7 @@ fn event_card(c: &Ctx, p: &Pt, max_rows: usize) -> El {
                     .gap(6.0)
                     .center_y()
                     .child(dot(6.0, flow_color(tk, me.flow)))
-                    .child(
-                        text(label)
-                            .font(tk.t2xs(400.0))
-                            .color(tk.fg)
-                            .truncate()
-                            .grow(1.0)
-                            .min_w(0.0),
-                    )
+                    .child(label)
                     .child(sensitive(
                         amt,
                         tk.t2xs(500.0).features("'tnum' 1"),
@@ -444,22 +495,10 @@ fn event_card(c: &Ctx, p: &Pt, max_rows: usize) -> El {
     }
     let mut rows = col().w_full().gap(4.0);
     if let Some(a) = &e.account {
-        rows = rows.child(kv(
-            tk,
-            &t("overview:tooltip.source"),
-            a.clone(),
-            false,
-            None,
-        ));
+        rows = rows.child(kv_name(tk, &t("overview:tooltip.source"), a));
     }
     if let Some(cp) = &e.counter {
-        rows = rows.child(kv(
-            tk,
-            &t("overview:tooltip.counterparty"),
-            cp.clone(),
-            false,
-            None,
-        ));
+        rows = rows.child(kv_name(tk, &t("overview:tooltip.counterparty"), cp));
     }
     rows = rows.child(kv(
         tk,
@@ -523,17 +562,7 @@ fn event_card(c: &Ctx, p: &Pt, max_rows: usize) -> El {
                 .w(296.0),
         );
     }
-    let mut chips = row().gap(6.0).flex_wrap();
-    let mut any = false;
-    if let Some(tag) = e.tag.clone().filter(|t| !t.is_empty()) {
-        chips = chips.child(chip(tk, tag, false));
-        any = true;
-    }
-    if let Some(id) = &e.id {
-        chips = chips.child(chip(tk, format::compact_id(id), true));
-        any = true;
-    }
-    if any {
+    if let Some(chips) = chips(tk, e.tag.as_deref(), e.id.as_deref(), hide) {
         card = card.child(chips);
     }
     card
@@ -757,4 +786,178 @@ pub fn basis_gap_popover(tk: &Tk, s: &Snapshot, anchor: &str, layer: &mut Vec<El
         6.0,
     ));
     let _ = View::Compact;
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::app::Privacy;
+    use crate::chart::plot::{Ctx, Frame};
+    use crate::chart::{View, geo};
+    use crate::model::{PortfolioPoint, Snapshot, Tx};
+    use crate::theme::Tk;
+    use crate::ui::oneline::probe::elements;
+
+    const TXID: &str = "3f9a1c0b7e2d4a6f8b1c3e5d7f9a0b2c4d6e8f0a1b3c5d7e9f1a2b4c6d8e0f1a";
+    const WALLET: &str = "FamilyFoundationTreasuryMultisigVaultSpendingWallet2024";
+
+    /// A book with one incoming transaction from a wallet with a long unbroken name.
+    fn book() -> Snapshot {
+        let day = |d: &str, b: f64| PortfolioPoint {
+            date: d.into(),
+            balance_btc: b,
+            value_eur: b * 60_000.0,
+            cost_basis_eur: b * 50_000.0,
+            price_eur: Some(60_000.0),
+        };
+        Snapshot {
+            portfolio_series: vec![
+                day("2025-03-01", 0.0),
+                day("2025-03-02", 0.5),
+                day("2025-03-03", 0.5),
+            ],
+            activity_txs: vec![Tx {
+                id: "tx-1".into(),
+                external_id: TXID.into(),
+                explorer_id: Some(TXID.into()),
+                date: "2025-03-02T10:00:00Z".into(),
+                tx_type: "Deposit".into(),
+                kind: "deposit".into(),
+                asset: "BTC".into(),
+                account: WALLET.into(),
+                counter: WALLET.into(),
+                amount_sat: 50_000_000.0,
+                eur: Some(30_000.0),
+                conf: 6.0,
+                ..Tx::default()
+            }],
+            ..Snapshot::default()
+        }
+    }
+
+    /// The single-event hover card in `privacy`, laid out on its own.
+    fn event_card(privacy: Privacy) -> Vec<rune::ElementInfo> {
+        elements(400.0, move || {
+            let mut app = crate::app::tests::quiet_app();
+            app.prefs.privacy = privacy;
+            app.chart.group = false;
+            app.chart.set_period(crate::chart::Period::All);
+            let s = book();
+            let g = geo(&app.chart, &s, View::Compact);
+            let m = g
+                .markers
+                .iter()
+                .find(|m| m.ev.as_ref().is_some_and(|e| e.id.as_deref() == Some(TXID)))
+                .expect("the event's dot");
+            let tk = Tk::new(true, 1.0);
+            let c = Ctx {
+                app: &app,
+                tk: &tk,
+                geo: &g,
+                view: View::Compact,
+                frame: Frame::new(782.0, 300.0, false, false, false),
+                hide: app.prefs.hide_sensitive(),
+                vis: app.chart.vis,
+                active: None,
+                cur: "EUR",
+            };
+            super::event_card(&c, m, super::MAX_ROWS).key("card")
+        })
+    }
+
+    /// The card's right edge.
+    fn card_right(els: &[rune::ElementInfo]) -> f32 {
+        let card = els
+            .iter()
+            .find(|e| e.key.as_deref() == Some("card"))
+            .unwrap();
+        card.rect[0] + card.rect[2]
+    }
+
+    /// In Normal mode the card's id chip holds the whole transaction id (cut in the middle to
+    /// fit, so both of its ends show). In Hide amounts and Hide all, no text in the card holds
+    /// any part of it: not the whole, its start or its end.
+    #[test]
+    fn the_event_card_shows_its_id_only_in_normal_mode() {
+        let els = event_card(Privacy::Normal);
+        let id = els
+            .iter()
+            .find(|e| e.text.as_deref() == Some(TXID))
+            .expect("the whole id is the chip's text");
+        assert!(
+            id.rect[0] + id.rect[2] <= card_right(&els) + 0.5,
+            "the id stays inside the card: {:?}",
+            id.rect
+        );
+        for privacy in [Privacy::HideAmounts, Privacy::HideAll] {
+            let els = event_card(privacy);
+            let shown: Vec<&str> = els
+                .iter()
+                .flat_map(|e| [e.text.as_deref(), e.label.as_deref(), e.help.as_deref()])
+                .flatten()
+                .collect();
+            assert!(!shown.is_empty(), "{privacy:?}: the card renders");
+            for s in &shown {
+                for part in [&TXID[..6], &TXID[TXID.len() - 6..], &TXID[20..30]] {
+                    assert!(!s.contains(part), "{privacy:?}: {s:?} shows {part}");
+                }
+            }
+        }
+    }
+
+    /// A long unbroken wallet name as source and counterparty is cut inside the 320 pt card,
+    /// and its labels stay whole.
+    #[test]
+    fn a_long_wallet_name_stays_inside_the_event_card() {
+        let els = event_card(Privacy::Normal);
+        let right = card_right(&els);
+        assert!(right <= 320.5, "the card keeps its width: {right}");
+        let names: Vec<_> = els
+            .iter()
+            .filter(|e| e.text.as_deref() == Some(WALLET))
+            .collect();
+        assert_eq!(names.len(), 2, "source and counterparty");
+        for n in names {
+            assert!(
+                n.rect[0] + n.rect[2] <= right + 0.5,
+                "{:?} vs {right}",
+                n.rect
+            );
+            assert!(n.rect[2] > 40.0, "the name keeps some width: {:?}", n.rect);
+        }
+        let tk = Tk::new(true, 1.0);
+        for key in ["overview:tooltip.source", "overview:tooltip.counterparty"] {
+            let label = crate::i18n::t(key);
+            let el = els
+                .iter()
+                .find(|e| e.text.as_deref() == Some(label.as_str()))
+                .unwrap();
+            let w = rune::text::measure(&label, &[], tk.txs(400.0), None).0;
+            assert!(el.rect[2] >= w - 0.5, "{label} stays whole: {:?}", el.rect);
+        }
+    }
+
+    /// A grouped member keeps its flow whole and cuts its wallet name in what is left, inside
+    /// the row: the name is its own text, so the cut keeps both of its ends.
+    #[test]
+    fn a_member_cuts_its_name_not_its_flow() {
+        const NAME: &str = "Family Foundation Treasury Multisig Vault Spending 2";
+        let els = elements(160.0, || {
+            super::member_label(&Tk::new(true, 1.0), "Outgoing".into(), NAME)
+        });
+        let find = |s: &str| els.iter().find(|e| e.text.as_deref() == Some(s)).unwrap();
+        let (flow, name) = (find("Outgoing"), find(NAME));
+        let tk = Tk::new(true, 1.0);
+        let flow_w = rune::text::measure("Outgoing", &[], tk.t2xs(400.0), None).0;
+        assert!(
+            flow.rect[2] >= flow_w - 0.5,
+            "the flow stays whole: {:?}",
+            flow.rect
+        );
+        assert!(name.rect[0] + name.rect[2] <= 160.5, "{:?}", name.rect);
+        assert!(
+            name.rect[2] > 20.0,
+            "the name keeps some width: {:?}",
+            name.rect
+        );
+    }
 }

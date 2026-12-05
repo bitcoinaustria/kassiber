@@ -27,6 +27,9 @@ pub struct Preset {
     pub label: &'static str,
     pub provider: Option<&'static str>,
     pub public: bool,
+    /// The network the endpoint serves (`main`, `test`, `signet`, `liquidv1`). The public
+    /// server list shows only the presets for the book's network.
+    pub network: &'static str,
 }
 
 pub struct Type {
@@ -55,6 +58,35 @@ const fn p(
         label,
         provider,
         public,
+        network: "main",
+    }
+}
+
+/// A public Electrum server preset on `network`.
+const fn electrum(
+    id: &'static str,
+    name: &'static str,
+    url: &'static str,
+    provider: &'static str,
+    network: &'static str,
+) -> Preset {
+    Preset {
+        id,
+        name,
+        url,
+        protocol: "electrum",
+        label: "Electrum / Fulcrum",
+        provider: Some(provider),
+        public: true,
+        network,
+    }
+}
+
+/// `p` on Liquid mainnet.
+const fn lq(preset: Preset) -> Preset {
+    Preset {
+        network: "liquidv1",
+        ..preset
     }
 }
 
@@ -74,6 +106,81 @@ pub static TYPES: [Type; 4] = [
                 "Electrum / Fulcrum",
                 Some("Bitcoin Austria"),
                 true,
+            ),
+            electrum(
+                "electrum-blockstream",
+                "Blockstream Electrum",
+                "ssl://electrum.blockstream.info:50002",
+                "Blockstream",
+                "main",
+            ),
+            electrum(
+                "electrum-emzy",
+                "Emzy Electrum",
+                "ssl://electrum.emzy.de:50002",
+                "Emzy",
+                "main",
+            ),
+            electrum(
+                "fulcrum-sethforprivacy",
+                "Seth for Privacy Fulcrum",
+                "ssl://fulcrum.sethforprivacy.com:50002",
+                "Seth for Privacy",
+                "main",
+            ),
+            electrum(
+                "electrum-luke",
+                "bitcoin.lu.ke Electrum",
+                "ssl://bitcoin.lu.ke:50002",
+                "bitcoin.lu.ke",
+                "main",
+            ),
+            electrum(
+                "electrum-bitaroo",
+                "Bitaroo Electrum",
+                "ssl://electrum.bitaroo.net:50002",
+                "Bitaroo",
+                "main",
+            ),
+            // c3-soft also serves Electrum over WebSocket (wss://…:57004), which the client
+            // does not speak; this is its TLS port.
+            electrum(
+                "electrum-c3soft",
+                "c3-soft Electrum",
+                "ssl://blackie.c3-soft.com:57002",
+                "c3-soft",
+                "main",
+            ),
+            // The book network `test` is testnet3.
+            electrum(
+                "electrum-blockstream-testnet3",
+                "Blockstream Electrum (testnet3)",
+                "ssl://electrum.blockstream.info:60002",
+                "Blockstream",
+                "test",
+            ),
+            electrum(
+                "electrum-aranguren-testnet3",
+                "aranguren.org Electrum (testnet3)",
+                "ssl://testnet.aranguren.org:51002",
+                "aranguren.org",
+                "test",
+            ),
+            electrum(
+                "electrum-c3soft-testnet3",
+                "c3-soft Electrum (testnet3)",
+                "ssl://blackie.c3-soft.com:57006",
+                "c3-soft",
+                "test",
+            ),
+            // Mutinynet (a custom signet on the signet genesis) is left out while its
+            // certificate is expired.
+            electrum(
+                "electrum-mempool-signet",
+                "mempool.space Electrum (signet)",
+                "ssl://mempool.space:60602",
+                "mempool.space",
+                "signet",
             ),
             p(
                 "mempool",
@@ -127,7 +234,7 @@ pub static TYPES: [Type; 4] = [
         desc_key: "settings:backendModal.network.liquidDesc",
         subtitle_key: "settings:backendModal.network.liquidSubtitle",
         presets: &[
-            p(
+            lq(p(
                 "liquid-bullbitcoin",
                 "BullBitcoin Liquid Electrum",
                 "ssl://les.bullbitcoin.com:995",
@@ -135,8 +242,8 @@ pub static TYPES: [Type; 4] = [
                 "Electrum / Fulcrum",
                 Some("BullBitcoin"),
                 true,
-            ),
-            p(
+            )),
+            lq(p(
                 "liquid-blockstream",
                 "Blockstream Liquid Electrum",
                 "ssl://blockstream.info:995",
@@ -144,8 +251,8 @@ pub static TYPES: [Type; 4] = [
                 "Electrum / Fulcrum",
                 Some("Blockstream"),
                 true,
-            ),
-            p(
+            )),
+            lq(p(
                 "liquid-network",
                 "Liquid Network",
                 "https://liquid.network/api",
@@ -153,7 +260,7 @@ pub static TYPES: [Type; 4] = [
                 "Explorer API",
                 Some("Liquid Network"),
                 false,
-            ),
+            )),
         ],
     },
     Type {
@@ -180,6 +287,74 @@ fn ty(id: &str) -> &'static Type {
 
 fn public_presets(tp: &Type) -> Vec<&'static Preset> {
     tp.presets.iter().filter(|p| p.public).collect()
+}
+
+/// The public presets offered for `network`. Lightning presets are local templates that
+/// serve any network.
+fn presets_on(tp: &Type, network: &str) -> Vec<&'static Preset> {
+    tp.presets
+        .iter()
+        .filter(|p| p.public && (tp.net_kind == Net::Ln || p.network == network))
+        .collect()
+}
+
+/// One preset per endpoint type, in table order: the custom source's endpoint-type choice.
+fn endpoint_types(tp: &Type) -> Vec<&'static Preset> {
+    let mut seen: Vec<&str> = vec![];
+    tp.presets
+        .iter()
+        .filter(|p| {
+            let first = !seen.contains(&p.protocol);
+            seen.push(p.protocol);
+            first
+        })
+        .collect()
+}
+
+/// The chain a backend of `tp` serves, and the book's binding domain for it.
+fn chain_domain(app: &App, tp: &Type) -> (String, Option<Value>) {
+    let chain = app
+        .settings
+        .backend
+        .initial
+        .as_ref()
+        .and_then(|b| b.chain.clone())
+        .unwrap_or_else(|| {
+            if tp.net_kind == Net::Liquid {
+                "liquid"
+            } else {
+                "bitcoin"
+            }
+            .into()
+        });
+    let domain = app
+        .read("ui.networks.binding")
+        .and_then(|s| s["domains"].as_array())
+        .and_then(|d| {
+            d.iter()
+                .find(|x| x["chain"].as_str() == Some(chain.as_str()))
+                .cloned()
+        });
+    (chain, domain)
+}
+
+/// The network the backend serves: an existing backend's own, else the book's bound network
+/// for the chain, else mainnet.
+fn network_for(app: &App, tp: &Type, domain: Option<&Value>) -> String {
+    app.settings
+        .backend
+        .initial
+        .as_ref()
+        .and_then(|b| b.network.clone())
+        .or_else(|| domain.and_then(|d| d["network"].as_str().map(str::to_owned)))
+        .unwrap_or_else(|| {
+            if tp.net_kind == Net::Liquid {
+                "liquidv1"
+            } else {
+                "main"
+            }
+            .into()
+        })
 }
 
 /// `scopedBackendTypes`.
@@ -220,6 +395,12 @@ fn type_for(b: &Backend) -> &'static str {
     }
 }
 
+/// The **Wallets at once** choice that keeps the daemon's per-host default.
+const PARALLEL_AUTO: &str = "auto";
+/// The daemon's bound for `parallel_wallets` (`kassiber_setup::backends::MAX_PARALLEL_WALLETS`);
+/// it refuses a larger value on save.
+const PARALLEL_MAX: u32 = 21;
+
 #[derive(Default)]
 pub struct BackendForm {
     pub open: bool,
@@ -248,6 +429,8 @@ pub struct BackendForm {
     pub ln_cli: TextEdit,
     pub ln_dir: TextEdit,
     pub rpc_file: TextEdit,
+    /// `parallel_wallets`: "auto" or a whole number from 1 to 21.
+    pub parallel: String,
     /// "idle" | "testing" | "ok" | "fail".
     pub test: &'static str,
     pub test_log: String,
@@ -436,6 +619,9 @@ pub fn open_edit(app: &mut App, b: &Backend) {
             .map(|p| p.port)
             .as_deref()
             .unwrap_or("")),
+        parallel: b
+            .parallel_wallets
+            .map_or_else(|| PARALLEL_AUTO.to_owned(), |n| n.to_string()),
         test: if b.on { "ok" } else { "idle" },
         ..BackendForm::default()
     };
@@ -495,17 +681,21 @@ fn pick_type(app: &mut App, id: &'static str) {
     } else {
         "preset"
     };
-    f.preset = public_presets(tp)
+    let (_, domain) = chain_domain(app, tp);
+    let network = network_for(app, tp, domain.as_ref());
+    let offered = presets_on(tp, &network);
+    let f = &mut app.settings.backend;
+    // No public server for this network: keep the type's first endpoint type, which the
+    // dialog shows as blocked until the source is custom.
+    f.preset = offered
         .first()
+        .or(endpoint_types(tp).first())
         .map(|p| p.id.to_owned())
         .unwrap_or_else(|| "custom".into());
     f.e_host = te("index.bitcoin-austria.at");
     f.e_port = te("50002");
     f.e_ssl = true;
-    if let Some(p) = public_presets(tp)
-        .first()
-        .filter(|p| p.protocol == "electrum")
-    {
+    if let Some(p) = offered.first().filter(|p| p.protocol == "electrum") {
         let (h, port, ssl) = parse_electrum(p.url);
         f.e_host = te(&h);
         f.e_port = te(&port);
@@ -666,41 +856,9 @@ fn derive(app: &App) -> Derived {
         && !f.proxy_port.text.trim().is_empty())
     .then(|| format!("{}:{}", f.proxy_host.text.trim(), f.proxy_port.text.trim()));
     let onion = proxy_capable && model::is_onion(&effective_url);
-    let chain = f
-        .initial
-        .as_ref()
-        .and_then(|b| b.chain.clone())
-        .unwrap_or_else(|| {
-            if tp.net_kind == Net::Liquid {
-                "liquid"
-            } else {
-                "bitcoin"
-            }
-            .into()
-        });
+    let (chain, domain) = chain_domain(app, tp);
+    let network = network_for(app, tp, domain.as_ref());
     let scope = app.read("ui.networks.binding");
-    let domain = scope.and_then(|s| s["domains"].as_array()).and_then(|d| {
-        d.iter()
-            .find(|x| x["chain"].as_str() == Some(chain.as_str()))
-            .cloned()
-    });
-    let network = f
-        .initial
-        .as_ref()
-        .and_then(|b| b.network.clone())
-        .or_else(|| {
-            domain
-                .as_ref()
-                .and_then(|d| d["network"].as_str().map(str::to_owned))
-        })
-        .unwrap_or_else(|| {
-            if tp.net_kind == Net::Liquid {
-                "liquidv1"
-            } else {
-                "main"
-            }
-            .into()
-        });
     let scope_loading = app.settings.is_busy("settings.backend_scope") && scope.is_none();
     let bound = scope.is_some_and(|s| s["state"].as_str() == Some("bound"));
     let blocked = !editing
@@ -708,7 +866,7 @@ fn derive(app: &App) -> Derived {
             || scope.is_none()
             || (bound
                 && (domain.is_none()
-                    || (f.source == "preset" && network != "main" && network != "liquidv1"))));
+                    || (f.source == "preset" && !preset.is_some_and(|p| p.network == network)))));
     Derived {
         tp,
         preset,
@@ -739,6 +897,18 @@ pub fn fixup(app: &mut App) -> bool {
         return false;
     }
     let d = derive(app);
+    // The book's network arrives after the dialog opens: a new backend on a public server
+    // moves to the first one serving that network.
+    if !d.editing
+        && app.settings.backend.source == "preset"
+        && d.tp.net_kind != Net::Ln
+        && d.preset.is_some_and(|p| p.network != d.network)
+        && let Some(p) = presets_on(d.tp, &d.network).first()
+    {
+        app.settings.backend.preset = p.id.into();
+        apply_preset(app);
+        return true;
+    }
     if !d.onion {
         return false;
     }
@@ -827,7 +997,13 @@ fn test_connection(app: &mut App) {
 fn test_request(app: &App, d: &Derived) -> (&'static str, Value, &'static str) {
     let f = &app.settings.backend;
     if d.is_electrum {
-        let mut args = json!({"url": d.effective_url, "trust_self_signed": f.e_ssl && f.trust_ssl});
+        // The chain and network let the test check the server's genesis block.
+        let mut args = json!({
+            "url": d.effective_url,
+            "trust_self_signed": f.e_ssl && f.trust_ssl,
+            "chain": d.chain,
+            "network": d.network,
+        });
         if f.e_ssl && !f.trust_ssl && !f.certificate.text.trim().is_empty() {
             args["certificate"] = json!(f.certificate.text.trim());
         }
@@ -963,6 +1139,7 @@ fn save_now(app: &mut App) {
             .then(|| f.sp_file.text.trim().to_owned()),
         sp_scan_path: (btc && f.sp && !f.sp_path.text.trim().is_empty())
             .then(|| f.sp_path.text.trim().to_owned()),
+        parallel_wallets: f.parallel.parse().ok(),
         proxy: if d.proxy_capable {
             Some(d.proxy_value.as_ref().map(|_| Proxy {
                 host: f.proxy_host.text.trim().to_owned(),
@@ -1006,7 +1183,7 @@ fn delete(app: &mut App) {
     }
     super::dialogs::confirm(
         app,
-        tr("settings:deleteBackend.confirm", &[("name", &b.name)]),
+        super::controls::Ask::tr("settings:deleteBackend.confirm", &[("name", &b.name)]),
         super::dialogs::Confirmed::DeleteBackend(b.id.clone()),
     );
 }
@@ -1318,9 +1495,10 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
 
     // Source / preset / endpoint type.
     let show_source = !d.editing && d.tp.net_kind != Net::Ln;
-    let pubs = public_presets(d.tp);
+    let pubs = presets_on(d.tp, &d.network);
+    let types = endpoint_types(d.tp);
     let show_preset = !d.editing && !pubs.is_empty() && f.source == "preset";
-    let show_custom_proto = !d.editing && d.tp.presets.len() > 1 && f.source == "custom";
+    let show_custom_proto = !d.editing && types.len() > 1 && f.source == "custom";
     if show_source || show_preset || show_custom_proto {
         let mut g = group();
         if show_source {
@@ -1352,7 +1530,16 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                 true,
                 None,
                 |a, v| {
-                    a.settings.backend.source = if v == "custom" { "custom" } else { "preset" };
+                    let f = &mut a.settings.backend;
+                    f.source = if v == "custom" { "custom" } else { "preset" };
+                    // The custom endpoint-type choice lists one preset per protocol.
+                    if let Some(p) = preset(f).filter(|_| f.source == "custom")
+                        && let Some(first) = endpoint_types(ty(f.type_id))
+                            .into_iter()
+                            .find(|t| t.protocol == p.protocol)
+                    {
+                        f.preset = first.id.into();
+                    }
                     apply_preset(a);
                 },
             );
@@ -1409,7 +1596,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                 "set-be-proto",
                 &t("settings:backendModal.endpointTypeLabel"),
                 &f.preset,
-                d.tp.presets.iter().map(|p| opt(p.id, p.label)).collect(),
+                types.iter().map(|p| opt(p.id, p.label)).collect(),
                 true,
                 None,
                 |a, v| {
@@ -1428,7 +1615,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
         body = body.child(g.build(app, tk));
     }
 
-    // Connection: name, then the endpoint; the stable id as a muted detail.
+    // Connection: name, then the endpoint.
     let locked = f.source == "preset" && !d.editing;
     let mut fields = col()
         .w_full()
@@ -1499,22 +1686,9 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
         ))
     };
     fields = fields.child(endpoint);
-    if d.tp.net_kind != Net::Ln && d.explorer_api {
+    // A new backend learns what an Explorer API adds; an edited one already chose.
+    if d.tp.net_kind != Net::Ln && d.explorer_api && !d.editing {
         fields = fields.child(muted(tk, t("settings:backendModal.explorerApiNote")));
-    }
-    if d.editing {
-        fields = fields.child(
-            text(tr(
-                "settings:backendModal.displayNameStableHint",
-                &[(
-                    "id",
-                    &f.initial.as_ref().map(|b| b.id.clone()).unwrap_or_default(),
-                )],
-            ))
-            .font(tk.txs(400.0).mono())
-            .color(tk.muted_fg)
-            .wrap_anywhere(),
-        );
     }
     body = body.child(
         group()
@@ -1523,8 +1697,9 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
             .build(app, tk),
     );
 
-    // Silent Payments (a toggle that reveals its scanner fields), then who runs the server; the
-    // privacy classification it yields sits in the side rail.
+    // Options in one group: who runs the server (the privacy classification it yields sits in
+    // the side rail), how many wallets one sync fetches from it, and Silent Payments (a toggle
+    // that reveals its scanner fields).
     let owner = if d.tp.net_kind == Net::Ln {
         None
     } else {
@@ -1536,28 +1711,89 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
         Some(&d.kind),
         owner,
     );
+    let mut opts = group().title(t("settings:backendModal.optionsTitle"));
+    let mut has_opts = false;
+    if d.tp.net_kind != Net::Ln {
+        let owner_sel = select(
+            app,
+            tk,
+            overlays,
+            "set-be-owner",
+            &t("settings:backendModal.infraOwnerLabel"),
+            f.owner.unwrap_or(Owner::ThirdParty).wire(),
+            vec![
+                opt("self", t("settings:backendModal.infraOwnerMine")),
+                opt(
+                    "third_party",
+                    t("settings:backendModal.infraOwnerThirdParty"),
+                ),
+            ],
+            true,
+            None,
+            |a, v| a.settings.backend.owner = Owner::parse(v),
+        );
+        opts = opts.row(srow(
+            app,
+            tk,
+            t("settings:backendModal.infraOwnerLabel"),
+            Some(muted(tk, t("settings:backendModal.infraOwnerHint"))),
+            vec![owner_sel],
+        ));
+        has_opts = true;
+    }
+    if model::PARALLEL_KINDS.contains(&d.kind.to_lowercase().as_str()) {
+        let current = if f.parallel.is_empty() {
+            PARALLEL_AUTO
+        } else {
+            f.parallel.as_str()
+        };
+        let parallel_sel = select(
+            app,
+            tk,
+            overlays,
+            "set-be-parallel",
+            &t("settings:backendModal.parallelWalletsLabel"),
+            current,
+            std::iter::once(opt(
+                PARALLEL_AUTO,
+                t("settings:backendModal.parallelWalletsAuto"),
+            ))
+            .chain((1..=PARALLEL_MAX).map(|n| opt(n.to_string(), n.to_string())))
+            .collect(),
+            true,
+            None,
+            |a, v| a.settings.backend.parallel = v.to_owned(),
+        );
+        opts = opts.row(srow(
+            app,
+            tk,
+            t("settings:backendModal.parallelWalletsLabel"),
+            Some(muted(tk, t("settings:backendModal.parallelWalletsHint"))),
+            vec![parallel_sel],
+        ));
+        has_opts = true;
+    }
     if d.tp.net_kind == Net::Btc {
-        let mut g = group()
-            .title(t("settings:networkLayer.silentPayments"))
-            .row(srow(
-                app,
+        opts = opts.row(srow(
+            app,
+            tk,
+            t("settings:backendModal.silentPaymentsLabel"),
+            Some(muted(tk, t("settings:backendModal.silentPaymentsHint"))),
+            vec![switch(
                 tk,
-                t("settings:backendModal.silentPaymentsLabel"),
-                Some(muted(tk, t("settings:backendModal.silentPaymentsHint"))),
-                vec![switch(
-                    tk,
-                    "set-be-sp",
-                    f.sp,
-                    &t("settings:backendModal.silentPaymentsLabel"),
-                    true,
-                    |a, v| {
-                        a.settings.backend.sp = v;
-                        reset_test(&mut a.settings.backend);
-                    },
-                )],
-            ));
+                "set-be-sp",
+                f.sp,
+                &t("settings:backendModal.silentPaymentsLabel"),
+                true,
+                |a, v| {
+                    a.settings.backend.sp = v;
+                    reset_test(&mut a.settings.backend);
+                },
+            )],
+        ));
+        has_opts = true;
         if f.sp {
-            g = g.row(
+            opts = opts.row(
                 col()
                     .w_full()
                     .px(tk.r(1.0))
@@ -1591,39 +1827,9 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                     )),
             );
         }
-        body = body.child(g.build(app, tk));
     }
-    if d.tp.net_kind != Net::Ln {
-        let owner_sel = select(
-            app,
-            tk,
-            overlays,
-            "set-be-owner",
-            &t("settings:backendModal.infraOwnerLabel"),
-            f.owner.unwrap_or(Owner::ThirdParty).wire(),
-            vec![
-                opt("self", t("settings:backendModal.infraOwnerMine")),
-                opt(
-                    "third_party",
-                    t("settings:backendModal.infraOwnerThirdParty"),
-                ),
-            ],
-            true,
-            None,
-            |a, v| a.settings.backend.owner = Owner::parse(v),
-        );
-        body = body.child(
-            group()
-                .title(t("settings:nav.section.privacy.label"))
-                .row(srow(
-                    app,
-                    tk,
-                    t("settings:backendModal.infraOwnerLabel"),
-                    Some(muted(tk, t("settings:backendModal.infraOwnerHint"))),
-                    vec![owner_sel],
-                ))
-                .build(app, tk),
-        );
+    if has_opts {
+        body = body.child(opts.build(app, tk));
     }
 
     // Core Lightning local access.
@@ -2092,6 +2298,11 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
         "fail" => text(t(match cert.failure {
             Some(certtrust::Problem::Changed) => "settings:backendModal.certificateChanged",
             Some(certtrust::Problem::Untrusted) => "settings:backendModal.certificateUntrusted",
+            // The chain check's fixed log line (`kassiber_chain::probes`): reached, wrong chain.
+            None if f.test_log.contains("Wrong network: ") => "settings:backendModal.wrongNetwork",
+            None if f.test_log.contains("Chain check failed: ") => {
+                "settings:backendModal.chainUnknown"
+            }
             None => "settings:backendModal.couldNotReach",
         }))
         .font(tk.tsm(400.0))
@@ -2211,7 +2422,40 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
         .label(del_label.clone())
         .help(del_label)
         .press_if(f.deleting.is_none(), delete);
-        side.push(row().w_full().child(del));
+        let mut actions = row().w_full().gap(tk.r(0.5)).flex_wrap();
+        // The list's state, not the form's copy: a default set here shows at once.
+        let is_default = model::backends(app.read("ui.backends.settings.list"), None)
+            .iter()
+            .find(|x| x.id == b.id)
+            .map_or(b.is_default, |x| x.is_default);
+        if !is_default && b.net_kind != Net::Fx {
+            let pending = app.settings.setting_default.as_deref() == Some(b.id.as_str());
+            let enabled = app.settings.setting_default.is_none();
+            let id = b.id.clone();
+            actions = actions.child(
+                btn(
+                    tk,
+                    "set-be-default",
+                    &t(if pending {
+                        "settings:networkLayer.settingDefault"
+                    } else {
+                        "settings:networkLayer.setDefault"
+                    }),
+                    Btn::Outline,
+                    enabled,
+                )
+                .press_if(enabled, move |a| {
+                    a.settings.setting_default = Some(id.clone());
+                    send(
+                        a,
+                        "ui.backends.set_default",
+                        json!({"name": id}),
+                        "settings.set_default",
+                    );
+                }),
+            );
+        }
+        side.push(actions.child(del));
     }
     certtrust::mount(app, tk, overlays, &CERT_HOST);
 
@@ -2236,7 +2480,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                 "{} · {}",
                 d.preset
                     .map(|p| p.label.to_owned())
-                    .unwrap_or_else(|| d.kind.clone()),
+                    .unwrap_or_else(|| model::protocol_label(b).to_owned()),
                 d.tp.label
             ),
         ),
@@ -2281,6 +2525,101 @@ mod tests {
         };
         open_edit(&mut app, &b);
         assert!(derive(&app).show_auth);
+    }
+
+    fn bind(app: &mut App, network: &str) {
+        app.reads.insert(
+            "ui.networks.binding".into(),
+            Reply {
+                kind: "ui.networks.binding".into(),
+                data: json!({"state": "bound", "domains": [{"chain": "bitcoin", "network": network}]}),
+                error: None,
+                error_detail: Value::Null,
+                elapsed: Default::default(),
+            },
+        );
+    }
+
+    /// Preset ids are unique, every preset names a network its type can serve, and public
+    /// Electrum presets are TLS endpoints the Electrum client can reach.
+    #[test]
+    fn presets_are_well_formed() {
+        let mut ids = std::collections::BTreeSet::new();
+        for tp in &TYPES {
+            for p in tp.presets {
+                assert!(ids.insert(p.id), "duplicate preset id {}", p.id);
+                let nets: &[&str] = match tp.net_kind {
+                    Net::Liquid => &["liquidv1"],
+                    _ => &["main", "test", "signet"],
+                };
+                assert!(nets.contains(&p.network), "{} on {}", p.id, p.network);
+                if p.public && p.protocol == "electrum" {
+                    let (host, port, ssl) = parse_electrum(p.url);
+                    assert!(ssl && !host.is_empty() && !port.is_empty(), "{}", p.url);
+                    assert_eq!(electrum_url(&host, &port, ssl), p.url);
+                }
+            }
+        }
+    }
+
+    /// Each book network offers only its own public servers; the custom endpoint-type choice
+    /// lists each protocol once.
+    #[test]
+    fn public_servers_follow_the_book_network() {
+        let btc = &TYPES[0];
+        let hosts = |network: &str| -> Vec<&str> {
+            presets_on(btc, network).iter().map(|p| p.url).collect()
+        };
+        assert_eq!(
+            hosts("main"),
+            [
+                "ssl://index.bitcoin-austria.at:50002",
+                "ssl://electrum.blockstream.info:50002",
+                "ssl://electrum.emzy.de:50002",
+                "ssl://fulcrum.sethforprivacy.com:50002",
+                "ssl://bitcoin.lu.ke:50002",
+                "ssl://electrum.bitaroo.net:50002",
+                "ssl://blackie.c3-soft.com:57002",
+                "https://mempool.bitcoin-austria.at/api",
+            ]
+        );
+        assert_eq!(
+            hosts("test"),
+            [
+                "ssl://electrum.blockstream.info:60002",
+                "ssl://testnet.aranguren.org:51002",
+                "ssl://blackie.c3-soft.com:57006",
+            ]
+        );
+        assert_eq!(hosts("signet"), ["ssl://mempool.space:60602"]);
+        assert!(hosts("regtest").is_empty());
+        let types: Vec<&str> = endpoint_types(btc).iter().map(|p| p.protocol).collect();
+        assert_eq!(types, ["electrum", "esplora", "bitcoinrpc", "btcpay"]);
+    }
+
+    /// A new backend on a testnet book moves to a testnet server once the binding arrives and
+    /// can be saved from the list; a regtest book still needs a custom backend.
+    #[test]
+    fn a_testnet_book_gets_a_testnet_server() {
+        let mut app = crate::app::tests::quiet_app();
+        open_add(&mut app, Some("bitcoin"));
+        assert_eq!(app.settings.backend.preset, "electrum");
+        bind(&mut app, "test");
+        assert!(fixup(&mut app));
+        let f = &app.settings.backend;
+        assert_eq!(f.preset, "electrum-blockstream-testnet3");
+        assert_eq!(f.e_host.text, "electrum.blockstream.info");
+        assert_eq!(f.e_port.text, "60002");
+        let d = derive(&app);
+        assert!(!d.blocked);
+        assert_eq!(d.effective_url, "ssl://electrum.blockstream.info:60002");
+        assert!(!fixup(&mut app), "settled");
+
+        let mut app = crate::app::tests::quiet_app();
+        open_add(&mut app, Some("bitcoin"));
+        bind(&mut app, "regtest");
+        assert!(!fixup(&mut app));
+        assert!(derive(&app).blocked);
     }
 }
 

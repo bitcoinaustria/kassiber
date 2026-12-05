@@ -825,6 +825,154 @@ fn open_by_label(a: &mut App, label: &str) {
     }
 }
 
+/// The demo wallet a scene opens with [`open_wallet`], if it does: the long-value scenes. The
+/// scene check skips these by name on its default empty book, fails them on any other book
+/// without that wallet, and counts them only when the wallet's page drew
+/// (`super::ScenePage`).
+#[cfg(test)]
+pub fn scene_wallet(scene: &str) -> Option<&'static str> {
+    scene.starts_with("wallets-detail-long").then_some(SPENDING)
+}
+
+/// [`open_by_label`] for the long-value scenes, which only mean something on a wallet's
+/// page: a book without the wallet fails the scene loudly instead of rendering the page it was
+/// on, which the scene check would otherwise count as a wallet render. Run them on the render
+/// seed or the regtest demo (`rune-checks.sh --book <data root>`); every scene that calls this
+/// must be named by [`scene_wallet`].
+fn open_wallet(a: &mut App, label: &str) {
+    let Some(id) = super::scene_id_by_label(a, label) else {
+        panic!(
+            "this scene needs a wallet labelled {label:?}: render it on a demo book \
+             (rune-checks.sh --book <data root>), not an empty one"
+        );
+    };
+    super::scene_route(a, &format!("/connections/{id}"));
+}
+
+/// [`open_wallet`] on a tab.
+fn open_wallet_tab(a: &mut App, label: &str, tab: Tab) {
+    open_wallet(a, label);
+    a.wallets.detail.tab = tab;
+}
+
+/// The long Edit scene's backends: two whose names differ only at the end, the second chosen.
+fn long_backends(a: &mut App) {
+    let chain = crate::wallets::conn::find(a, &a.wallets.detail.wallet)
+        .map(|c| wallet_chain(a, &c))
+        .unwrap_or_else(|| "bitcoin".into());
+    for n in ["1", "2"] {
+        a.wallets.detail.backends.push(json!({
+            "name": format!("scene-electrum-{n}"),
+            "display_name": format!(
+                "Electrum at the notary's office in Vienna, rack B, node {n}"
+            ),
+            "kind": "electrum",
+            "chain": chain,
+            "network": "main",
+        }));
+    }
+}
+
+/// [`super::scene_long_values`] on the open wallet, plus SYNTHETIC names whose ends tell them
+/// apart (the shared suffix would end them alike): a backend (Last sync, Details, Edit) and two
+/// BTCPay provenance routes whose store ids differ only at the end (Details, Edit).
+fn long_values(a: &mut App) {
+    super::scene_long_values(a);
+    let id = a.wallets.detail.wallet.clone();
+    let Read::Ready(rows) = &mut a.wallets.detail.wallets else {
+        return;
+    };
+    for w in rows.iter_mut().filter(|w| s(w, "id") == Some(id.as_str())) {
+        w["backend"] = json!({
+            "name": "electrum-notary-office-vienna-rack-b.home.example.internal-node-2",
+            "kind": "electrum",
+            "source": "config",
+        });
+        w["btcpay_provenance"] = json!([1, 2].map(|n| json!({
+            "backend": "btcpay-notary-office-vienna.home.example.internal",
+            "store_id": format!("8xQ3vKmP2rT7wYcN5bH9dLfA4sE6gJ1u-store-{n}"),
+            "payment_method_id": "BTC-CHAIN",
+        })));
+    }
+}
+
+/// SYNTHETIC: where the book has no UTXO inventory for the wallet (an address wallet without a
+/// scanned backend), two coins: one on a branch and index (the index ends its label), one with an
+/// address label. [`long_values`] then lengthens both labels.
+fn long_utxos(a: &mut App) {
+    let has_rows = a
+        .wallets
+        .detail
+        .utxos
+        .ready()
+        .and_then(|inv| inv.get("utxos"))
+        .and_then(Value::as_array)
+        .is_some_and(|rows| !rows.is_empty());
+    if has_rows {
+        return;
+    }
+    let coin = |n: u32, label: (&str, &str)| {
+        let txid = format!("{n:x}").repeat(64)[..64].to_owned();
+        let mut row = json!({
+            "id": format!("scene-utxo-{n}"),
+            "outpoint": format!("{txid}:{n}"),
+            "txid": txid,
+            "amount": 0.125 * f64::from(n),
+            "amount_sat": 12_500_000 * n,
+            "asset": "BTC",
+            "address": format!("bcrt1qscene{n}xy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh"),
+            "confirmation_status": "confirmed",
+            "confirmations": 120 * n,
+            "block_time": format!("2025-0{n}-14T09:30:00Z"),
+        });
+        row[label.0] = json!(label.1);
+        if label.0 == "branch_label" {
+            row["address_index"] = json!(40 + n);
+        }
+        row
+    };
+    a.wallets.detail.utxos = Read::Ready(json!({
+        "support": {"supported": true, "status": "supported"},
+        "summary": {"count": 2, "returned_count": 2, "truncated": false},
+        "freshness": {"active_count": 2, "stale": false},
+        "utxos": [
+            coin(1, ("branch_label", "Receive")),
+            coin(2, ("address_label", "Change from the 2024 consolidation")),
+        ],
+    }));
+}
+
+/// The long Edit scenes' dialog: [`long_backends`] with the second one chosen.
+fn long_edit(a: &mut App) {
+    open_wallet(a, SPENDING);
+    long_backends(a);
+    long_values(a);
+    actions::open_edit(a);
+    if let Some(f) = a.wallets.detail.edit.as_mut() {
+        f.backend = "scene-electrum-2".into();
+    }
+}
+
+/// The long Details scenes' tab: [`long_imports`] and [`long_values`].
+fn long_details(a: &mut App) {
+    open_wallet_tab(a, SPENDING, Tab::Details);
+    long_imports(a);
+    long_values(a);
+}
+
+/// Two file imports whose names differ only in their suffix, each beside its rollback.
+fn long_imports(a: &mut App) {
+    for year in ["2024", "2025"] {
+        a.wallets.detail.imports.push(json!({
+            "id": format!("scene-import-{year}"),
+            "source_filename": format!("kraken-ledger-{year}.csv"),
+            "source_format": "csv",
+            "rows_present": 12,
+            "imported_at": format!("{year}-12-31T12:00:00Z"),
+        }));
+    }
+}
+
 const SPENDING: &str = "Spending";
 const LIQUID: &str = "Liquid Treasury 2024";
 const LIQUID_DEPRECATED: &str = "Liquid Treasury";
@@ -990,6 +1138,62 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("wallets-detail-coverage-attest", |a| {
         open_by_label(a, SPENDING);
         super::sources::scene_sample(a, true);
+    }),
+    // Worst-case names, backend URLs and file names (`super::scene_long_values`).
+    ("wallets-detail-long", |a| {
+        open_wallet(a, SPENDING);
+        long_values(a);
+    }),
+    ("wallets-detail-long-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        open_wallet(a, SPENDING);
+        long_values(a);
+    }),
+    ("wallets-detail-long-details", long_details),
+    // The rollback confirmation of an import whose file name has no space or hyphen to break
+    // at: the whole name stays inside the dialog. Nothing is planned or deleted.
+    ("wallets-detail-long-rollback", |a| {
+        long_details(a);
+        let mut batch = a.wallets.detail.imports.last().cloned().unwrap_or_default();
+        batch["source_filename"] =
+            "KrakenLedgerExport_FullYearStatement_Account0042_NotaryVaultVienna_2025.csv".into();
+        a.wallets.detail.rollback = Some(Rollback {
+            batch,
+            plan: None,
+            plan_pending: false,
+            pending: false,
+            error: None,
+        });
+    }),
+    // A 10,000 BTC balance beside the chart: the fact pane widens (or the chart stacks below)
+    // so every digit shows, in either currency.
+    ("wallets-detail-long-balance", |a| {
+        open_wallet(a, SPENDING);
+        super::scene_large_balance(a, Some(SPENDING));
+        long_values(a);
+    }),
+    ("wallets-detail-long-balance-fiat-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        a.prefs.currency = crate::app::Currency::Fiat;
+        open_wallet(a, SPENDING);
+        super::scene_large_balance(a, Some(SPENDING));
+        long_values(a);
+    }),
+    ("wallets-detail-long-coins", |a| {
+        open_wallet_tab(a, SPENDING, Tab::Coins);
+        long_utxos(a);
+        long_values(a);
+    }),
+    // Edit with a long chosen backend (cut in the middle, whole on hover), then its list open.
+    ("wallets-detail-long-edit", long_edit),
+    ("wallets-detail-long-edit-backends", |a| {
+        long_edit(a);
+        a.wallets.detail.select = Some(Select::Backend);
+    }),
+    ("wallets-detail-long-coverage", |a| {
+        open_wallet(a, SPENDING);
+        super::sources::scene_sample(a, false);
+        long_values(a);
     }),
     ("wallets-detail-notfound", |a| {
         super::scene_route(a, "/connections/does-not-exist")

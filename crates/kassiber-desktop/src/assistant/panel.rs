@@ -835,9 +835,6 @@ fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, sheet: bool, layer: &mut Vec<El>) 
                 ),
         );
     }
-    if let Some(tray) = composer::context_tray(app, tk, false) {
-        foot = foot.child(tray);
-    }
     foot = foot.child(composer::view(
         app,
         cx,

@@ -920,6 +920,7 @@ pub fn submit(app: &mut App, slot: Slot) {
         name,
         key: (!key.is_empty()).then_some(key),
         proxy_models,
+        kind: kind.clone(),
         base_url: url,
         model: f.model.text.trim().to_owned(),
         listing,
@@ -944,6 +945,8 @@ pub struct SaveRun {
     pub name: String,
     pub key: Option<String>,
     pub proxy_models: bool,
+    /// The kind and endpoint saved: the assistant's choice is bound to that row.
+    pub kind: String,
     pub base_url: String,
     /// The model chosen, which the assistant goes on to use.
     pub model: String,
@@ -997,7 +1000,7 @@ fn finish_save(app: &mut App) {
         // The assistant's choice: the saved provider becomes the default and the chat's model.
         _ => {
             if let Some(l) = &run.listing {
-                crate::assistant::checks::store_listing(app, &run.name, l);
+                crate::assistant::checks::store_listing(app, &run.name, &run.base_url, l);
             }
             let _ = app.send(
                 "ai.providers.set_default",
@@ -1005,7 +1008,12 @@ fn finish_save(app: &mut App) {
                 "assistant.set_default",
             );
             if !run.model.is_empty() {
-                app.assistant.selection = Some((run.name.clone(), run.model.clone()));
+                let row = crate::assistant::model::RowId {
+                    name: run.name.clone(),
+                    kind: run.kind.clone(),
+                    base_url: run.base_url.clone(),
+                };
+                crate::assistant::choose(app, row, run.model.clone());
             }
             if this {
                 reset(app, Slot::Assistant);
@@ -1226,6 +1234,7 @@ mod save_run_tests {
             name: "first".into(),
             key: Some("sk-test".into()),
             proxy_models: false,
+            kind: "local".into(),
             base_url: "http://127.0.0.1:1".into(),
             model: String::new(),
             listing: None,

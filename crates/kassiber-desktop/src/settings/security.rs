@@ -3,8 +3,8 @@
 //!
 //! Touch ID (`crate::secrets`): its status is read when Settings opens on encrypted books on a
 //! Mac (a local Keychain lookup, no prompt); Refresh reads it again, Set up opens the
-//! enrollment page, Forget removes the saved passphrase. Off a Mac the row says where Touch ID
-//! is available and its buttons stay disabled, as the web's browser build.
+//! enrollment page, Forget removes the saved passphrase. Off a Mac, or on unencrypted books, the
+//! row says why Touch ID is unavailable and offers no button.
 
 use rune::{El, col, text};
 
@@ -80,16 +80,22 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     "settings:security.passphraseNeedsEncryption"
                 }),
             ),
-            vec![
-                btn(
-                    tk,
-                    "set-change-pass",
-                    &t("settings:security.changePassphrase"),
-                    Btn::Outline,
-                    enc,
-                )
-                .press_if(enc, super::dialogs::open_change_passphrase),
-            ],
+            // Without encryption there is no passphrase to change: the line says so, no
+            // disabled button.
+            if enc {
+                vec![
+                    btn(
+                        tk,
+                        "set-change-pass",
+                        &t("settings:security.changePassphrase"),
+                        Btn::Outline,
+                        true,
+                    )
+                    .on_press(super::dialogs::open_change_passphrase),
+                ]
+            } else {
+                vec![]
+            },
             Some("passphrase"),
         ));
     let mut lock = group()
@@ -173,7 +179,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             app,
             tk,
             t("settings:security.lockOnCloseLabel"),
-            desc(tk, t("settings:security.lockOnCloseDescription")),
+            None,
             vec![switch(
                 tk,
                 "set-lock-close",
@@ -245,11 +251,15 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     // One action per row: the status shows only while it says something ("On", "Checking…");
     // re-reading the Keychain, the lock-screen offer and the cleanup of every saved unlock
     // method sit behind Advanced.
+    // Where Touch ID cannot be used (no encryption, not a Mac) the line says why; no disabled
+    // button.
     let mut controls = vec![];
     if pending || configured {
         controls.push(text(status_text).font(tk.tsm(400.0)).color(status_color));
     }
-    controls.push(action);
+    if actionable {
+        controls.push(action);
+    }
     let bio = group()
         .anchor("biometricUnlock")
         .title(t("settings:security.biometricHeading"))
@@ -260,23 +270,27 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             desc(tk, detail),
             controls,
         ));
-    let more = group()
-        .row(srow(
+    let mut more = group();
+    if actionable {
+        let label = t("settings:security.biometricRecheckLabel");
+        more = more.row(srow(
             app,
             tk,
-            t("settings:security.biometricRecheckLabel"),
-            desc(tk, t("settings:security.biometricRecheckDescription")),
+            label.clone(),
+            None,
             vec![
-                btn(
+                crate::ui::icon_button(
                     tk,
                     "set-touchid-refresh",
-                    &t("common:actions.refresh"),
-                    Btn::Outline,
-                    actionable,
+                    &crate::icons::REFRESH_CW,
+                    &label,
                 )
-                .press_if(actionable, crate::secrets::settings_refresh),
+                .hover(tk.accent)
+                .on_press(crate::secrets::settings_refresh),
             ],
-        ))
+        ));
+    }
+    let more = more
         .row(srow(
             app,
             tk,
@@ -307,7 +321,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .press_if(!forget_busy, |a| {
                     super::dialogs::confirm(
                         a,
-                        t("settings:touchId.forgetAllConfirm"),
+                        super::controls::Ask::t("settings:touchId.forgetAllConfirm"),
                         super::dialogs::Confirmed::ForgetAllUnlock,
                     )
                 }),

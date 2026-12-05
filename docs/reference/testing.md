@@ -176,7 +176,10 @@ race on replay. Those sessions get the hold back from the tape
 `crates/session-replay/src/replay.rs`): the first history request waits, the
 test's input goes in once it is held, and the request finishes when the test
 let it. For `test_live_freshness_controls_remain_available_during_fetch` that
-is after the control has answered. For
+is after the control has answered. In
+`test_live_freshness_refuses_replay_and_foreign_request_cancellation`
+the first duplicate execute must receive its rejection before the history
+request can finish. For
 `test_live_freshness_eof_joins_the_request_before_exit` (the input is EOF) and
 `test_live_freshness_encrypted_request_connection_and_lock_cleanup` (a lock)
 the daemon stops and joins the request before it answers or exits: the hold
@@ -233,6 +236,9 @@ seed, test clock and reported-version hooks.
 - `KASSIBER_TEST_NET_TAPE=record:<file>`, `replay:<file>` or
   `replay-strict:<file>` records a process's connections as a plaintext tape
   or serves them from one without opening a socket (`crates/net/src/tape.rs`).
+  New recordings carry a wire-version header. Recording and replay both use
+  separate HTTP connections and serial wallet waves so the recorded request
+  order is reproducible. Unversioned tapes retain their historical wire format.
   A strict replay notes every request the recording never answered in
   `<file>.misses`.
 - `KASSIBER_TEST_SQLITE_SEED` seeds SQLite's id generator, so random row ids

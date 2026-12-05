@@ -52,6 +52,14 @@ const HELD_FETCHES: &[HeldFetch] = &[
         control: 3,
         release: Release::AfterAnswer,
     },
+    // The original server held the first history request until the stale
+    // and foreign cancellations and the first duplicate execute all answered.
+    HeldFetch {
+        test: "tests/test_rust_freshness_lifecycle.py::\
+               test_live_freshness_refuses_replay_and_foreign_request_cancellation",
+        control: 3,
+        release: Release::AfterAnswer,
+    },
     // The sync, then EOF: the daemon cancels and joins the request before it
     // exits. Released on a timer, the fetch outran the cancellation now and
     // then (more progress, then a request the tape never had).
@@ -1546,6 +1554,13 @@ mod held_fetch_tests {
                         test_live_freshness_controls_remain_available_during_fetch[cancel-esplora]";
         let (held, _) = held_request(&session(controls, "esplora")).unwrap();
         assert_eq!((held.control, &held.release), (3, &Release::AfterAnswer));
+        let duplicate = "tests/test_rust_freshness_lifecycle.py::\
+                    test_live_freshness_refuses_replay_and_foreign_request_cancellation";
+        let (held, armed) = held_request(&session(duplicate, "esplora")).unwrap();
+        assert_eq!(
+            (held.control, &held.release, armed),
+            (3, &Release::AfterAnswer, "/scripthash/")
+        );
         assert!(held_request(&session("tests/test_other.py::test_x", "esplora")).is_none());
     }
 }

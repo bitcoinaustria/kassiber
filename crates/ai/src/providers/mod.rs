@@ -1845,19 +1845,32 @@ pub fn list_with_default(conn: &Connection) -> Result<Value, AppError> {
     ]))
 }
 
-/// `acknowledge_remote_use(conn, name)`.
-pub fn acknowledge(conn: &Connection, name: &str) -> Result<Value, AppError> {
+/// `acknowledge_remote_use(conn, name)`. `expected_base_url` binds the
+/// acknowledgement to the endpoint the user confirmed: when the row now
+/// names another endpoint it is refused with `ai_provider_changed` and
+/// nothing is written. `Null` acknowledges whatever the row names (the CLI's
+/// own `--acknowledge` path, where the user names the row directly).
+pub fn acknowledge(
+    conn: &Connection,
+    name: &str,
+    expected_base_url: &Value,
+) -> Result<Value, AppError> {
     ensure_seeded(conn)?;
     let name = normalize_name_text(name)?;
-    require_row(conn, &name)?;
-    let timestamp = now_iso();
-    conn.execute(
-        "UPDATE ai_providers SET acknowledged_at = ?, updated_at = ? WHERE name = ?",
-        params![timestamp, timestamp, name],
-    )
-    .map_err(database_error)?;
-    commit(conn)?;
-    Ok(dict([("name", s(name)), ("acknowledged_at", s(timestamp))]))
+    atomically(conn, || {
+        let provider = get(conn, &name)?;
+        require_endpoint(&provider, expected_base_url)?;
+        let timestamp = now_iso();
+        conn.execute(
+            "UPDATE ai_providers SET acknowledged_at = ?, updated_at = ? WHERE name = ?",
+            params![timestamp, timestamp, name],
+        )
+        .map_err(database_error)?;
+        Ok(dict([
+            ("name", s(name.clone())),
+            ("acknowledged_at", s(timestamp)),
+        ]))
+    })
 }
 
 /// `contactable_cli_runtimes(conn)`: CLI runtimes some enabled and

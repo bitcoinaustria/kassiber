@@ -575,6 +575,10 @@
     "columnState": "Status",
     "columnConnection": "Verbindung",
     "columnEndpoint": "Endpunkt",
+    "sample": {
+      "tag": "Beispiel",
+      "note": "Demo-Buch: Beispielverbindungen. Es wird nichts kontaktiert."
+    },
     "route": {
       "tor": "Tor",
       "proxy": "Proxy",
@@ -588,7 +592,8 @@
       "online": "Verbindungen online",
       "neutral": "Verbindungen nicht geprüft",
       "none": "Nichts verbunden",
-      "offlineMode": "Offline-Modus"
+      "offlineMode": "Offline-Modus",
+      "sample": "Beispielverbindungen (Demo-Buch)"
     },
     "health": {
       "healthy": "In Ordnung",
@@ -597,7 +602,8 @@
       "notCheckable": "Nicht prüfbar",
       "notChecked": "Nicht geprüft",
       "skipped": "Prüfung übersprungen",
-      "offline": "Offline"
+      "offline": "Offline",
+      "notContacted": "Nicht kontaktiert"
     },
     "unsupportedTitle": "HTTP-Explorer-Backends werden aufgeführt, aber von hier aus nicht geprüft. Die Verbindungsprüfung deckt Electrum-/Fulcrum-Backends ab.",
     "checkPassed": "Verbindungsprüfung erfolgreich.",
