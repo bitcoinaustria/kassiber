@@ -150,10 +150,16 @@ fn legend(app: &App, tk: &Tk, parts: &[(Risk, Option<i128>, u64)], hide: bool) -
                         hide,
                     )
                     .single_line(),
-                    None => text(t("keyExposure:amountUnknown"))
-                        .font(crate::overview::grid::frame::figure(tk, 1.375))
-                        .color(tk.muted_fg)
-                        .single_line(),
+                    None => {
+                        let unknown = t("keyExposure:amountUnknown");
+                        text(unknown.clone())
+                            .font(crate::overview::grid::frame::figure(tk, 1.375))
+                            .color(tk.muted_fg)
+                            .single_line()
+                            .truncate()
+                            .min_w(0.0)
+                            .help_when_truncated(unknown)
+                    }
                 })
                 .child(
                     text(tr(
@@ -215,7 +221,8 @@ fn taproot_switch(app: &App, tk: &Tk) -> El {
 }
 
 /// One address as a square: its colour by risk, outlined when picked; the press opens its row.
-fn cell(app: &App, tk: &Tk, a: &Value, hide: bool) -> El {
+/// `key` is positional: an address or script never becomes an element id.
+fn cell(app: &App, tk: &Tk, a: &Value, hide: bool, el_key: String) -> El {
     let r = risk(a);
     let id = row_id(a);
     let picked = app.provenance.key_exposure.selected.as_deref() == Some(id.as_str());
@@ -244,7 +251,7 @@ fn cell(app: &App, tk: &Tk, a: &Value, hide: bool) -> El {
     let size = tk.r(0.875);
     let key = id.clone();
     let mut c = el()
-        .key(format!("ke-cell-{id}"))
+        .key(el_key)
         .size(size, size)
         .radius(tk.r(0.1875))
         .role("button")
@@ -325,7 +332,12 @@ fn wallet_row(app: &App, tk: &Tk, i: usize, id: &str, label: String, addresses: 
         .flex_wrap()
         .gap(tk.r(0.1875))
         .center_y()
-        .children(addresses[..shown].iter().map(|a| cell(app, tk, a, hide)));
+        .children(
+            addresses[..shown]
+                .iter()
+                .enumerate()
+                .map(|(j, a)| cell(app, tk, a, hide, format!("ke-cell-{i}-{j}"))),
+        );
     if addresses.len() > CELLS {
         let label = if all {
             t("keyExposure:map.fewer")

@@ -30,7 +30,9 @@
     "incomplete_one": "{{count}} transaction could not be checked; the result may be incomplete.",
     "incomplete_other": "{{count}} transactions could not be checked; the result may be incomplete.",
     "otherChain_one": "{{count}} transaction on another chain (such as Liquid) is not assessed.",
-    "otherChain_other": "{{count}} transactions on other chains (such as Liquid) are not assessed."
+    "otherChain_other": "{{count}} transactions on other chains (such as Liquid) are not assessed.",
+    "inventoryUnreadable_one": "{{count}} stored output could not be read (no script or address); the result may be incomplete.",
+    "inventoryUnreadable_other": "{{count}} stored outputs could not be read (no script or address); the result may be incomplete."
   },
   "list": {
     "title": "Addresses",
@@ -63,7 +65,9 @@
     "copyOutpoint": "Copy outpoint (txid:vout)",
     "label": "{{address}} — {{kind}}",
     "copyScript": "Copy script",
-    "publicKeyEncoding": "Public key · {{encoding}}"
+    "publicKeyEncoding": "Public key · {{encoding}}",
+    "meta": "{{type}} · {{counts}}",
+    "metaWallets": "{{type}} · {{counts}} · {{wallets}}"
   },
   "encoding": {
     "compressed": "compressed",

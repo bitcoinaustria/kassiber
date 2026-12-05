@@ -30,7 +30,9 @@
     "incomplete_one": "{{count}} Transaktion konnte nicht geprüft werden; das Ergebnis ist womöglich unvollständig.",
     "incomplete_other": "{{count}} Transaktionen konnten nicht geprüft werden; das Ergebnis ist womöglich unvollständig.",
     "otherChain_one": "{{count}} Transaktion auf einer anderen Chain (etwa Liquid) wird nicht bewertet.",
-    "otherChain_other": "{{count}} Transaktionen auf anderen Chains (etwa Liquid) werden nicht bewertet."
+    "otherChain_other": "{{count}} Transaktionen auf anderen Chains (etwa Liquid) werden nicht bewertet.",
+    "inventoryUnreadable_one": "{{count}} gespeichertes UTXO konnte nicht gelesen werden (kein Skript, keine Adresse); das Ergebnis ist womöglich unvollständig.",
+    "inventoryUnreadable_other": "{{count}} gespeicherte UTXOs konnten nicht gelesen werden (kein Skript, keine Adresse); das Ergebnis ist womöglich unvollständig."
   },
   "list": {
     "title": "Adressen",
@@ -63,7 +65,9 @@
     "copyOutpoint": "Outpoint kopieren (txid:vout)",
     "label": "{{address}} – {{kind}}",
     "copyScript": "Skript kopieren",
-    "publicKeyEncoding": "Public Key · {{encoding}}"
+    "publicKeyEncoding": "Public Key · {{encoding}}",
+    "meta": "{{type}} · {{counts}}",
+    "metaWallets": "{{type}} · {{counts}} · {{wallets}}"
   },
   "encoding": {
     "compressed": "komprimiert",

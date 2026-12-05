@@ -422,6 +422,7 @@ pub fn is_read(kind: &str) -> bool {
             | "ui.activity.history"
             | "ui.activity.stale"
             | "ui.reports.balance_history"
+            | "ui.reports.key_exposure"
             | "ui.reports.lightning_profitability"
             | "ui.source_funds.preview"
             | "ui.transactions.commercial_context"

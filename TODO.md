@@ -2706,6 +2706,17 @@ on the CLI, daemon and desktop.
   the wallet does not watch. The desktop page asks the assistant under
   Privacy Mirror's screen route until `/key-exposure` joins `SCREEN_ROUTES`
   (`crates/ai/src/chat/args.rs`, the catalog's route enum), in the same re-record.
+  Report edge cases from the #927/#928 external review, left for later: an
+  address seen only as an input's `prevout` (no stored receive) gets no row
+  and no receive count; change of a replaced transaction that no retraction
+  marked still counts as received (conflict derivation lives in journal
+  processing; Core's `confirmed_at` is not read); two wallets disagreeing on
+  one outpoint keep the first amount; `--wallet` drops another wallet's
+  inventory `spent_by` for a shared outpoint; a missing parent's key in raw
+  hex only is not read; an inventory `spent_at` without a spender and a
+  hashlock-only P2WSH spend count as exposed (cautious by design until the
+  owner decides otherwise); amounts stay in the accessibility value under
+  the app-wide hide modes (`ui::sensitive`).
 
 - [ ] Backend certificate trust ([self-signed certificates](docs/reference/backends.md#self-signed-certificates))
   follow-ups: let the notification for an untrusted or

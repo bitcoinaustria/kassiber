@@ -170,8 +170,20 @@ fn signals(tk: &Tk, p: &Value) -> Vec<El> {
     let mut out = Vec::new();
     let unchecked = n(&coverage, "transactions_without_graph")
         + n(&coverage, "transactions_without_ownership")
-        + n(&coverage, "transactions_unreadable")
-        + n(&coverage, "inventory_unreadable");
+        + n(&coverage, "transactions_unreadable");
+    let unread = n(&coverage, "inventory_unreadable");
+    if !complete && unread > 0 {
+        out.push(crate::ui::tag(
+            tk,
+            crate::reports::books::kit::amber(tk),
+            Some(&I::TRIANGLE_ALERT),
+            tc(
+                "keyExposure:coverage.inventoryUnreadable",
+                unread as usize,
+                &[],
+            ),
+        ));
+    }
     if !complete && unchecked > 0 {
         out.push(
             crate::ui::tag(
@@ -601,10 +613,21 @@ fn address_row(app: &App, tk: &Tk, a: &Value, i: usize) -> El {
         ],
     );
     let wallets = wallet_labels(a);
-    let mut meta = vec![script_label(kind), counts];
-    if !wallets.is_empty() {
-        meta.push(wallets);
-    }
+    let meta = if wallets.is_empty() {
+        tr(
+            "keyExposure:row.meta",
+            &[("type", &script_label(kind)), ("counts", &counts)],
+        )
+    } else {
+        tr(
+            "keyExposure:row.metaWallets",
+            &[
+                ("type", &script_label(kind)),
+                ("counts", &counts),
+                ("wallets", &wallets),
+            ],
+        )
+    };
     let funded = btc(a.get("funded_msat"));
     let amount = match &funded {
         Some(f) if f != "₿0.00000000" => {
@@ -672,7 +695,7 @@ fn address_row(app: &App, tk: &Tk, a: &Value, i: usize) -> El {
                         .min_w(0.0),
                 )
                 .child(
-                    text(meta.join(" · "))
+                    text(meta)
                         .font(small)
                         .color(tk.muted_fg)
                         .single_line()
@@ -749,7 +772,13 @@ fn address_text(
     full: Option<String>,
 ) -> El {
     if hide {
-        return sensitive(shown, style, ink, true)
+        // The masked text replaces the address: nothing of it reaches the screen or the
+        // accessibility tree.
+        let mask: String = shown
+            .chars()
+            .map(|c| if c == '…' { c } else { '•' })
+            .collect();
+        return sensitive(mask, style, ink, true)
             .label(t("common:privacy.hiddenAddress"))
             .single_line()
             .truncate()

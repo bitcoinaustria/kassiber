@@ -46,8 +46,6 @@ pub struct State {
     pub retry_at: Option<f64>,
     /// The book refresh cycle (`app.book_generation`) the payload belongs to.
     pub seen_generation: u64,
-    /// When the current read began (`app.clock`).
-    pub started: Option<f64>,
     /// The kind the list is narrowed to (a legend entry's press).
     pub filter: Option<Risk>,
     /// The list also shows empty addresses (by default it lists funded ones only).
@@ -197,7 +195,6 @@ fn load(app: &mut App) {
     let clock = app.clock;
     {
         let s = st(app);
-        s.started = Some(clock);
         s.failures = 0;
         s.retry_at = None;
     }
@@ -470,7 +467,7 @@ mod tests {
         s.mounted_for = Some("b".into());
         s.ticket = Some(ticket);
         s.loading = true;
-        crate::app::tests::refuse_with(&mut app, &id, "database_busy");
+        crate::app::tests::refuse(&mut app, &id, "database_busy");
         app.pump();
         let s = &app.provenance.key_exposure;
         assert!(s.error.is_none() && s.retry_at.is_some() && s.loading);
@@ -554,7 +551,7 @@ mod tests {
         s.taproot_hidden = true;
         s.ticket = Some(ticket);
         s.loading = true;
-        crate::app::tests::refuse_with(&mut app, &id, "invalid_args");
+        crate::app::tests::refuse(&mut app, &id, "invalid_args");
         app.pump();
         let s = &app.provenance.key_exposure;
         assert!(s.error.is_some() && !s.loading);

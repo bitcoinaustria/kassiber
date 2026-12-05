@@ -2192,11 +2192,7 @@ pub(crate) mod tests {
         app.local.push_back((0, Incoming::Record { request_id: id.to_owned(), envelope: json!({"kind": kind, "schema_version": 1, "request_id": id, "data": data}) }));
     }
 
-    pub(crate) fn refuse_with(app: &mut App, id: &str, code: &str) {
-        refuse(app, id, code)
-    }
-
-    fn refuse(app: &mut App, id: &str, code: &str) {
+    pub(crate) fn refuse(app: &mut App, id: &str, code: &str) {
         let env = json!({"kind": "error", "schema_version": 1, "request_id": id, "error": {"code": code, "message": "The active book changed before the requested input was supplied", "retryable": true}});
         app.local.push_back((
             0,
