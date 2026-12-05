@@ -187,6 +187,19 @@ fn sync_with(payments: Vec<J>) -> (loopback::Fake, loopback::Run) {
     (fake, run)
 }
 
+/// A stored cell as text (a `Text` or `Blob` cell's bytes, not their debug list).
+fn shown(cell: kassiber_store::rusqlite::types::ValueRef<'_>) -> String {
+    use kassiber_store::rusqlite::types::ValueRef;
+    match cell {
+        ValueRef::Text(bytes) | ValueRef::Blob(bytes) => {
+            String::from_utf8_lossy(bytes).into_owned()
+        }
+        ValueRef::Integer(n) => n.to_string(),
+        ValueRef::Real(f) => f.to_string(),
+        ValueRef::Null => String::new(),
+    }
+}
+
 type Row = (String, String, String, i64, i64, String);
 fn rows(conn: &Connection) -> Vec<Row> {
     let mut statement = conn
@@ -333,7 +346,7 @@ fn coinos_never_stores_a_preimage_invoice_or_counterparty() {
     let stored: Vec<String> = statement
         .query_map([], |r| {
             Ok((0..width)
-                .map(|i| format!("{:?}", r.get_ref(i).unwrap()))
+                .map(|i| shown(r.get_ref(i).unwrap()))
                 .collect::<Vec<_>>()
                 .join("|"))
         })
@@ -342,6 +355,8 @@ fn coinos_never_stores_a_preimage_invoice_or_counterparty() {
         .unwrap();
     assert_eq!(stored.len(), 12);
     let stored = stored.join("\n");
+    // The dump holds the stored text: the kept txid and payment hash are in it.
+    assert!(stored.contains(TX_OUT) && stored.contains(PAYMENT_HASH));
     for secret in [
         PREIMAGE,
         SEND_PREIMAGE,
@@ -661,12 +676,23 @@ fn the_regtest_history_imports_to_the_accounts_balance() {
     let stored: String = statement
         .query_map([], |r| {
             Ok((0..width)
-                .map(|i| format!("{:?}", r.get_ref(i).unwrap()))
+                .map(|i| shown(r.get_ref(i).unwrap()))
                 .collect::<Vec<_>>()
                 .join("|"))
         })
         .unwrap()
         .collect::<Result<Vec<String>, _>>()
+        .unwrap()
+        .join("\n");
+    // The dump holds the stored text: a kept txid is in it.
+    assert!(stored.contains("4ebf1cfe04873ee1417e9ee2dd2a5304f3a2e7280069563f39edfac250dacf4b"));
+    let evidence: String = run
+        .conn
+        .prepare("SELECT raw_json FROM transactions")
+        .unwrap()
+        .query_map([], |r| r.get::<_, String>(0))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
         .unwrap()
         .join("\n");
     let mut dropped = 0;
@@ -679,10 +705,14 @@ fn the_regtest_history_imports_to_the_accounts_balance() {
         if matches!(kind, "lightning" | "bolt12" | "internal") {
             secrets.push(record["hash"].as_str().unwrap().to_owned());
         }
-        for key in ["hex", "memo"] {
-            if let Some(value) = record[key].as_str() {
-                secrets.push(value.to_owned());
-            }
+        if let Some(value) = record["hex"].as_str() {
+            secrets.push(value.to_owned());
+        }
+        // A memo may read like Kassiber's own description ("on-chain
+        // deposit"), so it is looked for in the evidence only.
+        if let Some(memo) = record["memo"].as_str() {
+            assert!(!evidence.contains(memo), "{} stored {memo}", record["id"]);
+            dropped += 1;
         }
         if let Some(with) = record["with"].as_object() {
             secrets.extend(
