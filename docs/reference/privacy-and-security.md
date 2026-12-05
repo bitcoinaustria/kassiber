@@ -362,7 +362,10 @@ discovery or OCR. The desktop reaches the same flow through
 `internal.document_import.stage` and the `ui.wallets.document_import.*` kinds
 ([daemon](daemon.md)).
 
-OCR PDF preparation launches only local Poppler `pdfinfo` and `pdftoppm`,
+OCR PDF preparation launches only local Poppler `pdfinfo` and `pdftoppm`
+(found on `PATH`, then in `/opt/homebrew/bin`, `/usr/local/bin` and
+`/opt/local/bin`, since an app started from the Finder inherits no Homebrew
+`PATH`; assistant chat PDFs look up `pdftotext` the same way),
 with fixed arguments and limits: at most eight contiguous pages,
 180 DPI, 2400 pixels per side, 24 MiB per PNG, 96 MiB in total and 30 seconds per
 process. Private temporary source/page directories honor the selected temporary
