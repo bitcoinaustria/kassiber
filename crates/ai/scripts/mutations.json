@@ -2256,5 +2256,25 @@
       "a_partial_basis_of_another_asset_never_reads_as_the_full_one"
     ],
     "rule": "Another asset's cost basis that does not cover its whole quantity reaches the assistant only as partialCostBasis, never as costBasis."
+  },
+  {
+    "id": "review-leg-id-reuse",
+    "file": "crates/transfers/src/component_review.rs",
+    "find": "        reserve_row_ids(c, index, &check.legs, &check.allocations, &mut reserved)?;\n",
+    "replace": "",
+    "expect_failing": [
+      "kassiber/review_component_batch:superseding_and_recreating_with_the_old_leg_ids_refuses_coded"
+    ],
+    "rule": "A created component reusing a stored leg id is refused while planning, coded with a hint, before the insert fails uncoded."
+  },
+  {
+    "id": "review-failure-coded-wiring",
+    "file": "crates/kassiber/src/real_store.rs",
+    "find": "fn review_failure(error: kassiber_journals::review_workflow::Error) -> AppError {\n    kassiber_journals::review_workflow::coded_failure(review_error(error))\n}",
+    "replace": "fn review_failure(error: kassiber_journals::review_workflow::Error) -> AppError {\n    review_error(error)\n}",
+    "expect_failing": [
+      "kassiber/review_component_batch:an_unanticipated_review_failure_reaches_the_assistant_coded"
+    ],
+    "rule": "An uncoded review failure reaches the assistant and the CLI coded with a hint, never as a bare tool_error."
   }
 ]

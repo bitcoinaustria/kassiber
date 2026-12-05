@@ -607,10 +607,13 @@ fn card(app: &App, cx: &mut Cx<App>, tk: &Tk, snap: &Snap, g: &Group, layer: &mu
                     .role("listitem")
                     .child(text("•").font(tk.tsm(400.0)).color(tk.muted_fg))
                     .child(
-                        text(f.clone())
-                            .font(tk.tsm(400.0))
-                            .color(tk.muted_fg)
-                            .wrap(),
+                        sensitive(
+                            f.text.clone(),
+                            tk.tsm(400.0),
+                            tk.muted_fg,
+                            hidden && f.amounts,
+                        )
+                        .wrap(),
                     ),
             );
         }
@@ -1482,11 +1485,15 @@ fn pair_list(
                 hidden,
             ));
         if !facts.is_empty() {
+            let line: Vec<&str> = facts.iter().map(|f| f.text.as_str()).collect();
             legs = legs.child(
-                text(facts.join(" "))
-                    .font(tk.txs(400.0))
-                    .color(tk.muted_fg)
-                    .wrap(),
+                sensitive(
+                    line.join(" "),
+                    tk.txs(400.0),
+                    tk.muted_fg,
+                    hidden && facts.iter().any(|f| f.amounts),
+                )
+                .wrap(),
             );
         }
         let (gg, id) = (g.clone(), it.id.clone());
