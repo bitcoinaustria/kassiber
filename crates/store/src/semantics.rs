@@ -87,7 +87,7 @@ const COINBASE_NETWORK_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions t \
 /// journals test fails when the lists drift apart).
 macro_rules! platform_kinds {
     () => {
-        "('21bitcoin','binance','bitcoinde','bitfinex','bitpanda','bitstamp','bitvavo','bullbitcoin','coinbase','coinfinity','kraken','pocketbitcoin','river','strike')"
+        "('21bitcoin','binance','bitcoinde','bitfinex','bitpanda','bitstamp','bitvavo','bullbitcoin','coinbase','coinfinity','coinos','kraken','pocketbitcoin','river','strike')"
     };
 }
 /// Movement row kinds (`platforms::MOVEMENT_KINDS`), drift-tested the same
