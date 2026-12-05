@@ -2013,6 +2013,15 @@ See [tax countries](docs/reference/tax-countries.md) and
   to later calls on the same connection. Records are per-process RAM today
   (docs/reference/logging.md#ai-tool-failures). This needs an owner decision
   on a broker-to-desktop channel; logs must stay RAM-only.
+- [ ] Deferred (edge case): a plan preview whose target is past the
+  100-row effects cut produces no failure record; detecting it needs the
+  full after-state from the planner.
+- [ ] Deferred (edge case): MCP refusals the stdio server or the protocol
+  answer before the daemon (a known tool above the grant, an unknown name)
+  are not recorded and carry no trace; the refusal text names the cause.
+- [ ] Deferred (off-topic): the daemon ring's ordinary request records
+  (`request started`/`finished`) carry the caller's request id unfloored;
+  failure records already pass it through the secret floor.
 
 ## Quarantine follow-ups
 

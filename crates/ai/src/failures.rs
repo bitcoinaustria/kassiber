@@ -18,7 +18,7 @@ use std::sync::{Mutex, MutexGuard};
 
 use kassiber_envelope::redaction::{redact_secret_text, redact_secret_value};
 use kassiber_envelope::{dict, get, s};
-use kassiber_pyjson::{Key, PyStr, Value};
+use kassiber_pyjson::{Key, Value};
 
 use crate::catalog::ToolEntry;
 use crate::redact::redact_ai_tool_result;
@@ -84,6 +84,8 @@ impl Surface {
 pub struct Failure {
     pub id: u64,
     pub at: String,
+    /// When it was recorded, for the log record's own timestamp.
+    pub recorded: std::time::SystemTime,
     pub trace_id: String,
     /// The catalog name (`ui.review.plan`), or `[unknown]` for a name the
     /// catalog does not have.
@@ -267,10 +269,32 @@ pub fn argument_keys(arguments: &Value) -> Vec<String> {
     walk.out
 }
 
+/// The string values of the arguments (bounded like the key walk), which a
+/// record's details must not repeat.
+fn argument_values(arguments: &Value) -> HashSet<String> {
+    fn walk(value: &Value, out: &mut HashSet<String>, nodes: &mut usize) {
+        if *nodes >= MAX_KEY_NODES {
+            return;
+        }
+        *nodes += 1;
+        match value {
+            Value::Str(text) => {
+                out.insert(kassiber_envelope::py_str(&Value::Str(text.clone())));
+            }
+            Value::List(items) => items.iter().for_each(|item| walk(item, out, nodes)),
+            Value::Dict(pairs) => pairs.iter().for_each(|(_, item)| walk(item, out, nodes)),
+            _ => {}
+        }
+    }
+    let mut out = HashSet::new();
+    walk(arguments, &mut out, &mut 0);
+    out
+}
+
 /// The detail keys a record may keep: codes, rules, states and ids, and
 /// `*_msat` / `*_count` numbers. Everything else (echoed argument values,
 /// labels, references, another book's ids, free text) is dropped.
-const DETAIL_KEYS: [&str; 34] = [
+const DETAIL_KEYS: [&str; 35] = [
     "blocker_code",
     "blocker_codes",
     "case_id",
@@ -287,6 +311,8 @@ const DETAIL_KEYS: [&str; 34] = [
     "issue_id",
     "issue_ids",
     "issue_type",
+    // An activation refusal's per-issue codes (a custody compiler rule).
+    "issues",
     "kind",
     "missing",
     "newly_quarantined",
@@ -309,7 +335,10 @@ const DETAIL_KEYS: [&str; 34] = [
 
 /// The id-level part of a detail value: numbers, booleans and identifier
 /// strings, in lists and in mappings of allowed keys, at most three levels.
-fn id_level(value: &Value, depth: usize) -> Option<Value> {
+/// A string the caller itself supplied (`echoes`) is dropped: an error that
+/// repeats a rejected id or reference would otherwise carry an argument
+/// value into the record.
+fn id_level(value: &Value, depth: usize, echoes: &HashSet<String>) -> Option<Value> {
     if depth > 3 {
         return None;
     }
@@ -317,12 +346,12 @@ fn id_level(value: &Value, depth: usize) -> Option<Value> {
         Value::Null | Value::Bool(_) | Value::Int(_) => Some(value.clone()),
         Value::Str(text) => {
             let text = kassiber_envelope::py_str(&Value::Str(text.clone()));
-            identifier(&text, 96, b".:").then(|| s(text))
+            (identifier(&text, 96, b".:") && !echoes.contains(&text)).then(|| s(text))
         }
         Value::List(items) => Some(Value::List(
             items
                 .iter()
-                .filter_map(|item| id_level(item, depth + 1))
+                .filter_map(|item| id_level(item, depth + 1, echoes))
                 .take(MAX_DETAIL_ITEMS)
                 .collect(),
         )),
@@ -339,7 +368,7 @@ fn id_level(value: &Value, depth: usize) -> Option<Value> {
                     if !DETAIL_KEYS.contains(&name.as_str()) {
                         return None;
                     }
-                    Some((key.clone(), id_level(item, depth + 1)?))
+                    Some((key.clone(), id_level(item, depth + 1, echoes)?))
                 })
                 .collect(),
         )),
@@ -350,11 +379,12 @@ fn id_level(value: &Value, depth: usize) -> Option<Value> {
 /// Details as they may be stored: only their id-level fields
 /// ([`DETAIL_KEYS`]), through the assistant's result redaction and the
 /// secret floor, then the size bound.
-fn safe_details(details: Option<&Value>) -> (Value, bool) {
+fn safe_details(details: Option<&Value>, echoes: &HashSet<String>) -> (Value, bool) {
     let Some(details @ Value::Dict(_)) = details else {
         return (Value::Null, false);
     };
-    let Some(kept @ Value::Dict(_)) = id_level(&kassiber_envelope::json_ready(details.clone()), 0)
+    let Some(kept @ Value::Dict(_)) =
+        id_level(&kassiber_envelope::json_ready(details.clone()), 0, echoes)
     else {
         return (Value::Null, false);
     };
@@ -411,9 +441,15 @@ fn named_transactions(value: &Value, out: &mut Vec<String>) {
         Value::Dict(pairs) => {
             for (key, item) in pairs {
                 let Key::Str(key) = key else { continue };
-                if ["transaction_id", "in_transaction_id", "out_transaction_id"]
-                    .iter()
-                    .any(|name| key.is(name))
+                // Component legs name their anchor as `transaction`.
+                if [
+                    "transaction",
+                    "transaction_id",
+                    "in_transaction_id",
+                    "out_transaction_id",
+                ]
+                .iter()
+                .any(|name| key.is(name))
                 {
                     if let Some(id) = text(Some(item)) {
                         out.push(id);
@@ -443,20 +479,22 @@ pub fn plan_failure(entry: &ToolEntry, result: &Value) -> Option<Value> {
     let artifact = get(result, "envelope").and_then(|envelope| get(envelope, "data"))?;
     let before = quarantined(get(artifact, "before"));
     let after = quarantined(get(artifact, "after"));
-    // The effects list at most 100 rows (`quarantine_count` counts them all):
-    // a row missing from a cut list may still be held, so new rows are only
-    // named when both lists are complete.
+    // The effects list at most 100 rows (`quarantine_count` counts them all).
+    // A row missing from a cut before-list may still have been held, so rows
+    // are named as new only when the before-list is complete; a target held
+    // only after the plan is new, not still held.
     let complete = |effects: Option<&Value>, listed: usize| matches!(effects.and_then(|e| get(e, "quarantine_count")), Some(Value::Int(n)) if *n == listed.into());
-    let whole = complete(get(artifact, "before"), before.len())
-        && complete(get(artifact, "after"), after.len());
+    let before_whole = complete(get(artifact, "before"), before.len());
+    let whole = before_whole && complete(get(artifact, "after"), after.len());
+    let held_before = |id: &String| before.iter().any(|(was, _)| was == id);
     let mut named = Vec::new();
     named_transactions(get(artifact, "operations")?, &mut named);
-    let still: Vec<&(String, String)> = after.iter().filter(|(id, _)| named.contains(id)).collect();
-    let new: Vec<&(String, String)> = if whole {
-        after
-            .iter()
-            .filter(|(id, _)| !before.iter().any(|(was, _)| was == id))
-            .collect()
+    let still: Vec<&(String, String)> = after
+        .iter()
+        .filter(|(id, _)| named.contains(id) && (held_before(id) || !before_whole))
+        .collect();
+    let new: Vec<&(String, String)> = if before_whole {
+        after.iter().filter(|(id, _)| !held_before(id)).collect()
     } else {
         Vec::new()
     };
@@ -550,7 +588,6 @@ const NOT_FAILURES: [&str; 3] = ["user_denied", "consent_timeout", "cancelled"];
 /// Records one failed call; returns its trace id.
 pub fn record(
     entry: Option<&ToolEntry>,
-    _call_id: &PyStr,
     arguments: &Value,
     data_root: &str,
     state: &Value,
@@ -587,10 +624,18 @@ pub fn record(
         return None;
     }
     let scope = scope(state);
-    let (details, details_truncated) = safe_details(details.as_ref());
+    // An error's details must not repeat what the caller sent; a plan's rows
+    // come from the book's own after-effects.
+    let echoes = if plan_preview {
+        HashSet::new()
+    } else {
+        argument_values(arguments)
+    };
+    let (details, details_truncated) = safe_details(details.as_ref(), &echoes);
     // Everything that walks the input runs before the process-wide lock.
     let argument_keys = argument_keys(arguments);
     let at = crate::clock::now_iso();
+    let recorded = std::time::SystemTime::now();
     let mut store = store();
     store.next_id += 1;
     let id = store.next_id;
@@ -598,6 +643,7 @@ pub fn record(
     let failure = Failure {
         id,
         at,
+        recorded,
         trace_id: trace.clone(),
         tool: entry.map_or_else(|| "[unknown]".to_owned(), |entry| entry.name.clone()),
         wire_name: entry.map(|entry| entry.provider_name().to_owned()),
@@ -612,7 +658,8 @@ pub fn record(
         data_root: data_root.to_owned(),
         workspace_id: scope.workspace_id,
         profile_id: scope.profile_id,
-        request: scope.request,
+        // A caller-chosen request id passes the secret floor like any text.
+        request: scope.request.map(|request| bounded(&request, 128)),
         turn: scope.turn,
         session: scope.session,
     };
@@ -785,7 +832,7 @@ mod tests {
         state
     }
 
-    fn fail(root: &str, state: &Value, call: &str) -> String {
+    fn fail(root: &str, state: &Value, _call: &str) -> String {
         let entry = crate::catalog::get_tool("ui.review.plan");
         let error = ToolError::App(
             kassiber_envelope::AppError::new("custody_quantity_unresolved", "m")
@@ -794,7 +841,6 @@ mod tests {
         );
         record(
             entry,
-            &PyStr::from(call),
             &dict([("operations", Value::List(vec![]))]),
             root,
             state,
@@ -948,7 +994,7 @@ mod tests {
                 .replace("{}", "xb"),
         )
         .unwrap();
-        let (safe, truncated) = safe_details(Some(&details));
+        let (safe, truncated) = safe_details(Some(&details), &HashSet::new());
         let text = compact(&safe);
         assert!(!truncated);
         assert!(
@@ -972,7 +1018,10 @@ mod tests {
                 })
                 .collect(),
         );
-        assert_eq!(safe_details(Some(&big)), (Value::Null, true));
+        assert_eq!(
+            safe_details(Some(&big), &HashSet::new()),
+            (Value::Null, true)
+        );
     }
 
     #[test]
@@ -989,7 +1038,7 @@ mod tests {
                 "transaction_ids": ["t1", "t2"], "unresolved_msat": 63968000, "note_msat": "x"}"#,
         )
         .unwrap();
-        let (safe, _) = safe_details(Some(&details));
+        let (safe, _) = safe_details(Some(&details), &HashSet::new());
         let text = compact(&safe);
         for absent in [
             "private tag",
@@ -1006,6 +1055,81 @@ mod tests {
         assert_eq!(
             text,
             r#"{"compiler_details":{"projection_code":"custody_component_allocation_required"},"component_id":"cmp-1","transaction_ids":["t1","t2"],"unresolved_msat":63968000}"#
+        );
+    }
+
+    #[test]
+    fn details_never_repeat_what_the_caller_sent() {
+        // A rejected transaction id and a missing component id the caller
+        // supplied are dropped; an id the book reported stays.
+        let arguments = kassiber_pytext::loads(
+            r#"{"operations": [{"type": "accept_coarse_prices", "transaction_ids": ["Synthetic-Label-7"],
+                "component_id": "my-private-cmp"}]}"#,
+        )
+        .unwrap();
+        let details = kassiber_pytext::loads(
+            r#"{"transaction_ids": ["Synthetic-Label-7", "t-known"], "component_id": "my-private-cmp",
+                "issues": [{"code": "allocation_required", "message": "free text"}]}"#,
+        )
+        .unwrap();
+        let (safe, _) = safe_details(Some(&details), &argument_values(&arguments));
+        assert_eq!(
+            compact(&safe),
+            r#"{"issues":[{"code":"allocation_required"}],"transaction_ids":["t-known"]}"#
+        );
+    }
+
+    #[test]
+    fn a_caller_request_id_passes_the_secret_floor() {
+        let root = "/tmp/failures-request-floor-test";
+        let mut turn = state("w", "p", Some("turn-q1"), None);
+        let token = format!("xo{}-123456789012-abcdefghijklmnop", "xb");
+        kassiber_envelope::set(&mut turn, STATE_CHAT_REQUEST, s(token.as_str()));
+        let trace = fail(root, &turn, "c");
+        let record = visible(root, "w", "p", &Viewer::from_state(&turn))
+            .into_iter()
+            .find(|f| f.trace_id == trace)
+            .unwrap();
+        assert!(
+            !record
+                .request
+                .as_deref()
+                .unwrap_or("")
+                .contains("abcdefghijklmnop"),
+            "{:?}",
+            record.request
+        );
+    }
+
+    #[test]
+    fn a_component_leg_target_and_a_new_target_hold_are_told_apart() {
+        let entry = crate::catalog::get_tool("ui.review.plan").unwrap();
+        let plan = |operations: &str, before: &str, after: &str| {
+            kassiber_pytext::loads(&format!(
+                r#"{{"ok": true, "envelope": {{"kind": "ui.review.plan", "data": {{
+                    "operations": {operations}, "before": {before}, "after": {after}}}}}}}"#
+            ))
+            .unwrap()
+        };
+        // A draft component whose leg names a held row that stays held.
+        let leg = plan(
+            r#"[{"type": "custody_component", "request": {"components": [{"legs": [{"role": "source", "transaction": "t1"}]}]}}]"#,
+            r#"{"quarantine_count": 1, "quarantines": [{"transaction_id": "t1", "reason": "a"}]}"#,
+            r#"{"quarantine_count": 1, "quarantines": [{"transaction_id": "t1", "reason": "a"}]}"#,
+        );
+        assert_eq!(
+            get(&plan_failure(entry, &leg).unwrap(), "code"),
+            Some(&s("plan_leaves_targets_quarantined"))
+        );
+        // A target that only the plan would hold is new, not still held.
+        let new_target = plan(
+            r#"[{"type": "exclude", "transaction_id": "t9", "reason": "x"}]"#,
+            r#"{"quarantine_count": 0, "quarantines": []}"#,
+            r#"{"quarantine_count": 1, "quarantines": [{"transaction_id": "t9", "reason": "b"}]}"#,
+        );
+        assert_eq!(
+            get(&plan_failure(entry, &new_target).unwrap(), "code"),
+            Some(&s("plan_quarantines_new_rows"))
         );
     }
 
