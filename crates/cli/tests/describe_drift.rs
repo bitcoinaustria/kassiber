@@ -32,7 +32,10 @@ const RUST_ONLY_SIBLINGS: &[(&str, &str)] = &[
 ];
 /// Rust-only leaves with a grammar of their own and the Python leaf they
 /// follow: Python has nothing to compare, so they describe themselves.
-const RUST_ONLY_OWN: &[(&str, &str)] = &[("import-bisq", "import-strike")];
+const RUST_ONLY_OWN: &[(&str, &str)] = &[
+    ("import-bisq", "import-strike"),
+    ("import-coinosv3", "import-phoenix"),
+];
 
 /// Rust-only leaves with no Python sibling to be described like, each with
 /// the leaf it follows and its reviewed description

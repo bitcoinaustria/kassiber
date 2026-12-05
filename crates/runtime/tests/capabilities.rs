@@ -46,6 +46,7 @@ fn tables_match_python() {
     let rust_only = [
         ("wallets.sync-bitpanda", "wallets.sync-binance"),
         ("wallets.import-bisq", "wallets.import-strike"),
+        ("wallets.import-coinosv3", "wallets.import-phoenix"),
         ("wallets.import-binance-history", "wallets.import-river"),
         ("wallets.sync-bitvavo", "wallets.sync-binance"),
         ("wallets.import-bitvavo", "wallets.import-strike"),
