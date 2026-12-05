@@ -546,6 +546,8 @@ pub(crate) struct Daemon {
     watch_worker: Option<watches::Thread>,
     /// `get_log_ring()`: request lifecycle records, RAM only.
     log_ring: diagnostics::LogRing,
+    /// The last `kassiber_ai::failures` record mirrored into `log_ring`.
+    failure_cursor: u64,
     /// The last merged runtime backend view, kept after the book closes
     /// as Python keeps `ctx.runtime_config`.
     egress_backends: Option<Value>,
@@ -585,6 +587,7 @@ impl Daemon {
             analysis: Default::default(),
             watch_worker: None,
             log_ring: Default::default(),
+            failure_cursor: kassiber_ai::failures::last_id(),
             egress_backends: None,
             verifications: Default::default(),
             document_sessions: Default::default(),
@@ -599,6 +602,21 @@ impl Daemon {
         self.output.write(record)
     }
 
+    /// Mirrors this book root's new tool-failure records
+    /// (`kassiber_ai::failures`) into the log ring, so the Logs page and
+    /// support bundles carry them. Chat workers record on their own thread;
+    /// the request loop picks the records up here.
+    pub(crate) fn absorb_failures(&mut self) {
+        let (records, last) = kassiber_ai::failures::after(self.failure_cursor);
+        for record in records
+            .iter()
+            .filter(|record| record.data_root == self.data_root)
+        {
+            self.log_ring.append_failure(record);
+        }
+        self.failure_cursor = last;
+    }
+
     fn run(&mut self, input: &mut Input) -> i32 {
         loop {
             if self.reap_freshness(false).is_err() {
@@ -607,6 +625,7 @@ impl Daemon {
             self.backup_sessions.expire();
             let _ = self.agent_access.expire();
             self.drain_chat_tasks();
+            self.absorb_failures();
             let timeout = self.backup_sessions.remaining();
             // The desktop agent lease's next check, expiry or lock retry.
             let timeout = match self.agent_access.due() {
@@ -852,6 +871,7 @@ impl Daemon {
             }
             self.start_watch_worker();
             self.drain_chat_tasks();
+            self.absorb_failures();
             if shutdown {
                 return 0;
             }
@@ -953,6 +973,7 @@ impl Daemon {
         self.backup_sessions.expire();
         if diagnostics::KINDS.contains(&kind_text.as_str()) {
             let payload = if kind_text == "ui.logs.snapshot" {
+                self.absorb_failures();
                 diagnostics::logs(&self.log_ring, args.as_ref())?
             } else {
                 self.egress_snapshot(args.as_ref())?

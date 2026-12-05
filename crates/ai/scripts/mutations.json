@@ -2256,5 +2256,65 @@
       "a_partial_basis_of_another_asset_never_reads_as_the_full_one"
     ],
     "rule": "Another asset's cost basis that does not cover its whole quantity reaches the assistant only as partialCostBasis, never as costBasis."
+  },
+  {
+    "id": "A-failures-book-scope",
+    "file": "crates/ai/src/failures.rs",
+    "find": "            && self.profile_id == profile_id\n",
+    "replace": "\n",
+    "expect_failing": [
+      "readers_see_only_their_book_and_their_session"
+    ],
+    "rule": "A failure record is shown only to readers of its own book."
+  },
+  {
+    "id": "A-failures-session-scope",
+    "file": "crates/ai/src/failures.rs",
+    "find": "                    && ((session.is_some() && record.session == *session)",
+    "replace": "                    && ((session.is_some())",
+    "expect_failing": [
+      "readers_see_only_their_book_and_their_session"
+    ],
+    "rule": "A chat reads only its own session's failure records."
+  },
+  {
+    "id": "A-failures-surface-scope",
+    "file": "crates/ai/src/failures.rs",
+    "find": "            Viewer::Mcp => record.surface == Surface::Mcp,",
+    "replace": "            Viewer::Mcp => true,",
+    "expect_failing": [
+      "readers_see_only_their_book_and_their_session"
+    ],
+    "rule": "An MCP server reads only MCP failure records, never a chat's."
+  },
+  {
+    "id": "A-failures-argument-values",
+    "file": "crates/ai/src/failures.rs",
+    "find": "        key\n    } else {\n        \"[key]\".into()",
+    "replace": "        key\n    } else {\n        key",
+    "expect_failing": [
+      "argument_keys_never_carry_values"
+    ],
+    "rule": "Argument keys that are not identifier-shaped are withheld from failure records."
+  },
+  {
+    "id": "A-failures-details-floor",
+    "file": "crates/ai/src/failures.rs",
+    "find": "    let safe = redact_secret_value(&redact_ai_tool_result(&kassiber_envelope::json_ready(",
+    "replace": "    let safe = ((kassiber_envelope::json_ready(",
+    "expect_failing": [
+      "details_pass_the_secret_floor_and_the_bound"
+    ],
+    "rule": "Failure details pass the secret floor before they are stored."
+  },
+  {
+    "id": "A-failures-plan-targets",
+    "file": "crates/ai/src/failures.rs",
+    "find": "    if still.is_empty() && new.is_empty() {",
+    "replace": "    if new.is_empty() {",
+    "expect_failing": [
+      "a_plan_that_leaves_its_target_quarantined_is_a_failure"
+    ],
+    "rule": "A review plan that leaves a named transaction quarantined is recorded as a failed plan preview."
   }
 ]

@@ -16,6 +16,7 @@ pub const KINDS: &[&str] = &["ui.logs.snapshot", "ui.egress.snapshot"];
 const MAX_RECORDS: usize = 5000;
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 const REQUEST_MODULE: &str = "kassiber.daemon.request";
+const FAILURE_MODULE: &str = "kassiber.ai.failure";
 
 /// UTC civil time for a Unix second count.
 fn civil(seconds: i64) -> (i64, u32, u32, i64) {
@@ -98,6 +99,85 @@ impl LogRing {
         fields: Vec<(&str, Value)>,
         request_id: Option<&str>,
     ) {
+        self.append_from(
+            (REQUEST_MODULE, "crates/daemon/src/lib.rs"),
+            level,
+            line,
+            msg,
+            fields,
+            request_id,
+        );
+    }
+
+    /// One failed assistant or MCP tool call, or an unappliable plan preview
+    /// (`kassiber_ai::failures`), as a typed record: the tool, its argument
+    /// key paths, the error code, hint and redacted details, and the trace id
+    /// the chat record carries. Never a prompt or an argument value; the book
+    /// appears only as a pseudonym.
+    pub(crate) fn append_failure(&mut self, failure: &kassiber_ai::failures::Failure) {
+        let text = |value: &str| dict([("type", s("text")), ("value", s(value))]);
+        let mut fields = vec![
+            ("trace_id", text(&failure.trace_id)),
+            ("tool", text(&failure.tool)),
+            ("surface", text(failure.surface.as_str())),
+            ("error_code", text(&failure.code)),
+            ("arg_names", text(&failure.argument_keys.join(","))),
+            ("book_ref", text(&failure.book_ref())),
+        ];
+        if let Some(kind_class) = failure.kind_class {
+            fields.push(("kind_class", text(kind_class)));
+        }
+        if failure.plan_preview {
+            fields.push((
+                "plan_preview",
+                dict([("type", s("bool")), ("value", Value::Bool(true))]),
+            ));
+        }
+        if let Some(hint) = &failure.hint {
+            fields.push(("hint", text(hint)));
+        }
+        if failure.details != Value::Null {
+            fields.push((
+                "details",
+                text(
+                    &kassiber_pyjson::dumps(
+                        &failure.details,
+                        &kassiber_pyjson::Options::new().sort_keys(true).compact(),
+                    )
+                    .unwrap_or_default(),
+                ),
+            ));
+        }
+        if failure.details_truncated {
+            fields.push((
+                "details_truncated",
+                dict([("type", s("bool")), ("value", Value::Bool(true))]),
+            ));
+        }
+        let msg = if failure.plan_preview {
+            "ai plan preview not applicable"
+        } else {
+            "ai tool failed"
+        };
+        self.append_from(
+            (FAILURE_MODULE, "crates/ai/src/failures.rs"),
+            "warning",
+            line!(),
+            msg,
+            fields,
+            failure.request.as_deref(),
+        );
+    }
+
+    fn append_from(
+        &mut self,
+        (module, file): (&str, &str),
+        level: &str,
+        line: u32,
+        msg: &str,
+        fields: Vec<(&str, Value)>,
+        request_id: Option<&str>,
+    ) {
         let mut clean: Vec<(String, Value)> = fields
             .into_iter()
             .map(|(name, field)| (name.to_owned(), coerce_field(name, field)))
@@ -114,8 +194,8 @@ impl LogRing {
             ("id", Value::Int(self.next_id.into())),
             ("ts", s(stamp(SystemTime::now(), true))),
             ("level", s(level)),
-            ("module", s(REQUEST_MODULE)),
-            ("file", s("crates/daemon/src/lib.rs")),
+            ("module", s(module)),
+            ("file", s(file)),
             ("line", Value::Int(line.into())),
             ("msg", s(redact_secret_text(msg))),
             ("fields", dict(clean)),
@@ -728,6 +808,79 @@ mod tests {
         assert_eq!(ring.records.len(), MAX_RECORDS);
         let snapshot = logs(&ring, Some(&dict([("after_id", Value::Int(1.into()))]))).unwrap();
         assert_eq!(get(&snapshot, "gap"), Some(&Value::Bool(true)));
+    }
+
+    #[test]
+    fn failure_records_carry_keys_codes_and_trace_never_values() {
+        use kassiber_ai::failures::{record, surface_of, Outcome, STATE_CHAT_REQUEST};
+        let root = "/tmp/diagnostics-failure-ring-test";
+        let state = dict([
+            ("scope_workspace_id", s("w")),
+            ("scope_profile_id", s("p")),
+            (STATE_CHAT_REQUEST, s("req-7")),
+        ]);
+        let error = kassiber_ai::ToolError::App(
+            AppError::new("custody_quantity_unresolved", "token=synthetic-secret")
+                .with_hint("password=synthetic-secret")
+                .with_details(dict([
+                    ("compiler_rule", s("custody_component_allocation_required")),
+                    ("unresolved_msat", Value::Int(63_968_000.into())),
+                    ("api_key", s("synthetic-secret")),
+                ])),
+        );
+        let arguments = dict([
+            (
+                "operations",
+                Value::List(vec![dict([("note", s("synthetic-value"))])]),
+            ),
+            ("expected_input_version", Value::Int(3.into())),
+        ]);
+        let before = kassiber_ai::failures::last_id();
+        let trace = record(
+            kassiber_ai::get_tool("ui.review.plan"),
+            &"call_1".into(),
+            &arguments,
+            root,
+            &state,
+            surface_of(&state, false),
+            Outcome::Error(&error),
+        )
+        .unwrap();
+        let (records, _) = kassiber_ai::failures::after(before);
+        let failure = records.iter().find(|f| f.trace_id == trace).unwrap();
+        let mut ring = LogRing::default();
+        ring.append_failure(failure);
+        let text =
+            kassiber_pyjson::dumps(&logs(&ring, None).unwrap(), &Default::default()).unwrap();
+        for absent in ["synthetic-secret", "synthetic-value", "\"w\"", "\"p\""] {
+            assert!(!text.contains(absent), "{absent}: {text}");
+        }
+        for present in [
+            trace.as_str(),
+            "kassiber.ai.failure",
+            "ui.review.plan",
+            "custody_quantity_unresolved",
+            "custody_component_allocation_required",
+            "63968000",
+            "operations,operations[].note,expected_input_version",
+            "\"request_id\": {\"type\": \"text\", \"value\": \"req-7\"}",
+        ] {
+            assert!(text.contains(present), "{present}: {text}");
+        }
+        // The field names themselves are not secret-shaped.
+        for name in [
+            "trace_id",
+            "tool",
+            "surface",
+            "error_code",
+            "arg_names",
+            "book_ref",
+            "hint",
+            "details",
+            "kind_class",
+        ] {
+            assert!(!is_sensitive_key(name), "{name}");
+        }
     }
 
     #[test]

@@ -179,6 +179,8 @@ message.
   wallet was in its last reported decode phase.
   A completed refresh request also logs categorical job counts, distinguishing
   selected, attempted, deferred, cancelled and failed jobs without result blobs.
+- **Failed assistant and MCP tool calls** — see
+  [AI tool failures](#ai-tool-failures).
 - **Operator broker** — unlock, lock, expiry, rejection, queue admission,
   dispatch, cancellation, and crash/result-unknown state enter only the
   broker's bounded RAM ring. Fields contain opaque project ids, exact
@@ -187,6 +189,46 @@ message.
   broker and has no generic export or durable activity table.
 - **Desktop app** — daemon transport round-trips ("Daemon invoke finished",
   derived from the app's request timings) and supervisor lifecycle events.
+
+## AI tool failures
+
+Every assistant or MCP tool call that fails, and every `ui.review.plan`
+preview that answers but would not resolve what it targets, becomes one
+structured record in a process-wide, bounded RAM store
+([`crates/ai/src/failures.rs`](../../crates/ai/src/failures.rs), 256
+records). A failed preview is one whose operations leave a transaction they
+name quarantined, or quarantine a row that was not quarantined before. Calls
+the user denied, let time out or cancelled are decisions, not failures, and are
+not recorded.
+
+A record holds:
+
+- the tool's catalog name, kind class and caller (`chat`, `auto_read`,
+  `mcp`, `direct`);
+- the argument **key paths** (`operations[].transaction_id`), never a value.
+  A key that is not identifier-shaped is shown as `[key]`;
+- the error code and hint;
+- the error details (including a custody compiler rule and msat amounts),
+  through the assistant's result redaction and the secret floor, and capped at
+  4,000 characters of compact JSON (`details_truncated` beyond that);
+- a `trace_id`.
+
+It never holds a prompt, a model answer or an argument value.
+
+The `trace_id` is derived from the chat turn's daemon request id and the
+model's call id. The same id appears in three places: on the failed
+`ai.chat.tool_result` record, in the model's copy of the result, and on the log
+record. That log record also carries the turn's `request_id`, so the chat
+turn, the daemon request and the log record can be matched.
+
+The store also keeps each record's book (data root, workspace and profile)
+and its chat turn and saved session. It uses them only to filter what a
+reader may see. The desktop daemon mirrors its own data root's records into
+its log ring as `kassiber.ai.failure` records. They appear on the Logs page and
+in the support bundle like any other ring record. Their fields are all text:
+the book is a `book#…` pseudonym, and export tiers pseudonymize the amounts in
+`details`. Nothing is written to disk. As with every other record, an export
+stays an explicit user action.
 
 ## Tracebacks in error envelopes
 
