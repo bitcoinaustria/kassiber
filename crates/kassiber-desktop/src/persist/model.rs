@@ -89,6 +89,10 @@ pub struct UiPrefs {
     pub nav_collapsed: bool,
     /// `assistantModelSelection`: (provider row name, model id).
     pub model_selection: Option<(String, String)>,
+    /// Rune only (`assistantModelSelection.kind` / `.baseUrl`): the kind and endpoint of the
+    /// row the choice was made on, so it holds only on that row (`picker::carry_selection`).
+    /// `None` for a choice saved without them.
+    pub model_selection_row: Option<(String, String)>,
     pub model_favorites: Vec<(String, String)>,
     pub dock_position: &'static str,
     pub closed_bar: &'static str,
@@ -129,6 +133,7 @@ pub const SIDE_PANEL_DEFAULT_WIDTH: f32 = 600.0;
 pub const SIDE_PANEL_MIN_WIDTH: f32 = 480.0;
 pub const SIDE_PANEL_MAX_WIDTH: f32 = 1680.0;
 const MAX_NAME: usize = 200;
+const MAX_URL: usize = 2048;
 const MAX_FAVORITES: usize = 200;
 const MAX_PROFILES: usize = 200;
 /// `ASSISTANT_CHAT_PERMISSION_MODES_LIMIT`.
@@ -155,6 +160,7 @@ impl Default for UiPrefs {
             alpha_visible: true,
             nav_collapsed: false,
             model_selection: None,
+            model_selection_row: None,
             model_favorites: vec![],
             dock_position: "right",
             closed_bar: "hidden",
@@ -225,6 +231,16 @@ fn name(v: &Value) -> Option<String> {
 
 fn pair(v: &Value) -> Option<(String, String)> {
     Some((name(&v["provider"])?, name(&v["model"])?))
+}
+
+/// The row a saved choice names (its kind and endpoint), only beside a valid choice and only
+/// whole.
+fn selection_row(v: &Value) -> Option<(String, String)> {
+    pair(v)?;
+    let url = v["baseUrl"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty() && s.chars().count() <= MAX_URL)?;
+    Some((name(&v["kind"])?, url.to_owned()))
 }
 
 fn pick(v: &Value, options: &[&'static str]) -> Option<&'static str> {
@@ -356,6 +372,7 @@ impl UiPrefs {
             alpha_visible: bool_or("preAlphaBannerVisible", d.alpha_visible),
             nav_collapsed: ui["navCollapsed"].as_bool() == Some(true),
             model_selection: pair(&ui["assistantModelSelection"]),
+            model_selection_row: selection_row(&ui["assistantModelSelection"]),
             model_favorites: favorites,
             dock_position: pick(&ui["assistantDockPosition"], &["left", "center", "right"])
                 .unwrap_or(d.dock_position),
@@ -477,9 +494,14 @@ impl UiPrefs {
         ui.insert("navCollapsed".into(), self.nav_collapsed.into());
         ui.insert(
             "assistantModelSelection".into(),
-            self.model_selection
-                .as_ref()
-                .map_or(Value::Null, |(p, m)| json!({"provider": p, "model": m})),
+            self.model_selection.as_ref().map_or(Value::Null, |(p, m)| {
+                let mut v = json!({"provider": p, "model": m});
+                if let Some((kind, url)) = &self.model_selection_row {
+                    v["kind"] = json!(kind);
+                    v["baseUrl"] = json!(url);
+                }
+                v
+            }),
         );
         ui.insert(
             "assistantModelFavorites".into(),
@@ -724,6 +746,7 @@ mod tests {
             alpha_visible: false,
             nav_collapsed: true,
             model_selection: Some(("ollama".into(), "qwen3.6:35b".into())),
+            model_selection_row: Some(("local".into(), "http://localhost:11434/v1".into())),
             model_favorites: vec![("claude".into(), "default".into())],
             dock_position: "center",
             closed_bar: "launcher",
@@ -789,6 +812,38 @@ mod tests {
             }),
         );
         assert_eq!(roundtrip(&p), p);
+    }
+
+    /// The model choice's row (kind and endpoint) is read only whole and only beside a valid
+    /// choice; a choice saved without one (an earlier build) keeps its name and model.
+    #[test]
+    fn the_choice_s_row_is_read_only_whole() {
+        let read = |sel: Value| {
+            let p =
+                UiPrefs::read(&json!({"schemaVersion": 1, "ui": {"assistantModelSelection": sel}}));
+            (p.model_selection, p.model_selection_row)
+        };
+        let pair = Some(("work".to_owned(), "m".to_owned()));
+        assert_eq!(
+            read(json!({"provider": "work", "model": "m"})),
+            (pair.clone(), None)
+        );
+        assert_eq!(
+            read(json!({"provider": "work", "model": "m", "kind": "remote",
+                "baseUrl": "https://a.example/v1"})),
+            (
+                pair.clone(),
+                Some(("remote".to_owned(), "https://a.example/v1".to_owned()))
+            )
+        );
+        assert_eq!(
+            read(json!({"provider": "work", "model": "m", "kind": "remote"})),
+            (pair, None)
+        );
+        assert_eq!(
+            read(json!({"provider": "", "model": "m", "kind": "remote", "baseUrl": "https://a"})),
+            (None, None)
+        );
     }
 
     #[test]

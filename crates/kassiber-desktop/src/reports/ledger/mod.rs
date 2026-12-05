@@ -186,12 +186,23 @@ pub const SCENES: &[super::Scene] = &[
         a.reports.ledger.journals.tab = journals::Tab::Reportable;
         journals::prime(a);
     }),
+    ("reports-journals-reportable-hidden", |a| {
+        a.prefs.privacy = crate::app::Privacy::HideAmounts;
+        open(a, "/journals");
+        a.reports.ledger.journals.tab = journals::Tab::Reportable;
+        journals::prime(a);
+    }),
     ("reports-journals-reportable-filtered", |a| {
         open(a, "/journals");
         a.reports.ledger.journals.tab = journals::Tab::Reportable;
         journals::prime(a);
         a.reports.ledger.journals.table.metric = Some("disposals".into());
         a.reports.ledger.journals.table.search = rune::TextEdit::new("spending");
+    }),
+    // SYNTHETIC: long wallet names keep both ends ("Family Foundation…Vault Spending").
+    ("reports-journals-long-names", |a| {
+        open(a, "/journals");
+        journals::scene_long_names(a);
     }),
     // The page's "⋯" menu (Reports, Check reproducibility).
     ("reports-journals-menu", |a| {

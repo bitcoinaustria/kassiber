@@ -40,7 +40,7 @@ use serde_json::{Value, json};
 
 use crate::app::{App, Load, Reply};
 use crate::theme::Tk;
-use model::{ChatFile, Consent, Msg, Provider, SessionList, SessionRow};
+use model::{ChatFile, Consent, Msg, Provider, RowId, SessionList, SessionRow};
 
 /// `AiPermissionMode`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,7 +141,11 @@ impl Kind {
 pub struct Focus {
     pub kind: Kind,
     pub id: String,
-    pub label: String,
+    /// The label's string key and day, translated when drawn so a language switch after
+    /// pinning renames the card too (`Focus::label`). An empty day is a placeholder time,
+    /// drawn as "Unconfirmed".
+    pub label_key: &'static str,
+    pub day: String,
     pub context: Value,
     pub book: chat::Book,
     /// The user asked about it ("Ask about this", the panel's Assistant surface): the daemon
@@ -149,6 +153,17 @@ pub struct Focus {
     /// in the detail panel travels as its typed entity; the model reads it when the question
     /// needs it, so unrelated questions don't pay for the packet.
     pub read: bool,
+}
+
+impl Focus {
+    /// The item in plain words, by kind and day, in the current language.
+    pub fn label(&self) -> String {
+        let day = match self.day.as_str() {
+            "" => crate::i18n::t("common:state.unconfirmed"),
+            d => d.to_owned(),
+        };
+        crate::i18n::tr(self.label_key, &[("date", &day)])
+    }
 }
 
 /// This area's UI state (`app.assistant`): the web's `AssistantSessionProvider` state plus the
@@ -165,8 +180,18 @@ pub struct Ui {
     pub incognito: bool,
     pub files: Vec<ChatFile>,
     pub focus: Option<Focus>,
-    /// `assistantModelSelection`: (provider, model).
+    /// `assistantModelSelection`: (provider, model). Set it with [`choose`], which records the
+    /// row it names.
     pub selection: Option<(String, String)>,
+    /// The row the selection was made on (name, kind and endpoint), kept with it in the
+    /// preferences: the choice holds only on a row that is still that one
+    /// (`picker::carry_selection`). `None` for a choice saved before rows were recorded, or one
+    /// naming another provider than the selection.
+    pub selection_row: Option<RowId>,
+    /// The remembered choice was checked against the open book's rows
+    /// (`picker::carry_selection`); false after a launch and every book switch, when it may be
+    /// another book's.
+    pub selection_settled: bool,
     /// `AssistantThinkingEffort` id (`auto`, `low` … `ultra`).
     pub effort: String,
     pub fast_mode: bool,
@@ -195,7 +220,7 @@ pub struct Ui {
     pub hidden_open: Option<(Kind, String)>,
     /// The Transactions chart selection removed from the tray, kept out until it changes.
     pub hidden_chart: Option<crate::transactions::model::ChartSel>,
-    /// The page chip is unchecked: the next question leaves the page out (`tray::toggle_page`).
+    /// The page card is removed: the next question leaves the page out (`tray::toggle_page`).
     pub page_off: bool,
     /// Bumped by every fresh conversation (`generationRef`) and every submit (`promptRevisionRef`).
     pub generation: u64,
@@ -238,8 +263,15 @@ pub struct Ui {
     // ---- Overlays and reads ----
     pub menu: Option<Menu>,
     pub providers: Load<Vec<Provider>>,
-    /// Cached-only runtime checks of the coding agents (`ModelSetupCard` status lines).
+    /// Cached-only runtime checks of the coding agents (`ModelSetupCard` status lines), each
+    /// stamped with the endpoint it was taken at (`picker::data::stamp`).
     pub runtime: Vec<(String, Value)>,
+    /// Cached runtime reads in flight: each one's ticket (a book reset drops them with their
+    /// answers), provider and the endpoint it was sent for.
+    pub runtime_reads: Vec<(crate::app::Ticket, String, String)>,
+    /// The agents' saved checks were read into `runtime` (once per book; a check run before
+    /// then fills its own entry and does not stand for the others').
+    pub runtime_restored: bool,
     /// The History submenu's list (`limit: 30`).
     pub sessions: Load<SessionList>,
     /// `RecentChats` (`limit: 3`).
@@ -291,6 +323,8 @@ impl Default for Ui {
             files: vec![],
             focus: None,
             selection: None,
+            selection_row: None,
+            selection_settled: false,
             effort: "auto".into(),
             fast_mode: false,
             // DEFAULT_ASSISTANT_PERMISSION_MODE.
@@ -331,6 +365,8 @@ impl Default for Ui {
             menu: None,
             providers: Load::Idle,
             runtime: vec![],
+            runtime_reads: Default::default(),
+            runtime_restored: false,
             sessions: Load::Idle,
             recent: vec![],
             resume_error: None,
@@ -793,6 +829,23 @@ pub fn on_progress(app: &mut App, tag: &str, envelope: &Value) {
 }
 
 /// `ai.providers.list` (every assistant surface reads it on mount).
+/// Makes `model` of the row `row` the chat's model, remembering which row it is: the choice
+/// holds only while the open book's row of that name is still this one (same kind and
+/// endpoint), and is persisted with it.
+pub fn choose(app: &mut App, row: RowId, model: String) {
+    app.assistant.selection = Some((row.name.clone(), model));
+    app.assistant.selection_row = Some(row);
+}
+
+/// A choice made in the open book before its rows are read (the scenes): it binds to that
+/// book's enabled row of the name when the rows arrive (`picker::carry_selection`), and is
+/// dropped when there is none. Unlike a saved choice it is not judged as another book's.
+pub fn choose_here(app: &mut App, name: &str, model: &str) {
+    app.assistant.selection = Some((name.to_owned(), model.to_owned()));
+    app.assistant.selection_row = None;
+    app.assistant.selection_settled = true;
+}
+
 pub fn load_providers(app: &mut App) {
     if !matches!(app.assistant.providers, Load::Ready(_)) {
         app.assistant.providers = Load::Loading;
@@ -807,6 +860,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
     match tag {
         "assistant.providers" => match &r.error {
+            // A refetch that fails keeps the rows this book already listed; a book whose rows
+            // never arrived has none, and the chat waits (`chat::ready`).
+            Some(_) if matches!(app.assistant.providers, Load::Ready(_)) => {}
             Some(e) => app.assistant.providers = Load::Failed(e.clone()),
             None => {
                 let list = Provider::parse_list(&r.data);
@@ -818,23 +874,42 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     .map(|p| (p.name.clone(), p.base_url.clone()))
                     .collect();
                 app.assistant.providers = Load::Ready(list);
-                // Read once per mount; a refetch after a check keeps the check's own result.
-                let first = app.assistant.runtime.is_empty() && app.prefs.ai_features;
-                for (name, url) in agents.into_iter().filter(|_| first) {
-                    app.send(
+                // Read once per mount; a refetch after a check keeps the check's own result, and
+                // an agent checked before this read keeps its newer one.
+                let first = !app.assistant.runtime_restored && app.prefs.ai_features;
+                app.assistant.runtime_restored |= first;
+                let unread: Vec<(String, String)> = agents
+                    .into_iter()
+                    .filter(|(n, u)| {
+                        first
+                            && !app
+                                .assistant
+                                .runtime
+                                .iter()
+                                .any(|(r, v)| r == n && picker::data::stamped_for(v, u))
+                    })
+                    .collect();
+                for (name, url) in unread {
+                    let ticket = app.send_ticket(
                         "ai.provider_runtime.status",
                         json!({"provider": name, "base_url": url, "cached_only": true}),
                         "assistant.runtime",
                     );
+                    app.assistant.runtime_reads.push((ticket, name, url));
                 }
             }
         },
-        "assistant.runtime" if r.error.is_none() => {
-            if let Some(name) = r.data["provider"].as_str() {
-                app.assistant.runtime.retain(|(n, _)| n != name);
-                app.assistant
-                    .runtime
-                    .push((name.to_owned(), r.data.clone()));
+        "assistant.runtime" => {
+            // Kept for the provider and endpoint this read was sent for.
+            let reads = &app.assistant.runtime_reads;
+            let Some(i) = reads.iter().position(|(t, _, _)| t.answers(app)) else {
+                return;
+            };
+            let (_, name, url) = app.assistant.runtime_reads.remove(i);
+            if r.error.is_none() {
+                app.assistant.runtime.retain(|(n, _)| *n != name);
+                let kept = picker::data::stamp(&r.data, &url);
+                app.assistant.runtime.push((name, kept));
             }
         }
         "assistant.recent" if r.error.is_none() => {
@@ -1019,15 +1094,14 @@ pub fn ask_about_gap(app: &mut App, gap_id: &str, started: Option<&str>) {
     open_panel(app);
 }
 
-/// The chip's day: the first ten characters of a date ("unconfirmed" for a placeholder time),
-/// or a dash.
+/// The chip's day: the first ten characters of a date, empty for a placeholder time (worded
+/// when drawn, `Focus::label`), or a dash.
 fn day(date: Option<&str>) -> String {
-    date.map(|d| match crate::format::is_unknown_time(d) {
-        true => crate::format::tx_date(d, false),
-        false => d.chars().take(10).collect::<String>(),
-    })
-    .filter(|d| !d.is_empty())
-    .unwrap_or_else(|| "—".into())
+    match date {
+        Some(d) if crate::format::is_unknown_time(d) => String::new(),
+        Some(d) if !d.is_empty() => d.chars().take(10).collect(),
+        _ => "—".into(),
+    }
 }
 
 /// A transaction as the item of a turn: its typed context, its date label (the chip's words,
@@ -1047,7 +1121,8 @@ pub fn transaction_focus(
     Some(Focus {
         kind: Kind::Transaction,
         id: context["entity_id"].as_str()?.to_owned(),
-        label: crate::i18n::tr(label_key, &[("date", &day(date))]),
+        label_key,
+        day: day(date),
         context,
         book,
         read: true,
@@ -1061,7 +1136,8 @@ pub fn gap_focus(gap_id: &str, started: Option<&str>, book: chat::Book) -> Optio
     Some(Focus {
         kind: Kind::CustodyGap,
         id: context["entity_id"].as_str()?.to_owned(),
-        label: crate::i18n::tr("assistant:panel.focusGap", &[("date", &day(started))]),
+        label_key: "assistant:panel.focusGap",
+        day: day(started),
         context,
         book,
         read: true,
@@ -1108,6 +1184,7 @@ pub fn capture(app: &App) -> Option<chat::Parked> {
     Some(chat::Parked {
         context: screen::current_page(app),
         book: chat::book_now(app)?,
+        page_off: false,
     })
 }
 
@@ -1186,7 +1263,7 @@ fn scene_page(a: &mut App) {
 }
 
 fn scene_model(a: &mut App) {
-    a.assistant.selection = Some(("ollama".into(), "qwen3.6:35b".into()));
+    choose_here(a, "ollama", "qwen3.6:35b");
 }
 
 fn scene_surface(a: &mut App, s: Surface) {
@@ -1223,7 +1300,7 @@ fn worked_open(a: &mut App) {
 /// the model id, and an item pinned with a long label. `panel`: in the side panel over the
 /// Transactions page instead of the assistant page.
 fn scene_overflow(a: &mut App, panel: bool) {
-    a.assistant.selection = Some(("ollama".into(), synthetic::LONG_MODEL.into()));
+    choose_here(a, "ollama", synthetic::LONG_MODEL);
     a.navigate("/transactions");
     crate::transactions::prime(a, false);
     let first = a
@@ -1234,9 +1311,10 @@ fn scene_overflow(a: &mut App, panel: bool) {
         pin_transaction(a, &id, Some(&date), false);
     }
     if let Some(f) = a.assistant.focus.as_mut() {
-        f.label = format!(
+        // The label is drawn from its day (`Focus::label`): lengthen that.
+        f.day = format!(
             "{} · Kraken withdrawal to cold storage multisig vault (2-of-3)",
-            f.label
+            f.day
         );
     }
     if panel {
@@ -1287,31 +1365,36 @@ fn setup_tested(a: &mut App) {
 /// SYNTHETIC: the first agent's check running, the second installed but signed out, the third
 /// not installed.
 fn setup_agent_states(a: &mut App) {
-    let agents: Vec<String> = a
+    let agents: Vec<(String, String)> = a
         .assistant
         .providers
         .ready()
         .into_iter()
         .flatten()
         .filter(|p| p.is_cli())
-        .map(|p| p.name.clone())
+        .map(|p| (p.name.clone(), p.base_url.clone()))
         .collect();
-    let state = |s: &str, msg: &str| json!({"providers": [{"state": s, "message": msg}], "checked_at": "2026-12-03T10:00:00Z"});
-    if let Some(n) = agents.iter().find(|n| *n == "claude") {
+    let state = |s: &str, msg: &str, url: &str| {
+        picker::data::stamp(
+            &json!({"providers": [{"state": s, "message": msg}], "checked_at": "2026-12-03T10:00:00Z"}),
+            url,
+        )
+    };
+    if let Some((n, _)) = agents.iter().find(|(n, _)| n == "claude") {
         a.assistant.checks.runtime_pending.insert(n.clone());
     }
-    if let Some(n) = agents.iter().find(|n| *n == "codex") {
+    if let Some((n, u)) = agents.iter().find(|(n, _)| n == "codex") {
         a.assistant.runtime.retain(|(r, _)| r != n);
         a.assistant.runtime.push((
             n.clone(),
-            state("authentication_required", "Run `codex login`."),
+            state("authentication_required", "Run `codex login`.", u),
         ));
     }
-    if let Some(n) = agents.iter().find(|n| *n == "copilot") {
+    if let Some((n, u)) = agents.iter().find(|(n, _)| n == "copilot") {
         a.assistant.runtime.retain(|(r, _)| r != n);
         a.assistant
             .runtime
-            .push((n.clone(), state("missing_executable", "")));
+            .push((n.clone(), state("missing_executable", "", u)));
     }
 }
 
@@ -1432,12 +1515,14 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("assistant-panel-transactions", |a| {
         a.navigate("/transactions");
         crate::transactions::prime(a, false);
+        scene_model(a);
         scene_panel(a);
     }),
-    // The toolbar's page chip unchecked: the next question leaves the page out.
+    // The page card removed: the next question leaves the page out.
     ("assistant-panel-transactions-page-off", |a| {
         a.navigate("/transactions");
         crate::transactions::prime(a, false);
+        scene_model(a);
         scene_panel(a);
         a.assistant.page_off = true;
     }),
@@ -1530,6 +1615,7 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("assistant-ask-about", |a| {
         a.navigate("/transactions");
         crate::transactions::prime(a, false);
+        scene_model(a);
         let first = a
             .snapshot()
             .and_then(|s| s.txs.first())
@@ -1673,23 +1759,23 @@ pub const SCENES: &[crate::app::Scene] = &[
     // disposable book; on any other book the selection names a provider that is not there).
     ("assistant-live-stub", |a| {
         scene_page(a);
-        a.assistant.selection = Some(("stub".into(), "stub-model".into()));
+        choose_here(a, "stub", "stub-model");
     }),
     ("assistant-live-stub-approval", |a| {
         scene_page(a);
-        a.assistant.selection = Some(("stub".into(), "stub-model".into()));
+        choose_here(a, "stub", "stub-model");
         a.assistant.permission = PermissionMode::Approval;
     }),
     ("assistant-live-stub-bar", |a| {
         scene_bar(a, "composer", "center", false);
-        a.assistant.selection = Some(("stub".into(), "stub-model".into()));
+        choose_here(a, "stub", "stub-model");
         a.assistant.permission = PermissionMode::Approval;
     }),
     ("assistant-live-stub-panel", |a| {
         a.navigate("/transactions");
         crate::transactions::prime(a, false);
         scene_panel(a);
-        a.assistant.selection = Some(("stub".into(), "stub-model".into()));
+        choose_here(a, "stub", "stub-model");
         a.assistant.permission = PermissionMode::Approval;
     }),
     // Live: the page with the Approval permission mode (scripted runs against a local stub).
@@ -1881,16 +1967,18 @@ pub const SCENES: &[crate::app::Scene] = &[
                 .cloned()
         }) {
             a.assistant.checks.confirm = Some((
-                crate::i18n::tr(
+                crate::settings::controls::Ask::tr(
                     "assistant:modelPicker.remoteConfirm",
                     &[("provider", &p.label())],
                 ),
-                checks::After::Pick(p.name.clone(), "default".into()),
+                checks::After::Pick(p.name.clone(), "default".into(), p.base_url.clone()),
             ));
         }
     }),
     ("assistant-confirm-remote-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
+        // Worded as a press would word it: in the language the app is drawn in.
+        crate::i18n::set_lang(a.prefs.lang);
         scene_page(a);
         if let Some(p) = a.assistant.providers.ready().and_then(|l| {
             l.iter()
@@ -1898,11 +1986,11 @@ pub const SCENES: &[crate::app::Scene] = &[
                 .cloned()
         }) {
             a.assistant.checks.confirm = Some((
-                crate::i18n::tr(
+                crate::settings::controls::Ask::tr(
                     "assistant:modelPicker.remoteConfirm",
                     &[("provider", &p.label())],
                 ),
-                checks::After::Pick(p.name.clone(), "default".into()),
+                checks::After::Pick(p.name.clone(), "default".into(), p.base_url.clone()),
             ));
         }
     }),

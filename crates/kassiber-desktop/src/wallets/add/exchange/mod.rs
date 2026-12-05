@@ -936,15 +936,25 @@ pub fn sync_card(app: &App, _cx: &mut Cx<App>, tk: &Tk, c: &Conn, disabled: bool
             ),
         };
         let pair = |dt: String, dd: String| -> El {
+            // The value names a backend, whose name is one unbreakable word: it may break
+            // anywhere rather than run past the card.
             row()
                 .w_full()
+                .min_w(0.0)
                 .py(tk.r(0.375))
                 .gap(tk.r(0.75))
                 .justify_between()
                 .border_sides([0.0, 0.0, 1.0, 0.0], tk.border.alpha(tk.border.a * 0.6))
                 .border_layout()
                 .child(text(dt).font(tk.txs(400.0)).color(tk.muted_fg))
-                .child(text(dd).font(tk.txs(500.0)).color(tk.fg).wrap().min_w(0.0))
+                .child(
+                    text(dd)
+                        .font(tk.txs(500.0))
+                        .color(tk.fg)
+                        .wrap_anywhere()
+                        .shrink()
+                        .min_w(0.0),
+                )
         };
         card = card.child(form::grid2(
             tk.r(1.5),

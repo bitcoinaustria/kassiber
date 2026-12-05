@@ -567,6 +567,30 @@ deletes it; a later check that fails reports it marked stale. `cached_only`
 with `refresh` is refused. `ai.providers.list` also reports each provider's
 `last_checked_at` and `set_up`.
 
+The chosen model is one desktop preference, but provider rows belong to each
+book. The preference names the row it was made on by its name, kind and
+endpoint (base URL or `*-cli://` locator), and a choice holds only on a row
+that is still that one. When a book's rows arrive (after a launch, a book
+switch or leaving the demo) the choice stays on that book's row of the same
+name, kind and endpoint, once it is switched on and acknowledged there, since
+the off-device acknowledgement is per book. A row that only shares the
+choice's name but runs something else, or at another endpoint (a server named
+like the app, an app row named like a server), never takes it. A subscription
+app's choice otherwise moves to that book's acknowledged row for the same app
+(the same `*-cli://` locator, which uses this computer's own sign-in). Any
+other choice does not carry over: the other book's provider is never named
+here. The book's own default provider and its default model take over, and a
+book without a default (cleared, or its row deleted) starts without a model,
+with the assistant showing its setup. A choice saved by an earlier build, which
+kept only the row's name, is treated as made on no row: the names Kassiber
+gives the apps (`codex`, `codex-cli`, …) still stand for that app, and any
+other name falls back to the default. From then on the choice is that book's: a
+pick stays while its row is switched on and unchanged, and the default takes
+over when the row is switched off, removed, or edited to another kind or
+endpoint. It never moves to another row of the same app inside the book. Until
+the book's rows are read and the choice is checked against them, the chat
+sends nothing; if the rows cannot be read, the composer says so and waits.
+
 The model picker restores these saved checks too, including local HTTP model
 lists and CLI runtime inventories. When both kinds exist, the newer check
 wins; a newer not-ready runtime clears an older model list. The picker keeps
@@ -579,9 +603,21 @@ Built-in providers the user has not used yet are folded into a collapsed
 **N more providers** line at the end of the list: a built-in row still at its built-in address and name
 that is not the default, was never checked, and (off-device) was never
 acknowledged. Each row has **Set up**, which switches it on if needed and runs
-its check, asking for the acknowledgement first as any check does, and a
+its check at the endpoint it was pressed for (each row's press waits for its
+own row, so pressing several at once checks each), asking for the
+acknowledgement first as any check does, and a
 remove button that shows on hover or keyboard focus. The group is display only; it never decides whether a provider
 may be contacted, and the model picker still lists every enabled provider.
+A subscription app (Claude, Codex, GitHub Copilot, OpenCode) whose row the
+book no longer has, because it was removed, stays in the group without a
+remove button (also when the book has no provider rows left), and in the
+assistant's setup: **Set up** or **Use** writes its row again as Kassiber seeds
+it, unacknowledged, then checks it at the locator it wrote, asking first; a row
+changed meanwhile is not contacted.
+A successful check from Settings also fills the assistant's picker, and when
+the book has no usable model the chat takes this provider's, as **Use** in the
+assistant's setup does, bound to the row as it was checked: a row replaced
+meanwhile (another endpoint or kind under the name) does not take it.
 Providers the user added are always shown as rows. CLI rows
 also show a **Check models** result from the picker: when it is newer than
 the last runtime check, the row lists its models (and fast mode where one
@@ -596,8 +632,16 @@ desktop sends that `base_url` with `ai.list_models` and the scoped
 `ai.provider_runtime.status`, and if the row now names a different one
 (edited in Settings or from the CLI while the check waited for the
 acknowledgement), the daemon refuses with `ai_provider_changed` instead of
-contacting the new endpoint. Callers that omit `base_url` check whatever the
-row holds. **Test connection** in the provider form needs no such binding,
+contacting the new endpoint. The desktop keeps the endpoint with a check that
+waits (for the acknowledgement, or for a restored row to be listed) and, when
+the row it then reads names another one, sends nothing and says the provider
+changed. **Use** on a switched-off row and **Set up** keep the row as it was
+pressed while it is switched on and listed again, and refuse the same way when
+it changed. The acknowledgement is bound the same way: the desktop sends the
+endpoint its confirmation named with `ai.providers.acknowledge`, and a row
+that names another one by then is refused with `ai_provider_changed` and
+stays unacknowledged, so the replacement still needs its own confirmation.
+Callers that omit `base_url` check, or acknowledge, whatever the row holds. **Test connection** in the provider form needs no such binding,
 since it names the endpoint it tests (see [Connection test](#connection-test)). **Check** asks one provider now:
 `ai.provider_runtime.status` scoped with `provider` for a CLI agent, which
 starts only that CLI, or the picker's `ai.list_models` refresh for an HTTP
@@ -1678,15 +1722,18 @@ it.
 The context is
 inserted as untrusted navigation state immediately before the current user
 turn; it never grants filesystem access and is not a replacement for a typed
-read tool. Every question shares the page it is asked on, named by a checked
-page chip in the composer's toolbar; unchecking it leaves the page (route,
+read tool. Every question shares the page it is asked on, shown as a page card
+beside the attached files in the composer; removing it leaves the page (route,
 filters, counts and the chart selection) out of the next question only, so a
 pinned or open item then travels as its typed entity and capability packs
-alone, and with no item the turn carries no `screen_context`. When a question
-shares more than the page, the desktop composer shows that in a
-"The assistant sees:" tray, built from the app's typed state by one function
+alone, and with no item the turn carries no `screen_context`. A page's
+question asked before a model was chosen waits in the composer with the page
+it was asked on, shown as its page card; removing that card sends the draft
+without a page. Whatever else a
+question shares shows as more removable cards in the same row (the folded dock
+shows only these), built from the app's typed state by one function
 (`tray::build` in `crates/kassiber-desktop/src/assistant/tray.rs`) that also
-produces the `screen_context`, so the chips and the request cannot disagree.
+produces the `screen_context`, so the cards and the request cannot disagree.
 In order it lists the item (a transaction, or a custody gap from its review on
 the Transfers page, pinned with "Ask about this" for the following turns until
 the user removes it; with nothing pinned, the transaction open in the detail
@@ -1696,14 +1743,14 @@ one opens, and removing it also stops the page's address from naming it), the Tr
 bounded filters `chart_flows`, `chart_segment` and `chart_bucket`, removable
 until the selection changes). The item adds its
 typed entity and capability pack to the page's route and filters; a pinned
-item is also read for the model each turn (see the pre-read router above). Chip
+item is also read for the model each turn (see the pre-read router above). Card
 labels name the item by date and kind and stay on the device; the item's
 identity travels only as that typed entity, never interpolated into the prompt
 text, and nothing is sent before the user presses Send. The
 transaction panel's Assistant surface pins the transaction on screen the same
 way as "Ask about this" without replacing the user's draft. A question queued
 while an answer streams, or held until the open book's provider settings have
-seeded the reasoning effort, keeps the item and chart selection the tray showed
+seeded the reasoning effort, keeps the item and chart selection the cards showed
 when it was submitted and the page it was asked on (route, capability hints, and counts
 with the book state they were counted on, which the daemon still checks);
 navigating, or pinning or clearing another item, before it runs does not

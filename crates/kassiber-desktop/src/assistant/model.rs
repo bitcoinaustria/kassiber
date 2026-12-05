@@ -239,6 +239,49 @@ impl Provider {
     }
 }
 
+/// The provider row a model choice was made on, or a check was started for: its name, its
+/// kind (`local` / `remote` / `tee`) and its endpoint (a base URL, or a subscription app's
+/// `*-cli://` locator). A choice or a check's result holds only on a row that is still this
+/// one; a row of the same name that runs something else, or at another endpoint, is another.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RowId {
+    pub name: String,
+    pub kind: String,
+    pub base_url: String,
+}
+
+impl RowId {
+    pub fn of(p: &Provider) -> RowId {
+        RowId {
+            name: p.name.clone(),
+            kind: p.kind.clone(),
+            base_url: p.base_url.clone(),
+        }
+    }
+
+    /// A row of `ai.providers.list` as Settings keeps it (read as [`Provider::parse_list`]
+    /// does).
+    pub fn of_value(p: &Value) -> RowId {
+        RowId {
+            name: p["name"].as_str().unwrap_or_default().to_owned(),
+            kind: p["kind"].as_str().unwrap_or("local").to_owned(),
+            base_url: p["base_url"].as_str().unwrap_or_default().to_owned(),
+        }
+    }
+
+    /// Whether `p` is this row: the same name, kind and endpoint.
+    pub fn matches(&self, p: &Provider) -> bool {
+        self.name == p.name
+            && self.kind == p.kind
+            && super::picker::data::same_endpoint(&self.base_url, &p.base_url)
+    }
+
+    /// The subscription app the row runs on (`picker::data::native_runtime`), if it is one.
+    pub fn runtime(&self) -> Option<&'static str> {
+        super::picker::data::native_runtime(&self.base_url)
+    }
+}
+
 pub fn is_cli_locator(url: &str) -> bool {
     [
         "claude-cli://",

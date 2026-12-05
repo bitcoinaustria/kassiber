@@ -56,9 +56,15 @@ packaging/ci/rune-checks.sh --kassiber-bin ../../target/debug/kassiber   # + the
 - `cargo fmt --check`, then `cargo clippy --all-targets -- -D warnings` with default features
   (agent tooling) and with `--no-default-features` (the shipped configuration).
 - `cargo test --release`: the unit tests. They use disposable roots and make no network calls. The redaction test reads the backend's scanner corpus, locked test data that `scripts/fetch-test-data.sh` (repository root) puts in place.
-- The scene check (`src/checks.rs`, `#[ignore]`d in plain test runs) renders every scene
+- The scene check (`src/checks.rs`, `#[ignore]`d in plain test runs) renders the scenes
   headless against a disposable book and fails on accessibility-tree problems and missing
-  translations. It runs offline with `KASSIBER_NO_EGRESS=1` in a temporary `HOME`.
+  translations. It runs offline with `KASSIBER_NO_EGRESS=1` in a temporary `HOME`. The
+  long-value wallet scenes (`wallets::scene_page`) only count when their page drew: the wallets
+  list, or the demo wallet's page they open. The default empty book has neither a wallet nor a
+  book identity, so the launcher marks it (`KASSIBER_SCENE_CHECK_DEFAULT_BOOK=1`) and those
+  scenes are skipped there by name. With `--book <data root>` they must draw their page: a book
+  without the wallet, or a render of Welcome or another page, fails the check. Pass the regtest
+  demo or the render seed to cover them.
 
 `scripts/quality-gate.sh` runs the first form; CI's "Desktop app" job runs it on macOS, Linux
 and Windows. The scene check is not in CI yet: on an empty book every Transactions scene waits
