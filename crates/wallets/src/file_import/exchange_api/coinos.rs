@@ -280,12 +280,13 @@ fn payment(row: &Py) -> Result<Option<Event>, AppError> {
     if fee < 0 || ourfee < 0 || tip < 0 {
         return Err(bad("a negative fee or tip"));
     }
-    // Only an internal send carries a tip; a negative non-internal row with
-    // one is a receipt stored before Coinos clamped its tip to the amount
-    // received (upstream a9268a81), so its direction is unknown.
+    // Today only an internal send carries a tip. A negative non-internal row
+    // with one is either a send from before Coinos limited tips to internal
+    // sends (upstream fd1617ea) or a receipt from before it clamped a
+    // receipt's tip (a9268a81): the stored fields cannot tell which.
     if amount < 0 && tip > 0 && kind != "internal" {
         return Err(bad(
-            "a negative amount with a tip, which only an old receipt can have",
+            "a negative amount with a tip, whose direction is unknown (an old send or receipt)",
         ));
     }
     let inbound = amount > 0 || (amount == 0 && tip > 0);
