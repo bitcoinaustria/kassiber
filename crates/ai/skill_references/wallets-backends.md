@@ -377,8 +377,10 @@ kassiber wallets import-coinosv3 --wallet "coinos Spending" \
 Only Spending rows book; Savings rows are counted in `coinosv3_skipped`.
 Board, offboard and exit keep their txid, Lightning rows their payment hash.
 Rows the app lists as spent elsewhere are held excluded for review
-(`coinosv3_held`, tag `coinosv3-review`). Unknown types, labels or sums that
-do not add up refuse the file.
+(`coinosv3_held`, tag `coinosv3-review`), and so is a newer export's
+Lightning receipt that may repeat an earlier export's Ark receive
+(`coinosv3_possible_duplicates`). Unknown types, labels or sums that do not
+add up, and invoices or addresses of another network, refuse the file.
 
 Bisq 1 trades (an escrow ledger; sync the watch-only Bisq wallet first, from
 the xpubs Bisq shows under Account > Wallet info):

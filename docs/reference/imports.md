@@ -1794,8 +1794,14 @@ short:
   Fee and Net that do not add up refuses the file, naming the row
 - `pending` rows are skipped; a coin the app lists as spent elsewhere
   ("details not synced") is stored excluded and tagged `coinosv3-review`
-  for review, never a guessed disposal
-- ids are `coinosv3:<type>:<reference>`, so a newer export adds only new rows
+  for review, never a guessed disposal; so is a newer export's Lightning
+  receipt that may be an earlier export's Ark receive told again
+  (`coinosv3_possible_duplicates`), never merged
+- ids are `coinosv3:<type>:<reference>` (a renewal adds its date, fee and
+  number, as one round can hold several paid renewals), so a newer export
+  adds only new rows
+- an invoice or on-chain `To` of another network than the book's refuses
+  the file, naming the row
 - board, offboard and exit keep their on-chain txid (`raw_json.txid`);
   Lightning rows keep a typed `payment_hash` that links to a platform's
   Lightning row naming the same hash
