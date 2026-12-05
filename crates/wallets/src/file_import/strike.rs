@@ -210,7 +210,11 @@ pub(super) fn parse(rows: Vec<csv::Row>) -> Result<Vec<csv::Row>, AppError> {
         match role {
             Role::Row => out.extend(record(row, None)?),
             Role::Executed(at) => out.extend(record(row, Some(&rows[*at]))?),
-            Role::Held => {}
+            // Read like any other row, so a held row's fees and numbers are
+            // refused as a booked one's would be, then left out.
+            Role::Held => {
+                record(row, None)?;
+            }
         }
     }
     Ok(out)
@@ -227,6 +231,176 @@ enum Role {
     /// execution its BTC leg carries.
     Held,
 }
+/// Where a sale row stands in a target order's life, as its `Description`
+/// says. Amounts alone never make a row an open, executed or cancelled
+/// order.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stage {
+    /// No target order named: an instant sale.
+    Instant,
+    Initiated,
+    Executed,
+    /// Any description naming a cancellation or expiry.
+    Cancelled,
+    /// A target or limit order in a stage Kassiber does not know.
+    Unknown,
+}
+fn stage(c: &Columns) -> Stage {
+    let text = c
+        .opt(&["Description"])
+        .map(|d| kassiber_pytext::casefold(kassiber_pytext::strip(&d)))
+        .unwrap_or_default();
+    if text.contains("cancel") || text.contains("expire") {
+        Stage::Cancelled
+    } else if text.contains("target order") || text.contains("limit order") {
+        if text.starts_with("initiated") {
+            Stage::Initiated
+        } else if text.starts_with("executed") {
+            Stage::Executed
+        } else {
+            Stage::Unknown
+        }
+    } else {
+        Stage::Instant
+    }
+}
+/// One sale row of a `Reference`: its signed BTC and fiat amounts (each
+/// absent when the export leaves it empty, a dash or zero) and its stage.
+struct Leg {
+    at: usize,
+    btc: Option<PriceNumber>,
+    cash: Option<PriceNumber>,
+    stage: Stage,
+}
+impl Leg {
+    /// Whether the BTC amount leaves the account; a special value reads as
+    /// neither direction and is refused by the record.
+    fn debits(&self) -> Result<bool, AppError> {
+        Ok(match &self.btc {
+            Some(n @ PriceNumber::Finite(_)) => !positive(n)?,
+            _ => false,
+        })
+    }
+    fn credits(&self) -> Result<bool, AppError> {
+        Ok(match &self.btc {
+            Some(n @ PriceNumber::Finite(_)) => positive(n)?,
+            _ => false,
+        })
+    }
+}
+/// Strike's Activity export books a target (limit) sale in two rows under one
+/// `Reference`: `Initiated target order` reserves the bitcoin (its BTC amount
+/// with the fee in it, no fiat), then `Executed target order` credits the
+/// fiat (no BTC) or `Cancelled/expired target order` gives the same bitcoin
+/// back. A cancelled pair moves nothing and an open reservation is still the
+/// owner's bitcoin, so neither is booked; an executed pair is one sale at the
+/// execution. Each stage is read from the row's description, never guessed
+/// from its amounts; any other set of sale rows under one reference, and a
+/// buy or sale whose bitcoin moves the wrong way, is refused rather than
+/// read as something else.
+fn orders(rows: &[csv::Row]) -> Result<Vec<Role>, AppError> {
+    let mut roles = rows.iter().map(|_| Role::Row).collect::<Vec<_>>();
+    let mut groups = std::collections::BTreeMap::<String, Vec<usize>>::new();
+    for (at, row) in rows.iter().enumerate() {
+        let c = Columns::new(row);
+        let tag = c.opt(&["Transaction Type"]).map(|t| kind(&t, ""));
+        match (tag.as_deref(), c.opt(&["Reference"])) {
+            (Some("sell"), Some(reference)) => groups.entry(reference).or_default().push(at),
+            (Some("buy"), Some(reference)) => {
+                let (btc, cash) = legs(&c, &currency(&c))?;
+                let leg = Leg {
+                    at,
+                    btc,
+                    cash,
+                    stage: Stage::Instant,
+                };
+                if leg.debits()? {
+                    return Err(wrong_way(&reference, "buy"));
+                }
+            }
+            _ => {}
+        }
+    }
+    for (reference, members) in groups {
+        let mut read = Vec::new();
+        for at in &members {
+            let c = Columns::new(&rows[*at]);
+            let (btc, cash) = legs(&c, &currency(&c))?;
+            read.push(Leg {
+                at: *at,
+                btc,
+                cash,
+                stage: stage(&c),
+            });
+        }
+        let refused = || {
+            AppError::new(
+                "validation",
+                format!("Strike CSV rows with Reference {reference} are not a sale Kassiber reads"),
+            )
+            .with_hint("Kassiber reads an instant sale, and a target order that was initiated and then executed or cancelled; export the complete Strike history and import it again")
+        };
+        // The reservation of a target order: its bitcoin leaves, no fiat.
+        let reserves = |leg: &Leg| -> Result<bool, AppError> {
+            Ok(leg.stage == Stage::Initiated && leg.cash.is_none() && leg.debits()?)
+        };
+        match &read[..] {
+            [sale] if sale.stage == Stage::Instant && sale.btc.is_some() => {
+                if sale.credits()? {
+                    return Err(wrong_way(&reference, "sale"));
+                }
+            }
+            // An open order: the reservation stays the owner's bitcoin.
+            [open] if reserves(open)? => roles[open.at] = Role::Held,
+            [lone] if lone.stage == Stage::Executed => {
+                return Err(AppError::new(
+                    "validation",
+                    format!("Strike CSV executes the target order {reference} without the row that reserved its bitcoin"),
+                )
+                .with_hint("Export the complete Strike history, not a date range, and import it again"));
+            }
+            [a, b] => {
+                let (reservation, then) = if a.stage == Stage::Initiated {
+                    (a, b)
+                } else {
+                    (b, a)
+                };
+                if !reserves(reservation)? {
+                    return Err(refused());
+                }
+                let gross = reservation
+                    .btc
+                    .as_ref()
+                    .expect("a reservation debits bitcoin");
+                match then {
+                    Leg {
+                        stage: Stage::Cancelled,
+                        btc: Some(back),
+                        cash: None,
+                        ..
+                    } if then.credits()?
+                        && !truth(&arithmetic(&abs(gross.clone())?, back, '-')?) =>
+                    {
+                        roles[reservation.at] = Role::Held;
+                        roles[then.at] = Role::Held;
+                    }
+                    Leg {
+                        stage: Stage::Executed,
+                        btc: None,
+                        cash: Some(credit),
+                        ..
+                    } if positive(credit)? => {
+                        roles[reservation.at] = Role::Executed(then.at);
+                        roles[then.at] = Role::Held;
+                    }
+                    _ => return Err(refused()),
+                }
+            }
+            _ => return Err(refused()),
+        }
+    }
+    Ok(roles)
+}
 /// The signed BTC amount and the signed fiat amount of a row, each absent
 /// when the export leaves it empty, a dash or zero.
 fn legs(
@@ -237,75 +411,13 @@ fn legs(
     let cash = fiat_column(c, fiat, "Amount", false)?.filter(truth);
     Ok((btc, cash))
 }
-/// Strike's Activity export books a target (limit) sale in two rows under one
-/// `Reference`: `Initiated target order` reserves the bitcoin (its BTC amount
-/// with the fee in it, no fiat), then `Executed target order` credits the
-/// fiat (no BTC) or `Cancelled/expired target order` gives the same bitcoin
-/// back. A cancelled pair moves nothing and an open reservation is still the
-/// owner's bitcoin, so neither is booked; an executed pair is one sale at the
-/// execution. Any other set of sale rows under one reference is refused
-/// rather than read as more than one sale.
-fn orders(rows: &[csv::Row]) -> Result<Vec<Role>, AppError> {
-    let mut roles = rows.iter().map(|_| Role::Row).collect::<Vec<_>>();
-    let mut groups = std::collections::BTreeMap::<String, Vec<usize>>::new();
-    for (at, row) in rows.iter().enumerate() {
-        let c = Columns::new(row);
-        let sale = c
-            .opt(&["Transaction Type"])
-            .is_some_and(|t| kind(&t, "") == "sell");
-        if let (true, Some(reference)) = (sale, c.opt(&["Reference"])) {
-            groups.entry(reference).or_default().push(at);
-        }
-    }
-    for (reference, members) in groups {
-        let mut read = Vec::new();
-        for at in &members {
-            let c = Columns::new(&rows[*at]);
-            let (btc, cash) = legs(&c, &currency(&c))?;
-            let out = match &btc {
-                Some(n) => !positive(n)?,
-                None => false,
-            };
-            read.push((*at, btc, cash, out));
-        }
-        let refused = || {
-            AppError::new(
-                "validation",
-                format!("Strike CSV rows with Reference {reference} are not a sale Kassiber reads"),
-            )
-            .with_hint("Kassiber reads an instant sale, and a target order that was initiated and then executed or cancelled; export the complete Strike history and import it again")
-        };
-        match &read[..] {
-            [(_, Some(_), Some(_), _)] => {}
-            // An open order: the reservation stays the owner's bitcoin.
-            [(at, Some(_), None, true)] => roles[*at] = Role::Held,
-            [(_, None, Some(_), _)] => {
-                return Err(AppError::new(
-                    "validation",
-                    format!("Strike CSV executes the target order {reference} without the row that reserved its bitcoin"),
-                )
-                .with_hint("Export the complete Strike history, not a date range, and import it again"));
-            }
-            [a, b] => {
-                let (first, second) = if a.3 { (a, b) } else { (b, a) };
-                match (first, second) {
-                    ((o, Some(gross), None, true), (i, Some(back), None, false))
-                        if !truth(&arithmetic(&abs(gross.clone())?, back, '-')?) =>
-                    {
-                        roles[*o] = Role::Held;
-                        roles[*i] = Role::Held;
-                    }
-                    ((o, Some(_), None, true), (e, None, Some(credit), _)) if positive(credit)? => {
-                        roles[*o] = Role::Executed(*e);
-                        roles[*e] = Role::Held;
-                    }
-                    _ => return Err(refused()),
-                }
-            }
-            _ => return Err(refused()),
-        }
-    }
-    Ok(roles)
+/// A buy whose bitcoin leaves the account, or a sale whose bitcoin arrives.
+fn wrong_way(reference: &str, what: &str) -> AppError {
+    AppError::new(
+        "validation",
+        format!("Strike CSV {what} {reference} moves bitcoin the wrong way"),
+    )
+    .with_hint("A Strike buy credits bitcoin and a sale debits it; export the history again from Strike without editing it")
 }
 /// The `<key> <fiat>` or `<key> (<fiat>)` column of the export's fiat.
 fn fiat_column(
@@ -324,16 +436,47 @@ fn fiat_column(
     };
     decimal(c.get(&names))
 }
-/// Whether two fiat figures agree to the cents Strike rounds its amount, fee
-/// and price to; a special value (NaN, infinity) agrees with nothing and is
-/// left to the record's own validation.
-fn agrees(a: &PriceNumber, b: &PriceNumber) -> Result<bool, AppError> {
-    if [a, b].iter().any(|n| !matches!(n, PriceNumber::Finite(_))) {
-        return Ok(false);
+/// How far a fiat figure is from the bitcoin's worth at its price, when it
+/// is within the cents Strike rounds its amount, fee and price to; a special
+/// value (NaN, infinity) is near nothing and is left to the record's own
+/// validation.
+fn near(figure: &PriceNumber, worth: &PriceNumber) -> Result<Option<PriceNumber>, AppError> {
+    if [figure, worth]
+        .iter()
+        .any(|n| !matches!(n, PriceNumber::Finite(_)))
+    {
+        return Ok(None);
     }
     let tolerance = PriceNumber::parse("0.02")?;
-    let gap = abs(arithmetic(a, b, '-')?)?;
-    Ok(!positive(&arithmetic(&gap, &tolerance, '-')?)?)
+    let gap = abs(arithmetic(figure, worth, '-')?)?;
+    Ok((!positive(&arithmetic(&gap, &tolerance, '-')?)?).then_some(gap))
+}
+/// Whether the price shows the fiat column to be the `other` reading (the
+/// fee on the other side of it) rather than the `usual` one. Only a reading
+/// the price supports better is taken: when both are within Strike's
+/// rounding, the nearer one wins, and two equally near readings are refused
+/// rather than picked.
+fn reads_other(
+    worth: &PriceNumber,
+    other: &PriceNumber,
+    usual: &PriceNumber,
+    reference: &str,
+) -> Result<bool, AppError> {
+    match (near(other, worth)?, near(usual, worth)?) {
+        (Some(_), None) => Ok(true),
+        (Some(a), Some(b)) => {
+            let closer = arithmetic(&b, &a, '-')?;
+            if !truth(&closer) {
+                return Err(AppError::new(
+                    "validation",
+                    format!("Strike CSV row {reference} does not show whether its fiat amount includes its fee"),
+                )
+                .with_hint("Its fiat fee is too small for the price to tell; export the history again from Strike without editing it"));
+            }
+            positive(&closer)
+        }
+        _ => Ok(false),
+    }
 }
 fn record(row: &csv::Row, execution: Option<&csv::Row>) -> Result<Option<csv::Row>, AppError> {
     let c = Columns::new(row);
@@ -437,34 +580,59 @@ fn record(row: &csv::Row, execution: Option<&csv::Row>) -> Result<Option<csv::Ro
     // What the bitcoin was worth at the row's own price, to tell whether the
     // fiat column already has the fiat fee in it.
     let finite = |n: &PriceNumber| matches!(n, PriceNumber::Finite(_));
+    if kind == "sell" && !finite(&fee_fiat) {
+        return Err(AppError::new(
+            "validation",
+            format!("Strike CSV sale {reference} has a fiat fee that is not a number"),
+        ));
+    }
+    // A sale whose bitcoin fee came out of the bitcoin sold and whose fiat
+    // fee came out of the proceeds could be one fee shown twice or two fees;
+    // Strike's samples carry only one, so neither reading is guessed.
+    let own_fiat_fee = match execution {
+        Some(_) => fiat_column(&c, &fiat, "Fee", false)?.filter(truth),
+        None => None,
+    };
+    if direction == "outbound"
+        && kind == "sell"
+        && truth(&fee)
+        && (truth(&fee_fiat) || own_fiat_fee.is_some())
+    {
+        return Err(AppError::new(
+            "validation",
+            format!("Strike CSV sale {reference} has both a bitcoin fee and a fiat fee"),
+        )
+        .with_hint("Kassiber cannot tell whether they are one fee or two; record the sale by hand or ask for support"));
+    }
     let worth = rate
         .as_ref()
         .filter(|rate| finite(rate))
         .map(|rate| arithmetic(&principal, rate, '*'))
         .transpose()?;
-    let states = |figure: &PriceNumber| -> Result<bool, AppError> {
-        worth.as_ref().map_or(Ok(false), |w| agrees(figure, w))
-    };
     let value = if let Some(value) = amount_fiat {
         let cash = abs(value)?;
         // Only finite figures are compared; the record refuses the others.
-        let compared = worth.is_some() && finite(&cash) && finite(&fee_fiat) && truth(&fee_fiat);
+        let worth = worth
+            .as_ref()
+            .filter(|_| finite(&cash) && finite(&fee_fiat) && truth(&fee_fiat));
         Some(if direction == "inbound" && kind == "buy" {
             // The cost with the fee in it; the column already has it when
             // the price shows the bitcoin cost the column less the fee.
-            if compared && states(&arithmetic(&cash, &fee_fiat, '-')?)? && !states(&cash)? {
-                cash
-            } else {
-                arithmetic(&cash, &fee_fiat, '+')?
+            let less = arithmetic(&cash, &fee_fiat, '-')?;
+            match worth {
+                Some(w) if reads_other(w, &less, &cash, &reference)? => cash,
+                _ => arithmetic(&cash, &fee_fiat, '+')?,
             }
         } else if direction == "outbound" && kind == "sell" {
             // The proceeds after the fee. Strike credits them (its fiat
             // amount and fee add up to the bitcoin at its price); a column
             // the price shows to be the proceeds before the fee pays it here.
-            if compared && states(&cash)? && !states(&arithmetic(&cash, &fee_fiat, '+')?)? {
-                nonnegative(arithmetic(&cash, &fee_fiat, '-')?)?
-            } else {
-                cash
+            let more = arithmetic(&cash, &fee_fiat, '+')?;
+            match worth {
+                Some(w) if reads_other(w, &cash, &more, &reference)? => {
+                    nonnegative(arithmetic(&cash, &fee_fiat, '-')?)?
+                }
+                _ => cash,
             }
         } else {
             cash
@@ -504,6 +672,12 @@ fn record(row: &csv::Row, execution: Option<&csv::Row>) -> Result<Option<csv::Ro
     if includes_fee {
         row.data["amount_includes_fee"] = json!("true");
         row.data[super::FEE_INCLUSIVE_REPAIR] = json!(true);
+    }
+    // An earlier build stored an executed order's reservation as the sale,
+    // at its initiation and as kind `sale`; this row moves it to the
+    // execution.
+    if priced_by.is_some() {
+        row.data[super::REDATE_REPAIR] = json!(true);
     }
     if let Some(address) = address {
         markers::hand(&mut row.data, markers::ADDRESS, address);

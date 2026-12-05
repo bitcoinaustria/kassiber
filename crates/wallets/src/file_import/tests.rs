@@ -3036,6 +3036,207 @@ fn strike_activity_export_refuses_day_first_dates_and_orphan_executions() {
     );
     assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 0);
 }
+/// Strike Activity rows under `STRIKE_ACTIVITY_HEADER`, CRLF-terminated.
+fn strike_rows(rows: &[&str]) -> String {
+    let mut text = STRIKE_ACTIVITY_HEADER.to_owned();
+    for row in rows {
+        text.push_str(row);
+        text.push_str("\r\n");
+    }
+    text
+}
+#[test]
+fn strike_target_order_stages_come_from_descriptions_not_amounts() {
+    let conn = fixture();
+    conn.execute("UPDATE profiles SET fiat_currency='EUR' WHERE id='p'", [])
+        .unwrap();
+    // A sale priced only by `BTC Price`, with no target order named, is an
+    // instant sale: it books, it is not held as an open order.
+    let text = strike_rows(&["s-old,8/22/2026 9:39,Sale,,,-0.001,,100000,,BTC sale,,"]);
+    import_kind(&conn, &text, Format::Strike).unwrap();
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions WHERE external_id='strike:s-old' AND direction='outbound' AND kind='sell' AND amount=100000000 AND fiat_value_exact='100.000' AND occurred_at='2026-08-22T09:39:00Z'"), 1);
+    // A credit labelled cancelled never completes a sale, and a release
+    // named as an execution never cancels one.
+    for rows in [
+        [
+            "s-x,8/21/2026 21:45,Sale,198,,,,99000,,Cancelled/expired target order,,",
+            "s-x,8/21/2026 21:42,Sale,,,-0.00202,0.00002,100000,,Initiated target order,,",
+        ],
+        [
+            "s-x,8/21/2026 21:45,Sale,,,0.00202,,100000,,Executed target order,,",
+            "s-x,8/21/2026 21:42,Sale,,,-0.00202,0.00002,100000,,Initiated target order,,",
+        ],
+        // An execution whose description also names a cancellation.
+        [
+            "s-x,8/21/2026 21:45,Sale,198,,,,99000,,Executed target order (cancelled),,",
+            "s-x,8/21/2026 21:42,Sale,,,-0.00202,0.00002,100000,,Initiated target order,,",
+        ],
+        // The bitcoin back without a cancellation named.
+        [
+            "s-x,8/21/2026 21:45,Sale,,,0.00202,,100000,,,,",
+            "s-x,8/21/2026 21:42,Sale,,,-0.00202,0.00002,100000,,Initiated target order,,",
+        ],
+        // An execution of a reservation no row names as one.
+        [
+            "s-x,8/21/2026 21:45,Sale,198,,,,99000,,Executed target order,,",
+            "s-x,8/21/2026 21:42,Sale,,,-0.00202,0.00002,100000,,,,",
+        ],
+    ] {
+        let refused = import_kind(&conn, &strike_rows(&rows), Format::Strike).unwrap_err();
+        assert!(
+            refused.message.contains("are not a sale Kassiber reads"),
+            "{rows:?}: {}",
+            refused.message
+        );
+    }
+    // A lone cancellation, or a stage Kassiber does not know, is refused.
+    for row in [
+        "s-y,8/21/2026 21:45,Sale,,,0.00202,,100000,,Cancelled/expired target order,,",
+        "s-y,8/21/2026 21:45,Sale,,,-0.00202,0.00002,100000,,Amended target order,,",
+    ] {
+        let refused = import_kind(&conn, &strike_rows(&[row]), Format::Strike).unwrap_err();
+        assert!(
+            refused.message.contains("are not a sale Kassiber reads"),
+            "{row}: {}",
+            refused.message
+        );
+    }
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 1);
+}
+#[test]
+fn strike_refuses_buys_and_sales_that_move_bitcoin_the_wrong_way() {
+    let conn = fixture();
+    conn.execute("UPDATE profiles SET fiat_currency='EUR' WHERE id='p'", [])
+        .unwrap();
+    for row in [
+        "s-in,8/22/2026 9:39,Sale,-100,,0.001,,100000,,,,",
+        "s-out,8/22/2026 9:39,Purchase,100,,-0.001,,100000,,,,",
+    ] {
+        let refused = import_kind(&conn, &strike_rows(&[row]), Format::Strike).unwrap_err();
+        assert_eq!(refused.code, "validation");
+        assert!(
+            refused.message.contains("moves bitcoin the wrong way"),
+            "{row}: {}",
+            refused.message
+        );
+    }
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 0);
+}
+#[test]
+fn strike_held_target_orders_still_have_their_fees_checked() {
+    let conn = fixture();
+    for rows in [
+        // An open order whose fee is more than the bitcoin it reserves.
+        vec!["s-open,8/23/2026 10:00,Sale,,,-0.00004,0.00005,100000,,Initiated target order,,"],
+        // A cancelled one.
+        vec![
+            "s-gone,8/21/2026 21:30,Sale,,,0.00004,,100000,,Cancelled/expired target order,,",
+            "s-gone,8/21/2026 20:47,Sale,,,-0.00004,0.00005,100000,,Initiated target order,,",
+        ],
+    ] {
+        let refused = import_kind(&conn, &strike_rows(&rows), Format::Strike).unwrap_err();
+        assert!(
+            refused.message.contains("fee larger than its BTC amount"),
+            "{rows:?}: {}",
+            refused.message
+        );
+    }
+    // A fiat fee that is not a number is refused on a held row and on a sale.
+    for row in [
+        "s-open,8/23/2026 10:00,Sale,,NaN,-0.00404,,100000,,Initiated target order,,",
+        "s-sale,8/22/2026 9:39,Sale,99,NaN,-0.001,,100000,,,,",
+        "s-sale,8/22/2026 9:39,Sale,99,Infinity,-0.001,,100000,,,,",
+    ] {
+        let refused = import_kind(&conn, &strike_rows(&[row]), Format::Strike).unwrap_err();
+        assert!(
+            refused.message.contains("fiat fee that is not a number"),
+            "{row}: {}",
+            refused.message
+        );
+    }
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 0);
+}
+#[test]
+fn strike_refuses_fees_it_cannot_place() {
+    let conn = fixture();
+    conn.execute("UPDATE profiles SET fiat_currency='EUR' WHERE id='p'", [])
+        .unwrap();
+    // One cent of fee on 0.001 BTC at 100000 (worth 100): both readings are
+    // within Strike's rounding, so the nearer one is taken. A buy of 100.01
+    // already paid its fee; a sale stating 100 states it before the fee.
+    let text = strike_rows(&[
+        "near-buy,8/22/2026 9:40,Purchase,-100.01,0.01,0.001,,100000,,,,",
+        "near-sale,8/22/2026 9:41,Sale,100,0.01,-0.001,,100000,,,,",
+    ]);
+    import_kind(&conn, &text, Format::Strike).unwrap();
+    for (id, value) in [("near-buy", "100.01"), ("near-sale", "99.99")] {
+        assert_eq!(
+            scalar(&conn, &format!("SELECT count(*) FROM transactions WHERE external_id='strike:{id}' AND fiat_value_exact='{value}'")),
+            1,
+            "{id}"
+        );
+    }
+    // Worth 100.005: 100.01 less 0.01 and 100.01 itself are equally near.
+    let tie = strike_rows(&["tie,8/22/2026 9:42,Purchase,-100.01,0.01,0.001,,100005,,,,"]);
+    let refused = import_kind(&conn, &tie, Format::Strike).unwrap_err();
+    assert!(
+        refused
+            .message
+            .contains("does not show whether its fiat amount includes its fee"),
+        "{}",
+        refused.message
+    );
+    // A sale with a bitcoin fee and a fiat fee, on one row or across an
+    // executed target order, could be one fee shown twice.
+    for rows in [
+        vec!["both,8/22/2026 9:43,Sale,99,1,-0.00101,0.00001,100000,,,,"],
+        vec![
+            "both,8/21/2026 21:45,Sale,197,1,,,99000,,Executed target order,,",
+            "both,8/21/2026 21:42,Sale,,,-0.00202,0.00002,100000,,Initiated target order,,",
+        ],
+    ] {
+        let refused = import_kind(&conn, &strike_rows(&rows), Format::Strike).unwrap_err();
+        assert!(
+            refused
+                .message
+                .contains("both a bitcoin fee and a fiat fee"),
+            "{rows:?}: {}",
+            refused.message
+        );
+    }
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 2);
+}
+#[test]
+fn strike_reimport_repairs_rows_stored_before_import_runs_and_legacy_reservations() {
+    let conn = fixture();
+    conn.execute("UPDATE profiles SET fiat_currency='EUR' WHERE id='p'", [])
+        .unwrap();
+    let send = format!(
+        "s-send,4/10/2026 11:59,Send,,,-0.00025418,0.00000418,,,,{},",
+        "cd".repeat(32)
+    );
+    // Reserved on 31 December, executed on 2 January: another tax year.
+    let text = strike_rows(&[
+        "s-done,1/2/2026 10:00,Sale,198,,,,99000,,Executed target order,,",
+        "s-done,12/31/2025 23:00,Sale,,,-0.00202,0.00002,100000,,Initiated target order,,",
+        &send,
+    ]);
+    import_kind(&conn, &text, Format::Strike).unwrap();
+    // What an earlier build stored: the send with the fee on top, the
+    // reservation as the sale at its initiation under the `Sale` kind, and
+    // no import run for either (rows from before runs were recorded).
+    conn.execute_batch(
+        "UPDATE transactions SET amount_includes_fee=0, fingerprint='legacy-'||id WHERE fee>0;
+         UPDATE transactions SET occurred_at='2025-12-31T23:00:00Z', kind='sale'
+             WHERE external_id='strike:s-done';
+         DELETE FROM import_batch_transactions;",
+    )
+    .unwrap();
+    import_kind(&conn, &text, Format::Strike).unwrap();
+    assert_eq!(scalar(&conn, &format!("SELECT count(*) FROM transactions WHERE external_id='{}' AND amount_includes_fee=1", "cd".repeat(32))), 1);
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions WHERE external_id='strike:s-done' AND amount_includes_fee=1 AND kind='sell' AND occurred_at='2026-01-02T10:00:00Z' AND fiat_value_exact='198' AND fingerprint NOT LIKE 'legacy-%'"), 1);
+    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 2);
+}
 #[test]
 fn strike_active_ledger_dedupe_updates_identity_runs_and_readiness() {
     let conn = fixture();

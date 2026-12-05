@@ -850,12 +850,15 @@ projections stay Python. Progress and remaining work for this slice:
   (a refused nonce asks to sync again meanwhile).
 - [ ] Strike fee-inclusive repair on open: Strike sends and sales with a
   `Fee BTC` are stored fee-inclusive since 2026-12-05, but rows an earlier
-  build stored are repaired only when the export is imported again. Extend
-  `kassiber_store::fee_reading` with a Strike source under a new migration id
-  (the raw record reproduces `Amount BTC` and `Fee BTC`), holding rows a
-  review anchors as `fee_reading_needs_reimport`. Cancelled target orders an
-  earlier build stored as a sale and a receive stay until the owner excludes
-  them; detect and hold them in the same pass.
+  build stored are repaired only when the export is imported again (which
+  also moves an executed target order stored as its reservation to the
+  execution, and proves rows from before import runs by their raw record,
+  `fee_reading::record_of`). Extend `kassiber_store::fee_reading::classify`
+  with a Strike source under a new migration id (the raw record reproduces
+  `Amount BTC` and `Fee BTC`), holding rows a review anchors as
+  `fee_reading_needs_reimport`. Cancelled target orders an earlier build
+  stored as a sale and a receive, and open ones it stored as a sale, stay
+  until the owner excludes them; detect and hold them in the same pass.
 - [ ] Strike balance check: `GET /v1/balances` (`partner.balances.read`) as
   an `api` balance checkpoint against the CSV-imported wallet (BTC `total`
   plus `stacks`), user-triggered only. The API cannot replace the export (no

@@ -371,6 +371,12 @@ fn text(row: &Json, key: &str) -> String {
 /// an export marks the same row stored by an earlier run of that format,
 /// which kept the fee on top, fee-inclusive (`merge`).
 const FEE_INCLUSIVE_REPAIR: &str = "_fee_inclusive_repair";
+/// A file row booked at a later moment of the same order than an earlier
+/// run of its format stored it: Strike's executed target order, which that
+/// run stored as the reservation, at its initiation and under the `Sale`
+/// kind. Re-importing the export moves such a stored row to the row's date
+/// and kind (`merge`).
+const REDATE_REPAIR: &str = "_redate_repair";
 /// `amount_includes_fee` from a file row: an explicit true or false. A blank
 /// or absent value is false. Anything else is refused, so a spelled-out
 /// "false" or "0" never moves the fee into the amount.
@@ -666,6 +672,9 @@ struct Record {
     /// [`FEE_INCLUSIVE_REPAIR`]: a stored copy from this format may take the
     /// row's fee inclusion.
     fee_inclusive_repair: bool,
+    /// [`REDATE_REPAIR`]: a stored copy from this format may take the row's
+    /// date and kind.
+    redate_repair: bool,
 }
 /// How a Bull Bitcoin wallet-history row books: it matches a transaction of
 /// the wallet by txid whatever its amounts, because an observation's own
@@ -1093,6 +1102,7 @@ fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> 
         bark_sync: label.starts_with("btcpay-bark:"),
         reversed_by: None,
         fee_inclusive_repair: row.get(FEE_INCLUSIVE_REPAIR) == Some(&Json::Bool(true)),
+        redate_repair: row.get(REDATE_REPAIR) == Some(&Json::Bool(true)),
     })
 }
 /// `_validate_import_price_currency(profile, normalized)`.
@@ -1481,6 +1491,20 @@ fn merge(
     // (reported in `corrections_ignored`).
     if repairs_fee_inclusion(existing, r, stored_by_importer, reviewed)? {
         updates.insert("amount_includes_fee".into(), Sql::Integer(1));
+    }
+    // A row an earlier run of this format stored at another moment of the
+    // same order (`REDATE_REPAIR`) takes the row's date and kind, under the
+    // same guards; the fingerprint follows the date below.
+    if r.redate_repair {
+        let moved = ["occurred_at", "kind"]
+            .into_iter()
+            .filter(|key| truthy(incoming.get(*key)) && existing.get(*key) != incoming.get(*key))
+            .collect::<Vec<_>>();
+        if !moved.is_empty() && stored_by_importer()? && !reviewed()? {
+            for key in moved {
+                updates.insert(key.into(), incoming[key].clone());
+            }
+        }
     }
     // A Bull row matched by txid keeps the stored quantities unless it just
     // corrected them, so the stored fingerprint must keep hashing them.
@@ -2552,6 +2576,7 @@ fn lookup(
         bark_sync: r.bark_sync,
         reversed_by: r.reversed_by.clone(),
         fee_inclusive_repair: r.fee_inclusive_repair,
+        redate_repair: r.redate_repair,
     };
     idless
         .fields
