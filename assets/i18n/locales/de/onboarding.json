@@ -269,7 +269,8 @@
       "aiLocal": "Lokal · {{name}}",
       "aiRemote": "Remote · {{name}}",
       "encrypted": "Verschlüsselt",
-      "plaintext": "Unverschlüsselt"
+      "plaintext": "Unverschlüsselt",
+      "aiLater": "Später"
     }
   },
   "steps": {
@@ -385,29 +386,11 @@
     "credentialsWarning": "Füge hier keine Tokens, Passwörter oder Cookies ein. Ergänze sie nach dem Setup."
   },
   "ai": {
-    "local": {
-      "title": "Lokales Modell",
-      "description": "Ollama, oMLX oder ein anderer OpenAI-kompatibler Server auf diesem Gerät."
-    },
-    "remote": {
-      "title": "Remote-Anbieter",
-      "description": "Eine OpenAI-kompatible API oder eine Abo-App (Codex, Claude, OpenCode, GitHub Copilot). Prompts und Buchkontext verlassen dieses Gerät."
-    },
     "disabled": {
-      "title": "Keine KI",
+      "title": "Ohne AI",
       "description": "Blendet den Assistenten und den Chat aus."
     },
-    "providerPrivacy": "Anbieter-Privatsphäre",
-    "providerPrivacyDescription": "TEE-Anbieter geben an, in einer vertrauenswürdigen Ausführungsumgebung zu laufen. Kassiber behandelt sie trotzdem als extern.",
-    "providerName": "Anbietername",
-    "providerNamePlaceholderLocal": "ollama oder omlx",
-    "providerNamePlaceholderRemote": "openai oder maple",
-    "baseUrl": "Basis-URL",
-    "baseUrlPlaceholderRemote": "https://…/v1 oder claude-cli://default",
-    "baseUrlDescription": "Eine OpenAI-Responses-kompatible /v1-Adresse oder ein CLI-Locator wie claude-cli://default.",
-    "remoteAck": "Mir ist klar, dass Prompts dieses Gerät verlassen können.",
-    "remoteAckDescription": "Labels, Notizen, Hostnamen und Berichtsdetails können sensibel sein.",
-    "offlineNote": "KI ist offline aus."
+    "offlineNote": "AI ist offline aus."
   },
   "essentials": {
     "title": "Richte deine Bücher ein",
@@ -468,7 +451,7 @@
     "updateChecksDescription": "GitHub sieht deine IP-Adresse, die Kassiber-Version und die Uhrzeit."
   },
   "aiStep": {
-    "title": "KI-Unterstützung wählen"
+    "title": "Assistent einrichten"
   },
   "review": {
     "title": "Setup prüfen",
@@ -505,8 +488,8 @@
     "ai": {
       "valueDisabled": "Deaktiviert",
       "value": "{{kind}}: {{name}}",
-      "fallbackName": "Assistent",
-      "noteRemote": "Erhält den Buchkontext, den du freigibst."
+      "noteRemote": "Erhält den Buchkontext, den du freigibst.",
+      "valueLater": "Später im Assistenten einrichten"
     },
     "updates": {
       "valueEnabled": "GitHub-Prüfungen erlaubt",
@@ -554,8 +537,6 @@
     "offOffline": "Aus, solange offline",
     "offUntilSetUp": "Aus, bis du es einrichtest",
     "loadingServers": "Serverliste wird geladen…",
-    "customPending": "Der Server, den du einträgst",
-    "localPending": "Ein Server auf diesem Gerät",
-    "remotePending": "Der Anbieter, den du wählst"
+    "customPending": "Der Server, den du einträgst"
   }
 }

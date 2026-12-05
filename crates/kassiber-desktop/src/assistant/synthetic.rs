@@ -732,6 +732,29 @@ pub fn load_basics(a: &mut App) {
     a.assistant.synthetic = true;
 }
 
+/// A cash flow over nine years of quarters: more bars than a side panel has room to label.
+pub fn load_long_cash_flow(a: &mut App) {
+    let u = Msg::new("u9", Role::User, "Show my cash flow since I started.");
+    let mut m = assistant("a9", "Here is every quarter since your first transaction.");
+    let rows: Vec<Value> = (0..38)
+        .map(|i| {
+            let wave = (i as f64 * 0.9).sin().abs();
+            json!({"period": format!("{}-{:02}-01", 2017 + (i + 2) / 4, ((i + 2) % 4) * 3 + 1), "bucket": "quarter", "in_btc": 0.08 + wave * 1.6 + if i == 6 { 5.0 } else { 0.0 }, "out_btc": 0.05 + (i as f64 * 0.4).cos().abs() * 0.9, "in_fiat": 9_000.0 + wave * 40_000.0, "out_fiat": 5_000.0 + i as f64 * 300.0, "in_count": 4 + i % 9, "out_count": 3 + i % 7, "transfer_count": i % 4, "swap_count": 0, "missing_prices": 0})
+        })
+        .collect();
+    let stats = |btc: f64, fiat: f64, count: u64| json!({"count": count, "btc": btc, "fiat": fiat, "missing_prices": 0, "largest": null});
+    m.tool_calls = vec![visual(
+        "v9",
+        "cash_flow",
+        "quantity",
+        json!({"kind": "fiat", "code": "EUR"}),
+        json!({"period": "all", "bucket": "quarter"}),
+        json!({"rows": rows, "totals": {"incoming": stats(30.9, 459_046.77, 441), "outgoing": stats(17.6, 244_604.19, 779), "transfers": stats(0.0, 0.0, 99), "swaps": stats(0.0, 0.0, 4), "review": 0, "pending": 0}}),
+    )];
+    a.assistant.messages = vec![u, m];
+    a.assistant.synthetic = true;
+}
+
 /// Only the visuals turn: every visual source.
 pub fn load_visuals(a: &mut App) {
     a.assistant.messages = visuals();
@@ -759,6 +782,297 @@ pub fn load_pending(a: &mut App) {
     a.assistant.synthetic = true;
 }
 
+/// A question being answered while a tool reads the books: a finished thought, then the reading
+/// step live under it.
+pub fn load_reading(a: &mut App) {
+    load_pending(a);
+    if let Some(m) = a.assistant.messages.last_mut() {
+        m.status = MsgStatus::Streaming;
+        m.activity_label = Some("Reading transactions".into());
+        m.thinking_segments = vec![seg(
+            "lr0",
+            "I should list March's outbound transfers first, then look for an inbound leg for each.",
+        )];
+        let mut c = call(
+            "lr1",
+            "ui.transactions.list",
+            ToolStatus::Running,
+            json!({"limit": 50}),
+            None,
+        );
+        c.segment_id = Some("lr0".into());
+        m.tool_calls = vec![c];
+    }
+    super::thread::work::seed(
+        a,
+        "la1",
+        &[("think:lr0", 4.6, Some(1.4)), ("call:lr1", 1.4, None)],
+        (4.6, None),
+    );
+}
+
+/// Reasoning long enough to scroll its peek.
+const THINKING: &str = "The user wants the transfers that still need a match. I should list the unmatched outbound transfers first, then look for an inbound leg within a day whose amount is the same less a network fee.\n\nThe Kraken withdrawal of 0.25 BTC on 11 March has no inbound leg yet. Cold storage shows a deposit of 0.2499 BTC two hours later, which reads like the same move with a 10,000 sat fee.\n\nThe April peg-in to the Liquid wallet needs a second look: the amounts differ by more than a fee, so it may be a partial peg. I will check the wallet list before answering.";
+
+/// A question being thought about: the live thinking step peeks at its reasoning.
+pub fn load_thinking(a: &mut App) {
+    load_pending(a);
+    if let Some(m) = a.assistant.messages.last_mut() {
+        m.status = MsgStatus::Streaming;
+        m.activity_label = Some("Thinking".into());
+        m.thinking_segments = vec![seg("lt1", THINKING)];
+    }
+    super::thread::work::seed(a, "la1", &[("think:lt1", 4.2, None)], (4.2, None));
+}
+
+/// A finished turn whose work folds into "Worked for 12s": two reasoning rounds and three reads.
+pub fn load_worked(a: &mut App) {
+    let u = Msg::new("wu1", Role::User, "Which transfers still need a match?");
+    let mut ans = assistant(
+        "wa1",
+        "Two transfers still need a match:\n\n1. The **0.25 BTC** withdrawal from Kraken on 11 March. Cold storage received 0.2499 BTC two hours later, so it is most likely the same move less a 10,000 sat fee.\n2. The **0.1 BTC** peg-in to the Liquid wallet on 2 April. The amounts differ by more than a fee, so check whether part of it stayed on-chain.\n\nPair the first one on the Transfers page; the second needs the peg-in's claim transaction.",
+    );
+    ans.thinking_segments = vec![
+        seg(
+            "w1",
+            "The user wants the transfers that still need a match. I should read the transfer journal and search March's withdrawals.",
+        ),
+        seg(
+            "w2",
+            "One Kraken withdrawal has a likely inbound leg in cold storage. The Liquid peg-in differs by more than a fee; the wallet list tells me which wallets could hold the rest.",
+        ),
+    ];
+    let mut c1 = call(
+        "wc1",
+        "ui.journals.transfers.list",
+        ToolStatus::Done,
+        json!({"status": "unmatched"}),
+        Some(
+            json!({"kind": "ui.journals.transfers.list", "data": {"summary": {"journal_transfer_entries": 14, "manual_pairs": 2}}}),
+        ),
+    );
+    c1.segment_id = Some("w1".into());
+    let mut c2 = call(
+        "wc2",
+        "ui.transactions.search",
+        ToolStatus::Done,
+        json!({"query": "withdrawal", "from": "2025-03-01", "to": "2025-04-30"}),
+        Some(
+            json!({"kind": "ui.transactions.search", "data": {"txs": [{"id": "tx-2025-0311-kraken"}, {"id": "tx-2025-0402-peg"}]}}),
+        ),
+    );
+    c2.segment_id = Some("w1".into());
+    let mut c3 = call(
+        "wc3",
+        "ui.wallets.list",
+        ToolStatus::Done,
+        json!({}),
+        Some(
+            json!({"kind": "ui.wallets.list", "data": {"wallets": [{"label": "Cold storage"}, {"label": "Kraken"}, {"label": "Liquid"}]}}),
+        ),
+    );
+    c3.segment_id = Some("w2".into());
+    ans.tool_calls = vec![c1, c2, c3];
+    a.assistant.messages = vec![u, ans];
+    a.assistant.synthetic = true;
+    super::thread::work::seed(
+        a,
+        "wa1",
+        &[
+            ("think:w1", 12.9, Some(9.7)),
+            ("call:wc1", 9.7, Some(8.6)),
+            ("call:wc2", 8.6, Some(7.3)),
+            ("think:w2", 7.3, Some(3.4)),
+            ("call:wc3", 3.4, Some(3.0)),
+        ],
+        (12.9, Some(0.6)),
+    );
+}
+
+/// When the replayed turn's parts happen, in seconds on the app clock.
+const REPLAY_THINK: (f64, f64) = (0.4, 4.0);
+const REPLAY_READ: (f64, f64) = (4.2, 5.4);
+const REPLAY_WALLETS: (f64, f64) = (5.6, 6.3);
+const REPLAY_THINK2: (f64, f64) = (7.0, 8.4);
+const REPLAY_ANSWER: (f64, f64) = (8.8, 10.4);
+const REPLAY_ANSWER_TEXT: &str = "Two transfers still need a match: the **0.25 BTC** Kraken withdrawal on 11 March, most likely the 0.2499 BTC that reached cold storage two hours later, and the **0.1 BTC** peg-in to the Liquid wallet on 2 April, whose amounts differ by more than a fee.";
+
+/// The first `share` of `s`, cut at a character.
+fn revealed(s: &str, (from, to): (f64, f64), t: f64) -> &str {
+    let share = ((t - from) / (to - from)).clamp(0.0, 1.0);
+    let n = (s.chars().count() as f64 * share).round() as usize;
+    s.char_indices().nth(n).map_or(s, |(i, _)| &s[..i])
+}
+
+/// The replayed turn at clock `t`.
+fn replay_at(t: f64) -> (Vec<Msg>, bool) {
+    let u = Msg::new("ru1", Role::User, "Which transfers still need a match?");
+    let mut ans = assistant("ra1", revealed(REPLAY_ANSWER_TEXT, REPLAY_ANSWER, t));
+    let done = t >= REPLAY_ANSWER.1;
+    ans.status = if done {
+        MsgStatus::Done
+    } else {
+        MsgStatus::Streaming
+    };
+    ans.thinking_segments = vec![
+        seg("rs1", revealed(THINKING, REPLAY_THINK, t)),
+        seg(
+            "rs2",
+            revealed(
+                "The Kraken withdrawal has a likely inbound leg in cold storage; the peg-in needs the claim transaction. That is enough to answer.",
+                REPLAY_THINK2,
+                t,
+            ),
+        ),
+    ];
+    let status = |(from, to): (f64, f64)| {
+        if t < from {
+            None
+        } else if t < to {
+            Some(ToolStatus::Running)
+        } else {
+            Some(ToolStatus::Done)
+        }
+    };
+    for (id, name, span, result) in [
+        (
+            "rc1",
+            "ui.transactions.search",
+            REPLAY_READ,
+            json!({"kind": "ui.transactions.search", "data": {"txs": [{"id": "tx-2025-0311-kraken"}, {"id": "tx-2025-0402-peg"}]}}),
+        ),
+        (
+            "rc2",
+            "ui.wallets.list",
+            REPLAY_WALLETS,
+            json!({"kind": "ui.wallets.list", "data": {"wallets": [{"label": "Cold storage"}, {"label": "Kraken"}, {"label": "Liquid"}]}}),
+        ),
+    ] {
+        if let Some(st) = status(span) {
+            let mut c = call(
+                id,
+                name,
+                st,
+                json!({}),
+                (st == ToolStatus::Done).then_some(result),
+            );
+            c.segment_id = Some("rs1".into());
+            ans.tool_calls.push(c);
+        }
+    }
+    (vec![u, ans], !done)
+}
+
+/// A turn that plays itself out on the clock (`assistant-thread-replay`).
+pub fn load_replay(a: &mut App) {
+    a.assistant.replay = true;
+    a.assistant.synthetic = true;
+    replay_poll(a);
+}
+
+/// Every frame while a replay plays: the turn as it stands at this clock.
+pub fn replay_poll(a: &mut App) -> bool {
+    if !a.assistant.replay {
+        return false;
+    }
+    let (messages, streaming) = replay_at(a.clock);
+    let sig = |m: &[Msg]| {
+        m.iter()
+            .map(|m| {
+                format!(
+                    "{}:{:?}:{}:{:?}",
+                    m.content.len(),
+                    m.status,
+                    m.thinking_segments
+                        .iter()
+                        .map(|s| s.content.len().to_string())
+                        .collect::<Vec<_>>()
+                        .join(","),
+                    m.tool_calls.iter().map(|c| c.status).collect::<Vec<_>>()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("|")
+    };
+    if sig(&messages) == sig(&a.assistant.messages) && streaming == a.assistant.streaming {
+        return false;
+    }
+    a.assistant.messages = messages;
+    a.assistant.streaming = streaming;
+    if !streaming {
+        a.assistant.replay = false;
+    }
+    true
+}
+
+/// A turn waiting on a consent in the middle of its work: the timeline, then the request.
+pub fn load_consent(a: &mut App) {
+    let u = Msg::new("cu1", Role::User, "Are my balances up to date?");
+    let mut ans = assistant("ca1", "");
+    ans.status = MsgStatus::Streaming;
+    ans.thinking_segments = vec![seg(
+        "cs1",
+        "The last sync is from yesterday. Refreshing the connections needs the network, so I have to ask first.",
+    )];
+    let mut c1 = call(
+        "cc1",
+        "ui.wallets.list",
+        ToolStatus::Done,
+        json!({}),
+        Some(
+            json!({"kind": "ui.wallets.list", "data": {"wallets": [{"label": "Cold storage"}, {"label": "Kraken"}]}}),
+        ),
+    );
+    c1.segment_id = Some("cs1".into());
+    let mut c2 = call(
+        "cc2",
+        "ui.freshness.run",
+        ToolStatus::AwaitingConsent,
+        json!({"all": true, "journals": true}),
+        None,
+    );
+    c2.needs_consent = true;
+    c2.approval = Some("required".into());
+    c2.segment_id = Some("cs1".into());
+    ans.tool_calls = vec![c1, c2];
+    a.assistant.messages = vec![u, ans];
+    a.assistant.pending_consents = vec![Consent {
+        call_id: "cc2".into(),
+        name: "ui.freshness.run".into(),
+        summary: "Refresh every connection from its configured backend".into(),
+        arguments_preview: json!({"all": true, "journals": true}),
+        review_preview: None,
+        reversible: true,
+        egresses: true,
+        can_allow_session: true,
+    }];
+    a.assistant.streaming = true;
+    a.assistant.synthetic = true;
+    super::thread::work::seed(
+        a,
+        "ca1",
+        &[("think:cs1", 5.3, Some(2.2)), ("call:cc1", 2.2, Some(1.5))],
+        (5.3, None),
+    );
+}
+
+/// A question being answered while a figure is drawn (the drawing loader and placeholder).
+pub fn load_drawing(a: &mut App) {
+    load_pending(a);
+    if let Some(m) = a.assistant.messages.last_mut() {
+        m.status = MsgStatus::Streaming;
+        m.activity_label = Some("Drawing cash flow".into());
+        m.tool_calls = vec![call(
+            "ld1",
+            "ui.visuals.render",
+            ToolStatus::Running,
+            json!({"source": "cash_flow"}),
+            None,
+        )];
+    }
+    super::thread::work::seed(a, "la1", &[("call:ld1", 2.1, None)], (2.1, None));
+}
+
 /// An answer streaming in (reasoning open, text arriving) with one question queued behind it.
 pub fn load_streaming(a: &mut App) {
     let u = Msg::new("lu1", Role::User, "Which transfers still need a match?");
@@ -783,6 +1097,12 @@ pub fn load_streaming(a: &mut App) {
     a.assistant.messages = vec![u, ans];
     a.assistant.streaming = true;
     a.assistant.synthetic = true;
+    super::thread::work::seed(
+        a,
+        "la1",
+        &[("think:ls1", 6.0, Some(2.2)), ("call:lc1", 2.2, Some(1.6))],
+        (6.0, Some(1.2)),
+    );
     if let Some(book) = super::chat::book_now(a) {
         a.assistant.queued = vec![super::chat::Queued {
             prompt: "And which swaps?".into(),
@@ -828,6 +1148,76 @@ pub fn files() -> Vec<ChatFile> {
             book: None,
         },
     ]
+}
+
+/// A 70-character report name, the kind a PDF export gets: long enough that every surface that
+/// shows a file name has to cut it.
+pub const LONG_PDF: &str =
+    "kassiber-report-austria-2025-full-accounting-export-2026-12-04-111434.pdf";
+
+/// A failure that names a long path without a space to break at.
+pub const LONG_ERROR: &str = "Could not read the attachment: /private/var/folders/xy/kassiber-staging-0f3a9c1e2d4b6a7f/kassiber-report-austria-2025-full-accounting-export-2026-12-04-111434.pdf (permission denied).";
+
+/// A model id longer than the picker trigger is wide.
+pub const LONG_MODEL: &str = "hf.co/unsloth/Qwen3.6-35B-A3B-Instruct-2507-GGUF:UD-Q4_K_XL-extended";
+
+/// Files staged in the composer whose names are longer than the card: the long report, a CSV
+/// with no extension break, and one name without spaces or separators.
+pub fn long_files() -> Vec<ChatFile> {
+    let file = |key: &str, name: &str, kind: &str, size: u64, state: FileState| ChatFile {
+        key: key.into(),
+        view: AttachmentView {
+            filename: name.into(),
+            kind: Some(kind.into()),
+            size_bytes: Some(size),
+        },
+        state,
+        book: None,
+    };
+    vec![
+        file("file-l1", LONG_PDF, "pdf", 2_481_220, FileState::Ready),
+        file(
+            "file-l2",
+            "Bitpanda Trade History Kontoauszug Jänner bis Dezember 2025 (alle Konten).csv",
+            "delimited",
+            96_400,
+            FileState::Uploading,
+        ),
+        file(
+            "file-l3",
+            "bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh-utxo-snapshot.xlsx",
+            "spreadsheet",
+            31_020,
+            FileState::Sent,
+        ),
+    ]
+}
+
+/// A sent question carrying the long report, then a short answer.
+pub fn load_long(a: &mut App) {
+    let mut u = Msg::new(
+        "ou1",
+        Role::User,
+        "Here is the report I exported. Does it match the book?",
+    );
+    u.attachments = vec![
+        AttachmentView {
+            filename: LONG_PDF.into(),
+            kind: Some("pdf".into()),
+            size_bytes: Some(2_481_220),
+        },
+        AttachmentView {
+            filename: "receipt.png".into(),
+            kind: Some("image".into()),
+            size_bytes: Some(212_400),
+        },
+    ];
+    let ans = assistant(
+        "oa1",
+        "The report's totals match the book for 2025.\n\n`tx-2025-0311-kraken-withdrawal-8f3a9c1e2d4b6a7f0e1d2c3b4a5f6e7d8c9b0a1f2e3d4c5b6a7f8e9d0c1b2a3f4e5d6c7b8a9f0e1d2c3b4a5f6e7d8c9b0` is the only withdrawal still without a price.",
+    );
+    a.assistant.messages = vec![u, ans];
+    a.assistant.synthetic = true;
 }
 
 /// Saved chats for the History submenu and the quick-resume list.

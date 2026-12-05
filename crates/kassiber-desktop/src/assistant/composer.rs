@@ -1,7 +1,7 @@
 //! The composer (components/ai-02.tsx): the frosted `kb-composer-glass` box with the chat's
-//! files, the auto-growing text field, the toolbar (attach, model picker, send) and the starter
-//! suggestions; plus the file card (ChatAttachmentCard.tsx) and the "The assistant sees" tray
-//! (`tray`), which replaced the web's single "About" chip (AssistantFocusChip.tsx).
+//! context cards and files, the auto-growing text field, the toolbar (attach, model picker,
+//! send) and the starter suggestions; plus the file card (ChatAttachmentCard.tsx). The context
+//! cards (`tray`) replaced the web's single "About" chip (AssistantFocusChip.tsx).
 //!
 //! Return or the send button sends (`sendPrompt`); while an answer streams the same button
 //! queues the question and a Stop button ends the answer. Shift+Return breaks the line.
@@ -23,7 +23,7 @@ use crate::app::{App, ToastTone};
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::ui::ic;
+use crate::ui::{Cut, ic, oneline};
 
 /// T3 Code's stop mark (ai-02.tsx `StopIcon`).
 static STOP_MARK: Icon = Icon {
@@ -143,14 +143,21 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, o: Opts, layer: &mut Vec<El>) 
         attach_paths(s, files);
     })
     .on_drop_hover(|s: &mut App, over: bool, _tx: &mut Tx| s.assistant.thread_drop = over);
-    if !a.files.is_empty() {
+    let context = context_cards(app, tk, o.host, o.compact);
+    if !context.is_empty() || !a.files.is_empty() {
+        // What the next question carries: the page and other context first, then the files.
         let mut files = row()
             .w_full()
             .flex_wrap()
             .gap(tk.r(0.375))
             .px(tk.r(0.75))
             .pt(tk.r(0.75))
-            .center_y();
+            .center_y()
+            .role("list")
+            .label(t("assistant:composer.contextLabel"));
+        for card in context {
+            files = files.child(card);
+        }
         for f in &a.files {
             let note =
                 (f.state == FileState::Sent).then(|| t("assistant:composer.attachmentInChat"));
@@ -364,7 +371,8 @@ fn recall_key(s: &mut App, ev: &KeyEvent) -> bool {
     true
 }
 
-/// The toolbar: attach, the model picker, then send (`min-h-[44px] px-2.5 pb-2.5 gap-1`).
+/// The toolbar: attach, the model picker, then send
+/// (`min-h-[44px] px-2.5 pb-2.5 gap-1`).
 fn toolbar(app: &App, cx: &mut Cx<App>, tk: &Tk, o: Opts, layer: &mut Vec<El>) -> El {
     let attach = row()
         .key(format!("asst-attach-{}", o.host))
@@ -399,32 +407,34 @@ fn toolbar(app: &App, cx: &mut Cx<App>, tk: &Tk, o: Opts, layer: &mut Vec<El>) -
     if !streaming || !app.assistant.draft.text.trim().is_empty() {
         actions = actions.child(send_button(app, tk, o.host));
     }
-    row()
+    let bar = row()
         .w_full()
         .min_h(44.0)
         .px(tk.r(0.625))
         .pb(tk.r(0.625))
         .gap(tk.r(0.25))
         .center_y()
-        .child(attach)
-        .child(pick)
-        .child(actions)
+        .child(attach);
+    bar.child(pick).child(actions)
 }
 
-/// The round Stop button (`bg-destructive/90 text-white`).
+/// The round Stop button, in the Bitcoin orange of the working assistant (its loader and the
+/// composer's rim) rather than a destructive red: stopping an answer loses nothing. Hover
+/// darkens to the orange's shaded face.
 fn stop_button(tk: &Tk, host: &str) -> El {
     let label = t("assistant:composer.stopGenerating");
+    let orange = crate::art::orange();
     row()
         .key(format!("asst-stop-{host}"))
         .size(tk.r(2.0), tk.r(2.0))
         .center()
         .radius(999.0)
-        .fill(tk.destructive.alpha(0.9))
-        .hover(tk.destructive)
+        .fill(orange)
+        .hover(rune::color::hex("#d97d0e").expect("hex"))
         .box_shadow(Shadow {
             y: 1.0,
             blur: 2.0,
-            color: tk.destructive.alpha(0.24),
+            color: orange.alpha(0.30),
             ..Shadow::default()
         })
         .role("button")
@@ -536,72 +546,148 @@ pub fn fill_prompt(s: &mut App, prompt: &str) {
     s.assistant.parked = None;
 }
 
-/// "The assistant sees: …" (`tray::build`): one chip per part the next question shares, in the
-/// order it is listed there; each but the page has a remove button.
-pub fn context_tray(app: &App, tk: &Tk, centered: bool) -> El {
-    let heading = t("assistant:panel.seesLabel");
-    let mut list = row()
-        .min_w(0.0)
-        .flex_wrap()
-        .gap(tk.r(0.25))
-        .center_y()
-        .role("list")
-        .label(heading.clone());
+/// The context the next question shares, as cards beside the attached files (`tray::build`):
+/// the page first, then the item and the chart selection, each removable like a file. A page
+/// left out stays as a dimmed card; a press shares it again. The folded dock shows only the
+/// parts beyond the page, so nothing is shared that the user cannot see before Send.
+pub fn context_cards(app: &App, tk: &Tk, host: &str, compact: bool) -> Vec<El> {
+    let mut cards = Vec::new();
+    if !compact && let Some((page, on)) = tray::page_chip(app) {
+        cards.push(context_card(
+            tk,
+            format!("asst-context-page-{host}"),
+            &I::LAYOUT_DASHBOARD,
+            page.to_owned(),
+            t("assistant:composer.contextPage"),
+            if on {
+                ContextPress::Remove(Box::new(tray::toggle_page))
+            } else {
+                ContextPress::Restore(Box::new(tray::toggle_page))
+            },
+        ));
+    }
     for (i, c) in tray::build(app).chips.into_iter().enumerate() {
-        list = list.child(context_chip(tk, i, c));
+        let part = c.part;
+        let (glyph, kind): (&'static Icon, &str) = match part {
+            tray::Part::Pinned => (&I::PIN, "assistant:composer.contextPinned"),
+            tray::Part::Open => (&I::FOCUS, "assistant:composer.contextOpen"),
+            tray::Part::Chart => (&I::CHART_COLUMN, "assistant:composer.contextChart"),
+        };
+        cards.push(context_card(
+            tk,
+            format!("asst-context-{host}-{i}"),
+            glyph,
+            c.label,
+            t(kind),
+            ContextPress::Remove(Box::new(move |s: &mut App| tray::remove(s, part))),
+        ));
     }
-    let mut r = row()
-        .w_full()
-        .gap(tk.r(0.375))
-        .px(tk.r(0.25))
-        .center_y()
-        .child(text(heading).font(tk.txs(400.0)).color(tk.muted_fg))
-        .child(list);
-    if centered {
-        r = r.justify_center();
-    }
-    r
+    cards
 }
 
-fn context_chip(tk: &Tk, i: usize, c: tray::Chip) -> El {
-    let removable = c.part != tray::Part::Page;
-    let mut chip = row()
-        .key(format!("asst-context-{i}"))
-        .min_w(0.0)
-        .gap(tk.r(0.25))
+enum ContextPress {
+    /// Shared: a remove button on hover, as on a file.
+    Remove(Box<dyn Fn(&mut App)>),
+    /// Left out: the dimmed card itself shares it again.
+    Restore(Box<dyn Fn(&mut App)>),
+}
+
+/// The frame context and file cards share: bounded width (the text inside cuts), the hairline
+/// border and the background at `fill` opacity.
+fn card_shell(tk: &Tk, key: String, fill: f32) -> El {
+    row()
+        .key(key)
+        .max_w(tk.r(16.0))
+        .shrink()
+        .gap(tk.r(0.625))
         .center_y()
-        .radius(999.0)
+        .radius(tk.r(0.75))
         .border(1.0, tk.border.alpha(tk.border.a * 0.7))
         .border_layout()
-        .fill(tk.muted.alpha(if removable { 0.6 } else { 0.3 }))
-        .py(tk.r(0.125))
-        .pr(tk.r(if removable { 0.125 } else { 0.5 }))
-        .pl(tk.r(0.5))
-        .role("listitem")
-        .label(c.label.clone())
-        .child(
-            text(c.label.clone())
-                .font(tk.txs(500.0))
-                .color(if removable { tk.fg } else { tk.muted_fg })
-                .truncate(),
-        );
-    if removable {
-        let part = c.part;
-        chip = chip.child(
-            row()
-                .key(format!("asst-context-remove-{i}"))
-                .size(tk.r(1.0), tk.r(1.0))
-                .center()
-                .radius(999.0)
-                .hover(tk.muted)
-                .role("button")
-                .label(tr("assistant:panel.removeContext", &[("label", &c.label)]))
-                .focusable(true)
-                .on_press(move |s: &mut App| tray::remove(s, part))
-                .child(ic(&I::X, tk.r(0.75), tk.muted_fg)),
-        );
+        .fill(tk.background.alpha(fill))
+        .padding(tk.r(0.375))
+        .pr(tk.r(0.75))
+        .hover_group()
+}
+
+/// A card's second line (what it is, or that it is left out): cut at the end, whole on hover.
+fn card_caption(tk: &Tk, details: String) -> El {
+    oneline::revealed(details, Cut::End)
+        .font(tk.t2xs(400.0))
+        .color(tk.muted_fg)
+}
+
+/// One context card, shaped like `attachment_card`: a tile, the name and what it is.
+fn context_card(
+    tk: &Tk,
+    key: String,
+    glyph: &'static Icon,
+    name: String,
+    kind: String,
+    press: ContextPress,
+) -> El {
+    let off = matches!(press, ContextPress::Restore(_));
+    // Page titles and item labels read as prose: cut at the end, whole on hover.
+    let mut title = oneline::revealed(name.clone(), Cut::End)
+        .font(tk.txs(500.0))
+        .color(if off { tk.muted_fg } else { tk.fg });
+    if off {
+        title = title.strike(0, name.len(), None);
     }
-    chip
+    let details = if off {
+        t("assistant:composer.contextLeftOut")
+    } else {
+        kind
+    };
+    let card = card_shell(tk, key.clone(), if off { 0.3 } else { 0.6 })
+        .role("listitem")
+        .label(name.clone())
+        .child(
+            row()
+                .size(tk.r(2.25), tk.r(2.25))
+                .center()
+                .radius(tk.r(0.5))
+                .fill(tk.muted.alpha(if off { 0.5 } else { 1.0 }))
+                .a11y_hidden()
+                .child(ic(glyph, tk.r(1.0), tk.muted_fg)),
+        )
+        .child(
+            // `shrink`, not just `min_w(0)`: see `attachment_card`.
+            col().shrink().child(title).child(card_caption(tk, details)),
+        );
+    match press {
+        ContextPress::Restore(f) => card
+            .hover(tk.muted.alpha(0.6))
+            .role("button")
+            .label(tr("assistant:composer.sharePage", &[("page", &name)]))
+            .focusable(true)
+            .on_press(move |s: &mut App| f(s)),
+        ContextPress::Remove(f) => card.child(
+            row()
+                .key(format!("{key}-remove"))
+                .absolute(0.0, 0.0)
+                .size(20.0, 20.0)
+                .offset(-6.0, -6.0)
+                .center()
+                .radius(10.0)
+                .border(1.0, tk.border)
+                .border_layout()
+                .fill(tk.background)
+                .box_shadow(Shadow {
+                    y: 1.0,
+                    blur: 2.0,
+                    color: Color::BLACK.alpha(0.05),
+                    ..Shadow::default()
+                })
+                .group_opacity(0.0, 1.0)
+                .role("button")
+                .label(tr("assistant:panel.removeContext", &[("label", &name)]))
+                .help(tr("assistant:panel.removeContext", &[("label", &name)]))
+                .focusable(true)
+                .on_press(move |s: &mut App| f(s))
+                .child(ic(&I::X, tk.r(0.75), tk.muted_fg)),
+        ),
+    }
 }
 
 /// `ChatAttachmentCard`: a type tile, the name, the type and size (or `note`), and a remove
@@ -652,38 +738,21 @@ pub fn attachment_card(
         "asst-file-{}",
         remove.clone().unwrap_or_else(|| f.filename.clone())
     );
-    let mut card = row()
-        .key(key.clone())
-        .max_w(tk.r(16.0))
-        .min_w(0.0)
-        .gap(tk.r(0.625))
-        .center_y()
-        .radius(tk.r(0.75))
-        .border(1.0, tk.border.alpha(tk.border.a * 0.7))
-        .border_layout()
-        .fill(tk.background.alpha(0.6))
-        .padding(tk.r(0.375))
-        .pr(tk.r(0.75))
-        .hover_group()
+    let mut card = card_shell(tk, key.clone(), 0.6)
         .role("group")
         .label(f.filename.clone())
         .child(tile.a11y_hidden())
         .child(
+            // `shrink`, not just `min_w(0)`: the name cuts inside the card only when this column
+            // may narrow below the name's width.
             col()
-                .min_w(0.0)
+                .shrink()
                 .child(
-                    text(f.filename.clone())
+                    oneline::revealed(f.filename.clone(), Cut::Middle)
                         .font(tk.txs(500.0))
-                        .color(tk.fg)
-                        .truncate()
-                        .help(f.filename.clone()),
+                        .color(tk.fg),
                 )
-                .child(
-                    text(details)
-                        .font(tk.t2xs(400.0))
-                        .color(tk.muted_fg)
-                        .truncate(),
-                ),
+                .child(card_caption(tk, details)),
         );
     if let Some(k) = remove {
         let named = tr(

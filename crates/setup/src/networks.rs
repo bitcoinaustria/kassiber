@@ -160,11 +160,16 @@ pub fn evidence(row: &Value) -> EvidenceFacts {
             fields.retain(|(k, _)| *k != "network".into());
         }
     }
-    // Binance names the coin's transfer rail; "BTC" is Bitcoin on chain, and
-    // Binance runs on mainnet only. Other rails stay unsupported evidence.
+    // Binance names the coin's transfer rail; "BTC" and "SEGWITBTC" are
+    // Bitcoin on chain, "LIGHTNING" bitcoin off chain, and Binance runs on
+    // mainnet only (`kassiber_custody::evidence::binance_bitcoin_rail`, the
+    // import and wallet-update guards). Other rails stay unsupported
+    // evidence.
     if value(row, "wallet_kind") == &s("binance")
         && value(row, "asset") == &s("BTC")
-        && value(&raw, "network") == &s("BTC")
+        && ["BTC", "SEGWITBTC", "LIGHTNING"]
+            .iter()
+            .any(|rail| value(&raw, "network") == &s(*rail))
     {
         if let Value::Dict(fields) = raw.to_mut() {
             for (key, field) in fields.iter_mut() {
@@ -997,6 +1002,27 @@ mod read_tests {
             ("asset", s("BTC")),
         ]);
         assert!(!evidence(&row).2);
+    }
+
+    /// Binance's bitcoin rails are mainnet evidence on a BTC row, as the
+    /// import and wallet-update guards and custody read them; a token rail
+    /// contradicts the row's network.
+    #[test]
+    fn binance_bitcoin_rails_are_mainnet_evidence() {
+        for (rail, expected) in [
+            ("BTC", (Some("main"), true)),
+            ("SEGWITBTC", (Some("main"), true)),
+            ("LIGHTNING", (Some("main"), true)),
+            ("BSC", (None, false)),
+        ] {
+            let row = dict([
+                ("raw_json", s(format!(r#"{{"network":"{rail}"}}"#))),
+                ("wallet_kind", s("binance")),
+                ("asset", s("BTC")),
+            ]);
+            let (domain, _, valid) = evidence(&row);
+            assert_eq!((domain.as_deref(), valid), expected, "{rail}");
+        }
     }
 
     #[test]

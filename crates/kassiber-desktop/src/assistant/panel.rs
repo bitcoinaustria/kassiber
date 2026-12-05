@@ -19,8 +19,8 @@ use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::txdetail::{DEFAULT_WIDTH, MAX_WIDTH, MIN_WIDTH, SHEET_BELOW};
-use crate::ui::ic;
 use crate::ui::popup::TriggerExt;
+use crate::ui::{Cut, ic, oneline};
 
 /// Whether this module draws the panel now (otherwise `txdetail` does, or it is closed).
 pub fn in_front(app: &App) -> bool {
@@ -220,6 +220,7 @@ fn chip_tab(
         .key(key.to_owned())
         .h(tk.r(1.5))
         .max_w(tk.r(11.0))
+        .shrink()
         .pl(tk.r(0.25))
         .pr(tk.r(0.5))
         .gap(tk.r(0.125))
@@ -271,7 +272,7 @@ fn chip_tab(
             row()
                 .key(format!("{key}-label"))
                 .h_full()
-                .min_w(0.0)
+                .shrink()
                 .center_y()
                 .radius(tk.r(0.25))
                 .role("tab")
@@ -287,10 +288,9 @@ fn chip_tab(
                     _ => step_tab(a, ev),
                 })
                 .child(
-                    text(label)
+                    oneline::revealed(label, Cut::End)
                         .font(tk.txs(400.0))
-                        .color(if active { tk.fg } else { tk.muted_fg })
-                        .truncate(),
+                        .color(if active { tk.fg } else { tk.muted_fg }),
                 ),
         )
 }
@@ -361,6 +361,7 @@ fn detail_tab(app: &App, tk: &Tk, i: usize) -> El {
         .key(format!("asst-dtab-{i}"))
         .h(tk.r(1.5))
         .max_w(tk.r(11.0))
+        .shrink()
         .pl(tk.r(0.25))
         .pr(tk.r(0.5))
         .gap(tk.r(0.125))
@@ -385,7 +386,7 @@ fn detail_tab(app: &App, tk: &Tk, i: usize) -> El {
             row()
                 .key(format!("asst-dtab-label-{i}"))
                 .h_full()
-                .min_w(0.0)
+                .shrink()
                 .center_y()
                 .role("tab")
                 .checked(false)
@@ -394,7 +395,11 @@ fn detail_tab(app: &App, tk: &Tk, i: usize) -> El {
                     super::set_front(a, Front::Detail);
                     crate::txdetail::activate(a, i);
                 })
-                .child(text(label).font(style).color(tk.muted_fg).truncate()),
+                .child(
+                    oneline::revealed(label, Cut::End)
+                        .font(style)
+                        .color(tk.muted_fg),
+                ),
         )
 }
 
@@ -404,7 +409,7 @@ fn tab_bar(app: &App, tk: &Tk, sheet: bool, layer: &mut Vec<El>) -> El {
     let mut tabs = row()
         .gap(tk.r(0.25))
         .center_y()
-        .min_w(0.0)
+        .shrink()
         .role("tablist")
         .label(t("assistant:panel.tabs"));
     let own = own_tabs(app, tk);
@@ -825,11 +830,11 @@ fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, sheet: bool, layer: &mut Vec<El>) 
                     text(e.clone())
                         .font(tk.txs(400.0))
                         .color(tk.destructive)
-                        .wrap(),
+                        .wrap_anywhere()
+                        .shrink(),
                 ),
         );
     }
-    foot = foot.child(composer::context_tray(app, tk, false));
     foot = foot.child(composer::view(
         app,
         cx,

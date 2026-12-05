@@ -367,7 +367,7 @@ fn backup(app: &App, tk: &Tk) -> El {
                     text(list(&p["target"]["books"]))
                         .font(tk.tsm(400.0))
                         .color(tk.muted_fg)
-                        .wrap(),
+                        .wrap_anywhere(),
                 )
                 .child(
                     text(tc(
@@ -386,7 +386,7 @@ fn backup(app: &App, tk: &Tk) -> El {
                     text(list(&p["incoming"]["books"]))
                         .font(tk.tsm(400.0))
                         .color(tk.muted_fg)
-                        .wrap(),
+                        .wrap_anywhere(),
                 )
                 .child(
                     text(tr(
@@ -628,7 +628,7 @@ pub fn view(app: &App, tk: &Tk, _layer: &mut Vec<El>) -> El {
                 .on_press(|a: &mut App| {
                     super::dialogs::confirm(
                         a,
-                        t("settings:resetWelcome.confirm"),
+                        super::controls::Ask::t("settings:resetWelcome.confirm"),
                         super::dialogs::Confirmed::ResetWelcome,
                     )
                 }),

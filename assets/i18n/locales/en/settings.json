@@ -518,10 +518,14 @@
     "agentsAdminNever": "Admin work (secrets, backups, deletions, passphrases) is never available to agents.",
     "agentsHostApproval": "Your agent's own tool approval is the only prompt before a change. Admin work (secrets, backups, deletions, passphrases) is never available; restart a running agent after changes.",
     "agentsSessionLocked": "This book is encrypted. Agents can use it only while you unlock it for them.",
-    "agentsSessionActive": "Agents you allow can use this book until you lock Kassiber, after {{minutes}} minutes without calls, or after 8 hours at most.",
-    "agentsSessionExisting": "Already unlocked for agents in a terminal.",
+    "agentsSessionActive": "Agents you allow can use this book while Kassiber stays open on it, until you lock it, after {{minutes}} minutes without calls, or after 8 hours at most.",
+    "agentsSessionPlaintextOff": "Agents can connect only while Kassiber stays open on this book and you allow access here. Encrypt the book in Security if you also want the file on disk protected from other local programs.",
+    "agentsSessionPlaintextActive": "Agents you allow can use this book while Kassiber stays open on it, until you stop access, after {{minutes}} minutes without calls, or after 8 hours at most.",
+    "agentsSessionExisting": "A terminal broker lease is already open on this book. Run `kassiber operator lock` in that terminal first to start desktop agent access here.",
     "agentsSessionUnlock": "Unlock for agents",
     "agentsSessionLock": "Lock",
+    "agentsSessionAllow": "Allow on this book",
+    "agentsSessionStop": "Stop",
     "agentsSessionError": "Could not change agent access to this book.",
     "agentsSessionWaiting": "Start your agent; it appears here for you to allow.",
     "agentsPairingRequest": "{{name}} wants to use this book",
@@ -591,6 +595,7 @@
       "checkedAgo": "checked {{ago}}",
       "stale": "The last check failed; showing the earlier result.",
       "offline": "Offline mode is on. Only local providers can be checked.",
+      "changed": "This provider changed before its check could start, so nothing was contacted. Check it again.",
       "aiOff": "Turn on the assistant to check providers.",
       "switchedOff": "Off. Turn it on to check it."
     },
@@ -693,8 +698,6 @@
     "exemptionResetForAddress": "No-retention exemption reset for the new address.",
     "formatResetForAddress": "API format reset to Auto for the new address.",
     "defaultModelLabel": "Default model (optional)",
-    "modelSuggestions_one": "Type to choose the model the test listed.",
-    "modelSuggestions_other": "Type to choose from the {{count}} models the test listed.",
     "notesLabel": "Notes (optional)",
     "notesPlaceholder": "Notes for your reference",
     "advancedLabel": "Advanced",
@@ -749,36 +752,7 @@
     "errorApiKeyRequired": "Enter your {{label}} API key before saving.",
     "errorKeyForAnotherAddress": "Enter the API key again for the new address.",
     "errorSettingsResetForAddress": "Settings chosen for the old address were reset; review them and save again.",
-    "wizardDescription": "Choose how Kassiber reaches a model. Nothing is contacted until you test it or chat.",
-    "step": {
-      "provider": "Provider",
-      "connect": "Connection",
-      "privacy": "Privacy",
-      "check": "Model"
-    },
-    "routeLabel": "How Kassiber reaches the model",
-    "route": {
-      "local": {
-        "title": "On this computer",
-        "description": "A model server running here, such as Ollama, oMLX or LM Studio.",
-        "reach": "Prompts stay on this computer.",
-        "which": "Which server?"
-      },
-      "app": {
-        "title": "Through your subscription app",
-        "description": "The Claude, Codex, OpenCode or Copilot app you're already signed in to.",
-        "reach": "Prompts go to the app's model service.",
-        "which": "Which app?"
-      },
-      "api": {
-        "title": "With an API key",
-        "description": "A hosted model service you have an API key for.",
-        "reach": "Prompts go to the service's servers.",
-        "which": "Which service?"
-      }
-    },
     "presetCustomApi": "Other OpenAI-compatible API",
-    "nameHint": "Shown in the model picker.",
     "apiKeyStorageHint": "Kept in your system keychain, and only ever sent to this address.",
     "postureName": {
       "local": "On this computer",
@@ -797,11 +771,7 @@
     },
     "checkHint": "Test connection lists the models this provider serves and checks that one answers. It sends a short test prompt.",
     "testHint": "Sends a short test prompt to this provider.",
-    "back": "Back",
-    "next": "Next",
-    "errorChooseProvider": "Choose a provider to continue.",
     "errorNameRequired": "Give this provider a name.",
-    "errorAckRequiredNext": "Acknowledge that prompts may leave this device to continue.",
     "testDiscover": "Test & discover",
     "checkHintCliProxy": "Test & discover lists the models the proxy serves. With a default model chosen, it also checks that the model answers with a short test prompt.",
     "discovered_one": "Found {{count}} model on the proxy.",
@@ -813,7 +783,8 @@
     "testModelNotListed": "The proxy does not list {{model}}. Choose one of its models.",
     "testModelNotChat": "{{model}} is not a chat model. Choose another one.",
     "testModelUnknownFamily": "Kassiber does not know which format {{model}} needs. Choose another one.",
-    "testFormatUsed": "Asked in the {{format}} format."
+    "testFormatUsed": "Asked in the {{format}} format.",
+    "editDescription": "Change how Kassiber reaches this provider. Nothing is contacted until you test it or chat."
   },
   "backendModal": {
     "edit": {
@@ -866,7 +837,7 @@
     "presetTab": "Public servers",
     "customTab": "Your own server",
     "presetEndpointLabel": "Server",
-    "presetEndpointHint": "The operators listed here state that they keep no logs.",
+    "presetEndpointHint": "Servers run by third parties. The operator sees your IP address and the addresses you sync.",
     "presetPlaceholder": "Choose a provider",
     "endpointTypeLabel": "Protocol",
     "endpointTypeHint": "What your server speaks: an Explorer API (Esplora) over HTTP, or Electrum / Fulcrum over TCP/SSL.",
@@ -940,6 +911,8 @@
     "couldNotReach": "Could not reach the server",
     "certificateUntrusted": "Reached the server, but its certificate is not trusted",
     "certificateChanged": "Reached the server, but its certificate changed",
+    "wrongNetwork": "Reached the server, but it follows a different network than this book",
+    "chainUnknown": "Reached the server, but could not confirm which network it follows",
     "deleteBackend": "Delete {{name}}",
     "connecting": "Connecting…",
     "saveBackend": "Save backend",
@@ -1033,7 +1006,7 @@
       "passphrase": "Backup passphrase (at least 12 characters)",
       "confirmPassphrase": "Confirm passphrase"
     },
-    "customBackend": "Choose a custom backend for this book’s network ({{network}}). Public mainnet presets cannot serve it.",
+    "customBackend": "Choose a custom backend for this book’s network ({{network}}). No public server is listed for it.",
     "connectionsList_one": "{{count}} connection and its network",
     "connectionsList_other": "{{count}} connections and their networks"
   },

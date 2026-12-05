@@ -11,6 +11,7 @@ use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::txdetail::widgets::{Variant, button_surface};
+use crate::ui::oneline::{Cut, revealed};
 use crate::ui::popup::TriggerExt;
 use crate::ui::{ic, sensitive};
 use crate::wallets::conn::{Conn, kind_label};
@@ -79,12 +80,11 @@ pub fn header(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Con
         ))
         .child(
             col()
-                .min_w(0.0)
+                .shrink()
                 .child(
-                    text(c.label.clone())
+                    revealed(c.label.clone(), Cut::Middle)
                         .font(tk.tlg(600.0).lh(tk.r(1.4)))
                         .color(tk.fg)
-                        .truncate()
                         .role("heading"),
                 )
                 .child(meta.mt(tk.r(0.25))),
@@ -242,14 +242,42 @@ pub fn month_year_of(y: i32, m: u32) -> String {
 }
 
 /// `WalletFact`: label left, value and its context right, a hairline below (not the last).
-fn fact(tk: &Tk, label: &str, value: &str, detail: Option<String>, last: bool) -> El {
-    let mut dd = col().min_w(0.0).items_end().child(
-        text(value.to_owned())
-            .font(tk.tsm(500.0).features("'tnum' 1"))
-            .color(tk.fg),
-    );
-    if let Some(d) = detail {
-        dd = dd.child(text(d).font(tk.t2xs(400.0)).color(tk.muted_fg).truncate());
+/// The value is a number or a time and keeps its width: only when the row cannot hold both
+/// does the label wrap beside it. The context is cut as `detail`'s [`Cut`] says (a backend name
+/// in the middle), whole on hover, or wraps when it has none (a date range: never cut).
+fn fact(
+    tk: &Tk,
+    label: &str,
+    value: &str,
+    detail: Option<(String, Option<Cut>)>,
+    last: bool,
+) -> El {
+    let value_style = tk.tsm(500.0).features("'tnum' 1");
+    let value_w = rune::text::measure(value, &[], value_style, None).0;
+    // The value side takes the room the label leaves (no width of its own, so a long backend
+    // name cuts instead of squeezing the label), never less than the value.
+    let mut dd = col()
+        .w(0.0)
+        .grow(1.0)
+        .min_w(value_w.ceil())
+        .items_end()
+        .child(text(value.to_owned()).font(value_style).color(tk.fg));
+    let detail_style = tk.t2xs(400.0);
+    match detail {
+        Some((d, Some(how))) => {
+            dd = dd.child(revealed(d, how).font(detail_style).color(tk.muted_fg))
+        }
+        Some((d, None)) => {
+            dd = dd.child(
+                text(d)
+                    .w_full()
+                    .font(detail_style)
+                    .color(tk.muted_fg)
+                    .align(rune::Align::End)
+                    .wrap(),
+            )
+        }
+        None => {}
     }
     row()
         .w_full()
@@ -266,7 +294,9 @@ fn fact(tk: &Tk, label: &str, value: &str, detail: Option<String>, last: bool) -
         .child(
             text(label.to_owned())
                 .font(tk.txs(400.0).lh(tk.r(1.25)))
-                .color(tk.muted_fg),
+                .color(tk.muted_fg)
+                .wrap()
+                .shrink(),
         )
         .child(dd)
 }
@@ -293,6 +323,15 @@ pub fn hero(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
     } else {
         "chrome:currencyToggleText.showBitcoin"
     });
+    let big_style = rune::TextStyle::new(tk.r(1.875), 600.0)
+        .lh(tk.r(2.25))
+        .tracking(-0.025 * tk.r(1.875))
+        .features("'tnum' 1");
+    let small_style = tk.tsm(400.0).features("'tnum' 1");
+    // The amounts are never cut: the fact pane beside the chart widens to them (below).
+    let amount_w = rune::text::measure(&big, &[], big_style, None)
+        .0
+        .max(rune::text::measure(&small, &[], small_style, None).0);
     let balance = col()
         .min_w(0.0)
         .child(
@@ -320,21 +359,17 @@ pub fn hero(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
                         Currency::Btc
                     }
                 })
+                // Where even the full width is too narrow, the amount wraps: never cut.
                 .child(
-                    sensitive(
-                        big,
-                        rune::TextStyle::new(tk.r(1.875), 600.0)
-                            .lh(tk.r(2.25))
-                            .tracking(-0.025 * tk.r(1.875))
-                            .features("'tnum' 1"),
-                        tk.fg,
-                        hide,
-                    )
-                    .truncate(),
+                    sensitive(big, big_style, tk.fg, hide)
+                        .wrap_anywhere()
+                        .shrink(),
                 ),
         )
         .child(
-            sensitive(small, tk.tsm(400.0).features("'tnum' 1"), tk.muted_fg, hide).mt(tk.r(0.25)),
+            sensitive(small, small_style, tk.muted_fg, hide)
+                .wrap_anywhere()
+                .mt(tk.r(0.25)),
         );
 
     let (uv, ud) = utxo_metric(app);
@@ -379,25 +414,40 @@ pub fn hero(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
         Some("file") => t("connections:detail.source.file"),
         _ => t("connections:detail.source.wallet"),
     };
+    // A backend name is cut in the middle (two backends often share a prefix); the fallback
+    // says where the data comes from in words, so it cuts at the end.
     let backend = super::wallet_detail(app, c)
         .and_then(|w| w.get("backend"))
         .and_then(|b| s(b, "name"))
-        .map(str::to_owned)
-        .unwrap_or(source);
+        .map(|n| (n.to_owned(), Cut::Middle))
+        .unwrap_or((source, Cut::End));
     let has_history = super::history::has_history(app);
-    let wide = width >= tk.r(56.0);
+    // `grid-cols-[minmax(16rem,19rem)_minmax(0,1fr)]`: the fact column takes 19 rem, or what
+    // its amount needs (its padding and border around it). An amount that would take the
+    // chart's half stacks the chart below instead.
+    let lw = tk
+        .r(19.0)
+        .min(width * 0.5)
+        .max(tk.r(16.0))
+        .max((amount_w + 2.0 * tk.r(1.0) + 1.0).ceil());
+    let wide = width >= tk.r(56.0) && lw <= width * 0.5;
     let three = !has_history && width >= tk.r(42.0);
     let facts_items = [
-        (t("connections:detail.metric.utxos"), uv, ud),
+        (
+            t("connections:detail.metric.utxos"),
+            uv,
+            ud.map(|d| (d, Some(Cut::End))),
+        ),
         (
             t("connections:detail.metric.transactions"),
             count(tx_count),
-            Some(span),
+            // A date range: never cut, it wraps below the count.
+            Some((span, None)),
         ),
         (
             t("connections:detail.metric.lastSync"),
             c.last.clone(),
-            Some(backend),
+            Some((backend.0, Some(backend.1))),
         ),
     ];
     let facts: El = if three {
@@ -432,9 +482,7 @@ pub fn hero(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
     if !has_history {
         return card.child(left.w_full());
     }
-    // `grid-cols-[minmax(16rem,19rem)_minmax(0,1fr)]`: the fact column takes 19 rem; the chart
-    // is `w-full` inside `-mx-1`, so 0.5 rem wider than its padded column.
-    let lw = tk.r(19.0).min(width * 0.5).max(tk.r(16.0));
+    // The chart is `w-full` inside `-mx-1`, so 0.5 rem wider than its padded column.
     let chart_w = if wide {
         width - 2.0 - lw - tk.r(2.0) + tk.r(0.5)
     } else {
@@ -462,5 +510,59 @@ pub fn hero(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
                 .border_layout()
                 .child(chart),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fact pane too narrow for the activity range: both dates stay whole, the range wraps
+    /// inside the pane below the count, and the label beside them gives way.
+    #[test]
+    fn a_narrow_fact_wraps_the_activity_range_instead_of_cutting_it() {
+        const SPAN: &str = "Sep. 2017 – Nov. 2026";
+        // The window is the pane: the label and the count leave the range less than its width.
+        const W: f32 = 160.0;
+        fn view(app: &App, _cx: &mut rune::Cx<App>) -> El {
+            let tk = app.tk();
+            rune_kit::root(
+                fact(
+                    &tk,
+                    "Transaktionen",
+                    "341",
+                    Some((SPAN.to_owned(), None)),
+                    true,
+                ),
+                vec![],
+            )
+        }
+        let mut rt = rune::App::new(rune::AppSpec::new(
+            "fact",
+            (W, 200.0),
+            crate::app::tests::quiet_app,
+            view,
+        ))
+        .headless_runtime((W, 200.0), rune::Env::new(true, 1.0));
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        let els = rt.elements();
+        let span = els
+            .iter()
+            .find(|e| e.text.as_deref() == Some(SPAN))
+            .expect("the whole range is drawn");
+        let one_line = rune::text::measure(SPAN, &[], rt.state.tk().t2xs(400.0), None);
+        assert!(
+            span.rect[0] >= 0.0 && span.rect[0] + span.rect[2] <= W && span.rect[2] < one_line.0,
+            "inside the pane, narrower than one line: {:?}",
+            span.rect
+        );
+        assert!(
+            span.rect[3] > one_line.1 * 1.5,
+            "wrapped onto more lines, not cut: {:?}",
+            span.rect
+        );
+        assert_eq!(span.help, None, "nothing hidden to hover");
     }
 }

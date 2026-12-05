@@ -16,6 +16,7 @@ use crate::reports::ledger::common as lc;
 use crate::theme::Tk;
 use crate::txdetail::widgets::{self as w, Size, Variant};
 use crate::ui::ic;
+use crate::ui::oneline::{Cut, revealed, revealed_sensitive};
 use crate::ui::table::EDGE;
 use rune_kit::Placement;
 
@@ -522,6 +523,7 @@ fn wallet_dropdown(app: &App, tk: &Tk, layer: &mut Vec<El>, pick: Pick, label: S
             let on = sel.contains(&wc.id);
             let id = wc.id.clone();
             let mut item = Item::new(wc.label.clone())
+                .revealed(Cut::Middle)
                 .checked(on)
                 // The last selected wallet stays: an empty selection exports nothing.
                 .disabled(on && chosen <= 1)
@@ -1311,21 +1313,27 @@ fn medium_date(s: &str) -> String {
     }
 }
 
-fn short_txid(v: &str) -> String {
-    if v.chars().count() > 20 {
-        let c: Vec<char> = v.chars().collect();
-        format!(
-            "{}…{}",
-            c[..10].iter().collect::<String>(),
-            c[c.len() - 6..].iter().collect::<String>()
-        )
-    } else {
-        v.to_owned()
-    }
+/// A quarantined row's id, cut in the middle to about twenty characters' width so both
+/// ends stay visible. The text node holds the whole id, so copying it and its accessibility
+/// value keep every character; the whole id also shows on hover while it is cut. While
+/// sensitive details are hidden it is blurred and has no hover.
+fn txid_el(tk: &Tk, id: &str, hidden: bool) -> El {
+    revealed_sensitive(
+        id,
+        Cut::Middle,
+        rune::TextStyle::new(tk.r(0.75), 400.0).mono(),
+        tk.muted_fg,
+        hidden,
+    )
+    .max_w(tk.r(TXID_MAX_REM))
+    .shrink()
 }
 
+/// The quarantine id's width cap: about 20 monospace characters at 0.75 rem.
+const TXID_MAX_REM: f32 = 9.0;
+
 /// `QuarantineExportBlockNotice`.
-fn quarantine_notice(tk: &Tk, q: &super::Quarantine, draft_fmt: Option<Fmt>) -> El {
+fn quarantine_notice(tk: &Tk, q: &super::Quarantine, draft_fmt: Option<Fmt>, hidden: bool) -> El {
     let amber = hexc(if tk.dark { "#fbbf24" } else { "#d97706" });
     let mut c = col()
         .w_full()
@@ -1400,17 +1408,11 @@ fn quarantine_notice(tk: &Tk, q: &super::Quarantine, draft_fmt: Option<Fmt>) -> 
                         .min_w(0.0)
                         .gap(tk.r(0.5))
                         .child(
-                            text(tx["wallet"].as_str().unwrap_or("").to_owned())
+                            revealed(tx["wallet"].as_str().unwrap_or(""), Cut::Middle)
                                 .font(tk.txs(500.0))
-                                .color(tk.fg)
-                                .truncate(),
+                                .color(tk.fg),
                         )
-                        .child(
-                            text(short_txid(id))
-                                .font(rune::TextStyle::new(tk.r(0.75), 400.0).mono())
-                                .color(tk.muted_fg)
-                                .truncate(),
-                        ),
+                        .child(txid_el(tk, id, hidden)),
                 )
                 .child(
                     text(tx["reason"].as_str().unwrap_or("").to_owned())
@@ -1506,7 +1508,8 @@ fn export_status(app: &App, tk: &Tk, s: &Status) -> El {
             text(p.clone())
                 .font(rune::TextStyle::new(tk.r(0.75), 400.0).mono().lh(tk.r(1.0)))
                 .color(ink.alpha(ink.a * 0.8))
-                .truncate()
+                // A path's file name is at the end: keep both ends.
+                .truncate_middle()
                 .w_full()
                 .mt(tk.r(0.25))
                 .help(p.clone()),
@@ -1610,12 +1613,7 @@ pub fn panel(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, r: &Report, 
     } else {
         year >= super::model::E1KV_FIRST_TAX_YEAR
     };
-    let before = if r.year == year {
-        r.rows_before_fields
-    } else {
-        0.0
-    };
-    let refused = region == Region::At && (!e1kv || before > 0.0);
+    let refused = region == Region::At && !e1kv;
     let wallets = ui.wallets.as_deref().unwrap_or(&[]);
     let picker = wallets.len() > 1;
     let selected = if picker {
@@ -1709,7 +1707,12 @@ pub fn panel(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, r: &Report, 
                         .padding(tk.r(0.75))
                         .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
                         .border_layout()
-                        .child(quarantine_notice(tk, q, s.can_export_draft)),
+                        .child(quarantine_notice(
+                            tk,
+                            q,
+                            s.can_export_draft,
+                            app.prefs.hide_sensitive(),
+                        )),
                 ),
                 None => card.child(export_status(app, tk, s)),
             };
@@ -1724,8 +1727,6 @@ pub fn panel(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, r: &Report, 
             "reports:files.tax.noKennzahlen",
             &[("year", &super::model::E1KV_FIRST_TAX_YEAR.to_string())],
         )
-    } else if before > 0.0 {
-        tr("reports:files.tax.rowsBefore", &[("year", &y)])
     } else {
         tr("reports:files.tax.e1kv", &[("year", &y)])
     };
@@ -1940,4 +1941,20 @@ pub fn panel(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, r: &Report, 
             true,
         ));
     card.child(list)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::theme::Tk;
+    use crate::ui::oneline::probe::{elements, hovers};
+
+    /// A quarantined row's cut id shows in full on hover, but not while sensitive details are
+    /// hidden.
+    #[test]
+    fn a_hidden_quarantine_id_has_no_hover() {
+        let id = "3f9a1c0b7e2d4a6f8b1c3e5d7f9a0b2c4d6e8f0a1b3c5d7e9f1a2b4c6d8e0f1a";
+        let el = |hidden: bool| move || super::txid_el(&Tk::new(true, 1.0), id, hidden);
+        assert_eq!(hovers(&elements(400.0, el(false))), [id.to_owned()]);
+        assert!(hovers(&elements(400.0, el(true))).is_empty());
+    }
 }

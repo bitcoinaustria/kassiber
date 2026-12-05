@@ -359,6 +359,13 @@ pub fn view(app: &App, tk: &Tk, i: Input) -> Option<El> {
     if shown.unread.rows > 0 {
         c = c.child(muted(rows_line("connections:assets.unread", &shown.unread)));
     }
+    if shown.other_network > 0 {
+        c = c.child(muted(tc(
+            "connections:assets.otherNetwork",
+            shown.other_network as usize,
+            &[("rows", &crate::format::count(shown.other_network as usize))],
+        )));
+    }
     if shown.pairs > 0 {
         c = c.child(muted(tc(
             "connections:assets.swapPairs",

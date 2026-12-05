@@ -300,7 +300,10 @@ pub fn search_input(
         .role("searchbox")
         .on_edit(access)
         .grow(1.0)
-        .min_w(0.0);
+        .min_w(0.0)
+        // A placeholder wider than the field stops at its edge instead of running under the
+        // buttons beside it.
+        .clip_rounded(0.0);
     frame(tk, key)
         .h(tk.r(2.0))
         .pl(tk.r(0.75))

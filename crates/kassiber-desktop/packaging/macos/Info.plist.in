@@ -31,7 +31,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>@@VERSION@@</string>
 	<key>CFBundleVersion</key>
-	<string>@@VERSION@@</string>
+	<string>@@BUNDLE_VERSION@@</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

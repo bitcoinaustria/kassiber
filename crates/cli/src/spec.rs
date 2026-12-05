@@ -183,6 +183,9 @@ pub const CHANGED_ROWS_HELP: &str = "For rows that look like a stored row under 
 /// The Rust-only `--parallel-wallets` help of `backends create` and
 /// `backends update` (docs/reference/backends.md#parallel-wallet-syncs).
 pub const PARALLEL_WALLETS_HELP: &str = "Wallets one sync fetches from this backend's host at once (1-21). Default: 1 for a public Electrum server, 2 for a public Esplora server, 6 for a private host or Bitcoin Core.";
+/// The `--desktop` help on `mcp serve`, a flag only the Rust backend accepts
+/// (docs/reference/mcp.md#books-and-encrypted-databases).
+pub const MCP_SERVE_DESKTOP_HELP: &str = "Forward MCP calls through the running Kassiber desktop app's active agent session (cannot be combined with --data-root, --project, --env-file, --workspace, or --profile)";
 /// Backend kinds only the Rust backend accepts, extra `--kind` choices of
 /// `backends create` and `backends update`.
 pub const RUST_ONLY_BACKEND_KINDS: &[&str] =

@@ -57,6 +57,27 @@ fn select_upstream(a: &mut App) {
     }
 }
 
+/// Scene-only: the picker's wallet names made long (the real name kept as the distinguishing
+/// end) and its counterparties removed, so bare txids and long wallets show how they cut.
+fn lengthen_rows(a: &mut App) {
+    if let Some(c) = a.provenance.sof.case.as_mut() {
+        for (i, r) in c.pages.iter_mut().enumerate() {
+            for k in ["wallet", "account"] {
+                if let Some(w) = r.get(k).and_then(|w| w.as_str()) {
+                    let long =
+                        format!("Familie Huber Langzeit-Kaltspeicher Tresor Wien Hauptbank {w}");
+                    r[k] = long.into();
+                }
+            }
+            if i % 2 == 0 {
+                for k in ["counter", "description", "note"] {
+                    r[k] = "".into();
+                }
+            }
+        }
+    }
+}
+
 pub const SCENES: &[crate::app::Scene] = &[
     ("provenance-sof-target", |a| open(a, "/source-of-funds")),
     ("provenance-sof-target-light", |a| {
@@ -66,6 +87,15 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("provenance-sof-target-de", |a| {
         a.prefs.lang = Lang::De;
         open(a, "/source-of-funds");
+    }),
+    ("provenance-sof-target-long-names", |a| {
+        open(a, "/source-of-funds");
+        lengthen_rows(a);
+    }),
+    ("provenance-sof-target-long-names-de", |a| {
+        a.prefs.lang = Lang::De;
+        open(a, "/source-of-funds");
+        lengthen_rows(a);
     }),
     ("provenance-sof-loading", |a| {
         a.prefs.developer_tools = true;

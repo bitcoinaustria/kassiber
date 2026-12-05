@@ -124,28 +124,41 @@ fn rust_only(got: String, expected: String) -> (String, String) {
     (collapse(&got), collapse(&expected))
 }
 
-/// `--changed-rows` (`spec::CHANGED_ROWS_LEAVES`) and `backends create|update
-/// --parallel-wallets` are Rust-only flags: their usage and help, and the
+/// Rust-only flags (`--changed-rows`, `mcp serve --desktop`, `backends
+/// create|update --parallel-wallets`): their usage and help, and the
 /// `parallel-wallets` `--clear` choice, are dropped from the Rust text,
 /// whitespace collapsed, and the rest must still match Python's.
 fn rust_only_flag(got: String, expected: String) -> (String, String) {
-    let flags = ["--changed-rows", "--parallel-wallets"];
-    if !flags
-        .iter()
-        .any(|flag| got.contains(flag) && !expected.contains(flag))
-    {
-        return (got, expected);
-    }
     let collapse = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let help = collapse(kassiber_cli::spec::CHANGED_ROWS_HELP);
-    let parallel = collapse(kassiber_cli::spec::PARALLEL_WALLETS_HELP);
-    let got = collapse(&got)
-        .replace(&format!(" --changed-rows {{skip,import}} {help}"), "")
-        .replace(" [--changed-rows {skip,import}]", "")
-        .replace(&format!(" --parallel-wallets N {parallel}"), "")
-        .replace(" [--parallel-wallets N]", "")
-        .replace(",parallel-wallets,", ",");
-    (got, collapse(&expected))
+    let mut changed = false;
+    let mut out = got;
+    if out.contains("--changed-rows") && !expected.contains("--changed-rows") {
+        let help = collapse(kassiber_cli::spec::CHANGED_ROWS_HELP);
+        out = collapse(&out)
+            .replace(&format!(" --changed-rows {{skip,import}} {help}"), "")
+            .replace(" [--changed-rows {skip,import}]", "");
+        changed = true;
+    }
+    if out.contains("--parallel-wallets") && !expected.contains("--parallel-wallets") {
+        let help = collapse(kassiber_cli::spec::PARALLEL_WALLETS_HELP);
+        out = collapse(&out)
+            .replace(&format!(" --parallel-wallets N {help}"), "")
+            .replace(" [--parallel-wallets N]", "")
+            .replace(",parallel-wallets,", ",");
+        changed = true;
+    }
+    if out.contains("--desktop") && !expected.contains("--desktop") {
+        let help = collapse(kassiber_cli::spec::MCP_SERVE_DESKTOP_HELP);
+        out = collapse(&out)
+            .replace(&format!(" --desktop {help}"), "")
+            .replace(" [--desktop]", "");
+        changed = true;
+    }
+    if changed {
+        (out, collapse(&expected))
+    } else {
+        (out, expected)
+    }
 }
 
 /// `--cost-basis-pool-scope` has no parser default in Rust (the country
@@ -266,14 +279,19 @@ fn matches_python_argparse() {
                                 .collect(),
                         );
                         let got = dumps(&dict, &Options::new().compact().sort_keys(true)).unwrap();
-                        // The Rust-only `--changed-rows` and
-                        // `--parallel-wallets` default to null.
+                        // The Rust-only `--changed-rows` and `--parallel-wallets`
+                        // default to null, and `mcp serve --desktop` to false.
                         let mut got = got;
                         for dest in ["changed_rows", "parallel_wallets"] {
                             if !text(ok).contains(dest) {
                                 got = got.replace(&format!("\"{dest}\":null,"), "");
                             }
                         }
+                        let got = if text(ok).contains("\"desktop\"") {
+                            got
+                        } else {
+                            got.replace("\"desktop\":false,", "")
+                        };
                         if write && got != registry_default(&argv, &got, text(ok)) {
                             replacement = Some((text(ok), got.clone()));
                         }

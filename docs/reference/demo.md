@@ -112,13 +112,23 @@ Providers, their keys and chats are stored in each book's database, so the
 demo starts with only the seeded local defaults. A hosted model is added in
 the demo's **Settings → Assistant**, exactly as in a real book. Providers are
 not copied from the user's books, so no key reference or remote
-acknowledgement crosses books.
+acknowledgement crosses books. The assistant starts the demo without a chosen
+model, so its setup shows. A model chosen in the demo is never remembered,
+and leaving the demo brings back the real book's choice with the row it was
+made on, which the real book's rows then judge as at a launch.
 
 ## External agents (MCP)
 
-Turn on **External agents** in the demo's Settings → Assistant. The setup
-shown there for the host picked under **Set up in** (a command or JSON config)
-includes the demo's preference files, so the agent reads the demo's grant:
+In the desktop app, turn on **External agents** in the demo's Settings →
+Assistant and click **Allow on this book**. Your permanent
+`kassiber mcp serve --desktop` host configuration stays unchanged: the desktop
+passes the demo copy's own preference files (`KASSIBER_AGENT_ACCESS_FILE`,
+`KASSIBER_OFFLINE_PREFERENCE_FILE`, `KASSIBER_WALLET_BACKEND_LOOKUP_FILE`) into
+the demo's broker agent session, so agents use only the demo's grant and access
+ends automatically when you leave, reset, or close Kassiber.
+
+For CLI-only demo copies created with `kassiber projects demo`, the command
+prints `mcp_server` with explicit pinned `--data-root` and `env` overrides:
 
 ```json
 {
@@ -136,9 +146,8 @@ includes the demo's preference files, so the agent reads the demo's grant:
 }
 ```
 
-`projects demo` prints the same values as `mcp_server`. Without the `env`
-entries the server reads the user's own agent setting. A reset creates a new
-copy at a new path, so register the server again afterwards.
+Without those `env` entries a pinned CLI server reads the user's own agent
+setting, and a manual CLI reset writes a new copy at a new path.
 
 ## The payload
 

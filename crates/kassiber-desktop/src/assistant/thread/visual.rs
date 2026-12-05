@@ -19,7 +19,7 @@ use crate::assistant::model::{ToolCall, ToolStatus};
 use crate::i18n::{Lang, lang, t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::ui::ic;
+use crate::ui::{ic, oneline};
 
 pub const TOOL: &str = "ui.visuals.render";
 const SOURCES: [&str; 8] = [
@@ -192,24 +192,32 @@ pub struct Palette {
     pub positive: Color,
     pub negative: Color,
     pub muted: Color,
+    /// Market value and cost basis, as the Overview chart draws them.
+    pub value: Color,
+    pub basis: Color,
+    /// A miner fee, as Transactions draws it.
+    pub fee: Color,
 }
 
+/// The app's own chart colours (`Tk`), so a figure in the assistant reads like the same figure
+/// on its page: bitcoin orange, value and cost basis as on Overview, in and out as on
+/// Transactions. The fourth series (a fourth wallet or asset) is the one colour the app has no
+/// token for.
 pub fn palette(tk: &Tk) -> Palette {
     let h = |s: &str| rune::color::hex(s).unwrap_or(Color::WHITE);
-    if tk.dark {
-        Palette {
-            series: [h("#d27a0b"), h("#1d9fd8"), h("#34ac7e"), h("#8f84e8")],
-            positive: h("#1d9fd8"),
-            negative: h("#e66767"),
-            muted: h("#5c5c5c"),
-        }
-    } else {
-        Palette {
-            series: [h("#e8820c"), h("#0284c7"), h("#1f9d6a"), h("#6250d6")],
-            positive: h("#0284c7"),
-            negative: h("#e0453f"),
-            muted: h("#a3a3a3"),
-        }
+    Palette {
+        series: [
+            tk.chart_btc,
+            tk.chart_value,
+            tk.chart_basis,
+            if tk.dark { h("#8f84e8") } else { h("#6250d6") },
+        ],
+        positive: tk.flow_in,
+        negative: tk.flow_out,
+        muted: if tk.dark { h("#5c5c5c") } else { h("#a3a3a3") },
+        value: tk.chart_value,
+        basis: tk.chart_basis,
+        fee: tk.flow_fee,
     }
 }
 
@@ -232,15 +240,6 @@ fn source_route(s: &str) -> &'static str {
         "overview" => "/overview",
         "cash_flow" | "transactions" | "transaction_flow" => "/transactions",
         _ => "/reports",
-    }
-}
-
-fn accent(s: &str, p: &Palette) -> Color {
-    match s {
-        "cash_flow" | "tax_summary" => p.positive,
-        "readiness" => p.series[2],
-        "transactions" | "transaction_flow" => p.series[3],
-        _ => p.series[0],
     }
 }
 
@@ -478,16 +477,11 @@ fn stat_tile_delta(
             .child(delta_pill(app, tk, l, v)),
         None => row().mt(2.0).child(fig),
     };
+    // A figure on the card itself, not a box inside the card.
     let mut c = col()
         .grow(1.0)
         .w(0.0)
         .min_w(0.0)
-        .radius(tk.r(0.375))
-        .border(1.0, tk.border.alpha(tk.border.a * 0.6))
-        .border_layout()
-        .fill(tk.background.alpha(0.4))
-        .px(tk.r(0.75))
-        .py(tk.r(0.5))
         .child(
             text(label)
                 .font(tk.t2xs(400.0))
@@ -1064,10 +1058,37 @@ fn ask(app: &mut App, prompt: &str) {
 
 // ---- The card ---------------------------------------------------------------------------------
 
+/// The Overview widget's tile (`overview::grid::frame::shell`): no border, the card tone, its
+/// two soft shadows and large continuous corner, the card padding.
+fn tile(tk: &Tk) -> El {
+    let (a, b) = if tk.dark { (0.30, 0.22) } else { (0.06, 0.07) };
+    let radius = crate::overview::grid::frame::radius(tk);
+    col()
+        .w_full()
+        .min_w(0.0)
+        .my(tk.r(0.75))
+        .padding(tk.card_pad())
+        .radius(radius)
+        .continuous_corners()
+        .fill(tk.card)
+        .box_shadow(rune::Shadow {
+            y: 1.0,
+            blur: 2.0,
+            color: Color::BLACK.alpha(a),
+            ..rune::Shadow::default()
+        })
+        .box_shadow(rune::Shadow {
+            y: 8.0,
+            blur: 24.0,
+            spread: -4.0,
+            color: Color::BLACK.alpha(b),
+            ..rune::Shadow::default()
+        })
+        .clip_rounded(radius)
+}
+
 /// `ChatVisual`: the figure card.
-pub fn card(app: &App, tk: &Tk, v: &Visual, wide: bool) -> El {
-    let p = palette(tk);
-    let glow = accent(v.source, &p);
+pub fn card(app: &App, tk: &Tk, v: &Visual, wide: bool, layer: &mut Vec<El>) -> El {
     let key = format!("asst-visual-{}", v.call_id);
     let title = v.visual["title"]
         .as_str()
@@ -1123,38 +1144,113 @@ pub fn card(app: &App, tk: &Tk, v: &Visual, wide: bool) -> El {
         None
     };
     let expand_key = key.clone();
-    let actions = row()
-        .gap(2.0)
-        .center_y()
-        .child(
-            action(
+    let menu_key = format!("{key}-more");
+    let menu_open = app.assistant.thread.visual_menu.as_deref() == Some(v.call_id.as_str());
+    let id_m = v.call_id.clone();
+    let more = crate::ui::popup::trigger(
+        action(
+            menu_key.clone(),
+            &I::ELLIPSIS,
+            t("assistant:visual.actions.more"),
+            menu_open,
+        ),
+        crate::ui::popup::Kind::Menu,
+        menu_open,
+        move |s: &mut App| {
+            s.assistant.thread.visual_menu =
+                if s.assistant.thread.visual_menu.as_deref() == Some(id_m.as_str()) {
+                    None
+                } else {
+                    Some(id_m.clone())
+                };
+        },
+    );
+    if menu_open {
+        // The rarer actions: the figure as a table, its CSV, and the page it came from.
+        let close = |s: &mut App| s.assistant.thread.visual_menu = None;
+        let mut pm =
+            crate::ui::popup::Popup::menu(menu_key.clone(), close).list_key(format!("{key}-menu"));
+        let table_label = t(if show_table {
+            "assistant:visual.actions.hideTable"
+        } else {
+            "assistant:visual.actions.showTable"
+        });
+        pm.item(
+            crate::shell::menu_row(
+                tk,
                 format!("{key}-a-table"),
-                &I::TABLE_2,
-                t(if show_table {
-                    "assistant:visual.actions.hideTable"
-                } else {
-                    "assistant:visual.actions.showTable"
-                }),
-                show_table,
+                Some(&I::TABLE_2),
+                &table_label,
+                None,
             )
-            .on_press(move |a: &mut App| toggle(a, &tk_, false)),
-        )
-        .child(
-            action(
+            .on_press(move |a: &mut App| {
+                a.assistant.thread.visual_menu = None;
+                toggle(a, &tk_, false);
+            }),
+            format!("{key}-a-table"),
+            table_label,
+            true,
+            false,
+        );
+        let csv_label = t(if copied {
+            "assistant:visual.actions.copied"
+        } else {
+            "assistant:visual.actions.copyCsv"
+        });
+        pm.item(
+            crate::shell::menu_row(
+                tk,
                 format!("{key}-a-csv"),
-                if copied { &I::CHECK } else { &I::COPY },
-                t(if copied {
-                    "assistant:visual.actions.copied"
-                } else {
-                    "assistant:visual.actions.copyCsv"
-                }),
-                false,
+                Some(if copied { &I::CHECK } else { &I::COPY }),
+                &csv_label,
+                None,
             )
             .on_press_tx(move |a: &mut App, tx: &mut Tx| {
+                a.assistant.thread.visual_menu = None;
                 crate::osleaks::clipboard::copy(a, tx, csv.clone());
                 super::mark_copied(a, tx, &ck);
             }),
-        )
+            format!("{key}-a-csv"),
+            csv_label,
+            true,
+            false,
+        );
+        let open_label = t("assistant:visual.actions.openInApp");
+        pm.item(
+            crate::shell::menu_row(
+                tk,
+                format!("{key}-a-open"),
+                Some(&I::ARROW_UP_RIGHT),
+                &open_label,
+                None,
+            )
+            .on_press(move |a: &mut App| {
+                a.assistant.thread.visual_menu = None;
+                match &local_tx {
+                    Some(id) => super::open_transaction(a, id),
+                    None => a.navigate(route),
+                }
+            }),
+            format!("{key}-a-open"),
+            open_label,
+            true,
+            false,
+        );
+        pm.mount(
+            tk,
+            layer,
+            col()
+                .min_w(tk.r(14.0))
+                .padding(tk.r(0.25))
+                .label(t("assistant:visual.actions.more")),
+            |l| crate::shell::glass(tk, l),
+            rune_kit::Placement::BottomEnd,
+            4.0,
+        );
+    }
+    let actions = row()
+        .gap(2.0)
+        .center_y()
         .child(
             action(
                 format!("{key}-a-expand"),
@@ -1166,87 +1262,51 @@ pub fn card(app: &App, tk: &Tk, v: &Visual, wide: bool) -> El {
                 a.assistant.thread.expanded_visual = Some(expand_key.clone())
             }),
         )
+        .child(more);
+    // The Overview widget's caption: the source's glyph and the figure's name, small and muted,
+    // then its scope.
+    let mut caption = row()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(tk.r(0.375))
+        .center_y()
+        .child(ic(source_icon(v.source), tk.r(0.875), tk.muted_fg).a11y_hidden())
         .child(
-            action(
-                format!("{key}-a-open"),
-                &I::ARROW_UP_RIGHT,
-                t("assistant:visual.actions.openInApp"),
-                false,
-            )
-            .on_press(move |a: &mut App| match &local_tx {
-                Some(id) => super::open_transaction(a, id),
-                None => a.navigate(route),
-            }),
+            text(title.clone())
+                .font(tk.txs(600.0))
+                .color(tk.muted_fg)
+                .truncate()
+                .min_w(0.0)
+                .role("heading"),
         );
+    if !scope.is_empty() {
+        caption = caption.child(
+            text(format!("· {scope}"))
+                .font(tk.txs(400.0))
+                .color(tk.muted_fg.alpha(0.8))
+                .truncate()
+                .min_w(0.0),
+        );
+    }
     let head = row()
         .w_full()
         .gap(tk.r(0.75))
-        .mb(tk.r(0.75))
-        .child(
-            row()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(tk.r(0.625))
-                .child(
-                    row()
-                        .size(tk.r(1.75), tk.r(1.75))
-                        .mt(2.0)
-                        .center()
-                        .radius(tk.r(0.375))
-                        .fill(glow.alpha(0.16))
-                        .child(ic(source_icon(v.source), tk.r(1.0), glow))
-                        .a11y_hidden(),
-                )
-                .child({
-                    let mut c = col().min_w(0.0).child(
-                        text(title.clone())
-                            .font(tk.tsm(600.0))
-                            .color(tk.fg)
-                            .truncate(),
-                    );
-                    if !scope.is_empty() {
-                        c = c.child(
-                            text(scope.clone())
-                                .font(tk.t2xs(400.0))
-                                .color(tk.muted_fg)
-                                .truncate(),
-                        );
-                    }
-                    c
-                }),
-        )
+        .mb(tk.r(0.625))
+        .center_y()
+        .child(caption)
         .child(actions);
     let body = if show_table {
         table_view(app, tk, v)
     } else {
         body(app, tk, v, &key, wide, false)
     };
-    let mut c = col()
+    let mut c = tile(tk)
         .key(key.clone())
-        .w_full()
-        .min_w(0.0)
-        .my(tk.r(0.75))
-        .padding(tk.r(1.0))
-        .radius(tk.r(0.5))
-        .fill(tk.card)
-        .border(1.0, tk.border.alpha(tk.border.a * 0.7))
-        .border_layout()
-        .clip_rounded(tk.r(0.5))
         .role("figure")
         .label(title.clone())
         // `kb-visual-rise`: a new figure fades in from 6 px below (Rune lands it at once on the
         // first frame and shortens it to a fade under Reduce Motion).
         .transition(rune::Transition::offset(0.0, 6.0).combined(rune::Transition::opacity()))
-        // The soft glow of the source's colour in the top-left corner.
-        .child(
-            el().absolute(-64.0, -96.0)
-                .size(256.0, 256.0)
-                .radius(128.0)
-                .fill(glow.alpha(if tk.dark { 0.16 } else { 0.10 }))
-                .blur(48.0)
-                .a11y_hidden()
-                .inert(),
-        )
         .child(head)
         .child(body);
     let caveats = v.data["caveats"].as_array().cloned().unwrap_or_default();
@@ -1294,8 +1354,12 @@ pub fn card(app: &App, tk: &Tk, v: &Visual, wide: bool) -> El {
         }
         c = c.child(ul);
     }
-    // Two follow-up questions per visual (`FOLLOW_UPS`), asked through the session (`onAsk`).
-    let follow: &[&str] = match v.source {
+    c
+}
+
+/// Two follow-up questions per visual source (`FOLLOW_UPS`).
+fn follow_ups(source: &str) -> &'static [&'static str] {
+    match source {
         "overview" => &["balanceOverTime", "whatNeedsAttention"],
         "balance_history" => &["holdings", "cashFlow"],
         "portfolio" => &["balanceOverTime", "largestTransactions"],
@@ -1304,52 +1368,69 @@ pub fn card(app: &App, tk: &Tk, v: &Visual, wide: bool) -> El {
         "transactions" => &["cashFlow", "overview"],
         "transaction_flow" => &["recentTransactions", "overview"],
         _ => &[],
-    };
-    let mut foot = row()
-        .w_full()
-        .flex_wrap()
-        .gap(tk.r(0.375))
-        .center_y()
-        .mt(tk.r(0.75));
-    for f in follow {
+    }
+}
+
+/// Under a reply with figures, once: the last figure's follow-up questions (asked through the
+/// session, `onAsk`) as quiet rows that fade in one after another, and a small mark that
+/// Kassiber drew the figures from the local books.
+pub fn reply_footer(tk: &Tk, key: &str, visuals: &[Visual]) -> El {
+    let mut foot = col().w_full().gap(2.0).mt(tk.r(0.375));
+    let last = visuals.last().map_or("", |v| v.source);
+    for (i, f) in follow_ups(last).iter().enumerate() {
         let q = t(&format!("assistant:visual.followUp.{f}"));
         let prompt = q.clone();
         foot = foot.child(
             row()
                 .key(format!("{key}-follow-{f}"))
-                .gap(tk.r(0.25))
+                .w_full()
+                .h(tk.r(1.875))
+                .px(tk.r(0.5))
+                .gap(tk.r(0.5))
                 .center_y()
-                .radius(999.0)
-                .border(1.0, tk.border.alpha(tk.border.a * 0.6))
-                .border_layout()
-                .fill(tk.background.alpha(0.5))
-                .px(tk.r(0.625))
-                .py(tk.r(0.25))
+                .radius(tk.r(0.5))
+                .hover(tk.fg.alpha(0.05))
                 .role("button")
                 .label(q.clone())
                 .focusable(true)
                 .on_press(move |a: &mut App| ask(a, &prompt))
-                .child(ic(&I::MESSAGE_SQUARE_PLUS, tk.r(0.75), tk.muted_fg).a11y_hidden())
-                .child(text(q).font(tk.t2xs(400.0)).color(tk.muted_fg)),
+                .transition(
+                    rune::Transition::offset(0.0, 4.0).combined(rune::Transition::opacity()),
+                )
+                .enter_delay(0.15 + 0.08 * i as f32)
+                .child(ic(&I::CORNER_DOWN_RIGHT, tk.r(0.875), tk.muted_fg).a11y_hidden())
+                .child(
+                    text(q)
+                        .font(tk.tsm(400.0))
+                        .color(tk.muted_fg)
+                        .min_w(0.0)
+                        .truncate(),
+                ),
         );
     }
-    // `ml-auto`: beside the chips when it fits, else on its own line, right-aligned.
-    // Unwrapped, so its whole width decides the line: beside the chips when it fits, else on
-    // its own line, right-aligned (`ml-auto`).
-    foot = foot.child(
-        row().grow(1.0).justify_end().child(
-            text(t("assistant:visual.provenance"))
-                .font(tk.t2xs(400.0))
-                .color(tk.muted_fg.alpha(0.8)),
-        ),
-    );
-    c.child(foot)
+    let note = t("assistant:visual.provenance");
+    foot.child(
+        row()
+            .key(format!("{key}-provenance"))
+            .gap(tk.r(0.375))
+            .center_y()
+            .mt(tk.r(0.5))
+            .px(tk.r(0.5))
+            .role("note")
+            .label(note.clone())
+            .help(note)
+            .child(ic(&I::SHIELD_CHECK, tk.r(0.75), tk.muted_fg.alpha(0.7)).a11y_hidden())
+            .child(
+                text(t("assistant:visual.provenanceShort"))
+                    .font(tk.t2xs(400.0))
+                    .color(tk.muted_fg.alpha(0.7)),
+            ),
+    )
 }
 
 /// The "Open larger" dialog for the visual whose key is `asst-visual-<call id>`.
 pub fn expanded_dialog(app: &App, tk: &Tk, v: &Visual, layer: &mut Vec<El>) {
     let key = format!("asst-visual-{}", v.call_id);
-    let p = palette(tk);
     let title = v.visual["title"]
         .as_str()
         .filter(|s| !s.trim().is_empty())
@@ -1374,8 +1455,13 @@ pub fn expanded_dialog(app: &App, tk: &Tk, v: &Visual, layer: &mut Vec<El>) {
                 .w_full()
                 .gap(tk.r(0.5))
                 .center_y()
-                .child(ic(source_icon(v.source), tk.r(1.0), accent(v.source, &p)).a11y_hidden())
-                .child(text(title).font(tk.tbase(600.0)).color(tk.fg).grow(1.0))
+                .child(ic(source_icon(v.source), tk.r(1.0), tk.muted_fg).a11y_hidden())
+                .child(
+                    oneline::revealed(title, oneline::Cut::End)
+                        .font(tk.tbase(600.0))
+                        .color(tk.fg)
+                        .grow(1.0),
+                )
                 .child(
                     crate::txdetail::widgets::icon_button(
                         tk,
@@ -1389,7 +1475,12 @@ pub fn expanded_dialog(app: &App, tk: &Tk, v: &Visual, layer: &mut Vec<El>) {
                     .on_press(close),
                 ),
         )
-        .child(text(subtitle(v)).font(tk.txs(400.0)).color(tk.muted_fg))
+        .child(
+            text(subtitle(v))
+                .font(tk.txs(400.0))
+                .color(tk.muted_fg)
+                .wrap(),
+        )
         .child(
             col()
                 .w_full()
@@ -1461,8 +1552,9 @@ fn subtitle(v: &Visual) -> String {
     parts.join(" · ")
 }
 
-/// `ChatVisualSkeleton`.
-pub fn skeleton(tk: &Tk, call_id: &str, source: Option<&str>) -> El {
+/// `ChatVisualSkeleton`: the tile a figure will fill, its caption saying what is being drawn and
+/// dots rising into bars where the figure will be.
+pub fn skeleton(app: &App, tk: &Tk, call_id: &str, source: Option<&str>) -> El {
     let known = source.filter(|s| SOURCES.contains(s));
     let label = tr(
         "assistant:visual.drawing",
@@ -1474,50 +1566,37 @@ pub fn skeleton(tk: &Tk, call_id: &str, source: Option<&str>) -> El {
             )),
         )],
     );
-    col()
+    tile(tk)
         .key(format!("asst-visual-pending-{call_id}"))
-        .w_full()
-        .my(tk.r(0.75))
-        .padding(tk.r(1.0))
-        .radius(tk.r(0.5))
-        .fill(tk.card)
-        .border(1.0, tk.border.alpha(tk.border.a * 0.7))
-        .border_layout()
         .role("status")
         .label(label.clone())
         .child(
             row()
-                .gap(tk.r(0.625))
+                .gap(tk.r(0.375))
                 .center_y()
-                .mb(tk.r(0.75))
+                .mb(tk.r(0.625))
                 .child(
-                    row()
-                        .size(tk.r(1.75), tk.r(1.75))
-                        .center()
-                        .radius(tk.r(0.375))
-                        .fill(tk.muted)
-                        .child(ic(
-                            known.map_or(&I::CHART_LINE, source_icon),
-                            tk.r(1.0),
-                            tk.muted_fg,
-                        ))
-                        .a11y_hidden(),
+                    ic(
+                        known.map_or(&I::CHART_LINE, source_icon),
+                        tk.r(0.875),
+                        tk.muted_fg,
+                    )
+                    .a11y_hidden(),
                 )
-                .child(text(label).font(tk.txs(400.0)).color(tk.muted_fg)),
+                .child(
+                    text(label)
+                        .font(tk.txs(600.0))
+                        .color(tk.muted_fg)
+                        .truncate(),
+                ),
         )
-        .child(
-            el().w_frac(0.33)
-                .h(tk.r(1.5))
-                .radius(tk.r(0.375))
-                .fill(tk.muted.alpha(0.5)),
-        )
-        .child(
-            el().w_full()
-                .h(tk.r(8.0))
-                .mt(tk.r(0.5))
-                .radius(tk.r(0.375))
-                .fill(tk.muted.alpha(0.4)),
-        )
+        .child(crate::assistant::motion::figure(
+            app,
+            tk,
+            call_id,
+            known,
+            tk.r(10.0),
+        ))
 }
 
 // ---- Bodies ----------------------------------------------------------------------------------
@@ -1536,10 +1615,10 @@ fn body(app: &App, tk: &Tk, v: &Visual, key: &str, wide: bool, expanded: bool) -
 }
 
 fn tiles(row_or_grid: Vec<El>, tk: &Tk, per_row: usize) -> El {
-    let mut c = col().w_full().gap(tk.r(0.5));
+    let mut c = col().w_full().gap(tk.r(0.75));
     let mut it = row_or_grid.into_iter().peekable();
     while it.peek().is_some() {
-        let mut r = row().w_full().gap(tk.r(0.5));
+        let mut r = row().w_full().gap(tk.r(1.5));
         for _ in 0..per_row {
             match it.next() {
                 Some(e) => r = r.child(e),
@@ -1715,14 +1794,14 @@ fn overview(app: &App, tk: &Tk, v: &Visual, key: &str, wide: bool, expanded: boo
         let lines = [
             Series {
                 values,
-                color: p.series[0],
+                color: p.value,
                 area: true,
                 step: false,
                 width: 2.0,
             },
             Series {
                 values: basis,
-                color: p.muted,
+                color: p.basis,
                 area: false,
                 step: true,
                 width: 1.5,
@@ -1747,12 +1826,12 @@ fn overview(app: &App, tk: &Tk, v: &Visual, key: &str, wide: bool, expanded: boo
                 date(x["date"].as_str().unwrap_or(""), "short"),
                 vec![
                     tip_row(
-                        Some(p.series[0]),
+                        Some(p.value),
                         t("assistant:visual.measure.market_value"),
                         or_unknown(num(&x["market_value"]).map(fiat)),
                     ),
                     tip_row(
-                        Some(p.muted),
+                        Some(p.basis),
                         t("assistant:visual.measure.cost_basis"),
                         or_unknown(num(&x["cost_basis"]).map(fiat)),
                     ),
@@ -1777,8 +1856,8 @@ fn overview(app: &App, tk: &Tk, v: &Visual, key: &str, wide: bool, expanded: boo
                         .child(legend(
                             tk,
                             &[
-                                (t("assistant:visual.measure.market_value"), p.series[0]),
-                                (t("assistant:visual.measure.cost_basis"), p.muted),
+                                (t("assistant:visual.measure.market_value"), p.value),
+                                (t("assistant:visual.measure.cost_basis"), p.basis),
                             ],
                         ))
                         .child(segmented(
@@ -2029,12 +2108,12 @@ fn balance(app: &App, tk: &Tk, v: &Visual, key: &str, expanded: bool) -> El {
         let a = &assets[0];
         lines.push(Series {
             values: visible.iter().map(|pd| at(pd, a, "cost_basis")).collect(),
-            color: p.muted,
+            color: p.basis,
             area: false,
             step: true,
             width: 1.5,
         });
-        legend_items.push((t("assistant:visual.measure.cost_basis"), p.muted));
+        legend_items.push((t("assistant:visual.measure.cost_basis"), p.basis));
     }
     // The headline: one asset's own figure; fiat measures add up across assets.
     let total = |pd: Option<&String>| -> Option<f64> {
@@ -2510,9 +2589,11 @@ fn tax_years(app: &App, tk: &Tk, v: &Visual, key: &str, expanded: bool) -> El {
     let span = (max - min).max(1e-9);
     let height = if expanded { tk.r(16.0) } else { tk.r(10.0) };
     let zero = (max / span) as f32 * height;
+    // Room for each bar's value: above a gain, below a loss.
+    let lbl_h = tk.r(1.0);
     let mut bars = row()
         .w_full()
-        .h(height + tk.r(1.25))
+        .h(height + 2.0 * lbl_h + tk.r(1.25))
         .gap(tk.r(0.5))
         .border_sides([0.0, 0.0, 0.0, 0.0], Color::TRANSPARENT);
     let chart_key = format!("{key}-bars{}", if expanded { "-x" } else { "" });
@@ -2533,7 +2614,21 @@ fn tax_years(app: &App, tk: &Tk, v: &Visual, key: &str, expanded: bool) -> El {
         let val = vals[i];
         let hpx = ((val.abs() / span) as f32 * height).max(if val != 0.0 { 1.0 } else { 0.0 });
         let top = if val >= 0.0 { zero - hpx } else { zero };
-        let on = selected.is_empty() || selected == yr;
+        let picked = selected == yr;
+        let on = selected.is_empty() || picked;
+        let value_label = text(if measure == "gain_loss" {
+            signed(crate::format::fiat_compact(val.abs(), &cur), val)
+        } else {
+            crate::format::fiat_compact(val, &cur)
+        })
+        .font(tk.px(10.0, if picked { 600.0 } else { 400.0 }))
+        .color(if on { tk.fg } else { tk.muted_fg })
+        .h(lbl_h);
+        let value_label = if app.prefs.hide_sensitive() {
+            el().h(lbl_h)
+        } else {
+            value_label
+        };
         let yk = ykey.clone();
         let yv = yr.clone();
         let (hk, hk2) = (chart_key.clone(), chart_key.clone());
@@ -2593,19 +2688,23 @@ fn tax_years(app: &App, tk: &Tk, v: &Visual, key: &str, expanded: bool) -> El {
                 .on_press(move |a: &mut App| {
                     a.assistant.thread.choices.insert(yk.clone(), yv.clone());
                 })
-                .child(
-                    col().w_full().h(height).items_center().child(
-                        el().w(24.0_f32.min(tk.r(1.5)))
-                            .h(hpx)
-                            .mt(top)
-                            .radius(4.0)
-                            .fill(color_for(val).alpha(if on { 1.0 } else { 0.35 })),
-                    ),
-                )
+                .child({
+                    let bar = el()
+                        .w(24.0_f32.min(tk.r(1.5)))
+                        .h(hpx)
+                        .radius(4.0)
+                        .fill(color_for(val).alpha(if on { 1.0 } else { 0.25 }));
+                    let c = col().w_full().h(height + 2.0 * lbl_h).items_center();
+                    if val >= 0.0 {
+                        c.child(el().h(top)).child(value_label).child(bar)
+                    } else {
+                        c.child(el().h(zero + lbl_h)).child(bar).child(value_label)
+                    }
+                })
                 .child(
                     text(yr)
-                        .font(tk.px(10.0, 400.0))
-                        .color(tk.muted_fg)
+                        .font(tk.px(10.0, if picked { 600.0 } else { 400.0 }))
+                        .color(if picked { tk.fg } else { tk.muted_fg })
                         .mt(tk.r(0.25)),
                 ),
         );
@@ -2621,8 +2720,19 @@ fn tax_years(app: &App, tk: &Tk, v: &Visual, key: &str, expanded: bool) -> El {
             s.assistant.thread.chart_w.insert(ck.clone(), r[2]);
         }
     });
-    // One structure either way, so the bars don't remount when the tooltip comes and goes.
-    let bars = col().w_full().child(bars).children(tooltip);
+    // One structure either way, so the bars don't remount when the tooltip comes and goes. The
+    // zero line runs under every bar.
+    let bars = col()
+        .w_full()
+        .child(
+            el().absolute(0.0, zero + lbl_h)
+                .size(chart_w, 1.0)
+                .fill(tk.border)
+                .a11y_hidden()
+                .inert(),
+        )
+        .child(bars)
+        .children(tooltip);
     let mut c = col()
         .w_full()
         .gap(tk.r(0.75))
@@ -2734,7 +2844,7 @@ fn tax_years(app: &App, tk: &Tk, v: &Visual, key: &str, expanded: bool) -> El {
                         row()
                             .w(tk.r(10.0))
                             .min_w(0.0)
-                            .child(text(asset).font(tk.txs(500.0)).color(tk.fg))
+                            .child(text(asset).font(tk.txs(500.0)).color(tk.fg).truncate())
                             .child(
                                 text(if tlabel.is_empty() {
                                     String::new()
@@ -2831,7 +2941,10 @@ fn cash_flow(app: &App, tk: &Tk, v: &Visual, expanded: bool) -> El {
             .fold(1e-12, f64::max);
         let h = tk.r(7.0);
         let bucket = v.visual["bucket"].as_str().unwrap_or("month");
-        let mut chart = row().w_full().h(h * 2.0 + tk.r(1.25)).gap(tk.r(0.25));
+        // Room for each bar's value: above what came in, below what went out.
+        let lbl_h = tk.r(0.875);
+        let lbl_style = tk.px(9.0, 400.0);
+        let mut chart = row().w_full();
         let chart_key = format!(
             "asst-visual-{}-flow{}",
             v.call_id,
@@ -2847,6 +2960,37 @@ fn cash_flow(app: &App, tk: &Tk, v: &Visual, expanded: bool) -> El {
             .unwrap_or(560.0);
         let mut tooltip = None;
         let n = rows.len();
+        let slot = chart_w / n.max(1) as f32;
+        let bar_w = (slot * 0.6).clamp(2.0, 24.0);
+        // Bar values show only while every one fits its column; the tooltip carries them when
+        // the columns are narrower, rather than a row of cut-off "₿ 0…".
+        let values_fit = !app.prefs.hide_sensitive()
+            && rows.iter().all(|r| {
+                ["in_btc", "out_btc"].iter().all(|k| {
+                    let x = num(&r[*k]).unwrap_or(0.0);
+                    x <= 0.0
+                        || rune::text::measure(&btc_compact(x), &[], lbl_style, None).0
+                            <= slot - 2.0
+                })
+            });
+        // The period axis: from the last period back, each label that fits whole (recharts'
+        // `preserveEnd`), so a long history reads "Q4 2017 … Q4 2026" instead of "Q3…". The
+        // measured width only picks the labels; each sits in its own column (the last one
+        // flush with the end when it is wider), so a stale width never misplaces one.
+        let labels: Vec<String> = rows
+            .iter()
+            .map(|r| date(r["period"].as_str().unwrap_or(""), bucket))
+            .collect();
+        let widths: Vec<f32> = labels
+            .iter()
+            .map(|l| rune::text::measure(l, &[], lbl_style, None).0)
+            .collect();
+        let coords: Vec<f32> = (0..n).map(|i| slot * (i as f32 + 0.5)).collect();
+        let shown: Vec<usize> = end_ticks(&widths, &coords, 0.0, chart_w, tk.r(0.5))
+            .into_iter()
+            .map(|(i, _)| i)
+            .collect();
+        let axis_h = rune::text::measure("0", &[], lbl_style, None).1 + tk.r(0.25);
         for (idx, r) in rows.iter().enumerate() {
             let (hk, hk2) = (chart_key.clone(), chart_key.clone());
             if hover == Some(idx) {
@@ -2899,50 +3043,70 @@ fn cash_flow(app: &App, tk: &Tk, v: &Visual, expanded: bool) -> El {
                     date(r["period"].as_str().unwrap_or(""), bucket),
                     &tip_rows,
                 );
-                let gap = tk.r(0.25);
-                let at = (chart_w - gap * (n as f32 - 1.0)) / n.max(1) as f32 * (idx as f32 + 0.5)
-                    + gap * idx as f32;
+                let at = chart_w / n.max(1) as f32 * (idx as f32 + 0.5);
                 tooltip = Some(place_tooltip(frame, w, at, chart_w, 0.0));
             }
-            let i = (num(&r["in_btc"]).unwrap_or(0.0) / max) as f32 * h;
-            let o = (num(&r["out_btc"]).unwrap_or(0.0) / max) as f32 * h;
-            chart = chart.child(
-                col()
-                    .grow(1.0)
-                    .w(0.0)
-                    .min_w(0.0)
-                    .items_center()
-                    .fill(if hover == Some(idx) {
-                        tk.muted.alpha(tk.muted.a * 0.4)
-                    } else {
-                        Color::TRANSPARENT
-                    })
-                    .on_hover_change(move |s: &mut App, on, tx: &mut Tx| {
-                        set_hover(s, if on { &hk } else { &hk2 }, on.then_some(idx), tx)
-                    })
-                    .child(
-                        col()
-                            .w_full()
-                            .h(h)
-                            .justify_end()
-                            .items_center()
-                            .child(el().w(24.0).h(i).radius(2.0).fill(p.positive)),
-                    )
-                    .child(el().w_full().h(1.0).fill(tk.border))
-                    .child(
-                        col()
-                            .w_full()
-                            .h(h)
-                            .items_center()
-                            .child(el().w(24.0).h(o).radius(2.0).fill(p.negative)),
-                    )
-                    .child(
-                        text(date(r["period"].as_str().unwrap_or(""), bucket))
-                            .font(tk.px(9.0, 400.0))
-                            .color(tk.muted_fg)
-                            .truncate(),
-                    ),
+            let (inv, outv) = (
+                num(&r["in_btc"]).unwrap_or(0.0),
+                num(&r["out_btc"]).unwrap_or(0.0),
             );
+            let i = (inv / max) as f32 * h;
+            let o = (outv / max) as f32 * h;
+            let value = |x: f64| {
+                if x > 0.0 && values_fit {
+                    text(btc_compact(x))
+                        .font(lbl_style)
+                        .color(tk.muted_fg)
+                        .h(lbl_h)
+                } else {
+                    el().h(lbl_h)
+                }
+            };
+            chart =
+                chart.child(
+                    col()
+                        .grow(1.0)
+                        .w(0.0)
+                        .min_w(0.0)
+                        .items_center()
+                        .fill(if hover == Some(idx) {
+                            tk.muted.alpha(tk.muted.a * 0.4)
+                        } else {
+                            Color::TRANSPARENT
+                        })
+                        .on_hover_change(move |s: &mut App, on, tx: &mut Tx| {
+                            set_hover(s, if on { &hk } else { &hk2 }, on.then_some(idx), tx)
+                        })
+                        .child(
+                            col()
+                                .w_full()
+                                .h(h + lbl_h)
+                                .justify_end()
+                                .items_center()
+                                .child(value(inv))
+                                .child(el().w(bar_w).h(i).radius(2.0).fill(p.positive)),
+                        )
+                        .child(el().w_full().h(1.0).fill(tk.border))
+                        .child(
+                            col()
+                                .w_full()
+                                .h(h + lbl_h)
+                                .items_center()
+                                .child(el().w(bar_w).h(o).radius(2.0).fill(p.negative))
+                                .child(value(outv)),
+                        )
+                        .child({
+                            let axis = row().w_full().h(axis_h).pt(tk.r(0.25));
+                            let axis = if idx + 1 == n && widths[idx] > slot {
+                                axis.justify_end()
+                            } else {
+                                axis.justify_center()
+                            };
+                            axis.children(shown.contains(&idx).then(|| {
+                                text(labels[idx].clone()).font(lbl_style).color(tk.muted_fg)
+                            }))
+                        }),
+                );
         }
         let ck = chart_key.clone();
         let chart = chart.on_layout(move |s: &mut App, r: [f32; 4]| {
@@ -3026,10 +3190,6 @@ fn transactions(app: &App, tk: &Tk, v: &Visual) -> El {
         );
     }
     let rows = v.rows();
-    let max = rows
-        .iter()
-        .map(|r| num(&r["amount_sat"]).unwrap_or(0.0).abs())
-        .fold(1.0, f64::max);
     let mut list = col()
         .w_full()
         .radius(tk.r(0.375))
@@ -3160,14 +3320,6 @@ fn transactions(app: &App, tk: &Tk, v: &Visual) -> El {
                             ),
                         )
                         .child(amt),
-                )
-                .child(
-                    row().w_full().px(tk.r(0.75)).h(2.0).child(
-                        el().h_full()
-                            .w_frac(((amount_sat.abs() / max) as f32).clamp(0.0, 1.0))
-                            .radius(1.0)
-                            .fill(color.alpha(0.5)),
-                    ),
                 ),
         );
     }
@@ -3217,7 +3369,7 @@ fn flow(app: &App, tk: &Tk, v: &Visual) -> El {
                 || n["label_kind"].as_str() == Some("wallet");
             let fee = n["side"].as_str() == Some("fee");
             let color = if fee {
-                p.negative
+                p.fee
             } else if yours {
                 p.series[0]
             } else {
@@ -3285,7 +3437,7 @@ fn flow(app: &App, tk: &Tk, v: &Visual) -> El {
             &[
                 (t("assistant:visual.flow.yours"), p.series[0]),
                 (t("assistant:visual.flow.others"), p.muted),
-                (t("assistant:visual.flow.fee"), p.negative),
+                (t("assistant:visual.flow.fee"), p.fee),
             ],
         ))
         .child(
@@ -3491,7 +3643,7 @@ fn readiness(app: &App, tk: &Tk, v: &Visual) -> El {
         let mut info = col()
             .grow(1.0)
             .min_w(0.0)
-            .child(text(title).font(tk.txs(500.0)).color(tk.fg));
+            .child(text(title).font(tk.txs(500.0)).color(tk.fg).wrap_anywhere());
         if let Some(d) = detail.filter(|d| !d.is_empty()) {
             info = info.child(text(d).font(tk.t2xs(400.0)).color(tk.muted_fg).wrap());
         }
@@ -3893,11 +4045,15 @@ pub fn table_csv(t: &Table) -> String {
     lines.join("\n")
 }
 
+/// The widest a table column grows to fit its cells, in rem (`max-w-64`).
+const CELL_CAP: f32 = 16.0;
+
 fn table_view(app: &App, tk: &Tk, v: &Visual) -> El {
     let tb = table(v);
     let hide = app.prefs.hide_sensitive();
-    // `overflow-auto` around a `w-full` auto table: each column is at least its widest cell, and
-    // past the message's width the table scrolls sideways (and down, past `max-h-72`).
+    // `overflow-auto` around a `w-full` auto table: each column is at least its widest cell (up
+    // to `CELL_CAP`, past which a cell cuts: an id in its middle, words at their end), and past
+    // the message's width the table scrolls sideways (and down, past `max-h-72`).
     let measure = |s: &str, style: rune::TextStyle| rune::text::measure(s, &[], style, None).0;
     let least: Vec<f32> = (0..tb.columns.len())
         .map(|i| {
@@ -3907,7 +4063,10 @@ fn table_view(app: &App, tk: &Tk, v: &Visual) -> El {
                 .filter_map(|r| r.get(i))
                 .map(|(d, _, _)| measure(d, tk.txs(400.0)))
                 .fold(0.0, f32::max);
-            measure(&tb.columns[i], tk.txs(500.0)).max(body) + tk.r(1.0)
+            measure(&tb.columns[i], tk.txs(500.0))
+                .max(body)
+                .min(tk.r(CELL_CAP))
+                + tk.r(1.0)
         })
         .collect();
     let total: f32 = least.iter().sum();
@@ -3925,13 +4084,14 @@ fn table_view(app: &App, tk: &Tk, v: &Visual) -> El {
             c = c.justify_end();
         }
         let e = if numeric && !head {
-            crate::ui::sensitive(s, style.features("'tnum' 1"), tk.fg, hide)
+            crate::ui::sensitive(s, style.features("'tnum' 1"), tk.fg, hide).truncate()
         } else {
-            text(s)
+            let cut = oneline::Cut::of(&s);
+            oneline::revealed(s, cut)
                 .font(style)
                 .color(if head { tk.muted_fg } else { tk.fg })
         };
-        c.child(e.truncate())
+        c.child(e)
     };
     let mut head = row()
         .w_full()

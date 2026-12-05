@@ -816,7 +816,7 @@ fn input_section(app: &App, tk: &Tk, hidden: bool, busy: bool, side_by_side: boo
                         text(name.clone())
                             .font(tk.txs(500.0))
                             .color(tk.fg)
-                            .truncate()
+                            .truncate_middle()
                             .min_w(0.0),
                     )
                     .child(
@@ -1239,10 +1239,10 @@ fn results_column(
                     .child(if hidden {
                         sensitive(input.clone(), tk.txs(400.0).mono(), tk.fg, true)
                             .single_line()
-                            .truncate()
+                            .truncate_middle()
                             .min_w(0.0)
                     } else {
-                        tb::cell_text(input.clone(), tk.txs(400.0).mono(), tk.fg)
+                        tb::cell_text(input.clone(), tk.txs(400.0).mono(), tk.fg).truncate_middle()
                     })
                     .child(
                         crate::txdetail::widgets::icon_button(
@@ -1267,7 +1267,8 @@ fn results_column(
         if owner.is_empty() {
             match_cell = match_cell.child(tb::dash(tk));
         } else {
-            match_cell = match_cell.child(tb::cell_text(owner, tk.tsm(500.0), tk.fg));
+            match_cell =
+                match_cell.child(tb::cell_text(owner, tk.tsm(500.0), tk.fg).truncate_middle());
             if !branch.is_empty() {
                 match_cell = match_cell.child(tb::cell_text(branch, tk.txs(400.0), tk.muted_fg));
             }
@@ -1478,7 +1479,7 @@ fn legs_breakdown(tk: &Tk, legs: &[Value], hidden: bool) -> El {
                 ))
                 .font(tk.txs(500.0))
                 .color(kit::emerald_text(tk))
-                .truncate()
+                .truncate_middle()
             } else {
                 text(t("review:reconcile.legs.external"))
                     .font(tk.txs(400.0))

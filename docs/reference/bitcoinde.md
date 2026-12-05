@@ -90,7 +90,7 @@ active custodial ledger, imported in `full` mode.
 | `buy` / Kauf / Purchase | `buy` of the BTC after the whole fee, exact `exchange_execution` pricing at the euros paid (agreed amount minus half the fee) |
 | `sell` / Verkauf / Sale | `sell` of the agreed BTC at the euros received |
 | `inpayment` / Einzahlung / Deposit | `deposit`, unpriced |
-| `payout` / Auszahlung / Disbursement | `withdrawal`; the network fee of its transaction next to it in the balance order becomes its fee |
+| `payout` / Auszahlung / Disbursement | `withdrawal`; the network fee of its transaction next to it in the balance order becomes its fee; the CSV's `BTC-Adresse`, when it is a Bitcoin address of the book's network, is kept as `raw_json._kassiber_address` ([transfer markers](imports.md#transfer-markers)) |
 | `affiliate`, `kickback`, `welcome_btc` (and German/English names) | `income`, unpriced |
 | `registration` with zero BTC | skipped (the API sync counts them in `skipped.registration_rows`; the CSV import reports no count) |
 

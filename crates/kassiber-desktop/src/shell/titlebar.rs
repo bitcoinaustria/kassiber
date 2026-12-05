@@ -65,13 +65,14 @@ fn back_label(forward: bool) -> String {
     tr(key, &[("shortcut", shortcut)])
 }
 
-/// The pre-alpha tag, Omarchy-style: a solid accent block with "ALPHA" cut out of it in the
-/// wordmark's pixel letters (the owner's pick of six variants). `cell` points per pixel.
+/// The pre-alpha tag, Omarchy-style: a solid Bitcoin-orange block (the website's accent) with
+/// "ALPHA" cut out of it in the wordmark's pixel letters (the owner's pick of six variants).
+/// `cell` points per pixel.
 pub(crate) fn alpha_block(tk: &Tk, cell: f32) -> El {
     row()
         .padding(2.0 * cell)
         .radius(cell)
-        .fill(tk.kb_accent)
+        .fill(crate::art::orange())
         .child(super::wordmark::alpha_mark(cell, tk.chrome))
 }
 
@@ -89,14 +90,14 @@ pub(crate) fn alpha_chip(app: &App, tk: &Tk, layer: &mut Vec<El>, folded: bool) 
             .help(t("chrome:preAlpha.label"))
             .focusable(true)
             .on_press(|s: &mut App| s.shell.toggle(Popup::Alpha))
-            .child(crate::ui::dot(tk.r(0.4), tk.kb_accent))
+            .child(crate::ui::dot(tk.r(0.4), crate::art::orange()))
     } else {
         let tag = alpha_block(tk, 1.0);
         row()
             .key("sh-alpha")
             .padding(tk.r(0.125))
             .radius(tk.r(0.25))
-            .hover(tk.kb_accent.alpha(0.10))
+            .hover(crate::art::orange().alpha(0.10))
             .role("button")
             .label(t("chrome:preAlpha.label"))
             .help(t("chrome:preAlpha.label"))
@@ -243,7 +244,7 @@ fn freshness(app: &App, tk: &Tk, narrow: bool) -> El {
     };
     let mut r = row()
         .key("sh-freshness")
-        .min_w(0.0)
+        .shrink()
         .px(tk.r(0.5))
         .gap(tk.r(0.375))
         .center_y()
@@ -254,7 +255,13 @@ fn freshness(app: &App, tk: &Tk, narrow: bool) -> El {
     if narrow {
         return r;
     }
-    r = r.child(text(label).font(tk.txs(400.0)).color(tk.muted_fg));
+    // The running step gives way first; with none the status words themselves are cut.
+    let words = text(label).font(tk.txs(400.0)).color(tk.muted_fg);
+    r = r.child(if detail.is_some() {
+        words
+    } else {
+        words.truncate()
+    });
     if let Some(d) = detail {
         r = r.child(
             text(format!("· {d}"))
@@ -429,7 +436,7 @@ fn refresh_status(app: &App, tk: &Tk) -> El {
             text(d.clone())
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg)
-                .wrap(),
+                .wrap_anywhere(),
         );
     }
     row()
@@ -754,10 +761,11 @@ pub fn view(app: &App, tk: &Tk, folded: bool, narrow: bool, layer: &mut Vec<El>)
                 .on_press(|s: &mut App| s.go_forward()),
         );
 
+    // The breadcrumbs and the right cluster both take their content's width and share any
+    // shortfall (a spacer takes the rest): a long book name or status is cut, not the buttons.
     let crumbs = row()
         .key("sh-crumbs")
-        .grow(1.0)
-        .min_w(0.0)
+        .shrink()
         .pl(tk.r(1.25))
         .gap(tk.r(0.75))
         .center_y()
@@ -777,16 +785,19 @@ pub fn view(app: &App, tk: &Tk, folded: bool, narrow: bool, layer: &mut Vec<El>)
                 ),
         )
         .child(
+            // The page's own short name stays whole: the book name and the status beside the
+            // buttons give way first.
             text(page_title(app.route.path()))
                 .font(tk.tsm(500.0))
                 .color(tk.sidebar_fg)
                 .role("heading")
-                .level(1)
-                .truncate(),
+                .level(1),
         );
 
+    // The status words give way (cut) before the breadcrumbs do; the buttons keep their size.
     let mut right = row()
         .key("sh-right")
+        .shrink()
         .gap(tk.r(0.125))
         .pl(tk.r(0.5))
         .pr(tk.r(0.5))
@@ -839,6 +850,7 @@ pub fn view(app: &App, tk: &Tk, folded: bool, narrow: bool, layer: &mut Vec<El>)
         .window_drag()
         .child(leading)
         .child(crumbs)
+        .child(el().grow(1.0))
         .child(right)
         .child(el().size(0.0, 0.0))
 }

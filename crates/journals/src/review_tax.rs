@@ -76,18 +76,9 @@ fn report_blocker_ids(conn: &Connection, profile: &Value) -> Result<Vec<String>,
 }
 
 /// `tax_estimate.austrian_indicative_tax`, the fields a review keeps.
-fn indicative_tax(
-    year: i64,
-    amounts: &[(i64, BigInt)],
-    blocker_ids: &[String],
-    rows_before: i64,
-) -> Value {
-    let estimate = kassiber_reports::tax_estimate::austrian_indicative_tax(
-        year,
-        amounts,
-        blocker_ids,
-        rows_before,
-    );
+fn indicative_tax(year: i64, amounts: &[(i64, BigInt)], blocker_ids: &[String]) -> Value {
+    let estimate =
+        kassiber_reports::tax_estimate::austrian_indicative_tax(year, amounts, blocker_ids);
     dict(
         [
             "status",
@@ -117,9 +108,8 @@ fn years(conn: &Connection, current: &Value, austrian: bool) -> Result<(Vec<Valu
             ("income", money(income)?),
         ]);
         if austrian && (2009..=2100).contains(year) {
-            let (amounts, before) =
-                kassiber_reports::review_figures::kennzahl_summary(conn, current, *year)?;
-            let estimate = indicative_tax(*year, &amounts, &blocker_ids, before);
+            let amounts = kassiber_reports::review_figures::kennzahl_summary(conn, current, *year)?;
+            let estimate = indicative_tax(*year, &amounts, &blocker_ids);
             let mut kennzahlen = Vec::new();
             for (code, amount) in &amounts {
                 if *amount != BigInt::default() {

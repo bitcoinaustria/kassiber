@@ -195,7 +195,7 @@ pub fn terminal_view(app: &App, tk: &Tk) -> El {
                 } else {
                     amber(tk)
                 })
-                .wrap(),
+                .wrap_anywhere(),
         ),
         None => desc(tk, t("settings:terminal.inspecting")),
     };

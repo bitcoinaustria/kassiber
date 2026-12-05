@@ -475,7 +475,7 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             text(d.body.clone())
                 .font(tk.tsm(400.0))
                 .color(if d.error { tk.destructive } else { tk.muted_fg })
-                .wrap()
+                .wrap_anywhere()
                 .w_full(),
         )
         .child(buttons);

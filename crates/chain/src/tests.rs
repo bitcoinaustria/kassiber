@@ -528,6 +528,63 @@ fn probes_use_one_session_and_one_http_or_store_request() {
     assert_eq!(server.requests().len(), 2);
 }
 
+/// With a network, the Electrum test compares the server's genesis block: a server on
+/// another chain fails the test, and a server without `genesis_hash` in its features is
+/// checked through its height-0 header.
+#[test]
+fn electrum_probe_checks_the_servers_chain_when_given_a_network() {
+    use probes::{ProbeConsent, Probes};
+    let service = Probes::new(gate(Offline::Online), "fixture");
+    let kind = "ui.backends.electrum.test";
+    let testnet3 = genesis::hash("bitcoin", "test").unwrap();
+    let mainnet_header = "01000000000000000000000000000000000000000000000000000000000000000000\
+                          00003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a\
+                          29ab5f49ffff001d1dac2b7c";
+    let run = |replies: Vec<String>, network: &str| {
+        let mut script = vec![
+            (
+                1,
+                "{\"id\":1,\"result\":[\"fixture\",\"1.6\"]}\n".to_owned(),
+            ),
+            (1, "{\"id\":2,\"result\":\"\"}\n".to_owned()),
+        ];
+        script.extend(replies.into_iter().map(|r| (1, format!("{r}\n"))));
+        let server = FakeElectrum::script(script).unwrap();
+        let args = json!({"url":server.url(),"chain":"bitcoin","network":network});
+        let grant = ProbeConsent::explicit(kind, &args, "book");
+        let result = service
+            .run(kind, &args, "book", None, Some(&grant))
+            .unwrap();
+        (result, server.requests().len())
+    };
+    let features = json!({"id":3,"result":{"genesis_hash":testnet3}}).to_string();
+    let (result, requests) = run(vec![features.clone()], "test");
+    assert_eq!(result["ok"], true);
+    assert_eq!(
+        result["logs"].as_array().unwrap().last().unwrap(),
+        "Chain check: the server follows Bitcoin testnet3 (test)."
+    );
+    assert_eq!(requests, 3);
+    let (result, _) = run(vec![features], "main");
+    assert_eq!(result["ok"], false);
+    assert_eq!(
+        result["logs"].as_array().unwrap().last().unwrap(),
+        "Wrong network: the server follows Bitcoin testnet3, but this backend is for Bitcoin mainnet (main)."
+    );
+    let (result, requests) = run(
+        vec![
+            json!({"id":3,"result":{}}).to_string(),
+            json!({"id":4,"result":mainnet_header}).to_string(),
+        ],
+        "main",
+    );
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(requests, 4);
+    let (result, requests) = run(vec![], "liquidtestnet");
+    assert_eq!(result["ok"], true);
+    assert_eq!(requests, 2, "no check without a known genesis");
+}
+
 #[test]
 fn core_probe_preserves_unknown_pruned_coverage_and_single_snapshot() {
     let server=FakeProvider::replies(vec![

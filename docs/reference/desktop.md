@@ -24,7 +24,7 @@ The Tauri 2 + React shell it replaced was removed; commit
 [original stack decision](../plan/01-stack-decision.md) and
 [desktop plan](../plan/04-desktop-ui.md) are kept as history.
 
-The desktop shell is a pre-alpha preview. It already uses real daemon-backed
+The desktop shell is an alpha. It already uses real daemon-backed
 paths for the main setup, review, report, export, assistant, and diagnostics
 workflows, but the CLI is still the most complete and scriptable control
 surface. See [../quickstart.md](../quickstart.md) for the end-to-end
@@ -153,24 +153,32 @@ buttons at its trailing edge. Linux keeps its native decorated frame, and the
 row is an in-app toolbar. Screens outside the shell
 (setup, loading, the error boundary) and the lock and import-restore screens use
 the same outline: the title bar row on the chrome and an inset page panel.
-Inside it the lock screen centres the wordmark over the welcome screen's type
-(title and lead, no eyebrow) and a passphrase field exactly the wordmark's width,
-with Open other books set apart at the foot of the panel. That action only
+Inside it the lock screen centres the wordmark over the app's usual passphrase
+field, with the reveal button, Touch ID when a passphrase is saved for it, and the
+unlock button inside it (a plaintext book gets an Open books button instead). One
+line under the field shows the error, or else the book's own name and whether it is
+encrypted. Open other books sits at the foot of the panel. That action only
 clears the UI session and returns to the start screen; it deletes no books.
-While the native Touch ID prompt is open, the form gives way to a single
+While the native Touch ID prompt is open, the field gives way to a single
 waiting status and Touch ID guidance. Cancelling or failing that prompt restores
 the passphrase field and keyboard focus.
 
-Setup opens on one primary action, creating books, beside its chain artwork:
-three-dimensional blocks rasterized onto a coarse pixel grid, in the wordmark's
-monochrome and Bitcoin orange. Transactions flicker into the next block, a full
-block is found (its stepped outline flashes orange), and the chain moves back
-in discrete steps; small pixel cubes above it are the mempool. The artwork is
-drawn locally (`src/art/`): it shows no chain data and stays out of the
-accessibility tree and tab order. Reduced motion holds it still, and hidden
-windows pause both the animation and its timer. A language select beside the
-wordmark sets the UI language, the same setting as Settings → Appearance,
-before setup starts.
+The lock screen, the unlock, setup and the start screen sit over the website's
+dawn light (`src/art/`): a planet's limb catching orange light, quantised to four
+inks by a 4×4 Bayer dither on a 3 pt grid, with the glass surfaces blurring it.
+It is dimmed behind text and appears nowhere else, never behind book data. The
+lock shows the night side; a refused unlock dims it for a moment. When the books
+open, or setup finishes, the sun breaks over the limb behind the wordmark for
+0.6 s and the app fades in. On the start screen the limb is the hero; in setup it
+sits low behind the wizard card's glass and rises a little with each step. Light
+mode prints it in muted orange. The light is drawn locally from no book data,
+stays out of the accessibility tree, and redraws only while it moves (at most
+30 frames a second); still frames, hidden windows and reduced motion draw
+nothing new, and under reduced motion the unlock is a short crossfade.
+
+Setup opens on one primary action, creating books, under the wordmark and the
+headline. A language select beside the highlights sets the UI language, the
+same setting as Settings → Appearance, before setup starts.
 
 The pixel wordmark appears throughout setup, the lock screen, and the sidebar.
 It arrives as falling cells on the welcome screen, decrypts when the lock
@@ -191,7 +199,12 @@ sync, this device when you use the assistant, or no connections) and names the
 hosts once they are known; the chosen card holds that choice's fields.
 Secondary settings, such as update checks, are settings rows with the switch on
 the right and the same reach line. Every step's footer says that setup itself
-connects to nothing except a server test the user starts. Review lists each
+connects to nothing except a server test the user starts. The AI step is the
+shared **Set up the assistant** ([AI reference](ai.md#setting-up-the-assistant-in-the-desktop))
+with a fourth choice, **No AI**; before the book exists it tests and checks
+nothing (the ways say so), and the chosen server, agent or API service (with
+its key, handed to the daemon's keychain store) is saved and made the default
+when setup finishes. Leaving every way closed sets nothing up. Review lists each
 connection first, including what setup leaves off (live prices, exchange
 imports, BTCPay, Lightning), then what stays on this machine.
 
@@ -210,7 +223,16 @@ right panel's sheet and the Settings modal follow T3 Code instead: an opaque
 popover (or page) surface over a dimmed, 4px-blurred backdrop. Dialogs hang
 from one anchor below the title bar (8% of the window height, at least 1rem;
 `dialog_top` in `src/shell/mod.rs`) instead of centring, so a dialog whose
-content changes size grows downward rather than jumping.
+content changes size grows downward rather than jumping. Yes/no confirmations
+are the exception (`confirm_dialog` in `src/settings/controls.rs`, shared by
+Settings and the assistant): they are centred in the window, show the
+message's question as the title with the explanation below, and have no close
+mark. The question is found in the translation before names are put in
+(`Ask`), so a name with a question mark of its own stays whole in the title; Cancel, Escape and the backdrop close them. A message too long for the
+window (**Check all** names every provider) scrolls above the buttons, which
+stay in reach. The assistant's confirmations focus OK; Settings' confirmations,
+which include deleting a backend or a provider and forgetting remembered
+unlock, open with the dialog itself focused, so Enter never approves them.
 
 Screens share one spacing scale in `src/theme.rs` (page inset, gap between
 cards, gap between blocks, card padding). The title bar names the page and is
@@ -698,9 +720,9 @@ listed and never estimated) and the screen shows it with the core's caveats
 behind the tile's info icon. A year before 2022 has no crypto Kennzahlen
 (`e1kvApplies: false`): the screen states only KZ 801, shows no estimate,
 says so in the readiness notice and Rules, and offers no E 1kv tax report.
-Rows dated before 1 March 2022 have no crypto field in any year; a 2022 with
-such rows (`rowsBeforeCryptoKennzahlen`) says so before export, withholds the
-estimate and offers no E 1kv tax report. Generic books get no estimate, and a region the
+Rows dated before 2022 have no crypto field in any year. 2022 is reported
+whole under the new rules, as if the taxpayer opted for them for January and
+February (§ 124b Z 384 lit. c EStG); the estimate's notes say so. Generic books get no estimate, and a region the
 screen does not recognise reads as generic, never as Austrian. While the
 completeness read is still loading, the readiness pill says so and nothing is
 marked Provisional; a failed read or one without completeness stays
@@ -756,8 +778,9 @@ narrow `ai.providers.set_api_key` daemon kind and receives only redacted
 metadata back. A connection test sends a newly typed key for that one test
 only, else the daemon uses the stored key, and only on the stored base URL's
 origin (scheme, host and port).
-The provider form, its presets, posture and API format are described in
-[the AI reference](ai.md#adding-a-provider-in-the-desktop). Settings can
+The assistant setup (one form for the Assistant page and panel, Settings and
+onboarding), its presets, posture and API format are described in
+[the AI reference](ai.md#setting-up-the-assistant-in-the-desktop). Settings can
 move an existing provider key between `sqlcipher_inline` and the native store
 with `ai.providers.move_api_key`. macOS production-signed builds may default to
 Keychain; unsigned/ad-hoc/unknown macOS builds keep Keychain opt-in

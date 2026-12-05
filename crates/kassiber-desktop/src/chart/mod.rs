@@ -849,8 +849,18 @@ pub(crate) fn card(
             .layout_size("btc-activity-x")
             .map(|s| s[1])
             .unwrap_or(800.0);
-        // 250 pt of chrome around the plot, with a 60 pt brush; the navigator is lower.
-        (win - 250.0 + 60.0 - brush::H).max(260.0)
+        // The plot takes what the header, legend and toolbar leave. They wrap (a German header
+        // takes a line more at 1100 pt), so measure them; before the first layout, assume
+        // 250 pt of chrome around the plot with a 60 pt brush (the navigator is lower).
+        let measured = ["chart-head-x", "chart-legend-x", "chart-toolbar-x"]
+            .map(|k| cx.layout_size(k).map(|s| s[1]));
+        match measured {
+            [Some(head), Some(legend), Some(tools)] => {
+                let chrome = 2.0 * tk.r(0.75) + 2.0 * tk.r(0.75) + head + legend + tools;
+                (win - chrome - brush_h).max(260.0)
+            }
+            _ => (win - 250.0 + 60.0 - brush::H).max(260.0),
+        }
     } else {
         crate::overview::chart_block_h(app, tk) - toolbar_h - brush_h
     };
@@ -948,7 +958,7 @@ pub(crate) fn card(
                         true,
                     )),
             )
-            .child(toolbar)
+            .child(col().key("chart-toolbar-x").w_full().child(toolbar))
     } else {
         block.child(toolbar)
     };
@@ -1266,13 +1276,19 @@ fn header(app: &App, tk: &Tk, s: &Snapshot, g: Option<&Geo>, view: View, has_dat
             }),
         )
     };
-    row()
+    let head = row()
         .w_full()
         .gap(tk.r(0.5))
         .items_start()
         .justify_between()
         .child(left)
-        .child(right)
+        .child(right);
+    // The expanded plot's height subtracts this row's measured height.
+    if expanded {
+        head.key("chart-head-x")
+    } else {
+        head
+    }
 }
 
 /// A dotted underline (`underline decoration-dotted`): the renderer has no text decorations
@@ -1421,6 +1437,60 @@ pub fn scene_hover_at(a: &mut App, x: f32, y: f32) {
         .map(|(i, _)| i);
     a.chart.hover[0] = i;
     a.chart.tip_pos.set([x, y]);
+}
+
+/// SYNTHETIC scene state: ungrouped dots, the last transaction's wallet renamed in the scene
+/// only to a long unbroken name, and the pointer on that transaction's dot, so its card shows
+/// the whole id (none while `hidden`) and the cut name. Uses the 1440 × 900 window's plot.
+pub fn scene_hover_event(a: &mut App, hidden: bool) {
+    const WALLET: &str = "FamilyFoundationTreasuryMultisigVaultSpendingWallet2024";
+    if hidden {
+        a.prefs.privacy = crate::app::Privacy::HideAmounts;
+    }
+    a.chart.group = false;
+    let frame = |g: &Geo| {
+        plot::Frame::new(
+            782.0,
+            420.0 - (7.2 + 1.0 + 7.2 + 18.0) - brush::H,
+            false,
+            g.region.is_some(),
+            g.navigable(),
+        )
+    };
+    // The newest dot of a transaction with a long id.
+    let Some(s) = a.snapshot() else { return };
+    let g = geo(&a.chart, s, View::Compact);
+    let Some(target) = g
+        .markers
+        .iter()
+        .rev()
+        .filter_map(|m| m.ev.as_ref())
+        .find(|e| e.id.as_ref().is_some_and(|id| id.len() > 18))
+        .and_then(|e| e.tx_id.clone())
+    else {
+        return;
+    };
+    if let crate::app::Load::Ready(s) = &mut a.overview {
+        for tx in s.activity_txs.iter_mut().chain(s.txs.iter_mut()) {
+            if tx.id == target {
+                tx.account = WALLET.into();
+            }
+        }
+        // A new revision, so the chart reads the renamed wallet.
+        s.rev += 1;
+    }
+    let Some(s) = a.snapshot() else { return };
+    let g = geo(&a.chart, s, View::Compact);
+    let Some((i, m)) = g.markers.iter().enumerate().find(|(_, m)| {
+        m.ev.as_ref()
+            .is_some_and(|e| e.tx_id.as_deref() == Some(target.as_str()))
+    }) else {
+        return;
+    };
+    let f = frame(&g);
+    let x = g.xaxis.x_pt(m, f.left as f64, f.right as f64) as f32;
+    a.chart.hover_dot[0] = Some(i);
+    a.chart.tip_pos.set([x, f.top + 40.0]);
 }
 
 /// Scene helper: hover either view's plot at a point in its own coordinates, with the

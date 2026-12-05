@@ -17,7 +17,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use kassiber_envelope::{dict, get, s, AppError};
-use kassiber_operator::client::{BrokerClient, Host};
+use kassiber_operator::client::{BrokerClient, DesktopAgentUnlockOptions, DesktopLeaseWatch, Host};
 use kassiber_operator::values::py_eq;
 use kassiber_pyjson::{Key, PyStr, Value};
 use zeroize::Zeroizing;
@@ -71,6 +71,10 @@ pub(crate) struct DesktopAgentLease {
     ending: bool,
     retry_at: Option<Instant>,
     next_check: Instant,
+    /// Live owner IPC watch connection: closing or killing the daemon drops
+    /// this socket immediately so the broker revokes the lease without waiting
+    /// for idle or hard-cap expiry.
+    watch: Option<DesktopLeaseWatch>,
 }
 
 impl std::fmt::Debug for DesktopAgentLease {
@@ -82,19 +86,28 @@ impl std::fmt::Debug for DesktopAgentLease {
     }
 }
 
+/// Parameters for opening a desktop-owned agent session in the broker.
+pub(crate) struct UnlockSpec<'a> {
+    pub data_root: &'a str,
+    pub passphrase: Option<&'a [u8]>,
+    pub control: &'a [u8],
+    pub capability: &'a str,
+    pub preserve_unlock_mode: bool,
+    pub workspace: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub preference_env: &'a [(String, String)],
+}
+
 /// What the agent session asks the operator broker; [`BrokerClient`] in the
 /// product, a fake in tests.
 pub(crate) trait AgentBroker {
-    /// `unlock(data_root, passphrase, duration 8 h, capability, password,
-    /// only_if_locked, agent_control, idle 15 min)`: the capability is the
-    /// user's External agents grant, never admin.
+    /// Open an 8 h / 15 min idle desktop-owned agent session carrying the
+    /// user's External agents grant (never admin), bound to a live owner watch
+    /// connection when talking to a real broker.
     fn unlock(
         &self,
-        data_root: &str,
-        passphrase: &[u8],
-        control: &[u8],
-        capability: &str,
-    ) -> kassiber_operator::Result<Value>;
+        spec: &UnlockSpec<'_>,
+    ) -> kassiber_operator::Result<(Value, Option<DesktopLeaseWatch>)>;
     fn status(&self, data_root: &str) -> kassiber_operator::Result<Value>;
     fn decide(
         &self,
@@ -115,25 +128,28 @@ pub(crate) trait AgentBroker {
 impl<H: Host> AgentBroker for BrokerClient<H> {
     fn unlock(
         &self,
-        data_root: &str,
-        passphrase: &[u8],
-        control: &[u8],
-        capability: &str,
-    ) -> kassiber_operator::Result<Value> {
-        BrokerClient::unlock(
+        spec: &UnlockSpec<'_>,
+    ) -> kassiber_operator::Result<(Value, Option<DesktopLeaseWatch>)> {
+        let (data, watch) = BrokerClient::unlock_desktop_agent_watched(
             self,
-            data_root,
-            passphrase,
+            spec.data_root,
+            spec.passphrase,
             Some(DESKTOP_AGENT_LEASE_SECONDS.into()),
-            capability,
-            "password",
+            spec.capability,
             // A lease that already exists (say, from a terminal) is someone
             // else's session: never replace it, which could narrow it.
             true,
-            // Agent-only: `mcp call` from processes allowed with `control`.
-            Some(control),
+            spec.control,
             Some(AGENT_IDLE_TIMEOUT_SECONDS),
-        )
+            &DesktopAgentUnlockOptions {
+                preserve_unlock_mode: spec.preserve_unlock_mode,
+                workspace: spec.workspace,
+                profile: spec.profile,
+                preference_env: spec.preference_env,
+                no_egress: false,
+            },
+        )?;
+        Ok((data, Some(watch)))
     }
     fn status(&self, data_root: &str) -> kassiber_operator::Result<Value> {
         BrokerClient::status(self, Some(data_root))
@@ -162,13 +178,81 @@ impl<H: Host> AgentBroker for BrokerClient<H> {
 
 /// What the agent session reads of the daemon: `ctx.data_root`, whether a
 /// book is open (`ctx.conn`), whether it was unlocked with a passphrase,
-/// and the book's unlock mode.
+/// the book's unlock mode, the open book's `(workspace, profile)` scope, and
+/// any allowlisted preference-file overrides (Demo mode / isolated tests).
 pub(crate) struct Desktop<'a> {
     pub data_root: &'a str,
     pub book_open: bool,
     pub passphrase: Option<&'a str>,
     /// `_unlock_mode(data_root)`: any failure reads as `manual`.
     pub unlock_mode: &'a dyn Fn() -> String,
+    pub scope: Option<(String, String)>,
+    pub preference_env: Vec<(String, String)>,
+}
+
+/// Resolve all three effective preference-file paths for this daemon (real
+/// user paths or Demo/test overrides) so the broker and its workers always use
+/// this daemon's exact preferences rather than inheriting an earlier Demo
+/// broker's environment or falling back to an online default. Fails closed if
+/// any path cannot be resolved or serialized losslessly as UTF-8.
+pub(crate) fn effective_preference_env() -> Result<Vec<(String, String)>, AppError> {
+    let context = kassiber_paths::Context::from_env().map_err(|error| {
+        AppError::new(
+            "agent_unlock_unavailable",
+            format!(
+                "could not resolve preference paths for the agent session: {}",
+                error.message
+            ),
+        )
+        .with_hint("Check your Kassiber environment variables and retry.")
+    })?;
+    effective_preference_env_for(&context)
+}
+
+pub(crate) fn effective_preference_env_for(
+    context: &kassiber_paths::Context,
+) -> Result<Vec<(String, String)>, AppError> {
+    let fail = |detail: &str| {
+        AppError::new(
+            "agent_unlock_unavailable",
+            format!("could not resolve preference paths for the agent session: {detail}"),
+        )
+        .with_hint("Check your Kassiber environment variables and retry.")
+    };
+    let resolved = [
+        (
+            "KASSIBER_AGENT_ACCESS_FILE",
+            kassiber_setup::agent_access::preference_path(context)
+                .map_err(|error| fail(&error.message))?,
+        ),
+        (
+            "KASSIBER_OFFLINE_PREFERENCE_FILE",
+            kassiber_setup::offline::preference_path(context)
+                .map_err(|error| fail(&error.message))?,
+        ),
+        (
+            "KASSIBER_WALLET_BACKEND_LOOKUP_FILE",
+            kassiber_setup::wallet_backend_lookup::preference_path(context)
+                .map_err(|error| fail(&error.message))?,
+        ),
+    ];
+    let mut entries = Vec::with_capacity(resolved.len());
+    for (key, path) in resolved {
+        let path = kassiber_paths::abspath(&path).map_err(|error| fail(&error.to_string()))?;
+        if !path.is_absolute() {
+            return Err(fail(&format!("{key} did not resolve to an absolute path")));
+        }
+        let Some(text) = path.to_str() else {
+            return Err(fail(&format!(
+                "{key} path is not valid UTF-8 and cannot be passed safely"
+            )));
+        };
+        if text.is_empty() || text.contains('\0') {
+            return Err(fail(&format!("{key} resolved to an invalid path")));
+        }
+        entries.push((key.to_owned(), text.to_owned()));
+    }
+    Ok(entries)
 }
 
 /// The daemon's agent-access state and its seams.
@@ -265,6 +349,7 @@ impl AgentAccess {
         desktop: &Desktop<'_>,
         refresh: bool,
     ) -> Result<Value, AppError> {
+        let encrypted = desktop.passphrase.is_some_and(|text| !text.is_empty());
         if let Some(lease) = self
             .lease
             .as_ref()
@@ -273,6 +358,7 @@ impl AgentAccess {
             let state = vec![
                 ("needed", Value::Bool(true)),
                 ("active", Value::Bool(true)),
+                ("encrypted", Value::Bool(encrypted)),
                 ("expires_at", lease.expires_at.clone()),
                 ("idle_timeout_seconds", int(AGENT_IDLE_TIMEOUT_SECONDS)),
             ];
@@ -293,14 +379,13 @@ impl AgentAccess {
             state.extend(agent);
             return Ok(dict(state));
         }
-        // Plaintext books and books with a remembered (unattended) unlock
-        // already open for agents without a lease.
-        let needed = desktop.book_open
-            && desktop.passphrase.is_some_and(|text| !text.is_empty())
-            && (desktop.unlock_mode)() != "unattended";
+        // Desktop-owned MCP (`kassiber mcp serve --desktop`) serves every open
+        // book — encrypted, unattended, plaintext, and Demo — through a
+        // desktop-held broker session with pairing and close/switch teardown.
         Ok(dict([
-            ("needed", Value::Bool(needed)),
+            ("needed", Value::Bool(desktop.book_open)),
             ("active", Value::Bool(false)),
+            ("encrypted", Value::Bool(encrypted)),
             ("expires_at", Value::Null),
         ]))
     }
@@ -399,41 +484,56 @@ impl AgentAccess {
         )
     }
 
-    /// `unlock(ctx)`: grant agents a lease from this book's passphrase,
-    /// only if no lease exists. The lease carries the user's External agents
-    /// grant (never admin), so brokered agents can do exactly what the user
-    /// chose for them.
+    /// `unlock(ctx)`: grant agents a desktop-owned broker session for the open
+    /// book (encrypted, unattended, plaintext, or Demo), only if no lease
+    /// exists. The session carries the user's External agents grant (never
+    /// admin) and pins the active `(workspace, profile)` scope.
     pub(crate) fn unlock(&mut self, desktop: &Desktop<'_>) -> Result<Value, AppError> {
         let grant = kassiber_setup::agent_access::require_mcp_access(&(self.preference)()?)?.grant;
-        let passphrase = match desktop.passphrase.filter(|text| !text.is_empty()) {
-            Some(passphrase) if desktop.book_open => passphrase,
-            _ => {
-                return Err(AppError::new(
-                    "agent_unlock_unavailable",
-                    "no unlocked encrypted book is open in Kassiber",
-                )
-                .with_hint(
-                    "Open and unlock the encrypted book first; plaintext books need no unlock.",
-                ))
-            }
-        };
-        if (desktop.unlock_mode)() == "unattended" {
-            return Err(AppError::new(
-                "agent_unlock_not_needed",
-                "this book already opens for agents with its remembered unlock",
-            ));
+        if !desktop.book_open {
+            return Err(
+                AppError::new("agent_unlock_unavailable", "no book is open in Kassiber")
+                    .with_hint("Open (and unlock, if encrypted) a book in Kassiber first."),
+            );
         }
+        let Some((workspace, profile)) = desktop
+            .scope
+            .as_ref()
+            .filter(|(w, p)| !w.is_empty() && !p.is_empty())
+        else {
+            return Err(AppError::new(
+                "agent_unlock_unavailable",
+                "select a workspace and book before allowing external agents",
+            )
+            .with_hint("Select a workspace and book in Kassiber first."));
+        };
         if let Some(current) = &self.lease {
             if current.data_root == desktop.data_root && !self.expired(current) && !current.ending {
                 return self.session_state(desktop, false);
             }
             self.end_lease(true)?;
         }
-        let passphrase = Zeroizing::new(passphrase.as_bytes().to_vec());
+        let passphrase = desktop
+            .passphrase
+            .filter(|text| !text.is_empty())
+            .map(|text| Zeroizing::new(text.as_bytes().to_vec()));
+        // Plaintext, Demo, and remembered-unlock (`unattended`) books keep
+        // their on-disk unlock mode untouched; encrypted `manual` books still
+        // switch temporarily to `brokered` and restore `manual` on lock so
+        // pinned `kassiber mcp serve` keeps working too.
+        let preserve_unlock_mode = passphrase.is_none() || (desktop.unlock_mode)() == "unattended";
         let control = (self.entropy)()?;
         let started = self.now();
-        let granted = match (self.broker)().unlock(desktop.data_root, &passphrase, &control, grant)
-        {
+        let (granted, watch) = match (self.broker)().unlock(&UnlockSpec {
+            data_root: desktop.data_root,
+            passphrase: passphrase.as_deref().map(Vec::as_slice),
+            control: &control,
+            capability: grant,
+            preserve_unlock_mode,
+            workspace: Some(workspace.as_str()),
+            profile: Some(profile.as_str()),
+            preference_env: &desktop.preference_env,
+        }) {
             Ok(granted) => granted,
             Err(kassiber_operator::Error::App(error)) if error.code == "operator_lease_exists" => {
                 let mut state = self.session_state(desktop, false)?;
@@ -453,11 +553,13 @@ impl AgentAccess {
             give_up: granted_at + lease_seconds + GIVE_UP_AFTER_EXPIRY,
             // The broker reports the mode its grant replaced, read in the
             // same transition; restore only a book that really was manual.
-            restore_manual: get(&granted, "previous_mode") == Some(&s("manual")),
+            restore_manual: !preserve_unlock_mode
+                && get(&granted, "previous_mode") == Some(&s("manual")),
             control,
             ending: false,
             retry_at: None,
             next_check: granted_at + CHECK_INTERVAL,
+            watch,
         });
         self.session_state(desktop, false)
     }
@@ -522,6 +624,10 @@ impl AgentAccess {
         if self.lock_in_broker(lease).is_err() {
             let retry_at = self.now() + RETRY_INTERVAL;
             if let Some(lease) = self.lease.as_mut() {
+                // Close the owner watch connection immediately so the broker's
+                // disconnect handler also revokes the lease even if the
+                // explicit lock RPC timed out; keep retrying confirmation.
+                lease.watch = None;
                 lease.ending = true;
                 lease.retry_at = Some(retry_at);
             }
@@ -555,12 +661,11 @@ impl AgentAccess {
         if get(&result, "broker") != Some(&s("stopped")) {
             return Ok(());
         }
-        // A lost connection is not proof the broker is gone; only a failed
-        // ping is, and a broker's leases end with it. Its mode stays as it
-        // is: writing it here could race a broker starting up and a new
-        // terminal lease.
+        // Only definitive absence (`NotFound` / `ConnectionRefused`) proves
+        // the broker is gone; timeouts, EOF, and transient pipe errors keep
+        // cleanup retrying instead of forgetting the lease.
         match broker.ping() {
-            Err(error) if error.is_connection() => Ok(()),
+            Err(error) if error.is_broker_absent() => Ok(()),
             Err(error) => Err(error),
             Ok(_) => Err(kassiber_operator::Error::App(AppError::new(
                 "operator_protocol_error",

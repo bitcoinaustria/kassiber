@@ -29,6 +29,7 @@ mod native;
 mod nav;
 mod onboarding;
 mod osleaks;
+mod overflow;
 mod overview;
 mod persist;
 mod provenance;
@@ -476,6 +477,7 @@ fn all_scenes() -> &'static [crate::app::Scene] {
         star::SCENES,
         osleaks::SCENES,
         art::SCENES,
+        overflow::SCENES,
     ] {
         all.extend_from_slice(area);
     }
@@ -650,11 +652,6 @@ static SCENES: &[crate::app::Scene] = &[
     ("network", |a| a.shell.toggle(shell::Popup::Network)),
     ("alpha", |a| a.shell.toggle(shell::Popup::Alpha)),
     ("locked", |a| a.locked = true),
-    // With developer tools on, the lock screen also offers the demo book.
-    ("locked-dev", |a| {
-        a.locked = true;
-        a.prefs.developer_tools = true;
-    }),
     // An unlock attempt while the daemon has not answered yet: the wordmark decrypts again.
     ("locked-attempt", |a| {
         a.locked = true;
@@ -798,6 +795,11 @@ static SCENES: &[crate::app::Scene] = &[
     // The parity recipe's pointer: 45 % / 55 % across the plot surface (613, 477 in the window).
     ("chart-hover", |a| {
         chart::scene_hover_at(a, 613.0 - 261.2, 477.0 - 293.9)
+    }),
+    // SYNTHETIC: the newest transaction's dot hovered, its wallet renamed in the scene only.
+    ("chart-hover-event", |a| chart::scene_hover_event(a, false)),
+    ("chart-hover-event-hidden", |a| {
+        chart::scene_hover_event(a, true)
     }),
     ("chart-gear", |a| {
         a.chart.popup = Some(chart::ChartPopup::Gear(chart::View::Compact))

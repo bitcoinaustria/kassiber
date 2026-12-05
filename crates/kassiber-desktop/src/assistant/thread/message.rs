@@ -5,13 +5,13 @@
 use rune::{Color, El, Key, KeyEvent, TextEdit, Tx, col, row, text, text_input};
 use serde_json::Value;
 
-use super::{approval, md, tool, visual};
+use super::{approval, md, visual};
 use crate::app::App;
 use crate::assistant::model::{Msg, MsgStatus, ToolCall, ToolStatus};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::ui::ic;
+use crate::ui::{Cut, ic, oneline};
 
 /// `bg-message`: the page background mixed 8 % toward white (dark), `#ebebed` (light).
 fn message_fill(tk: &Tk) -> Color {
@@ -154,7 +154,7 @@ pub fn user(app: &App, tk: &Tk, m: &Msg, page: bool) -> El {
     let mut body = text(m.content.clone())
         .font(tk.tsm(400.0))
         .color(tk.fg)
-        .wrap()
+        .wrap_anywhere()
         .selectable(true);
     let mut bubble = col()
         .max_w(max_w(width))
@@ -230,19 +230,20 @@ pub fn user(app: &App, tk: &Tk, m: &Msg, page: bool) -> El {
     c
 }
 
-/// A work-log item (`workLogItems`): reasoning, one call that needs attention, or a run of
-/// routine calls.
-enum Item<'a> {
-    Thinking(String, &'a str, usize),
+/// A work-log item (`workLogItems`), in order: a reasoning round, or one tool call.
+pub(super) enum Item<'a> {
+    Thinking(&'a str, &'a str),
     Call(&'a ToolCall),
-    Tools(String, Vec<&'a ToolCall>),
 }
 
-fn needs_attention(c: &ToolCall) -> bool {
-    matches!(
-        c.status,
-        ToolStatus::AwaitingConsent | ToolStatus::Error | ToolStatus::Denied
-    ) || (c.status == ToolStatus::Pending && c.needs_consent)
+/// A call the user has to see: consent, errors, denials, applied changes and input requests stay
+/// as cards after the work timeline rather than folding into it.
+pub(super) fn needs_attention(c: &ToolCall) -> bool {
+    matches!(c.status, ToolStatus::AwaitingConsent | ToolStatus::Error)
+        // The user's own denial leaves a note in the timeline; a refusal by policy or a
+        // timeout keeps its card.
+        || (c.status == ToolStatus::Denied && !denied_by_user(c))
+        || (c.status == ToolStatus::Pending && c.needs_consent)
         || matches!(
             c.approval.as_deref(),
             Some("auto" | "full_access" | "session")
@@ -257,50 +258,30 @@ fn needs_attention(c: &ToolCall) -> bool {
         || super::action::shows_applied(c)
 }
 
-/// `chatMessageRounds` + `workLogItems`.
-/// The reasoning pane still being written (`ChatReasoning`'s active segment): the last round's,
-/// while the answer streams and has no text yet. Its key.
-pub(crate) fn active_thinking(m: &Msg) -> Option<String> {
-    let streaming = matches!(m.status, MsgStatus::Streaming | MsgStatus::Pending);
-    if !streaming || !m.content.is_empty() {
-        return None;
-    }
-    let items = work_log(m);
-    let n_rounds = items
-        .iter()
-        .filter_map(|i| {
-            if let Item::Thinking(_, _, r) = i {
-                Some(*r)
-            } else {
-                None
-            }
-        })
-        .max()
-        .map_or(0, |r| r + 1);
-    items.iter().find_map(|i| match i {
-        Item::Thinking(id, _, r) if *r + 1 == n_rounds => Some(format!("asst-think-{id}")),
-        _ => None,
-    })
+/// The user denied this call's consent.
+pub(super) fn denied_by_user(c: &ToolCall) -> bool {
+    c.status == ToolStatus::Denied && c.reason.as_deref() == Some("user_denied")
 }
 
-fn work_log(m: &Msg) -> Vec<Item<'_>> {
+/// `chatMessageRounds` + `workLogItems`: each round's reasoning, then its calls; calls tagged
+/// with no known round go first.
+pub(super) fn work_log(m: &Msg) -> Vec<Item<'_>> {
     let segs: Vec<_> = m
         .thinking_segments
         .iter()
         .filter(|s| !s.content.is_empty())
         .collect();
-    let mut rounds: Vec<(String, &str, Vec<&ToolCall>)> = if segs.is_empty() {
+    let mut rounds: Vec<(&str, Vec<&ToolCall>)> = if segs.is_empty() {
         if m.tool_calls.is_empty() {
             vec![]
         } else {
-            vec![(format!("{}-round", m.id), "", m.tool_calls.iter().collect())]
+            vec![("", m.tool_calls.iter().collect())]
         }
     } else {
         let mut r: Vec<_> = segs
             .iter()
             .map(|s| {
                 (
-                    s.id.clone(),
                     s.content.as_str(),
                     m.tool_calls
                         .iter()
@@ -319,28 +300,23 @@ fn work_log(m: &Msg) -> Vec<Item<'_>> {
                     .is_none_or(|id| !known.contains(&id))
             })
             .collect();
-        let first = &mut r[0].2;
+        let first = &mut r[0].1;
         let mut merged = untagged;
         merged.append(first);
         *first = merged;
         r
     };
-    rounds.retain(|(_, th, calls)| !th.is_empty() || !calls.is_empty());
-    let mut items: Vec<Item> = vec![];
-    for (i, (id, th, calls)) in rounds.into_iter().enumerate() {
+    let ids: Vec<&str> = if segs.is_empty() {
+        vec![""]
+    } else {
+        segs.iter().map(|s| s.id.as_str()).collect()
+    };
+    let mut items = vec![];
+    for (id, (th, calls)) in ids.into_iter().zip(rounds.drain(..)) {
         if !th.is_empty() {
-            items.push(Item::Thinking(id, th, i));
+            items.push(Item::Thinking(id, th));
         }
-        for c in calls {
-            if needs_attention(c) {
-                items.push(Item::Call(c));
-                continue;
-            }
-            match items.last_mut() {
-                Some(Item::Tools(_, list)) => list.push(c),
-                _ => items.push(Item::Tools(format!("tools:{}", c.call_id), vec![c])),
-            }
-        }
+        items.extend(calls.into_iter().map(Item::Call));
     }
     items
 }
@@ -703,20 +679,9 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
     let key = format!("asst-msg-{}", m.id);
     let streaming = matches!(m.status, MsgStatus::Streaming | MsgStatus::Pending);
     let has_answer = !m.content.is_empty();
-    let items = work_log(m);
-    let n_rounds = items
-        .iter()
-        .filter_map(|i| {
-            if let Item::Thinking(_, _, r) = i {
-                Some(*r)
-            } else {
-                None
-            }
-        })
-        .max()
-        .map_or(0, |r| r + 1);
-    let has_thinking = items.iter().any(|i| matches!(i, Item::Thinking(..)));
-    let has_tools = !m.tool_calls.is_empty();
+    let work = super::work::view(app, tk, m, layer);
+    let has_work = work.is_some();
+    let has_steps = !super::work::work(m).steps.is_empty();
     // Tailwind's `sm:` is a viewport query (640 px), not the column's width: the panel's
     // visuals lay out as wide as the page's.
     let wide = app.shell.window_w <= 0.0 || app.shell.window_w >= 640.0;
@@ -727,37 +692,8 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
         .px(tk.r(0.25))
         .py(2.0)
         .hover_group();
-    for item in &items {
-        c = c.child(match item {
-            Item::Thinking(id, content, round) => tool::reasoning(
-                app,
-                tk,
-                &format!("asst-think-{id}"),
-                content,
-                streaming && !has_answer && *round + 1 == n_rounds,
-            ),
-            Item::Call(call) => {
-                let pending = (call.status == ToolStatus::AwaitingConsent)
-                    .then(|| {
-                        app.assistant
-                            .pending_consents
-                            .iter()
-                            .find(|r| r.call_id == call.call_id)
-                    })
-                    .flatten();
-                match pending {
-                    Some(r) => approval::pending_row(app, tk, r, layer),
-                    None => col()
-                        .w_full()
-                        .min_w(0.0)
-                        .mb(tk.r(0.5))
-                        .child(tool::card(app, tk, &m.id, call)),
-                }
-            }
-            Item::Tools(id, calls) => {
-                tool::group(app, tk, &format!("asst-group-{id}"), &m.id, calls)
-            }
-        });
+    if let Some(w) = work {
+        c = c.child(w);
     }
     // Review plans and receipts, once each.
     let mut seen: Vec<String> = vec![];
@@ -792,11 +728,12 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
             approval::receipt_card(app, tk, v)
         });
     }
-    for v in m.tool_calls.iter().filter_map(visual::parse) {
-        c = c.child(visual::card(app, tk, &v, wide));
+    let visuals: Vec<_> = m.tool_calls.iter().filter_map(visual::parse).collect();
+    for v in &visuals {
+        c = c.child(visual::card(app, tk, v, wide, layer));
     }
     for (id, source) in visual::pending(&m.tool_calls) {
-        c = c.child(visual::skeleton(tk, &id, source.as_deref()));
+        c = c.child(visual::skeleton(app, tk, &id, source.as_deref()));
     }
     let last_review = m
         .tool_calls
@@ -838,7 +775,8 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
                     ))
                     .font(tk.tsm(400.0))
                     .color(tk.destructive)
-                    .wrap(),
+                    .wrap_anywhere()
+                    .shrink(),
                 ),
         );
     }
@@ -849,8 +787,8 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
                 .w_full()
                 .min_w(0.0)
                 .child(md::view(app, tk, &key, prose, md::Look::Answer));
-        if has_thinking || has_tools {
-            answer = answer.mt(tk.r(1.0));
+        if has_work {
+            answer = answer.mt(tk.r(0.25));
         }
         if let Some(pk) = packet {
             let dk = format!("{key}-continuation");
@@ -920,16 +858,24 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
                         .child(
                             text(source.to_uppercase())
                                 .font(tk.t2xs(500.0))
-                                .color(tk.muted_fg),
+                                .color(tk.muted_fg)
+                                .truncate(),
                         )
-                        .child(text(label).font(tk.tsm(500.0)).color(tk.fg).mt(2.0));
+                        .child({
+                            // A source named by a file or an id keeps both ends when cut.
+                            let cut = Cut::of(&label);
+                            oneline::revealed(label, cut)
+                                .font(tk.tsm(500.0))
+                                .color(tk.fg)
+                                .mt(2.0)
+                        });
                     if let Some(d) = detail {
                         card = card.child(
                             text(d)
                                 .font(tk.txs(400.0))
                                 .color(tk.muted_fg)
                                 .mt(2.0)
-                                .wrap(),
+                                .wrap_anywhere(),
                         );
                     }
                     card
@@ -973,7 +919,8 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
                         })
                         .font(tk.txs(400.0))
                         .color(tk.muted_fg)
-                        .wrap(),
+                        .wrap_anywhere()
+                        .shrink(),
                     ),
             );
         }
@@ -992,7 +939,7 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
         .tool_calls
         .iter()
         .any(|c| c.status == ToolStatus::AwaitingConsent);
-    if review_pending.is_none() && !awaiting && !has_answer && !has_thinking && streaming {
+    if review_pending.is_none() && !awaiting && !has_answer && !has_steps && streaming {
         let label = m
             .activity_label
             .clone()
@@ -1005,7 +952,12 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
                 .role("status")
                 // ChatLoader hardcodes this English prefix.
                 .label(format!("Assistant status: {label}"))
-                .child(crate::txdetail::widgets::spinner(tk, tk.r(0.875)).a11y_hidden())
+                .child(crate::assistant::motion::loader(
+                    app,
+                    tk,
+                    crate::assistant::motion::activity(m),
+                    tk.r(1.25),
+                ))
                 .child(text(label).font(tk.txs(400.0)).color(tk.muted_fg)),
         );
     }
@@ -1018,7 +970,8 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
             )
             .font(tk.tsm(400.0))
             .color(tk.destructive)
-            .wrap(),
+            .wrap_anywhere()
+            .shrink(),
         );
         if let Some(code) = &m.error_code {
             line = line.child(
@@ -1043,6 +996,9 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
                 .color(tk.muted_fg)
                 .mt(tk.r(0.25)),
         );
+    }
+    if !visuals.is_empty() && !streaming {
+        c = c.child(visual::reply_footer(tk, &key, &visuals));
     }
     if has_answer && !streaming {
         let copy_key = format!("{key}-copy");

@@ -435,10 +435,10 @@ const TWO_COLUMNS_FROM: f32 = 780.0;
 pub fn title(app: &App, kind: Kind) -> String {
     match kind {
         Kind::Backend => t(&format!("{}.title", super::backend::copy_key(app))),
-        Kind::AiProvider => t(if app.settings.aiform.initial.is_some() {
+        Kind::AiProvider => t(if app.settings.aiform.edit {
             "settings:aiProvider.editTitle"
         } else {
-            "settings:aiProvider.addTitle"
+            "assistant:setup.title"
         }),
         Kind::ResetBook => t("settings:resetBook.title"),
         Kind::DeleteBooks => t("settings:deleteBooks.title"),
@@ -458,7 +458,7 @@ fn section_label(i: usize) -> String {
 pub fn view(app: &App, tk: &Tk, kind: Kind, layer: &mut Vec<El>) -> El {
     let parts = match kind {
         Kind::Backend => super::backend::page(app, tk, layer),
-        Kind::AiProvider => super::aiform::page(app, tk),
+        Kind::AiProvider => super::aiform::page(app, tk, layer),
         Kind::ResetBook => super::dialogs::reset_page(app, tk),
         Kind::DeleteBooks => super::dialogs::delete_page(app, tk),
         Kind::ChangePassphrase => super::dialogs::pass_page(app, tk),
@@ -485,7 +485,7 @@ pub fn view(app: &App, tk: &Tk, kind: Kind, layer: &mut Vec<El>) -> El {
             text(d)
                 .font(tk.tsm(400.0))
                 .color(tk.muted_fg)
-                .wrap()
+                .wrap_anywhere()
                 .max_w(tk.r(48.0)),
         );
     }
@@ -496,7 +496,12 @@ pub fn view(app: &App, tk: &Tk, kind: Kind, layer: &mut Vec<El>) -> El {
             tk,
             "set-page-aside",
             None,
-            vec![text(a).font(tk.tsm(400.0)).color(tk.muted_fg).wrap()],
+            vec![
+                text(a)
+                    .font(tk.tsm(400.0))
+                    .color(tk.muted_fg)
+                    .wrap_anywhere(),
+            ],
         )
     });
     let mut main = col().w_full().min_w(0.0);

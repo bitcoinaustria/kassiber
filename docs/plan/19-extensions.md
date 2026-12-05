@@ -316,7 +316,9 @@ using our plugin SDK".
 Contribution policy (owner decision 2026-09-30, in
 [CONTRIBUTING.md](../../CONTRIBUTING.md#outside-contributions)):
 
-- Outside pull requests are welcome as feature suggestions. Their code is never
+- Outside pull requests are welcome as bug fixes, feature suggestions, or
+  prompt requests (the prompt for a coding agent instead of code; added
+  2026-12-05). Their code is never
   merged, cherry-picked or rebased into the repository. When the maintainer
   accepts an idea, the maintainer implements it on a maintainer branch,
   credits the contributor, and closes the suggestion with a link.

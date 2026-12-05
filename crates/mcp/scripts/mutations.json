@@ -285,7 +285,7 @@
   {
     "id": "mcp-cancel-queued-work",
     "file": "crates/cli/src/mcp.rs",
-    "find": "                client\n                    .cancel(&operation_id)\n                    .map_err(crate::operator_cli::app_error)?;\n",
+    "find": "            client\n                .cancel(&operation_id)\n                .map_err(crate::operator_cli::app_error)?;\n",
     "replace": "",
     "expect_failing": [
       "cancelling_a_queued_call_cancels_its_operation"
@@ -459,8 +459,8 @@
   {
     "id": "mcp-desktop-lock-ends-lease",
     "file": "crates/daemon/src/lib.rs",
-    "find": "        let _ = self.agent_access.end_lease(false);\n        self.unlocked_passphrase = None;\n        self.backup_sessions.clear();",
-    "replace": "        self.unlocked_passphrase = None;\n        self.backup_sessions.clear();",
+    "find": "        let lease_result = self.agent_access.end_lease(true);",
+    "replace": "        let lease_result: Result<(), AppError> = Ok(());",
     "expect_failing": [
       "test_ending_the_desktop_session_ends_the_agent_lease"
     ],

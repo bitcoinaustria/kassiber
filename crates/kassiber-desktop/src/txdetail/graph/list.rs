@@ -169,7 +169,7 @@ fn io_row(c: &Ctx, p: &Payload, n: &Node, side: Side, v: View) -> El {
             text(m)
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg)
-                .wrap()
+                .wrap_anywhere()
                 .shrink(),
         );
     }

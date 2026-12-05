@@ -341,14 +341,14 @@ fn backend_row(tk: &Tk, b: &Backend) -> El {
             text(parts.join(" · "))
                 .font(tk.tsm(400.0))
                 .color(tk.muted_fg)
-                .wrap()
+                .wrap_anywhere()
                 .help(trust.note.clone()),
         )
         .child(
             text(b.url.clone())
                 .font(tk.txs(400.0).mono())
                 .color(tk.muted_fg)
-                .truncate(),
+                .truncate_middle(),
         );
     if model::is_coreln_commando(b) {
         left = left.child(

@@ -776,7 +776,7 @@ fn acquisition(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
                 .font(tk.txs(400.0))
                 .color(tk.destructive)
                 .role("alert")
-                .wrap(),
+                .wrap_anywhere(),
         );
     }
     c

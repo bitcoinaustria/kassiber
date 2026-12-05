@@ -180,6 +180,26 @@ fn read_zip_member(file: &mut File, member: &Member) -> Result<String> {
     }
     String::from_utf8(bytes).map_err(io_error)
 }
+/// Reads the CSV member whose file name is `name` from a local Kraken OHLCVT
+/// ZIP archive, under the same archive limits `rates sync` applies. `None`
+/// when the archive has no such member; more than one is an error. The
+/// bundled-history maintainer example (`update-bundled-kraken`) uses this.
+pub fn read_archive_member(path: &Path, name: &str) -> Result<Option<String>> {
+    let mut file = File::open(path).map_err(io_error)?;
+    let members = zip_members(&mut file)?;
+    let mut found = members
+        .iter()
+        .filter(|m| m.name.rsplit('/').next() == Some(name));
+    let Some(member) = found.next() else {
+        return Ok(None);
+    };
+    if found.next().is_some() {
+        return Err(validation(format!(
+            "Kraken archive has more than one {name} member"
+        )));
+    }
+    read_zip_member(&mut file, member).map(Some)
+}
 fn member_pair(name: &str) -> Option<(String, i64)> {
     let base = name.rsplit('/').next()?;
     if !base.to_lowercase().ends_with(".csv") {

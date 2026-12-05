@@ -874,7 +874,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                     })
                     .font(tk.txs(400.0))
                     .color(tk.muted_fg)
-                    .wrap()
+                    .wrap_anywhere()
                     .w_full(),
                 ),
         );

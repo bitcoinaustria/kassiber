@@ -4031,15 +4031,16 @@ Main sync 1's S7 slice brought the Reports screen to main #706.
 income; exact `transactionIds` up to the Transactions read's 128-id cap),
 lots with asset, category, entry type, exact quantity and Kennzahl, the
 core's `indicativeTax` for Austrian EUR books (`kassiber_reports::tax_estimate`,
-computed without the report blockers) and `rowsBeforeCryptoKennzahlen`. A root
+computed without the report blockers). A root
 without a book and a book without a country report `GENERIC`. The crypto
-Kennzahlen (KZ 172, 174, 176) start on 1 March 2022 in Vienna
+Kennzahlen (KZ 172, 174, 176) start on 1 January 2022 in Vienna, assuming the
+§ 124b Z 384 lit. c option for January and February 2022
 (`calendar::before_crypto_kennzahlen`): earlier rows are stated in no field in
 the capital-gains report and its CSV and full exports, the E 1kv detail rows
 and the year handoff; the Kennzahl summary before 2022 lists only KZ 801; the
-E 1kv report, its text, CSV and XLSX forms refuse a year before 2022 and a 2022
-with January or February crypto rows; an exit-tax departure before that day
-has no rate, no estimated tax, no KZ 174/176 and EXIT-011.
+E 1kv report, its text, CSV and XLSX forms refuse a year before 2022; an
+exit-tax departure before 1 March 2022 has no rate, no estimated tax, no
+KZ 174/176 and EXIT-011.
 `ui.journals.events.list` events carry the `explanationReference`
 `ui.reports.explain_capital_gain` accepts (`kassiber_reports::result_reference`)
 for current, taxable disposals and income. The AI projections that drop these
@@ -4068,8 +4069,8 @@ current cases when it names none and which records S3's acceptance per
 transaction. Effects carry `tax`: per-year realized gain/loss and income
 from the journal entries the state would store (written inside a savepoint
 that is always rolled back), and for an Austrian EUR book the Kennzahlen
-and the indicative tax, withheld by the active book's report blockers and
-by rows dated before 1 March 2022 (`kassiber_journals` `review_tax`,
+and the indicative tax, withheld by the active book's report blockers
+(`kassiber_journals` `review_tax`,
 `kassiber_reports::review_figures`). Artifacts and receipts carry the
 `delta`; apply recomputes it from the artifact's own effects with Python's
 `_tax_delta` semantics (`kassiber_transfers::review_delta`), so a malformed

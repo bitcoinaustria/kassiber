@@ -433,6 +433,20 @@ pub fn connect(
     }
 }
 
+/// Check whether a named pipe endpoint currently exists without opening a
+/// connection to the server.
+pub fn pipe_exists(endpoint: &str) -> bool {
+    let name = wide(OsStr::new(endpoint));
+    // SAFETY: NUL-terminated UTF-16 pipe name; a 1 ms wait queries pipe
+    // existence without creating a client handle or connecting.
+    if unsafe { WaitNamedPipeW(name.as_ptr(), 1) } != 0 {
+        return true;
+    }
+    // SAFETY: reads this thread's last-error value.
+    let error = unsafe { GetLastError() };
+    io::Error::from_raw_os_error(error as i32).kind() != io::ErrorKind::NotFound
+}
+
 struct ListenerState {
     closed: bool,
     pending: Option<RawHandle>,

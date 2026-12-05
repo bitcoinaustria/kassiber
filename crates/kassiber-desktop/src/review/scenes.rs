@@ -47,6 +47,35 @@ fn cause_by_reason(a: &App, reason: &str) -> Option<String> {
         .map(|g| g.key)
 }
 
+/// Scene-only: every wallet name in the loaded quarantine pages and suggested links made long,
+/// its real name kept as the distinguishing end, so cuts and wraps can be checked headless.
+fn lengthen_wallet_names(a: &mut App) {
+    fn walk(v: &mut serde_json::Value) {
+        match v {
+            serde_json::Value::Object(m) => {
+                for (k, x) in m.iter_mut() {
+                    let named = matches!(
+                        k.as_str(),
+                        "wallet" | "wallet_label" | "out_wallet_label" | "in_wallet_label"
+                    );
+                    match x {
+                        serde_json::Value::String(name) if named && !name.is_empty() => {
+                            *name = format!(
+                                "Familie Huber Langzeit-Kaltspeicher Tresor Wien Hauptbank {name}"
+                            );
+                        }
+                        _ => walk(x),
+                    }
+                }
+            }
+            serde_json::Value::Array(xs) => xs.iter_mut().for_each(walk),
+            _ => {}
+        }
+    }
+    a.review.rv.q.pages.iter_mut().for_each(walk);
+    a.review.rv.tr.live.iter_mut().flatten().for_each(walk);
+}
+
 pub const SCENES: &[crate::app::Scene] = &[
     ("review", review),
     // Nothing to review: the centred empty state (the plain demo book, kept clear synthetically).
@@ -74,6 +103,25 @@ pub const SCENES: &[crate::app::Scene] = &[
         if let Some(k) = first_cause(a) {
             super::state::card_mut(a, &k).expanded = true;
         }
+    }),
+    // Long wallet names on the cause rows, the linked pairs and the suggested links.
+    ("review-long-names", |a| {
+        review(a);
+        if let Some(k) = first_cause(a) {
+            super::state::card_mut(a, &k).expanded = true;
+        }
+        synthetic_links(a);
+        lengthen_wallet_names(a);
+    }),
+    ("review-long-names-de", |a| {
+        a.prefs.lang = Lang::De;
+        review(a);
+        synthetic_links(a);
+        lengthen_wallet_names(a);
+    }),
+    ("links-pair-row-long-names", |a| {
+        super::links_scenes::pair_row(a);
+        lengthen_wallet_names(a);
     }),
     // The waiting list open.
     ("review-waiting", |a| {

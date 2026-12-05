@@ -93,7 +93,6 @@ pub struct Report {
     pub tax_rate: Option<String>,
     /// `indicativeTax` present: (estimated cents or None, progressive cents sum, notes).
     pub tax: Option<(Option<f64>, f64, Vec<String>)>,
-    pub rows_before_fields: f64,
     pub needs_journals: bool,
     pub quarantines: f64,
     /// `taxYear`: the book's own tax year (first day `MM-DD`, zone) when the core cuts it
@@ -205,7 +204,6 @@ impl Report {
             e1kv_applies: d["e1kvApplies"].as_bool(),
             tax_rate: d["indicativeTax"]["rate"].as_str().map(str::to_owned),
             tax,
-            rows_before_fields: num(&d["rowsBeforeCryptoKennzahlen"]),
             needs_journals: d["status"]["needsJournals"].as_bool().unwrap_or(false),
             quarantines: num(&d["status"]["quarantines"]),
         }
@@ -936,23 +934,6 @@ pub fn readiness(
         return ready(
             tr("reports:readiness.noFields.title", &[("year", &first)]),
             detail,
-            Tone::Warning,
-            Glyph::Alert,
-            None,
-        );
-    }
-    let before = r.rows_before_fields;
-    if austrian && before > 0.0 {
-        return ready(
-            tr(
-                "reports:readiness.rowsBefore.title",
-                &[("year", &E1KV_FIRST_TAX_YEAR.to_string())],
-            ),
-            tc(
-                "reports:readiness.rowsBefore.detail",
-                n(before),
-                &[("year", &year.to_string())],
-            ),
             Tone::Warning,
             Glyph::Alert,
             None,
