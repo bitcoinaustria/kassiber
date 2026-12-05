@@ -311,11 +311,7 @@ pub fn tax(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> El {
             .center_y()
             .child(small_label(&taxable_label))
             .children(dirt.taxable.then(|| super::widgets::dirty_dot(tk))),
-        super::widgets::ui_switch(
-            tk,
-            "txd-taxable",
-            o.draft.taxable,
-            &taxable_label,
+        crate::ui::switch(tk, "txd-taxable", o.draft.taxable, &taxable_label).on_press(
             |a: &mut App| {
                 if let Some(o) = a.detail.open.as_mut() {
                     o.draft.taxable = !o.draft.taxable;
@@ -336,11 +332,7 @@ pub fn tax(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> El {
                     .child(super::widgets::kbd(tk, "e"))
                     .child(text(")").font(tk.txs(400.0)).color(tk.muted_fg)),
             ),
-        super::widgets::ui_switch(
-            tk,
-            "txd-excluded",
-            o.draft.excluded,
-            &excluded_label,
+        crate::ui::switch(tk, "txd-excluded", o.draft.excluded, &excluded_label).on_press(
             |a: &mut App| {
                 if let Some(o) = a.detail.open.as_mut() {
                     o.draft.excluded = !o.draft.excluded;
@@ -696,11 +688,12 @@ fn acquisition(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
     }
     let can_preview = changed && !locked && !o.busy.acq;
     let mut buttons = row().gap(tk.r(0.375));
-    let mut pv = super::widgets::button(
+    let mut pv = crate::ui::button::button_busy(
         tk,
         "txd-acq-preview",
         super::widgets::Variant::Outline,
         super::widgets::Size::Sm,
+        o.busy.acq,
         None,
         &t("transactions:tax.acquisition.preview"),
         can_preview,
@@ -709,19 +702,12 @@ fn acquisition(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
         pv = pv.on_press(super::actions::acq_preview);
     }
     buttons = buttons.child(pv);
-    if o.busy.acq {
-        buttons = buttons.child(
-            super::widgets::spinner(tk, tk.r(0.875))
-                .role("status")
-                .label(t("common:state.loading")),
-        );
-    }
     if let Some(p) = &o.acq_preview {
         let ok = !locked && !o.busy.acq;
         let mut ap = super::widgets::button(
             tk,
             "txd-acq-apply",
-            super::widgets::Variant::Default,
+            super::widgets::Variant::Outline,
             super::widgets::Size::Sm,
             None,
             &t("transactions:tax.acquisition.apply"),

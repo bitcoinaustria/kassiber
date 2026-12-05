@@ -891,7 +891,7 @@ fn wallet_editor(app: &App, tk: &Tk) -> El {
         w::button(
             tk,
             key.to_owned(),
-            Variant::Ghost,
+            Variant::Link,
             Size::Xs,
             None,
             &text_,
@@ -901,9 +901,8 @@ fn wallet_editor(app: &App, tk: &Tk) -> El {
     };
     c = c.child(
         row()
-            .gap(tk.r(0.25))
+            .gap(tk.r(0.75))
             .center_y()
-            .ml(-tk.r(0.5))
             .child(small(
                 "txs-export-wallets-all",
                 t("transactions:dashboard.export.selectAll"),
@@ -1161,7 +1160,7 @@ fn preview_pane(app: &App, tk: &Tk) -> El {
         let toggle = w::button(
             tk,
             "txs-export-columns",
-            Variant::Ghost,
+            Variant::Link,
             Size::Xs,
             Some(if all {
                 &I::CHEVRON_UP
@@ -1177,11 +1176,7 @@ fn preview_pane(app: &App, tk: &Tk) -> El {
         )
         .expanded(all)
         .on_press(|a: &mut App| a.txs.export.all_columns = !a.txs.export.all_columns);
-        let mut bar = row()
-            .w_full()
-            .gap(tk.r(0.75))
-            .center_y()
-            .child(toggle.ml(-tk.r(0.5)));
+        let mut bar = row().w_full().gap(tk.r(0.75)).center_y().child(toggle);
         if !all && rows_n > SUMMARY_ROWS {
             bar = bar.child(el().grow(1.0)).child(
                 text(s::first_rows(SUMMARY_ROWS.min(shown)))
@@ -1874,11 +1869,12 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         !e.busy,
     )
     .on_press(close);
-    let submit = w::button(
+    let submit = crate::ui::button::button_busy(
         tk,
         "txs-export-submit",
         Variant::Default,
         Size::Sm,
+        e.busy,
         Some(&I::DOWNLOAD),
         &submit_label,
         can,
