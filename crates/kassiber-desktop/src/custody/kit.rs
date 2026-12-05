@@ -1,5 +1,5 @@
-//! Building blocks every part of the Transfers screen shares: shadcn buttons in the sizes the
-//! screen uses, the titled card header and its count, the stat tile, rail icons, the cut wallet
+//! Building blocks every part of the Transfers screen shares (buttons come from `crate::ui::button`):
+//! the titled card header and its count, the stat tile, rail icons, the cut wallet
 //! name, exact bitcoin figures, row hints, the readiness pill, the developer badge, dropdown
 //! menus and dialogs. Each part keeps its own popup state; a menu or dialog is told how to close.
 
@@ -12,10 +12,8 @@ use super::model::Rail;
 use crate::app::App;
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{self, Size, Variant};
+use crate::ui::button::{self as btn, Variant};
 use crate::ui::{ic, sensitive};
-
-pub use widgets::Variant as Var;
 
 // ---- Colours -----------------------------------------------------------------------------------
 
@@ -85,83 +83,6 @@ pub fn emerald_icon(tk: &Tk) -> Color {
         "emerald-600"
     })
 }
-
-// ---- Buttons -----------------------------------------------------------------------------------
-
-/// shadcn `Button size="sm"` (`h-8`).
-pub fn btn(
-    tk: &Tk,
-    key: impl Into<String>,
-    variant: Variant,
-    glyph: Option<&'static Icon>,
-    label: &str,
-    enabled: bool,
-) -> El {
-    widgets::button(tk, key, variant, Size::Sm, glyph, label, enabled)
-}
-
-/// `btn` (the web's `size-3.5` icon is the shared small-button icon).
-pub fn btn35(
-    tk: &Tk,
-    key: impl Into<String>,
-    variant: Variant,
-    glyph: Option<&'static Icon>,
-    label: &str,
-    enabled: bool,
-) -> El {
-    btn(tk, key, variant, glyph, label, enabled)
-}
-
-/// The extra-small button (the inline retry / check-again buttons).
-pub fn btn_xs(
-    tk: &Tk,
-    key: impl Into<String>,
-    variant: Variant,
-    glyph: Option<&'static Icon>,
-    label: &str,
-    enabled: bool,
-) -> El {
-    widgets::button(tk, key, variant, Size::Xs, glyph, label, enabled)
-}
-
-/// The default size (`h-9`).
-pub fn btn_md(
-    tk: &Tk,
-    key: impl Into<String>,
-    variant: Variant,
-    glyph: Option<&'static Icon>,
-    label: &str,
-    enabled: bool,
-) -> El {
-    widgets::button(tk, key, variant, Size::Sm, glyph, label, enabled)
-}
-
-/// A button whose leading glyph is the spinner while `busy`.
-pub fn btn_busy(
-    tk: &Tk,
-    key: impl Into<String>,
-    variant: Variant,
-    busy: bool,
-    glyph: Option<&'static Icon>,
-    label: &str,
-    enabled: bool,
-) -> El {
-    crate::ui::button::button_busy(tk, key, variant, Size::Sm, busy, glyph, label, enabled)
-}
-
-/// A ghost/outline square icon button.
-pub fn icon_btn(
-    tk: &Tk,
-    key: impl Into<String>,
-    variant: Variant,
-    side: f32,
-    glyph: &'static Icon,
-    glyph_size: f32,
-    label: String,
-) -> El {
-    widgets::icon_button(tk, key, variant, side, glyph, glyph_size, label)
-}
-
 /// `Loader2 animate-spin`.
 pub fn spinner(tk: &Tk, size: f32, color: Color) -> El {
     let _ = tk;
@@ -897,7 +818,7 @@ pub fn dialog(
             }],
         )
     };
-    let close_btn = widgets::icon_button(
+    let close_btn = btn::icon_button(
         tk,
         format!("{key}-close"),
         Variant::Ghost,

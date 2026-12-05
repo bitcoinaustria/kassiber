@@ -12,13 +12,14 @@ use rune::{Color, Cx, El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
 use rune_kit::{Placement, TextArea, TextInput};
 use serde_json::{Value, json};
 
-use super::kit::{self, Var};
+use super::kit;
 use super::model::{num, s, strs};
 use super::{Popup, toggle};
 use crate::app::{App, Reply, Route};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::button::{self as btn, Size, Variant};
 use crate::ui::{ic, sensitive, surface};
 
 #[derive(Default)]
@@ -561,7 +562,7 @@ fn verify_actions(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Option<El> {
         let mut v = crate::reports::ledger::common::action(
             tk,
             "rc-verify",
-            Var::Outline,
+            Variant::Outline,
             &I::GLOBE,
             &label,
             rc.verifying,
@@ -577,10 +578,10 @@ fn verify_actions(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Option<El> {
             v
         });
         if backends.len() > 1 {
-            let mut chev = crate::txdetail::widgets::icon_button(
+            let mut chev = btn::icon_button(
                 tk,
                 "rc-verify-backend",
-                Var::Outline,
+                Variant::Outline,
                 tk.r(2.0),
                 &I::CHEVRON_DOWN,
                 tk.r(1.0),
@@ -611,10 +612,11 @@ fn verify_actions(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Option<El> {
         actions = actions.child(group);
     }
     if rc.verifying {
-        let mut stop = kit::btn(
+        let mut stop = btn::button(
             tk,
             "rc-stop",
-            Var::Ghost,
+            Variant::Ghost,
+            Size::Sm,
             Some(&I::SQUARE),
             &t("review:reconcile.stopVerify"),
             !rc.cancel_pending,
@@ -837,10 +839,11 @@ fn input_section(app: &App, tk: &Tk, hidden: bool, busy: bool, side_by_side: boo
         );
     }
     let mut bar = row().w_full().gap(tk.r(0.5)).center_y();
-    let mut import = kit::btn(
+    let mut import = btn::button(
         tk,
         "rc-import-csv",
-        Var::Ghost,
+        Variant::Ghost,
+        Size::Sm,
         Some(&I::FILE_SPREADSHEET),
         &t("review:reconcile.importCsv"),
         !busy,
@@ -850,10 +853,11 @@ fn input_section(app: &App, tk: &Tk, hidden: bool, busy: bool, side_by_side: boo
     }
     bar = bar.child(import);
     if has_input {
-        let mut clear = kit::btn(
+        let mut clear = btn::button(
             tk,
             "rc-clear",
-            Var::Ghost,
+            Variant::Ghost,
+            Size::Sm,
             None,
             &t("review:reconcile.clear"),
             !busy,
@@ -874,11 +878,11 @@ fn input_section(app: &App, tk: &Tk, hidden: bool, busy: bool, side_by_side: boo
     } else {
         "Ctrl+Enter"
     };
-    let mut check = crate::ui::button::button(
+    let mut check = btn::button(
         tk,
         "rc-check",
-        crate::ui::button::Variant::Default,
-        crate::ui::button::Size::Sm,
+        Variant::Default,
+        Size::Sm,
         Some(&I::SEARCH),
         &label,
         enabled,
@@ -1092,10 +1096,11 @@ fn results_column(
             .key("rc-filter-query"),
     );
     let copied = app.clock < rc.copied_until;
-    let mut copy = kit::btn(
+    let mut copy = btn::button(
         tk,
         "rc-copy-csv",
-        Var::Outline,
+        Variant::Outline,
+        Size::Sm,
         Some(&I::CLIPBOARD_COPY),
         &if copied {
             t("review:reconcile.copied")
@@ -1245,10 +1250,10 @@ fn results_column(
                         tb::cell_text(input.clone(), tk.txs(400.0).mono(), tk.fg).truncate_middle()
                     })
                     .child(
-                        crate::txdetail::widgets::icon_button(
+                        btn::icon_button(
                             tk,
                             format!("rc-copy-{index}"),
-                            Var::Ghost,
+                            Variant::Ghost,
                             tk.r(1.5),
                             &I::COPY,
                             tk.r(0.75),

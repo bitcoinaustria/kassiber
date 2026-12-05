@@ -9,7 +9,7 @@ use std::collections::{HashMap, VecDeque};
 use rune::{Color, Cx, El, Shadow, Tx, col, el, row, text};
 use serde_json::{Value, json};
 
-use super::super::kit::{self, Var};
+use super::super::kit;
 use super::super::link_model::{
     self, FeeCheck, LinkLeg, Parts, bps_text, date_time, fee_share_bps, short_id,
 };
@@ -18,6 +18,7 @@ use crate::app::{App, Currency, Reply};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::{MASK, Tk};
+use crate::ui::button::{self as btn, Size, Variant};
 use crate::ui::{ic, sensitive};
 
 /// Who a read or a run is for: its replies come back under that part's tags.
@@ -998,10 +999,11 @@ pub fn outcome_view(
             if let Some(f) = on_retry {
                 c = c.child(
                     row().child(
-                        kit::btn_xs(
+                        btn::button(
                             tk,
                             format!("{key}-retry"),
-                            Var::Outline,
+                            Variant::Outline,
+                            Size::Xs,
                             Some(&I::ROTATE_CCW),
                             &t("review:transfersPage.effects.retry"),
                             true,
@@ -1228,10 +1230,10 @@ pub fn move_leg(
         }
         let payload = id.clone();
         foot = foot.child(short).child(
-            kit::icon_btn(
+            btn::icon_button(
                 tk,
                 format!("{key}-copy"),
-                Var::Ghost,
+                Variant::Ghost,
                 tk.r(1.5),
                 &I::COPY,
                 tk.r(0.875),
@@ -1313,10 +1315,10 @@ pub fn panel_shell(
                 .child(desc),
         )
         .child({
-            let b = kit::icon_btn(
+            let b = btn::icon_button(
                 tk,
                 format!("{key}-close"),
-                Var::Ghost,
+                Variant::Ghost,
                 tk.r(1.75),
                 &I::X,
                 tk.r(1.0),
@@ -1426,10 +1428,10 @@ pub fn dialog_shell(
                 .role("heading"),
         )
         .child(desc);
-    let close_btn = kit::icon_btn(
+    let close_btn = btn::icon_button(
         tk,
         format!("{key}-close"),
-        Var::Ghost,
+        Variant::Ghost,
         tk.r(1.75),
         &I::X,
         tk.r(1.0),
@@ -1507,48 +1509,6 @@ pub fn warnings(app: &App, tk: &Tk, lines: &[String]) -> El {
         );
     }
     c
-}
-
-/// A destructive button (`variant="destructive"`), with the spinner while busy.
-pub fn destructive_btn(
-    tk: &Tk,
-    key: impl Into<String>,
-    label: &str,
-    enabled: bool,
-    busy: bool,
-) -> El {
-    crate::ui::button::button_busy(
-        tk,
-        key,
-        Var::Destructive,
-        crate::ui::button::Size::Sm,
-        busy,
-        None,
-        label,
-        enabled,
-    )
-}
-
-/// `Button` in the default size, the spinner leading while busy.
-pub fn md_btn(
-    tk: &Tk,
-    key: impl Into<String>,
-    variant: Var,
-    glyph: Option<&'static rune::Icon>,
-    label: &str,
-    enabled: bool,
-    busy: bool,
-) -> El {
-    crate::ui::button::button_busy(
-        tk,
-        key,
-        variant,
-        crate::ui::button::Size::Sm,
-        busy,
-        glyph,
-        label,
-        enabled,
-    )
 }
 
 #[cfg(test)]

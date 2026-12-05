@@ -13,7 +13,7 @@ use rune::{Color, Cx, El, Tx, col, el, row, text};
 use rune_kit::Placement;
 use serde_json::{Value, json};
 
-use super::kit::{self, Entry, Var};
+use super::kit::{self, Entry};
 use super::link::{self, LinkStart, LinkedResult, Preset};
 use super::link_model::{self, Parts, date_part, date_time, has_open_part, kind_key, time_part};
 use super::model::{self, Dismissal, Filter, Lineage, LinkedMove, Pair, Source, Unlinked, Verdict};
@@ -24,6 +24,7 @@ use crate::app::{App, Currency, Reply};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::button::{self as btn, Size, Variant};
 use crate::ui::popup::TriggerExt;
 use crate::ui::{ic, sensitive};
 
@@ -1204,10 +1205,11 @@ fn advanced(
     tab: Tab,
     gap: Option<&str>,
 ) -> El {
-    let back = kit::btn35(
+    let back = btn::button(
         tk,
         "tp-back",
-        Var::Ghost,
+        Variant::Ghost,
+        Size::Sm,
         Some(&I::ARROW_LEFT),
         &t("review:transfersPage.back"),
         true,
@@ -1513,20 +1515,21 @@ fn header(app: &App, tk: &Tk, layer: &mut Vec<El>, v: Verdict, tab: StatusTab) -
                     .child(ic(&I::CIRCLE_HELP, tk.r(0.875), tk.muted_fg).group_color(tk.fg)),
             ),
     });
-    let link_btn = kit::btn(
+    let link_btn = btn::button(
         tk,
         "tp-link-manually",
-        Var::Outline,
+        Variant::Outline,
+        Size::Sm,
         Some(&I::LINK_2),
         &t("review:transfersPage.linkManually"),
         true,
     )
     .gap(tk.r(0.5))
     .on_press(|a: &mut App| open_link(a, None));
-    let menu_btn = kit::icon_btn(
+    let menu_btn = btn::icon_button(
         tk,
         "tp-menu",
-        Var::Outline,
+        Variant::Outline,
         tk.r(2.0),
         &I::ELLIPSIS,
         tk.r(1.0),
@@ -1852,10 +1855,11 @@ fn held_unavailable_card(tk: &Tk, incomplete: bool) -> El {
         );
     if !incomplete {
         r = r.child(
-            kit::btn_xs(
+            btn::button(
                 tk,
                 "tp-held-retry",
-                Var::Ghost,
+                Variant::Ghost,
+                Size::Xs,
                 Some(&I::REFRESH_CW),
                 &t("review:transfersPage.verdict.retry"),
                 true,
@@ -2016,10 +2020,10 @@ fn row_menu_with(
         );
     }
     let k = key.clone();
-    kit::icon_btn(
+    btn::icon_button(
         tk,
         anchor,
-        Var::Ghost,
+        Variant::Ghost,
         tk.r(1.75),
         &I::ELLIPSIS,
         tk.r(1.0),
@@ -2113,10 +2117,11 @@ fn held_question(app: &App, tk: &Tk, layer: &mut Vec<El>, d: &Dismissal) -> El {
         .role("group")
         .label(t("review:transfersPage.held.answers"))
         .child(
-            kit::btn(
+            btn::button(
                 tk,
                 format!("tp-held-back-{}", d.id),
-                Var::Default,
+                Variant::Default,
+                Size::Sm,
                 Some(&I::LINK_2),
                 &tr(
                     "review:transfersPage.held.linkBack",
@@ -2128,10 +2133,11 @@ fn held_question(app: &App, tk: &Tk, layer: &mut Vec<El>, d: &Dismissal) -> El {
             .on_press(move |a: &mut App| link_back(a, Some(id.clone()), None)),
         )
         .child(
-            kit::btn(
+            btn::button(
                 tk,
                 format!("tp-held-diff-{}", d.id),
-                Var::Outline,
+                Variant::Outline,
+                Size::Sm,
                 Some(&I::ARROW_LEFT_RIGHT),
                 &t("review:transfersPage.held.linkDifferently"),
                 !pending,
@@ -2141,10 +2147,11 @@ fn held_question(app: &App, tk: &Tk, layer: &mut Vec<El>, d: &Dismissal) -> El {
         );
     if app.prefs.developer_tools {
         answers = answers.child(
-            kit::btn(
+            btn::button(
                 tk,
                 format!("tp-held-desc-{}", d.id),
-                Var::Ghost,
+                Variant::Ghost,
+                Size::Sm,
                 Some(&I::WRENCH),
                 &t("review:transfersPage.held.describe"),
                 true,
@@ -2288,10 +2295,11 @@ fn rest_hold(
         .role("group")
         .label(t("review:transfersPage.held.answers"))
         .child(
-            kit::btn(
+            btn::button(
                 tk,
                 format!("tp-rest-link-{}", pair.id),
-                Var::Default,
+                Variant::Default,
+                Size::Sm,
                 Some(&I::LINK_2),
                 &t("review:transfersPage.restHold.linkRest"),
                 true,
@@ -2301,10 +2309,11 @@ fn rest_hold(
         );
     if let Some(m) = mv {
         answers = answers.child(
-            kit::btn(
+            btn::button(
                 tk,
                 format!("tp-rest-show-{}", pair.id),
-                Var::Outline,
+                Variant::Outline,
+                Size::Sm,
                 Some(&I::INFO),
                 &t("review:transfersPage.restHold.show"),
                 true,
@@ -2315,10 +2324,11 @@ fn rest_hold(
     }
     if dev && let Some(g) = gap {
         answers = answers.child(
-            kit::btn(
+            btn::button(
                 tk,
                 format!("tp-rest-review-{}", pair.id),
-                Var::Ghost,
+                Variant::Ghost,
+                Size::Sm,
                 Some(&I::WRENCH),
                 &t("review:transfersPage.gapHold.review"),
                 true,
@@ -2412,10 +2422,11 @@ fn gap_hold(app: &App, tk: &Tk, item: &Value) -> El {
     );
     let gap = gap_of(item);
     let action = if app.prefs.developer_tools {
-        kit::btn(
+        btn::button(
             tk,
             format!("tp-gap-review-{}", model::s(item, "transaction_id")),
-            Var::Outline,
+            Variant::Outline,
+            Size::Sm,
             Some(&I::WRENCH),
             &t("review:transfersPage.gapHold.review"),
             true,
@@ -2526,10 +2537,11 @@ fn unlinked_card(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, lw: 
             .center_y()
             .justify_end()
             .child(
-                kit::btn35(
+                btn::button(
                     tk,
                     format!("tp-unl-again-{}", r.key.replace('\u{0}', "-")),
-                    Var::Default,
+                    Variant::Default,
+                    Size::Sm,
                     Some(&I::LINK_2),
                     &t(if r.pair.is_some() {
                         "review:transfersPage.unlinked.linkAgain"
@@ -2754,10 +2766,11 @@ fn set_aside_card(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, lw:
             .center_y()
             .justify_end()
             .child(
-                kit::btn35(
+                btn::button(
                     tk,
                     format!("tp-restore-{}", d.id),
-                    Var::Ghost,
+                    Variant::Ghost,
+                    Size::Sm,
                     Some(&I::ROTATE_CCW),
                     &t("review:transfersPage.setAside.restore"),
                     !pending,
@@ -2908,10 +2921,11 @@ fn linked_card(
 
     // The filter menu.
     let filter_open = s.popup == Some(Popup::Filter);
-    let mut fbtn = kit::btn35(
+    let mut fbtn = btn::button(
         tk,
         "tp-filter",
-        Var::Outline,
+        Variant::Outline,
+        Size::Sm,
         Some(&I::SLIDERS_HORIZONTAL),
         &t("review:transfersPage.linked.filter.label"),
         true,
@@ -3073,10 +3087,11 @@ fn linked_card(
                         .wrap(),
                 )
                 .child(
-                    kit::btn_xs(
+                    btn::button(
                         tk,
                         "tp-linked-retry",
-                        Var::Ghost,
+                        Variant::Ghost,
+                        Size::Xs,
                         Some(&I::REFRESH_CW),
                         &t("review:transfersPage.verdict.retry"),
                         true,
@@ -3230,10 +3245,11 @@ fn linked_card(
                         .wrap(),
                 )
                 .child(
-                    kit::btn35(
+                    btn::button(
                         tk,
                         "tp-empty-link",
-                        Var::Outline,
+                        Variant::Outline,
+                        Size::Sm,
                         Some(&I::LINK_2),
                         &t("review:transfersPage.linkManually"),
                         true,
@@ -3659,10 +3675,10 @@ fn linked_row(
         Some(c.actions),
         true,
         tb::PY_COMPACT,
-        kit::icon_btn(
+        btn::icon_button(
             tk,
             menu_key,
-            Var::Ghost,
+            Variant::Ghost,
             tk.r(1.75),
             &I::ELLIPSIS,
             tk.r(1.0),
@@ -3791,11 +3807,9 @@ fn note_view(app: &App, tk: &Tk, n: &Note, compact: bool) -> El {
     };
     let mut buttons: Vec<El> = vec![];
     let k = if compact { "strip" } else { "toast" };
-    let size = crate::txdetail::widgets::Size::Xs;
-    let mk = |key: String, v: Var, label: String, enabled: bool| {
-        size_btn(crate::txdetail::widgets::button(
-            tk, key, v, size, None, &label, enabled,
-        ))
+    let size = Size::Xs;
+    let mk = |key: String, v: Variant, label: String, enabled: bool| {
+        size_btn(btn::button(tk, key, v, size, None, &label, enabled))
     };
     match &n.kind {
         NoteKind::Linked { pair_id, send_id } => {
@@ -3804,7 +3818,7 @@ fn note_view(app: &App, tk: &Tk, n: &Note, compact: bool) -> El {
                 buttons.push(
                     mk(
                         format!("tp-{k}-linkrest"),
-                        Var::Default,
+                        Variant::Default,
                         t("review:transfersPage.strip.linkRest"),
                         true,
                     )
@@ -3816,7 +3830,7 @@ fn note_view(app: &App, tk: &Tk, n: &Note, compact: bool) -> El {
                 buttons.push(
                     mk(
                         format!("tp-{k}-undo"),
-                        Var::Outline,
+                        Variant::Outline,
                         t("review:transfersPage.toast.undo"),
                         !pending,
                     )
@@ -3833,7 +3847,7 @@ fn note_view(app: &App, tk: &Tk, n: &Note, compact: bool) -> El {
             buttons.push(
                 mk(
                     format!("tp-{k}-undo"),
-                    Var::Outline,
+                    Variant::Outline,
                     t("review:transfersPage.toast.undo"),
                     !pending,
                 )
@@ -3848,7 +3862,7 @@ fn note_view(app: &App, tk: &Tk, n: &Note, compact: bool) -> El {
             };
             let kind = n.kind.clone();
             buttons.push(
-                mk(format!("tp-{k}-undo"), Var::Outline, label, !pending)
+                mk(format!("tp-{k}-undo"), Variant::Outline, label, !pending)
                     .on_press(move |a: &mut App| undo_unpair(a, &kind)),
             );
         }
@@ -3863,7 +3877,7 @@ fn note_view(app: &App, tk: &Tk, n: &Note, compact: bool) -> El {
         buttons.push(
             mk(
                 format!("tp-{k}-diff"),
-                Var::Ghost,
+                Variant::Ghost,
                 t("review:transfersPage.toast.linkDifferently"),
                 true,
             )
@@ -3873,10 +3887,10 @@ fn note_view(app: &App, tk: &Tk, n: &Note, compact: bool) -> El {
             }),
         );
     }
-    let close = kit::icon_btn(
+    let close = btn::icon_button(
         tk,
         format!("tp-{k}-close"),
-        Var::Ghost,
+        Variant::Ghost,
         if compact { tk.r(1.5) } else { tk.r(1.25) },
         &I::X,
         tk.r(0.875),

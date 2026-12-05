@@ -1,107 +1,16 @@
-//! Building blocks the Review and Reconcile screens share: shadcn buttons in the sizes these
-//! screens use, link buttons, the `InfoNote` popover, a checkbox, dialogs and skeletons.
+//! Building blocks the Review and Reconcile screens share (buttons come from `crate::ui::button`):
+//! the `InfoNote` popover, a checkbox, dialogs and skeletons.
 
-use rune::{Color, El, Icon, Shadow, col, el, row, text};
+use rune::{Color, El, Shadow, col, el, row, text};
 use rune_kit::Placement;
 
 use crate::app::App;
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{self, Size, Variant};
+use crate::ui::button::{self as btn, Variant};
 use crate::ui::ic;
 
-pub use widgets::{Variant as Var, spinner};
-
-/// shadcn `Button` (`size="sm"` unless said otherwise).
-pub fn btn(
-    tk: &Tk,
-    key: impl Into<String>,
-    variant: Variant,
-    glyph: Option<&'static Icon>,
-    label: &str,
-    enabled: bool,
-) -> El {
-    widgets::button(tk, key, variant, Size::Sm, glyph, label, enabled)
-}
-
-/// shadcn `Button` in the default size (`h-9`).
-pub fn btn_md(
-    tk: &Tk,
-    key: impl Into<String>,
-    variant: Variant,
-    glyph: Option<&'static Icon>,
-    label: &str,
-    enabled: bool,
-) -> El {
-    widgets::button(tk, key, variant, Size::Sm, glyph, label, enabled)
-}
-
-/// A button whose leading glyph is the spinner while `busy` (`size="sm"`).
-pub fn btn_busy(
-    tk: &Tk,
-    key: impl Into<String>,
-    variant: Variant,
-    busy: bool,
-    glyph: Option<&'static Icon>,
-    label: &str,
-    enabled: bool,
-) -> El {
-    crate::ui::button::button_busy(tk, key, variant, Size::Sm, busy, glyph, label, enabled)
-}
-
-/// `Button variant="link" size="sm" className="h-auto p-0 text-xs"`.
-pub fn link(tk: &Tk, key: impl Into<String>, label: &str, enabled: bool) -> El {
-    let key = key.into();
-    row()
-        .key(key)
-        .gap(tk.r(0.25))
-        .center_y()
-        .role("button")
-        .label(label.to_owned())
-        .focusable(enabled)
-        .disabled(!enabled)
-        .opacity(if enabled { 1.0 } else { 0.5 })
-        .hover_group()
-        .child(
-            text(label.to_owned())
-                .font(tk.txs(500.0))
-                .color(tk.primary)
-                .group_opacity(1.0, 0.8),
-        )
-}
-
-/// A link button with an explicit accessible name (`aria-label`).
-pub fn link_named(
-    tk: &Tk,
-    key: impl Into<String>,
-    label: &str,
-    name: String,
-    enabled: bool,
-    busy: bool,
-) -> El {
-    let key = key.into();
-    let mut r = row()
-        .key(key)
-        .gap(tk.r(0.25))
-        .center_y()
-        .role("button")
-        .label(name)
-        .focusable(enabled)
-        .disabled(!enabled)
-        .opacity(if enabled { 1.0 } else { 0.5 })
-        .hover_group();
-    if busy {
-        r = r.child(
-            ic(&I::LOADER_CIRCLE, tk.r(0.75), tk.primary).looping(rune::LoopSpec::rotation(0.9)),
-        );
-    }
-    r.child(
-        text(label.to_owned())
-            .font(tk.txs(500.0))
-            .color(tk.primary)
-            .group_opacity(1.0, 0.8),
-    )
-}
+pub use crate::txdetail::widgets::spinner;
 
 /// `InfoNote`: an info button whose notes open in a popover (`w-72 p-3 text-xs space-y-1`).
 pub fn info_note(
@@ -271,7 +180,7 @@ pub fn dialog(
             }],
         )
     };
-    let close_btn = widgets::icon_button(
+    let close_btn = btn::icon_button(
         tk,
         format!("{key}-close"),
         Variant::Ghost,

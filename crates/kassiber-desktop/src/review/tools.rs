@@ -8,13 +8,14 @@ use rune::{Color, Cx, El, TextEdit, Tx, col, el, row, text};
 use rune_kit::{Placement, TextInput};
 use serde_json::{Value, json};
 
-use super::kit::{self, Var};
+use super::kit;
 use super::model::{num, s};
 use super::{Popup, toggle};
 use crate::app::{App, Reply, ToastTone};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::button::{self as btn, Size, Variant};
 use crate::ui::{ic, surface};
 
 const PAGE: usize = 150;
@@ -380,10 +381,11 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                     .align(rune::Align::Center),
             )
             .child(
-                kit::btn(
+                btn::button(
                     tk,
                     "rc-tools-choose",
-                    Var::Default,
+                    Variant::Default,
+                    Size::Sm,
                     Some(&I::FILE_UP),
                     &t("review:reconcile.tools.chooseFile"),
                     true,
@@ -453,10 +455,11 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .color(tk.muted_fg),
         );
     let export_enabled = result.is_some() && !fetching && !s.exporting && error.is_none();
-    let mut export = kit::btn(
+    let mut export = btn::button(
         tk,
         "rc-tools-export",
-        Var::Outline,
+        Variant::Outline,
+        Size::Sm,
         Some(&I::DOWNLOAD),
         &if s.exporting {
             t("review:reconcile.tools.exporting")
@@ -494,7 +497,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                         .px(tk.r(0.75))
                         .gap(tk.r(0.5))
                         .center_y(),
-                    Var::Outline,
+                    Variant::Outline,
                     tk.r(2.25),
                 )
                 .role("button")
@@ -566,7 +569,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                         .px(tk.r(0.625))
                         .gap(tk.r(0.375))
                         .center_y(),
-                    Var::Outline,
+                    Variant::Outline,
                     tk.r(2.0),
                 )
                 .role("button")
@@ -965,10 +968,11 @@ fn comparison(
                 .justify_center()
                 .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
                 .child(
-                    kit::btn(
+                    btn::button(
                         tk,
                         "rc-tools-more",
-                        Var::Ghost,
+                        Variant::Ghost,
+                        Size::Sm,
                         None,
                         &tc(
                             "review:reconcile.tools.showMore",
@@ -1547,9 +1551,12 @@ fn row_el(
             .child(date)
             .child(el().grow(1.0))
             .child(
-                kit::link(
+                btn::button(
                     tk,
                     format!("rc-open-{}", s(r, "id")),
+                    Variant::Link,
+                    Size::Xs,
+                    None,
                     &t("review:reconcile.tools.openTransaction"),
                     true,
                 )
@@ -1603,10 +1610,10 @@ fn row_el(
     );
     let issue = issue(tk, r, currency, tool);
     let open = match book_ref {
-        Some(rf) if wide => crate::txdetail::widgets::icon_button(
+        Some(rf) if wide => btn::icon_button(
             tk,
             format!("rc-open-{}", s(r, "id")),
-            Var::Ghost,
+            Variant::Ghost,
             tk.r(1.75),
             &I::ARROW_UP_RIGHT,
             tk.r(0.875),
