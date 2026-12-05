@@ -1760,6 +1760,20 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
 
 ## Accounting correctness and custody
 
+- [ ] Exchange fiat lost in the finalized tax projection: a custody slice
+  keeps the row's `fiat_rate` and clears `fiat_value`/`fiat_value_exact`
+  (`crates/custody/src/finalized_projection/principal.rs`), and the tax
+  engine values a row by its rate before its stored value
+  (`tax-engine/core/src/ledger/normalize.rs`, `spot_price`). A priced
+  exchange row whose stored fiat is not the rate times the quantity (a
+  fiat fee on top or taken off) is taxed at the rate: a Strike sale of
+  0.001 BTC at `BTC Price` 100000 that credited 99 after a fee of 1 is
+  booked with proceeds 100, and a buy that cost 1001 with basis 1000.
+  Every importer that stores a price beside a fee-adjusted fiat value
+  does this, before and after the 2026-12-05 Strike changes (PR #935
+  review R1-BUG-1). Decide whether the projection carries the stored fiat
+  per slice or importers store the effective rate; either changes tax
+  amounts and needs owner sign-off and a golden rewrite.
 - [x] Python reference (wrong numbers): FIFO lot order among acquisitions
   sharing `occurred_at` and `created_at` fell back to the random row id, so
   books built from the same import booked different gains. Composition, the
