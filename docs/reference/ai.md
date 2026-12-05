@@ -1975,8 +1975,9 @@ supersedes the active revision atomically), `supersede`, `undo`, and
 input version moved. A revision spec from the model is validated against the
 create contract, and a conversion cannot activate or attest its own review.
 These are authored component mutations, not generic AI pairing shortcuts.
-An activating plan names the planned components the quantity compiler would
-refuse in `compile_failures` (rule, ids and msat amounts), and a held row's
+An activating plan names every planned component the quantity compiler would
+refuse in `compile_failures` (rule code, ids and msat amounts), or says
+`compile_check_incomplete` when the check could not run, and a held row's
 `evidence.compile_failure` in `ui.journals.quarantine` says why an applied
 one failed, so the model fixes the named rule instead of retrying variants
 (see [custody resolution](custody-resolution.md#why-a-transaction-is-quarantined)).

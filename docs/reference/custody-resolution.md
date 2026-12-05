@@ -716,22 +716,40 @@ when several issues apply, every `blocker_codes`/`issue_ids` plus `gap_ids`.
 A component the quantity compiler refuses (`blocker_code`
 `custody_component_claim_compile`, a gap hold's `custody_gap_hold_compile`,
 or evidence drift) holds every outbound anchor it names as custody suspense.
-The stored quarantine names only the issue; the quarantine reader looks up
-that issue from the last processing and adds `evidence.compile_failure`: the
-compiler's rule (`message`), the issue `code`, the `component_id` or
-`gap_id`, the ids it names (`transaction_id`, `allocation_id`, leg ids,
-`role`, `drift_kind`, `effective_state`, `evidence_status`) and the exact msat
-amounts it compared (`claimed_msat`/`principal_msat`,
-`claimed_fee_msat`/`observed_fee_msat`, `stranded_msat`). It is an allowlist
-(`kassiber_custody::quantity::compile_failure`), so a detail a later compiler
-rule adds reaches no reader until it is reviewed there, and it never carries
-descriptors, xpubs or wallet configuration. The desktop's Review card for such
-a row reads **A reviewed custody route does not add up** and states the rule:
-for example a fee leg of 359,000 msat on a Lightning channel close whose CSV
-row records no fee. A plain `fee` leg must equal the source row's recorded
-fee; a difference the row does not record (a channel close, a fee-less
-export) is a reviewed residual fee leg with
-`notes: "reviewed_residual:network_fee"` once the owner confirms it was a
+The stored quarantine names only the issue; the quarantine reader indexes the
+compile-failure issues of the last processing once per read and adds
+`evidence.compile_failure` to each row whose issue is one of them:
+
+- `rule`: a stable code for the compiler's rule (for example `fee_mismatch`,
+  `source_principal_exceeded`, `route_unterminated`, `gap_hold_invalid`), and
+  `message`, the compiler's fixed text for that code. A message the rule table
+  does not know reads as `rule: "unlisted"` without text;
+- `code` (the issue reason), `asset`, and `component_id` for an authored
+  component or `gap_id` for a gap hold Kassiber proposed;
+- the ids the rule names (`transaction_id`, `allocation_id`,
+  `source_leg_id`, `sink_leg_id`, `leg_id`, `payout_id`, each bounded) and
+  checked enumerations (`role`, `drift_kind`, `effective_state`,
+  `evidence_status`);
+- the exact integer msat amounts it compared (`claimed_msat`/`principal_msat`,
+  `claimed_fee_msat`/`observed_fee_msat`), and a stranded route's total
+  `stranded_msat` without the custody locations it is keyed by.
+
+It is an allowlist (`kassiber_custody::quantity::compile_failure`): a detail
+a later compiler rule adds reaches no reader until it is reviewed there, and it
+never carries descriptors, xpubs or wallet configuration (see
+[privacy](privacy-and-security.md#ai-provider-configuration)). Each refused
+component is its own cause group, so two components that fail differently
+never share one explanation.
+
+The desktop's Review card reads **A reviewed custody route does not add up**
+for an authored component and names the rule in the UI language from its
+code, with exact amounts (sats and msat for Bitcoin, the asset's unit
+otherwise) that Hide amounts masks. A gap hold Kassiber proposed reads as a
+custody gap it found and cannot hold, never as a route the owner reviewed.
+For example, a fee leg of 359,000 msat on a Lightning channel close whose CSV
+row records no fee: a plain `fee` leg must equal the source row's recorded
+fee, and a difference the row does not record is a reviewed residual fee leg
+with `notes: "reviewed_residual:network_fee"` once the owner confirms it was a
 network fee. Review cases and review-plan effects do not repeat
 `compile_failure` yet: their outputs are pinned by frozen Python goldens (see
 TODO.md).
@@ -908,13 +926,19 @@ them); reusing one is refused while planning with `conflict` and a hint
 naming the id. A permanent dismissal is not available in a batch; it stays an
 explicit `transfers dismiss --expires-in-days 0`.
 
-An activating `transfers components plan` (`ui.transfers.components.plan`,
-`create` with activation, `revise`/`undo` with `activate`, or `activate`)
-also applies the plan to a private in-memory copy of the book, builds the
-journal state there and lists the planned components the compiler would
-refuse as `compile_failures`, in the `compile_failure` shape above. The key
-is absent when every planned component compiles; drafts are not compiled and
-not checked. The copy is dropped, and the apply re-checks everything.
+An activating `transfers components plan` (`ui.transfers.components.plan`:
+`create` with activation, `revise` with `activate`, or `activate`) also
+applies the plan to a private in-memory copy of the book, builds the journal
+state there and lists every planned component the compiler would refuse as
+`compile_failures`, in the `compile_failure` shape above. A batch holds at
+most 50 components, and the list is never cut. When the check itself cannot
+run, the plan says so with `compile_check_incomplete` (the error's `code` and
+a hint) instead of looking clean. Both keys are absent when every planned
+component compiles. Drafts are not compiled and not checked, and `undo` only
+restores a draft (`--activate` is refused); activate the restored revision in
+a second step, which is checked. The desktop shows the findings beside each
+planned component in the guided preview and in the activation confirmation.
+The copy is dropped, and the apply re-checks everything.
 
 A review or custody plan/apply failure the domain did not code (a database
 constraint its checks did not anticipate, an engine or journal-build error)
