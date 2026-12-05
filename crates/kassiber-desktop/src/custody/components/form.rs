@@ -4,17 +4,18 @@
 //! full before the one confirmation (`ui.transfers.components.apply`) that applies exactly that
 //! reviewed plan — bound to the reviewed document, the book and the server's input version.
 
-use rune::{Color, Cx, El, Icon, TextEdit, col, el, row, text};
+use rune::{Color, Cx, El, TextEdit, col, el, row, text};
 use rune_kit::{Placement, TextArea, TextInput};
 use serde_json::{Value, json};
 
 use super::model::{self, Allocation, Commitment, Form, Leg, Origin};
 use super::{Popup, Sel};
 use crate::app::{App, Reply};
-use crate::custody::kit::{self, Var};
+use crate::custody::kit;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::button::{self as btn, Size, Variant};
 use crate::ui::oneline::{Cut, revealed};
 use crate::ui::{ic, sensitive};
 
@@ -824,10 +825,10 @@ fn leg_row(app: &App, tk: &Tk, layer: &mut Vec<El>, f: &FormUi, idx: usize, wide
     if can_remove {
         let k = key.clone();
         head = head.child(
-            kit::icon_btn(
+            btn::icon_button(
                 tk,
                 format!("cc-leg-rm-{key}"),
-                Var::Ghost,
+                Variant::Ghost,
                 tk.r(2.0),
                 &I::TRASH_2,
                 tk.r(1.0),
@@ -1024,10 +1025,11 @@ fn leg_row(app: &App, tk: &Tk, layer: &mut Vec<El>, f: &FormUi, idx: usize, wide
             lbl = lbl.help(tt);
         }
         let k = key.clone();
-        let change = kit::btn_xs(
+        let change = btn::button(
             tk,
             format!("cc-leg-change-{key}"),
-            Var::Ghost,
+            Variant::Ghost,
+            Size::Xs,
             None,
             &t("review:swap.components.form.leg.changeLocation"),
             enabled,
@@ -1345,11 +1347,11 @@ fn alloc_row(app: &App, tk: &Tk, layer: &mut Vec<El>, f: &FormUi, idx: usize, wi
         ),
     );
     let k3 = key.clone();
-    let remove = kit::icon_btn(
+    let remove = btn::icon_button(
         tk,
         format!("cc-alloc-rm-{key}"),
-        Var::Ghost,
-        tk.r(2.25),
+        Variant::Ghost,
+        tk.r(2.0),
         &I::TRASH_2,
         tk.r(1.0),
         t("review:swap.components.form.allocations.remove"),
@@ -2244,10 +2246,11 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, wide: boo
     {
         legs = legs.child(movement_summary(app, tk, m));
     }
-    let add_leg_btn = kit::btn(
+    let add_leg_btn = btn::button(
         tk,
         "cc-add-leg",
-        Var::Outline,
+        Variant::Outline,
+        Size::Sm,
         Some(&I::PLUS),
         &t("review:swap.components.form.addLeg"),
         enabled,
@@ -2286,10 +2289,11 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, wide: boo
             }
             c
         };
-        let add = kit::btn(
+        let add = btn::button(
             tk,
             "cc-add-alloc",
-            Var::Outline,
+            Variant::Outline,
+            Size::Sm,
             Some(&I::PLUS),
             &t("review:swap.components.form.allocations.add"),
             enabled,
@@ -2441,20 +2445,22 @@ pub fn footer(app: &App, tk: &Tk, wide: bool) -> El {
         c = c.child(notice(tk, "cc-error", false, e.clone()));
     }
     let left = if f.edit.is_some() {
-        kit::btn_md(
+        btn::button(
             tk,
             "cc-cancel",
-            Var::Ghost,
+            Variant::Ghost,
+            Size::Sm,
             None,
             &t("review:swap.components.revisionDialog.cancel"),
             !pending,
         )
         .on_press(super::close_form)
     } else {
-        kit::btn_md(
+        btn::button(
             tk,
             "cc-reset",
-            Var::Ghost,
+            Variant::Ghost,
+            Size::Sm,
             Some(&I::ROTATE_CCW),
             &t("review:swap.components.form.reset"),
             !pending,
@@ -2462,13 +2468,18 @@ pub fn footer(app: &App, tk: &Tk, wide: bool) -> El {
         .on_press(reset)
     };
     let busy = |which: InFlight| f.in_flight == Some(which);
-    let draft_var = if has_review { Var::Outline } else { Var::Ghost };
-    let mut draft = md_busy(
+    let draft_var = if has_review {
+        Variant::Outline
+    } else {
+        Variant::Ghost
+    };
+    let mut draft = btn::button_busy(
         tk,
         "cc-preview-draft",
         draft_var,
+        Size::Sm,
         busy(InFlight::Draft),
-        &I::SAVE,
+        Some(&I::SAVE),
         &t("review:swap.components.form.previewDraft"),
         !pending && can_draft,
     )
@@ -2477,16 +2488,17 @@ pub fn footer(app: &App, tk: &Tk, wide: bool) -> El {
         // `variant="secondary"`: `bg-secondary`.
         draft = draft.fill(tk.muted).hover(tk.muted.alpha(0.8));
     }
-    let act = md_busy(
+    let act = btn::button_busy(
         tk,
         "cc-preview-activate",
         if has_review {
-            Var::Outline
+            Variant::Outline
         } else {
-            Var::Default
+            Variant::Default
         },
+        Size::Sm,
         busy(InFlight::Activate),
-        &I::CHECK,
+        Some(&I::CHECK),
         &t("review:swap.components.form.previewActivation"),
         !pending && can_activate,
     )
@@ -2498,12 +2510,13 @@ pub fn footer(app: &App, tk: &Tk, wide: bool) -> El {
         .child(draft)
         .child(act);
     if let Some(r) = reviewed {
-        let b = md_busy(
+        let b = btn::button_busy(
             tk,
             "cc-confirm",
-            Var::Default,
+            Variant::Default,
+            Size::Sm,
             busy(InFlight::Confirm),
-            &I::CHECK,
+            Some(&I::CHECK),
             &t(if r.activate {
                 "review:swap.components.form.confirmActivation"
             } else {
@@ -2526,26 +2539,4 @@ pub fn footer(app: &App, tk: &Tk, wide: bool) -> El {
         col().w_full().gap(tk.r(0.5)).child(right).child(left)
     };
     c.child(bar)
-}
-
-/// shadcn `Button` (default size, `h-9`) whose glyph is the spinner while `busy`.
-pub fn md_busy(
-    tk: &Tk,
-    key: &str,
-    variant: Var,
-    busy: bool,
-    glyph: &'static Icon,
-    label: &str,
-    enabled: bool,
-) -> El {
-    crate::ui::button::button_busy(
-        tk,
-        key,
-        variant,
-        crate::ui::button::Size::Sm,
-        busy,
-        Some(glyph),
-        label,
-        enabled,
-    )
 }
