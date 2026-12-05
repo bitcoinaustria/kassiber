@@ -2699,7 +2699,10 @@ on the CLI, daemon and desktop.
   (`crates/ai/src/chat/args.rs`, the catalog's route enum), in the same re-record.
   Still open from the #927/#928 external review: a replaced transaction is
   recognized only when the book stores the confirmed spender of the same
-  input (otherwise its change still counts until a retraction marks it);
+  input (otherwise its change still counts until a retraction marks it),
+  and a key revealed only by spending a replaced transaction's output is
+  dropped with that output, so the same key's other scripts stay hidden
+  (index keys before discarding replaced receives);
   an inventory `spent_at` without a spender and a hashlock-only P2WSH spend
   count as exposed (cautious by design until the owner decides otherwise);
   amounts stay in the accessibility value under the app-wide hide modes
