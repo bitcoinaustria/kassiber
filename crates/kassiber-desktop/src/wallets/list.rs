@@ -845,21 +845,13 @@ fn filters(app: &App, tk: &Tk, layer: &mut Vec<El>, count: usize) -> El {
             Some(Popup::Filters)
         }
     });
-    if active > 0 {
-        trigger = trigger.border(1.0, tk.primary);
+    // The number of active filters after the label, as plain muted figures (no tinted pill or
+    // border: the chips below already show which filters are on).
+    if active > 0 && sm {
         trigger = trigger.child(
-            row()
-                .min_w(tk.r(1.0))
-                .h(tk.r(1.0))
-                .px(tk.r(0.25))
-                .center()
-                .radius(tk.r(0.5))
-                .fill(tk.primary)
-                .child(
-                    text(active.to_string())
-                        .font(tk.t2xs(600.0).lh(tk.r(1.0)))
-                        .color(tk.primary_fg),
-                ),
+            text(active.to_string())
+                .font(tk.tsm(500.0).features("'tnum' 1"))
+                .color(tk.muted_fg),
         );
     }
     let count_badge = crate::ui::count(tk, count, if sm { tk.tbase(400.0) } else { tk.tsm(400.0) });
@@ -877,26 +869,16 @@ fn filters(app: &App, tk: &Tk, layer: &mut Vec<El>, count: usize) -> El {
         .filter(|c| coverage::needs_action(row_coverage(app, c).as_ref()))
         .count();
     let on = cov.needs_action;
-    // A toggle beside the Filters trigger, the same size; on, it takes the muted fill.
-    let mut needs_button = crate::ui::button::button(
-        tk,
-        "wallets-needs-action",
-        Variant::Outline,
-        Size::Sm,
-        None,
-        &needs_label,
-        true,
-    )
-    .checked(on)
-    .on_press(move |a: &mut App| set_needs_action(a, !on))
-    .child(
-        text(crate::format::count(needs_count))
-            .font(tk.tsm(500.0).features("'tnum' 1"))
-            .color(tk.muted_fg),
-    );
-    if on {
-        needs_button = needs_button.fill(tk.muted).border(1.0, tk.muted);
-    }
+    // A filter toggle beside the Filters trigger (`ui::chip`, the soft fill while on) with its
+    // count.
+    let needs_button = crate::ui::chip(tk, "wallets-needs-action", &needs_label, on)
+        .gap(tk.r(0.375))
+        .on_press(move |a: &mut App| set_needs_action(a, !on))
+        .child(
+            text(crate::format::count(needs_count))
+                .font(tk.txs(500.0).features("'tnum' 1"))
+                .color(tk.muted_fg),
+        );
     let head = row()
         .w_full()
         .px(if sm { tk.card_pad() } else { tk.r(0.75) })
@@ -932,26 +914,9 @@ fn filters(app: &App, tk: &Tk, layer: &mut Vec<El>, count: usize) -> El {
     }
     let mut out = col().w_full().child(head);
     if st.status.is_some() || st.kind.is_some() || cov.needs_action {
-        let chip_font = if sm { tk.txs(500.0) } else { tk.t2xs(500.0) };
         let small = if sm { tk.txs(400.0) } else { tk.t2xs(400.0) };
-        let chip = |key: &str, label: String, aria: String| {
-            row()
-                .key(key.to_owned())
-                .px(tk.r(0.5))
-                .py(tk.r(0.25))
-                .gap(tk.r(0.25))
-                .center_y()
-                .radius(tk.r(0.375))
-                .fill(tk.background)
-                .border(1.0, tk.border)
-                .border_layout()
-                .hover(tk.muted)
-                .role("button")
-                .label(aria)
-                .focusable(true)
-                .child(text(label).font(chip_font).color(tk.muted_fg))
-                .child(ic(&I::X, tk.r(if sm { 0.75 } else { 0.625 }), tk.muted_fg))
-        };
+        let chip =
+            |key: &str, label: String, aria: String| crate::ui::filter_chip(tk, key, &label, aria);
         let mut chips = row()
             .w_full()
             .flex_wrap()
@@ -998,22 +963,24 @@ fn filters(app: &App, tk: &Tk, layer: &mut Vec<El>, count: usize) -> El {
                 .on_press(|a: &mut App| a.wallets.list.kind = None),
             );
         }
-        let clear = t("connections:filters.clearAll");
         chips = chips.child(
-            row()
-                .key("wallets-chip-clear")
-                .role("button")
-                .label(clear.clone())
-                .focusable(true)
-                .on_press(|a: &mut App| {
-                    a.wallets.list.status = None;
-                    a.wallets.list.kind = None;
-                    let s = search(a);
-                    if s.needs_action || s.period.is_some() {
-                        set_needs_action(a, false);
-                    }
-                })
-                .child(text(clear).font(small).color(tk.destructive)),
+            crate::ui::button::button(
+                tk,
+                "wallets-chip-clear",
+                Variant::Link,
+                Size::Xs,
+                None,
+                &t("connections:filters.clearAll"),
+                true,
+            )
+            .on_press(|a: &mut App| {
+                a.wallets.list.status = None;
+                a.wallets.list.kind = None;
+                let s = search(a);
+                if s.needs_action || s.period.is_some() {
+                    set_needs_action(a, false);
+                }
+            }),
         );
         out = out.child(chips);
     }

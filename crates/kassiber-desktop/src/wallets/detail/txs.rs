@@ -10,7 +10,7 @@ use crate::app::App;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant, button, button_surface};
+use crate::ui::button::{Size, Variant, button};
 use crate::ui::{ic, sensitive};
 use crate::wallets::conn::Conn;
 
@@ -40,57 +40,26 @@ pub fn tabs(app: &App, tk: &Tk, c: &Conn) -> El {
     } else {
         inv.and_then(super::hero::active_count)
     };
-    let mut list = row()
-        .h(tk.r(2.25))
-        .padding(3.0)
-        .radius(tk.r(0.5))
-        .fill(tk.muted)
-        .center_y()
-        .role("tablist")
-        .focus_group();
+    // The shared segmented control, keeping the tab roles; a tab's count follows its name.
+    let mut items = Vec::new();
     for tab in Tab::ALL {
-        let active = d.tab == tab;
         let name = t(&format!("connections:detail.tabs.{}", tab.key()));
-        let ink = if active || !tk.dark {
-            tk.fg
-        } else {
-            tk.muted_fg
-        };
-        let mut trig = row()
-            .key(format!("wd-tab-{}", tab.key()))
-            .h_full()
-            .px(tk.r(0.75))
-            .gap(tk.r(0.375))
-            .center()
-            .radius(tk.r(0.375))
-            .border(1.0, Color::TRANSPARENT)
-            .border_layout()
-            .role("tab")
-            .checked(active)
-            .label(match tab {
-                Tab::Transactions => format!("{name} {}", count(tx_count)),
-                Tab::Coins if tracked && utxo_active.is_some() => {
-                    format!("{name} {}", count(utxo_active.unwrap_or(0.0)))
-                }
-                _ => name.clone(),
-            })
-            .focusable(true)
-            .on_press(move |a: &mut App| a.wallets.detail.tab = tab)
-            .child(text(name).font(tk.tsm(500.0)).color(ink));
-        if active {
-            trig = if tk.dark {
-                trig.fill(tk.input.alpha(tk.input.a * 0.3))
-                    .border(1.0, tk.input)
-            } else {
-                trig.fill(tk.background)
+        let mut trig = crate::ui::segment(
+            tk,
+            &format!("wd-tab-{}", tab.key()),
+            name.clone(),
+            d.tab == tab,
+        )
+        .gap(tk.r(0.375))
+        .role("tab")
+        .label(match tab {
+            Tab::Transactions => format!("{name} {}", count(tx_count)),
+            Tab::Coins if tracked && utxo_active.is_some() => {
+                format!("{name} {}", count(utxo_active.unwrap_or(0.0)))
             }
-            .box_shadow(rune::Shadow {
-                y: 1.0,
-                blur: 3.0,
-                color: Color::BLACK.alpha(0.1),
-                ..Default::default()
-            });
-        }
+            _ => name.clone(),
+        })
+        .on_press(move |a: &mut App| a.wallets.detail.tab = tab);
         match tab {
             Tab::Transactions => trig = trig.child(tab_count(tk, tx_count)),
             Tab::Coins => {
@@ -100,9 +69,13 @@ pub fn tabs(app: &App, tk: &Tk, c: &Conn) -> El {
             }
             Tab::Details => {}
         }
-        list = list.child(trig);
+        items.push(trig);
     }
-    row().w_full().child(list)
+    row().w_full().child(
+        crate::ui::segmented(tk, items)
+            .role("tablist")
+            .focus_group(),
+    )
 }
 
 /// One row of the table, as `toDashboardTransaction` shapes it.
@@ -328,33 +301,21 @@ pub fn panel(app: &App, tk: &Tk, c: &Conn, width: f32) -> El {
 
 fn empty(app: &App, tk: &Tk) -> El {
     let running = super::sync_running(app);
-    let mut glyph = ic(&I::REFRESH_CW, tk.r(1.0), tk.fg);
-    if running {
-        glyph = glyph.looping(rune::LoopSpec::rotation(1.0));
-    }
     let label = t(if running {
         "connections:detail.refreshing"
     } else {
         "connections:detail.recentTransactions.refreshNow"
     });
-    let mut refresh = button_surface(
+    let mut refresh = crate::ui::button::button_busy(
         tk,
-        row()
-            .key("wd-empty-refresh")
-            .h(tk.r(2.0))
-            .px(tk.r(0.625))
-            .gap(tk.r(0.375))
-            .center(),
+        "wd-empty-refresh",
         Variant::Outline,
-        tk.r(2.0),
-    )
-    .role("button")
-    .label(label.clone())
-    .disabled(running)
-    .focusable(!running)
-    .opacity(if running { 0.5 } else { 1.0 })
-    .child(glyph)
-    .child(text(label).font(tk.tsm(500.0)).color(tk.fg));
+        Size::Sm,
+        running,
+        Some(&I::REFRESH_CW),
+        &label,
+        !running,
+    );
     if !running {
         refresh = refresh.on_press(|a: &mut App| super::actions::sync(a, false));
     }
@@ -619,21 +580,28 @@ fn table(app: &App, tk: &Tk, c: &Conn, rows: &[Value], width: f32) -> El {
     if remaining > 0 {
         let more = remaining.min(PAGE);
         actions = actions.child(
-            ghost_xs(
+            button(
                 tk,
                 "wd-tx-more",
-                &tc("connections:detail.transactionsTable.showMore", more, &[]),
+                Variant::Link,
+                Size::Xs,
                 None,
+                &tc("connections:detail.transactionsTable.showMore", more, &[]),
+                true,
             )
             .on_press(|a: &mut App| a.wallets.detail.tx_visible += PAGE),
         );
     }
     actions = actions.child(
-        ghost_xs(
+        crate::ui::button::button_trailing(
             tk,
             "wd-tx-open-all",
+            Variant::Link,
+            Size::Xs,
+            None,
             &t("connections:detail.transactionsTable.openAll"),
-            Some(&I::ARROW_RIGHT),
+            &I::ARROW_RIGHT,
+            true,
         )
         .role("link")
         .on_press(move |a: &mut App| {
@@ -708,23 +676,6 @@ fn row_label(r: &RowData, hide: bool, cur: &str) -> String {
         mask(value),
         t(&format!("overview:txStatus.{}", r.status))
     )
-}
-
-/// A ghost `Xs` button with an optional trailing glyph.
-pub fn ghost_xs(tk: &Tk, key: &str, label: &str, trailing: Option<&'static rune::Icon>) -> El {
-    match trailing {
-        Some(g) => crate::ui::button::button_trailing(
-            tk,
-            key,
-            Variant::Ghost,
-            Size::Xs,
-            None,
-            label,
-            g,
-            true,
-        ),
-        None => button(tk, key, Variant::Ghost, Size::Xs, None, label, true),
-    }
 }
 
 #[allow(dead_code)]

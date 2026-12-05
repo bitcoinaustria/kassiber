@@ -10,7 +10,6 @@ use crate::app::App;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Variant, button_surface};
 use crate::ui::oneline::{Cut, line, revealed};
 use crate::ui::{ic, sensitive};
 
@@ -659,33 +658,21 @@ fn sort_head(tk: &Tk, label: &str, col_: Column, cur: Sort, right: bool) -> El {
 
 fn empty_state(app: &App, tk: &Tk, title: &str, body: &str) -> El {
     let running = super::sync_running(app);
-    let mut glyph = ic(&I::REFRESH_CW, tk.r(1.0), tk.fg);
-    if running {
-        glyph = glyph.looping(rune::LoopSpec::rotation(1.0));
-    }
     let label = t(if running {
         "connections:utxos.refreshing"
     } else {
         "connections:utxos.refresh"
     });
-    let mut b = button_surface(
+    let mut b = crate::ui::button::button_busy(
         tk,
-        row()
-            .key("wd-utxo-refresh")
-            .h(tk.r(2.0))
-            .px(tk.r(0.625))
-            .gap(tk.r(0.375))
-            .center(),
-        Variant::Outline,
-        tk.r(2.0),
-    )
-    .role("button")
-    .label(label.clone())
-    .disabled(running)
-    .focusable(!running)
-    .opacity(if running { 0.5 } else { 1.0 })
-    .child(glyph)
-    .child(text(label).font(tk.tsm(500.0)).color(tk.fg));
+        "wd-utxo-refresh",
+        crate::ui::button::Variant::Outline,
+        crate::ui::button::Size::Sm,
+        running,
+        Some(&I::REFRESH_CW),
+        &label,
+        !running,
+    );
     if !running {
         b = b.on_press(|a: &mut App| super::actions::sync(a, false));
     }
@@ -1154,11 +1141,14 @@ fn table(
             let more = (sorted_rows.len() - shown).min(PAGE);
             let len = sorted_rows.len();
             foot = foot.child(
-                super::txs::ghost_xs(
+                crate::ui::button::button(
                     tk,
                     "wd-utxo-more",
-                    &tc("connections:utxos.showMore", more, &[]),
+                    crate::ui::button::Variant::Link,
+                    crate::ui::button::Size::Xs,
                     None,
+                    &tc("connections:utxos.showMore", more, &[]),
+                    true,
                 )
                 .on_press(move |a: &mut App| {
                     a.wallets.detail.utxo_visible = (a.wallets.detail.utxo_visible + PAGE).min(len)
