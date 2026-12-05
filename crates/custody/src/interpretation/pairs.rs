@@ -428,7 +428,11 @@ pub(super) fn compile_with_scopes(
                 };
             quarantines.push(quarantine(row,id,"recorded_transfer_authority_conflict",&json!({"pairing_source":name,"authoritative_transaction_id":authoritative,"observation_authority_reason":observation["observation_authority_reason"],"required_for":"authoritative_same_event_wallet_observation"}))?);
             blocked.insert(id.clone());
-            if crate::graph::is_bark_onchain_row(out) || crate::graph::is_bark_onchain_row(incoming)
+            // A Bark or coinos v3 on-chain move is the other half of the
+            // observed transaction: neither leg books alone until reviewed.
+            if crate::graph::is_bark_onchain_row(out)
+                || crate::graph::is_bark_onchain_row(incoming)
+                || coinosv3_row(row)
             {
                 quarantines.push(quarantine(
                     authoritative_row,
@@ -898,4 +902,12 @@ mod tests {
         pair_proof_float_amount => "proof_float_amount",
         pair_proof_string_amount => "proof_string_amount",
     }
+}
+
+/// A coinos v3 file row (`coinosv3` wallet): one with a chain scope is a
+/// board, offboard or exit naming the Savings wallet's transaction
+/// (docs/reference/coinosv3.md#links-to-other-wallets).
+fn coinosv3_row(row: &Value) -> bool {
+    use crate::python_text::PythonText;
+    text(&row["wallet_kind"]).py_strip().py_lower() == "coinosv3"
 }
