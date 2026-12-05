@@ -30,5 +30,61 @@
     "replace": "set(operation, key, s(if fixed.contains('.') { fixed.trim_end_matches('0').trim_end_matches('.').to_string() } else { fixed }));",
     "expect_failing": ["review_operations_match_python_normalization_digests_bounds_and_refusals"],
     "rule": "Exact authored decimal scale survives normalization and content hashing."
+  },
+  {
+    "id": "classify-pair-residual-fingerprint",
+    "file": "crates/journals/src/review_simulation.rs",
+    "find": "                if review_cases::pair_fingerprint(conn, &pair)?\n                    != text(operation, \"expected_fingerprint\")\n                {",
+    "replace": "                if review_cases::pair_fingerprint(conn, &pair)?\n                    != text(operation, \"expected_fingerprint\")\n                    && false\n                {",
+    "expect_failing": ["a_held_pair_is_classified_afterwards_bound_to_its_fingerprint"],
+    "rule": "A pair residual classification applies only to the pair as the owner confirmed it (its fingerprint)."
+  },
+  {
+    "id": "classify-pair-residual-suspense",
+    "file": "crates/journals/src/review_simulation.rs",
+    "find": "                if !state.holds_suspense(&pair) {\n                    return Err(AppError::new(\n                        \"review_case_changed\",\n                        \"Review pair no longer holds a suspense case; inspect it again\",\n                    )\n                    .into());\n                }\n                let prior",
+    "replace": "                if false {\n                    return Err(AppError::new(\n                        \"review_case_changed\",\n                        \"Review pair no longer holds a suspense case; inspect it again\",\n                    )\n                    .into());\n                }\n                let prior",
+    "expect_failing": ["a_pair_that_holds_no_suspense_is_not_classified"],
+    "rule": "Only a pair that still leaves its own suspense has a residual to classify."
+  },
+  {
+    "id": "pair-residual-attested-classification",
+    "file": "crates/transfers/src/pair_spec.rs",
+    "find": " || attested_fee(row) == Some(principal_residual) {",
+    "replace": " || false {",
+    "expect_failing": ["a_pair_review_books_the_close_shortfall_as_an_attested_network_fee"],
+    "rule": "An owner-attested shortfall is allocated as a network-fee leg, never suspense."
+  },
+  {
+    "id": "pair-residual-choice",
+    "file": "crates/transfers/src/review_operations.rs",
+    "find": "    if !get(operation, key).is_none_or(|v| residuals.iter().any(|known| v == &s(*known))) {",
+    "replace": "    if false {",
+    "expect_failing": ["review_operations_take_the_residual_only_where_it_applies"],
+    "rule": "A review's residual names only a supported classification."
+  },
+  {
+    "id": "gap-network-fee-source-rail",
+    "file": "crates/transfers/src/gap_review.rs",
+    "find": "                set(&mut leg, \"rail\", rail);",
+    "replace": "                let _ = rail;",
+    "expect_failing": ["a_gap_residual_classifies_as_an_attested_network_fee"],
+    "rule": "A gap residual booked as a network fee belongs to the rail of the source that paid it."
+  },
+  {
+    "id": "review-effects-attested-fees",
+    "file": "crates/journals/src/review_effects.rs",
+    "find": "    if !attested.is_empty() {",
+    "replace": "    if false {",
+    "expect_failing": ["a_pair_review_books_the_close_shortfall_as_an_attested_network_fee"],
+    "rule": "A review preview names each exact network fee the owner attests before consent."
+  },
+  {
+    "id": "review-effects-gap-fee",
+    "file": "crates/journals/src/review_effects.rs",
+    "find": "                || (kind.is(\"custody_gap\") && get(op, \"classification\") == Some(&s(\"network_fee\")))",
+    "replace": "                || false",
+    "expect_failing": ["a_gap_residual_classifies_as_an_attested_network_fee"],
+    "rule": "A batch preview names a gap residual's attested network fee too."
   }
 ]
