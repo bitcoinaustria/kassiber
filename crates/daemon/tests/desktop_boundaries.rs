@@ -221,6 +221,7 @@ fn exchange_connection_kinds_are_desktop_kinds() {
             "bitstamp",
             "bitvavo",
             "coinbase",
+            "coinos",
             "kraken"
         ]
     );

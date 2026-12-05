@@ -89,7 +89,7 @@ pub const FILE_FORMATS: [&str; 5] = [
 
 /// Whether a new exchange API connection is asked (every exchange but those read only Bitcoin).
 pub fn exchange_asks(exchange: &str) -> bool {
-    !matches!(exchange, "bitfinex" | "bitcoinde")
+    !matches!(exchange, "bitfinex" | "bitcoinde" | "coinos")
 }
 
 /// What a preview was run for: the file the dialog chose, or the pasted key.

@@ -220,6 +220,7 @@ pub fn meta(id: &str) -> Meta {
         "bitstamp-api" => m(Some(ExchangeApi), None, Some("bitstamp"), None, None, None),
         "bitfinex" => m(Some(ExchangeApi), None, Some("bitfinex"), None, None, None),
         "bitcoinde-api" => m(Some(ExchangeApi), None, Some("bitcoinde"), None, None, None),
+        "coinos" => m(Some(ExchangeApi), None, Some("coinos"), None, None, None),
         "bitvavo" => m(
             Some(FileWallet),
             Some("bitvavo"),
