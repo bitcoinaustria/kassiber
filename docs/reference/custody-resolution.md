@@ -713,6 +713,29 @@ name the transactions that set their pool's barrier in
 at all is listed as such a downstream row instead of disappearing.
 `custody_quantity_unresolved` keeps a deterministic primary `blocker_code` and,
 when several issues apply, every `blocker_codes`/`issue_ids` plus `gap_ids`.
+A component the quantity compiler refuses (`blocker_code`
+`custody_component_claim_compile`, a gap hold's `custody_gap_hold_compile`,
+or evidence drift) holds every outbound anchor it names as custody suspense.
+The stored quarantine names only the issue; the quarantine reader looks up
+that issue from the last processing and adds `evidence.compile_failure`: the
+compiler's rule (`message`), the issue `code`, the `component_id` or
+`gap_id`, the ids it names (`transaction_id`, `allocation_id`, leg ids,
+`role`, `drift_kind`, `effective_state`, `evidence_status`) and the exact msat
+amounts it compared (`claimed_msat`/`principal_msat`,
+`claimed_fee_msat`/`observed_fee_msat`, `stranded_msat`). It is an allowlist
+(`kassiber_custody::quantity::compile_failure`), so a detail a later compiler
+rule adds reaches no reader until it is reviewed there, and it never carries
+descriptors, xpubs or wallet configuration. The desktop's Review card for such
+a row reads **A reviewed custody route does not add up** and states the rule:
+for example a fee leg of 359,000 msat on a Lightning channel close whose CSV
+row records no fee. A plain `fee` leg must equal the source row's recorded
+fee; a difference the row does not record (a channel close, a fee-less
+export) is a reviewed residual fee leg with
+`notes: "reviewed_residual:network_fee"` once the owner confirms it was a
+network fee. Review cases and review-plan effects do not repeat
+`compile_failure` yet: their outputs are pinned by frozen Python goldens (see
+TODO.md).
+
 Rows behind an invalid-price basis barrier retain their own missing-price or
 price-review cause as the primary reason, with the barrier as an additional
 reason. They remain excluded from booking until the relevant causes clear.
@@ -878,9 +901,27 @@ Supported operations:
 | `confirm_distinct_import_rows` | `transaction_id`, `expected_fingerprint`, `reason` | held ID-less import rows confirmed as distinct trades, see [identity compatibility](database-compatibility.md#id-less-csv-identity-compatibility) |
 
 When a component's interpretation was wrong, supersede it and create the
-corrected component on the same anchors in one batch, or revise it. A
-permanent dismissal is not available in a batch; it stays an explicit
-`transfers dismiss --expires-in-days 0`.
+corrected component on the same anchors in one batch, or revise it. Leg and
+allocation ids are unique across the book and stay with the superseded
+revision, so the new component needs fresh ids (or none: Kassiber derives
+them); reusing one is refused while planning with `conflict` and a hint
+naming the id. A permanent dismissal is not available in a batch; it stays an
+explicit `transfers dismiss --expires-in-days 0`.
+
+An activating `transfers components plan` (`ui.transfers.components.plan`,
+`create` with activation, `revise`/`undo` with `activate`, or `activate`)
+also applies the plan to a private in-memory copy of the book, builds the
+journal state there and lists the planned components the compiler would
+refuse as `compile_failures`, in the `compile_failure` shape above. The key
+is absent when every planned component compiles; drafts are not compiled and
+not checked. The copy is dropped, and the apply re-checks everything.
+
+A review or custody plan/apply failure the domain did not code (a database
+constraint its checks did not anticipate, an engine or journal-build error)
+is returned as `review_operation_failed` with its message and a hint to plan
+each operation on its own, never as `internal_error`, which the assistant
+would only see as a bare `tool_error`. A busy or locked database keeps its
+code.
 
 The AI may batch every type except `repair_legacy_pair` and
 `confirm_distinct_import_rows`, which stay local CLI reviews and are refused

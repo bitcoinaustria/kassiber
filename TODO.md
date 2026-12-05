@@ -2008,6 +2008,35 @@ See [tax countries](docs/reference/tax-countries.md) and
 
 ## Quarantine follow-ups
 
+- [ ] Name a refused component compilation in review cases and review-plan
+  effects. Held rows (`evidence.compile_failure`) and activating component
+  plans (`compile_failures`) already do
+  ([why a transaction is quarantined](docs/reference/custody-resolution.md#why-a-transaction-is-quarantined));
+  `review cases` and the plan's `before`/`after` do not, because adding the
+  key changes frozen Python goldens: `crates/transfers/tests/review_cases.json`,
+  `review_plans.json` and the review effects and apply vectors all contain
+  compile-failure scenarios. Implementation: project
+  `state.custody_quantity["issues"]` through
+  `kassiber_custody::quantity::compile_failure` in
+  `review_workflow::cases` (per quarantine, by `quarantine_issue_ids`) and in
+  `review_effects::effects_without_tax` (outside the economic digest). Done
+  when the owner signs off the additive golden diff, the goldens are rewritten
+  through their write mode with a test-data lock bump, and
+  `crates/kassiber/tests/component_compile_reason.rs` asserts both surfaces.
+- [ ] Teach the assistant's static texts compile failures, book-wide leg ids
+  and `review_operation_failed`. `crates/ai/skill_references/journal-processing.md`
+  should say: read `compile_failure(s)` before retrying a component; a plain
+  `fee` leg equals the source's recorded fee, and an unrecorded network fee
+  the owner confirms is a `reviewed_residual:network_fee` leg; a replacement
+  created beside a supersede needs fresh leg ids. The AI catalog's leg `id`
+  description ("Stable component-local leg id") invites models to reuse the
+  superseded component's ids. Recorded sessions pin the skill-reference text
+  and the catalog is the recorded Python registry, so both change with a
+  reviewed session re-record and a test-data lock bump. Alternatively, `create`
+  could map supplied leg ids onto derived ones as `revise` does, which changes
+  stored ids for every create that supplies them (frozen book fixtures name
+  explicit ids).
+
 - [ ] Resolve outbound collaborative rows without excluding them. A received
   Payjoin now clears through its acquisition kind
   ([a Payjoin you received](docs/reference/custody-resolution.md#a-payjoin-you-received)),

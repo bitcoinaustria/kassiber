@@ -427,6 +427,11 @@ interpretation is `revise` of that component with `--activate` (or
 supersedes the old revision atomically. `supersede` retires it without a
 replacement, after which its anchors book or quarantine as raw rows again.
 When several components conflict, supersede all but one and revise that one.
+A revision maps the leg ids it is given onto its own; a new component stores
+supplied leg and allocation ids as they are. Those ids are unique across the
+book and stay with superseded revisions, so creating a replacement with the
+old component's leg ids is refused as a `conflict` naming the id; give it
+fresh ids or omit them.
 
 Updates create immutable revisions. Competing active revisions (for example
 from an older book) stay visible and ineffective until the user resolves them.
