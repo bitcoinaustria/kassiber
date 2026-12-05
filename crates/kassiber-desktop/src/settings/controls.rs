@@ -270,7 +270,7 @@ pub fn btn(tk: &Tk, key: impl Into<String>, label: &str, kind: Btn, enabled: boo
 
 /// The dialog footer buttons (`size="default"`, h-9).
 pub fn btn_lg(tk: &Tk, key: impl Into<String>, label: &str, kind: Btn, enabled: bool) -> El {
-    btn_sized(tk, key, label, kind, enabled, Size::Default)
+    btn_sized(tk, key, label, kind, enabled, Size::Sm)
 }
 
 fn btn_sized(

@@ -6,7 +6,7 @@ use rune::{Color, Cx, El, col, row, text};
 use serde_json::Value;
 
 use super::model::{self, Completeness, CoreReadiness, Glyph, Region, Report, Tone};
-use super::widgets::{arrow_link, card, info_note, select_menu, select_trigger, tnum, toggle};
+use super::widgets::{arrow_link, card, info_note, select_menu, tnum, toggle};
 use super::{Popup, files};
 use crate::app::{App, Load};
 use crate::format;
@@ -217,17 +217,15 @@ fn readiness_signal(tk: &Tk, r: &model::Readiness) -> Option<(&'static rune::Ico
 fn header(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, report: &Report, year: i32) -> El {
     let locked = app.reports.report.active.is_some();
     let open = app.reports.report.popup == Some(Popup::Year);
-    let trigger = select_trigger(
-        tk,
-        "rep-year",
-        Some(&t("reports:page.taxYear")),
-        &report.period_of(year),
-        false,
-        false,
-        !locked,
-        open,
-        false,
-    );
+    // A toolbar menu, so a button with its chevron after the label (docs/buttons.md); it keeps
+    // the select's semantics: named "Tax year", valued by the period.
+    let period = report.period_of(year);
+    let trigger =
+        crate::ui::button::trigger(tk, "rep-year", Some(&I::CALENDAR_DAYS), &period, !locked)
+            .role("combobox")
+            .label(t("reports:page.taxYear"))
+            .a11y_value(period.clone())
+            .help(t("reports:page.taxYear"));
     let trigger = if locked {
         trigger
     } else {

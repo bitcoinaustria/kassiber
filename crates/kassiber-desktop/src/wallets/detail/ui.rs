@@ -581,7 +581,7 @@ pub fn destructive_button(tk: &Tk, key: &str, label: &str, enabled: bool) -> El 
         tk,
         key,
         crate::ui::button::Variant::Destructive,
-        crate::ui::button::Size::Default,
+        crate::ui::button::Size::Sm,
         None,
         label,
         enabled,

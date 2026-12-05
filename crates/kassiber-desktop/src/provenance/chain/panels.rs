@@ -1507,7 +1507,7 @@ pub fn acquisition(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                             tk,
                             "ca-acq-retry",
                             Variant::Outline,
-                            crate::txdetail::widgets::Size::Default,
+                            crate::txdetail::widgets::Size::Sm,
                             None,
                             &t("common:actions.retry"),
                             true,
