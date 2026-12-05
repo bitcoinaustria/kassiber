@@ -10,9 +10,11 @@
 //! Savings rows are never booked: the Savings zpub belongs in a descriptor
 //! wallet, which observes the same transactions. Only completed Spending
 //! rows book, as plain movements; a coin the Ark server reports spent with no
-//! movement explaining it (`spent-elsewhere`) is held for review. The
-//! `Invoice` column (a full BOLT11) and the fiat column are dropped; a
-//! Lightning row keeps only the payment hash.
+//! movement explaining it (`spent-elsewhere`) is held for review, and so is
+//! a newer export's Lightning receipt that may tell an earlier export's Ark
+//! receive again (`possible-duplicate`). The `Invoice` column (a full BOLT11)
+//! and the fiat column are dropped; a Lightning row keeps only the payment
+//! hash, and an invoice or address of another network refuses the file.
 use super::*;
 use kassiber_custody::evidence::COINOSV3_IMPORT_MARK;
 
@@ -21,6 +23,9 @@ use kassiber_custody::evidence::COINOSV3_IMPORT_MARK;
 pub(super) const MARK: &str = "_coinosv3";
 /// Hold reason of a `spent-elsewhere` row (stored excluded, tagged).
 pub(super) const SPENT_ELSEWHERE: &str = "spent_elsewhere";
+/// Hold reason of an `ln-receive` that may be a stored Ark receive told
+/// again (stored excluded, tagged).
+pub(super) const POSSIBLE_DUPLICATE: &str = "possible_duplicate";
 
 const LABEL: &str = "coinos v3";
 const HEADER: [&str; 13] = [
@@ -82,6 +87,8 @@ enum Ref {
     /// The on-chain transaction (board funding, offboard, exit claim).
     Txid,
     /// The Ark round's transaction a renewal joined: no wallet observes it.
+    /// One round can hold several paid renewals (one per coin, each its own
+    /// row), so it identifies a row only with its date and fee.
     Round,
     /// A VTXO (`<txid>:<vout>`); a receive delivered as several coins names
     /// none.
@@ -324,20 +331,20 @@ fn record(row: &csv::Row, n: usize) -> Result<Read, AppError> {
     let given = cell(9)?;
     let mut raw = serde_json::Map::new();
     let mut payment_hash = None;
+    let mut invoice_network = None;
     let identity = match reference {
-        Ref::Txid | Ref::Round => {
+        Ref::Txid => {
             let txid = hex64(&given)
                 .ok_or_else(|| refuse(n, format!("{kind} names no transaction id")))?;
-            raw.insert(
-                (if reference == Ref::Txid {
-                    "txid"
-                } else {
-                    "ark_round_txid"
-                })
-                .into(),
-                json!(txid),
-            );
+            raw.insert("txid".into(), json!(txid));
             Some(txid)
+        }
+        Ref::Round => {
+            let txid = hex64(&given)
+                .ok_or_else(|| refuse(n, format!("{kind} names no transaction id")))?;
+            raw.insert("ark_round_txid".into(), json!(txid));
+            // `read` numbers rows identical in all of this.
+            Some(format!("{txid}:{occurred}:{fee}"))
         }
         Ref::Vtxo { optional } => match vtxo(&given) {
             Some(id) => {
@@ -355,8 +362,11 @@ fn record(row: &csv::Row, n: usize) -> Result<Read, AppError> {
                     refuse(n, format!("{kind} names no payment hash ('{given}')"))
                 })?)
             };
-            // The invoice is read for its payment hash only and never kept.
-            let invoiced = crate::identify::decode_invoice(&cell(11)?).map(|i| i.payment_hash);
+            // The invoice is read for its payment hash and network only and
+            // never kept.
+            let invoice = crate::identify::decode_invoice(&cell(11)?);
+            invoice_network = invoice.as_ref().map(|i| i.network);
+            let invoiced = invoice.map(|i| i.payment_hash);
             if let (Some(stated), Some(invoiced)) = (&stated, &invoiced) {
                 if stated != invoiced {
                     return Err(refuse(
@@ -370,9 +380,16 @@ fn record(row: &csv::Row, n: usize) -> Result<Read, AppError> {
         }
     };
     // `To` is kept only when it is an on-chain address: an Ark address,
-    // Lightning address, LNURL or npub never is.
+    // Lightning address, LNURL or npub never is. Its network is checked
+    // against the book's (`check_networks`).
     let to = cell(10)?;
-    if !to.is_empty() && crate::identify::address_script(&to).is_some() {
+    let address = (!to.is_empty() && crate::identify::address_script(&to).is_some())
+        .then(|| {
+            to.parse::<bitcoin::Address<bitcoin::address::NetworkUnchecked>>()
+                .ok()
+        })
+        .flatten();
+    if address.is_some() {
         raw.insert("address".into(), json!(to));
     }
     raw.insert("source".into(), json!("coinosv3_csv"));
@@ -408,7 +425,15 @@ fn record(row: &csv::Row, n: usize) -> Result<Read, AppError> {
             "payment_hash": payment_hash,
             "payment_hash_source": payment_hash.as_ref().map(|_| "importer"),
             "raw_json": config::stored_json(&Json::Object(raw)),
-            MARK: {"hold": held.then_some(SPENT_ELSEWHERE), "anonymous": anonymous},
+            MARK: {
+                "hold": held.then_some(SPENT_ELSEWHERE),
+                "anonymous": anonymous,
+                "row": n,
+                "type": kind,
+                "sats": net,
+                "invoice_network": invoice_network,
+                "address": address.is_some().then_some(to),
+            },
         }),
         rest: None,
     }))
@@ -422,7 +447,14 @@ pub(super) fn read(file: &str) -> Result<(Vec<csv::Row>, Skipped), AppError> {
     let mut skipped = Skipped::default();
     let mut rows: Vec<csv::Row> = Vec::new();
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    let mut renewals: BTreeMap<String, usize> = BTreeMap::new();
     let mut numbers = Vec::new();
+    // What a row says, without where the file says it.
+    let same = |data: &Json| {
+        let mut data = data.clone();
+        data[MARK]["row"] = Json::Null;
+        data
+    };
     for (index, row) in csv::rows(&text)?.iter().enumerate() {
         let n = index + 1;
         let row = match record(row, n)? {
@@ -440,11 +472,24 @@ pub(super) fn read(file: &str) -> Result<(Vec<csv::Row>, Skipped), AppError> {
                 continue;
             }
         };
-        let id = row.data["txid"].as_str().unwrap_or_default().to_owned();
+        let mut row = row;
+        let mut id = row.data["txid"].as_str().unwrap_or_default().to_owned();
+        if row.data[MARK]["type"] == "refresh" {
+            // Each of these is a paid renewal of its own coin, even when it
+            // says exactly what another says (one round, one instant, one
+            // fee): numbered in file order among those alike, so the same or
+            // a newer export numbers them alike again.
+            let alike = renewals.entry(id.clone()).or_insert(0usize);
+            id = format!("{id}:{alike}");
+            *alike += 1;
+            row.data["txid"] = json!(id);
+        }
         if let Some(&earlier) = seen.get(&id) {
             // Two rows without a reference cannot be told apart; two with
             // one are one movement only when they say exactly the same.
-            if rows[earlier].data != row.data || row.data[MARK]["anonymous"] == json!(true) {
+            if same(&rows[earlier].data) != same(&row.data)
+                || row.data[MARK]["anonymous"] == json!(true)
+            {
                 return Err(refuse(
                     n,
                     format!("repeats {id} of row {}", numbers[earlier]),
@@ -467,11 +512,16 @@ pub(super) fn hold(row: &Json) -> Option<&'static str> {
 
 /// The tags of a held row: the shared review tag and its reason.
 pub(super) fn tags(reason: &str) -> [(String, String); 2] {
+    let label = if reason == POSSIBLE_DUPLICATE {
+        "coinos v3 possible duplicate receive"
+    } else {
+        "coinos v3 coin spent elsewhere"
+    };
     [
         ("coinosv3-review".into(), "coinos v3 review".into()),
         (
             format!("coinosv3-{}", reason.replace('_', "-")),
-            "coinos v3 coin spent elsewhere".into(),
+            label.into(),
         ),
     ]
 }
@@ -490,16 +540,162 @@ pub(super) fn stamp(record: &mut Record) -> Result<(), AppError> {
     Ok(())
 }
 
+/// Refuses the file at the first row whose invoice or on-chain `To` belongs
+/// to another network than the book's (mainnet in a book without a network
+/// binding), as `network::guard_import` refuses another environment.
+pub(super) fn check_networks(network: bitcoin::Network, rows: &[csv::Row]) -> Result<(), AppError> {
+    let book = match network {
+        bitcoin::Network::Bitcoin => "main",
+        bitcoin::Network::Testnet => "test",
+        bitcoin::Network::Signet => "signet",
+        bitcoin::Network::Regtest => "regtest",
+        _ => "unsupported",
+    };
+    let mismatch = |row: &Json, what: String| {
+        AppError::new(
+            "book_network_mismatch",
+            format!(
+                "{LABEL} CSV row {}: {} {what}, but the book is {book}",
+                row[MARK]["row"], row[MARK]["type"].as_str().unwrap_or_default()
+            ),
+        )
+        .with_hint("Import the export into a book of the network the coinos v3 app ran on. Existing history cannot be relabeled.")
+    };
+    for row in rows {
+        let row = &row.data;
+        if let Some(invoice) = row[MARK]["invoice_network"].as_str() {
+            if invoice != book {
+                return Err(mismatch(row, format!("names a {invoice} invoice")));
+            }
+        }
+        if let Some(address) = row[MARK]["address"].as_str() {
+            let on_network = address
+                .parse::<bitcoin::Address<bitcoin::address::NetworkUnchecked>>()
+                .is_ok_and(|a| a.is_valid_for_network(network));
+            if !on_network {
+                return Err(mismatch(row, "pays an address of another network".into()));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Holds each Lightning receipt of this file that may be an Ark receive an
+/// earlier export stored, told again: once the device syncs, the app folds a
+/// coin's `receive` into the `ln-receive` that delivered it, so a newer
+/// export lists only the `ln-receive` (by payment hash, maybe at another
+/// time). A stored, included Ark-rail `receive` of this wallet with the same
+/// amount, inside this file's dates and absent from it, makes the receipt a
+/// possible duplicate: stored excluded and tagged, its description naming
+/// that receive. Nothing is merged or deleted.
+pub(super) fn hold_possible_duplicates(
+    conn: &Connection,
+    wallet: &str,
+    rows: &[csv::Row],
+    records: &mut [Record],
+) -> Result<(), AppError> {
+    let second = |at: &str| at.get(..19).unwrap_or(at).replace(' ', "T");
+    let dates: Vec<String> = rows
+        .iter()
+        .filter_map(|row| row.data["occurred_at"].as_str().map(second))
+        .collect();
+    let (Some(first), Some(last)) = (dates.iter().min(), dates.iter().max()) else {
+        return Ok(());
+    };
+    let listed: std::collections::BTreeSet<&str> = rows
+        .iter()
+        .filter_map(|row| row.data["txid"].as_str())
+        .collect();
+    let mut statement = conn
+        .prepare(
+            "SELECT external_id,occurred_at,raw_json FROM transactions
+             WHERE wallet_id=? AND excluded=0 AND external_id LIKE 'coinosv3:receive:%'
+             ORDER BY occurred_at,external_id",
+        )
+        .map_err(database_error)?;
+    let stored: Vec<(String, String, i64)> = statement
+        .query_map([wallet], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
+        })
+        .map_err(database_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(database_error)?
+        .into_iter()
+        .filter_map(|(id, at, raw)| {
+            let raw: Json = serde_json::from_str(raw.as_deref()?).ok()?;
+            let ark_receive =
+                raw["source"] == "coinosv3_csv" && raw["type"] == "receive" && raw["rail"] == "ark";
+            let at = second(&at);
+            let candidate = ark_receive
+                && !listed.contains(id.as_str())
+                && (first.as_str()..=last.as_str()).contains(&at.as_str());
+            let amount = raw["amount_sats"].as_i64()?;
+            candidate.then_some((id, at, amount))
+        })
+        .collect();
+    for (row, record) in rows.iter().zip(records.iter_mut()) {
+        if row.data[MARK]["type"] != "ln-receive" {
+            continue;
+        }
+        let sats = row.data[MARK]["sats"].as_i64();
+        let at = second(row.data["occurred_at"].as_str().unwrap_or_default());
+        // The nearest in time names it; the earliest of those alike.
+        let twin = stored
+            .iter()
+            .filter(|(_, _, amount)| Some(*amount) == sats)
+            .min_by_key(|(_, stored_at, _)| seconds_apart(stored_at, &at));
+        if let Some((id, _, _)) = twin {
+            record.hold = Some(POSSIBLE_DUPLICATE);
+            record.fields.insert(
+                "description".into(),
+                Sql::Text(format!(
+                    "coinos v3 ln-receive held: possibly the receive {id} told again"
+                )),
+            );
+        }
+    }
+    Ok(())
+}
+
+/// Seconds between two `YYYY-MM-DDTHH:MM:SS` UTC times.
+fn seconds_apart(a: &str, b: &str) -> i64 {
+    // Days from the civil date (H. Hinnant's `days_from_civil`).
+    let parse = |at: &str| -> i64 {
+        let n = |range: std::ops::Range<usize>| -> i64 {
+            at.get(range).and_then(|v| v.parse().ok()).unwrap_or(0)
+        };
+        let (m, d) = (n(5..7), n(8..10));
+        let y = n(0..4) - i64::from(m <= 2);
+        let era = y.div_euclid(400);
+        let yoe = y - era * 400;
+        let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+        let days = era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
+        days * 86_400 + n(11..13) * 3_600 + n(14..16) * 60 + n(17..19)
+    };
+    (parse(a) - parse(b)).abs()
+}
+
 /// The import result's coinos v3 keys: the rows left out (also counted in
-/// `skipped`), the rows held for review, and the step for Savings rows.
+/// `skipped`), the rows held for review by reason, and the step for Savings
+/// rows.
 pub(super) fn envelope(outcome: &mut Py, skipped: &Skipped) {
-    let held = match kassiber_envelope::get(outcome, "inserted_records") {
+    let reasons: Vec<String> = match kassiber_envelope::get(outcome, "inserted_records") {
         Some(Py::List(items)) => items
             .iter()
-            .filter(|item| kassiber_envelope::get(item, "review").is_some())
-            .count() as i64,
-        _ => 0,
+            .filter_map(|item| match kassiber_envelope::get(item, "review") {
+                Some(Py::Str(reason)) => reason.as_str().map(str::to_owned),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
     };
+    let held = reasons.len() as i64;
+    let duplicates = reasons.iter().filter(|r| *r == POSSIBLE_DUPLICATE).count() as i64;
+    let elsewhere = held - duplicates;
     if let Some(Py::Int(count)) = kassiber_envelope::get(outcome, "skipped").cloned() {
         kassiber_envelope::set(outcome, "skipped", Py::Int(count + skipped.total()));
     }
@@ -509,6 +705,17 @@ pub(super) fn envelope(outcome: &mut Py, skipped: &Skipped) {
     let mut warnings = Vec::new();
     if held > 0 {
         kassiber_envelope::set(outcome, "coinosv3_held", Py::from(held));
+    }
+    if duplicates > 0 {
+        kassiber_envelope::set(
+            outcome,
+            "coinosv3_possible_duplicates",
+            Py::from(duplicates),
+        );
+        warnings.push(s(format!("Held {duplicates} coinos v3 Lightning receipt(s) out of accounting for review (tagged coinosv3-review and coinosv3-possible-duplicate): each may be an Ark receive an earlier export listed, which the app has since folded into the Lightning receipt. Each row's description names that receive. Compare the two, then exclude one and run `kassiber metadata include` on the other; nothing was merged or deleted.")));
+    }
+    if elsewhere > 0 {
+        let held = elsewhere;
         warnings.push(s(format!("Held {held} coinos v3 row(s) the app lists as spent elsewhere (\"details not synced\") out of accounting for review (tagged coinosv3-review and coinosv3-spent-elsewhere): the Ark server reported those coins spent, but no movement in the export says where they went. Find the payment (another device, a restore), and run `kassiber metadata include` only once it is confirmed.")));
     }
     if skipped.pending > 0 {

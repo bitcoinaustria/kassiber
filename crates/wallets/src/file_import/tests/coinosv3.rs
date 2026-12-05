@@ -115,7 +115,7 @@ fn coinosv3_sample_books_every_spending_type_and_leaves_savings_out() {
             row(&format!("coinosv3:ln-receive:{LN_IN_HASH}"), "inbound", "receive", 2_100, 0, Some(LN_IN_HASH), 0),
             row("coinosv3:send:576e8bc3a70d854a51c9d0152772be02321c701f541fdd7a875ea440ecbadacd:0", "outbound", "send", 1_500, 0, None, 0),
             row(&format!("coinosv3:ln-send:{LN_OUT_HASH}"), "outbound", "send", 1_000, 4, Some(LN_OUT_HASH), 0),
-            row("coinosv3:refresh:dd54a6b008336169bcf52968d81ee11e7bef9e5bf184ef83eabe003620b97642", "outbound", "fee", 0, 12, None, 0),
+            row("coinosv3:refresh:dd54a6b008336169bcf52968d81ee11e7bef9e5bf184ef83eabe003620b97642:2026-01-10T10:00:00Z:12:0", "outbound", "fee", 0, 12, None, 0),
             row("coinosv3:offboard:732991d33620ad1c475e394ec183356a9d4a1b5326aa153ba9b4780140ec6318", "outbound", "withdrawal", 20_000, 250, None, 0),
             row("coinosv3:exit:4787030abdfc26837cb78bdea0ae554e016c079bcd088c1322de2510484b9b60", "outbound", "withdrawal", 10_000, 400, None, 0),
             row("coinosv3:spent-elsewhere:81ebed6136e7d6990ae66621dfc1a74282efc463c95b5317ef4383087b79e066:2", "outbound", "send", 700, 0, None, 1),
@@ -126,7 +126,7 @@ fn coinosv3_sample_books_every_spending_type_and_leaves_savings_out() {
     assert_eq!(raw(&conn, &format!("coinosv3:board:{TXID}"))["txid"], TXID);
     let refresh = raw(
         &conn,
-        "coinosv3:refresh:dd54a6b008336169bcf52968d81ee11e7bef9e5bf184ef83eabe003620b97642",
+        "coinosv3:refresh:dd54a6b008336169bcf52968d81ee11e7bef9e5bf184ef83eabe003620b97642:2026-01-10T10:00:00Z:12:0",
     );
     assert!(refresh.get("txid").is_none());
     assert!(raw(&conn, &format!("coinosv3:receive:{VTXO}"))
@@ -163,8 +163,19 @@ fn coinosv3_sample_books_every_spending_type_and_leaves_savings_out() {
 
 #[test]
 fn coinosv3_invoice_and_off_chain_addresses_never_reach_a_stored_row() {
+    const LNURL: &str = "LNURL1DP68GURN8GHJ7UM9WFMXJCM99E3K7MF0V9CXJ0M385EKVCENXC6R2C35XVUKXEFCV5MKVV34X5EKZD3EV56NYD3HXQURZEPEXEJXXEPNXSCRVWFNV9NXZCN9XQ6XYEFHVGCXXCMYXYMNSERXFQ5FNS";
+    const NPUB: &str = "npub1sg6plzptd64u62a878hep2kev88swjh3tw00gjsfl8f237lmu63q0uf63m";
+    const NAME: &str = "satoshi@coinos.io";
+    let hash = |c: &str| c.repeat(64);
+    // `To` and `Note` naming an LNURL, a Lightning address and an npub.
+    let extra = [
+        format!("2026-01-14 11:00:00,Spending,ln-send,lightning,-200,1,-201,-0.18,complete,{},{LNURL},,{NPUB}", hash("a")),
+        format!("2026-01-14 12:00:00,Spending,ln-send,lightning,-150,0,-150,-0.13,complete,{},{NAME},,{}", hash("b"), LNURL.to_lowercase()),
+        format!("2026-01-14 13:00:00,Spending,send,ark,-100,0,-100,-0.09,complete,{}:3,{NPUB},,{NAME}", hash("c")),
+    ];
     let conn = book();
-    run(&conn, SAMPLE).unwrap();
+    let result = run(&conn, &format!("{SAMPLE}{}\r\n", extra.join("\r\n"))).unwrap();
+    assert_eq!(get(&result, "imported"), "14");
     let mut statement = conn.prepare("SELECT * FROM transactions").unwrap();
     let columns = statement.column_count();
     let cells: Vec<String> = statement
@@ -183,7 +194,16 @@ fn coinosv3_invoice_and_off_chain_addresses_never_reach_a_stored_row() {
         .collect::<Result<_, _>>()
         .unwrap();
     let all = cells.join("\n").to_lowercase();
-    for needle in ["lnbc", "ark1q", "payment details", "89.55", "180.00"] {
+    for needle in [
+        "lnbc",
+        "ark1q",
+        "payment details",
+        "89.55",
+        "180.00",
+        "lnurl1",
+        "npub1",
+        "@coinos.io",
+    ] {
         assert!(!all.contains(needle), "{needle} reached a stored row");
     }
 }
@@ -364,6 +384,314 @@ fn coinosv3_savings_zpub_wrapped_in_wpkh_derives_the_pasted_zpubs_addresses() {
             pasted.derive(Some(branch), 0, 3).ok().unwrap()
         );
     }
+}
+
+const ROUND: &str = "dd54a6b008336169bcf52968d81ee11e7bef9e5bf184ef83eabe003620b97642";
+
+/// One Ark round can hold several paid renewals (the app schedules one per
+/// coin), each a row naming the same round transaction: none is merged,
+/// none refuses the file, and the same or a newer export adds only the
+/// renewals it newly lists.
+#[test]
+fn coinosv3_paid_renewals_of_one_round_stay_apart() {
+    let renewal = |at: &str, fee: i64| {
+        format!("{at},Spending,refresh,ark,0,{fee},-{fee},,complete,{ROUND},,,")
+    };
+    let a = renewal("2026-01-10 10:00:00", 12);
+    let other_fee = renewal("2026-01-10 10:00:00", 15);
+    let other_time = renewal("2026-01-10 10:00:01", 12);
+    let rows = [
+        a.as_str(),
+        a.as_str(),
+        other_fee.as_str(),
+        other_time.as_str(),
+    ];
+    let conn = book();
+    let result = run(&conn, &file(&rows)).unwrap();
+    assert_eq!(get(&result, "imported"), "4");
+    assert_eq!(get(&result, "coinosv3_skipped"), "null");
+    let id = |at: &str, fee: i64, n: usize| format!("coinosv3:refresh:{ROUND}:{at}:{fee}:{n}");
+    assert_eq!(
+        stored(&conn),
+        vec![
+            row(
+                &id("2026-01-10T10:00:00Z", 12, 0),
+                "outbound",
+                "fee",
+                0,
+                12,
+                None,
+                0
+            ),
+            row(
+                &id("2026-01-10T10:00:00Z", 12, 1),
+                "outbound",
+                "fee",
+                0,
+                12,
+                None,
+                0
+            ),
+            row(
+                &id("2026-01-10T10:00:00Z", 15, 0),
+                "outbound",
+                "fee",
+                0,
+                15,
+                None,
+                0
+            ),
+            row(
+                &id("2026-01-10T10:00:01Z", 12, 0),
+                "outbound",
+                "fee",
+                0,
+                12,
+                None,
+                0
+            ),
+        ]
+    );
+    // The same export again, in another order: nothing new.
+    let reordered = [
+        other_time.as_str(),
+        a.as_str(),
+        other_fee.as_str(),
+        a.as_str(),
+    ];
+    let again = run(&conn, &file(&reordered)).unwrap();
+    assert_eq!(get(&again, "imported"), "0");
+    // A newer export that lists a third renewal alike adds it alone.
+    let newer = [
+        a.as_str(),
+        a.as_str(),
+        a.as_str(),
+        other_fee.as_str(),
+        other_time.as_str(),
+    ];
+    let result = run(&conn, &file(&newer)).unwrap();
+    assert_eq!(get(&result, "imported"), "1");
+    assert_eq!(stored(&conn).len(), 5);
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT sum(fee) FROM transactions WHERE wallet_id='wallet'"
+        ),
+        (12 * 4 + 15) * 1000
+    );
+}
+
+/// A newer export lists, instead of an earlier export's Ark receive, the
+/// Lightning receipt the app folded that coin into: the receipt is stored
+/// held for review, naming the receive; nothing is merged or deleted.
+#[test]
+fn coinosv3_a_folded_lightning_receipt_is_held_as_a_possible_duplicate() {
+    const COIN: &str = "7ced38bf942e2687e683214dd8e776382c2d31be57f1654eb1984c2e34236a7e:4";
+    let hash = "d".repeat(64);
+    let before = format!("2026-01-16 09:00:00,Spending,send,ark,-100,0,-100,,complete,{VTXO},,,");
+    let receive =
+        format!("2026-01-16 10:00:00,Spending,receive,ark,4000,0,4000,,complete,{COIN},,,");
+    let folded = format!(
+        "2026-01-16 10:04:00,Spending,ln-receive,lightning,4000,0,4000,,complete,{hash},,,"
+    );
+    let after = "2026-01-17 09:00:00,Spending,receive,ark,1000,0,1000,,complete,,,,";
+    let conn = book();
+    run(&conn, &file(&[&before, &receive])).unwrap();
+    let result = run(&conn, &file(&[&before, &folded, after])).unwrap();
+    assert_eq!(get(&result, "imported"), "2");
+    assert_eq!(get(&result, "coinosv3_held"), "1");
+    assert_eq!(get(&result, "coinosv3_possible_duplicates"), "1");
+    assert!(get(&result, "warnings").contains("coinosv3-possible-duplicate"));
+    let ln = format!("coinosv3:ln-receive:{hash}");
+    let receive_id = format!("coinosv3:receive:{COIN}");
+    let held: (i64, String) = conn
+        .query_row(
+            "SELECT excluded, description FROM transactions WHERE external_id=?",
+            [&ln],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(held.0, 1);
+    assert!(held.1.contains(&receive_id), "{}", held.1);
+    // The receive stays as it was.
+    assert_eq!(
+        scalar(
+            &conn,
+            &format!("SELECT excluded FROM transactions WHERE external_id='{receive_id}'")
+        ),
+        0
+    );
+    let tags: String = conn
+        .query_row(
+            "SELECT group_concat(code, ',') FROM (SELECT g.code FROM transaction_tags t JOIN tags g ON g.id=t.tag_id JOIN transactions x ON x.id=t.transaction_id WHERE x.external_id=? ORDER BY g.code)",
+            [&ln],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(tags, "coinosv3-possible-duplicate,coinosv3-review");
+    // The same newer export again changes nothing.
+    let again = run(&conn, &file(&[&before, &folded, after])).unwrap();
+    assert_eq!(get(&again, "imported"), "0");
+    assert_eq!(get(&again, "unchanged"), "3");
+    assert_eq!(get(&again, "updated_records"), "[]");
+    assert_eq!(get(&again, "corrections_ignored"), "null");
+    assert_eq!(get(&again, "coinosv3_possible_duplicates"), "null");
+    assert_eq!(stored(&conn).len(), 4);
+
+    // Not a possible duplicate: a receive the file still lists, one of
+    // another amount, or one before the file's first row.
+    for (first, second) in [
+        (
+            vec![receive.as_str()],
+            vec![receive.as_str(), folded.as_str()],
+        ),
+        (
+            vec![receive.as_str()],
+            vec![
+                before.as_str(),
+                &folded.replace("4000,0,4000", "4001,0,4001"),
+            ],
+        ),
+        (vec![receive.as_str()], vec![&folded, after]),
+    ] {
+        let conn = book();
+        run(&conn, &file(&first)).unwrap();
+        let result = run(&conn, &file(&second)).unwrap();
+        assert_eq!(get(&result, "coinosv3_held"), "null", "{second:?}");
+        assert_eq!(
+            scalar(&conn, "SELECT count(*) FROM transactions WHERE excluded=1"),
+            0,
+            "{second:?}"
+        );
+    }
+}
+
+/// A BOLT11 for `hrp` naming `hash`, with a zero signature: what
+/// `decode_invoice` reads.
+fn invoice(hrp: &str, hash: &str) -> String {
+    const CHARSET: &[u8] = b"qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+    fn polymod(values: &[u8]) -> u32 {
+        const GEN: [u32; 5] = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
+        let mut chk = 1u32;
+        for v in values {
+            let top = chk >> 25;
+            chk = ((chk & 0x1ffffff) << 5) ^ u32::from(*v);
+            for (i, g) in GEN.iter().enumerate() {
+                if (top >> i) & 1 == 1 {
+                    chk ^= g;
+                }
+            }
+        }
+        chk
+    }
+    let bytes: Vec<u8> = (0..32)
+        .map(|i| u8::from_str_radix(&hash[2 * i..2 * i + 2], 16).unwrap())
+        .collect();
+    let mut hash_words = Vec::new();
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for b in bytes {
+        acc = (acc << 8) | u32::from(b);
+        bits += 8;
+        while bits >= 5 {
+            bits -= 5;
+            hash_words.push(((acc >> bits) & 31) as u8);
+        }
+    }
+    hash_words.push(((acc << (5 - bits)) & 31) as u8);
+    let mut data = vec![0u8; 7];
+    data.extend([1, 1, 20]);
+    data.extend(hash_words);
+    data.extend([0u8; 104]);
+    let mut checked: Vec<u8> = hrp.bytes().map(|c| c >> 5).collect();
+    checked.push(0);
+    checked.extend(hrp.bytes().map(|c| c & 31));
+    checked.extend(&data);
+    checked.extend([0u8; 6]);
+    let sum = polymod(&checked) ^ 1;
+    data.extend((0..6).map(|i| ((sum >> (5 * (5 - i))) & 31) as u8));
+    format!(
+        "{hrp}1{}",
+        data.iter()
+            .map(|w| CHARSET[*w as usize] as char)
+            .collect::<String>()
+    )
+}
+
+fn bind(conn: &Connection, environment: &str) {
+    conn.execute("INSERT INTO book_network_bindings(profile_id,environment_id,environment,domains_json,acknowledgements_json,inventory_digest,created_at) VALUES('p','env',?,'[]','[]','','2025-01-01')", [environment]).unwrap();
+}
+
+/// An invoice or on-chain address of another network than the book's
+/// refuses the file, naming the row; the book's own network imports.
+#[test]
+fn coinosv3_refuses_an_invoice_or_address_of_another_network() {
+    let hash = "e".repeat(64);
+    assert_eq!(
+        crate::identify::decode_invoice(&invoice("lntbs10u", &hash))
+            .map(|i| (i.payment_hash, i.network)),
+        Some((hash.clone(), "signet"))
+    );
+    let ln = |hrp: &str| {
+        format!(
+            "2026-01-09 11:00:00,Spending,ln-send,lightning,-1000,4,-1004,,complete,{hash},,{},",
+            invoice(hrp, &hash)
+        )
+    };
+    let offboard = |to: &str| {
+        format!("2026-01-11 10:00:00,Spending,offboard,onchain,-20000,250,-20250,,complete,{TXID},{to},,")
+    };
+    let receive =
+        format!("2026-01-07 12:00:00,Spending,receive,ark,5000,0,5000,,complete,{VTXO},,,");
+    let testnet = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx";
+    let regtest = "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080";
+    let mainnet = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
+    // A book without a binding is mainnet.
+    for (line, what) in [
+        (
+            ln("lntbs10u"),
+            "names a signet invoice, but the book is main",
+        ),
+        (
+            ln("lnbcrt10u"),
+            "names a regtest invoice, but the book is main",
+        ),
+        (
+            offboard(testnet),
+            "pays an address of another network, but the book is main",
+        ),
+    ] {
+        let conn = book();
+        let error = run(&conn, &file(&[&receive, &line])).unwrap_err();
+        assert_eq!(error.code, "book_network_mismatch", "{}", error.message);
+        assert!(error.message.contains("row 2:"), "{}", error.message);
+        assert!(error.message.contains(what), "{}", error.message);
+        assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 0);
+    }
+    let conn = book();
+    assert!(run(&conn, &file(&[&ln("lnbc10u"), &offboard(mainnet)])).is_ok());
+    // A regtest book takes its own invoices and addresses only.
+    let conn = book();
+    bind(&conn, "regtest");
+    let error = run(&conn, &file(&[&ln("lnbc10u")])).unwrap_err();
+    assert!(
+        error
+            .message
+            .contains("names a main invoice, but the book is regtest"),
+        "{}",
+        error.message
+    );
+    let error = run(&conn, &file(&[&offboard(mainnet)])).unwrap_err();
+    assert!(
+        error.message.contains("row 1: offboard pays an address"),
+        "{}",
+        error.message
+    );
+    let result = run(&conn, &file(&[&ln("lnbcrt10u"), &offboard(regtest)])).unwrap();
+    assert_eq!(get(&result, "imported"), "2");
+    assert_eq!(
+        raw(&conn, &format!("coinosv3:offboard:{TXID}"))["address"],
+        regtest
+    );
 }
 
 /// Every stored row carries the importer's reserved mark (custody's proof
