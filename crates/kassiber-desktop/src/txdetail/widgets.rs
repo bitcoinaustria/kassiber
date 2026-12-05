@@ -354,7 +354,7 @@ pub fn sens(tk: &Tk, s: impl Into<String>, style: TextStyle, color: Color, hidde
 
 /// A spinning loader glyph.
 pub fn spinner(tk: &Tk, size: f32) -> El {
-    ic(&I::LOADER_CIRCLE, size, tk.muted_fg).looping(rune::LoopSpec::rotation(0.9))
+    crate::ui::loading(size, tk.muted_fg)
 }
 
 /// `LedgerRow`: `grid min-h-10 grid-cols-[minmax(140px,0.9fr)_minmax(0,1.1fr)] items-center gap-3
