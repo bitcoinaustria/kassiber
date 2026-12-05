@@ -352,6 +352,24 @@ fn a11y_findings_match_the_python_checker() {
 /// Scenes that write to the book (`tools/pilot-eval.sh` skips the same).
 const WRITES: [&str; 1] = ["detail-acq-apply"];
 
+/// A headless app over the configured book, as every scene render starts.
+fn headless() -> rune::Runtime<crate::app::App> {
+    let app = rune::App::new(rune::AppSpec::<crate::app::App> {
+        fonts: crate::FONTS,
+        families: (crate::sans_stack(), crate::MONO),
+        setup: Some(crate::setup),
+        poll: Some(crate::poll),
+        on_key: Some(crate::on_key),
+        ..rune::AppSpec::new(
+            "Kassiber",
+            (1440.0, 900.0),
+            crate::app::App::new,
+            crate::view,
+        )
+    });
+    app.headless_runtime((1440.0, 900.0), rune::Env::new(true, 1.0))
+}
+
 #[test]
 #[ignore = "drives the daemon over a disposable book: packaging/ci/rune-checks.sh"]
 fn scenes_are_accessible_and_translated() {
@@ -376,35 +394,73 @@ fn scenes_are_accessible_and_translated() {
     let mut ran = 0;
     let mut sizes: Vec<usize> = Vec::new();
     let mut named_total = 0;
-    for &(name, scene) in crate::all_scenes() {
+    // The long-value wallet scenes (`wallets::scene_page`) only mean something on their page:
+    // the wallets list, or a demo wallet's page (`wallets::detail::scene_wallet`). The launcher's
+    // default book (`kassiber init`, flagged by `KASSIBER_SCENE_CHECK_DEFAULT_BOOK=1`) has no
+    // wallet nor a book identity, so every app route there draws Welcome: those scenes are
+    // skipped by name. On any other book (`rune-checks.sh --book <data root>`), a missing wallet
+    // or a render of another page fails the check.
+    let default_book = std::env::var("KASSIBER_SCENE_CHECK_DEFAULT_BOOK").as_deref() == Ok("1");
+    let mut wallet_ids: BTreeMap<&str, Option<String>> = BTreeMap::new();
+    let mut unmet: Vec<String> = Vec::new();
+    let mut skipped = 0;
+    let mut not_drawn = |label: &str, why: String, skipped: &mut usize| {
+        if default_book {
+            eprintln!("scene check: {label} skipped ({why})");
+            *skipped += 1;
+        } else {
+            unmet.push(format!("{label}: {why}"));
+        }
+    };
+    'scenes: for &(name, scene) in crate::all_scenes() {
         if WRITES.contains(&name) || only.as_ref().is_some_and(|o| !o.iter().any(|s| s == name)) {
             continue;
+        }
+        let page = crate::wallets::scene_page(name);
+        let mut wallet = None;
+        if let Some(crate::wallets::ScenePage::Wallet(label)) = page {
+            wallet = wallet_ids
+                .entry(label)
+                .or_insert_with(|| {
+                    let mut rt = headless();
+                    crate::wallets::scene_id_by_label(&mut rt.state, label)
+                })
+                .clone();
+            if wallet.is_none() {
+                not_drawn(
+                    name,
+                    format!("the book has no wallet {label:?}"),
+                    &mut skipped,
+                );
+                continue;
+            }
         }
         for lang in [crate::i18n::Lang::En, crate::i18n::Lang::De] {
             // Progress, so a scene that stalls is named in the log.
             eprintln!("scene check: {name} ({})", lang.code());
             // A `crash` scene's recovery state must not carry into the next render.
             crate::shell::crash::reset();
-            let app = rune::App::new(rune::AppSpec::<crate::app::App> {
-                fonts: crate::FONTS,
-                families: (crate::sans_stack(), crate::MONO),
-                setup: Some(crate::setup),
-                poll: Some(crate::poll),
-                on_key: Some(crate::on_key),
-                ..rune::AppSpec::new(
-                    "Kassiber",
-                    (1440.0, 900.0),
-                    crate::app::App::new,
-                    crate::view,
-                )
-            });
-            let mut rt = app.headless_runtime((1440.0, 900.0), rune::Env::new(true, 1.0));
+            let mut rt = headless();
             rt.state.prefs.lang = lang;
             scene(&mut rt.state);
             for _ in 0..4 {
                 rt.frame(1.0 / 60.0);
             }
             let label = format!("{name} ({})", lang.code());
+            if let Some(page) = page
+                && !page.drawn(&rt.state, wallet.as_deref())
+            {
+                let drew = match rt.state.route.path() {
+                    "/" => "Welcome".to_owned(),
+                    p => p.to_owned(),
+                };
+                not_drawn(
+                    &label,
+                    format!("drew {drew} instead of its page"),
+                    &mut skipped,
+                );
+                continue 'scenes;
+            }
             let (tree, elements) = (rt.accessibility_json(), rt.elements());
             // Not vacuous: every render has a real tree. (A modal dialog or open menu takes the
             // page out of the tree, so a single render can be small; the totals are checked below.)
@@ -429,10 +485,21 @@ fn scenes_are_accessible_and_translated() {
             ran += 1;
         }
     }
-    assert!(ran > 0, "no scene ran");
+    assert!(
+        unmet.is_empty(),
+        "{} wallet scene(s) could not draw their page on this book (render them on the regtest \
+         demo or the render seed):\n{}",
+        unmet.len(),
+        unmet.join("\n")
+    );
+    assert!(
+        ran > 0,
+        "no scene ran ({skipped} skipped on the default book for want of their page: pass --book)"
+    );
     sizes.sort_unstable();
     eprintln!(
-        "{ran} scene renders; a11y nodes per render: min {}, median {}, max {}",
+        "{ran} scene renders, {skipped} wallet scene(s) skipped on the default book; a11y nodes \
+         per render: min {}, median {}, max {}",
         sizes[0],
         sizes[sizes.len() / 2],
         sizes[sizes.len() - 1]
