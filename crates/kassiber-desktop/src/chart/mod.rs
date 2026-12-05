@@ -31,7 +31,7 @@ use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::model::{self, Snapshot};
 use crate::theme::Tk;
-use crate::ui::{ic, outline_button, primary_button};
+use crate::ui::{ic, outline_button};
 
 pub use data::{AFlow, Period};
 use data::{Event, Pt, Range, Win};
@@ -1018,8 +1018,9 @@ fn empty(tk: &Tk, view: View) -> El {
         .child(
             row()
                 .gap(tk.r(0.5))
+                // Inside the card, beside the page's own Add connection: secondary.
                 .child(
-                    primary_button(
+                    outline_button(
                         tk,
                         &format!("chart-add-connection{sfx}"),
                         Some(&I::PLUS),
@@ -1193,28 +1194,32 @@ fn header(app: &App, tk: &Tk, s: &Snapshot, g: Option<&Geo>, view: View, has_dat
                     .completeness
                     .basis_uncovered_msat
                     .is_some_and(|m| m > 0.0);
+                // A `Variant::Link` text action with the warning's amber on its icon, built on
+                // the link surface because the copy can quote an amount the privacy modes blur.
                 sum = sum.child(
-                    row()
-                        .key(key)
-                        .role("button")
-                        .focusable(true)
-                        .cursor(rune::Cursor::Pointer)
-                        .on_press(move |a: &mut App| {
-                            a.chart.popup = Some(ChartPopup::BasisGap(view, 0))
-                        })
-                        .child(
-                            col()
-                                .child(crate::ui::sensitive(
-                                    copy.clone(),
-                                    tk.txs(600.0),
-                                    amber,
-                                    hide && amount,
-                                ))
-                                .child(dotted_underline(
-                                    amber,
-                                    copy.chars().count() as f32 * tk.txs(600.0).size * 0.55,
-                                )),
-                        ),
+                    crate::ui::button::surface(
+                        tk,
+                        row()
+                            .key(key)
+                            .gap(tk.r(0.25))
+                            .center_y()
+                            .role("button")
+                            .focusable(true),
+                        crate::ui::button::Variant::Link,
+                    )
+                    .on_press(move |a: &mut App| {
+                        a.chart.popup = Some(ChartPopup::BasisGap(view, 0))
+                    })
+                    .child(ic(&I::TRIANGLE_ALERT, tk.r(0.75), amber))
+                    .child(
+                        crate::ui::sensitive(
+                            copy.clone(),
+                            tk.txs(500.0),
+                            tk.muted_fg,
+                            hide && amount,
+                        )
+                        .group_color(tk.fg),
+                    ),
                 );
             } else {
                 sum = sum.child(text(copy).font(tk.txs(600.0)).color(amber).help(hint));
@@ -1291,18 +1296,6 @@ fn header(app: &App, tk: &Tk, s: &Snapshot, g: Option<&Geo>, view: View, has_dat
     }
 }
 
-/// A dotted underline (`underline decoration-dotted`): the renderer has no text decorations
-/// with dash styles, so draw the dots.
-fn dotted_underline(color: Color, w: f32) -> El {
-    let mut s = Shape::new();
-    let mut x = 0.0;
-    while x < w {
-        s = s.line([x, 1.0], [x + 1.0, 1.0], 1.0, rune::LineCap::Butt, color);
-        x += 3.0;
-    }
-    canvas(s).size(w, 2.0).mt(1.0)
-}
-
 fn legend(app: &App, tk: &Tk, view: View) -> El {
     // Keys stay script-stable on the compact card (`legend-Price`); the expanded dialog's copy
     // takes a `-x` suffix so keys stay unique while both are mounted.
@@ -1365,15 +1358,18 @@ fn legend(app: &App, tk: &Tk, view: View) -> El {
         if ui.active.is_some() && ui.active != Some(k) {
             opacity = 0.4;
         }
+        // A series toggle: `ui::chip`'s shape and hover, its swatch before the label; on and off
+        // read by the opacity, as a legend's do (the swatch is why it is built here).
+        let chip_h = tk.r(1.5);
         r = r.child(
             row()
                 .key(format!("legend-{k:?}{sfx}"))
+                .h(chip_h)
                 .gap(tk.r(0.375))
-                .px(tk.r(0.375))
-                .py(tk.r(0.125))
+                .px(tk.r(0.625))
                 .center_y()
-                .radius(tk.r(0.375))
-                .hover(tk.muted.alpha(0.45))
+                .radius(chip_h / 2.0)
+                .hover(crate::ui::button::soft_fill(tk))
                 .opacity(opacity)
                 // `transition-[background-color,opacity] duration-200`: only the fade eases; its
                 // place lands with the card's.

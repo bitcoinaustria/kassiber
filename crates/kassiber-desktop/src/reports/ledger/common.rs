@@ -499,8 +499,8 @@ impl Seg {
     }
 }
 
-/// The segmented track Transfers' status tabs use (`h-8 rounded-lg bg-muted p-0.5`, the chosen
-/// segment raised on the card colour). `tabs` makes it a tab list (else a group of toggle
+/// A segmented track whose segments can carry a glyph, a status dot and a count (Reconcile's
+/// modes and result filters). `tabs` makes it a tab list (else a group of toggle
 /// buttons, as a filter is).
 pub fn seg_tabs(tk: &Tk, key: &str, label: String, tabs: bool, items: Vec<Seg>) -> El {
     seg_track(tk, key, label, tabs, items, false)
@@ -513,19 +513,23 @@ pub fn seg_tabs_wrap(tk: &Tk, key: &str, label: String, tabs: bool, items: Vec<S
 }
 
 fn seg_track(tk: &Tk, key: &str, label: String, tabs: bool, items: Vec<Seg>, wrap: bool) -> El {
+    // The shared `ui::segmented` look (soft pill track, the chosen segment raised), drawn here
+    // because the shared `segment` has no glyph, status dot or count.
+    let h = tk.r(1.75);
+    let sh = h - 4.0;
     let track = row().key(key.to_owned());
     let track = if wrap {
-        track.min_h(tk.r(2.0)).flex_wrap().shrink()
+        track.min_h(h).flex_wrap().shrink()
     } else {
-        track.h(tk.r(2.0))
+        track.h(h)
     };
     let mut track = track
-        .padding(tk.r(0.125))
-        .gap(tk.r(0.25))
+        .padding(2.0)
+        .gap(2.0)
         .center_y()
         .self_start()
-        .radius(tk.r(0.5))
-        .fill(tk.muted)
+        .radius(h / 2.0)
+        .fill(crate::ui::button::soft_fill(tk))
         .role(if tabs { "tablist" } else { "group" })
         .label(label);
     if tabs {
@@ -540,11 +544,11 @@ fn seg_track(tk: &Tk, key: &str, label: String, tabs: bool, items: Vec<Seg>, wra
         let on = s.on.clone();
         let mut b = row()
             .key(s.key.clone())
-            .h(tk.r(1.75))
-            .px(tk.r(0.75))
+            .h(sh)
+            .px(tk.r(0.625))
             .gap(tk.r(0.375))
             .center_y()
-            .radius(tk.r(0.375))
+            .radius(sh / 2.0)
             .role(if tabs { "tab" } else { "button" })
             .checked(s.active)
             .label(name)
@@ -555,35 +559,31 @@ fn seg_track(tk: &Tk, key: &str, label: String, tabs: bool, items: Vec<Seg>, wra
             b = b.focus_selected(s.active);
         }
         if s.active {
-            b = b.fill(tk.card).box_shadow(rune::Shadow {
-                y: 1.0,
-                blur: 2.0,
-                color: Color::BLACK.alpha(0.08),
-                ..Default::default()
-            });
+            b = b
+                .fill(if tk.dark { tk.muted } else { tk.card })
+                .box_shadow(rune::Shadow {
+                    y: 1.0,
+                    blur: 2.0,
+                    color: Color::BLACK.alpha(if tk.dark { 0.3 } else { 0.08 }),
+                    ..Default::default()
+                });
         } else {
-            b = b.hover(tk.background.alpha(0.5));
+            b = b.hover(tk.fg.alpha(0.05));
         }
         if let Some(g) = s.glyph {
-            b = b.child(ic(g, tk.r(0.875), ink));
+            b = b.child(ic(g, tk.r(0.75), ink));
         }
         if let Some(d) = s.dot {
             b = b.child(crate::ui::dot(tk.r(0.375), d).a11y_hidden());
         }
-        b = b.child(text(s.label).font(tk.tsm(500.0)).color(ink).single_line());
+        b = b.child(text(s.label).font(tk.txs(500.0)).color(ink).single_line());
         if let Some(c) = s.count {
-            let (fill, cink) = if s.active {
-                (tk.muted, tk.fg)
-            } else {
-                (Color::TRANSPARENT, tk.muted_fg)
-            };
+            // Plain muted figures after the label, no pill (`ui::count`).
             b = b.child(
-                row()
-                    .px(tk.r(0.375))
-                    .radius(999.0)
-                    .fill(fill)
-                    .a11y_hidden()
-                    .child(text(c).font(tnum(tk.t2xs(400.0))).color(cink)),
+                text(c)
+                    .font(tnum(tk.t2xs(400.0)))
+                    .color(tk.muted_fg)
+                    .a11y_hidden(),
             );
         }
         track = track.child(b);
@@ -636,56 +636,7 @@ pub fn inline_status(tk: &Tk, label: String) -> El {
         )
 }
 
-/// A `size="sm"` page action (`h-8`), its glyph swapped for the spinner while `busy`.
-pub fn action(
-    tk: &Tk,
-    key: &str,
-    variant: Variant,
-    glyph: &'static Icon,
-    label: &str,
-    busy: bool,
-    enabled: bool,
-) -> El {
-    let fg = if variant == Variant::Default {
-        tk.primary_fg
-    } else {
-        tk.fg
-    };
-    let on = enabled && !busy;
-    let mut b = w::button_surface(
-        tk,
-        row()
-            .key(key.to_owned())
-            .h(tk.r(2.0))
-            .px(tk.r(0.75))
-            .gap(tk.r(0.5))
-            .center(),
-        variant,
-        tk.r(2.0),
-    )
-    .role("button")
-    .label(label.to_owned())
-    .focusable(on)
-    .disabled(!on);
-    if busy {
-        b = b.busy(true).child(
-            ic(&crate::icons::LOADER_CIRCLE, tk.r(1.0), fg).looping(rune::LoopSpec::rotation(0.9)),
-        );
-    } else {
-        b = b.child(ic(glyph, tk.r(1.0), fg));
-    }
-    if !on {
-        b = b.opacity(0.5);
-    }
-    b.child(
-        text(label.to_owned())
-            .font(tk.tsm(500.0))
-            .color(fg)
-            .single_line(),
-    )
-}
-
-/// The page's "⋯" menu button (outline, `size-8`).
+/// The page's "⋯" menu button (a ghost icon button, `size-8`).
 pub fn more_button(
     tk: &Tk,
     key: &str,
@@ -695,7 +646,7 @@ pub fn more_button(
     let b = w::icon_button(
         tk,
         key.to_owned(),
-        Variant::Outline,
+        Variant::Ghost,
         tk.r(2.0),
         &crate::icons::ELLIPSIS,
         tk.r(1.0),

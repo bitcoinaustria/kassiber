@@ -9,8 +9,8 @@ Backends are stored canonically in SQLite.
 - `<state-root>/projects/<project>/config/backends.env` or your chosen
   `--env-file` is still accepted as a project-local bootstrap / compatibility
   input for non-secret addressing fields (`KIND`, `URL`, `CHAIN`, `NETWORK`,
-  `BATCH_SIZE`, `TIMEOUT`, `INSECURE`, `CERTIFICATE`, `WALLETPREFIX`, `COOKIEFILE`,
-  `KASSIBER_DEFAULT_BACKEND`)
+  `BATCH_SIZE`, `TIMEOUT`, `PARALLEL_WALLETS`, `INSECURE`, `CERTIFICATE`,
+  `WALLETPREFIX`, `COOKIEFILE`, `KASSIBER_DEFAULT_BACKEND`)
 - the `backends` table in SQLite is the long-term source of truth, and
   it is the only place secret-bearing fields (`TOKEN`, `PASSWORD`,
   `USERNAME`, `AUTH_HEADER`, plus the RPC aliases `RPCUSER` /
@@ -61,12 +61,24 @@ contacted until the user tests or saves it. The Bitcoin list:
 | --- | --- |
 | `main` | `index.bitcoin-austria.at:50002`, `electrum.blockstream.info:50002`, `electrum.emzy.de:50002`, `fulcrum.sethforprivacy.com:50002`, `bitcoin.lu.ke:50002`, `electrum.bitaroo.net:50002`, `blackie.c3-soft.com:57002` (plus the `mempool.bitcoin-austria.at` Explorer API) |
 | `test` (testnet3) | `electrum.blockstream.info:60002`, `testnet.aranguren.org:51002`, `blackie.c3-soft.com:57006` |
+| `testnet4` | `mempool.space:40002` |
 | `signet` | `mempool.space:60602` |
 
 Mutinynet (`electrum.mutinynet.com:50002`) is a custom signet on the
 public signet's genesis block, so it would pass the chain check for a
 `signet` book. It is not listed while its TLS certificate is expired:
-Kassiber refuses expired certificates, pinned or not.
+Kassiber refuses expired certificates, pinned or not, and the test says
+the certificate has expired.
+
+Some of these servers use a self-signed certificate (`electrum.emzy.de`,
+`fulcrum.sethforprivacy.com`, `bitcoin.lu.ke`, `electrum.bitaroo.net`,
+`testnet.aranguren.org` at the time of writing). Their connection test fails
+with an untrusted certificate until you trust it from the form, as described
+in [self-signed certificates](#self-signed-certificates); the form does not
+offer the unsafe **Disable TLS certificate verification** switch for listed
+servers. For a server you do not run, compare the fingerprint with one its
+operator publishes.
+
 Regtest and Liquid testnet books get no list and need a custom backend.
 WebSocket Electrum (`wss://`) endpoints are not offered because the
 Electrum client speaks only `ssl://` and `tcp://`; c3-soft is listed with
@@ -110,6 +122,7 @@ Create and manage SQLite-backed backends:
 kassiber backends create myelectrum --kind electrum --url ssl://index.bitcoin-austria.at:50002
 kassiber backends update myelectrum --display-name "Home Fulcrum"
 kassiber backends update myelectrum --batch-size 50 --timeout 60
+kassiber backends update myelectrum --parallel-wallets 4
 kassiber backends update core --clear username --clear password --clear cookiefile
 kassiber backends create core --kind bitcoinrpc --url http://127.0.0.1:8332 --cookiefile ~/.bitcoin/.cookie --wallet-prefix kassiber
 kassiber backends set-default myelectrum
@@ -176,6 +189,49 @@ Important runtime rules:
 - process-level `KASSIBER_BACKEND_*` overrides still win for the current process even when a backend has already been imported into SQLite
 - config-backed auth fields can be scrubbed with `backends update --clear ...`; clearing removes the stored key from SQLite instead of leaving the old value behind
 
+## Parallel wallet syncs
+
+Syncing several wallets fetches them in waves. A wave runs at most 21
+wallets, and at most the host's limit against any one backend host:
+
+| Backend | Default wallets at once per host |
+| --- | --- |
+| Electrum on a public host | 1 |
+| Esplora (including mempool and Liquid Esplora) on a public host | 2 |
+| Server-assisted Silent Payments on a public `custom` HTTP backend | 2 |
+| Bitcoin Core RPC, or any backend on a private host | 6 |
+
+A private host is loopback, a private, link-local, unique-local or shared
+(CGNAT, tailnet) address, a single-label name, or a name ending in `.local`,
+`.localhost`, `.lan`, `.home.arpa` or `.internal`. Kassiber decides this from
+the configured host text and never resolves it. Every other host counts as
+public, including an onion service.
+
+Set `parallel_wallets` (1 to 21) on a backend to override its default: the
+desktop backend form's **Wallets at once** choice (**Automatic** returns to
+the default), `backends create|update --parallel-wallets N`,
+`--clear parallel-wallets` to return to the default, `KASSIBER_BACKEND_<NAME>_PARALLEL_WALLETS` in an env
+file, or `config.parallel_wallets` in the daemon's `ui.backends.create` and
+`ui.backends.update`. Raise it for a server you run yourself or one whose
+operator allows it. A value outside 1 to 21 is refused when saved; one that
+reaches a sync another way (a hand-edited env file) counts as 1.
+
+The limit belongs to the host, not the backend entry. Backends that name the
+same host, through another name, kind, port or proxy, share one limit: the
+smallest among the wallets that use that host in this sync. Equivalent IP
+address spellings share a limit. Reading a local scanner file uses no host
+slot. Two different host names for one server (a DNS alias, or `localhost`
+beside `127.0.0.1`) count as separate hosts. Wallets on unrelated hosts share a
+wave up to the 21-wallet bound, and each host's wallets keep their order.
+
+The limit holds within one sync run. Runs in separate processes, or for
+different books at the same time, are not counted against each other. Inside
+one process, Esplora and other HTTP reads also share a per-host cap of eight
+requests in flight, whichever sync or wallet sends them; Electrum connections
+have no process-wide cap. A single wallet's own requests are not limited by
+`parallel_wallets`: Esplora discovery runs up to `batch_size` requests at
+once, at most eight.
+
 ## Supported backend kinds
 
 Current backend kinds:
@@ -235,6 +291,7 @@ Common fields:
 - `KIND`
 - `URL`
 - `TIMEOUT`
+- `PARALLEL_WALLETS` ([parallel wallet syncs](#parallel-wallet-syncs))
 - `CHAIN`
 - `NETWORK`
 - `DISPLAY_NAME`
@@ -610,7 +667,11 @@ Network. No Bark field names the network; setup takes the server's on-chain
 network for the wallet, as for ledgers, and every sync checks the Ark
 addresses the store's Bark payments went to (`ark1…` mainnet, `tark1…` any
 test network). A book bound to another network refuses the import with
-`book_network_mismatch` before anything is booked.
+`book_network_mismatch` before anything is booked. A server whose on-chain
+network is only a `tb1` prefix (testnet3, testnet4 and signet look alike) sets
+up no Bark wallet, wallet source or payment ledger at all: setup lists them as
+unavailable (`network_ambiguous`) and refuses such routes with
+`btcpay_network_ambiguous` ([book networks](book-networks.md#testnet3-and-testnet4)).
 
 Bark's own exports and wallets outside BTCPay are not imported here (#353).
 The plugin's behaviour above was checked against a regtest Ark server
@@ -773,7 +834,8 @@ A node you run yourself often serves TLS with a self-signed certificate.
 Kassiber does not trust it silently: you see its SHA-256 fingerprint once,
 compare it with the server, and confirm. The certificate is then pinned for
 that backend only. This works for Electrum `ssl://`, Esplora / Explorer API
-`https://`, and Bitcoin Core RPC `https://` backends that are already saved.
+`https://`, and Bitcoin Core RPC `https://` backends, whether already saved or
+being added in the desktop (see [adding a backend](#trusting-a-new-backends-certificate)).
 
 ```bash
 kassiber backends trust-certificate home
@@ -831,6 +893,15 @@ What happens:
   when the node is reached as `192.168.1.10` or `node.local`. This applies to
   any `CERTIFICATE` file holding the server's own certificate; a CA
   certificate still verifies the server's chain and host name as usual.
+- A pin this flow wrote is an exact-leaf pin. Kassiber recognizes it by its
+  shape, a `certificates/<sha256>.pem` file holding exactly the one
+  certificate whose SHA-256 is its name, and accepts only that certificate,
+  checking its validity dates on every connection. Even a confirmed
+  certificate that is also a CA (some self-signed certificates are) never
+  vouches for another leaf it signed: that is `tls_certificate_changed`. A
+  `CERTIFICATE` file of your own, anywhere else or with any other content,
+  keeps the rule above: its certificates also act as CA roots for the
+  server's chain.
 - Plaintext URLs (`tcp://`, `http://`), BTCPay, and Lightning backends are
   refused (`backend_certificate_plaintext`, `backend_certificate_unsupported`).
   A `.onion` backend needs its Tor proxy as for any connection.
@@ -849,6 +920,51 @@ certificate** row with **Check certificate…**, highlighted when a connection
 test failed for one of these reasons. A wallet sync that fails for one of them
 offers the same dialog beside the error on the wallet's page. Neither is an
 AI or MCP tool: trusting a certificate is your decision.
+
+### Trusting a new backend's certificate
+
+**Settings → Network → Add backend** offers the same dialog before the
+backend is saved, so a server with a self-signed certificate can be added
+without turning verification off. It appears only after the form's
+connection test (**Test connection**, or **Connect and save**) failed because
+the certificate is not trusted (or changed from the one the form already
+pins), and only for an Electrum `ssl://` endpoint or a custom `https://`
+Explorer API / Core RPC endpoint with verification on.
+
+- **Check certificate…** opens the dialog and contacts nothing. **Fetch
+  certificate** reads the certificate of the form's endpoint through the
+  form's proxy, exactly as for a saved backend: the form's kind, URL and proxy
+  are all that is sent to the daemon, never credentials.
+- **Trust this server** sends the fingerprint you reviewed and the form's
+  endpoint as it is then. The daemon refuses an endpoint or proxy that
+  changed since the fetch (`backend_certificate_config_changed`, before
+  connecting), fetches again, refuses a different fingerprint
+  (`backend_certificate_mismatch`), and writes the same owner-only
+  `<data root>/certificates/<sha256>.pem` pin. No backend is saved or changed.
+- The form then uses the pin as the backend's certificate, runs its
+  connection test again with it, and shows the trusted fingerprint. **Add
+  backend** saves the backend with that certificate. The pin is bound to the
+  kind, URL and proxy it was confirmed for: changing the server, host, port or
+  proxy drops it from the form (and the fingerprint line) before anything is
+  tested or saved, so the certificate has to be checked again for the new
+  endpoint. Closing the form, or switching books, while a fetch or trust is
+  running discards its answer.
+- While **Use a proxy** is on but its host or port is blank, the form says so
+  and blocks **Test connection**, saving and the certificate check: an
+  incomplete proxy never turns into a direct connection.
+- A pin trusted from the form but never saved stays in the certificates
+  folder (as does the pin of a deleted backend); trusting the same
+  certificate again reuses the file.
+- Expired or not-yet-valid certificates are refused
+  (`backend_certificate_unpinnable`, with `reason` and the certificate's
+  `not_before`/`not_after` in the details) and the dialog names the date.
+  A pinned certificate that later expires is refused too: every connection
+  with certificate verification on checks the pin's validity dates. Such a
+  connection to a server whose certificate has expired fails with
+  `tls_certificate_expired` ("The server's TLS certificate has expired")
+  rather than a generic network error, and the form says so instead of
+  offering trust. A backend with `INSECURE=1` (**Disable TLS certificate
+  verification**) checks no certificate at all, dates included.
 
 The pin lives in the data root, so a backup restored elsewhere, or a data root
 moved to another path, needs the certificate trusted again

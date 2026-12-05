@@ -134,6 +134,7 @@ pub const RUST_ONLY_NEW_COMMANDS: &[&str] = &[
     "reports.export-wealth-xlsx",
     "reports.export-wealth-csv",
     "wallets.checkpoints.",
+    "reports.key-exposure",
 ];
 
 /// Whether a dotted command path is one of [`RUST_ONLY_NEW_COMMANDS`].
@@ -190,6 +191,9 @@ pub const AMOUNT_INCLUDES_FEE_LEAVES: &[&str] = &[
 pub const AMOUNT_INCLUDES_FEE_HELP: &str = "Whether a send's amount already includes its fee: true when the amount is the whole debit with the fee in it (as most wallet exports write sends), false when the fee was paid on top. Required when the file has sends with a fee and no amount_includes_fee column; a row's own value wins.";
 /// The `--changed-rows` help.
 pub const CHANGED_ROWS_HELP: &str = "For rows that look like a stored row under another id, or under its id with another amount or fee: skip keeps the book's rows, import adds them as new transactions. Without it such an import refuses.";
+/// The Rust-only `--parallel-wallets` help of `backends create` and
+/// `backends update` (docs/reference/backends.md#parallel-wallet-syncs).
+pub const PARALLEL_WALLETS_HELP: &str = "Wallets one sync fetches from this backend's host at once (1-21). Default: 1 for a public Electrum server, 2 for a public Esplora server, 6 for a private host or Bitcoin Core.";
 /// The `--desktop` help on `mcp serve`, a flag only the Rust backend accepts
 /// (docs/reference/mcp.md#books-and-encrypted-databases).
 pub const MCP_SERVE_DESKTOP_HELP: &str = "Forward MCP calls through the running Kassiber desktop app's active agent session (cannot be combined with --data-root, --project, --env-file, --workspace, or --profile)";

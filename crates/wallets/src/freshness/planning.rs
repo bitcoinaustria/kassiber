@@ -14,6 +14,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 static EXECUTING: AtomicBool = AtomicBool::new(false);
 
+// Unit tests in this process share the product's single refresh slot.
+#[cfg(test)]
+pub(crate) static TEST_EXECUTION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 struct Combined<'a, N> {
     native: N,
     journals: Option<&'a mut dyn execution::Handler>,
@@ -25,6 +29,7 @@ mod tests {
 
     #[test]
     fn execution_slot_excludes_competing_threads_and_releases_on_unwind() {
+        let _test = TEST_EXECUTION.lock().unwrap();
         let slot = Execution::acquire().unwrap();
         let error = std::thread::spawn(|| Execution::acquire().err().unwrap())
             .join()

@@ -1,8 +1,10 @@
 //! The network status button and "Outbound connections" dropdown (NetworkStatusIndicator.tsx).
 //! Mount reads are local (`ui.network.offline`, `ui.backends.settings.list`); probes run only
-//! when the user presses "Check connections", one backend at a time.
+//! when the user presses "Check connections", one backend at a time. In the demo book, which
+//! has no backend, the dropdown lists `demo_samples` instead: view-only rows, never sent to the
+//! daemon, never probed.
 
-use rune::{El, col, row, text};
+use rune::{Color, El, col, row, text};
 use rune_kit::Placement;
 use serde_json::{Value, json};
 
@@ -10,12 +12,42 @@ use super::{Popup, Probe, mount_popup};
 use crate::app::{App, Reply};
 use crate::i18n::t;
 use crate::icons as I;
-use crate::theme::{Tk, Tone};
+use crate::theme::Tk;
+use crate::ui::button;
 use crate::ui::{dot, ic};
 
 fn offline(app: &App) -> bool {
     app.read("ui.network.offline")
         .is_some_and(|v| v["offline"] == true || v["environment_blocked"] == true)
+}
+
+fn demo(app: &App) -> bool {
+    app.demo.active.is_some() || app.demo.preview
+}
+
+/// The rows the dropdown lists: the book's backends, or in the demo the sample rows.
+fn listed(app: &App) -> Vec<Value> {
+    if demo(app) {
+        demo_samples()
+    } else {
+        backends(app)
+    }
+}
+
+/// Sample connections shown in the demo book, shaped like `ui.backends.settings.list` entries
+/// so the real rows render them. Made-up regtest hosts; nothing ever contacts them.
+fn demo_samples() -> Vec<Value> {
+    vec![
+        json!({"name": "demo-fulcrum", "display_name": "Regtest Fulcrum", "kind": "electrum",
+            "chain": "bitcoin", "network": "regtest",
+            "url": "tcp://fulcrum.regtest.internal:60401", "has_url": true, "is_default": true}),
+        json!({"name": "demo-esplora", "display_name": "Regtest Esplora", "kind": "esplora",
+            "chain": "bitcoin", "network": "regtest",
+            "url": "http://esplora.regtest.internal:3002/api", "has_url": true}),
+        json!({"name": "demo-liquid-esplora", "display_name": "Liquid regtest Esplora",
+            "kind": "esplora", "chain": "liquid", "network": "elementsregtest",
+            "url": "http://esplora.liquid-regtest.internal:3003/api", "has_url": true}),
+    ]
 }
 
 fn backends(app: &App) -> Vec<Value> {
@@ -33,11 +65,16 @@ enum State {
     Issue,
     Online,
     Unchecked,
+    /// The demo book's sample rows: neutral, never online.
+    Sample,
 }
 
 fn state(app: &App) -> State {
     if offline(app) {
         return State::Offline;
+    }
+    if demo(app) {
+        return State::Sample;
     }
     if backends(app).is_empty() {
         return State::Nothing;
@@ -67,6 +104,7 @@ fn label(s: State) -> String {
         State::Issue => "chrome:network.indicator.warning",
         State::Online => "chrome:network.indicator.online",
         State::Unchecked => "chrome:network.indicator.neutral",
+        State::Sample => "chrome:network.indicator.sample",
     })
 }
 
@@ -113,9 +151,10 @@ fn probe_request(b: &Value) -> (String, Value) {
     }
 }
 
-/// "Check connections": queue every backend and send the first probe. User action only.
+/// "Check connections": queue every backend and send the first probe. User action only; never
+/// in the demo, whose rows are samples.
 pub fn check_connections(app: &mut App) {
-    if app.shell.probing || offline(app) {
+    if app.shell.probing || offline(app) || demo(app) {
         return;
     }
     app.shell.probes = backends(app)
@@ -132,6 +171,11 @@ pub fn check_connections(app: &mut App) {
 }
 
 fn next_probe(app: &mut App) {
+    if demo(app) {
+        app.shell.probes.clear();
+        app.shell.probing = false;
+        return;
+    }
     let Some(i) = app
         .shell
         .probes
@@ -200,22 +244,13 @@ pub fn on_offline_set(app: &mut App, r: &Reply) {
     app.send("ui.network.offline", Value::Null, "app.offline");
 }
 
-fn tone(tk: &Tk, s: State) -> Tone {
+/// The connection state's ink, for the network button's glyph.
+fn tone(tk: &Tk, s: State) -> Color {
     match s {
-        State::Failures => tk.alert,
-        State::Issue => tk.warn,
-        State::Online => Tone {
-            bg: tk.accent.alpha(0.4),
-            border: tk.good.solid.alpha(0.2),
-            text: tk.good.text,
-            solid: tk.good.solid,
-        },
-        _ => Tone {
-            bg: tk.accent.alpha(0.3),
-            border: tk.border,
-            text: tk.muted_fg,
-            solid: tk.muted_fg,
-        },
+        State::Failures => tk.alert.text,
+        State::Issue => tk.warn.text,
+        State::Online => tk.good.text,
+        _ => tk.muted_fg,
     }
 }
 
@@ -228,22 +263,25 @@ pub fn button(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     } else {
         &I::WIFI
     };
-    let b = row()
-        .key("sh-network")
-        .size(tk.r(2.0), tk.r(2.0))
-        .center()
-        .radius(tk.r(0.375))
-        .fill(tn.bg)
-        .border(1.0, tn.border)
-        .border_layout()
-        .hover(tk.row_hover)
+    // A ghost icon button; the connection's tone colours only its glyph.
+    let h = tk.r(2.0);
+    let mut b = button::sized_surface(
+        tk,
+        row().key("sh-network").size(h, h).center(),
+        button::Variant::Ghost,
+        h,
+    );
+    if open {
+        b = b.fill(button::soft_fill(tk));
+    }
+    let b = b
         .role("button")
         .label(label(s))
         .help(label(s))
         .expanded(open)
         .focusable(true)
         .on_press(|s: &mut App| s.shell.toggle(Popup::Network))
-        .child(ic(glyph, tk.r(1.0), tn.text));
+        .child(ic(glyph, tk.r(1.0), tn));
     if open {
         mount_popup(
             tk,
@@ -278,15 +316,30 @@ fn protocol_label(b: &Value) -> String {
 
 fn panel(app: &App, tk: &Tk) -> El {
     let is_offline = offline(app);
+    let in_demo = demo(app);
     // `w-[min(64rem,calc(100vw-1rem))]` inside the menu surface (`p-1`, 1 px border).
-    let width = tk.r(64.0).min(app.shell.window_w - tk.rem);
+    // Before the first layout the window width is unknown (0): take the full width then, as a
+    // headless snapshot's single frame does.
+    let width = if app.shell.window_w > 0.0 {
+        tk.r(64.0).min(app.shell.window_w - tk.rem)
+    } else {
+        tk.r(64.0)
+    };
     let online_switch = crate::ui::switch(
         tk,
         "sh-online",
         !is_offline,
         &t("chrome:network.offlineMode.label"),
     )
+    // While the daemon switches books (opening or leaving the demo), a write would land in
+    // whichever book's preference files come next: wait for the switch.
+    // The scenes' preview has no preference files of its own: its switch would write the
+    // launch's, so it stays off there.
+    .disabled(app.switching() || app.demo.preview)
     .on_press(move |s: &mut App| {
+        if s.switching() || s.demo.preview {
+            return;
+        }
         let now_offline = offline(s);
         s.send(
             "ui.network.offline.set",
@@ -294,55 +347,53 @@ fn panel(app: &App, tk: &Tk) -> El {
             "shell.offline_set",
         );
     });
-    // Ghost `size-7` icon button with a `size-3.5` RefreshCw.
-    let check = row()
-        .key("sh-check-connections")
-        .size(tk.r(1.75), tk.r(1.75))
-        .center()
-        .radius(tk.r(0.375))
-        .hover(if tk.dark {
-            tk.accent.alpha(0.5)
+    // A ghost 1.75 rem icon button on the shared surface: its RefreshCw spins while probing,
+    // which `button::icon_button` has no busy state for.
+    let side = tk.r(1.75);
+    let check = button::sized_surface(
+        tk,
+        row().key("sh-check-connections").size(side, side).center(),
+        button::Variant::Ghost,
+        side,
+    )
+    .role("button")
+    .label(t("chrome:network.checkConnections"))
+    .help(t("chrome:network.checkConnections"))
+    .focusable(true)
+    .disabled(is_offline || app.shell.probing)
+    .opacity(if is_offline { 0.5 } else { 1.0 })
+    .on_press(check_connections)
+    .child({
+        let g = ic(&I::REFRESH_CW, tk.r(0.875), tk.muted_fg);
+        if app.shell.probing {
+            g.looping(rune::LoopSpec::rotation(1.0))
         } else {
-            tk.accent
-        })
-        .role("button")
-        .label(t("chrome:network.checkConnections"))
-        .help(t("chrome:network.checkConnections"))
-        .focusable(true)
-        .disabled(is_offline || app.shell.probing)
-        .opacity(if is_offline { 0.5 } else { 1.0 })
-        .on_press(check_connections)
-        .child({
-            let g = ic(&I::REFRESH_CW, tk.r(0.875), tk.muted_fg);
-            if app.shell.probing {
-                g.looping(rune::LoopSpec::rotation(1.0))
-            } else {
-                g
-            }
-        });
+            g
+        }
+    });
     // The glass header: the title, then a `gap-3` group of the switch (with its `text-xs
     // font-medium` caption after it) and the check button.
-    let controls = row()
-        .gap(tk.r(0.75))
-        .center_y()
-        .child(
-            row().gap(tk.r(0.5)).center_y().child(online_switch).child(
-                text(t("chrome:network.offlineMode.label"))
-                    .font(tk.txs(500.0))
-                    .color(tk.muted_fg),
-            ),
-        )
-        .child(check);
+    // The demo's rows are samples: nothing to check.
+    let mut controls = row().gap(tk.r(0.75)).center_y().child(
+        row().gap(tk.r(0.5)).center_y().child(online_switch).child(
+            text(t("chrome:network.offlineMode.label"))
+                .font(tk.txs(500.0))
+                .color(tk.muted_fg),
+        ),
+    );
+    if !in_demo {
+        controls = controls.child(check);
+    }
     let header = super::popover_header(
         tk,
         &t("chrome:network.outboundConnections"),
         None,
         Some(controls),
     );
-    let list = backends(app);
+    let list = listed(app);
     let pad = super::menu_pad(tk);
     let mut wrap = col().key("sh-net-body").w_full().padding(pad);
-    if app.read("ui.backends.settings.list").is_none() {
+    if !in_demo && app.read("ui.backends.settings.list").is_none() {
         wrap = wrap.child(
             row().w_full().px(tk.r(0.5)).py(tk.r(1.0)).child(
                 text(t("chrome:network.loading"))
@@ -423,6 +474,10 @@ fn panel(app: &App, tk: &Tk) -> El {
                 .map(|(_, p)| p.clone());
             // `connectionDotClassName`: unknown `bg-muted-foreground/35`, unavailable slate-400.
             let (color, state_text) = match &probe {
+                _ if in_demo && !is_offline => (
+                    tk.muted_fg.alpha(0.35),
+                    t("chrome:network.health.notContacted"),
+                ),
                 _ if is_offline => (
                     rune::color::hex("#94a3b8").unwrap(),
                     t("chrome:network.health.offline"),
@@ -454,6 +509,62 @@ fn panel(app: &App, tk: &Tk) -> El {
                 s.shell.popup = None;
                 s.shell.settings_open = true;
             };
+            // The name, and in the demo its **Sample** tag (the demo's amber flask).
+            let mut name_line = row().w_full().min_w(0.0).gap(tk.r(0.5)).center_y().child(
+                crate::ui::oneline::revealed(display.to_owned(), crate::ui::oneline::Cut::Middle)
+                    .font(tk.tsm(500.0))
+                    .color(tk.fg)
+                    .shrink(),
+            );
+            if in_demo {
+                name_line = name_line.child(crate::ui::tag(
+                    tk,
+                    crate::demo::amber(tk),
+                    Some(&I::FLASK_CONICAL),
+                    t("chrome:network.sample.tag"),
+                ));
+            }
+            let mut conn = col()
+                .key(format!("sh-net-conn{i}"))
+                .shrink()
+                .child(name_line)
+                .child(
+                    text(subtitle.clone())
+                        .font(tk.txs(400.0))
+                        .color(tk.muted_fg)
+                        .truncate()
+                        // The whole line (protocol and state, or the failure reason).
+                        .help(if title == state_text {
+                            subtitle.clone()
+                        } else {
+                            format!("{subtitle}\n{title}")
+                        }),
+                );
+            // Endpoint cut in the middle at the column's width: scheme and host on the left,
+            // port and path on the right (`abbreviateEndpointMiddle`).
+            let mut endpoint = row()
+                .key(format!("sh-net-endpoint{i}"))
+                .shrink()
+                .help(url.clone())
+                .child(
+                    text(url.clone())
+                        .font(tk.txs(400.0).mono())
+                        .color(tk.muted_fg)
+                        .truncate_middle(),
+                );
+            // A real row opens its settings; a sample row has none to open.
+            if !in_demo {
+                conn = conn
+                    .role("button")
+                    .label(format!("{display} {subtitle}"))
+                    .focusable(true)
+                    .on_press(open_settings);
+                endpoint = endpoint
+                    .role("button")
+                    .label(url.clone())
+                    .focusable(true)
+                    .on_press(open_settings);
+            }
             let mut r = row()
                 .key(format!("sh-net-row{i}"))
                 .w_full()
@@ -468,48 +579,20 @@ fn panel(app: &App, tk: &Tk) -> El {
                     ),
                 )
                 .child(
-                    row().w(cols[1]).min_w(0.0).px(tk.r(0.5)).center_y().child(
-                        col()
-                            .key(format!("sh-net-conn{i}"))
-                            .shrink()
-                            .role("button")
-                            .label(format!("{display} {subtitle}"))
-                            .focusable(true)
-                            .on_press(open_settings)
-                            .child(
-                                text(display.to_owned())
-                                    .font(tk.tsm(500.0))
-                                    .color(tk.fg)
-                                    .truncate_middle(),
-                            )
-                            .child(
-                                text(subtitle.clone())
-                                    .font(tk.txs(400.0))
-                                    .color(tk.muted_fg)
-                                    .truncate()
-                                    .help(title),
-                            ),
-                    ),
+                    row()
+                        .w(cols[1])
+                        .min_w(0.0)
+                        .px(tk.r(0.5))
+                        .center_y()
+                        .child(conn),
                 )
                 .child(
-                    row().w(cols[2]).min_w(0.0).px(tk.r(0.5)).center_y().child(
-                        row()
-                            .key(format!("sh-net-endpoint{i}"))
-                            .shrink()
-                            .role("button")
-                            .label(url.clone())
-                            .help(url.clone())
-                            .focusable(true)
-                            .on_press(open_settings)
-                            // Cut in the middle at the column's width: scheme and host on the
-                            // left, port and path on the right (`abbreviateEndpointMiddle`).
-                            .child(
-                                text(url)
-                                    .font(tk.txs(400.0).mono())
-                                    .color(tk.muted_fg)
-                                    .truncate_middle(),
-                            ),
-                    ),
+                    row()
+                        .w(cols[2])
+                        .min_w(0.0)
+                        .px(tk.r(0.5))
+                        .center_y()
+                        .child(endpoint),
                 );
             if i + 1 < n {
                 r = r
@@ -526,21 +609,27 @@ fn panel(app: &App, tk: &Tk) -> El {
         .label(t("chrome:network.outboundConnections"))
         .child(header)
         .child(wrap);
+    let note = |key: &str| {
+        row()
+            .w_full()
+            .px(tk.r(1.0))
+            .py(tk.r(0.75))
+            .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
+            .border_layout()
+            .child(
+                text(t(key))
+                    .font(tk.txs(400.0))
+                    .color(tk.muted_fg)
+                    .wrap()
+                    .shrink(),
+            )
+    };
+    // Offline first, so a demo panel still ends with its sample note.
     if is_offline {
-        out = out.child(
-            row()
-                .w_full()
-                .px(tk.r(1.0))
-                .py(tk.r(0.75))
-                .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
-                .border_layout()
-                .child(
-                    text(t("chrome:network.offlineMode.on"))
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg)
-                        .wrap(),
-                ),
-        );
+        out = out.child(note("chrome:network.offlineMode.on"));
+    }
+    if in_demo {
+        out = out.child(note("chrome:network.sample.note").key("sh-net-sample-note"));
     }
     out
 }
@@ -578,5 +667,148 @@ mod probe_tls_tests {
         );
         assert_eq!(probe_failure(&json!({"ok": false, "url": "u"})), Some(None));
         assert_eq!(probe_failure(&json!({"ok": true})), None);
+    }
+}
+
+#[cfg(test)]
+mod demo_tests {
+    use super::*;
+    use crate::app::tests::{answer, inject, quiet_app};
+
+    /// A saved Electrum backend, as `ui.backends.settings.list` answers in a real book.
+    fn with_backend(app: &mut App) {
+        let id = inject(app, "ui.backends.settings.list", "app.backends");
+        answer(
+            app,
+            &id,
+            "ui.backends.settings.list",
+            json!({"backends": [{"name": "home-fulcrum", "kind": "electrum",
+                "chain": "bitcoin", "network": "regtest", "url": "tcp://127.0.0.1:60401"}]}),
+        );
+        app.pump();
+        app.sent.clear();
+    }
+
+    #[test]
+    fn the_demo_lists_sample_rows_in_a_neutral_state() {
+        let mut app = quiet_app();
+        app.demo.preview = true;
+        let rows = listed(&app);
+        let shape: Vec<(&str, &str, &str)> = rows
+            .iter()
+            .map(|b| {
+                (
+                    b["kind"].as_str().unwrap(),
+                    b["chain"].as_str().unwrap(),
+                    b["network"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shape,
+            vec![
+                ("electrum", "bitcoin", "regtest"),
+                ("esplora", "bitcoin", "regtest"),
+                ("esplora", "liquid", "elementsregtest"),
+            ]
+        );
+        assert_eq!(
+            rows.iter().map(protocol_label).collect::<Vec<_>>(),
+            ["Electrum / Fulcrum", "Explorer API", "Explorer API"]
+        );
+        for b in &rows {
+            let url = b["url"].as_str().unwrap();
+            assert!(
+                url.contains(".regtest.internal:") || url.contains(".liquid-regtest.internal:")
+            );
+        }
+        // Not online, not "nothing connected": the demo's own neutral state.
+        assert!(state(&app) == State::Sample);
+        assert!(tone(&Tk::new(true, 1.0), State::Sample) == Tk::new(true, 1.0).muted_fg);
+        // Building the button and dropdown reads nothing and stores nothing.
+        app.shell.popup = Some(Popup::Network);
+        let mut layer = Vec::new();
+        let _ = button(&app, &Tk::new(true, 1.0), &mut layer);
+        assert!(!layer.is_empty(), "the dropdown is mounted");
+        assert!(app.read("ui.backends.settings.list").is_none());
+        assert!(app.sent.is_empty(), "{:?}", app.sent);
+    }
+
+    /// The production condition: an open demo (not the scenes' preview) lists the samples and
+    /// probes nothing, and its book comes back after it ends.
+    #[test]
+    fn an_open_demo_lists_samples_and_probes_nothing() {
+        let mut app = quiet_app();
+        with_backend(&mut app);
+        app.demo.active = Some(crate::demo::Session {
+            data_root: "/d/data".into(),
+            state_root: "/d".into(),
+            env: Vec::new(),
+        });
+        assert!(!app.demo.preview);
+        assert_eq!(listed(&app).len(), 3);
+        check_connections(&mut app);
+        app.pump();
+        assert!(app.sent.is_empty(), "{:?}", app.sent);
+        app.demo.active = None;
+        assert_eq!(listed(&app).len(), 1);
+    }
+
+    /// The preview is the scene's book only: a book switch clears it.
+    #[test]
+    fn a_book_switch_ends_the_preview() {
+        let mut app = quiet_app();
+        app.demo.preview = true;
+        app.reset_book_state();
+        assert!(!app.demo.preview);
+    }
+
+    #[test]
+    fn check_connections_sends_nothing_in_the_demo() {
+        let mut app = quiet_app();
+        // Even a backend list left from the book before the demo is never probed.
+        with_backend(&mut app);
+        app.demo.preview = true;
+        check_connections(&mut app);
+        app.pump();
+        assert!(app.sent.is_empty(), "{:?}", app.sent);
+        assert!(app.shell.probes.is_empty());
+        assert!(!app.shell.probing);
+        // A probe answer arriving after the switch continues nothing either.
+        app.shell.probes = vec![
+            ("home-fulcrum".into(), Probe::Running),
+            ("x".into(), Probe::Waiting),
+        ];
+        app.shell.probing = true;
+        let ok = Reply {
+            kind: "ui.backends.electrum.test".into(),
+            data: json!({"ok": true}),
+            error: None,
+            error_detail: Value::Null,
+            elapsed: std::time::Duration::ZERO,
+        };
+        on_probe(&mut app, &ok);
+        assert!(app.sent.is_empty(), "{:?}", app.sent);
+        assert!(app.shell.probes.is_empty());
+        assert!(!app.shell.probing);
+        assert!(state(&app) == State::Sample);
+    }
+
+    #[test]
+    fn a_real_book_is_unchanged() {
+        let mut app = quiet_app();
+        with_backend(&mut app);
+        let rows = listed(&app);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["name"], "home-fulcrum");
+        assert!(state(&app) == State::Unchecked);
+        check_connections(&mut app);
+        let kinds: Vec<&str> = app.sent.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(kinds, ["ui.backends.electrum.test"]);
+        // Leaving the demo is the same book again: the sample rows go with it.
+        app.demo.preview = true;
+        assert_eq!(listed(&app).len(), 3);
+        app.demo.preview = false;
+        assert_eq!(listed(&app).len(), 1);
     }
 }

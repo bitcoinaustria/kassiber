@@ -1389,6 +1389,8 @@ impl App {
     }
 
     pub(crate) fn reset_book_state(&mut self) {
+        // A scene's sample-connections preview belongs to the book it was set on.
+        self.demo.preview = false;
         let ids: Vec<String> = self
             .pending
             .iter()
@@ -2185,6 +2187,18 @@ pub(crate) mod tests {
 
     pub(crate) fn answer(app: &mut App, id: &str, kind: &str, data: Value) {
         app.local.push_back((0, Incoming::Record { request_id: id.to_owned(), envelope: json!({"kind": kind, "schema_version": 1, "request_id": id, "data": data}) }));
+    }
+
+    /// An error answer (`error`: the envelope's error object) to request `id`.
+    pub(crate) fn answer_error(app: &mut App, id: &str, error: Value) {
+        let env = json!({"kind": "error", "schema_version": 1, "request_id": id, "error": error});
+        app.local.push_back((
+            0,
+            Incoming::Record {
+                request_id: id.to_owned(),
+                envelope: env,
+            },
+        ));
     }
 
     fn refuse(app: &mut App, id: &str, code: &str) {

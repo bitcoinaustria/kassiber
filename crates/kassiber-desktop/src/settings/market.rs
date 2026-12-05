@@ -6,13 +6,14 @@ use rune::{El, FileDialogOptions, TextEdit, Tx, col, row, text};
 use serde_json::{Value, json};
 
 use super::controls::{
-    Btn, PressIf, amber, btn, desc, emerald, group, input, opt, select, srow, srow_a, switch,
+    PressIf, amber, desc, emerald, group, input, opt, select, srow, srow_a, switch,
 };
 use super::model;
 use super::send;
 use crate::app::{App, Reply, ToastTone};
 use crate::i18n::{t, tc, tr};
 use crate::theme::Tk;
+use crate::ui::button::{Size, Variant, button};
 use crate::ui::error_line;
 
 #[derive(Default)]
@@ -327,15 +328,17 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         },
     );
     let can_rebuild = !rebuilding && !importing && live;
-    let rebuild_btn = btn(
+    let rebuild_btn = button(
         tk,
         "set-market-rebuild",
+        Variant::Outline,
+        Size::Sm,
+        None,
         &t(if rebuilding {
             "settings:marketData.rebuildDialogPending"
         } else {
             "settings:marketData.rebuildButton"
         }),
-        Btn::Outline,
         can_rebuild,
     )
     .press_if(can_rebuild, |a| {
@@ -587,13 +590,8 @@ fn rebuild_result(tk: &Tk, res: &Value, pair: &str) -> El {
 
 /// Opens a market-data link in the browser (an explicit press; the web opens it externally).
 fn link(tk: &Tk, key: &str, label: String, url: &'static str) -> El {
-    text(label.clone())
-        .font(tk.txs(400.0))
-        .color(tk.muted_fg)
-        .key(key.to_owned())
+    button(tk, key, Variant::Link, Size::Xs, None, &label, true)
         .role("link")
-        .label(label)
-        .focusable(true)
         .on_press_tx(move |a: &mut App, tx: &mut Tx| {
             if tx.open_url(url).is_err() {
                 a.toast(
@@ -616,18 +614,22 @@ fn kraken(app: &App, tk: &Tk) -> El {
             t(normal)
         }
     };
-    let full = btn(
+    let full = button(
         tk,
         "set-kraken-full",
+        Variant::Outline,
+        Size::Sm,
+        None,
         &label_for("full", "settings:marketData.fullMinuteHistory"),
-        Btn::Outline,
         !importing,
     );
-    let inc = btn(
+    let inc = button(
         tk,
         "set-kraken-inc",
+        Variant::Outline,
+        Size::Sm,
+        None,
         &label_for("incremental", "settings:marketData.incrementalMinuteUpdate"),
-        Btn::Outline,
         !importing,
     );
     let (full, inc) = if importing {
@@ -652,10 +654,10 @@ fn kraken(app: &App, tk: &Tk) -> El {
     )
     .grow(1.0)
     .min_w(0.0);
-    let pick = |key: &str, label: String, title: String, folder: bool| {
-        let b = btn(tk, key, &label, Btn::Outline, !importing).help(title.clone());
+    let pick = |key: &str, glyph: &'static rune::Icon, label: String, folder: bool| {
+        let b = crate::ui::icon_button(tk, key, glyph, &label);
         if importing {
-            return b;
+            return b.disabled(true).focusable(false).opacity(0.5);
         }
         b.on_press_tx(move |a: &mut App, tx: &mut Tx| {
             a.settings.market.import_error = None;
@@ -696,13 +698,13 @@ fn kraken(app: &App, tk: &Tk) -> El {
         .child(path)
         .child(pick(
             "set-kraken-file",
-            t("settings:marketData.chooseFile"),
+            &crate::icons::FILE,
             t("settings:marketData.chooseFileTitle"),
             false,
         ))
         .child(pick(
             "set-kraken-folder",
-            t("settings:marketData.chooseFolder"),
+            &crate::icons::FOLDER_OPEN,
             t("settings:marketData.chooseFolderTitle"),
             true,
         ));
@@ -711,11 +713,13 @@ fn kraken(app: &App, tk: &Tk) -> El {
     } else {
         t("settings:marketData.importDailyValues")
     };
-    let bundled = btn(
+    let bundled = button(
         tk,
         "set-kraken-bundled",
+        Variant::Outline,
+        Size::Sm,
+        None,
         &bundled_label,
-        Btn::Outline,
         !importing,
     )
     .press_if(!importing, |a| run_import(a, "full", true));
@@ -845,7 +849,7 @@ fn kraken(app: &App, tk: &Tk) -> El {
 
 /// The rebuild confirmation (`Dialog` in the panel). Rebuilding contacts the selected provider.
 pub fn rebuild_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
-    use super::controls::{btn_lg, dialog, dialog_title, muted};
+    use super::controls::{dialog, dialog_title, muted};
     let m = &app.settings.market;
     let rebuilding = app.settings.is_busy("settings.rebuild");
     let live = live_enabled(app);
@@ -889,25 +893,29 @@ pub fn rebuild_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             .gap(tk.r(0.5))
             .justify_end()
             .child(
-                btn_lg(
+                button(
                     tk,
                     "set-rebuild-cancel",
+                    Variant::Outline,
+                    Size::Sm,
+                    None,
                     &t("common:actions.cancel"),
-                    Btn::Outline,
                     !rebuilding,
                 )
                 .press_if(!rebuilding, |a| a.settings.market.rebuild_open = false),
             )
             .child(
-                btn_lg(
+                button(
                     tk,
                     "set-rebuild-go",
+                    Variant::Default,
+                    Size::Sm,
+                    None,
                     &t(if rebuilding {
                         "settings:marketData.rebuildDialogPending"
                     } else {
                         "settings:marketData.rebuildDialogSubmit"
                     }),
-                    Btn::Primary,
                     ok,
                 )
                 .press_if(ok, |a| {

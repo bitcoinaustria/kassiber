@@ -17,7 +17,7 @@ use crate::app::App;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant};
+use crate::ui::button::{Size, Variant, button};
 use crate::ui::ic;
 use crate::ui::oneline::{Cut, revealed};
 use crate::wallets::conn::Conn;
@@ -534,11 +534,11 @@ fn edit(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
     if kind == Some("file-wallet") {
         let name = t("connections:detail.edit.sourceFile");
         let label = c.label.clone();
-        let browse = ui::btn(
+        let browse = button(
             tk,
             "wd-edit-browse",
             Variant::Outline,
-            Size::Default,
+            Size::Sm,
             None,
             &t("connections:detail.edit.browse"),
             true,
@@ -790,11 +790,11 @@ fn edit(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
     if let Some(err) = &e.error {
         items.push(crate::ui::error_line(tk, err));
     }
-    let save = ui::btn(
+    let save = button(
         tk,
         "wd-edit-save",
         Variant::Default,
-        Size::Default,
+        Size::Sm,
         None,
         &t(if e.pending {
             "connections:detail.edit.saving"
@@ -807,11 +807,11 @@ fn edit(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
     items.push(ui::dialog_footer(
         tk,
         vec![
-            ui::btn(
+            button(
                 tk,
                 "wd-edit-cancel",
                 Variant::Outline,
-                Size::Default,
+                Size::Sm,
                 None,
                 &t("common:actions.cancel"),
                 true,
@@ -1023,11 +1023,11 @@ fn reveal(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
         "connections:detail.reveal.copy"
     });
     let enabled = !r.pending && !r.copied;
-    let mut copy = ui::btn(
+    let mut copy = button(
         tk,
         "wd-reveal-copy",
         Variant::Default,
-        Size::Default,
+        Size::Sm,
         Some(if r.copied { &I::CIRCLE_CHECK } else { &I::COPY }),
         &label,
         enabled,
@@ -1038,11 +1038,11 @@ fn reveal(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
     items.push(ui::dialog_footer(
         tk,
         vec![
-            ui::btn(
+            button(
                 tk,
                 "wd-reveal-cancel",
                 Variant::Outline,
-                Size::Default,
+                Size::Sm,
                 None,
                 &t("common:actions.cancel"),
                 true,
@@ -1161,9 +1161,12 @@ fn delete(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
     if let Some(e) = &d.error {
         items.push(crate::ui::error_line(tk, e));
     }
-    let mut remove = ui::destructive_button(
+    let mut remove = button(
         tk,
         "wd-delete-submit",
+        Variant::Destructive,
+        Size::Sm,
+        None,
         &t(if d.pending {
             "connections:detail.delete.removing"
         } else {
@@ -1177,11 +1180,11 @@ fn delete(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
     items.push(ui::dialog_footer(
         tk,
         vec![
-            ui::btn(
+            button(
                 tk,
                 "wd-delete-cancel",
                 Variant::Outline,
-                Size::Default,
+                Size::Sm,
                 None,
                 &t("common:actions.cancel"),
                 true,
@@ -1263,9 +1266,12 @@ fn rollback(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         items.push(crate::ui::error_line(tk, e));
     }
     let enabled = !r.pending && !r.plan_pending && r.plan.is_some();
-    let mut ok = ui::destructive_button(
+    let mut ok = button(
         tk,
         "wd-rollback-confirm",
+        Variant::Destructive,
+        Size::Sm,
+        None,
         &t(if r.plan_pending {
             "connections:detail.imports.loadingPlan"
         } else {
@@ -1279,11 +1285,11 @@ fn rollback(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     items.push(ui::dialog_footer(
         tk,
         vec![
-            ui::btn(
+            button(
                 tk,
                 "wd-rollback-cancel",
-                Variant::Ghost,
-                Size::Default,
+                Variant::Outline,
+                Size::Sm,
                 None,
                 &t("connections:detail.imports.cancel"),
                 true,

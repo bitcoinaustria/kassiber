@@ -232,8 +232,17 @@ fn only_an_effective_pin_counts_as_trusted() {
     )
     .unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let pin = dir.path().join("pin.pem");
+    std::fs::create_dir(dir.path().join("certificates")).unwrap();
+    // Where the confirmed flow writes it, named by its SHA-256.
+    let digest = SELF_SIGNED_FINGERPRINT.replace(':', "").to_lowercase();
+    let pin = dir
+        .path()
+        .join("certificates")
+        .join(format!("{digest}.pem"));
     std::fs::write(&pin, fetched.pem()).unwrap();
+    // The same certificate elsewhere is a CA file, not an exact pin.
+    let loose = dir.path().join("pin.pem");
+    std::fs::write(&loose, fetched.pem()).unwrap();
     let other = dir.path().join("other.pem");
     std::fs::write(&other, fixtures::OTHER_SELF_SIGNED.0).unwrap();
     verify_pinned(&esplora(port, json!({"certificate": pin})), &fetched).unwrap();
@@ -242,6 +251,7 @@ fn only_an_effective_pin_counts_as_trusted() {
         esplora(port, json!({"certificate": pin, "insecure": "1"})),
         esplora(port, json!({})),
         esplora(port, json!({"certificate": other})),
+        esplora(port, json!({"certificate": loose})),
         esplora(port, json!({"certificate": dir.path().join("missing.pem")})),
         json!({"name":"home","kind":"esplora","url":format!("http://localhost:{port}/api"),"certificate":pin}),
     ] {
@@ -251,4 +261,71 @@ fn only_an_effective_pin_counts_as_trusted() {
             "{config}"
         );
     }
+}
+
+/// The confirmed flow's content-addressed pin is an exact leaf: it accepts the
+/// certificate the user confirmed and no leaf that certificate signed. The same
+/// certificate under any other name is the user's own CA file and keeps CA
+/// validation.
+#[test]
+fn a_managed_pin_is_an_exact_leaf_and_a_user_file_keeps_ca_validation() {
+    let server = FakeTls::start(fixtures::SELF_SIGNED, http_reply).unwrap();
+    let port = server.port();
+    let consent = CertificateConsent::explicit("home");
+    let confirmed = confirm(
+        &gate(),
+        &consent,
+        &esplora(port, json!({})),
+        SELF_SIGNED_FINGERPRINT,
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let pins = dir.path().join("certificates");
+    std::fs::create_dir(&pins).unwrap();
+    let digest = SELF_SIGNED_FINGERPRINT.replace(':', "").to_lowercase();
+    let managed = pins.join(format!("{digest}.pem"));
+    let user = dir.path().join("home.pem");
+    let misnamed = pins.join(format!("{}.pem", "0".repeat(64)));
+    for path in [&managed, &user, &misnamed] {
+        std::fs::write(path, confirmed.pem()).unwrap();
+    }
+    let trust = |path: &std::path::Path| config::backend_certificate_trust(path).unwrap();
+    assert!(trust(&managed).is_exact_leaf());
+    assert!(!trust(&user).is_exact_leaf());
+    assert!(
+        !trust(&misnamed).is_exact_leaf(),
+        "the name must match the content"
+    );
+    let bundle = pins.join(format!("{digest}-bundle.pem"));
+    std::fs::write(&bundle, [confirmed.pem(), confirmed.pem()].concat()).unwrap();
+    assert!(!trust(&bundle).is_exact_leaf());
+
+    // Both connect to the confirmed certificate itself.
+    for path in [&managed, &user] {
+        assert_eq!(
+            probe(&esplora(port, json!({"certificate": path}))).unwrap(),
+            200
+        );
+    }
+    // The server now presents a leaf the confirmed certificate signed: the
+    // managed pin refuses it as changed; the user's file validates it as a CA.
+    server.set_identity(fixtures::LEAF_OF_SELF_SIGNED);
+    assert_eq!(
+        probe(&esplora(port, json!({"certificate": managed})))
+            .unwrap_err()
+            .code,
+        "tls_certificate_changed"
+    );
+    assert_eq!(
+        probe(&esplora(port, json!({"certificate": user}))).unwrap(),
+        200
+    );
+    // A trust flow pin must resolve to an exact leaf to count as effective.
+    assert!(verify_pinned(&esplora(port, json!({"certificate": managed})), &confirmed).is_ok());
+    assert_eq!(
+        verify_pinned(&esplora(port, json!({"certificate": user})), &confirmed)
+            .unwrap_err()
+            .code,
+        "backend_certificate_not_effective"
+    );
 }

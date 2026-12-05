@@ -42,6 +42,7 @@ pub const COMMANDS: &[&str] = &[
     "reports.export-year-handoff",
     "reports.privacy-hygiene",
     "reports.privacy-mirror",
+    "reports.key-exposure",
     "reports.source-funds",
     "source-funds.sources.list",
     "source-funds.links.list",
@@ -173,7 +174,21 @@ pub fn execute(book: &mut dyn Book, command: &str, args: &Namespace) -> Result<V
     if command == "reports.filed-snapshots.create" {
         return book.reports(command, &snapshot_request(args));
     }
+    if command == "reports.key-exposure" {
+        return book.reports(command, &key_exposure_request(args));
+    }
     book.reports(command, &request(args))
+}
+
+/// The shared report request plus `--taproot-hidden`, the key-exposure report's own flag.
+fn key_exposure_request(args: &Namespace) -> Value {
+    let mut request = request(args);
+    kassiber_envelope::set(
+        &mut request,
+        "taproot_hidden",
+        Value::Bool(args.flag("taproot_hidden")),
+    );
+    request
 }
 
 fn source_funds_report_request(args: &Namespace) -> Value {
@@ -1345,8 +1360,35 @@ mod tests {
         assert!(crate::describe::IMPLEMENTED.contains(&"reports.privacy-hygiene"));
         assert!(COMMANDS.contains(&"reports.privacy-mirror"));
         assert!(crate::describe::IMPLEMENTED.contains(&"reports.privacy-mirror"));
+        assert!(COMMANDS.contains(&"reports.key-exposure"));
+        assert!(crate::describe::IMPLEMENTED.contains(&"reports.key-exposure"));
         assert!(COMMANDS.contains(&"reports.psbt-privacy"));
         assert!(crate::describe::IMPLEMENTED.contains(&"reports.psbt-privacy"));
+    }
+    /// `--taproot-hidden` reaches the key-exposure report (the shared request drops flags it
+    /// does not know); without it the report counts Taproot keys as exposed.
+    #[test]
+    fn key_exposure_cli_forwards_the_taproot_flag() {
+        let parse = |extra: &[&str]| {
+            let argv: Vec<String> = ["reports", "key-exposure", "--wallet", "Hot"]
+                .iter()
+                .chain(extra)
+                .map(|s| s.to_string())
+                .collect();
+            crate::argparse::parse_args(
+                &argv,
+                crate::argparse::Context {
+                    width: 78,
+                    version: "test",
+                },
+            )
+            .unwrap()
+        };
+        let payload = key_exposure_request(&parse(&["--taproot-hidden"]));
+        assert_eq!(get(&payload, "taproot_hidden"), Some(&Value::Bool(true)));
+        assert_eq!(get(&payload, "wallet"), Some(&kassiber_envelope::s("Hot")));
+        let payload = key_exposure_request(&parse(&[]));
+        assert_eq!(get(&payload, "taproot_hidden"), Some(&Value::Bool(false)));
     }
     #[test]
     fn source_funds_review_cli_forwards_fingerprint_file_and_handoff_fields() {

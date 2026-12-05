@@ -653,27 +653,31 @@ pub fn region_label(c: &Ctx, x: f32) -> El {
         ),
         _ => t("overview:treasury.basisIncomplete"),
     };
-    let w = label.chars().count() as f32 * tk.t2xs(500.0).size * 0.56 + 34.0;
+    // A secondary `Xs` button; the warning's amber is on its icon only. Its width is estimated
+    // (the plot places it before layout): the label, the icon, the gap and the side padding.
+    let h = tk.r(1.75);
+    let w = label.chars().count() as f32 * tk.txs(500.0).size * 0.56 + tk.r(0.75 + 0.25 + 1.0);
     let left_side = x > (c.frame.left + c.frame.right) / 2.0;
     let px = if left_side { x - w - 6.0 } else { x + 6.0 };
     let view = c.view;
-    row()
-        .key(format!("basis-label-{}-1", view as usize))
-        .absolute(px.max(c.frame.left), c.frame.top - 34.0)
-        .h(20.0)
-        .px(8.0)
-        .gap(4.0)
-        .center_y()
-        .radius(10.0)
-        .fill(tk.warn.bg)
-        .border(1.0, tk.warn.border)
-        .role("button")
-        .label(label.clone())
-        .focusable(true)
-        .cursor(rune::Cursor::Pointer)
-        .on_press(move |a: &mut App| a.chart.popup = Some(ChartPopup::BasisGap(view, 1)))
-        .child(ic(&I::TRIANGLE_ALERT, tk.r(0.75), tk.warn.text))
-        .child(text(label).font(tk.t2xs(500.0)).color(tk.warn.text))
+    crate::ui::button::sized_surface(
+        tk,
+        row()
+            .key(format!("basis-label-{}-1", view as usize))
+            .absolute(px.max(c.frame.left), c.frame.top - 24.0 - h / 2.0)
+            .h(h)
+            .px(tk.r(0.5))
+            .gap(tk.r(0.25))
+            .center_y(),
+        crate::ui::button::Variant::Outline,
+        h,
+    )
+    .role("button")
+    .label(label.clone())
+    .focusable(true)
+    .on_press(move |a: &mut App| a.chart.popup = Some(ChartPopup::BasisGap(view, 1)))
+    .child(ic(&I::TRIANGLE_ALERT, tk.r(0.75), tk.warn.solid))
+    .child(text(label).font(tk.txs(500.0)).color(tk.fg))
 }
 
 /// `BasisGapPopover`: what blocks the cost basis, each with its fix.
@@ -741,17 +745,21 @@ pub fn basis_gap_popover(tk: &Tk, s: &Snapshot, anchor: &str, layer: &mut Vec<El
         }
         list = list.child(
             r.child(text(label).font(tk.txs(400.0)).color(tk.fg)).child(
-                row()
-                    .role("link")
-                    .label(link.clone())
-                    .focusable(true)
-                    .cursor(rune::Cursor::Pointer)
-                    .on_press(move |a: &mut App| {
-                        a.chart.popup = None;
-                        a.chart.expanded = false;
-                        a.navigate(href);
-                    })
-                    .child(text(link).font(tk.txs(500.0)).color(tk.fg)),
+                crate::ui::button::button(
+                    tk,
+                    format!("basis-gap-link-{i}"),
+                    crate::ui::button::Variant::Link,
+                    crate::ui::button::Size::Xs,
+                    None,
+                    &link,
+                    true,
+                )
+                .role("link")
+                .on_press(move |a: &mut App| {
+                    a.chart.popup = None;
+                    a.chart.expanded = false;
+                    a.navigate(href);
+                }),
             ),
         );
     }

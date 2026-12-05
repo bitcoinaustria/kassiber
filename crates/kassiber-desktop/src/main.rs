@@ -205,6 +205,8 @@ fn view_app(app: &App, cx: &mut Cx<App>) -> El {
         "/dev/graph" => txdetail::graph::dev_page(app, cx, &tk, &mut layer),
         #[cfg(feature = "tooling")]
         "/dev/typo" => ui::typo_page(&tk),
+        #[cfg(feature = "tooling")]
+        "/dev/buttons" => ui::button_gallery(app),
         p if wallets::owns(p) => wallets::view(app, cx, &tk, &mut layer),
         p if review::owns(p) => review::view(app, cx, &tk, &mut layer),
         p if reports::owns(p) => reports::view(app, cx, &tk, &mut layer),
@@ -282,6 +284,7 @@ fn poll_app(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     changed |= secrets::poll(app, tx);
     changed |= shell::wordmark::poll(app, tx);
     changed |= art::poll(app, tx);
+    changed |= shell::progress::poll(app, tx);
     changed |= shell::skip_link_poll(app, tx);
     changed |= shell::search::poll(app, tx);
     changed |= nav::poll(app, tx);
@@ -424,6 +427,16 @@ fn scene_visual_hover(a: &mut App, call: &str, chart: &str, index: usize) {
     }
     a.assistant.thread.expanded_visual = Some(format!("asst-visual-{call}"));
     a.assistant.thread.chart_hover = Some((chart.to_owned(), index));
+}
+
+/// The network dropdown as a demo visitor sees it. SYNTHETIC: `demo.preview` shows the demo's
+/// sample connections on the open book without opening a demo (nothing is created, and nothing
+/// else treats the book as the demo). Scenes run with `KASSIBER_NO_EGRESS`, so the dropdown
+/// also shows the offline notice above the sample note. Nothing is sent.
+fn scene_network_demo(a: &mut App) {
+    a.settle(std::time::Duration::from_secs(20));
+    a.demo.preview = true;
+    a.shell.toggle(shell::Popup::Network);
 }
 
 /// A synthetic book refresh at 46 %: the backend fetch of the second of three sources.
@@ -606,6 +619,7 @@ static SCENES: &[crate::app::Scene] = &[
     }),
     ("dark", |a| a.prefs.theme = app::ThemeMode::Dark),
     ("typo", |a| a.navigate("/dev/typo")),
+    ("buttons", |a| a.navigate("/dev/buttons")),
     ("hide-amounts", |a| {
         a.prefs.privacy = app::Privacy::HideAmounts
     }),
@@ -650,6 +664,12 @@ static SCENES: &[crate::app::Scene] = &[
     ("privacy-menu", |a| a.shell.toggle(shell::Popup::Privacy)),
     ("theme-menu", |a| a.shell.toggle(shell::Popup::Theme)),
     ("network", |a| a.shell.toggle(shell::Popup::Network)),
+    // The demo book's dropdown: three sample rows, tagged, and no Check connections.
+    ("network-demo", scene_network_demo),
+    ("network-demo-de", |a| {
+        a.prefs.lang = i18n::Lang::De;
+        scene_network_demo(a);
+    }),
     ("alpha", |a| a.shell.toggle(shell::Popup::Alpha)),
     ("locked", |a| a.locked = true),
     // An unlock attempt while the daemon has not answered yet: the wordmark decrypts again.
@@ -675,6 +695,9 @@ static SCENES: &[crate::app::Scene] = &[
     // The sync card mid-refresh: a source's fetch reported 46 % (SYNTHETIC progress; nothing
     // is sent, so no refresh runs).
     ("sync-card", scene_sync_running),
+    // The progress seam's comet, for a job with no percentage: journals processing started
+    // (SYNTHETIC; nothing is sent).
+    ("progress-seam", |a| shell::maint::start_journals(a, false)),
     // Its first moment, before any progress arrived.
     ("sync-card-start", |a| {
         a.busy.syncing = true;

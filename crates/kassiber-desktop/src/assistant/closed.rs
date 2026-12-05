@@ -11,6 +11,7 @@ use crate::app::App;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::button::{self, Size, Variant};
 use crate::ui::{Cut, ic, oneline};
 
 /// `enabled`: everywhere the panel can be but the full assistant page (the assistant itself).
@@ -104,18 +105,19 @@ fn notice(app: &App, tk: &Tk) -> El {
                 ),
         )
         .child(
-            text(review.clone())
-                .key("asst-approval-notice-review")
-                .font(tk.txs(500.0))
-                .color(tk.fg)
-                .radius(tk.r(0.125))
-                .role("button")
-                .label(review)
-                .focusable(true)
-                .on_press(|s: &mut App| {
-                    super::open_panel(s);
-                    super::set_front(s, super::Front::Assistant);
-                }),
+            button::button(
+                tk,
+                "asst-approval-notice-review",
+                Variant::Link,
+                Size::Xs,
+                None,
+                &review,
+                true,
+            )
+            .on_press(|s: &mut App| {
+                super::open_panel(s);
+                super::set_front(s, super::Front::Assistant);
+            }),
         )
 }
 
@@ -128,25 +130,18 @@ fn bar(app: &App, cx: &mut rune::Cx<App>, tk: &Tk, mode: &'static str, layer: &m
         _ => row().w_full().justify_end().child(r),
     };
     let inner = if mode == "launcher" {
-        let launcher = row()
-            .key("asst-bar-launcher")
-            .gap(tk.r(0.5))
-            .center_y()
-            .radius(999.0)
-            .px(tk.r(0.625))
-            .py(tk.r(0.375))
-            .hover(tk.muted)
-            .role("button")
-            .label(t("assistant:panel.open"))
-            .focusable(true)
-            .on_press(open_focused)
-            .child(ic(&I::SPARKLES, tk.r(0.875), tk.primary).a11y_hidden())
-            .child(
-                text(t("assistant:panel.launcher"))
-                    .font(tk.txs(500.0))
-                    .color(tk.muted_fg),
-            )
-            .child(crate::txdetail::widgets::kbd(tk, &shortcut).a11y_hidden());
+        let launcher = button::button(
+            tk,
+            "asst-bar-launcher",
+            Variant::Ghost,
+            Size::Xs,
+            Some(&I::SPARKLES),
+            &t("assistant:panel.launcher"),
+            true,
+        )
+        .label(t("assistant:panel.open"))
+        .on_press(open_focused)
+        .child(crate::txdetail::widgets::kbd(tk, &shortcut).a11y_hidden());
         place(
             row()
                 .gap(tk.r(0.25))
@@ -210,22 +205,28 @@ fn conversation_button(app: &App, tk: &Tk, shortcut: &str) -> Option<El> {
     } else {
         tc("assistant:page.messageCount", a.messages.len(), &[])
     };
+    // A ghost `Xs` button built on the shared surface: its lead is a glyph or, while an answer
+    // streams, the working dot, which the shared button's icon slot cannot hold.
+    let h = tk.r(1.75);
     Some(
-        row()
-            .key("asst-bar-conversation")
-            .gap(tk.r(0.375))
-            .center_y()
-            .radius(999.0)
-            .px(tk.r(0.625))
-            .py(tk.r(0.375))
-            .hover(tk.muted)
-            .role("button")
-            .label(label.clone())
-            .help(format!("{label} ({shortcut})"))
-            .focusable(true)
-            .on_press(open_focused)
-            .child(lead)
-            .child(text(words).font(tk.txs(500.0)).color(tk.muted_fg)),
+        button::sized_surface(
+            tk,
+            row()
+                .key("asst-bar-conversation")
+                .h(h)
+                .px(tk.r(0.5))
+                .gap(tk.r(0.25))
+                .center_y(),
+            Variant::Ghost,
+            h,
+        )
+        .role("button")
+        .label(label.clone())
+        .help(format!("{label} ({shortcut})"))
+        .focusable(true)
+        .on_press(open_focused)
+        .child(lead)
+        .child(text(words).font(tk.txs(500.0)).color(tk.fg)),
     )
 }
 

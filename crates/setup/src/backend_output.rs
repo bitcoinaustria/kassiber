@@ -184,6 +184,11 @@ pub(super) fn redact(b: &Value) -> Result<Value> {
         };
         replace(&mut out, k, v);
     }
+    // Shown only when set; an env file carries it as text.
+    if let Some(v) = string(value(b, "parallel_wallets")) {
+        let v = kassiber_pytext::parse_int(&v).map_or_else(|_| s(&v), Value::Int);
+        replace(&mut out, "parallel_wallets", v);
+    }
     if get(&out, "silent_payments").is_none()
         && [
             "silent_payment_scan_file",
@@ -227,6 +232,7 @@ pub(super) fn list(config: &Config) -> Result<Value> {
             "lightning_dir",
             "rpc_file",
             "infrastructure_owner",
+            "parallel_wallets",
             "silent_payments",
             "silent_payment_scan_file",
             "silent_payment_scan_path",

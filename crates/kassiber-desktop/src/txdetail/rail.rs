@@ -8,7 +8,7 @@ use serde_json::Value;
 use super::Open;
 use super::actions::{attachment_id, rail_label};
 use super::draft::{opt_s, s};
-use super::widgets::{inset, muted_badge, small_button};
+use super::widgets::{Size, Variant, button, inset, muted_badge};
 use crate::app::App;
 use crate::format;
 use crate::i18n::{t, tc, tr};
@@ -81,7 +81,7 @@ pub fn attachments(app: &App, tk: &Tk, o: &Open) -> El {
             super::widgets::icon_button(
                 tk,
                 "txd-reuse",
-                super::widgets::Variant::Outline,
+                super::widgets::Variant::Ghost,
                 tk.r(1.75),
                 &I::COPY,
                 tk.r(0.875),
@@ -153,22 +153,26 @@ pub fn attachments(app: &App, tk: &Tk, o: &Open) -> El {
                     .center_y()
                     .child(input)
                     .child(
-                        super::widgets::icon_btn(
+                        super::widgets::icon_button(
                             tk,
                             "txd-rename-save",
-                            &I::CHECK,
-                            t("transactions:attachments.saveLinkText"),
+                            super::widgets::Variant::Ghost,
                             tk.r(1.75),
+                            &I::CHECK,
+                            tk.r(0.875),
+                            t("transactions:attachments.saveLinkText"),
                         )
                         .on_press(super::actions::commit_rename),
                     )
                     .child(
-                        super::widgets::icon_btn(
+                        super::widgets::icon_button(
                             tk,
                             "txd-rename-cancel",
-                            &I::X,
-                            t("transactions:attachments.cancelEdit"),
+                            super::widgets::Variant::Ghost,
                             tk.r(1.75),
+                            &I::X,
+                            tk.r(0.875),
+                            t("transactions:attachments.cancelEdit"),
                         )
                         .on_press(|a: &mut App| {
                             if let Some(o) = a.detail.open.as_mut() {
@@ -246,15 +250,17 @@ pub fn attachments(app: &App, tk: &Tk, o: &Open) -> El {
             if is_url && !hide {
                 let (rid, cur) = (id.clone(), label.clone());
                 r = r.child(
-                    super::widgets::icon_btn(
+                    super::widgets::icon_button(
                         tk,
                         format!("txd-att-rename-{id}"),
+                        super::widgets::Variant::Ghost,
+                        tk.r(1.75),
                         &I::PENCIL,
+                        tk.r(0.875),
                         tr(
                             "transactions:attachments.editLinkTextAria",
                             &[("name", &label)],
                         ),
-                        tk.r(1.5),
                     )
                     .on_press(move |a: &mut App| super::actions::start_rename(a, &rid, &cur)),
                 );
@@ -266,12 +272,14 @@ pub fn attachments(app: &App, tk: &Tk, o: &Open) -> El {
                 tr("transactions:attachments.removeNamed", &[("name", &label)])
             };
             r.child(
-                super::widgets::icon_btn(
+                super::widgets::icon_button(
                     tk,
                     format!("txd-att-remove-{id}"),
+                    super::widgets::Variant::Ghost,
+                    tk.r(1.75),
                     &I::X,
+                    tk.r(0.875),
                     rm_label,
-                    tk.r(1.5),
                 )
                 .on_press(move |a: &mut App| super::actions::remove_attachment(a, &rm)),
             )
@@ -292,13 +300,13 @@ pub fn attachments(app: &App, tk: &Tk, o: &Open) -> El {
     }
     // `grid grid-cols-2 gap-1.5` of outline `sm` buttons with 0.875 rem icons.
     let picking = o.busy.attach;
-    let mut attach = super::widgets::button_with(
+    let mut attach = crate::ui::button::button_busy(
         tk,
         "txd-attach-files",
         super::widgets::Variant::Outline,
         super::widgets::Size::Sm,
+        picking,
         Some(&I::FILE_TEXT),
-        Some(tk.r(0.875)),
         &if picking {
             t("transactions:attachments.picking")
         } else {
@@ -311,13 +319,12 @@ pub fn attachments(app: &App, tk: &Tk, o: &Open) -> El {
     if !picking {
         attach = attach.on_press_tx(super::actions::attach_file);
     }
-    let links = super::widgets::button_with(
+    let links = super::widgets::button(
         tk,
         "txd-attach-links",
         super::widgets::Variant::Outline,
         super::widgets::Size::Sm,
         Some(&I::LINK_2),
-        Some(tk.r(0.875)),
         &t("transactions:attachments.attachLinks"),
         true,
     )
@@ -443,12 +450,14 @@ pub fn history(app: &App, tk: &Tk, o: &Open) -> El {
             .map(|w| format::short_date(Some(w)))
             .unwrap_or_else(|| t("transactions:history.reportsNeedFreshState"));
         let busy = o.busy.process || app.busy.processing;
-        let mut btn = small_button(
+        let mut btn = crate::ui::button::button_busy(
             tk,
             "txd-history-process",
+            Variant::Outline,
+            Size::Xs,
+            busy,
             Some(&I::REFRESH_CW),
             &t("transactions:history.process"),
-            true,
             !busy,
         );
         if !busy {
@@ -559,12 +568,14 @@ pub fn history(app: &App, tk: &Tk, o: &Open) -> El {
                     .help(format::short_date(Some(when))),
             )
             .child(
-                super::widgets::icon_btn(
+                super::widgets::icon_button(
                     tk,
                     format!("txd-revert-{eid}"),
+                    super::widgets::Variant::Ghost,
+                    tk.r(1.75),
                     &I::ROTATE_CCW,
+                    tk.r(0.875),
                     t("transactions:history.revertEditAria"),
-                    tk.r(1.5),
                 )
                 .on_press(move |a: &mut App| {
                     if let Some(o) = a.detail.open.as_mut() {
@@ -644,15 +655,17 @@ pub fn history(app: &App, tk: &Tk, o: &Open) -> El {
                                     .grow(1.0),
                             )
                             .child(
-                                super::widgets::icon_btn(
+                                super::widgets::icon_button(
                                     tk,
                                     format!("txd-revert-{eid}-{field_id}"),
+                                    super::widgets::Variant::Ghost,
+                                    tk.r(1.75),
                                     &I::ROTATE_CCW,
+                                    tk.r(0.875),
                                     tr(
                                         "transactions:history.revertFieldAria",
                                         &[("label", &label)],
                                     ),
-                                    tk.r(1.5),
                                 )
                                 .on_press(move |a: &mut App| {
                                     if let Some(o) = a.detail.open.as_mut() {
@@ -900,12 +913,13 @@ pub fn commercial(app: &App, tk: &Tk, o: &Open) -> Option<El> {
         let busy = o.busy.commercial;
         if reviewed {
             let l2 = link.clone();
-            let mut b = small_button(
+            let mut b = button(
                 tk,
                 format!("txd-com-reopen-{i}"),
+                Variant::Outline,
+                Size::Xs,
                 None,
                 &t("transactions:commercial.review.reopen"),
-                true,
                 !busy,
             );
             if !busy {
@@ -945,17 +959,13 @@ pub fn commercial(app: &App, tk: &Tk, o: &Open) -> Option<El> {
             for k in opts {
                 let k2 = k.to_owned();
                 sel = sel.child(
-                    super::widgets::badge(
+                    crate::ui::chip(
                         tk,
+                        &format!("txd-com-kind-{i}-{k}"),
                         &t(&format!("transactions:commercial.commercialKind.{k}")),
-                        if kind == k { tk.primary_fg } else { tk.fg },
-                        if kind == k { tk.primary } else { tk.background },
-                        tk.border,
+                        kind == k,
                     )
-                    .key(format!("txd-com-kind-{i}-{k}"))
                     .role("radio")
-                    .checked(kind == k)
-                    .focusable(true)
                     .on_press(move |a: &mut App| {
                         if let Some(o) = a.detail.open.as_mut() {
                             o.commercial_kind = Some(k2.clone());
@@ -964,20 +974,22 @@ pub fn commercial(app: &App, tk: &Tk, o: &Open) -> Option<El> {
                 );
             }
             let (l2, l3, k2) = (link.clone(), link.clone(), kind.clone());
-            let mut confirm = small_button(
+            let mut confirm = button(
                 tk,
                 format!("txd-com-confirm-{i}"),
+                Variant::Outline,
+                Size::Xs,
                 Some(&I::CHECK),
                 &t("transactions:commercial.review.confirm"),
-                true,
                 !busy,
             );
-            let mut reject = small_button(
+            let mut reject = button(
                 tk,
                 format!("txd-com-reject-{i}"),
+                Variant::Ghost,
+                Size::Xs,
                 None,
                 &t("transactions:commercial.review.reject"),
-                false,
                 !busy,
             );
             if !busy {

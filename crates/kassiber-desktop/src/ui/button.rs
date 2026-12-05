@@ -1,11 +1,16 @@
 //! The app's one button: every area's button helpers draw through these, so heights, corners,
 //! fills and the disabled state agree everywhere.
 //!
-//! - Variants: `Default` (the filled primary: one per surface), `Outline` (secondary),
-//!   `Ghost` (toolbar and tertiary actions), `Destructive`.
-//! - Sizes: `Xs` 1.75 rem, `Sm` 2 rem (the default in pages and toolbars), `Default` 2.25 rem
-//!   (dialog footers and setup), `Lg` 2.5 rem (the first-run choices).
-//! - Corners follow the size (`radius`), so a button sits with the inputs beside it.
+//! The rules (the inventory and the reasons are in `docs/buttons.md`):
+//!
+//! - Variants: `Default` is the filled primary, at most one per surface (a page header, a dialog,
+//!   a flow step); `Outline` is every other action, row actions included; `Ghost` is toolbar and
+//!   tertiary actions and icon buttons; `Destructive` is a soft red for removing things; `Link`
+//!   is a text action without a box (show more, a reference, clear filters).
+//! - Sizes: `Sm` 2 rem everywhere (pages, toolbars, dialog footers), `Xs` 1.75 rem inside rows,
+//!   cards and tables, `Lg` 2.5 rem only for the first-run choices.
+//! - Corners come from `radius` alone, so every pressable has the same shape.
+//! - State colour (amber, emerald, red) goes on an icon, never on a button's fill.
 
 use rune::{Color, El, Icon, row, text};
 
@@ -20,28 +25,26 @@ pub enum Variant {
     Outline,
     Ghost,
     Destructive,
+    /// A text action: no box, muted ink that turns to the foreground under the pointer.
+    Link,
 }
 
 /// Button sizes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Size {
-    /// 2.5 rem, text-sm, 1 rem glyph.
+    /// 2.5 rem, text-sm, 1 rem glyph: the first-run choices only.
     Lg,
-    /// 2.25 rem, text-sm.
-    Default,
-    /// 2 rem, text-sm.
+    /// 2 rem, text-sm: the standard size.
     Sm,
     /// 1.75 rem, text-xs, 0.75 rem glyph.
     Xs,
 }
 
-/// The corner radius of a control `h` tall: 0.5 rem from 2 rem up, 0.375 rem below.
-pub fn radius(tk: &Tk, h: f32) -> f32 {
-    if h >= tk.r(2.0) {
-        tk.r(0.5)
-    } else {
-        tk.r(0.375)
-    }
+/// The corner radius of a button `h` tall: half its height, so every button is a pill and every
+/// square icon button a circle. Form fields keep their smaller rounded-rectangle corners, so a
+/// field and an action never look alike.
+pub fn radius(_tk: &Tk, h: f32) -> f32 {
+    h / 2.0
 }
 
 /// A button with an optional leading icon and a label.
@@ -131,24 +134,14 @@ fn build(
     enabled: bool,
     busy: bool,
 ) -> El {
+    // Pills want a little more side room than square corners: the round ends eat into it.
     let (h, px, gap, font, icon) = match size {
         Size::Lg => (
             tk.r(2.5),
             if glyph.is_some() {
-                tk.r(1.0)
+                tk.r(1.125)
             } else {
                 tk.r(1.5)
-            },
-            tk.r(0.5),
-            tk.tsm(500.0),
-            tk.r(1.0),
-        ),
-        Size::Default => (
-            tk.r(2.25),
-            if glyph.is_some() {
-                tk.r(0.75)
-            } else {
-                tk.r(1.0)
             },
             tk.r(0.5),
             tk.tsm(500.0),
@@ -157,9 +150,9 @@ fn build(
         Size::Sm => (
             tk.r(2.0),
             if glyph.is_some() {
-                tk.r(0.625)
-            } else {
                 tk.r(0.75)
+            } else {
+                tk.r(0.875)
             },
             tk.r(0.375),
             tk.tsm(500.0),
@@ -168,9 +161,9 @@ fn build(
         Size::Xs => (
             tk.r(1.75),
             if glyph.is_some() {
-                tk.r(0.375)
-            } else {
                 tk.r(0.5)
+            } else {
+                tk.r(0.625)
             },
             tk.r(0.25),
             tk.txs(500.0),
@@ -178,6 +171,8 @@ fn build(
         ),
     };
     let (fg, icon_fg) = inks(tk, variant);
+    // A link has no box to pad: its text lines up with the text around it.
+    let px = if variant == Variant::Link { 0.0 } else { px };
     let mut b = surface(
         tk,
         row().key(key.into()).h(h).px(px).gap(gap).center(),
@@ -191,23 +186,28 @@ fn build(
     if !enabled {
         b = b.opacity(0.5);
     }
+    let link = variant == Variant::Link;
+    let hov = |el: El| if link { link_hover(el, tk) } else { el };
     if busy {
-        b = b.busy(true).child(
-            ic(
-                &crate::icons::LOADER_CIRCLE,
-                glyph_size.unwrap_or(icon),
-                icon_fg,
-            )
-            .looping(rune::LoopSpec::rotation(0.9)),
-        );
+        b = b.busy(true).child(hov(ic(
+            &crate::icons::LOADER_CIRCLE,
+            glyph_size.unwrap_or(icon),
+            icon_fg,
+        )
+        .looping(rune::LoopSpec::rotation(0.9))));
     } else if let Some(g) = glyph {
-        b = b.child(ic(g, glyph_size.unwrap_or(icon), icon_fg));
+        b = b.child(hov(ic(g, glyph_size.unwrap_or(icon), icon_fg)));
     }
-    b = b.child(text(label.to_owned()).font(font).color(fg));
+    b = b.child(hov(text(label.to_owned()).font(font).color(fg)));
     if let Some(g) = trailing {
-        b = b.child(ic(g, glyph_size.unwrap_or(icon), icon_fg));
+        b = b.child(hov(ic(g, glyph_size.unwrap_or(icon), icon_fg)));
     }
     b
+}
+
+/// What a link's text and icons turn to under the pointer (`surface` makes it a hover group).
+fn link_hover(el: El, tk: &Tk) -> El {
+    el.group_color(tk.fg)
 }
 
 /// A square icon button named `label` (shown as its tooltip). `side` 2.25, 2 or 1.75 rem.
@@ -228,6 +228,28 @@ pub fn icon_button(
         .help(label)
         .focusable(true)
         .child(ic(glyph, glyph_size, ink))
+}
+
+/// A menu trigger in a toolbar (a period, a year, a view): a secondary `Sm` button whose chevron
+/// sits right after the label. Wrap it in `popup::trigger`, which marks it expanded and opens the
+/// menu. Inside a form, use the form's select field instead, so it lines up with the inputs.
+pub fn trigger(
+    tk: &Tk,
+    key: impl Into<String>,
+    glyph: Option<&'static Icon>,
+    label: &str,
+    enabled: bool,
+) -> El {
+    button_trailing(
+        tk,
+        key,
+        Variant::Outline,
+        Size::Sm,
+        glyph,
+        label,
+        &crate::icons::CHEVRON_DOWN,
+        enabled,
+    )
 }
 
 /// How long a copy button shows its check, in seconds.
@@ -296,8 +318,15 @@ fn inks(tk: &Tk, variant: Variant) -> (Color, Color) {
         Variant::Default => (tk.primary_fg, tk.primary_fg),
         Variant::Outline => (tk.fg, tk.fg),
         Variant::Ghost => (tk.fg, tk.muted_fg),
-        Variant::Destructive => (Color::WHITE, Color::WHITE),
+        Variant::Destructive => (tk.destructive, tk.destructive),
+        Variant::Link => (tk.muted_fg, tk.muted_fg),
     }
+}
+
+/// The secondary (`Outline`) fill: the ink at 8 % (dark) or 5.5 % (light). Shared with the
+/// selection controls so a chip or a segment track is the same grey as a secondary button.
+pub fn soft_fill(tk: &Tk) -> Color {
+    tk.fg.alpha(if tk.dark { 0.08 } else { 0.055 })
 }
 
 /// `surface` with the corners of a control `h` tall (`radius`), for a caller-built button.
@@ -309,27 +338,21 @@ pub fn sized_surface(tk: &Tk, el: El, variant: Variant, h: f32) -> El {
 pub fn surface(tk: &Tk, el: El, variant: Variant) -> El {
     match variant {
         Variant::Default => el.fill(tk.primary).hover(tk.primary_fg.alpha(0.1)),
+        // Soft: a faint fill of the ink and no border, so a secondary action reads as a button
+        // without adding another line to cards and tables that are full of them.
         Variant::Outline => {
-            if tk.dark {
-                el.fill(tk.input.alpha(tk.input.a * 0.3))
-                    .border(1.0, tk.input)
-                    .hover(tk.input.alpha(tk.input.a * 0.6))
-            } else {
-                el.fill(tk.card).border(1.0, tk.border).hover(tk.accent)
-            }
+            el.fill(soft_fill(tk))
+                .hover(tk.fg.alpha(if tk.dark { 0.06 } else { 0.05 }))
         }
         Variant::Ghost => el.hover(if tk.dark {
             tk.accent.alpha(0.5)
         } else {
             tk.accent
         }),
-        Variant::Destructive => {
-            let fill = if tk.dark {
-                tk.destructive.alpha(0.6)
-            } else {
-                tk.destructive
-            };
-            el.fill(fill).hover(fill.alpha(0.9))
-        }
+        // Soft red: the red is in the ink and a faint tint of it, no border.
+        Variant::Destructive => el
+            .fill(tk.destructive.alpha(if tk.dark { 0.16 } else { 0.1 }))
+            .hover(tk.destructive.alpha(if tk.dark { 0.12 } else { 0.08 })),
+        Variant::Link => el.hover_group(),
     }
 }

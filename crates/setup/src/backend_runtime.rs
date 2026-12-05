@@ -827,6 +827,7 @@ pub(super) fn normalize_network(
     match (chain, kassiber_pytext::strip(value).to_lowercase().as_str()) {
         ("bitcoin", "" | "main" | "mainnet" | "bitcoin") => Ok("main"),
         ("bitcoin", "test" | "testnet") => Ok("test"),
+        ("bitcoin", "testnet4") => Ok("testnet4"),
         ("bitcoin", "regtest") => Ok("regtest"),
         ("bitcoin", "signet") => Ok("signet"),
         ("liquid", "" | "main" | "mainnet" | "liquid" | "liquidv1") => Ok("liquidv1"),

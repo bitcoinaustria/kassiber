@@ -12,7 +12,7 @@ use crate::app::App;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant};
+use crate::ui::button::{Size, Variant, button};
 
 fn case(a: &mut App) -> &mut super::Case {
     a.provenance.sof.case.as_mut().expect("case")
@@ -170,7 +170,7 @@ pub fn gate_row(app: &App, tk: &Tk, i: usize, finding: &Value, actions: bool) ->
         if let Some(l) = action_label {
             let f = finding.clone();
             let act = action.clone();
-            row_ = row_.child(kit::accent_link(
+            row_ = row_.child(kit::gate_link(
                 tk,
                 format!("sof-gate-{i}-act"),
                 &I::ARROW_RIGHT,
@@ -180,7 +180,7 @@ pub fn gate_row(app: &App, tk: &Tk, i: usize, finding: &Value, actions: bool) ->
         }
         let reff = model::s(finding, "ref").to_owned();
         if !reff.is_empty() && super::tx_by_id(app).contains_key(&reff) {
-            row_ = row_.child(kit::accent_link(
+            row_ = row_.child(kit::gate_link(
                 tk,
                 format!("sof-gate-{i}-tx"),
                 &I::EYE,
@@ -212,11 +212,11 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             "sourceFunds:journey.resolveWithAssistant"
         });
         let on = super::assistant_available(app);
-        let b = kit::button(
+        let b = button(
             tk,
             "sof-investigate",
-            Variant::Default,
-            Size::Default,
+            Variant::Outline,
+            Size::Sm,
             Some(&I::SPARKLES),
             &label,
             on,
@@ -410,11 +410,11 @@ fn advanced(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, ww: f32) 
     let sof = &app.provenance.sof;
     let c = sof.case.as_ref().expect("case");
     let assembling = sof.busy.contains("assemble");
-    let reasm = kit::button(
+    let reasm = button(
         tk,
         "sof-reassemble",
         Variant::Outline,
-        Size::Default,
+        Size::Sm,
         Some(&I::GIT_BRANCH),
         &t(if assembling {
             "sourceFunds:actionsBar.assembling"
@@ -428,11 +428,11 @@ fn advanced(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, ww: f32) 
     } else {
         reasm
     };
-    let gap = kit::button(
+    let gap = button(
         tk,
         "sof-mark-gap",
         Variant::Outline,
-        Size::Default,
+        Size::Sm,
         Some(&I::TRIANGLE_ALERT),
         &t("sourceFunds:actionsBar.markGap"),
         true,
@@ -757,20 +757,20 @@ fn link_review(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     ),
                 ),
             ];
-            let accept = kit::button(
+            let accept = button(
                 tk,
                 "sof-rv-accept",
-                Variant::Default,
-                Size::Default,
+                Variant::Outline,
+                Size::Sm,
                 Some(&I::CHECK),
                 &t("sourceFunds:linkReview.accept"),
                 !busy,
             );
-            let reject = kit::button(
+            let reject = button(
                 tk,
                 "sof-rv-reject",
                 Variant::Outline,
-                Size::Default,
+                Size::Sm,
                 Some(&I::X),
                 &t("sourceFunds:linkReview.reject"),
                 !sof.busy.contains("review"),
@@ -949,11 +949,11 @@ fn source_card(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     ];
     let busy = sof.busy.contains("create_source") || sof.busy.contains("create_link");
     let enabled = !busy && !s.label.text.trim().is_empty() && !s.amount.text.trim().is_empty();
-    let create = kit::button(
+    let create = button(
         tk,
         "sof-src-create",
-        Variant::Default,
-        Size::Default,
+        Variant::Outline,
+        Size::Sm,
         Some(&I::PLUS),
         &t("sourceFunds:sourceOrGap.create"),
         enabled,
@@ -1107,11 +1107,11 @@ fn manual_card(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let enabled = !sof.busy.contains("create_link")
         && !m.from_transaction.is_empty()
         && !m.allocation.text.trim().is_empty();
-    let add = kit::button(
+    let add = button(
         tk,
         "sof-ml-add",
-        Variant::Default,
-        Size::Default,
+        Variant::Outline,
+        Size::Sm,
         Some(&I::PLUS),
         &t("sourceFunds:manualLink.add"),
         enabled,
