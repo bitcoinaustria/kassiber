@@ -18,6 +18,7 @@ use crate::icons as I;
 use crate::theme::Tk;
 use crate::txdetail::widgets::{Size, Variant, button_surface, field, form_kit};
 use crate::ui::ic;
+use crate::ui::oneline::{Cut, revealed};
 
 const SM: f32 = 640.0;
 const MD: f32 = 768.0;
@@ -2157,12 +2158,14 @@ fn profile_list(app: &App, tk: &Tk) -> El {
                 .gaps(tk.r(0.25), tk.r(0.5))
                 .px(tk.r(0.25))
                 .center_y()
+                // A book name: cut in the middle inside the card, whole on hover.
                 .child(
-                    text(w["name"].as_str().unwrap_or_default().to_owned())
+                    revealed(w["name"].as_str().unwrap_or_default(), Cut::Middle)
                         .font(tk.tsm(600.0))
                         .color(i.ink)
                         .role("heading")
-                        .level(4),
+                        .level(4)
+                        .shrink(),
                 )
                 .child(
                     text(meta)
@@ -2176,11 +2179,13 @@ fn profile_list(app: &App, tk: &Tk) -> El {
             let busy = ui.opening_profile.is_some();
             let active = p["active"] == true;
             let name = p["name"].as_str().unwrap_or_default().to_owned();
-            let mut head = row().gap(tk.r(0.5)).center_y().child(
-                text(name.clone())
+            // Profiles told apart by their ends ("Steuer 2024", "Steuer 2025"): cut in the
+            // middle, whole on hover.
+            let mut head = row().min_w(0.0).gap(tk.r(0.5)).center_y().child(
+                revealed(name.clone(), Cut::Middle)
                     .font(tk.tsm(500.0))
                     .color(i.ink)
-                    .truncate(),
+                    .shrink(),
             );
             if active {
                 head = head.child(

@@ -135,6 +135,32 @@ fn import_long(a: &mut App) {
     );
 }
 
+/// SYNTHETIC: [`import_long`] unlocked: a book with a long unbroken name and two profiles
+/// whose names differ only at the end (nothing is opened; the books are placeholders).
+fn import_long_unlocked(a: &mut App) {
+    import_long(a);
+    a.onboarding.import_pass.focused = false;
+    let profile = |id: &str, year: &str, active: bool| {
+        json!({
+            "id": id,
+            "name": format!("Familie Musterhuber Holding — Steuererklärung Einkommen {year}"),
+            "active": active,
+            "taxPolicy": "Austrian moving average (Gleitender Durchschnittspreis)",
+            "accounts": 4,
+            "wallets": 12,
+        })
+    };
+    a.onboarding.import_snapshot = Some(json!({"workspaces": [{
+        "name": "FamilieMusterhuberHoldingBitcoinBuchhaltungArchiv2017bis2026WienInnereStadtNotariat",
+        "currency": "eur",
+        "jurisdiction": "at",
+        "profiles": [
+            profile("scene-profile-2024", "2024", true),
+            profile("scene-profile-2025", "2025", false),
+        ],
+    }]}));
+}
+
 pub static SCENES: &[crate::app::Scene] = &[
     ("onboarding-start", welcome),
     ("onboarding-start-light", |a| {
@@ -324,6 +350,11 @@ pub static SCENES: &[crate::app::Scene] = &[
         long_values(a, 4);
     }),
     ("onboarding-import-long", import_long),
+    ("onboarding-import-long-unlocked", import_long_unlocked),
+    ("onboarding-import-long-unlocked-de", |a| {
+        de(a);
+        import_long_unlocked(a);
+    }),
     ("onboarding-import", import),
     ("onboarding-import-light", |a| {
         light(a);
