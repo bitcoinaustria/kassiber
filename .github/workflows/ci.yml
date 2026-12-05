@@ -196,8 +196,13 @@ jobs:
         run: |
           if [[ "$GITHUB_EVENT_NAME" != pull_request || -z "$BASE_SHA" ]]; then
             echo "replay=true" >> "$GITHUB_OUTPUT"
-          elif git diff --name-only "$BASE_SHA"...HEAD \
-            | grep -qvE '^(crates/kassiber-desktop/|docs/|[^/]+\.md$)'; then
+            exit 0
+          fi
+          # Read the whole list first: `grep -q` stopping early would make a
+          # large diff's `git diff` fail under pipefail and skip the replay.
+          changed="$(git diff --name-only "$BASE_SHA"...HEAD)"
+          relevant="$(grep -vE '^(crates/kassiber-desktop/|docs/|[^/]+\.md$)' <<< "$changed" || true)"
+          if [[ -z "$changed" || -n "$relevant" ]]; then
             echo "replay=true" >> "$GITHUB_OUTPUT"
           else
             echo "replay=false" >> "$GITHUB_OUTPUT"
@@ -486,6 +491,7 @@ jobs:
         env:
           FULL_LANE: ${{ github.event_name == 'push' || github.event.label.name == 'ci-full' }}
           REPLAY: ${{ needs.changes.outputs.replay }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
           RESULTS: >-
             ${{ needs.tax-engine.result }}
             ${{ needs.tooling.result }} ${{ needs.desktop.result }}
@@ -504,6 +510,8 @@ jobs:
             exit 0
           fi
           [ "$OBSERVERS_RESULT" = success ] || exit 1
+          # A replay may be skipped only on a change detection that succeeded.
+          [ "$CHANGES_RESULT" = success ] || exit 1
           if [ "$REPLAY" = true ]; then
             [ "$REPLAY_RESULT" = success ] || exit 1
           else
