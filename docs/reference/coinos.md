@@ -35,7 +35,8 @@ Every request runs only inside the user's explicit sync or key check, under
 its consent ([privacy and security](privacy-and-security.md#external-requests-complete-list)).
 Before any request, the token's payload is decoded locally (base64url JSON,
 the signature is the server's business): a token that is not three
-non-empty parts, whose payload is not an object with a string `id`, whose
+non-empty base64url parts, whose header is not a JSON object, whose payload
+is not an object with a string `id`, whose
 `id` does not end in `-ro` (the main token), or whose `exp` claim (none
 upstream) is not a number in the future is refused with `auth_error`, and no
 part of it is quoted.
@@ -85,6 +86,11 @@ counted in `skipped.unconfirmed_payments`; a later sync reads it again. A
 Lightning payment that fails is deleted by Coinos and so never appears.
 On-chain and Liquid sends are confirmed as soon as they are broadcast.
 
+Coinos times are milliseconds and the book's are whole seconds, so a sync
+tags rows that share a second with an order-sensitive row (the shared
+same-second rule, as for Bitstamp). A `custom` wallet bound to Coinos links
+by amount and time only for rows whose `type` is `bitcoin`.
+
 ### raw_json
 
 An allowlist: `id`, `aid`, `iid`, `currency`, `amount`, `fee`, `ourfee`,
@@ -103,6 +109,10 @@ The whole sync stops, naming the payment, and nothing is stored:
 - a `type` outside the table (quoted only when it is a short lowercase word);
 - an `amount`, `fee`, `ourfee` or `tip` that is not a JSON integer, a
   negative fee or tip, a fee on a receipt, or an amount of zero without a tip;
+- a negative amount with a tip on any but an internal payment: only a
+  receipt stored before Coinos clamped a receipt's tip to the amount received
+  (upstream `a9268a81`, 2026-08) can look like that, and its direction is
+  unknown;
 - a missing `confirmed` flag or `created` time;
 - an on-chain or Liquid payment whose txid (a send's `hash`, a receipt's
   `ref`) is not 64 hex digits with a numeric output.
