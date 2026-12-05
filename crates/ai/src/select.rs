@@ -150,6 +150,23 @@ pub const REVIEW_TOOL_NAMES: [&str; 37] = [
     "ui.wallets.list",
 ];
 
+/// Rust-only tools the `core` profile also allows. Python's frozen
+/// `CORE_TOOL_NAMES` lacks them; the profile's allowlist is their union.
+pub const RUST_CORE_TOOL_NAMES: [&str; 1] = ["ui.diagnostics.recent_failures"];
+
+/// The `core` profile's allowlist: [`CORE_TOOL_NAMES`] and
+/// [`RUST_CORE_TOOL_NAMES`].
+pub fn core_profile_names() -> &'static [&'static str] {
+    static NAMES: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| {
+        CORE_TOOL_NAMES
+            .iter()
+            .chain(RUST_CORE_TOOL_NAMES.iter())
+            .copied()
+            .collect()
+    })
+}
+
 /// `_CORE_TOOL_NAMES`: the tools of the `core` capability pack.
 pub const CORE_CAPABILITY_TOOL_NAMES: [&str; 6] = [
     "read_skill_reference",
@@ -671,7 +688,7 @@ pub fn build_responses_tools(
     } else {
         select_tool_capabilities(selected_messages, screen_context)
     };
-    let allowed = (profile == Some("core")).then_some(&CORE_TOOL_NAMES[..]);
+    let allowed = (profile == Some("core")).then_some(core_profile_names());
     Ok(responses_tool_definitions(true, &capabilities, allowed))
 }
 
@@ -683,7 +700,7 @@ pub fn build_area_tools(areas: &[&str], profile: Option<&str>) -> Vec<&'static T
         .copied()
         .filter(|name| areas.contains(name))
         .collect();
-    let allowed = (profile == Some("core")).then_some(&CORE_TOOL_NAMES[..]);
+    let allowed = (profile == Some("core")).then_some(core_profile_names());
     responses_tool_definitions(true, &Some(selected), allowed)
 }
 

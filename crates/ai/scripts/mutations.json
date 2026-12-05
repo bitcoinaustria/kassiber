@@ -2356,5 +2356,25 @@
       "a_cut_effects_list_names_no_new_rows"
     ],
     "rule": "A plan whose effects list was cut names no new rows."
+  },
+  {
+    "id": "A-failures-readback-withheld",
+    "file": "crates/ai/src/failures.rs",
+    "find": "        record.plan_preview || crate::executor::ERROR_DETAIL_CODES.contains(&record.code.as_str());\n",
+    "replace": "        true || crate::executor::ERROR_DETAIL_CODES.contains(&record.code.as_str());\n",
+    "expect_failing": [
+      "readback_shows_details_only_where_the_result_did"
+    ],
+    "rule": "Recent-failure readback shows details only for the allowlisted id-level codes and plan previews."
+  },
+  {
+    "id": "A-failures-core-profile",
+    "file": "crates/ai/src/select.rs",
+    "find": "            .chain(RUST_CORE_TOOL_NAMES.iter())\n",
+    "replace": "",
+    "expect_failing": [
+      "a_tool_filter_accepts_every_public_spelling"
+    ],
+    "rule": "The core tool profile allows the recent-failures read."
   }
 ]

@@ -731,9 +731,17 @@ pub(crate) fn read_recent(
 ) -> Result<Value, ToolError> {
     let data_root = runtime.data_root.to_owned();
     let state = &*runtime.state;
+    // The book is checked once: the turn's frozen scope after the check
+    // passes, or (for a caller without one) the single context read.
     let scope = host.on_request_loop(&mut |book| {
         crate::executor::assert_scope(book, &data_root, state)?;
-        let (workspace, profile) = book.context()?;
+        let (workspace, profile) = match (
+            get(state, "scope_workspace_id"),
+            get(state, "scope_profile_id"),
+        ) {
+            (Some(workspace), Some(profile)) => (workspace.clone(), profile.clone()),
+            _ => book.context()?,
+        };
         Ok(Value::List(vec![workspace, profile]))
     })?;
     let (workspace_id, profile_id) = match &scope {
@@ -757,9 +765,14 @@ pub(crate) fn read_recent(
     let matching: Vec<&Failure> = records
         .iter()
         .filter(|record| {
-            wanted_tool
-                .as_deref()
-                .is_none_or(|tool| record.tool == tool || record.wire_name.as_deref() == Some(tool))
+            wanted_tool.as_deref().is_none_or(|tool| {
+                let wanted = public_name(tool);
+                public_name(&record.tool) == wanted
+                    || record
+                        .wire_name
+                        .as_deref()
+                        .is_some_and(|wire| public_name(wire) == wanted)
+            })
         })
         .filter(|record| {
             wanted_trace
@@ -787,7 +800,17 @@ pub(crate) fn read_recent(
     ])))
 }
 
-/// The assistant's view of one record.
+/// A tool name in every spelling a caller may use (`ui.journals.quarantine`,
+/// `ui_journals_quarantine`, MCP's `journals_quarantine`), reduced to one.
+fn public_name(name: &str) -> String {
+    let name = name.replace('.', "_");
+    name.strip_prefix("ui_").map_or(name.clone(), str::to_owned)
+}
+
+/// The assistant's view of one record. Details are shown only where the
+/// failed result itself showed them to the model: for the allowlisted
+/// id-level codes (`executor::ERROR_DETAIL_CODES`) and for plan previews,
+/// whose rows the plan's own result named.
 pub fn for_ai(record: &Failure) -> Value {
     let mut row = vec![
         ("trace_id", s(record.trace_id.as_str())),
@@ -804,10 +827,16 @@ pub fn for_ai(record: &Failure) -> Value {
         ("code", s(record.code.as_str())),
         ("hint", record.hint.as_deref().map_or(Value::Null, s)),
         ("plan_preview", Value::Bool(record.plan_preview)),
-        ("details", record.details.clone()),
     ];
-    if record.details_truncated {
-        row.push(("details_truncated", Value::Bool(true)));
+    let shown =
+        record.plan_preview || crate::executor::ERROR_DETAIL_CODES.contains(&record.code.as_str());
+    if shown {
+        row.push(("details", record.details.clone()));
+        if record.details_truncated {
+            row.push(("details_truncated", Value::Bool(true)));
+        }
+    } else if record.details != Value::Null || record.details_truncated {
+        row.push(("details_withheld", Value::Bool(true)));
     }
     dict(row)
 }
@@ -975,6 +1004,50 @@ mod tests {
         );
         let other = crate::catalog::get_tool("ui.review.cases").unwrap();
         assert_eq!(plan_failure(other, &left), None);
+    }
+
+    #[test]
+    fn readback_shows_details_only_where_the_result_did() {
+        let root = "/tmp/failures-readback-test";
+        let turn = state("w", "p", Some("turn-r1"), None);
+        let record_with = |code: &str| {
+            let error = ToolError::App(
+                kassiber_envelope::AppError::new(code, "m")
+                    .with_details(dict([("component_id", s("cmp-9"))])),
+            );
+            let trace = record(
+                crate::catalog::get_tool("ui.review.plan"),
+                &PyStr::from("c"),
+                &Value::Dict(vec![]),
+                root,
+                &turn,
+                Surface::Chat,
+                Outcome::Error(&error),
+            )
+            .unwrap();
+            visible(root, "w", "p", &Viewer::from_state(&turn))
+                .into_iter()
+                .find(|f| f.trace_id == trace)
+                .unwrap()
+        };
+        let hidden = for_ai(&record_with("custody_quantity_unresolved"));
+        assert_eq!(get(&hidden, "details"), None);
+        assert_eq!(get(&hidden, "details_withheld"), Some(&Value::Bool(true)));
+        let shown = for_ai(&record_with("custody_component_incomplete"));
+        assert!(compact(&shown).contains("cmp-9"), "{shown:?}");
+    }
+
+    #[test]
+    fn a_tool_filter_accepts_every_public_spelling() {
+        for name in [
+            "ui.journals.quarantine",
+            "ui_journals_quarantine",
+            "journals_quarantine",
+        ] {
+            assert_eq!(public_name(name), "journals_quarantine", "{name}");
+        }
+        // The core profile offers the read.
+        assert!(crate::select::core_profile_names().contains(&RECENT_FAILURES_TOOL));
     }
 
     #[test]

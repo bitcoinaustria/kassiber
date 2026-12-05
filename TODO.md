@@ -2013,6 +2013,10 @@ See [tax countries](docs/reference/tax-countries.md) and
   to later calls on the same connection. Records are per-process RAM today
   (docs/reference/logging.md#ai-tool-failures). This needs an owner decision
   on a broker-to-desktop channel; logs must stay RAM-only.
+- [ ] Mention `ui_diagnostics_recent_failures` (and the later read tools) in the
+  bundled skill references (`journal-processing.md`, `troubleshooting.md`)
+  once a reviewed session re-record can follow. Recorded sessions read those
+  references verbatim, so new text needs owner sign-off.
 
 ## Quarantine follow-ups
 

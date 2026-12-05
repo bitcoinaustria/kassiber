@@ -2284,10 +2284,20 @@ record has:
 - the tool;
 - its argument key paths (never values);
 - the error code and hint;
-- redacted details, such as a custody compiler rule and msat amounts;
-- `plan_preview`.
+- `plan_preview`;
+- the record's id-level details (such as a custody compiler rule and msat
+  amounts), shown only where the failed result itself showed details to the
+  model:
+  - for the allowlisted id-level codes (see `ERROR_DETAIL_CODES` above);
+  - for plan previews.
 
-It takes an optional `limit` (1–50, default 10), `tool` and `trace_id`.
+  Otherwise the record says `details_withheld`. The log ring keeps the
+  id-level details for support.
+
+It takes an optional `limit` (1–50, default 10), `tool` and `trace_id`. The
+`tool` filter accepts the dotted name, the wire name and MCP's name
+(`journals_quarantine`). Over MCP, a failed call's error carries the same
+`details.trace_id`.
 
 The executor answers the call itself, from RAM; the call never reaches a book
 service. The scope comes from the turn and never from the arguments:
@@ -2295,15 +2305,22 @@ service. The scope comes from the turn and never from the arguments:
 - The open book must still be the turn's frozen book.
 - Only that book's records are shown.
 - For a chat, only records of the same saved session are shown, or of the
-  current turn while a new chat has no id yet.
+  current turn while a new chat has no id yet. A turn is identified by an
+  internal identity the process issues per turn, never by the caller's
+  request id.
 - Over MCP, only the server's own records are shown.
 
-Another book's or chat's failures never reach it.
+Another book's or chat's failures never reach it. Records are per process.
+An MCP connection that the operator broker serves through child processes
+(paired desktop calls, `mcp serve --desktop`) keeps no records from one call
+to the next (see TODO.md).
 
-The tool is in the always-offered `core` pack. Its description tells the
-model to read it before retrying a failed call or plan. MCP lists it at
-every grant, classified like `ui.logs.snapshot`. It has no CLI leaf because a
-CLI process holds no earlier failures.
+The tool is in the always-offered `core` pack. The `core` tool profile also
+allows it, through the Rust-only `RUST_CORE_TOOL_NAMES`; Python's frozen
+`CORE_TOOL_NAMES` is unchanged. Its description tells the model to read it
+before retrying a failed call or plan. MCP lists it at every grant,
+classified like `ui.logs.snapshot`. It has no CLI leaf because a CLI process
+holds no earlier failures.
 
 The bundled skill references do not mention the tool yet. Recorded sessions
 read those references verbatim, so new text there waits for a reviewed

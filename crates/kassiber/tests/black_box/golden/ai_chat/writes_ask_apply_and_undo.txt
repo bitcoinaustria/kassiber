@@ -62,7 +62,7 @@
 < {"kind":"ai.chat.status","schema_version":1,"data":{"phase":"waiting_for_model","label":"Thinking"},"request_id":"r5"}
 < {"kind":"ai.chat.tool_call","schema_version":1,"data":{"call_id":"call_process","name":"ui.journals.process","arguments":{},"kind_class":"mutating","needs_consent":false,"approval":"full_access"},"request_id":"r5"}
 < {"kind":"ai.chat.tool_call","schema_version":1,"data":{"call_id":"call_process","name":"ui.journals.process","arguments":{},"kind_class":"mutating","needs_consent":false,"approval":"full_access"},"request_id":"r5"}
-< {"kind":"ai.chat.tool_result","schema_version":1,"data":{"call_id":"call_process","ok":false,"reason":"book_network_review_required","message":"This book contains incompatible network histories","hint":"Review the active book's network in Settings. Existing history cannot be relabeled.","trace_id":"tr-2053bd6cde78a3e6"},"request_id":"r5"}
+< {"kind":"ai.chat.tool_result","schema_version":1,"data":{"call_id":"call_process","ok":false,"reason":"book_network_review_required","message":"This book contains incompatible network histories","hint":"Review the active book's network in Settings. Existing history cannot be relabeled.","trace_id":"tr-18dd1365f163ae7f"},"request_id":"r5"}
 < {"kind":"ai.chat.tool_call","schema_version":1,"data":{"call_id":"call_configure","name":"ui.maintenance.configure","arguments":{"bitcoin_rail_carrying_value":true},"kind_class":"mutating","needs_consent":false,"approval":"full_access"},"request_id":"r5"}
 < {"kind":"ai.chat.tool_call","schema_version":1,"data":{"call_id":"call_configure","name":"ui.maintenance.configure","arguments":{"bitcoin_rail_carrying_value":true},"kind_class":"mutating","needs_consent":false,"approval":"full_access"},"request_id":"r5"}
 < {"kind":"ai.chat.tool_result","schema_version":1,"data":{"call_id":"call_configure","ok":true,"envelope":{"kind":"ui.maintenance.configure","schema_version":1,"data":{"workspace":"Main","profile":{"id":"p","label":"Book"},"settings":{"bac… [1467 bytes fnv128 017fb7dc93e40e7af41cc7c19a1c9011]
@@ -84,7 +84,7 @@ POST /v1/responses None
 {"include": ["reasoning.encrypted_content"], "tools": [{"type": "function", "name": "status", "description": "Read Kassiber runtime status, active data root, backend, and local auth mode.", "parameters": {"type": "object", "additionalProper… [172437 bytes fnv128 b17ba721b8ebe8c12c4944d1696dcd37]
 POST /v1/responses None
 {"include": ["reasoning.encrypted_content"], "tools": [{"type": "function", "name": "status", "description": "Read Kassiber runtime status, active data root, backend, and local auth mode.", "parameters": {"type": "object", "additionalProper… [170593 bytes fnv128 bc6cd8c69344d7babfc5c99f63bea1da]
-… [1203824 bytes, 14 lines fnv128 a6d335488500d4705b4a874557266010]
+… [1203824 bytes, 14 lines fnv128 d6df0d814b5466ac5294f44bf8b19f65]
 === book changes after the session
 - chain_index_clock: id=i:1 | revision=i:35
 - chain_index_dirty: source_table=t:"profiles" | source_key=i:-1 | revision=i:35
