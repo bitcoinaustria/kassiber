@@ -14,6 +14,7 @@
 //! `Invoice` column (a full BOLT11) and the fiat column are dropped; a
 //! Lightning row keeps only the payment hash.
 use super::*;
+use kassiber_custody::evidence::COINOSV3_IMPORT_MARK;
 
 /// The row field carrying what the import needs beyond the normalized
 /// record. It never reaches the stored `raw_json`.
@@ -473,6 +474,20 @@ pub(super) fn tags(reason: &str) -> [(String, String); 2] {
             "coinos v3 coin spent elsewhere".into(),
         ),
     ]
+}
+
+/// Marks a stored row as this importer's own (custody's
+/// [`COINOSV3_IMPORT_MARK`]): `normalize` strips the key from every input,
+/// so only this import writes it.
+pub(super) fn stamp(record: &mut Record) -> Result<(), AppError> {
+    let raw = with_learned(
+        &string(&record.fields, "raw_json"),
+        &json!({ COINOSV3_IMPORT_MARK: "coinosv3_csv" }),
+        &[COINOSV3_IMPORT_MARK],
+        &[],
+    )?;
+    record.fields.insert("raw_json".into(), Sql::Text(raw));
+    Ok(())
 }
 
 /// The import result's coinos v3 keys: the rows left out (also counted in

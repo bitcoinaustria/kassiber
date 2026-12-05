@@ -102,10 +102,12 @@ pub(super) fn raw(value: &Py) -> Result<(String, Json), AppError> {
     let serialized = if let Py::Dict(items) = &mut parsed {
         // Reserved markers only Kassiber's own sync code sets: never from
         // the input (`stamp_provenance`; Kraken's reversal, re-applied by
-        // its API sync alone).
+        // its API sync alone; the coinos v3 import's own rows, stamped by
+        // `coinosv3::stamp`).
         items.retain(|(key, _)| {
             !matches!(key, Key::Str(s) if s.as_str() == Some("_kassiber_provenance")
-                || s.as_str() == Some(REVERSED_BY))
+                || s.as_str() == Some(REVERSED_BY)
+                || s.as_str() == Some(kassiber_custody::evidence::COINOSV3_IMPORT_MARK))
         });
         dump(&parsed)?
     } else {

@@ -6303,5 +6303,25 @@
       "a_board_meets_the_savings_send_by_txid_and_is_held_for_review"
     ],
     "rule": "A coinos v3 board, offboard or exit holds the observed leg too, so neither books alone."
+  },
+  {
+    "id": "coinosv3-board-needs-import-mark",
+    "file": "crates/custody/src/interpretation/pairs.rs",
+    "find": "        && *raw.field(crate::evidence::COINOSV3_IMPORT_MARK) == \"coinosv3_csv\"\n",
+    "replace": "",
+    "expect_failing": [
+      "a_generic_row_in_a_coinosv3_wallet_never_holds_the_savings_send"
+    ],
+    "rule": "Only a row the coinos v3 import stored holds the observed leg; the wallet kind alone is no evidence."
+  },
+  {
+    "id": "coinosv3-board-needs-onchain-type",
+    "file": "crates/custody/src/interpretation/pairs.rs",
+    "find": "            Some(\"board\" | \"offboard\" | \"exit\")\n",
+    "replace": "            Some(_)\n",
+    "expect_failing": [
+      "a_marked_row_of_another_type_never_holds_the_savings_send"
+    ],
+    "rule": "Only a coinos v3 board, offboard or exit holds the observed leg."
   }
 ]

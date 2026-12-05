@@ -244,7 +244,7 @@ fn coinosv3_refuses_rows_the_app_cannot_have_written() {
         (receive.replace("2026-01-07 12:00:00", "2026-01-07T12:00:00Z"), "not YYYY-MM-DD HH:MM:SS"),
         (receive.replace(VTXO, TXID), "names no Ark coin"),
         (format!("2026-01-06 10:00:00,Spending,board,onchain,99500,0,99500,,complete,{VTXO},,,"), "names no transaction id"),
-        (format!("2026-01-06 10:00:00,Spending,offboard,onchain,-100,1,-101,,complete,,,,"), "names no transaction id"),
+        ("2026-01-06 10:00:00,Spending,offboard,onchain,-100,1,-101,,complete,,,,".to_string(), "names no transaction id"),
         (format!("2026-01-09 11:00:00,Spending,ln-send,lightning,-1000,4,-1004,,complete,{LN_IN_HASH},,{},", invoice_of(LN_OUT_HASH)), "names a payment hash its invoice does not"),
         (format!("{receive},extra"), "more cells than the header"),
     ];
@@ -364,4 +364,28 @@ fn coinosv3_savings_zpub_wrapped_in_wpkh_derives_the_pasted_zpubs_addresses() {
             pasted.derive(Some(branch), 0, 3).ok().unwrap()
         );
     }
+}
+
+/// Every stored row carries the importer's reserved mark (custody's proof
+/// that a board came from this import); a generic file cannot supply it.
+#[test]
+fn coinosv3_rows_carry_the_import_mark_a_generic_file_cannot() {
+    let conn = book();
+    run(&conn, SAMPLE).unwrap();
+    assert_eq!(
+        raw(&conn, &format!("coinosv3:board:{TXID}"))["_kassiber_coinosv3"],
+        "coinosv3_csv"
+    );
+    assert_eq!(
+        scalar(&conn, "SELECT count(*) FROM transactions WHERE raw_json NOT LIKE '%\"_kassiber_coinosv3\": \"coinosv3_csv\"%'"),
+        0
+    );
+    let conn = book();
+    let generic = format!(
+        "id,occurred_at,direction,asset,amount,fee,kind,raw_json\r\ngeneric-board,2026-01-06T10:20:00Z,inbound,BTC,0.000995,0,deposit,\"{{\"\"_kassiber_coinosv3\"\": \"\"coinosv3_csv\"\", \"\"type\"\": \"\"board\"\", \"\"txid\"\": \"\"{TXID}\"\"}}\"\r\n"
+    );
+    import_with(&conn, &generic, Format::Csv, "Source", None).unwrap();
+    let stored = raw(&conn, "generic-board");
+    assert_eq!(stored["type"], "board");
+    assert!(stored.get("_kassiber_coinosv3").is_none(), "{stored}");
 }

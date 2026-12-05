@@ -186,21 +186,18 @@ fn a_coinosv3_hash_from_a_generic_file_never_links() {
     assert!(decisions(&conn).is_empty());
 }
 
-/// A board names the Savings descriptor wallet's observed send: custody
-/// meets them as one event and holds the file row for review; neither side
-/// books a disposal or an acquisition of the board.
-#[test]
-fn a_board_meets_the_savings_send_by_txid_and_is_held_for_review() {
-    let conn = book();
+/// The Savings descriptor wallet: a funding receipt and the observed send
+/// whose txid a board names.
+fn savings(conn: &Connection) {
     insert_wallet(
-        &conn,
+        conn,
         "w-s",
         "coinos Savings",
         "descriptor",
         json!({"chain": "bitcoin", "network": "main"}),
     );
     insert_tx(
-        &conn,
+        conn,
         "fund",
         "w-s",
         &"aa".repeat(32),
@@ -213,7 +210,7 @@ fn a_board_meets_the_savings_send_by_txid_and_is_held_for_review() {
         "{}",
     );
     insert_tx(
-        &conn,
+        conn,
         "save-send",
         "w-s",
         TXID,
@@ -226,7 +223,7 @@ fn a_board_meets_the_savings_send_by_txid_and_is_held_for_review() {
         "{}",
     );
     stamp_observed(
-        &conn,
+        conn,
         "save-send",
         "w-s",
         TXID,
@@ -235,38 +232,140 @@ fn a_board_meets_the_savings_send_by_txid_and_is_held_for_review() {
         300 * SAT,
         "{}",
     );
+}
+
+fn file_import(
+    conn: &Connection,
+    path: &std::path::Path,
+    format: kassiber_wallets::file_import::Format,
+) {
+    kassiber_wallets::file_import::execute(
+        conn,
+        kassiber_wallets::file_import::Request {
+            profile_id: "p".into(),
+            wallet: "coinos Spending".into(),
+            file: path.to_string_lossy().into_owned(),
+            format,
+            mode: None,
+            companion: None,
+            timezone: None,
+            changed_rows: None,
+            amount_includes_fee: None,
+        },
+        None,
+    )
+    .unwrap();
+}
+
+fn id_of(conn: &Connection, external: &str) -> String {
+    conn.query_row(
+        "SELECT id FROM transactions WHERE external_id = ?",
+        [external],
+        |r| r.get(0),
+    )
+    .unwrap()
+}
+
+/// A board from the coinos v3 import names the Savings descriptor wallet's
+/// observed send: custody meets them as one event and holds both legs for
+/// review; neither side books a disposal or an acquisition of the board.
+#[test]
+fn a_board_meets_the_savings_send_by_txid_and_is_held_for_review() {
+    let scratch = Scratch::new("coinosv3-board");
+    let conn = book();
+    savings(&conn);
+    let path = scratch.path().join("coinos-history-2026-01-15.csv");
+    std::fs::write(
+        &path,
+        format!("Date (UTC),Account,Type,Rail,Amount (sats),Fee (sats),Net (sats),Net (EUR at the time),Status,Transaction / payment hash,To,Invoice,Note\r\n2026-01-06 10:20:00,Spending,board,onchain,99500,0,99500,89.55,complete,{TXID},,,\r\n"),
+    )
+    .unwrap();
+    file_import(
+        &conn,
+        &path,
+        kassiber_wallets::file_import::Format::CoinosV3,
+    );
+    let board = id_of(&conn, &format!("coinosv3:board:{TXID}"));
+    run_journals(&conn);
+    let mut expected = vec![
+        (
+            board.clone(),
+            "recorded_transfer_authority_conflict".to_owned(),
+            0,
+        ),
+        (
+            "save-send".to_owned(),
+            "transfer_pair_dependency_blocked".to_owned(),
+            0,
+        ),
+    ];
+    expected.sort();
+    assert_eq!(held(&conn), expected);
+    assert!(decisions(&conn).is_empty());
+    assert!(entries(&conn, &board).is_empty());
+    assert!(entries(&conn, "save-send").is_empty());
+}
+
+/// The wallet kind alone is no evidence: a generic file's row in the
+/// `coinosv3` wallet naming the Savings txid, even one claiming the
+/// importer's mark (stripped on import), is held alone and never holds the
+/// observed send.
+#[test]
+fn a_generic_row_in_a_coinosv3_wallet_never_holds_the_savings_send() {
+    let scratch = Scratch::new("coinosv3-generic-board");
+    let conn = book();
+    savings(&conn);
+    let path = scratch.path().join("generic.json");
+    std::fs::write(
+        &path,
+        json!([{
+            "id": format!("coinosv3:board:{TXID}"), "occurred_at": "2026-01-06T10:20:00Z",
+            "confirmed_at": "2026-01-06T10:20:00Z", "direction": "inbound", "asset": "BTC",
+            "amount": "0.000995", "fee": "0", "kind": "deposit",
+            "raw_json": {
+                "_kassiber_coinosv3": "coinosv3_csv", "source": "coinosv3_csv",
+                "type": "board", "rail": "onchain", "txid": TXID,
+            },
+        }])
+        .to_string(),
+    )
+    .unwrap();
+    file_import(&conn, &path, kassiber_wallets::file_import::Format::Json);
+    let board = id_of(&conn, &format!("coinosv3:board:{TXID}"));
+    run_journals(&conn);
+    assert_eq!(
+        held(&conn),
+        vec![(board, "recorded_transfer_authority_conflict".into(), 0)]
+    );
+}
+
+/// The importer's mark on a row that is no board, offboard or exit (here a
+/// renewal stored with a txid) never holds the observed send either.
+#[test]
+fn a_marked_row_of_another_type_never_holds_the_savings_send() {
+    let conn = book();
+    savings(&conn);
     insert_tx(
         &conn,
-        "board",
+        "renewal",
         "w-co",
-        &format!("coinosv3:board:{TXID}"),
+        &format!("coinosv3:refresh:{TXID}"),
         false,
         "2026-01-06T10:20:00Z",
         "inbound",
         99_500 * SAT,
         0,
         "deposit",
-        &json!({"source": "coinosv3_csv", "type": "board", "rail": "onchain", "txid": TXID})
+        &json!({"_kassiber_coinosv3": "coinosv3_csv", "source": "coinosv3_csv", "type": "refresh", "rail": "ark", "txid": TXID})
             .to_string(),
     );
-    imported(&conn, "board", "coinosv3_csv");
     run_journals(&conn);
     assert_eq!(
         held(&conn),
-        vec![
-            (
-                "board".into(),
-                "recorded_transfer_authority_conflict".into(),
-                0
-            ),
-            (
-                "save-send".into(),
-                "transfer_pair_dependency_blocked".into(),
-                0
-            ),
-        ]
+        vec![(
+            "renewal".into(),
+            "recorded_transfer_authority_conflict".into(),
+            0
+        )]
     );
-    assert!(decisions(&conn).is_empty());
-    assert!(entries(&conn, "board").is_empty());
-    assert!(entries(&conn, "save-send").is_empty());
 }
