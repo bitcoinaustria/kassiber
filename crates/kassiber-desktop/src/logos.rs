@@ -75,6 +75,7 @@ const BOUNDS: &[(u64, [f32; 4])] = &[
     (0xb1ba5851802f8529, [0.000, 0.000, 0.998, 1.000]), // coinbase.svg
     (0x24f6bc5c408d6df1, [0.000, 0.000, 1.000, 1.000]), // coinos.svg
     (0x34fcd9d09906cdf0, [0.000, 0.000, 1.000, 1.000]), // coinfinity-mark.svg
+    (0x555bfd33eef88bce, [0.000, 0.000, 1.000, 1.000]), // coinosv3.svg
     (0x4c8951eabeab8bbf, [0.084, 0.199, 0.955, 0.670]), // cointracking.svg
     (0x13520bb838c057fe, [0.207, 0.041, 0.820, 0.959]), // coldcard.svg
     (0x1fceb6589e4e3b0d, [0.355, 0.178, 0.645, 0.822]), // core-lightning.svg
