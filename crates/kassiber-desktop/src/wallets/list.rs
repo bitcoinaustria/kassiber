@@ -1298,8 +1298,9 @@ fn sort_head(
 
 /// Column widths of `table-fixed` with the web's percentage classes.
 /// Below `lg` the Composition column (`hidden lg:table-cell`) is gone, so the others share its
-/// width as well.
-fn columns(tk: &Tk, table_w: f32, tax_col: bool, lg: bool) -> Vec<f32> {
+/// width as well. `balance_w` is the widest balance cell's content ([`balance_width`]): the
+/// Balance column is never narrower, since amounts are never cut.
+fn columns(tk: &Tk, table_w: f32, tax_col: bool, lg: bool, balance_w: f32) -> Vec<f32> {
     let mut pct: Vec<f32> = if tax_col {
         vec![33.0, 8.0, 7.0, 17.0, 17.0, 6.0, 12.0]
     } else {
@@ -1334,10 +1335,14 @@ fn columns(tk: &Tk, table_w: f32, tax_col: bool, lg: bool) -> Vec<f32> {
         } else {
             0.0
         };
-        let need = rune::text::measure(label, &[], tk.tsm(500.0), None).0
+        let mut need = rune::text::measure(label, &[], tk.tsm(500.0), None).0
             + glyph
             + 2.0 * tk.r(crate::ui::table::PX)
             + 1.0;
+        if k == w.len() - 1 {
+            // The Balance cell's padding (`px-2`) around its widest amount.
+            need = need.max(balance_w + 2.0 * tk.r(0.5) + 1.0);
+        }
         if w[k] < need {
             deficit += need - w[k];
             w[k] = need;
@@ -1345,6 +1350,48 @@ fn columns(tk: &Tk, table_w: f32, tax_col: bool, lg: bool) -> Vec<f32> {
     }
     w[0] = (w[0] - deficit).max(260.0);
     w
+}
+
+/// The two lines of a wallet row's Balance cell, top first: the chosen currency above the
+/// other one, or a backend's status above its wallet count or kind.
+fn balance_lines(app: &App, c: &Conn) -> (String, String) {
+    if c.is_backend() {
+        let top = t(if c.is_default_backend {
+            "connections:table.backendDefault"
+        } else {
+            "connections:table.backendConfigured"
+        });
+        let bottom = if !c.wallet_refs.is_empty() {
+            tc("connections:table.wallets", c.wallet_refs.len(), &[])
+        } else {
+            c.backend_kind.clone().unwrap_or_default()
+        };
+        return (top, bottom);
+    }
+    let fiat = if rate_missing(app) {
+        "—".to_owned()
+    } else {
+        fiat_value(app, c.balance)
+    };
+    let btc = format!("₿ {}", format_btc8(c.balance));
+    if app.prefs.currency == Currency::Fiat {
+        (fiat, btc)
+    } else {
+        (btc, fiat)
+    }
+}
+
+/// The widest Balance cell's content in its own fonts: the column is sized to it, so a large
+/// balance never runs into the column before it (the table scrolls instead).
+fn balance_width(app: &App, tk: &Tk, rows: &[Conn]) -> f32 {
+    let measure = |s: &str, style| rune::text::measure(s, &[], style, None).0;
+    rows.iter()
+        .map(|c| {
+            let (top, bottom) = balance_lines(app, c);
+            measure(&top, tk.tsm(500.0).features("'tnum' 1"))
+                .max(measure(&bottom, tk.txs(400.0).features("'tnum' 1")))
+        })
+        .fold(0.0, f32::max)
 }
 
 /// The table's width: `avail`, or the sum of its columns when that is more. Longer (German)
@@ -1390,7 +1437,7 @@ fn table(
         .map(|[w, _]| w)
         .unwrap_or(1100.0);
     let table_w = (card_w - 2.0 * pad_x).max(1080.0);
-    let w = columns(tk, table_w, tax_col, lg);
+    let w = columns(tk, table_w, tax_col, lg, balance_width(app, tk, &rows));
     let table_w = fitted_width(table_w, &w);
     let mut head = row()
         .w(table_w)
@@ -1545,18 +1592,11 @@ fn wallet_row(
     let hidden = app.prefs.hide_sensitive();
     let hide_shares = app.prefs.hide_shares();
     let backend = c.is_backend();
-    let fiat_mode = app.prefs.currency == Currency::Fiat;
     let pct = if total > 0.0 {
         c.balance / total * 100.0
     } else {
         0.0
     };
-    let fiat_label = if rate_missing(app) {
-        "—".to_owned()
-    } else {
-        fiat_value(app, c.balance)
-    };
-    let btc_label = format!("₿ {}", format_btc8(c.balance));
     let mut meta: Vec<String> = Vec::new();
     // A backend's endpoint gets its own line, cut in the middle (host and port stay); the
     // rest of the metadata carries counts, which wrap rather than cut.
@@ -1745,33 +1785,21 @@ fn wallet_row(
                 }),
         );
     }
+    let (top, bottom) = balance_lines(app, c);
     let bal = if backend {
         col()
             .items_end()
             .child(
-                text(t(if c.is_default_backend {
-                    "connections:table.backendDefault"
-                } else {
-                    "connections:table.backendConfigured"
-                }))
-                .font(tk.tsm(500.0).features("'tnum' 1"))
-                .color(tk.fg),
+                text(top)
+                    .font(tk.tsm(500.0).features("'tnum' 1"))
+                    .color(tk.fg),
             )
             .child(
-                text(if !c.wallet_refs.is_empty() {
-                    tc("connections:table.wallets", c.wallet_refs.len(), &[])
-                } else {
-                    c.backend_kind.clone().unwrap_or_default()
-                })
-                .font(tk.txs(400.0).features("'tnum' 1"))
-                .color(tk.muted_fg),
+                text(bottom)
+                    .font(tk.txs(400.0).features("'tnum' 1"))
+                    .color(tk.muted_fg),
             )
     } else {
-        let (top, bottom) = if fiat_mode {
-            (fiat_label.clone(), btc_label.clone())
-        } else {
-            (btc_label.clone(), fiat_label.clone())
-        };
         let key = c.id.clone();
         col()
             .items_end()
@@ -1986,6 +2014,17 @@ pub const SCENES: &[crate::app::Scene] = &[
         super::scene_long_values(a);
         scene_long_backend(a);
     }),
+    // A 10,000 BTC balance in either currency: its column widens and the table scrolls.
+    ("wallets-list-long-balance", |a| {
+        super::scene_route(a, "/connections");
+        super::scene_large_balance(a, None);
+    }),
+    ("wallets-list-long-balance-fiat-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        a.prefs.currency = crate::app::Currency::Fiat;
+        super::scene_route(a, "/connections");
+        super::scene_large_balance(a, None);
+    }),
     ("wallets-list-sorted", |a| {
         super::scene_route(a, "/connections");
         a.wallets.list.sort = Some((SortKey::Balance, false));
@@ -2051,7 +2090,7 @@ mod tests {
         let tk = Tk::new(false, 1.0);
         for avail in [1080.0_f32, 1100.0, 1337.5, 1942.0, 2400.0] {
             for (tax, lg) in [(false, true), (true, true), (false, false)] {
-                let w = columns(&tk, avail, tax, lg);
+                let w = columns(&tk, avail, tax, lg, 0.0);
                 let table_w = fitted_width(avail, &w);
                 let (_, overflow) = crate::ui::table::fit(avail, table_w);
                 assert!(!overflow, "{avail} pt (tax {tax}, lg {lg}) -> {table_w} pt");
@@ -2059,6 +2098,57 @@ mod tests {
         }
         // Columns that need more than the card still widen the table.
         assert_eq!(fitted_width(1000.0, &[600.0, 500.0]), 1100.0);
+    }
+
+    /// A balance wider than its column's share widens the Balance column, whichever currency
+    /// is on top, so it never runs into Composition: the table scrolls instead (R3-SPEC-01).
+    #[test]
+    fn a_large_balance_widens_its_column() {
+        let tk = Tk::new(false, 1.0);
+        let mut app = crate::app::tests::quiet_app();
+        app.overview = crate::app::Load::Ready(
+            crate::model::Snapshot::parse(&serde_json::json!({
+                "priceEur": 80_000.0,
+                "marketRate": {"fiatCurrency": "EUR", "rate": 80_000.0},
+                "fiat": {"fiatCurrency": "EUR"},
+            }))
+            .unwrap(),
+        );
+        let rich = Conn {
+            id: "rich".into(),
+            balance: 10_000.123_456_78,
+            ..Default::default()
+        };
+        let rows = [rich.clone(), conn("small", "address", "bitcoin")];
+        let measure = |s: &str, style| rune::text::measure(s, &[], style, None).0;
+        for currency in [Currency::Btc, Currency::Fiat] {
+            app.prefs.currency = currency;
+            let (top, bottom) = balance_lines(&app, &rich);
+            let btc = if currency == Currency::Btc {
+                &top
+            } else {
+                &bottom
+            };
+            assert_eq!(btc, "₿ 10000.12345678");
+            let need = measure(&top, tk.tsm(500.0).features("'tnum' 1"))
+                .max(measure(&bottom, tk.txs(400.0).features("'tnum' 1")));
+            let balance_w = balance_width(&app, &tk, &rows);
+            assert_eq!(
+                balance_w, need,
+                "{currency:?}: the widest row sizes the column"
+            );
+            for (tax, lg) in [(false, true), (true, true), (false, false)] {
+                let w = columns(&tk, 1080.0, tax, lg, balance_w);
+                let content = w[w.len() - 1] - 2.0 * tk.r(0.5);
+                assert!(
+                    content >= need,
+                    "{currency:?} (tax {tax}, lg {lg}): {content} pt for a {need} pt balance"
+                );
+                // Every column keeps its width: the table is as wide as their sum.
+                let table_w = fitted_width(1080.0, &w);
+                assert!(table_w >= w.iter().sum::<f32>());
+            }
+        }
     }
 
     #[test]

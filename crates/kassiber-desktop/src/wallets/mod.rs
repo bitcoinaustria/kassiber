@@ -250,6 +250,10 @@ pub fn scene_long_values(app: &mut App) {
     if let detail::Read::Ready(rows) = &mut app.wallets.detail.wallets {
         rows.iter_mut().for_each(lengthen);
     }
+    // Coins renders its location labels from its own copy of the UTXO inventory.
+    if let detail::Read::Ready(inv) = &mut app.wallets.detail.utxos {
+        lengthen(inv);
+    }
     app.wallets.detail.imports.iter_mut().for_each(lengthen);
     // The Edit dialog's backend and BTCPay choices: their `name` is the id the wallet points
     // at, so the shown name (`display_name`) grows instead.
@@ -271,6 +275,27 @@ pub fn scene_long_values(app: &mut App) {
     }
 }
 
+/// Gives the snapshot's wallet labelled `label` (else its first wallet) a 10,000 BTC balance
+/// (scene helper, nothing is written): an amount wider than the room most layouts give it.
+pub fn scene_large_balance(app: &mut App, label: Option<&str>) {
+    use serde_json::Value;
+    common::settle(app);
+    let Some(rows) = app
+        .reads
+        .get_mut("ui.overview.snapshot")
+        .and_then(|r| r.data.get_mut("connections"))
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    if let Some(w) = rows.iter_mut().find(|w| match label {
+        Some(l) => w.get("label").and_then(Value::as_str) == Some(l),
+        None => w.get("role").and_then(Value::as_str) != Some("backend"),
+    }) {
+        w["balance"] = serde_json::json!(10_000.123_456_78);
+    }
+}
+
 fn lengthen(v: &mut serde_json::Value) {
     use serde_json::Value;
     match v {
@@ -286,7 +311,7 @@ fn lengthen(v: &mut serde_json::Value) {
                     ("syncSource" | "endpoint", Value::String(_)) if !backend_row => {}
                     (
                         "label" | "name" | "walletLabel" | "wallet_label" | "alias" | "peerAlias"
-                        | "inPeerAlias" | "outPeerAlias",
+                        | "inPeerAlias" | "outPeerAlias" | "branch_label" | "address_label",
                         Value::String(s),
                     ) if !s.is_empty() => {
                         *s = format!("{s} — multisig vault kept at the notary's office in Vienna");
