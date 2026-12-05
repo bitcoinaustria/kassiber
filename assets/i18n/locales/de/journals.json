@@ -630,7 +630,8 @@
       "pairReceiptFirst": "Der Eingang ist früher datiert als die Zahlung, mit der er verknüpft ist.",
       "compileFee": "Die Komponente verbucht {{claimed}} als Gebühr dieser Ausgabe, die erfasste Gebühr der Ausgabe ist aber {{observed}}. Ein Gebührenteil muss der erfassten Gebühr entsprechen.",
       "compileClaim": "Die Komponente beansprucht {{claimed}} aus einer Transaktion, die {{principal}} bewegt hat.",
-      "compileStranded": "{{amount}} auf einem Weg über eine nicht erfasste Wallet erreichen nie eine erfasste Transaktion."
+      "compileStranded": "{{amount}} auf einem Weg über eine nicht erfasste Wallet erreichen nie eine erfasste Transaktion.",
+      "baseUnits": "{{amount}} Basiseinheiten"
     },
     "compileRule": {
       "component_id_required": "Die Komponente hat keine ID.",

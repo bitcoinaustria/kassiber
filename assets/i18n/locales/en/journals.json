@@ -630,7 +630,8 @@
       "pairReceiptFirst": "The receipt is dated before the payment it is linked to.",
       "compileFee": "The component books {{claimed}} as the fee of this send, but the send's recorded fee is {{observed}}. A fee leg must equal the recorded fee.",
       "compileClaim": "The component claims {{claimed}} from a transaction that moved {{principal}}.",
-      "compileStranded": "{{amount}} on a route through an untracked wallet never reach a recorded transaction."
+      "compileStranded": "{{amount}} on a route through an untracked wallet never reach a recorded transaction.",
+      "baseUnits": "{{amount}} base units"
     },
     "compileRule": {
       "component_id_required": "The component has no id.",

@@ -1792,7 +1792,7 @@ pub fn compile_findings(app: &App, tk: &Tk, plan: &Value, comp: &Value) -> Optio
     plan["compile_check_incomplete"].is_object().then(|| {
         super::issue_box(
             tk,
-            &t("review:swap.components.form.review.compileFailures"),
+            &t("review:swap.components.form.review.compileUncheckedTitle"),
             vec![t("review:swap.components.form.review.compileUnchecked")],
         )
     })

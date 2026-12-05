@@ -334,6 +334,7 @@
           "allocationEdge": "Leg {{source}} → Leg {{sink}}: {{sourceAmount}} → {{sinkAmount}}",
           "issues": "Open validation issues",
           "compileFailures": "Kassiber will not be able to book this component",
+          "compileUncheckedTitle": "Kassiber could not check this component",
           "compileUnchecked": "Kassiber could not check whether this component can be booked. After applying, process journals and check Review for it."
         }
       },
