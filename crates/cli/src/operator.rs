@@ -322,6 +322,7 @@ mod tests {
             ("remove", &["--id", "c"][..], Capability::Operator),
             ("import", &["--file", "c.csv"][..], Capability::Operator),
             ("export", &[][..], Capability::Operator),
+            ("trace", &["--wallet", "w"][..], Capability::Read),
         ] {
             let mut items = vec!["--machine", "wallets", "checkpoints", leaf];
             items.extend_from_slice(extra);

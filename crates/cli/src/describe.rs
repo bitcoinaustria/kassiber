@@ -42,6 +42,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "wallets.checkpoints.remove",
     "wallets.checkpoints.import",
     "wallets.checkpoints.export",
+    "wallets.checkpoints.trace",
     "wallets.sync",
     "journals.process",
     "journals.quarantine.groups",

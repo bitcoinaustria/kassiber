@@ -110,16 +110,53 @@ each wallet and each origin and asset the latest checkpoint (`latest: true`),
 the wallet's worst state (`differs` > `unknown` > `matches`), and counts over
 the latest checkpoints. With `history` every checkpoint is listed.
 
+## Balance trace
+
+`wallets checkpoints trace --wallet W [--asset BTC|LBTC] [--start D]
+[--end D] [--limit N]` and the assistant's `ui_wallets_balance_trace`
+explain a book balance. They walk the wallet's rows over an optional window,
+in time order. Each row shows:
+
+- its signed msat effect: inbound `+amount`; outbound `-(amount + fee)`, or
+  `-amount` when the amount includes the fee;
+- `counted_msat`: the sum of the row's wallet postings, which is what the
+  book counted;
+- its status:
+  - `booked`;
+  - `quarantined` and `not_booked` (journals not yet processed): no postings,
+    so `counted_msat` is 0;
+  - `excluded`: never counts and is not left out either;
+- its active transfer pair. A pair changes no wallet posting;
+- the book balance after the row.
+
+The payload also gives:
+
+- the opening and closing balances: the book's, and what they would be if
+  every non-excluded row counted. Their difference is `left_out_msat`;
+- totals per status;
+- postings without a row;
+- the wallet's checkpoints in the window, compared as in
+  [Comparison](#comparison). Each adds `left_out_through_as_of_msat` and
+  `difference_after_left_out_msat`. A difference that the left-out rows
+  explain ends at 0. For example, a quarantined channel close is not
+  in the book, but it is in the statement balance.
+
+A date in `--start` begins at its UTC midnight; a date in `--end` ends at
+the day's last microsecond. The book balance is the figure checkpoints are
+compared with. For a chain-synced wallet, the desktop may display the UTXO
+balance instead. Checkpoint import references and attachment ids are left
+out. The read is local; it contacts no source and writes nothing.
+
 ## Surfaces
 
 | Surface | Read | Write |
 | --- | --- | --- |
-| CLI | `wallets checkpoints list [--wallet W] [--history]` | `wallets checkpoints add --wallet W --btc N --date D [--asset BTC\|LBTC] [--note T] [--attachment ID]`, `remove --id ID`, `import --file F`, `export [--wallet W] [--file F]` |
+| CLI | `wallets checkpoints list [--wallet W] [--history]`, `trace --wallet W [--asset] [--start] [--end] [--limit]` (read) | `wallets checkpoints add --wallet W --btc N --date D [--asset BTC\|LBTC] [--note T] [--attachment ID]`, `remove --id ID`, `import --file F`, `export [--wallet W] [--file F]` |
 | Daemon | `ui.wallets.checkpoints.list {wallet?, history?}` (read) | `.add {wallet, btc, date, asset?, note?, attachment?, expected_input_version?}`, `.remove {id, expected_input_version?}`, `.import {csv, source?}`, `.export {wallet?}` (operator) |
-| Assistant and MCP | `ui_wallets_checkpoints_list` ([AI](ai.md#balance-checkpoints)), without import references or attachment ids | `ui_wallets_checkpoints_add`, `ui_wallets_checkpoints_remove`: consented, bound to `expected_input_version` from the read |
+| Assistant and MCP | `ui_wallets_checkpoints_list` ([AI](ai.md#balance-checkpoints)), without import references or attachment ids; `ui_wallets_balance_trace` ([balance trace](#balance-trace)) | `ui_wallets_checkpoints_add`, `ui_wallets_checkpoints_remove`: consented, bound to `expected_input_version` from the read |
 | Report readiness | `ui.report.blockers` adds a `balance_checkpoint_mismatch` warning listing the differing checkpoints; `ready` and the blockers are unchanged | |
 
-All five kinds and leaves are Rust only (`spec::RUST_ONLY_NEW_COMMANDS`,
+`trace` has a CLI leaf and an assistant tool but no desktop kind. All five kinds and the six leaves are Rust only (`spec::RUST_ONLY_NEW_COMMANDS`,
 `RUST_ONLY_KINDS`). The operator broker classifies each leaf by its own path
 (`checkpoints_command` extends the command path and the envelope kind). The
 daemon never receives a path: a client sends CSV text it read itself, and

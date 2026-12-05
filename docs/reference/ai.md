@@ -2337,8 +2337,32 @@ Its results pass the usual result redaction. It reads the stored journals
 without refreshing them; stale journals are reported in
 `journals.freshness` and as a first `ui_journals_process` step.
 
-The bundled skill references do not mention `ui_diagnostics_recent_failures`
-or `ui_journals_quarantine_explain` yet. Recorded sessions read those
+### Tracing a wallet balance
+
+`ui_wallets_balance_trace` (read, local, Rust only) answers for one wallet
+what `wallets checkpoints trace` answers (see
+[balance trace](balance-checkpoints.md#balance-trace)). It is a walk of the
+book balance, the figure checkpoints are compared with:
+
+- each row's msat effect next to what the book counted for it, with a status
+  of `booked`, `quarantined`, `excluded` or `not_booked`;
+- its transfer pair;
+- the balance after each row;
+- the opening and closing balances, and the effect of the rows left out;
+- the wallet's checkpoints in the window, each with its difference and the
+  left-out effect up to its time.
+
+It answers "why does this wallet still show this balance": a quarantined
+outflow posts nothing until it is resolved. Its explanation then comes from
+`ui_journals_quarantine_explain`.
+
+The tool is in the wallets, operations, reports and review packs. MCP lists
+it at every grant, classified like `ui.wallets.checkpoints.list`.
+Checkpoint import references and attachment ids are left out, and
+descriptors, xpubs and wallet configuration are never part of the payload.
+
+The bundled skill references do not mention `ui_diagnostics_recent_failures`,
+`ui_journals_quarantine_explain` or `ui_wallets_balance_trace` yet. Recorded sessions read those
 references verbatim, so new text there waits for a reviewed re-record. Until
 then the tools' descriptions and the plan-failure hint carry the guidance.
 

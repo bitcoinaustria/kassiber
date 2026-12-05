@@ -152,7 +152,8 @@ pub const REVIEW_TOOL_NAMES: [&str; 37] = [
 
 /// Rust-only tools in the review pack. Python's frozen `REVIEW_TOOL_NAMES`
 /// lacks them, so they are listed here instead of growing that list.
-pub const RUST_REVIEW_TOOL_NAMES: [&str; 1] = ["ui.journals.quarantine_explain"];
+pub const RUST_REVIEW_TOOL_NAMES: [&str; 2] =
+    ["ui.journals.quarantine_explain", "ui.wallets.balance_trace"];
 
 /// `_CORE_TOOL_NAMES`: the tools of the `core` capability pack.
 pub const CORE_CAPABILITY_TOOL_NAMES: [&str; 6] = [
@@ -465,7 +466,12 @@ pub fn tool_capabilities(tool: &ToolEntry) -> BTreeSet<&'static str> {
     }
     if name.starts_with("ui.reports.")
         || name.starts_with("ui.rates.")
-        || ["ui.report.blockers", "ui.audit.changes_since_last_answer"].contains(&name)
+        || [
+            "ui.report.blockers",
+            "ui.audit.changes_since_last_answer",
+            "ui.wallets.balance_trace",
+        ]
+        .contains(&name)
     {
         capabilities.insert("reports");
     }

@@ -668,7 +668,7 @@ fn native_read(
     if kind == "ui.audit.evidence.summary" {
         return daemon.book_mut()?.evidence_summary(raw);
     }
-    if kind == "ui.wallets.identify" {
+    if kind == "ui.wallets.identify" || kind == "ui.wallets.balance_trace" {
         return daemon.book_mut()?.service(kind, raw);
     }
     if kind == "reports.privacy-mirror" {
