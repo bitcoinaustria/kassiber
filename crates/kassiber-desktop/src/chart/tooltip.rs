@@ -6,7 +6,7 @@ use rune_kit::{Placement, popover};
 
 use super::data::{AFlow, Pt};
 use super::plot::Ctx;
-use super::tip_place::{GAP, PillBand, place, rows_that_fit};
+use super::tip_place::{PillBand, place, rows_that_fit};
 use super::{ChartPopup, View, flow_color};
 use crate::app::App;
 use crate::format::{self, Day};
@@ -136,9 +136,9 @@ pub struct TipEnv {
 pub struct TipPlan {
     size: [f32; 2],
     window: [f32; 2],
-    /// The crosshair's date pill under the plot (top, bottom in plot points) and how far
-    /// beside the pointer a card reaching it keeps; `None` without the crosshair.
-    pill: Option<(f32, f32, f32)>,
+    /// The crosshair's date pill under the plot (top, bottom, left, right in plot points);
+    /// `None` without the crosshair.
+    pill: Option<[f32; 4]>,
     plot_y: (f32, f32),
     delta: rune::Live<[f32; 2]>,
 }
@@ -147,15 +147,16 @@ impl TipPlan {
     /// The card's offset from the pointer at `local` (plot points), which is at `win` in the
     /// window.
     fn delta_at(&self, local: [f32; 2], win: [f32; 2]) -> [f32; 2] {
-        let oy = win[1] - local[1];
+        let (ox, oy) = (win[0] - local[0], win[1] - local[1]);
         let shown = local[1] >= self.plot_y.0 && local[1] <= self.plot_y.1;
         let pill = self
             .pill
             .filter(|_| shown)
-            .map(|(top, bottom, clear)| PillBand {
+            .map(|[top, bottom, left, right]| PillBand {
                 top: top + oy,
                 bottom: bottom + oy,
-                clear,
+                left: left + ox,
+                right: right + ox,
             });
         let at = place(win, self.size, self.window, pill);
         [at[0] - win[0], at[1] - win[1]]
@@ -258,18 +259,16 @@ pub fn tooltip(c: &Ctx, env: &TipEnv) -> Option<Tip> {
     Some(Tip { anchor, card, plan })
 }
 
-/// The crosshair's date pill under the plot, in plot points, and how far beside the pointer a
-/// card reaching down to it hangs: far enough to clear it, or Recharts' 32 pt.
-fn pill_band(c: &Ctx) -> Option<(f32, f32, f32)> {
+/// The crosshair's date pill under the plot, in plot points: where the plot draws it, on the
+/// hovered column and clamped inside the plot (`plot::date_pill_span`).
+fn pill_band(c: &Ctx) -> Option<[f32; 4]> {
     let ui = &c.app.chart;
     if !ui.crosshair {
         return None;
     }
     let f = c.frame;
-    let v = c.view as usize;
-    // The pill is centred on the hovered column, which the pointer can sit up to half a
-    // column from without the view re-running: clear its half-width from either side.
-    let i = ui.hover[v].unwrap_or(0);
+    let i = ui.hover[c.view as usize]?;
+    let p = c.geo.plot.get(i)?;
     let label = c
         .geo
         .display
@@ -280,14 +279,10 @@ fn pill_band(c: &Ctx) -> Option<(f32, f32, f32)> {
                 .unwrap_or_else(|| p.detail.clone())
         })
         .unwrap_or_default();
-    let pill_w = 30f32.max((label.chars().count() as f32 * 5.8).round() + 10.0);
-    let half_col = (f.right - f.left) / c.geo.plot.len().max(1) as f32 / 2.0;
-    // The pill is 15 pt tall, centred 20.2 pt under the plot.
-    Some((
-        f.bottom + 12.7,
-        f.bottom + 27.7,
-        GAP.max(pill_w / 2.0 + half_col + 6.0),
-    ))
+    let (left, right) = super::plot::date_pill_span(&f, &label, c.x(i, p));
+    let mid = f.bottom + super::plot::DATE_PILL_DY;
+    let half = super::plot::TAG_H / 2.0;
+    Some([mid - half, mid + half, left, right])
 }
 
 /// How many of a merged dot's events the card lists: 8, fewer when the window is too short
