@@ -1198,3 +1198,24 @@ fn a_stored_confirmation_time_settles_a_graph_without_one() {
         .all(|x| x["script_pubkey"] != change));
     assert_eq!(report["coverage"]["transactions_replaced"], 1);
 }
+
+#[test]
+fn a_key_an_unwatched_script_revealed_exposes_the_watched_ones() {
+    let conn = book();
+    let k = key(53);
+    let pkh = format!("76a914{}88ac", hex(hash160::Hash::hash(&k).as_byte_array()));
+    let wpkh = p2wpkh(&k);
+    // The wallet watches only the P2WPKH form; a legacy coin of the same key,
+    // which it does not watch, pays into it.
+    let sig = format!("47{}21{}", "30".repeat(71), hex(&k));
+    let raw = json!({"txid": id(2),
+        "vin": [{"txid": id(1), "vout": 0, "scriptsig": sig,
+                 "prevout": {"scriptpubkey": &pkh, "value": 3_000}}],
+        "vout": [{"scriptpubkey": &wpkh, "value": 2_900}],
+        "observer_owned_scripts": [&wpkh]});
+    insert(&conn, "hot", 2, &raw.to_string());
+    let report = run(&conn, None);
+    let a = find(&report, &wpkh);
+    assert_eq!(a["status"], "in_danger");
+    assert_eq!(a["public_key"], hex(&k));
+}

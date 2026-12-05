@@ -110,7 +110,8 @@ unconfirmed descendants): its outputs
 never existed (unless the inventory still reports one unspent), and its other
 inputs stay unspent but count as exposed, since its broadcast put their
 unlocking data out. A key one of its never-existing outputs carried (bare
-P2PK) or a spend of one revealed still exposes that key's other scripts. A zero-value output counts as received but never as
+P2PK) or a spend of one revealed still exposes that key's other scripts, as
+does a key any stored input revealed for a script the book does not watch. A zero-value output counts as received but never as
 funded. A key one script put on chain also exposes
 the other single-key scripts of that key (P2PKH, P2WPKH, P2SH-P2WPKH), as a
 multi-script xpub watch wraps one key in each, whichever encoding of the key
