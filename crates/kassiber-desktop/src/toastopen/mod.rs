@@ -520,15 +520,8 @@ pub fn toast_key(action: &ToastAction, toast_id: u64) -> String {
 }
 
 /// The actions on one line: shared `Link` buttons, or a primary button for an [`ActionLook`]
-/// that asks for one. `_rest` and `_hover` were the links' own inks; links now take the shared
-/// `Link` ink (the parameters stay until the callers in other areas drop them).
-pub fn links(
-    tk: &Tk,
-    actions: &[ToastAction],
-    key: impl Fn(&ToastAction) -> String,
-    _rest: rune::Color,
-    _hover: rune::Color,
-) -> El {
+/// that asks for one.
+pub fn links(tk: &Tk, actions: &[ToastAction], key: impl Fn(&ToastAction) -> String) -> El {
     let mut r = row().gap(tk.r(0.75)).center_y();
     for a in actions.iter().take(2) {
         let run = a.run.clone();

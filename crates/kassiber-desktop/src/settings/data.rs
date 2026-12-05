@@ -521,16 +521,10 @@ fn backup(app: &App, tk: &Tk) -> El {
         // a document).
         if !b.saved.is_empty() {
             content = col().w_full().child(content).child(
-                crate::toastopen::links(
-                    tk,
-                    &b.saved,
-                    |a| format!("set-backup-{}", a.id),
-                    tk.muted_fg,
-                    tk.fg,
-                )
-                .px(tk.r(1.0))
-                .pb(tk.r(0.75))
-                .mt(tk.r(-0.375)),
+                crate::toastopen::links(tk, &b.saved, |a| format!("set-backup-{}", a.id))
+                    .px(tk.r(1.0))
+                    .pb(tk.r(0.75))
+                    .mt(tk.r(-0.375)),
             );
         }
         g = g.row(super::controls::dismissable(

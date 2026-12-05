@@ -354,19 +354,6 @@ pub fn typo_page(tk: &Tk) -> El {
     page
 }
 
-/// An extra-small outline button (`h-7`).
-pub fn button_xs_outline(tk: &Tk, key: &str, label: &str) -> El {
-    button::button(
-        tk,
-        key,
-        button::Variant::Outline,
-        button::Size::Xs,
-        None,
-        label,
-        true,
-    )
-}
-
 /// shadcn `Switch` (ui/switch.tsx): `h-[1.15rem] w-8 rounded-full border border-transparent`,
 /// checked `bg-primary`, unchecked `bg-foreground/20` (dark `bg-input/80`); the `size-4` thumb is
 /// `bg-card` (dark: `bg-foreground` off, `bg-primary-foreground` on), moved `100% - 2px` when on.

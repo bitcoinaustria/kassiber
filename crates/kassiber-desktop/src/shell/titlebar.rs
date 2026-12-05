@@ -119,10 +119,14 @@ pub(crate) fn alpha_chip(app: &App, tk: &Tk, layer: &mut Vec<El>, folded: bool) 
                             .min_w(0.0),
                     )
                     .child(
-                        crate::ui::button_xs_outline(
+                        crate::ui::button::button(
                             tk,
                             "sh-alpha-hide",
+                            crate::ui::button::Variant::Outline,
+                            crate::ui::button::Size::Xs,
+                            None,
                             &t("chrome:preAlpha.hide"),
+                            true,
                         )
                         .on_press(|s: &mut App| {
                             s.prefs.alpha_visible = false;

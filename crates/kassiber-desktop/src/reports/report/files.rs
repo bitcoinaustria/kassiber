@@ -1452,14 +1452,8 @@ fn export_status(app: &App, tk: &Tk, s: &Status) -> El {
     // path, so the narrow Files column keeps the message's width.
     if s.tone != StatusTone::Error && !s.actions.is_empty() {
         body = body.child(
-            crate::toastopen::links(
-                tk,
-                &s.actions,
-                |a| format!("rep-export-{}", a.id),
-                ink.alpha(ink.a * 0.8),
-                ink,
-            )
-            .mt(tk.r(0.375)),
+            crate::toastopen::links(tk, &s.actions, |a| format!("rep-export-{}", a.id))
+                .mt(tk.r(0.375)),
         );
     }
     // Open: only for a desktop-local path while the status is not an error.
