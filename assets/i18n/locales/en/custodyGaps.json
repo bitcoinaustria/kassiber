@@ -189,6 +189,10 @@
         "label": "External loss",
         "description": "Control of the quantity was lost; country-specific tax review is still required."
       },
+      "network_fee": {
+        "label": "Network fee",
+        "description": "The owner attests the quantity paid network fees (a channel close or sweep the source row does not state); it books like an observed transfer fee."
+      },
       "retained_custody": {
         "label": "Retained custody",
         "description": "The quantity remained under the same legal owner's control despite the missing wallet history."

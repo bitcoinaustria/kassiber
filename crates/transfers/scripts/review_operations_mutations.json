@@ -70,5 +70,13 @@
     "replace": "                let _ = rail;",
     "expect_failing": ["a_gap_residual_classifies_as_an_attested_network_fee"],
     "rule": "A gap residual booked as a network fee belongs to the rail of the source that paid it."
+  },
+  {
+    "id": "review-effects-attested-fees",
+    "file": "crates/journals/src/review_effects.rs",
+    "find": "    if !attested.is_empty() {",
+    "replace": "    if false {",
+    "expect_failing": ["a_pair_review_books_the_close_shortfall_as_an_attested_network_fee"],
+    "rule": "A review preview names each exact network fee the owner attests before consent."
   }
 ]

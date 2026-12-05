@@ -172,5 +172,45 @@
     "replace": "    if false {",
     "expect_failing": ["a_held_pair_is_classified_afterwards_through_update"],
     "rule": "Classifying an existing pair's residual needs a reason of its own, not the pair's old note."
+  },
+  {
+    "id": "pair-residual-full-receipt",
+    "file": "crates/transfers/src/pair_authoring.rs",
+    "find": "    if reviewed != received {",
+    "replace": "    if false {",
+    "expect_failing": ["a_partial_receipt_never_becomes_a_fee"],
+    "rule": "An attested fee needs the pair to carry its whole receipt, so principal that went elsewhere never becomes a fee."
+  },
+  {
+    "id": "pair-residual-owner-only",
+    "file": "crates/transfers/src/pair_authoring.rs",
+    "find": "    if provider_swap || text_source(args) == \"import\" {",
+    "replace": "    if false {",
+    "expect_failing": ["an_attested_fee_needs_a_reason_and_a_shortfall"],
+    "rule": "Only the owner attests a network fee; an import never does."
+  },
+  {
+    "id": "pair-residual-policy-code",
+    "file": "crates/transfers/src/pair_authoring.rs",
+    "find": "fn residual_policy(chosen: &str, out: Value, inbound: Value) -> Result<()> {\n    if chosen != \"carrying-value\" {",
+    "replace": "fn residual_policy(chosen: &str, out: Value, inbound: Value) -> Result<()> {\n    if false {",
+    "expect_failing": ["an_attested_fee_needs_a_reason_and_a_shortfall"],
+    "rule": "A taxable pair asking for an attested fee gets the documented pair_residual_unsupported refusal."
+  },
+  {
+    "id": "priced-list-attested-linked",
+    "file": "crates/transfers/src/records.rs",
+    "find": "if let Some(fee) = crate::pair_spec::attested_fee(row) {",
+    "replace": "if let Some(fee) = None::<i128> {",
+    "expect_failing": ["the_transfer_list_does_not_offer_an_attested_fee_for_linking"],
+    "rule": "The transfer list counts an attested fee as linked, never as principal to link again."
+  },
+  {
+    "id": "pair-options-attestable-fee",
+    "file": "crates/transfers/src/pair_authoring.rs",
+    "find": "    let attestable = if same && shortfall > 0 {",
+    "replace": "    let attestable = if false {",
+    "expect_failing": ["pair_options_name_the_attestable_network_fee"],
+    "rule": "The consent card reads the exact fee a pair would attest."
   }
 ]

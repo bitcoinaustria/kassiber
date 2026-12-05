@@ -584,7 +584,7 @@
       "transactions_other": "{{count}} transactions",
       "allCoarse": "every transaction waiting on its approximate price",
       "classify_pair_residual": "Book difference as network fee",
-      "residualNetworkFee": "difference booked as network fee"
+      "residualNetworkFee": "Network fee you attest"
     },
     "tax": {
       "title": "Tax change by year",
@@ -1162,7 +1162,10 @@
       "policy": "Tax treatment",
       "policyDefault": "Kassiber's default for this kind",
       "partial": "Amount linked",
-      "notes": "Note"
+      "notes": "Note",
+      "residual": "Network fee you attest",
+      "residualLoading": "Reading the exact amount…",
+      "residualNone": "No shortfall to book: Kassiber will refuse this"
     },
     "dismiss": {
       "title": "Stop suggesting these two as a transfer",

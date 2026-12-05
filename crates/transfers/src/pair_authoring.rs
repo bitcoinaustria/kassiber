@@ -181,10 +181,28 @@ pub(super) fn options(c: &Connection, scope: &Scope<'_>, args: &Value) -> Result
             ),
         ]));
     }
+    // What `residual` `network_fee` would attest for this pair on its own:
+    // the debit's principal beyond the whole receipt, when there is one.
+    let principal = |row: &Value| -> Result<i128> {
+        let amounts = review::boundary_amounts(&codec::to_json(row))
+            .map_err(|e| AppError::new("validation", e.message))?;
+        amounts["principal_msat"]
+            .to_string()
+            .parse()
+            .map_err(|_| AppError::new("validation", "a pair amount exceeds the supported range"))
+    };
+    let shortfall = principal(&out)? - principal(&inbound)?;
+    let attestable = if same && shortfall > 0 {
+        spec::num(shortfall)
+    } else {
+        Value::Null
+    };
     Ok(dict([
         ("out_transaction_id", value(&out, "id")),
         ("in_transaction_id", value(&inbound, "id")),
         ("policies", Value::List(policies)),
+        ("asset", value(&out, "asset")),
+        ("attestable_network_fee_msat", attestable),
     ]))
 }
 pub(super) fn active_refs(c: &Connection, scope: &Scope<'_>) -> Result<Vec<Value>> {
@@ -364,6 +382,10 @@ fn create(
         )?);
     }
     let policy_text = py_str(&chosen);
+    if residual.is_some() {
+        residual_owner_only(args, provider_swap)?;
+        residual_policy(&policy_text, value(&out, "id"), value(&inbound, "id"))?;
+    }
     network(&out, &inbound, &policy_text)?;
     policy(
         c,
@@ -526,6 +548,14 @@ fn update(c: &Connection, scope: &Scope<'_>, args: &Value, sources: &dyn Sources
     }
     validate_choice(&value(&revised, "kind"), "pair kind", KINDS)?;
     validate_choice(&value(&revised, "policy"), "pair policy", POLICIES)?;
+    if residual.is_some() {
+        residual_owner_only(args, false)?;
+        residual_policy(
+            &text(&revised, "policy"),
+            value(old, "out_transaction_id"),
+            value(old, "in_transaction_id"),
+        )?;
+    }
     policy(
         c,
         scope,
@@ -704,6 +734,37 @@ fn residual_choice(args: &Value) -> Result<Option<String>> {
     Ok(Some(py_str(choice)))
 }
 
+/// An attested fee is the owner's statement: an import never makes one.
+fn residual_owner_only(args: &Value, provider_swap: bool) -> Result<()> {
+    if provider_swap || text_source(args) == "import" {
+        return Err(AppError::new(
+            "pair_residual_owner_only",
+            "Only the owner can attest a pair's shortfall as a network fee; an import cannot",
+        )
+        .with_hint(
+            "Pair the imported legs without residual and let the owner review the shortfall.",
+        ));
+    }
+    Ok(())
+}
+
+/// The documented refusal for a pair that cannot carry an attested fee,
+/// before the generic policy checks answer with their own code.
+fn residual_policy(chosen: &str, out: Value, inbound: Value) -> Result<()> {
+    if chosen != "carrying-value" {
+        return Err(AppError::new(
+            "pair_residual_unsupported",
+            "Only a same-asset carrying-value transfer pair can book its shortfall as a network fee",
+        )
+        .with_hint("A taxable pair books a disposal; pair it at carrying value or leave the shortfall in suspense.")
+        .with_details(dict([
+            ("out_transaction_id", out),
+            ("in_transaction_id", inbound),
+        ])));
+    }
+    Ok(())
+}
+
 fn reason_required() -> AppError {
     AppError::new(
         "pair_residual_reason_required",
@@ -751,7 +812,22 @@ fn attest_residual(row: &mut Value) -> Result<()> {
     }
     let plan = spec::group(std::slice::from_ref(row), false)?;
     let reviewed = spec::n(&value(&store::list(&plan, "legs")[0], "amount_msat"));
-    let shortfall = spec::principal_shortfall(row, reviewed);
+    // Only a receipt the pair carries in full proves what the debit lost: a
+    // pair that carries part of its receipt (left by another pair on the same
+    // leg) would turn principal that went elsewhere into a fee.
+    let received = spec::principal_msat(row, "in")?;
+    if reviewed != received {
+        let mut details = ids();
+        details.push(("reviewed_msat", spec::num(reviewed)));
+        details.push(("received_msat", spec::num(received)));
+        return Err(AppError::new(
+            "pair_residual_partial_receipt",
+            "Only a pair that carries its whole receipt can book its shortfall as a network fee",
+        )
+        .with_hint("Unpair it and pair the transactions again, or review the movement as a custody component.")
+        .with_details(dict(details)));
+    }
+    let shortfall = spec::principal_shortfall(row, reviewed)?;
     if shortfall <= 0 {
         let mut details = ids();
         details.push(("reviewed_msat", spec::num(reviewed)));

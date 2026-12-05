@@ -290,10 +290,32 @@ fn an_attested_fee_needs_a_reason_and_a_shortfall() {
         ],
     )
     .unwrap_err();
-    assert!(
-        ["validation", "pair_residual_unsupported"].contains(&error.code.as_str()),
-        "{error:?}"
-    );
+    assert_eq!(error.code, "pair_residual_unsupported", "{error:?}");
+    // Never from an import: an attested fee is the owner's statement.
+    let error = pair(
+        &conn,
+        &[
+            ("residual", s("network_fee")),
+            ("notes", s("fees")),
+            ("authored_source", s("import")),
+        ],
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "pair_residual_owner_only", "{error:?}");
+    let error = kassiber_transfers::pair_provider_swap(
+        &conn,
+        &scope(),
+        &dict([
+            ("tx_out", s("breez-close")),
+            ("tx_in", s("sparrow-in")),
+            ("pair_source", s("provider")),
+            ("policy", s("carrying-value")),
+            ("residual", s("network_fee")),
+            ("notes", s("fees")),
+        ]),
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "pair_residual_owner_only", "{error:?}");
     let count: i64 = conn
         .query_row("SELECT count(*) FROM custody_components", [], |r| r.get(0))
         .unwrap();
@@ -332,4 +354,125 @@ fn a_held_pair_is_classified_afterwards_through_update() {
     // The attested pair keeps its shape: unpair it to change it.
     let error = update(&[("notes", s("edited"))]).unwrap_err();
     assert_eq!(error.code, "validation", "{error:?}");
+}
+
+/// A pair that carries only part of its receipt (another pair on the same
+/// send took the rest, then was unpaired) cannot turn principal that went
+/// elsewhere into a fee: an attestation needs the whole receipt.
+#[test]
+fn a_partial_receipt_never_becomes_a_fee() {
+    let conn = book(CLOSED, 0);
+    tx(
+        &conn,
+        "sparrow-a",
+        "w-sparrow",
+        "f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6",
+        true,
+        "2026-03-05T10:00:00Z",
+        "inbound",
+        30_000_000,
+        0,
+        61_000,
+    );
+    let first = kassiber_transfers::execute(
+        &conn,
+        &scope(),
+        "transfers.pair",
+        &dict([
+            ("tx_out", s("breez-close")),
+            ("tx_in", s("sparrow-a")),
+            ("policy", s("carrying-value")),
+        ]),
+    )
+    .unwrap();
+    let survivor = pair(&conn, &[]).unwrap();
+    kassiber_transfers::execute(
+        &conn,
+        &scope(),
+        "transfers.unpair",
+        &dict([(
+            "pair_id",
+            kassiber_envelope::get(&first, "id").cloned().unwrap(),
+        )]),
+    )
+    .unwrap();
+    let error = kassiber_transfers::execute(
+        &conn,
+        &scope(),
+        "transfers.update",
+        &dict([
+            (
+                "pair_id",
+                kassiber_envelope::get(&survivor, "id").cloned().unwrap(),
+            ),
+            ("residual", s("network_fee")),
+            ("notes", s("Channel close and sweep fees")),
+        ]),
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "pair_residual_partial_receipt", "{error:?}");
+}
+
+/// The transfer list counts a booked fee as linked: nothing is left to link,
+/// and the pair takes no further pairs.
+#[test]
+fn the_transfer_list_does_not_offer_an_attested_fee_for_linking() {
+    let conn = book(CLOSED, 0);
+    pair(
+        &conn,
+        &[
+            ("residual", s("network_fee")),
+            ("notes", s("Channel close and sweep fees")),
+        ],
+    )
+    .unwrap();
+    let listed = kassiber_transfers::execute(
+        &conn,
+        &scope(),
+        "transfers.list-priced",
+        &dict([] as [(&str, Py); 0]),
+    )
+    .unwrap();
+    let Py::List(rows) = listed else {
+        panic!("list")
+    };
+    assert_eq!(rows.len(), 1);
+    let out = kassiber_envelope::get(&rows[0], "out").unwrap();
+    assert_eq!(
+        kassiber_envelope::get(out, "unlinked_msat"),
+        Some(&Py::Int(0.into()))
+    );
+    assert_eq!(
+        kassiber_envelope::get(&rows[0], "shares_legs"),
+        Some(&Py::Bool(false))
+    );
+}
+
+/// The desktop's consent card reads the exact fee a pair would attest.
+#[test]
+fn pair_options_name_the_attestable_network_fee() {
+    let conn = book(CLOSED, 0);
+    let options = kassiber_transfers::execute(
+        &conn,
+        &scope(),
+        "transfers.pair-options",
+        &dict([("tx_out", s("breez-close")), ("tx_in", s("sparrow-in"))]),
+    )
+    .unwrap();
+    assert_eq!(
+        kassiber_envelope::get(&options, "attestable_network_fee_msat"),
+        Some(&Py::Int(FEES.into()))
+    );
+    let exact = book(SWEPT, FEES);
+    let options = kassiber_transfers::execute(
+        &exact,
+        &scope(),
+        "transfers.pair-options",
+        &dict([("tx_out", s("breez-close")), ("tx_in", s("sparrow-in"))]),
+    )
+    .unwrap();
+    assert_eq!(
+        kassiber_envelope::get(&options, "attestable_network_fee_msat"),
+        Some(&Py::Null)
+    );
 }

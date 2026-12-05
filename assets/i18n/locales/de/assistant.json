@@ -584,7 +584,7 @@
       "transactions_other": "{{count}} Transaktionen",
       "allCoarse": "jede Transaktion, die auf ihren ungefähren Kurs wartet",
       "classify_pair_residual": "Differenz als Netzwerkgebühr verbuchen",
-      "residualNetworkFee": "Differenz als Netzwerkgebühr verbucht"
+      "residualNetworkFee": "Von dir bestätigte Netzwerkgebühr"
     },
     "tax": {
       "title": "Steuerliche Änderung je Jahr",
@@ -1162,7 +1162,10 @@
       "policy": "Steuerliche Behandlung",
       "policyDefault": "Kassibers Standard für diese Art",
       "partial": "Verknüpfter Betrag",
-      "notes": "Notiz"
+      "notes": "Notiz",
+      "residual": "Von dir bestätigte Netzwerkgebühr",
+      "residualLoading": "Exakter Betrag wird gelesen …",
+      "residualNone": "Keine Differenz zu verbuchen: Kassiber lehnt das ab"
     },
     "dismiss": {
       "title": "Diese zwei nicht mehr als Übertragung vorschlagen",
