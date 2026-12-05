@@ -365,6 +365,21 @@ transactions anywhere in the current book and do not create standalone rows.
 Use `--mode full` only when the shared provider export itself should be kept as
 excluded evidence with matched / wallet-gap / ambiguous reconciliation tags.
 
+coinos v3 (self-custodial; Savings is a descriptor wallet from the zpub the
+app shows under Savings → Show public key, Spending is Ark):
+
+```bash
+kassiber wallets create --label "coinos Spending" --kind coinosv3
+kassiber wallets import-coinosv3 --wallet "coinos Spending" \
+  --file /path/to/coinos-history-2026-01-15.csv
+```
+
+Only Spending rows book; Savings rows are counted in `coinosv3_skipped`.
+Board, offboard and exit keep their txid, Lightning rows their payment hash.
+Rows the app lists as spent elsewhere are held excluded for review
+(`coinosv3_held`, tag `coinosv3-review`). Unknown types, labels or sums that
+do not add up refuse the file.
+
 Bisq 1 trades (an escrow ledger; sync the watch-only Bisq wallet first, from
 the xpubs Bisq shows under Account > Wallet info):
 
