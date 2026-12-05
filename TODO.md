@@ -2438,6 +2438,18 @@ Remaining:
 
 ## Desktop and handoffs
 
+- [ ] Dropdown and menu text fit follow-ups (review of `t3/dropdown-text-fit`):
+  the trailing spacer in `kit_menu` and similar rows adds one extra row gap
+  (Rune has no `ml-auto`); submenus (`kit_menu` sub path, `Popup::mount_sub`)
+  skip the window cap of `ui::popup::surface_width`; the overview menu's
+  separators keep a fixed width and its sub-trigger labels still `grow`;
+  `custody/kit.rs` `menu_of` sets `.w` on rows while the surface may now be
+  wider. Still cut outside dropdowns (German): onboarding stepper, AI preset
+  cards, journals sort button, overview goal value, assistant picker hints and
+  reasoning column. Headless scenes never learn the window size
+  (`shell.window_w` stays 0), so window-sized surfaces render at their
+  fallback widths: the Settings modal at 1440 pt in a 980×700 render, the
+  network popover (`network`, `overflow-network`) at 2 pt.
 - [ ] Add `--draft` and `--privacy-mode` to the non-wealth CLI report exports
   (`crates/cli/src/spec_data.rs`, forwarded by `crates/cli/src/reports.rs`).
   The desktop and assistant exports already accept both, and the CLI has them
@@ -2715,8 +2727,12 @@ on the CLI, daemon and desktop.
   title-bar connection check. Carry managed pins in `.kassiber` backups and
   rebind their paths on restore, so a restored backend keeps its confirmed
   trust instead of failing closed until it is trusted again. Teach the
-  `wallets-backends` skill reference the two certificate error codes (now in
-  docs/reference/ai.md) in the next reviewed re-record of its sessions.
+  `wallets-backends` skill reference the three certificate error codes (now
+  in docs/reference/ai.md) in the next reviewed re-record of its sessions.
+  Remove a pin trusted from the Add backend form that was never saved (and a
+  deleted backend's pin) once no backend names it; both stay on disk today.
+  Editing a saved backend's URL or proxy keeps its pinned certificate (the
+  Add form drops a pin on any endpoint change); drop or re-review it there too.
 
 - [ ] Harden against infostealers running as the user: `exports/` and
   `attachments/` sit outside SQLCipher, CLI remembered unlock on Linux is

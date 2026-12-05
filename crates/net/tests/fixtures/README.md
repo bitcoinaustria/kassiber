@@ -13,3 +13,17 @@ in the CN. Their public test keys are included for loopback parity with Python's
 key and names localhost in CN but wrong.invalid in SAN, pinning SAN precedence.
 All were generated locally with `openssl req -x509 -newkey rsa:2048 -nodes
 -days 36500 -subj /CN=localhost` and the indicated `-addext` settings.
+
+`expired` is a self-signed `localhost` certificate (serverAuth, localhost SAN)
+valid only from 2020-01-01 to 2021-01-01, for the expired-certificate
+regressions. It was generated with `openssl req -x509 -newkey rsa:2048 -nodes
+-subj /CN=localhost -addext subjectAltName=DNS:localhost -addext
+extendedKeyUsage=serverAuth -not_before 20200101000000Z -not_after
+20210101000000Z`.
+
+`lnd-leaf` is an ordinary server certificate (CN `lnd-leaf`, localhost SAN,
+serverAuth, CA:FALSE) issued by `lnd-ca`'s key, for the regressions where a
+confirmed exact pin of `lnd-ca` must not accept another leaf it signed. It was
+generated with `openssl req -new -newkey rsa:2048 -nodes -subj /CN=lnd-leaf`
+and `openssl x509 -req -CA lnd-ca.pem -CAkey lnd-ca-key.pem -days 36500` with
+those extensions.

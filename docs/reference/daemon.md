@@ -1359,6 +1359,17 @@ itself; trust refuses a `revision` the backend no longer has with
 `admin`. Neither is an AI or MCP tool, and no read, status or listing reaches
 them.
 
+For a backend the Add backend form describes but has not saved, both take
+the candidate instead of `name`: `{kind, url, proxy?}` for fetch and
+`{kind, url, proxy?, fingerprint, revision}` for trust (`name` together with
+any of these is a `validation` error). The `revision` is then a digest of the
+candidate's kind, URL and proxy, checked against the trust request's own
+values before connecting; `backend` is null in both replies. Trust writes the
+same pin file and returns its `certificate` path without saving or changing
+any backend row; the form saves it with the new backend. An unpinnable
+certificate's error details carry `reason` (`expired`, `not_yet_valid`,
+`unsupported`), `host`, `names`, `not_before` and `not_after`.
+
 ## Lightning node kinds
 
 `ui.connections.node.snapshot` and `ui.reports.lightning_profitability`

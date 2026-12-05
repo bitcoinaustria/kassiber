@@ -1181,13 +1181,14 @@ mod tests {
     }
 
     /// With its submenu closed, the Filters menu's Wallet item names the selected wallet in
-    /// its subtitle, cut inside the menu and shown in full on hover; "All wallets" is not.
+    /// its subtitle, cut inside the menu and shown in full on hover; "All wallets" is not. The
+    /// menu fits its rows up to the window, so the window here is too narrow for the name.
     #[test]
     fn the_filters_menu_reveals_the_selected_wallet() {
         use crate::ui::oneline::probe::{elements, hovers};
         const WALLET: &str = "Family Foundation Treasury Multisig Vault Spending Wallet 2";
         let menu = |wallet: &'static str| {
-            elements(400.0, move || {
+            elements(240.0, move || {
                 let mut app = crate::app::tests::quiet_app();
                 app.reports.diag.act.wallet = TextEdit::new(wallet);
                 let tk = Tk::new(true, 1.0);
@@ -1205,7 +1206,7 @@ mod tests {
             .iter()
             .find(|e| e.text.as_deref() == Some(WALLET))
             .expect("the subtitle names the wallet");
-        assert!(d.rect[0] + d.rect[2] <= 400.5, "{:?}", d.rect);
+        assert!(d.rect[0] + d.rect[2] <= 240.5, "{:?}", d.rect);
         assert_eq!(hovers(&els), [WALLET.to_owned()]);
         assert!(hovers(&menu("")).is_empty());
     }

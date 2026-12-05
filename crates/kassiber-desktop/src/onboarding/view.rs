@@ -433,10 +433,9 @@ fn language_select(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                         a.onboarding.lang_open = false;
                     })
                     .child(
-                        text(lang.label())
+                        revealed(lang.label(), Cut::End)
                             .font(tk.tsm(400.0))
-                            .color(tk.fg)
-                            .grow(1.0),
+                            .color(tk.fg),
                     )
                     .child(
                         row()
