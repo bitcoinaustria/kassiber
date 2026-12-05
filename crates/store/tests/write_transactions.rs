@@ -198,6 +198,11 @@ const DEFERRED_ALLOWED: &[(&str, &str, &str)] = &[
         "read-only snapshot",
     ),
     (
+        "crates/workspace/src/balance_trace.rs",
+        "trace",
+        "read-only snapshot: one wallet's balance walk, its checkpoints and the input version, rolled back",
+    ),
+    (
         "crates/journals/src/quarantine/explain.rs",
         "explain_row",
         "read-only snapshot: one quarantined row's explanation and its input version, rolled back",

@@ -114,38 +114,56 @@ the latest checkpoints. With `history` every checkpoint is listed.
 
 `wallets checkpoints trace --wallet W [--asset BTC|LBTC] [--start D]
 [--end D] [--limit N]` and the assistant's `ui_wallets_balance_trace`
-explain a book balance. They walk the wallet's rows over an optional window,
-in time order. Each row shows:
+explain a book balance. They read one snapshot.
 
-- its signed msat effect: inbound `+amount`; outbound `-(amount + fee)`, or
-  `-amount` when the amount includes the fee;
-- `counted_msat`: the sum of the row's wallet postings, which is what the
-  book counted;
+The book balance is the sum of the wallet's journal postings, each dated by
+its own posting time; this is the figure checkpoints are compared with. The
+walk takes those postings and the wallet's rows in time order. Postings that
+no row carries enter the running balance at their own time. Each row shows:
+
+- `effect_msat`: its signed movement from the shared `boundary_amounts`
+  arithmetic (outbound `-(amount + fee)`, or `-amount` when the amount
+  includes the fee);
+- `counted_msat`: what the book actually posted for it to this wallet;
+- `left_out_msat`: what it should move minus what was posted. An excluded row
+  should move nothing, and a row now in another wallet should move nothing
+  here;
 - its status:
   - `booked`;
-  - `quarantined` and `not_booked` (journals not yet processed): no postings,
-    so `counted_msat` is 0;
-  - `excluded`: never counts and is not left out either;
-- its active transfer pair. A pair changes no wallet posting;
-- the book balance after the row.
+  - `quarantined`: a custody hold posts nothing, but a price or tax hold can
+    keep the quantity, which `counted_msat` shows;
+  - `excluded`: an old posting still counts until journals are processed,
+    and is reported as left out;
+  - `not_booked`;
+  - `moved_to_other_wallet`: its postings are here, but the row now belongs
+    to another wallet;
+- every current transfer pair on it (from the pair reviews selected through
+  effective component membership) with each counterpart and `pair_count`;
+- the book balance after it.
 
 The payload also gives:
 
-- the opening and closing balances: the book's, and what they would be if
-  every non-excluded row counted. Their difference is `left_out_msat`;
+- the opening and closing balances: the book's, what they would be if every
+  row moved what it should, and `left_out_msat`;
 - totals per status;
 - postings without a row;
-- the wallet's checkpoints in the window, compared as in
-  [Comparison](#comparison). Each adds `left_out_through_as_of_msat` and
-  `difference_after_left_out_msat`. A difference that the left-out rows
-  explain ends at 0. For example, a quarantined channel close is not
-  in the book, but it is in the statement balance.
+- undated rows. A time that cannot be parsed, or the unknown-time
+  placeholder, belongs to no bounded window and comes last otherwise;
+- up to 50 of the wallet's checkpoints in the window, newest first, with
+  `checkpoints_in_window` and `checkpoints_omitted`. Each is compared as in
+  [Comparison](#comparison), and adds `left_out_through_as_of_msat` and
+  `difference_after_left_out_msat` (null when there is no difference to
+  compare). A difference that the left-out rows explain ends at 0. For
+  example, a quarantined channel close is not in the book, but it is in the
+  statement balance;
+- `journals.status` and `journals.input_version`.
 
 A date in `--start` begins at its UTC midnight; a date in `--end` ends at
-the day's last microsecond. The book balance is the figure checkpoints are
-compared with. For a chain-synced wallet, the desktop may display the UTXO
-balance instead. Checkpoint import references and attachment ids are left
-out. The read is local; it contacts no source and writes nothing.
+the day's last microsecond. For a chain-synced wallet, the desktop may
+display the UTXO balance instead. Checkpoint import references and attachment
+ids are left out (`checkpoints::PRIVATE_FIELDS`). The assistant's projection
+applies its own checkpoint rule as well. The read is local; it contacts no
+source and writes nothing.
 
 ## Surfaces
 

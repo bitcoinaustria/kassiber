@@ -361,6 +361,23 @@ pub fn checkpoints_for_ai(payload: Value) -> Value {
     payload
 }
 
+/// `ui.wallets.balance_trace` for the assistant: its checkpoints without
+/// the fields the checkpoint list hides (the core already leaves them out;
+/// this keeps the assistant's rule in one place).
+pub fn balance_trace_for_ai(payload: Value) -> Value {
+    let checkpoints = match get(&payload, "checkpoints") {
+        Some(Value::List(rows)) => Value::List(
+            rows.iter()
+                .map(|row| checkpoint_entry_for_ai(row.clone()))
+                .collect(),
+        ),
+        _ => return payload,
+    };
+    let mut payload = payload;
+    set(&mut payload, "checkpoints", checkpoints);
+    payload
+}
+
 /// `core_ownership.redact_result_for_ai(item)`: the ownership verdict, without
 /// scripts, derivation paths or address indexes.
 pub fn identify_result_for_ai(item: &Value) -> Value {
@@ -924,6 +941,8 @@ pub fn read_for_ai(
         }
         "ui.wallets.utxos" => Ok(wallet_utxos_for_ai(book.read(kind, arguments, "gui")?)),
         "ui.wallets.checkpoints.list" => Ok(checkpoints_for_ai(book.read(kind, arguments, "gui")?)),
+        // The trace's checkpoints are projected like the list's.
+        "ui.wallets.balance_trace" => Ok(balance_trace_for_ai(book.read(kind, arguments, "gui")?)),
         "ui.transactions.history" => {
             refuse_unknown(arguments, &HISTORY_FIELDS, "ui.transactions.history")?;
             if !has_text(arguments, "transaction") {

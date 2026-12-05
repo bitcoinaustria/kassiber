@@ -2,13 +2,17 @@
 //! assistant's `ui.wallets.balance_trace`; docs/reference/balance-checkpoints.md#balance-trace).
 //!
 //! The book balance a checkpoint is compared with is the sum of the wallet's
-//! journal quantity postings. This read lists, for a window, each of the
-//! wallet's rows with the msat it would move (inbound `+amount`; outbound
-//! `-(amount + fee)`, or `-amount` when the amount includes the fee) and the
-//! msat the book actually posted for it, so a row that does not count
-//! (quarantined, excluded, not yet processed) shows its effect next to a
-//! zero. The checkpoints of the wallet are listed with their comparison and
-//! with the effect of the rows left out up to their time. Local read only.
+//! journal quantity postings, each dated by its own posting time. This read
+//! walks those postings and the wallet's rows in time order. A row shows the
+//! msat it would move (`boundary_amounts`' wallet movement), the msat the book
+//! actually posted for it to this wallet, and what its balance therefore
+//! leaves out. A quarantined row may or may not have a posting (a custody
+//! hold posts nothing, a price hold keeps the quantity); the trace shows
+//! which. The wallet's checkpoints in the window are compared and given the
+//! left-out effect up to their time. The whole read is one snapshot. Local
+//! read only.
+use std::collections::{BTreeMap, HashMap};
+
 use kassiber_envelope::{dict, get, s, AppError};
 use kassiber_pyjson::Value;
 use kassiber_rates::time;
@@ -19,9 +23,10 @@ use crate::Result;
 
 const DEFAULT_LIMIT: usize = 100;
 const MAX_LIMIT: usize = 500;
-/// Checkpoint fields the trace leaves out: an imported file or backend name
-/// and an attachment, as the assistant's checkpoint projection does.
-const PRIVATE_FIELDS: [&str; 2] = ["origin_ref", "attachment_id"];
+/// Checkpoints the trace compares and lists, newest first.
+const MAX_CHECKPOINTS: usize = 50;
+/// Counterpart pairs listed per row.
+const MAX_ROW_PAIRS: usize = 5;
 
 fn db(error: kassiber_store::rusqlite::Error) -> AppError {
     kassiber_wallets::database_error(error)
@@ -46,47 +51,121 @@ fn bound(raw: Option<&str>, start: bool) -> Result<Option<i64>> {
     Ok(Some(end))
 }
 
+/// A stored time, or `None` when it is unparseable or the unknown-time
+/// placeholder sync stores for a source that reports none.
+fn instant(raw: Option<&str>) -> Option<i64> {
+    let raw = raw?;
+    if kassiber_envelope::occurred_at::is_unknown(raw) {
+        return None;
+    }
+    time::parse(raw)
+}
+
+/// The row's signed wallet movement, from the shared boundary arithmetic.
+fn movement(direction: &str, amount: i64, fee: i64, includes_fee: bool) -> Result<i128> {
+    let amounts = kassiber_custody::components::review::boundary_amounts(&serde_json::json!({
+        "amount": amount,
+        "fee": fee,
+        "direction": direction,
+        "amount_includes_fee": includes_fee,
+    }))
+    .map_err(|error| AppError::new("internal_error", error.to_string()))?;
+    let moved: i128 = amounts["wallet_movement_msat"]
+        .to_string()
+        .parse()
+        .map_err(|_| AppError::new("internal_error", "invalid msat amount"))?;
+    let outbound = kassiber_pytext::lower(kassiber_pytext::strip(direction)) == "outbound";
+    Ok(if outbound { -moved } else { moved })
+}
+
+/// Why a row counts or not; every status is matched where totals are kept.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Status {
+    Booked,
+    Quarantined,
+    Excluded,
+    NotBooked,
+    /// Its postings are in this wallet, but the row now belongs to another
+    /// one (the journals predate the change).
+    MovedAway,
+}
+
+impl Status {
+    fn as_str(self) -> &'static str {
+        match self {
+            Status::Booked => "booked",
+            Status::Quarantined => "quarantined",
+            Status::Excluded => "excluded",
+            Status::NotBooked => "not_booked",
+            Status::MovedAway => "moved_to_other_wallet",
+        }
+    }
+}
+
 struct Row {
     id: String,
     external_id: String,
     occurred_at: String,
+    /// The walk time: the first posting's time, else the row's own time.
     at: Option<i64>,
     direction: String,
+    status: Status,
+    /// What the row should move in this wallet: its movement, or 0 when it
+    /// is excluded or no longer this wallet's.
+    should: i128,
     raw: i128,
-    excluded: bool,
+    counted: i128,
     quarantine: Option<String>,
-    pair: Option<(String, String)>,
-    booked: Option<i128>,
+    pairs: Vec<(String, String)>,
 }
 
 impl Row {
-    fn status(&self) -> &'static str {
-        if self.excluded {
-            "excluded"
-        } else if self.quarantine.is_some() {
-            "quarantined"
-        } else if self.booked.is_some() {
-            "booked"
-        } else {
-            "not_booked"
-        }
-    }
-    fn counted(&self) -> i128 {
-        self.booked.unwrap_or(0)
-    }
-    /// The msat the row would move that the book balance leaves out.
     fn left_out(&self) -> i128 {
-        if self.excluded {
-            0
-        } else {
-            self.raw - self.counted()
-        }
+        self.should - self.counted
+    }
+}
+
+/// One step of the walk.
+enum Event {
+    Row(usize),
+    /// A posting no row carries.
+    Posting(i128),
+}
+
+#[derive(Default, Clone, Copy)]
+struct Total {
+    count: usize,
+    effect: i128,
+    counted: i128,
+    left_out: i128,
+}
+
+impl Total {
+    fn add(&mut self, row: &Row) {
+        self.count += 1;
+        self.effect += row.raw;
+        self.counted += row.counted;
+        self.left_out += row.left_out();
+    }
+    fn value(&self) -> Value {
+        dict([
+            ("count", Value::Int(self.count.into())),
+            ("effect_msat", int(self.effect)),
+            ("counted_msat", int(self.counted)),
+            ("left_out_msat", int(self.left_out)),
+        ])
     }
 }
 
 /// `trace`: arguments `wallet` (required), `asset` (BTC or LBTC), `start`,
 /// `end`, `limit`.
 pub fn trace(conn: &Connection, profile: &str, args: &Value) -> Result<Value> {
+    // One read snapshot: postings, rows, checkpoints and the input version.
+    let _read = if conn.is_autocommit() {
+        Some(conn.unchecked_transaction().map_err(db)?)
+    } else {
+        None
+    };
     let text = |key: &str| -> Result<Option<String>> {
         match get(args, key) {
             None | Some(Value::Null) => Ok(None),
@@ -116,6 +195,7 @@ pub fn trace(conn: &Connection, profile: &str, args: &Value) -> Result<Value> {
             return Err(AppError::new("validation", "start is after end"));
         }
     }
+    let windowed = start.is_some() || end.is_some();
     let limit = match get(args, "limit") {
         None | Some(Value::Null) => DEFAULT_LIMIT,
         Some(Value::Int(n)) => usize::try_from(n.clone())
@@ -125,8 +205,9 @@ pub fn trace(conn: &Connection, profile: &str, args: &Value) -> Result<Value> {
         Some(_) => return Err(AppError::new("validation", "limit must be an integer")),
     };
 
-    // The wallet's journal postings: per row, and the ones no row carries.
-    let mut booked: std::collections::HashMap<String, i128> = Default::default();
+    // The wallet's postings, dated by their own times: per row, and the ones
+    // no row carries.
+    let mut posted: HashMap<String, (i128, Option<i64>)> = HashMap::new();
     let mut unanchored: Vec<(Option<i64>, i128)> = Vec::new();
     {
         let mut statement = conn
@@ -135,197 +216,289 @@ pub fn trace(conn: &Connection, profile: &str, args: &Value) -> Result<Value> {
                  WHERE profile_id=? AND location_kind='wallet' AND location_id=? AND asset=?",
             )
             .map_err(db)?;
-        let mut rows = statement
+        let mut found = statement
             .query(params![profile, wallet.id, asset])
             .map_err(db)?;
-        while let Some(row) = rows.next().map_err(db)? {
+        while let Some(row) = found.next().map_err(db)? {
             let transaction: Option<String> = row.get(0).map_err(db)?;
             let at: Option<String> = row.get(1).map_err(db)?;
-            let amount: i64 = row.get(2).map_err(db)?;
+            let at = instant(at.as_deref());
+            let amount = i128::from(row.get::<_, i64>(2).map_err(db)?);
             match transaction {
-                Some(id) => *booked.entry(id).or_default() += i128::from(amount),
-                None => unanchored.push((at.as_deref().and_then(time::parse), amount.into())),
+                Some(id) => {
+                    let slot = posted.entry(id).or_insert((0, at));
+                    slot.0 += amount;
+                    slot.1 = match (slot.1, at) {
+                        (Some(a), Some(b)) => Some(a.min(b)),
+                        (a, b) => a.or(b),
+                    };
+                }
+                None => unanchored.push((at, amount)),
             }
         }
     }
+    // Every current pair review, by leg (effective component membership).
+    let mut pairs: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    {
+        let workspace: String = conn
+            .query_row(
+                "SELECT workspace_id FROM profiles WHERE id=?",
+                [profile],
+                |r| r.get(0),
+            )
+            .map_err(db)?;
+        let text = |value: &Value, key: &str| get(value, key).map(kassiber_envelope::py_str);
+        for record in kassiber_transfers::pair_review_records(conn, &workspace, profile)? {
+            let (Some(id), Some(out), Some(into)) = (
+                text(&record, "id"),
+                text(&record, "out_transaction_id"),
+                text(&record, "in_transaction_id"),
+            ) else {
+                continue;
+            };
+            pairs
+                .entry(out.clone())
+                .or_default()
+                .push((id.clone(), into.clone()));
+            pairs.entry(into).or_default().push((id, out));
+        }
+    }
+    // The wallet's rows, and the rows whose postings are here although they
+    // now belong to another wallet.
     let mut rows: Vec<Row> = Vec::new();
     {
         let mut statement = conn
             .prepare(
                 "SELECT t.id, COALESCE(t.external_id,''), t.occurred_at, t.direction, t.amount,
-                        t.fee, t.amount_includes_fee, t.excluded, q.reason,
-                        (SELECT p.id || ' ' || CASE WHEN p.out_transaction_id = t.id
-                                 THEN p.in_transaction_id ELSE p.out_transaction_id END
-                         FROM transaction_pairs p
-                         WHERE p.profile_id = t.profile_id AND p.deleted_at IS NULL
-                           AND (p.out_transaction_id = t.id OR p.in_transaction_id = t.id)
-                         ORDER BY p.created_at, p.id LIMIT 1)
+                        t.fee, t.amount_includes_fee, t.excluded, q.reason, t.wallet_id
                  FROM transactions t
                  LEFT JOIN journal_quarantines q
                    ON q.transaction_id = t.id AND q.profile_id = t.profile_id
-                 WHERE t.profile_id=? AND t.wallet_id=? AND t.asset=?",
+                 WHERE t.profile_id=? AND t.asset=? AND (t.wallet_id=? OR t.id IN
+                   (SELECT transaction_id FROM journal_quantity_postings
+                    WHERE profile_id=? AND location_kind='wallet' AND location_id=? AND asset=?
+                      AND transaction_id IS NOT NULL))",
             )
             .map_err(db)?;
         let mut found = statement
-            .query(params![profile, wallet.id, asset])
+            .query(params![
+                profile, asset, wallet.id, profile, wallet.id, asset
+            ])
             .map_err(db)?;
         while let Some(row) = found.next().map_err(db)? {
             let id: String = row.get(0).map_err(db)?;
             let occurred_at: Option<String> = row.get(2).map_err(db)?;
             let direction: String = row.get(3).map_err(db)?;
-            let amount: i64 = row.get(4).map_err(db)?;
-            let fee: i64 = row.get(5).map_err(db)?;
-            let includes_fee: i64 = row.get(6).map_err(db)?;
-            let excluded: i64 = row.get(7).map_err(db)?;
-            let pair: Option<String> = row.get(9).map_err(db)?;
-            let raw = match direction.as_str() {
-                "inbound" => i128::from(amount),
-                _ if includes_fee != 0 => -i128::from(amount),
-                _ => -(i128::from(amount) + i128::from(fee)),
+            let raw = movement(
+                &direction,
+                row.get(4).map_err(db)?,
+                row.get(5).map_err(db)?,
+                row.get::<_, i64>(6).map_err(db)? != 0,
+            )?;
+            let excluded = row.get::<_, i64>(7).map_err(db)? != 0;
+            let quarantine: Option<String> = row.get(8).map_err(db)?;
+            let here = row.get::<_, String>(9).map_err(db)? == wallet.id;
+            let (counted, posted_at) = posted.get(&id).copied().unwrap_or((0, None));
+            let status = if !here {
+                Status::MovedAway
+            } else if excluded {
+                Status::Excluded
+            } else if quarantine.is_some() {
+                Status::Quarantined
+            } else if posted.contains_key(&id) {
+                Status::Booked
+            } else {
+                Status::NotBooked
             };
             rows.push(Row {
-                booked: booked.get(&id).copied(),
+                at: if posted.contains_key(&id) {
+                    posted_at
+                } else {
+                    instant(occurred_at.as_deref())
+                },
                 external_id: row.get(1).map_err(db)?,
-                at: occurred_at.as_deref().and_then(time::parse),
                 occurred_at: occurred_at.unwrap_or_default(),
                 direction,
+                status,
+                should: if excluded || !here { 0 } else { raw },
                 raw,
-                excluded: excluded != 0,
-                quarantine: row.get(8).map_err(db)?,
-                pair: pair.and_then(|text| {
-                    text.split_once(' ')
-                        .map(|(pair, other)| (pair.to_owned(), other.to_owned()))
-                }),
+                counted,
+                quarantine,
+                pairs: pairs.remove(&id).unwrap_or_default(),
                 id,
             });
         }
     }
-    rows.sort_by(|a, b| (a.at, &a.id).cmp(&(b.at, &b.id)));
+    // The walk: dated events in time order; undated ones are outside every
+    // bounded window and come last otherwise.
+    let mut events: Vec<(Option<i64>, String, Event)> = rows
+        .iter()
+        .enumerate()
+        .map(|(index, row)| (row.at, row.id.clone(), Event::Row(index)))
+        .chain(
+            unanchored
+                .iter()
+                .map(|(at, amount)| (*at, String::new(), Event::Posting(*amount))),
+        )
+        .collect();
+    events.sort_by(|a, b| (a.0.is_none(), a.0, &a.1).cmp(&(b.0.is_none(), b.0, &b.1)));
     let before = |at: Option<i64>| matches!((start, at), (Some(start), Some(at)) if at < start);
     let after = |at: Option<i64>| matches!((end, at), (Some(end), Some(at)) if at > end);
-
-    // The opening balances: everything before the window.
-    let mut book_balance: i128 = unanchored
-        .iter()
-        .filter(|(at, _)| before(*at))
-        .map(|(_, amount)| amount)
-        .sum();
-    let mut full_balance = book_balance;
-    for row in rows.iter().filter(|row| before(row.at)) {
-        book_balance += row.counted();
-        if !row.excluded {
-            full_balance += row.raw;
+    let inside = |at: Option<i64>| {
+        if at.is_none() {
+            !windowed
+        } else {
+            !before(at) && !after(at)
         }
-    }
-    let opening = (book_balance, full_balance);
+    };
+
+    let (mut book, mut full) = (0i128, 0i128);
+    let mut opening = None;
     let mut listed = Vec::new();
     let mut in_window = 0usize;
-    let mut totals = [(0usize, 0i128); 4]; // booked, quarantined, excluded, not_booked
-    for row in rows.iter().filter(|row| !before(row.at) && !after(row.at)) {
-        in_window += 1;
-        book_balance += row.counted();
-        if !row.excluded {
-            full_balance += row.raw;
+    let mut totals: BTreeMap<&'static str, Total> = BTreeMap::new();
+    let mut undated = Total::default();
+    let mut postings_without_row = 0i128;
+    // The left-out effect up to each dated time, for the checkpoints.
+    let mut left_out_by_time: Vec<(i64, i128)> = Vec::new();
+    let mut left_out_running = 0i128;
+    for (at, _, event) in &events {
+        if opening.is_none() && !before(*at) {
+            opening = Some((book, full));
         }
-        let slot = match row.status() {
-            "booked" => 0,
-            "quarantined" => 1,
-            "excluded" => 2,
-            _ => 3,
+        let (amount_book, amount_full, row) = match event {
+            Event::Row(index) => {
+                let row = &rows[*index];
+                (row.counted, row.should, Some(row))
+            }
+            Event::Posting(amount) => (*amount, *amount, None),
         };
-        totals[slot].0 += 1;
-        totals[slot].1 += if slot == 0 { row.counted() } else { row.raw };
+        if windowed && at.is_none() {
+            // An undated event belongs to no window.
+            if let Some(row) = row {
+                undated.add(row);
+            }
+            continue;
+        }
+        if after(*at) {
+            continue;
+        }
+        book += amount_book;
+        full += amount_full;
+        if let (Some(at), Some(row)) = (at, row) {
+            left_out_running += row.left_out();
+            left_out_by_time.push((*at, left_out_running));
+        }
+        if !inside(*at) {
+            continue;
+        }
+        let Some(row) = row else {
+            postings_without_row += amount_book;
+            continue;
+        };
+        if row.at.is_none() {
+            undated.add(row);
+        }
+        in_window += 1;
+        let total = totals.entry(row.status.as_str()).or_default();
+        total.add(row);
         if listed.len() < limit {
             listed.push(dict([
                 ("transaction_id", s(row.id.as_str())),
                 ("external_id", s(row.external_id.as_str())),
                 ("occurred_at", s(row.occurred_at.as_str())),
                 ("direction", s(row.direction.as_str())),
-                ("status", s(row.status())),
+                ("status", s(row.status.as_str())),
                 (
                     "quarantine_reason",
                     row.quarantine.as_deref().map_or(Value::Null, s),
                 ),
                 (
-                    "pair",
-                    match &row.pair {
-                        Some((pair, other)) => dict([
-                            ("pair_id", s(pair.as_str())),
-                            ("counterpart_transaction_id", s(other.as_str())),
-                        ]),
-                        None => Value::Null,
-                    },
+                    "pairs",
+                    Value::List(
+                        row.pairs
+                            .iter()
+                            .take(MAX_ROW_PAIRS)
+                            .map(|(pair, other)| {
+                                dict([
+                                    ("pair_id", s(pair.as_str())),
+                                    ("counterpart_transaction_id", s(other.as_str())),
+                                ])
+                            })
+                            .collect(),
+                    ),
                 ),
+                ("pair_count", Value::Int(row.pairs.len().into())),
                 ("effect_msat", int(row.raw)),
-                ("counted_msat", int(row.counted())),
+                ("counted_msat", int(row.counted)),
                 ("left_out_msat", int(row.left_out())),
-                ("book_balance_msat", int(book_balance)),
+                ("book_balance_msat", int(book)),
             ]));
         }
     }
-    // Postings without a row inside the window still move the balance.
-    let unanchored_in_window: i128 = unanchored
-        .iter()
-        .filter(|(at, _)| !before(*at) && !after(*at))
-        .map(|(_, amount)| amount)
-        .sum();
-    book_balance += unanchored_in_window;
-    full_balance += unanchored_in_window;
+    let opening = opening.unwrap_or((book, full));
 
-    // Checkpoints of the wallet and asset inside the window, with the effect
-    // of the rows the book leaves out up to each one's time.
-    let report = crate::balance_checks::report(conn, profile, Some(&wallet.id), true)?;
-    let mut compared = Vec::new();
-    if let Some(Value::List(entries)) = get(&report, "checkpoints") {
-        for entry in entries {
-            if get(entry, "asset") != Some(&s(asset.as_str())) {
-                continue;
-            }
-            let at = get(entry, "as_of").and_then(|v| match v {
-                Value::Str(text) => text.as_str().and_then(time::parse),
-                _ => None,
-            });
-            if before(at) || after(at) {
-                continue;
-            }
-            let left_out: i128 = rows
-                .iter()
-                .filter(|row| matches!((row.at, at), (Some(row_at), Some(at)) if row_at <= at))
-                .map(Row::left_out)
-                .sum();
-            let mut entry = match entry {
-                Value::Dict(pairs) => Value::Dict(
-                    pairs
-                        .iter()
-                        .filter(|(key, _)| {
-                            !PRIVATE_FIELDS
-                                .iter()
-                                .any(|field| *key == kassiber_pyjson::Key::from(*field))
-                        })
-                        .cloned()
-                        .collect(),
-                ),
-                other => other.clone(),
-            };
-            kassiber_envelope::set(&mut entry, "left_out_through_as_of_msat", int(left_out));
-            if let Some(Value::Int(difference)) = get(&entry, "difference_msat").cloned() {
-                let difference = i128::try_from(difference).unwrap_or_default();
-                kassiber_envelope::set(
-                    &mut entry,
-                    "difference_after_left_out_msat",
-                    int(difference - left_out),
-                );
-            }
-            compared.push(entry);
-        }
+    // Checkpoints of the wallet and asset inside the window, newest first and
+    // bounded; each compared, with the left-out effect up to its time.
+    let mut candidates = checkpoints::stored(conn, profile, Some(&wallet.id))?;
+    if let Some(node) = checkpoints::node_checkpoint(conn, profile, &wallet.id)? {
+        candidates.push(node);
     }
-    let counted = |slot: usize| {
-        dict([
-            ("count", Value::Int(totals[slot].0.into())),
-            ("msat", int(totals[slot].1)),
-        ])
+    candidates.extend(
+        crate::overview::chain_checkpoints(conn, profile)?
+            .into_iter()
+            .filter(|c| c.wallet_id == wallet.id),
+    );
+    let mut candidates: Vec<(i64, checkpoints::Checkpoint)> = candidates
+        .into_iter()
+        .filter(|c| c.asset == asset)
+        .filter_map(|c| time::parse(&c.as_of).map(|at| (at, c)))
+        .filter(|(at, _)| !before(Some(*at)) && !after(Some(*at)))
+        .collect();
+    candidates.sort_by(|(a, x), (b, y)| b.cmp(a).then_with(|| y.created_at.cmp(&x.created_at)));
+    let checkpoints_in_window = candidates.len();
+    let journals = checkpoints::journal_status(conn, profile)?;
+    let mut compared = Vec::new();
+    for (at, checkpoint) in candidates.into_iter().take(MAX_CHECKPOINTS) {
+        let comparison = checkpoints::compare(conn, profile, &checkpoint, journals)?;
+        let mut entry = checkpoints::entry(&checkpoint, &wallet.label, &comparison);
+        if let Value::Dict(pairs) = &mut entry {
+            pairs.retain(|(key, _)| {
+                !checkpoints::PRIVATE_FIELDS
+                    .iter()
+                    .any(|field| *key == kassiber_pyjson::Key::from(*field))
+            });
+        }
+        let index = left_out_by_time.partition_point(|(time, _)| *time <= at);
+        let left_out = if index == 0 {
+            0
+        } else {
+            left_out_by_time[index - 1].1
+        };
+        kassiber_envelope::set(&mut entry, "left_out_through_as_of_msat", int(left_out));
+        let after_left_out = match get(&entry, "difference_msat") {
+            Some(Value::Int(difference)) => {
+                int(i128::try_from(difference.clone()).unwrap_or_default() - left_out)
+            }
+            _ => Value::Null,
+        };
+        kassiber_envelope::set(&mut entry, "difference_after_left_out_msat", after_left_out);
+        compared.push(entry);
+    }
+    let input_version: i64 = conn
+        .query_row(
+            "SELECT journal_input_version FROM profiles WHERE id=?",
+            [profile],
+            |r| r.get(0),
+        )
+        .map_err(db)?;
+    let total = |status: Status| {
+        totals
+            .get(status.as_str())
+            .copied()
+            .unwrap_or_default()
+            .value()
     };
-    let journals = get(&report, "journals").cloned().unwrap_or(Value::Null);
     let iso = |bound: Option<i64>| match bound {
         Some(us) => checkpoints::iso(us).map(s),
         None => Ok(Value::Null),
@@ -333,37 +506,40 @@ pub fn trace(conn: &Connection, profile: &str, args: &Value) -> Result<Value> {
     Ok(dict([
         (
             "wallet",
-            dict([("id", s(wallet.id.as_str())), ("label", s(wallet.label.as_str()))]),
+            dict([
+                ("id", s(wallet.id.as_str())),
+                ("label", s(wallet.label.as_str())),
+            ]),
         ),
         ("asset", s(asset.as_str())),
-        (
-            "window",
-            dict([("start", iso(start)?), ("end", iso(end)?)]),
-        ),
+        ("window", dict([("start", iso(start)?), ("end", iso(end)?)])),
         (
             "opening",
             dict([
                 ("book_balance_msat", int(opening.0)),
                 ("if_every_row_counted_msat", int(opening.1)),
+                ("left_out_msat", int(opening.1 - opening.0)),
             ]),
         ),
         (
             "closing",
             dict([
-                ("book_balance_msat", int(book_balance)),
-                ("book_balance_btc", btc(book_balance)),
-                ("if_every_row_counted_msat", int(full_balance)),
-                ("left_out_msat", int(full_balance - book_balance)),
+                ("book_balance_msat", int(book)),
+                ("book_balance_btc", btc(book)),
+                ("if_every_row_counted_msat", int(full)),
+                ("left_out_msat", int(full - book)),
             ]),
         ),
         (
             "totals",
             dict([
-                ("booked", counted(0)),
-                ("quarantined", counted(1)),
-                ("excluded", counted(2)),
-                ("not_booked", counted(3)),
-                ("postings_without_row_msat", int(unanchored_in_window)),
+                ("booked", total(Status::Booked)),
+                ("quarantined", total(Status::Quarantined)),
+                ("excluded", total(Status::Excluded)),
+                ("not_booked", total(Status::NotBooked)),
+                ("moved_to_other_wallet", total(Status::MovedAway)),
+                ("postings_without_row_msat", int(postings_without_row)),
+                ("undated", undated.value()),
             ]),
         ),
         ("rows", Value::List(listed)),
@@ -373,10 +549,21 @@ pub fn trace(conn: &Connection, profile: &str, args: &Value) -> Result<Value> {
             Value::Int(in_window.saturating_sub(limit).into()),
         ),
         ("checkpoints", Value::List(compared)),
-        ("journals", journals),
+        ("checkpoints_in_window", Value::Int(checkpoints_in_window.into())),
+        (
+            "checkpoints_omitted",
+            Value::Int(checkpoints_in_window.saturating_sub(MAX_CHECKPOINTS).into()),
+        ),
+        (
+            "journals",
+            dict([
+                ("status", s(journals)),
+                ("input_version", Value::Int(input_version.into())),
+            ]),
+        ),
         (
             "note",
-            s("book_balance is the sum of the wallet's journal postings, the figure checkpoints are compared with; quarantined and not-yet-processed rows post nothing, and excluded rows never count. The desktop may show a chain-synced wallet's UTXO balance instead."),
+            s("book_balance is the sum of the wallet's journal postings by their own dates, the figure checkpoints are compared with. counted_msat is what the book posted for a row: a custody hold posts nothing, a price hold may keep the quantity, and an excluded row that still has an old posting counts until journals are processed. left_out_msat is what the row should move minus what was posted. Undated rows belong to no window. The desktop may show a chain-synced wallet's UTXO balance instead."),
         ),
     ]))
 }
@@ -462,7 +649,7 @@ UPDATE profiles SET last_processed_at='2025-06-01T00:00:00Z',
             &int(-63_968_000)
         );
         assert_eq!(
-            at(&payload, &["totals", "quarantined", "msat"]),
+            at(&payload, &["totals", "quarantined", "left_out_msat"]),
             &int(-63_968_000)
         );
         assert_eq!(
@@ -493,6 +680,74 @@ UPDATE profiles SET last_processed_at='2025-06-01T00:00:00Z',
     }
 
     #[test]
+    fn the_walk_follows_the_stored_postings() {
+        let conn = book();
+        conn.execute_batch(
+            "-- A price hold that kept its quantity.
+             INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,fee,created_at)
+               VALUES('unpriced','ws','p','ln','unpriced','2025-05-01T00:00:00Z','inbound','BTC',2000000,0,'2025');
+             INSERT INTO journal_quarantines(transaction_id,workspace_id,profile_id,reason,detail_json,created_at)
+               VALUES('unpriced','ws','p','missing_spot_price','{}','2025');
+             -- A credit no row carries, before the payment.
+             INSERT INTO journal_quantity_postings(posting_id,workspace_id,profile_id,transaction_id,occurred_at,asset,location_kind,location_id,amount_msat,state,created_at) VALUES
+               ('observed:unpriced','ws','p','unpriced','2025-05-01T00:00:00Z','BTC','wallet','ln',2000000,'booked','2025'),
+               ('origin:x','ws','p',NULL,'2025-03-15T00:00:00Z','BTC','wallet','ln',4000000,'booked','2025');
+             -- An excluded deposit whose old posting is still stored.
+             INSERT INTO journal_quantity_postings(posting_id,workspace_id,profile_id,transaction_id,occurred_at,asset,location_kind,location_id,amount_msat,state,created_at)
+               VALUES('observed:dust','ws','p','dust','2025-04-02T00:00:00Z','BTC','wallet','ln',5000000,'booked','2025');
+             -- A row without a known time.
+             INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,fee,created_at)
+               VALUES('timeless','ws','p','ln','timeless','1970-01-01T00:00:00Z','inbound','BTC',7000,0,'2025');",
+        )
+        .unwrap();
+        let payload = trace_of(&conn, &[("wallet", s("ln"))]).unwrap();
+        let Value::List(rows) = at(&payload, &["rows"]) else {
+            panic!()
+        };
+        let row = |id: &str| {
+            rows.iter()
+                .find(|r| at(r, &["transaction_id"]) == &s(id))
+                .unwrap_or_else(|| panic!("{id}"))
+        };
+        // The held row's posting counts.
+        assert_eq!(at(row("unpriced"), &["status"]), &s("quarantined"));
+        assert_eq!(at(row("unpriced"), &["counted_msat"]), &int(2_000_000));
+        assert_eq!(at(row("unpriced"), &["left_out_msat"]), &int(0));
+        // The payment's running balance includes the earlier unanchored credit.
+        assert_eq!(
+            at(row("pay"), &["book_balance_msat"]),
+            &int(100_000_000 + 4_000_000 - 1_010_000)
+        );
+        // The excluded row's stale posting counts and is reported against it.
+        assert_eq!(at(row("dust"), &["counted_msat"]), &int(5_000_000));
+        assert_eq!(at(row("dust"), &["left_out_msat"]), &int(-5_000_000));
+        // Closing and the row totals agree.
+        let closing = at(&payload, &["closing"]);
+        let book = 100_000_000 + 4_000_000 - 1_010_000 + 5_000_000 + 2_000_000;
+        assert_eq!(at(closing, &["book_balance_msat"]), &int(book));
+        assert_eq!(
+            at(closing, &["left_out_msat"]),
+            &int(-63_968_000 - 5_000_000 + 7000)
+        );
+        // An unknown time belongs to no window.
+        assert_eq!(at(row("timeless"), &["status"]), &s("not_booked"));
+        let windowed = trace_of(
+            &conn,
+            &[
+                ("wallet", s("ln")),
+                ("start", s("1970-01-01")),
+                ("end", s("1970-01-02")),
+            ],
+        )
+        .unwrap();
+        assert_eq!(at(&windowed, &["rows_in_window"]), &Value::Int(0.into()));
+        assert_eq!(
+            at(&windowed, &["totals", "undated", "count"]),
+            &Value::Int(1.into())
+        );
+    }
+
+    #[test]
     fn the_window_opens_with_the_earlier_balance_and_bounds_refuse() {
         let conn = book();
         let payload = trace_of(
@@ -513,6 +768,10 @@ UPDATE profiles SET last_processed_at='2025-06-01T00:00:00Z',
             &int(36_032_000)
         );
         assert_eq!(at(&payload, &["rows_in_window"]), &Value::Int(1.into()));
+        assert_eq!(
+            at(&payload, &["opening", "left_out_msat"]),
+            &int(-63_968_000)
+        );
         // The checkpoint falls after the window.
         assert_eq!(at(&payload, &["checkpoints"]), &Value::List(vec![]));
         let limited = trace_of(

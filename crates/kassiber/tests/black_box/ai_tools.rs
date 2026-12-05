@@ -802,7 +802,10 @@ fn test_quarantine_explain_reads_one_row_of_the_turns_book() {
     // The fixture's journals were never processed: the assistant's copy is
     // marked like the quarantine reads, and processing comes first.
     assert!(data["projection"].is_object(), "{data}");
-    assert_eq!(data["next_steps"][0]["tool"], "ui_journals_process", "{data}");
+    assert_eq!(
+        data["next_steps"][0]["tool"], "ui_journals_process",
+        "{data}"
+    );
     let steps = data["next_steps"].as_array().unwrap();
     assert!(!steps.is_empty(), "{data}");
     assert!(
@@ -873,6 +876,25 @@ fn test_balance_trace_shows_left_out_rows_of_the_turns_book() {
     assert_eq!(cli["kind"], "wallets.checkpoints.trace", "{cli}");
     assert_eq!(cli["data"]["rows"], data["rows"]);
     assert_eq!(cli["data"]["closing"], data["closing"]);
+    // A pair made through the CLI (an effective component) shows on both
+    // legs, read from the current pair reviews.
+    let paired = sandbox.machine(&["transfers", "pair", "--tx-out", "c", "--tx-in", "b"]);
+    assert_eq!(paired.code, 0, "{}", paired.text());
+    let pairs_of = |wallet: &str, row: &str| -> Value {
+        let traced = send(json!({"wallet": wallet}), "pairs", remote.clone());
+        traced["envelope"]["data"]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["transaction_id"] == row)
+            .unwrap_or_else(|| panic!("{traced}"))["pairs"]
+            .clone()
+    };
+    assert_eq!(
+        pairs_of("exchange", "c")[0]["counterpart_transaction_id"],
+        "b"
+    );
+    assert_eq!(pairs_of("ln", "b")[0]["counterpart_transaction_id"], "c");
     let elsewhere = send(
         json!({"wallet": "exchange"}),
         "elsewhere",

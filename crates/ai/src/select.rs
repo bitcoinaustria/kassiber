@@ -157,9 +157,10 @@ pub const RUST_REVIEW_TOOL_NAMES: [&str; 2] =
 
 /// Rust-only tools the `core` profile also allows. Python's frozen
 /// `CORE_TOOL_NAMES` lacks them; the profile's allowlist is their union.
-pub const RUST_CORE_TOOL_NAMES: [&str; 2] = [
+pub const RUST_CORE_TOOL_NAMES: [&str; 3] = [
     "ui.diagnostics.recent_failures",
     "ui.journals.quarantine_explain",
+    "ui.wallets.balance_trace",
 ];
 
 /// The `core` profile's allowlist: [`CORE_TOOL_NAMES`] and

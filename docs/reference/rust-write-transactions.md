@@ -135,6 +135,7 @@ connection can reach). Each row lists the opener as it now stands.
 | `journals/src/review_workflow.rs` | `plan` | `unchecked_transaction` on the in-memory clone | private |
 | `journals/src/review_workflow.rs` | `inspect_effects`, `request_input` | `unchecked_transaction` | read |
 | `journals/src/quarantine/explain.rs` | `explain_row` | `unchecked_transaction` | read |
+| `workspace/src/balance_trace.rs` | `trace` | `unchecked_transaction` | read |
 | `kassiber/src/real_store.rs` | `custody_ai_write` | `begin_write_savepoint` (was `SAVEPOINT`) | write |
 | `kassiber/src/real_store/journals.rs` | `quarantine_resolve` | `BEGIN IMMEDIATE` | write (already) |
 | `kassiber/src/real_store/rates_rebuild.rs` | `rates_rebuild` | `BEGIN IMMEDIATE` | write (already) |

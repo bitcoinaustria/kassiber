@@ -2365,19 +2365,22 @@ what `wallets checkpoints trace` answers (see
 [balance trace](balance-checkpoints.md#balance-trace)). It is a walk of the
 book balance, the figure checkpoints are compared with:
 
-- each row's msat effect next to what the book counted for it, with a status
-  of `booked`, `quarantined`, `excluded` or `not_booked`;
-- its transfer pair;
+- each row's msat effect next to what the book actually posted for it, with
+  a status of `booked`, `quarantined`, `excluded`, `not_booked` or
+  `moved_to_other_wallet`;
+- every current transfer pair on it;
 - the balance after each row;
 - the opening and closing balances, and the effect of the rows left out;
 - the wallet's checkpoints in the window, each with its difference and the
   left-out effect up to its time.
 
 It answers "why does this wallet still show this balance": a quarantined
-outflow posts nothing until it is resolved. Its explanation then comes from
+outflow under a custody hold posts nothing until it is resolved. A price
+hold may keep its posting, and the trace shows which. Its explanation then comes from
 `ui_journals_quarantine_explain`.
 
-The tool is in the wallets, operations, reports and review packs. MCP lists
+The tool is in the wallets, operations, reports and review packs, and the
+`core` tool profile allows it. MCP lists
 it at every grant, classified like `ui.wallets.checkpoints.list`.
 Checkpoint import references and attachment ids are left out, and
 descriptors, xpubs and wallet configuration are never part of the payload.

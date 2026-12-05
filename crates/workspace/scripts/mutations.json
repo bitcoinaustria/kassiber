@@ -2,21 +2,31 @@
   {
     "id": "W-trace-excluded-never-counts",
     "file": "crates/workspace/src/balance_trace.rs",
-    "find": "        if self.excluded {\n            0\n        } else {",
-    "replace": "        if false {\n            0\n        } else {",
+    "find": "                should: if excluded || !here { 0 } else { raw },\n",
+    "replace": "                should: raw,\n",
     "expect_failing": [
-      "a_quarantined_close_is_left_out_and_explains_the_checkpoint_difference"
+      "the_walk_follows_the_stored_postings"
     ],
-    "rule": "An excluded row is never part of the balance walk's left-out effect."
+    "rule": "An excluded row should move nothing; a stale posting it still has is reported as left out."
   },
   {
-    "id": "W-trace-quarantine-counts-nothing",
+    "id": "W-trace-quarantine-counts-postings",
     "file": "crates/workspace/src/balance_trace.rs",
-    "find": "                booked: booked.get(&id).copied(),\n",
-    "replace": "                booked: booked.get(&id).copied().or(Some(raw)),\n",
+    "find": "                counted,\n",
+    "replace": "                counted: if quarantine.is_some() { 0 } else { counted },\n",
     "expect_failing": [
-      "a_quarantined_close_is_left_out_and_explains_the_checkpoint_difference"
+      "the_walk_follows_the_stored_postings"
     ],
-    "rule": "A row without a journal posting counts nothing toward the book balance."
+    "rule": "A quarantined row counts the wallet posting the book actually made for it."
+  },
+  {
+    "id": "W-trace-undated-outside-windows",
+    "file": "crates/workspace/src/balance_trace.rs",
+    "find": "        if windowed && at.is_none() {\n",
+    "replace": "        if false {\n",
+    "expect_failing": [
+      "the_walk_follows_the_stored_postings"
+    ],
+    "rule": "A row without a known time belongs to no bounded window."
   }
 ]
