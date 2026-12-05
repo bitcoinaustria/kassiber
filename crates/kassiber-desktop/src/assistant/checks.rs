@@ -375,20 +375,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 return;
             }
             if r.kind == "ai.provider_runtime.status" {
-                app.assistant.runtime.retain(|(n, _)| *n != name);
-                let kept = super::picker::data::stamp(&r.data, &url);
-                app.assistant.runtime.push((name.clone(), kept));
-                let st = r.data["providers"]
-                    .as_array()
-                    .and_then(|a| a.first())
-                    .cloned()
-                    .unwrap_or(Value::Null);
-                if st["state"] == "ready" {
-                    let listing = json!({"provider": name, "models": st["models"], "checked_at": r.data["checked_at"], "stale": r.data["stale"], "error": r.data["error"]});
-                    store_listing(app, &name, &url, &listing);
-                } else {
-                    app.assistant.picker.listings.remove(&name);
-                }
+                keep_runtime(app, &name, &url, &r.data);
             } else {
                 store_listing(app, &name, &url, &r.data);
             }
@@ -439,23 +426,14 @@ pub fn settings_checked(
 ) {
     super::load_providers(app);
     let listing = if runtime {
-        app.assistant.runtime.retain(|(n, _)| n != name);
-        let kept = super::picker::data::stamp(data, url);
-        app.assistant.runtime.push((name.to_owned(), kept));
-        let st = data["providers"]
-            .as_array()
-            .and_then(|a| a.first())
-            .cloned()
-            .unwrap_or(Value::Null);
-        if st["state"] != "ready" {
-            app.assistant.picker.listings.remove(name);
+        let Some(listing) = keep_runtime(app, name, url, data) else {
             return;
-        }
-        json!({"provider": name, "models": st["models"], "checked_at": data["checked_at"], "stale": data["stale"], "error": data["error"]})
+        };
+        listing
     } else {
+        store_listing(app, name, url, data);
         data.clone()
     };
-    store_listing(app, name, url, &listing);
     if listing["stale"].as_bool() == Some(true) || listing["error"].is_object() {
         return;
     }
@@ -484,6 +462,24 @@ pub fn settings_checked(
     } else if loading {
         app.assistant.checks.candidate = Some((name.to_owned(), m));
     }
+}
+
+/// Keeps a coding agent's runtime check taken at `url` (its status line) and, when the agent is
+/// ready, its models as the picker's listing, which is returned; otherwise the agent's listing
+/// goes, so models from an earlier check are no longer offered.
+fn keep_runtime(app: &mut App, name: &str, url: &str, data: &Value) -> Option<Value> {
+    app.assistant.runtime.retain(|(n, _)| n != name);
+    let kept = super::picker::data::stamp(data, url);
+    app.assistant.runtime.push((name.to_owned(), kept));
+    let st = &data["providers"][0];
+    if st["state"] != "ready" {
+        app.assistant.picker.listings.remove(name);
+        return None;
+    }
+    let listing = json!({"provider": name, "models": st["models"],
+        "checked_at": data["checked_at"], "stale": data["stale"], "error": data["error"]});
+    store_listing(app, name, url, &listing);
+    Some(listing)
 }
 
 /// Keeps a model list for the picker, as taken at `url` (the endpoint that was checked).
