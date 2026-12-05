@@ -89,7 +89,7 @@ fn count(value: i64) -> Value {
 /// The report reduced to what the assistant may see: `options`, `scope`
 /// (wallet id and label), `summary`, `coverage`, and per wallet the address
 /// counts by status and script type, exposed keys and funded msat. An address
-/// two wallets watch counts for both, as on the page.
+/// two wallets watch counts for both (the page's coin map draws it once, under its first wallet).
 pub fn key_exposure_for_ai(payload: &Value) -> Value {
     let mut wallets: BTreeMap<String, Tally> = BTreeMap::new();
     if let Some(Value::List(addresses)) = get(payload, "addresses") {

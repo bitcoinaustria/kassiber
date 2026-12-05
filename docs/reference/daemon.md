@@ -227,8 +227,9 @@ redaction, and non-goals.
 address reuse and public keys already on chain, from stored history and the
 output inventory only; it accepts an optional `wallet` (id or label) and
 `taproot_hidden` (boolean) and nothing else. Unlike the privacy reports it carries addresses, outpoints and
-on-chain public keys for the owner; it is not an assistant tool yet (that
-needs a redacted projection). See [key exposure](key-exposure.md).
+on-chain public keys for the owner; the assistant and MCP read only its
+redacted counts through `ui_reports_key_exposure`. See
+[key exposure](key-exposure.md#assistant-and-mcp).
 
 `ui.transactions.resolve` is the narrow local lookup used by deep links and
 global search: it accepts a Kassiber transaction id or external transaction id

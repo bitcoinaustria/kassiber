@@ -150,3 +150,45 @@ fn a_scoped_report_names_only_the_wallets_id_and_label() {
     let out = key_exposure_for_ai(&py(&payload));
     assert_eq!(at(&out, "scope/wallet"), r#"{"id": "w1", "label": "Hot"}"#);
 }
+
+fn offered(messages: &str, screen: Option<&str>, profile: &str) -> bool {
+    let messages = match py(messages) {
+        Value::List(items) => items,
+        other => panic!("{other:?}"),
+    };
+    let screen = screen.map(py);
+    let screen = kassiber_ai::chat::args::screen_context(screen.as_ref())
+        .unwrap()
+        .expect("a screen context");
+    kassiber_ai::select::build_responses_tools(Some(&messages), Some(&screen), Some(profile))
+        .unwrap()
+        .iter()
+        .any(|tool| tool.name == "ui.reports.key_exposure")
+}
+
+/// The page asks under its own route; the focused profile offers the tool there
+/// and for key-exposure questions asked anywhere, in English and German.
+#[test]
+fn the_tool_is_offered_on_its_page_and_for_its_questions() {
+    let page = r#"{"route": "/key-exposure", "capabilities": ["privacy"]}"#;
+    let elsewhere = r#"{"route": "/overview"}"#;
+    let ask = |text: &str| format!(r#"[{{"role": "user", "content": "{text}"}}]"#);
+    assert!(offered(&ask("What does this mean?"), Some(page), "scoped"));
+    for question in [
+        "Do I have reused addresses?",
+        "Check my key exposure",
+        "Am I ready for Q-day?",
+        "Habe ich wiederverwendete Adressen?",
+    ] {
+        assert!(
+            offered(&ask(question), Some(elsewhere), "scoped"),
+            "{question}"
+        );
+    }
+    // A question for another area does not offer it (balances are reports, an area it is in).
+    assert!(!offered(
+        &ask("Show my loans"),
+        Some(r#"{"route": "/transfers"}"#),
+        "scoped"
+    ));
+}

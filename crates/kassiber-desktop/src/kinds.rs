@@ -116,8 +116,9 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.reports.tax_summary",
     "ui.reports.privacy_hygiene",
     "ui.reports.privacy_mirror",
-    // Key exposure page: local read of the book's own addresses (reuse, on-chain public keys);
-    // not an AI tool (docs/reference/key-exposure.md).
+    // Key exposure page: local read of the book's own addresses (reuse, on-chain public keys).
+    // The assistant reads only its redacted counts, through its own tool
+    // (docs/reference/key-exposure.md#assistant-and-mcp).
     "ui.reports.key_exposure",
     "ui.reports.psbt_privacy",
     "ui.reports.exit_tax_preview",

@@ -346,6 +346,19 @@ const KEYWORD_GROUPS: [(&str, &[&str]); 10] = [
             "entropy",
             "clustering",
             "payjoin",
+            // Rust only: the key-exposure check (address reuse, public keys
+            // on chain, Q-day preparation).
+            "key exposure",
+            "key-exposure",
+            "exposed key",
+            "public key",
+            "address reuse",
+            "reused address",
+            "q-day",
+            "qday",
+            "quantum",
+            "wiederverwend",
+            "schlüssel",
         ],
     ),
     (

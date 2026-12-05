@@ -45,7 +45,7 @@ Every address that has held funds gets one status, the first that applies:
 
 | Status | Meaning |
 | --- | --- |
-| `in_danger` (desktop: "Key exposed") | Still funded, and its public key is already on chain (spent from, P2PK, or Taproot) |
+| `in_danger` (desktop: "Key revealed by a spend" or "Key public by script type") | Still funded, and its public key is already on chain (spent from, P2PK, or Taproot) |
 | `reused_funded` | Received several times and still funded; the next spend reveals the key for what is left |
 | `reused` | Received more than once, now empty |
 | `clean` | Received once |
