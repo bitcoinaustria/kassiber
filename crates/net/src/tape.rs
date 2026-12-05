@@ -532,6 +532,7 @@ fn decode_error(text: &str) -> Error {
         // These two are written as their display texts.
         "TLS certificate is not trusted" => Error::CertificateUntrusted,
         "TLS certificate changed" => Error::CertificateChanged,
+        "TLS certificate expired" => Error::CertificateExpired,
         other => Error::Io(io::Error::other(format!(
             "recorded connection failure: {other}"
         ))),
@@ -863,6 +864,10 @@ mod tests {
         assert!(matches!(
             decode_error(&encode_error(&Error::CertificateChanged)),
             Error::CertificateChanged
+        ));
+        assert!(matches!(
+            decode_error(&encode_error(&Error::CertificateExpired)),
+            Error::CertificateExpired
         ));
     }
 

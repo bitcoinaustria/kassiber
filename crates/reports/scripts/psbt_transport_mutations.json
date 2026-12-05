@@ -182,8 +182,8 @@
   {
     "id": "psbt-transport-daemon-registration",
     "file": "crates/daemon/src/reports.rs",
-    "find": "    \"ui.reports.privacy_mirror\",\n    \"ui.reports.psbt_privacy\",\n    \"ui.reports.exit_tax_preview\",\n",
-    "replace": "    \"ui.reports.privacy_mirror\",\n    \"ui.reports.exit_tax_preview\",\n",
+    "find": "    \"ui.reports.privacy_mirror\",\n    \"ui.reports.key_exposure\",\n    \"ui.reports.psbt_privacy\",\n    \"ui.reports.exit_tax_preview\",\n",
+    "replace": "    \"ui.reports.privacy_mirror\",\n    \"ui.reports.key_exposure\",\n    \"ui.reports.exit_tax_preview\",\n",
     "expect_failing": [
       "psbt_product_registration_and_wire_order_match_python"
     ],

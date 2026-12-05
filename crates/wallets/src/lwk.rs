@@ -290,6 +290,7 @@ impl Execution {
                 // Fixed texts; the desktop offers certificate trust for them.
                 | "tls_certificate_untrusted"
                 | "tls_certificate_changed"
+                | "tls_certificate_expired"
         ) {
             error
         } else {

@@ -1097,6 +1097,7 @@ fn cert_presented(changed: bool) -> certtrust::Presented {
         not_before: Some("2026-01-01T00:00:00Z".into()),
         not_after: Some("2036-01-01T00:00:00Z".into()),
         self_signed: true,
+        names: vec!["node.local".into()],
         replaces: changed.then(|| "01:F4:A0:43:BF:C6:EC:5F:FD:F3:BD:53:2D:B6:45:B8:A9:79:36:70:93:1B:07:96:90:3F:F0:C4:72:1C:B3:E8".into()),
         clears_insecure: changed,
         revision: "5f".repeat(32),
@@ -1116,6 +1117,48 @@ fn cert_dialog(
     let st = &mut a.settings.backend.cert;
     st.phase = phase;
     st.presented = presented;
+    st.error = error;
+}
+
+/// The daemon's fixed connection-test line for an expired certificate.
+const EXPIRED_LINE: &str = "Connection failed: The server's TLS certificate has expired";
+
+/// A new Electrum backend on a custom TLS endpoint whose last test failed with `line`.
+fn add_cert_scene(a: &mut App, line: &str) {
+    open_scene(a, BITCOIN);
+    backend::open_add(a, Some("bitcoin"));
+    prime(a);
+    let f = &mut a.settings.backend;
+    f.source = "custom";
+    f.preset = "electrum".into();
+    f.name = rune::TextEdit::new("Home node");
+    f.e_host = rune::TextEdit::new("node.local");
+    f.e_port = rune::TextEdit::new("50002");
+    f.e_ssl = true;
+    f.test = "fail";
+    f.test_log = format!("Opening Electrum connection to ssl://node.local:50002\n{line}");
+}
+
+/// The trust dialog over a new backend's form, in `phase`.
+fn add_cert_dialog(
+    a: &mut App,
+    phase: certtrust::Phase,
+    presented: Option<certtrust::Presented>,
+    error: Option<&'static str>,
+) {
+    add_cert_scene(a, UNTRUSTED_LINE);
+    certtrust::open_candidate(
+        a,
+        &backend::CERT_HOST,
+        "Home node",
+        Some(certtrust::Problem::Untrusted),
+    );
+    let st = &mut a.settings.backend.cert;
+    st.phase = phase;
+    st.presented = presented.map(|mut p| {
+        p.backend.clear();
+        p
+    });
     st.error = error;
 }
 
@@ -1500,6 +1543,85 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     ("certdelta-cert-dialog-expired", |a| {
         cert_dialog(a, None, certtrust::Phase::Error, None, Some("unpinnable"))
+    }),
+    ("certdelta-cert-dialog-expired-date", |a| {
+        cert_dialog(a, None, certtrust::Phase::Error, None, Some("expired"));
+        a.settings.backend.cert.error_date = Some("2021-01-01T00:00:00Z".into());
+    }),
+    ("certdelta-cert-dialog-expired-date-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        cert_dialog(a, None, certtrust::Phase::Error, None, Some("expired"));
+        a.settings.backend.cert.error_date = Some("2021-01-01T00:00:00Z".into());
+    }),
+    // ---- A new backend's certificate (the Add backend form; synthetic, nothing is fetched) ----
+    ("certdelta-add-test-untrusted", |a| {
+        add_cert_scene(a, UNTRUSTED_LINE)
+    }),
+    ("certdelta-add-test-untrusted-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        add_cert_scene(a, UNTRUSTED_LINE)
+    }),
+    ("certdelta-add-test-expired", |a| {
+        add_cert_scene(a, EXPIRED_LINE)
+    }),
+    ("certdelta-add-test-expired-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        add_cert_scene(a, EXPIRED_LINE)
+    }),
+    ("certdelta-add-dialog-intro", |a| {
+        add_cert_dialog(a, certtrust::Phase::Intro, None, None)
+    }),
+    ("certdelta-add-dialog-review", |a| {
+        add_cert_dialog(
+            a,
+            certtrust::Phase::Review,
+            Some(cert_presented(false)),
+            None,
+        )
+    }),
+    ("certdelta-add-dialog-review-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        add_cert_dialog(
+            a,
+            certtrust::Phase::Review,
+            Some(cert_presented(false)),
+            None,
+        )
+    }),
+    ("certdelta-add-pinned", |a| {
+        add_cert_scene(a, UNTRUSTED_LINE);
+        let pin = "/data/certificates/814cf598.pem".to_owned();
+        let f = &mut a.settings.backend;
+        f.certificate = rune::TextEdit::new(&pin);
+        f.pinned = Some(backend::Pinned {
+            path: pin,
+            fingerprint: cert_presented(false).fingerprint,
+            endpoint: certtrust::Candidate {
+                kind: "electrum".into(),
+                url: "ssl://node.local:50002".into(),
+                proxy: None,
+            },
+        });
+        f.test = "ok";
+        f.test_log = "Opening Electrum connection to ssl://node.local:50002\nConnected.".into();
+    }),
+    ("certdelta-add-pinned-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        add_cert_scene(a, UNTRUSTED_LINE);
+        let pin = "/data/certificates/814cf598.pem".to_owned();
+        let f = &mut a.settings.backend;
+        f.certificate = rune::TextEdit::new(&pin);
+        f.pinned = Some(backend::Pinned {
+            path: pin,
+            fingerprint: cert_presented(false).fingerprint,
+            endpoint: certtrust::Candidate {
+                kind: "electrum".into(),
+                url: "ssl://node.local:50002".into(),
+                proxy: None,
+            },
+        });
+        f.test = "ok";
+        f.test_log = "Opening Electrum connection to ssl://node.local:50002\nConnected.".into();
     }),
     ("certdelta-cert-dialog-offline-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;

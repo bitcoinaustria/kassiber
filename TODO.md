@@ -2736,8 +2736,12 @@ on the CLI, daemon and desktop.
   title-bar connection check. Carry managed pins in `.kassiber` backups and
   rebind their paths on restore, so a restored backend keeps its confirmed
   trust instead of failing closed until it is trusted again. Teach the
-  `wallets-backends` skill reference the two certificate error codes (now in
-  docs/reference/ai.md) in the next reviewed re-record of its sessions.
+  `wallets-backends` skill reference the three certificate error codes (now
+  in docs/reference/ai.md) in the next reviewed re-record of its sessions.
+  Remove a pin trusted from the Add backend form that was never saved (and a
+  deleted backend's pin) once no backend names it; both stay on disk today.
+  Editing a saved backend's URL or proxy keeps its pinned certificate (the
+  Add form drops a pin on any endpoint change); drop or re-review it there too.
 
 - [ ] Harden against infostealers running as the user: `exports/` and
   `attachments/` sit outside SQLCipher, CLI remembered unlock on Linux is

@@ -60,6 +60,8 @@ fn code_cause(code: &str) -> Option<&'static str> {
         // Distinct from a generic TLS failure: the trust flow can resolve these.
         "tls_certificate_untrusted" => "certificate",
         "tls_certificate_changed" => "certificateChanged",
+        // Trust cannot resolve this one: an expired certificate is never accepted.
+        "tls_certificate_expired" => "certificate",
         "backend_not_configured" => "noBackend",
         "cancelled" => "cancelled",
         _ => return None,
@@ -923,6 +925,10 @@ mod tests {
         assert_eq!(
             classify_cause(None, Some("tls_certificate_changed"), None, None),
             Some("certificateChanged")
+        );
+        assert_eq!(
+            classify_cause(None, Some("tls_certificate_expired"), None, None),
+            Some("certificate")
         );
         assert_eq!(
             classify_cause(

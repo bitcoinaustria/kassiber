@@ -66,7 +66,18 @@ contacted until the user tests or saves it. The Bitcoin list:
 Mutinynet (`electrum.mutinynet.com:50002`) is a custom signet on the
 public signet's genesis block, so it would pass the chain check for a
 `signet` book. It is not listed while its TLS certificate is expired:
-Kassiber refuses expired certificates, pinned or not.
+Kassiber refuses expired certificates, pinned or not, and the test says
+the certificate has expired.
+
+Some of these servers use a self-signed certificate (`electrum.emzy.de`,
+`fulcrum.sethforprivacy.com`, `bitcoin.lu.ke`, `electrum.bitaroo.net`,
+`testnet.aranguren.org` at the time of writing). Their connection test fails
+with an untrusted certificate until you trust it from the form, as described
+in [self-signed certificates](#self-signed-certificates); the form does not
+offer the unsafe **Disable TLS certificate verification** switch for listed
+servers. For a server you do not run, compare the fingerprint with one its
+operator publishes.
+
 Regtest and Liquid testnet books get no list and need a custom backend.
 WebSocket Electrum (`wss://`) endpoints are not offered because the
 Electrum client speaks only `ssl://` and `tcp://`; c3-soft is listed with
@@ -818,7 +829,8 @@ A node you run yourself often serves TLS with a self-signed certificate.
 Kassiber does not trust it silently: you see its SHA-256 fingerprint once,
 compare it with the server, and confirm. The certificate is then pinned for
 that backend only. This works for Electrum `ssl://`, Esplora / Explorer API
-`https://`, and Bitcoin Core RPC `https://` backends that are already saved.
+`https://`, and Bitcoin Core RPC `https://` backends, whether already saved or
+being added in the desktop (see [adding a backend](#trusting-a-new-backends-certificate)).
 
 ```bash
 kassiber backends trust-certificate home
@@ -876,6 +888,15 @@ What happens:
   when the node is reached as `192.168.1.10` or `node.local`. This applies to
   any `CERTIFICATE` file holding the server's own certificate; a CA
   certificate still verifies the server's chain and host name as usual.
+- A pin this flow wrote is an exact-leaf pin. Kassiber recognizes it by its
+  shape, a `certificates/<sha256>.pem` file holding exactly the one
+  certificate whose SHA-256 is its name, and accepts only that certificate,
+  checking its validity dates on every connection. Even a confirmed
+  certificate that is also a CA (some self-signed certificates are) never
+  vouches for another leaf it signed: that is `tls_certificate_changed`. A
+  `CERTIFICATE` file of your own, anywhere else or with any other content,
+  keeps the rule above: its certificates also act as CA roots for the
+  server's chain.
 - Plaintext URLs (`tcp://`, `http://`), BTCPay, and Lightning backends are
   refused (`backend_certificate_plaintext`, `backend_certificate_unsupported`).
   A `.onion` backend needs its Tor proxy as for any connection.
@@ -894,6 +915,51 @@ certificate** row with **Check certificate…**, highlighted when a connection
 test failed for one of these reasons. A wallet sync that fails for one of them
 offers the same dialog beside the error on the wallet's page. Neither is an
 AI or MCP tool: trusting a certificate is your decision.
+
+### Trusting a new backend's certificate
+
+**Settings → Network → Add backend** offers the same dialog before the
+backend is saved, so a server with a self-signed certificate can be added
+without turning verification off. It appears only after the form's
+connection test (**Test connection**, or **Connect and save**) failed because
+the certificate is not trusted (or changed from the one the form already
+pins), and only for an Electrum `ssl://` endpoint or a custom `https://`
+Explorer API / Core RPC endpoint with verification on.
+
+- **Check certificate…** opens the dialog and contacts nothing. **Fetch
+  certificate** reads the certificate of the form's endpoint through the
+  form's proxy, exactly as for a saved backend: the form's kind, URL and proxy
+  are all that is sent to the daemon, never credentials.
+- **Trust this server** sends the fingerprint you reviewed and the form's
+  endpoint as it is then. The daemon refuses an endpoint or proxy that
+  changed since the fetch (`backend_certificate_config_changed`, before
+  connecting), fetches again, refuses a different fingerprint
+  (`backend_certificate_mismatch`), and writes the same owner-only
+  `<data root>/certificates/<sha256>.pem` pin. No backend is saved or changed.
+- The form then uses the pin as the backend's certificate, runs its
+  connection test again with it, and shows the trusted fingerprint. **Add
+  backend** saves the backend with that certificate. The pin is bound to the
+  kind, URL and proxy it was confirmed for: changing the server, host, port or
+  proxy drops it from the form (and the fingerprint line) before anything is
+  tested or saved, so the certificate has to be checked again for the new
+  endpoint. Closing the form, or switching books, while a fetch or trust is
+  running discards its answer.
+- While **Use a proxy** is on but its host or port is blank, the form says so
+  and blocks **Test connection**, saving and the certificate check: an
+  incomplete proxy never turns into a direct connection.
+- A pin trusted from the form but never saved stays in the certificates
+  folder (as does the pin of a deleted backend); trusting the same
+  certificate again reuses the file.
+- Expired or not-yet-valid certificates are refused
+  (`backend_certificate_unpinnable`, with `reason` and the certificate's
+  `not_before`/`not_after` in the details) and the dialog names the date.
+  A pinned certificate that later expires is refused too: every connection
+  with certificate verification on checks the pin's validity dates. Such a
+  connection to a server whose certificate has expired fails with
+  `tls_certificate_expired` ("The server's TLS certificate has expired")
+  rather than a generic network error, and the form says so instead of
+  offering trust. A backend with `INSECURE=1` (**Disable TLS certificate
+  verification**) checks no certificate at all, dates included.
 
 The pin lives in the data root, so a backup restored elsewhere, or a data root
 moved to another path, needs the certificate trusted again
