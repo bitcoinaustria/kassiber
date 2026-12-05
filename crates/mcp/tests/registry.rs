@@ -175,7 +175,21 @@ fn frozen_residuals(definition: &mut Value) {
     match name.as_str() {
         "transfers_pair" | "transfers_update" | "review_plan" => {
             if let Value::Dict(fields) = properties {
-                fields.retain(|(k, _)| *k != Key::from("residual"));
+                fields.retain(|(k, _)| {
+                    *k != Key::from("residual") && *k != Key::from("expected_network_fee_msat")
+                });
+            }
+        }
+        // The preview's attested fees, passed back unchanged.
+        "review_apply" => {
+            if let Some(artifact) = at(properties, "artifact").and_then(|v| at(v, "properties")) {
+                for side in ["before", "after"] {
+                    if let Some(Value::Dict(fields)) =
+                        at(artifact, side).and_then(|v| at(v, "properties"))
+                    {
+                        fields.retain(|(k, _)| *k != Key::from("attested_fees"));
+                    }
+                }
             }
         }
         "custody_review_plan" | "custody_review_apply" => {

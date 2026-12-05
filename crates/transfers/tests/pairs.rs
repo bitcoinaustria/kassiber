@@ -190,6 +190,41 @@ fn a_gap_residual_classifies_as_an_attested_network_fee() {
         &fixed(&py_str(field(create, "id")), &py_str(field(create, "now"))),
     )
     .unwrap();
+    // A review plan names the gap's exact fee before consent.
+    let version = c
+        .query_row(
+            "SELECT journal_input_version FROM profiles WHERE id='p'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap();
+    let artifact = kassiber_journals::review_workflow::execute(
+        c,
+        &scope,
+        "review.plan",
+        &dict([
+            (
+                "operations",
+                Value::List(vec![dict([
+                    ("type", s("custody_gap")),
+                    ("action", s("classify_residual")),
+                    ("gap_id", gap.clone()),
+                    ("classification", s("network_fee")),
+                    ("reason", s("Channel close and sweep fees")),
+                ])]),
+            ),
+            ("expected_input_version", Value::Int(version.into())),
+        ]),
+        "user",
+        &fixed(
+            "5c6d7e8f-0000-4000-8000-000000000009",
+            "2025-06-01T02:30:00Z",
+        ),
+    )
+    .unwrap_or_else(|e| panic!("plan refused: {e:?}"));
+    let fees = list(field(field(&artifact, "after"), "attested_fees")).to_vec();
+    assert_eq!(field(&fees[0], "network_fee_msat"), &Value::Int(100.into()));
+    assert_eq!(field(&fees[0], "gap_id"), &gap);
     let classified = execute_with_sources(
         c,
         &scope,

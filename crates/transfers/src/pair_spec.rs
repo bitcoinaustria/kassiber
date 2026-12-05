@@ -610,7 +610,14 @@ pub(super) fn principal_shortfall(row: &Value, reviewed: i128) -> Result<i128> {
 /// (`boundary_amounts`): an outbound row's debit without its observed fee,
 /// an inbound row's receipt.
 pub(super) fn principal_msat(row: &Value, prefix: &str) -> Result<i128> {
-    let amounts = review::boundary_amounts(&codec::to_json(&boundary(row, prefix)))
+    row_principal(&boundary(row, prefix))
+}
+
+/// A transaction row's principal (`direction`, `amount`, `fee`,
+/// `amount_includes_fee`) through `boundary_amounts`, in the range pair
+/// arithmetic uses.
+pub(super) fn row_principal(row: &Value) -> Result<i128> {
+    let amounts = review::boundary_amounts(&codec::to_json(row))
         .map_err(|e| AppError::new("validation", e.message))?;
     amounts["principal_msat"]
         .to_string()

@@ -184,7 +184,7 @@
   {
     "id": "pair-residual-owner-only",
     "file": "crates/transfers/src/pair_authoring.rs",
-    "find": "    if provider_swap || text_source(args) == \"import\" {",
+    "find": "    if provider_swap || [\"import\", \"migration\"].contains(&source.as_str()) {",
     "replace": "    if false {",
     "expect_failing": ["an_attested_fee_needs_a_reason_and_a_shortfall"],
     "rule": "Only the owner attests a network fee; an import never does."
@@ -192,8 +192,8 @@
   {
     "id": "pair-residual-policy-code",
     "file": "crates/transfers/src/pair_authoring.rs",
-    "find": "fn residual_policy(chosen: &str, out: Value, inbound: Value) -> Result<()> {\n    if chosen != \"carrying-value\" {",
-    "replace": "fn residual_policy(chosen: &str, out: Value, inbound: Value) -> Result<()> {\n    if false {",
+    "find": "    if chosen != \"carrying-value\" || spec::asset(assets[0]) != spec::asset(assets[1]) {",
+    "replace": "    if false {",
     "expect_failing": ["an_attested_fee_needs_a_reason_and_a_shortfall"],
     "rule": "A taxable pair asking for an attested fee gets the documented pair_residual_unsupported refusal."
   },
@@ -212,5 +212,29 @@
     "replace": "    let attestable = if false {",
     "expect_failing": ["pair_options_name_the_attestable_network_fee"],
     "rule": "The consent card reads the exact fee a pair would attest."
+  },
+  {
+    "id": "pair-residual-owner-only-trimmed",
+    "file": "crates/transfers/src/pair_authoring.rs",
+    "find": "    let source = kassiber_pytext::lower(kassiber_pytext::strip(&text_source(args)));",
+    "replace": "    let source = text_source(args);",
+    "expect_failing": ["padded_import_migration_and_two_assets_are_refused"],
+    "rule": "A padded import source is still an import, as storage trims it."
+  },
+  {
+    "id": "pair-residual-expected-fee",
+    "file": "crates/transfers/src/pair_authoring.rs",
+    "find": "        if expected != &spec::num(shortfall) {",
+    "replace": "        if false {",
+    "expect_failing": ["a_restored_attestation_is_bound_to_its_fee"],
+    "rule": "A restored attestation is bound to the fee the owner attested."
+  },
+  {
+    "id": "transfer-audit-attested-fee",
+    "file": "crates/journals/src/cli.rs",
+    "find": "            if let Some(extra) = attested.get(&source_id) {",
+    "replace": "            if let Some(extra) = None::<&BigInt> {",
+    "expect_failing": ["an_attested_close_fee_books_like_an_observed_transfer_fee"],
+    "rule": "The transfer audit reports an attested fee like the observed fee it books as."
   }
 ]

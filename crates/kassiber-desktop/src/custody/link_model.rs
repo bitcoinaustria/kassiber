@@ -141,9 +141,6 @@ pub struct RelinkTerms {
     pub swap_fee_msat: Option<serde_json::Value>,
     pub send_amount_msat: Option<serde_json::Value>,
     pub receipt_amount_msat: Option<serde_json::Value>,
-    /// The pair booked its shortfall as network fees the owner attested: linking it again
-    /// restores that residual.
-    pub attested_residual: bool,
 }
 
 /// The `swap_fee_kind` of a shortfall the owner attested as network fees.
@@ -160,7 +157,6 @@ pub fn relink_terms(raw: &serde_json::Value) -> RelinkTerms {
         swap_fee_msat: non_null(&raw["swap_fee_msat"]),
         send_amount_msat: non_null(&raw["out"]["full_amount_msat"]),
         receipt_amount_msat: non_null(&raw["in"]["full_amount_msat"]),
-        attested_residual: raw["swap_fee_kind"].as_str() == Some(ATTESTED_FEE_KIND),
     }
 }
 
@@ -1151,18 +1147,10 @@ mod tests {
     }
 
     #[test]
-    fn relink_terms_keep_an_attested_network_fee() {
-        let raw = serde_json::json!({"swap_fee_msat": 359_000, "swap_fee_kind": ATTESTED_FEE_KIND});
-        assert!(relink_terms(&raw).attested_residual);
-        assert!(!relink_terms(&serde_json::json!({"swap_fee_kind": "combined"})).attested_residual);
-    }
-
-    #[test]
     fn relink_portions() {
         let t = |o: i64, f: i64, s: i64, r: i64| RelinkTerms {
             out_amount_msat: Some(serde_json::json!(o)),
             swap_fee_msat: Some(serde_json::json!(f)),
-            attested_residual: false,
             send_amount_msat: Some(serde_json::json!(s)),
             receipt_amount_msat: Some(serde_json::json!(r)),
         };

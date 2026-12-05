@@ -2022,6 +2022,11 @@ See [tax countries](docs/reference/tax-countries.md) and
   `supported_operations`. The frozen review-case vectors pin the list, so
   it needs the reviewed regeneration flow and owner sign-off; until then
   the docs say such a case accepts it.
+- [ ] Send the assistant consent card's attestable-fee read
+  (`ui.transfers.pair_options`) with `App::send_ticket`. Deferred (edge
+  case): a book reset clears the read and its id, and no wrong amount
+  reaching a card was shown; the card already blocks approval until the
+  exact fee is read.
 
 - [ ] Resolve outbound collaborative rows without excluding them. A received
   Payjoin now clears through its acquisition kind

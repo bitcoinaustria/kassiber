@@ -163,6 +163,15 @@ pub fn undo_hint(tool: &str, arguments: &Value, data: &Value, now_us: i64) -> Op
                         ("policy", text(get(pair, "policy"))),
                         ("notes", text(get(pair, "notes"))),
                         ("residual", Some(s("network_fee"))),
+                        // Bound to the fee the owner attested: a corrected
+                        // observation since then is refused, not re-attested.
+                        (
+                            "expected_network_fee_msat",
+                            match get(pair, "swap_fee_msat") {
+                                Some(fee @ Value::Int(_)) => Some(fee.clone()),
+                                _ => None,
+                            },
+                        ),
                     ],
                 );
             }
@@ -367,6 +376,10 @@ mod attested_residual_tests {
         let hint = undo_hint("ui.transfers.unpair", &Value::Dict(Vec::new()), &data, 0).unwrap();
         let arguments = get(&hint, "arguments").unwrap();
         assert_eq!(get(arguments, "residual"), Some(&s("network_fee")));
+        assert_eq!(
+            get(arguments, "expected_network_fee_msat"),
+            Some(&Value::Int(359_000.into()))
+        );
         assert_eq!(get(arguments, "out_amount"), None);
     }
 }
