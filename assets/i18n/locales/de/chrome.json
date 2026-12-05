@@ -57,7 +57,8 @@
       "fallbackWorkspace": "Meine Bücher",
       "fallbackProfile": "Privat",
       "books": "Bücher",
-      "menuLabel": "{{name}} · {{detail}}: Bücher und Sperren"
+      "menuLabel": "{{name}} · {{detail}}: Bücher und Sperren",
+      "menuLabelName": "{{name}}: Bücher und Sperren"
     },
     "version": {
       "devTitle": "Kassiber lokaler Dev-Build ({{commit}})",
@@ -109,7 +110,9 @@
   "projects": {
     "menuLabel": "Bücher-Sets",
     "switchFailedTitle": "Bücher-Set konnte nicht gewechselt werden",
-    "switchFailedBody": "Kassiber konnte dieses Bücher-Set nicht öffnen."
+    "switchFailedBody": "Kassiber konnte dieses Bücher-Set nicht öffnen.",
+    "approveFailedTitle": "Ordner des Bücher-Sets konnte nicht freigegeben werden",
+    "approveFailedBody": "Prüfe die Berechtigungen des Konfigurationsordners der App und wähle das Bücher-Set dann erneut aus."
   },
   "routeMeta": {
     "activity": {
@@ -123,7 +126,7 @@
     },
     "wallets": {
       "label": "Wallets durchsuchen",
-      "placeholder": "Wallets, Importe, Backends suchen…"
+      "placeholder": "Wallets, Börsen, Nodes, Dateien suchen…"
     },
     "booksOverview": {
       "title": "Bücher-Set-Übersicht",
@@ -523,14 +526,8 @@
     "importRootOpening": "Kassiber öffnet noch den ausgewählten Ordner mit lokalen Büchern.",
     "passphraseRequiredError": "Gib deine Passphrase ein.",
     "touchIdNotFound": "Für Touch ID ist keine Passphrase gespeichert. Entsperre einmal mit der Passphrase, um sie erneut zu speichern.",
-    "title": "Bücher entsperren",
-    "sessionTitle": "Deine Bücher sind gesperrt",
-    "lead": {
-      "encrypted": "Gib die Passphrase ein, um deine Bücher auf diesem Gerät zu entschlüsseln.",
-      "daemon-auth": "Gib die Passphrase erneut ein, um sie anzuzeigen.",
-      "session": "Solange Kassiber gesperrt ist, wird nichts aus deinen Büchern angezeigt."
-    },
     "passphrase": "Passphrase",
+    "encrypted": "Verschlüsselt",
     "touchIdUnavailableReason": "Touch-ID-Entsperrung ist nicht verfügbar: {{reason}}",
     "touchIdUnavailable": "Entsperren mit Touch ID ist gerade nicht verfügbar.",
     "touchIdNotSetUpReason": "Touch-ID-Entsperrung ist nicht eingerichtet: {{reason}}",
@@ -538,7 +535,6 @@
     "useTouchIdNextTime": "Beim nächsten Mal Touch ID verwenden",
     "useTouchIdNextTimeBody": "Speichert deine Passphrase für diese App im macOS-Schlüsselbund, lesbar erst nach Touch ID. Das gespeicherte Entsperren der CLI ist davon getrennt.",
     "waitingForTouchId": "Warten auf Touch ID…",
-    "touchIdLead": "Bestätige mit Touch ID im macOS-Dialog.",
     "unlockWithTouchId": "Mit Touch ID entsperren",
     "unlocking": "Wird entsperrt…",
     "unlock": "Entsperren",
@@ -574,6 +570,10 @@
     "columnState": "Status",
     "columnConnection": "Verbindung",
     "columnEndpoint": "Endpunkt",
+    "sample": {
+      "tag": "Beispiel",
+      "note": "Demo-Buch: Beispielverbindungen. Es wird nichts kontaktiert."
+    },
     "route": {
       "tor": "Tor",
       "proxy": "Proxy",
@@ -587,7 +587,8 @@
       "online": "Verbindungen online",
       "neutral": "Verbindungen nicht geprüft",
       "none": "Nichts verbunden",
-      "offlineMode": "Offline-Modus"
+      "offlineMode": "Offline-Modus",
+      "sample": "Beispielverbindungen (Demo-Buch)"
     },
     "health": {
       "healthy": "In Ordnung",
@@ -596,7 +597,8 @@
       "notCheckable": "Nicht prüfbar",
       "notChecked": "Nicht geprüft",
       "skipped": "Prüfung übersprungen",
-      "offline": "Offline"
+      "offline": "Offline",
+      "notContacted": "Nicht kontaktiert"
     },
     "unsupportedTitle": "HTTP-Explorer-Backends werden aufgeführt, aber von hier aus nicht geprüft. Die Verbindungsprüfung deckt Electrum-/Fulcrum-Backends ab.",
     "checkPassed": "Verbindungsprüfung erfolgreich.",
@@ -803,6 +805,15 @@
     "region": "Meldungen ({hotkey})",
     "dismiss": "Schließen"
   },
+  "starPrompt": {
+    "title": "Gefällt dir Kassiber?",
+    "body": "Ein Stern auf GitHub hilft, dass mehr Leute Kassiber finden.",
+    "open": "Stern auf GitHub",
+    "openName": "Stern auf GitHub: öffnet deinen Browser, Kassiber selbst sendet nichts",
+    "never": "Nicht mehr fragen",
+    "thanksTitle": "Danke fürs Vorbeischauen!",
+    "thanksBody": "GitHub ist in deinem Browser offen. Wir fragen nicht noch einmal."
+  },
   "demo": {
     "badge": "Demo",
     "region": "Demo-Buch",
@@ -815,7 +826,7 @@
     "resetDone": "Das Demo-Buch wurde zurückgesetzt.",
     "opened": "Du bist im Demo-Buch: Beispieldaten, getrennt von deinen eigenen Büchern. Zum Verlassen auf den Buchnamen klicken.",
     "tryEntry": "Demo-Buch ausprobieren",
-    "mcpHint": "In der Demo öffnet der Agent-Befehl nur das Demo-Buch und nutzt die eigenen Agent-Einstellungen der Demo."
+    "mcpHint": "Deine MCP-Einrichtung bleibt für die Demo gleich. Erlaube den Zugriff unten, solange du in der Demo bist; sie nutzt die eigenen Einstellungen der Demo und endet automatisch, wenn du die Demo verlässt oder Kassiber schließt."
   },
   "maintProgress": {
     "sourceOf": "Quelle {{index}} von {{total}}",

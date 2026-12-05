@@ -36,6 +36,9 @@ fi
 case "$version" in
   *[!0-9A-Za-z.+:~-]*|"") echo "Invalid Debian version: $version" >&2; exit 2 ;;
 esac
+# SemVer pre-releases (1.0.0-alpha.0) become 1.0.0~alpha.0 so the stable release upgrades them;
+# a `-` would start a Debian revision that sorts after 1.0.0.
+deb_version="${version//-/\~}"
 if [ -z "$architecture" ]; then
   architecture="$(dpkg --print-architecture)"
 fi
@@ -57,7 +60,7 @@ install -m 0755 "$binary" "$package_root/usr/bin/kassiber"
 
 printf '%s\n' \
   'Package: kassiber-cli' \
-  "Version: $version" \
+  "Version: $deb_version" \
   "Architecture: $architecture" \
   'Maintainer: Bitcoin Austria' \
   'Section: utils' \

@@ -17,7 +17,7 @@ fn bdk_wallet_uses_pinned_pure_state_without_transport_or_file_store() {
         .unwrap();
     assert!(output.status.success());
     let tree = String::from_utf8(output.stdout).unwrap();
-    for required in ["bdk_wallet v3.0.0", "bdk_chain v0.23.3", "bdk_core v0.6.3"] {
+    for required in ["bdk_wallet v3.2.1", "bdk_chain v0.23.4", "bdk_core v0.6.4"] {
         assert!(
             tree.lines()
                 .any(|line| line == required || line == format!("{required} (*)")),
@@ -33,6 +33,8 @@ fn bdk_wallet_uses_pinned_pure_state_without_transport_or_file_store() {
                 "electrum-client",
                 "esplora-client",
                 "bdk_file_store",
+                // Transaction building: watch-only wallets never spend.
+                "bdk_tx",
                 "reqwest",
                 "ureq"
             ]
@@ -63,7 +65,7 @@ fn lwk_wollet_is_pinned_without_clients_or_network_features() {
     assert!(output.status.success());
     let tree = String::from_utf8(output.stdout).unwrap();
     let lines: Vec<&str> = tree.lines().map(|l| l.trim_end_matches(" (*)")).collect();
-    for required in ["lwk_wollet v0.18.0", "lwk_common v0.18.1"] {
+    for required in ["lwk_wollet v0.20.0", "lwk_common v0.20.0"] {
         assert!(lines.contains(&required), "{required}");
     }
     for line in &lines {
@@ -83,7 +85,6 @@ fn lwk_wollet_is_pinned_without_clients_or_network_features() {
                 "mio",
                 "lwk_jade",
                 "lwk_signer",
-                "lwk_registry",
                 "lwk_prices",
                 "lwk_boltz",
             ]
@@ -92,6 +93,11 @@ fn lwk_wollet_is_pinned_without_clients_or_network_features() {
         );
         // Default features are off, so lwk_wollet enables none of its own.
         assert!(!line.starts_with("lwk_wollet feature"), "{line}");
+        // lwk_wollet 0.20 always links lwk_registry; only its `client`
+        // feature brings the HTTP client, and `default` is empty.
+        if let Some(feature) = line.strip_prefix("lwk_registry feature ") {
+            assert_eq!(feature, "\"default\"", "{line}");
+        }
         if let Some(feature) = line.strip_prefix("lwk_common feature ") {
             assert!(["\"amp0\"", "\"default\""].contains(&feature), "{line}");
         }

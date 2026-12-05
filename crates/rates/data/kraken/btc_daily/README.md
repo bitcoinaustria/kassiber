@@ -8,6 +8,9 @@ extracted long-history daily files with the 2023 quarterly archives through
 `Kraken_OHLCVT_Q1_2026.zip`, preferring the newer quarterly archive rows where
 they overlap. `BTCUSD_Daily_OHLC.csv` was used as a cross-check for the older
 USD history; it did not contain timestamps beyond `XBTUSD_1440.csv`.
+Kraken's `Kraken_OHLCVT_2026Q2.zip` and `Kraken_OHLCVT_2026Q3.zip` were then
+appended with the update tool described in `../btc_hourly/README.md`, which
+updates both bundles together.
 
 The pre-Kraken portion was backfilled in the same seven-column daily row shape
 from Coin Metrics public BTC `PriceUSD` history. BTC-EUR rows use Coin Metrics
@@ -17,10 +20,10 @@ rows set `open=high=low=close` and `volume=trades=0`.
 
 Coverage:
 
-- `XBTEUR_1440.csv`: cached close timestamps from `2011-01-01` through
-  `2026-04-01`.
-- `XBTUSD_1440.csv`: cached close timestamps from `2011-01-01` through
-  `2026-04-01`.
+- `XBTEUR_1440.csv`: 5748 rows, cached close timestamps from `2011-01-01`
+  through `2026-10-01`.
+- `XBTUSD_1440.csv`: 5741 rows, cached close timestamps from `2011-01-01`
+  through `2026-10-01`.
 
 `XBTUSD_1440.csv` was missing `2024-03-31` in the daily archives, so that row
 was derived by rolling up Kraken's own `XBTUSD_1.csv` minute candles for that

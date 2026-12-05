@@ -146,6 +146,10 @@ pub(super) struct Mapped {
     pub tally: Tally,
     /// The exchange's own counts of left-out events, where it reports them.
     pub skipped: Option<Py>,
+    /// Record ids the provider's own history shows never took effect (a
+    /// withdrawal it cancelled): a sync refuses while the wallet still counts
+    /// one an earlier sync stored ([`Mapper::void`]).
+    pub voided: Vec<PyStr>,
 }
 
 /// Turns one exchange's events into records under one wallet's asset scope.
@@ -168,6 +172,11 @@ pub(super) struct Mapper {
     /// The exchange's own `skipped` counts, where they are not the shared
     /// three (Bitfinex counts canceled and unfinished movements).
     counted: Option<Py>,
+    /// Whether the fetch may read the provider's funding evidence (Kraken's
+    /// funding status, Bitstamp's crypto transactions): only inside the
+    /// user-triggered sync, never in the desktop's setup preview.
+    enriches: bool,
+    voided: Vec<PyStr>,
 }
 
 impl Mapper {
@@ -194,7 +203,21 @@ impl Mapper {
             other: 0,
             internal: 0,
             counted: None,
+            enriches: true,
+            voided: vec![],
         }
+    }
+
+    /// The desktop's setup preview: the fetch reads the histories only,
+    /// none of the funding evidence a sync adds.
+    pub fn previewing(mut self) -> Self {
+        self.enriches = false;
+        self
+    }
+
+    /// Whether the fetch may read funding evidence (see [`Self::previewing`]).
+    pub fn enriches(&self) -> bool {
+        self.enriches
     }
 
     /// Whether an event moving `assets` (canonical codes; blank codes are
@@ -270,6 +293,12 @@ impl Mapper {
     /// importer does not read.
     pub fn notice(&mut self, text: String) {
         self.tally.notice(text);
+    }
+
+    /// Counts BTC deposits and withdrawals left out because they moved on
+    /// another network, where BTC is a token (`assets.other_network`).
+    pub fn other_network(&mut self, rows: i64) {
+        self.tally.other_network(self.exchange.provider, rows);
     }
 
     /// Sets the envelope's `skipped` to the exchange's own counts.
@@ -353,10 +382,18 @@ impl Mapper {
         Ok(())
     }
 
-    /// Counts a move between the user's own balances on the exchange: the
-    /// account's holdings do not change, so nothing is stored.
+    /// Counts a move between the user's own balances on the exchange, or a
+    /// provider entry and its reversal: the account's holdings do not
+    /// change, so nothing is stored.
     pub fn internal(&mut self) {
         self.internal += 1;
+    }
+
+    /// Names a record id the provider's history shows never took effect (a
+    /// withdrawal it cancelled), so a sync refuses while the wallet still
+    /// counts the row an earlier sync stored under it.
+    pub fn void(&mut self, external_id: PyStr) {
+        self.voided.push(external_id);
     }
 
     pub fn finish(mut self) -> Mapped {
@@ -374,6 +411,7 @@ impl Mapper {
             records: self.records,
             tally: self.tally,
             skipped,
+            voided: self.voided,
         }
     }
 }

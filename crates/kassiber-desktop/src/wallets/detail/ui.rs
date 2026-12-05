@@ -1,14 +1,15 @@
 //! Local building blocks of the wallet detail: shadcn Input/Textarea/Checkbox/Select, the
 //! Dialog frame, Card variants, Badge, CopyButton, DetailRow and the Tailwind tint helpers.
 
-use rune::{Color, El, Icon, Shadow, TextEdit, TextStyle, col, el, row, text, text_input};
+use rune::{Color, El, Shadow, TextEdit, TextStyle, col, el, row, text, text_input};
 
 use crate::app::App;
 use crate::i18n::t;
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant, button, icon_button};
+use crate::txdetail::widgets::{Variant, icon_button};
 use crate::ui::ic;
+use crate::ui::oneline::{Cut, revealed};
 
 pub fn h(s: &str) -> Color {
     rune::color::hex(s).expect("hex")
@@ -299,7 +300,14 @@ pub fn checkbox_row(
 
 /// A native `<select>` trigger (`h-9 w-full rounded-md border border-input bg-background px-3
 /// text-sm`), drawn as the platform draws it in Chromium: value left, chevron right.
-pub fn select_trigger(tk: &Tk, key: &str, label: &str, value: &str, expanded: bool) -> El {
+pub fn select_trigger(
+    tk: &Tk,
+    key: &str,
+    label: &str,
+    value: &str,
+    cut: Cut,
+    expanded: bool,
+) -> El {
     row()
         .key(key.to_owned())
         .w_full()
@@ -317,51 +325,87 @@ pub fn select_trigger(tk: &Tk, key: &str, label: &str, value: &str, expanded: bo
         .a11y_value(value.to_owned())
         .expanded(expanded)
         .focusable(true)
+        // A backend or BTCPay instance is a name (`Cut::Middle`), so two that differ only at the
+        // end stay told apart; an instruction such as "Keep current backend" is prose
+        // (`Cut::End`). Whole on hover either way; the chevron keeps its place.
         .child(
-            text(value.to_owned())
+            revealed(value.to_owned(), cut)
                 .font(tk.tsm(400.0))
                 .color(tk.fg)
-                .truncate()
-                .min_w(0.0),
+                .shrink(),
         )
         .child(ic(&I::CHEVRON_DOWN, tk.r(1.0), tk.fg))
 }
 
+/// What a [`detail_row`] shows, which says how it gives way in a narrow row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Val {
+    /// A label or description ("Watch-only", "Native SegWit"): cut at the end.
+    Prose,
+    /// A name: a backend, an account or group label. Cut in the middle, so "Cold Storage" and
+    /// "Cold Storage 2024" stay told apart.
+    Name,
+    /// An id or path in `font-mono text-xs`: cut in the middle.
+    Id,
+    /// A count, amount or date: never cut. The label beside it gives way instead.
+    Number,
+}
+
 /// `DetailRow`: `flex items-center gap-3 text-sm`; the label `text-xs font-medium muted`, the
-/// value right-aligned and truncated (`font-mono text-xs` when `mono`), an optional trailing
-/// element (a copy button).
-pub fn detail_row(tk: &Tk, label: &str, value: &str, mono: bool, trailing: Option<El>) -> El {
-    let style = if mono {
+/// value right-aligned (`font-mono text-xs` for [`Val::Id`]), an optional trailing element
+/// (a copy button). Whichever of label and value gives way shows its whole text on hover.
+pub fn detail_row(tk: &Tk, label: &str, value: &str, kind: Val, trailing: Option<El>) -> El {
+    let style = if kind == Val::Id {
         tk.txs(400.0).mono()
     } else {
         tk.tsm(400.0)
+    };
+    let label_el = |cut: bool| {
+        let l = if cut {
+            revealed(label.to_owned(), Cut::End)
+        } else {
+            text(label.to_owned())
+        };
+        l.font(tk.txs(500.0)).color(tk.muted_fg)
     };
     let mut r = row()
         .w_full()
         .min_w(0.0)
         .gap(tk.r(0.75))
         .center_y()
-        .min_h(tk.r(1.25))
-        .child(
-            text(label.to_owned())
-                .font(tk.txs(500.0))
-                .color(tk.muted_fg),
-        )
-        .child(
-            row()
-                .grow(1.0)
-                .min_w(0.0)
-                .justify_end()
-                .child(text(value.to_owned()).font(style).color(tk.fg).truncate()),
-        );
+        .min_h(tk.r(1.25));
+    r = match kind {
+        Val::Number => r.child(label_el(true)).child(
+            row().grow(1.0).justify_end().child(
+                text(value.to_owned())
+                    .font(style.features("'tnum' 1"))
+                    .color(tk.fg),
+            ),
+        ),
+        Val::Prose | Val::Name | Val::Id => r.child(label_el(false)).child(
+            row().grow(1.0).shrink().justify_end().child(
+                revealed(
+                    value.to_owned(),
+                    if kind == Val::Prose {
+                        Cut::End
+                    } else {
+                        Cut::Middle
+                    },
+                )
+                .font(style)
+                .color(tk.fg),
+            ),
+        ),
+    };
     if let Some(t) = trailing {
         r = r.child(t);
     }
     r
 }
 
-/// `CopyButton` (`outline icon-xs`, or `ghost size-5`): copies `value`, flips to a check for
-/// 1.1 s. `copied` says whether this button's check is showing.
+/// `CopyButton` (1.75 rem, `Outline`, or `Ghost` inside table rows): `crate::ui::copy_button`
+/// keeping its check in `wallets.detail.copied`. `copied` says whether this button's check is
+/// showing.
 pub fn copy_button(
     tk: &Tk,
     key: &str,
@@ -370,42 +414,22 @@ pub fn copy_button(
     ghost: bool,
     copied: bool,
 ) -> El {
-    let name = if copied {
-        t("chrome:copyButton.copied")
-    } else {
-        aria.unwrap_or_else(|| t("chrome:copyButton.copy"))
-    };
-    let glyph: &'static Icon = if copied { &I::CHECK } else { &I::COPY };
-    let ink = if copied {
-        emerald_text(tk)
-    } else if ghost {
-        tk.muted_fg
-    } else {
-        tk.fg
-    };
-    let side = if ghost { tk.r(1.25) } else { tk.r(1.75) };
     let variant = if ghost {
         Variant::Ghost
     } else {
         Variant::Outline
     };
-    let value = value.to_owned();
     let k = key.to_owned();
-    crate::txdetail::widgets::button_surface(
+    crate::ui::copy_button(
         tk,
-        row().key(key.to_owned()).size(side, side).center(),
+        key,
         variant,
+        tk.r(1.75),
+        aria.unwrap_or_else(|| t("chrome:copyButton.copy")),
+        copied,
+        value.to_owned(),
+        move |a, until| a.wallets.detail.copied = Some((k.clone(), until)),
     )
-    .role("button")
-    .label(name.clone())
-    .help(name)
-    .focusable(true)
-    .on_press_tx(move |a: &mut App, tx: &mut rune::Tx| {
-        crate::osleaks::clipboard::copy(a, tx, value.clone());
-        a.wallets.detail.copied = Some((k.clone(), a.clock + 1.1));
-        tx.wake_after(std::time::Duration::from_millis(1150));
-    })
-    .child(ic(glyph, tk.r(0.75), ink))
 }
 
 /// `DialogContent` (ui/dialog.tsx): the faint glass backdrop, then the `kb-glass-dialog` surface
@@ -523,7 +547,10 @@ pub fn dialog(
 }
 
 /// `DialogHeader` (`flex flex-col gap-2`): title (`text-lg leading-none font-semibold`) and
-/// description (`text-sm text-muted-foreground`).
+/// description (`text-sm text-muted-foreground`). The description may name a file or wallet
+/// (the rollback confirmation names the import's file): a name with no spaces breaks inside
+/// itself rather than running out of the dialog, so the whole name stays readable where the
+/// user confirms.
 pub fn dialog_header(tk: &Tk, title: &str, desc: &str) -> El {
     col()
         .w_full()
@@ -539,7 +566,7 @@ pub fn dialog_header(tk: &Tk, title: &str, desc: &str) -> El {
             text(desc.to_owned())
                 .font(tk.tsm(400.0))
                 .color(tk.muted_fg)
-                .wrap()
+                .wrap_anywhere()
                 .w_full(),
         )
 }
@@ -547,42 +574,6 @@ pub fn dialog_header(tk: &Tk, title: &str, desc: &str) -> El {
 /// `DialogFooter` (`flex-col-reverse gap-2 sm:flex-row sm:justify-end`).
 pub fn dialog_footer(tk: &Tk, items: Vec<El>) -> El {
     row().w_full().justify_end().gap(tk.r(0.5)).children(items)
-}
-
-/// shadcn `Button variant="destructive"` (`bg-destructive text-white`, dark `bg-destructive/60`).
-pub fn destructive_button(tk: &Tk, key: &str, label: &str, enabled: bool) -> El {
-    crate::ui::button::button(
-        tk,
-        key,
-        crate::ui::button::Variant::Destructive,
-        crate::ui::button::Size::Default,
-        None,
-        label,
-        enabled,
-    )
-}
-
-/// The error line under a form (`m-0 text-sm text-destructive`).
-pub fn error_line(tk: &Tk, s: &str) -> El {
-    text(s.to_owned())
-        .font(tk.tsm(400.0))
-        .color(tk.destructive)
-        .wrap()
-        .w_full()
-        .role("alert")
-}
-
-/// A pending-safe button: default/outline from txdetail's widgets.
-pub fn btn(
-    tk: &Tk,
-    key: &str,
-    variant: Variant,
-    size: Size,
-    glyph: Option<&'static Icon>,
-    label: &str,
-    enabled: bool,
-) -> El {
-    button(tk, key.to_owned(), variant, size, glyph, label, enabled)
 }
 
 /// `Skeleton` (`bg-accent animate-pulse rounded-md`).

@@ -315,9 +315,10 @@ pub fn mount(
     let inner = width - 2.0 * (tk.r(0.25) + 1.0);
     let mut p = popup::Popup::menu(anchor, close).list_key(format!("{key}-list"));
     let sub = render(tk, &mut p, anchor, open_sub, entries, width);
+    // At least `width`: a longer label (German's) widens the menu instead of being cut.
     let wrap = move |l: El| {
-        surface(tk, col().w(inner).min_h(0.0).child(l))
-            .w(width)
+        surface(tk, col().min_w(inner).min_h(0.0).child(l))
+            .min_w(width)
             .key(key.to_owned())
     };
     p.mount(tk, layer, col().w_full(), wrap, placement, 4.0);

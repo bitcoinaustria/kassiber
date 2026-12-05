@@ -281,21 +281,7 @@ pub fn card(tk: &Tk, rec: &Recovery) -> El {
                 .autofocus()
                 .on_press(reload_pressed),
         )
-        .child(
-            row()
-                .key("crash-copy")
-                .h(tk.r(2.0))
-                .px(tk.r(0.75))
-                .center()
-                .radius(tk.r(0.375))
-                .fill(tk.muted)
-                .hover(tk.accent)
-                .role("button")
-                .label(copy_label.clone())
-                .focusable(true)
-                .on_press_tx(copy)
-                .child(text(copy_label).font(tk.tsm(500.0)).color(tk.fg)),
-        );
+        .child(crate::ui::outline_button(tk, "crash-copy", None, &copy_label).on_press_tx(copy));
     let mut body = col()
         .key("crash-card")
         .w_full()

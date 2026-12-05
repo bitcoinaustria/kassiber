@@ -80,6 +80,85 @@ pub struct Snapshot {
     pub stale: bool,
     pub error: Option<String>,
     pub checked_at: Option<String>,
+    /// The base URL (or CLI locator) the check went to: results belong to that endpoint, so a
+    /// row edited to another one shows none of them until it is checked again.
+    pub endpoint: Option<String>,
+}
+
+impl Snapshot {
+    /// Whether this result was taken at `url`.
+    pub fn is_for(&self, url: &str) -> bool {
+        self.endpoint
+            .as_deref()
+            .is_some_and(|e| same_endpoint(e, url))
+    }
+}
+
+/// Two spellings of one endpoint, compared as the provider store normalizes them
+/// (`normalize_base_url`): a trailing slash never counts, a CLI locator ignores letter case,
+/// and an HTTP URL ignores it only in its scheme and host. Its path and query keep their case,
+/// so `…/TeamA/v1` and `…/teama/v1` stay two endpoints.
+pub fn same_endpoint(a: &str, b: &str) -> bool {
+    norm_endpoint(a) == norm_endpoint(b)
+}
+
+fn norm_endpoint(s: &str) -> String {
+    let s = s.trim().trim_end_matches('/');
+    match s.split_once("://") {
+        Some((scheme, rest))
+            if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https") =>
+        {
+            let at = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+            let (authority, tail) = rest.split_at(at);
+            format!(
+                "{}://{}{tail}",
+                scheme.to_ascii_lowercase(),
+                authority.to_ascii_lowercase()
+            )
+        }
+        _ => s.to_ascii_lowercase(),
+    }
+}
+
+#[cfg(test)]
+mod endpoint_tests {
+    use super::same_endpoint;
+
+    #[test]
+    fn http_paths_keep_their_case_and_hosts_and_locators_do_not() {
+        assert!(!same_endpoint(
+            "https://gateway.example/TeamA/v1",
+            "https://gateway.example/teama/v1"
+        ));
+        assert!(same_endpoint(
+            "HTTPS://Gateway.Example/TeamA/v1/",
+            "https://gateway.example/TeamA/v1"
+        ));
+        assert!(same_endpoint("Codex-CLI://Default", "codex-cli://default"));
+        assert!(same_endpoint(
+            "http://localhost:11434/v1",
+            " http://LOCALHOST:11434/v1/ "
+        ));
+    }
+}
+
+/// The key a stored runtime check carries its endpoint under ([`stamp`]).
+const ENDPOINT_KEY: &str = "_endpoint";
+
+/// A runtime check's reply as kept for `url` (the endpoint it was asked at).
+pub fn stamp(data: &Value, url: &str) -> Value {
+    let mut v = data.clone();
+    if let Some(o) = v.as_object_mut() {
+        o.insert(ENDPOINT_KEY.into(), Value::String(url.to_owned()));
+    }
+    v
+}
+
+/// Whether a kept runtime check was taken at `url`.
+pub fn stamped_for(data: &Value, url: &str) -> bool {
+    data[ENDPOINT_KEY]
+        .as_str()
+        .is_some_and(|e| same_endpoint(e, url))
 }
 
 /// `NATIVE_AI_PROVIDER_BY_LOCATOR`.
@@ -286,10 +365,15 @@ pub fn initials(label: &str) -> String {
 
 /// `providerIconKey`: the CLI runtime, or `ollama` / `omlx` by name.
 pub fn icon_key(p: &Provider) -> Option<&'static str> {
-    if let Some(r) = native_runtime(&p.base_url) {
+    icon_key_of(&p.name, p.display_name.as_deref(), &p.base_url)
+}
+
+/// [`icon_key`] from a provider's raw fields (a settings row or a preset).
+pub fn icon_key_of(name: &str, display_name: Option<&str>, base_url: &str) -> Option<&'static str> {
+    if let Some(r) = native_runtime(base_url) {
         return Some(r);
     }
-    for label in [p.name.as_str(), p.display_name.as_deref().unwrap_or("")] {
+    for label in [name, display_name.unwrap_or("")] {
         let l = label.trim().to_ascii_lowercase();
         let word = |w: &str| {
             l.starts_with(w) && !l[w.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '_')

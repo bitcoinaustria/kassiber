@@ -7,11 +7,11 @@ persistence and privacy contracts that the replacement must preserve.
 
 > **Python removed.** The observers were first built in the Python backend on
 > the `bdkpython` 3.0.0 and `lwk` 0.18.0 bindings. The Rust backend
-> (`crates/wallets`) now runs them on the same releases' Rust crates
-> (`bdk_wallet` 3.0.0 in `bdk.rs` and `bdk_state.rs`, `lwk_wollet` 0.18.0 in
-> `lwk.rs`) over Kassiber's own transports (`kassiber-net`), with the named
-> compatibility fetchers in `fetch/`. It keeps the Python binding's stored
-> values, so older books restore. Python was removed under
+> (`crates/wallets`) now runs them on the Rust crates (`bdk_wallet` 3.2.1 in
+> `bdk.rs` and `bdk_state.rs`, `lwk_wollet` 0.20.0 in `lwk.rs`) over Kassiber's
+> own transports (`kassiber-net`), with the named compatibility fetchers in
+> `fetch/`. It keeps the Python binding's stored values, so older books
+> restore. Python was removed under
 > [plan 22](../plan/22-python-removal.md): the `kassiber/*.py` paths, the
 > binding platform notes and the Python test inventory below are historical
 > and exist only at the `archive/python-backend` tag. The capability
@@ -338,7 +338,10 @@ scan. Ordinary refreshes reveal a complete unused gap beyond every known used
 index and use `start_sync_with_revealed_spks`; discovery widens and repeats the
 incremental request only when a newly revealed address is used. This prevents
 full descriptor rescans on every refresh without reintroducing a manual gap
-engine.
+engine. Within one refresh, widening at the same tip queries newly revealed
+scripts. A tip change also rechecks earlier scripts. A mempool transaction
+arriving after its script was read is picked up on the next sync even if the
+block tip stays the same.
 
 The exact 3.0.0 Python binding bundles an Electrum client from before the
 upstream stale-anchor rollback fix. Before an incremental Electrum sync,
@@ -382,9 +385,13 @@ former second full scan.
 
 ### LWK persistence representation
 
-`crates/wallets/src/lwk.rs` serves LWK 0.18.0's store without a side database
+`crates/wallets/src/lwk.rs` serves LWK's store without a side database
 or data directory, with the values the Python backend's `lwk_persistence.py`
-wrote. The callback buffers
+wrote. Because this store is not persisted from LWK's point of view, LWK
+neither encrypts it nor upgrades updates to its version 5 (LWK 0.20 does so
+only for a persisted transaction store): values stay the plain version-4
+updates LWK 0.18 wrote, pinned by
+`lwk_store_values_stay_plain_version_four_updates`. The callback buffers
 opaque string-keyed byte values in a request-local map during fetch and scan.
 Only a successful observer apply copies that map into version-1
 `chain_observer_values` rows under the same wallet savepoint as normalized
@@ -406,9 +413,9 @@ graph evidence, and lets transfer/custody conservation require an explicit
 component rather than charging the entire fee to one participant.
 
 An explicit (unblinded) output paid to a wallet script has a public amount
-and asset. LWK 0.18.0 lists it among the transaction's owned outputs, and its
-later spend among the owned inputs, but leaves it out of `WalletTx.balance()`
-and `Wollet.utxos()`. Kassiber adds those explicit owned amounts back into the
+and asset. LWK (0.18 through 0.20) lists it among the transaction's owned
+outputs, and its later spend among the owned inputs, but leaves it out of
+`WalletTx.balance()` and `Wollet.utxos()`. Kassiber adds those explicit owned amounts back into the
 per-asset wallet delta and publishes an unspent explicit output in the
 inventory with `raw.confidential=false`, so it is booked like a confidential
 receipt or spend. A book synced before this correction is repaired by the next
@@ -474,7 +481,20 @@ Kassiber's HTTP transport before connection on both chains.
 Dependency-contract tests fail if an ordinary supported BDK route calls one of
 those adapters or retries through one after a BDK error.
 
+Multiple wallets can fetch in waves during an authorized sync: up to 21 at
+once, and per backend host no more than its
+[parallel-wallet limit](backends.md#parallel-wallet-syncs), one by default on
+a public Electrum server. Each wallet keeps its own backend scope and
+consent. Freshness workers check live job authority with the database owner
+before continuing network work.
+Publication still runs in wallet order inside the caller's write transactions.
+
 ### Esplora and Electrum history checkpoints
+
+Esplora and its mempool alias send the SHA-256 digest of the script in
+digest order, for Bitcoin and Liquid. Electrum reverses those bytes. The
+first Esplora sync after upgrading fetches fresh histories before it can reuse
+script statistics or use memberships as an absence baseline.
 
 - Compatibility Esplora uses `esplora_scripthash_stats`,
   `esplora_stats_fingerprint`, `fetch_esplora_history`,
@@ -486,13 +506,6 @@ those adapters or retries through one after a BDK error.
   `electrum_scripthash_statuses` checkpoint map.
 - `core.freshness` stores those backend-specific maps in
   `freshness_source_states.checkpoint_json`.
-- Esplora's `/scripthash/:hash` takes the SHA-256 of the script in digest
-  order; Electrum takes the same digest byte-reversed. Each checkpoint map is
-  keyed in its protocol's form. Kassiber up to November 2026 (and the Python
-  reference) sent Esplora the reversed form, which Esplora and mempool servers
-  answer as an unused script, so descriptor wallets on those servers synced
-  empty. Their old checkpoint entries match no current key, so the next sync
-  scans again from the start.
 
 The dependency observer blob becomes the authoritative supported-route chain
 state. The freshness checkpoint may retain scheduling metadata, but not a
@@ -515,6 +528,15 @@ parallel transaction/UTXO state machine.
 For supported BDK/LWK routes, dependency canonical transactions and chain
 positions drive confirmation, reorg and replacement deltas. Kassiber still
 normalizes the resulting accounting rows and graph evidence.
+
+Since `bdk_wallet` 3.2.1, BDK verifies the wallet-owned inputs of every
+unconfirmed transaction in an update and drops one whose signatures do not
+verify, together with the evictions it would cause, so a server cannot forge
+a mempool spend of the wallet's coins. Taproot spends need every prevout;
+Kassiber's Electrum translation already supplies the prevout of each input
+(the equivalent of `bdk_electrum`'s `fetch_prev_txouts`), so only invalid
+spends are dropped. A dropped spend produces no record until it confirms
+(`bdk_drops_an_unconfirmed_spend_with_an_unverified_owned_input`).
 
 `core.transaction_verify` reads that stored graph back (the row's own raw
 graph, else a stored or cached reference; never a network lookup) and checks
@@ -628,6 +650,9 @@ or network access:
 - BSMS descriptor records via `parse_bsms_descriptor_record`.
 - Bare xpub/tpub plus explicit script types and SLIP-132 ypub/zpub/upub/vpub
   compatibility input.
+  When the user requests script-type detection for a bare xpub, Esplora probes
+  one script type at a time. A failed probe stops detection and returns the
+  manual fallback with its reason.
 - Samourai/Whirlpool public source sets via
   `core.samourai.import_samourai_wallet_group`, explicit descriptor sources,
   and account-xpub rendering.
@@ -871,7 +896,7 @@ every normalized table, with zero supported-shape fallbacks.
 
 ### Rust Liquid observer
 
-The plan-21 Rust port runs Liquid descriptor wallets on `lwk_wollet` 0.18.0
+The plan-21 Rust port runs Liquid descriptor wallets on `lwk_wollet` 0.20.0
 over Kassiber's own Electrum client, with the Python binding's store values,
 so books the Python backend wrote restore. Every compatibility reason above
 refuses natively before connecting. See [Rust Liquid sync](rust-liquid-sync.md) for the step

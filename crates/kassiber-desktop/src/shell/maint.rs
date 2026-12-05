@@ -210,6 +210,13 @@ fn job_numbers(p: &Value) -> (Option<f64>, Option<f64>) {
     (pos("job_index"), pos("job_total"))
 }
 
+// During prefetch, wallet counters can interleave before any queued job
+// has started. They describe the labelled wallet, not the whole book.
+fn wallet_prefetch(p: &Value) -> bool {
+    let (index, total) = job_numbers(p);
+    index.is_none() && total.is_some_and(|n| n > 1.0) && s(p, "wallet").is_some()
+}
+
 fn source(p: &Value) -> &str {
     s(p, "wallet")
         .or_else(|| s(p, "source_label"))
@@ -222,6 +229,9 @@ fn fmt_count(v: f64) -> String {
 
 /// `computeProgressValue`.
 pub fn progress_value(p: &Value, previous: f64) -> f64 {
+    if wallet_prefetch(p) {
+        return clamp(previous);
+    }
     match phase(p) {
         Some("error") | Some("rate_limited") => return clamp(previous),
         _ => {}
@@ -439,7 +449,7 @@ pub fn active_sync(p: &Value, previous: f64) -> Maint {
             format!("{src}: {ph}.")
         },
         value: Some(value),
-        indeterminate: phase(p) == Some("discovery"),
+        indeterminate: phase(p) == Some("discovery") || wallet_prefetch(p),
         label: progress_label(p),
         details: details(p),
         failed: false,
@@ -1310,6 +1320,19 @@ mod tests {
         assert_eq!(active_milestone(0.5, true), 2);
         assert_eq!(active_milestone(1.0, true), 7);
         assert_eq!(active_milestone(0.9, false), 0);
+    }
+
+    #[test]
+    fn interleaved_prefetch_counts_belong_to_the_wallet_in_the_label() {
+        set_lang(Lang::En);
+        for (wallet, done) in [("Cold", 10), ("Savings", 1)] {
+            let event = json!({"phase":"backend_fetch", "wallet":wallet, "job_total":2,
+                "processed":done, "total":10});
+            let progress = active_sync(&event, 5.0);
+            assert!(progress.indeterminate);
+            assert_eq!(progress.value, Some(5.0));
+            assert!(progress.label.starts_with(wallet));
+        }
     }
 
     #[test]

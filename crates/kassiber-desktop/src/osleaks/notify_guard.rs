@@ -12,10 +12,10 @@ use crate::settings::effects::{self, Category};
 const WALLET_NAMES: [&str; 6] = [
     "Exchange self custody",
     "Strike",
-    "Regtest Cold Storage",
-    "Regtest Treasury",
-    "Regtest Merchant Wallet",
-    "Regtest Spending Wallet",
+    "Cold Storage",
+    "Treasury",
+    "Merchant",
+    "Spending",
 ];
 
 /// Why `s` could leak something, if it could.
@@ -65,7 +65,7 @@ fn the_scanner_catches_what_it_should() {
     for bad in [
         "Received 0.5 BTC",
         "Sent 50000 sats",
-        "Regtest Treasury synced",
+        "Treasury synced",
         "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq arrived",
         "4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b confirmed",
         "Error at /Users/u/x",
@@ -114,7 +114,7 @@ fn offered_notifications_carry_only_fixed_bodies() {
         effects::window_focus(&mut app, false);
         let reply = |error: Option<&str>| crate::app::Reply {
             kind: "ui.freshness.run".into(),
-            data: serde_json::json!({"wallets": [{"label": "Regtest Treasury", "balance_msat": 50_000_000_000u64}]}),
+            data: serde_json::json!({"wallets": [{"label": "Treasury", "balance_msat": 50_000_000_000u64}]}),
             error: error.map(str::to_owned),
             error_detail: serde_json::Value::Null,
             elapsed: std::time::Duration::ZERO,

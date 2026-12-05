@@ -362,16 +362,6 @@
   "rule": "A reviewed price is stored in the book's currency (#711)."
  },
  {
-  "id": "S4-old-rules-withhold",
-  "file": "crates/reports/src/tax_estimate.rs",
-  "find": "    if applies && rows_before_crypto_kennzahlen != 0 {\n",
-  "replace": "    if false && applies && rows_before_crypto_kennzahlen != 0 {\n",
-  "expect_failing": [
-   "review_plans_carry_python_per_year_tax_figures_and_delta"
-  ],
-  "rule": "Rows before 1 March 2022 withhold the year's indicative tax."
- },
- {
   "id": "S4-special-rate",
   "file": "crates/reports/src/tax_estimate.rs",
   "find": "(base.clone().max(BigInt::default()) * 275 + 500) / 1000",
@@ -414,12 +404,12 @@
  {
   "id": "S4-crypto-kennzahlen-from",
   "file": "crates/reports/src/calendar.rs",
-  "find": "    Ok(instant(raw)? < time::parse(\"2022-02-28T23:00:00Z\").unwrap())",
-  "replace": "    Ok(instant(raw)? < time::parse(\"2021-12-31T23:00:00Z\").unwrap())",
+  "find": "    Ok(instant(raw)? < time::parse(\"2021-12-31T23:00:00Z\").unwrap())",
+  "replace": "    Ok(instant(raw)? < time::parse(\"2022-02-28T23:00:00Z\").unwrap())",
   "expect_failing": [
    "review_plans_carry_python_per_year_tax_figures_and_delta"
   ],
-  "rule": "Rows before 1 March 2022 (Vienna) state no crypto Kennzahl."
+  "rule": "January and February 2022 are stated in the crypto Kennzahlen (the § 124b Z 384 lit. c option); rows before 2022 (Vienna) state none."
  },
  {
   "id": "S4-realized-is-sell",

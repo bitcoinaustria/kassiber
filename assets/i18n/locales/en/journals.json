@@ -510,6 +510,26 @@
         "title": "A Bisq trade waits for your review",
         "why": "The Bisq import held trade {{trade}}: {{holdReason}}. Kassiber does not book the transactions Bisq names for it, so a security deposit cannot count as a disposal.",
         "provide": "Record what the trade actually moved: review this transaction with a custody component or link, or exclude it if it is not yours."
+      },
+      "exchangeLightningHashAmbiguous": {
+        "title": "Several rows share this exchange payment's hash",
+        "why": "The exchange's Lightning payment names a payment hash that more than one other row in your book also names. One payment links exactly two rows, so Kassiber does not guess which one it was; tax reports wait until you choose.",
+        "provide": "Link it to the right transaction in the matching tools. If a row is a duplicate import, exclude it; if none of them is it, dismiss the suggestions."
+      },
+      "feeReadingReimport": {
+        "title": "This send's fee may be counted twice",
+        "why": "An earlier version of Kassiber stored this send's amount with its fee added on top, and the upgrade could not prove the correct reading from the stored export row. Reports stay blocked until it is corrected.",
+        "provide": "Import the same export again so Kassiber can mark the send correctly. If a custody review covers this transaction, revert that review first; if the export no longer imports, exclude the transaction and record it yourself."
+      },
+      "exchangeTransferAmbiguous": {
+        "title": "Several of your transactions match this exchange transfer",
+        "why": "More than one of your transactions could be this exchange movement: its exact amount and time fit several transactions in your wallets or other exchange accounts, another exchange row fits the same transaction, or the transaction it names reached several of your imported wallets. Kassiber does not guess which one it was, so tax reports wait until you choose.",
+        "provide": "Link it to the right transaction in the matching tools. If none of them is it, dismiss the suggestions."
+      },
+      "coinbaseMovementRepair": {
+        "title": "This Coinbase transfer was stored wrongly by an earlier version",
+        "why": "An earlier Kassiber version stored this Coinbase deposit or withdrawal before Coinbase had completed it, or stored a send with its network fee still inside the amount. Kassiber does not book it, so tax reports wait until it is corrected.",
+        "provide": "Sync the Coinbase wallet again to correct it. If Coinbase never completed it, exclude this transaction."
       }
     },
     "category": {

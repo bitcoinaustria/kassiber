@@ -227,7 +227,7 @@ pub fn custody_plan<'a>(app: &'a App, d: &Custody) -> Option<&'a Value> {
 }
 
 fn para(tk: &Tk, s: String) -> El {
-    text(s).font(tk.txs(400.0)).color(tk.fg).wrap()
+    text(s).font(tk.txs(400.0)).color(tk.fg).wrap_anywhere()
 }
 
 fn alert(tk: &Tk, s: String) -> El {

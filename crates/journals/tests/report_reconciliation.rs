@@ -213,7 +213,7 @@ fn the_review_rounds_an_exact_half_cent_as_the_austrian_form_does() {
         "101.00499999999999999",
     );
     case.process();
-    let (codes, _) =
+    let codes =
         review_figures::kennzahl_summary(case.book.connection(), &case.profile().1, 2024).unwrap();
     assert_eq!(codes.iter().find(|(n, _)| *n == 174).unwrap().1, 100.into());
     let cut = tax_years::Cut::of(case.book.connection(), &case.profile().1).unwrap();
@@ -324,4 +324,44 @@ fn a_japanese_year_with_a_non_taxable_sale_is_withheld_and_its_coins_carry() {
     }));
     let next = &list(at(year(2025.), &["sheets"]))[0];
     assert_eq!(number(at(next, &["opening_qty"])), 1.);
+}
+
+#[test]
+fn generic_wallet_pool_uses_the_selling_wallet_for_every_method() {
+    for method in ["FIFO", "HIFO", "LIFO", "LOFO", "MOVING_AVERAGE"] {
+        let case = Case::new("generic", "EUR", method, "wallet");
+        case.tx("other", "b", "buy", "2024-01-01T12:00:00Z", BTC, "30");
+        case.tx("own", "w", "buy", "2024-01-02T12:00:00Z", BTC, "100");
+        case.tx("sell", "w", "sell", "2024-03-01T12:00:00Z", BTC, "400");
+        case.process();
+        assert_eq!(case.review(2024), 300., "{method}");
+    }
+}
+
+#[test]
+fn austrian_mixed_wallet_books_each_election() {
+    for (order, expected) in [
+        (
+            "taxable_first",
+            vec![
+                ("alt_taxfree".to_owned(), -BTC),
+                ("neu_gain".to_owned(), -BTC),
+            ],
+        ),
+        ("tax_free_first", vec![("alt_taxfree".to_owned(), -2 * BTC)]),
+    ] {
+        let case = Case::new("at", "EUR", "MOVING_AVERAGE_AT", "global");
+        case.book
+            .connection()
+            .execute("UPDATE profiles SET disposal_order=? WHERE id='p'", [order])
+            .unwrap();
+        case.tx("old", "w", "buy", "2019-01-01T12:00:00Z", 3 * BTC, "30");
+        case.tx("new", "w", "buy", "2021-03-02T12:00:00Z", BTC, "100");
+        case.tx("sale", "w", "sell", "2022-03-09T12:00:00Z", 2 * BTC, "400");
+        case.process();
+        let actual: Vec<(String, i64)> = case.book.connection().prepare(
+            "SELECT at_category,quantity FROM journal_entries WHERE transaction_id='sale' ORDER BY at_category"
+        ).unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().collect::<Result<_,_>>().unwrap();
+        assert_eq!(actual, expected, "{order}");
+    }
 }

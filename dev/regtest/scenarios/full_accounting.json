@@ -3,14 +3,14 @@
   "id": "full-accounting-v1",
   "title": "Full accounting regtest demo",
   "description": "Disposable Bitcoin Core regtest scenario covering fiat-denominated monthly business activity converted through bundled Kraken history, deterministic clock and volume variation, multiple external counterparty clusters, script-type wallet rotations, scheduled edge cases, pool-style mining payouts, self-transfers, collaborative transactions, RBF replacement, dust, pending activity, closed and open Bitcoin-backed loans, volatile fees, and real Bitcoin/Liquid sync paths.",
-  "base_time": "2019-01-15T09:00:00Z",
+  "base_time": "2017-09-01T09:00:00Z",
   "latest_time": "2026-11-14T00:00:00Z",
   "workspace": "Regtest Demo",
   "profile": {
-    "label": "Full Accounting",
+    "label": "Regtest Demo",
     "fiat_currency": "EUR",
-    "tax_country": "generic",
-    "gains_algorithm": "FIFO"
+    "tax_country": "at",
+    "gains_algorithm": "MOVING_AVERAGE_AT"
   },
   "backend": {
     "name": "core-regtest",
@@ -62,10 +62,25 @@
   },
   "stress": {
     "enabled": true,
-    "cycles": 96,
+    "cycles": 111,
     "days_between_cycles": 30,
+    "calendar_months": true,
     "variation_bp": 2200,
     "economic_regimes": [
+      {
+        "label": "2017 bull run",
+        "cycles": 4,
+        "receipt_scale": "1.60",
+        "spend_scale": "1.20",
+        "note": "The young business rides the late-2017 boom; revenue runs ahead of costs."
+      },
+      {
+        "label": "2018 crypto winter",
+        "cycles": 12,
+        "receipt_scale": "0.60",
+        "spend_scale": "0.80",
+        "note": "Revenue halves after the peak while the team keeps building."
+      },
       {
         "label": "2019 steady start",
         "cycles": 15,
@@ -110,48 +125,40 @@
       },
       {
         "label": "2026 renewed accumulation",
-        "cycles": 12,
+        "cycles": 11,
         "receipt_scale": "1.20",
         "spend_scale": "1.00",
         "note": "Revenue picks up again through November 2026; the treasury rebuilds its stack while still selling a slice of old reserves."
       }
     ],
     "receipt_btc": {
-      "treasury": {"amount_eur": "15000.00"},
-      "cold": {"amount_eur": "5000.00"},
-      "spending": {"amount_eur": "6000.00"},
-      "merchant": {"amount_eur": "11000.00"}
+      "treasury": {"amount_eur": "1500.00", "source": "exchange"},
+      "spending": {"amount_eur": "600.00", "source": "customer_pool"},
+      "merchant": {"amount_eur": "1100.00", "source": "customer_pool"}
     },
     "payment_btc": {
-      "treasury": {"amount_eur": "1800.00"},
-      "cold": {"amount_eur": "1100.00"},
-      "spending": {"amount_eur": "1400.00"},
-      "merchant": {"amount_eur": "1650.00"}
+      "treasury": {"amount_eur": "180.00"},
+      "spending": {"amount_eur": "140.00"},
+      "merchant": {"amount_eur": "165.00"}
     },
     "fee_btc": "0.00001000",
     "fee_curve": [
+      {"start": "2017-09-01T00:00:00Z", "multiplier": "2.80"},
+      {"start": "2018-02-01T00:00:00Z", "multiplier": "0.45"},
       {"start": "2019-01-01T00:00:00Z", "multiplier": "0.55"},
       {"start": "2021-01-01T00:00:00Z", "multiplier": "2.40"},
       {"start": "2022-01-01T00:00:00Z", "multiplier": "0.70"},
       {"start": "2023-04-01T00:00:00Z", "multiplier": "3.20"},
       {"start": "2025-01-01T00:00:00Z", "multiplier": "1.35"}
     ],
-    "mining_events": [
-      {
-        "id": "mining_reward_2021",
-        "cycle": 32,
-        "role": "miner",
-        "blocks": 1,
-        "note": "The office mining rig finds one solo block alongside its normal pool payouts."
-      }
-    ],
+    "mining_events": [],
     "pool_payouts": {
       "enabled": true,
-      "start_cycle": 25,
-      "end_cycle": 48,
+      "start_cycle": 41,
+      "end_cycle": 64,
       "every_cycles": 1,
       "role": "miner",
-      "amount_eur": "1200.00",
+      "amount_eur": "120.00",
       "note": "Monthly mining-pool proceeds during the 2021-22 rig operation."
     },
     "business_expenses": {
@@ -161,40 +168,46 @@
       "schedule": [
         {
           "id": "payroll",
+          "document": "payslip", "vendor": "Payroll: Anna Berger", "vendor_address": "Employee no. 0007", "item": "Monatsgehalt (netto), ausbezahlt in Bitcoin",
           "role": "treasury",
-          "amount_eur": "8000.00",
+          "amount_eur": "800.00",
           "note": "Recurring fiat payroll paid from treasury."
         },
         {
           "id": "rent",
+          "document": "invoice", "vendor": "Hauptplatz Immobilien GmbH", "vendor_address": "Hauptplatz 12, 4020 Linz, Österreich", "item": "Geschäftsmiete und Kassensystem-Service", "vat_percent": "20",
           "role": "merchant",
-          "amount_eur": "3200.00",
+          "amount_eur": "320.00",
           "note": "Monthly rent and point-of-sale service bill."
         },
         {
           "id": "cloud",
+          "document": "invoice", "vendor": "Nordlicht Hosting GmbH", "vendor_address": "Am Hafen 3, 20457 Hamburg, Deutschland", "item": "Hosting, SaaS und Monitoring (Abo)", "vat_percent": "0", "vat_note": "Reverse Charge: Die Steuerschuld geht auf den Leistungsempfänger über.",
           "role": "spending",
-          "amount_eur": "900.00",
+          "amount_eur": "90.00",
           "note": "SaaS, hosting, and monitoring subscriptions."
         },
         {
           "id": "tax_prep",
+          "document": "invoice", "vendor": "Steuerkanzlei Huber & Partner", "vendor_address": "Landstraße 41, 4020 Linz, Österreich", "item": "Laufende Buchhaltung und Steuerberatung", "vat_percent": "20",
           "role": "treasury",
-          "amount_eur": "2400.00",
+          "amount_eur": "240.00",
           "every_cycles": 3,
           "start_cycle": 3,
           "note": "Quarterly accounting and tax-preparation invoice."
         },
         {
           "id": "contractor",
-          "role": "merchant",
-          "amount_eur": "4000.00",
-          "note": "Contractor payout for merchant operations."
+          "document": "invoice", "vendor": "Lena Novak, Shop Operations", "vendor_address": "Bahnhofstraße 8, 4600 Wels, Österreich", "item": "Unterstützung Shop-Betrieb (freiberuflich)", "vat_percent": "0", "vat_note": "Kleinunternehmerin, umsatzsteuerbefreit gemäß § 6 Abs. 1 Z 27 UStG.",
+          "role": "treasury",
+          "amount_eur": "400.00",
+          "note": "Contractor payout for merchant operations, paid from treasury."
         },
         {
           "id": "equipment",
+          "document": "invoice", "vendor": "Byte & Bolt Hardware OG", "vendor_address": "Industriezeile 5, 4020 Linz, Österreich", "item": "Hardware und Sicherheitsgeräte", "vat_percent": "20",
           "role": "treasury",
-          "amount_eur": "6500.00",
+          "amount_eur": "650.00",
           "every_cycles": 6,
           "start_cycle": 6,
           "note": "Irregular hardware and security-device purchase."
@@ -204,7 +217,7 @@
     "wallet_rotations": [
       {
         "id": "treasury_rotation_2020",
-        "cycle": 20,
+        "cycle": 36,
         "role": "treasury",
         "from": "treasury",
         "to": "treasury_2020",
@@ -214,7 +227,7 @@
       },
       {
         "id": "merchant_rotation_2022",
-        "cycle": 45,
+        "cycle": 61,
         "role": "merchant",
         "from": "merchant",
         "to": "merchant_2022",
@@ -225,7 +238,7 @@
       },
       {
         "id": "cold_rotation_2024",
-        "cycle": 66,
+        "cycle": 82,
         "role": "cold",
         "from": "cold",
         "to": "cold_2024",
@@ -234,10 +247,20 @@
         "note": "Cold storage sweeps every spendable UTXO into the 2024 taproot custody policy."
       }
     ],
+    "liquid_start_time": "2018-11-20T10:00:00Z",
+    "liquid_payments": {
+      "enabled": true,
+      "role": "liquid_live_sync",
+      "start_cycle": 16,
+      "every_cycles": 2,
+      "receipt": {"amount_eur": "260.00"},
+      "payment": {"amount_eur": "140.00"},
+      "note": "From Liquid's 2018 launch on, customers pay some invoices in L-BTC and suppliers are paid from the same wallet."
+    },
     "liquid_wallet_rotations": [
       {
         "id": "liquid_treasury_rotation_2024",
-        "cycle": 66,
+        "cycle": 82,
         "role": "liquid_treasury",
         "from": "liquid_treasury",
         "to": "liquid_treasury_2024",
@@ -250,26 +273,26 @@
         "id": "working_capital_refill",
         "kind": "refill_to_target",
         "start_cycle": 2,
-        "every_cycles": 6,
-        "max_events": 1,
+        "every_cycles": 3,
+        "max_events": 40,
         "from_role": "treasury",
         "to_role": "spending",
-        "target_balance_eur": "18000.00",
-        "source_reserve_eur": "25000.00",
-        "min_amount_eur": "1000.00",
+        "target_balance_eur": "1800.00",
+        "source_reserve_eur": "2500.00",
+        "min_amount_eur": "100.00",
         "fee_btc": "0.00001000",
         "note": "Treasury restores the spending wallet to its working-capital target."
       },
       {
         "id": "merchant_excess_sweep",
         "kind": "sweep_excess",
-        "start_cycle": 18,
-        "every_cycles": 6,
-        "max_events": 1,
+        "start_cycle": 4,
+        "every_cycles": 3,
+        "max_events": 40,
         "from_role": "merchant",
         "to_role": "treasury",
-        "source_reserve_eur": "30000.00",
-        "min_amount_eur": "5000.00",
+        "source_reserve_eur": "3000.00",
+        "min_amount_eur": "500.00",
         "fraction": "0.55",
         "fee_btc": "0.00001000",
         "note": "Merchant sweeps excess settlement liquidity into treasury while retaining an operating reserve."
@@ -277,13 +300,13 @@
       {
         "id": "spending_excess_sweep",
         "kind": "sweep_excess",
-        "start_cycle": 32,
-        "every_cycles": 6,
-        "max_events": 1,
+        "start_cycle": 5,
+        "every_cycles": 3,
+        "max_events": 40,
         "from_role": "spending",
         "to_role": "treasury",
-        "source_reserve_eur": "20000.00",
-        "min_amount_eur": "3000.00",
+        "source_reserve_eur": "2000.00",
+        "min_amount_eur": "300.00",
         "fraction": "0.50",
         "fee_btc": "0.00001000",
         "note": "The spending wallet returns accumulated surplus to treasury."
@@ -291,22 +314,36 @@
       {
         "id": "cold_reserve_allocation",
         "kind": "sweep_excess",
-        "start_cycle": 38,
+        "start_cycle": 6,
         "every_cycles": 6,
-        "max_events": 1,
+        "max_events": 20,
         "from_role": "treasury",
         "to_role": "cold",
-        "source_reserve_eur": "75000.00",
-        "min_amount_eur": "10000.00",
+        "source_reserve_eur": "7500.00",
+        "min_amount_eur": "1000.00",
         "fraction": "0.35",
         "fee_btc": "0.00001000",
         "note": "Treasury allocates a bounded share of excess reserves to cold storage."
+      },
+      {
+        "id": "mining_rig_retirement",
+        "kind": "sweep_excess",
+        "start_cycle": 109,
+        "every_cycles": 12,
+        "max_events": 1,
+        "from_role": "miner",
+        "to_role": "cold",
+        "source_reserve_eur": "0.00",
+        "min_amount_eur": "100.00",
+        "fraction": "0.97",
+        "fee_btc": "0.00001000",
+        "note": "The retired mining rig's consolidated pool income moves into cold storage."
       }
     ],
     "swap_bridges": [
       {
         "id": "liquid_bridge_2020",
-        "cycle": 18,
+        "cycle": 34,
         "from_role": "treasury",
         "to_role": "liquid_treasury",
         "out_btc": "0.06000000",
@@ -319,7 +356,7 @@
       },
       {
         "id": "submarine_rebalance_2022",
-        "cycle": 45,
+        "cycle": 61,
         "from_role": "spending",
         "to_role": "liquid_operations",
         "out_btc": "0.03500000",
@@ -337,7 +374,7 @@
       },
       {
         "id": "liquid_pegout_2024",
-        "cycle": 70,
+        "cycle": 86,
         "from_role": "liquid_treasury_2024",
         "to_role": "treasury",
         "out_btc": "0.04200000",
@@ -350,7 +387,7 @@
       },
       {
         "id": "liquid_chain_swap_2026",
-        "cycle": 95,
+        "cycle": 111,
         "from_role": "spending",
         "to_role": "liquid_operations",
         "out_btc": "0.02400000",
@@ -421,39 +458,39 @@
   "wallets": [
     {
       "key": "treasury",
-      "label": "Regtest Treasury",
+      "label": "Treasury",
       "account": "treasury",
-      "addresses": 10,
+      "addresses": 48,
       "address_type": "p2sh-segwit",
-      "initial_btc": "1.19874203"
+      "initial_btc": "0.11987420"
     },
     {
       "key": "cold",
-      "label": "Regtest Cold Storage",
+      "label": "Cold Storage",
       "account": "cold",
-      "addresses": 8,
+      "addresses": 24,
       "address_type": "legacy",
-      "initial_btc": "0.90211376"
+      "initial_btc": "0.09021138"
     },
     {
       "key": "spending",
-      "label": "Regtest Spending Wallet",
+      "label": "Spending",
       "account": "spending",
-      "addresses": 10,
+      "addresses": 48,
       "address_type": "p2sh-segwit",
-      "initial_btc": "0.29938147"
+      "initial_btc": "0.02993815"
     },
     {
       "key": "merchant",
-      "label": "Regtest Merchant Wallet",
+      "label": "Merchant",
       "account": "merchant",
-      "addresses": 12,
+      "addresses": 60,
       "address_type": "legacy",
-      "initial_btc": "0.40166921"
+      "initial_btc": "0.04016692"
     },
     {
       "key": "silent_payments",
-      "label": "Regtest Silent Payments Wallet",
+      "label": "Silent Payments",
       "account": "merchant",
       "kind": "silent-payment",
       "chain": "bitcoin",
@@ -465,83 +502,83 @@
     },
     {
       "key": "miner",
-      "label": "Regtest Mining Rig",
+      "label": "Mining Rig",
       "account": "mining",
-      "addresses": 8,
+      "addresses": 30,
       "address_type": "bech32",
       "initial_btc": "0.00025000"
     },
     {
       "key": "treasury_2020",
-      "label": "Regtest Treasury 2020 Rotation",
+      "label": "Treasury 2020",
       "account": "treasury",
       "backend": "bitcoin-electrum-regtest",
-      "addresses": 12,
+      "addresses": 72,
       "address_type": "bech32",
       "initial_btc": "0.00000000"
     },
     {
       "key": "merchant_2022",
-      "label": "Regtest Merchant 2022 Rotation",
+      "label": "Merchant 2022",
       "account": "merchant",
       "backend": "bitcoin-electrum-regtest",
-      "addresses": 12,
+      "addresses": 72,
       "address_type": "bech32",
       "initial_btc": "0.00000000"
     },
     {
       "key": "cold_2024",
-      "label": "Regtest Cold Storage 2024 Rotation",
+      "label": "Cold Storage 2024",
       "account": "cold",
       "backend": "bitcoin-electrum-regtest",
-      "addresses": 12,
+      "addresses": 24,
       "address_type": "bech32m",
       "initial_btc": "0.00000000"
     },
     {
       "key": "liquid_treasury",
-      "label": "Regtest Liquid Treasury",
+      "label": "Liquid Treasury",
       "account": "liquid_treasury",
       "kind": "descriptor",
       "chain": "liquid",
       "network": "elementsregtest",
-      "addresses": 3,
+      "addresses": 6,
       "live_receipt_btc": "0.08000000",
       "live_spend_btc": "0.01050000",
       "initial_btc": "0.00000000"
     },
     {
       "key": "liquid_operations",
-      "label": "Regtest Liquid Operations",
+      "label": "Liquid Operations",
       "account": "liquid_operations",
       "kind": "descriptor",
       "chain": "liquid",
       "network": "elementsregtest",
-      "addresses": 2,
+      "addresses": 6,
       "live_receipt_btc": "0.02000000",
       "live_spend_btc": "0.00600000",
       "initial_btc": "0.00000000"
     },
     {
       "key": "liquid_live_sync",
-      "label": "Regtest Liquid Live Sync",
+      "label": "Liquid Payments",
       "account": "liquid_operations",
       "kind": "descriptor",
       "chain": "liquid",
       "network": "elementsregtest",
-      "addresses": 2,
+      "addresses": 40,
       "initial_btc": "0.00000000",
       "live_receipt_btc": "0.00750000",
       "live_spend_btc": "0.00125000"
     },
     {
       "key": "liquid_treasury_2024",
-      "label": "Regtest Liquid Treasury 2024 Rotation",
+      "label": "Liquid Treasury 2024",
       "account": "liquid_treasury",
       "kind": "descriptor",
       "chain": "liquid",
       "network": "elementsregtest",
-      "addresses": 2,
+      "addresses": 6,
       "live_receipt_btc": "0.00000000",
       "live_spend_btc": "0.00000000",
       "initial_btc": "0.00000000"
@@ -559,7 +596,7 @@
       "kind": "payment",
       "from": "treasury",
       "to": "external",
-      "amount_btc": "0.11987340",
+      "amount_btc": "0.01198734",
       "fee_btc": "0.00000970",
       "counterparty": "supplier",
       "note": "Treasury pays an external supplier."
@@ -567,36 +604,36 @@
     {
       "id": "treasury_to_spending",
       "kind": "self_transfer",
-      "cycle": 2,
+      "cycle": 18,
       "from": "treasury",
       "to": "spending",
-      "amount_btc": "0.19983215",
+      "amount_btc": "0.01998322",
       "fee_btc": "0.00001120",
       "note": "Treasury funds the spending wallet."
     },
     {
       "id": "cold_to_treasury",
       "kind": "self_transfer",
-      "cycle": 8,
+      "cycle": 24,
       "from": "cold",
       "to": "treasury",
-      "amount_btc": "0.10971800",
+      "amount_btc": "0.01097180",
       "fee_btc": "0.00000860",
       "note": "Cold storage consolidates a slice back to treasury."
     },
     {
       "id": "treasury_ownership_fanout",
       "kind": "self_transfer_fanout",
-      "cycle": 12,
+      "cycle": 28,
       "from": "treasury",
       "outputs": [
         {
           "to": "spending",
-          "amount_btc": "0.03750000"
+          "amount_btc": "0.00375000"
         },
         {
           "to": "merchant",
-          "amount_btc": "0.02340000"
+          "amount_btc": "0.00234000"
         }
       ],
       "fee_btc": "0.00001090",
@@ -605,12 +642,12 @@
     {
       "id": "coinjoin_round",
       "kind": "coinjoin_shape",
-      "cycle": 31,
+      "cycle": 47,
       "signers": [
         "treasury",
         "cold"
       ],
-      "equal_output_btc": "0.05000000",
+      "equal_output_btc": "0.00500000",
       "fee_btc": "0.00002000",
       "outputs": [{"to": "spending"}, {"to": "merchant"}],
       "foreign_counterparty": "customer_pool",
@@ -619,7 +656,7 @@
     {
       "id": "payjoin_purchase",
       "kind": "payjoin_shape",
-      "cycle": 35,
+      "cycle": 51,
       "payer": "spending",
       "merchant": "merchant",
       "payment_btc": "0.00080000",
@@ -629,10 +666,10 @@
     {
       "id": "spending_rbf_replaced_payment",
       "kind": "rbf_replaced_payment",
-      "cycle": 58,
+      "cycle": 74,
       "from": "spending",
       "to": "external",
-      "amount_btc": "0.01984650",
+      "amount_btc": "0.00198465",
       "fee_btc": "0.00000990",
       "replacement_fee_btc": "0.00013450",
       "counterparty": "supplier",
@@ -643,7 +680,7 @@
       "kind": "payment",
       "from": "merchant",
       "to": "external",
-      "amount_btc": "0.02991475",
+      "amount_btc": "0.00299148",
       "fee_btc": "0.00001040",
       "counterparty": "exchange",
       "note": "Merchant settles part of the balance externally."
@@ -651,23 +688,23 @@
     {
       "id": "cold_large_receipt",
       "kind": "external_receipt",
-      "cycle": 34,
+      "cycle": 50,
       "from": "external",
       "to": "cold",
-      "amount_btc": "0.64821053",
+      "amount_btc": "0.06482105",
       "counterparty": "exchange",
       "note": "A single large custody acquisition arrives into cold storage."
     },
     {
       "id": "treasury_batched_payout",
       "kind": "batched_payment",
-      "cycle": 52,
+      "cycle": 68,
       "from": "treasury",
       "to": "external",
       "outputs_btc": [
-        "0.02487219",
-        "0.01743860",
-        "0.01259443"
+        "0.00248722",
+        "0.00174386",
+        "0.00125944"
       ],
       "fee_btc": "0.00001680",
       "counterparty": "supplier",
@@ -676,7 +713,7 @@
     {
       "id": "merchant_pos_deposit_burst",
       "kind": "incoming_burst",
-      "cycle": 28,
+      "cycle": 44,
       "from": "external",
       "to": "merchant",
       "amount_btc": "0.00024700",
@@ -687,7 +724,7 @@
     {
       "id": "merchant_many_input_consolidation",
       "kind": "many_input_consolidation",
-      "cycle": 44,
+      "cycle": 60,
       "wallet": "merchant",
       "count": 10,
       "min_count": 10,
@@ -699,11 +736,11 @@
     {
       "id": "treasury_small_utxo_consolidation",
       "kind": "many_input_consolidation",
-      "cycle": 39,
+      "cycle": 55,
       "wallet": "treasury",
       "count": 15,
-      "min_count": 8,
-      "max_input_btc": "0.50000000",
+      "min_count": 5,
+      "max_input_btc": "0.05000000",
       "fee_btc": "0.00001400",
       "fee_curve": true,
       "note": "Treasury consolidates older sub-0.5 BTC receipts while fees are subdued in 2022."
@@ -711,11 +748,11 @@
     {
       "id": "spending_small_utxo_consolidation",
       "kind": "many_input_consolidation",
-      "cycle": 76,
+      "cycle": 92,
       "wallet": "spending",
       "count": 20,
       "min_count": 12,
-      "max_input_btc": "0.25000000",
+      "max_input_btc": "0.02500000",
       "fee_btc": "0.00001600",
       "fee_curve": true,
       "note": "The spending wallet clears accumulated small UTXOs in the moderate-fee 2025 regime."
@@ -723,7 +760,7 @@
     {
       "id": "merchant_dust_attack",
       "kind": "external_receipt",
-      "cycle": 32,
+      "cycle": 48,
       "from": "external",
       "to": "merchant",
       "amount_btc": "0.00000600",
@@ -733,10 +770,10 @@
     {
       "id": "collateral_lock",
       "kind": "loan_collateral_lock",
-      "cycle": 40,
+      "cycle": 56,
       "from": "cold",
       "to": "external",
-      "amount_btc": "0.12000000",
+      "amount_btc": "0.01200000",
       "fee_btc": "0.00001000",
       "loan_id": "regtest-loan-1",
       "counterparty": "lender",
@@ -745,10 +782,10 @@
     {
       "id": "collateral_release",
       "kind": "loan_collateral_release",
-      "cycle": 53,
+      "cycle": 69,
       "from": "external",
       "to": "cold",
-      "amount_btc": "0.11900000",
+      "amount_btc": "0.01190000",
       "loan_id": "regtest-loan-1",
       "counterparty": "lender",
       "note": "Collateral returned by the lender."
@@ -756,10 +793,10 @@
     {
       "id": "loan_principal_received",
       "kind": "loan_principal_received",
-      "cycle": 40,
+      "cycle": 56,
       "from": "external",
       "to": "treasury",
-      "amount_btc": "0.07000000",
+      "amount_btc": "0.00700000",
       "loan_id": "regtest-loan-1",
       "counterparty": "lender",
       "note": "Borrowed BTC principal received."
@@ -767,10 +804,10 @@
     {
       "id": "loan_principal_repaid",
       "kind": "loan_principal_repaid",
-      "cycle": 52,
+      "cycle": 68,
       "from": "treasury",
       "to": "external",
-      "amount_btc": "0.07050000",
+      "amount_btc": "0.00705000",
       "fee_btc": "0.00001000",
       "loan_id": "regtest-loan-1",
       "counterparty": "lender",
@@ -779,10 +816,10 @@
     {
       "id": "open_collateral_lock",
       "kind": "loan_collateral_lock",
-      "cycle": 74,
+      "cycle": 90,
       "from": "cold",
       "to": "external",
-      "amount_btc": "0.08500000",
+      "amount_btc": "0.00850000",
       "fee_btc": "0.00001800",
       "loan_id": "regtest-loan-2",
       "counterparty": "lender",
@@ -791,10 +828,10 @@
     {
       "id": "open_loan_principal_received",
       "kind": "loan_principal_received",
-      "cycle": 74,
+      "cycle": 90,
       "from": "external",
       "to": "treasury",
-      "amount_btc": "0.04200000",
+      "amount_btc": "0.00420000",
       "loan_id": "regtest-loan-2",
       "counterparty": "lender",
       "note": "Principal for the still-open second collateralized loan."
@@ -802,32 +839,32 @@
     {
       "id": "cold_reserve_purchase_2026",
       "kind": "external_receipt",
-      "cycle": 89,
+      "cycle": 105,
       "from": "external",
       "to": "cold",
-      "amount_btc": "0.31457290",
+      "amount_btc": "0.03145729",
       "counterparty": "exchange",
       "note": "A sizeable exchange purchase settles into cold storage during the spring 2026 dip."
     },
     {
-      "id": "cold_small_utxo_consolidation_2026",
+      "id": "mining_rig_consolidation_2026",
       "kind": "many_input_consolidation",
-      "cycle": 92,
-      "wallet": "cold",
+      "cycle": 108,
+      "wallet": "miner",
       "count": 12,
       "min_count": 6,
-      "max_input_btc": "0.25000000",
+      "max_input_btc": "0.02500000",
       "fee_btc": "0.00001500",
       "fee_curve": true,
-      "note": "Cold storage consolidates its small monthly reserve deposits in the quiet summer 2026 fee market."
+      "note": "The retired mining rig consolidates its 2021-22 pool payouts in the quiet summer 2026 fee market."
     },
     {
       "id": "treasury_exchange_sale_2026",
       "kind": "payment",
-      "cycle": 93,
+      "cycle": 109,
       "from": "treasury",
       "to": "external",
-      "amount_btc": "0.18736420",
+      "amount_btc": "0.01873642",
       "fee_btc": "0.00001350",
       "counterparty": "exchange",
       "note": "Treasury sells a slice of its long-held reserve through an exchange deposit, realizing 2026 gains."
@@ -835,10 +872,10 @@
     {
       "id": "cold_to_treasury_2026",
       "kind": "self_transfer",
-      "cycle": 94,
+      "cycle": 110,
       "from": "cold",
       "to": "treasury",
-      "amount_btc": "0.12483150",
+      "amount_btc": "0.01248315",
       "fee_btc": "0.00000940",
       "note": "Cold storage tops up treasury ahead of the fourth-quarter payroll runs."
     }

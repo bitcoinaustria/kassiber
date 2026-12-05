@@ -10,9 +10,8 @@ Books carry tax defaults through the internal `profile` row:
 - `tax_long_term_days` (generic policy only; Austrian Altbestand handling is wallet-specific)
 - `gains_algorithm`
 - `bitcoin_rail_carrying_value` (default on; controls the generic default treatment for BTC-equivalent rail changes)
-- `cost_basis_pool_scope` (country-policy allowlisted: `global` everywhere
-  but the United States, which also offers `wallet` (its default) and
-  `global_then_wallet`, and Germany, which allows only `wallet`)
+- `cost_basis_pool_scope` (generic books offer `global` by default and `wallet`; the United States also offers `global_then_wallet` and defaults to `wallet`; Germany requires `wallet`; other countries require `global`)
+- `disposal_order` (Austria offers `taxable_first` by default and `tax_free_first` for mixed wallet holdings)
 
 and, beside the row, the book's own tax calendar where its country lets it
 choose one ([book settings](#book-settings)).
@@ -48,6 +47,7 @@ place:
   `tax_long_term_days` (`tax_long_term_days_editable` for a day-count
   holding period), `gains_algorithm` and `gains_algorithms`,
   `cost_basis_pool_scope`, `cost_basis_pool_scopes` and
+  `disposal_order`, `disposal_orders`, `default_disposal_order`,
   `method_pool_scopes` (the scopes each method has), `require_coarse_review`,
   `bitcoin_rail_carrying_value`, `tax_year_start` (`MM-DD`),
   `tax_year_start_default`, `tax_year_editable`, `tax_year_presets`,
@@ -56,7 +56,7 @@ place:
   ([tax years](#tax-years)).
 - `kassiber profiles configure` and `ui.profiles.update` change any of
   `label` (CLI), `fiat_currency`, `tax_country`, `tax_long_term_days`,
-  `gains_algorithm`, `cost_basis_pool_scope`, `require_coarse_review`,
+  `gains_algorithm`, `cost_basis_pool_scope`, `disposal_order`, `require_coarse_review`,
   `bitcoin_rail_carrying_value`, `tax_year_start` and `timezone` (`default`
   returns either to the country's). The whole result is validated against the
   registry before anything is written. `--dry-run` / `"dry_run": true` writes
@@ -175,13 +175,7 @@ through 2024 and the wallet pool from 2025-01-01, with the safe-harbor
 allocation of the remaining basis to the wallets on that day
 ([the 2025 transition](tax-country-us.md#the-2025-transition)).
 
-The generic country offers `global` only for now. The engine and every
-check already handle a generic `wallet` book, but two frozen fusion-builder
-vectors (`tests/fixtures/custody_fusion_builder.json`,
-`profile-cost_basis_pool_scope-0` and `ordering-pool-before-row`) pin a
-generic `wallet` profile as refused; enabling it is adding `wallet` to the
-generic registry entry's `pool_scopes` together with the reviewed
-regeneration of those two vectors, which needs owner sign-off. An Austrian
+Generic books offer both pools for all five methods and default to `global`. An Austrian
 per-wallet pool stays behind the
 [plan-16 legal gate](../plan/16-cost-basis-pools-and-employment-compensation.md).
 
@@ -316,11 +310,55 @@ Cross-wallet self-transfers are auto-detected when both legs share the same
 typed physical `(chain, network, txid, asset identity)` and principal. A
 64-hex provider/order id is not a txid merely because it has the same shape;
 the transaction graph or an explicit txid-named import field must establish
-that type. Deterministic booked moves are kept out of review. A Strike or
-River withdrawal, or a BTCPay Bark on-chain send (`send-onchain`, `offboard`,
-`onchain-send`), that names the txid of an owned wallet's receipt, for exactly
-its one owned output, books the same way with the `exchange_txid_exact` or
-`bark_txid_exact` evidence ([exchange withdrawals](custody-resolution.md#exchange-withdrawals-that-name-their-txid)).
+that type. Deterministic booked moves are kept out of review. A custodial
+platform's movement row (any platform the amount-and-time rule knows; never a
+trade or an off-chain row) that names the txid of owned
+wallets' receipts, for exactly their owned outputs (also split across
+several wallets), a deposit to one of them credited with everything an owned
+wallet's send moved out of the book, and a BTCPay Bark on-chain send
+(`send-onchain`, `offboard`, `onchain-send`) for exactly its one owned
+output, book the same way with the `exchange_txid_exact` or
+`bark_txid_exact` evidence ([exchange withdrawals](custody-resolution.md#exchange-withdrawals-that-name-their-txid),
+[deposits](custody-resolution.md#exchange-deposits)).
+A platform row that names no txid books as a transfer only when exactly one
+candidate matches it within 2 hours before to 72 hours after (the whole UTC
+day for a row known only to the day), and no candidate fits another platform
+row (`exchange_amount_time_unique`). A candidate is one owned observed row of
+exactly its amount; for a fee-inclusive withdrawal also one short of it by
+at most the lower of 1 % of it and 100,000 sat, the difference booking as
+its fee; for a withdrawal also one transaction's receipts in two or more
+owned wallets adding up to it exactly, which book together (dismissing any
+one leg removes the whole candidate). Several
+candidates hold the row as `exchange_transfer_ambiguous`, and each candidate
+as a dependent hold, until the owner picks one, and none leaves the presumed
+disposal ([exchange movements without a txid](custody-resolution.md#exchange-movements-without-a-txid)).
+Either rule refuses a counterpart whose outputs contradict the address the
+platform row names. Without a txid the row then stays a presumed disposal;
+with one it keeps the report-blocking authority-conflict hold, unless a
+foreign output of that transaction pays the named address exactly the
+row's amount, which makes it a plain presumed disposal.
+Without an observed counterpart, a platform row also books as a transfer
+with the `exchange_recorded_counterpart` evidence when its counterpart is
+a record of the owner's (2026-12-01): an own wallet's file-imported row that
+names a valid txid, or another platform wallet's movement row. Both name the
+same txid and the exact principal, or the platform row names none and that
+record is its only exact amount-and-time candidate, as above; several hold
+the row, and a file row without a txid never counts
+([recorded counterparts](custody-resolution.md#recorded-counterparts)).
+A Coinbase deposit or withdrawal an earlier build stored though Coinbase had
+not completed it, or as a send with its network fee inside its amount, is
+held as `coinbase_movement_repair_required`: a re-sync that reads it
+completed clears a status hold (unless a custody review anchors the row),
+and only the owner's exclusion clears a gross-fee hold or a movement
+Coinbase never completed ([Coinbase](../exchanges/coinbase.md#custody-scope)).
+A platform's Lightning payout or deposit and one of the owner's Lightning
+wallet rows (LND, Core Lightning, Phoenix, NWC, BTCPay Lightning ledger,
+Bark) naming the same settled payment hash book as a transfer at carrying
+value when the recipient's principal equals the payer's exactly, the
+hash names no other row, and at least one side's hash comes from one of
+Kassiber's own adapters rather than a generic file (`exchange_lightning_hash`); the payer's fee stays
+the payer's fee, a hash naming more rows holds them, and a principal that
+differs leaves the presumed disposal ([exchange Lightning payments](custody-resolution.md#exchange-lightning-payments)).
 When the ownership graph proves a move but the journal declines to guess a
 destination or split, `transfers suggest` surfaces an `ownership_graph` card
 in the transfer tab instead of leaving the proof quarantine-only. It is exact
@@ -389,7 +427,7 @@ forcing independent pairs.
 
 Every carrying-value pair is also checked at the write boundary and again when
 journals are rebuilt. If both legs have known Bitcoin network domains, they must
-agree: mainnet, testnet, signet, and regtest basis can never be carried into one
+agree: mainnet, testnet3, testnet4, signet, and regtest basis can never be carried into one
 another. This physical guard is country-neutral and also protects historical or
 legacy pair rows created before the current command validation.
 
@@ -781,18 +819,23 @@ Current Austrian status:
   and `reports export-austrian-e1kv-csv`; `reports austrian-tax-summary` and
   `reports export-austrian` are friendlier aliases for the same annual Austrian
   handoff, including outside-E-1kv rows such as KZ 801 when present
-- The E 1kv's crypto Kennzahlen 172, 174 and 176 and their 27.5 % rate cover
-  income and realisations from 1 March 2022, Vienna time
-  (`CRYPTO_KENNZAHLEN_FROM` in `core/austrian.py`). A classified row dated
-  earlier is stated in no field by Reports, the Kennzahl summary, the
-  exports, the year handoff and the exit tax; KZ 801 is unaffected. Audit
-  packages and the swap review show the journal's stored field as it is. The E 1kv export
-  refuses a year before 2022, and a 2022 with rows from January or February,
-  which followed the old rules unless the taxpayer opted otherwise. The
-  indicative tax is `not_applicable` before 2022, and withheld
-  (`crypto_rows_before_2022_03`) for a 2022 with such rows. Kassiber does not restate
-  those rows under the old rules (the tax engine owns the classification); a
+- The new rules took effect on 1 March 2022, but a taxpayer could opt to
+  apply them to income and realisations from January and February 2022 as
+  well (§ 124b Z 384 lit. c EStG). Kassiber assumes that option, as Blockpit
+  does, so the E 1kv's crypto Kennzahlen 172, 174 and 176 and their 27.5 %
+  rate cover all of 2022 and later, Vienna time
+  (`calendar::before_crypto_kennzahlen` in `kassiber-reports`). The E 1kv
+  report (assumption `AT-2022-OPTION`) and the indicative tax for 2022 say
+  so. A classified row dated before 2022 is stated in no field by Reports,
+  the Kennzahl summary, the exports and the year handoff; KZ 801 is
+  unaffected. Audit packages and the swap review show the journal's stored
+  field as it is. The E 1kv export refuses a year before 2022, and the
+  indicative tax is `not_applicable` there. Kassiber does not restate those
+  rows under the old rules (the tax engine owns the classification); a
   Steuerberater does
+- The exit tax keeps 1 March 2022: a departure before it has no rate,
+  estimate or KZ 174/176, because assuming the option there would create a
+  tax the old rules did not have
 - Austrian output should remain review-gated; Kassiber is not tax advice
 
 The E 1kv export is annual and review-oriented:

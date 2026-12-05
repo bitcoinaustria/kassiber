@@ -688,7 +688,7 @@ pub(super) fn build(
                 s("")
             },
         );
-        // No crypto field before 1 March 2022, as Reports states it.
+        // No crypto field before 2022, as Reports states it.
         let form_field =
             austrian::stated_kennzahl(value(row, "at_kennzahl"), &text(row, "occurred_at"))?;
         replace(

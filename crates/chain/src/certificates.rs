@@ -185,7 +185,7 @@ pub fn fetch(gate: &Gate, consent: &CertificateConsent, config: &Value) -> Resul
     // serialized `config_json`.
     let configured = config::value(&backend.config, &["certificate"])
         .filter(|path| !path.is_empty())
-        .and_then(|path| TlsTrust::backend_certificate(Path::new(path)).ok());
+        .and_then(|path| config::backend_certificate_trust(Path::new(path)).ok());
     if let Some(configured) = &configured {
         if trusted(configured)? {
             return Err(refused(
@@ -196,6 +196,7 @@ pub fn fetch(gate: &Gate, consent: &CertificateConsent, config: &Value) -> Resul
         }
     }
     if let Some(reason) = presented.pin_refusal() {
+        let time = |t: Option<i64>| t.and_then(time::epoch).map_or(Value::Null, Value::from);
         let (message, hint) = match reason {
             PinRefusal::Expired => (
                 "This server's certificate has expired",
@@ -218,7 +219,10 @@ pub fn fetch(gate: &Gate, consent: &CertificateConsent, config: &Value) -> Resul
                     PinRefusal::Unsupported => "unsupported",
                 },
                 "host": presented.host(),
-                "names": presented.summary().map(|s| s.names).unwrap_or_default(),
+                "names": presented.summary().map(|s| s.names.clone()).unwrap_or_default(),
+                // When it ran out (or starts): the desktop shows the date.
+                "not_before": time(presented.summary().map(|s| s.not_before)),
+                "not_after": time(presented.summary().map(|s| s.not_after)),
             }))),
         );
     }
@@ -258,6 +262,8 @@ pub fn verify_pinned(config: &Value, fetched: &Fetched) -> Result<()> {
     if !backend.secure
         || matches!(trust, TlsTrust::ExplicitInsecure | TlsTrust::Plaintext)
         || trust.backend_pin_ders() != [fetched.der()]
+        // A managed pin is the exact leaf, never a CA root for another one.
+        || !trust.is_exact_leaf()
     {
         return Err(not_used());
     }

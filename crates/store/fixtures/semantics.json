@@ -112,5 +112,20 @@
       "schema_version": 1
     },
     "source_sha256": "58cb4f62b9fb15eb5bb617d59eba8269afd25ee609ba7b5a1334c013357e7dbe"
+  },
+  {
+    "name": "at-wallet-disposal-slices-v1",
+    "affected": "lower(trim(tax_country)) = 'at' AND last_processed_at IS NOT NULL AND EXISTS (SELECT 1 FROM journal_entries WHERE profile_id = profiles.id AND entry_type IN ('disposal','fee','transfer_fee'))",
+    "impact": {
+      "changes": [
+        {
+          "name": "wallet_local_regime_slices",
+          "affected_profile_count": 0,
+          "explanation": "Rebuild Austrian outflows using the disposing wallet’s regime balances."
+        }
+      ],
+      "migration": "at-wallet-disposal-slices-v1",
+      "schema_version": 1
+    }
   }
 ]

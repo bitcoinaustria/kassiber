@@ -19,7 +19,7 @@ use super::model::{ChatFile, FileState, ToolCall, ToolStatus};
 use crate::app::{App, Reply};
 use crate::i18n::t;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant, button};
+use crate::ui::button::{Size, Variant, button};
 
 pub struct Pending {
     pub request: Value,
@@ -623,7 +623,7 @@ pub fn card(app: &App, tk: &Tk, c: &ToolCall) -> Option<El> {
         tk,
         format!("{key}-act"),
         Variant::Outline,
-        Size::Sm,
+        Size::Xs,
         None,
         &label,
         enabled,
@@ -646,21 +646,17 @@ pub fn card(app: &App, tk: &Tk, c: &ToolCall) -> Option<El> {
     if !waiting && !["continuing", "stale"].contains(&st) {
         let can = !(blocked || other_active);
         let d3 = d.clone();
-        let mut un = row()
-            .key(format!("{key}-unavailable"))
-            .role("button")
-            .label(t("assistant:evidence.unavailable"))
-            .child(
-                text(t("assistant:evidence.unavailable"))
-                    .font(tk.txs(400.0))
-                    .color(tk.muted_fg),
-            );
+        let mut un = button(
+            tk,
+            format!("{key}-unavailable"),
+            Variant::Link,
+            Size::Xs,
+            None,
+            &t("assistant:evidence.unavailable"),
+            can,
+        );
         if can {
-            un = un
-                .focusable(true)
-                .on_press(move |a: &mut App| resume(a, d3.clone(), true));
-        } else {
-            un = un.disabled(true).opacity(0.5);
+            un = un.on_press(move |a: &mut App| resume(a, d3.clone(), true));
         }
         line = line.child(un);
     }

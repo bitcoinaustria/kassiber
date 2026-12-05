@@ -19,6 +19,7 @@ use crate::theme::Tk;
 use crate::txdetail::widgets::sens;
 use crate::txdetail::widgets::{Size, Variant, button};
 use crate::ui::ic;
+use crate::ui::oneline::{Cut, revealed_sensitive};
 
 const DATES: [(&str, &str); 4] = [
     ("7", "review:activity.dateLast7"),
@@ -287,14 +288,14 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     } else {
                         e.clone()
                     }),
-                    None,
+                    Some("activity-revert"),
                 ),
                 None => {
                     app.toast(
                         ToastTone::Success,
                         &t("review:activity.revert.title"),
                         Some(t("review:activity.revert.body")),
-                        None,
+                        Some("activity-revert"),
                     );
                     // The persisted inputs changed: the book's reads refresh.
                     app.refresh_reads();
@@ -431,6 +432,7 @@ fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         let label = c.label.clone();
         wallets.push(Entry::Item(
             Item::new(c.label.clone())
+                .revealed(Cut::Middle)
                 .checked(on)
                 .on_select(move |a: &mut App| {
                     a.reports.diag.act.wallet = TextEdit::new(label.as_str());
@@ -439,12 +441,17 @@ fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         ));
     }
     if !current.is_empty() && !listed {
-        wallets.push(Entry::Item(Item::new(current.clone()).checked(true)));
+        wallets.push(Entry::Item(
+            Item::new(current.clone())
+                .revealed(Cut::Middle)
+                .checked(true),
+        ));
     }
-    let wallet_value = if current.is_empty() {
-        t("transactions:table.filter.allWallets")
+    // A selected wallet's name keeps both ends, as in its submenu; "All wallets" is prose.
+    let (wallet_value, wallet_cut) = if current.is_empty() {
+        (t("transactions:table.filter.allWallets"), Cut::End)
     } else {
-        current.clone()
+        (current.clone(), Cut::Middle)
     };
     let check =
         |label: String, glyph: Option<&'static rune::Icon>, on: bool, flip: fn(&mut App)| {
@@ -480,6 +487,7 @@ fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         Entry::Item(
             Item::new(t("review:activity.wallet"))
                 .description(wallet_value)
+                .description_revealed(wallet_cut)
                 .submenu(
                     wallets,
                     sub == Some("wallet"),
@@ -530,45 +538,22 @@ fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     );
 }
 
-/// The Filters button: outline `h-9`, its count of set filters beside the label.
+/// The Filters menu: a toolbar `button::trigger`, its count of set filters in the label (no
+/// count pill).
 fn filters_button(tk: &Tk, open: bool, count: usize) -> El {
     let label = t("review:activity.filters");
-    let mut b = crate::txdetail::widgets::button_surface(
-        tk,
-        row()
-            .key("act-filters")
-            .h(tk.r(2.25))
-            .px(tk.r(0.75))
-            .gap(tk.r(0.5))
-            .center(),
-        Variant::Outline,
-    )
-    .role("button")
-    .label(if count > 0 {
+    let label = if count > 0 {
         format!("{label} ({count})")
     } else {
-        label.clone()
-    })
-    .focusable(true)
-    .child(ic(&I::SLIDERS_HORIZONTAL, tk.r(1.0), tk.fg))
-    .child(text(label).font(tk.tsm(500.0)).color(tk.fg).single_line());
-    if count > 0 {
-        b = b.child(
-            row()
-                .min_w(tk.r(1.25))
-                .h(tk.r(1.25))
-                .px(tk.r(0.375))
-                .radius(999.0)
-                .center()
-                .fill(tk.primary)
-                .a11y_hidden()
-                .child(
-                    text(count.to_string())
-                        .font(tk.txs(600.0))
-                        .color(tk.primary_fg),
-                ),
-        );
-    }
+        label
+    };
+    let b = crate::ui::button::trigger(
+        tk,
+        "act-filters",
+        Some(&I::SLIDERS_HORIZONTAL),
+        &label,
+        true,
+    );
     crate::ui::popup::trigger(b, crate::ui::popup::Kind::Menu, open, |a: &mut App| {
         let open = a.reports.diag.popup == Some(Popup::ActFilters);
         a.reports.diag.popup = if open { None } else { Some(Popup::ActFilters) };
@@ -590,12 +575,13 @@ fn toolbar(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     if popup == Some(Popup::ActFilters) {
         filters_menu(app, tk, layer);
     }
-    let h9 = tk.r(2.25);
+    // The toolbar's height: the `Sm` buttons beside it.
+    let h8 = tk.r(2.0);
     let k = crate::txdetail::widgets::form_kit(tk);
     let mut search = rune_kit::TextInput::new(&st.transaction)
         .label(t("review:activity.transaction"))
         .placeholder(t("review:activity.transactionPlaceholder"))
-        .height(h9)
+        .height(h8)
         .text_style(tk.tsm(400.0))
         .leading_icon(&I::SEARCH);
     if !st.transaction.text.is_empty() {
@@ -652,14 +638,15 @@ fn toolbar(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             stale,
             &[("count", &stale.to_string())],
         );
-        let process = crate::reports::ledger::common::action(
+        let process = crate::ui::button::button_busy(
             tk,
             "act-process",
             Variant::Default,
-            &I::REFRESH_CW,
-            &t("review:activity.process"),
+            Size::Sm,
             busy,
-            true,
+            Some(&I::REFRESH_CW),
+            &t("review:activity.process"),
+            !busy,
         );
         let process = if busy {
             process
@@ -734,6 +721,33 @@ fn row_menu(app: &App, tk: &Tk, layer: &mut Vec<El>, ev: &Value, anchor: &str) {
     );
 }
 
+/// An edit's transaction id and wallet, "id · wallet". The whole id is cut in the middle to
+/// about twenty characters and the wallet name in the middle in what is left, so ids and names
+/// that share a start still differ; each shows in full on hover while cut, never while hidden.
+fn edit_meta(tk: &Tk, id: &str, wallet: &str, hide: bool) -> El {
+    let style = tk.txs(400.0);
+    let mut parts = Vec::new();
+    if !id.is_empty() {
+        parts.push(
+            revealed_sensitive(id, Cut::Middle, style.mono(), tk.muted_fg, hide)
+                .max_w(tk.r(8.5))
+                .shrink(),
+        );
+    }
+    if !wallet.is_empty() {
+        if !parts.is_empty() {
+            parts.push(text("·").font(style).color(tk.muted_fg));
+        }
+        parts.push(revealed_sensitive(wallet, Cut::Middle, style, tk.muted_fg, hide).shrink());
+    }
+    row()
+        .w_full()
+        .min_w(0.0)
+        .gap(tk.r(0.375))
+        .center_y()
+        .children(parts)
+}
+
 /// One edit: the time, its source, the summary over the transaction and wallet, its field
 /// families (and "stale reports" as a signal), the "⋯" menu; pressing it unfolds the diffs.
 fn edit_row(app: &App, tk: &Tk, layer: &mut Vec<El>, ev: &Value, last: bool) -> El {
@@ -745,10 +759,7 @@ fn edit_row(app: &App, tk: &Tk, layer: &mut Vec<El>, ev: &Value, last: bool) -> 
     let expanded = st.expanded.contains(&id);
     let (glyph, ink) = super::changes::source_glyph(tk, &s("source"));
     let when = ev["changed_at"].as_str();
-    let mut meta = vec![super::changes::short_id(&super::changes::tx_label(ev))];
-    if !s("wallet_label").is_empty() {
-        meta.push(s("wallet_label"));
-    }
+    let meta = edit_meta(tk, &super::changes::tx_label(ev), &s("wallet_label"), hide);
     let tog = id.clone();
     let main = row()
         .key(format!("act-ev-{id}"))
@@ -811,12 +822,7 @@ fn edit_row(app: &App, tk: &Tk, layer: &mut Vec<El>, ev: &Value, last: bool) -> 
                         .truncate()
                         .min_w(0.0),
                 )
-                .child(
-                    sens(tk, meta.join(" · "), tk.txs(400.0), tk.muted_fg, hide)
-                        .single_line()
-                        .truncate()
-                        .min_w(0.0),
-                ),
+                .child(meta),
         );
     let mut chips = row().gap(tk.r(0.25)).center_y().justify_end();
     if ev["report_anchor"]["stale_for_reports"].as_bool() == Some(true) {
@@ -1084,15 +1090,7 @@ pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         } else {
             t("review:activity.loadMore")
         };
-        let mut b = button(
-            tk,
-            "act-more",
-            Variant::Outline,
-            Size::Sm,
-            None,
-            &label,
-            !busy,
-        );
+        let mut b = button(tk, "act-more", Variant::Link, Size::Xs, None, &label, !busy);
         if !busy {
             b = b.on_press(load_more);
         }
@@ -1131,6 +1129,57 @@ pub fn inject_sample(app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An edit's row keeps the whole id and the wallet name as their own texts, each cut in
+    /// the middle and shown in full on hover while cut, and neither on hover while hidden.
+    #[test]
+    fn an_edit_keeps_the_whole_id_and_wallet() {
+        use crate::ui::oneline::probe::{elements, hovers};
+        const ID: &str = "3f9a1c0b7e2d4a6f8b1c3e5d7f9a0b2c4d6e8f0a1b3c5d7e9f1a2b4c6d8e0f1a";
+        const WALLET: &str = "Family Foundation Treasury Multisig Vault Spending 2";
+        let meta = |hidden: bool| move || edit_meta(&Tk::new(true, 1.0), ID, WALLET, hidden);
+        let els = elements(240.0, meta(false));
+        for whole in [ID, WALLET] {
+            let e = els
+                .iter()
+                .find(|e| e.text.as_deref() == Some(whole))
+                .unwrap_or_else(|| panic!("{whole} is its own text"));
+            assert!(e.rect[0] + e.rect[2] <= 241.0, "{whole} stays in the row");
+        }
+        assert_eq!(hovers(&els), [ID.to_owned(), WALLET.to_owned()]);
+        assert!(hovers(&elements(240.0, meta(true))).is_empty());
+    }
+
+    /// With its submenu closed, the Filters menu's Wallet item names the selected wallet in
+    /// its subtitle, cut inside the menu and shown in full on hover; "All wallets" is not. The
+    /// menu fits its rows up to the window, so the window here is too narrow for the name.
+    #[test]
+    fn the_filters_menu_reveals_the_selected_wallet() {
+        use crate::ui::oneline::probe::{elements, hovers};
+        const WALLET: &str = "Family Foundation Treasury Multisig Vault Spending Wallet 2";
+        let menu = |wallet: &'static str| {
+            elements(240.0, move || {
+                let mut app = crate::app::tests::quiet_app();
+                app.reports.diag.act.wallet = TextEdit::new(wallet);
+                let tk = Tk::new(true, 1.0);
+                let mut layer = Vec::new();
+                filters_menu(&app, &tk, &mut layer);
+                let mut c = col().child(rune::el().key("act-filters").size(10.0, 10.0));
+                for e in layer {
+                    c = c.child(e);
+                }
+                c
+            })
+        };
+        let els = menu(WALLET);
+        let d = els
+            .iter()
+            .find(|e| e.text.as_deref() == Some(WALLET))
+            .expect("the subtitle names the wallet");
+        assert!(d.rect[0] + d.rect[2] <= 240.5, "{:?}", d.rect);
+        assert_eq!(hovers(&els), [WALLET.to_owned()]);
+        assert!(hovers(&menu("")).is_empty());
+    }
 
     #[test]
     fn filter_count_covers_the_menu_and_any_filter_the_toolbar() {

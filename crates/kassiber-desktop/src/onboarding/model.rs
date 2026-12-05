@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 
 use crate::i18n::{t, tr};
 use crate::reports::books::model as reg;
+use crate::settings::aiform::{self as af, AiForm};
 
 // ---- constants.ts -------------------------------------------------------------------------------
 
@@ -16,8 +17,6 @@ pub const DEFAULT_BACKEND_URL: &str = "ssl://index.bitcoin-austria.at:50002";
 pub const DEFAULT_ELECTRUM_HOST: &str = "index.bitcoin-austria.at";
 pub const DEFAULT_ELECTRUM_SSL_PORT: &str = "50002";
 pub const DEFAULT_ELECTRUM_TCP_PORT: &str = "50001";
-pub const DEFAULT_AI_PROVIDER_NAME: &str = "ollama";
-pub const DEFAULT_AI_BASE_URL: &str = "http://localhost:11434/v1";
 pub const MIN_DATABASE_PASSPHRASE_CHARS: usize = 12;
 pub const DEFAULT_TOR_PROXY_HOST: &str = "127.0.0.1";
 pub const DEFAULT_TOR_PROXY_PORT: &str = "9050";
@@ -106,34 +105,16 @@ impl AiMode {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AiKind {
-    Local,
-    Remote,
-    Tee,
-}
-
-impl AiKind {
-    pub fn id(self) -> &'static str {
-        match self {
-            AiKind::Local => "local",
-            AiKind::Remote => "remote",
-            AiKind::Tee => "tee",
-        }
-    }
-    pub fn from_id(id: &str) -> Option<AiKind> {
-        [AiKind::Local, AiKind::Remote, AiKind::Tee]
-            .into_iter()
-            .find(|k| k.id() == id)
-    }
-    /// `AI_PROVIDER_KIND_LABELS`.
-    pub fn label(self) -> &'static str {
-        match self {
-            AiKind::Local => "Local",
-            AiKind::Remote => "Remote",
-            AiKind::Tee => "TEE",
-        }
-    }
+/// The provider onboarding saves (`ai.providers.create`, or update of the seeded row).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AiChoice {
+    pub name: String,
+    pub display_name: String,
+    pub base_url: String,
+    pub kind: String,
+    pub acknowledged: bool,
+    /// Kept in RAM until setup finishes, then handed to the daemon's keychain store.
+    pub api_key: Option<String>,
 }
 
 /// `OnboardingForm`; text fields keep their editing state.
@@ -168,11 +149,10 @@ pub struct Form {
     pub use_proxy: bool,
     pub proxy_host: TextEdit,
     pub proxy_port: TextEdit,
-    pub ai_mode: AiMode,
-    pub ai_kind: AiKind,
-    pub ai_name: TextEdit,
-    pub ai_url: TextEdit,
-    pub ai_remote_ack: bool,
+    /// The assistant step: the shared setup's draft (`crate::assistant::setup`), saved when
+    /// setup finishes, and its fourth choice, No AI.
+    pub ai: AiForm,
+    pub ai_off: bool,
 }
 
 impl Default for Form {
@@ -206,11 +186,12 @@ impl Default for Form {
             use_proxy: false,
             proxy_host: TextEdit::new(""),
             proxy_port: TextEdit::new(""),
-            ai_mode: AiMode::Local,
-            ai_kind: AiKind::Local,
-            ai_name: TextEdit::new(DEFAULT_AI_PROVIDER_NAME),
-            ai_url: TextEdit::new(DEFAULT_AI_BASE_URL),
-            ai_remote_ack: false,
+            ai: AiForm {
+                kind: "local".into(),
+                api_format: "auto",
+                ..AiForm::default()
+            },
+            ai_off: false,
         }
     }
 }
@@ -446,13 +427,6 @@ pub fn ai_url_hint(raw: &str) -> Option<&'static str> {
     }
     (!(has_http_url(trimmed) || is_native_locator(trimmed)))
         .then_some("Use an http:// or https:// URL, or a supported native CLI locator.")
-}
-
-/// `localAiBaseUrlHint`.
-pub fn local_ai_url_hint(raw: &str) -> Option<&'static str> {
-    ai_url_hint(raw).or_else(|| {
-        (!is_loopback_http(raw)).then_some("Local AI providers must use http://localhost, http://127.0.0.1, or http://[::1]. Use remote mode for off-device endpoints.")
-    })
 }
 
 /// `isLoopbackAiHttpUrl`: the host as written (no shorthand IPv4), localhost, 127/8, ::1 or
@@ -763,26 +737,82 @@ impl Form {
     }
 
     pub fn ai_complete(&self) -> bool {
-        if self.backend_mode == Some(BackendMode::Skip) {
+        if self.backend_mode == Some(BackendMode::Skip) || self.ai_off {
             return true;
         }
-        match self.ai_mode {
-            AiMode::Local => {
-                if local_ai_url_hint(&self.ai_url.text).is_some() {
+        let f = &self.ai;
+        match f.route {
+            // Nothing chosen: the assistant is set up later, from its own page.
+            None => true,
+            Some("app") => f.agent.is_none() || f.remote_ack,
+            Some(route) => {
+                let Some(p) = f.preset.and_then(af::preset) else {
+                    return true;
+                };
+                if af::route_for(p.id) != Some(route) {
+                    return true;
+                }
+                if ai_url_hint(&f.base_url.text).is_some()
+                    || is_native_locator(&f.base_url.text)
+                    || f.name.text.trim().is_empty()
+                    || (af::key_required(f) && f.api_key.text.trim().is_empty())
+                {
                     return false;
                 }
+                af::effective_kind(f) == "local" || f.remote_ack
             }
-            AiMode::Remote => {
-                if ai_url_hint(&self.ai_url.text).is_some() {
-                    return false;
+        }
+    }
+
+    /// The provider the assistant step will save when setup finishes, if one was chosen.
+    pub fn ai_choice(&self) -> Option<AiChoice> {
+        if self.ai_off || self.backend_mode == Some(BackendMode::Skip) {
+            return None;
+        }
+        let f = &self.ai;
+        match f.route? {
+            "app" => {
+                let name = f.agent?;
+                let (_, label, url) = crate::assistant::setup::AGENTS
+                    .iter()
+                    .find(|(n, _, _)| *n == name)?;
+                Some(AiChoice {
+                    name: name.to_owned(),
+                    display_name: (*label).to_owned(),
+                    base_url: (*url).to_owned(),
+                    kind: "remote".into(),
+                    acknowledged: f.remote_ack,
+                    api_key: None,
+                })
+            }
+            route => {
+                let p = f.preset.and_then(af::preset)?;
+                if af::route_for(p.id) != Some(route) {
+                    return None;
                 }
+                let display = f.name.text.trim().to_owned();
+                let kind = af::effective_kind(f).to_owned();
+                Some(AiChoice {
+                    name: display.to_lowercase(),
+                    display_name: display,
+                    base_url: f.base_url.text.trim().to_owned(),
+                    acknowledged: kind != "local" && f.remote_ack,
+                    kind,
+                    api_key: Some(f.api_key.text.trim().to_owned()).filter(|k| !k.is_empty()),
+                })
             }
-            AiMode::Disabled => {}
         }
-        if self.ai_mode == AiMode::Remote {
-            return !self.ai_name.text.trim().is_empty() && self.ai_remote_ack;
+    }
+
+    /// `ai_setup_mode`: off, a server on this device (or nothing chosen yet), or off-device.
+    pub fn ai_mode(&self) -> AiMode {
+        if self.ai_off {
+            return AiMode::Disabled;
         }
-        true
+        match self.ai_choice() {
+            Some(c) if c.kind != "local" => AiMode::Remote,
+            _ => AiMode::Local,
+        }
     }
 
     pub fn essentials_complete(&self) -> bool {
@@ -901,21 +931,20 @@ pub fn step_summary(step: usize, f: &Form) -> Option<String> {
                 n => n.to_owned(),
             }),
         },
-        2 => Some(if offline || f.ai_mode == AiMode::Disabled {
+        2 => Some(if offline || f.ai_off {
             t("onboarding:stepper.summary.aiOff")
         } else {
-            let name = match f.ai_name.text.trim() {
-                "" => f.ai_kind.id().to_owned(),
-                n => n.to_owned(),
-            };
-            tr(
-                if f.ai_mode == AiMode::Local {
-                    "onboarding:stepper.summary.aiLocal"
-                } else {
-                    "onboarding:stepper.summary.aiRemote"
-                },
-                &[("name", &name)],
-            )
+            match f.ai_choice() {
+                None => t("onboarding:stepper.summary.aiLater"),
+                Some(c) => tr(
+                    if c.kind == "local" {
+                        "onboarding:stepper.summary.aiLocal"
+                    } else {
+                        "onboarding:stepper.summary.aiRemote"
+                    },
+                    &[("name", &c.display_name)],
+                ),
+            }
         }),
         3 => Some(t(if f.db_mode == DbMode::Sqlcipher {
             "onboarding:stepper.summary.encrypted"
@@ -1123,8 +1152,6 @@ mod tests {
         assert!(!is_loopback_http("http://0127.0.0.1/"));
         assert!(!is_loopback_http("http://example.com"));
         assert!(!is_loopback_http("ftp://localhost"));
-        assert_eq!(local_ai_url_hint(DEFAULT_AI_BASE_URL), None);
-        assert!(local_ai_url_hint("https://api.example/v1").is_some());
         assert_eq!(ai_url_hint("claude-cli://default"), None);
         assert_eq!(endpoint_reach("ssl://127.0.0.1:50002"), Reach::Device);
         assert_eq!(
@@ -1179,14 +1206,16 @@ mod tests {
         assert!(!f.connections_complete());
         f.backend_host = TextEdit::new("node.local");
         assert!(f.connections_complete());
-        f.ai_mode = AiMode::Remote;
-        f.ai_url = TextEdit::new("https://api.example/v1");
-        f.ai_name = TextEdit::new("x");
-        assert!(!f.ai_complete());
-        f.ai_remote_ack = true;
+        f.ai.route = Some("api");
+        f.ai.preset = Some("openai-compatible-api");
+        f.ai.kind = "remote".into();
+        f.ai.base_url = TextEdit::new("https://api.example/v1");
+        f.ai.name = TextEdit::new("x");
+        assert!(!f.ai_complete(), "off-device needs the acknowledgement");
+        f.ai.remote_ack = true;
         assert!(f.ai_complete());
         f.backend_mode = Some(BackendMode::Skip);
-        f.ai_url = TextEdit::new("");
+        f.ai.base_url = TextEdit::new("");
         assert!(f.ai_complete(), "offline ignores a half-filled AI answer");
     }
 

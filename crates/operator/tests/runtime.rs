@@ -514,3 +514,23 @@ fn status_and_lock_report_a_stopped_broker_without_launching() {
         .unwrap_err();
     assert_eq!(code(&error), "interaction_required");
 }
+
+#[test]
+fn connect_and_existing_endpoint_never_create_missing_runtime_directory() {
+    let parent = private_dir();
+    let missing = parent.path().join("never-created-run-dir");
+    assert!(!missing.exists());
+    let runtime = overridden(&missing);
+    assert_eq!(runtime.existing_endpoint().unwrap(), None);
+    assert!(!missing.exists());
+
+    let err = match connect(&runtime, Duration::from_millis(50), None) {
+        Ok(_) => panic!("missing runtime directory must not connect"),
+        Err(err) => err,
+    };
+    assert!(err.is_broker_absent(), "{err:?}");
+    assert!(
+        !missing.exists(),
+        "read-only connect must never create a missing runtime directory on disk"
+    );
+}

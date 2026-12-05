@@ -369,6 +369,8 @@ fn fee_percent(fee: f64, base: Option<f64>) -> Option<String> {
 }
 
 /// The swap's recorded fee as a pill that flips between the amount and its share of the send.
+/// Stays its own control: a value that reads at the size of the text around it and blurs in the
+/// privacy modes; it takes the soft button fill.
 fn fee_toggle(c: &Ctx, r: &SwapRoute) -> Option<El> {
     let tk = c.tk;
     let fee = r.swap_fee_btc?;
@@ -395,12 +397,11 @@ fn fee_toggle(c: &Ctx, r: &SwapRoute) -> Option<El> {
     Some(
         row()
             .key(format!("graph-route-fee{}", c.sfx))
-            .px(tk.r(0.375))
+            .px(tk.r(0.5))
             .py(1.0)
-            .radius(tk.r(0.375))
-            .border(1.0, tk.border.alpha(0.7))
-            .fill(tk.muted.alpha(0.35))
-            .hover(tk.primary.alpha(0.1))
+            .radius(tk.r(0.75))
+            .fill(crate::ui::button::soft_fill(tk))
+            .hover(tk.fg.alpha(if tk.dark { 0.06 } else { 0.05 }))
             .role("button")
             .checked(c.app.graph.fee_absolute)
             .label(label.clone())
@@ -466,19 +467,17 @@ fn menu(c: &Ctx, record: &Value, r: &SwapRoute, from: &str, to: &str, layer: &mu
         "review:transfersPage.linked.actions.label",
         &[("route", &route_name)],
     );
-    let trigger = row()
-        .key(anchor.clone())
-        .size(tk.r(1.75), tk.r(1.75))
-        .center()
-        .radius(tk.r(0.375))
-        .hover(tk.accent)
-        .role("button")
-        .label(label.clone())
-        .help(label)
-        .expanded(open)
-        .focusable(true)
-        .on_press(|a: &mut App| a.graph.route_menu = !a.graph.route_menu)
-        .child(ic(&I::ELLIPSIS, tk.r(1.0), tk.muted_fg));
+    let trigger = crate::ui::button::icon_button(
+        tk,
+        anchor.clone(),
+        crate::ui::button::Variant::Ghost,
+        tk.r(1.75),
+        &I::ELLIPSIS,
+        tk.r(1.0),
+        label,
+    )
+    .expanded(open)
+    .on_press(|a: &mut App| a.graph.route_menu = !a.graph.route_menu);
     if open && let Some(pid) = pair_id(record, r) {
         let entries = vec![crate::custody::kit::Entry::item(
             "graph-route-unlink",
@@ -508,51 +507,27 @@ fn leg_picker(
 ) -> El {
     let tk = c.tk;
     let key = format!("graph-route-legs{}", c.sfx);
-    let mut seg = row()
-        .key(key.clone())
-        .gap(tk.r(0.125))
-        .padding(tk.r(0.125))
-        .radius(tk.r(0.5))
-        .fill(tk.muted)
-        .role("radiogroup")
-        .label(S::graph_of())
-        .focus_group();
+    let mut items = Vec::new();
     for (leg, label) in [
         (LegKey::Out, t("review:transfersPage.leg.sent")),
         (LegKey::In, t("review:transfersPage.leg.received")),
     ] {
         let on = leg == active;
         let f = on_select.clone();
-        seg = seg.child(
-            row()
-                .key(format!(
-                    "{key}-{}",
-                    if leg == LegKey::Out { "out" } else { "in" }
-                ))
-                .h(tk.r(1.5))
-                .px(tk.r(0.625))
-                .center()
-                .radius(tk.r(0.375))
-                .fill(if on {
-                    tk.background
-                } else {
-                    Color::TRANSPARENT
-                })
-                .hover(if on { tk.background } else { tk.row_hover })
+        let seg_key = format!("{key}-{}", if leg == LegKey::Out { "out" } else { "in" });
+        items.push(
+            crate::ui::segment(tk, &seg_key, label, on)
                 .role("radio")
-                .checked(on)
-                .label(label.clone())
-                .focusable(true)
                 .focus_selected(on)
-                .on_press(move |a: &mut App| f(a, leg))
-                .child(
-                    text(label)
-                        .font(tk.txs(500.0))
-                        .color(if on { tk.fg } else { tk.muted_fg })
-                        .single_line(),
-                ),
+                .on_press(move |a: &mut App| f(a, leg)),
         );
     }
+    let seg = crate::ui::segmented(tk, items)
+        .key(key.clone())
+        .role("radiogroup")
+        .label(S::graph_of())
+        .focus_group();
+
     row()
         .w_full()
         .gap(tk.r(0.5))
@@ -604,7 +579,7 @@ fn muted_line(c: &Ctx, s: String) -> El {
     text(s)
         .font(c.tk.txs(400.0))
         .color(c.tk.muted_fg)
-        .wrap()
+        .wrap_anywhere()
         .w_full()
 }
 

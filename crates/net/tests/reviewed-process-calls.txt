@@ -25,7 +25,7 @@ crates/ipc/src/process.rs|spawn|let mut child = std::process::Command::new(&comm
 crates/ipc/src/process.rs|shell|let mut command = ChildCommand::new("/bin/sh");
 crates/operator/src/client.rs|launch_broker|let mut command = kassiber_ipc::process::ChildCommand::new(&self.executable);
 # R6-2 broker children: this executable re-run with the lease and secret pipes.
-crates/operator/src/runner.rs|run|let mut command = ChildCommand::new(&self.program);
+crates/operator/src/runner.rs|run_inner|let mut command = ChildCommand::new(&self.program);
 # R6-3 agent-session labels on macOS: `/bin/ps` with a fixed PATH and the C locale.
 crates/operator/src/peers.rs|run_ps|let mut command = ChildCommand::new("/bin/ps");
 # R6-4 Touch ID: `/usr/bin/codesign` on the helper path and live pids, and the

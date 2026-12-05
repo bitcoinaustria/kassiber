@@ -190,6 +190,13 @@ Esplora, Waterfalls, HTTP, RPC, WebSocket or socket crate is present.
 (`crates/net/tests/dependencies.rs`) enforces this, and both crates are in
 `reviewed-dependencies.txt`.
 
+Both pins later moved to 0.20.0, which brings `elements` 0.27 and
+`elements-miniscript` 0.5 (dropping the 0.25/0.26 pair) and always links
+`lwk_registry`; the test now forbids that crate's features rather than the
+crate, since its HTTP client sits behind the `client` feature. Stored values
+remain LWK's version-4 updates; see
+[chain observers](chain-observers.md#lwk-persistence-representation).
+
 ## Size
 
 Release `kassiber` (Linux x86-64) grows by 3,779,008 bytes (+2.5%), from

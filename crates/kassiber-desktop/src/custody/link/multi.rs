@@ -13,7 +13,7 @@
 use rune::{Color, Cx, El, Shadow, col, el, row, text};
 use serde_json::{Value, json};
 
-use super::super::kit::{self, Var};
+use super::super::kit;
 use super::super::link_model::{
     self, LegSide, LinkLeg, leg_has_open_part, linkable_msat, minutes_apart, shares_with,
 };
@@ -24,6 +24,7 @@ use crate::app::App;
 use crate::i18n::t;
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::button::{self as btn, Size, Variant};
 use crate::ui::{ic, sensitive};
 
 /// The review core takes at most 50 operations in one plan.
@@ -589,10 +590,11 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, wide: boo
         ));
         out.push(
             row().w_full().justify_end().child(
-                kit::btn_md(
+                btn::button(
                     tk,
                     "link-cancel",
-                    Var::Outline,
+                    Variant::Outline,
+                    Size::Sm,
                     None,
                     &t("review:transfersPage.link.cancel"),
                     true,
@@ -624,10 +626,11 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, wide: boo
                     .w_full()
                     .justify_between()
                     .child(
-                        kit::btn_md(
+                        btn::button(
                             tk,
                             "link-keep",
-                            Var::Ghost,
+                            Variant::Ghost,
+                            Size::Sm,
                             None,
                             &t(if one == LegSide::Send {
                                 "review:transfersPage.link.keepSend"
@@ -639,10 +642,11 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, wide: boo
                         .on_press(|a: &mut App| a.custody.link.picking = None),
                     )
                     .child(
-                        kit::btn_md(
+                        btn::button(
                             tk,
                             "link-cancel",
-                            Var::Outline,
+                            Variant::Outline,
+                            Size::Sm,
                             None,
                             &t("review:transfersPage.link.cancel"),
                             true,
@@ -683,10 +687,11 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, wide: boo
                         .key("link-several-limit"),
                 );
             }
-            let go = kit::btn_md(
+            let go = btn::button(
                 tk,
                 "link-review",
-                Var::Default,
+                Variant::Default,
+                Size::Sm,
                 None,
                 &strings::review(n.max(1)),
                 n > 0,
@@ -698,10 +703,11 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, wide: boo
                     .justify_end()
                     .gap(tk.r(0.5))
                     .child(
-                        kit::btn_md(
+                        btn::button(
                             tk,
                             "link-cancel",
-                            Var::Outline,
+                            Variant::Outline,
+                            Size::Sm,
                             None,
                             &t("review:transfersPage.link.cancel"),
                             true,
@@ -847,7 +853,7 @@ fn link_line(app: &App, tk: &Tk, i: usize, l: &LinkLeg, planned: Option<&Value>)
         .w(0.0)
         .min_w(0.0)
         .gap(tk.r(0.125))
-        .child(sensitive(route, tk.tsm(500.0), tk.fg, hidden).truncate())
+        .child(kit::wallet_name(tk, &route, tk.tsm(500.0), tk.fg, hidden))
         .child(
             text(link_model::date_time(l.occurred_at.as_deref()))
                 .font(tk.txs(400.0).features("'tnum' 1"))
@@ -858,6 +864,7 @@ fn link_line(app: &App, tk: &Tk, i: usize, l: &LinkLeg, planned: Option<&Value>)
             text(tm)
                 .font(tk.txs(400.0).features("'tnum' 1"))
                 .color(tk.muted_fg)
+                .truncate()
                 .key(format!("link-plan-op-{i}")),
         );
     }
@@ -1061,23 +1068,34 @@ fn check_view(app: &App, tk: &Tk, a: &LinkLeg, wide: bool) -> El {
     };
     let enabled = !busy && !updating && matches!(s.preview.status, PStatus::Ready { .. });
     let go = if anyway {
-        common::destructive_btn(tk, "link-confirm", &label, enabled, busy)
-    } else {
-        common::md_btn(
+        btn::button_busy(
             tk,
             "link-confirm",
-            Var::Default,
+            Variant::Destructive,
+            Size::Sm,
+            busy,
             None,
             &label,
             enabled,
+        )
+    } else {
+        btn::button_busy(
+            tk,
+            "link-confirm",
+            Variant::Default,
+            Size::Sm,
             busy,
+            None,
+            &label,
+            enabled,
         )
     }
     .on_press(confirm);
-    let back_btn = kit::btn_md(
+    let back_btn = btn::button(
         tk,
         "link-back",
-        Var::Ghost,
+        Variant::Ghost,
+        Size::Sm,
         Some(&I::ARROW_LEFT),
         &t("common:actions.back"),
         !busy,
@@ -1093,10 +1111,11 @@ fn check_view(app: &App, tk: &Tk, a: &LinkLeg, wide: bool) -> El {
                 row()
                     .gap(tk.r(0.5))
                     .child(
-                        kit::btn_md(
+                        btn::button(
                             tk,
                             "link-check-cancel",
-                            Var::Outline,
+                            Variant::Outline,
+                            Size::Sm,
                             None,
                             &t("review:transfersPage.link.cancel"),
                             !busy,

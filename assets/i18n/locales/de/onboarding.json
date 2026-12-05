@@ -136,6 +136,7 @@
       "description": "Änderungen gelten nur für dieses Buch. Du siehst vor dem Speichern, was sich ändert.",
       "loadError": "Die Einstellungen dieses Buchs konnten nicht geladen werden.",
       "reviewChanges": "Änderungen prüfen",
+      "discardChanges": "Änderungen verwerfen",
       "afterSwitch": "Speichere zuerst die Region; danach kannst du das ändern.",
       "on": "Ein",
       "off": "Aus",
@@ -155,10 +156,9 @@
       "taxYear": {
         "startLabel": "Steuerjahr beginnt am",
         "custom": "Eigenes Datum",
-        "customLabel": "Beginn (MM-TT)",
-        "customPlaceholder": "MM-TT",
-        "customHint": "Monat und Tag, zum Beispiel 10-01 für den 1. Oktober.",
-        "customInvalid": "Gib ein Datum als MM-TT ein, zum Beispiel 07-01. Der 29. Februar ist nicht möglich.",
+        "customMonth": "Monat",
+        "customDay": "Tag",
+        "customInvalid": "Wähle Monat und Tag. Der 29. Februar ist nicht möglich.",
         "zoneLabel": "Zeitzone",
         "zoneNote": "Steuerjahre und Tage beginnen um Mitternacht in dieser Zeitzone.",
         "example": "Aktuelles Steuerjahr {{label}}: {{from}} bis {{to}}",
@@ -190,7 +190,7 @@
         "regionUnsupported": "In Büchern für {{country}} nicht verfügbar.",
         "default": "Standard",
         "only": "Bücher für {{country}} können nur diesen Pool verwenden.",
-        "perCoin": "Jeder Coin hat seinen eigenen Pool: BTC und L-BTC teilen sich nie einen. Anschaffungskosten wandern zwischen ihnen nur wie unter Prüfoptionen eingestellt."
+        "perCoin": "Jeder Bitcoin-Layer hat seinen eigenen Pool: On-Chain-BTC und L-BTC teilen nie einen. Anschaffungskosten wandern zwischen den Layern nur so, wie unter Prüfoptionen eingestellt."
       },
       "holding": {
         "note": "Coins, die länger gehalten werden, gelten als langfristig.",
@@ -208,9 +208,10 @@
         "gains_algorithm": "Bewertungsmethode",
         "cost_basis_pool_scope": "Pool der Anschaffungskosten",
         "require_coarse_review": "Tageskurs-Preise prüfen",
-        "bitcoin_rail_carrying_value": "Anschaffungskosten zwischen BTC und L-BTC übertragen",
+        "bitcoin_rail_carrying_value": "Anschaffungskosten zwischen Bitcoin-Layern übernehmen",
         "tax_year_start": "Steuerjahr beginnt am",
-        "timezone": "Zeitzone"
+        "timezone": "Zeitzone",
+        "disposal_order": "Zuerst verwendeter Bestand"
       },
       "preview": {
         "title": "Änderungen prüfen",
@@ -237,6 +238,20 @@
         "timezoneUnknown": "Diese Zeitzone wird nicht unterstützt.",
         "timezoneLocked": "Die Zeitzone dieser Region lässt sich nicht ändern.",
         "bookSwitched": "Das geöffnete Buch hat sich inzwischen geändert. Schließe den Dialog und versuche es erneut."
+      },
+      "order": {
+        "at": {
+          "label": "Altbestand zuerst verwenden",
+          "description": "Hält eine Wallet beides, nimmt ein Verkauf zuerst ihren steuerfreien Altbestand (vor dem 1. März 2021 gekauft) und dann den Neubestand. Aus: Neubestand zuerst, der Altbestand bleibt für später steuerfrei."
+        },
+        "generic": {
+          "label": "Steuerfreien Bestand zuerst verwenden",
+          "description": "Hält eine Wallet beides, nimmt ein Verkauf zuerst ihren steuerfreien Bestand und dann den steuerpflichtigen."
+        },
+        "values": {
+          "taxable_first": "Steuerpflichtiger Bestand zuerst",
+          "tax_free_first": "Steuerfreier Bestand zuerst"
+        }
       }
     }
   },
@@ -254,7 +269,8 @@
       "aiLocal": "Lokal · {{name}}",
       "aiRemote": "Remote · {{name}}",
       "encrypted": "Verschlüsselt",
-      "plaintext": "Unverschlüsselt"
+      "plaintext": "Unverschlüsselt",
+      "aiLater": "Später"
     }
   },
   "steps": {
@@ -370,29 +386,11 @@
     "credentialsWarning": "Füge hier keine Tokens, Passwörter oder Cookies ein. Ergänze sie nach dem Setup."
   },
   "ai": {
-    "local": {
-      "title": "Lokales Modell",
-      "description": "Ollama, oMLX oder ein anderer OpenAI-kompatibler Server auf diesem Gerät."
-    },
-    "remote": {
-      "title": "Remote-Anbieter",
-      "description": "Eine OpenAI-kompatible API oder eine Abo-App (Codex, Claude, OpenCode, GitHub Copilot). Prompts und Buchkontext verlassen dieses Gerät."
-    },
     "disabled": {
-      "title": "Keine KI",
+      "title": "Ohne AI",
       "description": "Blendet den Assistenten und den Chat aus."
     },
-    "providerPrivacy": "Anbieter-Privatsphäre",
-    "providerPrivacyDescription": "TEE-Anbieter geben an, in einer vertrauenswürdigen Ausführungsumgebung zu laufen. Kassiber behandelt sie trotzdem als extern.",
-    "providerName": "Anbietername",
-    "providerNamePlaceholderLocal": "ollama oder omlx",
-    "providerNamePlaceholderRemote": "openai oder maple",
-    "baseUrl": "Basis-URL",
-    "baseUrlPlaceholderRemote": "https://…/v1 oder claude-cli://default",
-    "baseUrlDescription": "Eine OpenAI-Responses-kompatible /v1-Adresse oder ein CLI-Locator wie claude-cli://default.",
-    "remoteAck": "Mir ist klar, dass Prompts dieses Gerät verlassen können.",
-    "remoteAckDescription": "Labels, Notizen, Hostnamen und Berichtsdetails können sensibel sein.",
-    "offlineNote": "KI ist offline aus."
+    "offlineNote": "AI ist offline aus."
   },
   "essentials": {
     "title": "Richte deine Bücher ein",
@@ -453,7 +451,7 @@
     "updateChecksDescription": "GitHub sieht deine IP-Adresse, die Kassiber-Version und die Uhrzeit."
   },
   "aiStep": {
-    "title": "KI-Unterstützung wählen"
+    "title": "Assistent einrichten"
   },
   "review": {
     "title": "Setup prüfen",
@@ -490,8 +488,8 @@
     "ai": {
       "valueDisabled": "Deaktiviert",
       "value": "{{kind}}: {{name}}",
-      "fallbackName": "Assistent",
-      "noteRemote": "Erhält den Buchkontext, den du freigibst."
+      "noteRemote": "Erhält den Buchkontext, den du freigibst.",
+      "valueLater": "Später im Assistenten einrichten"
     },
     "updates": {
       "valueEnabled": "GitHub-Prüfungen erlaubt",
@@ -539,8 +537,6 @@
     "offOffline": "Aus, solange offline",
     "offUntilSetUp": "Aus, bis du es einrichtest",
     "loadingServers": "Serverliste wird geladen…",
-    "customPending": "Der Server, den du einträgst",
-    "localPending": "Ein Server auf diesem Gerät",
-    "remotePending": "Der Anbieter, den du wählst"
+    "customPending": "Der Server, den du einträgst"
   }
 }

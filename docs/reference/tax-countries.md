@@ -20,7 +20,8 @@ other crate asks it a question:
 | `fiat` | the profile's currency, or the one the country requires | profile | `EUR` |
 | `long_term` | the holding-period rule | `ProfileDays` (365) | `Never` |
 | `methods`, `default_method` | accounting methods a profile may choose | FIFO, HIFO, LIFO, LOFO, MOVING_AVERAGE; FIFO | those and MOVING_AVERAGE_AT; MOVING_AVERAGE_AT |
-| `pool_scopes`, `default_pool_scope` | cost-basis pool scopes (`global`, `wallet`) | global | global |
+| `pool_scopes`, `default_pool_scope` | cost-basis pool scopes (`global`, `wallet`) | global (default), wallet | global |
+| `disposal_orders`, `default_disposal_order` | priority for mixed holdings | none | taxable_first (default), tax_free_first |
 | `locale` | the reports' string table and formats | `en` | `de-AT` |
 | `timezone`, `tax_year_start` | the IANA zone whose local dates cut tax years and count holding periods, and the tax year's first day | UTC, 01-01 | Europe/Vienna, 01-01 |
 | `tax_year_editable` | a book may choose its own tax year start (`TAX_YEAR_PRESETS` or any `MM-DD` but `02-29`); every country with a legal tax year is locked | yes | no |

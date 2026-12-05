@@ -23,6 +23,7 @@ mod backup;
 mod bank_statements;
 mod chain_analysis_reads;
 mod chat_uploads;
+mod checkpoints;
 pub mod control;
 mod diagnostics;
 mod documents;
@@ -132,6 +133,12 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.reports.export_wealth_pdf",
     "ui.reports.export_wealth_xlsx",
     "ui.reports.export_wealth_csv",
+    "ui.wallets.checkpoints.list",
+    "ui.wallets.checkpoints.add",
+    "ui.wallets.checkpoints.remove",
+    "ui.wallets.checkpoints.import",
+    "ui.wallets.checkpoints.export",
+    "ui.reports.key_exposure",
 ];
 
 /// Every kind `daemon.ready` advertises.
@@ -305,6 +312,8 @@ pub fn supported_kinds() -> Vec<&'static str> {
     kinds.extend(chain_analysis_reads::KINDS);
     kinds.extend(chain_analysis_ops::KINDS);
     kinds.extend(chain_analysis_ops::DATASET_KINDS);
+    // Rust only: advertised after every kind Python had.
+    kinds.extend(checkpoints::KINDS);
     // Advertise in Python's order; test-only kinds Python lacks stay last.
     kinds.sort_by_key(|kind| {
         kind_order::PYTHON
@@ -972,11 +981,27 @@ impl Daemon {
                 }
                 .to_owned()
             };
+            let scope = if kind_text == "ui.agent_access.unlock" {
+                self.book.as_mut().and_then(|book| {
+                    let context = book.context().ok()?;
+                    (!context.workspace_id.is_empty() && !context.profile_id.is_empty())
+                        .then_some((context.workspace_id, context.profile_id))
+                })
+            } else {
+                None
+            };
+            let preference_env = if kind_text == "ui.agent_access.unlock" {
+                agent_access::effective_preference_env()?
+            } else {
+                Vec::new()
+            };
             let desktop = agent_access::Desktop {
                 data_root: &self.data_root,
                 book_open: self.book.is_some(),
                 passphrase: self.unlocked_passphrase.as_ref().map(Secret::expose),
                 unlock_mode: &unlock_mode,
+                scope,
+                preference_env,
             };
             let payload = self
                 .agent_access
@@ -1232,6 +1257,27 @@ impl Daemon {
                 false,
             ));
         }
+        if checkpoints::KINDS.contains(&kind_text.as_str()) {
+            if let Some(locked) = self.open_lazily(&request_id)? {
+                return Ok((Some(locked), false));
+            }
+            let empty = dict::<&str>([]);
+            let args = match args.as_ref() {
+                None | Some(Value::Null) => &empty,
+                Some(value @ Value::Dict(_)) => value,
+                Some(value) => {
+                    return Err(Failure::App(
+                        AppError::new("validation", "daemon args must be an object")
+                            .with_details(dict([("type", s(kassiber_envelope::type_name(value)))])),
+                    ))
+                }
+            };
+            let payload = self.book_mut()?.as_mut().service(&kind_text, args)?;
+            return Ok((
+                Some(with_request_id(success(&kind_text, payload), &request_id)),
+                false,
+            ));
+        }
         if attachments::KINDS.contains(&kind_text.as_str()) {
             if let Some(locked) = self.open_lazily(&request_id)? {
                 return Ok((Some(locked), false));
@@ -1398,6 +1444,21 @@ impl Daemon {
                     {
                         return Ok((Some(response), false));
                     }
+                }
+                if matches!(
+                    kind_text.as_str(),
+                    "ui.profiles.switch"
+                        | "ui.profiles.create"
+                        | "ui.profiles.reset_data"
+                        | "ui.workspace.create"
+                        | "ui.workspace.delete"
+                        | "ui.onboarding.complete"
+                ) {
+                    // Desktop agent sessions are bound to one book: confirm
+                    // revocation BEFORE changing book/workspace context so a
+                    // failed lock never leaves an agent authorized on the old
+                    // book after a switch succeeds.
+                    self.agent_access.end_lease(true)?;
                 }
                 let payload =
                     services::execute(self.book_mut()?.as_mut(), &kind_text, args.as_ref())?;
@@ -1784,6 +1845,9 @@ impl Daemon {
     /// book, release ownership and forget the passphrase. Staged backup
     /// sessions survive, as in Python.
     fn close_project_for_switch(&mut self) -> Result<(), AppError> {
+        // Confirm revoking the old project's desktop agent lease before
+        // closing the book or switching projects.
+        self.agent_access.end_lease(true)?;
         self.reap_freshness(true)?;
         self.previews.stop();
         if let Some(mut book) = self.book.take() {
@@ -1793,9 +1857,6 @@ impl Daemon {
             }
         }
         self.release_owner()?;
-        // `_clear_unlocked_passphrase`: the agents' lease ends with the
-        // desktop's session.
-        let _ = self.agent_access.end_lease(false);
         self.unlocked_passphrase = None;
         Ok(())
     }
@@ -1803,6 +1864,10 @@ impl Daemon {
     /// `daemon.lock`: close the book, release ownership, forget the
     /// passphrase.
     fn lock(&mut self) -> Result<(), AppError> {
+        // Confirm broker revocation before claiming a locked desktop session;
+        // still close the local book and wipe the passphrase even if broker
+        // confirmation fails so the local desktop never stays unlocked.
+        let lease_result = self.agent_access.end_lease(true);
         self.reap_freshness(true)?;
         self.previews.stop();
         self.stop_watch_worker(true)?;
@@ -1814,13 +1879,10 @@ impl Daemon {
             }
         }
         self.release_owner()?;
-        // `_clear_unlocked_passphrase`: the agents' lease ends with the
-        // desktop's session.
-        let _ = self.agent_access.end_lease(false);
         self.unlocked_passphrase = None;
         self.backup_sessions.clear();
         self.document_sessions.clear();
-        Ok(())
+        lease_result
     }
 
     /// `daemon.unlock`.

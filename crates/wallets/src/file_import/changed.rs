@@ -405,7 +405,18 @@ pub(super) fn ignored(stored: &Fields, r: &Record, changes: Option<&Fields>) -> 
     if !old.is_empty() && !new.is_empty() && old != new && !written("kind") {
         out.push(entry(stored, "kind", old, new));
     }
+    if changes.is_some() && !written("amount_includes_fee") {
+        out.extend(fee_flag_kept(stored, r));
+    }
     out
+}
+
+/// A fee-inclusive send (`FEE_INCLUSIVE_REPAIR`) the stored row keeps with
+/// its fee on top.
+pub(super) fn fee_flag_kept(stored: &Fields, r: &Record) -> Option<Py> {
+    let flag = |fields: &Fields| integer_or_zero(fields.get("amount_includes_fee")) != 0;
+    (r.fee_inclusive_repair && flag(&r.fields) && !flag(stored))
+        .then(|| entry(stored, "amount_includes_fee", "false".into(), "true".into()))
 }
 
 /// The refusal for rows the user has not decided on.

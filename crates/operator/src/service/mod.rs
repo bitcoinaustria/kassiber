@@ -133,7 +133,7 @@ pub(crate) struct Operation {
     pub(crate) no_egress: bool,
     pub(crate) agent_session_id: Option<String>,
     pub(crate) agent_pid: Option<u32>,
-    pub(crate) output_withheld: bool,
+    pub(crate) output_withheld: Option<&'static str>,
     pub(crate) state: OpState,
     pub(crate) submitted_at: String,
     pub(crate) started_at: Option<String>,
@@ -185,7 +185,7 @@ impl Operation {
             no_egress: false,
             agent_session_id: None,
             agent_pid: None,
-            output_withheld: false,
+            output_withheld: None,
             state: OpState::Queued,
             submitted_at: now_iso(),
             started_at: None,
@@ -209,9 +209,9 @@ impl Operation {
             ("started_at", text_or_null(&self.started_at)),
             ("finished_at", text_or_null(&self.finished_at)),
         ]);
-        if self.output_withheld {
+        if let Some(reason) = self.output_withheld {
             set(&mut payload, "output_available", Value::Bool(false));
-            set(&mut payload, "output_withheld", s("agent_denied"));
+            set(&mut payload, "output_withheld", s(reason));
         } else if let Some(result) = &self.result {
             set(&mut payload, "exit_code", int(result.exit_code));
             if let Some(error) = &self.output_error {
@@ -222,6 +222,23 @@ impl Operation {
                 set(&mut payload, "stderr", s(&result.stderr));
             }
         }
+        payload
+    }
+
+    pub(crate) fn public_status_withheld(&self, fallback_reason: &'static str) -> Value {
+        let mut payload = dict([
+            ("operation_id", s(&self.id)),
+            ("project", s(&self.project_id)),
+            ("command", s(&self.command_path)),
+            ("capability", s(self.capability.as_str())),
+            ("state", s(self.state.as_str())),
+            ("submitted_at", s(&self.submitted_at)),
+            ("started_at", text_or_null(&self.started_at)),
+            ("finished_at", text_or_null(&self.finished_at)),
+        ]);
+        let reason = self.output_withheld.unwrap_or(fallback_reason);
+        set(&mut payload, "output_available", Value::Bool(false));
+        set(&mut payload, "output_withheld", s(reason));
         payload
     }
 }
@@ -240,7 +257,7 @@ pub(crate) struct Lease {
     pub(crate) data_root: String,
     pub(crate) project: CanonicalProject,
     pub(crate) database_identity: String,
-    pub(crate) passphrase: Zeroizing<Vec<u8>>,
+    pub(crate) passphrase: Option<Zeroizing<Vec<u8>>>,
     pub(crate) capability: Capability,
     pub(crate) owner: SharedOwner,
     pub(crate) unlocked_at: String,
@@ -256,6 +273,10 @@ pub(crate) struct Lease {
     pub(crate) agent_scope: bool,
     pub(crate) agent_control_digest: Option<Vec<u8>>,
     pub(crate) idle_timeout_seconds: Option<i64>,
+    pub(crate) preference_env: Vec<(String, String)>,
+    pub(crate) no_egress: bool,
+    pub(crate) desktop_watched: bool,
+    pub(crate) restore_manual_on_disconnect: bool,
     pub(crate) last_used: Instant,
     pub(crate) calls: u64,
     pub(crate) last_call_at: Option<String>,
@@ -462,6 +483,14 @@ impl Worker {
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct PendingManualRestore {
+    pub(crate) data_root: String,
+    pub(crate) project_identity: String,
+    pub(crate) database_identity: String,
+    pub(crate) lease_id: String,
+}
+
 #[derive(Default)]
 pub(crate) struct State {
     pub(crate) leases: Ordered<Lease>,
@@ -474,6 +503,7 @@ pub(crate) struct State {
     pub(crate) auth_backoffs: Ordered<Arc<crate::backoff::AuthAttemptBackoff>>,
     pub(crate) gates: HashMap<String, (Arc<Gate>, usize)>,
     pub(crate) pending_owner_releases: VecDeque<PendingResource>,
+    pub(crate) pending_manual_restores: HashMap<String, PendingManualRestore>,
     pub(crate) active_project_transitions: usize,
     pub(crate) sequence: u64,
     pub(crate) closed: bool,
@@ -512,6 +542,23 @@ pub struct UnlockRequest<'a> {
     pub agent_scope: bool,
     pub idle_timeout_seconds: Option<i64>,
     pub agent_control: Option<&'a [u8]>,
+    /// Keep the project's on-disk unlock mode unchanged (used for desktop
+    /// agent sessions on plaintext, demo, and unattended books).
+    pub preserve_unlock_mode: bool,
+    /// Explicit book scope pinned by the desktop session.
+    pub workspace: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    /// Allowlisted preference-file overrides carried by a desktop agent session.
+    pub preference_env: Vec<(String, String)>,
+    /// OS-authenticated PID of the IPC peer requesting unlock (required for
+    /// `desktop_plaintext` to prove live desktop ownership of the book).
+    pub peer_pid: Option<u32>,
+    /// Propagate the granting desktop's `KASSIBER_NO_EGRESS` restriction onto
+    /// every worker spawned under this lease.
+    pub no_egress: bool,
+    /// True only when the unlock connection is held under the broker's
+    /// desktop-owner heartbeat watch (`desktop_owner_watch: true`).
+    pub desktop_watched: bool,
 }
 
 impl Default for UnlockRequest<'_> {
@@ -526,8 +573,31 @@ impl Default for UnlockRequest<'_> {
             agent_scope: false,
             idle_timeout_seconds: None,
             agent_control: None,
+            preserve_unlock_mode: false,
+            workspace: None,
+            profile: None,
+            preference_env: Vec::new(),
+            peer_pid: None,
+            no_egress: false,
+            desktop_watched: false,
         }
     }
+}
+
+/// Atomic guard checked under the final admission lock for `desktop_mcp_call`.
+pub struct DesktopMcpGuard {
+    pub expected_lease_epoch: String,
+}
+
+/// Parameters for `submit_desktop_mcp_call`.
+pub struct DesktopMcpCallRequest<'a> {
+    pub operation_id: String,
+    pub tool: &'a str,
+    pub arguments: &'a Value,
+    pub client_name: Option<&'a str>,
+    pub no_egress: bool,
+    pub peer_pid: Option<u32>,
+    pub agent_session_token: &'a str,
 }
 
 /// `submit(...)`'s keyword arguments.
@@ -540,6 +610,7 @@ pub struct SubmitRequest<'a> {
     pub no_egress: bool,
     pub peer_pid: Option<u32>,
     pub agent_session_token: Option<String>,
+    pub desktop_mcp_guard: Option<DesktopMcpGuard>,
 }
 
 fn app(code: &str, message: &str) -> AppError {
@@ -809,6 +880,26 @@ impl OperatorService {
         passphrase: &[u8],
         request: UnlockRequest<'_>,
     ) -> Result<Value> {
+        self.unlock_inner(data_root, Some(passphrase), request)
+    }
+
+    /// Open a desktop-owned agent session on a plaintext (or demo) book without
+    /// a passphrase. Never modifies on-disk unlock mode and fails closed on
+    /// encrypted databases.
+    pub fn unlock_plaintext_agent(
+        &self,
+        data_root: &str,
+        request: UnlockRequest<'_>,
+    ) -> Result<Value> {
+        self.unlock_inner(data_root, None, request)
+    }
+
+    fn unlock_inner(
+        &self,
+        data_root: &str,
+        passphrase: Option<&[u8]>,
+        request: UnlockRequest<'_>,
+    ) -> Result<Value> {
         if request.agent_scope {
             // An agent session carries the user's External agents grant
             // (#686); like any lease it is never admin (checked below), and it
@@ -830,7 +921,24 @@ impl OperatorService {
                     "an agent session needs an idle timeout of at least 1 minute",
                 )));
             }
-        } else if request.idle_timeout_seconds.is_some() || request.agent_control.is_some() {
+            if request.workspace.is_some() != request.profile.is_some()
+                || request.workspace.is_some_and(str::is_empty)
+                || request.profile.is_some_and(str::is_empty)
+            {
+                return Err(protocol_error(
+                    "an agent session scope requires both workspace and profile",
+                ));
+            }
+            validate_preference_env(&request.preference_env)?;
+        } else if request.idle_timeout_seconds.is_some()
+            || request.agent_control.is_some()
+            || request.preserve_unlock_mode
+            || request.workspace.is_some()
+            || request.profile.is_some()
+            || !request.preference_env.is_empty()
+            || request.no_egress
+            || passphrase.is_none()
+        {
             return Err(protocol_error(
                 "idle timeouts and control secrets apply to agent sessions only",
             ));
@@ -841,7 +949,11 @@ impl OperatorService {
                 "admin is not a lease capability",
             )));
         }
-        if !["password", "touch_id"].contains(&request.authentication_method) {
+        let valid_method = match passphrase {
+            Some(_) => ["password", "touch_id"].contains(&request.authentication_method),
+            None => request.authentication_method == "desktop_plaintext",
+        };
+        if !valid_method {
             return Err(Error::App(app(
                 "operator_invalid_authentication_method",
                 "unsupported operator authentication method",
@@ -878,7 +990,8 @@ impl OperatorService {
         }
         let canonical_data_root = parent_text(&project);
         let alias = project.database.to_string_lossy().into_owned();
-        let previous_mode = self.with_transition(&project.identity, false, || {
+        let preserve_unlock_mode = request.preserve_unlock_mode || passphrase.is_none();
+        let status = self.with_transition(&project.identity, false, || {
             self.release_pending_owners(Some(&project.identity))?;
             let (previous, backoff) = {
                 let mut state = self.state();
@@ -953,6 +1066,26 @@ impl OperatorService {
                 (previous, backoff)
             };
             self.release_pending_owners(Some(&project.identity))?;
+            if passphrase.is_none() || request.desktop_watched {
+                // Only the live desktop daemon holding the desktop ownership
+                // record for this open book may start a desktop-watched or
+                // plaintext agent session; unrelated same-user IPC callers are
+                // refused.
+                let Some(peer_pid) = request.peer_pid else {
+                    return Err(Error::App(
+                        app(
+                            "desktop_owner_required",
+                            "only the desktop app owning this open book can start a desktop agent session",
+                        )
+                        .with_hint(
+                            "Start agent access from Kassiber under Settings -> Assistant -> External agents.",
+                        ),
+                    ));
+                };
+                self.inner
+                    .backend
+                    .verify_desktop_owner(&project, peer_pid)?;
+            }
             let acquired_here = previous.is_none();
             let owner: SharedOwner = match &previous {
                 Some((_, owner, _)) => Arc::clone(owner),
@@ -968,11 +1101,17 @@ impl OperatorService {
                     locked(&owner).add_alias(&project)?;
                 }
                 backoff.check("operator_unlock").map_err(Error::App)?;
-                let mut connection = self.inner.backend.open_database(
-                    &canonical_data_root,
-                    decode_secret(passphrase)?,
-                    request.expected_database_identity,
-                )?;
+                let mut connection = match passphrase {
+                    Some(passphrase) => self.inner.backend.open_database(
+                        &canonical_data_root,
+                        decode_secret(passphrase)?,
+                        request.expected_database_identity,
+                    )?,
+                    None => self.inner.backend.open_plaintext_database(
+                        &canonical_data_root,
+                        request.expected_database_identity,
+                    )?,
+                };
                 let read = (|| -> Result<(String, Scope)> {
                     let identity = connection
                         .instance_id()?
@@ -1033,36 +1172,101 @@ impl OperatorService {
                     "operator unlock opened a different project database",
                 ));
             }
+            let pinned_workspace = request
+                .workspace
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+                .or_else(|| context.0.filter(|value| !value.is_empty()));
+            let pinned_profile = request
+                .profile
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+                .or_else(|| context.1.filter(|value| !value.is_empty()));
+            if request.desktop_watched && (pinned_workspace.is_none() || pinned_profile.is_none()) {
+                if acquired_here {
+                    self.release_owner_or_retain(&project.identity, &owner)?;
+                }
+                return Err(Error::App(
+                    app(
+                        "operator_scope_required",
+                        "select a workspace and book before starting a desktop agent session",
+                    )
+                    .with_hint("Select a workspace and book in Kassiber first."),
+                ));
+            }
             // Read in the same transition that replaces it, so a caller that
-            // restores the mode later restores what it really was.
-            let previous_mode = match self.inner.backend.effective_unlock_mode(&canonical_data_root)
-            {
-                Ok(mode) => Some(mode),
-                Err(Error::App(_)) => None,
-                Err(error) => {
+            // restores the mode later restores what it really was. Plaintext
+            // and demo sessions never alter on-disk unlock mode; encrypted
+            // desktop agent sessions only temporarily switch `manual` books to
+            // `brokered` (never overwriting `unattended` and failing closed if
+            // the current mode cannot be determined).
+            let (previous_mode, switched_from_manual) = if passphrase.is_none() {
+                (None, false)
+            } else if request.agent_scope {
+                if preserve_unlock_mode {
+                    (None, false)
+                } else {
+                    let current_mode = match self
+                        .inner
+                        .backend
+                        .effective_unlock_mode(&canonical_data_root)
+                    {
+                        Ok(mode) => mode,
+                        Err(error) => {
+                            if acquired_here {
+                                self.release_owner_or_retain(&project.identity, &owner)?;
+                            }
+                            return Err(error);
+                        }
+                    };
+                    if current_mode == "manual" {
+                        if let Err(error) = self.inner.backend.set_unlock_mode(
+                            &canonical_data_root,
+                            "brokered",
+                            Some(&opened_identity),
+                            Some(&project.identity),
+                        ) {
+                            if acquired_here {
+                                self.release_owner_or_retain(&project.identity, &owner)?;
+                            }
+                            return Err(error);
+                        }
+                        (Some(current_mode), true)
+                    } else {
+                        (Some(current_mode), false)
+                    }
+                }
+            } else {
+                let previous_mode =
+                    match self.inner.backend.effective_unlock_mode(&canonical_data_root) {
+                        Ok(mode) => Some(mode),
+                        Err(Error::App(_)) => None,
+                        Err(error) => {
+                            if acquired_here {
+                                self.release_owner_or_retain(&project.identity, &owner)?;
+                            }
+                            return Err(error);
+                        }
+                    };
+                if let Err(error) = self.inner.backend.set_unlock_mode(
+                    &canonical_data_root,
+                    "brokered",
+                    Some(&opened_identity),
+                    Some(&project.identity),
+                ) {
                     if acquired_here {
                         self.release_owner_or_retain(&project.identity, &owner)?;
                     }
                     return Err(error);
                 }
+                (previous_mode, false)
             };
-            if let Err(error) = self.inner.backend.set_unlock_mode(
-                &canonical_data_root,
-                "brokered",
-                Some(&opened_identity),
-                Some(&project.identity),
-            ) {
-                if acquired_here {
-                    self.release_owner_or_retain(&project.identity, &owner)?;
-                }
-                return Err(error);
-            }
-            let stored = Zeroizing::new(passphrase.to_vec());
+            let stored = passphrase.map(|secret| Zeroizing::new(secret.to_vec()));
             let now = Instant::now();
             let expires = request
                 .duration_seconds
                 .and_then(|seconds| now.checked_add(Duration::from_secs(seconds as u64)));
-            let (lease_changed, stopped) = {
+            let (lease_changed, stopped, granted_status) = {
                 let mut state = self.state();
                 let current_epoch = state
                     .leases
@@ -1071,6 +1275,7 @@ impl OperatorService {
                 let lease_changed =
                     current_epoch != previous.as_ref().map(|(epoch, _, _)| epoch.clone());
                 let stopped = state.closed;
+                let mut granted_status = None;
                 if !lease_changed && !stopped {
                     let lease = Lease {
                         data_root: canonical_data_root.clone(),
@@ -1085,8 +1290,8 @@ impl OperatorService {
                         authentication_method: request.authentication_method.to_owned(),
                         expires_at_text: requested_expires_at.clone(),
                         epoch: token_urlsafe(24)?,
-                        workspace: context.0.clone(),
-                        profile: context.1.clone(),
+                        workspace: pinned_workspace.clone(),
+                        profile: pinned_profile.clone(),
                         revoked: false,
                         running_operations: 0,
                         agent_scope: request.agent_scope,
@@ -1100,12 +1305,38 @@ impl OperatorService {
                         idle_timeout_seconds: request
                             .idle_timeout_seconds
                             .filter(|_| request.agent_scope),
+                        preference_env: if request.agent_scope {
+                            request.preference_env.clone()
+                        } else {
+                            Vec::new()
+                        },
+                        no_egress: request.no_egress,
+                        desktop_watched: request.desktop_watched,
+                        restore_manual_on_disconnect: switched_from_manual,
                         last_used: now,
                         calls: 0,
                         last_call_at: None,
                     };
-                    // The replaced lease's passphrase is wiped as it drops.
+                    // Cancel any prior pending manual restore now that a fresh
+                    // lease governs this project.
+                    state.pending_manual_restores.remove(&project.identity);
+                    // The replaced lease's passphrase is wiped as it drops. If
+                    // it was an agent lease, close its sessions and withhold
+                    // all retained results from that prior epoch immediately.
+                    let replaced_agent_epoch = state
+                        .leases
+                        .get(&project.identity)
+                        .filter(|prior| prior.agent_scope)
+                        .map(|prior| prior.epoch.clone());
                     state.leases.insert(project.identity.clone(), lease);
+                    if let Some(prior_epoch) = replaced_agent_epoch {
+                        Self::close_agent_sessions_locked(&mut state, &project.identity);
+                        Self::withhold_agent_epoch_outputs_locked(
+                            &mut state,
+                            &project.identity,
+                            &prior_epoch,
+                        );
+                    }
                     state
                         .lease_aliases
                         .insert(alias.clone(), project.identity.clone());
@@ -1113,8 +1344,31 @@ impl OperatorService {
                         let worker = self.start_worker(&project.identity, &project.public_id);
                         state.workers.insert(project.identity.clone(), worker);
                     }
+                    // Capture the granted lease status atomically inside the
+                    // same state lock and transition so a racing replacement
+                    // lease can never leak its lease_id into this response.
+                    let inserted = &state.leases[&project.identity];
+                    let mut payload = dict([
+                        ("broker", s("running")),
+                        ("generation", s(&self.inner.generation)),
+                    ]);
+                    if let Value::Dict(pairs) = self.lease_status(&state, inserted) {
+                        for (key, value) in pairs {
+                            if let kassiber_pyjson::Key::Str(name) = key {
+                                if let Some(name) = name.as_str() {
+                                    set(&mut payload, name, value);
+                                }
+                            }
+                        }
+                    }
+                    set(
+                        &mut payload,
+                        "previous_mode",
+                        previous_mode.as_deref().map_or(Value::Null, s),
+                    );
+                    granted_status = Some(payload);
                 }
-                (lease_changed, stopped)
+                (lease_changed, stopped, granted_status)
             };
             if lease_changed || stopped {
                 if acquired_here {
@@ -1128,7 +1382,7 @@ impl OperatorService {
                         .retryable(true),
                 ));
             }
-            Ok(previous_mode)
+            Ok(granted_status.expect("inserted lease status"))
         })?;
         self.log(
             Level::Info,
@@ -1138,12 +1392,6 @@ impl OperatorService {
                 ("capability", s(request.capability.as_str())),
                 ("authentication_method", s(request.authentication_method)),
             ],
-        );
-        let mut status = self.status(Some(&canonical_data_root))?;
-        set(
-            &mut status,
-            "previous_mode",
-            previous_mode.as_deref().map_or(Value::Null, s),
         );
         Ok(status)
     }
@@ -1356,6 +1604,7 @@ impl OperatorService {
                             &identity,
                             "operator mode ended the brokered lease",
                         );
+                        state.pending_manual_restores.remove(&identity);
                     }
                     self.release_pending_owners(Some(&project.identity))?;
                 }
@@ -1443,6 +1692,9 @@ impl OperatorService {
                         "operator lease was locked",
                     );
                 }
+                if !restore_manual {
+                    state.pending_manual_restores.remove(&project_identity);
+                }
                 (existed, running, project_identity)
             };
             self.release_pending_owners(Some(&project_identity))?;
@@ -1462,6 +1714,11 @@ impl OperatorService {
                     .backend
                     .set_unlock_mode(&canonical, "manual", None, None)?;
                 mode_restored = true;
+            }
+            if restore_manual {
+                self.state()
+                    .pending_manual_restores
+                    .remove(&project_identity);
             }
             Ok(Ok((existed, running, mode_restored)))
         })?;
@@ -1535,6 +1792,7 @@ impl OperatorService {
             (project_identity, epoch.map(|(epoch, _)| epoch))
         };
         self.release_pending_owners(Some(&project_identity))?;
+        let _ = self.finish_pending_manual_restore(&project_identity, None);
         let owner = {
             let state = self.state();
             let lease = epoch
@@ -1671,6 +1929,7 @@ impl OperatorService {
             no_egress,
             peer_pid,
             agent_session_token,
+            desktop_mcp_guard,
         } = request;
         let parsed = self.parse_argv(argv)?;
         let command_path = parsed.command_path.clone();
@@ -1756,20 +2015,105 @@ impl OperatorService {
         if Self::lease_identity_for_path_locked(&state, &project) != project.identity {
             return Err(replaced());
         }
+        if let Some(guard) = &desktop_mcp_guard {
+            let active = self.active_desktop_agent_identities_locked(&mut state);
+            match active.as_slice() {
+                [] => return Err(Error::App(Self::desktop_session_required_error())),
+                [single] if single == &project.identity => {}
+                [_other] => {
+                    return Err(Error::App(
+                        app(
+                            "interaction_required",
+                            "this process has no agent session for the book",
+                        )
+                        .with_hint(
+                            "Open the book through `kassiber mcp serve --desktop`, which asks the user to allow it.",
+                        )
+                        .with_details(dict([("reason", s("agent_session_required"))]))
+                        .retryable(true),
+                    ));
+                }
+                many => {
+                    return Err(Error::App(Self::desktop_session_ambiguous_error(
+                        many.len(),
+                    )));
+                }
+            }
+            let same_epoch = state.leases.get(&project.identity).is_some_and(|lease| {
+                lease.agent_scope
+                    && lease.desktop_watched
+                    && !lease.revoked
+                    && !lease.expired()
+                    && lease.epoch == guard.expected_lease_epoch
+            });
+            if !same_epoch {
+                return Err(Error::App(
+                    app(
+                        "interaction_required",
+                        "this process has no agent session for the book",
+                    )
+                    .with_hint(
+                        "Open the book through `kassiber mcp serve --desktop`, which asks the user to allow it.",
+                    )
+                    .with_details(dict([("reason", s("agent_session_required"))]))
+                    .retryable(true),
+                ));
+            }
+        }
         self.require_lease_locked(&mut state, &project)?;
         let agent_session_id = if state.leases[&project.identity].agent_scope {
             // Before any replay lookup: only an allowed agent process may
             // learn anything about this lease's operations.
-            Some(Self::admit_agent_call_locked(
+            let session_id = Self::admit_agent_call_locked(
                 &mut state,
                 &project.identity,
                 &command_path,
                 peer_pid,
                 agent_session_token.as_deref(),
-            )?)
+            )?;
+            let lease = &state.leases[&project.identity];
+            let requested_workspace = parsed
+                .workspace
+                .as_ref()
+                .and_then(|value| value.as_deref())
+                .filter(|value| !value.is_empty());
+            let requested_profile = parsed
+                .profile
+                .as_ref()
+                .and_then(|value| value.as_deref())
+                .filter(|value| !value.is_empty());
+            let (Some(leased_workspace), Some(leased_profile)) = (
+                lease.workspace.as_deref().filter(|value| !value.is_empty()),
+                lease.profile.as_deref().filter(|value| !value.is_empty()),
+            ) else {
+                return Err(Error::App(
+                    app(
+                        "agent_session_scope",
+                        "this agent session has no pinned workspace and book scope",
+                    )
+                    .with_hint(
+                        "Select a workspace and book in Kassiber and allow agent access again.",
+                    ),
+                ));
+            };
+            if requested_workspace != Some(leased_workspace)
+                || requested_profile != Some(leased_profile)
+            {
+                return Err(Error::App(
+                    app(
+                        "agent_session_scope",
+                        "this desktop agent session is pinned to another book",
+                    )
+                    .with_hint(
+                        "Switch to that book in Kassiber and allow agent access there, or use `kassiber mcp serve --desktop`.",
+                    ),
+                ));
+            }
+            Some(session_id)
         } else {
             None
         };
+        let no_egress = no_egress || state.leases[&project.identity].no_egress;
         {
             let lease = state.leases.get_mut(&project.identity).expect("lease");
             lease.data_root = canonical_data_root.clone();
@@ -1965,8 +2309,34 @@ impl OperatorService {
                 ("reason", s("result_not_retained")),
                 ("generation", s(generation)),
             ]),
-            Some(operation) => operation.public_status(include_output),
+            Some(operation) => {
+                Self::operation_public_status_locked(state, operation, include_output)
+            }
         }
+    }
+
+    fn operation_public_status_locked(
+        state: &State,
+        operation: &Operation,
+        include_output: bool,
+    ) -> Value {
+        if operation.agent_session_id.is_some() {
+            let live_same_epoch =
+                state
+                    .leases
+                    .get(&operation.project_identity)
+                    .is_some_and(|lease| {
+                        lease.agent_scope
+                            && !lease.revoked
+                            && !lease.expired()
+                            && operation.admitted_lease_epoch.as_deref()
+                                == Some(lease.epoch.as_str())
+                    });
+            if !live_same_epoch {
+                return operation.public_status_withheld("agent_session_ended");
+            }
+        }
+        operation.public_status(include_output)
     }
 
     /// `cancel(operation_id)`: queued work becomes terminal at once; running
@@ -1977,7 +2347,7 @@ impl OperatorService {
             return self.operation_status_locked(&state, operation_id, true);
         };
         if operation.state.is_terminal() {
-            return operation.public_status(true);
+            return Self::operation_public_status_locked(&state, operation, true);
         }
         if operation.state == OpState::Queued {
             let project_id = operation.project_id.clone();
@@ -2000,7 +2370,7 @@ impl OperatorService {
             );
             return cancelled.unwrap_or(Value::Null);
         }
-        let mut payload = operation.public_status(true);
+        let mut payload = Self::operation_public_status_locked(&state, operation, true);
         set(&mut payload, "cancellation", s("not_cancellable"));
         set(
             &mut payload,
@@ -2066,7 +2436,17 @@ impl OperatorService {
                 }
                 state.close_prepared = true;
             }
-            self.release_pending_owners(None)
+            let released = self.release_pending_owners(None);
+            let restore_identities: Vec<String> = self
+                .state()
+                .pending_manual_restores
+                .keys()
+                .cloned()
+                .collect();
+            for identity in restore_identities {
+                let _ = self.finish_pending_manual_restore(&identity, None);
+            }
+            released
         }
     }
 
@@ -2081,6 +2461,7 @@ impl OperatorService {
             || active_operation
             || state.active_project_transitions > 0
             || !state.pending_owner_releases.is_empty()
+            || !state.pending_manual_restores.is_empty()
             || state.close_in_progress
         {
             return Err(Error::App(
@@ -2174,8 +2555,25 @@ impl OperatorService {
         terminal: OpState,
         result: Option<OperationResult>,
     ) -> Option<Value> {
+        let should_withhold = {
+            let operation = state.operations.get(operation_id)?;
+            operation.agent_session_id.is_some()
+                && !state
+                    .leases
+                    .get(&operation.project_identity)
+                    .is_some_and(|lease| {
+                        lease.agent_scope
+                            && !lease.revoked
+                            && !lease.expired()
+                            && operation.admitted_lease_epoch.as_deref()
+                                == Some(lease.epoch.as_str())
+                    })
+        };
         let operation = state.operations.get_mut(operation_id)?;
         Self::finish_operation(operation, terminal, result);
+        if should_withhold && operation.output_withheld.is_none() {
+            operation.output_withheld = Some("agent_session_ended");
+        }
         let status = operation.public_status(true);
         state.operations.move_to_end(operation_id);
         self.prune_operations_locked(state);
@@ -2330,6 +2728,21 @@ impl OperatorService {
         };
         lease.revoked = true;
         let running = lease.running_operations;
+        let agent_scope = lease.agent_scope;
+        let lease_epoch = lease.epoch.clone();
+        let pending_restore = lease
+            .restore_manual_on_disconnect
+            .then(|| PendingManualRestore {
+                data_root: lease.data_root.clone(),
+                project_identity: identity.to_owned(),
+                database_identity: lease.database_identity.clone(),
+                lease_id: lease.public_id(),
+            });
+        if let Some(pending) = pending_restore {
+            state
+                .pending_manual_restores
+                .insert(identity.to_owned(), pending);
+        }
         Self::close_agent_sessions_locked(state, identity);
         if let Some(worker) = state.workers.get(identity) {
             worker.drain();
@@ -2354,9 +2767,93 @@ impl OperatorService {
                 Some(OperationResult::new(1, "", format!("{reason}\n"))),
             );
         }
+        if agent_scope {
+            Self::withhold_agent_epoch_outputs_locked(state, identity, &lease_epoch);
+        }
         if running == 0 {
             self.drop_lease_locked(state, identity);
         }
+    }
+
+    fn withhold_agent_epoch_outputs_locked(state: &mut State, identity: &str, lease_epoch: &str) {
+        let withheld_ids: Vec<String> = state
+            .operations
+            .keys()
+            .filter(|id| {
+                let operation = state.operations.get(id).expect("operation");
+                operation.project_identity == identity
+                    && operation.admitted_lease_epoch.as_deref() == Some(lease_epoch)
+                    && operation.agent_session_id.is_some()
+            })
+            .cloned()
+            .collect();
+        for id in withheld_ids {
+            if let Some(operation) = state.operations.get_mut(&id) {
+                if operation.output_withheld.is_none() {
+                    operation.output_withheld = Some("agent_session_ended");
+                }
+                operation.result = None;
+                operation.output_error = None;
+                operation.retained_result_bytes = 0;
+            }
+        }
+    }
+
+    /// Complete a deferred `brokered -> manual` restoration for a desktop agent
+    /// lease that expired, disconnected, or shut down. Must run inside the
+    /// project's serialized transition (or during `close_steps`).
+    fn finish_pending_manual_restore(
+        &self,
+        identity: &str,
+        expected_lease_id: Option<&str>,
+    ) -> Result<()> {
+        let pending = {
+            let mut state = self.state();
+            if state
+                .leases
+                .get(identity)
+                .is_some_and(|lease| !lease.revoked && !lease.expired())
+            {
+                state.pending_manual_restores.remove(identity);
+                return Ok(());
+            }
+            match state.pending_manual_restores.get(identity) {
+                Some(entry)
+                    if expected_lease_id.is_none_or(|expected| entry.lease_id == expected) =>
+                {
+                    entry.clone()
+                }
+                _ => return Ok(()),
+            }
+        };
+        let still_brokered = match self.inner.backend.effective_unlock_mode(&pending.data_root) {
+            Ok(mode) => mode == "brokered",
+            Err(Error::App(_)) => {
+                self.state().pending_manual_restores.remove(identity);
+                return Ok(());
+            }
+            Err(error) => return Err(error),
+        };
+        if still_brokered {
+            match self.inner.backend.set_unlock_mode(
+                &pending.data_root,
+                "manual",
+                Some(&pending.database_identity),
+                Some(&pending.project_identity),
+            ) {
+                Ok(_) | Err(Error::App(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        let mut state = self.state();
+        if state
+            .pending_manual_restores
+            .get(identity)
+            .is_some_and(|entry| entry.lease_id == pending.lease_id)
+        {
+            state.pending_manual_restores.remove(identity);
+        }
+        Ok(())
     }
 
     /// `_lease_identity_for_path_locked`.
@@ -2484,6 +2981,136 @@ impl OperatorService {
         Error::App(app("agent_pairing_denied", "the user denied this agent"))
     }
 
+    pub fn desktop_session_required_error() -> AppError {
+        app(
+            "interaction_required",
+            "no book is currently shared with agents in Kassiber",
+        )
+        .with_hint(
+            "Open Kassiber, select a book, and enable Access to this book under Settings -> Assistant -> External agents, then retry.",
+        )
+        .with_details(dict([("reason", s("desktop_session_required"))]))
+        .retryable(true)
+    }
+
+    fn desktop_session_ambiguous_error(count: usize) -> AppError {
+        app(
+            "interaction_required",
+            "more than one Kassiber book is currently open for agents",
+        )
+        .with_hint(
+            "Stop agent access on the other book in Kassiber (Settings -> Assistant -> External agents), or connect directly to one book with `kassiber --data-root ... mcp serve`.",
+        )
+        .with_details(dict([
+            ("reason", s("desktop_session_ambiguous")),
+            ("count", int(count as u64)),
+        ]))
+        .retryable(true)
+    }
+
+    /// Collect live watched desktop agent-scope lease identities, revoking any
+    /// expired desktop agent leases first so an expired lease never creates
+    /// ambiguity. Unwatched legacy agent grants are excluded.
+    fn active_desktop_agent_identities_locked(&self, state: &mut State) -> Vec<String> {
+        let expired: Vec<String> = state
+            .leases
+            .iter()
+            .filter(|(_, lease)| {
+                lease.agent_scope && lease.desktop_watched && !lease.revoked && lease.expired()
+            })
+            .map(|(identity, _)| identity.clone())
+            .collect();
+        for identity in expired {
+            self.revoke_lease_locked(state, &identity, "operator lease expired");
+        }
+        state
+            .leases
+            .iter()
+            .filter(|(_, lease)| {
+                lease.agent_scope && lease.desktop_watched && !lease.revoked && !lease.expired()
+            })
+            .map(|(identity, _)| identity.clone())
+            .collect()
+    }
+
+    fn open_agent_session_for_identity_locked(
+        &self,
+        state: &mut State,
+        identity: String,
+        pid: u32,
+        label: Option<String>,
+    ) -> Result<(AgentSessionTicket, String)> {
+        let lease = &state.leases[&identity];
+        if !lease.agent_scope {
+            return Err(Error::App(app(
+                "agent_session_not_needed",
+                "this project's operator lease is not an agent session",
+            )));
+        }
+        let epoch = lease.epoch.clone();
+        let public_id = lease.project.public_id.clone();
+        if Self::agent_denied_locked(state, lease, Some(pid)) {
+            return Err(Self::denied_error());
+        }
+        let denials = state
+            .agent_denials
+            .iter()
+            .filter(|(project, denied_epoch, _)| *project == identity && *denied_epoch == epoch)
+            .count();
+        if denials >= self.inner.limits.max_remembered_agent_denials {
+            // Denials last as long as the grant; rather than forget
+            // one, stop taking new requests until the user unlocks again.
+            return Err(Error::App(
+                app(
+                    "agent_session_limit",
+                    "too many agents were denied for this unlock",
+                )
+                .with_hint("Lock the book for agents in Kassiber and unlock it again."),
+            ));
+        }
+        let live = state
+            .agent_sessions
+            .iter()
+            .filter(|session| !session.closed);
+        let total = live.clone().count();
+        let per_project = live
+            .filter(|session| session.project_identity == identity)
+            .count();
+        if total >= MAX_AGENT_SESSIONS || per_project >= MAX_AGENT_SESSIONS_PER_PROJECT {
+            return Err(Error::App(
+                app("agent_session_limit", "too many agent sessions are open")
+                    .with_hint(
+                        "Close idle agent sessions, or deny waiting ones in Kassiber, then retry.",
+                    )
+                    .with_details(dict([(
+                        "limit",
+                        int(MAX_AGENT_SESSIONS_PER_PROJECT as u64),
+                    )]))
+                    .retryable(true),
+            ));
+        }
+        let session = AgentSession {
+            id: token_urlsafe(12)?,
+            project_identity: identity,
+            lease_epoch: epoch,
+            pid,
+            label,
+            opened_at: now_iso(),
+            state: "pending",
+            calls: 0,
+            last_call_at: None,
+            closed: false,
+            token: token_urlsafe(32)?,
+        };
+        let ticket = AgentSessionTicket {
+            id: session.id.clone(),
+            state: session.state.to_owned(),
+            token: session.token.clone(),
+        };
+        state.agent_sessions.push(session);
+        Ok((ticket, public_id))
+    }
+
     /// `open_agent_session(data_root, pid=..., label=...)`.
     pub fn open_agent_session(
         &self,
@@ -2498,84 +3125,302 @@ impl OperatorService {
             )));
         };
         let project = self.inner.backend.canonical_project(data_root)?;
-        let ticket = {
+        let (ticket, public_id) = {
             let mut state = self.state();
-            let lease = self.require_lease_locked(&mut state, &project)?;
-            if !lease.agent_scope {
-                return Err(Error::App(app(
-                    "agent_session_not_needed",
-                    "this project's operator lease is not an agent session",
-                )));
-            }
-            let (identity, epoch) = (lease.project.identity.clone(), lease.epoch.clone());
-            let lease = &state.leases[&project.identity];
-            if Self::agent_denied_locked(&state, lease, Some(pid)) {
-                return Err(Self::denied_error());
-            }
-            let denials = state
-                .agent_denials
-                .iter()
-                .filter(|(project, denied_epoch, _)| *project == identity && *denied_epoch == epoch)
-                .count();
-            if denials >= self.inner.limits.max_remembered_agent_denials {
-                // Denials last as long as the grant; rather than forget
-                // one, stop taking new requests until the user unlocks again.
-                return Err(Error::App(
-                    app(
-                        "agent_session_limit",
-                        "too many agents were denied for this unlock",
-                    )
-                    .with_hint("Lock the book for agents in Kassiber and unlock it again."),
-                ));
-            }
-            let live = state
-                .agent_sessions
-                .iter()
-                .filter(|session| !session.closed);
-            let total = live.clone().count();
-            let per_project = live
-                .filter(|session| session.project_identity == identity)
-                .count();
-            if total >= MAX_AGENT_SESSIONS || per_project >= MAX_AGENT_SESSIONS_PER_PROJECT {
-                return Err(Error::App(
-                    app("agent_session_limit", "too many agent sessions are open")
-                        .with_hint(
-                            "Close idle agent sessions, or deny waiting ones in Kassiber, then retry.",
-                        )
-                        .with_details(dict([(
-                            "limit",
-                            int(MAX_AGENT_SESSIONS_PER_PROJECT as u64),
-                        )]))
-                        .retryable(true),
-                ));
-            }
-            let session = AgentSession {
-                id: token_urlsafe(12)?,
-                project_identity: identity,
-                lease_epoch: epoch,
-                pid,
-                label,
-                opened_at: now_iso(),
-                state: "pending",
-                calls: 0,
-                last_call_at: None,
-                closed: false,
-                token: token_urlsafe(32)?,
-            };
-            let ticket = AgentSessionTicket {
-                id: session.id.clone(),
-                state: session.state.to_owned(),
-                token: session.token.clone(),
-            };
-            state.agent_sessions.push(session);
-            ticket
+            let identity = self
+                .require_lease_locked(&mut state, &project)?
+                .project
+                .identity
+                .clone();
+            self.open_agent_session_for_identity_locked(&mut state, identity, pid, label)?
         };
         self.log(
             Level::Info,
             "agent session opened",
-            vec![("project", s(&project.public_id))],
+            vec![("project", s(&public_id))],
         );
         Ok(ticket)
+    }
+
+    /// Open an agent session bound to the single active desktop agent session,
+    /// without the caller knowing or supplying a `data_root`.
+    pub fn open_desktop_agent_session(
+        &self,
+        pid: Option<u32>,
+        label: Option<String>,
+    ) -> Result<AgentSessionTicket> {
+        let Some(pid) = pid else {
+            return Err(Error::App(app(
+                "agent_pairing_unavailable",
+                "this platform cannot identify the agent's process",
+            )));
+        };
+        let (ticket, public_id) = {
+            let mut state = self.state();
+            let active = self.active_desktop_agent_identities_locked(&mut state);
+            let identity = match active.as_slice() {
+                [] => return Err(Error::App(Self::desktop_session_required_error())),
+                [single] => single.clone(),
+                many => {
+                    return Err(Error::App(Self::desktop_session_ambiguous_error(
+                        many.len(),
+                    )))
+                }
+            };
+            self.open_agent_session_for_identity_locked(&mut state, identity, pid, label)?
+        };
+        self.log(
+            Level::Info,
+            "agent session opened",
+            vec![("project", s(&public_id))],
+        );
+        Ok(ticket)
+    }
+
+    /// Return the broker build's MCP tool definitions and instructions for the
+    /// single active desktop agent session (never leaks book data or paths).
+    pub fn desktop_agent_descriptor(&self) -> Result<Value> {
+        let selected = {
+            let mut state = self.state();
+            let active = self.active_desktop_agent_identities_locked(&mut state);
+            match active.as_slice() {
+                [] => Ok(None),
+                [single] => {
+                    let lease = &state.leases[single];
+                    Ok(Some((lease.capability, lease.preference_env.clone())))
+                }
+                _ => Err(()),
+            }
+        };
+        let (capability, preference_env) = match selected {
+            Ok(None) => return Ok(dict([("active", Value::Bool(false))])),
+            Err(()) => {
+                return Ok(dict([
+                    ("active", Value::Bool(false)),
+                    ("ambiguous", Value::Bool(true)),
+                ]))
+            }
+            Ok(Some(found)) => found,
+        };
+        let mut descriptor = self
+            .inner
+            .backend
+            .desktop_mcp_descriptor(capability, &preference_env)?;
+        set(&mut descriptor, "active", Value::Bool(true));
+        Ok(descriptor)
+    }
+
+    /// Validate and submit one forward-only desktop MCP tool call against the
+    /// caller's paired desktop agent session. The broker builds the canonical
+    /// `mcp call` argv using its own build's tool catalog and the session's
+    /// pinned book scope.
+    pub fn submit_desktop_mcp_call(&self, request: DesktopMcpCallRequest<'_>) -> Result<Value> {
+        let Some(peer_pid) = request.peer_pid else {
+            return Err(Error::App(app(
+                "agent_pairing_unavailable",
+                "this platform cannot identify the agent's process",
+            )));
+        };
+        let (data_root, capability, workspace, profile, preference_env, expected_lease_epoch) = {
+            let mut state = self.state();
+            let active = self.active_desktop_agent_identities_locked(&mut state);
+            if active.len() > 1 {
+                return Err(Error::App(Self::desktop_session_ambiguous_error(
+                    active.len(),
+                )));
+            }
+            let matched = state.agent_sessions.iter().find(|session| {
+                !session.closed
+                    && session.pid == peer_pid
+                    && constant_time_eq(
+                        session.token.as_bytes(),
+                        request.agent_session_token.as_bytes(),
+                    )
+            });
+            let Some(session) = matched else {
+                return match active.as_slice() {
+                    [] => Err(Error::App(Self::desktop_session_required_error())),
+                    [single] => {
+                        let lease = &state.leases[single];
+                        if Self::agent_denied_locked(&state, lease, Some(peer_pid)) {
+                            Err(Self::denied_error())
+                        } else {
+                            Err(Error::App(
+                                app(
+                                    "interaction_required",
+                                    "this process has no agent session for the book",
+                                )
+                                .with_hint(
+                                    "Open the book through `kassiber mcp serve --desktop`, which asks the user to allow it.",
+                                )
+                                .with_details(dict([("reason", s("agent_session_required"))]))
+                                .retryable(true),
+                            ))
+                        }
+                    }
+                    many => Err(Error::App(Self::desktop_session_ambiguous_error(
+                        many.len(),
+                    ))),
+                };
+            };
+            let lease_live = state.leases.get(&session.project_identity).filter(|lease| {
+                lease.agent_scope
+                    && !lease.revoked
+                    && !lease.expired()
+                    && lease.epoch == session.lease_epoch
+            });
+            let Some(lease) = lease_live else {
+                return match active.as_slice() {
+                    [] => Err(Error::App(Self::desktop_session_required_error())),
+                    [_single] => Err(Error::App(
+                        app(
+                            "interaction_required",
+                            "this process has no agent session for the book",
+                        )
+                        .with_hint(
+                            "Open the book through `kassiber mcp serve --desktop`, which asks the user to allow it.",
+                        )
+                        .with_details(dict([("reason", s("agent_session_required"))]))
+                        .retryable(true),
+                    )),
+                    many => Err(Error::App(Self::desktop_session_ambiguous_error(
+                        many.len(),
+                    ))),
+                };
+            };
+            if Self::agent_denied_locked(&state, lease, Some(peer_pid)) {
+                return Err(Self::denied_error());
+            }
+            if session.state != "allowed" {
+                return Err(Error::App(
+                    app(
+                        "interaction_required",
+                        "waiting for the user to allow this agent in Kassiber",
+                    )
+                    .with_hint(
+                        "Ask the user to allow this agent in Kassiber under Settings, Assistant, External agents, then retry.",
+                    )
+                    .with_details(dict([("reason", s("agent_pairing_required"))]))
+                    .retryable(true),
+                ));
+            }
+            (
+                lease.data_root.clone(),
+                lease.capability,
+                lease.workspace.clone(),
+                lease.profile.clone(),
+                lease.preference_env.clone(),
+                lease.epoch.clone(),
+            )
+        };
+        let (Some(workspace), Some(profile)) = (
+            workspace.filter(|value| !value.is_empty()),
+            profile.filter(|value| !value.is_empty()),
+        ) else {
+            return Err(Error::App(
+                app(
+                    "operator_scope_required",
+                    "a desktop agent session needs an explicit book scope",
+                )
+                .with_hint(
+                    "Open a book in Kassiber and start agent access on it under Settings -> Assistant -> External agents.",
+                ),
+            ));
+        };
+        let effective_grant = self.inner.backend.validate_desktop_mcp_call(
+            request.tool,
+            request.arguments,
+            capability,
+            &preference_env,
+        )?;
+        let encoded_arguments = kassiber_pyjson::dumps(
+            request.arguments,
+            &kassiber_pyjson::Options::new().compact(),
+        )
+        .map_err(|error| Error::App(app("validation", &error.to_string())))?;
+        let mut argv = vec![
+            "--data-root".to_owned(),
+            data_root.clone(),
+            "--machine".to_owned(),
+            "mcp".to_owned(),
+            "call".to_owned(),
+            "--tool".to_owned(),
+            request.tool.to_owned(),
+            "--arguments".to_owned(),
+            encoded_arguments,
+            "--grant".to_owned(),
+            effective_grant,
+            "--workspace".to_owned(),
+            workspace,
+            "--profile".to_owned(),
+            profile,
+        ];
+        if let Some(client_name) = request.client_name.filter(|name| !name.is_empty()) {
+            argv.push(format!("--client={client_name}"));
+        }
+        self.submit(
+            &data_root,
+            &argv,
+            SubmitRequest {
+                operation_id: Some(request.operation_id),
+                secret_arguments: Vec::new(),
+                admin_authorization: None,
+                working_directory: None,
+                no_egress: request.no_egress,
+                peer_pid: Some(peer_pid),
+                agent_session_token: Some(request.agent_session_token.to_owned()),
+                desktop_mcp_guard: Some(DesktopMcpGuard {
+                    expected_lease_epoch,
+                }),
+            },
+        )
+    }
+
+    /// Whether the watched desktop agent lease with `lease_id` is still active.
+    pub fn desktop_lease_alive(&self, data_root: &str, lease_id: &str) -> bool {
+        let Ok(project) = self.inner.backend.canonical_project(data_root) else {
+            return false;
+        };
+        let state = self.state();
+        let identity = Self::lease_identity_for_path_locked(&state, &project);
+        state.leases.get(&identity).is_some_and(|lease| {
+            lease.agent_scope
+                && lease.desktop_watched
+                && !lease.revoked
+                && !lease.expired()
+                && lease.public_id() == lease_id
+        })
+    }
+
+    /// Revoke a desktop-owned agent lease whose owner IPC watch disconnected,
+    /// matching both the captured lease ID and watched desktop ownership so a
+    /// replacement terminal lease is never revoked, and completing any deferred
+    /// `manual` mode restoration even if expiry raced ahead of disconnect.
+    pub fn lock_watched_desktop_lease(&self, data_root: &str, lease_id: &str) {
+        let Ok(project) = self.inner.backend.canonical_project(data_root) else {
+            return;
+        };
+        let transition_identity = Self::lease_identity_for_path_locked(&self.state(), &project);
+        let _ = self.with_transition(&transition_identity, true, || {
+            let project_identity = {
+                let mut state = self.state();
+                let project_identity = Self::lease_identity_for_path_locked(&state, &project);
+                let matches_watched_desktop =
+                    state.leases.get(&project_identity).is_some_and(|lease| {
+                        lease.agent_scope && lease.desktop_watched && lease.public_id() == lease_id
+                    });
+                if matches_watched_desktop {
+                    self.revoke_lease_locked(
+                        &mut state,
+                        &project_identity,
+                        "desktop agent watch disconnected",
+                    );
+                }
+                project_identity
+            };
+            self.release_pending_owners(Some(&project_identity))?;
+            self.finish_pending_manual_restore(&project_identity, Some(lease_id))
+        });
     }
 
     /// `agent_session_alive(session_id)`.
@@ -2805,7 +3650,7 @@ impl OperatorService {
                 }
             }
             if let Some(operation) = state.operations.get_mut(&id) {
-                operation.output_withheld = true;
+                operation.output_withheld = Some("agent_denied");
             }
         }
     }
@@ -2816,7 +3661,7 @@ impl OperatorService {
     /// retry detached owner releases.
     fn expire_leases(&self) {
         loop {
-            let (expired, pending) = {
+            let (expired, pending, pending_restores) = {
                 let state = self.state();
                 if state.closed {
                     return;
@@ -2840,10 +3685,12 @@ impl OperatorService {
                     .iter()
                     .map(|resource| resource.project_identity.clone())
                     .collect();
-                (expired, pending)
+                let pending_restores: Vec<String> =
+                    state.pending_manual_restores.keys().cloned().collect();
+                (expired, pending, pending_restores)
             };
             let mut seen = Vec::new();
-            for identity in expired.into_iter().chain(pending) {
+            for identity in expired.into_iter().chain(pending).chain(pending_restores) {
                 if seen.contains(&identity) {
                     continue;
                 }
@@ -2877,6 +3724,13 @@ impl OperatorService {
                         self.log(
                             Level::Error,
                             "operator lease expiry cleanup failed",
+                            vec![("project", s(&public_id))],
+                        );
+                    }
+                    if self.finish_pending_manual_restore(&identity, None).is_err() {
+                        self.log(
+                            Level::Error,
+                            "operator lease manual mode restore failed",
                             vec![("project", s(&public_id))],
                         );
                     }
@@ -3123,6 +3977,7 @@ impl OperatorService {
                     let lease = state.leases.get_mut(&identity).expect("lease");
                     lease.running_operations += 1;
                     let passphrase = lease.passphrase.clone();
+                    let preference_env = lease.preference_env.clone();
                     let operation = state.operations.get_mut(operation_id).expect("operation");
                     operation.state = OpState::Running;
                     operation.started_at = Some(now_iso());
@@ -3138,6 +3993,7 @@ impl OperatorService {
                         working_directory: operation.working_directory.clone(),
                         no_egress: operation.no_egress,
                         owner_tokens: inherited.tokens(),
+                        preference_env,
                     };
                     self.log(
                         Level::Info,
@@ -3164,7 +4020,10 @@ impl OperatorService {
         };
         let runner = Arc::clone(&self.inner.runner);
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            runner.run(&dispatch, &passphrase)
+            match passphrase.as_deref() {
+                Some(secret) => runner.run(&dispatch, secret),
+                None => runner.run_without_passphrase(&dispatch),
+            }
         }));
         drop(passphrase);
         let (result, runner_crashed) = match outcome {
@@ -3288,17 +4147,23 @@ impl OperatorService {
         (epoch, data_root, passphrase, database_identity, public_id): (
             String,
             String,
-            Zeroizing<Vec<u8>>,
+            Option<Zeroizing<Vec<u8>>>,
             String,
             String,
         ),
     ) {
         let context = (|| -> Result<(Option<String>, Option<String>)> {
-            let mut connection = self.inner.backend.open_database(
-                &data_root,
-                decode_secret(&passphrase)?,
-                Some(&database_identity),
-            )?;
+            let mut connection = match passphrase.as_deref() {
+                Some(secret) => self.inner.backend.open_database(
+                    &data_root,
+                    decode_secret(secret)?,
+                    Some(&database_identity),
+                )?,
+                None => self
+                    .inner
+                    .backend
+                    .open_plaintext_database(&data_root, Some(&database_identity))?,
+            };
             let context = connection.context();
             // A failed close replaces the read's own error, as in Python.
             connection.close()?;
@@ -3331,7 +4196,7 @@ impl OperatorService {
                 if let Some(lease) = state
                     .leases
                     .get_mut(identity)
-                    .filter(|lease| lease.epoch == epoch && !lease.revoked)
+                    .filter(|lease| lease.epoch == epoch && !lease.revoked && !lease.agent_scope)
                 {
                     lease.workspace = workspace;
                     lease.profile = profile;

@@ -10,14 +10,14 @@ use rune::{Color, El, TextEdit, col, row, text};
 use serde_json::{Value, json};
 
 use super::controls::{
-    Btn, PressIf, btn, btn_lg, disclosure, emerald, group, input, labelled, muted, opt, select,
-    srow, switch,
+    PressIf, disclosure, emerald, group, input, labelled, muted, opt, select, srow, switch,
 };
 use super::model::{self, Backend, Net, Owner, Posture, Proxy};
 use super::{certtrust, send};
 use crate::app::{App, Reply, ToastTone};
 use crate::i18n::{t, tr};
 use crate::theme::Tk;
+use crate::ui::button::{Size, Variant, button};
 
 pub struct Preset {
     pub id: &'static str,
@@ -27,6 +27,9 @@ pub struct Preset {
     pub label: &'static str,
     pub provider: Option<&'static str>,
     pub public: bool,
+    /// The network the endpoint serves (`main`, `test`, `testnet4`, `signet`, `liquidv1`). The public
+    /// server list shows only the presets for the book's network.
+    pub network: &'static str,
 }
 
 pub struct Type {
@@ -55,6 +58,35 @@ const fn p(
         label,
         provider,
         public,
+        network: "main",
+    }
+}
+
+/// A public Electrum server preset on `network`.
+const fn electrum(
+    id: &'static str,
+    name: &'static str,
+    url: &'static str,
+    provider: &'static str,
+    network: &'static str,
+) -> Preset {
+    Preset {
+        id,
+        name,
+        url,
+        protocol: "electrum",
+        label: "Electrum / Fulcrum",
+        provider: Some(provider),
+        public: true,
+        network,
+    }
+}
+
+/// `p` on Liquid mainnet.
+const fn lq(preset: Preset) -> Preset {
+    Preset {
+        network: "liquidv1",
+        ..preset
     }
 }
 
@@ -74,6 +106,89 @@ pub static TYPES: [Type; 4] = [
                 "Electrum / Fulcrum",
                 Some("Bitcoin Austria"),
                 true,
+            ),
+            electrum(
+                "electrum-blockstream",
+                "Blockstream Electrum",
+                "ssl://electrum.blockstream.info:50002",
+                "Blockstream",
+                "main",
+            ),
+            electrum(
+                "electrum-emzy",
+                "Emzy Electrum",
+                "ssl://electrum.emzy.de:50002",
+                "Emzy",
+                "main",
+            ),
+            electrum(
+                "fulcrum-sethforprivacy",
+                "Seth for Privacy Fulcrum",
+                "ssl://fulcrum.sethforprivacy.com:50002",
+                "Seth for Privacy",
+                "main",
+            ),
+            electrum(
+                "electrum-luke",
+                "bitcoin.lu.ke Electrum",
+                "ssl://bitcoin.lu.ke:50002",
+                "bitcoin.lu.ke",
+                "main",
+            ),
+            electrum(
+                "electrum-bitaroo",
+                "Bitaroo Electrum",
+                "ssl://electrum.bitaroo.net:50002",
+                "Bitaroo",
+                "main",
+            ),
+            // c3-soft also serves Electrum over WebSocket (wss://…:57004), which the client
+            // does not speak; this is its TLS port.
+            electrum(
+                "electrum-c3soft",
+                "c3-soft Electrum",
+                "ssl://blackie.c3-soft.com:57002",
+                "c3-soft",
+                "main",
+            ),
+            // The book network `test` is testnet3.
+            electrum(
+                "electrum-blockstream-testnet3",
+                "Blockstream Electrum (testnet3)",
+                "ssl://electrum.blockstream.info:60002",
+                "Blockstream",
+                "test",
+            ),
+            electrum(
+                "electrum-aranguren-testnet3",
+                "aranguren.org Electrum (testnet3)",
+                "ssl://testnet.aranguren.org:51002",
+                "aranguren.org",
+                "test",
+            ),
+            electrum(
+                "electrum-c3soft-testnet3",
+                "c3-soft Electrum (testnet3)",
+                "ssl://blackie.c3-soft.com:57006",
+                "c3-soft",
+                "test",
+            ),
+            // Testnet4 is its own book network: a testnet3 wallet cannot sync from it.
+            electrum(
+                "electrum-mempool-testnet4",
+                "mempool.space Electrum (testnet4)",
+                "ssl://mempool.space:40002",
+                "mempool.space",
+                "testnet4",
+            ),
+            // Mutinynet (a custom signet on the signet genesis) is left out while its
+            // certificate is expired.
+            electrum(
+                "electrum-mempool-signet",
+                "mempool.space Electrum (signet)",
+                "ssl://mempool.space:60602",
+                "mempool.space",
+                "signet",
             ),
             p(
                 "mempool",
@@ -127,7 +242,7 @@ pub static TYPES: [Type; 4] = [
         desc_key: "settings:backendModal.network.liquidDesc",
         subtitle_key: "settings:backendModal.network.liquidSubtitle",
         presets: &[
-            p(
+            lq(p(
                 "liquid-bullbitcoin",
                 "BullBitcoin Liquid Electrum",
                 "ssl://les.bullbitcoin.com:995",
@@ -135,8 +250,8 @@ pub static TYPES: [Type; 4] = [
                 "Electrum / Fulcrum",
                 Some("BullBitcoin"),
                 true,
-            ),
-            p(
+            )),
+            lq(p(
                 "liquid-blockstream",
                 "Blockstream Liquid Electrum",
                 "ssl://blockstream.info:995",
@@ -144,8 +259,8 @@ pub static TYPES: [Type; 4] = [
                 "Electrum / Fulcrum",
                 Some("Blockstream"),
                 true,
-            ),
-            p(
+            )),
+            lq(p(
                 "liquid-network",
                 "Liquid Network",
                 "https://liquid.network/api",
@@ -153,7 +268,7 @@ pub static TYPES: [Type; 4] = [
                 "Explorer API",
                 Some("Liquid Network"),
                 false,
-            ),
+            )),
         ],
     },
     Type {
@@ -180,6 +295,74 @@ fn ty(id: &str) -> &'static Type {
 
 fn public_presets(tp: &Type) -> Vec<&'static Preset> {
     tp.presets.iter().filter(|p| p.public).collect()
+}
+
+/// The public presets offered for `network`. Lightning presets are local templates that
+/// serve any network.
+fn presets_on(tp: &Type, network: &str) -> Vec<&'static Preset> {
+    tp.presets
+        .iter()
+        .filter(|p| p.public && (tp.net_kind == Net::Ln || p.network == network))
+        .collect()
+}
+
+/// One preset per endpoint type, in table order: the custom source's endpoint-type choice.
+fn endpoint_types(tp: &Type) -> Vec<&'static Preset> {
+    let mut seen: Vec<&str> = vec![];
+    tp.presets
+        .iter()
+        .filter(|p| {
+            let first = !seen.contains(&p.protocol);
+            seen.push(p.protocol);
+            first
+        })
+        .collect()
+}
+
+/// The chain a backend of `tp` serves, and the book's binding domain for it.
+fn chain_domain(app: &App, tp: &Type) -> (String, Option<Value>) {
+    let chain = app
+        .settings
+        .backend
+        .initial
+        .as_ref()
+        .and_then(|b| b.chain.clone())
+        .unwrap_or_else(|| {
+            if tp.net_kind == Net::Liquid {
+                "liquid"
+            } else {
+                "bitcoin"
+            }
+            .into()
+        });
+    let domain = app
+        .read("ui.networks.binding")
+        .and_then(|s| s["domains"].as_array())
+        .and_then(|d| {
+            d.iter()
+                .find(|x| x["chain"].as_str() == Some(chain.as_str()))
+                .cloned()
+        });
+    (chain, domain)
+}
+
+/// The network the backend serves: an existing backend's own, else the book's bound network
+/// for the chain, else mainnet.
+fn network_for(app: &App, tp: &Type, domain: Option<&Value>) -> String {
+    app.settings
+        .backend
+        .initial
+        .as_ref()
+        .and_then(|b| b.network.clone())
+        .or_else(|| domain.and_then(|d| d["network"].as_str().map(str::to_owned)))
+        .unwrap_or_else(|| {
+            if tp.net_kind == Net::Liquid {
+                "liquidv1"
+            } else {
+                "main"
+            }
+            .into()
+        })
 }
 
 /// `scopedBackendTypes`.
@@ -220,6 +403,12 @@ fn type_for(b: &Backend) -> &'static str {
     }
 }
 
+/// The **Wallets at once** choice that keeps the daemon's per-host default.
+const PARALLEL_AUTO: &str = "auto";
+/// The daemon's bound for `parallel_wallets` (`kassiber_setup::backends::MAX_PARALLEL_WALLETS`);
+/// it refuses a larger value on save.
+const PARALLEL_MAX: u32 = 21;
+
 #[derive(Default)]
 pub struct BackendForm {
     pub open: bool,
@@ -248,6 +437,8 @@ pub struct BackendForm {
     pub ln_cli: TextEdit,
     pub ln_dir: TextEdit,
     pub rpc_file: TextEdit,
+    /// `parallel_wallets`: "auto" or a whole number from 1 to 21.
+    pub parallel: String,
     /// "idle" | "testing" | "ok" | "fail".
     pub test: &'static str,
     pub test_log: String,
@@ -257,8 +448,22 @@ pub struct BackendForm {
     pub deleting: Option<String>,
     /// A Core Lightning wallet created once its backend saves.
     pub pending_wallet: Option<Value>,
-    /// The certificate trust dialog over the page (edited TLS backends only).
+    /// The certificate trust dialog over the page: an edited TLS backend, or a new one whose
+    /// connection test failed on its certificate.
     pub cert: certtrust::Trust,
+    /// A new backend's certificate trusted from this form, bound to the endpoint it was reviewed
+    /// for: editing the kind, URL or proxy drops it (and the form's certificate, if it still
+    /// names the pin), so the pin never reaches a server nobody reviewed it for.
+    pub pinned: Option<Pinned>,
+}
+
+/// A pin trusted from the Add backend form.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pinned {
+    pub path: String,
+    pub fingerprint: String,
+    /// The kind, URL and proxy it was reviewed and confirmed for.
+    pub endpoint: certtrust::Candidate,
 }
 
 /// The trust dialog's home on this page.
@@ -270,12 +475,35 @@ pub static CERT_HOST: certtrust::Host = certtrust::Host {
     trust_tag: "settings.cert_trust",
     trigger: "set-be-cert-check",
     on_trusted: cert_trusted,
+    candidate: |a| candidate(a, &derive(a)),
 };
+
+/// The new backend this form describes, when its certificate can be trusted before it is saved:
+/// TLS (Electrum `ssl://`, or a custom `https://` Explorer API / Core RPC whose certificate
+/// setting the test uses), with verification on. Its kind, URL and proxy only.
+fn candidate(app: &App, d: &Derived) -> Option<certtrust::Candidate> {
+    let f = &app.settings.backend;
+    if d.editing || d.blocked || f.trust_ssl || d.proxy_incomplete {
+        return None;
+    }
+    let tls = (d.is_electrum && f.e_ssl) || d.http_tls;
+    (tls && certtrust::can_trust(Some(&d.kind), Some(&d.effective_url))).then(|| {
+        certtrust::Candidate {
+            kind: d.kind.clone(),
+            url: d.effective_url.clone(),
+            proxy: d.proxy_value.clone(),
+        }
+    })
+}
 
 /// A confirmed trust: the daemon switched the backend's `certificate` to the pin and turned
 /// `insecure` off. Keep the form in step, so a later Save neither drops the pin nor turns
 /// verification off again; values the user had not edited stay "unchanged" for the leave prompt.
 fn cert_trusted(app: &mut App, p: &certtrust::Presented) {
+    if app.settings.backend.initial.is_none() {
+        new_cert_trusted(app, p);
+        return;
+    }
     let before = super::subpage::snapshot(app);
     let f = &mut app.settings.backend;
     if let Some(path) = &p.certificate {
@@ -289,6 +517,61 @@ fn cert_trusted(app: &mut App, p: &certtrust::Presented) {
     send(app, "status", Value::Null, "settings.status");
 }
 
+/// A confirmed trust for the new backend this form describes: the daemon wrote the pin and saved
+/// nothing. The form takes the pin as its certificate, provided it still describes the server the
+/// certificate was reviewed for, and runs its connection test again with it; Save then stores it.
+fn new_cert_trusted(app: &mut App, p: &certtrust::Presented) {
+    let Some(reviewed) = app.settings.backend.cert.candidate.clone() else {
+        return;
+    };
+    let Some(path) = p.certificate.clone() else {
+        return;
+    };
+    if !app.settings.backend.open || candidate(app, &derive(app)).as_ref() != Some(&reviewed) {
+        return;
+    }
+    let f = &mut app.settings.backend;
+    f.certificate = te(&path);
+    f.trust_ssl = false;
+    f.pinned = Some(Pinned {
+        path,
+        fingerprint: p.fingerprint.clone(),
+        endpoint: reviewed,
+    });
+    reset_test(f);
+    test_connection(app);
+}
+
+/// The form's endpoint as a pin is bound to it (kind, URL, proxy).
+fn endpoint(d: &Derived) -> certtrust::Candidate {
+    certtrust::Candidate {
+        kind: d.kind.clone(),
+        url: d.effective_url.clone(),
+        proxy: d.proxy_value.clone(),
+    }
+}
+
+/// Drops a pin trusted from this form once the form no longer describes the endpoint it was
+/// confirmed for (or no longer names it): the form's certificate goes with it, and the last
+/// test says nothing about the new values. Run every frame and before a test or save.
+fn drop_stale_pin(app: &mut App) -> bool {
+    let d = derive(app);
+    let f = &mut app.settings.backend;
+    let Some(pin) = &f.pinned else {
+        return false;
+    };
+    let names_pin = f.certificate.text.trim() == pin.path;
+    if names_pin && endpoint(&d) == pin.endpoint {
+        return false;
+    }
+    if names_pin {
+        f.certificate = te("");
+        reset_test(f);
+    }
+    f.pinned = None;
+    true
+}
+
 /// What the certificate row says about the form (`certificateTrustAvailable`,
 /// `certificateTrustUnsaved`, `testCertificateFailure`, `testCertificateProblem`).
 struct CertRow {
@@ -296,9 +579,16 @@ struct CertRow {
     unsaved: bool,
     failure: Option<certtrust::Problem>,
     problem: Option<certtrust::Problem>,
+    /// A new backend whose test failed on its certificate: trust it before saving.
+    candidate: bool,
+    /// The last test reached a server whose certificate expired; trust cannot help.
+    expired: bool,
+    /// The fingerprint of a certificate trusted from this new form and still in use.
+    pinned: Option<String>,
 }
 
-fn cert_row(f: &BackendForm, d: &Derived) -> CertRow {
+fn cert_row(app: &App, d: &Derived) -> CertRow {
+    let f = &app.settings.backend;
     let available = f
         .initial
         .as_ref()
@@ -331,11 +621,27 @@ fn cert_row(f: &BackendForm, d: &Derived) -> CertRow {
     } else {
         None
     };
+    let expired = f.test == "fail" && certtrust::expired_from_text(Some(&f.test_log));
+    // Offered from a failed test only: nothing about a new form reaches a server before the
+    // user presses Test or Save, and then only that test.
+    let candidate = f.initial.is_none() && failure.is_some() && candidate(app, d).is_some();
+    let pinned = f
+        .pinned
+        .as_ref()
+        .filter(|pin| {
+            f.initial.is_none()
+                && f.certificate.text.trim() == pin.path
+                && endpoint(d) == pin.endpoint
+        })
+        .map(|pin| pin.fingerprint.clone());
     CertRow {
         available,
         unsaved,
         failure,
         problem: if unsaved { None } else { failure },
+        candidate,
+        expired,
+        pinned,
     }
 }
 
@@ -436,6 +742,9 @@ pub fn open_edit(app: &mut App, b: &Backend) {
             .map(|p| p.port)
             .as_deref()
             .unwrap_or("")),
+        parallel: b
+            .parallel_wallets
+            .map_or_else(|| PARALLEL_AUTO.to_owned(), |n| n.to_string()),
         test: if b.on { "ok" } else { "idle" },
         ..BackendForm::default()
     };
@@ -495,17 +804,21 @@ fn pick_type(app: &mut App, id: &'static str) {
     } else {
         "preset"
     };
-    f.preset = public_presets(tp)
+    let (_, domain) = chain_domain(app, tp);
+    let network = network_for(app, tp, domain.as_ref());
+    let offered = presets_on(tp, &network);
+    let f = &mut app.settings.backend;
+    // No public server for this network: keep the type's first endpoint type, which the
+    // dialog shows as blocked until the source is custom.
+    f.preset = offered
         .first()
+        .or(endpoint_types(tp).first())
         .map(|p| p.id.to_owned())
         .unwrap_or_else(|| "custom".into());
     f.e_host = te("index.bitcoin-austria.at");
     f.e_port = te("50002");
     f.e_ssl = true;
-    if let Some(p) = public_presets(tp)
-        .first()
-        .filter(|p| p.protocol == "electrum")
-    {
+    if let Some(p) = offered.first().filter(|p| p.protocol == "electrum") {
         let (h, port, ssl) = parse_electrum(p.url);
         f.e_host = te(&h);
         f.e_port = te(&port);
@@ -598,6 +911,9 @@ struct Derived {
     http_tls: bool,
     proxy_capable: bool,
     proxy_value: Option<String>,
+    /// The proxy is switched on but its host or port is blank: nothing may connect (it would
+    /// otherwise connect directly).
+    proxy_incomplete: bool,
     onion: bool,
     chain: String,
     network: String,
@@ -665,42 +981,11 @@ fn derive(app: &App) -> Derived {
         && !f.proxy_host.text.trim().is_empty()
         && !f.proxy_port.text.trim().is_empty())
     .then(|| format!("{}:{}", f.proxy_host.text.trim(), f.proxy_port.text.trim()));
+    let proxy_incomplete = proxy_capable && f.use_proxy && proxy_value.is_none();
     let onion = proxy_capable && model::is_onion(&effective_url);
-    let chain = f
-        .initial
-        .as_ref()
-        .and_then(|b| b.chain.clone())
-        .unwrap_or_else(|| {
-            if tp.net_kind == Net::Liquid {
-                "liquid"
-            } else {
-                "bitcoin"
-            }
-            .into()
-        });
+    let (chain, domain) = chain_domain(app, tp);
+    let network = network_for(app, tp, domain.as_ref());
     let scope = app.read("ui.networks.binding");
-    let domain = scope.and_then(|s| s["domains"].as_array()).and_then(|d| {
-        d.iter()
-            .find(|x| x["chain"].as_str() == Some(chain.as_str()))
-            .cloned()
-    });
-    let network = f
-        .initial
-        .as_ref()
-        .and_then(|b| b.network.clone())
-        .or_else(|| {
-            domain
-                .as_ref()
-                .and_then(|d| d["network"].as_str().map(str::to_owned))
-        })
-        .unwrap_or_else(|| {
-            if tp.net_kind == Net::Liquid {
-                "liquidv1"
-            } else {
-                "main"
-            }
-            .into()
-        });
     let scope_loading = app.settings.is_busy("settings.backend_scope") && scope.is_none();
     let bound = scope.is_some_and(|s| s["state"].as_str() == Some("bound"));
     let blocked = !editing
@@ -708,7 +993,7 @@ fn derive(app: &App) -> Derived {
             || scope.is_none()
             || (bound
                 && (domain.is_none()
-                    || (f.source == "preset" && network != "main" && network != "liquidv1"))));
+                    || (f.source == "preset" && !preset.is_some_and(|p| p.network == network)))));
     Derived {
         tp,
         preset,
@@ -725,6 +1010,7 @@ fn derive(app: &App) -> Derived {
         http_tls,
         proxy_capable,
         proxy_value,
+        proxy_incomplete,
         onion,
         chain,
         network,
@@ -738,7 +1024,22 @@ pub fn fixup(app: &mut App) -> bool {
     if !app.settings.backend.open {
         return false;
     }
+    if drop_stale_pin(app) {
+        return true;
+    }
     let d = derive(app);
+    // The book's network arrives after the dialog opens: a new backend on a public server
+    // moves to the first one serving that network.
+    if !d.editing
+        && app.settings.backend.source == "preset"
+        && d.tp.net_kind != Net::Ln
+        && d.preset.is_some_and(|p| p.network != d.network)
+        && let Some(p) = presets_on(d.tp, &d.network).first()
+    {
+        app.settings.backend.preset = p.id.into();
+        apply_preset(app);
+        return true;
+    }
     if !d.onion {
         return false;
     }
@@ -795,13 +1096,18 @@ fn can_add(app: &App, d: &Derived) -> bool {
             || had_dir
             || had_rpc
     };
-    !d.blocked && !f.name.text.trim().is_empty() && !d.effective_url.is_empty() && cln_ok
+    !d.blocked
+        && !d.proxy_incomplete
+        && !f.name.text.trim().is_empty()
+        && !d.effective_url.is_empty()
+        && cln_ok
 }
 
 /// `testConnection` (egress: only from Test connection or Save).
 fn test_connection(app: &mut App) {
+    drop_stale_pin(app);
     let d = derive(app);
-    if d.blocked || d.effective_url.is_empty() {
+    if d.blocked || d.proxy_incomplete || d.effective_url.is_empty() {
         app.settings.backend.saving = false;
         app.settings.backend.save_after_test = false;
         return;
@@ -827,7 +1133,13 @@ fn test_connection(app: &mut App) {
 fn test_request(app: &App, d: &Derived) -> (&'static str, Value, &'static str) {
     let f = &app.settings.backend;
     if d.is_electrum {
-        let mut args = json!({"url": d.effective_url, "trust_self_signed": f.e_ssl && f.trust_ssl});
+        // The chain and network let the test check the server's genesis block.
+        let mut args = json!({
+            "url": d.effective_url,
+            "trust_self_signed": f.e_ssl && f.trust_ssl,
+            "chain": d.chain,
+            "network": d.network,
+        });
         if f.e_ssl && !f.trust_ssl && !f.certificate.text.trim().is_empty() {
             args["certificate"] = json!(f.certificate.text.trim());
         }
@@ -885,6 +1197,7 @@ fn test_is_current(app: &mut App) -> bool {
 
 /// `save`: tests first unless the last test of these values passed.
 fn save(app: &mut App) {
+    drop_stale_pin(app);
     let d = derive(app);
     if !can_add(app, &d) {
         return;
@@ -963,6 +1276,7 @@ fn save_now(app: &mut App) {
             .then(|| f.sp_file.text.trim().to_owned()),
         sp_scan_path: (btc && f.sp && !f.sp_path.text.trim().is_empty())
             .then(|| f.sp_path.text.trim().to_owned()),
+        parallel_wallets: f.parallel.parse().ok(),
         proxy: if d.proxy_capable {
             Some(d.proxy_value.as_ref().map(|_| Proxy {
                 host: f.proxy_host.text.trim().to_owned(),
@@ -1000,13 +1314,13 @@ fn delete(app: &mut App) {
                 "settings:deleteBackend.walletWarning",
                 &[("wallets", &b.wallet_refs.join("\n- "))],
             )),
-            None,
+            Some("backend-delete"),
         );
         return;
     }
     super::dialogs::confirm(
         app,
-        tr("settings:deleteBackend.confirm", &[("name", &b.name)]),
+        super::controls::Ask::tr("settings:deleteBackend.confirm", &[("name", &b.name)]),
         super::dialogs::Confirmed::DeleteBackend(b.id.clone()),
     );
 }
@@ -1089,7 +1403,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     ToastTone::Error,
                     &t("settings:deleteBackend.failedTitle"),
                     Some(e.clone()),
-                    None,
+                    Some("backend-delete"),
                 ),
                 None => {
                     app.settings.backend.open = false;
@@ -1111,6 +1425,24 @@ fn after_test(app: &mut App, ok: bool) {
             f.saving = false;
         }
     }
+}
+
+/// The status card's certificate block: its label, a line, and an optional action.
+fn cert_block(tk: &Tk, line: El, action: Option<El>) -> El {
+    col()
+        .key("set-be-cert-row")
+        .w_full()
+        .gap(tk.r(0.375))
+        .pt(tk.r(0.5))
+        .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
+        .border_layout()
+        .child(
+            text(t("settings:certificateTrust.rowLabel"))
+                .font(tk.tsm(500.0))
+                .color(tk.fg),
+        )
+        .child(line)
+        .children(action.map(|a| row().w_full().pt(tk.r(0.25)).child(a)))
 }
 
 /// A form field that resets the last test when edited.
@@ -1318,9 +1650,10 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
 
     // Source / preset / endpoint type.
     let show_source = !d.editing && d.tp.net_kind != Net::Ln;
-    let pubs = public_presets(d.tp);
+    let pubs = presets_on(d.tp, &d.network);
+    let types = endpoint_types(d.tp);
     let show_preset = !d.editing && !pubs.is_empty() && f.source == "preset";
-    let show_custom_proto = !d.editing && d.tp.presets.len() > 1 && f.source == "custom";
+    let show_custom_proto = !d.editing && types.len() > 1 && f.source == "custom";
     if show_source || show_preset || show_custom_proto {
         let mut g = group();
         if show_source {
@@ -1352,7 +1685,16 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                 true,
                 None,
                 |a, v| {
-                    a.settings.backend.source = if v == "custom" { "custom" } else { "preset" };
+                    let f = &mut a.settings.backend;
+                    f.source = if v == "custom" { "custom" } else { "preset" };
+                    // The custom endpoint-type choice lists one preset per protocol.
+                    if let Some(p) = preset(f).filter(|_| f.source == "custom")
+                        && let Some(first) = endpoint_types(ty(f.type_id))
+                            .into_iter()
+                            .find(|t| t.protocol == p.protocol)
+                    {
+                        f.preset = first.id.into();
+                    }
                     apply_preset(a);
                 },
             );
@@ -1409,7 +1751,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                 "set-be-proto",
                 &t("settings:backendModal.endpointTypeLabel"),
                 &f.preset,
-                d.tp.presets.iter().map(|p| opt(p.id, p.label)).collect(),
+                types.iter().map(|p| opt(p.id, p.label)).collect(),
                 true,
                 None,
                 |a, v| {
@@ -1428,7 +1770,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
         body = body.child(g.build(app, tk));
     }
 
-    // Connection: name, then the endpoint; the stable id as a muted detail.
+    // Connection: name, then the endpoint.
     let locked = f.source == "preset" && !d.editing;
     let mut fields = col()
         .w_full()
@@ -1499,22 +1841,9 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
         ))
     };
     fields = fields.child(endpoint);
-    if d.tp.net_kind != Net::Ln && d.explorer_api {
+    // A new backend learns what an Explorer API adds; an edited one already chose.
+    if d.tp.net_kind != Net::Ln && d.explorer_api && !d.editing {
         fields = fields.child(muted(tk, t("settings:backendModal.explorerApiNote")));
-    }
-    if d.editing {
-        fields = fields.child(
-            text(tr(
-                "settings:backendModal.displayNameStableHint",
-                &[(
-                    "id",
-                    &f.initial.as_ref().map(|b| b.id.clone()).unwrap_or_default(),
-                )],
-            ))
-            .font(tk.txs(400.0).mono())
-            .color(tk.muted_fg)
-            .wrap_anywhere(),
-        );
     }
     body = body.child(
         group()
@@ -1523,8 +1852,9 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
             .build(app, tk),
     );
 
-    // Silent Payments (a toggle that reveals its scanner fields), then who runs the server; the
-    // privacy classification it yields sits in the side rail.
+    // Options in one group: who runs the server (the privacy classification it yields sits in
+    // the side rail), how many wallets one sync fetches from it, and Silent Payments (a toggle
+    // that reveals its scanner fields).
     let owner = if d.tp.net_kind == Net::Ln {
         None
     } else {
@@ -1536,28 +1866,89 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
         Some(&d.kind),
         owner,
     );
+    let mut opts = group().title(t("settings:backendModal.optionsTitle"));
+    let mut has_opts = false;
+    if d.tp.net_kind != Net::Ln {
+        let owner_sel = select(
+            app,
+            tk,
+            overlays,
+            "set-be-owner",
+            &t("settings:backendModal.infraOwnerLabel"),
+            f.owner.unwrap_or(Owner::ThirdParty).wire(),
+            vec![
+                opt("self", t("settings:backendModal.infraOwnerMine")),
+                opt(
+                    "third_party",
+                    t("settings:backendModal.infraOwnerThirdParty"),
+                ),
+            ],
+            true,
+            None,
+            |a, v| a.settings.backend.owner = Owner::parse(v),
+        );
+        opts = opts.row(srow(
+            app,
+            tk,
+            t("settings:backendModal.infraOwnerLabel"),
+            Some(muted(tk, t("settings:backendModal.infraOwnerHint"))),
+            vec![owner_sel],
+        ));
+        has_opts = true;
+    }
+    if model::PARALLEL_KINDS.contains(&d.kind.to_lowercase().as_str()) {
+        let current = if f.parallel.is_empty() {
+            PARALLEL_AUTO
+        } else {
+            f.parallel.as_str()
+        };
+        let parallel_sel = select(
+            app,
+            tk,
+            overlays,
+            "set-be-parallel",
+            &t("settings:backendModal.parallelWalletsLabel"),
+            current,
+            std::iter::once(opt(
+                PARALLEL_AUTO,
+                t("settings:backendModal.parallelWalletsAuto"),
+            ))
+            .chain((1..=PARALLEL_MAX).map(|n| opt(n.to_string(), n.to_string())))
+            .collect(),
+            true,
+            None,
+            |a, v| a.settings.backend.parallel = v.to_owned(),
+        );
+        opts = opts.row(srow(
+            app,
+            tk,
+            t("settings:backendModal.parallelWalletsLabel"),
+            Some(muted(tk, t("settings:backendModal.parallelWalletsHint"))),
+            vec![parallel_sel],
+        ));
+        has_opts = true;
+    }
     if d.tp.net_kind == Net::Btc {
-        let mut g = group()
-            .title(t("settings:networkLayer.silentPayments"))
-            .row(srow(
-                app,
+        opts = opts.row(srow(
+            app,
+            tk,
+            t("settings:backendModal.silentPaymentsLabel"),
+            Some(muted(tk, t("settings:backendModal.silentPaymentsHint"))),
+            vec![switch(
                 tk,
-                t("settings:backendModal.silentPaymentsLabel"),
-                Some(muted(tk, t("settings:backendModal.silentPaymentsHint"))),
-                vec![switch(
-                    tk,
-                    "set-be-sp",
-                    f.sp,
-                    &t("settings:backendModal.silentPaymentsLabel"),
-                    true,
-                    |a, v| {
-                        a.settings.backend.sp = v;
-                        reset_test(&mut a.settings.backend);
-                    },
-                )],
-            ));
+                "set-be-sp",
+                f.sp,
+                &t("settings:backendModal.silentPaymentsLabel"),
+                true,
+                |a, v| {
+                    a.settings.backend.sp = v;
+                    reset_test(&mut a.settings.backend);
+                },
+            )],
+        ));
+        has_opts = true;
         if f.sp {
-            g = g.row(
+            opts = opts.row(
                 col()
                     .w_full()
                     .px(tk.r(1.0))
@@ -1591,39 +1982,9 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                     )),
             );
         }
-        body = body.child(g.build(app, tk));
     }
-    if d.tp.net_kind != Net::Ln {
-        let owner_sel = select(
-            app,
-            tk,
-            overlays,
-            "set-be-owner",
-            &t("settings:backendModal.infraOwnerLabel"),
-            f.owner.unwrap_or(Owner::ThirdParty).wire(),
-            vec![
-                opt("self", t("settings:backendModal.infraOwnerMine")),
-                opt(
-                    "third_party",
-                    t("settings:backendModal.infraOwnerThirdParty"),
-                ),
-            ],
-            true,
-            None,
-            |a, v| a.settings.backend.owner = Owner::parse(v),
-        );
-        body = body.child(
-            group()
-                .title(t("settings:nav.section.privacy.label"))
-                .row(srow(
-                    app,
-                    tk,
-                    t("settings:backendModal.infraOwnerLabel"),
-                    Some(muted(tk, t("settings:backendModal.infraOwnerHint"))),
-                    vec![owner_sel],
-                ))
-                .build(app, tk),
-        );
+    if has_opts {
+        body = body.child(opts.build(app, tk));
     }
 
     // Core Lightning local access.
@@ -2083,7 +2444,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
 
     // Connection test and its log.
     let testing = f.test == "testing";
-    let cert = cert_row(f, &d);
+    let cert = cert_row(app, &d);
     let test_desc = match f.test {
         "ok" => text(t("settings:backendModal.connected"))
             .font(tk.tsm(400.0))
@@ -2092,6 +2453,12 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
         "fail" => text(t(match cert.failure {
             Some(certtrust::Problem::Changed) => "settings:backendModal.certificateChanged",
             Some(certtrust::Problem::Untrusted) => "settings:backendModal.certificateUntrusted",
+            None if cert.expired => "settings:backendModal.certificateExpired",
+            // The chain check's fixed log line (`kassiber_chain::probes`): reached, wrong chain.
+            None if f.test_log.contains("Wrong network: ") => "settings:backendModal.wrongNetwork",
+            None if f.test_log.contains("Chain check failed: ") => {
+                "settings:backendModal.chainUnknown"
+            }
             None => "settings:backendModal.couldNotReach",
         }))
         .font(tk.tsm(400.0))
@@ -2099,22 +2466,38 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
         .wrap(),
         _ => muted(tk, t("settings:backendModal.testHint")),
     };
-    let can_test = !d.blocked && !d.effective_url.is_empty() && !testing && !f.saving;
-    let test_btn = btn(
+    let can_test =
+        !d.blocked && !d.proxy_incomplete && !d.effective_url.is_empty() && !testing && !f.saving;
+    let test_btn = button(
         tk,
         "set-be-test",
+        Variant::Outline,
+        Size::Sm,
+        None,
         &t(if testing {
             "settings:backendModal.testing"
         } else {
             "settings:backendModal.testConnection"
         }),
-        Btn::Outline,
         can_test,
     )
     .press_if(can_test, test_connection);
     // Side rail: the status card (test result, its log once there is one, the certificate),
     // the privacy classification, and Delete.
     let mut status = vec![test_desc, row().w_full().child(test_btn)];
+    if d.proxy_incomplete {
+        // Test, Save and the certificate check wait for a complete proxy: without one they
+        // would connect directly.
+        status.push(
+            text(t("settings:backendModal.proxyIncomplete"))
+                .key("set-be-proxy-incomplete")
+                .font(tk.tsm(400.0))
+                .color(tk.destructive)
+                .wrap()
+                .w_full()
+                .role("alert"),
+        );
+    }
     if !f.test_log.trim().is_empty() {
         status.push(
             col()
@@ -2147,15 +2530,13 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
         });
         let enabled = !f.saving && !cert.unsaved;
         let problem = cert.problem;
-        let check = btn(
+        let check = button(
             tk,
             CERT_HOST.trigger,
+            Variant::Outline,
+            Size::Sm,
+            None,
             &t("settings:certificateTrust.checkButton"),
-            if problem.is_some() {
-                Btn::Primary
-            } else {
-                Btn::Outline
-            },
             enabled,
         )
         .press_if(enabled, move |a: &mut App| {
@@ -2180,6 +2561,50 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                 .child(row().w_full().pt(tk.r(0.25)).child(check)),
         );
     }
+    if cert.expired {
+        // Never offered: an expired certificate is refused pinned or not.
+        status.push(cert_block(
+            tk,
+            muted(tk, t("settings:certificateTrust.expiredTest")),
+            None,
+        ));
+    } else if cert.candidate {
+        // A new backend: nothing is fetched until the dialog's Fetch certificate.
+        let enabled = !f.saving && !testing;
+        let problem = cert.failure;
+        // Outline: Save stays the page's one primary (docs/buttons.md).
+        let check = button(
+            tk,
+            CERT_HOST.trigger,
+            Variant::Outline,
+            Size::Sm,
+            None,
+            &t("settings:certificateTrust.checkButton"),
+            enabled,
+        )
+        .press_if(enabled, move |a: &mut App| {
+            let label = a.settings.backend.name.text.trim().to_owned();
+            certtrust::open_candidate(a, &CERT_HOST, &label, problem);
+        });
+        let hint = t(match problem {
+            Some(certtrust::Problem::Changed) => "settings:certificateTrust.testChanged",
+            _ => "settings:certificateTrust.newBackendHint",
+        });
+        status.push(cert_block(tk, muted(tk, hint), Some(check)));
+    } else if let Some(fingerprint) = &cert.pinned {
+        status.push(cert_block(
+            tk,
+            muted(
+                tk,
+                tr(
+                    "settings:certificateTrust.newBackendPinned",
+                    &[("fingerprint", fingerprint)],
+                ),
+            )
+            .wrap_anywhere(),
+            None,
+        ));
+    }
     let mut side = vec![super::subpage::side_card(
         tk,
         "set-be-status",
@@ -2201,17 +2626,54 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
     }
     if let Some(b) = &f.initial {
         let del_label = tr("settings:backendModal.deleteBackend", &[("name", &b.name)]);
-        let del = btn(
+        let del = button(
             tk,
             "set-be-delete",
+            Variant::Outline,
+            Size::Sm,
+            None,
             &t("common:actions.delete"),
-            Btn::Outline,
             f.deleting.is_none(),
         )
         .label(del_label.clone())
         .help(del_label)
         .press_if(f.deleting.is_none(), delete);
-        side.push(row().w_full().child(del));
+        let mut actions = row().w_full().gap(tk.r(0.5)).flex_wrap();
+        // The list's state, not the form's copy: a default set here shows at once.
+        let is_default = model::backends(app.read("ui.backends.settings.list"), None)
+            .iter()
+            .find(|x| x.id == b.id)
+            .map_or(b.is_default, |x| x.is_default);
+        if !is_default && b.net_kind != Net::Fx {
+            let pending = app.settings.setting_default.as_deref() == Some(b.id.as_str());
+            let enabled = app.settings.setting_default.is_none();
+            let id = b.id.clone();
+            actions = actions.child(
+                button(
+                    tk,
+                    "set-be-default",
+                    Variant::Outline,
+                    Size::Sm,
+                    None,
+                    &t(if pending {
+                        "settings:networkLayer.settingDefault"
+                    } else {
+                        "settings:networkLayer.setDefault"
+                    }),
+                    enabled,
+                )
+                .press_if(enabled, move |a| {
+                    a.settings.setting_default = Some(id.clone());
+                    send(
+                        a,
+                        "ui.backends.set_default",
+                        json!({"name": id}),
+                        "settings.set_default",
+                    );
+                }),
+            );
+        }
+        side.push(actions.child(del));
     }
     certtrust::mount(app, tk, overlays, &CERT_HOST);
 
@@ -2236,7 +2698,7 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
                 "{} · {}",
                 d.preset
                     .map(|p| p.label.to_owned())
-                    .unwrap_or_else(|| d.kind.clone()),
+                    .unwrap_or_else(|| model::protocol_label(b).to_owned()),
                 d.tp.label
             ),
         ),
@@ -2255,7 +2717,16 @@ pub fn page(app: &App, tk: &Tk, overlays: &mut Vec<El>) -> super::subpage::Parts
         side,
         actions: vec![
             super::subpage::cancel_button(tk, "set-be-cancel", true),
-            btn_lg(tk, "set-be-save", &save_label, Btn::Primary, ok).press_if(ok, save),
+            button(
+                tk,
+                "set-be-save",
+                Variant::Default,
+                Size::Sm,
+                None,
+                &save_label,
+                ok,
+            )
+            .press_if(ok, save),
         ],
         scroll_key: "set-be-scroll".into(),
     }
@@ -2281,6 +2752,477 @@ mod tests {
         };
         open_edit(&mut app, &b);
         assert!(derive(&app).show_auth);
+    }
+
+    fn bind(app: &mut App, network: &str) {
+        app.reads.insert(
+            "ui.networks.binding".into(),
+            Reply {
+                kind: "ui.networks.binding".into(),
+                data: json!({"state": "bound", "domains": [{"chain": "bitcoin", "network": network}]}),
+                error: None,
+                error_detail: Value::Null,
+                elapsed: Default::default(),
+            },
+        );
+    }
+
+    /// Preset ids are unique, every preset names a network its type can serve, and public
+    /// Electrum presets are TLS endpoints the Electrum client can reach.
+    #[test]
+    fn presets_are_well_formed() {
+        let mut ids = std::collections::BTreeSet::new();
+        for tp in &TYPES {
+            for p in tp.presets {
+                assert!(ids.insert(p.id), "duplicate preset id {}", p.id);
+                let nets: &[&str] = match tp.net_kind {
+                    Net::Liquid => &["liquidv1"],
+                    _ => &["main", "test", "testnet4", "signet"],
+                };
+                assert!(nets.contains(&p.network), "{} on {}", p.id, p.network);
+                if p.public && p.protocol == "electrum" {
+                    let (host, port, ssl) = parse_electrum(p.url);
+                    assert!(ssl && !host.is_empty() && !port.is_empty(), "{}", p.url);
+                    assert_eq!(electrum_url(&host, &port, ssl), p.url);
+                }
+            }
+        }
+    }
+
+    /// Each book network offers only its own public servers; the custom endpoint-type choice
+    /// lists each protocol once.
+    #[test]
+    fn public_servers_follow_the_book_network() {
+        let btc = &TYPES[0];
+        let hosts = |network: &str| -> Vec<&str> {
+            presets_on(btc, network).iter().map(|p| p.url).collect()
+        };
+        assert_eq!(
+            hosts("main"),
+            [
+                "ssl://index.bitcoin-austria.at:50002",
+                "ssl://electrum.blockstream.info:50002",
+                "ssl://electrum.emzy.de:50002",
+                "ssl://fulcrum.sethforprivacy.com:50002",
+                "ssl://bitcoin.lu.ke:50002",
+                "ssl://electrum.bitaroo.net:50002",
+                "ssl://blackie.c3-soft.com:57002",
+                "https://mempool.bitcoin-austria.at/api",
+            ]
+        );
+        assert_eq!(
+            hosts("test"),
+            [
+                "ssl://electrum.blockstream.info:60002",
+                "ssl://testnet.aranguren.org:51002",
+                "ssl://blackie.c3-soft.com:57006",
+            ]
+        );
+        assert_eq!(hosts("testnet4"), ["ssl://mempool.space:40002"]);
+        assert_eq!(hosts("signet"), ["ssl://mempool.space:60602"]);
+        assert!(hosts("regtest").is_empty());
+        let types: Vec<&str> = endpoint_types(btc).iter().map(|p| p.protocol).collect();
+        assert_eq!(types, ["electrum", "esplora", "bitcoinrpc", "btcpay"]);
+    }
+
+    /// A new backend on a testnet book moves to a testnet server once the binding arrives and
+    /// can be saved from the list; a regtest book still needs a custom backend.
+    #[test]
+    fn a_testnet_book_gets_a_testnet_server() {
+        let mut app = crate::app::tests::quiet_app();
+        open_add(&mut app, Some("bitcoin"));
+        assert_eq!(app.settings.backend.preset, "electrum");
+        bind(&mut app, "test");
+        assert!(fixup(&mut app));
+        let f = &app.settings.backend;
+        assert_eq!(f.preset, "electrum-blockstream-testnet3");
+        assert_eq!(f.e_host.text, "electrum.blockstream.info");
+        assert_eq!(f.e_port.text, "60002");
+        let d = derive(&app);
+        assert!(!d.blocked);
+        assert_eq!(d.effective_url, "ssl://electrum.blockstream.info:60002");
+        assert!(!fixup(&mut app), "settled");
+
+        let mut app = crate::app::tests::quiet_app();
+        open_add(&mut app, Some("bitcoin"));
+        bind(&mut app, "regtest");
+        assert!(!fixup(&mut app));
+        assert!(derive(&app).blocked);
+    }
+}
+
+#[cfg(test)]
+mod new_backend_certificate_tests {
+    use super::*;
+
+    const FP: &str = "81:4C:F5:98:8C:BF:B3:07:03:EA:D7:34:00:E1:33:39:A2:A4:53:E6:CE:4E:5F:FF:68:DD:8D:9C:5B:17:89:6A";
+    const UNTRUSTED: &str = "Connection failed: The server's TLS certificate is not signed by an authority Kassiber trusts";
+    const EXPIRED: &str = "Connection failed: The server's TLS certificate has expired";
+
+    fn reply(kind: &str, data: Value) -> Reply {
+        Reply {
+            kind: kind.into(),
+            data,
+            error: None,
+            error_detail: Value::Null,
+            elapsed: Default::default(),
+        }
+    }
+
+    /// A main-network book's Add backend form on the emzy.de preset (a self-signed server).
+    fn emzy() -> App {
+        let mut app = crate::app::tests::quiet_app();
+        open_add(&mut app, Some("bitcoin"));
+        app.reads.insert(
+            "ui.networks.binding".into(),
+            reply(
+                "ui.networks.binding",
+                json!({"state": "bound", "domains": [{"chain": "bitcoin", "network": "main"}]}),
+            ),
+        );
+        fixup(&mut app);
+        app.settings.backend.preset = "electrum-emzy".into();
+        apply_preset(&mut app);
+        app
+    }
+
+    /// The daemon's answer to the dialog's running request, delivered as the app does. The test
+    /// app has no daemon (its own send fails at once and that answer is dropped with the ticket
+    /// replaced here), so the answer comes from a request registered in its place.
+    fn deliver(app: &mut App, tag: &'static str, kind: &str, data: Value) {
+        let id = hold(app, kind, tag);
+        crate::app::tests::answer(app, &id, kind, data);
+        app.pump();
+    }
+
+    /// Registers the request the dialog waits for and gives the dialog its ticket.
+    fn hold(app: &mut App, kind: &str, tag: &'static str) -> String {
+        let (id, ticket) = crate::app::tests::inject_ticket(app, kind, tag);
+        app.settings.backend.cert.ticket = Some(ticket);
+        id
+    }
+
+    fn certificate_requests(app: &App) -> Vec<(String, Value)> {
+        app.sent
+            .iter()
+            // Requests the test registers in the daemon's place carry no arguments.
+            .filter(|(k, args)| k.starts_with("ui.backends.certificate.") && !args.is_null())
+            .cloned()
+            .collect()
+    }
+
+    fn fail_test(app: &mut App, line: &str) {
+        let f = &mut app.settings.backend;
+        f.test = "fail";
+        f.test_log = format!("Opening Electrum connection to ssl://electrum.emzy.de:50002\n{line}");
+    }
+
+    fn emzy_candidate() -> certtrust::Candidate {
+        certtrust::Candidate {
+            kind: "electrum".into(),
+            url: "ssl://electrum.emzy.de:50002".into(),
+            proxy: None,
+        }
+    }
+
+    /// Fetch, review, then trust; returns the app after the daemon confirmed the trust.
+    fn trusted(app: &mut App) {
+        certtrust::fetch(app, &CERT_HOST);
+        deliver(
+            app,
+            "settings.cert_fetch",
+            "ui.backends.certificate.fetch",
+            json!({"backend": null, "host": "electrum.emzy.de", "port": 50002, "fingerprint_sha256": FP, "self_signed": true, "names": ["electrum.emzy.de"], "revision": "5f".repeat(32)}),
+        );
+        assert_eq!(app.settings.backend.cert.phase, certtrust::Phase::Review);
+        certtrust::trust(app, &CERT_HOST);
+        deliver(
+            app,
+            "settings.cert_trust",
+            "ui.backends.certificate.trust",
+            json!({"backend": null, "host": "electrum.emzy.de", "port": 50002, "fingerprint_sha256": FP, "names": ["electrum.emzy.de"], "trusted": true, "certificate": "/d/certificates/814c.pem"}),
+        );
+    }
+
+    /// A new backend whose test failed on an untrusted certificate offers the trust step; the
+    /// fetch and trust name the form's endpoint, never a saved backend, and only the presses send
+    /// them. The trusted pin becomes the form's certificate and the test runs again with it.
+    #[test]
+    fn a_new_backends_untrusted_certificate_is_trusted_only_through_the_dialog() {
+        let mut app = emzy();
+        let d = derive(&app);
+        assert_eq!(candidate(&app, &d), Some(emzy_candidate()));
+        assert!(!cert_row(&app, &d).candidate, "not before a test failed");
+        fail_test(&mut app, UNTRUSTED);
+        let row = cert_row(&app, &derive(&app));
+        assert!(row.candidate && !row.available && !row.expired);
+        assert_eq!(row.failure, Some(certtrust::Problem::Untrusted));
+
+        // Opening the dialog contacts nothing.
+        certtrust::open_candidate(&mut app, &CERT_HOST, "emzy", row.failure);
+        assert!(app.settings.backend.cert.open);
+        assert_eq!(app.settings.backend.cert.candidate, Some(emzy_candidate()));
+        assert!(certificate_requests(&app).is_empty());
+
+        trusted(&mut app);
+        let sent = certificate_requests(&app);
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0].0, "ui.backends.certificate.fetch");
+        assert_eq!(sent[0].1["url"], "ssl://electrum.emzy.de:50002");
+        assert_eq!(sent[0].1["kind"], "electrum");
+        assert!(sent[0].1.get("name").is_none() && sent[0].1.get("proxy").is_none());
+        assert_eq!(sent[1].0, "ui.backends.certificate.trust");
+        assert_eq!(sent[1].1["fingerprint"], FP);
+        assert_eq!(sent[1].1["revision"], "5f".repeat(32));
+        assert_eq!(sent[1].1["url"], "ssl://electrum.emzy.de:50002");
+
+        let st = &app.settings.backend.cert;
+        assert_eq!(st.phase, certtrust::Phase::Done);
+        assert_eq!(st.presented.as_ref().unwrap().names, ["electrum.emzy.de"]);
+        let f = &app.settings.backend;
+        assert_eq!(f.certificate.text, "/d/certificates/814c.pem");
+        assert!(!f.trust_ssl, "never the blanket trust switch");
+        assert_eq!(f.test, "testing", "the test runs again with the pin");
+        let (kind, args) = app.sent.last().unwrap();
+        assert_eq!(kind, "ui.backends.electrum.test");
+        assert_eq!(args["certificate"], "/d/certificates/814c.pem");
+        assert_eq!(args["trust_self_signed"], false);
+        assert_eq!(
+            cert_row(&app, &derive(&app)).pinned.as_deref(),
+            Some(FP),
+            "the form shows what it pinned"
+        );
+
+        // Save stores the pin with the new backend.
+        save_now(&mut app);
+        let (kind, payload) = app.sent.last().unwrap();
+        assert_eq!(kind, "ui.backends.create");
+        assert_eq!(
+            payload
+                .to_string()
+                .matches("/d/certificates/814c.pem")
+                .count(),
+            1,
+            "{payload}"
+        );
+    }
+
+    /// Trust sends the form as it is now, so the daemon refuses an endpoint edited since the
+    /// review; a trust confirmed for another endpoint is not adopted by the form.
+    #[test]
+    fn the_trust_step_is_bound_to_the_endpoint_reviewed() {
+        let mut app = emzy();
+        fail_test(&mut app, UNTRUSTED);
+        certtrust::open_candidate(&mut app, &CERT_HOST, "emzy", None);
+        certtrust::fetch(&mut app, &CERT_HOST);
+        deliver(
+            &mut app,
+            "settings.cert_fetch",
+            "ui.backends.certificate.fetch",
+            json!({"fingerprint_sha256": FP, "revision": "5f".repeat(32)}),
+        );
+        app.settings.backend.e_host = te("other.example");
+        certtrust::trust(&mut app, &CERT_HOST);
+        let (kind, args) = certificate_requests(&app).pop().unwrap();
+        assert_eq!(kind, "ui.backends.certificate.trust");
+        assert_eq!(args["url"], "ssl://other.example:50002");
+        deliver(
+            &mut app,
+            "settings.cert_trust",
+            "ui.backends.certificate.trust",
+            json!({"fingerprint_sha256": FP, "trusted": true, "certificate": "/d/certificates/814c.pem"}),
+        );
+        let f = &app.settings.backend;
+        assert!(f.certificate.text.is_empty(), "not the reviewed endpoint");
+        assert!(f.pinned.is_none());
+    }
+
+    /// A confirmed pin belongs to the endpoint it was reviewed for: changing the host, the port or
+    /// the proxy drops it from the form (with the trusted-fingerprint line) before anything is
+    /// tested or saved with it.
+    #[test]
+    fn a_pin_is_dropped_when_the_endpoint_or_proxy_changes() {
+        let edits: [fn(&mut BackendForm); 3] = [
+            |f| f.e_host = te("other.example"),
+            |f| f.e_port = te("50003"),
+            |f| {
+                f.use_proxy = true;
+                f.proxy_host = te("127.0.0.1");
+                f.proxy_port = te("9050");
+            },
+        ];
+        for (i, edit) in edits.iter().enumerate() {
+            let mut app = emzy();
+            fail_test(&mut app, UNTRUSTED);
+            certtrust::open_candidate(&mut app, &CERT_HOST, "emzy", None);
+            trusted(&mut app);
+            certtrust::close(&mut app, &CERT_HOST);
+            assert!(app.settings.backend.pinned.is_some());
+            app.settings.backend.source = "custom";
+            edit(&mut app.settings.backend);
+            // The press itself drops it, even before a frame ran the fixup.
+            let before = app.sent.len();
+            test_connection(&mut app);
+            let f = &app.settings.backend;
+            assert!(f.pinned.is_none(), "edit {i}");
+            assert!(f.certificate.text.is_empty(), "edit {i}");
+            assert!(cert_row(&app, &derive(&app)).pinned.is_none(), "edit {i}");
+            let tests: Vec<&(String, Value)> = app.sent[before..]
+                .iter()
+                .filter(|(k, _)| k.ends_with(".test"))
+                .collect();
+            assert!(
+                tests
+                    .iter()
+                    .all(|(_, args)| args.get("certificate").is_none()),
+                "edit {i}: {tests:?}"
+            );
+        }
+        // The frame fixup drops it too, and an unchanged form keeps it.
+        let mut app = emzy();
+        fail_test(&mut app, UNTRUSTED);
+        certtrust::open_candidate(&mut app, &CERT_HOST, "emzy", None);
+        trusted(&mut app);
+        assert!(!fixup(&mut app));
+        assert!(app.settings.backend.pinned.is_some());
+        app.settings.backend.e_port = te("50003");
+        assert!(fixup(&mut app));
+        assert!(app.settings.backend.pinned.is_none());
+        assert!(app.settings.backend.certificate.text.is_empty());
+    }
+
+    /// With the proxy switched on but its port (or host) blank, nothing connects: Test, Save and
+    /// the certificate check are blocked, with a reason, instead of going direct.
+    #[test]
+    fn an_incomplete_proxy_blocks_every_connection() {
+        let mut app = emzy();
+        fail_test(&mut app, UNTRUSTED);
+        let f = &mut app.settings.backend;
+        f.use_proxy = true;
+        f.proxy_host = te("127.0.0.1");
+        f.proxy_port = te("");
+        let d = derive(&app);
+        assert!(d.proxy_incomplete);
+        assert!(!can_add(&app, &d));
+        assert_eq!(candidate(&app, &d), None, "no Fetch or Trust");
+        assert!(!cert_row(&app, &d).candidate, "no Check certificate");
+        let before = app.sent.len();
+        test_connection(&mut app);
+        save(&mut app);
+        assert_eq!(app.sent.len(), before, "nothing was sent");
+        assert!(!app.settings.backend.saving);
+        // A dialog opened before the port was cleared cannot fetch either.
+        app.settings.backend.proxy_port = te("9050");
+        certtrust::open_candidate(&mut app, &CERT_HOST, "emzy", None);
+        app.settings.backend.proxy_port = te("");
+        certtrust::fetch(&mut app, &CERT_HOST);
+        assert_eq!(app.sent.len(), before);
+        assert_eq!(app.settings.backend.cert.phase, certtrust::Phase::Error);
+        for l in [crate::i18n::Lang::En, crate::i18n::Lang::De] {
+            crate::i18n::set_lang(l);
+            let key = "settings:backendModal.proxyIncomplete";
+            assert_ne!(t(key), key);
+        }
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+    }
+
+    /// A Trust answer that arrives after the form was discarded (or the book switched) reaches
+    /// nobody: no pin in a form, no re-test from a hidden page.
+    #[test]
+    fn a_late_trust_answer_after_the_form_closed_reaches_nobody() {
+        for reset in [false, true] {
+            let mut app = emzy();
+            fail_test(&mut app, UNTRUSTED);
+            certtrust::open_candidate(&mut app, &CERT_HOST, "emzy", None);
+            certtrust::fetch(&mut app, &CERT_HOST);
+            deliver(
+                &mut app,
+                "settings.cert_fetch",
+                "ui.backends.certificate.fetch",
+                json!({"fingerprint_sha256": FP, "revision": "5f".repeat(32)}),
+            );
+            certtrust::trust(&mut app, &CERT_HOST);
+            let id = hold(
+                &mut app,
+                "ui.backends.certificate.trust",
+                "settings.cert_trust",
+            );
+            if reset {
+                app.reset_book_state();
+            } else {
+                // Another Settings section from the native menu, the form discarded.
+                crate::settings::subpage::close_page(&mut app);
+            }
+            assert!(app.settings.backend.cert.ticket.is_none(), "reset {reset}");
+            let before = app.sent.len();
+            crate::app::tests::answer(
+                &mut app,
+                &id,
+                "ui.backends.certificate.trust",
+                json!({"fingerprint_sha256": FP, "trusted": true, "certificate": "/d/certificates/814c.pem"}),
+            );
+            app.pump();
+            let f = &app.settings.backend;
+            assert!(
+                f.pinned.is_none() && f.certificate.text.is_empty(),
+                "reset {reset}"
+            );
+            assert!(
+                !app.sent[before..]
+                    .iter()
+                    .any(|(k, _)| k.starts_with("ui.backends.") && k.ends_with(".test")),
+                "reset {reset}: no re-test"
+            );
+        }
+    }
+
+    /// An expired certificate is named, and trust is not offered: it would not help.
+    #[test]
+    fn an_expired_certificate_is_named_and_not_offered_for_trust() {
+        let mut app = emzy();
+        fail_test(&mut app, EXPIRED);
+        let row = cert_row(&app, &derive(&app));
+        assert!(row.expired);
+        assert!(!row.candidate);
+        assert_eq!(row.failure, None);
+    }
+
+    /// Only a TLS form with verification on is a candidate: plaintext, the blanket trust switch,
+    /// and an edited (saved) backend are not.
+    #[test]
+    fn only_new_tls_forms_with_verification_are_candidates() {
+        let mut app = emzy();
+        app.settings.backend.trust_ssl = true;
+        assert_eq!(candidate(&app, &derive(&app)), None);
+        app.settings.backend.trust_ssl = false;
+        app.settings.backend.source = "custom";
+        app.settings.backend.e_host = te("node.local");
+        app.settings.backend.e_ssl = false;
+        assert_eq!(candidate(&app, &derive(&app)), None);
+        app.settings.backend.e_ssl = true;
+        app.settings.backend.use_proxy = true;
+        app.settings.backend.proxy_host = te("127.0.0.1");
+        app.settings.backend.proxy_port = te("9050");
+        assert_eq!(
+            candidate(&app, &derive(&app)).and_then(|c| c.proxy),
+            Some("127.0.0.1:9050".into())
+        );
+
+        let mut app = crate::app::tests::quiet_app();
+        let b = crate::settings::model::Backend {
+            id: "home".into(),
+            name: "Home".into(),
+            url: "ssl://node.local:50002".into(),
+            kind: Some("electrum".into()),
+            ..Default::default()
+        };
+        open_edit(&mut app, &b);
+        assert_eq!(candidate(&app, &derive(&app)), None);
+        // A saved backend's dialog never sends a candidate.
+        certtrust::open(&mut app, &CERT_HOST, "home", "Home", None);
+        certtrust::fetch(&mut app, &CERT_HOST);
+        let (_, args) = certificate_requests(&app).pop().unwrap();
+        assert_eq!(args, json!({"name": "home"}));
     }
 }
 

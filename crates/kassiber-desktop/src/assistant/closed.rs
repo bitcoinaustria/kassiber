@@ -11,7 +11,8 @@ use crate::app::App;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::ui::ic;
+use crate::ui::button::{self, Size, Variant};
+use crate::ui::{Cut, ic, oneline};
 
 /// `enabled`: everywhere the panel can be but the full assistant page (the assistant itself).
 fn enabled(app: &App) -> bool {
@@ -98,26 +99,25 @@ fn notice(app: &App, tk: &Tk) -> El {
                         .color(amber_strong(tk)),
                 )
                 .child(
-                    text(summary)
+                    oneline::revealed(summary, Cut::End)
                         .font(tk.txs(400.0))
-                        .color(tk.muted_fg)
-                        .truncate()
-                        .min_w(0.0),
+                        .color(tk.muted_fg),
                 ),
         )
         .child(
-            text(review.clone())
-                .key("asst-approval-notice-review")
-                .font(tk.txs(500.0))
-                .color(tk.fg)
-                .radius(tk.r(0.125))
-                .role("button")
-                .label(review)
-                .focusable(true)
-                .on_press(|s: &mut App| {
-                    super::open_panel(s);
-                    super::set_front(s, super::Front::Assistant);
-                }),
+            button::button(
+                tk,
+                "asst-approval-notice-review",
+                Variant::Link,
+                Size::Xs,
+                None,
+                &review,
+                true,
+            )
+            .on_press(|s: &mut App| {
+                super::open_panel(s);
+                super::set_front(s, super::Front::Assistant);
+            }),
         )
 }
 
@@ -130,25 +130,18 @@ fn bar(app: &App, cx: &mut rune::Cx<App>, tk: &Tk, mode: &'static str, layer: &m
         _ => row().w_full().justify_end().child(r),
     };
     let inner = if mode == "launcher" {
-        let launcher = row()
-            .key("asst-bar-launcher")
-            .gap(tk.r(0.5))
-            .center_y()
-            .radius(999.0)
-            .px(tk.r(0.625))
-            .py(tk.r(0.375))
-            .hover(tk.muted)
-            .role("button")
-            .label(t("assistant:panel.open"))
-            .focusable(true)
-            .on_press(open_focused)
-            .child(ic(&I::SPARKLES, tk.r(0.875), tk.primary).a11y_hidden())
-            .child(
-                text(t("assistant:panel.launcher"))
-                    .font(tk.txs(500.0))
-                    .color(tk.muted_fg),
-            )
-            .child(crate::txdetail::widgets::kbd(tk, &shortcut).a11y_hidden());
+        let launcher = button::button(
+            tk,
+            "asst-bar-launcher",
+            Variant::Ghost,
+            Size::Xs,
+            Some(&I::SPARKLES),
+            &t("assistant:panel.launcher"),
+            true,
+        )
+        .label(t("assistant:panel.open"))
+        .on_press(open_focused)
+        .child(crate::txdetail::widgets::kbd(tk, &shortcut).a11y_hidden());
         place(
             row()
                 .gap(tk.r(0.25))
@@ -174,15 +167,9 @@ fn bar(app: &App, cx: &mut rune::Cx<App>, tk: &Tk, mode: &'static str, layer: &m
             },
             layer,
         );
-        let mut column = col().grow(1.0).min_w(0.0).on_hover_change(
+        let column = col().grow(1.0).min_w(0.0).on_hover_change(
             |s: &mut App, inside: bool, _tx: &mut Tx| s.assistant.bar_hover = inside,
         );
-        // A question sent from the dock shares the same context as the panel's: show the tray
-        // (and its remove buttons) whenever it shares more than the page, so nothing is shared
-        // that the user cannot see before Send.
-        if bar_shares_more_than_the_page(app) {
-            column = column.child(composer::context_tray(app, tk, false).mb(tk.r(0.375)));
-        }
         r = r.child(column.child(comp));
         place(r)
     };
@@ -196,14 +183,6 @@ fn bar(app: &App, cx: &mut rune::Cx<App>, tk: &Tk, mode: &'static str, layer: &m
         .role("region")
         .label(t("assistant:dock.label"))
         .child(inner)
-}
-
-/// Whether the next question shares an item or a chart selection, not only the page.
-fn bar_shares_more_than_the_page(app: &App) -> bool {
-    super::tray::build(app)
-        .chips
-        .iter()
-        .any(|c| c.part != super::tray::Part::Page)
 }
 
 /// The "N messages" / "Working" button that opens the conversation (only with messages).
@@ -226,22 +205,28 @@ fn conversation_button(app: &App, tk: &Tk, shortcut: &str) -> Option<El> {
     } else {
         tc("assistant:page.messageCount", a.messages.len(), &[])
     };
+    // A ghost `Xs` button built on the shared surface: its lead is a glyph or, while an answer
+    // streams, the working dot, which the shared button's icon slot cannot hold.
+    let h = tk.r(1.75);
     Some(
-        row()
-            .key("asst-bar-conversation")
-            .gap(tk.r(0.375))
-            .center_y()
-            .radius(999.0)
-            .px(tk.r(0.625))
-            .py(tk.r(0.375))
-            .hover(tk.muted)
-            .role("button")
-            .label(label.clone())
-            .help(format!("{label} ({shortcut})"))
-            .focusable(true)
-            .on_press(open_focused)
-            .child(lead)
-            .child(text(words).font(tk.txs(500.0)).color(tk.muted_fg)),
+        button::sized_surface(
+            tk,
+            row()
+                .key("asst-bar-conversation")
+                .h(h)
+                .px(tk.r(0.5))
+                .gap(tk.r(0.25))
+                .center_y(),
+            Variant::Ghost,
+            h,
+        )
+        .role("button")
+        .label(label.clone())
+        .help(format!("{label} ({shortcut})"))
+        .focusable(true)
+        .on_press(open_focused)
+        .child(lead)
+        .child(text(words).font(tk.txs(500.0)).color(tk.fg)),
     )
 }
 
@@ -319,7 +304,8 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
             .any(|seg| seg.starts_with("asst-approval-"));
         let menu = app.assistant.menu.is_some()
             || app.assistant.picker.open.is_some()
-            || app.assistant.thread.consent_menu.is_some();
+            || app.assistant.thread.consent_menu.is_some()
+            || app.assistant.thread.visual_menu.is_some();
         if !typing && !other_row && !menu {
             tx.focus(format!("asst-approval-{id}"), true);
         }
@@ -339,15 +325,18 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 mod dock_tray_tests {
     use super::*;
 
-    /// The dock's composer shows the tray as soon as the next question shares more than the page.
+    /// The folded dock shows context cards as soon as the next question shares more than the page.
     #[test]
     fn the_dock_shows_the_tray_when_it_shares_an_item() {
         let mut app = crate::app::tests::quiet_app();
         app.route = crate::app::Route("/reports".into());
-        assert!(!bar_shares_more_than_the_page(&app));
+        let shows = |app: &crate::app::App| {
+            !composer::context_cards(app, &app.tk(), "panel", true).is_empty()
+        };
+        assert!(!shows(&app));
         let book = ("w".to_owned(), "p".to_owned());
         app.assistant.focus =
             super::super::transaction_focus("tx-1", Some("2025-03-05"), false, book);
-        assert!(bar_shares_more_than_the_page(&app));
+        assert!(shows(&app));
     }
 }

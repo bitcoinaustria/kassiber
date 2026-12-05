@@ -27,7 +27,8 @@ pub(super) fn parse(mut rows: Vec<csv::Row>) -> Result<Vec<csv::Row>, AppError> 
         .filter_map(|r| record(r).transpose())
         .collect()
 }
-fn date(value: Option<String>) -> Result<Option<String>, AppError> {
+/// The row's UTC time; `day_only` says whether the export gave no clock.
+fn date(value: Option<String>, day_only: &mut bool) -> Result<Option<String>, AppError> {
     let Some(value) = value
         .map(|v| kassiber_pytext::strip(&v).to_owned())
         .filter(|v| !v.is_empty())
@@ -37,6 +38,8 @@ fn date(value: Option<String>) -> Result<Option<String>, AppError> {
     let (day, clock) = value.split_once(' ').unwrap_or((&value, ""));
     let bits = day.split('.').collect::<Vec<_>>();
     let clock = kassiber_pytext::strip(clock);
+    // A date without a clock books at midnight UTC, known only to the day.
+    let no_clock = clock.is_empty();
     let clock = if clock.is_empty() { "00:00:00" } else { clock };
     let time = clock.split(':').collect::<Vec<_>>();
     if bits.len() != 3 || time.len() != 3 {
@@ -97,7 +100,13 @@ fn date(value: Option<String>) -> Result<Option<String>, AppError> {
         "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
         values[0], values[1], values[2], values[3], values[4], values[5]
     );
-    Ok(Some(crate::time::timestamp(&iso).unwrap_or(value)))
+    match crate::time::timestamp(&iso) {
+        Ok(timestamp) => {
+            *day_only = no_clock;
+            Ok(Some(timestamp))
+        }
+        Err(_) => Ok(Some(value)),
+    }
 }
 fn kind(tag: &str, direction: &str) -> String {
     let tag = kassiber_pytext::lower(kassiber_pytext::strip(tag));
@@ -215,10 +224,16 @@ fn record(row: csv::Row) -> Result<Option<csv::Row>, AppError> {
         .flatten()
         .collect::<Vec<_>>()
         .join(" - ");
-    Ok(Some(csv::Row {
+    let mut day_only = false;
+    let occurred = date(c.get(&["transaction_date"]), &mut day_only)?;
+    let mut row = csv::Row {
         headers: vec![],
         rest: None,
         original: None,
-        data: json!({"txid":format!("21bitcoin:{id}"),"occurred_at":date(c.get(&["transaction_date"]))?,"direction":direction,"asset":asset,"amount":repr(&amount),"fee":repr(&btc_fee),"fiat_rate":rate.as_ref().map(repr),"fiat_value":value.as_ref().map(repr),"fiat_currency":fiat,"pricing_source_kind":source,"pricing_provider":"21bitcoin","pricing_pair":fiat.as_ref().map(|f|format!("{asset}-{f}")),"pricing_method":source.map(|_|"21bitcoin_csv"),"pricing_external_ref":id,"pricing_quality":source.map(|_|"exact"),"kind":kind,"description":description,"counterparty":c.opt(&["exchange_name"]).unwrap_or_else(||"21bitcoin".into()),"raw_json":config::stored_json(&c.json())}),
-    }))
+        data: json!({"txid":format!("21bitcoin:{id}"),"occurred_at":occurred,"direction":direction,"asset":asset,"amount":repr(&amount),"fee":repr(&btc_fee),"fiat_rate":rate.as_ref().map(repr),"fiat_value":value.as_ref().map(repr),"fiat_currency":fiat,"pricing_source_kind":source,"pricing_provider":"21bitcoin","pricing_pair":fiat.as_ref().map(|f|format!("{asset}-{f}")),"pricing_method":source.map(|_|"21bitcoin_csv"),"pricing_external_ref":id,"pricing_quality":source.map(|_|"exact"),"kind":kind,"description":description,"counterparty":c.opt(&["exchange_name"]).unwrap_or_else(||"21bitcoin".into()),"raw_json":config::stored_json(&c.json())}),
+    };
+    if day_only {
+        markers::hand(&mut row.data, TIME_PRECISION, "day");
+    }
+    Ok(Some(row))
 }

@@ -134,6 +134,14 @@ fn context() -> Result<Context, AppError> {
     Context::from_env().map_err(error)
 }
 
+fn live_offline_state() -> kassiber_net::Offline {
+    match kassiber_setup::offline::state_from_env() {
+        Some(true) => kassiber_net::Offline::Offline,
+        Some(false) => kassiber_net::Offline::Online,
+        None => kassiber_net::Offline::Unavailable,
+    }
+}
+
 /// Whether offline mode (failing closed on an unreadable preference) or
 /// `KASSIBER_NO_EGRESS` refuses the graph's automatic wallet-backend lookup.
 fn wallet_backend_offline(context: &Context) -> bool {
@@ -1136,25 +1144,12 @@ impl kassiber_wallets::analysis_ops::Runtime for AnalysisRuntime {
         kassiber_wallets::analysis_ops::SystemRuntime { offline: true }.epoch()
     }
     fn offline(&self) -> bool {
-        Context::from_env()
-            .ok()
-            .and_then(|ctx| kassiber_setup::offline::preference_path(&ctx).ok())
-            .is_none_or(|path| kassiber_setup::offline::enabled(&path))
+        kassiber_setup::offline::state_from_env().unwrap_or(true)
     }
     /// Re-reads the preference on every route check, failing closed.
     fn gate(&self) -> kassiber_net::Gate {
-        use kassiber_net::{Gate, Ledger, Offline};
-        Gate::new(
-            || match Context::from_env()
-                .ok()
-                .and_then(|ctx| kassiber_setup::offline::preference_path(&ctx).ok())
-            {
-                Some(path) if kassiber_setup::offline::enabled(&path) => Offline::Offline,
-                Some(_) => Offline::Online,
-                None => Offline::Unavailable,
-            },
-            Ledger::default(),
-        )
+        use kassiber_net::{Gate, Ledger};
+        Gate::new(live_offline_state, Ledger::default())
     }
 }
 impl kassiber_setup::Sources for ReportSources {
@@ -1564,6 +1559,37 @@ impl Book for RealBook {
         if let Some(result) = self.workspace_read(operation, args) {
             return result;
         }
+        // Balance checkpoints (docs/reference/balance-checkpoints.md): the
+        // CLI names its scope, the daemon uses the active book. Local only.
+        if let Some((leaf, cli)) = operation
+            .strip_prefix("wallets.checkpoints.")
+            .map(|leaf| (leaf, true))
+            .or_else(|| {
+                operation
+                    .strip_prefix("ui.wallets.checkpoints.")
+                    .map(|leaf| (leaf, false))
+            })
+            .filter(|(leaf, _)| kassiber_workspace::balance_checks::OPERATIONS.contains(leaf))
+        {
+            let conn = self.conn()?;
+            let scope = if cli {
+                dict(["workspace", "profile"].map(|key| {
+                    (
+                        key,
+                        kassiber_envelope::get(args, key)
+                            .cloned()
+                            .unwrap_or(Value::Null),
+                    )
+                }))
+            } else {
+                dict::<&str>([])
+            };
+            let (_, profile) = kassiber_setup::references::scope(conn, &scope)?;
+            let profile = kassiber_envelope::py_str(
+                kassiber_envelope::get(&profile, "id").unwrap_or(&Value::Null),
+            );
+            return kassiber_workspace::balance_checks::execute(conn, &profile, leaf, args, cli);
+        }
         if operation == "ui.secrets.migrate_credentials" {
             // `migrate_dotenv_credentials(conn, env_file)`, then reload and
             // merge the rewritten runtime configuration.
@@ -1604,7 +1630,7 @@ impl Book for RealBook {
             return self.identify_wallets(args);
         }
         if kassiber_chain::probes::KINDS.contains(&operation) {
-            use kassiber_net::{Gate, Ledger, Offline};
+            use kassiber_net::{Gate, Ledger};
             let args = serde_json::from_str::<serde_json::Value>(
                 &kassiber_pyjson::dumps(args, &Default::default())
                     .map_err(|_| AppError::new("validation", "Invalid probe arguments"))?,
@@ -1618,17 +1644,7 @@ impl Book for RealBook {
                 .filter(|s| !s.trim().is_empty())
                 .map(|name| self.backends.resolve(self.conn()?, name))
                 .transpose()?;
-            let gate = Gate::new(
-                || match Context::from_env()
-                    .ok()
-                    .and_then(|ctx| kassiber_setup::offline::preference_path(&ctx).ok())
-                {
-                    Some(path) if kassiber_setup::offline::enabled(&path) => Offline::Offline,
-                    Some(_) => Offline::Online,
-                    None => Offline::Unavailable,
-                },
-                Ledger::process(),
-            );
+            let gate = Gate::new(live_offline_state, Ledger::process());
             // This branch is reached only for one explicit registered daemon
             // request, after expected_scope and database unlock checks.
             let consent =
@@ -2060,19 +2076,7 @@ impl Book for RealBook {
             } else {
                 kassiber_wallets::freshness::native::Consent::report_read(&plan)
             };
-            let gate = kassiber_net::Gate::new(
-                || match Context::from_env()
-                    .ok()
-                    .and_then(|ctx| kassiber_setup::offline::preference_path(&ctx).ok())
-                {
-                    Some(path) if kassiber_setup::offline::enabled(&path) => {
-                        kassiber_net::Offline::Offline
-                    }
-                    Some(_) => kassiber_net::Offline::Online,
-                    None => kassiber_net::Offline::Unavailable,
-                },
-                kassiber_net::Ledger::default(),
-            );
+            let gate = kassiber_net::Gate::new(live_offline_state, kassiber_net::Ledger::default());
             let backends = &self.backends;
             let conn = self
                 .book
@@ -3176,18 +3180,8 @@ impl Book for RealBook {
         grant: kassiber_wallets::freshness::graph::Grant,
         stop: &kassiber_wallets::scan::Cancellation,
     ) -> Result<Option<Value>, AppError> {
-        use kassiber_net::{Gate, Ledger, Offline};
-        let gate = Gate::new(
-            || match Context::from_env()
-                .ok()
-                .and_then(|ctx| kassiber_setup::offline::preference_path(&ctx).ok())
-            {
-                Some(path) if kassiber_setup::offline::enabled(&path) => Offline::Offline,
-                Some(_) => Offline::Online,
-                None => Offline::Unavailable,
-            },
-            Ledger::process(),
-        );
+        use kassiber_net::{Gate, Ledger};
+        let gate = Gate::new(live_offline_state, Ledger::process());
         let backends = &self.backends;
         let conn = self
             .book
@@ -3603,8 +3597,16 @@ impl RealBook {
             preview_token,
             &mut resolved,
         );
-        // A run that failed before it had a wallet has nothing to record.
+        // A run that failed before it had a wallet has nothing to record, nor
+        // has one refused for the wallet's kind: that wallet belongs to
+        // another provider and keeps its own last sync result.
         let conn = self.conn()?;
+        if result
+            .as_ref()
+            .is_err_and(|e| e.code == kassiber_wallets::file_import::WALLET_KIND_MISMATCH)
+        {
+            return result;
+        }
         let target = match resolved {
             Some(id) => Some(id),
             None if !wallet.trim().is_empty() => kassiber_wallets::resolve(conn, profile, wallet)
@@ -3652,23 +3654,13 @@ impl RealBook {
         preview_token: Option<&str>,
         resolved: &mut Option<String>,
     ) -> Result<Value, AppError> {
-        use kassiber_net::{Consent, Gate, Ledger, Offline};
+        use kassiber_net::{Consent, Gate, Ledger};
         use kassiber_wallets::file_import::{exchange_api, Identity};
         // backends.resolve_backend(runtime_config, name) over the merged view.
         let mut backends = self.backends.clone();
         backends.merge(self.conn()?)?;
         let config = backends.resolve_configured(self.conn()?, Some(backend))?;
-        let gate = Gate::new(
-            || match Context::from_env()
-                .ok()
-                .and_then(|ctx| kassiber_setup::offline::preference_path(&ctx).ok())
-            {
-                Some(path) if kassiber_setup::offline::enabled(&path) => Offline::Offline,
-                Some(_) => Offline::Online,
-                None => Offline::Unavailable,
-            },
-            Ledger::process(),
-        );
+        let gate = Gate::new(live_offline_state, Ledger::process());
         #[cfg(feature = "test-harness")]
         let identity = std::env::var("KASSIBER_RUST_TEST_IMPORT_IDS")
             .ok()

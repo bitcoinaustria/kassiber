@@ -131,6 +131,7 @@ pub(super) fn network(c: &PyStr, value: &Value) -> Option<PyStr> {
             match value.as_str()? {
                 "" | "main" | "mainnet" | "bitcoin" => "main",
                 "test" | "testnet" => "test",
+                "testnet4" => "testnet4",
                 "regtest" => "regtest",
                 "signet" => "signet",
                 _ => return None,

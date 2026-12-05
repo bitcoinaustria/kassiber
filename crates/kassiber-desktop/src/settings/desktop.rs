@@ -9,13 +9,12 @@
 
 use rune::{El, col, text};
 
-use super::controls::{
-    Btn, PressIf, amber, btn, copy_row, desc, emerald, group, para, srow_a, switch,
-};
+use super::controls::{PressIf, amber, copy_row, desc, emerald, group, para, srow_a, switch};
 use super::model::format_bytes;
 use crate::app::{App, ToastTone};
 use crate::i18n::{t, tr};
 use crate::theme::Tk;
+use crate::ui::button::{Size, Variant, button};
 
 const VERIFY_COMMAND: &str = "kassiber status";
 
@@ -103,7 +102,7 @@ fn install(app: &mut App) {
                     "settings:terminal.installedTitle"
                 }),
                 Some(body),
-                None,
+                Some("terminal-command"),
             );
             app.settings.terminal.status = Some(s);
             app.settings.terminal.error = None;
@@ -131,7 +130,7 @@ fn remove(app: &mut App) {
                 ToastTone::Success,
                 &t("settings:terminal.removedTitle"),
                 Some(tr("settings:terminal.removedBody", &[("command", &cmd)])),
-                None,
+                Some("terminal-command"),
             );
         }
         Err(_) => app.settings.terminal.error = Some(t("settings:terminal.removeError")),
@@ -158,24 +157,39 @@ pub fn terminal_view(app: &App, tk: &Tk) -> El {
     }
     let can_install = !term.pending && !s.is_some_and(|s| s.conflict || !s.available);
     let mut controls = vec![
-        btn(tk, "set-term-install", &action, Btn::Outline, can_install)
-            .press_if(can_install, install),
-        btn(
+        button(
             tk,
-            "set-term-refresh",
-            &t("common:actions.refresh"),
-            Btn::Outline,
-            !term.pending,
+            "set-term-install",
+            Variant::Outline,
+            Size::Sm,
+            None,
+            &action,
+            can_install,
         )
-        .press_if(!term.pending, load_terminal),
+        .press_if(can_install, install),
+        {
+            let refresh = crate::ui::icon_button(
+                tk,
+                "set-term-refresh",
+                &crate::icons::REFRESH_CW,
+                &t("common:actions.refresh"),
+            );
+            if term.pending {
+                refresh.disabled(true).focusable(false).opacity(0.5)
+            } else {
+                refresh.on_press(load_terminal)
+            }
+        },
     ];
     if s.is_some_and(|s| s.managed) {
         controls.push(
-            btn(
+            button(
                 tk,
                 "set-term-remove",
+                Variant::Outline,
+                Size::Sm,
+                None,
                 &t("common:actions.remove"),
-                Btn::Outline,
                 !term.pending,
             )
             .press_if(!term.pending, remove),
@@ -190,7 +204,7 @@ pub fn terminal_view(app: &App, tk: &Tk) -> El {
                 } else {
                     amber(tk)
                 })
-                .wrap(),
+                .wrap_anywhere(),
         ),
         None => desc(tk, t("settings:terminal.inspecting")),
     };
@@ -263,11 +277,13 @@ pub fn developer_view(app: &App, tk: &Tk) -> El {
     let mut logs_controls = vec![];
     if on {
         logs_controls.push(
-            btn(
+            button(
                 tk,
                 "set-open-logs",
+                Variant::Outline,
+                Size::Sm,
+                None,
                 &t("settings:developer.openLogs"),
-                Btn::Outline,
                 true,
             )
             .on_press(|a: &mut App| {
@@ -278,7 +294,6 @@ pub fn developer_view(app: &App, tk: &Tk) -> El {
     }
     let records = crate::format::count(10_000);
     group()
-        .footer(t("settings:developer.intro"))
         .row(srow_a(
             app,
             tk,

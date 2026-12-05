@@ -12,8 +12,9 @@ use crate::app::App;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::button::{Size, Variant, button};
 use crate::ui::ic;
-use crate::wallets::add::btcpay::form::{Variant, button, xs};
+use crate::wallets::add::btcpay::form::xs;
 
 /// An import's or sync's counts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -198,15 +199,12 @@ pub fn refusal_view(
         tk.muted_fg,
     ));
     let mut buttons = row().w_full().gap(tk.r(0.5)).wrap();
-    for (answer_key, which, variant) in [
-        ("skip", Answer::Skip, Variant::Secondary),
-        ("import", Answer::Import, Variant::Outline),
-    ] {
+    for (answer_key, which) in [("skip", Answer::Skip), ("import", Answer::Import)] {
         let mut b = button(
             tk,
-            &format!("{key}-{answer_key}"),
-            variant,
-            true,
+            format!("{key}-{answer_key}"),
+            Variant::Outline,
+            Size::Sm,
             None,
             &t(&format!("connections:reimport.refusal.{answer_key}")),
             !pending,

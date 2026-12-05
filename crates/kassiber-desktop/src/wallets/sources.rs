@@ -391,10 +391,11 @@ fn submit_clear(a: &mut App) {
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     match tag {
         "wallets.sources.read" => {
+            let shown = coverage::report_shown(app, &r.data);
             let st = &mut app.wallets.sources;
             st.read = match &r.error {
                 Some(e) => Read::Failed(e.clone()),
-                None => Read::Ready(r.data.clone()),
+                None => Read::Ready(shown),
             };
             // The first read after a successful import judges it against the press.
             let imports = app.wallets.imports_done;
@@ -648,7 +649,9 @@ pub fn card(app: &App, tk: &Tk, c: &Conn) -> Option<El> {
         actions = actions.child(b);
     }
     if file {
-        let primary = action == "import_newer_file" || cov["file"]["source_file_changed"] == true;
+        // At most one primary: Sync now keeps it when the card asks for a sync.
+        let primary = (action == "import_newer_file" || cov["file"]["source_file_changed"] == true)
+            && !(live && action == "sync");
         let conn = c.clone();
         actions = actions.child(
             button(
@@ -723,15 +726,19 @@ pub fn card(app: &App, tk: &Tk, c: &Conn) -> Option<El> {
                 &[("provider", &title)],
             );
             hint = hint.child(
-                row()
-                    .key("wd-coverage-guide")
-                    .role("link")
-                    .label(label.clone())
-                    .focusable(true)
-                    .on_press_tx(move |_a: &mut App, tx: &mut Tx| {
-                        let _ = tx.open_url(href);
-                    })
-                    .child(text(label).font(tk.t2xs(400.0)).color(tk.fg)),
+                button(
+                    tk,
+                    "wd-coverage-guide",
+                    Variant::Link,
+                    Size::Xs,
+                    Some(&I::EXTERNAL_LINK),
+                    &label,
+                    true,
+                )
+                .role("link")
+                .on_press_tx(move |_a: &mut App, tx: &mut Tx| {
+                    let _ = tx.open_url(href);
+                }),
             );
         }
         body = body.child(hint);
@@ -871,14 +878,14 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             ),
         ];
         if let Some(e) = &f.error {
-            items.push(dui::error_line(tk, e));
+            items.push(crate::ui::error_line(tk, e));
         }
         let ok = !f.pending && !f.date.text.trim().is_empty();
-        let mut confirm = dui::btn(
+        let mut confirm = button(
             tk,
             "wd-attest-confirm",
             Variant::Default,
-            Size::Default,
+            Size::Sm,
             None,
             &t("connections:coverage.attestDialog.confirm"),
             ok,
@@ -889,11 +896,11 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         items.push(dui::dialog_footer(
             tk,
             vec![
-                dui::btn(
+                button(
                     tk,
                     "wd-attest-cancel",
                     Variant::Outline,
-                    Size::Default,
+                    Size::Sm,
                     None,
                     &t("connections:coverage.attestDialog.cancel"),
                     true,
@@ -923,11 +930,14 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             ),
         )];
         if let Some(e) = &f.error {
-            items.push(dui::error_line(tk, e));
+            items.push(crate::ui::error_line(tk, e));
         }
-        let mut confirm = dui::destructive_button(
+        let mut confirm = button(
             tk,
             "wd-attest-clear-confirm",
+            Variant::Destructive,
+            Size::Sm,
+            None,
             &t("connections:coverage.attestDialog.clearConfirm"),
             !f.pending,
         );
@@ -937,11 +947,11 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         items.push(dui::dialog_footer(
             tk,
             vec![
-                dui::btn(
+                button(
                     tk,
                     "wd-attest-clear-cancel",
                     Variant::Outline,
-                    Size::Default,
+                    Size::Sm,
                     None,
                     &t("connections:coverage.attestDialog.cancel"),
                     true,

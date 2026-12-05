@@ -29,6 +29,7 @@ use crate::custody::link_model::LegSide;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::button::{self, Size, Variant};
 use crate::ui::ic;
 
 const PAIR_KINDS: [&str; 9] = [
@@ -574,7 +575,14 @@ pub(super) fn fact(tk: &Tk, label: String, value: El) -> El {
         .w_full()
         .flex_wrap()
         .gap(tk.r(0.75))
-        .child(text(label).font(tk.txs(400.0)).color(tk.muted_fg).grow(1.0))
+        .child(
+            text(label)
+                .font(tk.txs(400.0))
+                .color(tk.muted_fg)
+                .wrap()
+                .grow(1.0)
+                .shrink(),
+        )
         .child(value)
 }
 
@@ -582,7 +590,7 @@ pub(super) fn value_text(tk: &Tk, s: impl Into<String>) -> El {
     text(s.into())
         .font(tk.tsm(500.0).features("'tnum' 1"))
         .color(tk.fg)
-        .wrap()
+        .wrap_anywhere()
 }
 
 /// Whether a resolved row is the other leg than the change uses (`side`).
@@ -910,16 +918,22 @@ pub fn undo_control(app: &App, tk: &Tk, key: &str, msg_id: &str, c: &ToolCall) -
                 .role("status")
                 .label(s.clone())
                 .child(ic(&I::UNDO_2, tk.r(0.75), tk.muted_fg).a11y_hidden())
-                .child(text(s).font(tk.txs(400.0)).color(tk.muted_fg).wrap()),
+                .child(
+                    text(s)
+                        .font(tk.txs(400.0))
+                        .color(tk.muted_fg)
+                        .wrap()
+                        .shrink(),
+                ),
         );
     }
     let running = state == Some(&UndoState::Running);
     let enabled = !running && book_now(app).is_some();
-    let mut b = crate::ui::button::button_busy(
+    let mut b = button::button_busy(
         tk,
         format!("{key}-undo"),
-        crate::txdetail::widgets::Variant::Outline,
-        crate::txdetail::widgets::Size::Sm,
+        Variant::Outline,
+        Size::Xs,
         running,
         Some(&I::UNDO_2),
         &t(if running {
@@ -941,7 +955,8 @@ pub fn undo_control(app: &App, tk: &Tk, key: &str, msg_id: &str, c: &ToolCall) -
                 .font(tk.txs(400.0))
                 .color(tk.destructive)
                 .role("alert")
-                .wrap(),
+                .wrap_anywhere()
+                .shrink(),
         );
     }
     Some(r)

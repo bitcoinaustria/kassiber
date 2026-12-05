@@ -6,9 +6,15 @@ use crate::theme::{Tk, Tone};
 
 pub mod button;
 pub mod date_picker;
+pub mod feedback;
 pub mod kit_menu;
+pub mod oneline;
 pub mod popup;
 pub mod table;
+
+pub use button::{copied, copy_button};
+pub use feedback::{destructive_tint, error_box, error_line, field_error, icon_note, tinted_box};
+pub use oneline::Cut;
 
 /// `.kb-surface`: 0.75 rem radius, 1 px border at 70 %, card fill, soft two-layer shadow.
 pub fn surface(tk: &Tk) -> El {
@@ -95,23 +101,63 @@ pub fn icon_button(tk: &Tk, key: &str, glyph: &'static Icon, label: &str) -> El 
     )
 }
 
-/// A small toggle chip (`px-1.5 py-0.5 rounded-md text-xs`), active = `bg-muted text-foreground`.
+/// A toggle chip: a 1.5 rem pill, the chosen one in the soft button fill with foreground ink,
+/// the others muted text that gets the fill under the pointer.
 pub fn chip(tk: &Tk, key: &str, label: &str, active: bool) -> El {
+    let h = tk.r(1.5);
     row()
         .key(key.to_owned())
-        .px(tk.r(0.375))
-        .py(tk.r(0.125))
-        .radius(tk.r(0.375))
-        .fill(if active { tk.muted } else { Color::TRANSPARENT })
-        .hover(tk.muted.alpha(0.45))
+        .h(h)
+        .px(tk.r(0.625))
+        .center()
+        .radius(h / 2.0)
+        .fill(if active {
+            button::soft_fill(tk)
+        } else {
+            Color::TRANSPARENT
+        })
+        .hover(button::soft_fill(tk))
         .role("button")
         .checked(active)
+        .label(label.to_owned())
         .focusable(true)
         .child(text(label.to_owned()).font(tk.txs(500.0)).color(if active {
             tk.fg
         } else {
             tk.muted_fg
         }))
+}
+
+/// A removable filter chip: a 1.5 rem soft pill with the filter's label and an X. `name` is the
+/// accessible name of the remove action ("Remove filter: Pending"); attach its `on_press`.
+pub fn filter_chip(tk: &Tk, key: impl Into<String>, label: &str, name: String) -> El {
+    let h = tk.r(1.5);
+    row()
+        .key(key.into())
+        .h(h)
+        .pl(tk.r(0.625))
+        .pr(tk.r(0.375))
+        .gap(tk.r(0.25))
+        .center_y()
+        .radius(h / 2.0)
+        .fill(button::soft_fill(tk))
+        .hover(tk.fg.alpha(if tk.dark { 0.06 } else { 0.05 }))
+        .hover_group()
+        .role("button")
+        .label(name.clone())
+        .help(name)
+        .focusable(true)
+        .child(
+            text(label.to_owned())
+                .font(tk.txs(500.0))
+                .color(tk.fg)
+                .single_line(),
+        )
+        .child(
+            ic(&crate::icons::X, tk.r(0.75), tk.muted_fg)
+                .group_color(tk.fg)
+                .a11y_hidden(),
+        )
 }
 
 /// A primary button (`h-8`).
@@ -159,35 +205,44 @@ pub fn tag(tk: &Tk, ink: Color, glyph: Option<&'static Icon>, label: impl Into<S
     )
 }
 
-/// A segmented control: options side by side in one muted track, the chosen one raised.
-/// `items` come from `segment`.
+/// A segmented control: options side by side in one soft pill track, the chosen one raised.
+/// `items` come from `segment`. The track is 1.75 rem tall, the height of an `Xs` button.
 pub fn segmented(tk: &Tk, items: Vec<El>) -> El {
+    let h = tk.r(1.75);
     row()
+        .h(h)
         .padding(2.0)
         .gap(2.0)
         .center_y()
-        .radius(tk.r(0.5))
-        .fill(tk.muted.alpha(0.6))
+        .radius(h / 2.0)
+        .fill(button::soft_fill(tk))
         .role("group")
         .children(items)
 }
 
 /// One option of `segmented` (attach its `on_press`).
 pub fn segment(tk: &Tk, key: &str, label: String, on: bool) -> El {
+    let h = tk.r(1.75) - 4.0;
     let mut r = row()
         .key(key.to_owned())
-        .h(tk.r(1.5))
-        .px(tk.r(0.5))
+        .h(h)
+        .px(tk.r(0.625))
         .center()
-        .radius(tk.r(0.375))
+        .radius(h / 2.0)
         .role("button")
         .checked(on)
         .label(label.clone())
         .focusable(true);
     r = if on {
-        r.fill(tk.background)
+        r.fill(if tk.dark { tk.muted } else { tk.card })
+            .box_shadow(Shadow {
+                y: 1.0,
+                blur: 2.0,
+                color: Color::BLACK.alpha(if tk.dark { 0.3 } else { 0.08 }),
+                ..Shadow::default()
+            })
     } else {
-        r.hover(tk.background.alpha(0.5))
+        r.hover(tk.fg.alpha(0.05))
     };
     r.child(
         text(label)
@@ -275,7 +330,7 @@ pub fn typo_page(tk: &Tk) -> El {
         "Ready for reports",
         "Kassiber v0.22.78",
         "Up to date",
-        "Regtest Spending Wallet",
+        "Spending",
         "BTC price",
     ];
     const SIZES: [f32; 5] = [10.0, 10.8, 12.6, 14.4, 18.0];
@@ -297,48 +352,6 @@ pub fn typo_page(tk: &Tk) -> El {
     }
     let _ = rune::row;
     page
-}
-
-/// `Button variant="outline"` fill/border per theme (ui/button.tsx): `border bg-card shadow-xs`
-/// in light; `border-input bg-input/30` with a 6 % top highlight in dark.
-pub fn outline_surface(tk: &Tk, el: El) -> El {
-    if tk.dark {
-        el.fill(tk.input.alpha(tk.input.a * 0.3))
-            .border(1.0, tk.input)
-            .border_layout()
-            .box_shadow(Shadow {
-                y: 1.0,
-                blur: 0.0,
-                color: Color::WHITE.alpha(0.06),
-                inset: true,
-                ..Shadow::default()
-            })
-            .hover(tk.input.alpha(tk.input.a * 0.5))
-    } else {
-        el.fill(tk.card)
-            .border(1.0, tk.border)
-            .border_layout()
-            .box_shadow(Shadow {
-                y: 1.0,
-                blur: 2.0,
-                color: Color::BLACK.alpha(0.05),
-                ..Shadow::default()
-            })
-            .hover(tk.accent)
-    }
-}
-
-/// An extra-small outline button (`h-7`).
-pub fn button_xs_outline(tk: &Tk, key: &str, label: &str) -> El {
-    button::button(
-        tk,
-        key,
-        button::Variant::Outline,
-        button::Size::Xs,
-        None,
-        label,
-        true,
-    )
 }
 
 /// shadcn `Switch` (ui/switch.tsx): `h-[1.15rem] w-8 rounded-full border border-transparent`,
@@ -386,4 +399,171 @@ pub fn switch(tk: &Tk, key: &str, checked: bool, label: &str) -> El {
         .label(label.to_owned())
         .focusable(true)
         .child(knob)
+}
+
+#[cfg(feature = "tooling")]
+/// Dev page (`/dev/buttons`, scene `buttons`): the shared buttons, icon buttons and selection
+/// controls in the light and the dark theme side by side, so a change to the button system is
+/// reviewed in one picture.
+pub fn button_gallery(app: &crate::app::App) -> El {
+    use crate::icons as I;
+    use button::{Size, Variant};
+    fn line(items: Vec<El>) -> El {
+        row().gap(8.0).center_y().wrap().children(items)
+    }
+    let half = |dark: bool| -> El {
+        let tk = Tk::new(dark, app.prefs.scale);
+        let t = if dark { "d" } else { "l" };
+        let k = |s: &str| format!("gallery-{t}-{s}");
+        let heading = |s: &str| -> El {
+            text(s.to_owned())
+                .font(tk.txs(500.0))
+                .color(tk.muted_fg)
+                .key(k(&format!("h-{s}")))
+        };
+        let (sm, xs) = (tk.r(2.0), tk.r(1.75));
+        let b = |key: &str, v: Variant, size: Size, glyph: Option<&'static Icon>, label: &str| {
+            button::button(&tk, k(key), v, size, glyph, label, true)
+        };
+        let ib = |key: &str, v: Variant, side: f32, glyph: &'static Icon, label: &str| {
+            let g = if side >= sm { tk.r(1.0) } else { tk.r(0.875) };
+            button::icon_button(&tk, k(key), v, side, glyph, g, label.to_owned())
+        };
+        let variants = [
+            (Variant::Default, "Primary"),
+            (Variant::Outline, "Outline"),
+            (Variant::Ghost, "Ghost"),
+            (Variant::Destructive, "Delete"),
+            (Variant::Link, "Link"),
+        ];
+        let mut c = col()
+            .gap(10.0)
+            .padding(20.0)
+            .fill(tk.background)
+            .grow(1.0)
+            .min_w(0.0);
+        for (size, name) in [(Size::Sm, "Sm 2 rem"), (Size::Xs, "Xs 1.75 rem")] {
+            c = c.child(heading(name)).child(line(
+                variants
+                    .iter()
+                    .map(|(v, l)| b(&format!("{name}-{l}"), *v, size, None, l))
+                    .collect(),
+            ));
+        }
+        c.child(heading("Icon, trailing, busy, disabled"))
+            .child(line(vec![
+                b(
+                    "i1",
+                    Variant::Default,
+                    Size::Sm,
+                    Some(&I::PLUS),
+                    "Add wallet",
+                ),
+                b(
+                    "i2",
+                    Variant::Outline,
+                    Size::Sm,
+                    Some(&I::DOWNLOAD),
+                    "Export",
+                ),
+                button::button_busy(
+                    &tk,
+                    k("i3"),
+                    Variant::Outline,
+                    Size::Sm,
+                    true,
+                    Some(&I::REFRESH_CW),
+                    "Refreshing",
+                    true,
+                ),
+                button::button(
+                    &tk,
+                    k("i4"),
+                    Variant::Default,
+                    Size::Sm,
+                    None,
+                    "Disabled",
+                    false,
+                ),
+            ]))
+            .child(heading("Icon buttons"))
+            .child(line(vec![
+                ib("ib1", Variant::Ghost, sm, &I::SETTINGS, "Settings"),
+                ib("ib2", Variant::Ghost, xs, &I::ELLIPSIS, "More"),
+                ib("ib3", Variant::Outline, sm, &I::REFRESH_CW, "Refresh"),
+                ib("ib4", Variant::Outline, xs, &I::X, "Close"),
+                copy_button(
+                    &tk,
+                    k("ib5"),
+                    Variant::Ghost,
+                    xs,
+                    "Copy".into(),
+                    false,
+                    String::new(),
+                    |_, _| {},
+                ),
+                copy_button(
+                    &tk,
+                    k("ib6"),
+                    Variant::Ghost,
+                    xs,
+                    "Copy".into(),
+                    true,
+                    String::new(),
+                    |_, _| {},
+                ),
+            ]))
+            .child(heading("Selection"))
+            .child(line(vec![
+                segmented(
+                    &tk,
+                    vec![
+                        segment(&tk, &k("s1"), "Table".into(), true),
+                        segment(&tk, &k("s2"), "Graph".into(), false),
+                        segment(&tk, &k("s3"), "Flows".into(), false),
+                    ],
+                ),
+                chip(&tk, &k("c1"), "All", true),
+                chip(&tk, &k("c2"), "Incoming", false),
+                chip(&tk, &k("c3"), "Outgoing", false),
+                switch(&tk, &k("sw1"), true, "On"),
+                switch(&tk, &k("sw2"), false, "Off"),
+            ]))
+            .child(heading("Toolbar trigger, filter chips"))
+            .child(line(vec![
+                button::trigger(
+                    &tk,
+                    k("t1"),
+                    Some(&I::CALENDAR_DAYS),
+                    "1 Jul 2025 – 30 Jun 2026",
+                    true,
+                ),
+                button::trigger(&tk, k("t2"), None, "Year", true),
+                filter_chip(&tk, k("f1"), "Pending", "Remove filter: Pending".into()),
+                filter_chip(&tk, k("f2"), "Incoming", "Remove filter: Incoming".into()),
+                b("f3", Variant::Link, Size::Xs, None, "Clear all"),
+            ]))
+            .child(heading("In context"))
+            .child(
+                row()
+                    .gap(8.0)
+                    .center_y()
+                    .child(
+                        text("Wallet export".to_owned())
+                            .font(tk.tsm(500.0))
+                            .color(tk.fg)
+                            .grow(1.0)
+                            .key(k("ctx-label")),
+                    )
+                    .child(b("ctx-1", Variant::Outline, Size::Xs, None, "Setup"))
+                    .child(b(
+                        "ctx-2",
+                        Variant::Default,
+                        Size::Sm,
+                        Some(&I::PLUS),
+                        "Add connection",
+                    )),
+            )
+    };
+    row().w_full().child(half(false)).child(half(true))
 }

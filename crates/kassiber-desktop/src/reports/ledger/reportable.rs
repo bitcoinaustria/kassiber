@@ -13,6 +13,7 @@ use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::{MASK, Tk};
 use crate::txdetail::widgets::{self as w, Variant};
+use crate::ui::oneline::{Cut, revealed_sensitive};
 use crate::ui::{ic, surface};
 
 pub const LIMIT: usize = 500;
@@ -88,12 +89,16 @@ pub fn msat_amount(msat: f64, asset: &str) -> String {
         .to_owned()
 }
 
-fn short_id(v: &str) -> String {
-    if v.chars().count() > 12 {
-        format!("{}...", v.chars().take(10).collect::<String>())
-    } else {
-        v.to_owned()
-    }
+/// The widest an entry's id is drawn, in the id's font: longer ids are cut in the middle.
+const ID_CAP: &str = "0000000000000000";
+
+/// An entry's whole id, cut in the middle: about as wide as the old ten-character prefix, but
+/// both ends stay, so ids sharing a prefix still differ. While cut it shows in full on hover;
+/// while sensitive details are hidden it is blurred and has no hover.
+fn id_el(tk: &Tk, id: &str, mono: rune::TextStyle, hidden: bool) -> El {
+    revealed_sensitive(id, Cut::Middle, mono, tk.muted_fg, hidden)
+        .shrink()
+        .max_w(rune::text::measure(ID_CAP, &[], mono, None).0.ceil())
 }
 
 fn pricing_label(e: &Value) -> String {
@@ -228,7 +233,8 @@ pub fn to_row(e: &Value, summary: &Value, cur: &str) -> Row {
         .unwrap_or("")
         .to_owned();
     Row {
-        id: short_id(id_src),
+        // The whole id: the row cuts it in the middle, and search finds any part of it.
+        id: id_src.to_owned(),
         date: if date_src.is_empty() {
             t("journals:review.unknownDate")
         } else {
@@ -558,37 +564,24 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             );
         if let Some(m) = ms.iter().find(|m| Some(m.3) == ui.metric.as_deref()) {
             let label = m.4.to_owned();
+            let name = tr(
+                "journals:review.filters.clearMetricAria",
+                &[("label", &label)],
+            );
             strip = strip.child(
-                row()
-                    .key("lg-rep-clear-metric")
-                    .h(tk.r(1.75))
-                    .px(tk.r(0.5))
-                    .gap(tk.r(0.375))
-                    .center_y()
-                    .radius(tk.r(0.375))
-                    .border(1.0, tk.border)
-                    .border_layout()
-                    .fill(tk.background)
-                    .hover(tk.muted)
-                    .role("button")
-                    .label(tr(
-                        "journals:review.filters.clearMetricAria",
-                        &[("label", &label)],
-                    ))
-                    .focusable(true)
-                    .on_press(|a: &mut App| {
+                crate::ui::filter_chip(tk, "lg-rep-clear-metric", &label, name).on_press(
+                    |a: &mut App| {
                         a.reports.ledger.journals.table.metric = None;
                         a.reports.ledger.journals.table.page = 0;
-                    })
-                    .child(text(label).font(tk.txs(400.0)).color(tk.fg))
-                    .child(ic(&I::X, tk.r(0.75), tk.fg)),
+                    },
+                ),
             );
         }
         strip = strip.child(
             w::button(
                 tk,
                 "lg-rep-clear",
-                Variant::Ghost,
+                Variant::Link,
                 w::Size::Xs,
                 None,
                 &t("journals:review.filters.clearAll"),
@@ -704,27 +697,23 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                             .min_w(0.0)
                             .gap(tk.r(0.375))
                             .center_y()
-                            .child(
-                                text(r.id.clone())
-                                    .font(mono)
-                                    .color(tk.muted_fg)
-                                    .single_line(),
-                            )
+                            .child(id_el(tk, &r.id, mono, hidden))
                             .child(text("·").font(xs).color(tk.muted_fg))
                             .child(if hidden {
                                 sens(r.account.clone(), xs, tk.muted_fg, true)
                                     .single_line()
-                                    .truncate()
+                                    .truncate_middle()
                                     .min_w(0.0)
                             } else {
-                                tb::cell_text(r.account.clone(), xs, tk.muted_fg)
+                                tb::cell_text(r.account.clone(), xs, tk.muted_fg).truncate_middle()
                             }),
                     ),
             );
         let evidence = col()
             .w_full()
             .min_w(0.0)
-            .child(tb::cell_text(r.source.clone(), tk.tsm(400.0), tk.fg))
+            // "wallet · AT bucket": keep the wallet's distinguishing end and the bucket.
+            .child(tb::cell_text(r.source.clone(), tk.tsm(400.0), tk.fg).truncate_middle())
             .child(tb::cell_text(r.evidence.clone(), xs, tk.muted_fg));
         let amount = col()
             .items_end()
@@ -777,7 +766,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             Variant::Outline,
             tk.r(1.75),
             glyph,
-            tk.r(1.0),
+            tk.r(0.875),
             label,
         )
         .disabled(!enabled)
@@ -901,9 +890,40 @@ mod tests {
         assert_eq!(msat_amount(1_499.0, "BTC"), "1 sats BTC");
     }
 
+    /// Two ids that share their first characters stay apart: the row keeps the whole id, and
+    /// searching for its end finds it.
+    /// A cut id shows in full on hover, but not while sensitive details are hidden.
     #[test]
-    fn short_ids() {
-        assert_eq!(short_id("373b15e0a627488e80c3"), "373b15e0a6...");
-        assert_eq!(short_id("abc"), "abc");
+    fn a_hidden_id_has_no_hover() {
+        use crate::ui::oneline::probe::{elements, hovers};
+        let id = "3f9a1c0b7e2d4a6f8b1c3e5d7f9a0b2c4d6e8f0a1b3c5d7e9f1a2b4c6d8e0f1a";
+        let el = |hidden: bool| {
+            move || {
+                let tk = Tk::new(true, 1.0);
+                super::id_el(&tk, id, tk.txs(400.0).mono(), hidden)
+            }
+        };
+        assert_eq!(hovers(&elements(400.0, el(false))), [id.to_owned()]);
+        assert!(hovers(&elements(400.0, el(true))).is_empty());
+    }
+
+    #[test]
+    fn rows_keep_the_whole_id_and_search_finds_its_end() {
+        let summary = serde_json::json!({"needsJournals": false});
+        let entry = |id: &str| serde_json::json!({"entryType": "sell", "transactionExternalId": id, "asset": "BTC"});
+        let a = to_row(
+            &entry("3f9a1c0b7e2d4a6f8b1c3e5d7f9a0b2c4d6e8f0a1b3c5d7e9f1a2b4c6d8e0f1a"),
+            &summary,
+            "EUR",
+        );
+        let b = to_row(
+            &entry("3f9a1c0b7e2d4a6f8b1c3e5d7f9a0b2c4d6e8f0a1b3c5d7e9f1a2b4c6d8e0f2b"),
+            &summary,
+            "EUR",
+        );
+        assert_ne!(a.id, b.id);
+        assert!(a.id.ends_with("e0f1a"), "{}", a.id);
+        assert!(matches(&a, None, "6d8e0f1a", ""));
+        assert!(!matches(&b, None, "6d8e0f1a", ""));
     }
 }

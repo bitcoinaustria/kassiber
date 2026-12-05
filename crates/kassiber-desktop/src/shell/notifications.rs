@@ -60,6 +60,8 @@ fn code_cause(code: &str) -> Option<&'static str> {
         // Distinct from a generic TLS failure: the trust flow can resolve these.
         "tls_certificate_untrusted" => "certificate",
         "tls_certificate_changed" => "certificateChanged",
+        // Trust cannot resolve this one: an expired certificate is never accepted.
+        "tls_certificate_expired" => "certificate",
         "backend_not_configured" => "noBackend",
         "cancelled" => "cancelled",
         _ => return None,
@@ -551,14 +553,14 @@ fn card_with(
         text(title.to_owned())
             .font(tk.tsm(500.0))
             .color(tk.fg)
-            .wrap(),
+            .wrap_anywhere(),
     );
     if let Some(b) = body {
         texts = texts.child(
             text(b.to_owned())
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg)
-                .wrap(),
+                .wrap_anywhere(),
         );
     }
     if !details.is_empty() {
@@ -621,20 +623,11 @@ pub fn button(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     } else {
         tc("chrome:notifications.labelActive", conds.len(), &[])
     };
-    let mut b = bar_button(tk, "sh-bell", &I::BELL, &label, false)
+    let mut b = bar_button(tk, "sh-bell", &I::BELL, &label, open)
         .expanded(open)
         .on_press(|s: &mut App| s.shell.toggle(Popup::Notifications));
-    if blocking {
-        b = b
-            .fill(tk.alert.solid.alpha(0.10))
-            .border(1.0, tk.alert.solid.alpha(0.35))
-            .border_layout();
-    } else if !conds.is_empty() {
-        b = b
-            .fill(tk.warn.solid.alpha(0.10))
-            .border(1.0, tk.warn.solid.alpha(0.35))
-            .border_layout();
-    }
+    // The tone sits on the count badge only (red while something blocks, else amber); the
+    // button itself stays a plain ghost icon button.
     if !conds.is_empty() {
         b = b.child(
             row()
@@ -642,7 +635,11 @@ pub fn button(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .size(tk.r(1.0), tk.r(1.0))
                 .center()
                 .radius(tk.r(0.5))
-                .fill(tk.destructive)
+                .fill(if blocking {
+                    tk.alert.solid
+                } else {
+                    tk.warn.solid
+                })
                 .a11y_hidden()
                 .child(
                     text(format!("{}", conds.len()))
@@ -669,34 +666,21 @@ fn panel(app: &App, tk: &Tk, conds: Vec<Condition>) -> El {
     // The glass header (`h2` and a ghost `xs` "Clear recent", disabled while there's nothing
     // recent), then the list; rows line up with the header's 1 rem inset.
     let can_clear = app.shell.recent_here().next().is_some();
-    let mut clear = row()
-        .key("sh-notes-clear")
-        .h(tk.r(1.75))
-        .px(tk.r(0.5))
-        .center()
-        .radius(tk.r(0.375))
-        .role("button")
-        .label(t("chrome:notifications.clearRecent"))
-        .child(
-            text(t("chrome:notifications.clearRecent"))
-                .font(tk.txs(500.0))
-                .color(tk.fg),
-        );
-    clear = if can_clear {
-        clear
-            .hover(if tk.dark {
-                tk.accent.alpha(0.5)
-            } else {
-                tk.accent
-            })
-            .focusable(true)
-            .on_press(|s: &mut App| {
-                let here = s.shell.book.clone();
-                s.shell.recent.retain(|r| Some(&r.book) != here.as_ref());
-            })
-    } else {
-        clear.opacity(0.5).disabled(true)
-    };
+    let mut clear = crate::ui::button::button(
+        tk,
+        "sh-notes-clear",
+        crate::ui::button::Variant::Ghost,
+        crate::ui::button::Size::Xs,
+        None,
+        &t("chrome:notifications.clearRecent"),
+        can_clear,
+    );
+    if can_clear {
+        clear = clear.on_press(|s: &mut App| {
+            let here = s.shell.book.clone();
+            s.shell.recent.retain(|r| Some(&r.book) != here.as_ref());
+        });
+    }
     let header = super::popover_header(tk, &t("chrome:notifications.label"), None, Some(clear));
     let mut body = col()
         .key("sh-notes-body")
@@ -843,38 +827,29 @@ fn job_row(app: &App, tk: &Tk) -> El {
             }
             _ => Some(p),
         });
-    let indeterminate = maint.is_none_or(|m| m.indeterminate || m.value.is_none());
-    let value = maint.and_then(|m| m.value).unwrap_or(0.0).clamp(0.0, 100.0) as f32;
-    // `h-1.5 rounded-full bg-muted`, the fill `bg-primary` (half width while indeterminate).
-    let track = tk.r(26.0);
-    let fill = if indeterminate {
-        let w = track / 2.0;
-        let mut f = el().w(w).h_full().radius(tk.r(0.1875)).fill(tk.primary);
-        if !app.shell.marks.reduced_motion() {
-            f = f.looping(rune::LoopSpec::slide(0.9, [-w, 0.0], [track, 0.0]));
-        } else {
-            f = f.w_full();
-        }
-        f
-    } else {
-        el().w(track * value / 100.0)
-            .h_full()
-            .radius(tk.r(0.1875))
-            .fill(tk.primary)
-    };
-    let bar = el()
+    // The progress cells, as the route seam and the refresh card draw them, over a faint track.
+    let w = app.shell.progress.note_w;
+    let mut bar = el()
         .key("sh-note-running-bar")
         .w_full()
-        .h(tk.r(0.375))
-        .radius(tk.r(0.1875))
-        .fill(tk.muted)
-        .clip_rounded(tk.r(0.1875))
-        .a11y_hidden()
-        .child(fill);
-    let mut head = row()
-        .gap(tk.r(0.25))
-        .center_y()
-        .child(text(title.clone()).font(tk.tsm(500.0)).color(tk.fg).wrap());
+        .h(super::progress::HEIGHT)
+        .clip_rounded(0.0)
+        .on_layout(|a: &mut App, r: [f32; 4]| a.shell.progress.note_w = r[2])
+        .a11y_hidden();
+    if w > 0.0 {
+        bar = bar.child(super::progress::cells(
+            app,
+            tk,
+            w,
+            super::progress::shown(app),
+        ));
+    }
+    let mut head = row().gap(tk.r(0.25)).center_y().child(
+        text(title.clone())
+            .font(tk.tsm(500.0))
+            .color(tk.fg)
+            .wrap_anywhere(),
+    );
     let mut words = col().grow(1.0).min_w(0.0);
     if refresh {
         head = head.child(ic(&I::CHEVRON_RIGHT, tk.r(0.875), tk.muted_fg));
@@ -900,7 +875,7 @@ fn job_row(app: &App, tk: &Tk) -> El {
             text(p)
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg)
-                .wrap()
+                .wrap_anywhere()
                 .mt(tk.r(0.25)),
         );
     }
@@ -934,6 +909,10 @@ mod tests {
         assert_eq!(
             classify_cause(None, Some("tls_certificate_changed"), None, None),
             Some("certificateChanged")
+        );
+        assert_eq!(
+            classify_cause(None, Some("tls_certificate_expired"), None, None),
+            Some("certificate")
         );
         assert_eq!(
             classify_cause(

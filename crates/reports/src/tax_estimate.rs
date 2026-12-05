@@ -8,15 +8,13 @@ const GAINS: [i64; 2] = [172, 174];
 const LOSSES: [i64; 1] = [176];
 const PROGRESSIVE: [i64; 1] = [801];
 pub const RATE: &str = "0.275";
-pub const OLD_RULES_BLOCKER: &str = "crypto_rows_before_2022_03";
 const BASIS: &str = "E 1kv KZ 172 + KZ 174 - KZ 176, this book only";
 const CAVEATS: [&str; 3] = [
     "Indicative only, not tax advice; a Steuerberater confirms the figure.",
     "Covers this book only. Capital income and losses outside it (securities, other books) net against the same 27.5% pool on the real return.",
     "Kassiber files every amount under the foreign-income Kennzahlen; tax an Austrian provider already withheld (KESt) is not deducted.",
 ];
-const OLD_RULES_NOTE: &str = "Rows from before 1 March 2022 followed the old rules unless the taxpayer opted for the new ones; they have no field here, so the figure is withheld until a Steuerberater states them.";
-const NOT_APPLICABLE_NOTE: &str = "The crypto Kennzahlen (KZ 172, 174, 176) and their 27.5% rate apply from tax year 2022 (realisations from 1 March 2022). Earlier years followed the old rules (Spekulationsgeschäfte on the E 1); Kassiber does not estimate them, so a Steuerberater states that year.";
+const NOT_APPLICABLE_NOTE: &str = "The crypto Kennzahlen (KZ 172, 174, 176) and their 27.5% rate apply from tax year 2022. Earlier years followed the old rules (Spekulationsgeschäfte on the E 1); Kassiber does not estimate them, so a Steuerberater states that year.";
 const PROGRESSIVE_NOTE: &str = "KZ 801 (Altbestand Spekulationsgeschäfte) is taxed at the progressive income-tax rate, which depends on income outside this book; it is not estimated.";
 
 /// `austrian_indicative_tax`: `kennzahl_rows` are `(kennzahl, amount_eur_cents)`
@@ -26,7 +24,6 @@ pub fn austrian_indicative_tax(
     tax_year: i64,
     kennzahl_rows: &[(i64, BigInt)],
     blocker_ids: &[String],
-    rows_before_crypto_kennzahlen: i64,
 ) -> Value {
     let mut by_code = std::collections::BTreeMap::<i64, BigInt>::new();
     for (code, cents) in kennzahl_rows {
@@ -42,16 +39,11 @@ pub fn austrian_indicative_tax(
     let losses = sum(&LOSSES);
     let base = &gains - &losses;
     let applies = austrian::e1kv_applies(tax_year);
-    // January-February 2022 rows have no field, so a base without them would
-    // understate the year without saying so.
     let mut blockers: Vec<String> = blocker_ids
         .iter()
         .filter(|b| !b.is_empty())
         .cloned()
         .collect();
-    if applies && rows_before_crypto_kennzahlen != 0 {
-        blockers.push(OLD_RULES_BLOCKER.into());
-    }
     blockers.sort();
     blockers.dedup();
     // 27.5 % of a non-negative base, half up to the cent.
@@ -72,8 +64,8 @@ pub fn austrian_indicative_tax(
     } else {
         vec![s(NOT_APPLICABLE_NOTE)]
     };
-    if blockers.iter().any(|b| b == OLD_RULES_BLOCKER) {
-        notes.push(s(OLD_RULES_NOTE));
+    if tax_year == austrian::E1KV_FIRST_TAX_YEAR {
+        notes.push(s(austrian::OPTION_2022));
     }
     if !progressive.is_empty() {
         notes.push(s(PROGRESSIVE_NOTE));
@@ -139,7 +131,6 @@ mod tests {
             2025,
             &rows(&[(172, 10_000), (174, 150_000), (176, 60_000)]),
             &[],
-            0,
         );
         assert_eq!(text(&r, "status"), "indicative");
         assert_eq!(text(&r, "rate"), "0.275");
@@ -154,7 +145,7 @@ mod tests {
     #[test]
     fn a_zero_kz_801_is_not_listed() {
         // The Kennzahl summary always carries KZ 801, usually at zero.
-        let r = austrian_indicative_tax(2025, &rows(&[(174, 100), (801, 0)]), &[], 0);
+        let r = austrian_indicative_tax(2025, &rows(&[(174, 100), (801, 0)]), &[]);
         assert_eq!(
             value(&r, "progressive_rate_amounts_eur_cents"),
             &dict::<&str>([])
@@ -164,18 +155,18 @@ mod tests {
 
     #[test]
     fn rounds_half_up_to_the_cent() {
-        let r = austrian_indicative_tax(2025, &rows(&[(174, 2)]), &[], 0);
+        let r = austrian_indicative_tax(2025, &rows(&[(174, 2)]), &[]);
         assert_eq!(cents(&r, "estimated_tax_eur_cents"), Some(1));
         // Exact halves round up (5.5 -> 6, 16.5 -> 17), not to even.
         for (base, tax) in [(1, 0), (7, 2), (9, 2), (10, 3), (20, 6), (60, 17)] {
-            let r = austrian_indicative_tax(2025, &rows(&[(174, base)]), &[], 0);
+            let r = austrian_indicative_tax(2025, &rows(&[(174, base)]), &[]);
             assert_eq!(cents(&r, "estimated_tax_eur_cents"), Some(tax), "{base}");
         }
     }
 
     #[test]
     fn a_net_loss_estimates_zero() {
-        let r = austrian_indicative_tax(2025, &rows(&[(174, 1_000), (176, 5_000)]), &[], 0);
+        let r = austrian_indicative_tax(2025, &rows(&[(174, 1_000), (176, 5_000)]), &[]);
         assert_eq!(cents(&r, "special_rate_base_eur_cents"), Some(-4_000));
         assert_eq!(cents(&r, "estimated_tax_eur_cents"), Some(0));
     }
@@ -183,7 +174,7 @@ mod tests {
     #[test]
     fn report_blockers_withhold_the_figure() {
         let blockers = ["quarantine", "journals_stale", "quarantine"].map(String::from);
-        let r = austrian_indicative_tax(2025, &rows(&[(174, 150_000)]), &blockers, 0);
+        let r = austrian_indicative_tax(2025, &rows(&[(174, 150_000)]), &blockers);
         assert_eq!(text(&r, "status"), "withheld");
         assert_eq!(cents(&r, "estimated_tax_eur_cents"), None);
         assert_eq!(
@@ -195,7 +186,7 @@ mod tests {
 
     #[test]
     fn altbestand_speculation_is_reported_but_never_estimated() {
-        let r = austrian_indicative_tax(2025, &rows(&[(174, 0), (801, 40_000)]), &[], 0);
+        let r = austrian_indicative_tax(2025, &rows(&[(174, 0), (801, 40_000)]), &[]);
         assert_eq!(cents(&r, "estimated_tax_eur_cents"), Some(0));
         assert_eq!(
             value(&r, "progressive_rate_amounts_eur_cents"),
@@ -206,7 +197,7 @@ mod tests {
 
     #[test]
     fn a_year_before_the_e1kv_gets_no_estimate() {
-        let r = austrian_indicative_tax(2021, &rows(&[(174, 150_000), (801, 40_000)]), &[], 0);
+        let r = austrian_indicative_tax(2021, &rows(&[(174, 150_000), (801, 40_000)]), &[]);
         assert_eq!(text(&r, "status"), "not_applicable");
         assert_eq!(cents(&r, "estimated_tax_eur_cents"), None);
         assert_eq!(value(&r, "rate"), &Value::Null);
@@ -218,31 +209,27 @@ mod tests {
             value(&r, "progressive_rate_amounts_eur_cents"),
             &dict([("801", Value::Int(40_000.into()))])
         );
-        // Old-rule rows do not withhold a year that has no figure at all.
-        let r = austrian_indicative_tax(2021, &rows(&[(174, 100)]), &[], 3);
-        assert_eq!(value(&r, "withheld_by"), &Value::List(vec![]));
-        let r = austrian_indicative_tax(2022, &rows(&[(174, 100)]), &[], 0);
+        let r = austrian_indicative_tax(2022, &rows(&[(174, 100)]), &[]);
         assert_eq!(text(&r, "status"), "indicative");
     }
 
     #[test]
-    fn rows_before_march_2022_withhold_that_years_figure() {
-        let r = austrian_indicative_tax(2022, &rows(&[(174, 100_000)]), &[], 2);
-        assert_eq!(text(&r, "status"), "withheld");
-        assert_eq!(
-            value(&r, "withheld_by"),
-            &Value::List(vec![s(OLD_RULES_BLOCKER)])
-        );
-        assert_eq!(cents(&r, "estimated_tax_eur_cents"), None);
-        assert!(notes(&r).contains("1 March 2022"));
+    fn the_whole_of_2022_is_estimated_under_the_option() {
+        // January and February are under the new rules, as if opted for.
+        let r = austrian_indicative_tax(2022, &rows(&[(174, 100_000)]), &[]);
+        assert_eq!(text(&r, "status"), "indicative");
+        assert_eq!(value(&r, "withheld_by"), &Value::List(vec![]));
+        assert_eq!(cents(&r, "estimated_tax_eur_cents"), Some(27_500));
+        assert!(notes(&r).contains("§ 124b Z 384 lit. c"));
+        assert!(!notes(&austrian_indicative_tax(2023, &[], &[])).contains("124b"));
     }
 
     #[test]
     fn notes_say_what_the_figure_leaves_out() {
-        let notes = notes(&austrian_indicative_tax(2025, &[], &[], 0));
+        let notes = notes(&austrian_indicative_tax(2025, &[], &[]));
         assert!(notes.contains("not tax advice"));
         assert!(notes.contains("this book only"));
         assert!(notes.contains("KESt"));
-        assert!(!notes.contains("1 March 2022"));
+        assert!(!notes.contains("124b"));
     }
 }

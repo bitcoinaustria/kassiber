@@ -22,7 +22,7 @@ DEFAULT_BACKEND_NAME = "btcpay-regtest"
 DEFAULT_WALLET_LABEL = "BTCPay Regtest Store"
 DEFAULT_PAYMENT_METHOD_ID = "BTC-CHAIN"
 DEFAULT_WORKSPACE = "Regtest Demo"
-DEFAULT_PROFILE = "Full Accounting"
+DEFAULT_PROFILE = "Regtest Demo"
 DEFAULT_ORDER_ID = "kassiber-regtest-btcpay-smoke"
 DEMO_COMMERCIAL_TAGS = (
     ("btcpay", "BTCPay"),

@@ -51,6 +51,7 @@
   "nav": {
     "ariaLabel": "Einstellungsbereiche",
     "group": {
+      "book": "Buch",
       "general": "Allgemein",
       "data": "Netzwerke",
       "privacySecurity": "Privatsphäre & Sicherheit",
@@ -59,6 +60,10 @@
       "desktop": "Desktop"
     },
     "section": {
+      "book": {
+        "label": "Bucheinstellungen",
+        "description": "Land, Steuerjahr, Anschaffungskosten und Prüfoptionen des geöffneten Buchs."
+      },
       "appearance": {
         "label": "Erscheinungsbild",
         "description": "Design, Anzeigewährung, Skalierung und Sprache."
@@ -104,6 +109,14 @@
         "description": "Funktionen im Aufbau und Logs."
       }
     }
+  },
+  "bookPage": {
+    "country": "Land und Währung",
+    "taxYear": "Steuerjahr",
+    "costBasis": "Methode für Anschaffungskosten",
+    "holding": "Haltedauer",
+    "pricingMoved": "Die Prüfung von Tageskursen und der Buchwert bei BTC/L-BTC gehören zu jedem Buch: Du findest sie in den Bucheinstellungen.",
+    "openBook": "Bucheinstellungen öffnen"
   },
   "resetBook": {
     "title": "Buchdaten zurücksetzen",
@@ -216,7 +229,7 @@
     "removedBodyFallback": "Der Befehl",
     "removeError": "Der Terminal-Befehl konnte nicht entfernt werden.",
     "inspectError": "Der Terminal-Befehl konnte nicht geprüft werden.",
-    "intro": "Damit läuft <0>kassiber</0> in jedem neuen Terminal. Installiert einen Starter nur für dein Benutzerkonto; keine Administratorrechte nötig, und nichts läuft im Hintergrund.",
+    "intro": "Installiert einen <0>kassiber</0>-Starter nur für dein Benutzerkonto. Keine Administratorrechte, nichts im Hintergrund.",
     "statusLabel": "Terminal-Befehl",
     "repairAction": "Befehl reparieren",
     "reinstallAction": "Befehl neu installieren",
@@ -238,12 +251,12 @@
     "priceSourceLabel": "Kursquelle",
     "priceSourceHint": "Wird nur verwendet, solange Live-Kurse an sind.",
     "autoRefreshLabel": "Live-Kurse abrufen",
-    "autoRefreshHint": "Kassiber fragt {{provider}} nach aktuellen BTC-Kursen und nach fehlenden Kursen zu deinen Transaktionszeitpunkten. {{provider}} sieht das Währungspaar und die Zeitfenster, nie Adressen oder Transaktions-IDs.",
+    "autoRefreshHint": "{{provider}} sieht das Währungspaar und die Zeitfenster, nie Adressen oder Transaktions-IDs.",
     "providersHeading": "Kurs-Anbieter",
     "primary": "Primär",
     "fallback": "Ausweich",
     "rebuildHeading": "Kurs-Cache neu aufbauen",
-    "rebuildDescription": "Löscht die zwischengespeicherten Kurse dieses Anbieters und die daraus berechneten Transaktionspreise und ruft dann neue {{pair}}-Kurse ab.",
+    "rebuildDescription": "Ruft neue {{pair}}-Kurse ab und bewertet die Transaktionen neu, die die alten verwendet haben.",
     "rebuildButton": "Cache neu aufbauen",
     "rebuildingTitle": "Kurse werden neu aufgebaut",
     "rebuildingCounting": "Transaktionspreise werden gezählt…",
@@ -260,15 +273,13 @@
     "krakenMinuteDescription": "Importiere Krakens herunterladbare BTC-EUR- und BTC-USD-Minutenkurse für exakte Transaktionspreise.",
     "krakenPathPlaceholder": "~/Downloads/Kraken_OHLCVT.zip, CSV oder entpackter Ordner",
     "krakenPathAria": "Pfad zu Kraken-CSV, -ZIP oder -Ordner",
-    "chooseFile": "Datei",
-    "chooseFolder": "Ordner",
     "chooseFileTitle": "CSV oder ZIP wählen",
     "chooseFolderTitle": "Entpackten Ordner wählen",
     "filePickerUnavailable": "Verwende im Browser-Modus das Pfadfeld",
     "fullMinuteHistory": "Ganze Historie importieren",
     "incrementalMinuteUpdate": "Update importieren",
     "bundledHeading": "Mitgelieferte Stundenkurse",
-    "bundledDescription": "BTC-EUR- und BTC-USD-Stundenkurse bis 2011 zurück, mit Kassiber ausgeliefert. Vor Krakens eigener Historie sind sie aus Tageskursen abgeleitet. Es wird nichts heruntergeladen.",
+    "bundledDescription": "Stündliche BTC-EUR- und BTC-USD-Kurse bis 2011, mit Kassiber ausgeliefert; frühe Jahre stammen aus Tageskursen.",
     "importDailyValues": "Stundenkurse importieren",
     "importing": "Wird importiert…",
     "importedTotals": "{{rows}} Zeilen über {{pairs}} Paare",
@@ -302,31 +313,19 @@
     "rebuildDialogDescription": "Kassiber löscht die zwischengespeicherten {{provider}}-Kurse und ruft die {{pair}}-Kurse erneut bei {{provider}} ab.",
     "rebuildDialogWarningTitle": "Bei großen Büchern kann das dauern.",
     "rebuildDialogWarningBody": "Aus diesen Kursen berechnete Transaktionspreise werden gelöscht und die Journale neu verarbeitet. Von Hand gesetzte Preise und importierte Handelspreise bleiben.",
-    "rebuildOptInRequired": "Schalte Live-Kurse ein, um bei einem Anbieter neu aufzubauen. Mitgelieferte und Kraken-Kurse funktionieren auch ohne.",
+    "rebuildOptInRequired": "Braucht Live-Kurse. Mitgelieferte und Kraken-Kurse funktionieren auch ohne.",
     "rebuildDialogPending": "Wird neu aufgebaut…",
     "rebuildDialogSubmit": "Neu aufbauen",
     "coarse": {
-      "heldTitle": "Preise aus Tageskursen werden zur Prüfung zurückgehalten",
-      "acceptedTitle": "Preise aus Tageskursen werden übernommen",
-      "heldBody": "Transaktionen, die nur über einen Tageskurs bewertet sind, kommen in Quarantäne, bis du sie prüfst.",
-      "acceptedBody": "Transaktionen mit Tageskurs werden zu diesem Kurs gebucht und zur optionalen Prüfung markiert.",
-      "errorTitle": "Prüfung von Tageskursen konnte nicht geändert werden",
-      "errorBody": "Die Einstellung wurde nicht gespeichert. Versuche es erneut.",
       "countNotice_one": "{{count}} Transaktion ist aus Tageskursen bewertet",
       "countNotice_other": "{{count}} Transaktionen sind aus Tageskursen bewertet",
       "countDescription": "Tageskurse sind steuerlich zulässig, daher sind diese berichtsbereit. Für Preise zum exakten Zeitpunkt baue den Kurs-Cache neu auf.",
       "reviewToggleLabel": "Preise aus Tageskursen prüfen",
-      "reviewToggleDescription": "An: Transaktionen, die nur über einen Tageskurs bewertet sind, warten in Quarantäne, bis du sie bestätigst oder einen exakten Preis abrufst. Aus (Standard): Sie werden zum Tageskurs gebucht und markiert."
+      "reviewToggleDescription": "Nur über einen Tageskurs bewertete Transaktionen warten in Quarantäne, bis du sie bestätigst. Aus (Standard): gebucht und markiert."
     },
     "bitcoinRails": {
-      "enabledTitle": "Tausch zwischen BTC und L-BTC übernimmt Anschaffungskosten",
-      "disabledTitle": "Tausch zwischen BTC und L-BTC wird als steuerpflichtig vorgeschlagen",
-      "enabledBody": "Bewegungen zwischen deinen eigenen BTC und L-BTC werden mit übernommenen Anschaffungskosten vorgeschlagen.",
-      "disabledBody": "Bewegungen zwischen BTC und L-BTC werden als steuerpflichtig vorgeschlagen, außer du entscheidest bei einem Paar anders.",
-      "errorTitle": "Behandlung von BTC und L-BTC konnte nicht geändert werden",
-      "errorBody": "Die Einstellung wurde nicht gespeichert. Versuche es erneut.",
-      "toggleLabel": "Anschaffungskosten zwischen BTC und L-BTC übernehmen",
-      "toggleDescription": "An (Standard): Bewegungen zwischen deinen eigenen BTC und L-BTC werden mit Buchwertfortführung vorgeschlagen, nicht als Verkauf. Aus: Sie werden als steuerpflichtig vorgeschlagen. Deine Entscheidung bei einem Paar hat immer Vorrang."
+      "toggleLabel": "Anschaffungskosten zwischen Bitcoin-Layern übernehmen",
+      "toggleDescription": "An (Standard): Bewegungen zwischen deinen eigenen Wallets auf verschiedenen Bitcoin-Layern, etwa On-Chain-BTC und L-BTC auf Liquid, behalten ihre Anschaffungskosten: Es ist dasselbe Bitcoin, kein Verkauf. Aus: Sie werden als steuerpflichtig vorgeschlagen. Deine Entscheidung bei einem Paar hat immer Vorrang."
     }
   },
   "security": {
@@ -335,7 +334,7 @@
     "encrypted": "Verschlüsselt",
     "notEncrypted": "Nicht verschlüsselt",
     "encryptedDetail": "Sperren schließt deine Bücher; zum Entsperren brauchst du die Passphrase.",
-    "notEncryptedDetail": "Jeder mit Zugriff auf dieses Gerät kann diese Bücher lesen. Sperren verbirgt die App, schützt aber nicht die Dateien.",
+    "notEncryptedDetail": "Jeder mit Zugriff auf dieses Gerät kann sie lesen. Sperren verbirgt nur die App.",
     "lockNow": "Jetzt sperren",
     "changePassphrase": "Passphrase ändern",
     "passphraseLabel": "Passphrase",
@@ -351,7 +350,6 @@
     "requireOnLaunchEncrypted": "Bei verschlüsselten Büchern immer an.",
     "requireOnLaunchPlaintext": "Bei jedem Start von Kassiber den Sperrbildschirm zeigen.",
     "lockOnCloseLabel": "Beim Schließen des Fensters sperren",
-    "lockOnCloseDescription": "Sperren, wenn du das Fenster schließt.",
     "biometricHeading": "Biometrisches Entsperren",
     "biometricChecking": "Wird geprüft…",
     "biometricEnrolled": "An",
@@ -372,17 +370,13 @@
     "savedUnlockLabel": "Gespeicherte Entsperrmethoden",
     "forgetAll": "Alle entfernen",
     "forgetAllDescription": "Entfernt Touch ID und das gespeicherte Entsperren der CLI für diese Bücher, auch Einträge älterer Versionen.",
-    "biometricRecheckLabel": "Touch-ID-Status prüfen",
-    "biometricRecheckDescription": "Liest den gespeicherten Eintrag erneut aus dem macOS-Schlüsselbund."
+    "biometricRecheckLabel": "Touch-ID-Status prüfen"
   },
   "privacy": {
     "exposure": {
       "firstParty": "Deine",
-      "firstPartyHint": "Auf diesem Gerät oder einem Server, den du betreibst",
       "shielded": "Tor / Proxy",
-      "shieldedHint": "Verbirgt deine IP; der Server sieht deine Abfragen trotzdem",
-      "thirdParty": "Drittanbieter",
-      "thirdPartyHint": "Von jemand anderem betrieben, der deine Abfragen sieht"
+      "thirdParty": "Drittanbieter"
     },
     "group": {
       "addressesTitle": "Adressen & Guthaben",
@@ -390,44 +384,38 @@
       "lightningTitle": "Lightning-Node",
       "lightningSubtitle": "Liest Channel- und Zahlungshistorie von deinem eigenen Node.",
       "marketTitle": "Marktpreise",
-      "marketSubtitle": "Mitgelieferte und importierte Kurse bleiben lokal. Live-Anbieter sehen das Währungspaar und ungefähre Transaktionszeiten."
+      "marketSubtitle": "Live-Anbieter sehen das Währungspaar und ungefähre Transaktionszeiten."
     },
     "editEndpoint": "{{name}} bearbeiten",
     "offlineHeading": "Netzwerkzugriff",
     "offlineLabel": "Offline arbeiten",
     "offlineOn": "Nichts verlässt dieses Gerät: kein Wallet-Sync, keine Kurse, keine Update-Prüfung, keine entfernte KI. Lokale KI-Anbieter funktionieren weiter.",
     "offlineOff": "Kassiber verbindet sich nur mit Diensten, die du eingerichtet hast, und nur wenn eine Aufgabe sie braucht.",
-    "offlineEnvironment": "Eine Umgebungsvariable (KASSIBER_NO_EGRESS) blockiert bereits Wallet- und Backend-Verbindungen. Schalte den Offline-Modus ein, um auch KI-Anbieter und Update-Prüfungen zu blockieren.",
+    "offlineEnvironment": "KASSIBER_NO_EGRESS blockiert bereits Wallet- und Backend-Verbindungen. Der Offline-Modus blockiert auch KI-Anbieter und Update-Prüfungen.",
     "offlineFailed": "Der Offline-Modus konnte nicht geändert werden. Versuche es erneut.",
     "onScreenHeading": "Bildschirm & Zwischenablage",
     "clipboardLabel": "Zwischenablage nach dem Kopieren leeren",
-    "clipboardOn": "Kopierte Adressen und andere Werte werden nach 30 Sekunden aus der Zwischenablage gelöscht.",
-    "clipboardOff": "Kopierte Werte bleiben in der Zwischenablage, bis sie ersetzt werden.",
-    "notificationsHeading": "Benachrichtigungen",
+    "clipboardOn": "Kopierte Werte werden nach 30 Sekunden gelöscht.",
+    "clipboardOff": "Kopierte Werte bleiben, bis sie ersetzt werden.",
     "notificationsLabel": "Systembenachrichtigungen",
-    "notificationsOn": "Solange Kassiber im Hintergrund ist, zeigen abgeschlossene Arbeit oder etwas, das dich braucht, eine allgemeine Systembenachrichtigung.",
+    "notificationsOn": "Abgeschlossene Arbeit oder etwas, das dich braucht, zeigt eine allgemeine Systembenachrichtigung.",
     "notificationsOff": "Hintergrundarbeit wird nur in der App gemeldet.",
-    "notificationsDisclosure": "Eine Benachrichtigung lautet immer nur „Eine Hintergrundaufgabe braucht deine Aufmerksamkeit.“, „Eine Hintergrundaufgabe ist abgeschlossen.“ oder „Neue Aktivität in Kassiber.“: nie Beträge, Anzahlen, Buch- oder Wallet-Namen, Adressen oder Fehlerdetails. Dein Betriebssystem kann Benachrichtigungen trotzdem speichern und am Sperrbildschirm anzeigen, und sie zeigen, dass du Kassiber verwendest.",
-    "updatesHeading": "Software-Updates",
     "updatesLabel": "Bei GitHub nach Updates suchen",
-    "updatesOn": "Kassiber darf nach dem Start einmal täglich bei GitHub nachsehen und immer dann, wenn du es im Menü oder in der CLI anstößt. GitHub sieht deine IP-Adresse, die genaue Kassiber-Version und die Uhrzeit; es werden keine Buch- oder Wallet-Daten gesendet.",
+    "updatesOn": "Prüft einmal täglich und auf Anfrage bei GitHub. GitHub sieht deine IP, Version und Uhrzeit, keine Buchdaten.",
     "updatesOff": "Nichts kontaktiert GitHub, auch nicht „Nach Updates suchen …“ und die CLI.",
     "updatesSaveFailedTitle": "Update-Prüfung konnte nicht geändert werden",
     "updatesSaveFailedBody": "Die bisherige Einstellung gilt weiter.",
-    "updatesTrust": "Update-Hinweise sind noch nicht signiert; Kassiber verlässt sich auf HTTPS und das GitHub-Repository des Projekts. Updates lädst du immer selbst herunter.",
     "leavesHeading": "Ausgehende Verbindungen",
-    "leavesDescription": "Alle Dienste, die Kassiber kontaktieren kann, gruppiert danach, was sie sehen.",
     "thirdPartyWarning": "{{count}} Dienste Dritter können deine Abfragen sehen. Markiere Server, die du betreibst, als deine, oder nutze Tor.",
     "thirdPartyWarning_one": "{{count}} Dienst eines Dritten kann deine Abfragen sehen. Markiere Server, die du betreibst, als deine, oder nutze Tor.",
     "noThirdPartyWithAi": "Kein Dienst Dritter sieht deine Abfragen. Assistent-Anbieter stehen unten.",
     "noThirdParty": "Kein Dienst Dritter sieht deine Abfragen.",
     "filterLabel": "Anzeigen",
-    "filterAllHint": "Alle Dienste, die Kassiber kontaktieren kann.",
     "filterAll": "Alle Dienste ({{count}})",
     "filterOption": "{{label}} ({{count}})",
     "noneMatchFilter": "Keine Treffer für den Filter „{{label}}“.",
     "assistantHeading": "Assistent-Prompts",
-    "assistantEnabled": "Lokale Anbieter behalten Prompts auf diesem Gerät. Entfernte Anbieter und Abo-Apps sehen deine Prompts, die Buchdaten enthalten können.",
+    "assistantEnabled": "Lokale Anbieter behalten Prompts hier. Entfernte Anbieter und Abo-Apps sehen sie samt Buchdaten.",
     "assistantDisabled": "Der Assistent ist aus, daher wird nichts gesendet. Anbieter-Einstellungen bleiben gespeichert.",
     "reviewAi": "Assistent-Einstellungen",
     "modeLabel": "Werte am Bildschirm",
@@ -437,7 +425,7 @@
     "unlockLabel": "Beträge beim Entsperren verbergen",
     "unlockOn": "Jeder Start und jedes Entsperren beginnt mit verborgenen Beträgen.",
     "unlockOff": "Behält deine letzte Auswahl.",
-    "clipboardContained": "Kopien bleiben auf diesem Gerät und sind so markiert, dass Apps für den Zwischenablage-Verlauf sie überspringen.",
+    "clipboardContained": "Apps für den Zwischenablage-Verlauf überspringen sie.",
     "screenShareLabel": "Beträge bei Bildschirmfreigabe verbergen",
     "screenShareOn": "Solange dein Bildschirm geteilt oder aufgenommen wird, sind Beträge verborgen. Danach gilt wieder deine vorherige Auswahl.",
     "screenShareOff": "Beträge bleiben bei Bildschirmfreigabe und -aufnahme so, wie du sie eingestellt hast.",
@@ -448,7 +436,9 @@
     "explorerFallbacksLabel": "Öffentliche Block-Explorer verwenden",
     "explorerFallbacksOn": "Ohne eigenen Explorer öffnen Transaktions- und Adresslinks eine öffentliche Website, die erfährt, was du nachsiehst.",
     "explorerFallbacksOff": "Links öffnen nur in einem Explorer, den du hinzugefügt hast; ohne einen werden keine Links angezeigt.",
-    "explorerFallbacksUnavailable": "Manuelle und Regtest-Einrichtungen öffnen nie öffentliche Explorer-Websites."
+    "explorerFallbacksUnavailable": "Manuelle und Regtest-Einrichtungen öffnen nie öffentliche Explorer-Websites.",
+    "alertsHeading": "Benachrichtigungen & Updates",
+    "alertsNote": "Benachrichtigungen zeigen nie Beträge, Namen oder Adressen, können aber am Sperrbildschirm erscheinen. Update-Hinweise sind unsigniert; Updates lädst du selbst herunter."
   },
   "data": {
     "importHeading": "Daten importieren",
@@ -496,24 +486,46 @@
     "agentsLabel": "Externe Agenten",
     "agentsDescription": "Claude Code, Codex und andere MCP-Agenten können dieses Buch nutzen. Was sie lesen, geht an ihren KI-Anbieter.",
     "agentsAria": "Externe Agenten erlauben",
-    "agentsCopyJson": "Konfiguration für andere Agenten kopieren",
+    "agentsHostLabel": "Einrichten in",
+    "agentsHostClaudeCode": "Claude Code",
+    "agentsHostCodex": "Codex",
+    "agentsHostCursor": "Cursor",
+    "agentsHostClaudeDesktop": "Claude Desktop",
+    "agentsHostVsCode": "VS Code",
+    "agentsHostGemini": "Gemini CLI",
+    "agentsHostOther": "Andere (JSON)",
+    "agentsHostClaudeCodeHint": "Führe das in einem Terminal aus.",
+    "agentsHostPowerShellHint": "Führe das in PowerShell aus.",
+    "agentsHostDollarWarning": "Ein Pfad oder Name enthält „$“, das dieser Host als Variable liest. Er könnte Kassiber dann mit einem anderen Ordner starten. Richte es stattdessen in Claude Code, Codex oder Claude Desktop ein oder verwende Namen und Ordner ohne „$“.",
+    "agentsHostCodexHint": "Führe das in einem Terminal aus.",
+    "agentsHostCursorHint": "Füge den Eintrag kassiber in ~/.cursor/mcp.json ein oder in .cursor/mcp.json eines Projekts.",
+    "agentsHostClaudeDesktopHint": "Öffne Settings → Developer → Edit Config, füge den Eintrag kassiber in claude_desktop_config.json ein und starte Claude Desktop neu.",
+    "agentsHostVsCodeHint": "Füge den Eintrag kassiber in .vscode/mcp.json eines Arbeitsbereichs ein oder führe „MCP: Open User Configuration“ aus.",
+    "agentsHostGeminiHint": "Füge den Eintrag kassiber in ~/.gemini/settings.json ein.",
+    "agentsHostOtherHint": "Die meisten MCP-Hosts, die lokale Server starten, nehmen diesen mcpServers-Eintrag an.",
+    "agentsCopyCommand": "Befehl kopieren",
+    "agentsCopyConfig": "Konfiguration kopieren",
     "agentsError": "Der Zugriff für externe Agenten konnte nicht geändert werden.",
     "agentsGrantLabel": "Was Agenten dürfen",
     "agentsGrantRead": "Lesen",
     "agentsGrantOperator": "Lesen und bedienen",
-    "agentsGrantDecisions": "Buchhalterische Entscheidungen",
+    "agentsGrantDecisions": "Entscheidungen",
     "agentsGrantReadHint": "Agenten können dieses Buch lesen. Sie ändern nichts und kontaktieren keinen Dienst.",
     "agentsGrantOperatorHint": "Agenten können zusätzlich Journale verarbeiten, exportieren, Mittelherkunftsnachweise und Dokumente erfassen sowie Wallets und Kurse synchronisieren, was deine konfigurierten Backends und Kursquellen kontaktiert.",
     "agentsGrantDecisionsHint": "Agenten können zusätzlich buchhalterische Entscheidungen treffen: Quarantäne auflösen, Transfers paaren oder verwerfen, Verwahrungs-, Darlehens- und Mittelherkunftsentscheidungen erfassen sowie Notizen, Tags, Ausschlüsse und Klassifizierungen bearbeiten.",
     "agentsRestrictLabel": "Ergebnisse einschränken",
-    "agentsRestrictHint": "Nur geschwärzte Ergebnisse: keine Transaktions-IDs, Outpoints oder Labels und keine Werkzeuge für Verwahrungslücken, Herkunftsketten oder Chain-Analysis-Quellen. Descriptors, xpubs, Geheimnisse und Dateipfade werden in keinem Fall gesendet.",
+    "agentsRestrictHint": "Geschwärzte Ergebnisse ohne Transaktions-IDs, Outpoints, Labels oder Quellen-Werkzeuge. Descriptors, xpubs, Geheimnisse und Dateipfade werden nie gesendet.",
     "agentsAdminNever": "Admin-Aufgaben (Geheimnisse, Backups, Löschungen, Passphrasen) stehen Agenten nie zur Verfügung.",
-    "agentsHostApproval": "Die Werkzeugfreigabe deines Agenten ist die einzige Rückfrage vor einer Änderung. Admin-Aufgaben (Geheimnisse, Backups, Löschungen, Passphrasen) stehen Agenten nie zur Verfügung. Ein laufender Agent braucht eventuell einen Neustart, um geänderte Werkzeuge anzuzeigen.",
+    "agentsHostApproval": "Die Werkzeugfreigabe deines Agenten ist die einzige Rückfrage vor einer Änderung. Admin-Aufgaben (Geheimnisse, Backups, Löschungen, Passphrasen) gibt es nie; starte einen laufenden Agenten nach Änderungen neu.",
     "agentsSessionLocked": "Dieses Buch ist verschlüsselt. Agenten können es nur nutzen, solange du es für sie entsperrst.",
-    "agentsSessionActive": "Agenten, die du erlaubst, können dieses Buch nutzen, bis du Kassiber sperrst, nach {{minutes}} Minuten ohne Aufruf oder höchstens 8 Stunden.",
-    "agentsSessionExisting": "Bereits in einem Terminal für Agenten entsperrt.",
+    "agentsSessionActive": "Agenten, die du erlaubst, können dieses Buch nutzen, solange Kassiber darin offen bleibt, bis du es sperrst, nach {{minutes}} Minuten ohne Aufruf oder höchstens 8 Stunden.",
+    "agentsSessionPlaintextOff": "Agenten können sich nur verbinden, solange Kassiber in diesem Buch offen ist und du den Zugriff hier erlaubst. Verschlüssle das Buch unter Sicherheit, wenn auch die Datei auf der Festplatte vor anderen lokalen Programmen geschützt sein soll.",
+    "agentsSessionPlaintextActive": "Agenten, die du erlaubst, können dieses Buch nutzen, solange Kassiber darin offen bleibt, bis du den Zugriff beendest, nach {{minutes}} Minuten ohne Aufruf oder höchstens 8 Stunden.",
+    "agentsSessionExisting": "Für dieses Buch ist bereits eine Terminal-Broker-Freigabe aktiv. Führe dort zuerst `kassiber operator lock` aus, um den Desktop-Agentenzugriff hier zu starten.",
     "agentsSessionUnlock": "Für Agenten entsperren",
     "agentsSessionLock": "Sperren",
+    "agentsSessionAllow": "Für dieses Buch erlauben",
+    "agentsSessionStop": "Beenden",
     "agentsSessionError": "Der Agentenzugriff auf dieses Buch konnte nicht geändert werden.",
     "agentsSessionWaiting": "Starte deinen Agenten; er erscheint hier, damit du ihn erlauben kannst.",
     "agentsPairingRequest": "{{name}} möchte dieses Buch nutzen",
@@ -583,6 +595,7 @@
       "checkedAgo": "geprüft {{ago}}",
       "stale": "Die letzte Prüfung ist fehlgeschlagen; das frühere Ergebnis wird angezeigt.",
       "offline": "Der Offline-Modus ist an. Nur lokale Anbieter können geprüft werden.",
+      "changed": "Dieser Anbieter hat sich geändert, bevor seine Prüfung beginnen konnte, deshalb wurde nichts kontaktiert. Prüfe ihn erneut.",
       "aiOff": "Schalte den Assistenten ein, um Anbieter zu prüfen.",
       "switchedOff": "Aus. Schalte ihn ein, um ihn zu prüfen."
     },
@@ -600,7 +613,6 @@
     },
     "showDetails": "Details zu {{name}}",
     "address": "Adresse",
-    "edit": "Bearbeiten",
     "remove": "Entfernen",
     "agentsAllowLabel": "Agenten erlauben",
     "agentsSessionLabel": "Zugriff auf dieses Buch",
@@ -630,7 +642,6 @@
     "clearStored": "Alle löschen"
   },
   "developer": {
-    "intro": "Funktionen im Aufbau halten sich raus, bis du sie einschaltest. Deine Wahl bleibt über Updates erhalten.",
     "enableLabel": "Funktionen im Aufbau anzeigen",
     "enableOn": "Seiten im Aufbau sind in der Seitenleiste, in den Einstellungen und in der Suche sichtbar.",
     "enableOff": "Seiten im Aufbau sind ausgeblendet oder ausgegraut.",
@@ -638,7 +649,7 @@
     "alphaBannerDescription": "Das rote Alpha-Label in der Titelleiste. Ausblenden macht Kassiber nicht weniger Alpha.",
     "openLogs": "Logs öffnen",
     "bufferHeading": "Logs",
-    "bufferDescription": "Logs bleiben im Arbeitsspeicher dieses Geräts: derzeit {{retained}}, höchstens {{records}} Einträge oder {{bytes}}. Schließen oder Neuladen der App leert sie, sofern du sie nicht zuerst exportierst."
+    "bufferDescription": "Nur im Arbeitsspeicher: derzeit {{retained}}, höchstens {{records}} Einträge oder {{bytes}}. Schließen der App leert sie, sofern du sie nicht exportierst."
   },
   "aiProvider": {
     "kindHint": {
@@ -687,8 +698,6 @@
     "exemptionResetForAddress": "Ausnahme vom Kein-Speichern-Kennzeichen für die neue Adresse zurückgesetzt.",
     "formatResetForAddress": "API-Format für die neue Adresse auf Auto zurückgesetzt.",
     "defaultModelLabel": "Standardmodell (optional)",
-    "modelSuggestions_one": "Tippe, um das Modell zu wählen, das der Test abgerufen hat.",
-    "modelSuggestions_other": "Tippe, um aus den {{count}} Modellen zu wählen, die der Test abgerufen hat.",
     "notesLabel": "Notizen (optional)",
     "notesPlaceholder": "Notizen zu deiner Referenz",
     "advancedLabel": "Erweitert",
@@ -743,36 +752,7 @@
     "errorApiKeyRequired": "Gib vor dem Speichern deinen API-Schlüssel für {{label}} ein.",
     "errorKeyForAnotherAddress": "Gib den API-Schlüssel für die neue Adresse erneut ein.",
     "errorSettingsResetForAddress": "Einstellungen für die alte Adresse wurden zurückgesetzt; prüfe sie und speichere erneut.",
-    "wizardDescription": "Wähle, wie Kassiber ein Modell erreicht. Kontaktiert wird erst, wenn du testest oder chattest.",
-    "step": {
-      "provider": "Anbieter",
-      "connect": "Verbindung",
-      "privacy": "Datenschutz",
-      "check": "Modell"
-    },
-    "routeLabel": "Wie Kassiber das Modell erreicht",
-    "route": {
-      "local": {
-        "title": "Auf diesem Computer",
-        "description": "Ein Modellserver, der hier läuft, etwa Ollama, oMLX oder LM Studio.",
-        "reach": "Prompts bleiben auf diesem Computer.",
-        "which": "Welcher Server?"
-      },
-      "app": {
-        "title": "Über deine Abo-App",
-        "description": "Die Claude-, Codex-, OpenCode- oder Copilot-App, bei der du schon angemeldet bist.",
-        "reach": "Prompts gehen an den Modelldienst der App.",
-        "which": "Welche App?"
-      },
-      "api": {
-        "title": "Mit einem API-Schlüssel",
-        "description": "Ein gehosteter Modelldienst, für den du einen API-Schlüssel hast.",
-        "reach": "Prompts gehen an die Server des Dienstes.",
-        "which": "Welcher Dienst?"
-      }
-    },
     "presetCustomApi": "Andere OpenAI-kompatible API",
-    "nameHint": "Wird in der Modellauswahl angezeigt.",
     "apiKeyStorageHint": "Wird im Schlüsselbund deines Systems aufbewahrt und nur an diese Adresse gesendet.",
     "postureName": {
       "local": "Auf diesem Computer",
@@ -791,11 +771,7 @@
     },
     "checkHint": "Verbindung testen listet die Modelle dieses Anbieters und prüft, ob eines antwortet. Dabei wird ein kurzer Test-Prompt gesendet.",
     "testHint": "Sendet einen kurzen Test-Prompt an diesen Anbieter.",
-    "back": "Zurück",
-    "next": "Weiter",
-    "errorChooseProvider": "Wähle einen Anbieter, um fortzufahren.",
     "errorNameRequired": "Gib diesem Anbieter einen Namen.",
-    "errorAckRequiredNext": "Bestätige, dass Prompts dieses Gerät verlassen können, um fortzufahren.",
     "testDiscover": "Testen & abrufen",
     "checkHintCliProxy": "Testen & abrufen listet die Modelle, die der Proxy bereitstellt. Ist ein Standardmodell gewählt, prüft es mit einem kurzen Test-Prompt auch, ob dieses antwortet.",
     "discovered_one": "{{count}} Modell am Proxy gefunden.",
@@ -807,7 +783,8 @@
     "testModelNotListed": "Der Proxy listet {{model}} nicht. Wähle eines seiner Modelle.",
     "testModelNotChat": "{{model}} ist kein Chat-Modell. Wähle ein anderes.",
     "testModelUnknownFamily": "Kassiber weiß nicht, welches Format {{model}} braucht. Wähle ein anderes.",
-    "testFormatUsed": "Im Format {{format}} gefragt."
+    "testFormatUsed": "Im Format {{format}} gefragt.",
+    "editDescription": "Ändere, wie Kassiber diesen Provider erreicht. Kontaktiert wird erst, wenn du testest oder chattest."
   },
   "backendModal": {
     "edit": {
@@ -817,12 +794,12 @@
     },
     "addBitcoin": {
       "title": "Bitcoin-Backend hinzufügen",
-      "description": "Ein Server, von dem deine Bitcoin-Wallets synchronisieren: Explorer API (Esplora), Electrum / Fulcrum oder Bitcoin Core RPC, über Clearnet oder Tor.",
+      "description": "Ein Server, von dem deine Bitcoin-Wallets synchronisieren, über Clearnet oder Tor.",
       "selectorLabel": "Netzwerk"
     },
     "addLiquid": {
       "title": "Liquid-Backend hinzufügen",
-      "description": "Ein Server, von dem deine Liquid-Wallets synchronisieren: Explorer API (Esplora) oder Electrum / Fulcrum, über Clearnet oder Tor.",
+      "description": "Ein Server, von dem deine Liquid-Wallets synchronisieren, über Clearnet oder Tor.",
       "selectorLabel": "Netzwerk"
     },
     "addLightning": {
@@ -860,13 +837,12 @@
     "presetTab": "Öffentliche Server",
     "customTab": "Eigener Server",
     "presetEndpointLabel": "Server",
-    "presetEndpointHint": "Die hier aufgeführten Betreiber geben an, keine Logs zu speichern.",
+    "presetEndpointHint": "Server von Dritten. Der Betreiber sieht deine IP-Adresse und die Adressen, die du synchronisierst.",
     "presetPlaceholder": "Anbieter wählen",
     "endpointTypeLabel": "Protokoll",
     "endpointTypeHint": "Was dein Server spricht: eine Explorer API (Esplora) über HTTP oder Electrum / Fulcrum über TCP/SSL.",
     "displayNameLabel": "Anzeigename",
     "displayNamePlaceholder": "Mein Heim-Node",
-    "displayNameStableHint": "ID: {{id}}",
     "hostLabel": "Host",
     "hostPlaceholderLiquid": "liquid-electrum.example oder abc…onion",
     "hostPlaceholderBitcoin": "index.bitcoin-austria.at oder abc…onion",
@@ -884,6 +860,10 @@
     "infraOwnerHint": "Ändert nur, wie die Privatsphäre-Übersicht es kennzeichnet.",
     "infraOwnerMine": "Ich",
     "infraOwnerThirdParty": "Jemand anderes",
+    "optionsTitle": "Optionen",
+    "parallelWalletsLabel": "Wallets gleichzeitig",
+    "parallelWalletsHint": "Automatisch: 1 bei öffentlichem Electrum, 2 bei öffentlichem Esplora, 6 beim eigenen Node.",
+    "parallelWalletsAuto": "Automatisch",
     "corelnAccessLabel": "Core-Lightning-Zugriff",
     "corelnAccessHint": "Kassiber ruft lightning-cli auf diesem Rechner auf. Gib das Lightning-Verzeichnis oder die RPC-Datei des Nodes an, oder einen lightning-cli-Wrapper, den du kontrollierst (etwa für einen Container).",
     "corelnCommandoUnsupported": "Commando-Verbindungen werden nicht unterstützt.",
@@ -930,7 +910,11 @@
     "connected": "Verbunden",
     "couldNotReach": "Server nicht erreichbar",
     "certificateUntrusted": "Server erreicht, aber seinem Zertifikat wird nicht vertraut",
+    "certificateExpired": "Server erreicht, aber sein Zertifikat ist abgelaufen",
+    "proxyIncomplete": "Gib Host und Port des Proxys ein oder schalte den Proxy aus. Bis dahin wird keine Verbindung hergestellt.",
     "certificateChanged": "Server erreicht, aber sein Zertifikat hat sich geändert",
+    "wrongNetwork": "Server erreicht, aber er folgt einem anderen Netzwerk als dieses Buch",
+    "chainUnknown": "Server erreicht, aber sein Netzwerk ließ sich nicht bestätigen",
     "deleteBackend": "{{name}} löschen",
     "connecting": "Wird verbunden…",
     "saveBackend": "Backend speichern",
@@ -950,22 +934,19 @@
     "bitcoin": {
       "heading": "Backends",
       "add": "Bitcoin-Backend hinzufügen",
-      "blurb": "Deine Bitcoin-Wallets synchronisieren von diesen Servern. Silent-Payments-Wallets brauchen ein Backend, das als unterstützend markiert ist.",
       "empty": "Keine Bitcoin-Backends. Füge eines hinzu, damit deine Wallets synchronisieren können."
     },
     "lightning": {
       "heading": "Nodes",
       "add": "Lightning-Node hinzufügen",
-      "blurb": "Lesezugriff auf deinen LND- oder Core-Lightning-Node für Kanalbuchhaltung und Berichte.",
       "empty": "Keine Lightning-Nodes. Füge LND oder Core Lightning mit Lesezugriff hinzu."
     },
     "liquid": {
       "heading": "Backends",
       "add": "Liquid-Backend hinzufügen",
-      "blurb": "Deine Liquid-Wallets (L-BTC) synchronisieren von diesen Servern.",
       "empty": "Keine Liquid-Backends. Füge eines hinzu, damit deine L-BTC-Wallets synchronisieren können."
     },
-    "readOnly": "Identitätsdaten des Nodes (Operator-Pubkey, Channel-Points, Peer-Aliase und Short Channel IDs) bleiben auf diesem Gerät.",
+    "readOnly": "Node-Pubkeys, Channel-Points und Peer-Aliase bleiben auf diesem Gerät.",
     "explorerLinks": "Transaktionslinks öffnen auf {{host}}.",
     "publicLinks": "Transaktionslinks öffnen auf der öffentlichen Seite {{host}}, bis du ein Explorer-API-Backend hinzufügst.",
     "noPublicLinks": "Keine Transaktionslinks. Füge ein Explorer-API-Backend hinzu, um sie zu bekommen.",
@@ -984,7 +965,8 @@
     "environment": "Umgebung",
     "environments": {
       "main": "Mainnet",
-      "test": "Testnet",
+      "test": "Testnet3",
+      "testnet4": "Testnet4",
       "signet": "Signet",
       "regtest": "Lokales Regtest"
     },
@@ -1027,7 +1009,7 @@
       "passphrase": "Backup-Passphrase (mindestens 12 Zeichen)",
       "confirmPassphrase": "Passphrase bestätigen"
     },
-    "customBackend": "Wähle einen eigenen Backend für das Netzwerk dieses Buchs ({{network}}). Öffentliche Mainnet-Vorlagen passen dazu nicht.",
+    "customBackend": "Wähle ein eigenes Backend für das Netzwerk dieses Buchs ({{network}}). Dafür ist kein öffentlicher Server hinterlegt.",
     "connectionsList_one": "{{count}} Verbindung und ihr Netzwerk",
     "connectionsList_other": "{{count}} Verbindungen und ihre Netzwerke"
   },
@@ -1050,7 +1032,7 @@
     "exportLabel": "Verschlüsseltes Backup",
     "exportDescription": "Eine verschlüsselte Kopie von allem, geschützt durch eine eigene Passphrase.",
     "restoreLabel": "Aus einem Backup wiederherstellen",
-    "restoreDescription": "Ersetzt alles hier. Du brauchst die Backup-Passphrase und die Datenbank-Passphrase vom Zeitpunkt des Backups.",
+    "restoreDescription": "Ersetzt alles hier. Braucht die Backup-Passphrase und die Datenbank-Passphrase von damals.",
     "export": "Verschlüsseltes Backup exportieren",
     "restore": "Backup wiederherstellen",
     "choose": "Kassiber-Backup auswählen",
@@ -1075,6 +1057,10 @@
   },
   "search": {
     "keywords": {
+      "bookCountry": "Region, Steuerland, Österreich, Deutschland, Währung, Fiat",
+      "bookTaxYear": "Geschäftsjahr, Beginn des Steuerjahres, Zeitzone",
+      "bookCostBasis": "FIFO, LIFO, HIFO, gleitender Durchschnitt, Pool, pro Wallet, Anschaffungskosten",
+      "bookHolding": "Haltedauer, steuerfrei, Spekulationsfrist, langfristig",
       "theme": "Dunkelmodus, Hellmodus, Farben, Design, Theme",
       "denomination": "Währung, Sats, BTC, EUR, Fiat, Einheiten",
       "interfaceScale": "Zoom, Schriftgröße, Textgröße, größer, kleiner",
@@ -1109,7 +1095,7 @@
       "assistantFeatures": "KI, Assistent, Chat, aktivieren",
       "aiModels": "LLM, Anbieter, Ollama, OpenAI, Claude, Modell",
       "permissionMode": "Berechtigungen, nachfragen, Planmodus, Agentenzugriff",
-      "externalAgents": "MCP, Agenten, Claude Code, Codex, Freigabe",
+      "externalAgents": "MCP, Agenten, Claude Code, Codex, Cursor, Claude Desktop, VS Code, Gemini, Freigabe",
       "chatHistory": "Chatverlauf, Chats speichern, Unterhaltungen",
       "importData": "Import, CSV, Börsenexport, Dateien",
       "backup": "Wiederherstellen, Export, Sicherung, .kassiber-Paket",
@@ -1143,12 +1129,16 @@
     "unknown": "Unbekannt",
     "validity": "Gültig",
     "validityRange": "{{from}} bis {{to}}",
+    "names": "Namen",
     "compare": "Vergleiche diesen Fingerabdruck mit dem, den dein Server anzeigt. Vertraue nur, wenn beide genau übereinstimmen.",
     "replaces": "Damit wird das bisher vertraute Zertifikat ersetzt (sein Fingerabdruck steht oben als bisher vertraut).",
     "previousFingerprint": "Bisher vertraut",
     "clearsInsecure": "Damit wird auch die Zertifikatsprüfung für dieses Backend wieder eingeschaltet.",
     "trusted": "Zertifikat vertraut. Kassiber akzeptiert von {{host}} jetzt nur noch dieses Zertifikat.",
     "checkButton": "Zertifikat prüfen…",
+    "newBackendHint": "Dieser Server legt ein Zertifikat vor, dem Kassiber nicht vertraut, zum Beispiel ein selbstsigniertes. Prüfe seinen Fingerabdruck und vertraue ihm einmal; gespeichert wird erst, wenn du das Backend hinzufügst.",
+    "newBackendPinned": "Vertrautes Zertifikat {{fingerprint}}. Beim Hinzufügen des Backends bleibt es erhalten: Kassiber akzeptiert von diesem Server dann nur noch dieses Zertifikat.",
+    "expiredTest": "Das Zertifikat dieses Servers ist abgelaufen. Kassiber akzeptiert kein abgelaufenes Zertifikat, und Vertrauen hilft hier nicht: Verwende einen anderen Server oder bitte seinen Betreiber, das Zertifikat zu erneuern.",
     "rowLabel": "Server-Zertifikat",
     "rowHint": "Für deinen eigenen Server mit selbstsigniertem Zertifikat: Fingerabdruck ansehen und einmal vertrauen.",
     "saveFirst": "Speichere zuerst das Backend, dann kannst du sein Zertifikat prüfen.",
@@ -1157,6 +1147,8 @@
     "errors": {
       "alreadyTrusted": "Dem Zertifikat dieses Servers wird bereits vertraut. Es gibt nichts zu bestätigen.",
       "unpinnable": "Diesem Zertifikat kann nicht vertraut werden: Es ist abgelaufen, noch nicht gültig oder kein gewöhnliches TLS-Serverzertifikat.",
+      "expired": "Das Zertifikat dieses Servers ist am {{date}} abgelaufen. Kassiber kann einem abgelaufenen Zertifikat nicht vertrauen: Verwende einen anderen Server oder bitte seinen Betreiber, es zu erneuern.",
+      "notYetValid": "Das Zertifikat dieses Servers ist erst ab {{date}} gültig. Prüfe die Uhrzeit auf diesem Computer und auf dem Server.",
       "plaintext": "Dieses Backend verwendet kein TLS, daher gibt es kein Zertifikat, dem du vertrauen könntest.",
       "unsupported": "Zertifikatsvertrauen ist für diese Art von Backend nicht verfügbar.",
       "mismatch": "Der Server legt jetzt ein anderes Zertifikat vor als das, das du gesehen hast. Es wurde nichts vertraut; ruf es erneut ab und vergleiche.",

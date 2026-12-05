@@ -7,8 +7,8 @@ use kassiber_envelope::AppError;
 use lwk_wollet::{
     elements::{
         confidential::{AssetBlindingFactor, ValueBlindingFactor},
-        hashes::{hash160, sha256, Hash},
-        hex::ToHex,
+        hashes::{hash160, sha256},
+        hex::DisplayHex,
         BlockHeader, Transaction, TxOut, TxOutSecrets,
     },
     Chain, WalletTx, WalletTxOut, Wollet,
@@ -51,7 +51,7 @@ fn owned(output: &WalletTxOut) -> Map<String, Value> {
     let mut item = Map::new();
     item.insert(
         "scriptpubkey".into(),
-        json!(output.script_pubkey.as_bytes().to_hex()),
+        json!(output.script_pubkey.as_bytes().to_lower_hex_string()),
     );
     item.insert("value_sats".into(), json!(output.unblinded.value));
     item.insert("asset_id".into(), json!(output.unblinded.asset.to_string()));
@@ -112,7 +112,7 @@ type Refund = (String, u32);
 
 fn htlc_evidence(tx: &Transaction) -> (Option<Claim>, Option<Refund>) {
     let claim = match tx.input.as_slice() {
-        [input] => claim_hash(&input.witness.script_witness).map(|hash| {
+        [input] => claim_hash(&input.witness.script_witness.to_vec()).map(|hash| {
             (
                 hash,
                 input.previous_output.txid.to_string(),
@@ -123,7 +123,7 @@ fn htlc_evidence(tx: &Transaction) -> (Option<Claim>, Option<Refund>) {
     };
     let mut refunds: Vec<Refund> = vec![];
     for input in &tx.input {
-        if refund_spend(&input.witness.script_witness) {
+        if refund_spend(&input.witness.script_witness.to_vec()) {
             let point = (
                 input.previous_output.txid.to_string(),
                 input.previous_output.vout,
@@ -196,7 +196,7 @@ pub(crate) fn records(source: &Source<'_>, wallet_tx: &WalletTx) -> Result<Vec<V
         item.insert("n".into(), json!(index));
         item.insert(
             "scriptpubkey".into(),
-            json!(output.script_pubkey.as_bytes().to_hex()),
+            json!(output.script_pubkey.as_bytes().to_lower_hex_string()),
         );
         if let Some(Some(owned_output)) = wallet_tx.outputs.get(index) {
             item.extend(owned(owned_output));
@@ -379,7 +379,7 @@ pub(crate) fn facts(
             "chain": "liquid", "network": source.network,
             "branch_index": u32::from(key == "change"), "branch_label": key,
             "address_index": output.wildcard_index, "address": output.address.to_string(),
-            "script_pubkey": output.script_pubkey.as_bytes().to_hex(),
+            "script_pubkey": output.script_pubkey.as_bytes().to_lower_hex_string(),
             "derivation_path": null, "derivation_paths": [], "key_origins": [],
             "raw": {"source": "lwk_wollet", "confidential": !explicit(secrets)},
         }));

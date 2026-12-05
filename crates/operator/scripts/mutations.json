@@ -836,7 +836,7 @@
   {
     "id": "desktop-restore-manual",
     "file": "crates/daemon/src/agent_access.rs",
-    "find": "restore_manual: get(&granted, \"previous_mode\") == Some(&s(\"manual\")),",
+    "find": "restore_manual: !preserve_unlock_mode\n                && get(&granted, \"previous_mode\") == Some(&s(\"manual\")),",
     "replace": "restore_manual: true,",
     "expect_failing": [
       "test_only_a_book_the_broker_saw_as_manual_is_restored"

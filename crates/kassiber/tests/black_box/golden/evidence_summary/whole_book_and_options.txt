@@ -1,19 +1,19 @@
 $ daemon
 > {"kind":"ui.audit.evidence.summary","request_id":"0"}
-< {"kind":"ui.audit.evidence.summary","schema_version":1,"data":{"schema_version":2,"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","cost_basis_pool_scope":"global"},"scope":{"type":"active_profile"},"journal_freshn… [41321 bytes fnv128 99eb995cc9eeac7e38178446981a2d43]
+< {"kind":"ui.audit.evidence.summary","schema_version":1,"data":{"schema_version":2,"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","cost_basis_pool_scope":"global"},"scope":{"type":"active_profile"},"journal_freshn… [41534 bytes fnv128 9b5a81cbc85960fdca15c1b0b6ca65ca]
 > {"args":null,"kind":"ui.audit.evidence.summary","request_id":"1"}
-< {"kind":"ui.audit.evidence.summary","schema_version":1,"data":{"schema_version":2,"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","cost_basis_pool_scope":"global"},"scope":{"type":"active_profile"},"journal_freshn… [41321 bytes fnv128 99eb9df162eeac7e3817844699fd1c9c]
+< {"kind":"ui.audit.evidence.summary","schema_version":1,"data":{"schema_version":2,"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","cost_basis_pool_scope":"global"},"scope":{"type":"active_profile"},"journal_freshn… [41534 bytes fnv128 9b5a7de82f5960fdca15c1b0b5543e69]
 > {"args":{},"kind":"ui.audit.evidence.summary","request_id":"2"}
-< {"kind":"ui.audit.evidence.summary","schema_version":1,"data":{"schema_version":2,"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","cost_basis_pool_scope":"global"},"scope":{"type":"active_profile"},"journal_freshn… [41321 bytes fnv128 99eb90519beeac7e3817844694671251]
+< {"kind":"ui.audit.evidence.summary","schema_version":1,"data":{"schema_version":2,"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","cost_basis_pool_scope":"global"},"scope":{"type":"active_profile"},"journal_freshn… [41534 bytes fnv128 9b5a8aeaf65960fdca15c1b0ba89fff4]
 > {"args":{"unknown":true},"kind":"ui.audit.evidence.summary","request_id":"3"}
-< {"kind":"ui.audit.evidence.summary","schema_version":1,"data":{"schema_version":2,"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","cost_basis_pool_scope":"global"},"scope":{"type":"active_profile"},"journal_freshn… [41321 bytes fnv128 99eb94d234eeac7e38178446963d8272]
+< {"kind":"ui.audit.evidence.summary","schema_version":1,"data":{"schema_version":2,"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","cost_basis_pool_scope":"global"},"scope":{"type":"active_profile"},"journal_freshn… [41534 bytes fnv128 9b5a86565d5960fdca15c1b0b8a7109b]
 > {"args":{"include_journal_state":false},"kind":"ui.audit.evidence.summary","request_id":"4"}
-< {"kind":"ui.audit.evidence.summary","schema_version":1,"data":{"schema_version":2,"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","cost_basis_pool_scope":"global"},"scope":{"type":"active_profile"},"journal_freshn… [38170 bytes fnv128 468ccc0040d4cf31c24fa73f6d982d70]
+< {"kind":"ui.audit.evidence.summary","schema_version":1,"data":{"schema_version":2,"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","cost_basis_pool_scope":"global"},"scope":{"type":"active_profile"},"journal_freshn… [38383 bytes fnv128 56b06e2f99d6098de7f7eaa278f0662b]
 > {"args":{"include_review_state":false},"kind":"ui.audit.evidence.summary","request_id":"5"}
-< {"kind":"ui.audit.evidence.summary","schema_version":1,"data":{"schema_version":2,"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","cost_basis_pool_scope":"global"},"scope":{"type":"active_profile"},"journal_freshn… [37449 bytes fnv128 2365a74ed53eb396473a653f098b5ea4]
+< {"kind":"ui.audit.evidence.summary","schema_version":1,"data":{"schema_version":2,"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","cost_basis_pool_scope":"global"},"scope":{"type":"active_profile"},"journal_freshn… [37662 bytes fnv128 2881078151b6af985756818df11dfd59]
 > {"args":{"include_edit_history":true},"kind":"ui.audit.evidence.summary","request_id":"6"}
-< {"kind":"ui.audit.evidence.summary","schema_version":1,"data":{"schema_version":2,"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","cost_basis_pool_scope":"global"},"scope":{"type":"active_profile"},"journal_freshn… [44033 bytes fnv128 1c4488810fb163196990d5930690a1b5]
+< {"kind":"ui.audit.evidence.summary","schema_version":1,"data":{"schema_version":2,"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","cost_basis_pool_scope":"global"},"scope":{"type":"active_profile"},"journal_freshn… [44246 bytes fnv128 08f394badc691ff3cecd5617de49b118]
 > {"args":{"include_edit_history":true,"include_journal_state":false,"include_review_state":false},"kind":"ui.audit.evidence.summary","request_id":"7"}
-< {"kind":"ui.audit.evidence.summary","schema_version":1,"data":{"schema_version":2,"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","cost_basis_pool_scope":"global"},"scope":{"type":"active_profile"},"journal_freshn… [37010 bytes fnv128 561e4d239aaa79035d23e0f9b2c0ae7d]
+< {"kind":"ui.audit.evidence.summary","schema_version":1,"data":{"schema_version":2,"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","cost_basis_pool_scope":"global"},"scope":{"type":"active_profile"},"journal_freshn… [37223 bytes fnv128 ae59bad8a356c048a5e61d3fdce3f30a]
 > <shutdown>
 < {"kind":"daemon.shutdown","schema_version":1,"data":{},"request_id":"stop"}

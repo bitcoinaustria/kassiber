@@ -12,7 +12,7 @@ use crate::app::{App, Reply};
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::Variant;
+use crate::ui::button::{Size, Variant, button};
 use crate::ui::ic;
 
 const TEXT_FIELDS: [&str; 6] = [
@@ -264,10 +264,11 @@ fn job_progress(tk: &Tk, kind: JobKind, j: &Job) -> Option<El> {
             .and_then(Value::as_bool)
             .unwrap_or(false);
         let id = job.get("job_id").cloned().unwrap_or(Value::Null);
-        let b = kit::btn(
+        let b = button(
             tk,
             format!("ds-cancel-{}", kind.i()),
             Variant::Outline,
+            Size::Sm,
             None,
             &t(if requested {
                 "chainAnalysis:workbench.cancelling"
@@ -329,10 +330,11 @@ fn job_progress(tk: &Tk, kind: JobKind, j: &Job) -> Option<El> {
     if j.poll_error {
         c = c.child(
             row().child(
-                kit::btn(
+                button(
                     tk,
                     format!("ds-resume-{}", kind.i()),
                     Variant::Outline,
+                    Size::Sm,
                     None,
                     &t("chainAnalysis:workbench.resume"),
                     true,
@@ -433,10 +435,11 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let can_ask = app.prefs.ai_features
         && !app.assistant.streaming
         && (d.selected.is_some() || d.source.is_some());
-    let ask = kit::btn(
+    let ask = button(
         tk,
         "ds-ask",
         Variant::Outline,
+        Size::Sm,
         Some(&I::SPARKLES),
         &t("chainAnalysis:ask"),
         can_ask,
@@ -555,10 +558,11 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             )
         })
         .unwrap_or_else(|| t("chainAnalysis:datasets.noFile"));
-    let choose = kit::btn(
+    let choose = button(
         tk,
         "ds-pick",
         Variant::Outline,
+        Size::Sm,
         None,
         &t("chainAnalysis:workbench.chooseFile"),
         !busy,
@@ -722,10 +726,16 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .iter()
         .all(|f| !val(app, &format!("ds.{f}")).is_empty());
     let can_validate = d.source.is_some() && !busy && required_ok;
-    let validate = kit::btn(
+    // One primary in the form: Preview until a preview is ready, then Confirm import.
+    let validate = button(
         tk,
         "ds-validate",
-        Variant::Default,
+        if ready(app) {
+            Variant::Outline
+        } else {
+            Variant::Default
+        },
+        Size::Sm,
         None,
         &t(if d.jobs[0].busy() {
             "chainAnalysis:datasets.validating"
@@ -778,10 +788,11 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         };
         let hash = p.get("sha256").cloned().unwrap_or(Value::Null);
         let importing = d.jobs[1].busy();
-        let imp = kit::btn(
+        let imp = button(
             tk,
             "ds-import",
             Variant::Default,
+            Size::Sm,
             None,
             &t(if importing {
                 "chainAnalysis:datasets.importing"
@@ -868,10 +879,11 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     .color(tk.fg),
             )
             .child({
-                let b = kit::btn(
+                let b = button(
                     tk,
                     "ds-refresh",
                     Variant::Ghost,
+                    Size::Sm,
                     None,
                     &t("chainAnalysis:datasets.refresh"),
                     !d.loading && !busy,
@@ -988,10 +1000,11 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     {
         installed = installed.child(
             row().child(
-                kit::btn(
+                button(
                     tk,
                     "ds-next",
                     Variant::Ghost,
+                    Size::Sm,
                     None,
                     &t("chainAnalysis:workbench.next"),
                     !d.loading,
@@ -1077,10 +1090,11 @@ fn selected_view(_app: &App, tk: &Tk, sel: &Value, busy: bool) -> El {
         ));
     let id = sel.get("id").cloned().unwrap_or(Value::Null);
     let dismiss = || {
-        kit::btn(
+        button(
             tk,
             "ds-dismiss",
             Variant::Ghost,
+            Size::Sm,
             None,
             &t("chainAnalysis:dismiss"),
             true,
@@ -1094,9 +1108,25 @@ fn selected_view(_app: &App, tk: &Tk, sel: &Value, busy: bool) -> El {
             "chainAnalysis:datasets.discard"
         });
         let b = if d_confirm {
-            kit::btn_destructive(tk, "ds-discard", &label, !busy)
+            button(
+                tk,
+                "ds-discard",
+                Variant::Destructive,
+                Size::Sm,
+                None,
+                &label,
+                !busy,
+            )
         } else {
-            kit::btn(tk, "ds-discard", Variant::Outline, None, &label, !busy)
+            button(
+                tk,
+                "ds-discard",
+                Variant::Outline,
+                Size::Sm,
+                None,
+                &label,
+                !busy,
+            )
         };
         let mut r = row().gap(8.0).child(if busy {
             b
@@ -1124,10 +1154,11 @@ fn selected_view(_app: &App, tk: &Tk, sel: &Value, busy: bool) -> El {
                 .child(r),
         );
     } else if status == "active" || status == "superseded" {
-        let replace = kit::btn(
+        let replace = button(
             tk,
             "ds-replace",
             Variant::Outline,
+            Size::Sm,
             None,
             &t("chainAnalysis:datasets.replace"),
             !busy && status == "active",
@@ -1139,9 +1170,25 @@ fn selected_view(_app: &App, tk: &Tk, sel: &Value, busy: bool) -> El {
             "chainAnalysis:datasets.revoke"
         });
         let b = if d_confirm {
-            kit::btn_destructive(tk, "ds-revoke", &label, !busy)
+            button(
+                tk,
+                "ds-revoke",
+                Variant::Destructive,
+                Size::Sm,
+                None,
+                &label,
+                !busy,
+            )
         } else {
-            kit::btn(tk, "ds-revoke", Variant::Outline, None, &label, !busy)
+            button(
+                tk,
+                "ds-revoke",
+                Variant::Outline,
+                Size::Sm,
+                None,
+                &label,
+                !busy,
+            )
         };
         let rev = sel.get("revision").cloned().unwrap_or(json!(0));
         let mut r = row()
@@ -1346,10 +1393,11 @@ fn query_view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .w(190.0),
     );
     let enabled = !d.q_busy && !value.trim().is_empty();
-    let search = kit::btn(
+    let search = button(
         tk,
         "dsq-search",
-        Variant::Default,
+        Variant::Outline,
+        Size::Sm,
         None,
         &t("chainAnalysis:datasets.search"),
         enabled,
@@ -1398,10 +1446,11 @@ fn query_view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             .and_then(Value::as_str)
             .map(str::to_owned)
         {
-            let b = kit::btn(
+            let b = button(
                 tk,
                 "dsq-next",
-                Variant::Outline,
+                Variant::Ghost,
+                Size::Sm,
                 None,
                 &t("chainAnalysis:workbench.next"),
                 !d.q_busy,

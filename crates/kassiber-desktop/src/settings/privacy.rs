@@ -5,9 +5,7 @@
 use rune::{El, col, text};
 use serde_json::{Value, json};
 
-use super::controls::{
-    Btn, amber, btn, desc, emerald, group, opt, para, select, srow, srow_a, switch,
-};
+use super::controls::{amber, desc, emerald, group, opt, para, select, srow, srow_a, switch};
 use super::model::{self, Backend, Net, Posture};
 use super::send;
 use crate::app::{App, Privacy};
@@ -23,22 +21,10 @@ fn exposure(b: &Backend) -> &'static str {
     }
 }
 
-const FILTERS: [(&str, &str, &str); 3] = [
-    (
-        "first",
-        "settings:privacy.exposure.firstParty",
-        "settings:privacy.exposure.firstPartyHint",
-    ),
-    (
-        "shielded",
-        "settings:privacy.exposure.shielded",
-        "settings:privacy.exposure.shieldedHint",
-    ),
-    (
-        "remote",
-        "settings:privacy.exposure.thirdParty",
-        "settings:privacy.exposure.thirdPartyHint",
-    ),
+const FILTERS: [(&str, &str); 3] = [
+    ("first", "settings:privacy.exposure.firstParty"),
+    ("shielded", "settings:privacy.exposure.shielded"),
+    ("remote", "settings:privacy.exposure.thirdParty"),
 ];
 
 fn tone(tk: &Tk, f: &str) -> rune::Color {
@@ -67,8 +53,13 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         "set-offline",
         is_off,
         &t("settings:privacy.offlineLabel"),
-        known && !pending,
+        // Not while the daemon switches books (the demo opening or closing): the write would
+        // land in whichever book's preference files come next.
+        known && !pending && !app.switching(),
         |a, on| {
+            if a.switching() {
+                return;
+            }
             a.settings.offline_failed = false;
             send(
                 a,
@@ -78,6 +69,35 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             );
         },
     );
+    // The transaction graph's automatic lookup from the wallet's own backend (a Rune addition)
+    // sits with offline mode: both decide what may leave this device.
+    let lookup = {
+        use crate::txdetail::graph::auto;
+        let writable = auto::preference_path(app).is_some();
+        let on = app.graph.auto_enabled;
+        let label = auto::setting_text("label");
+        let note = if !writable {
+            "fixed"
+        } else if on {
+            "on"
+        } else {
+            "off"
+        };
+        srow(
+            app,
+            tk,
+            label,
+            desc(tk, auto::setting_text(note)),
+            vec![switch(
+                tk,
+                "set-wallet-backend-lookup",
+                on,
+                label,
+                writable,
+                auto::set_enabled,
+            )],
+        )
+    };
     let mut offline_g = group()
         .title(t("settings:privacy.offlineHeading"))
         .row(srow_a(
@@ -94,7 +114,8 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             ),
             vec![off_sw],
             Some("offlineMode"),
-        ));
+        ))
+        .row(lookup);
     if env_blocked && !is_off {
         offline_g = offline_g.footer(t("settings:privacy.offlineEnvironment"));
     }
@@ -102,37 +123,6 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         offline_g = offline_g
             .row(para(tk, t("settings:privacy.offlineFailed"), tk.destructive).role("alert"));
     }
-
-    // The transaction graph's automatic lookup from the wallet's own backend (a Rune addition).
-    let lookup = {
-        use crate::txdetail::graph::auto;
-        let writable = auto::preference_path(app).is_some();
-        let on = app.graph.auto_enabled;
-        let label = auto::setting_text("label");
-        let note = if !writable {
-            "fixed"
-        } else if on {
-            "on"
-        } else {
-            "off"
-        };
-        group()
-            .title(auto::setting_text("heading").to_owned())
-            .row(srow(
-                app,
-                tk,
-                label,
-                desc(tk, auto::setting_text(note)),
-                vec![switch(
-                    tk,
-                    "set-wallet-backend-lookup",
-                    on,
-                    label,
-                    writable,
-                    auto::set_enabled,
-                )],
-            ))
-    };
 
     let mode = match app.prefs.privacy {
         Privacy::Normal => "normal",
@@ -214,9 +204,12 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             Some("clearClipboard"),
         ))
         .rows(crate::osleaks::ui::privacy_rows(app, tk));
-    let notif = group()
-        .title(t("settings:privacy.notificationsHeading"))
-        .footer(t("settings:privacy.notificationsDisclosure"))
+    // Notifications and update checks: one group, one note on what each can reveal.
+    // Update checks are written to the update preference file the CLI reads
+    // (`setAppUpdateChecksEnabled`).
+    let alerts = group()
+        .title(t("settings:privacy.alertsHeading"))
+        .footer(t("settings:privacy.alertsNote"))
         .row(srow_a(
             app,
             tk,
@@ -238,11 +231,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 |a, v| a.settings.prefs.desktop_notifications = v,
             )],
             Some("desktopNotifications"),
-        ));
-    // Written to the update preference file the CLI reads (`setAppUpdateChecksEnabled`).
-    let updates = group()
-        .title(t("settings:privacy.updatesHeading"))
-        .footer(t("settings:privacy.updatesTrust"))
+        ))
         .row(srow_a(
             app,
             tk,
@@ -317,7 +306,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             &[("count", &enabled.len().to_string())],
         ),
     )];
-    for (id, label, _) in FILTERS {
+    for (id, label) in FILTERS {
         opts.push(opt(
             id,
             tr(
@@ -340,14 +329,11 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             a.settings.privacy_filter = FILTERS.iter().find(|f| f.0 == v).map(|f| f.0);
         },
     );
-    let hint = filter
-        .and_then(|f| FILTERS.iter().find(|x| x.0 == f))
-        .map(|f| t(f.2))
-        .unwrap_or_else(|| t("settings:privacy.filterAllHint"));
+    // The filter sits in the group's header; each row's trust label says what it sees.
     let outgoing = group()
         .anchor("outgoingConnections")
         .title(t("settings:privacy.leavesHeading"))
-        .footer(t("settings:privacy.leavesDescription"))
+        .action(filter_sel)
         .row(para(
             tk,
             summary,
@@ -366,35 +352,25 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 }),
             ),
             vec![
-                btn(
+                crate::ui::icon_button(
                     tk,
                     "set-review-ai",
+                    &crate::icons::CHEVRON_RIGHT,
                     &t("settings:privacy.reviewAi"),
-                    Btn::Outline,
-                    true,
                 )
                 .on_press(|a: &mut App| {
                     super::open_index(a, super::AI);
                 }),
             ],
         ))
-        .row(fallback)
-        .row(srow(
-            app,
-            tk,
-            t("settings:privacy.filterLabel"),
-            desc(tk, hint),
-            vec![filter_sel],
-        ));
+        .row(fallback);
 
     let mut page = col()
         .w_full()
         .gap(tk.r(1.5))
         .child(offline_g.build(app, tk))
-        .child(lookup.build(app, tk))
         .child(screen.build(app, tk))
-        .child(notif.build(app, tk))
-        .child(updates.build(app, tk))
+        .child(alerts.build(app, tk))
         .child(outgoing.build(app, tk));
     let groups: [(&str, &[Net], &str, &str); 3] = [
         (
@@ -445,14 +421,12 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             let ex = exposure(b);
             let backend = (*b).clone();
             let market = gid == "market";
-            let edit = btn(
+            let edit = crate::ui::icon_button(
                 tk,
-                format!("set-privacy-edit-{}", b.id),
-                &t("common:actions.edit"),
-                Btn::Outline,
-                true,
+                &format!("set-privacy-edit-{}", b.id),
+                &crate::icons::PENCIL,
+                &tr("settings:privacy.editEndpoint", &[("name", &b.name)]),
             )
-            .label(tr("settings:privacy.editEndpoint", &[("name", &b.name)]))
             .on_press(move |a: &mut App| {
                 if market {
                     super::open_index(a, super::MARKET);

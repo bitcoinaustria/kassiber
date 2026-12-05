@@ -36,6 +36,7 @@ use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::overview::add_connection::Source;
 use crate::theme::Tk;
+use crate::ui::button::{Size, Variant, button};
 use crate::ui::ic;
 use meta::{SetupKind, meta, source};
 
@@ -103,9 +104,10 @@ pub struct Form {
     pub sync_after: bool,
 }
 
-pub const CORE_DEFAULT_RPC_URLS: [(&str, &str); 4] = [
+pub const CORE_DEFAULT_RPC_URLS: [(&str, &str); 5] = [
     ("main", "http://127.0.0.1:8332"),
     ("test", "http://127.0.0.1:18332"),
+    ("testnet4", "http://127.0.0.1:48332"),
     ("signet", "http://127.0.0.1:38332"),
     ("regtest", "http://127.0.0.1:18443"),
 ];
@@ -793,7 +795,15 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
         .border_layout();
     footer = if setup_step {
-        let b = picker::button(tk, "add-back", &t("connections:add.back"), false, !busy);
+        let b = button(
+            tk,
+            "add-back",
+            Variant::Outline,
+            Size::Sm,
+            None,
+            &t("connections:add.back"),
+            !busy,
+        );
         footer.child(if busy {
             b
         } else {
@@ -802,8 +812,16 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     } else {
         footer.child(el())
     };
-    let cancel =
-        picker::button(tk, "add-cancel", &t("common:actions.cancel"), false, true).on_press(close);
+    let cancel = button(
+        tk,
+        "add-cancel",
+        Variant::Outline,
+        Size::Sm,
+        None,
+        &t("common:actions.cancel"),
+        true,
+    )
+    .on_press(close);
     let primary = if setup_step {
         let m = meta(src.id);
         let enabled = !busy
@@ -811,7 +829,15 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
             && m.kind() != SetupKind::Planned
             && !submit::missing_backend(app)
             && !(m.source_format == Some("generic_ledger") && ledger_preview::blocks_submit(app));
-        let b = picker::button(tk, "add-submit", &submit::submit_label(app), true, enabled);
+        let b = button(
+            tk,
+            "add-submit",
+            Variant::Default,
+            Size::Sm,
+            None,
+            &submit::submit_label(app),
+            enabled,
+        );
         if enabled {
             b.on_press(submit::submit)
         } else {
@@ -819,15 +845,17 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
         }
     } else {
         let ready = can_continue(app, src);
-        let b = picker::button(
+        let b = button(
             tk,
             "add-continue",
+            Variant::Default,
+            Size::Sm,
+            None,
             &t(if !src.planned {
                 "connections:add.continue"
             } else {
                 "connections:add.plannedLabel"
             }),
-            true,
             ready,
         );
         if ready {
@@ -838,19 +866,18 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     };
     footer = footer.child(row().gap(tk.r(0.5)).child(cancel).child(primary));
 
-    // Close: `absolute top-3 right-3`, a 25.2 pt ghost square at 70 % with an X.
-    let close_btn = row()
-        .key("add-close")
-        .absolute(width - 2.0 - tk.r(0.75) - 25.2, tk.r(0.75))
-        .size(25.2, 25.2)
-        .center()
-        .radius(tk.r(0.125))
-        .opacity(0.7)
-        .role("button")
-        .label(t("common:actions.close"))
-        .focusable(true)
-        .on_press(close)
-        .child(ic(&I::X, tk.r(1.0), tk.fg));
+    // Close: `absolute top-3 right-3`, the shared ghost icon button (as the scanner dialog's).
+    let close_btn = crate::ui::button::icon_button(
+        tk,
+        "add-close",
+        Variant::Ghost,
+        tk.r(1.75),
+        &I::X,
+        tk.r(1.0),
+        t("common:actions.close"),
+    )
+    .absolute(width - 2.0 - tk.r(0.75) - tk.r(1.75), tk.r(0.75))
+    .on_press(close);
 
     // `.kb-glass-dialog`: the background at 80 % over a 12–16 pt backdrop blur, a hairline
     // and a long soft shadow; 1 rem corners.

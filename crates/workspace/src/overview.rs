@@ -186,12 +186,13 @@ fn normalize_chain(value: &Value) -> Option<String> {
     }
     chain_alias(&chain).map(str::to_owned)
 }
-const BITCOIN_NETWORKS: [(&str, &str); 7] = [
+const BITCOIN_NETWORKS: [(&str, &str); 8] = [
     ("main", "main"),
     ("mainnet", "main"),
     ("bitcoin", "main"),
     ("test", "test"),
     ("testnet", "test"),
+    ("testnet4", "testnet4"),
     ("regtest", "regtest"),
     ("signet", "signet"),
 ];

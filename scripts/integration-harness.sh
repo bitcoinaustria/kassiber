@@ -998,7 +998,7 @@ demo_seed_lightning() {
   export KASSIBER_LIGHTNING_BUSINESS_HOME="${KASSIBER_LIGHTNING_BUSINESS_HOME:-$DEMO_HOME/lightning}"
   export KASSIBER_LIGHTNING_BUSINESS_DATA_ROOT="$DEMO_HOME/data"
   export KASSIBER_LIGHTNING_BUSINESS_WORKSPACE="Regtest Demo"
-  export KASSIBER_LIGHTNING_BUSINESS_PROFILE="Full Accounting"
+  export KASSIBER_LIGHTNING_BUSINESS_PROFILE="Regtest Demo"
   export KASSIBER_LIGHTNING_BUSINESS_CONNECTION_LABEL="${KASSIBER_LIGHTNING_BUSINESS_CONNECTION_LABEL:-cln_merchant}"
   export KASSIBER_LIGHTNING_BUSINESS_BACKEND_NAME="${KASSIBER_LIGHTNING_BUSINESS_BACKEND_NAME:-cln-merchant}"
   export KASSIBER_LIGHTNING_BUSINESS_EMBEDDED=1
@@ -1029,7 +1029,7 @@ demo_seed_lightning() {
     --machine \
     journals process \
     --workspace "Regtest Demo" \
-    --profile "Full Accounting" >/dev/null
+    --profile "Regtest Demo" >/dev/null
 }
 
 demo_seed_btcpay() {
@@ -1061,6 +1061,11 @@ demo_seed_source_funds() {
   py -m dev.regtest.source_funds_seed --demo-home "$DEMO_HOME" >/dev/null
 }
 
+demo_seed_expense_documents() {
+  echo "Attaching sample invoices and payslips to the business expenses..."
+  py -m dev.regtest.expense_documents_seed --demo-home "$DEMO_HOME" >/dev/null
+}
+
 demo_build_book() {
   local checksum
   local current_checksum
@@ -1074,6 +1079,7 @@ demo_build_book() {
     demo_seed_btcpay
     demo_seed_lightning
     demo_seed_source_funds
+    demo_seed_expense_documents
     demo_write_manifest "$checksum"
     echo "Reusing existing demo book (scenario unchanged): $DEMO_HOME/data"
     return 0
@@ -1088,8 +1094,9 @@ demo_build_book() {
   fi
 
   demo_assert_safe_home rebuild
-  rm -rf "$DEMO_HOME/data" "$DEMO_HOME/exports" "$DEMO_HOME/imports" "$DEMO_HOME/lightning" \
-    "$DEMO_HOME/demo-summary.json" "$DEMO_HOME/source-funds-seed.json" "$DEMO_MANIFEST"
+  rm -rf "$DEMO_HOME/data" "$DEMO_HOME/attachments" "$DEMO_HOME/exports" "$DEMO_HOME/imports" "$DEMO_HOME/lightning" \
+    "$DEMO_HOME/demo-summary.json" "$DEMO_HOME/source-funds-seed.json" \
+    "$DEMO_HOME/expense-documents-seed.json" "$DEMO_MANIFEST"
   mkdir -p "$DEMO_HOME"
   echo "Building the demo book (a few minutes of regtest history)..."
   KASSIBER_REGTEST_DEMO_ROOT="$DEMO_HOME" py -m tests.integration.regtest_demo \
@@ -1101,6 +1108,7 @@ demo_build_book() {
   demo_seed_btcpay
   demo_seed_lightning
   demo_seed_source_funds
+  demo_seed_expense_documents
   demo_write_manifest "$checksum"
 }
 

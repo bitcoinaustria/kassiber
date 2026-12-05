@@ -30,10 +30,12 @@ use crate::app::{App, Reply, ToastTone};
 use crate::i18n::{has, t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::button::{Size, Variant, button, button_busy};
+use crate::ui::field_error;
 use crate::ui::ic;
 use form::{
-    Variant, badge, badge_secondary, button, error_line, input, notice, notice_with, select_menu,
-    select_trigger, setup_field, sm_medium, xs,
+    badge, badge_secondary, input, notice, notice_with, select_menu, select_trigger, setup_field,
+    sm_medium, xs,
 };
 use model::{
     ACTIONS, Choice, DEFAULT_PAYMENT_METHOD_ID, Instance, ManualRoute, Method, Plan, Store, Tone,
@@ -1047,21 +1049,16 @@ pub fn panel(
     );
     out = out.child(label_field);
 
-    let saved_btn = button(
+    // Saved or new instance: one segmented control, the chosen mode raised.
+    let saved_btn = crate::ui::segment(
         tk,
         "btcpay-mode-saved",
-        if mode == Mode::Saved {
-            Variant::Secondary
-        } else {
-            Variant::Outline
-        },
-        false,
-        None,
-        &t("connections:add.btcpay.savedInstance"),
-        !saved.is_empty(),
-    );
+        t("connections:add.btcpay.savedInstance"),
+        mode == Mode::Saved,
+    )
+    .grow(1.0);
     let saved_btn = if saved.is_empty() {
-        saved_btn
+        saved_btn.disabled(true).focusable(false).opacity(0.5)
     } else {
         saved_btn.on_press(|a: &mut App| {
             let def = default_saved(&saved_instances(a));
@@ -1074,29 +1071,20 @@ pub fn panel(
             reset_plan(a);
         })
     };
-    let new_btn = button(
+    let new_btn = crate::ui::segment(
         tk,
         "btcpay-mode-new",
-        if mode == Mode::New {
-            Variant::Secondary
-        } else {
-            Variant::Outline
-        },
-        false,
-        None,
-        &t("connections:add.btcpay.newInstance"),
-        true,
+        t("connections:add.btcpay.newInstance"),
+        mode == Mode::New,
     )
+    .grow(1.0)
     .on_press(|a: &mut App| {
         let s = stm(a);
         s.user_chose_mode = true;
         s.mode = Mode::New;
         reset_plan(a);
     });
-    out = out.child(form::grid2(
-        tk.r(0.5),
-        vec![saved_btn.w_full(), new_btn.w_full()],
-    ));
+    out = out.child(crate::ui::segmented(tk, vec![saved_btn, new_btn]).w_full());
 
     if mode == Mode::Saved {
         let opts: Vec<form::Opt> = saved
@@ -1185,16 +1173,13 @@ pub fn panel(
     } else {
         t("connections:add.btcpay.checkKey")
     };
-    let mut check = button(
+    let mut check = button_busy(
         tk,
         "btcpay-discover",
-        if s.plan.is_some() {
-            Variant::Outline
-        } else {
-            Variant::Secondary
-        },
-        true,
-        pending.then_some((&I::LOADER_CIRCLE, tk.r(0.875), true)),
+        Variant::Outline,
+        Size::Sm,
+        pending,
+        None,
         &check_label,
         inst.is_some() && !pending,
     );
@@ -1224,10 +1209,10 @@ pub fn panel(
         .child(sm_medium(tk, t("connections:add.btcpay.discoverStepTitle")))
         .child(check_row);
     if let Some(e) = &s.plan_error {
-        discover = discover.child(error_line(tk, e.clone(), true));
+        discover = discover.child(field_error(tk, e.clone(), true));
     }
     if s.show_errors && issue == Some("discover_first") && s.plan_error.is_none() {
-        discover = discover.child(error_line(
+        discover = discover.child(field_error(
             tk,
             t("connections:add.btcpay.issue.discover_first"),
             false,
@@ -1245,7 +1230,7 @@ pub fn panel(
                 tk,
                 "btcpay-use-csv",
                 Variant::Ghost,
-                true,
+                Size::Sm,
                 None,
                 &t("connections:add.btcpay.manualCsvAlternative"),
                 true,
@@ -1333,16 +1318,13 @@ fn key_step(app: &App, tk: &Tk) -> El {
         })
         .collect();
     let link_pending = s.key_guide_pending;
-    let mut open = button(
+    let mut open = button_busy(
         tk,
         "btcpay-authorize",
         Variant::Outline,
-        true,
-        Some(if link_pending {
-            (&I::LOADER_CIRCLE, tk.r(0.875), true)
-        } else {
-            (&I::EXTERNAL_LINK, tk.r(0.875), false)
-        }),
+        Size::Sm,
+        link_pending,
+        Some(&I::EXTERNAL_LINK),
         &if link_pending {
             t("connections:add.btcpay.openingAuthorize")
         } else {
@@ -1394,7 +1376,7 @@ fn key_step(app: &App, tk: &Tk) -> El {
                 .child(xs(tk, hint, tk.muted_fg)),
         );
     if let Some(e) = &s.authorize_error {
-        b = b.child(error_line(tk, e.clone(), false));
+        b = b.child(field_error(tk, e.clone(), false));
     }
     // `<details>`: the summary with the browser's disclosure triangle, then the steps.
     let open_d = s.manual_open;
@@ -1609,12 +1591,14 @@ fn plan_view(
             .and_then(|k| k.authorize_url.clone())
         {
             parts.push(
-                form::link_button(
+                button(
                     tk,
                     "btcpay-upgrade",
-                    &I::EXTERNAL_LINK,
+                    Variant::Link,
+                    Size::Xs,
+                    Some(&I::EXTERNAL_LINK),
                     &t("connections:add.btcpay.key.upgrade"),
-                    ink,
+                    true,
                 )
                 .on_press(move |a: &mut App| stm(a).open_url = Some(url.clone())),
             );
@@ -1768,7 +1752,7 @@ fn plan_view(
     if s.show_errors
         && let Some(i) = issue.filter(|i| *i != "discover_first" && *i != "manual_store_id")
     {
-        out = out.child(error_line(
+        out = out.child(field_error(
             tk,
             t(&format!("connections:add.btcpay.issue.{i}")),
             true,
@@ -1949,9 +1933,9 @@ fn synthetic_plan(read_only: bool) -> Plan {
         "payment_methods": [
             {"store_id": "store-popup", "payment_method_id": "BTC-CHAIN", "label": "Bitcoin on-chain", "enabled": true, "sync_supported": true, "rail": "onchain", "chain": "bitcoin", "bitcoin_asset": true,
              "settlement": "btc_onchain", "network": "regtest", "wallet_fingerprint": "btcpay-wallet:shared",
-             "owned_by": {"wallet": "Regtest Spending Wallet", "wallet_id": "w-1"}, "shared_with": [{"store_id": "store-cafe", "payment_method_id": "BTC-CHAIN"}],
+             "owned_by": {"wallet": "Spending", "wallet_id": "w-1"}, "shared_with": [{"store_id": "store-cafe", "payment_method_id": "BTC-CHAIN"}],
              "actions": {"wallet_source": {"available": false, "reason": "wallet_history_permission_missing"}, "existing_wallet": {"available": true, "reason": null}, "provenance_only": {"available": true, "reason": null}, "skip": {"available": true, "reason": null}},
-             "recommendation": {"action": "existing_wallet", "wallet": "Regtest Spending Wallet", "reason": "wallet_recognised"}},
+             "recommendation": {"action": "existing_wallet", "wallet": "Spending", "reason": "wallet_recognised"}},
             {"store_id": "store-cafe", "payment_method_id": "BTC-LN", "label": "Lightning", "enabled": true, "sync_supported": false, "rail": "lightning", "chain": "bitcoin", "bitcoin_asset": true,
              "settlement": "lightning", "ledger_group": "lightning",
              "actions": {"wallet_source": {"available": false, "reason": "not_on_chain"}, "existing_wallet": {"available": false, "reason": "not_on_chain"}, "payment_ledger": {"available": true, "reason": null}, "provenance_only": {"available": true, "reason": null}, "skip": {"available": true, "reason": null}},

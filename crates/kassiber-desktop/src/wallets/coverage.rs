@@ -73,6 +73,53 @@ pub fn tone(c: &Value) -> Tone {
     }
 }
 
+/// Whether coverage is read as of the sample's own end: only while the demo book is open
+/// (docs/reference/demo.md). The demo is a frozen offline copy with no backend, complete when it
+/// was written; measured against today every live source would be "behind" and could never
+/// catch up, which is not something the user can or should act on there.
+pub fn frozen(app: &crate::app::App) -> bool {
+    app.demo.active.is_some()
+}
+
+/// One source's coverage as the demo shows it: "behind" (today, or the period's end) reads as
+/// current. A failed sync, a source never imported and unknown coverage stay as they are.
+pub fn freeze(c: &mut Value) {
+    if state(c) == "behind"
+        && let Some(o) = c.as_object_mut()
+    {
+        o.insert("freshness_state".into(), "current".into());
+        o.insert("reason".into(), "covered".into());
+        o.insert("action".into(), "none".into());
+        o.insert("needs_action".into(), false.into());
+    }
+}
+
+/// A `ui.sources.coverage` report as the demo shows it: every source frozen, the summary
+/// recounted from them.
+pub fn freeze_report(r: &mut Value) {
+    let Some(sources) = r.get_mut("sources").and_then(Value::as_array_mut) else {
+        return;
+    };
+    sources.iter_mut().for_each(freeze);
+    let count = |st: &str| sources.iter().filter(|c| state(c) == st).count();
+    let (current, behind) = (count("current"), count("behind"));
+    let needs = sources.iter().filter(|c| c["needs_action"] == true).count();
+    if let Some(summary) = r.get_mut("summary").and_then(Value::as_object_mut) {
+        summary.insert("current".into(), current.into());
+        summary.insert("behind".into(), behind.into());
+        summary.insert("needs_action".into(), needs.into());
+    }
+}
+
+/// A `ui.sources.coverage` answer as this book shows it (frozen in the demo).
+pub fn report_shown(app: &crate::app::App, data: &Value) -> Value {
+    let mut r = data.clone();
+    if frozen(app) {
+        freeze_report(&mut r);
+    }
+    r
+}
+
 /// `coverageNeedsAction`.
 pub fn needs_action(c: Option<&Value>) -> bool {
     c.is_some_and(|c| c["needs_action"] == true)

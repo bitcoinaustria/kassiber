@@ -7,7 +7,7 @@ use rune::{Color, Cx, El, TextStyle, col, row, text};
 use serde_json::Value;
 
 use super::view::{connections, hexc};
-use super::widgets::{select_menu, select_trigger, tnum, toggle};
+use super::widgets::{select_menu, tnum, toggle};
 use super::{Popup, model};
 use crate::app::{App, Load};
 use crate::format;
@@ -116,17 +116,14 @@ pub fn lightning_panel(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) ->
             let id = conn["id"].as_str().unwrap_or("").to_owned();
             let label = conn["label"].as_str().unwrap_or("").to_owned();
             let open = ui.popup == Some(Popup::LnConnection);
-            let trigger = select_trigger(
-                tk,
-                "rep-ln-connection",
-                Some(&t("connections:node.profitabilityReport.connection")),
-                &label,
-                false,
-                false,
-                true,
-                open,
-                false,
-            );
+            // A toolbar menu (docs/buttons.md), with the select's semantics: named by the
+            // field, valued by the connection.
+            let name = t("connections:node.profitabilityReport.connection");
+            let trigger = crate::ui::button::trigger(tk, "rep-ln-connection", None, &label, true)
+                .role("combobox")
+                .label(name.clone())
+                .a11y_value(label.clone())
+                .help(name);
             let trigger = crate::ui::popup::trigger(
                 trigger,
                 crate::ui::popup::Kind::Listbox,
@@ -207,31 +204,20 @@ fn ln_body(app: &App, tk: &Tk, id: &str) -> El {
         t("connections:node.profitabilityReport.run")
     };
     let conn = id.to_owned();
-    let mut run = w::button_surface(
+    let mut run = crate::ui::button::button_busy(
         tk,
-        row()
-            .key("rep-ln-run")
-            .h(tk.r(2.0))
-            .px(tk.r(0.625))
-            .gap(tk.r(0.375))
-            .center(),
+        "rep-ln-run",
         Variant::Outline,
-    )
-    .role("button")
-    .label(label.clone())
-    .focusable(!fetching)
-    .disabled(fetching);
-    let mut glyph = ic(&I::REFRESH_CW, tk.r(0.875), tk.fg);
-    if fetching {
-        glyph = glyph.looping(rune::LoopSpec::rotation(1.0));
-        run = run.opacity(0.5);
-    } else {
+        Size::Sm,
+        fetching,
+        Some(&I::REFRESH_CW),
+        &label,
+        !fetching,
+    );
+    if !fetching {
         // Contacts the node: only from this press.
         run = run.on_press(move |a: &mut App| super::run_ln(a, &conn));
     }
-    run = run
-        .child(glyph)
-        .child(text(label).font(tk.tsm(500.0)).color(tk.fg));
     let wrap = |inner: El| {
         col()
             .w_full()
@@ -498,21 +484,19 @@ fn para(tk: &Tk, v: String, muted: bool) -> El {
         .w_full()
 }
 
-/// An underlined link (`underline`) that navigates to `href`.
+/// A text link that navigates to `href`.
 fn link(tk: &Tk, key: String, label: String, href: String, small: bool) -> El {
-    let style = if small { tk.txs(400.0) } else { tk.tsm(400.0) };
-    let n = label.len();
-    row()
-        .key(key)
-        .role("link")
-        .label(label.clone())
-        .focusable(true)
-        .on_press(move |a: &mut App| a.navigate(&href))
-        .child(
-            rune::rich(label, vec![rune::Span::new(0, n).underline(tk.fg)])
-                .font(style)
-                .color(tk.fg),
-        )
+    w::button(
+        tk,
+        key,
+        Variant::Link,
+        if small { Size::Xs } else { Size::Sm },
+        None,
+        &label,
+        true,
+    )
+    .role("link")
+    .on_press(move |a: &mut App| a.navigate(&href))
 }
 
 fn result_link(reference: &Value) -> String {
@@ -869,10 +853,19 @@ fn source(app: &App, tk: &Tk, src: &Value, label: &str, reference: &Value, node:
                 v.push(n.clone());
             }
         })
+        // A disclosure row (its summary wraps, which a shared button cannot): the chevron the
+        // Files card's folds use.
         .child(
-            text(if open { "▾" } else { "▸" })
-                .font(tk.tsm(400.0))
-                .color(tk.fg),
+            ic(
+                if open {
+                    &I::CHEVRON_DOWN
+                } else {
+                    &I::CHEVRON_RIGHT
+                },
+                tk.r(0.875),
+                tk.muted_fg,
+            )
+            .mt(tk.r(0.1875)),
         )
         .child(
             text(summary_text)

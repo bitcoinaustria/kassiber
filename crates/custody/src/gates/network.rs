@@ -101,6 +101,7 @@ fn domains(raw: &Payload, config: &Payload, asset: &SqlValue) -> (Option<String>
                     "main" | "mainnet" | "bitcoin" | "liquid" | "liquidv1" => "main",
                     "test" | "testnet" | "liquidtestnet" => "test",
                     "regtest" | "elements" | "elementsregtest" => "regtest",
+                    "testnet4" => "testnet4",
                     "signet" => "signet",
                     _ => return (None, false),
                 };
@@ -109,10 +110,12 @@ fn domains(raw: &Payload, config: &Payload, asset: &SqlValue) -> (Option<String>
         }
     }
     let asset = normalized(asset).replace("l-btc", "lbtc");
+    // Testnet4 is Bitcoin only: Liquid evidence there is a contradiction.
     if families.len() > 1
         || domains.len() > 1
         || asset == "btc" && families.contains("liquid")
         || asset == "lbtc" && families.contains("bitcoin")
+        || domains.contains("testnet4") && (families.contains("liquid") || asset == "lbtc")
     {
         return (None, false);
     }
@@ -157,16 +160,34 @@ fn evidence_with(row: &NetworkRow, configs: &mut Configs) -> Evidence {
     );
     if raw.source.as_str() == Some("bullbitcoin_wallet_csv")
         && ["bitcoin", "liquid", "lightning"].contains(&text(&raw.network).py_lower().as_str())
-        || row.wallet_kind.value().as_str() == Some("coinbase")
-            && matches!(raw.network, SqlValue::Object(_))
     {
         raw.network = SqlValue::Null;
     }
-    // Binance names the coin's transfer rail; "BTC" is Bitcoin on chain, and
-    // Binance runs on mainnet only. Other rails stay unsupported evidence.
+    // Coinbase's network object is settlement data; one naming the bitcoin
+    // network on a BTC row is mainnet evidence, as custody's scope reads it
+    // (`evidence::coinbase_network_names_bitcoin`), and any other declares
+    // nothing.
+    if row.wallet_kind.value().as_str() == Some("coinbase")
+        && matches!(raw.network, SqlValue::Object(_))
+    {
+        raw.network = if row.asset.value().as_str() == Some("BTC")
+            && crate::evidence::coinbase_network_names_bitcoin(&raw.network.json())
+        {
+            SqlValue::Text("main".into())
+        } else {
+            SqlValue::Null
+        };
+    }
+    // Binance names the coin's transfer rail; "BTC" and "SEGWITBTC" are
+    // Bitcoin on chain, "LIGHTNING" bitcoin off chain, and Binance runs on
+    // mainnet only (`evidence::binance_bitcoin_rail`). Other rails stay
+    // unsupported evidence.
     if row.wallet_kind.value().as_str() == Some("binance")
         && row.asset.value().as_str() == Some("BTC")
-        && raw.network.as_str() == Some("BTC")
+        && raw
+            .network
+            .as_str()
+            .is_some_and(|rail| crate::evidence::BINANCE_BITCOIN_RAILS.contains(&rail))
     {
         raw.network = SqlValue::Text("main".into());
     }
@@ -680,6 +701,7 @@ mod tests {
                 json!(null),
                 json!("main"),
                 json!("regtest"),
+                json!("testnet4"),
                 json!("signet"),
                 json!("invalid"),
                 json!(false),
@@ -691,6 +713,62 @@ mod tests {
                     assert_eq!(evidence(&row), super::super::evidence(&value));
                 }
             }
+        }
+    }
+
+    /// Testnet4 is Bitcoin only: Liquid evidence on it contradicts itself, in
+    /// both implementations, while Bitcoin testnet4 evidence stays valid.
+    #[test]
+    fn liquid_evidence_on_testnet4_is_a_contradiction() {
+        for (raw, asset, valid) in [
+            (
+                json!({"chain":"liquid","network":"testnet4"}),
+                "LBTC",
+                false,
+            ),
+            (json!({"network":"testnet4"}), "LBTC", false),
+            (
+                json!({"chain":"elements","network":"testnet4"}),
+                "other",
+                false,
+            ),
+            (json!({"chain":"bitcoin","network":"testnet4"}), "BTC", true),
+            (json!({"network":"testnet4"}), "BTC", true),
+        ] {
+            let value = json!({"asset":asset,"raw_json":raw});
+            let row = serde_json::from_value(value.clone()).unwrap();
+            let found = evidence(&row);
+            assert_eq!(found.2, valid, "{value}");
+            assert_eq!(found, super::super::evidence(&value), "{value}");
+        }
+    }
+
+    #[test]
+    fn a_coinbase_object_naming_bitcoin_is_mainnet_evidence() {
+        for (raw, asset, expected) in [
+            (
+                json!({"network": {"name": "bitcoin", "hash": "ab"}}),
+                "BTC",
+                Some("main"),
+            ),
+            (
+                json!({"network": {"network_name": " Bitcoin "}}),
+                "BTC",
+                Some("main"),
+            ),
+            (json!({"network": {"status": "confirmed"}}), "BTC", None),
+            (json!({"network": {"name": "lightning"}}), "BTC", None),
+            (
+                json!({"network": {"name": "bitcoin", "network_name": "ethereum"}}),
+                "BTC",
+                None,
+            ),
+            (json!({"network": {"name": "bitcoin"}}), "ETH", None),
+        ] {
+            let value = json!({"wallet_kind": "coinbase", "asset": asset, "raw_json": raw});
+            let row: NetworkRow = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(evidence(&row).0.as_deref(), expected, "{value}");
+            assert_eq!(evidence(&row), super::super::evidence(&value), "{value}");
         }
     }
 

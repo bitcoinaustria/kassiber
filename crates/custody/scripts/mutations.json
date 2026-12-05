@@ -2343,8 +2343,8 @@
   {
     "id": "J-pair-rail",
     "file": "crates/custody/src/interpretation/pairs.rs",
-    "find": "if cross_rail && text(&pair[\"policy\"]) != \"carrying-value\" && !exact_transition {",
-    "replace": "if false {",
+    "find": "        if cross_rail\n            && text(&pair[\"policy\"]) != \"carrying-value\"\n",
+    "replace": "        if false\n            && text(&pair[\"policy\"]) != \"carrying-value\"\n",
     "expect_failing": [
       "pair_cross_rail_unreviewed"
     ],
@@ -24302,8 +24302,8 @@
   {
     "id": "physical-scope-fast-external",
     "file": "crates/custody/src/graph.rs",
-    "find": "            } else if strict_txid(row.at(\"external_id\")).is_none() {\n                return None;\n            }",
-    "replace": "            } else {\n                return None;\n            }",
+    "find": "            } else if strict_txid(row.at(\"external_id\")).is_none()\n",
+    "replace": "            } else if true\n",
     "expect_failing": [
       "cpython_onchain_scopes"
     ],
@@ -25588,8 +25588,8 @@
   {
     "id": "exchange-txid-amount",
     "file": "crates/custody/src/interpretation/exchange.rs",
-    "find": "        && principal(source) == principal(target)\n}",
-    "replace": "        && principal(source) > -1\n}",
+    "find": "    withdrawal_shape(source, target) && principal(source) == principal(target)\n}",
+    "replace": "    withdrawal_shape(source, target)\n}",
     "expect_failing": [
       "exchange_txid_strike_gross",
       "exchange_txid_river_gross"
@@ -25599,8 +25599,8 @@
   {
     "id": "exchange-txid-owned-input",
     "file": "crates/custody/src/interpretation/exchange.rs",
-    "find": "        if !index\n            .input_owners(&py::project(entry), &physical)?\n            .is_empty()\n        {",
-    "replace": "        if index\n            .input_owners(&py::project(entry), &physical)?\n            .is_empty()\n            && false\n        {",
+    "find": "    if legs.inputs.iter().any(|owners| !owners.is_empty()) {",
+    "replace": "    if legs.inputs.iter().any(|owners| !owners.is_empty()) && false {",
     "expect_failing": [
       "exchange_txid_strike_owned_input",
       "exchange_txid_river_owned_input"
@@ -25610,8 +25610,8 @@
   {
     "id": "exchange-txid-owner-alone",
     "file": "crates/custody/src/interpretation/exchange.rs",
-    "find": "    if *owners != BTreeSet::from([text(&target[\"wallet_id\"])]) {",
-    "replace": "    if owners.is_empty() {",
+    "find": "    if owned.iter().any(|(_, owner)| *owner != wallet) {",
+    "replace": "    if owned.is_empty() {",
     "expect_failing": [
       "exchange_txid_strike_foreign_owner",
       "exchange_txid_river_foreign_owner"
@@ -25621,13 +25621,13 @@
   {
     "id": "exchange-txid-output-value",
     "file": "crates/custody/src/interpretation/exchange.rs",
-    "find": "    if value.clone() * BigInt::from(1000) != BigInt::from(principal(target)) {",
-    "replace": "    if value.clone() * BigInt::from(1000) == BigInt::from(-1) {",
+    "find": "    Ok((paid == principal(target)).then_some(outputs))",
+    "replace": "    Ok(Some(outputs))",
     "expect_failing": [
       "exchange_txid_strike_short_receipt",
       "exchange_txid_river_short_receipt"
     ],
-    "rule": "The owned output must be exactly the receipt row's amount."
+    "rule": "The owned outputs must be exactly the receipt row's amount."
   },
   {
     "id": "exchange-txid-dismissed",
@@ -25643,13 +25643,13 @@
   {
     "id": "exchange-txid-wallet-kind",
     "file": "crates/custody/src/interpretation/exchange.rs",
-    "find": "            || !WALLET_KINDS.contains(&kind.as_str())\n",
-    "replace": "",
+    "find": "fn platform_kind(row: &Value) -> bool {\n    super::platforms::is_platform_row(",
+    "replace": "fn platform_kind(row: &Value) -> bool {\n    true || super::platforms::is_platform_row(",
     "expect_failing": [
       "exchange_txid_strike_other_kind",
       "exchange_txid_river_other_kind"
     ],
-    "rule": "Only a Strike or River wallet's withdrawal is platform evidence."
+    "rule": "Only a supported platform wallet's row is platform evidence."
   },
   {
     "id": "exchange-txid-pair-gate",
@@ -25672,6 +25672,341 @@
       "exchange_txid_river_exact"
     ],
     "rule": "Same-txid platform withdrawals are promoted before the pair compiler runs."
+  },
+  {
+    "id": "exchange-txid-split-sum",
+    "file": "crates/custody/src/interpretation/exchange.rs",
+    "find": "        if all.iter().map(|o| o.amount_msat).sum::<i128>() != principal(source)\n",
+    "replace": "        if false\n",
+    "expect_failing": [
+      "split_payout_producer_refuses_inexact_amounts"
+    ],
+    "rule": "A split payout's owned outputs must add up to exactly the platform row."
+  },
+  {
+    "id": "exchange-txid-split-leg",
+    "file": "crates/custody/src/interpretation/exchange.rs",
+    "find": "        if outputs.iter().map(|o| o.amount_msat).sum::<i128>() != principal(*target) {",
+    "replace": "        if outputs.iter().map(|o| o.amount_msat).sum::<i128>() == -1 {",
+    "expect_failing": [
+      "split_payout_producer_refuses_inexact_amounts"
+    ],
+    "rule": "Each receipt of a split payout must be exactly its own owned outputs."
+  },
+  {
+    "id": "exchange-txid-split-dismissed",
+    "file": "crates/custody/src/interpretation/exchange.rs",
+    "find": "                dismissed.contains(&(out_id.clone(), in_id.clone()))\n                    || !withdrawal_shape(source, target)",
+    "replace": "                !withdrawal_shape(source, target)",
+    "expect_failing": [
+      "undoing_one_leg_of_a_split_payout_restores_the_hold"
+    ],
+    "rule": "Undoing one leg of a split payout undoes the whole automatic payout."
+  },
+  {
+    "id": "exchange-txid-deposit-amount",
+    "file": "crates/custody/src/interpretation/exchange.rs",
+    "find": "        && principal(source) == principal(target)\n        && target[\"fee_msat\"].as_i64() == Some(0)",
+    "replace": "        && target[\"fee_msat\"].as_i64() == Some(0)",
+    "expect_failing": [
+      "exchange_deposit_beside_another_payment_keeps_its_hold"
+    ],
+    "rule": "A deposit must credit everything the owned send moved out of the book."
+  },
+  {
+    "id": "exchange-txid-deposit-promote",
+    "file": "crates/custody/src/interpretation/exchange.rs",
+    "find": "        let deposit = linkable(&pair[\"in\"]) && deposit_shape(source, target);",
+    "replace": "        let deposit = false;",
+    "expect_failing": [
+      "exchange_deposit_crediting_all_of_an_owned_send_moves_exactly"
+    ],
+    "rule": "An owned send credited exactly by one platform deposit row moves without review."
+  },
+  {
+    "id": "exchange-txid-split-promote",
+    "file": "crates/custody/src/interpretation/exchange.rs",
+    "find": "    promoted.extend(split_payouts(",
+    "replace": "    std::mem::drop(split_payouts(",
+    "expect_failing": [
+      "exchange_split_payout_to_two_wallets_moves_each_receipt_and_the_fee_once",
+      "exchange_txid_strike_two_wallets",
+      "exchange_txid_river_two_wallets"
+    ],
+    "rule": "A platform payout split exactly across owned wallets moves each receipt."
+  },
+  {
+    "id": "evidence-binance-rail-scope",
+    "file": "crates/custody/src/evidence.rs",
+    "find": "    let n = if binance_bitcoin_rail(&kind, &asset, &raw)\n",
+    "replace": "    let n = if false\n",
+    "expect_failing": [
+      "kraken_and_binance_withdrawals_naming_their_txid_move_exactly",
+      "binance_internal_transfers_never_pair_by_txid"
+    ],
+    "rule": "A Binance BTC row's BTC rail code scopes it to Bitcoin mainnet, txid or not."
+  },
+  {
+    "id": "evidence-binance-internal-event-key",
+    "file": "crates/custody/src/evidence.rs",
+    "find": "        candidates.clear();\n",
+    "replace": "",
+    "expect_failing": [
+      "binance_internal_transfers_never_pair_by_txid"
+    ],
+    "rule": "A transfer between Binance accounts takes no chain event identity from a txid-shaped id."
+  },
+  {
+    "id": "evidence-binance-unnamed-rail-event-key",
+    "file": "crates/custody/src/evidence.rs",
+    "find": "        || (wallet_kind == \"binance\" && !binance_chain_rail(&raw().field(\"network\")))\n",
+    "replace": "",
+    "expect_failing": [
+      "binance_internal_transfers_never_pair_by_txid"
+    ],
+    "rule": "A Binance row naming no on-chain rail takes no chain event identity from its txid."
+  },
+  {
+    "id": "graph-binance-internal-transfer",
+    "file": "crates/custody/src/graph.rs",
+    "find": "    if evidence::binance_internal(&kind, &raw)\n        ||",
+    "replace": "    if false\n        ||",
+    "expect_failing": [
+      "binance_internal_transfers_never_pair_by_txid"
+    ],
+    "rule": "A Binance internal transfer takes no physical scope whatever its network."
+  },
+  {
+    "id": "graph-binance-unnamed-rail",
+    "file": "crates/custody/src/graph.rs",
+    "find": "        || kind == \"binance\" && !evidence::binance_chain_rail(&raw.field(\"network\"))\n",
+    "replace": "",
+    "expect_failing": [
+      "binance_rows_take_a_physical_scope_only_on_the_chain_rail"
+    ],
+    "rule": "A Binance row naming no on-chain rail takes no physical scope."
+  },
+  {
+    "id": "graph-binance-rail-network",
+    "file": "crates/custody/src/graph.rs",
+    "find": "        if rail && evidence::binance_chain_rail(&payload[\"network\"])\n            ||",
+    "replace": "        if false\n            ||",
+    "expect_failing": [
+      "kraken_and_binance_withdrawals_naming_their_txid_move_exactly"
+    ],
+    "rule": "The physical scope reads Binance's rail code as the evidence scope does."
+  },
+  {
+    "id": "evidence-coinbase-rail-scope",
+    "file": "crates/custody/src/evidence.rs",
+    "find": "        || coinbase_bitcoin_rail(&kind, &asset, &raw)\n",
+    "replace": "",
+    "expect_failing": [
+      "coinbase_network_objects_scope_and_name_their_chain_transaction"
+    ],
+    "rule": "A Coinbase BTC row whose network object names bitcoin is scoped to mainnet."
+  },
+  {
+    "id": "evidence-coinbase-rail-every-name",
+    "file": "crates/custody/src/evidence.rs",
+    "find": "names.iter().all(|name| name == \"bitcoin\")",
+    "replace": "names.iter().any(|name| name == \"bitcoin\")",
+    "expect_failing": [
+      "coinbase_network_objects_scope_and_name_their_chain_transaction"
+    ],
+    "rule": "Every network name a Coinbase row gives must be bitcoin."
+  },
+  {
+    "id": "evidence-coinbase-rail-named",
+    "file": "crates/custody/src/evidence.rs",
+    "find": "network.is_object() && !names.is_empty() && ",
+    "replace": "network.is_object() && ",
+    "expect_failing": [
+      "coinbase_network_objects_scope_and_name_their_chain_transaction"
+    ],
+    "rule": "A Coinbase network object naming no network stays unscoped."
+  },
+  {
+    "id": "evidence-coinbase-off-blockchain",
+    "file": "crates/custody/src/evidence.rs",
+    "find": "        || lower(&raw.field(\"network\")[\"status\"]) == \"off_blockchain\"\n",
+    "replace": "",
+    "expect_failing": [
+      "coinbase_network_objects_scope_and_name_their_chain_transaction"
+    ],
+    "rule": "A Coinbase move Coinbase states off_blockchain has no chain identity."
+  },
+  {
+    "id": "evidence-coinbase-internal-counterparty",
+    "file": "crates/custody/src/evidence.rs",
+    "find": "                    \"user\" | \"account\" | \"email\"\n",
+    "replace": "                    \"email\"\n",
+    "expect_failing": [
+      "coinbase_network_objects_scope_and_name_their_chain_transaction"
+    ],
+    "rule": "A Coinbase move to or from a Coinbase user or account has no chain identity."
+  },
+  {
+    "id": "evidence-coinbase-internal-marker",
+    "file": "crates/custody/src/evidence.rs",
+    "find": "    (!rail.is_empty() && rail != \"bitcoin\")\n        || ",
+    "replace": "    ",
+    "expect_failing": [
+      "coinbase_network_objects_scope_and_name_their_chain_transaction"
+    ],
+    "rule": "The importer's normalized_network marker keeps a Coinbase move off chain."
+  },
+  {
+    "id": "graph-coinbase-fast-path",
+    "file": "crates/custody/src/graph.rs",
+    "find": "                && text(row.at(\"wallet_kind\")).py_strip().py_lower() != \"coinbase\"\n",
+    "replace": "",
+    "expect_failing": [
+      "coinbase_network_objects_scope_and_name_their_chain_transaction"
+    ],
+    "rule": "A Coinbase row keyed by its Coinbase id reaches the network.hash reading."
+  },
+  {
+    "id": "graph-coinbase-hash-identity",
+    "file": "crates/custody/src/graph.rs",
+    "find": "        txids.insert(hash);\n    }\n    if txids.len() > 1 {",
+    "replace": "        drop(hash);\n    }\n    if txids.len() > 1 {",
+    "expect_failing": [
+      "coinbase_network_objects_scope_and_name_their_chain_transaction"
+    ],
+    "rule": "A Coinbase row's network.hash is its chain transaction."
+  },
+  {
+    "id": "graph-coinbase-rail-network",
+    "file": "crates/custody/src/graph.rs",
+    "find": "            || coinbase && payload[\"network\"].is_object()\n",
+    "replace": "",
+    "expect_failing": [
+      "coinbase_network_objects_scope_and_name_their_chain_transaction"
+    ],
+    "rule": "The physical scope reads Coinbase's network object as the evidence scope does."
+  },
+  {
+    "id": "graph-coinbase-internal-transfer",
+    "file": "crates/custody/src/graph.rs",
+    "find": "        || evidence::coinbase_internal(&kind, &raw)\n    {",
+    "replace": "    {",
+    "expect_failing": [
+      "coinbase_network_objects_scope_and_name_their_chain_transaction"
+    ],
+    "rule": "A Coinbase move inside Coinbase takes no physical scope, whatever txid its raw row names."
+  },
+  {
+    "id": "evidence-coinbase-internal-event-key",
+    "file": "crates/custody/src/evidence.rs",
+    "find": "        || coinbase_internal(&wallet_kind, raw())\n    {",
+    "replace": "    {",
+    "expect_failing": [
+      "coinbase_network_objects_scope_and_name_their_chain_transaction"
+    ],
+    "rule": "A Coinbase move inside Coinbase takes no chain event key from a txid-shaped id."
+  },
+  {
+    "id": "evidence-coinbase-object-unscoped",
+    "file": "crates/custody/src/evidence.rs",
+    "find": "    } else if kind == \"coinbase\" && raw_network.is_object() {",
+    "replace": "    } else if false {",
+    "expect_failing": [
+      "coinbase_network_objects_scope_and_name_their_chain_transaction"
+    ],
+    "rule": "A Coinbase network object naming no bitcoin network (an empty one included) leaves the row unscoped."
+  },
+  {
+    "id": "graph-coinbase-object-unscoped",
+    "file": "crates/custody/src/graph.rs",
+    "find": "        } else if kind == \"coinbase\" && payload[\"network\"].is_object() {",
+    "replace": "        } else if false {",
+    "expect_failing": [
+      "coinbase_network_objects_scope_and_name_their_chain_transaction"
+    ],
+    "rule": "The physical scope refuses a Coinbase network object naming no bitcoin network, as the evidence scope does."
+  },
+  {
+    "id": "gate-coinbase-bitcoin-object-mainnet",
+    "file": "crates/custody/src/gates/network.rs",
+    "find": "            SqlValue::Text(\"main\".into())\n        } else {\n            SqlValue::Null\n        };",
+    "replace": "            SqlValue::Null\n        } else {\n            SqlValue::Null\n        };",
+    "expect_failing": [
+      "a_coinbase_object_naming_bitcoin_is_mainnet_evidence"
+    ],
+    "rule": "A Coinbase BTC row's network object naming bitcoin is mainnet evidence at the journal's network gate."
+  },
+  {
+    "id": "evidence-binance-lightning-rail",
+    "file": "crates/custody/src/evidence.rs",
+    "find": "        && BINANCE_BITCOIN_RAILS\n",
+    "replace": "        && [\"BTC\", \"SEGWITBTC\"]\n",
+    "expect_failing": [
+      "binance_internal_transfers_never_pair_by_txid"
+    ],
+    "rule": "A Binance BTC row on the LIGHTNING rail books on mainnet, off chain."
+  },
+  {
+    "id": "evidence-binance-segwit-rail",
+    "file": "crates/custody/src/evidence.rs",
+    "find": "    *network == \"BTC\" || *network == \"SEGWITBTC\"",
+    "replace": "    *network == \"BTC\"",
+    "expect_failing": [
+      "binance_internal_transfers_never_pair_by_txid"
+    ],
+    "rule": "Binance's SEGWITBTC rail is Bitcoin on chain, like BTC."
+  },
+  {
+    "id": "exchange-txid-group-total",
+    "file": "crates/custody/src/interpretation/exchange.rs",
+    "find": "            !agree || paid + first.fee_msat != first.total_msat",
+    "replace": "            !agree",
+    "expect_failing": [
+      "the_pair_compiler_refuses_split_proofs_that_do_not_add_up"
+    ],
+    "rule": "The pair compiler books a source's exchange legs only when their outputs add up to its total."
+  },
+  {
+    "id": "exchange-txid-group-outputs",
+    "file": "crates/custody/src/interpretation/exchange.rs",
+    "find": "                    && proof.outputs.iter().all(|o| vouts.insert(o.vout.as_str()))",
+    "replace": "",
+    "expect_failing": [
+      "the_pair_compiler_refuses_split_proofs_that_do_not_add_up"
+    ],
+    "rule": "Two legs of one exchange source never claim the same output."
+  },
+  {
+    "id": "exchange-txid-inexact-hold",
+    "file": "crates/custody/src/interpretation/exchange.rs",
+    "find": "        if senders == 1 && !platform.is_empty() && !observed.is_empty() {",
+    "replace": "        if false {",
+    "expect_failing": [
+      "exchange_split_payout_whose_receipts_exceed_the_row_keeps_its_hold",
+      "exchange_deposit_credited_by_two_platform_rows_keeps_its_hold"
+    ],
+    "rule": "An inexact platform payout or deposit group is held, never booked as a disposal."
+  },
+  {
+    "id": "exchange-txid-electrum-txid",
+    "file": "crates/custody/src/interpretation/exchange.rs",
+    "find": "    } else if row[\"external_id_kind\"] == \"txid\" {",
+    "replace": "    } else if false {",
+    "expect_failing": [
+      "compatibility_electrum_receipts_move_like_any_observer",
+      "compatibility_electrum_deposit_moves_like_any_observer"
+    ],
+    "rule": "A graph stored without its txid is bound by the row's typed txid."
+  },
+  {
+    "id": "exchange-txid-electrum-float",
+    "file": "crates/custody/src/interpretation/exchange.rs",
+    "find": "                        && exact.to_string().parse::<f64>() == Ok(*sats)",
+    "replace": "",
+    "expect_failing": [
+      "a_float_value_that_is_not_the_exact_integer_keeps_the_hold"
+    ],
+    "rule": "A float value_sats counts only as an exact copy of the integer value."
   },
   {
     "id": "evidence-network-python-str",
@@ -25782,5 +26117,95 @@
       "the_book_currency_is_the_countrys_else_the_profiles"
     ],
     "rule": "A country with its own currency fixes the book's currency over the profile's."
+  },
+  {
+    "id": "exchange-split-group-atomic",
+    "file": "crates/custody/src/interpretation/pairs.rs",
+    "find": "            (!valid).then_some(out_id)\n",
+    "replace": "            (false && !valid).then_some(out_id)\n",
+    "expect_failing": [
+      "the_pair_compiler_drops_a_split_payout_when_one_leg_fails"
+    ],
+    "rule": "A leg of a split payout never books alone when its sibling's pair fails validation."
+  },
+  {
+    "id": "exchange-recorded-file-provenance",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "    (observation[\"observation_authority_reason\"] == \"provenance_missing\"\n",
+    "replace": "    (false\n",
+    "expect_failing": [
+      "recorded_file_receipt_naming_the_withdrawal_s_txid_moves"
+    ],
+    "rule": "An own wallet's row without observer provenance naming the txid is a recorded counterpart."
+  },
+  {
+    "id": "exchange-recorded-compiled",
+    "file": "crates/custody/src/interpretation/pairs.rs",
+    "find": "            && !exact_lightning\n            && !exact_counterpart\n",
+    "replace": "            && !exact_lightning\n",
+    "expect_failing": [
+      "recorded_file_receipt_naming_the_withdrawal_s_txid_moves"
+    ],
+    "rule": "Only a revalidated recorded proof books the recorded move."
+  },
+  {
+    "id": "exchange-recorded-address-mismatch",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "        (Named::Script(paid), Named::Script(credited)) => paid == credited,\n",
+    "replace": "        (Named::Script(_), Named::Script(_)) => true,\n",
+    "expect_failing": [
+      "recorded_receipt_naming_another_address_stays_apart"
+    ],
+    "rule": "A receipt naming another address than the withdrawal paid is no recorded counterpart."
+  },
+  {
+    "id": "exchange-recorded-batch-address",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "        _ => !(batch && platforms),\n",
+    "replace": "        _ => true,\n",
+    "expect_failing": [
+      "recorded_exchange_accounts_on_one_txid_need_one_address"
+    ],
+    "rule": "Two exchange accounts on one batch txid link only when both name the same address."
+  },
+  {
+    "id": "exchange-recorded-migration",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "        && !MIGRATION.contains(&kind.as_str()))\n",
+    "replace": "        && true)\n",
+    "expect_failing": [
+      "recorded_migration_row_is_no_counterpart"
+    ],
+    "rule": "A migration wallet's row is never a file record."
+  },
+  {
+    "id": "exchange-recorded-reserved",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "            || reserved.contains(&out_id)\n",
+    "replace": "",
+    "expect_failing": [
+      "recorded_loan_leg_is_no_counterpart"
+    ],
+    "rule": "A loan leg is never a recorded transfer."
+  },
+  {
+    "id": "exchange-recorded-split-hold",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "            if !split && exact < 2 {\n",
+    "replace": "            if true {\n",
+    "expect_failing": [
+      "recorded_split_receipts_hold_only_when_they_add_up"
+    ],
+    "rule": "Same-txid file receipts hold the withdrawal only when they conserve it."
+  },
+  {
+    "id": "exchange-recorded-dismissed-hold",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "                        && !dismissed.contains(&pair)\n",
+    "replace": "",
+    "expect_failing": [
+      "recorded_split_receipts_hold_only_when_they_add_up"
+    ],
+    "rule": "Dismissed pairings release a same-txid hold."
   }
 ]

@@ -378,7 +378,7 @@ pub const SCENES: &[Scene] = &[
         a.graph.sources_open = false;
         a.toast(
             crate::app::ToastTone::Success,
-            "BTC price refreshed",
+            &crate::i18n::t("chrome:notifications.feedback.btcPriceRefreshed"),
             None,
             Some("market-rate-refresh"),
         );
@@ -456,8 +456,8 @@ fn xfer_open(a: &mut App, id: &str, de: bool) {
     }
 }
 
-/// SYNTHETIC: a Cold Storage 2024 Rotation receipt the owner linked to a send from Merchant 2022
-/// Rotation seven months earlier, through a wallet the book doesn't track. Both rows are real
+/// SYNTHETIC: a Spending receipt the owner linked to a send from Merchant 2022 ten months
+/// earlier, through a wallet the book doesn't track. Both rows are real
 /// demo rows; only the graph read's `swapRoute` is replaced, by exactly what the daemon returned
 /// after `kassiber transfers pair --kind manual --policy carrying-value` on a copy of the book:
 /// the link carries what arrived and leaves the rest of the send unlinked.
@@ -470,15 +470,15 @@ fn xfer_linked(a: &mut App, de: bool) {
     let route = json!({
         "id": "synthetic-linked-pair", "kind": "manual", "routeKind": "transfer", "policy": "carrying-value",
         "pairSource": "manual", "createdAt": "2026-11-14T09:12:00Z", "currentLeg": "in",
-        "outAmountBtc": 0.09909123, "outFullAmountBtc": 0.09910158,
+        "outAmountBtc": 0.00838657, "outFullAmountBtc": 0.00935891,
         "out": {"id": fx("linked_out"), "externalId": crate::fixtures::field("linked_out", "txid"),
                 "txid": crate::fixtures::field("linked_out", "txid"), "asset": "BTC", "network": "Bitcoin",
-                "amountBtc": 0.09909123, "feeBtc": 0.00003311, "occurredAt": "2023-10-29T07:25:00Z", "kind": "withdrawal", "role": "spend",
-                "wallet": {"label": "Regtest Merchant 2022 Rotation", "kind": "address"}},
+                "amountBtc": 0.00838657, "feeBtc": 0.00000516, "occurredAt": "2022-09-11T12:51:00Z", "kind": "withdrawal", "role": "spend",
+                "wallet": {"label": "Merchant 2022", "kind": "address"}},
         "in": {"id": fx("linked_in"), "externalId": crate::fixtures::field("linked_in", "txid"),
                "txid": crate::fixtures::field("linked_in", "txid"), "asset": "BTC", "network": "Bitcoin",
-               "amountBtc": 0.09909123, "feeBtc": 0.0, "occurredAt": "2024-05-24T10:59:00Z", "kind": "deposit", "role": "receive",
-               "wallet": {"label": "Regtest Cold Storage 2024 Rotation", "kind": "descriptor"}}
+               "amountBtc": 0.00838657, "feeBtc": 0.0, "occurredAt": "2023-07-05T17:29:00Z", "kind": "deposit", "role": "receive",
+               "wallet": {"label": "Spending", "kind": "address"}}
     });
     q.swap_route = serde_json::from_value(route).ok();
     super::graph::scene_local(a, fx("linked_in"), Entry::Ready(Rc::new(q)));

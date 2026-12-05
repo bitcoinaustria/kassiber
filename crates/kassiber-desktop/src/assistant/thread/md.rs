@@ -16,7 +16,6 @@ use crate::app::App;
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::ui::ic;
 
 /// How the text should read: the answer, or a reasoning pane (`text-xs leading-6 muted`).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -519,6 +518,11 @@ fn host_of(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_owned())
 }
 
+/// A reasoning line's height (`text-xs` on an 18 pt line, as the work timeline's peek counts).
+pub fn reasoning_line(tk: &Tk) -> f32 {
+    tk.r(1.125)
+}
+
 /// Styles for one look.
 struct Styles {
     body: TextStyle,
@@ -535,7 +539,7 @@ fn styles(tk: &Tk, look: Look) -> Styles {
             headings: [heading(1.125), heading(1.0), heading(0.875), heading(0.875)],
         },
         Look::Reasoning => Styles {
-            body: tk.txs(400.0).lh(tk.r(1.5)),
+            body: tk.txs(400.0).lh(reasoning_line(tk)),
             ink: tk.muted_fg,
             headings: [heading(0.875), heading(0.875), heading(0.75), heading(0.75)],
         },
@@ -568,7 +572,13 @@ fn inline_el(tk: &Tk, src: &str, style: TextStyle, ink: Color) -> El {
                 .underline(tk.primary),
         );
     }
-    let mut el = rich(p.text, spans).font(style).color(ink).selectable(true);
+    // A long id or hash with no break in it (a txid in backticks) breaks where it must rather
+    // than running out of the message.
+    let mut el = rich(p.text, spans)
+        .font(style)
+        .color(ink)
+        .wrap_anywhere()
+        .selectable(true);
     for (s, e, url) in p.links {
         el = el.link(Link::new(s..e, url.clone()).help(url));
     }
@@ -793,31 +803,20 @@ fn code_block(app: &App, tk: &Tk, copy_key: &str, lang: Option<&str>, code: &str
             .grow(1.0),
         )
         .child(
-            row()
-                .key(format!("{copy_key}-btn"))
-                .gap(tk.r(0.25))
-                .center_y()
-                .radius(tk.r(0.375))
-                .px(tk.r(0.375))
-                .py(tk.r(0.25))
-                .hover(tk.muted)
-                .role("button")
-                .label(label.clone())
-                .help(label.clone())
-                .focusable(true)
-                .on_press_tx(move |a: &mut App, tx: &mut Tx| {
-                    crate::settings::effects::copy(a, tx, source.clone());
-                    super::mark_copied(a, tx, &ck);
-                })
-                .child(
-                    ic(
-                        if is_copied { &I::CHECK } else { &I::COPY },
-                        tk.r(0.75),
-                        tk.muted_fg,
-                    )
-                    .a11y_hidden(),
-                )
-                .child(text(label).font(tk.t2xs(500.0)).color(tk.muted_fg)),
+            crate::ui::button::button(
+                tk,
+                format!("{copy_key}-btn"),
+                crate::ui::button::Variant::Ghost,
+                crate::ui::button::Size::Xs,
+                Some(if is_copied { &I::CHECK } else { &I::COPY }),
+                &label,
+                true,
+            )
+            .help(label.clone())
+            .on_press_tx(move |a: &mut App, tx: &mut Tx| {
+                crate::osleaks::clipboard::copy(a, tx, source.clone());
+                super::mark_copied(a, tx, &ck);
+            }),
         );
     col()
         .key(copy_key.to_owned())

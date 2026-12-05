@@ -65,6 +65,11 @@ pub fn execute(
     if action == "update" {
         for (key, message, hint) in [
             (
+                "disposal_order",
+                "Disposal order is required.",
+                "Choose an order offered by the book’s country.",
+            ),
+            (
                 "gains_algorithm",
                 "Accounting method is required.",
                 "Choose an accounting method for the book.",
@@ -267,6 +272,7 @@ fn create(conn: &Connection, args: &Value, sources: &dyn Sources) -> Result<Valu
         let pool = optional_string(args, "cost_basis_pool_scope")?;
         if let Some(country) = country {
             if country != text(&defaults, "tax_country") {
+                replace(&mut defaults, "disposal_order", Value::Null);
                 replace(&mut defaults, "tax_country", s(country.as_str()));
                 replace(&mut defaults, "tax_long_term_days", Value::Int(365.into()));
                 // An unknown country keeps `global`; profiles.create refuses it.
@@ -279,6 +285,9 @@ fn create(conn: &Connection, args: &Value, sources: &dyn Sources) -> Result<Valu
         }
         if let Some(algorithm) = algorithm {
             replace(&mut defaults, "gains_algorithm", s(algorithm));
+        }
+        if let Some(order) = optional_string(args, "disposal_order")? {
+            replace(&mut defaults, "disposal_order", s(order));
         }
         if let Some(pool) = pool {
             replace(&mut defaults, "cost_basis_pool_scope", s(pool));
@@ -316,6 +325,7 @@ fn create(conn: &Connection, args: &Value, sources: &dyn Sources) -> Result<Valu
                     "tax_long_term_days",
                     "gains_algorithm",
                     "cost_basis_pool_scope",
+                    "disposal_order",
                 ]
                 .map(|k| {
                     let v = if k == "tax_long_term_days" {
