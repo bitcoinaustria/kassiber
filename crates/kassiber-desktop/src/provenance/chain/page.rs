@@ -212,13 +212,9 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                     // `toastopen`: the export's Open / Show in Finder under its "saved" notice.
                     let mut c = rune::col().grow(1.0).min_w(0.0).gap(tk.r(0.375)).child(msg);
                     if !s.export_actions.is_empty() && *n == t("chainAnalysis:exportSaved") {
-                        c = c.child(crate::toastopen::links(
-                            tk,
-                            &s.export_actions,
-                            |a| format!("ca-export-{}", a.id),
-                            tk.muted_fg,
-                            tk.fg,
-                        ));
+                        c = c.child(crate::toastopen::links(tk, &s.export_actions, |a| {
+                            format!("ca-export-{}", a.id)
+                        }));
                     }
                     c
                 })

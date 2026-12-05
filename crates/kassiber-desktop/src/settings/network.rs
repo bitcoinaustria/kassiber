@@ -993,13 +993,9 @@ fn partition(app: &App, tk: &Tk, inv: &Value) -> El {
         rows.push(para(tk, t("settings:bookNetwork.partition.saved"), tk.fg).role("status"));
         if !bn.part_saved_actions.is_empty() {
             rows.push(
-                crate::toastopen::links(
-                    tk,
-                    &bn.part_saved_actions,
-                    |a| format!("set-split-{}", a.id),
-                    tk.muted_fg,
-                    tk.fg,
-                )
+                crate::toastopen::links(tk, &bn.part_saved_actions, |a| {
+                    format!("set-split-{}", a.id)
+                })
                 .px(tk.r(1.0))
                 .pb(tk.r(0.75)),
             );

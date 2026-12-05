@@ -1573,13 +1573,9 @@ fn handoff(app: &App, tk: &Tk, ui: &ExitUi, incomplete: bool) -> El {
         }
         // `toastopen`: Show in Finder beside the Open.
         if ok && !st.actions.is_empty() {
-            acts = acts.child(crate::toastopen::links(
-                tk,
-                &st.actions,
-                |a| format!("et-export-{}", a.id),
-                tk.muted_fg,
-                ink,
-            ));
+            acts = acts.child(crate::toastopen::links(tk, &st.actions, |a| {
+                format!("et-export-{}", a.id)
+            }));
         }
         if ok && (st.path.is_some() || !st.actions.is_empty()) {
             msg = msg.child(acts);

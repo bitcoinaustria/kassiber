@@ -993,13 +993,8 @@ pub fn toasts(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         // region) stays the title and body alone; the actions follow it.
         let acted = !toast.actions.is_empty();
         if acted {
-            let links = crate::toastopen::links(
-                tk,
-                &toast.actions,
-                |a| crate::toastopen::toast_key(a, id),
-                tk.muted_fg,
-                tk.fg,
-            );
+            let links =
+                crate::toastopen::links(tk, &toast.actions, |a| crate::toastopen::toast_key(a, id));
             // A filled button gets more room above it than a line of text links.
             let gap = if toast.actions.iter().any(|a| a.look.is_button()) {
                 tk.r(0.75)
