@@ -1186,13 +1186,13 @@ memory. Kassiber sends no app attribution headers, such as OpenRouter's
   `evidence.compile_failure` and an activating component plan's
   `compile_failures` (see [custody resolution](custody-resolution.md#why-a-transaction-is-quarantined))
   carry a stable `rule` code with the compiler's fixed text for that code, the
-  issue code, the asset code, bounded component, gap, transaction,
-  allocation, leg and payout ids, checked enumerations (`role`,
-  `drift_kind`, `effective_state`, `evidence_status`) and exact integer msat
-  amounts. The stored compiler message is never copied: a message the rule
-  table does not know (one that quotes an operand, say) reads as
-  `rule: "unlisted"` without text. A stranded route reports only its total,
-  never the custody locations it is keyed by. Only the three compile-failure
+  issue code, the compared transaction's asset code, the component, gap,
+  transaction, allocation, leg and payout ids as stored, checked enumerations
+  (`role`, `drift_kind`, `effective_state`, `evidence_status`) and exact
+  integer amounts. The stored compiler message is never copied: a message
+  the rule table does not know (one that quotes an operand, say) reads as
+  `rule: "unlisted"` without text. A stranded route reports one total per
+  asset and unit, never the custody locations it is keyed by. Only the three compile-failure
   issue types qualify, so an event or interpreter error never reaches a
   provider this way. `compile_check_incomplete` carries only the check's
   error code and a fixed hint, and `review_operation_failed` keeps the

@@ -2023,6 +2023,15 @@ See [tax countries](docs/reference/tax-countries.md) and
   when the owner signs off the additive golden diff, the goldens are rewritten
   through their write mode with a test-data lock bump, and
   `crates/kassiber/tests/component_compile_reason.rs` asserts both surfaces.
+- [ ] Run the activating component plan's compile check off the daemon request
+  loop. `transfers.components.plan` with activation builds the journals of an
+  in-memory copy synchronously, so the desktop's daemon serves nothing else
+  meanwhile. Measured on 2026-12-05 with a debug build on a synthetic book:
+  2,000 rows, draft plan 0.15 s against activating plan 1.0 s; 10,000 rows,
+  0.45 s against 4.6 s (a `journals process` there took 3.2 s). Move it onto
+  the review worker path (`ReviewPlanJob`, cancellable by a newer preview) as
+  `ui.review.plan` does. Done when a status request queued behind an
+  activating component preview answers without waiting for the build.
 - [ ] Teach the assistant's static texts compile failures, book-wide leg ids
   and `review_operation_failed`. `crates/ai/skill_references/journal-processing.md`
   should say: read `compile_failure(s)` before retrying a component; a plain

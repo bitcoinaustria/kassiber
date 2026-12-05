@@ -724,15 +724,19 @@ compile-failure issues of the last processing once per read and adds
   `source_principal_exceeded`, `route_unterminated`, `gap_hold_invalid`), and
   `message`, the compiler's fixed text for that code. A message the rule table
   does not know reads as `rule: "unlisted"` without text;
-- `code` (the issue reason), `asset`, and `component_id` for an authored
-  component or `gap_id` for a gap hold Kassiber proposed;
+- `code` (the issue reason), and `component_id` for an authored component or
+  `gap_id` for a gap hold Kassiber proposed, carried as stored at any length;
 - the ids the rule names (`transaction_id`, `allocation_id`,
-  `source_leg_id`, `sink_leg_id`, `leg_id`, `payout_id`, each bounded) and
-  checked enumerations (`role`, `drift_kind`, `effective_state`,
-  `evidence_status`);
-- the exact integer msat amounts it compared (`claimed_msat`/`principal_msat`,
-  `claimed_fee_msat`/`observed_fee_msat`), and a stranded route's total
-  `stranded_msat` without the custody locations it is keyed by.
+  `source_leg_id`, `sink_leg_id`, `leg_id`, `payout_id`) and checked
+  enumerations (`role`, `drift_kind`, `effective_state`, `evidence_status`);
+- the exact integer amounts it compared (`claimed_msat`/`principal_msat`,
+  `claimed_fee_msat`/`observed_fee_msat`, of any size) with `asset`, the
+  compared transaction's own asset (the receiving leg's, in a conversion; a
+  ticker or a Liquid asset id). Without a known transaction asset no `asset`
+  is named rather than guessed;
+- for a stranded route, `stranded`: one exact total per asset and unit
+  (`asset`, `unit`, `amount`), never summed across assets and without the
+  custody locations the compiler keys them by.
 
 It is an allowlist (`kassiber_custody::quantity::compile_failure`): a detail
 a later compiler rule adds reaches no reader until it is reviewed there, and it
@@ -744,8 +748,10 @@ never share one explanation.
 The desktop's Review card reads **A reviewed custody route does not add up**
 for an authored component and names the rule in the UI language from its
 code, with exact amounts (sats and msat for Bitcoin, the asset's unit
-otherwise) that Hide amounts masks. A gap hold Kassiber proposed reads as a
-custody gap it found and cannot hold, never as a route the owner reviewed.
+otherwise, base units when no asset is named; large figures arrive from the
+daemon as decimal strings and stay exact) that Hide amounts masks. A gap hold
+Kassiber proposed (issue code `custody_gap_hold_compile`) reads as a custody
+gap it found and cannot hold, never as a route the owner reviewed.
 For example, a fee leg of 359,000 msat on a Lightning channel close whose CSV
 row records no fee: a plain `fee` leg must equal the source row's recorded
 fee, and a difference the row does not record is a reviewed residual fee leg
@@ -932,13 +938,21 @@ applies the plan to a private in-memory copy of the book, builds the journal
 state there and lists every planned component the compiler would refuse as
 `compile_failures`, in the `compile_failure` shape above. A batch holds at
 most 50 components, and the list is never cut. When the check itself cannot
-run, the plan says so with `compile_check_incomplete` (the error's `code` and
-a hint) instead of looking clean. Both keys are absent when every planned
+run, the plan says so with `compile_check_incomplete` (the error's own `code`,
+for example `review_transaction_active` while another write is open, a typed
+journal-build code, or `journal_build_failed`, and a hint) instead of looking
+clean. Both keys are absent when every planned
 component compiles. Drafts are not compiled and not checked, and `undo` only
 restores a draft (`--activate` is refused); activate the restored revision in
 a second step, which is checked. The desktop shows the findings beside each
-planned component in the guided preview and in the activation confirmation.
-The copy is dropped, and the apply re-checks everything.
+planned component in the guided preview and in the activation confirmation,
+headed differently for a refusal and for a check that could not run. The copy
+is dropped. Confirming re-checks the input version and the structural plan
+(conservation, anchors, membership, ids), not the compile: an applied
+component the compiler refuses still activates and holds its rows as
+`custody_quantity_unresolved` at the next journal processing, where
+`evidence.compile_failure` names why. The check runs on the daemon's request
+loop and costs one journal build of the copy (see TODO.md).
 
 A review or custody plan/apply failure the domain did not code (a database
 constraint its checks did not anticipate, an engine or journal-build error)
