@@ -953,6 +953,13 @@ fn long_edit(a: &mut App) {
     }
 }
 
+/// The long Details scenes' tab: [`long_imports`] and [`long_values`].
+fn long_details(a: &mut App) {
+    open_wallet_tab(a, SPENDING, Tab::Details);
+    long_imports(a);
+    long_values(a);
+}
+
 /// Two file imports whose names differ only in their suffix, each beside its rollback.
 fn long_imports(a: &mut App) {
     for year in ["2024", "2025"] {
@@ -1142,17 +1149,11 @@ pub const SCENES: &[crate::app::Scene] = &[
         open_wallet(a, SPENDING);
         long_values(a);
     }),
-    ("wallets-detail-long-details", |a| {
-        open_wallet_tab(a, SPENDING, Tab::Details);
-        long_imports(a);
-        long_values(a);
-    }),
+    ("wallets-detail-long-details", long_details),
     // The rollback confirmation of an import whose file name has no space or hyphen to break
     // at: the whole name stays inside the dialog. Nothing is planned or deleted.
     ("wallets-detail-long-rollback", |a| {
-        open_wallet_tab(a, SPENDING, Tab::Details);
-        long_imports(a);
-        long_values(a);
+        long_details(a);
         let mut batch = a.wallets.detail.imports.last().cloned().unwrap_or_default();
         batch["source_filename"] =
             "KrakenLedgerExport_FullYearStatement_Account0042_NotaryVaultVienna_2025.csv".into();
