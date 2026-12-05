@@ -496,7 +496,7 @@ mod tests {
         let els = elements(200.0, plain.title.clone(), false);
         let shown: Vec<_> = els.iter().filter_map(|e| e.text.as_deref()).collect();
         assert_eq!(shown, [whole.as_str()], "one name, not two sides");
-        assert_eq!(probe::hovers(&els), [whole.clone()]);
+        assert_eq!(probe::hovers(&els), std::slice::from_ref(&whole));
 
         let t = texts(200.0, paired.title.clone());
         let names: Vec<_> = t.iter().map(|x| x.0.as_str()).collect();
