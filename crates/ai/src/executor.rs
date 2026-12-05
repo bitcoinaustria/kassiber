@@ -593,7 +593,6 @@ pub(crate) fn observe(
     let surface = surface_of(runtime.state, planned_auto_read);
     if let Some(trace) = record(
         entry,
-        &call.call_id,
         &call.arguments,
         runtime.data_root,
         runtime.state,
