@@ -368,10 +368,18 @@ fn raw(row: &Py, kind: &str, rail: Option<&'static str>, inbound: bool) -> Optio
                 } else {
                     "liquid_address"
                 };
+                // Only an address is kept: a Bitcoin address of any network
+                // (custody compares it with the paying transaction), a
+                // Liquid address by its shape.
                 let address = kassiber_pytext::strip(&hash);
-                if (1..=128).contains(&address.len())
-                    && address.bytes().all(|b| b.is_ascii_alphanumeric())
-                {
+                let shaped = match kind {
+                    "bitcoin" => markers::bitcoin_address(address),
+                    _ => {
+                        (1..=128).contains(&address.len())
+                            && address.bytes().all(|b| b.is_ascii_alphanumeric())
+                    }
+                };
+                if shaped {
                     items.push((address_key, s(address)));
                 }
             } else {
