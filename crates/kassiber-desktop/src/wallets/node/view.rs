@@ -893,7 +893,8 @@ fn tabs(tk: &Tk, sm: bool, current: Tab) -> El {
                 None => el().grow(1.0),
             });
         }
-        list = list.child(crate::ui::segmented(tk, r).w_full());
+        // Each row is only styling: the tabs belong to the one tablist above, not to a group.
+        list = list.child(crate::ui::segmented(tk, r).w_full().role("none"));
     }
     list
 }
