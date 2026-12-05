@@ -860,6 +860,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
     match tag {
         "assistant.providers" => match &r.error {
+            // A refetch that fails keeps the rows this book already listed; a book whose rows
+            // never arrived has none, and the chat waits (`chat::ready`).
+            Some(_) if matches!(app.assistant.providers, Load::Ready(_)) => {}
             Some(e) => app.assistant.providers = Load::Failed(e.clone()),
             None => {
                 let list = Provider::parse_list(&r.data);

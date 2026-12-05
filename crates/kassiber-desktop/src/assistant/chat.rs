@@ -120,10 +120,12 @@ fn take_finished<T>(app: &App, list: &mut Vec<(String, T)>) -> Option<T> {
 
 // ---- Readiness ---------------------------------------------------------------------------------
 
-/// `effortSeeded`: the providers (and so the selected provider's stored default) are loaded.
+/// `effortSeeded`: this book's provider rows (and so the selected provider's stored default)
+/// are loaded and the remembered model was checked against them (`picker::carry_selection`).
+/// Until then the selection may still name another book's provider, so nothing is sent; a
+/// list that failed to load leaves the chat waiting too.
 pub fn effort_seeded(app: &App) -> bool {
-    matches!(app.assistant.providers, crate::app::Load::Ready(_))
-        || app.assistant.providers_failed()
+    matches!(app.assistant.providers, crate::app::Load::Ready(_)) && app.assistant.selection_settled
 }
 
 /// `ready`: sends wait for the effort seed and the open book's ids.
@@ -133,6 +135,9 @@ pub fn ready(app: &App) -> bool {
 
 /// `sendBlockedReason`.
 pub fn send_blocked_reason(app: &App) -> Option<String> {
+    if app.assistant.providers_failed() {
+        return Some(t("assistant:composer.providerSettingsFailed"));
+    }
     if !effort_seeded(app) {
         return Some(t("assistant:composer.loadingProviderSettings"));
     }
@@ -318,20 +323,23 @@ pub fn send_prompt(app: &mut App, prompt: &str, explicit: Option<Parked>) -> boo
         return true;
     }
     let mut handoff = explicit;
-    if handoff.is_none()
-        && let Some(parked) = app.assistant.parked.take()
-    {
+    if handoff.is_none() && app.assistant.parked.is_some() {
+        // A page's request shares exactly what its cards show (`tray::build`): its page, or,
+        // with the page card removed, nothing at all; never what is open now. It stays a page
+        // request, so a book switch while it waits does not hand its text to another draft.
+        let shown = super::tray::build(app).screen;
+        let Some(parked) = app.assistant.parked.take() else {
+            return false;
+        };
         if !same_book(&parked.book, now.as_ref()) {
             replace_draft(app, "", false);
             notice_book_switched(app, false, true);
             return false;
         }
-        if parked.page_off {
-            // Its page card was removed: an ordinary question that shares no page.
-            app.assistant.page_off = true;
-        } else {
-            handoff = Some(parked);
-        }
+        handoff = Some(Parked {
+            context: Some(shown),
+            ..parked
+        });
     }
     let book = match &handoff {
         Some(h) => h.book.clone(),

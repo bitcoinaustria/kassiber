@@ -48,6 +48,7 @@
     "stopGenerating": "Stop generating",
     "sendMessage": "Send message",
     "loadingProviderSettings": "Loading this book's AI provider settings…",
+    "providerSettingsFailed": "Couldn't load this book's AI provider settings. Open Settings › Assistant to load them again.",
     "loadingBook": "Loading this book…",
     "queueMessage": "Queue message",
     "attach": "Attach a file",

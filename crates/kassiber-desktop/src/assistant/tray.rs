@@ -512,6 +512,107 @@ mod tests {
         assert_eq!(app.assistant.queued[0].context, Value::Null);
     }
 
+    /// A page's request waiting for a model, then a transaction pinned, then the page card
+    /// removed: the question shares nothing (as its cards show), never the pinned
+    /// transaction, and it stays a page request (`handoff`), so a book switch does not hand its
+    /// text to another book's draft.
+    #[test]
+    fn a_waiting_request_without_its_page_shares_nothing() {
+        let ask = |streaming: bool| {
+            let mut app = crate::app::tests::quiet_app();
+            open_book(&mut app, "p");
+            app.prefs.ai_features = true;
+            app.route = crate::app::Route("/reports".into());
+            let handoff = super::super::chat::Parked {
+                context: Some(screen::context_for("/journals", "")),
+                book: super::super::chat::book_now(&app).expect("book"),
+                page_off: false,
+            };
+            assert!(super::super::chat::send_prompt(
+                &mut app,
+                "Why?",
+                Some(handoff)
+            ));
+            app.assistant.focus = Some(pin("tx-1", false));
+            toggle_page(&mut app);
+            assert!(build(&app).chips.is_empty());
+            assert_eq!(build(&app).screen, Value::Null);
+            // A model is chosen in this book.
+            let stub = crate::assistant::model::Provider::parse_list(&json!({"providers": [
+                {"name": "stub", "base_url": "http://localhost:9/v1", "kind": "local"}]}));
+            let row = crate::assistant::model::RowId::of(&stub[0]);
+            app.assistant.providers = crate::app::Load::Ready(stub);
+            crate::assistant::choose(&mut app, row, "stub-model".into());
+            app.assistant.selection_settled = true;
+            app.assistant.streaming = streaming;
+            assert!(super::super::chat::send_prompt(&mut app, "Why?", None));
+            app
+        };
+        let app = ask(true);
+        let q = &app.assistant.queued[0];
+        assert_eq!((q.context.clone(), q.handoff), (Value::Null, true));
+        assert!(q.pin.is_none());
+        let app = ask(false);
+        let sent: Vec<&Value> = app
+            .sent
+            .iter()
+            .filter(|(k, _)| k == "ai.chat")
+            .map(|(_, a)| a)
+            .collect();
+        assert_eq!(sent.len(), 1, "{:?}", app.sent);
+        assert_eq!(sent[0]["screen_context"], Value::Null);
+        assert!(sent[0].get("read_pinned_entity").is_none());
+    }
+
+    /// After a book switch the remembered model may be another book's until this book's rows
+    /// are read and checked: a list that failed to load leaves the chat waiting (and says
+    /// so), and so does one not yet checked. A refetch that fails keeps the rows it had.
+    #[test]
+    fn a_failed_provider_list_keeps_the_chat_from_sending() {
+        let mut app = crate::app::tests::quiet_app();
+        open_book(&mut app, "p");
+        app.prefs.ai_features = true;
+        app.route = crate::app::Route("/reports".into());
+        app.assistant.selection = Some(("codex".into(), "gpt-6.2-sol".into()));
+        app.assistant.draft = rune::TextEdit::new("Hi");
+        let failed = crate::app::Reply {
+            kind: "ai.providers.list".into(),
+            data: Value::Null,
+            error: Some("unavailable".into()),
+            error_detail: Value::Null,
+            elapsed: std::time::Duration::ZERO,
+        };
+        app.assistant.providers = crate::app::Load::Loading;
+        crate::assistant::on_reply(&mut app, "assistant.providers", &failed);
+        assert!(app.assistant.providers_failed());
+        assert!(!super::super::chat::ready(&app));
+        assert!(!super::super::chat::can_submit(&app));
+        assert_eq!(
+            super::super::chat::send_blocked_reason(&app),
+            Some(crate::i18n::t("assistant:composer.providerSettingsFailed"))
+        );
+        // A question asked anyway waits in the queue; nothing reaches a provider.
+        assert!(super::super::chat::send_prompt(&mut app, "Hi", None));
+        super::super::chat::poll(&mut app);
+        assert!(
+            app.sent.iter().all(|(k, _)| k != "ai.chat"),
+            "{:?}",
+            app.sent
+        );
+        assert_eq!(app.assistant.queued.len(), 1);
+        // Read but not yet checked against the rows: still waiting.
+        app.assistant.providers = crate::app::Load::Ready(vec![]);
+        assert!(!super::super::chat::ready(&app));
+        app.assistant.selection_settled = true;
+        assert!(super::super::chat::ready(&app));
+        // A later refetch that fails keeps this book's rows.
+        crate::assistant::on_reply(&mut app, "assistant.providers", &failed);
+        assert!(matches!(
+            app.assistant.providers,
+            crate::app::Load::Ready(_)
+        ));
+    }
+
     /// Removing a waiting request's page card and restoring it shares the page it was asked
     /// on, not the page open now.
     #[test]

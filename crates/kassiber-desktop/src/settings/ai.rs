@@ -246,7 +246,10 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         tag,
         "settings.ai_providers" | "settings.ai_providers_after" | "settings.ai_setup_listed"
     ) && r.error.is_none()
-        && matches!(app.assistant.providers, crate::app::Load::Ready(_))
+        && matches!(
+            app.assistant.providers,
+            crate::app::Load::Ready(_) | crate::app::Load::Failed(_)
+        )
     {
         app.assistant.providers =
             crate::app::Load::Ready(crate::assistant::model::Provider::parse_list(&r.data));

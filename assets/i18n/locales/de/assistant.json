@@ -48,6 +48,7 @@
     "stopGenerating": "Generierung stoppen",
     "sendMessage": "Nachricht senden",
     "loadingProviderSettings": "Die KI-Anbieter-Einstellungen dieses Buchs werden geladen…",
+    "providerSettingsFailed": "Die KI-Anbieter-Einstellungen dieses Buchs konnten nicht geladen werden. Öffne Einstellungen › Assistent, um sie erneut zu laden.",
     "loadingBook": "Dieses Buch wird geladen…",
     "queueMessage": "Nachricht in Warteschlange stellen",
     "attach": "Datei anhängen",
