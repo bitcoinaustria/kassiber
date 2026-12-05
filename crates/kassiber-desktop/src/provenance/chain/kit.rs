@@ -12,6 +12,7 @@ use crate::icons as I;
 use crate::theme::Tk;
 use crate::txdetail::widgets::{self as w, Size, Variant};
 use crate::ui::ic;
+use crate::ui::oneline::{Cut, revealed};
 
 use super::model::readable;
 
@@ -249,10 +250,9 @@ fn menu(
             .checked(checked)
             .label(o.label.clone())
             .child(
-                text(o.label.clone())
+                revealed(o.label.clone(), Cut::of(&o.label))
                     .font(tk.tsm(400.0))
-                    .color(tk.fg)
-                    .grow(1.0),
+                    .color(tk.fg),
             )
             .child(
                 row()

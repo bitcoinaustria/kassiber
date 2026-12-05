@@ -685,11 +685,13 @@ fn menu_of(
         match e {
             Entry::Label(l) => {
                 p.add(
-                    row()
-                        .w_full()
-                        .px(tk.r(0.5))
-                        .py(row_pad)
-                        .child(text(l).font(tk.tsm(500.0)).color(tk.fg).truncate()),
+                    row().w_full().px(tk.r(0.5)).py(row_pad).child(
+                        text(l)
+                            .font(tk.tsm(500.0))
+                            .color(tk.fg)
+                            .wrap_anywhere()
+                            .shrink(),
+                    ),
                 );
             }
             Entry::Sep => {
@@ -730,11 +732,15 @@ fn menu_of(
                 if let Some(g) = glyph {
                     r = r.child(ic(g, tk.r(1.0), tk.muted_fg));
                 }
-                let mut line = row().min_w(0.0).shrink().gap(tk.r(0.5)).center_y().child(
+                // Labels take their own width (a menu without one fits them) and wrap where the
+                // menu's width, or the window's, is too narrow, as the web's do; a `grow` here
+                // would ask for no width at all (see `ui::popup`).
+                let mut line = row().gap(tk.r(0.5)).center_y().shrink().child(
                     text(label.clone())
                         .font(tk.tsm(400.0))
                         .color(tk.fg)
-                        .truncate(),
+                        .wrap_anywhere()
+                        .shrink(),
                 );
                 if badge {
                     line = line.child(dev_badge(tk));
@@ -742,8 +748,7 @@ fn menu_of(
                 r = match hint {
                     Some(h) => r.child(
                         col()
-                            .min_w(0.0)
-                            .grow(1.0)
+                            .shrink()
                             .child(line)
                             .child(text(h).font(tk.t2xs(400.0)).color(tk.muted_fg).wrap()),
                     ),
@@ -800,11 +805,11 @@ fn menu_of(
                     text(label.clone())
                         .font(tk.tsm(400.0))
                         .color(tk.fg)
-                        .truncate()
-                        .grow(1.0),
+                        .wrap_anywhere()
+                        .shrink(),
                 );
                 if let Some(t) = trailing {
-                    r = r.child(
+                    r = r.child(el().grow(1.0)).child(
                         text(t)
                             .font(tk.txs(400.0).features("'tnum' 1"))
                             .color(tk.muted_fg),

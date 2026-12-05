@@ -13,6 +13,7 @@ use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::ic;
+use crate::ui::oneline::{Cut, revealed};
 use crate::ui::popup::TriggerExt;
 
 pub fn sheet_mode(app: &App) -> bool {
@@ -399,11 +400,11 @@ fn add_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             .opacity(if ok { 1.0 } else { 0.5 })
             .child(ic(glyph, tk.r(1.0), tk.muted_fg))
             .child(
-                text(label.clone())
+                revealed(label.clone(), Cut::of(&label))
                     .font(tk.tsm(400.0))
-                    .color(tk.fg)
-                    .grow(1.0),
+                    .color(tk.fg),
             )
+            .child(el().grow(1.0))
             .child(
                 text(key.to_owned())
                     .font(tk.txs(400.0).tracking(1.0))
