@@ -394,24 +394,44 @@ fn scenes_are_accessible_and_translated() {
     let mut ran = 0;
     let mut sizes: Vec<usize> = Vec::new();
     let mut named_total = 0;
-    // Scenes that only mean something on a demo wallet (`wallets::detail::scene_wallet`) fail
-    // loudly without it. The default book (`kassiber init`) has none, nor a book identity, so
-    // every app route there draws Welcome: those scenes are skipped by name, and run with
-    // `rune-checks.sh --book <demo data root>`.
-    let mut has_wallet: BTreeMap<&str, bool> = BTreeMap::new();
+    // The long-value wallet scenes (`wallets::scene_page`) only mean something on their page:
+    // the wallets list, or a demo wallet's page (`wallets::detail::scene_wallet`). The launcher's
+    // default book (`kassiber init`, flagged by `KASSIBER_SCENE_CHECK_DEFAULT_BOOK=1`) has no
+    // wallet nor a book identity, so every app route there draws Welcome: those scenes are
+    // skipped by name. On any other book (`rune-checks.sh --book <data root>`), a missing wallet
+    // or a render of another page fails the check.
+    let default_book = std::env::var("KASSIBER_SCENE_CHECK_DEFAULT_BOOK").as_deref() == Ok("1");
+    let mut wallet_ids: BTreeMap<&str, Option<String>> = BTreeMap::new();
+    let mut unmet: Vec<String> = Vec::new();
     let mut skipped = 0;
-    for &(name, scene) in crate::all_scenes() {
+    let mut not_drawn = |label: &str, why: String, skipped: &mut usize| {
+        if default_book {
+            eprintln!("scene check: {label} skipped ({why})");
+            *skipped += 1;
+        } else {
+            unmet.push(format!("{label}: {why}"));
+        }
+    };
+    'scenes: for &(name, scene) in crate::all_scenes() {
         if WRITES.contains(&name) || only.as_ref().is_some_and(|o| !o.iter().any(|s| s == name)) {
             continue;
         }
-        if let Some(label) = crate::wallets::detail::scene_wallet(name) {
-            let present = *has_wallet.entry(label).or_insert_with(|| {
-                let mut rt = headless();
-                crate::wallets::scene_id_by_label(&mut rt.state, label).is_some()
-            });
-            if !present {
-                eprintln!("scene check: {name} skipped (the book has no wallet {label:?})");
-                skipped += 1;
+        let page = crate::wallets::scene_page(name);
+        let mut wallet = None;
+        if let Some(crate::wallets::ScenePage::Wallet(label)) = page {
+            wallet = wallet_ids
+                .entry(label)
+                .or_insert_with(|| {
+                    let mut rt = headless();
+                    crate::wallets::scene_id_by_label(&mut rt.state, label)
+                })
+                .clone();
+            if wallet.is_none() {
+                not_drawn(
+                    name,
+                    format!("the book has no wallet {label:?}"),
+                    &mut skipped,
+                );
                 continue;
             }
         }
@@ -427,6 +447,20 @@ fn scenes_are_accessible_and_translated() {
                 rt.frame(1.0 / 60.0);
             }
             let label = format!("{name} ({})", lang.code());
+            if let Some(page) = page
+                && !page.drawn(&rt.state, wallet.as_deref())
+            {
+                let drew = match rt.state.route.path() {
+                    "/" => "Welcome".to_owned(),
+                    p => p.to_owned(),
+                };
+                not_drawn(
+                    &label,
+                    format!("drew {drew} instead of its page"),
+                    &mut skipped,
+                );
+                continue 'scenes;
+            }
             let (tree, elements) = (rt.accessibility_json(), rt.elements());
             // Not vacuous: every render has a real tree. (A modal dialog or open menu takes the
             // page out of the tree, so a single render can be small; the totals are checked below.)
@@ -452,12 +486,19 @@ fn scenes_are_accessible_and_translated() {
         }
     }
     assert!(
+        unmet.is_empty(),
+        "{} wallet scene(s) could not draw their page on this book (render them on the regtest \
+         demo or the render seed):\n{}",
+        unmet.len(),
+        unmet.join("\n")
+    );
+    assert!(
         ran > 0,
-        "no scene ran ({skipped} skipped for want of their demo wallet: pass --book)"
+        "no scene ran ({skipped} skipped on the default book for want of their page: pass --book)"
     );
     sizes.sort_unstable();
     eprintln!(
-        "{ran} scene renders, {skipped} scene(s) skipped without their demo wallet; a11y nodes \
+        "{ran} scene renders, {skipped} wallet scene(s) skipped on the default book; a11y nodes \
          per render: min {}, median {}, max {}",
         sizes[0],
         sizes[sizes.len() / 2],

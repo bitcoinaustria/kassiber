@@ -826,8 +826,9 @@ fn open_by_label(a: &mut App, label: &str) {
 }
 
 /// The demo wallet a scene opens with [`open_wallet`], if it does: the long-value scenes. The
-/// scene check skips these on a book without that wallet (its default empty book) and runs them
-/// with `rune-checks.sh --book <data root>`.
+/// scene check skips these by name on its default empty book, fails them on any other book
+/// without that wallet, and counts them only when the wallet's page drew
+/// (`super::ScenePage`).
 #[cfg(test)]
 pub fn scene_wallet(scene: &str) -> Option<&'static str> {
     scene.starts_with("wallets-detail-long").then_some(SPENDING)

@@ -348,3 +348,41 @@ pub fn scene_id_by_label(app: &mut App, label: &str) -> Option<String> {
         .find(|c| c.label == label)
         .map(|c| c.id)
 }
+
+/// The page a long-value wallet scene exists to draw, for the scene check: a render counts
+/// only when the app shows that page afterwards, not Welcome or the page it was on.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScenePage {
+    /// The wallets list (`/connections`). A book without an identity draws Welcome instead.
+    List,
+    /// The page of the wallet with this label ([`detail::scene_wallet`]).
+    Wallet(&'static str),
+}
+
+/// The page scene `scene` must draw, if it is a long-value wallet scene.
+#[cfg(test)]
+pub fn scene_page(scene: &str) -> Option<ScenePage> {
+    if let Some(label) = detail::scene_wallet(scene) {
+        return Some(ScenePage::Wallet(label));
+    }
+    list::scene_is_long(scene).then_some(ScenePage::List)
+}
+
+#[cfg(test)]
+impl ScenePage {
+    /// Whether `app` shows this page; `wallet` is the id the book gives a [`ScenePage::Wallet`]'s
+    /// label.
+    pub fn drawn(self, app: &App, wallet: Option<&str>) -> bool {
+        if app.onboarding.identity.is_none() || crate::onboarding::shows(app) {
+            return false;
+        }
+        let path = app.route.path();
+        match self {
+            ScenePage::List => path == "/connections",
+            ScenePage::Wallet(_) => wallet.is_some_and(|id| {
+                path.strip_prefix("/connections/") == Some(id) && app.wallets.detail.wallet == id
+            }),
+        }
+    }
+}

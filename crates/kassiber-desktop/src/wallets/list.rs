@@ -2031,6 +2031,13 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
 ];
 
+/// Whether `scene` is one of the long-value list scenes, which only mean something on the
+/// wallets list itself (`super::scene_page`).
+#[cfg(test)]
+pub fn scene_is_long(scene: &str) -> bool {
+    scene.starts_with("wallets-list-long")
+}
+
 /// Adds a backend row with a long endpoint and sync source to the loaded snapshot (scene
 /// helper): the render book has no backend rows, and their endpoint line and sync-source cell
 /// are where a long URL runs out of its column.
