@@ -492,16 +492,17 @@ fn effects_view(tk: &Tk, before: Option<&Value>, after: &Value) -> El {
         .child(dl)
 }
 
-/// A pair's residual the owner attests (`network_fee`), named; nothing otherwise.
-fn residual(op: &Value) -> String {
-    match op["residual"].as_str() {
-        Some("network_fee") => t("assistant:review.op.residualNetworkFee"),
-        Some(other) => other.to_owned(),
-        None => String::new(),
-    }
+/// The plan's `after.attested_fees` entry for operation `index`: the exact network fee the
+/// owner attests there, as the daemon computed it for this preview.
+fn attested_fee(artifact: &Value, index: usize) -> Option<Value> {
+    artifact["after"]["attested_fees"]
+        .as_array()?
+        .iter()
+        .find(|e| e["operation"].as_u64() == Some(index as u64))
+        .cloned()
 }
 
-fn operation_view(tk: &Tk, op: &Value, hide: bool) -> El {
+fn operation_view(tk: &Tk, op: &Value, attested: Option<&Value>, hide: bool) -> El {
     let ty = op["type"].as_str().unwrap_or("custody_component");
     let key = format!("assistant:review.op.{ty}");
     let title = if OPERATION_TYPES.contains(&ty) {
@@ -547,17 +548,11 @@ fn operation_view(tk: &Tk, op: &Value, hide: bool) -> El {
             Some(ids) => tc("assistant:review.op.transactions", ids.len(), &[]),
             None => t("assistant:review.op.allCoarse"),
         }],
-        "classify_pair_residual" => vec![residual(op)],
-        "channel_close" => vec![
-            op["close_fee_msat"]
-                .as_u64()
-                .map(|fee| tc("assistant:review.op.closeFee", fee as usize, &[]))
-                .unwrap_or_else(|| t("assistant:review.op.residualNetworkFee")),
-        ],
+        "classify_pair_residual" => vec![],
+        "channel_close" => vec![],
         _ => vec![
             text_of(&op["pair_kind"]),
             text_of(&op["policy"]),
-            residual(op),
             op["expires_in_days"]
                 .as_u64()
                 .map(|n| tc("assistant:review.op.expiresDays", n as usize, &[]))
@@ -575,6 +570,47 @@ fn operation_view(tk: &Tk, op: &Value, hide: bool) -> El {
     }
     if op["pair_id"].is_string() {
         li = li.child(mono(text_of(&op["pair_id"])));
+    }
+    // The close fee the owner stated, hidden like every amount when amounts are.
+    if !op["close_fee_msat"].is_null() {
+        let asset = attested.and_then(|e| e["asset"].as_str()).unwrap_or("BTC");
+        li = li.child(
+            row()
+                .flex_wrap()
+                .child(
+                    text(format!("{}: ", t("assistant:review.op.closeFee")))
+                        .font(tk.txs(400.0))
+                        .color(tk.fg),
+                )
+                .child(crate::ui::sensitive(
+                    custody_msat(&op["close_fee_msat"], asset),
+                    tk.txs(400.0).mono(),
+                    tk.fg,
+                    hide,
+                )),
+        );
+    }
+    // The exact network fee the owner attests, only where the plan books one.
+    if let Some(fee) = attested.filter(|e| !e["network_fee_msat"].is_null()) {
+        let amount = custody_msat(
+            &fee["network_fee_msat"],
+            fee["asset"].as_str().unwrap_or("BTC"),
+        );
+        li = li.child(
+            row()
+                .flex_wrap()
+                .child(
+                    text(format!("{}: ", t("assistant:review.op.residualNetworkFee")))
+                        .font(tk.txs(400.0))
+                        .color(tk.fg),
+                )
+                .child(crate::ui::sensitive(
+                    amount,
+                    tk.txs(400.0).mono(),
+                    tk.fg,
+                    hide,
+                )),
+        );
     }
     for (field, label) in [
         ("fiat_rate", "assistant:review.op.rate"),
@@ -829,11 +865,15 @@ pub fn proposal_view(app: &App, tk: &Tk, key: &str, a: &Value, wide: bool) -> El
         .w_full()
         .label(tc("assistant:review.operations", ops.len(), &[]))
         .child(h4(tk, tc("assistant:review.operations", ops.len(), &[])));
-    for op in ops.iter().take(6) {
-        list = list.child(operation_view(tk, op, hide));
+    for (i, op) in ops.iter().enumerate().take(6) {
+        list = list.child(operation_view(tk, op, attested_fee(a, i).as_ref(), hide));
     }
     if ops.len() > 6 {
-        let rest: Vec<Value> = ops[6..].to_vec();
+        let rest: Vec<(Value, Option<Value>)> = ops[6..]
+            .iter()
+            .enumerate()
+            .map(|(i, op)| (op.clone(), attested_fee(a, i + 6)))
+            .collect();
         list = list.child(details(
             app,
             tk,
@@ -841,8 +881,8 @@ pub fn proposal_view(app: &App, tk: &Tk, key: &str, a: &Value, wide: bool) -> El
             tc("assistant:review.more", ops.len() - 6, &[]),
             move || {
                 let mut c = col().w_full();
-                for op in &rest {
-                    c = c.child(operation_view(tk, op, hide));
+                for (op, fee) in &rest {
+                    c = c.child(operation_view(tk, op, fee.as_ref(), hide));
                 }
                 c
             },

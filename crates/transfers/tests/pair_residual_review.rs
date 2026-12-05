@@ -119,6 +119,24 @@ fn attested(conn: &Connection) -> Vec<(i64, String, String)> {
     .unwrap()
 }
 
+/// `after.attested_fees` of a plan: (operation index, fee msat).
+fn attested_preview(artifact: &Value) -> Vec<(i64, i64)> {
+    let Some(Value::List(fees)) =
+        get(&get(artifact, "after").cloned().unwrap(), "attested_fees").cloned()
+    else {
+        return vec![];
+    };
+    fees.iter()
+        .map(|fee| {
+            let int = |key: &str| match get(fee, key) {
+                Some(Value::Int(n)) => i64::try_from(n.clone()).unwrap(),
+                other => panic!("{key}: {other:?}"),
+            };
+            (int("operation"), int("network_fee_msat"))
+        })
+        .collect()
+}
+
 fn pair_operation(residual: Option<&str>) -> Value {
     let mut operation = dict([
         ("type", s("pair")),
@@ -137,6 +155,20 @@ fn pair_operation(residual: Option<&str>) -> Value {
 fn a_pair_review_books_the_close_shortfall_as_an_attested_network_fee() {
     let (_dir, book) = book();
     let conn = book.connection();
+    // The preview names the exact fee the owner attests, before consent.
+    let artifact = run(
+        conn,
+        "review.plan",
+        dict([
+            (
+                "operations",
+                Value::List(vec![pair_operation(Some("network_fee"))]),
+            ),
+            ("expected_input_version", input_version(conn)),
+        ]),
+    )
+    .unwrap_or_else(|_| panic!("plan refused"));
+    assert_eq!(attested_preview(&artifact), vec![(0, FEES)]);
     plan_and_apply(
         conn,
         Value::List(vec![pair_operation(Some("network_fee"))]),
@@ -194,6 +226,16 @@ fn a_held_pair_is_classified_afterwards_bound_to_its_fingerprint() {
     assert_eq!(error.code, "validation", "{error:?}");
     assert!(attested(conn).is_empty());
 
+    let artifact = run(
+        conn,
+        "review.plan",
+        dict([
+            ("operations", classify(fingerprint.clone(), "network_fee")),
+            ("expected_input_version", input_version(conn)),
+        ]),
+    )
+    .unwrap_or_else(|_| panic!("plan refused"));
+    assert_eq!(attested_preview(&artifact), vec![(0, FEES)]);
     plan_and_apply(
         conn,
         classify(fingerprint.clone(), "network_fee"),

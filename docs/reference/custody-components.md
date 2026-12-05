@@ -256,10 +256,16 @@ The tax projection books that fee exactly as an observed transfer fee of the
 self-transfer (`transfer_fee`), and the destination carries the source's
 basis. Kassiber books exactly the shortfall, never more, and refuses a pair
 of two assets, a taxable pair, a swap kind (it books its own fee), a pair
-that shares a leg with another pair, a pair with no shortfall, and an
-attestation without a reason. The attested pair keeps that shape: unpair it
-to change it. The authored source is the person or tool that confirmed it
-(`cli`, `gui`, `ai_tool` or `user`), never an import.
+that shares a leg with another pair, a pair that carries only part of its
+receipt (`pair_residual_partial_receipt`), a pair with no shortfall, an
+attestation without a reason, and one from an import
+(`pair_residual_owner_only`). The attested pair keeps that shape: unpair it
+to change it; Undo after unpairing and Link again restore it with its
+residual. The authored source is the person or tool that confirmed it
+(`cli`, `gui`, `ai_tool` or `user`), never an import. A review plan's
+`before`/`after` effects list each attested fee under `attested_fees`
+(operation index, legs, asset, `network_fee_msat`), so the consent preview
+shows the exact amount; the transfer list counts it as linked.
 
 In one reviewed step, the review operation `channel_close` does both:
 `out_transaction_id` (the Lightning wallet's closing row),

@@ -584,10 +584,9 @@
       "transactions_other": "{{count}} Transaktionen",
       "allCoarse": "jede Transaktion, die auf ihren ungefähren Kurs wartet",
       "classify_pair_residual": "Differenz als Netzwerkgebühr verbuchen",
-      "residualNetworkFee": "Differenz als Netzwerkgebühr verbucht",
+      "residualNetworkFee": "Von dir bestätigte Netzwerkgebühr",
       "channel_close": "Kanalschließung ins eigene Wallet verbuchen",
-      "closeFee_one": "Schließungsgebühr {{count}} msat",
-      "closeFee_other": "Schließungsgebühr {{count}} msat"
+      "closeFee": "Von dir angegebene Schließungsgebühr"
     },
     "tax": {
       "title": "Steuerliche Änderung je Jahr",
@@ -1165,7 +1164,10 @@
       "policy": "Steuerliche Behandlung",
       "policyDefault": "Kassibers Standard für diese Art",
       "partial": "Verknüpfter Betrag",
-      "notes": "Notiz"
+      "notes": "Notiz",
+      "residual": "Von dir bestätigte Netzwerkgebühr",
+      "residualLoading": "Exakter Betrag wird gelesen …",
+      "residualNone": "Keine Differenz zu verbuchen: Kassiber lehnt das ab"
     },
     "dismiss": {
       "title": "Diese zwei nicht mehr als Übertragung vorschlagen",

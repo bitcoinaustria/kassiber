@@ -1116,6 +1116,10 @@ fn undo_unpair(app: &mut App, n: &NoteKind) {
         if let Some(notes) = &p.notes {
             args["notes"] = json!(notes);
         }
+        // Restored with the network fee its owner attested, not as suspense.
+        if p.raw["swap_fee_kind"].as_str() == Some(link_model::ATTESTED_FEE_KIND) {
+            args["residual"] = json!("network_fee");
+        }
         let spot = Some(spot_of(&mv.out_transaction_id, &mv.in_transaction_id));
         mutate(
             app,

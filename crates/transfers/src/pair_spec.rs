@@ -602,15 +602,20 @@ pub(super) fn fixed_fee(row: &Value) -> bool {
 /// What a single same-asset pair's source debit leaves beyond the reviewed
 /// principal and its observed fee: the shortfall a review may classify. The
 /// same split [`append_residual`] allocates.
-pub(super) fn principal_shortfall(row: &Value, reviewed: i128) -> i128 {
-    let boundary = boundary(row, "out");
-    let residual = wallet_movement(&boundary) - reviewed;
-    let fee = n(&value(&boundary, "fee"));
-    if fee > 0 && fee <= residual {
-        residual - fee
-    } else {
-        residual
-    }
+pub(super) fn principal_shortfall(row: &Value, reviewed: i128) -> Result<i128> {
+    Ok(principal_msat(row, "out")? - reviewed)
+}
+
+/// A pair side's principal through the shared boundary arithmetic
+/// (`boundary_amounts`): an outbound row's debit without its observed fee,
+/// an inbound row's receipt.
+pub(super) fn principal_msat(row: &Value, prefix: &str) -> Result<i128> {
+    let amounts = review::boundary_amounts(&codec::to_json(&boundary(row, prefix)))
+        .map_err(|e| AppError::new("validation", e.message))?;
+    amounts["principal_msat"]
+        .to_string()
+        .parse()
+        .map_err(|_| AppError::new("validation", "a pair amount exceeds the supported range"))
 }
 
 /// Check a provider-stated fee against the pair's observed debit before the

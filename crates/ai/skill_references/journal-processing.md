@@ -123,17 +123,7 @@ The same batch carries the other journal-meaning writes, so one approval
 covers everything the user agreed to:
 
 - `pair`: `out_transaction_id`, `in_transaction_id`, optional `pair_kind`,
-  `policy`, `out_amount_msat` (cross-asset only), `residual` (see below),
-  and a reason.
-- `channel_close`: the Lightning wallet's closing row as
-  `out_transaction_id`, the owned on-chain receipt of the sweep as
-  `in_transaction_id`, optional `close_fee_msat` and a reason. It pairs them
-  at carrying value and books the shortfall as attested network fees in one
-  operation.
-- `classify_pair_residual`: a held pair's `pair.pair_id`, its
-  `pair.pair_fingerprint` as `expected_fingerprint`, `residual:
-  "network_fee"` and a reason. It books the shortfall the pair left in
-  suspense as network fees the user attests.
+  `policy`, `out_amount_msat` (cross-asset only), and a reason.
 - `undismiss_pair`: the two legs and a reason; removes that dismissal.
 - `dismiss_pair`: the two legs, a reason, `expires_in_days` 1 to 3650
   (default 90). Permanent dismissals stay on `transfers dismiss`. It also
@@ -147,8 +137,7 @@ covers everything the user agreed to:
   the user added). Propose it only when the user says the two rows are not
   one movement.
 - `custody_gap`: `action` (`create`, `dismiss`, `revise`, `reopen`,
-  `classify_residual` with `classification`, `network_fee` included),
-  `gap_id`, and a reason.
+  `classify_residual` with `classification`), `gap_id`, and a reason.
 - `kind_override`: an inbound kind (or null) for a non-quarantined inbound
   transaction outside an active custody review.
 - `accept_coarse_prices`: a reason and optional `transaction_ids`. It accepts
@@ -158,22 +147,6 @@ covers everything the user agreed to:
   of ids in a larger book. Propose it only after the user said the
   approximate prices are acceptable, and offer `price_override` for any price
   they want corrected instead.
-
-A shortfall the user says was fees is booked with `channel_close` when a
-Lightning channel was closed to their own on-chain wallet (its CSV row
-states no fee), with `residual: "network_fee"` on `pair` for another
-same-asset move, or with `classify_pair_residual` on a pair already held
-with `reviewed_residual_suspense`. Prefer these to a hand-authored
-`manual_bridge` component. Kassiber books exactly the shortfall (the debit
-beyond the receipt and its observed fee) as a fee of the source's own asset
-and rail, the same as an observed transfer fee; it refuses a pair of two
-assets, a taxable or swap pair, a pair sharing a leg with another pair, a
-pair with no shortfall, and one without a reason; `channel_close` also
-refuses rows that do not fit (`channel_close_direction`, `_asset`, `_rail`,
-`_chronology`, `_conservation`; read the hint and ask the user rather than
-picking other rows). Never propose it without
-the user saying the difference was fees; a missing wallet or an external
-payment is not a fee. Cases do not list it among `supported_operations`.
 
 Each operation runs against the book as the previous ones left it. Plan is the
 what-if path: `before`/`after` carry per-year `tax` figures (realized gain/loss,
@@ -255,8 +228,6 @@ the rows that follow a named root, and `"all"` (the default) both. Every row car
 Explain the root cause first and count causes, not rows: a `downstream` row
 clears when its `root` is resolved, and excluding it never fixes anything. A
 `review_pair` action means a pair left part of its amount in suspense.
-When the user says the difference was close or sweep fees, offer
-`classify_pair_residual` (above) instead.
 `pair_txids_differ` or `pair_receipt_before_spend` is a hint to show the user,
 not proof the pair is wrong: a hop through a wallet the book does not track
 also has two txids, and unpairing it books a disposal plus a new acquisition.
@@ -302,14 +273,7 @@ kassiber journals transfers list
 kassiber transfers list
 kassiber transfers pair --tx-out <txid-or-external-id> --tx-in <txid-or-external-id> --kind manual --policy carrying-value
 kassiber transfers unpair --pair-id <pair-id>
-kassiber transfers pair --tx-out <id> --tx-in <id> --residual network_fee --note "Channel close and sweep fees"
-kassiber transfers update --pair-id <pair-id> --residual network_fee --note "Channel close and sweep fees"
 ```
-
-`--residual network_fee` books a same-asset pair's shortfall (the debit
-beyond the receipt and its observed fee) as network fees the user attests,
-for example a Lightning channel close swept to an own wallet whose row
-states no fee. It needs `--note` and refuses when there is no shortfall.
 
 Use `journals transfers list` to inspect the current computed transfer audit directly. It surfaces same-asset transfer matches with exact sent / received / fee amounts, plus any stored cross-asset pair links, so you do not need to infer pairing from `journals process` counts or from journal rows.
 
