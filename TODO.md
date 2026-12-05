@@ -2166,7 +2166,12 @@ See [tax countries](docs/reference/tax-countries.md) and
   should pass the book's bound network instead of leaving it to the key prefix;
   Esplora and compatibility-Electrum sync trust the backend's saved network
   (as for signet and testnet3 before testnet4): verifying the endpoint's
-  genesis block there adds a request to every such sync and its recordings.
+  genesis block there adds a request to every such sync and its recordings;
+  a BTCPay store's `tb1` methods (which BTCPay names `test`) cannot be
+  mapped onto an already tracked testnet4 wallet, because `network_compatible`
+  turns off `existing_wallet` with the balance imports: that action only
+  attaches provenance, so it could stay open once the store's chain is checked
+  (its node's genesis block), while the balance imports stay refused.
 - [x] Import bank statements (CAMT.053, bank CSV) as source-of-funds evidence:
   exact amounts, masked IBANs, deduped re-imports, rollback, exact unique
   purchase suggestions, accept into a reviewed `fiat_purchase` source, report
