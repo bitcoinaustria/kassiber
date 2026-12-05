@@ -1,0 +1,121 @@
+# Coinos
+
+Rust only. The custodial coinos.io account (Coinos v2) through its read-only
+API token (`wallets sync-coinos`, `file_import/exchange_api/coinos.rs`).
+Transport rules are the [framework's](rust-exchange-sync.md); the intake is
+[the Coinos spec](../exchanges/coinos.md). Sources (2026-12-05): the official
+server on git.coinos.io (`lib/auth.ts`, `routes/payments.ts`,
+`lib/payments.ts`, `lib/types.ts` at d1db874a) and a recording of it on
+regtest (`docs/exchanges/samples/coinos/`).
+
+Coinos keeps one sats balance per account. Kassiber books every payment in
+and out of it as a BTC deposit or withdrawal; it never books a trade, income
+or price. Coinos Savings (v2 and v3) is a plain BIP84 on-chain wallet: add it
+as a descriptor wallet. The self-custodial Coinos v3 spending account (Ark)
+has no API; its history CSV is a follow-up.
+
+## Token setup
+
+Sign in at coinos.io and open <https://coinos.io/docs>: the page shows the
+account's **read-only token**, a JWT whose payload is `{"id": "<uid>-ro"}`.
+Coinos accepts it only for reading payments and invoices (and creating
+invoices); it never expires and cannot be revoked on its own. Never paste the
+main token: it can spend.
+
+```bash
+kassiber backends create coinos --kind coinos --url https://coinos.io/api --token-stdin
+kassiber wallets sync-coinos --backend coinos
+```
+
+A self-hosted Coinos server keeps its own URL (`--url https://host/api`).
+
+## Requests
+
+Every request runs only inside the user's explicit sync or key check, under
+its consent ([privacy and security](privacy-and-security.md#external-requests-complete-list)).
+Before any request, the token's payload is decoded locally (base64url JSON,
+the signature is the server's business): a token that is not three
+non-empty parts, whose payload is not an object with a string `id`, whose
+`id` does not end in `-ro` (the main token), or whose `exp` claim (none
+upstream) is not a number in the future is refused with `auth_error`, and no
+part of it is quoted.
+
+| Read | Request | Notes |
+| --- | --- | --- |
+| Sync | `GET /payments` | `Authorization: Bearer <token>`. No `limit`, `offset`, `start` or `end`: Coinos then returns the whole list plus its archive, newest first. Its paging is broken (a later page comes back empty and `count` is the page size), so the sync never pages; a `count` other than the list's length, or one payment listed twice, is a `protocol_error`. |
+| Key check | `GET /payments?limit=1`, then `GET /me` | `/me` must answer 401 or 403: a token that reads it can spend and is refused. Answers `read_only: true`. |
+
+A 401 or 403 is `auth_error` with the status only; Coinos's text is never
+shown. There is no provider balance: the read-only token cannot read `/me`.
+
+## Mapping
+
+The kind table is `rail()` in the module. Direction follows the sign of
+`amount` (negative on sends); every row is asset `BTC`, unpriced (Coinos's
+`rate` is the display rate of the user's currency, kept only in raw_json),
+with identity `coinos:<payment id>`.
+
+| `type` | Stored | Rail marker (`raw_json.normalized_network`) | Chain evidence in raw_json |
+| --- | --- | --- | --- |
+| `lightning`, `bolt12` | `deposit` / `withdrawal` | `lightning` | a receipt's 64-hex `payment_hash` |
+| `bitcoin` | `deposit` / `withdrawal` | none | `txid` (a send's `hash`; a receipt's `ref` `txid:vout`, also `vout`), a receipt's address as `_kassiber_address` when it parses as a Bitcoin address |
+| `liquid` | `deposit` / `withdrawal` | `liquid` | `liquid_txid` (never `txid`, which custody reads as a Bitcoin transaction), `vout` and a receipt's address as `liquid_address` |
+| `internal`, `fund`, `reconcile` | `deposit` / `withdrawal` | `internal` | none |
+| `ecash` | `deposit` / `withdrawal` | `ecash` | none |
+
+Liquid payments move the account's sats over the Liquid network (owner,
+2026-12-05): they are BTC, not a held `LBTC` balance like a Liquid wallet or
+Kraken's LBTC, and the `liquid` marker keeps them from linking to an on-chain
+row. Every marked row never links by amount and time
+([custody](custody-resolution.md#exchange-movements-without-a-txid)); an
+on-chain row links by its txid like Strike's
+([exchange withdrawals](custody-resolution.md#exchange-withdrawals-that-name-their-txid)).
+
+Amounts are integer sats, stored as msat:
+
+- a receipt stores `amount + tip` (Coinos keeps a tip apart from the amount)
+  and no fee;
+- a send stores `-amount` with `fee + ourfee` as its fee (the network or
+  routing fee and Coinos's own, as charged after its free-tier credit), plus
+  `tip` for an internal send.
+
+A payment with `confirmed: false` (an on-chain or Liquid receipt before its
+first confirmation, a Lightning payment in flight) is not stored and is
+counted in `skipped.unconfirmed_payments`; a later sync reads it again. A
+Lightning payment that fails is deleted by Coinos and so never appears.
+On-chain and Liquid sends are confirmed as soon as they are broadcast.
+
+### raw_json
+
+An allowlist: `id`, `aid`, `iid`, `currency`, `amount`, `fee`, `ourfee`,
+`tip`, `created`, `rate`, `confirmed`, `type`, the rail marker and the chain
+evidence above. Never stored: `ref` (a Lightning preimage, the counterparty's
+user id), `hash` on Lightning, BOLT12 and internal rows (the invoice), `hex`
+(the raw transaction), `memo` (free text or a Nostr zap request naming
+pubkeys), `with` (the other user's profile), `path`, `items`, `uid`
+([Lightning discard policy](lightning-opsec.md)). Linking Lightning payments
+by payment hash is a follow-up (TODO.md).
+
+## Refusals
+
+The whole sync stops, naming the payment, and nothing is stored:
+
+- a `type` outside the table (quoted only when it is a short lowercase word);
+- an `amount`, `fee`, `ourfee` or `tip` that is not a JSON integer, a
+  negative fee or tip, a fee on a receipt, or an amount of zero without a tip;
+- a missing `confirmed` flag or `created` time;
+- an on-chain or Liquid payment whose txid (a send's `hash`, a receipt's
+  `ref`) is not 64 hex digits with a numeric output.
+
+A token echoed in a response refuses the sync (`credential_echo`).
+
+## Verification
+
+`crates/wallets/src/file_import/exchange_api/tests/coinos_api.rs` (the
+regtest recording, synthetic records of every type, every refusal, the
+token checks with zero requests), `desktop_api.rs`
+(`coinos_check_reads_one_payment_and_proves_the_token_cannot_spend`), the
+custody rules in `crates/custody/tests/exchange_txid_rules.rs` and
+`crates/journals/tests/exchange_amount_time.rs`
+(`coinos_off_chain_payments_never_match`), and the `coinos-*` entries of
+`crates/wallets/scripts/exchange_mutations.json`.
