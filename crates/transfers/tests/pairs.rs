@@ -130,6 +130,121 @@ fn gap_apply_rolls_back_late_failure_and_preserves_outer_transaction() {
     );
 }
 
+/// Python's refusal details, with the residual classification Rust added
+/// (`network_fee`, docs/reference/custody-components.md#a-channel-close-to-your-own-wallet)
+/// among the supported ones; every other byte stays Python's.
+fn rust_details(expected: &Value) -> Value {
+    let details = field(expected, "details").clone();
+    if field(expected, "code") != &s("custody_gap_residual_classification") {
+        return details;
+    }
+    let mut supported: Vec<Value> = list(field(&details, "supported")).to_vec();
+    supported.push(s("network_fee"));
+    supported.sort_by_key(py_str);
+    dict([("supported", Value::List(supported))])
+}
+
+/// A reviewed bridge's suspense residual classified as network fees the
+/// owner attests: a fee leg of the source's own asset and rail, consuming
+/// principal beside the observed fee, never a suspense.
+#[test]
+fn a_gap_residual_classifies_as_an_attested_network_fee() {
+    let fixture = kassiber_pytext::loads(include_str!("gaps.json")).unwrap();
+    let scenario = list(field(&fixture, "scenarios"))
+        .iter()
+        .find(|scenario| {
+            list(field(scenario, "cases")).iter().any(|case| {
+                get(field(case, "args"), "classification") == Some(&s("suspense_continuation"))
+                    && get(case, "result").is_some()
+            })
+        })
+        .expect("a classified suspense scenario");
+    let dir = tempfile::tempdir().unwrap();
+    let book = Book::create(dir.path(), None).unwrap();
+    let c = book.connection();
+    support::replay_profile_columns(c, include_str!("gaps.json"));
+    for sql in list(field(scenario, "sql")) {
+        c.execute_batch(&py_str(sql)).unwrap();
+    }
+    let scope = Scope {
+        workspace_id: "w",
+        profile_id: "p",
+    };
+    let create = list(field(scenario, "cases"))
+        .iter()
+        .find(|case| {
+            py_str(field(case, "operation")) == "transfers.gaps.apply"
+                && get(field(case, "args"), "action") == Some(&s("create"))
+        })
+        .unwrap();
+    let gap = field(field(create, "args"), "gap_id").clone();
+    let fixed = |id: &str, now: &str| Fixed {
+        id: id.into(),
+        now: now.into(),
+    };
+    execute_with_sources(
+        c,
+        &scope,
+        "transfers.gaps.apply",
+        field(create, "args"),
+        &fixed(&py_str(field(create, "id")), &py_str(field(create, "now"))),
+    )
+    .unwrap();
+    let classified = execute_with_sources(
+        c,
+        &scope,
+        "transfers.gaps.apply",
+        &dict([
+            ("gap_id", gap.clone()),
+            ("authored_source", s("user")),
+            ("action", s("classify_residual")),
+            ("classification", s("network_fee")),
+            ("reason", s("Channel close and sweep fees")),
+            ("expected_input_version", Value::Int(1.into())),
+        ]),
+        &fixed(
+            "5c6d7e8f-0000-4000-8000-000000000001",
+            "2025-06-01T03:00:00Z",
+        ),
+    )
+    .unwrap();
+    assert_eq!(field(&classified, "classification"), &s("network_fee"));
+    assert_eq!(
+        field(&classified, "custody_state"),
+        &s("external_confirmed")
+    );
+    assert_eq!(field(&classified, "residual_msat"), &Value::Int(100.into()));
+    let legs: Vec<(String, i64, String, String)> = c
+        .prepare(
+            "SELECT leg.role, leg.amount_msat, COALESCE(leg.notes,''), COALESCE(leg.location_ref,'')
+             FROM custody_component_legs leg JOIN custody_components k ON k.id=leg.component_id
+             WHERE k.state='active' AND leg.role IN ('fee','suspense') ORDER BY leg.amount_msat",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let (attested, observed) = legs.split_last().unwrap();
+    assert_eq!(
+        attested,
+        &(
+            "fee".to_owned(),
+            100,
+            "reviewed_residual:network_fee".to_owned(),
+            format!("network-fee:{}", py_str(&gap)),
+        )
+    );
+    // The observed fees stay their own legs; no suspense remains.
+    assert!(!observed.is_empty());
+    assert!(
+        observed
+            .iter()
+            .all(|leg| leg.0 == "fee" && leg.2.is_empty()),
+        "{legs:?}"
+    );
+}
+
 fn run_sequences(input: &str) {
     let fixture = kassiber_pytext::loads(input).unwrap();
     let dir = tempfile::tempdir().unwrap();
@@ -214,7 +329,7 @@ fn run_sequences(input: &str) {
                 );
                 assert_eq!(
                     dumps(&e.details.unwrap_or(Value::Null), &Options::default()).unwrap(),
-                    dumps(field(expected, "details"), &Options::default()).unwrap(),
+                    dumps(&rust_details(expected), &Options::default()).unwrap(),
                     "{id}: details"
                 );
             }

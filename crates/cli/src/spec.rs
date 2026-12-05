@@ -183,6 +183,10 @@ pub const CHANGED_ROWS_HELP: &str = "For rows that look like a stored row under 
 /// The `--desktop` help on `mcp serve`, a flag only the Rust backend accepts
 /// (docs/reference/mcp.md#books-and-encrypted-databases).
 pub const MCP_SERVE_DESKTOP_HELP: &str = "Forward MCP calls through the running Kassiber desktop app's active agent session (cannot be combined with --data-root, --project, --env-file, --workspace, or --profile)";
+/// The `--residual` help on `transfers pair` and `transfers update`, a flag
+/// only the Rust backend accepts
+/// (docs/reference/custody-components.md#a-channel-close-to-your-own-wallet).
+pub const PAIR_RESIDUAL_HELP: &str = "Book the pair's shortfall (the debit beyond the receipt and its observed fee) as network fees you attest, instead of a reviewed suspense; needs --note. Same-asset carrying-value transfer pairs only";
 /// Backend kinds only the Rust backend accepts, extra `--kind` choices of
 /// `backends create` and `backends update`.
 pub const RUST_ONLY_BACKEND_KINDS: &[&str] =

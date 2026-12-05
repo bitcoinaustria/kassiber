@@ -1895,8 +1895,8 @@
   {
     "id": "gap-residual-custody",
     "file": "crates/transfers/src/gap_review.rs",
-    "find": "if classification.starts_with(\"external_\") {\n        \"external_confirmed\"",
-    "replace": "if classification.starts_with(\"external_\") {\n        \"internal_reviewed\"",
+    "find": "if classification.starts_with(\"external_\") || classification == \"network_fee\" {\n        \"external_confirmed\"",
+    "replace": "if classification.starts_with(\"external_\") || classification == \"network_fee\" {\n        \"internal_reviewed\"",
     "expect_failing": [
       "gap_reviews_match_python_complete_database_rows_and_refusals"
     ],

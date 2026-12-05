@@ -44,7 +44,7 @@ fn effects_ok(v: &Value) -> bool {
         && v["quarantines"].is_array()
 }
 
-const OPERATION_TYPES: [&str; 10] = [
+const OPERATION_TYPES: [&str; 11] = [
     "price_override",
     "exclude",
     "custody_component",
@@ -55,6 +55,7 @@ const OPERATION_TYPES: [&str; 10] = [
     "custody_gap",
     "kind_override",
     "accept_coarse_prices",
+    "classify_pair_residual",
 ];
 
 /// `reviewArtifact`: a well-formed plan, or `None`.
@@ -490,6 +491,15 @@ fn effects_view(tk: &Tk, before: Option<&Value>, after: &Value) -> El {
         .child(dl)
 }
 
+/// A pair's residual the owner attests (`network_fee`), named; nothing otherwise.
+fn residual(op: &Value) -> String {
+    match op["residual"].as_str() {
+        Some("network_fee") => t("assistant:review.op.residualNetworkFee"),
+        Some(other) => other.to_owned(),
+        None => String::new(),
+    }
+}
+
 fn operation_view(tk: &Tk, op: &Value, hide: bool) -> El {
     let ty = op["type"].as_str().unwrap_or("custody_component");
     let key = format!("assistant:review.op.{ty}");
@@ -536,9 +546,11 @@ fn operation_view(tk: &Tk, op: &Value, hide: bool) -> El {
             Some(ids) => tc("assistant:review.op.transactions", ids.len(), &[]),
             None => t("assistant:review.op.allCoarse"),
         }],
+        "classify_pair_residual" => vec![residual(op)],
         _ => vec![
             text_of(&op["pair_kind"]),
             text_of(&op["policy"]),
+            residual(op),
             op["expires_in_days"]
                 .as_u64()
                 .map(|n| tc("assistant:review.op.expiresDays", n as usize, &[]))

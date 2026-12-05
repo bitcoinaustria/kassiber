@@ -582,7 +582,9 @@
       "accept_coarse_prices": "Ungefähre Kurse übernehmen",
       "transactions_one": "{{count}} Transaktion",
       "transactions_other": "{{count}} Transaktionen",
-      "allCoarse": "jede Transaktion, die auf ihren ungefähren Kurs wartet"
+      "allCoarse": "jede Transaktion, die auf ihren ungefähren Kurs wartet",
+      "classify_pair_residual": "Differenz als Netzwerkgebühr verbuchen",
+      "residualNetworkFee": "Differenz als Netzwerkgebühr verbucht"
     },
     "tax": {
       "title": "Steuerliche Änderung je Jahr",

@@ -125,6 +125,61 @@ fn every_tool_is_classified_as_python_classifies_it() {
     assert_eq!(have, list(field(&vectors, "tools")));
 }
 
+/// The Rust-only owner-attested network-fee residual
+/// (docs/reference/custody-components.md#a-channel-close-to-your-own-wallet)
+/// leaves the Python definitions as they were: a `residual` property on
+/// `transfers_pair`, `transfers_update` and `review_plan`'s operations, the
+/// `classify_pair_residual` operation and the `network_fee` classification.
+fn frozen_residuals(definition: &mut Value) {
+    fn at<'a>(value: &'a mut Value, key: &str) -> Option<&'a mut Value> {
+        match value {
+            Value::Dict(fields) => fields
+                .iter_mut()
+                .find(|(k, _)| *k == Key::from(key))
+                .map(|(_, v)| v),
+            _ => None,
+        }
+    }
+    fn drop_choice(properties: &mut Value, key: &str, choice: &str) {
+        if let Some(Value::List(choices)) = at(properties, key).and_then(|p| at(p, "enum")) {
+            choices.retain(|v| *v != s(choice));
+        }
+    }
+    let name = match get(definition, "name") {
+        Some(Value::Str(name)) => name.as_str().unwrap_or_default().to_owned(),
+        _ => return,
+    };
+    let Some(properties) = at(definition, "inputSchema").and_then(|v| at(v, "properties")) else {
+        return;
+    };
+    let properties = if name == "review_plan" {
+        match at(properties, "operations")
+            .and_then(|v| at(v, "items"))
+            .and_then(|v| at(v, "properties"))
+        {
+            Some(items) => {
+                drop_choice(items, "type", "classify_pair_residual");
+                drop_choice(items, "classification", "network_fee");
+                items
+            }
+            None => return,
+        }
+    } else {
+        properties
+    };
+    match name.as_str() {
+        "transfers_pair" | "transfers_update" | "review_plan" => {
+            if let Value::Dict(fields) = properties {
+                fields.retain(|(k, _)| *k != Key::from("residual"));
+            }
+        }
+        "custody_review_plan" | "custody_review_apply" => {
+            drop_choice(properties, "classification", "network_fee")
+        }
+        _ => (),
+    }
+}
+
 #[test]
 fn listings_and_definitions_follow_the_grant() {
     let vectors = vectors();
@@ -186,6 +241,7 @@ fn listings_and_definitions_follow_the_grant() {
                     }
                 }
             }
+            frozen_residuals(&mut definition);
             definition
         })
         .collect();

@@ -20,6 +20,10 @@ pub(crate) const KINDS: &[&str] = &[
     "swap-refund",
 ];
 pub(crate) const POLICIES: &[&str] = &["carrying-value", "taxable"];
+/// What a pair review may book a same-asset pair's principal shortfall as,
+/// instead of a reviewed suspense: network fees the owner attests (a channel
+/// close or sweep the source row does not state).
+pub const RESIDUALS: &[&str] = &["network_fee"];
 const PUBLIC: &[&str] = &[
     "id",
     "component_id",
@@ -329,6 +333,7 @@ fn create(
     if !matches!(chosen, Value::Null) {
         validate_choice(&chosen, "pair policy", POLICIES)?;
     }
+    let residual = residual_choice(args)?;
     let source = present(args, "pair_source")
         .cloned()
         .unwrap_or_else(|| s("manual"));
@@ -443,7 +448,7 @@ fn create(
     ] {
         set(&mut row, key, v);
     }
-    let row = boundary(c, &row)?;
+    let mut row = boundary(c, &row)?;
     let related: Vec<_> = records::pair_records(c, scope, false)?
         .into_iter()
         .filter(|r| {
@@ -451,12 +456,19 @@ fn create(
                 || value(r, "in_transaction_id") == value(&row, "in_transaction_id")
         })
         .collect();
-    if let Some(stated) = related.iter().find(|r| spec::stated_fee(r).is_some()) {
-        return Err(stated_fee_fixed(&text(stated, "id")));
+    if let Some(fixed) = related.iter().find(|r| spec::fixed_fee(r)) {
+        return Err(fixed_fee_error(fixed));
+    }
+    if residual.is_some() {
+        if let Some(other) = related.first() {
+            return Err(residual_grouped(&text(other, "id")));
+        }
+        attest_residual(&mut row)?;
     }
     let mut plan = if related.is_empty() {
         let mut plan = spec::group(std::slice::from_ref(&row), false)?;
         finish_residual(c, &row, &mut plan)?;
+        check_attested(&row, &plan)?;
         plan
     } else {
         let ids: BTreeSet<_> = related.iter().map(|r| text(r, "component_id")).collect();
@@ -499,6 +511,13 @@ fn update(c: &Connection, scope: &Scope<'_>, args: &Value, sources: &dyn Sources
         .iter()
         .find(|r| text(r, "id") == id)
         .ok_or_else(|| AppError::new("not_found", format!("Pair '{id}' not found")))?;
+    let residual = residual_choice(args)?;
+    if residual.is_some()
+        && kassiber_pytext::strip(&present(args, "notes").map(py_str).unwrap_or_default())
+            .is_empty()
+    {
+        return Err(reason_required());
+    }
     let mut revised = old.clone();
     for key in ["kind", "policy"] {
         if let Some(v) = present(args, key) {
@@ -521,14 +540,15 @@ fn update(c: &Connection, scope: &Scope<'_>, args: &Value, sources: &dyn Sources
     if let Some(notes) = get(args, "notes") {
         set(&mut revised, "notes", notes.clone());
     }
-    if ["kind", "policy", "notes"]
-        .iter()
-        .all(|k| value(old, k) == value(&revised, k))
+    if residual.is_none()
+        && ["kind", "policy", "notes"]
+            .iter()
+            .all(|k| value(old, k) == value(&revised, k))
     {
         return Ok(project(old, PUBLIC));
     }
-    if spec::stated_fee(old).is_some() {
-        return Err(stated_fee_fixed(&id));
+    if spec::fixed_fee(old) {
+        return Err(fixed_fee_error(old));
     }
     if value(old, "kind") != value(&revised, "kind") {
         let portion = if value(old, "out_asset") != value(old, "in_asset") {
@@ -541,7 +561,16 @@ fn update(c: &Connection, scope: &Scope<'_>, args: &Value, sources: &dyn Sources
         set(&mut revised, "swap_fee_kind", kind);
     }
     set(&mut revised, "created_at", s(sources.now(c)?));
-    let row = boundary(c, &revised)?;
+    let mut row = boundary(c, &revised)?;
+    if residual.is_some() {
+        if let Some(other) = current
+            .iter()
+            .find(|r| value(r, "component_id") == value(old, "component_id") && text(r, "id") != id)
+        {
+            return Err(residual_grouped(&text(other, "id")));
+        }
+        attest_residual(&mut row)?;
+    }
     let group = current
         .iter()
         .filter(|r| value(r, "component_id") == value(old, "component_id"))
@@ -556,6 +585,7 @@ fn update(c: &Connection, scope: &Scope<'_>, args: &Value, sources: &dyn Sources
     let mut plan = spec::group(&group, group.len() > 1)?;
     if group.len() == 1 {
         finish_residual(c, &row, &mut plan)?;
+        check_attested(&row, &plan)?;
     }
     let active = rows(
         c,
@@ -650,6 +680,120 @@ fn delete(c: &Connection, scope: &Scope<'_>, args: &Value, sources: &dyn Sources
 
 fn s(v: impl AsRef<str>) -> Value {
     kassiber_envelope::s(v.as_ref())
+}
+
+/// A pair whose own term fixes its fee (stated by the provider or attested
+/// by the owner) keeps exactly that shape.
+fn fixed_fee_error(row: &Value) -> AppError {
+    let id = text(row, "id");
+    if spec::attested_fee(row).is_none() {
+        return stated_fee_fixed(&id);
+    }
+    AppError::new(
+        "validation",
+        format!("Pair '{id}' books a network fee its owner attested and cannot be revised or grouped"),
+    )
+    .with_hint(format!("Unpair it first (kassiber transfers unpair --pair-id {id}), then pair the transactions as you need."))
+}
+
+fn residual_choice(args: &Value) -> Result<Option<String>> {
+    let Some(choice) = present(args, "residual") else {
+        return Ok(None);
+    };
+    validate_choice(choice, "pair residual", RESIDUALS)?;
+    Ok(Some(py_str(choice)))
+}
+
+fn reason_required() -> AppError {
+    AppError::new(
+        "pair_residual_reason_required",
+        "Booking a pair's shortfall as a network fee needs a reason",
+    )
+    .with_hint("Say what the fee paid for, for example --note \"Channel close and sweep fees\".")
+}
+
+fn residual_grouped(other: &str) -> AppError {
+    AppError::new(
+        "pair_residual_grouped",
+        "Only a pair whose legs belong to no other pair can book its shortfall as a network fee",
+    )
+    .with_hint(format!(
+        "Pair {other} shares a leg with it; review the movement as a custody component instead."
+    ))
+    .with_details(dict([("other_pair_id", s(other))]))
+}
+
+/// Records that the owner attests a single same-asset pair's principal
+/// shortfall (the source debit beyond the receipt and the observed fee) as
+/// network fees: its term carries exactly that amount, so the residual is
+/// allocated as a fee of the source's own asset and rail instead of a
+/// suspense. Never more than the shortfall, and only with a reason.
+fn attest_residual(row: &mut Value) -> Result<()> {
+    let ids = || {
+        vec![
+            ("out_transaction_id", value(row, "out_transaction_id")),
+            ("in_transaction_id", value(row, "in_transaction_id")),
+        ]
+    };
+    if spec::asset(&value(row, "out_asset")) != spec::asset(&value(row, "in_asset"))
+        || text(row, "policy") != "carrying-value"
+        || !["manual", "coinjoin", "whirlpool"].contains(&text(row, "kind").as_str())
+    {
+        return Err(AppError::new(
+            "pair_residual_unsupported",
+            "Only a same-asset carrying-value transfer pair (kind manual, coinjoin or whirlpool) can book its shortfall as a network fee",
+        )
+        .with_hint("A swap or conversion books its own fee; pair it with its kind and policy.")
+        .with_details(dict(ids())));
+    }
+    if !truthy(&value(row, "notes")) || kassiber_pytext::strip(&text(row, "notes")).is_empty() {
+        return Err(reason_required());
+    }
+    let plan = spec::group(std::slice::from_ref(row), false)?;
+    let reviewed = spec::n(&value(&store::list(&plan, "legs")[0], "amount_msat"));
+    let shortfall = spec::principal_shortfall(row, reviewed);
+    if shortfall <= 0 {
+        let mut details = ids();
+        details.push(("reviewed_msat", spec::num(reviewed)));
+        return Err(AppError::new(
+            "pair_residual_missing",
+            "The pair leaves no shortfall to book as a network fee: the receipt and the observed fee already cover the source debit",
+        )
+        .with_hint("Pair the transactions without --residual.")
+        .with_details(dict(details)));
+    }
+    set(row, "swap_fee_msat", spec::num(shortfall));
+    set(row, "swap_fee_kind", s(spec::ATTESTED_FEE));
+    Ok(())
+}
+
+/// The plan of a pair with an attested fee books exactly that amount as one
+/// fee leg of the source's asset and rail, never suspense.
+fn check_attested(row: &Value, plan: &Value) -> Result<()> {
+    let Some(attested) = spec::attested_fee(row) else {
+        return Ok(());
+    };
+    let legs = store::list(plan, "legs");
+    let source = &legs[0];
+    let fees: Vec<_> = legs
+        .iter()
+        .filter(|l| text(l, "notes") == "reviewed_residual:network_fee")
+        .collect();
+    let matches = fees.len() == 1
+        && spec::n(&value(fees[0], "amount_msat")) == attested
+        && text(fees[0], "role") == "fee"
+        && ["asset", "rail", "chain", "network"]
+            .iter()
+            .all(|k| value(fees[0], k) == value(source, k))
+        && !legs.iter().any(|l| text(l, "role") == "suspense");
+    if !matches {
+        return Err(AppError::new(
+            "pair_residual_plan_mismatch",
+            "The attested network fee is not exactly the pair's shortfall",
+        )
+        .with_hint("Read the pair's legs again and pair them without --residual."));
+    }
+    Ok(())
 }
 
 /// A pair whose provider stated its miner fee keeps exactly that shape.

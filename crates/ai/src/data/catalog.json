@@ -2335,6 +2335,7 @@
        "external_disposal",
        "external_gift",
        "external_loss",
+       "network_fee",
        "retained_custody",
        "suspense_continuation"
       ]
@@ -2385,6 +2386,7 @@
        "external_disposal",
        "external_gift",
        "external_loss",
+       "network_fee",
        "retained_custody",
        "suspense_continuation"
       ]
@@ -3112,6 +3114,13 @@
        "string",
        "null"
       ]
+     },
+     "residual": {
+      "type": "string",
+      "enum": [
+       "network_fee"
+      ],
+      "description": "Book this single pair's shortfall as network fees the user attests (same-asset carrying-value transfer only); requires notes stating the reason. The pair then keeps that shape: unpair it to change it."
      }
     }
    },
@@ -3205,6 +3214,13 @@
      "out_amount": {
       "type": "string",
       "description": "Optional partial amount of the outbound consumed by this pair; the remainder can resolve as a same-asset self-transfer. UNIT WARNING: this is a decimal BTC string (e.g. '0.05'), the only non-msat amount in this surface. Every amount you read from a candidate is integer millisatoshi \u2014 divide by 100,000,000,000 before putting it here. Omit it to consume the whole outbound."
+     },
+     "residual": {
+      "type": "string",
+      "enum": [
+       "network_fee"
+      ],
+      "description": "Same-asset carrying-value transfer only (kind manual, coinjoin or whirlpool): book the shortfall (the outbound debit beyond the receipt and its observed fee) as network fees the user attests, e.g. a Lightning channel close and sweep the source row does not state. Requires notes stating the reason; refused when there is no shortfall. Omit to keep the shortfall a reviewed suspense."
      }
     }
    },
@@ -5270,7 +5286,8 @@
           "undismiss_pair",
           "custody_gap",
           "kind_override",
-          "accept_coarse_prices"
+          "accept_coarse_prices",
+          "classify_pair_residual"
          ]
         },
         "transaction_id": {
@@ -5332,6 +5349,13 @@
          "minimum": 1,
          "description": "pair, cross-asset only: swapped part of the outbound, msat."
         },
+        "residual": {
+         "type": "string",
+         "enum": [
+          "network_fee"
+         ],
+         "description": "pair (same-asset carrying-value transfer) or classify_pair_residual: book the shortfall, the debit beyond the receipt and its observed fee, as network fees the user attests, exactly that amount and booked like an observed transfer fee. Use it when the user says the difference was fees, e.g. a Lightning channel close or sweep to their own wallet that the source row does not state; prefer it to a hand-authored manual_bridge. On pair it applies at pair time; classify_pair_residual changes a held pair afterwards and takes the case's pair.pair_id and pair.pair_fingerprint (as expected_fingerprint), like unpair. Never to clear a hold the user did not explain."
+        },
         "expires_in_days": {
          "type": "integer",
          "minimum": 1,
@@ -5360,6 +5384,7 @@
           "external_disposal",
           "external_gift",
           "external_loss",
+          "network_fee",
           "retained_custody",
           "suspense_continuation"
          ],

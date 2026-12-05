@@ -148,5 +148,29 @@
       "review_builds_keep_primary_reasons_and_only_live_profile_anchors"
     ],
     "rule": "Review states use the canonical primary-reason deduplication before filtering live anchors."
+  },
+  {
+    "id": "pair-residual-reason",
+    "file": "crates/transfers/src/pair_authoring.rs",
+    "find": "    if !truthy(&value(row, \"notes\")) || kassiber_pytext::strip(&text(row, \"notes\")).is_empty() {",
+    "replace": "    if false {",
+    "expect_failing": ["an_attested_fee_needs_a_reason_and_a_shortfall"],
+    "rule": "An owner-attested network fee needs an explicit reason."
+  },
+  {
+    "id": "pair-residual-shortfall",
+    "file": "crates/transfers/src/pair_authoring.rs",
+    "find": "    if shortfall <= 0 {",
+    "replace": "    if false {",
+    "expect_failing": ["an_attested_fee_needs_a_reason_and_a_shortfall"],
+    "rule": "A pair with no shortfall has nothing to attest as a network fee."
+  },
+  {
+    "id": "pair-residual-update-reason",
+    "file": "crates/transfers/src/pair_authoring.rs",
+    "find": "    if residual.is_some()\n        && kassiber_pytext::strip(&present(args, \"notes\").map(py_str).unwrap_or_default())\n            .is_empty()\n    {",
+    "replace": "    if false {",
+    "expect_failing": ["a_held_pair_is_classified_afterwards_through_update"],
+    "rule": "Classifying an existing pair's residual needs a reason of its own, not the pair's old note."
   }
 ]

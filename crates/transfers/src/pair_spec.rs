@@ -376,6 +376,12 @@ pub(super) fn append_residual(
     // allocate that fee once and classify only the remaining principal
     // shortfall through the review (a refund's additional fee included).
     let fee = n(&value(&boundary, "fee"));
+    let mut parts = Vec::new();
+    let mut principal_residual = residual;
+    if fee > 0 && fee <= residual {
+        parts.push(("network_fee", fee, true));
+        principal_residual -= fee;
+    }
     let classification = if text(row, "kind") == "swap-refund" {
         "network_fee"
     } else {
@@ -383,18 +389,14 @@ pub(super) fn append_residual(
     };
     // A fee the provider stated for this pair (its term keeps it through
     // edits and regrouping) is a reviewed network fee when it is exactly
-    // the shortfall; anything else stays a reviewed suspense.
-    let classification = if stated_fee(row) == Some(residual) {
-        "network_fee"
-    } else {
-        classification
-    };
-    let mut parts = Vec::new();
-    let mut principal_residual = residual;
-    if fee > 0 && fee <= residual {
-        parts.push(("network_fee", fee, true));
-        principal_residual -= fee;
-    }
+    // the shortfall, as is a principal shortfall the owner attested as
+    // network fees; anything else stays a reviewed suspense.
+    let classification =
+        if stated_fee(row) == Some(residual) || attested_fee(row) == Some(principal_residual) {
+            "network_fee"
+        } else {
+            classification
+        };
     if principal_residual != 0 {
         parts.push((classification, principal_residual, false));
     }
@@ -581,6 +583,34 @@ pub(super) const STATED_FEE: &str = "provider_stated_network_fee";
 /// pair term records it (`swap_fee_msat` with kind [`STATED_FEE`]).
 pub(super) fn stated_fee(row: &Value) -> Option<i128> {
     (text(row, "swap_fee_kind") == STATED_FEE).then(|| n(&value(row, "swap_fee_msat")))
+}
+
+/// The pair term's `swap_fee_kind` for a principal shortfall the owner
+/// attested as network fees (a channel close or sweep the source row does
+/// not state).
+pub(super) const ATTESTED_FEE: &str = "owner_attested_network_fee";
+/// The principal shortfall the owner attested as network fees for a pair,
+/// as the pair term records it (`swap_fee_msat` with kind [`ATTESTED_FEE`]).
+pub(super) fn attested_fee(row: &Value) -> Option<i128> {
+    (text(row, "swap_fee_kind") == ATTESTED_FEE).then(|| n(&value(row, "swap_fee_msat")))
+}
+/// Whether a pair books a fee fixed by its own term (stated or attested): it
+/// keeps exactly that shape and is never revised or grouped.
+pub(super) fn fixed_fee(row: &Value) -> bool {
+    stated_fee(row).is_some() || attested_fee(row).is_some()
+}
+/// What a single same-asset pair's source debit leaves beyond the reviewed
+/// principal and its observed fee: the shortfall a review may classify. The
+/// same split [`append_residual`] allocates.
+pub(super) fn principal_shortfall(row: &Value, reviewed: i128) -> i128 {
+    let boundary = boundary(row, "out");
+    let residual = wallet_movement(&boundary) - reviewed;
+    let fee = n(&value(&boundary, "fee"));
+    if fee > 0 && fee <= residual {
+        residual - fee
+    } else {
+        residual
+    }
 }
 
 /// Check a provider-stated fee against the pair's observed debit before the
