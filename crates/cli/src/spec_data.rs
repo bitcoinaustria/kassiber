@@ -4,7 +4,7 @@
 use crate::spec::*;
 
 /// Every parser `build_parser()` builds, depth first; index 0 is `kassiber`.
-pub(crate) static PARSERS: [Parser; 422] = [
+pub(crate) static PARSERS: [Parser; 423] = [
     Parser {
         prog: "kassiber",
         description: Some("Open-source, local-first Bitcoin accounting with wallet buckets and multi-wallet support. CLI surface of the Kassiber suite; a desktop GUI is also available."),
@@ -3544,7 +3544,7 @@ pub(crate) static PARSERS: [Parser; 422] = [
         description: None,
         actions: &[
         Action { kind: ActionKind::Help, option_strings: &["-h", "--help"], dest: Some("help"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::Suppress, value_type: ValueType::Str, required: false, help: Help::Text("show this help message and exit"), metavar: None, choices: None, subparsers: None },
-        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("quarantine_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("show", 237), ("clear", 238), ("groups", 239), ("resolve", 240)], choice_help: &[ChoiceHelp { dest: "groups", metavar: "groups", help: Help::Text("Quarantine counts and msat totals by reason and root cause") }] }) },
+        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("quarantine_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("show", 237), ("clear", 238), ("groups", 239), ("resolve", 240), ("explain", 422)], choice_help: &[ChoiceHelp { dest: "groups", metavar: "groups", help: Help::Text("Quarantine counts and msat totals by reason and root cause") }] }) },
         ],
         options: &[("-h", 0), ("--help", 0)],
         mutex_groups: &[],
@@ -6408,6 +6408,20 @@ pub(crate) static PARSERS: [Parser; 422] = [
         options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--wallet", 3), ("--file", 4)],
         mutex_groups: &[],
         sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4] }],
+        defaults: &[],
+    },
+    Parser {
+        prog: "kassiber journals quarantine explain",
+        description: Some("Explain why one transaction is quarantined: its reason and evidence, its msat movement and what the book posted for it to its wallet, its transfer pairs and custody components, unresolved msat and any component compile failure, the rows it waits on and the rows waiting on it, and the review steps that would resolve it. Read-only."),
+        actions: &[
+        Action { kind: ActionKind::Help, option_strings: &["-h", "--help"], dest: Some("help"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::Suppress, value_type: ValueType::Str, required: false, help: Help::Text("show this help message and exit"), metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--workspace"], dest: Some("workspace"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--profile"], dest: Some("profile"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--transaction"], dest: Some("transaction"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Text("Kassiber id or external id (txid) of the quarantined transaction"), metavar: None, choices: None, subparsers: None },
+        ],
+        options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--transaction", 3)],
+        mutex_groups: &[],
+        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3] }],
         defaults: &[],
     },
 ];

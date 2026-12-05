@@ -652,6 +652,7 @@ fn native_read(
     }
     if (crate::journals::KINDS.contains(&kind) && kind != "ui.journals.quarantine.resolve")
         || kind == "ui.journals.quarantine.groups"
+        || kind == "ui.journals.quarantine_explain"
     {
         return crate::journals::execute(daemon.book_mut()?.as_mut(), kind, args);
     }
