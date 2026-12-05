@@ -586,6 +586,9 @@ of the exchange invalidations above (15 kinds). No invalidation and no
 semantics bump: earlier builds refused the wallet kind and the platform
 binding `coinos`, so no stored book holds a row the wider registry decides
 differently, and a Coinos sync marks the journals stale like any import.
+An older build that reopens a book holding a `coinos` wallet reads it as an
+ordinary wallet: its withdrawals do not link to the owner's wallets. Use the
+current binary for such books.
 
 ## BTCPay Bark on-chain settlements
 
