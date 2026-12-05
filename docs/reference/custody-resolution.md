@@ -109,8 +109,9 @@ trigger a rebuild.
 A custodial platform's withdrawal row is the platform's statement, not an
 observation, so on its own it never carries basis: a same-txid pair of that
 row and an observed receipt is held as `recorded_transfer_authority_conflict`.
-A `coinosv3` wallet's board, offboard or exit (a file row naming the Savings
-wallet's txid) is held the same way, and the observed leg with it as
+A board, offboard or exit the coinos v3 import stored (a file row naming the
+Savings wallet's txid, carrying the importer's reserved raw mark) is held
+the same way, and the observed leg with it as
 `transfer_pair_dependency_blocked`, so neither books alone until a review
 pairs them ([coinos v3](coinosv3.md#links-to-other-wallets)).
 The owner decided (D2, 2026-11-09) that one statement is exact enough to

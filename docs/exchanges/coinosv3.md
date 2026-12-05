@@ -41,7 +41,9 @@
 - **Withheld / reported Austrian KESt?** No.
 - **Row types with under-specified tax semantics:** `spent-elsewhere` (the
   Ark server reported a coin spent that no movement explains): held for
-  review, never a disposal.
+  review, never a disposal. A newer export's `ln-receive` that may be an
+  earlier export's Ark `receive` told again: held for review as a possible
+  duplicate, never merged.
 
 ## 3. Row types
 
@@ -101,7 +103,11 @@ manager records (`src/ark/manager.js` `_movement`). Rail is `lightning` for
 - **Stable row id column:** none. Kassiber's id is
   `coinosv3:<type>:<reference>`; a row without a reference (a folded receive,
   a Lightning receive whose invoice is missing) uses
-  `coinosv3:<type>:<date>:<net sats>`.
+  `coinosv3:<type>:<date>:<net sats>`. A renewal uses
+  `coinosv3:refresh:<round txid>:<date>:<fee sats>:<n>`: one round can hold
+  several paid renewals (`src/ark/manager.js` schedules one per coin), all
+  naming the same round txid, and `n` numbers those identical in round, date
+  and fee in file order.
 - **On-chain txid column / Lightning hash column:** `Transaction / payment
   hash`: txid (board, offboard, exit, refresh's Ark round), payment hash
   (`ln-send`; `ln-receive` names none, its hash is decoded from `Invoice`),
@@ -123,8 +129,11 @@ manager records (`src/ark/manager.js` `_movement`). Rail is `lightning` for
   `transfer_pair_dependency_blocked`) instead of booking a disposal or
   acquisition. An exact rule (like BTCPay Bark's `bark_txid_exact`) needs the
   board service fee, which the export does not state.
-- `tagLnReceives` may later relabel an Ark receive as Lightning, and
-  `lnFoldedIds` may hide a receive the app later learns was a Lightning
-  receive's coin: an export taken before that shows the receive, a later
-  one the `ln-receive` instead, and both would be stored. Not seen in
-  practice; a real export would settle it.
+- `lnFoldedIds` (`src/ark/manager.js`) hides a receive the app later learns
+  was a Lightning receipt's coin: an export taken before that shows the
+  receive, a later one only the `ln-receive` (by payment hash, maybe at
+  another time). On re-import the receipt is held for review as a possible
+  duplicate when a stored, included Ark-rail `receive` of the same amount is
+  inside the new file's dates and absent from it. `tagLnReceives` may also
+  relabel an Ark receive as Lightning (rail `lightning`), which changes no
+  id. A real export would show how often either happens.
