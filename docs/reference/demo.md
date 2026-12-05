@@ -114,7 +114,8 @@ the demo's **Settings → Assistant**, exactly as in a real book. Providers are
 not copied from the user's books, so no key reference or remote
 acknowledgement crosses books. The assistant starts the demo without a chosen
 model, so its setup shows. A model chosen in the demo is never remembered,
-and leaving the demo brings back the real book's choice.
+and leaving the demo brings back the real book's choice with the row it was
+made on, which the real book's rows then judge as at a launch.
 
 ## External agents (MCP)
 

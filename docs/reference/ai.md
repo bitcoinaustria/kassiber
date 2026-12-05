@@ -567,21 +567,29 @@ deletes it; a later check that fails reports it marked stale. `cached_only`
 with `refresh` is refused. `ai.providers.list` also reports each provider's
 `last_checked_at` and `set_up`.
 
-The chosen model is one desktop preference (provider row and model), but
-provider rows belong to each book. When a book opens (after a launch or a book
-switch) the choice stays only on that book's row of the same name and the same
-kind (the same subscription app, or a server or API-key provider for a choice
-made on one), and only once that row is acknowledged there, since the
-off-device acknowledgement is per book. A row that only shares the choice's
-name but runs something else (a server named like the app, or an app row named
-like a server) never takes it. A subscription app's choice otherwise moves to
-that book's acknowledged row for the same app (the same `*-cli://` locator,
-which uses this computer's own sign-in). Any other choice does not carry over:
-the other book's provider is never named here. The book's own default provider
-and its default model take over, and a book without a default (cleared, or its
-row deleted) starts without a model, with the assistant showing its setup.
-From then on the choice is that book's: a pick stays while its row is switched
-on, and the default takes over when the row is switched off or removed.
+The chosen model is one desktop preference, but provider rows belong to each
+book. The preference names the row it was made on by its name, kind and
+endpoint (base URL or `*-cli://` locator), and a choice holds only on a row
+that is still that one. When a book's rows arrive (after a launch, a book
+switch or leaving the demo) the choice stays on that book's row of the same
+name, kind and endpoint, once it is switched on and acknowledged there, since
+the off-device acknowledgement is per book. A row that only shares the
+choice's name but runs something else, or at another endpoint (a server named
+like the app, an app row named like a server), never takes it. A subscription
+app's choice otherwise moves to that book's acknowledged row for the same app
+(the same `*-cli://` locator, which uses this computer's own sign-in). Any
+other choice does not carry over: the other book's provider is never named
+here. The book's own default provider and its default model take over, and a
+book without a default (cleared, or its row deleted) starts without a model,
+with the assistant showing its setup. A choice saved by an earlier build, which
+kept only the row's name, is treated as made on no row: the names Kassiber
+gives the apps (`codex`, `codex-cli`, …) still stand for that app, and any
+other name falls back to the default. From then on the choice is that book's: a
+pick stays while its row is switched on and unchanged, and the default takes
+over when the row is switched off, removed, or edited to another kind or
+endpoint. It never moves to another row of the same app inside the book. Until
+the book's rows are read and the choice is checked against them, the chat
+sends nothing; if the rows cannot be read, the composer says so and waits.
 
 The model picker restores these saved checks too, including local HTTP model
 lists and CLI runtime inventories. When both kinds exist, the newer check
@@ -595,7 +603,9 @@ Built-in providers the user has not used yet are folded into a collapsed
 **N more providers** line at the end of the list: a built-in row still at its built-in address and name
 that is not the default, was never checked, and (off-device) was never
 acknowledged. Each row has **Set up**, which switches it on if needed and runs
-its check, asking for the acknowledgement first as any check does, and a
+its check at the endpoint it was pressed for (each row's press waits for its
+own row, so pressing several at once checks each), asking for the
+acknowledgement first as any check does, and a
 remove button that shows on hover or keyboard focus. The group is display only; it never decides whether a provider
 may be contacted, and the model picker still lists every enabled provider.
 A subscription app (Claude, Codex, GitHub Copilot, OpenCode) whose row the
@@ -606,7 +616,8 @@ it, unacknowledged, then checks it at the locator it wrote, asking first; a row
 changed meanwhile is not contacted.
 A successful check from Settings also fills the assistant's picker, and when
 the book has no usable model the chat takes this provider's, as **Use** in the
-assistant's setup does.
+assistant's setup does, bound to the row as it was checked: a row replaced
+meanwhile (another endpoint or kind under the name) does not take it.
 Providers the user added are always shown as rows. CLI rows
 also show a **Check models** result from the picker: when it is newer than
 the last runtime check, the row lists its models (and fast mode where one
@@ -624,7 +635,9 @@ acknowledgement), the daemon refuses with `ai_provider_changed` instead of
 contacting the new endpoint. The desktop keeps the endpoint with a check that
 waits (for the acknowledgement, or for a restored row to be listed) and, when
 the row it then reads names another one, sends nothing and says the provider
-changed. The acknowledgement is bound the same way: the desktop sends the
+changed. **Use** on a switched-off row and **Set up** keep the row as it was
+pressed while it is switched on and listed again, and refuse the same way when
+it changed. The acknowledgement is bound the same way: the desktop sends the
 endpoint its confirmation named with `ai.providers.acknowledge`, and a row
 that names another one by then is refused with `ai_provider_changed` and
 stays unacknowledged, so the replacement still needs its own confirmation.

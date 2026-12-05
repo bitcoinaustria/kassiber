@@ -1438,7 +1438,7 @@ impl App {
         self.reports.diag.replay = Default::default();
         let a = std::mem::take(&mut self.assistant);
         self.assistant.selection = a.selection;
-        self.assistant.selection_runtime = a.selection_runtime;
+        self.assistant.selection_row = a.selection_row;
         self.assistant.effort = a.effort;
         self.assistant.fast_mode = a.fast_mode;
         self.assistant.permission = a.permission;

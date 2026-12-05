@@ -40,7 +40,7 @@ use serde_json::{Value, json};
 
 use crate::app::{App, Load, Reply};
 use crate::theme::Tk;
-use model::{ChatFile, Consent, Msg, Provider, SessionList, SessionRow};
+use model::{ChatFile, Consent, Msg, Provider, RowId, SessionList, SessionRow};
 
 /// `AiPermissionMode`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -180,14 +180,14 @@ pub struct Ui {
     pub incognito: bool,
     pub files: Vec<ChatFile>,
     pub focus: Option<Focus>,
-    /// `assistantModelSelection`: (provider, model).
+    /// `assistantModelSelection`: (provider, model). Set it with [`choose`], which records the
+    /// row it names.
     pub selection: Option<(String, String)>,
-    /// The provider name a selection was last resolved for and the subscription app
-    /// (`picker::data::native_runtime`) its row ran on, `None` for a server or an API-key
-    /// provider, so the choice can follow the user into another book's row of the same app.
-    /// Only an entry for the selected name counts: a name never resolved falls back to the
-    /// names Kassiber gives the apps, one resolved as a server never does.
-    pub selection_runtime: Option<(String, Option<&'static str>)>,
+    /// The row the selection was made on (name, kind and endpoint), kept with it in the
+    /// preferences: the choice holds only on a row that is still that one
+    /// (`picker::carry_selection`). `None` for a choice saved before rows were recorded, or one
+    /// naming another provider than the selection.
+    pub selection_row: Option<RowId>,
     /// The remembered choice was checked against the open book's rows
     /// (`picker::carry_selection`); false after a launch and every book switch, when it may be
     /// another book's.
@@ -266,8 +266,9 @@ pub struct Ui {
     /// Cached-only runtime checks of the coding agents (`ModelSetupCard` status lines), each
     /// stamped with the endpoint it was taken at (`picker::data::stamp`).
     pub runtime: Vec<(String, Value)>,
-    /// The endpoint each cached runtime read in flight was sent for, by provider.
-    pub runtime_reads: std::collections::HashMap<String, String>,
+    /// Cached runtime reads in flight: each one's ticket (a book reset drops them with their
+    /// answers), provider and the endpoint it was sent for.
+    pub runtime_reads: Vec<(crate::app::Ticket, String, String)>,
     /// The agents' saved checks were read into `runtime` (once per book; a check run before
     /// then fills its own entry and does not stand for the others').
     pub runtime_restored: bool,
@@ -322,7 +323,7 @@ impl Default for Ui {
             files: vec![],
             focus: None,
             selection: None,
-            selection_runtime: None,
+            selection_row: None,
             selection_settled: false,
             effort: "auto".into(),
             fast_mode: false,
@@ -828,6 +829,23 @@ pub fn on_progress(app: &mut App, tag: &str, envelope: &Value) {
 }
 
 /// `ai.providers.list` (every assistant surface reads it on mount).
+/// Makes `model` of the row `row` the chat's model, remembering which row it is: the choice
+/// holds only while the open book's row of that name is still this one (same kind and
+/// endpoint), and is persisted with it.
+pub fn choose(app: &mut App, row: RowId, model: String) {
+    app.assistant.selection = Some((row.name.clone(), model));
+    app.assistant.selection_row = Some(row);
+}
+
+/// A choice made in the open book before its rows are read (the scenes): it binds to that
+/// book's enabled row of the name when the rows arrive (`picker::carry_selection`), and is
+/// dropped when there is none. Unlike a saved choice it is not judged as another book's.
+pub fn choose_here(app: &mut App, name: &str, model: &str) {
+    app.assistant.selection = Some((name.to_owned(), model.to_owned()));
+    app.assistant.selection_row = None;
+    app.assistant.selection_settled = true;
+}
+
 pub fn load_providers(app: &mut App) {
     if !matches!(app.assistant.providers, Load::Ready(_)) {
         app.assistant.providers = Load::Loading;
@@ -869,25 +887,26 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     })
                     .collect();
                 for (name, url) in unread {
-                    app.assistant
-                        .runtime_reads
-                        .insert(name.clone(), url.clone());
-                    app.send(
+                    let ticket = app.send_ticket(
                         "ai.provider_runtime.status",
                         json!({"provider": name, "base_url": url, "cached_only": true}),
                         "assistant.runtime",
                     );
+                    app.assistant.runtime_reads.push((ticket, name, url));
                 }
             }
         },
-        "assistant.runtime" if r.error.is_none() => {
-            // Kept for the endpoint the read was sent for.
-            if let Some(name) = r.data["provider"].as_str()
-                && let Some(url) = app.assistant.runtime_reads.remove(name)
-            {
-                app.assistant.runtime.retain(|(n, _)| n != name);
+        "assistant.runtime" => {
+            // Kept for the provider and endpoint this read was sent for.
+            let reads = &app.assistant.runtime_reads;
+            let Some(i) = reads.iter().position(|(t, _, _)| t.answers(app)) else {
+                return;
+            };
+            let (_, name, url) = app.assistant.runtime_reads.remove(i);
+            if r.error.is_none() {
+                app.assistant.runtime.retain(|(n, _)| *n != name);
                 let kept = picker::data::stamp(&r.data, &url);
-                app.assistant.runtime.push((name.to_owned(), kept));
+                app.assistant.runtime.push((name, kept));
             }
         }
         "assistant.recent" if r.error.is_none() => {
@@ -1241,7 +1260,7 @@ fn scene_page(a: &mut App) {
 }
 
 fn scene_model(a: &mut App) {
-    a.assistant.selection = Some(("ollama".into(), "qwen3.6:35b".into()));
+    choose_here(a, "ollama", "qwen3.6:35b");
 }
 
 fn scene_surface(a: &mut App, s: Surface) {
@@ -1278,7 +1297,7 @@ fn worked_open(a: &mut App) {
 /// the model id, and an item pinned with a long label. `panel`: in the side panel over the
 /// Transactions page instead of the assistant page.
 fn scene_overflow(a: &mut App, panel: bool) {
-    a.assistant.selection = Some(("ollama".into(), synthetic::LONG_MODEL.into()));
+    choose_here(a, "ollama", synthetic::LONG_MODEL);
     a.navigate("/transactions");
     crate::transactions::prime(a, false);
     let first = a
@@ -1737,23 +1756,23 @@ pub const SCENES: &[crate::app::Scene] = &[
     // disposable book; on any other book the selection names a provider that is not there).
     ("assistant-live-stub", |a| {
         scene_page(a);
-        a.assistant.selection = Some(("stub".into(), "stub-model".into()));
+        choose_here(a, "stub", "stub-model");
     }),
     ("assistant-live-stub-approval", |a| {
         scene_page(a);
-        a.assistant.selection = Some(("stub".into(), "stub-model".into()));
+        choose_here(a, "stub", "stub-model");
         a.assistant.permission = PermissionMode::Approval;
     }),
     ("assistant-live-stub-bar", |a| {
         scene_bar(a, "composer", "center", false);
-        a.assistant.selection = Some(("stub".into(), "stub-model".into()));
+        choose_here(a, "stub", "stub-model");
         a.assistant.permission = PermissionMode::Approval;
     }),
     ("assistant-live-stub-panel", |a| {
         a.navigate("/transactions");
         crate::transactions::prime(a, false);
         scene_panel(a);
-        a.assistant.selection = Some(("stub".into(), "stub-model".into()));
+        choose_here(a, "stub", "stub-model");
         a.assistant.permission = PermissionMode::Approval;
     }),
     // Live: the page with the Approval permission mode (scripted runs against a local stub).

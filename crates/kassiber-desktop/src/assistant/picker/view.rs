@@ -727,7 +727,7 @@ fn header(app: &App, tk: &Tk, view: &View, group: Option<&super::Group>) -> Opti
                             .min_w(0.0),
                     )
             };
-            if let Some(e) = app.assistant.checks.check_errors.get(&p.name) {
+            if let Some(e) = crate::assistant::checks::check_error(app, p) {
                 c = c.child(note(e.clone(), tk.destructive));
             } else if let Some(sn) = &snap {
                 if sn.stale {

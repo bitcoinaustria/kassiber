@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 use rune::El;
 use serde_json::{Value, json};
 
-use super::model::Provider;
+use super::model::{Provider, RowId};
 use super::picker::data::{ModelRow, Snapshot};
 use crate::app::{App, Reply, Ticket};
 use crate::i18n::{t, tc, tr};
@@ -41,9 +41,10 @@ pub struct State {
     pub confirm: Option<(String, After)>,
     /// Acknowledgements in flight: request id → what follows.
     pub acks: Vec<(String, After)>,
-    /// Model checks in flight (provider names) and their errors.
+    /// Model checks in flight (provider names) and their errors, each with the endpoint it
+    /// belongs to (a row edited to another one shows none).
     pub checking: HashSet<String>,
-    pub check_errors: HashMap<String, String>,
+    pub check_errors: HashMap<String, (String, String)>,
     /// Request id → (provider, the endpoint it was checked at).
     pub check_ids: Vec<(String, (String, String))>,
     /// The picker footer's acknowledgement error (`ackError`).
@@ -54,16 +55,28 @@ pub struct State {
     pub failure: Option<(String, String)>,
     /// Runtime checks in flight and their refusals (`offline` / `declined`).
     pub runtime_pending: HashSet<String>,
-    /// Request id → (provider, the endpoint it was checked at).
-    pub runtime_ids: Vec<(String, (String, String))>,
+    /// Request id → the row it checks, as it was when the check was started.
+    pub runtime_ids: Vec<(String, RowId)>,
     pub refusals: HashMap<String, &'static str>,
-    pub enable_ids: Vec<(String, String)>,
+    /// Request id → the switched-off row **Use** switches on, as it was when pressed: its check
+    /// goes there or nowhere.
+    pub enable_ids: Vec<(String, RowId)>,
     /// Removed subscription apps being written again by **Use** (`restore_agent`).
     pub create_ids: Vec<(Ticket, String)>,
-    /// A provider checked from Settings while the provider list was loading, with its model:
-    /// it becomes the chat's once the list shows the saved choice is not this book's
-    /// (`picker::poll`).
-    pub candidate: Option<(String, String)>,
+    /// A provider checked from Settings while the provider list was loading (the row as it was
+    /// checked), with its model: it becomes the chat's once the list shows the saved choice is
+    /// not this book's and the row is still that one (`picker::poll`).
+    pub candidate: Option<(RowId, String)>,
+}
+
+/// The error of the last model check of `p` run here, if it was for the endpoint `p` names.
+pub fn check_error<'a>(app: &'a App, p: &Provider) -> Option<&'a String> {
+    app.assistant
+        .checks
+        .check_errors
+        .get(&p.name)
+        .filter(|(url, _)| super::picker::data::same_endpoint(url, &p.base_url))
+        .map(|(_, e)| e)
 }
 
 fn find(app: &App, name: &str) -> Option<Provider> {
@@ -91,7 +104,7 @@ fn take<T>(app: &App, list: &mut Vec<(String, T)>) -> Option<T> {
 pub fn pick(app: &mut App, provider: &str, model: &str) {
     let Some(p) = find(app, provider) else { return };
     if p.kind == "local" || p.acknowledged_at.is_some() {
-        super::picker::commit_pick(app, provider, model);
+        super::picker::commit_pick(app, &p, model);
         return;
     }
     let msg = tr(
@@ -155,13 +168,14 @@ pub fn set_up(app: &mut App, name: &str) {
     s.starting = Some(name.to_owned());
     s.failure = None;
     if !p.enabled {
-        // A switched-off provider is never contacted, so it is switched on first.
+        // A switched-off provider is never contacted, so it is switched on first; its check
+        // then goes to the row as it was pressed, or nowhere.
         if let Some(id) = app.send(
             "ai.providers.update",
             json!({"name": name, "enabled": true}),
             "assistant.setup_enable",
         ) {
-            app.assistant.checks.enable_ids.push((id, name.to_owned()));
+            app.assistant.checks.enable_ids.push((id, RowId::of(&p)));
         }
         return;
     }
@@ -234,8 +248,7 @@ fn run_runtime(app: &mut App, p: &Provider) {
         "ai.list_models"
     };
     if let Some(id) = app.send(kind, args, "assistant.setup_check") {
-        let at = (p.name.clone(), p.base_url.clone());
-        app.assistant.checks.runtime_ids.push((id, at));
+        app.assistant.checks.runtime_ids.push((id, RowId::of(p)));
     }
     app.assistant.checks.starting = None;
     app.assistant.checks.checked = Some(p.name.clone());
@@ -292,14 +305,18 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             // The rows now carry the acknowledgement (`providersQuery.refetch()`).
             super::load_providers(app);
             match after {
-                After::Pick(p, m, _) => super::picker::commit_pick(app, &p, &m),
+                // The pick holds on the row the question was about, or is not made.
+                After::Pick(p, m, url) => match find(app, &p) {
+                    Some(row) if row.base_url == url => super::picker::commit_pick(app, &row, &m),
+                    _ => app.assistant.checks.ack_error = Some(t("settings:ai.status.changed")),
+                },
                 // The check goes to the endpoint it was asked for, or nowhere: a row edited
                 // while the question was open is not contacted.
                 After::Discover(p, url) => match find(app, &p) {
                     Some(row) if row.base_url == url => run_discovery(app, &row),
                     _ => {
                         let e = t("settings:ai.status.changed");
-                        app.assistant.checks.check_errors.insert(p, e);
+                        app.assistant.checks.check_errors.insert(p, (url, e));
                     }
                 },
                 After::SetUp(p, url) => match find(app, &p) {
@@ -320,16 +337,18 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             app.assistant.checks.checking.remove(&name);
             match &r.error {
                 Some(e) => {
-                    app.assistant.checks.check_errors.insert(name, e.clone());
+                    let err = (url, e.clone());
+                    app.assistant.checks.check_errors.insert(name, err);
                 }
                 None => store_listing(app, &name, &url, &r.data),
             }
         }
         "assistant.setup_enable" => {
             let mut list = std::mem::take(&mut app.assistant.checks.enable_ids);
-            let name = take(app, &mut list);
+            let pressed = take(app, &mut list);
             app.assistant.checks.enable_ids = list;
-            let Some(name) = name else { return };
+            let Some(pressed) = pressed else { return };
+            let name = pressed.name.clone();
             match &r.error {
                 Some(e) => {
                     app.assistant.checks.failure = Some((name, e.clone()));
@@ -337,9 +356,18 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 }
                 None => {
                     super::load_providers(app);
-                    if let Some(mut p) = find(app, &name) {
-                        p.enabled = true;
-                        check_runtime(app, &p);
+                    // A row replaced while it was switched on (another endpoint or kind under
+                    // the name) is not contacted: the user presses Use again for it.
+                    match find(app, &name) {
+                        Some(mut p) if pressed.matches(&p) => {
+                            p.enabled = true;
+                            check_runtime(app, &p);
+                        }
+                        _ => {
+                            let e = t("settings:ai.status.changed");
+                            app.assistant.checks.failure = Some((name, e));
+                            app.assistant.checks.starting = None;
+                        }
                     }
                 }
             }
@@ -366,7 +394,8 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             let mut list = std::mem::take(&mut app.assistant.checks.runtime_ids);
             let at = take(app, &mut list);
             app.assistant.checks.runtime_ids = list;
-            let Some((name, url)) = at else { return };
+            let Some(checked) = at else { return };
+            let (name, url) = (checked.name.clone(), checked.base_url.clone());
             app.assistant.checks.runtime_pending.remove(&name);
             super::load_providers(app);
             if let Some(e) = &r.error {
@@ -392,10 +421,12 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                         "assistant.set_default",
                     );
                     let model = find(app, &name)
+                        .filter(|p| checked.matches(p))
                         .and_then(|p| p.default_model)
                         .filter(|m| !m.is_empty())
                         .unwrap_or_else(|| "default".into());
-                    app.assistant.selection = Some((name, model));
+                    // Bound to the row that was checked: one changed since falls back.
+                    super::choose(app, checked, model);
                     // Set up from Settings › Add provider: the page is done, as after a save.
                     let f = &mut app.settings.aiform;
                     if f.open && !f.edit && f.route == Some("app") && f.preset.is_none() {
@@ -413,17 +444,17 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
 /// A check run from Settings › Assistant (`settings::ai`), successful: the assistant shows what
 /// it found (the models, the agent's state, the row now set up), and when the open book has no
 /// usable model the chat takes this provider's, as **Use** on the assistant's setup does.
-/// `url` is the endpoint that was checked; `runtime` is a coding agent's
-/// `ai.provider_runtime.status`, else an `ai.list_models` reply;
+/// `checked` is the row as it was checked (its endpoint is the one the result belongs to);
+/// `runtime` is a coding agent's `ai.provider_runtime.status`, else an `ai.list_models` reply;
 /// `default_model` is the provider row's.
 pub fn settings_checked(
     app: &mut App,
-    name: &str,
-    url: &str,
+    checked: &RowId,
     runtime: bool,
     data: &Value,
     default_model: Option<&str>,
 ) {
+    let (name, url) = (checked.name.as_str(), checked.base_url.as_str());
     super::load_providers(app);
     let listing = if runtime {
         let Some(listing) = keep_runtime(app, name, url, data) else {
@@ -449,18 +480,22 @@ pub fn settings_checked(
         });
     let Some(m) = model else { return };
     // A list still loading is no evidence against the saved choice: it stays until the list
-    // can say whether its provider is gone or switched off, and this one waits as the candidate.
-    let loading = app.assistant.providers.ready().is_none();
-    let chosen = app.assistant.selection.as_ref().is_some_and(|(sp, _)| {
-        app.assistant
-            .providers
-            .ready()
-            .is_none_or(|all| all.iter().any(|p| p.name == *sp && p.enabled))
-    });
-    if !chosen {
-        app.assistant.selection = Some((name.to_owned(), m));
-    } else if loading {
-        app.assistant.checks.candidate = Some((name.to_owned(), m));
+    // can say whether its row is gone, changed or switched off, and this one waits as the
+    // candidate, bound to the row that was checked.
+    let Some(all) = app.assistant.providers.ready() else {
+        if app.assistant.selection.is_some() {
+            app.assistant.checks.candidate = Some((checked.clone(), m));
+        } else {
+            super::choose(app, checked.clone(), m);
+        }
+        return;
+    };
+    let usable = |r: &RowId| all.iter().any(|p| p.enabled && r.matches(p));
+    let chosen = app.assistant.selection.is_some()
+        && app.assistant.selection_row.as_ref().is_some_and(usable);
+    // A row replaced since it was checked (another endpoint or kind) does not take the chat.
+    if !chosen && usable(checked) {
+        super::choose(app, checked.clone(), m);
     }
 }
 
@@ -567,6 +602,19 @@ mod settings_check_tests {
     use super::*;
     use crate::app::Load;
 
+    pub(super) fn rid(name: &str, url: &str) -> RowId {
+        let kind = if url.starts_with("http://localhost") {
+            "local"
+        } else {
+            "remote"
+        };
+        RowId {
+            name: name.into(),
+            kind: kind.into(),
+            base_url: url.into(),
+        }
+    }
+
     /// A check run from Settings before the assistant has loaded its provider list keeps the
     /// saved model: a list still loading says nothing about whether its provider is gone.
     #[test]
@@ -579,8 +627,7 @@ mod settings_check_tests {
             "checked_at": "2026-12-04T10:00:00Z"});
         settings_checked(
             &mut app,
-            "codex",
-            "codex-cli://default",
+            &rid("codex", "codex-cli://default"),
             false,
             &listing,
             Some("gpt-6.2-sol"),
@@ -595,6 +642,7 @@ mod settings_check_tests {
 
 #[cfg(test)]
 mod tests {
+    use super::settings_check_tests::rid;
     use super::*;
     use crate::app::Load;
     use crate::app::tests::{answer, inject, quiet_app};
@@ -655,8 +703,7 @@ mod tests {
         app.assistant.selection = Some(("gone".into(), "m".into()));
         settings_checked(
             &mut app,
-            "codex",
-            "codex-cli://default",
+            &rid("codex", "codex-cli://default"),
             true,
             &ready_runtime("gpt-x"),
             None,
@@ -685,8 +732,7 @@ mod tests {
         let mut app = quiet_app();
         settings_checked(
             &mut app,
-            "codex",
-            "codex-cli://default",
+            &rid("codex", "codex-cli://default"),
             true,
             &ready_runtime("gpt-x"),
             None,
@@ -736,6 +782,126 @@ mod tests {
             Some(("codex".into(), t("settings:ai.status.changed")))
         );
     }
+    /// Checked in Settings while the rows loaded, Codex waits as the candidate bound to the row
+    /// it checked: replaced meanwhile (a server now called `codex`), the replacement does not
+    /// take the chat; the book's default does.
+    #[test]
+    fn a_settings_check_s_replaced_row_does_not_take_the_chat() {
+        let mut app = quiet_app();
+        app.assistant.providers = Load::Loading;
+        app.assistant.selection = Some(("gone".into(), "m".into()));
+        settings_checked(
+            &mut app,
+            &rid("codex", "codex-cli://default"),
+            true,
+            &ready_runtime("gpt-x"),
+            None,
+        );
+        let ollama = json!({"name": "ollama", "base_url": "http://localhost:11434/v1",
+            "kind": "local", "enabled": true, "is_default": true, "default_model": "llama"});
+        let replaced = json!({"name": "codex", "base_url": "https://llm.example.net/v1",
+            "kind": "remote", "enabled": true, "acknowledged_at": "2026-12-01T00:00:00Z"});
+        app.assistant.providers = rows(json!([ollama, replaced]));
+        super::super::picker::poll(&mut app, &mut rune::Tx::default());
+        assert_eq!(
+            app.assistant.selection,
+            Some(("ollama".into(), "llama".into()))
+        );
+    }
+
+    /// **Use** on a switched-off row checks the row it was pressed for: a replacement the list
+    /// brought before the switch-on answered (here a local server, which needs no
+    /// acknowledgement) is not contacted; the unchanged row is checked at its locator.
+    #[test]
+    fn use_of_a_switched_off_row_checks_only_the_row_it_was_pressed_for() {
+        let pressed = || {
+            let mut off = codex("codex-cli://default", "remote");
+            off["enabled"] = json!(false);
+            off["acknowledged_at"] = json!("2026-12-01T00:00:00Z");
+            off
+        };
+        let run = |listed: Value| {
+            let mut app = quiet_app();
+            app.prefs.ai_features = true;
+            app.assistant.providers = rows(json!([pressed()]));
+            set_up(&mut app, "codex");
+            assert_eq!(
+                app.sent.last().map(|(k, _)| k.as_str()),
+                Some("ai.providers.update")
+            );
+            // Answer the switch-on through a stand-in with the same continuation.
+            let id = inject(&mut app, "ai.providers.update", "assistant.setup_enable");
+            app.assistant.checks.enable_ids[0].0 = id.clone();
+            app.assistant.providers = rows(json!([listed]));
+            answer(&mut app, &id, "ai.providers.update", json!({}));
+            app.pump();
+            app
+        };
+        let app = run(codex("http://localhost:8080/v1", "local"));
+        assert!(probes(&app).is_empty(), "{:?}", app.sent);
+        assert_eq!(
+            app.assistant.checks.failure,
+            Some(("codex".into(), t("settings:ai.status.changed")))
+        );
+        let app = run(pressed());
+        let sent = probes(&app);
+        assert_eq!(sent.len(), 1, "{:?}", app.sent);
+        assert_eq!(sent[0]["base_url"], "codex-cli://default");
+    }
+
+    /// A model check's error belongs to the endpoint that was checked, like its results: the
+    /// row edited to another endpoint shows none.
+    #[test]
+    fn a_check_error_stays_with_its_endpoint() {
+        let mut app = quiet_app();
+        let work = |url: &str| {
+            json!([{"name": "work", "base_url": url, "kind": "remote", "enabled": true,
+                "acknowledged_at": "2026-12-04T00:00:00Z"}])
+        };
+        app.assistant.providers = rows(work("https://a.example/v1"));
+        app.assistant.checks.check_errors.insert(
+            "work".into(),
+            ("https://a.example/v1".into(), "unreachable".into()),
+        );
+        let p = find(&app, "work").unwrap();
+        assert_eq!(
+            super::super::picker::provider_warning(&app, &p).as_deref(),
+            Some("unreachable")
+        );
+        app.assistant.providers = rows(work("https://b.example/v1"));
+        let p = find(&app, "work").unwrap();
+        assert_eq!(super::super::picker::provider_warning(&app, &p), None);
+    }
+
+    /// The agents' saved checks restored for the picker answer the provider and endpoint each
+    /// read was sent for, by ticket; one answering after a book reset reaches nobody.
+    #[test]
+    fn restored_runtime_checks_belong_to_the_read_that_asked() {
+        use crate::app::tests::inject_ticket;
+        let mut app = quiet_app();
+        let (first, t1) =
+            inject_ticket(&mut app, "ai.provider_runtime.status", "assistant.runtime");
+        let (second, t2) =
+            inject_ticket(&mut app, "ai.provider_runtime.status", "assistant.runtime");
+        app.assistant.runtime_reads = vec![
+            (t1, "codex".into(), "codex-cli://default".into()),
+            (t2, "codex".into(), "claude-cli://default".into()),
+        ];
+        let mut data = ready_runtime("gpt-x");
+        data["provider"] = json!("codex");
+        answer(&mut app, &first, "ai.provider_runtime.status", data.clone());
+        app.pump();
+        assert_eq!(app.assistant.runtime.len(), 1);
+        assert!(super::super::picker::data::stamped_for(
+            &app.assistant.runtime[0].1,
+            "codex-cli://default"
+        ));
+        app.reset_book_state();
+        answer(&mut app, &second, "ai.provider_runtime.status", data);
+        app.pump();
+        assert!(app.assistant.runtime.is_empty());
+    }
+
     /// The acknowledgement names the endpoint the confirmation asked about, so the daemon can
     /// refuse it for a row pointed elsewhere while the question was open.
     #[test]
@@ -775,8 +941,7 @@ mod tests {
             "checked_at": "2026-12-04T10:00:00Z"});
         settings_checked(
             &mut app,
-            "work",
-            "https://a.example/v1",
+            &rid("work", "https://a.example/v1"),
             false,
             &listing,
             None,
@@ -789,8 +954,7 @@ mod tests {
         app.assistant.providers = rows(json!([codex("codex-cli://default", "remote")]));
         settings_checked(
             &mut app,
-            "codex",
-            "codex-cli://default",
+            &rid("codex", "codex-cli://default"),
             true,
             &ready_runtime("gpt-x"),
             None,

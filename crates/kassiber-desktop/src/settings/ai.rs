@@ -17,6 +17,8 @@ use super::controls::{
 use super::model::{self, is_native_locator};
 use super::send;
 use crate::app::{App, Reply, Ticket};
+use crate::assistant::model::RowId;
+use crate::assistant::picker::data::same_endpoint;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
@@ -32,14 +34,31 @@ pub struct Check {
     pub stale: bool,
     pub pending: bool,
     pub error: Option<String>,
+    /// The endpoint this result belongs to: the row's card shows it only while the row still
+    /// names that one ([`check_of`]).
+    pub endpoint: Option<String>,
+}
+
+/// A **Set up** that writes its row first (switching a switched-off row on, or writing a
+/// removed subscription app again), then waits for the list that shows the row, then checks it
+/// at the endpoint it was pressed for ([`check_at`]), which refuses a row changed meanwhile.
+/// Each holds the ticket of its request in flight: a book reset drops it with its answers.
+pub struct SetUpRun {
+    pub name: String,
+    pub url: String,
+    pub ticket: Ticket,
 }
 
 #[derive(Default)]
 pub struct AiUi {
+    /// Each provider's last check, with the endpoint it belongs to (read with [`check_of`]).
     pub checks: HashMap<String, Check>,
-    /// The provider of each check in flight, by reply tag, oldest first.
-    /// Each with the endpoint it was sent for.
-    pub checking: HashMap<&'static str, std::collections::VecDeque<(String, String)>>,
+    /// The row of each check in flight (as it was sent, with its endpoint), by reply tag,
+    /// oldest first.
+    pub checking: HashMap<&'static str, std::collections::VecDeque<RowId>>,
+    /// Cached reads of the last checks in flight: each one's ticket, provider and the endpoint
+    /// it was sent for.
+    pub cached: Vec<(Ticket, String, String)>,
     pub refusals: HashMap<String, &'static str>,
     pub updating: Option<String>,
     pub update_error: Option<String>,
@@ -52,14 +71,8 @@ pub struct AiUi {
     /// The endpoint each check waiting for its acknowledgement was chosen at: the check goes
     /// there or nowhere ([`run_check`]).
     pub bound: HashMap<String, String>,
-    /// A removed subscription app being written again by **Set up** (`restore`), with the
-    /// locator it is written at and the ticket of its request in flight (the write, then the
-    /// list read that follows it): a book reset drops this state and with it the answers.
-    pub restoring: Option<(String, String, Ticket)>,
-    /// A switched-off row being switched on by **Set up** (`set_up`), with the endpoint it was
-    /// pressed at and the ticket of its request in flight (the update, then the list read that
-    /// follows it, whose rows show it switched on): its check runs once that list is in.
-    pub enabling: Option<(String, String, Ticket)>,
+    /// **Set up** presses waiting for their row to be written and listed, one per row.
+    pub setups: Vec<SetUpRun>,
 }
 
 #[derive(Default)]
@@ -83,6 +96,30 @@ fn find(app: &App, name: &str) -> Option<Value> {
     providers(app)
         .into_iter()
         .find(|p| p["name"].as_str() == Some(name))
+}
+
+/// The last check of `name`, if it was taken at `url`: a result for another endpoint (the row
+/// was edited since) counts as none.
+pub fn check_of(app: &App, name: &str, url: &str) -> Check {
+    app.settings
+        .ai
+        .checks
+        .get(name)
+        .filter(|c| c.endpoint.as_deref().is_some_and(|e| same_endpoint(e, url)))
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// The check entry of `name` at `url`, starting over when it held another endpoint's result.
+fn check_mut<'a>(app: &'a mut App, name: &str, url: &str) -> &'a mut Check {
+    let c = app.settings.ai.checks.entry(name.to_owned()).or_default();
+    if !c.endpoint.as_deref().is_some_and(|e| same_endpoint(e, url)) {
+        *c = Check {
+            endpoint: Some(url.to_owned()),
+            ..Check::default()
+        };
+    }
+    c
 }
 
 fn name_of(p: &Value) -> String {
@@ -141,16 +178,17 @@ fn read_cached(app: &mut App) {
         let name = p["name"].as_str().unwrap_or("").to_owned();
         let url = p["base_url"].as_str().unwrap_or("").to_owned();
         let args = json!({"provider": name, "base_url": url, "cached_only": true});
-        if is_native_locator(&url) {
-            send(
+        let ticket = if is_native_locator(&url) {
+            send_held(
                 app,
                 "ai.provider_runtime.status",
                 args,
                 "settings.ai_runtime_cached",
-            );
+            )
         } else {
-            send(app, "ai.list_models", args, "settings.ai_models_cached");
-        }
+            send_held(app, "ai.list_models", args, "settings.ai_models_cached")
+        };
+        app.settings.ai.cached.push((ticket, name, url));
     }
 }
 
@@ -203,12 +241,10 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     let provider = r.data["provider"].as_str().unwrap_or("").to_owned();
     // The assistant's setup acts on its own copy of the rows (**Use** writes a missing app
     // again, or checks the row it has): what Settings changed reaches that copy too.
+    // A list the assistant failed to read is read here again (its composer says so).
     if matches!(
         tag,
-        "settings.ai_providers"
-            | "settings.ai_providers_after"
-            | "settings.ai_restored"
-            | "settings.ai_setup_listed"
+        "settings.ai_providers" | "settings.ai_providers_after" | "settings.ai_setup_listed"
     ) && r.error.is_none()
         && matches!(app.assistant.providers, crate::app::Load::Ready(_))
     {
@@ -217,16 +253,20 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
     match tag {
         "settings.ai_providers" => read_cached(app),
-        "settings.ai_runtime_cached" if r.error.is_none() => {
-            apply_runtime(app.settings.ai.checks.entry(provider).or_default(), &r.data)
-        }
-        "settings.ai_models_cached" if r.error.is_none() => {
-            if r.data["checked_at"].as_str().is_some() {
-                apply_models(
-                    app.settings.ai.checks.entry(provider).or_default(),
-                    &r.data,
-                    false,
-                );
+        "settings.ai_runtime_cached" | "settings.ai_models_cached" => {
+            // Kept for the provider and endpoint this read was sent for.
+            let cached = &app.settings.ai.cached;
+            let Some(i) = cached.iter().position(|(t, _, _)| t.answers(app)) else {
+                return;
+            };
+            let (_, name, url) = app.settings.ai.cached.remove(i);
+            if r.error.is_some() {
+                return;
+            }
+            if tag == "settings.ai_runtime_cached" {
+                apply_runtime(check_mut(app, &name, &url), &r.data);
+            } else if r.data["checked_at"].as_str().is_some() {
+                apply_models(check_mut(app, &name, &url), &r.data, false);
             }
         }
         "settings.ai_check_runtime" | "settings.ai_check_models" => {
@@ -237,16 +277,20 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 .checking
                 .get_mut(tag)
                 .and_then(|q| q.pop_front());
-            let Some((name, url)) = asked.or_else(|| {
-                let url = find(app, &provider)?["base_url"].as_str()?.to_owned();
-                Some((provider, url))
-            }) else {
+            let Some(checked) = asked.or_else(|| Some(RowId::of_value(&find(app, &provider)?)))
+            else {
                 return;
             };
+            let (name, url) = (checked.name.clone(), checked.base_url.clone());
             let cli = tag == "settings.ai_check_runtime";
-            let default_model =
-                find(app, &name).and_then(|p| p["default_model"].as_str().map(str::to_owned));
-            let c = app.settings.ai.checks.entry(name.clone()).or_default();
+            let default_model = find(app, &name)
+                .filter(|p| {
+                    p["base_url"]
+                        .as_str()
+                        .is_some_and(|u| same_endpoint(u, &url))
+                })
+                .and_then(|p| p["default_model"].as_str().map(str::to_owned));
+            let c = check_mut(app, &name, &url);
             c.pending = false;
             match &r.error {
                 Some(e) => c.error = Some(e.clone()),
@@ -260,8 +304,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     // The assistant's picker and setup see the result too.
                     crate::assistant::checks::settings_checked(
                         app,
-                        &name,
-                        &url,
+                        &checked,
                         cli,
                         &r.data,
                         default_model.as_deref(),
@@ -291,11 +334,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 for n in names {
                     let url = app.settings.ai.bound.remove(&n);
                     match (&failed, url) {
-                        (Some(e), _) => {
-                            app.settings.ai.checks.entry(n).or_default().error = Some(e.clone())
-                        }
+                        (Some(e), Some(url)) => check_mut(app, &n, &url).error = Some(e.clone()),
                         (None, Some(url)) => run_check(app, &n, &url),
-                        (None, None) => {}
+                        (_, None) => {}
                     }
                 }
             }
@@ -315,72 +356,10 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 "settings.ai_providers_after",
             );
         }
-        "settings.ai_restore" => {
-            if !restore_answered(app) {
-                return;
-            }
-            app.settings.ai.updating = None;
-            match &r.error {
-                Some(e) => {
-                    app.settings.ai.restoring = None;
-                    app.settings.ai.update_error = Some(e.clone());
-                }
-                None => {
-                    let ticket = send_held(
-                        app,
-                        "ai.providers.list",
-                        Value::Null,
-                        "settings.ai_restored",
-                    );
-                    if let Some(r) = app.settings.ai.restoring.as_mut() {
-                        r.2 = ticket;
-                    }
-                }
-            }
-        }
-        // The list now has the written row: its set-up goes on.
-        "settings.ai_restored" => {
-            if !restore_answered(app) {
-                return;
-            }
-            // Checked at the locator it was written at: a row changed meanwhile is not probed.
-            if let Some((n, url, _)) = app.settings.ai.restoring.take() {
-                check_at(app, vec![(n, url)]);
-            }
-        }
-        "settings.ai_setup_enable" => {
-            if !enable_answered(app) {
-                return;
-            }
-            app.settings.ai.updating = None;
-            match &r.error {
-                Some(e) => {
-                    app.settings.ai.enabling = None;
-                    app.settings.ai.update_error = Some(e.clone());
-                }
-                // The check waits for the rows that show the provider switched on.
-                None => {
-                    let ticket = send_held(
-                        app,
-                        "ai.providers.list",
-                        Value::Null,
-                        "settings.ai_setup_listed",
-                    );
-                    if let Some(e) = app.settings.ai.enabling.as_mut() {
-                        e.2 = ticket;
-                    }
-                }
-            }
-        }
-        "settings.ai_setup_listed" => {
-            if !enable_answered(app) {
-                return;
-            }
-            // Checked at the endpoint Set up was pressed at: a row changed meanwhile is not.
-            if let Some((n, url, _)) = app.settings.ai.enabling.take() {
-                check_at(app, vec![(n, url)]);
-            }
-        }
+        // **Set up**'s write (switching the row on, or writing a removed app again), then the
+        // list read that shows it: one continuation for both, per row.
+        "settings.ai_setup_write" => setup_written(app, r),
+        "settings.ai_setup_listed" => setup_listed(app),
         "settings.chat_set" => {
             send(
                 app,
@@ -443,11 +422,13 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
 /// it changed, and the user checks it again.
 fn run_check(app: &mut App, name: &str, url: &str) {
     let Some(p) = find(app, name) else { return };
-    let c = app.settings.ai.checks.entry(name.to_owned()).or_default();
-    if p["base_url"].as_str() != Some(url) {
-        c.error = Some(t("settings:ai.status.changed"));
+    let now = p["base_url"].as_str().unwrap_or_default().to_owned();
+    if now != url {
+        // Said on the card of the row as it is now.
+        check_mut(app, name, &now).error = Some(t("settings:ai.status.changed"));
         return;
     }
+    let c = check_mut(app, name, url);
     c.pending = true;
     c.error = None;
     let args = json!({"provider": name, "base_url": url, "refresh": true});
@@ -463,7 +444,7 @@ fn run_check(app: &mut App, name: &str, url: &str) {
             .checking
             .entry(tag)
             .or_default()
-            .push_back((name.to_owned(), url.to_owned()));
+            .push_back(RowId::of_value(&p));
     }
 }
 
@@ -578,16 +559,9 @@ fn set_up(app: &mut App, name: &str) {
         return;
     };
     if !enabled(&p) {
-        let url = p["base_url"].as_str().unwrap_or_default().to_owned();
-        app.settings.ai.updating = Some(name.to_owned());
-        app.settings.ai.update_error = None;
-        let ticket = send_held(
-            app,
-            "ai.providers.update",
-            json!({"name": name, "enabled": true}),
-            "settings.ai_setup_enable",
-        );
-        app.settings.ai.enabling = Some((name.to_owned(), url, ticket));
+        let url = p["base_url"].as_str().unwrap_or_default();
+        let args = json!({"name": name, "enabled": true});
+        start_setup(app, name, url, "ai.providers.update", args);
         return;
     }
     check_many(app, vec![name.to_owned()]);
@@ -738,13 +712,7 @@ fn card(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Value) -> El {
     let cli = is_native_locator(&url);
     let on = enabled(p);
     let is_default = p["is_default"].as_bool() == Some(true);
-    let check = app
-        .settings
-        .ai
-        .checks
-        .get(&pname)
-        .cloned()
-        .unwrap_or_default();
+    let check = check_of(app, &pname, &url);
     let (tone, status_text, detail) = status(app, p, &check);
     let key = format!("set-ai-card-{pname}");
     let open = super::is_open(app, &key, false);
@@ -1264,36 +1232,83 @@ fn restore(app: &mut App, name: &str) {
     let url = row["base_url"].as_str().unwrap_or("");
     let label = row["display_name"].as_str().unwrap_or(name);
     let args = crate::assistant::setup::restore_args(name, label, url);
-    app.settings.ai.updating = Some(name.to_owned());
-    app.settings.ai.update_error = None;
-    let ticket = send_held(app, "ai.providers.create", args, "settings.ai_restore");
-    app.settings.ai.restoring = Some((name.to_owned(), url.to_owned(), ticket));
+    let url = url.to_owned();
+    start_setup(app, name, &url, "ai.providers.create", args);
 }
 
-/// [`send`] for the restoration chain: the answer reaches Settings only while `restoring`
-/// still holds the ticket (`App::send_ticket`).
+/// [`send`] whose answer reaches Settings only while the caller holds the ticket
+/// (`App::send_ticket`).
 fn send_held(app: &mut App, kind: &str, args: Value, tag: &'static str) -> Ticket {
     let ticket = app.send_ticket(kind, args, tag);
     *app.settings.busy.entry(tag).or_insert(0) += 1;
     ticket
 }
 
-/// Whether the answer being handled is **Set up**'s switch-on request in flight.
-fn enable_answered(app: &App) -> bool {
-    app.settings
-        .ai
-        .enabling
-        .as_ref()
-        .is_some_and(|(_, _, t)| t.answers(app))
+/// Starts a **Set up** that writes the row `name` first (`kind` with `args`), to be checked
+/// at `url` once the list shows it ([`SetUpRun`]). A row already waiting is not pressed twice.
+fn start_setup(app: &mut App, name: &str, url: &str, kind: &str, args: Value) {
+    if setting_up(app, name) {
+        return;
+    }
+    app.settings.ai.updating = Some(name.to_owned());
+    app.settings.ai.update_error = None;
+    let ticket = send_held(app, kind, args, "settings.ai_setup_write");
+    app.settings.ai.setups.push(SetUpRun {
+        name: name.to_owned(),
+        url: url.to_owned(),
+        ticket,
+    });
 }
 
-/// Whether the answer being handled is the restoration's request in flight.
-fn restore_answered(app: &App) -> bool {
+/// Whether a **Set up** of `name` is waiting for its row.
+pub fn setting_up(app: &App, name: &str) -> bool {
+    app.settings.ai.setups.iter().any(|r| r.name == name)
+}
+
+/// The waiting **Set up** the answer being handled belongs to.
+fn setup_answered(app: &App) -> Option<usize> {
     app.settings
         .ai
-        .restoring
-        .as_ref()
-        .is_some_and(|(_, _, t)| t.answers(app))
+        .setups
+        .iter()
+        .position(|r| r.ticket.answers(app))
+}
+
+/// A **Set up**'s write answered: refused, it ends; otherwise it waits for the list that
+/// shows the row.
+fn setup_written(app: &mut App, r: &Reply) {
+    let Some(i) = setup_answered(app) else {
+        return;
+    };
+    let name = app.settings.ai.setups[i].name.clone();
+    if app.settings.ai.updating.as_deref() == Some(name.as_str()) {
+        app.settings.ai.updating = None;
+    }
+    match &r.error {
+        Some(e) => {
+            app.settings.ai.setups.remove(i);
+            app.settings.ai.update_error = Some(e.clone());
+        }
+        None => {
+            let ticket = send_held(
+                app,
+                "ai.providers.list",
+                Value::Null,
+                "settings.ai_setup_listed",
+            );
+            app.settings.ai.setups[i].ticket = ticket;
+        }
+    }
+}
+
+/// The list after a **Set up**'s write is in: the row is checked at the endpoint it was
+/// pressed for, and a row changed meanwhile is not contacted.
+fn setup_listed(app: &mut App) {
+    let Some(i) = setup_answered(app) else {
+        return;
+    };
+    let run = app.settings.ai.setups.remove(i);
+    check_at(app, vec![(run.name, run.url)]);
 }
 
 fn not_set_up(app: &App, tk: &Tk, rows: &[Value]) -> El {
@@ -1337,15 +1352,9 @@ fn not_set_up(app: &App, tk: &Tk, rows: &[Value]) -> El {
     for p in rows {
         let pname = p["name"].as_str().unwrap_or("").to_owned();
         let name = name_of(p);
-        let check = app
-            .settings
-            .ai
-            .checks
-            .get(&pname)
-            .cloned()
-            .unwrap_or_default();
-        let pending = check.pending || app.settings.ai.updating.as_deref() == Some(pname.as_str());
         let url = p["base_url"].as_str().unwrap_or("");
+        let check = check_of(app, &pname, url);
+        let pending = check.pending || setting_up(app, &pname);
         let where_ = t(if is_native_locator(url) {
             "settings:ai.where.cli".into()
         } else {
@@ -1412,10 +1421,9 @@ fn not_set_up(app: &App, tk: &Tk, rows: &[Value]) -> El {
             })
         };
         let pn = pname.clone();
-        // One restoration at a time: its continuation names a single app
-        // (`settings.ai_restored`).
-        let restoring = missing && app.settings.ai.restoring.is_some();
-        let ok = blocked.is_none() && !pending && !restoring;
+        // A row waiting for its Set up is not pressed again (each press waits for its own row).
+        let waiting = setting_up(app, &pname);
+        let ok = blocked.is_none() && !pending && !waiting;
         let mut setup = btn(
             tk,
             format!("set-ai-ns-setup-{pname}"),
@@ -2172,14 +2180,14 @@ mod restore_tests {
             .expect("Codex is offered");
         assert_eq!(codex["name"], "codex-3");
         set_up(&mut app, "codex-3");
-        assert_eq!(
-            app.settings
-                .ai
-                .restoring
-                .as_ref()
-                .map(|(n, _, _)| n.as_str()),
-            Some("codex-3")
-        );
+        let waiting: Vec<&str> = app
+            .settings
+            .ai
+            .setups
+            .iter()
+            .map(|r| r.name.as_str())
+            .collect();
+        assert_eq!(waiting, ["codex-3"]);
         assert_eq!(app.settings.ai.updating.as_deref(), Some("codex-3"));
     }
 
@@ -2188,11 +2196,20 @@ mod restore_tests {
     #[test]
     fn the_restoration_goes_on_only_from_its_own_answers() {
         let mut app = with_rows(json!([]));
-        let (stray, _other) =
-            crate::app::tests::inject_ticket(&mut app, "ai.providers.list", "settings.ai_restored");
-        let (own, ticket) =
-            crate::app::tests::inject_ticket(&mut app, "ai.providers.list", "settings.ai_restored");
-        app.settings.ai.restoring = Some(("codex".into(), "codex-cli://default".into(), ticket));
+        let (stray, _other) = crate::app::tests::inject_ticket(
+            &mut app,
+            "ai.providers.list",
+            "settings.ai_setup_listed",
+        );
+        let (own, ticket) = crate::app::tests::inject_ticket(
+            &mut app,
+            "ai.providers.list",
+            "settings.ai_setup_listed",
+        );
+        app.settings
+            .ai
+            .setups
+            .push(waiting("codex", "codex-cli://default", ticket));
         crate::app::tests::answer(
             &mut app,
             &stray,
@@ -2200,7 +2217,7 @@ mod restore_tests {
             json!({"providers": []}),
         );
         app.pump();
-        assert!(app.settings.ai.restoring.is_some());
+        assert_eq!(app.settings.ai.setups.len(), 1);
         crate::app::tests::answer(
             &mut app,
             &own,
@@ -2208,7 +2225,15 @@ mod restore_tests {
             json!({"providers": []}),
         );
         app.pump();
-        assert!(app.settings.ai.restoring.is_none());
+        assert!(app.settings.ai.setups.is_empty());
+    }
+
+    fn waiting(name: &str, url: &str, ticket: Ticket) -> SetUpRun {
+        SetUpRun {
+            name: name.into(),
+            url: url.into(),
+            ticket,
+        }
     }
 
     fn probes(app: &App) -> Vec<&Value> {
@@ -2241,9 +2266,9 @@ mod restore_tests {
         let (up, ticket) = crate::app::tests::inject_ticket(
             &mut app,
             "ai.providers.update",
-            "settings.ai_setup_enable",
+            "settings.ai_setup_write",
         );
-        app.settings.ai.enabling.as_mut().expect("waits").2 = ticket;
+        app.settings.ai.setups[0].ticket = ticket;
         crate::app::tests::answer(&mut app, &up, "ai.providers.update", row(true));
         app.pump();
         assert!(
@@ -2259,12 +2284,7 @@ mod restore_tests {
             "ai.providers.list",
             "settings.ai_setup_listed",
         );
-        app.settings
-            .ai
-            .enabling
-            .as_mut()
-            .expect("waits for the list")
-            .2 = ticket;
+        app.settings.ai.setups[0].ticket = ticket;
         crate::app::tests::answer(
             &mut app,
             &listed,
@@ -2275,7 +2295,90 @@ mod restore_tests {
         let sent = probes(&app);
         assert_eq!(sent.len(), 1, "{:?}", app.sent);
         assert_eq!(sent[0]["base_url"], "http://localhost:11434/v1");
-        assert!(app.settings.ai.enabling.is_none());
+        assert!(app.settings.ai.setups.is_empty());
+    }
+
+    /// Two **Set up** presses on switched-off rows before either answered: each waits for its
+    /// own row and both are checked, each at the endpoint it was pressed for.
+    #[test]
+    fn two_set_up_presses_check_both_rows() {
+        let row = |name: &str, port: u16, enabled: bool| {
+            json!({"name": name, "base_url": format!("http://localhost:{port}/v1"),
+                "kind": "local", "enabled": enabled})
+        };
+        let mut app = with_rows(json!([
+            row("ollama", 11434, false),
+            row("lmstudio", 1234, false)
+        ]));
+        set_up(&mut app, "ollama");
+        set_up(&mut app, "lmstudio");
+        let waiting: Vec<&str> = app
+            .settings
+            .ai
+            .setups
+            .iter()
+            .map(|r| r.name.as_str())
+            .collect();
+        assert_eq!(waiting, ["ollama", "lmstudio"]);
+        // Answer each request through a stand-in with the same continuation.
+        let stand_in = |app: &mut App, kind: &str, tag: &'static str| {
+            (0..2)
+                .map(|i| {
+                    let (id, ticket) = crate::app::tests::inject_ticket(app, kind, tag);
+                    app.settings.ai.setups[i].ticket = ticket;
+                    id
+                })
+                .collect::<Vec<_>>()
+        };
+        for id in stand_in(&mut app, "ai.providers.update", "settings.ai_setup_write") {
+            crate::app::tests::answer(&mut app, &id, "ai.providers.update", json!({}));
+        }
+        app.pump();
+        assert_eq!(app.settings.ai.setups.len(), 2, "both wait for the list");
+        assert!(probes(&app).is_empty());
+        let on = json!({"providers": [row("ollama", 11434, true), row("lmstudio", 1234, true)]});
+        for id in stand_in(&mut app, "ai.providers.list", "settings.ai_setup_listed") {
+            crate::app::tests::answer(&mut app, &id, "ai.providers.list", on.clone());
+        }
+        app.pump();
+        let mut urls: Vec<&str> = probes(&app)
+            .iter()
+            .filter_map(|a| a["base_url"].as_str())
+            .collect();
+        urls.sort();
+        assert_eq!(
+            urls,
+            ["http://localhost:11434/v1", "http://localhost:1234/v1"]
+        );
+        assert!(app.settings.ai.setups.is_empty());
+    }
+
+    /// A card shows the check of the endpoint its row names: after the URL is edited the
+    /// old endpoint's result is not the new one's, and a check of the new one starts over.
+    #[test]
+    fn a_card_shows_only_its_endpoint_s_check() {
+        let mut app = with_rows(json!([{"name": "work", "base_url": "https://a.example/v1",
+            "kind": "local", "enabled": true}]));
+        check_many(&mut app, vec!["work".into()]);
+        let id = crate::app::tests::inject(&mut app, "ai.list_models", "settings.ai_check_models");
+        crate::app::tests::answer(
+            &mut app,
+            &id,
+            "ai.list_models",
+            json!({"provider": "work", "models": [{"id": "a-model"}],
+                "checked_at": "2026-12-01T00:00:00Z", "stale": false}),
+        );
+        app.pump();
+        let a = check_of(&app, "work", "https://a.example/v1");
+        assert!(a.reachable && a.models.len() == 1, "{a:?}");
+        let b = check_of(&app, "work", "https://b.example/v1");
+        assert!(!b.reachable && b.models.is_empty() && b.checked_at.is_none());
+        check_mut(&mut app, "work", "https://b.example/v1").pending = true;
+        assert!(
+            check_of(&app, "work", "https://a.example/v1")
+                .checked_at
+                .is_none()
+        );
     }
 
     /// The restoration checks the app at the locator it wrote: a row changed into a local
@@ -2287,10 +2390,12 @@ mod restore_tests {
             let (own, ticket) = crate::app::tests::inject_ticket(
                 &mut app,
                 "ai.providers.list",
-                "settings.ai_restored",
+                "settings.ai_setup_listed",
             );
-            app.settings.ai.restoring =
-                Some(("codex".into(), "codex-cli://default".into(), ticket));
+            app.settings
+                .ai
+                .setups
+                .push(waiting("codex", "codex-cli://default", ticket));
             crate::app::tests::answer(
                 &mut app,
                 &own,
@@ -2304,7 +2409,7 @@ mod restore_tests {
         let app = restored("http://localhost:8080/v1", "local");
         assert!(probes(&app).is_empty(), "{:?}", app.sent);
         assert_eq!(
-            app.settings.ai.checks["codex"].error,
+            check_of(&app, "codex", "http://localhost:8080/v1").error,
             Some(t("settings:ai.status.changed"))
         );
         // The row as written is checked, at its locator.
@@ -2361,7 +2466,7 @@ mod restore_tests {
         app.pump();
         assert!(probes(&app).is_empty(), "{:?}", app.sent);
         assert_eq!(
-            app.settings.ai.checks["remote"].error,
+            check_of(&app, "remote", "https://other.example.net/v1").error,
             Some(t("settings:ai.status.changed"))
         );
     }
