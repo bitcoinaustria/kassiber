@@ -101,7 +101,8 @@ pub fn input(
     }
 }
 
-/// A `SelectTrigger` (`w-fit h-9`), opening `popup`.
+/// A toolbar select (the period): the shared `button::trigger` with the select's semantics (named
+/// `name`, valued `value`), opening `popup`.
 pub fn select(
     tk: &Tk,
     key: &'static str,
@@ -111,7 +112,10 @@ pub fn select(
     open: bool,
 ) -> El {
     crate::ui::popup::trigger(
-        crate::txdetail::widgets::select_trigger(tk, key, &name, &value, true),
+        crate::ui::button::trigger(tk, key, None, &value, true)
+            .role("combobox")
+            .label(name)
+            .a11y_value(value),
         crate::ui::popup::Kind::Listbox,
         open,
         move |a: &mut App| toggle(a, popup),
@@ -394,9 +398,14 @@ pub fn confirm(
                     .on_press(move |a: &mut App| cancel(a)),
                 )
                 .child(
-                    crate::ui::primary_button(tk, &format!("{key}-ok"), None, "OK")
-                        .autofocus()
-                        .on_press_tx(on_ok),
+                    crate::ui::primary_button(
+                        tk,
+                        &format!("{key}-ok"),
+                        None,
+                        &crate::i18n::t("common:actions.ok"),
+                    )
+                    .autofocus()
+                    .on_press_tx(on_ok),
                 ),
         );
     layer.push(

@@ -2,7 +2,7 @@
 //! the four status metrics, the entry mix (a filter over the latest rows) and the latest rows
 //! table, whose rows open the transaction.
 
-use rune::{Color, Cx, El, col, el, row, text};
+use rune::{Cx, El, col, el, row, text};
 use serde_json::Value;
 use std::collections::VecDeque;
 
@@ -513,28 +513,31 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
 /// Reports and Check reproducibility, on both tabs.
 fn page_header(app: &App, tk: &Tk, layer: &mut Vec<El>, snap: &Snapshot) -> El {
     let ui = &app.reports.ledger.journals;
-    let tabs = c::seg_tabs(
+    // The shared segmented control as a tab list.
+    let tab = |key: &str, label: String, which: Tab| {
+        let on = ui.tab == which;
+        crate::ui::segment(tk, key, label, on)
+            .role("tab")
+            .focus_selected(on)
+            .on_press(move |a: &mut App| a.reports.ledger.journals.tab = which)
+    };
+    let tabs = crate::ui::segmented(
         tk,
-        "lg-tabs",
-        // The tab list is named by its page (Radix leaves it unnamed; screen readers then
-        // announce a bare "tab list").
-        t("nav:book.ledger"),
-        true,
         vec![
-            c::Seg::new(
-                "lg-tabs-0",
-                t("journals:ledger.tabs.state"),
-                ui.tab == Tab::State,
-                |a: &mut App| a.reports.ledger.journals.tab = Tab::State,
-            ),
-            c::Seg::new(
+            tab("lg-tabs-0", t("journals:ledger.tabs.state"), Tab::State),
+            tab(
                 "lg-tabs-1",
                 t("journals:ledger.tabs.reportable"),
-                ui.tab == Tab::Reportable,
-                |a: &mut App| a.reports.ledger.journals.tab = Tab::Reportable,
+                Tab::Reportable,
             ),
         ],
-    );
+    )
+    .key("lg-tabs")
+    .role("tablist")
+    // The tab list is named by its page (Radix leaves it unnamed; screen readers then announce a
+    // bare "tab list").
+    .label(t("nav:book.ledger"))
+    .focus_group();
     let busy = app.busy.processing;
     let mut left = row().min_w(0.0).gap(tk.r(0.75)).center_y().child(tabs);
     if busy {
@@ -551,14 +554,15 @@ fn page_header(app: &App, tk: &Tk, layer: &mut Vec<El>, snap: &Snapshot) -> El {
     } else {
         Variant::Outline
     };
-    let process = c::action(
+    let process = crate::ui::button::button_busy(
         tk,
         "lg-process",
         variant,
-        &I::REFRESH_CW,
-        &t("journals:ledger.actions.processJournals"),
+        crate::ui::button::Size::Sm,
         busy,
-        !app.busy.syncing,
+        Some(&I::REFRESH_CW),
+        &t("journals:ledger.actions.processJournals"),
+        !busy && !app.busy.syncing,
     )
     .on_press(|a: &mut App| a.process_journals());
     let open = ui.menu;
@@ -776,6 +780,8 @@ fn entry_mix(app: &App, tk: &Tk, snap: &Snapshot, card_w: f32, beside: bool) -> 
         let label = entry_type_label(&e.kind);
         let frac = ((e.count / max) * 100.0).max(4.0) as f32 / 100.0;
         let kind = e.kind.clone();
+        // A card that is a choice (docs/buttons.md "stay special"): the chosen one in the stat
+        // tiles' fill, no tinted border.
         let mut b = col()
             .key(format!("lg-mix-{}", e.kind))
             .w(item_w)
@@ -783,15 +789,6 @@ fn entry_mix(app: &App, tk: &Tk, snap: &Snapshot, card_w: f32, beside: bool) -> 
             .py(tk.r(0.625))
             .gap(tk.r(0.5))
             .radius(tk.r(0.5))
-            .border(
-                1.0,
-                if active {
-                    tk.primary.alpha(0.45)
-                } else {
-                    Color::TRANSPARENT
-                },
-            )
-            .border_layout()
             .role("button")
             .checked(active)
             .label(format!("{label} {rows_label}"))

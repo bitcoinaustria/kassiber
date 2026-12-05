@@ -18,7 +18,7 @@ use crate::app::{App, Load, Reply};
 use crate::i18n::{Lang, lang, t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{self as w, Variant};
+use crate::txdetail::widgets::{self as w, Size, Variant};
 use crate::ui::{ic, surface};
 
 /// The destination classes the preview takes, with their label keys.
@@ -589,7 +589,7 @@ fn calendar(app: &App, tk: &Tk) -> El {
                 ui.popup = None;
             });
         b = if is_sel {
-            b.fill(tk.primary)
+            b.fill(crate::ui::button::soft_fill(tk))
         } else {
             let b = b.hover(tk.accent);
             if is_today {
@@ -601,8 +601,8 @@ fn calendar(app: &App, tk: &Tk) -> El {
         week = week.child(
             b.child(
                 text(d.to_string())
-                    .font(tnum(tk.tsm(400.0)))
-                    .color(if is_sel { tk.primary_fg } else { tk.fg }),
+                    .font(tnum(tk.tsm(if is_sel { 600.0 } else { 400.0 })))
+                    .color(tk.fg),
             ),
         );
         slot += 1;
@@ -651,6 +651,24 @@ fn percent(rate: f64) -> String {
     }
 }
 
+/// The form fields' box (`rounded-md border border-input`, `dark:bg-input/30`): the departure
+/// date and the destination select.
+fn field_box(tk: &Tk, el: El) -> El {
+    let (fill, hover) = if tk.dark {
+        (
+            tk.input.alpha(tk.input.a * 0.3),
+            tk.input.alpha(tk.input.a * 0.5),
+        )
+    } else {
+        (Color::TRANSPARENT, tk.accent)
+    };
+    el.radius(tk.r(0.375))
+        .border(1.0, tk.input)
+        .border_layout()
+        .fill(fill)
+        .hover(hover)
+}
+
 /// shadcn `Select` trigger (`h-8 w-[220px]`).
 fn destination_trigger(app: &App, tk: &Tk) -> El {
     let ui = &app.reports.ledger.exit;
@@ -661,38 +679,28 @@ fn destination_trigger(app: &App, tk: &Tk) -> El {
         .unwrap_or_default();
     let open = ui.popup == Some(Popup::Destination);
     // `SelectTrigger` sets no text colour either: it takes the label's muted ink.
-    let (fill, hover) = if tk.dark {
-        (
-            tk.input.alpha(tk.input.a * 0.3),
-            tk.input.alpha(tk.input.a * 0.5),
-        )
-    } else {
-        (Color::TRANSPARENT, tk.accent)
-    };
-    let t = row()
-        .key("et-destination")
-        .h(tk.r(2.0))
-        .w(220.0)
-        .px(tk.r(0.75))
-        .gap(tk.r(0.5))
-        .center_y()
-        .justify_between()
-        .radius(tk.r(0.375))
-        .border(1.0, tk.input)
-        .border_layout()
-        .fill(fill)
-        .hover(hover)
-        .role("combobox")
-        .label(label.clone())
-        .a11y_value(label.clone())
-        .focusable(true)
-        .child(
-            text(label)
-                .font(tk.tsm(400.0))
-                .color(tk.muted_fg)
-                .truncate(),
-        )
-        .child(ic(&I::CHEVRON_DOWN, tk.r(1.0), tk.muted_fg.alpha(0.5)));
+    let t = field_box(
+        tk,
+        row()
+            .key("et-destination")
+            .h(tk.r(2.0))
+            .w(220.0)
+            .px(tk.r(0.75))
+            .gap(tk.r(0.5))
+            .center_y()
+            .justify_between(),
+    )
+    .role("combobox")
+    .label(label.clone())
+    .a11y_value(label.clone())
+    .focusable(true)
+    .child(
+        text(label)
+            .font(tk.tsm(400.0))
+            .color(tk.muted_fg)
+            .truncate(),
+    )
+    .child(ic(&I::CHEVRON_DOWN, tk.r(1.0), tk.muted_fg.alpha(0.5)));
     crate::ui::popup::trigger(t, crate::ui::popup::Kind::Listbox, open, |a: &mut App| {
         let p = &mut a.reports.ledger.exit.popup;
         *p = if *p == Some(Popup::Destination) {
@@ -780,7 +788,9 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let report = ui.report();
     let resolved = resolved_date(ui);
     let field_label = |s: &str| text(s.to_owned()).font(tk.txs(500.0)).color(tk.muted_fg);
-    let date_button = w::button_surface(
+    // A form field under its label, so it has the destination select's field look (a field never
+    // looks like an action, docs/buttons.md).
+    let date_button = field_box(
         tk,
         row()
             .key("et-date")
@@ -789,14 +799,11 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             .px(tk.r(0.75))
             .gap(tk.r(0.5))
             .center_y(),
-        Variant::Outline,
-        tk.r(2.0),
     )
     .role("button")
     .label(format_display(&resolved, lang()))
     .focusable(true)
     .on_press(open_picker)
-    // The outline button sets no ink, so it inherits the wrapping label's muted colour.
     .child(ic(&I::CALENDAR_DAYS, tk.r(1.0), tk.muted_fg.alpha(0.7)))
     .child(
         text(format_display(&resolved, lang()))
@@ -1467,37 +1474,18 @@ fn holdings(app: &App, cx: &Cx<App>, tk: &Tk, r: &Value, ccy: &str) -> El {
 fn handoff(app: &App, tk: &Tk, ui: &ExitUi, incomplete: bool) -> El {
     let busy = ui.active_export;
     let button = |fmt: &'static str, variant: Variant, glyph: &'static rune::Icon, label: &str| {
-        let ink = if variant == Variant::Default {
-            tk.primary_fg
-        } else {
-            tk.fg
-        };
-        let mut b = w::button_surface(
+        crate::ui::button::button_busy(
             tk,
-            row()
-                .key(format!("et-export-{fmt}"))
-                .w_full()
-                .h(tk.r(2.25))
-                .px(tk.r(0.75))
-                .gap(tk.r(0.5))
-                .center(),
+            format!("et-export-{fmt}"),
             variant,
-            tk.r(2.25),
+            Size::Sm,
+            busy == Some(fmt),
+            Some(glyph),
+            label,
+            busy.is_none(),
         )
-        .role("button")
-        .label(label.to_owned())
-        .focusable(busy.is_none())
-        .disabled(busy.is_some())
-        .on_press(move |a: &mut App| export(a, fmt));
-        if busy.is_some() {
-            b = b.opacity(0.5);
-        }
-        b = if busy == Some(fmt) {
-            b.child(ic(&I::LOADER_CIRCLE, tk.r(1.0), ink).looping(rune::LoopSpec::rotation(0.9)))
-        } else {
-            b.child(ic(glyph, tk.r(1.0), ink))
-        };
-        b.child(text(label.to_owned()).font(tk.tsm(500.0)).color(ink))
+        .w_full()
+        .on_press(move |a: &mut App| export(a, fmt))
     };
     let mut card = surface(tk)
         .key("et-handoff")
@@ -1571,21 +1559,16 @@ fn handoff(app: &App, tk: &Tk, ui: &ExitUi, incomplete: bool) -> El {
         let mut acts = row().mt(tk.r(0.25)).gap(tk.r(0.75)).center_y();
         if let (true, Some(path)) = (ok, st.path.clone()) {
             acts = acts.child(
-                row()
-                    .key("et-export-open")
-                    .gap(tk.r(0.25))
-                    .center_y()
-                    .role("button")
-                    .label(open.clone())
-                    .focusable(true)
-                    .cursor(rune::Cursor::Pointer)
-                    .on_press(move |a: &mut App| open_export(a, &path))
-                    .child(ic(&I::FOLDER_OPEN, tk.r(0.75), ink))
-                    .child(c::underlined(
-                        tk,
-                        text(open).font(tk.txs(400.0)).color(ink),
-                        ink,
-                    )),
+                w::button(
+                    tk,
+                    "et-export-open",
+                    Variant::Link,
+                    Size::Xs,
+                    Some(&I::FOLDER_OPEN),
+                    &open,
+                    true,
+                )
+                .on_press(move |a: &mut App| open_export(a, &path)),
             );
         }
         // `toastopen`: Show in Finder beside the Open.
