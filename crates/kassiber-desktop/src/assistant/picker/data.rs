@@ -94,11 +94,52 @@ impl Snapshot {
     }
 }
 
-/// Two spellings of one endpoint (the daemon stores base URLs normalized; a form's text may
-/// still carry a trailing slash or other letter case).
+/// Two spellings of one endpoint, compared as the provider store normalizes them
+/// (`normalize_base_url`): a trailing slash never counts, a CLI locator ignores letter case,
+/// and an HTTP URL ignores it only in its scheme and host. Its path and query keep their case,
+/// so `…/TeamA/v1` and `…/teama/v1` stay two endpoints.
 pub fn same_endpoint(a: &str, b: &str) -> bool {
-    let norm = |s: &str| s.trim().trim_end_matches('/').to_ascii_lowercase();
-    norm(a) == norm(b)
+    norm_endpoint(a) == norm_endpoint(b)
+}
+
+fn norm_endpoint(s: &str) -> String {
+    let s = s.trim().trim_end_matches('/');
+    match s.split_once("://") {
+        Some((scheme, rest))
+            if scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https") =>
+        {
+            let at = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+            let (authority, tail) = rest.split_at(at);
+            format!(
+                "{}://{}{tail}",
+                scheme.to_ascii_lowercase(),
+                authority.to_ascii_lowercase()
+            )
+        }
+        _ => s.to_ascii_lowercase(),
+    }
+}
+
+#[cfg(test)]
+mod endpoint_tests {
+    use super::same_endpoint;
+
+    #[test]
+    fn http_paths_keep_their_case_and_hosts_and_locators_do_not() {
+        assert!(!same_endpoint(
+            "https://gateway.example/TeamA/v1",
+            "https://gateway.example/teama/v1"
+        ));
+        assert!(same_endpoint(
+            "HTTPS://Gateway.Example/TeamA/v1/",
+            "https://gateway.example/TeamA/v1"
+        ));
+        assert!(same_endpoint("Codex-CLI://Default", "codex-cli://default"));
+        assert!(same_endpoint(
+            "http://localhost:11434/v1",
+            " http://LOCALHOST:11434/v1/ "
+        ));
+    }
 }
 
 /// The key a stored runtime check carries its endpoint under ([`stamp`]).

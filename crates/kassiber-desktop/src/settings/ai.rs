@@ -498,22 +498,12 @@ fn check_at(app: &mut App, at: Vec<(String, String)>) {
         .filter(|p| p["kind"].as_str() != Some("local") && p["acknowledged_at"].is_null())
         .collect();
     if !unack.is_empty() {
-        let names_str = unack
-            .iter()
-            .map(|p| name_of(p))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let msg = super::controls::Ask::tc(
-            "settings:ai.checkConfirm",
-            unack.len(),
-            &[("names", &names_str)],
-        );
         let all: Vec<String> = reachable
             .iter()
             .map(|p| p["name"].as_str().unwrap_or("").to_owned())
             .collect();
         // Acknowledged-or-local ones run at once; the rest after the confirmation.
-        let unack_names: Vec<String> = unack
+        let mut unack_names: Vec<String> = unack
             .iter()
             .map(|p| p["name"].as_str().unwrap_or("").to_owned())
             .collect();
@@ -523,6 +513,28 @@ fn check_at(app: &mut App, at: Vec<(String, String)>) {
         for n in &unack_names {
             app.settings.ai.bound.insert(n.clone(), url_of(n));
         }
+        // A confirmation still open (another **Set up** pressed just before) folds into this
+        // one: the dialog shows one question at a time, so neither provider is lost. Their
+        // endpoints stay bound as they were asked.
+        let earlier: Vec<String> = std::mem::take(&mut app.settings.ai.pending_confirm)
+            .into_iter()
+            .filter(|n| !unack_names.contains(n))
+            .collect();
+        unack_names.splice(0..0, earlier);
+        let names_str = unack_names
+            .iter()
+            .map(|n| {
+                find(app, n)
+                    .map(|p| name_of(&p))
+                    .unwrap_or_else(|| n.clone())
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let msg = super::controls::Ask::tc(
+            "settings:ai.checkConfirm",
+            unack_names.len(),
+            &[("names", &names_str)],
+        );
         app.settings.ai.pending_confirm = unack_names.clone();
         super::dialogs::confirm(
             app,
@@ -2442,6 +2454,35 @@ mod restore_tests {
             acks,
             [&json!({"name": "remote", "base_url": "https://llm.example.net/v1"})]
         );
+    }
+
+    /// Two checks that each need a confirmation (two quick **Set up** presses) share one
+    /// question instead of the second replacing the first: both are asked about, each stays
+    /// bound to its endpoint, and nothing is contacted before the answer.
+    #[test]
+    fn a_second_confirmation_keeps_the_first_provider() {
+        let row = |name: &str| {
+            json!({"name": name, "base_url": format!("https://{name}.example.net/v1"),
+                "kind": "remote", "enabled": true})
+        };
+        let mut app = with_rows(json!([row("alpha"), row("beta")]));
+        check_many(&mut app, vec!["alpha".into()]);
+        check_many(&mut app, vec!["beta".into()]);
+        assert_eq!(app.settings.ai.pending_confirm, ["alpha", "beta"]);
+        assert_eq!(
+            app.settings.ai.bound.get("alpha").map(String::as_str),
+            Some("https://alpha.example.net/v1")
+        );
+        assert!(probes(&app).is_empty());
+        let asked = app.settings.ai.pending_confirm.clone();
+        acknowledge_and_check(&mut app, asked);
+        let acked: Vec<&str> = app
+            .sent
+            .iter()
+            .filter(|(k, _)| k == "ai.providers.acknowledge")
+            .filter_map(|(_, a)| a["name"].as_str())
+            .collect();
+        assert_eq!(acked, ["alpha", "beta"]);
     }
 
     /// A check waiting for its acknowledgement goes to the endpoint the user chose: a row that
