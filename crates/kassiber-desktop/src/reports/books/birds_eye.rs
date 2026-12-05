@@ -1381,8 +1381,7 @@ fn recent_row(
                 .min_w(0.0)
                 .child(crate::overview::counterparty_el(
                     tk,
-                    &counterparty,
-                    crate::overview::is_placeholder(r),
+                    &r.title,
                     TextStyle::new(13.0, 500.0).lh(13.0 * 1.25),
                     hide,
                 ))
@@ -1456,5 +1455,82 @@ mod refresh_tests {
         on_reply(&mut app, "reports.books.be.snapshot", &snapshot("ws-1", 2));
         assert!(app.reports.books.be.data.is_some());
         assert!(!app.reports.books.be.loading);
+    }
+}
+
+#[cfg(test)]
+mod recent_tests {
+    use crate::model::{Pair, RowTitle, Snapshot, Tx, recent_rows};
+    use crate::theme::Tk;
+    use crate::ui::oneline::probe;
+
+    const ARROWED: &str = "Cold -> Storage";
+    const LONG: &str = "Family Foundation Treasury Multisig Vault Spending";
+
+    /// A plain row whose wallet is named "Cold -> Storage -> …" and a transfer from the wallet
+    /// "Cold -> Storage" to a long one.
+    fn book() -> Snapshot {
+        let account = format!("{ARROWED} -> {LONG}");
+        Snapshot {
+            txs: vec![
+                Tx {
+                    id: "plain".into(),
+                    account: account.clone(),
+                    amount_sat: 10_000.0,
+                    ..Tx::default()
+                },
+                Tx {
+                    id: "paired".into(),
+                    account,
+                    pair: Some(Pair {
+                        out_wallet: ARROWED.into(),
+                        in_wallet: LONG.into(),
+                        ..Pair::default()
+                    }),
+                    ..Tx::default()
+                },
+            ],
+            ..Snapshot::default()
+        }
+    }
+
+    /// The title texts of the bird's-eye recent row for transaction `id`, `width` wide.
+    fn row_texts(id: &'static str, width: f32) -> Vec<(String, f32, f32)> {
+        let els = probe::elements(width, move || {
+            let app = crate::app::tests::quiet_app();
+            let s = book();
+            let r = recent_rows(&s).into_iter().find(|r| r.id == id).unwrap();
+            super::recent_row(&app, &Tk::new(true, 1.0), &s, &r, 0, "p".into(), "b".into())
+        });
+        // The title line: the topmost texts left to right, without the amount beside it.
+        let top = els
+            .iter()
+            .filter(|e| e.text.as_deref().is_some_and(|t| !t.is_empty()))
+            .map(|e| e.rect[1])
+            .fold(f32::MAX, f32::min);
+        let mut t: Vec<_> = els
+            .into_iter()
+            .filter(|e| (e.rect[1] - top).abs() < 2.0)
+            .filter_map(|e| Some((e.text?, e.rect[0], e.rect[2])))
+            .filter(|t| !t.0.contains('₿'))
+            .collect();
+        t.sort_by(|a, b| a.1.total_cmp(&b.1));
+        t
+    }
+
+    /// Bird's-eye titles a row as Overview does: a wallet named with an arrow is one name, and
+    /// a transfer splits where its pair does, not at the first arrow.
+    #[test]
+    fn a_title_splits_where_the_pair_does() {
+        let s = book();
+        let rows = recent_rows(&s);
+        assert!(matches!(rows[0].title, RowTitle::Name(_)));
+        let whole = format!("{ARROWED} -> {LONG}");
+        let plain = row_texts("plain", 320.0);
+        let names: Vec<_> = plain.iter().map(|x| x.0.as_str()).collect();
+        assert_eq!(names, [whole.as_str()], "one name: {plain:?}");
+        let paired = row_texts("paired", 320.0);
+        let names: Vec<_> = paired.iter().map(|x| x.0.as_str()).collect();
+        assert_eq!(names, [ARROWED, "->", LONG], "{paired:?}");
     }
 }

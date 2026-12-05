@@ -720,14 +720,44 @@ pub fn status_label(s: TxStatus) -> &'static str {
     }
 }
 
+/// What a Recent Transactions row's title names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RowTitle {
+    /// Its wallet or counterparty: one name, even when it contains " -> ".
+    Name(String),
+    /// A transfer or swap between two wallets, from the pair the projection sends.
+    Transfer { from: String, to: String },
+    /// Neither a wallet nor a counterparty (shown as "Unassigned", which a real wallet can
+    /// also be named).
+    Unassigned,
+}
+
+/// A row's title. A paired row's wallet is its pair's "from -> to", which the pair names
+/// apart; any other row's wallet or counterparty is one name, arrow or not.
+fn row_title(tx: &Tx) -> RowTitle {
+    if let Some(p) = &tx.pair
+        && !p.out_wallet.is_empty()
+        && !p.in_wallet.is_empty()
+        && tx.account == format!("{} -> {}", p.out_wallet, p.in_wallet)
+    {
+        return RowTitle::Transfer {
+            from: p.out_wallet.clone(),
+            to: p.in_wallet.clone(),
+        };
+    }
+    [&tx.account, &tx.counter]
+        .into_iter()
+        .find(|v| !v.is_empty())
+        .map_or(RowTitle::Unassigned, |v| RowTitle::Name(v.clone()))
+}
+
 /// One row of the Recent Transactions card (`toDashboardTransaction`).
 #[derive(Clone, Debug)]
 pub struct RecentRow {
     pub id: String,
     pub date: String,
-    /// Its wallet or counterparty; `None` when it has neither (shown as "Unassigned", which
-    /// a real wallet can also be named).
-    pub counterparty: Option<String>,
+    /// What its title names.
+    pub title: RowTitle,
     pub type_label: String,
     pub extra_tags: usize,
     pub status: TxStatus,
@@ -767,14 +797,10 @@ pub fn recent_rows(s: &Snapshot) -> Vec<RecentRow> {
             } else {
                 first
             };
-            let counterparty = [&tx.account, &tx.counter]
-                .into_iter()
-                .find(|v| !v.is_empty())
-                .cloned();
             RecentRow {
                 id: tx.id.clone(),
                 date: crate::format::tx_date(&tx.date, tx.conf > 0.0),
-                counterparty,
+                title: row_title(tx),
                 type_label,
                 extra_tags: tags.len().saturating_sub(1),
                 status,
