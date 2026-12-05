@@ -431,7 +431,8 @@ fn observe(conn: &Connection, profile: &str, wallet: Option<&str>) -> Result<Obs
     let mut seen = Observations::default();
     let mut statement = conn
         .prepare(
-            "SELECT t.wallet_id, t.asset, t.raw_json, t.occurred_at, w.kind, w.config_json, t.external_id
+            "SELECT t.wallet_id, t.asset, t.raw_json, t.occurred_at, w.kind, w.config_json, t.external_id,
+                    t.confirmed_at
              FROM transactions t JOIN wallets w ON w.id = t.wallet_id
              WHERE t.profile_id = ? ORDER BY t.occurred_at, t.id",
         )
@@ -446,11 +447,12 @@ fn observe(conn: &Connection, profile: &str, wallet: Option<&str>) -> Result<Obs
                 row.get::<_, Option<String>>(4)?,
                 row.get::<_, Option<String>>(5)?,
                 row.get::<_, Option<String>>(6)?,
+                row.get::<_, Option<String>>(7)?,
             ))
         })
         .map_err(database_error)?;
     for row in rows {
-        let (wallet_id, asset, raw, occurred_at, kind, config, external) =
+        let (wallet_id, asset, raw, occurred_at, kind, config, external, confirmed_at) =
             row.map_err(database_error)?;
         let in_scope = wallet.is_none_or(|w| w == wallet_id);
         seen.history.insert(wallet_id.clone());
@@ -515,7 +517,11 @@ fn observe(conn: &Connection, profile: &str, wallet: Option<&str>) -> Result<Obs
         };
         seen.stored.insert((wallet_id.clone(), id.clone()));
         let network = network_name(&network);
-        let settled = confirmed(&raw, graph);
+        // Bitcoin Core graphs carry no confirmation; the row's column does.
+        let settled = confirmed(&raw, graph)
+            || confirmed_at
+                .as_deref()
+                .is_some_and(|c| !c.trim().is_empty());
         let owned: Option<BTreeSet<String>> =
             raw["observer_owned_scripts"].as_array().map(|owned| {
                 owned
@@ -924,8 +930,8 @@ fn assess(seen: &Observations, options: Options, book: Option<&Observations>) ->
 }
 
 /// The keys on chain, by network: those of the assessed addresses, and those a
-/// spend of a replaced transaction's output revealed (the output never
-/// existed, its spend's broadcast did).
+/// replaced transaction's outputs carried or their spends revealed (the
+/// outputs never existed, the broadcasts did).
 fn revealed_keys(assessed: &[Assessed], seen: &Observations) -> Vec<(String, Vec<u8>)> {
     let mut keys: Vec<(String, Vec<u8>)> = assessed
         .iter()
@@ -933,12 +939,10 @@ fn revealed_keys(assessed: &[Assessed], seen: &Observations) -> Vec<(String, Vec
         .collect();
     for output in &seen.discarded {
         let point = (output.network.clone(), output.txid.clone(), output.vout);
-        let Some(spend) = seen.spends.get(&point) else {
-            continue;
-        };
         let kind = analysis_features::script_type(&json!(hex(&output.script)));
-        let key =
-            carried_key(kind, &output.script).or_else(|| revealed_key(kind, &output.script, spend));
+        // A bare key the replaced transaction paid to was out with its broadcast.
+        let key = carried_key(kind, &output.script)
+            .or_else(|| revealed_key(kind, &output.script, seen.spends.get(&point)?));
         if let Some(key) = key {
             keys.push((output.network.clone(), key));
         }
