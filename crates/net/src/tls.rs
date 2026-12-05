@@ -185,9 +185,12 @@ impl TlsTrust {
             Self::Roots(snapshot)
                 if snapshot.source == RootSource::Backend && snapshot.certificates.len() == 1 =>
             {
+                // A fresh cache: configs already built for this snapshot verify a
+                // CA chain, not the exact leaf.
                 Ok(Self::Roots(RootCertificates {
                     source: RootSource::BackendLeaf,
                     certificates: snapshot.certificates,
+                    configs: Arc::new(ConfigCache::default()),
                 }))
             }
             _ => Err(Error::TrustInvalid),
