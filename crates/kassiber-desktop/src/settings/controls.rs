@@ -255,39 +255,29 @@ pub fn desc(tk: &Tk, s: impl Into<String>) -> Option<El> {
     Some(muted(tk, s))
 }
 
-/// shadcn `Button` at `size="sm"` (outline, default, ghost) or destructive.
+/// The old settings button wrapper, kept only for callers outside settings (`assistant`,
+/// `overview::goal`) until their areas move to `crate::ui::button::button`; settings itself calls
+/// the shared button directly. `Btn` mirrors `Variant` (`Primary` is `Variant::Default`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Btn {
     Outline,
     Primary,
     Ghost,
-    Destructive,
 }
 
+/// `Btn`'s shared button at `Size::Sm`, without a glyph.
 pub fn btn(tk: &Tk, key: impl Into<String>, label: &str, kind: Btn, enabled: bool) -> El {
-    btn_sized(tk, key, label, kind, enabled, Size::Sm)
-}
-
-/// The dialog footer buttons (`size="default"`, h-9).
-pub fn btn_lg(tk: &Tk, key: impl Into<String>, label: &str, kind: Btn, enabled: bool) -> El {
-    btn_sized(tk, key, label, kind, enabled, Size::Sm)
-}
-
-fn btn_sized(
-    tk: &Tk,
-    key: impl Into<String>,
-    label: &str,
-    kind: Btn,
-    enabled: bool,
-    size: Size,
-) -> El {
     let variant = match kind {
         Btn::Outline => Variant::Outline,
         Btn::Primary => Variant::Default,
         Btn::Ghost => Variant::Ghost,
-        Btn::Destructive => Variant::Destructive,
     };
-    crate::ui::button::button(tk, key, variant, size, None, label, enabled)
+    crate::ui::button::button(tk, key, variant, Size::Sm, None, label, enabled)
+}
+
+/// `btn` under its old dialog-footer name (both are `Size::Sm` since the button overhaul).
+pub fn btn_lg(tk: &Tk, key: impl Into<String>, label: &str, kind: Btn, enabled: bool) -> El {
+    btn(tk, key, label, kind, enabled)
 }
 
 /// A press handler only while enabled.
@@ -625,37 +615,23 @@ pub fn advanced(app: &App, tk: &Tk, key: &'static str, children: Vec<El>) -> El 
     } else {
         "settings:advanced.show"
     });
-    let head = row()
-        .key(format!("{key}-toggle"))
-        .gap(tk.r(0.375))
-        .px(tk.r(0.375))
-        .py(tk.r(0.25))
-        .ml(-tk.r(0.375))
-        .center_y()
-        .radius(tk.r(0.375))
-        .hover(tk.muted.alpha(0.6))
-        .role("button")
-        .label(label)
-        .expanded(open)
-        .focusable(true)
-        .on_press(move |a: &mut App| crate::settings::toggle_open(a, key, false))
-        .child(
-            ic(
-                if open {
-                    &I::CHEVRON_DOWN
-                } else {
-                    &I::CHEVRON_RIGHT
-                },
-                tk.r(1.0),
-                tk.muted_fg,
-            )
-            .a11y_hidden(),
-        )
-        .child(
-            text(t("settings:advanced.title"))
-                .font(tk.tsm(500.0))
-                .color(tk.muted_fg),
-        );
+    // A text action (`Link`): the chevron says whether the groups below are shown.
+    let head = crate::ui::button::button(
+        tk,
+        format!("{key}-toggle"),
+        Variant::Link,
+        Size::Sm,
+        Some(if open {
+            &I::CHEVRON_DOWN
+        } else {
+            &I::CHEVRON_RIGHT
+        }),
+        &t("settings:advanced.title"),
+        true,
+    )
+    .label(label)
+    .expanded(open)
+    .on_press(move |a: &mut App| crate::settings::toggle_open(a, key, false));
     let mut c = col()
         .key(key.to_owned())
         .w_full()

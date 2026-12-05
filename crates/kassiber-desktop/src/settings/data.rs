@@ -7,12 +7,13 @@
 use rune::{El, FileDialogOptions, TextEdit, Tx, col, row, text};
 use serde_json::{Value, json};
 
-use super::controls::{Btn, PressIf, btn, copy_row, desc, group, input, para, srow, srow_a};
+use super::controls::{PressIf, copy_row, desc, group, input, para, srow, srow_a};
 use super::model::format_bytes;
 use super::send;
 use crate::app::{App, Reply};
 use crate::i18n::{t, tc, tr};
 use crate::theme::Tk;
+use crate::ui::button::{Size, Variant, button};
 use crate::ui::error_line;
 
 #[derive(Default)]
@@ -209,11 +210,13 @@ fn backup(app: &App, tk: &Tk) -> El {
                     t("settings:backup.exportLabel"),
                     desc(tk, t("settings:backup.exportDescription")),
                     vec![
-                        btn(
+                        button(
                             tk,
                             "set-backup-export",
+                            Variant::Outline,
+                            Size::Sm,
+                            None,
                             &t("settings:backup.export"),
-                            Btn::Outline,
                             true,
                         )
                         .on_press(|a: &mut App| {
@@ -228,11 +231,13 @@ fn backup(app: &App, tk: &Tk) -> El {
                     t("settings:backup.restoreLabel"),
                     desc(tk, t("settings:backup.restoreDescription")),
                     vec![
-                        btn(
+                        button(
                             tk,
                             "set-backup-restore",
+                            Variant::Outline,
+                            Size::Sm,
+                            None,
                             &t("settings:backup.restore"),
-                            Btn::Outline,
                             true,
                         )
                         .on_press(|a: &mut App| {
@@ -302,7 +307,15 @@ fn backup(app: &App, tk: &Tk) -> El {
             } else {
                 "settings:backup.preview"
             });
-            let go = btn(tk, "set-backup-go", &go_label, Btn::Outline, ok);
+            let go = button(
+                tk,
+                "set-backup-go",
+                Variant::Outline,
+                Size::Sm,
+                None,
+                &go_label,
+                ok,
+            );
             let go = if ok {
                 go.on_press_tx(move |a: &mut App, tx: &mut Tx| {
                     if mode == "export" {
@@ -322,11 +335,13 @@ fn backup(app: &App, tk: &Tk) -> El {
                     .gap(tk.r(0.5))
                     .justify_end()
                     .child(
-                        btn(
+                        button(
                             tk,
                             "set-backup-cancel",
+                            Variant::Outline,
+                            Size::Sm,
+                            None,
                             &t("settings:backup.cancel"),
-                            Btn::Outline,
                             !busy,
                         )
                         .press_if(!busy, reset),
@@ -442,25 +457,29 @@ fn backup(app: &App, tk: &Tk) -> El {
                     .gap(tk.r(0.5))
                     .justify_end()
                     .child(
-                        btn(
+                        button(
                             tk,
                             "set-backup-cancel2",
+                            Variant::Outline,
+                            Size::Sm,
+                            None,
                             &t("settings:backup.cancel"),
-                            Btn::Outline,
                             !busy,
                         )
                         .press_if(!busy, reset),
                     )
                     .child(
-                        btn(
+                        button(
                             tk,
                             "set-backup-replace",
+                            Variant::Destructive,
+                            Size::Sm,
+                            None,
                             &t(if busy {
                                 "settings:backup.working"
                             } else {
                                 "settings:backup.replace"
                             }),
-                            Btn::Destructive,
                             ok,
                         )
                         .press_if(ok, |a| {
@@ -536,11 +555,13 @@ pub fn view(app: &App, tk: &Tk, _layer: &mut Vec<El>) -> El {
             t("settings:data.importHeading"),
             desc(tk, t("settings:data.importDescription")),
             vec![
-                btn(
+                button(
                     tk,
                     "set-open-imports",
+                    Variant::Outline,
+                    Size::Sm,
+                    None,
                     &t("settings:data.openImportTools"),
-                    Btn::Outline,
                     true,
                 )
                 .on_press(|a: &mut App| {
@@ -618,11 +639,13 @@ pub fn view(app: &App, tk: &Tk, _layer: &mut Vec<El>) -> El {
             t("settings:data.resetWelcomeTitle"),
             desc(tk, t("settings:data.resetWelcomeDescription")),
             vec![
-                btn(
+                button(
                     tk,
                     "set-reset-welcome",
+                    Variant::Outline,
+                    Size::Sm,
+                    None,
                     &t("settings:data.resetWelcomeButton"),
-                    Btn::Outline,
                     true,
                 )
                 .on_press(|a: &mut App| {
@@ -641,11 +664,13 @@ pub fn view(app: &App, tk: &Tk, _layer: &mut Vec<El>) -> El {
             t("settings:data.resetBookTitle"),
             desc(tk, t("settings:data.resetBookDescription")),
             vec![
-                btn(
+                button(
                     tk,
                     "set-reset-book",
+                    Variant::Outline,
+                    Size::Sm,
+                    None,
                     &t("settings:data.resetBookButton"),
-                    Btn::Outline,
                     reset_enabled,
                 )
                 .press_if(reset_enabled, super::dialogs::open_reset_book),
@@ -658,11 +683,13 @@ pub fn view(app: &App, tk: &Tk, _layer: &mut Vec<El>) -> El {
             t("settings:data.deleteBooksTitle"),
             desc(tk, t("settings:data.deleteBooksDescription")),
             vec![
-                btn(
+                button(
                     tk,
                     "set-delete-books",
+                    Variant::Outline,
+                    Size::Sm,
+                    None,
                     &t("settings:data.deleteBooksButton"),
-                    Btn::Outline,
                     delete_enabled,
                 )
                 .press_if(delete_enabled, super::dialogs::open_delete_books),

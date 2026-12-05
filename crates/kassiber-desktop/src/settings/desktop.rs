@@ -9,13 +9,12 @@
 
 use rune::{El, col, text};
 
-use super::controls::{
-    Btn, PressIf, amber, btn, copy_row, desc, emerald, group, para, srow_a, switch,
-};
+use super::controls::{PressIf, amber, copy_row, desc, emerald, group, para, srow_a, switch};
 use super::model::format_bytes;
 use crate::app::{App, ToastTone};
 use crate::i18n::{t, tr};
 use crate::theme::Tk;
+use crate::ui::button::{Size, Variant, button};
 
 const VERIFY_COMMAND: &str = "kassiber status";
 
@@ -158,8 +157,16 @@ pub fn terminal_view(app: &App, tk: &Tk) -> El {
     }
     let can_install = !term.pending && !s.is_some_and(|s| s.conflict || !s.available);
     let mut controls = vec![
-        btn(tk, "set-term-install", &action, Btn::Outline, can_install)
-            .press_if(can_install, install),
+        button(
+            tk,
+            "set-term-install",
+            Variant::Outline,
+            Size::Sm,
+            None,
+            &action,
+            can_install,
+        )
+        .press_if(can_install, install),
         {
             let refresh = crate::ui::icon_button(
                 tk,
@@ -170,17 +177,19 @@ pub fn terminal_view(app: &App, tk: &Tk) -> El {
             if term.pending {
                 refresh.disabled(true).focusable(false).opacity(0.5)
             } else {
-                refresh.hover(tk.accent).on_press(load_terminal)
+                refresh.on_press(load_terminal)
             }
         },
     ];
     if s.is_some_and(|s| s.managed) {
         controls.push(
-            btn(
+            button(
                 tk,
                 "set-term-remove",
+                Variant::Outline,
+                Size::Sm,
+                None,
                 &t("common:actions.remove"),
-                Btn::Outline,
                 !term.pending,
             )
             .press_if(!term.pending, remove),
@@ -268,11 +277,13 @@ pub fn developer_view(app: &App, tk: &Tk) -> El {
     let mut logs_controls = vec![];
     if on {
         logs_controls.push(
-            btn(
+            button(
                 tk,
                 "set-open-logs",
+                Variant::Outline,
+                Size::Sm,
+                None,
                 &t("settings:developer.openLogs"),
-                Btn::Outline,
                 true,
             )
             .on_press(|a: &mut App| {

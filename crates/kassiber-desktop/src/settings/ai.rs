@@ -11,8 +11,8 @@ use rune::{Color, El, col, el, row, text};
 use serde_json::{Value, json};
 
 use super::controls::{
-    Btn, PressIf, amber, amber_soft, btn, code_block, desc, emerald, group, opt, para, select,
-    srow, srow_a, switch,
+    PressIf, amber, amber_soft, code_block, desc, emerald, group, opt, para, select, srow, srow_a,
+    switch,
 };
 use super::model::{self, is_native_locator};
 use super::send;
@@ -22,6 +22,7 @@ use crate::assistant::picker::data::same_endpoint;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::button::{Size, Variant, button};
 use crate::ui::ic;
 
 #[derive(Clone, Debug, Default)]
@@ -839,7 +840,6 @@ fn card(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Value) -> El {
         &I::PENCIL,
         &tr("settings:ai.editProvider", &[("name", &name)]),
     )
-    .hover(tk.accent)
     .on_press(move |a: &mut App| super::aiform::open_edit(a, &pn));
     let mut c = col()
         .w_full()
@@ -1095,15 +1095,17 @@ fn card(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Value) -> El {
         .center_y()
         .pt(tk.r(0.25))
         .child(
-            btn(
+            button(
                 tk,
                 format!("{key}-check"),
+                Variant::Outline,
+                Size::Sm,
+                None,
                 &t(if p["kind"].as_str() == Some("cli_proxy") {
                     "settings:ai.refreshModels"
                 } else {
                     "settings:ai.check"
                 }),
-                Btn::Outline,
                 can_check,
             )
             .label(tr("settings:ai.checkProvider", &[("name", &name)]))
@@ -1114,11 +1116,13 @@ fn card(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Value) -> El {
         let pn = pname.clone();
         let busy = app.settings.is_busy("settings.ai_set_default");
         actions = actions.child(
-            btn(
+            button(
                 tk,
                 format!("{key}-default"),
+                Variant::Outline,
+                Size::Sm,
+                None,
                 &t("settings:ai.setAsDefault"),
-                Btn::Outline,
                 !busy,
             )
             .press_if(!busy, move |a| {
@@ -1150,11 +1154,13 @@ fn card(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Value) -> El {
             &[("store", model::secret_store_label(&native))],
         );
         actions = actions.child(
-            btn(
+            button(
                 tk,
                 format!("{key}-move-native"),
+                Variant::Outline,
+                Size::Sm,
+                None,
                 &label,
-                Btn::Outline,
                 !moving,
             )
             .press_if(!moving, move |a| {
@@ -1171,11 +1177,13 @@ fn card(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Value) -> El {
         let pn = pname.clone();
         let ok = !moving && p["has_api_key"].as_bool() == Some(true);
         actions = actions.child(
-            btn(
+            button(
                 tk,
                 format!("{key}-move-db"),
+                Variant::Outline,
+                Size::Sm,
+                None,
                 &t("settings:ai.moveKeyToDatabase"),
-                Btn::Outline,
                 ok,
             )
             .press_if(ok, move |a| {
@@ -1191,11 +1199,13 @@ fn card(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Value) -> El {
     let pn = pname.clone();
     let del_ok = !is_default && !app.settings.is_busy("settings.ai_delete");
     actions = actions.child(el().grow(1.0)).child(
-        btn(
+        button(
             tk,
             format!("{key}-remove"),
+            Variant::Outline,
+            Size::Sm,
+            None,
             &t("settings:ai.remove"),
-            Btn::Outline,
             del_ok,
         )
         .label(tr("settings:ai.deleteProvider", &[("name", &name)]))
@@ -1409,21 +1419,15 @@ fn not_set_up(app: &App, tk: &Tk, rows: &[Value]) -> El {
         let trash = if missing {
             row().size(tk.r(2.0), tk.r(2.0)).a11y_hidden()
         } else {
-            crate::txdetail::widgets::button_surface(
+            crate::ui::icon_button(
                 tk,
-                row()
-                    .key(format!("set-ai-ns-del-{pname}"))
-                    .size(tk.r(2.0), tk.r(2.0))
-                    .center(),
-                crate::txdetail::widgets::Variant::Ghost,
-                tk.r(2.0),
+                &format!("set-ai-ns-del-{pname}"),
+                &I::TRASH_2,
+                &tr("settings:ai.notSetUp.remove", &[("name", &name)]),
             )
-            .role("button")
-            .label(tr("settings:ai.notSetUp.remove", &[("name", &name)]))
             .focusable(del_ok)
             .disabled(!del_ok)
             .group_opacity(0.0, 1.0)
-            .child(ic(&I::TRASH_2, tk.r(1.0), tk.muted_fg))
             .press_if(del_ok, move |a| {
                 let n = find(a, &pn).map(|p| name_of(&p)).unwrap_or_default();
                 super::dialogs::confirm(
@@ -1437,15 +1441,17 @@ fn not_set_up(app: &App, tk: &Tk, rows: &[Value]) -> El {
         // A row waiting for its Set up is not pressed again (each press waits for its own row).
         let waiting = setting_up(app, &pname);
         let ok = blocked.is_none() && !pending && !waiting;
-        let mut setup = btn(
+        let mut setup = button(
             tk,
             format!("set-ai-ns-setup-{pname}"),
+            Variant::Outline,
+            Size::Sm,
+            None,
             &t(if pending {
                 "settings:ai.status.checking"
             } else {
                 "settings:ai.notSetUp.setUp"
             }),
-            Btn::Outline,
             ok,
         )
         .label(tr("settings:ai.notSetUp.setUpAria", &[("name", &name)]))
@@ -1554,17 +1560,17 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         t("settings:ai.status.aiOff")
     });
     let check_all = if can_all {
-        check_all
-            .hover(tk.accent)
-            .on_press(move |a: &mut App| check_many(a, enabled_names.clone()))
+        check_all.on_press(move |a: &mut App| check_many(a, enabled_names.clone()))
     } else {
         check_all.disabled(true).focusable(false).opacity(0.5)
     };
-    let add = btn(
+    let add = button(
         tk,
         "set-ai-add",
+        Variant::Outline,
+        Size::Sm,
+        None,
         &t("settings:ai.addProvider"),
-        Btn::Outline,
         true,
     )
     .on_press(|a: &mut App| super::aiform::open_add(a));
@@ -1667,11 +1673,13 @@ fn chat_history(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
     );
     let controls = if app.settings.ai.confirming_clear {
         vec![
-            btn(
+            button(
                 tk,
                 "set-chat-delete-all",
+                Variant::Destructive,
+                Size::Sm,
+                None,
                 &t("settings:chatHistory.deleteAll"),
-                Btn::Destructive,
                 true,
             )
             .on_press(|a: &mut App| {
@@ -1684,22 +1692,26 @@ fn chat_history(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
                 crate::assistant::forget_all_sessions(a);
                 a.settings.ai.confirming_clear = false;
             }),
-            btn(
+            button(
                 tk,
                 "set-chat-cancel",
+                Variant::Ghost,
+                Size::Sm,
+                None,
                 &t("common:actions.cancel"),
-                Btn::Ghost,
                 true,
             )
             .on_press(|a: &mut App| a.settings.ai.confirming_clear = false),
         ]
     } else {
         vec![
-            btn(
+            button(
                 tk,
                 "set-chat-clear",
+                Variant::Outline,
+                Size::Sm,
+                None,
                 &t("settings:chatHistory.clearStored"),
-                Btn::Outline,
                 count > 0,
             )
             .press_if(count > 0, |a| a.settings.ai.confirming_clear = true),
@@ -2025,11 +2037,13 @@ fn agents(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             (false, true) => "settings:ai.agentsSessionUnlock",
             (false, false) => "settings:ai.agentsSessionAllow",
         };
-        let b = btn(
+        let b = button(
             tk,
             "set-agents-session",
+            Variant::Outline,
+            Size::Sm,
+            None,
             &t(action_label),
-            Btn::Outline,
             !busy,
         )
         .press_if(!busy, move |a| {
@@ -2089,11 +2103,13 @@ fn agents(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             if pending {
                 let i = id.clone();
                 controls.push(
-                    btn(
+                    button(
                         tk,
                         format!("set-agents-allow-{id}"),
+                        Variant::Outline,
+                        Size::Sm,
+                        None,
                         &t("settings:ai.agentsPairingAllow"),
-                        Btn::Primary,
                         !busy,
                     )
                     .press_if(!busy, move |a| {
@@ -2108,15 +2124,17 @@ fn agents(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             }
             let i = id.clone();
             controls.push(
-                btn(
+                button(
                     tk,
                     format!("set-agents-deny-{id}"),
+                    Variant::Outline,
+                    Size::Sm,
+                    None,
                     &t(if pending {
                         "settings:ai.agentsPairingDeny"
                     } else {
                         "settings:ai.agentsPairingRemove"
                     }),
-                    Btn::Outline,
                     !busy,
                 )
                 .press_if(!busy, move |a| {

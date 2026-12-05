@@ -565,7 +565,7 @@ fn copy_button(app: &App, tk: &Tk, host: &'static Host, value: String) -> El {
         tk,
         format!("{}-copy", host.key),
         Variant::Outline,
-        tk.r(1.5),
+        tk.r(1.75),
         t("settings:certificateTrust.copyFingerprint"),
         (host.get)(app).copied_until > app.clock,
         value,
