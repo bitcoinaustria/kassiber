@@ -2,7 +2,7 @@
 # scripts/fetch-test-data.sh; never edit by hand (see
 # docs/reference/testing.md#generated-test-data). <git blob id> <path>
 branch t3code/test-data
-commit 9043996027a443f7ff9377eb09608c5df06b6725
+commit 0111bce265907c2425411f91e0f61dc59c088573
 ab2bfbb90cc8996dcee6933efaf1a0fd9ea88f89 crates/ai/tests/data/vectors.json
 b02df587ab3b14801a923c1049f1ce4062b1188e crates/chain/fixtures/python_btcpay.json
 76906734c1ea7bd4f09690ad90894cfcadf9f333 crates/chain/fixtures/python_cln.json
@@ -365,13 +365,13 @@ e34cee35d2bd3f0a19750dd2a9c5018283b708d8 docs/reference/tax-country-ie-vectors.j
 b2eebc71c43590bf860a5da777d496f5effea60e tests/data/sessions/blobs-01.tar.gz
 29ca5963c8c531260f9bb07442b087a261611877 tests/data/sessions/blobs-02.tar.gz
 9a5d88353cb8dc0106332f49a7fc7f81dbfcb27a tests/data/sessions/blobs-03.tar.gz
-f2a3518f3d5deb78bd8ceb8d6145b3f58cc416c6 tests/data/sessions/blobs-04.tar.gz
-d51a1eff4610361727c56bd6d37c384b18e875a8 tests/data/sessions/blobs-05.tar.gz
-97c12344429f122aeb5c3b1bf2bd5e0363c7f667 tests/data/sessions/blobs-06.tar.gz
+aeb23517bd1d1457ed045477e13913af00787ce3 tests/data/sessions/blobs-04.tar.gz
+469e135a1d7bcc68ccdf0fe6e5330c9ee530bd84 tests/data/sessions/blobs-05.tar.gz
+296aa690d255f96434278e512ed5e20d5862a5b1 tests/data/sessions/blobs-06.tar.gz
 e6a591a309c7c97b7cb83aeeb35b1eba6cc59a47 tests/data/sessions/blobs-07.tar.gz
 e79dd2da525d0b6506e5bb2cdbffb79e196e5ab8 tests/data/sessions/blobs-08.tar.gz
 f40fe9eb01288db1730d52e97276034eef693704 tests/data/sessions/dropped.tsv
-53eba2567f99c8714d550331adf34be0fa8d3e3d tests/data/sessions/sessions.tar.gz
+3bb312f918f5e2768c0cedaed81f9ef0c90e8342 tests/data/sessions/sessions.tar.gz
 c11fcc0f65d3774dba1b50d9073e021445108cfa tests/fixtures/btcpay_bark/0.13.0/invoice.4kA2cCQDoB29RhTSKEMMK1.payment-methods.accounted.json
 42cc6ab29f70c797cd2a005d7f4012e8e9ed6fc6 tests/fixtures/btcpay_bark/0.13.0/invoice.6zTrmwy5tNVt5gzCBmCXvy.payment-methods.accounted.json
 58e6a62b68c6ed0b56157f6775cbba73850e29ed tests/fixtures/btcpay_bark/0.13.0/invoice.E5mxtedvENirbwt55k2V1m.payment-methods.accounted.json
