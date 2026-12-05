@@ -1325,6 +1325,15 @@ struct Item {
 /// The review summary fields and the listed page.
 type Page = (Vec<(Key, Py)>, Vec<Py>);
 
+/// Whether a held row's detail names `root` among the rows it waits on
+/// (`root_transaction_ids`, `blocked_by_transaction_ids`); the waiting map
+/// keeps only the earliest of several.
+pub(super) fn names_root(detail: &Py, root: &str) -> bool {
+    ["root_transaction_ids", "blocked_by_transaction_ids"]
+        .iter()
+        .any(|key| matches!(get(detail, key), Some(Py::List(ids)) if ids.iter().any(|id| matches!(id, Py::Str(text) if text.as_str() == Some(root)))))
+}
+
 /// `review_quarantine` for one page.
 fn review(
     conn: &Connection,
@@ -1412,7 +1421,9 @@ fn review_scoped(
     for row in &rows {
         let transaction_id = py_str(&py(row.get("transaction_id")));
         if only.is_some_and(|only| {
-            transaction_id != only && roots.get(&transaction_id).map(String::as_str) != Some(only)
+            transaction_id != only
+                && roots.get(&transaction_id).map(String::as_str) != Some(only)
+                && !names_root(&details[&transaction_id], only)
         }) {
             continue;
         }

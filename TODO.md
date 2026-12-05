@@ -2027,6 +2027,17 @@ See [tax countries](docs/reference/tax-countries.md) and
   (`request started`/`finished`) carry the caller's request id unfloored;
   failure records already pass it through the secret floor.
 
+- [ ] Deferred (edge case): `ui_journals_quarantine_explain` selects the
+  active profile after the turn's book check, like the other journal reads;
+  a broker switching books in between could explain the other book's row.
+  Passing the frozen scope into journal reads would cover all of them.
+- [ ] Deferred (edge case): the explanation bounds its top-level lists but
+  not nested compiler details or missing-wallet evidence; no realistic book
+  has produced an oversized one.
+- [ ] Deferred (performance, unmeasured): explaining a root still computes
+  pair guidance for every paired dependent, including those past the
+  25-row display limit.
+
 ## Quarantine follow-ups
 
 - [ ] Resolve outbound collaborative rows without excluding them. A received

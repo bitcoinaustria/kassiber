@@ -2342,7 +2342,7 @@ quarantined transaction what `journals quarantine explain` answers (see
   and allocations;
 - the unresolved msat and any component compile failure with its compiler
   rule;
-- the root the row waits on and the rows waiting on it;
+- every held row it waits on and the rows waiting on it;
 - `next_steps`, each naming an existing tool, the known arguments and the
   required fields;
 - `journals.input_version`, to use as `expected_input_version` in a later
@@ -2358,7 +2358,11 @@ failure, and its hint points here. Before retrying such a plan, read
 what still blocks it.
 
 MCP lists the tool at every grant, classified like `ui.journals.quarantine`.
-Its results pass the usual result redaction. It reads the stored journals
+Its results pass the usual result redaction. Over MCP, `next_steps` use MCP
+tool names and list only the tools the agent's grant offers. A restricted
+provider gets custody-gap issues without their details. For a book whose
+journals were never processed, the assistant gets the `unavailable` marker
+and only the processing step. It reads the stored journals
 without refreshing them. Stale journals are reported in `journals.freshness`,
 in the quarantine reads' `projection` marker and as a first
 `ui_journals_process` step. The `core` tool profile also allows the tool

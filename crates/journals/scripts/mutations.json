@@ -6233,5 +6233,35 @@
       "a_compile_failure_names_its_rule_slices_dependents_and_next_steps"
     ],
     "rule": "Legacy custody_candidate issues are listed but not counted as unresolved quantity."
+  },
+  {
+    "id": "JR-explain-all-roots",
+    "file": "crates/journals/src/quarantine/explain.rs",
+    "find": "if id != txid && held.contains(&id) && !roots.contains(&id) {",
+    "replace": "if false && id != txid && held.contains(&id) && !roots.contains(&id) {",
+    "expect_failing": [
+      "every_root_is_named_and_invalid_amounts_stay_unknown"
+    ],
+    "rule": "A waiting row names every held row it waits on, not only the earliest root."
+  },
+  {
+    "id": "JR-explain-wallet-scope",
+    "file": "crates/journals/src/quarantine/explain.rs",
+    "find": "           AND p.location_id = t.wallet_id AND p.asset = t.asset\",",
+    "replace": "           AND 1\",",
+    "expect_failing": [
+      "every_root_is_named_and_invalid_amounts_stay_unknown"
+    ],
+    "rule": "A quarantine explanation counts only postings to the row's own wallet and asset."
+  },
+  {
+    "id": "JR-explain-invalid-amounts",
+    "file": "crates/journals/src/quarantine/explain.rs",
+    "find": "    if principal < BigInt::from(0) {",
+    "replace": "    if false {",
+    "expect_failing": [
+      "every_root_is_named_and_invalid_amounts_stay_unknown"
+    ],
+    "rule": "An invalid leg (included fee above the amount) leaves the explanation's amounts unknown."
   }
 ]

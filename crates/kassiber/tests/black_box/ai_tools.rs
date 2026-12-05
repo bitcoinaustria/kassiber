@@ -794,30 +794,36 @@ fn test_quarantine_explain_reads_one_row_of_the_turns_book() {
     assert_eq!(explained["ok"], true, "{explained}");
     let data = &explained["envelope"]["data"];
     assert_eq!(data["transaction"]["transaction_id"], "c", "{data}");
-    assert_eq!(data["quarantine"]["reason"], "missing_fee_price", "{data}");
-    // Outbound 100001 msat plus a 1 msat fee, not in the book balance.
-    assert_eq!(data["balance_effect"]["wallet_msat"], -100_002, "{data}");
-    assert_eq!(data["balance_effect"]["counted_in_book_balance"], false);
     assert!(data["journals"]["input_version"].is_i64(), "{data}");
-    // The fixture's journals were never processed: the assistant's copy is
-    // marked like the quarantine reads, and processing comes first.
-    assert!(data["projection"].is_object(), "{data}");
-    assert_eq!(data["next_steps"][0]["tool"], "ui_journals_process", "{data}");
-    let steps = data["next_steps"].as_array().unwrap();
-    assert!(!steps.is_empty(), "{data}");
-    assert!(
-        steps.iter().all(|step| step["tool"]
-            .as_str()
-            .is_some_and(|tool| { kassiber_ai::get_tool(tool).is_some() })),
-        "every next step names a catalog tool: {data}"
+    // The fixture's journals were never processed: the assistant gets the
+    // quarantine reads' unavailable marker, no figures, and the step that
+    // processes the journals.
+    assert_eq!(data["status"], "unavailable", "{data}");
+    assert!(data.get("balance_effect").is_none(), "{data}");
+    assert_eq!(
+        data["next_steps"],
+        json!([{"tool": "ui_journals_process", "arguments": {}, "required": [],
+                "why": "The stored journals are not current, so this explanation may be out of date; processing them (with consent) rebuilds the quarantine first."}]),
+        "{data}"
     );
-    // The CLI leaf reads the same explanation for its scope.
+    // The CLI leaf shows the whole explanation for its scope.
     let out = sandbox.machine(&["journals", "quarantine", "explain", "--transaction", "c"]);
     assert_eq!(out.code, 0, "{}", out.text());
     let cli: Value = serde_json::from_str(&out.text()).unwrap();
     assert_eq!(cli["kind"], "journals.quarantine.explain", "{cli}");
-    assert_eq!(cli["data"]["quarantine"], data["quarantine"]);
-    assert_eq!(cli["data"]["next_steps"], data["next_steps"]);
+    let cli = &cli["data"];
+    assert_eq!(cli["quarantine"]["reason"], "missing_fee_price", "{cli}");
+    // Outbound 100001 msat plus a 1 msat fee, not in the book balance.
+    assert_eq!(cli["balance_effect"]["wallet_msat"], -100_002, "{cli}");
+    assert_eq!(cli["balance_effect"]["counted_in_book_balance"], false);
+    let steps = cli["next_steps"].as_array().unwrap();
+    assert_eq!(steps[0]["tool"], "ui_journals_process", "{cli}");
+    assert!(
+        steps.iter().all(|step| step["tool"]
+            .as_str()
+            .is_some_and(|tool| { kassiber_ai::get_tool(tool).is_some() })),
+        "every next step names a catalog tool: {cli}"
+    );
     let unknown = send(
         "ui_journals_quarantine_explain",
         json!({"transaction": "no-such-row"}),
