@@ -1104,7 +1104,8 @@ fn tax_year_section(
 }
 
 /// One pool-scope choice: the radio, its name, its one-line explanation, and why it can't be
-/// chosen with this method.
+/// chosen with this method. A radio card (docs/buttons.md "stay special"): its explanation
+/// wraps under the name, which no button holds.
 #[allow(clippy::too_many_arguments)]
 fn scope_option(
     app: &App,
@@ -1500,19 +1501,17 @@ fn footer(
     primary_enabled: bool,
 ) -> El {
     let busy = app.reports.books.submitting;
-    let mut submit = button(
+    let submit = crate::ui::button::button_busy(
         tk,
         "books-settings-submit",
         Variant::Default,
         Size::Sm,
+        busy,
         None,
         primary,
         !busy && primary_enabled,
     )
     .on_press(move |a: &mut App| on_primary(a));
-    if busy {
-        submit = submit.child(spinner(tk, tk.r(0.875)));
-    }
     row()
         .w_full()
         .pt(tk.r(0.25))
