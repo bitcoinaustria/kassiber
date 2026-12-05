@@ -186,49 +186,36 @@ pub fn mount(app: &App, cx: &mut Cx<App>, tk: &Tk, s: Option<&Snapshot>, layer: 
         .label(copy::preview_of(&title(app, g.sel), g.size))
         .child(el().size(w * k, h * k).child(live));
 
-    let mut sizes = row()
-        .key("ov-gal-sizes")
-        .gap(tk.r(0.375))
-        .center_y()
-        .role("radiogroup")
-        .label(copy::size_label());
+    let mut items = Vec::new();
     for z in g.sel.sizes() {
         let z = *z;
         let on = g.size == z;
-        sizes = sizes.child(
-            row()
-                .key(format!("ov-gal-size-{}", z.id()))
-                .h(tk.r(1.75))
-                .px(tk.r(0.75))
-                .center()
-                .radius(tk.r(0.875))
-                .fill(if on { tk.fg } else { tk.fg.alpha(0.07) })
-                .hover(if on { tk.fg } else { tk.fg.alpha(0.12) })
+        items.push(
+            crate::ui::segment(tk, &format!("ov-gal-size-{}", z.id()), copy::size(z), on)
                 .role("radio")
-                .checked(on)
-                .label(copy::size(z))
-                .focusable(true)
-                .focus_ring(2.0, 1.0, tk.ring)
-                .cursor(rune::Cursor::Pointer)
                 .on_press(move |a: &mut App| {
                     if let Some(g) = a.ov.edit.gallery.as_mut() {
                         g.size = z;
                     }
-                })
-                .child(text(copy::size(z)).font(tk.txs(600.0)).color(if on {
-                    tk.background
-                } else {
-                    tk.fg
-                })),
+                }),
         );
     }
+    let sizes = crate::ui::segmented(tk, items)
+        .key("ov-gal-sizes")
+        .role("radiogroup")
+        .label(copy::size_label());
     let placed = app.ov.layout.size_of(g.sel);
     let action = match placed {
-        Some(z) if z == g.size => {
-            crate::ui::primary_button(tk, "ov-gal-add", Some(&I::CHECK), &copy::on_home())
-                .disabled(true)
-                .opacity(0.5)
-        }
+        Some(z) if z == g.size => crate::ui::button::button(
+            tk,
+            "ov-gal-add",
+            crate::ui::button::Variant::Default,
+            crate::ui::button::Size::Sm,
+            Some(&I::CHECK),
+            &copy::on_home(),
+            false,
+        ),
+
         Some(_) => {
             crate::ui::primary_button(tk, "ov-gal-add", None, &copy::change_size()).on_press_tx(add)
         }

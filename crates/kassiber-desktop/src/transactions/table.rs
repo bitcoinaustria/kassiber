@@ -628,27 +628,24 @@ fn build_row(app: &App, tk: &Tk, r: &Row, c: Cols) -> El {
     // Cell 7: the "⋯" ghost icon button (`size-8`).
     let id = r.id.clone();
     let menu_open = ui.popup == Some(Popup::RowMenu(r.id.clone()));
-    let trigger = row()
-        .key(format!("txs-rowmenu-{}", r.id))
-        .size(tk.r(2.0), tk.r(2.0))
-        .center()
-        .radius(tk.r(0.375))
-        .hover(tk.accent)
-        .role("button")
-        .label(tr(
-            "transactions:table.row.actionsAria",
-            &[("txid", &r.txn_id)],
-        ))
-        .focusable(true)
-        .menu_trigger(menu_open, move |a: &mut App| {
-            let p = Popup::RowMenu(id.clone());
-            a.txs.popup = if a.txs.popup.as_ref() == Some(&p) {
-                None
-            } else {
-                Some(p)
-            };
-        })
-        .child(ic(&I::ELLIPSIS, tk.r(1.0), tk.muted_fg));
+    let trigger = crate::ui::button::icon_button(
+        tk,
+        format!("txs-rowmenu-{}", r.id),
+        crate::ui::button::Variant::Ghost,
+        tk.r(2.0),
+        &I::ELLIPSIS,
+        tk.r(1.0),
+        tr("transactions:table.row.actionsAria", &[("txid", &r.txn_id)]),
+    )
+    .menu_trigger(menu_open, move |a: &mut App| {
+        let p = Popup::RowMenu(id.clone());
+        a.txs.popup = if a.txs.popup.as_ref() == Some(&p) {
+            None
+        } else {
+            Some(p)
+        };
+    });
+
     cells = cells.child(cell(
         tk,
         Some(W_ACTIONS),
@@ -894,9 +891,7 @@ fn row_menu(app: &App, tk: &Tk, id: &str, layer: &mut Vec<El>) {
 
 // ---- Toolbar: chips, Filters, Expand ------------------------------------------------------
 
-/// `filterChipClassName`: `h-6 gap-1 rounded-md px-2 text-xs font-medium` gray with an inset
-/// ring (`bg-gray-50 text-gray-600 ring-gray-500/10`, dark `bg-gray-800/50 text-gray-400
-/// ring-gray-400/20`), and a 0.75 rem ×.
+/// An applied filter: a `ui::filter_chip` whose X clears it.
 fn chip(tk: &Tk, key: String, label: String, aria: String, clear: fn(&mut App)) -> El {
     crate::ui::filter_chip(tk, key, &label, aria).on_press(clear)
 }
@@ -1192,7 +1187,7 @@ fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let f = &app.txs.filters;
     let n = f.active_count();
     let open = matches!(app.txs.popup, Some(Popup::Filters | Popup::FiltersSub(_)));
-    // Outline button with an icon, `border-primary` while filtered.
+    // A secondary button with an icon; while filtered, the number of filters follows its label.
     let mut trigger = crate::ui::button::button(
         tk,
         "txs-filters",
@@ -1211,23 +1206,9 @@ fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         }
     });
     if n > 0 {
-        trigger = trigger.border(1.0, tk.primary);
-        // `grid min-w-4 place-items-center rounded-full bg-primary px-1 text-2xs font-semibold leading-4`.
-        trigger = trigger.child(
-            row()
-                .min_w(tk.r(1.0))
-                .h(tk.r(1.0))
-                .px(tk.r(0.25))
-                .center()
-                .radius(tk.r(0.5))
-                .fill(tk.primary)
-                .child(
-                    text(n.to_string())
-                        .font(tk.t2xs(600.0).lh(tk.r(1.0)))
-                        .color(tk.primary_fg),
-                ),
-        );
+        trigger = trigger.child(crate::ui::count(tk, n, tk.txs(500.0)));
     }
+
     if open {
         let wallets = app.txs.wallet_options();
         let sub = match app.txs.popup {
@@ -1297,14 +1278,14 @@ fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     trigger
 }
 
-/// Expand / Restore: a 2.25 rem outline icon button in both modes (its text is `sr-only`).
+/// Expand / Restore: a 2 rem ghost icon button in both modes (its text is `sr-only`).
 fn expand_button(app: &App, tk: &Tk) -> El {
     let ex = app.txs.expanded;
     crate::ui::button::icon_button(
         tk,
         "txs-expand",
-        crate::ui::button::Variant::Outline,
-        tk.r(2.25),
+        crate::ui::button::Variant::Ghost,
+        tk.r(2.0),
         if ex { &I::MINIMIZE_2 } else { &I::MAXIMIZE_2 },
         tk.r(1.0),
         if ex {
@@ -1334,6 +1315,9 @@ pub fn actions(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
 
 // ---- Header -------------------------------------------------------------------------------
 
+/// A sortable column head. Stays its own control (a table header, `docs/buttons.md`): the
+/// column's name at the header's text size with the sort arrow after it; pill corners and the
+/// soft hover of the shared buttons.
 fn sort_button(app: &App, tk: &Tk, key: SortKey) -> El {
     let cur = app
         .txs
@@ -1387,8 +1371,8 @@ fn sort_button(app: &App, tk: &Tk, key: SortKey) -> El {
         .px(tk.r(0.375))
         .gap(tk.r(0.25))
         .center_y()
-        .radius(tk.r(0.375))
-        .hover(tk.muted)
+        .radius(tk.r(1.75) / 2.0)
+        .hover(crate::ui::button::soft_fill(tk))
         .role("button")
         .label(aria.clone())
         .help(aria)
@@ -1448,8 +1432,8 @@ fn header_filter(app: &App, tk: &Tk, layer: &mut Vec<El>, status: bool) -> El {
         .px(tk.r(0.375))
         .gap(tk.r(0.25))
         .center_y()
-        .radius(tk.r(0.375))
-        .hover(tk.muted)
+        .radius(tk.r(1.75) / 2.0)
+        .hover(crate::ui::button::soft_fill(tk))
         .role("button")
         .label(aria.clone())
         .help(aria)

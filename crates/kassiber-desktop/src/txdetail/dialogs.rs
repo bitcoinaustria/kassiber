@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::actions::{attachment_id, parse_links, rail_label};
 use super::draft::{self, opt_s};
-use super::widgets::{select_menu, select_trigger, small_button, toggle_select};
+use super::widgets::{select_menu, select_trigger, toggle_select};
 use super::{Open, Select};
 use crate::app::App;
 use crate::i18n::{t, tc, tr};
@@ -354,11 +354,12 @@ fn links(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
         t("transactions:attachments.linksDialog.attachOne")
     };
     let ok = !busy && !urls.is_empty() && errors.is_empty();
-    let mut submit = button(
+    let mut submit = crate::ui::button::button_busy(
         tk,
         "txd-links-submit",
         Variant::Default,
         Size::Sm,
+        busy,
         None,
         &submit_label,
         ok,
@@ -560,11 +561,12 @@ fn reuse(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
         }
     }
     let ok = !re.selected.is_empty() && !o.busy.reuse;
-    let mut copy = super::widgets::button(
+    let mut copy = crate::ui::button::button_busy(
         tk,
         "txd-reuse-copy",
         super::widgets::Variant::Default,
         super::widgets::Size::Sm,
+        o.busy.reuse,
         Some(&I::CHECK),
         &t("transactions:evidenceReuse.copyEvidence"),
         ok,
@@ -860,16 +862,18 @@ pub fn split_card(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) 
         && !app.detail.split_out.text.trim().is_empty()
         && !app.detail.split_payout.text.trim().is_empty();
     let ok = valid && !o.busy.split;
-    let mut submit = small_button(
+    let mut submit = crate::ui::button::button_busy(
         tk,
         "txd-split-submit",
+        super::widgets::Variant::Outline,
+        super::widgets::Size::Xs,
+        o.busy.split,
         None,
         &t(if o.busy.split {
             "common:state.saving"
         } else {
             "transactions:splitPayout.submit"
         }),
-        true,
         ok,
     );
     if ok {
