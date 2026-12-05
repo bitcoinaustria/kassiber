@@ -757,6 +757,15 @@ fn test_failed_tool_call_is_traced_and_read_back_by_its_chat() {
                 )],
                 None,
             ),
+            // A given but empty filter matches nothing.
+            responses(
+                vec![function_call(
+                    "call_empty",
+                    "ui_diagnostics_recent_failures",
+                    r#"{"tool": ""}"#,
+                )],
+                None,
+            ),
             answer("Done."),
             // A second chat: another turn and no saved session.
             responses(
@@ -839,6 +848,8 @@ fn test_failed_tool_call_is_traced_and_read_back_by_its_chat() {
     assert_eq!(listed[0]["code"], "validation");
     assert_eq!(listed[0]["argument_keys"], json!(["limit", "bogus_field"]));
     assert!(!data.to_string().contains("synthetic-value-73"));
+    let empty = recent("r2", "call_empty");
+    assert_eq!(empty["envelope"]["data"]["failures"], json!([]), "{empty}");
     // Another chat in the same book and daemon sees none of it.
     let other = recent("r4", "call_other");
     assert_eq!(other["envelope"]["data"]["failures"], json!([]), "{other}");

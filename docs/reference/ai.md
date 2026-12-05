@@ -2291,12 +2291,19 @@ record has:
   - for the allowlisted id-level codes (see `ERROR_DETAIL_CODES` above);
   - for plan previews.
 
-  Otherwise the record says `details_withheld`. The log ring keeps the
-  id-level details for support.
+  The size bound applies too: details the result cut to `details_truncated`
+  stay withheld. Otherwise the record says `details_withheld`. The log ring
+  keeps the id-level details for support.
 
-It takes an optional `limit` (1–50, default 10), `tool` and `trace_id`. The
-`tool` filter accepts the dotted name, the wire name and MCP's name
-(`journals_quarantine`). Over MCP, a failed call's error carries the same
+A record of a tool only full-access providers are offered (custody lineage
+and gap tools, the on-device chain-analysis tools) shows a restricted reader
+only its trace and tool, with `code: "[withheld]"` and `access_withheld`.
+This also holds when a saved chat is resumed with another provider.
+
+It takes an optional `limit` (1–50, default 10), `tool` and `trace_id`. A
+given filter filters even when it is empty (an empty one matches nothing).
+The `tool` filter accepts the dotted name, the wire name and MCP's name
+(`journals_quarantine`); MCP names its tools with the same function. Over MCP, a failed call's error carries the same
 `details.trace_id`.
 
 The executor answers the call itself, from RAM; the call never reaches a book
