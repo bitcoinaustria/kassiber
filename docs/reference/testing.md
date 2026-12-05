@@ -422,17 +422,29 @@ sign-off.
 
 ## Pull-request CI
 
-Pull requests run CI only on request, not on every push: adding the `ci`
-label starts one run of `ci.yml`, `credential-platforms.yml`,
-`linux-packaging.yml` and `prerelease-binaries.yml` (each within its path
-filter) on the pull request's head at that moment. The run takes the label
-off again, so adding it once more requests the next run, for example after
-new commits: `gh pr edit <number> --add-label ci`. Request a run before
-merging; a pull request nobody labeled has no checks for its head. Another
-label starts a run whose jobs skip and whose `required` fails with "CI was
-not requested for this head" (a skipped `required` would read as passing),
-even on a head an earlier requested run passed; add `ci` again then. Pushes
-to `main` still run every workflow.
+Pull requests run CI only on request, not on every push, through one of two
+labels on the pull request's head at that moment:
+
+- `ci` is the fast lane: `ci.yml`'s Rust crates, tooling and Linux desktop
+  jobs.
+- `ci-full` adds the full lane: the recorded-session replay, the
+  chain-observer harness, the macOS and Windows desktop builds, and
+  `credential-platforms.yml`, `linux-packaging.yml` and
+  `prerelease-binaries.yml` (each within its path filter). Use it when a
+  change reaches what the replayed sessions record: CLI or daemon output,
+  stored data, the AI catalog, prompts or skill references. Even then the
+  replay is skipped when a pull request changes only the desktop app, `docs/`
+  or top-level Markdown.
+
+The run takes the label off again, so adding it once more requests the next
+run, for example after new commits: `gh pr edit <number> --add-label ci` (or
+`ci-full`). Request a run before merging; a pull request nobody labeled has
+no checks for its head. Another label starts a run whose jobs skip and whose
+`required` fails with "CI was not requested for this head" (a skipped
+`required` would read as passing), even on a head an earlier requested run
+passed; add a CI label again then. Pushes to `main` run every workflow and
+the full lane, so a change merged after only `ci` still gets its replay on
+`main`.
 
 The required PR workflow (`.github/workflows/ci.yml`) runs independent jobs
 that each fetch the locked test data first:
