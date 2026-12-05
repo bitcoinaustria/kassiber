@@ -840,3 +840,69 @@ fn test_quarantine_explain_reads_one_row_of_the_turns_book() {
     );
     assert_eq!(elsewhere["reason"], "stale_context", "{elsewhere}");
 }
+
+/// `ui_wallets_balance_trace` (docs/reference/balance-checkpoints.md#balance-trace):
+/// a wallet's rows with what the book counted, a quarantined row counting
+/// nothing; the CLI leaf reads the same walk; another book's scope refuses.
+#[test]
+fn test_balance_trace_shows_left_out_rows_of_the_turns_book() {
+    let sandbox = sandbox("desktop");
+    let remote = state(REMOTE, "desktop", json!({}));
+    let send = |arguments: Value, id: &str, state: Value| -> Value {
+        let mut request = tool("ui_wallets_balance_trace", arguments, id, state);
+        request["request_id"] = json!(id);
+        let records: Vec<Value> = sandbox
+            .daemon(&[request])
+            .iter()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|record| record["request_id"] != "stop")
+            .collect();
+        output(records.last().unwrap())
+    };
+    let traced = send(json!({"wallet": "exchange"}), "trace", remote.clone());
+    assert_eq!(traced["ok"], true, "{traced}");
+    let data = &traced["envelope"]["data"];
+    let held = data["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["transaction_id"] == "c")
+        .unwrap_or_else(|| panic!("{data}"));
+    assert_eq!(held["status"], "quarantined", "{held}");
+    assert_eq!(held["effect_msat"], -100_002);
+    assert_eq!(held["counted_msat"], 0);
+    assert_eq!(held["left_out_msat"], -100_002);
+    assert!(data["journals"]["input_version"].is_i64(), "{data}");
+    let out = sandbox.machine(&["wallets", "checkpoints", "trace", "--wallet", "exchange"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let cli: Value = serde_json::from_str(&out.text()).unwrap();
+    assert_eq!(cli["kind"], "wallets.checkpoints.trace", "{cli}");
+    assert_eq!(cli["data"]["rows"], data["rows"]);
+    assert_eq!(cli["data"]["closing"], data["closing"]);
+    // A pair made through the CLI (an effective component) shows on both
+    // legs, read from the current pair reviews.
+    let paired = sandbox.machine(&["transfers", "pair", "--tx-out", "c", "--tx-in", "b"]);
+    assert_eq!(paired.code, 0, "{}", paired.text());
+    let pairs_of = |wallet: &str, row: &str| -> Value {
+        let traced = send(json!({"wallet": wallet}), "pairs", remote.clone());
+        traced["envelope"]["data"]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["transaction_id"] == row)
+            .unwrap_or_else(|| panic!("{traced}"))["pairs"]
+            .clone()
+    };
+    assert_eq!(
+        pairs_of("exchange", "c")[0]["counterpart_transaction_id"],
+        "b"
+    );
+    assert_eq!(pairs_of("ln", "b")[0]["counterpart_transaction_id"], "c");
+    let elsewhere = send(
+        json!({"wallet": "exchange"}),
+        "elsewhere",
+        json!({"provider_kind": "remote", "provider_on_device": false,
+               "scope_workspace_id": "w", "scope_profile_id": "other"}),
+    );
+    assert_eq!(elsewhere["reason"], "stale_context", "{elsewhere}");
+}

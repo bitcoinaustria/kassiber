@@ -361,6 +361,23 @@ pub fn checkpoints_for_ai(payload: Value) -> Value {
     payload
 }
 
+/// `ui.wallets.balance_trace` for the assistant: its checkpoints without
+/// the fields the checkpoint list hides (the core already leaves them out;
+/// this keeps the assistant's rule in one place).
+pub fn balance_trace_for_ai(payload: Value) -> Value {
+    let checkpoints = match get(&payload, "checkpoints") {
+        Some(Value::List(rows)) => Value::List(
+            rows.iter()
+                .map(|row| checkpoint_entry_for_ai(row.clone()))
+                .collect(),
+        ),
+        _ => return payload,
+    };
+    let mut payload = payload;
+    set(&mut payload, "checkpoints", checkpoints);
+    payload
+}
+
 /// `ui.journals.quarantine_explain` for the assistant. Custody-gap issues
 /// link a source and its returns across wallet history, so a restricted
 /// provider (whose custody-gap reads are refused) gets their type, state and
@@ -957,6 +974,8 @@ pub fn read_for_ai(
         }
         "ui.wallets.utxos" => Ok(wallet_utxos_for_ai(book.read(kind, arguments, "gui")?)),
         "ui.wallets.checkpoints.list" => Ok(checkpoints_for_ai(book.read(kind, arguments, "gui")?)),
+        // The trace's checkpoints are projected like the list's.
+        "ui.wallets.balance_trace" => Ok(balance_trace_for_ai(book.read(kind, arguments, "gui")?)),
         "ui.journals.quarantine_explain" => Ok(quarantine_explain_for_ai(
             book.read(kind, arguments, "gui")?,
             crate::executor::full_access(state),

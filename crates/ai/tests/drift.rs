@@ -129,8 +129,8 @@ fn embedded_catalog_has_every_definition() {
     // Python's 176, ui.journals.verify, the three bank-line tools, the two
     // source coverage tools, ui.reports.wealth_preview, the three balance
     // checkpoint tools, ui.diagnostics.recent_failures and
-    // ui.journals.quarantine_explain.
-    assert_eq!(tools().len(), 188);
+    // ui.journals.quarantine_explain and ui.wallets.balance_trace.
+    assert_eq!(tools().len(), 189);
     let reads = tools()
         .iter()
         .filter(|tool| tool.kind_class == KindClass::ReadOnly)
@@ -138,8 +138,8 @@ fn embedded_catalog_has_every_definition() {
     // Python's 110, ui.journals.verify, the bank-line suggestions,
     // ui.sources.coverage, ui.reports.wealth_preview,
     // ui.wallets.checkpoints.list, ui.diagnostics.recent_failures and
-    // ui.journals.quarantine_explain.
-    assert_eq!(reads, 117);
+    // ui.journals.quarantine_explain and ui.wallets.balance_trace.
+    assert_eq!(reads, 118);
     let egressing: Vec<&str> = tools()
         .iter()
         .filter(|tool| tool.egresses)
