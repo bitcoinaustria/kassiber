@@ -2504,7 +2504,13 @@ See [tax countries](docs/reference/tax-countries.md) and
   docs-only row types; an exact board/offboard/exit rule against the Savings
   wallet's observed transaction (today both legs are held for review; the
   export omits the board service fee); a receive later relabelled or hidden as a Lightning receive's coin
-  between two exports ([spec](docs/exchanges/coinosv3.md#7-open-questions--follow-ups)).
+  between two exports ([spec](docs/exchanges/coinosv3.md#7-open-questions--follow-ups)):
+  the possible-duplicate hold matches one earlier receive of the same
+  amount, so a Lightning receipt whose coins arrived separately (several
+  smaller receive rows in the earlier export) still books twice; a
+  Lightning receive through a coinos name exports only its coin id, so it
+  never links by payment hash (offer an amount-and-time suggestion in
+  review, or ask coinos to export the registrar's `lnHash`).
 - [ ] Coinbase API keys: Coinbase expired the legacy HMAC keys the sync
   signs with in February 2025 and accepts only CDP keys, which sign a
   short-lived JWT per request (ES256 or Ed25519), so `wallets sync-coinbase`
