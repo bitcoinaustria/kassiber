@@ -994,6 +994,13 @@
       "archivedTitle": "Prior report archived",
       "archivedBody": "{{label}} is preserved as local evidence."
     },
+    "feeConvention": {
+      "label": "Fees on sends",
+      "included": "Included in the amount",
+      "onTop": "Paid on top",
+      "requiredHelper": "Some sends in this file carry a fee. Say whether the amount is the whole debit with the fee in it (most wallet exports write it so) or whether the fee was paid on top; the wrong choice counts every fee twice or not at all.",
+      "optionalHelper": "Only needed when sends in the file carry a fee: is the amount the whole debit with the fee in it (most wallet exports write it so), or was the fee paid on top? A file with such sends and no answer is not imported."
+    },
     "genericLedger": {
       "templateHint": "New here? Download the template, fill in your transactions, then import the file.",
       "downloadXlsx": "Download Excel template",

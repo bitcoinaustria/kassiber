@@ -1008,6 +1008,21 @@ pub fn preview(file: &str, mapping: Option<&ColumnMap>, limit: usize) -> Result<
             Err(e) => return Err(e),
         }
     }
+    // Sends with a fee in their own asset, over every row: the file must say
+    // whether their amounts include it (`fee_convention`).
+    let sends_with_fee = normalized
+        .iter()
+        .filter(|row| {
+            let positive_text = |key: &str| {
+                row.data[key]
+                    .as_str()
+                    .and_then(|v| PriceNumber::parse(v).ok())
+                    .and_then(|v| abs(v).ok())
+                    .is_some_and(|v| positive(&v).unwrap_or(false))
+            };
+            row.data["direction"] == "outbound" && positive_text("fee") && positive_text("amount")
+        })
+        .count();
     let mut maximum = None;
     for row in &normalized {
         let value = abs(PriceNumber::parse(row.data["amount"].as_str().unwrap())?)?;
@@ -1056,6 +1071,7 @@ pub fn preview(file: &str, mapping: Option<&ColumnMap>, limit: usize) -> Result<
         ("template", Py::Bool(native)),
         ("rows_read", Py::from(count as i64)),
         ("mapped", Py::from(normalized.len() as i64)),
+        ("sends_with_fee", Py::from(sends_with_fee as i64)),
         ("errors", Py::from(problems.len() as i64)),
         (
             "problems",

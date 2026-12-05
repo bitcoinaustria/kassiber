@@ -34,6 +34,7 @@ fn run(format: Format, scope: &str, content: &str) -> Result<Py, AppError> {
             companion: None,
             timezone: None,
             changed_rows: None,
+            amount_includes_fee: None,
         },
         None,
     )

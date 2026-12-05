@@ -86,6 +86,8 @@ pub struct Form {
     pub companion_file: TextEdit,
     /// The IANA zone of the computer that wrote a local-time export (Bisq).
     pub source_timezone: TextEdit,
+    /// Whether a generic file's send amounts include their fee; unanswered until the user picks.
+    pub amount_includes_fee: Option<bool>,
     /// Deposit, Badbank, Premix, Postmix.
     pub samourai: [TextEdit; 4],
     /// "rpc" | "bundle-file".
@@ -195,6 +197,7 @@ impl Form {
             source_file: te(""),
             companion_file: te(""),
             source_timezone: te(&local_time_zone()),
+            amount_includes_fee: None,
             samourai: [te(""), te(""), te(""), te("")],
             wasabi_mode: if m.source_format == Some("wasabi_bundle") {
                 "rpc"
@@ -810,7 +813,9 @@ pub fn dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
             && can_continue(app, src)
             && m.kind() != SetupKind::Planned
             && !submit::missing_backend(app)
-            && !(m.source_format == Some("generic_ledger") && ledger_preview::blocks_submit(app));
+            && !(m.source_format == Some("generic_ledger") && ledger_preview::blocks_submit(app))
+            && !(m.source_format == Some("generic_ledger")
+                && ledger_preview::needs_fee_answer(app));
         let b = picker::button(tk, "add-submit", &submit::submit_label(app), true, enabled);
         if enabled {
             b.on_press(submit::submit)

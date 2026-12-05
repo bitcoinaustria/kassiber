@@ -617,11 +617,58 @@ fn source_file_setup(app: &App, tk: &Tk, sync_label: Option<String>) -> Vec<El> 
         if let Some(p) = ledger_preview::view(app, tk) {
             out.push(p);
         }
+        if ledger_preview::sends_with_fee(app) {
+            out.push(fee_question(app, tk, true));
+        }
+    }
+    if GENERIC_FORMATS.contains(&m.source_format.unwrap_or_default()) && !ledger {
+        out.push(fee_question(app, tk, false));
     }
     if let Some(l) = sync_label {
         out.push(sync_after(app, tk, &l));
     }
     out
+}
+
+/// The generic formats whose files say whether a send's amount includes its fee
+/// (docs/reference/imports.md#fee-inclusive-sends).
+pub const GENERIC_FORMATS: [&str; 3] = ["csv", "json", "generic_ledger"];
+
+/// Whether the file's send amounts include their fee: asked once the ledger preview finds sends
+/// with a fee (`required`), offered for a generic CSV/JSON file the dialog cannot read ahead.
+fn fee_question(app: &App, tk: &Tk, required: bool) -> El {
+    let stated = st(app).form.amount_includes_fee;
+    let label = t("connections:add.feeConvention.label");
+    setup_field(
+        tk,
+        &label,
+        toggle2(
+            tk,
+            "connection-fee-convention",
+            (
+                &t("connections:add.feeConvention.included"),
+                stated == Some(true),
+                |a: &mut App| {
+                    stm(a).form.amount_includes_fee = Some(true);
+                    super::inputs_changed(a);
+                },
+            ),
+            (
+                &t("connections:add.feeConvention.onTop"),
+                stated == Some(false),
+                |a: &mut App| {
+                    stm(a).form.amount_includes_fee = Some(false);
+                    super::inputs_changed(a);
+                },
+            ),
+        ),
+        None,
+        Some(t(if required {
+            "connections:add.feeConvention.requiredHelper"
+        } else {
+            "connections:add.feeConvention.optionalHelper"
+        })),
+    )
 }
 
 fn set_companion_file(a: &mut App, path: String) {

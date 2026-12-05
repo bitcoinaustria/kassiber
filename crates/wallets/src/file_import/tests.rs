@@ -66,6 +66,18 @@ pub(super) fn import_with(
     wallet: &str,
     changed_rows: Option<ChangedRows>,
 ) -> Result<Py, AppError> {
+    import_stated(conn, content, format, wallet, changed_rows, None)
+}
+/// [`import_with`] with the file's statement of whether a send's amount
+/// includes its fee.
+pub(super) fn import_stated(
+    conn: &Connection,
+    content: &str,
+    format: Format,
+    wallet: &str,
+    changed_rows: Option<ChangedRows>,
+    amount_includes_fee: Option<bool>,
+) -> Result<Py, AppError> {
     let file = std::env::temp_dir().join(format!(
         "kassiber-import-{}-{:?}.csv",
         std::process::id(),
@@ -88,6 +100,7 @@ pub(super) fn import_with(
             companion: None,
             timezone: None,
             changed_rows,
+            amount_includes_fee,
         },
         None,
     );
@@ -1233,6 +1246,7 @@ fn bull(conn: &Connection, mode: &str) -> Py {
         companion: None,
         timezone: None,
         changed_rows: None,
+        amount_includes_fee: None,
     };
     if mode == "relevant" {
         exchange::enrich(conn, &request, &rows).unwrap()
@@ -1456,6 +1470,7 @@ fn bull_coordinator_failure_rolls_back_transactions_flags_run_and_invalidation()
                 companion: None,
                 timezone: None,
                 changed_rows: None,
+                amount_includes_fee: None,
             },
             None,
         );
@@ -1537,6 +1552,7 @@ fn bull_relevant_validates_only_matched_prices_and_preserves_committed_raw() {
         companion: None,
         timezone: None,
         changed_rows: None,
+        amount_includes_fee: None,
     };
     let error = exchange::enrich(&conn, &request, &rows).unwrap_err();
     assert_eq!(error.code, "validation");
@@ -1605,6 +1621,7 @@ fn bull_default_wallet_admission_precedes_entropy_and_commits_before_file_read()
         companion: None,
         timezone: None,
         changed_rows: None,
+        amount_includes_fee: None,
     };
     let identity = Identity {
         ids: vec![],
@@ -1669,6 +1686,7 @@ fn bull_relevant_preserves_reference_error_order_and_rollback() {
             companion: None,
             timezone: None,
             changed_rows: None,
+            amount_includes_fee: None,
         },
         None,
     )
@@ -1719,6 +1737,7 @@ fn bull_reads_only_btc_and_names_other_crypto_orders() {
                 companion: None,
                 timezone: None,
                 changed_rows: None,
+                amount_includes_fee: None,
             },
             None,
         );
@@ -1802,6 +1821,7 @@ fn coinfinity(conn: &Connection, mode: &str) -> Py {
         companion: None,
         timezone: None,
         changed_rows: None,
+        amount_includes_fee: None,
     };
     if mode == "relevant" {
         exchange::enrich(conn, &request, &rows).unwrap()
@@ -1929,6 +1949,7 @@ fn coinfinity_coordinator_failure_rolls_back_transactions_flags_run_and_invalida
                 companion: None,
                 timezone: None,
                 changed_rows: None,
+                amount_includes_fee: None,
             },
             None,
         );
@@ -2025,6 +2046,7 @@ fn coinfinity_economic_matching_window_scope_exclusion_and_ambiguity() {
         companion: None,
         timezone: None,
         changed_rows: None,
+        amount_includes_fee: None,
     };
     let result = exchange::enrich(&conn, &request, &rows).unwrap();
     assert_eq!(
@@ -2067,6 +2089,7 @@ fn coinfinity_default_wallet_admission_precedes_entropy_and_commits_before_file_
         companion: None,
         timezone: None,
         changed_rows: None,
+        amount_includes_fee: None,
     };
     let identity = Identity {
         ids: vec![],
@@ -2186,6 +2209,7 @@ fn coinfinity_economic_matching_preserves_closed_observation() {
         companion: None,
         timezone: None,
         changed_rows: None,
+        amount_includes_fee: None,
     };
     let result = exchange::enrich(&conn, &request, &rows).unwrap();
     assert_eq!(
@@ -2307,6 +2331,7 @@ fn twentyone_refusal_precedes_wallet_and_file_and_default_wallet_commits_before_
         companion: None,
         timezone: None,
         changed_rows: None,
+        amount_includes_fee: None,
     };
     let error = execute(
         &conn,
@@ -2418,6 +2443,7 @@ fn twentyone_legacy_fallback_preserves_scope_identity_and_unrelated_exclusions()
         companion: None,
         timezone: None,
         changed_rows: None,
+        amount_includes_fee: None,
     };
     let wallet = resolve(&conn, "p", "Source").unwrap();
     let mut outcome = Vec::new();
@@ -2497,6 +2523,7 @@ fn pocket(conn: &Connection, mode: &str) -> Py {
         companion: None,
         timezone: None,
         changed_rows: None,
+        amount_includes_fee: None,
     };
     if mode == "relevant" {
         exchange::enrich(conn, &request, &rows).unwrap()
@@ -2614,6 +2641,7 @@ fn pocket_default_wallet_admission_precedes_entropy_and_file_access() {
         companion: None,
         timezone: None,
         changed_rows: None,
+        amount_includes_fee: None,
     };
     let identity = Identity {
         ids: vec!["provider".into()],
@@ -2655,6 +2683,7 @@ fn pocket_late_coordinator_failure_rolls_back_flags_run_and_invalidation() {
             companion: None,
             timezone: None,
             changed_rows: None,
+            amount_includes_fee: None,
         },
         None,
     );
@@ -2710,6 +2739,7 @@ fn pocket_reimport_matches_provider_identity_when_fee_changes() {
         companion: None,
         timezone: None,
         changed_rows: None,
+        amount_includes_fee: None,
     };
     let result = apply(
         &conn,
@@ -2858,6 +2888,7 @@ fn ledgerlive_refusals_and_late_failure_leave_the_book_unchanged() {
             companion: None,
             timezone: None,
             changed_rows: None,
+            amount_includes_fee: None,
         },
         None,
     )
@@ -2984,6 +3015,7 @@ fn strike_refusal_precedes_wallet_and_file_and_default_wallet_reuses() {
         companion: None,
         timezone: None,
         changed_rows: None,
+        amount_includes_fee: None,
     };
     let error = execute(&conn, request(Some("relevant".into())), None).unwrap_err();
     assert_eq!(
@@ -3286,6 +3318,7 @@ fn cointracking_admission_and_late_failure_leave_every_write_uncommitted() {
             companion: None,
             timezone: None,
             changed_rows: None,
+            amount_includes_fee: None,
         },
         None,
     )
@@ -3524,6 +3557,7 @@ fn blockpit_admission_and_late_failure_leave_every_write_uncommitted() {
             companion: None,
             timezone: None,
             changed_rows: None,
+            amount_includes_fee: None,
         },
         None,
     )
@@ -3744,6 +3778,7 @@ fn binance_import_with(
             companion: None,
             timezone: None,
             changed_rows,
+            amount_includes_fee: None,
         },
         None,
     );
@@ -4107,10 +4142,16 @@ fn python_ledger_preview_vectors() {
         std::fs::remove_file(&path).unwrap();
         match result {
             Ok(value) => assert_eq!(
-                serde_json::from_str::<Json>(
-                    &kassiber_pyjson::dumps(&value, &Default::default()).unwrap()
-                )
-                .unwrap(),
+                {
+                    let mut preview = serde_json::from_str::<Json>(
+                        &kassiber_pyjson::dumps(&value, &Default::default()).unwrap(),
+                    )
+                    .unwrap();
+                    // Rust-only: the fee-convention count postdates the frozen
+                    // Python vectors (covered by tests/fee_convention.rs).
+                    preview.as_object_mut().unwrap().remove("sends_with_fee");
+                    preview
+                },
                 case["preview"],
                 "{}",
                 case["name"]
@@ -4158,6 +4199,7 @@ fn ledger_coordinator_keeps_supplied_maps_scope_dedupe_and_atomic_batches() {
                     companion: None,
                     timezone: None,
                     changed_rows: None,
+                    amount_includes_fee: None,
                 },
                 Some(&mapping),
                 None,
@@ -4904,6 +4946,7 @@ fn wasabi_missing_file_refusal_is_atomic() {
                 companion: None,
                 timezone: None,
                 changed_rows: None,
+                amount_includes_fee: None,
             },
             None,
         )
@@ -5696,11 +5739,12 @@ fn bisq_book() -> Connection {
 /// Rows the watch-only wallet observed, one per line: txid byte, time,
 /// direction, BTC, fee.
 fn bisq_onchain(conn: &Connection, rows: &str) {
-    let mut content = "txid,occurred_at,direction,asset,amount,fee\n".to_owned();
+    let mut content =
+        "txid,occurred_at,direction,asset,amount,fee,amount_includes_fee\n".to_owned();
     for line in rows.lines() {
         let f = line.split_whitespace().collect::<Vec<_>>();
         content += &format!(
-            "{},{},{},BTC,{},{}\n",
+            "{},{},{},BTC,{},{},false\n",
             bisq_txid(f[0]),
             f[1],
             f[2],
@@ -5756,6 +5800,7 @@ fn import_bisq_in(
         companion: transactions.map(|_| companion.to_str().unwrap().into()),
         timezone: timezone.map(str::to_owned),
         changed_rows: None,
+        amount_includes_fee: None,
     };
     let result = execute(conn, request, None);
     std::fs::remove_dir_all(&dir).unwrap();
@@ -6412,6 +6457,7 @@ fn bisq_checks_the_book_under_the_write_lock() {
                 companion: Some(companion.to_str().unwrap().into()),
                 timezone: Some("UTC".into()),
                 changed_rows: None,
+                amount_includes_fee: None,
             },
             None,
         )
@@ -6458,6 +6504,7 @@ fn bisq_imports_only_into_a_bisq_wallet() {
         companion: Some(transactions.to_str().unwrap().into()),
         timezone: Some("UTC".into()),
         changed_rows: None,
+        amount_includes_fee: None,
     };
     let error = execute(&conn, request("Source"), None).unwrap_err();
     let refusal = "Bisq rows import into a bisq wallet; 'Source' is a custom wallet";
@@ -6684,6 +6731,7 @@ fn asset_scope_is_validated_and_defaults_to_bitcoin() {
 }
 
 mod binance_history;
+mod fee_convention;
 mod fee_inclusive;
 mod reimport;
 mod supplemental_assets;
@@ -7050,6 +7098,7 @@ fn bark_sync_stamps_and_upgrades_provenance_while_file_import_cannot() {
         "asset": "BTC",
         "amount": "0.0003",
         "fee": "0.00002802",
+        "amount_includes_fee": false,
         "kind": "withdrawal",
         "fiat_currency": "USD",
         "fiat_rate": "80000",

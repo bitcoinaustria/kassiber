@@ -178,6 +178,16 @@ pub const CHANGED_ROWS_LEAVES: &[&str] = &[
     "wallets.sync-bitcoinde",
     "wallets.import-ledger",
 ];
+/// `--amount-includes-fee`, a flag only the Rust backend accepts, on the
+/// generic imports (docs/reference/imports.md#fees-on-sends).
+pub const AMOUNT_INCLUDES_FEE_LEAVES: &[&str] = &[
+    "wallets.import-json",
+    "wallets.import-csv",
+    "wallets.import-ledger",
+    "wallets.import-document",
+];
+/// The `--amount-includes-fee` help.
+pub const AMOUNT_INCLUDES_FEE_HELP: &str = "Whether a send's amount already includes its fee: true when the amount is the whole debit with the fee in it (as most wallet exports write sends), false when the fee was paid on top. Required when the file has sends with a fee and no amount_includes_fee column; a row's own value wins.";
 /// The `--changed-rows` help.
 pub const CHANGED_ROWS_HELP: &str = "For rows that look like a stored row under another id, or under its id with another amount or fee: skip keeps the book's rows, import adds them as new transactions. Without it such an import refuses.";
 /// The `--desktop` help on `mcp serve`, a flag only the Rust backend accepts

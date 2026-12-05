@@ -124,7 +124,8 @@ fn rust_only(got: String, expected: String) -> (String, String) {
     (collapse(&got), collapse(&expected))
 }
 
-/// Rust-only flags (`--changed-rows`, `mcp serve --desktop`): their usage and
+/// Rust-only flags (`--changed-rows`, `--amount-includes-fee`, `mcp serve
+/// --desktop`): their usage and
 /// help are dropped from the Rust text, whitespace collapsed, and the rest
 /// must still match Python's.
 fn rust_only_flag(got: String, expected: String) -> (String, String) {
@@ -136,6 +137,13 @@ fn rust_only_flag(got: String, expected: String) -> (String, String) {
         out = collapse(&out)
             .replace(&format!(" --changed-rows {{skip,import}} {help}"), "")
             .replace(" [--changed-rows {skip,import}]", "");
+        changed = true;
+    }
+    if out.contains("--amount-includes-fee") && !expected.contains("--amount-includes-fee") {
+        let help = collapse(kassiber_cli::spec::AMOUNT_INCLUDES_FEE_HELP);
+        out = collapse(&out)
+            .replace(&format!(" --amount-includes-fee {{true,false}} {help}"), "")
+            .replace(" [--amount-includes-fee {true,false}]", "");
         changed = true;
     }
     if out.contains("--desktop") && !expected.contains("--desktop") {
@@ -276,6 +284,12 @@ fn matches_python_argparse() {
                             got
                         } else {
                             got.replace("\"changed_rows\":null,", "")
+                        };
+                        // So does `--amount-includes-fee`.
+                        let got = if text(ok).contains("amount_includes_fee") {
+                            got
+                        } else {
+                            got.replace("\"amount_includes_fee\":null,", "")
                         };
                         let got = if text(ok).contains("\"desktop\"") {
                             got

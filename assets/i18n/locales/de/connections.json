@@ -994,6 +994,13 @@
       "archivedTitle": "Früherer Bericht archiviert",
       "archivedBody": "{{label}} wurde als lokaler Nachweis gespeichert."
     },
+    "feeConvention": {
+      "label": "Gebühren bei Ausgängen",
+      "included": "Im Betrag enthalten",
+      "onTop": "Zusätzlich bezahlt",
+      "requiredHelper": "Einige Ausgänge in dieser Datei haben eine Gebühr. Gib an, ob der Betrag die ganze Abbuchung samt Gebühr ist (so schreiben es die meisten Wallet-Exporte) oder ob die Gebühr zusätzlich bezahlt wurde; die falsche Wahl zählt jede Gebühr doppelt oder gar nicht.",
+      "optionalHelper": "Nur nötig, wenn Ausgänge in der Datei eine Gebühr haben: Ist der Betrag die ganze Abbuchung samt Gebühr (so schreiben es die meisten Wallet-Exporte), oder wurde die Gebühr zusätzlich bezahlt? Eine Datei mit solchen Ausgängen ohne Antwort wird nicht importiert."
+    },
     "genericLedger": {
       "templateHint": "Neu hier? Lade die Vorlage herunter, trag deine Transaktionen ein und importier die Datei.",
       "downloadXlsx": "Excel-Vorlage herunterladen",

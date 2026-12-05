@@ -114,6 +114,25 @@ fn python_catalog() -> Value {
         };
         arguments.push(flag.clone());
     }
+    // So is `--amount-includes-fee`, after it on the generic imports
+    // (docs/reference/imports.md#fees-on-sends).
+    let fee_flag = kassiber_pytext::loads(&format!(
+        r#"{{"name":"amount_includes_fee","flags":["--amount-includes-fee"],"positional":false,"required":false,"repeatable":false,"choices":["true","false"],"secret_input":false,"help":{}}}"#,
+        dumps(&Value::Str(kassiber_cli::spec::AMOUNT_INCLUDES_FEE_HELP.into()), &Options::new()).unwrap()
+    ))
+    .unwrap();
+    for command in commands.iter_mut() {
+        let Some(Value::Str(kind)) = get(command, "kind").cloned() else {
+            continue;
+        };
+        if !kassiber_cli::spec::AMOUNT_INCLUDES_FEE_LEAVES.contains(&kind.as_str().unwrap()) {
+            continue;
+        }
+        let Value::List(arguments) = field(command, "arguments") else {
+            panic!("arguments")
+        };
+        arguments.push(fee_flag.clone());
+    }
     for command in commands.iter_mut() {
         if matches!(get(command, "kind"), Some(Value::Str(kind)) if matches!(kind.as_str(), Some("profiles.create" | "profiles.set")))
         {
