@@ -28,7 +28,7 @@ pub(super) static EXCHANGE: Descriptor = Descriptor {
     skipped: None,
     files: &[],
     shared_ids: true,
-    same_second_tags: false,
+    same_second_tags: true,
     after_insert: None,
     before_insert: None,
     after_sync: None,
@@ -125,10 +125,18 @@ pub(super) fn read_only_token(token: &str, now: u64) -> Result<(), AppError> {
     let malformed =
         || AppError::new("auth_error", "This is not a Coinos API token").with_hint(TOKEN_HINT);
     let parts: Vec<&str> = token.split('.').collect();
-    let [_, payload, _] = parts[..] else {
+    let [header, payload, signature] = parts[..] else {
         return Err(malformed());
     };
-    if parts.iter().any(|part| part.is_empty()) {
+    let object = |part: &str| {
+        base64url(part)
+            .and_then(|bytes| serde_json::from_slice::<Json>(&bytes).ok())
+            .filter(Json::is_object)
+    };
+    if parts.iter().any(|part| part.is_empty())
+        || object(header).is_none()
+        || base64url(signature).is_none()
+    {
         return Err(malformed());
     }
     let payload = base64url(payload)
@@ -271,6 +279,14 @@ fn payment(row: &Py) -> Result<Option<Event>, AppError> {
     };
     if fee < 0 || ourfee < 0 || tip < 0 {
         return Err(bad("a negative fee or tip"));
+    }
+    // Only an internal send carries a tip; a negative non-internal row with
+    // one is a receipt stored before Coinos clamped its tip to the amount
+    // received (upstream a9268a81), so its direction is unknown.
+    if amount < 0 && tip > 0 && kind != "internal" {
+        return Err(bad(
+            "a negative amount with a tip, which only an old receipt can have",
+        ));
     }
     let inbound = amount > 0 || (amount == 0 && tip > 0);
     let (principal, fee) = match inbound {

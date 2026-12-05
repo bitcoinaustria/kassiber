@@ -3603,5 +3603,35 @@
       "the_regtest_history_imports_to_the_accounts_balance"
     ],
     "rule": "raw_json keeps only the allowlist: never the preimage or counterparty (ref) or an invoice (hash)."
+  },
+  {
+    "id": "coinos-jwt-header",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "        || object(header).is_none()\n",
+    "replace": "        || false\n",
+    "expect_failing": [
+      "spending_expired_and_malformed_tokens_make_no_request"
+    ],
+    "rule": "A Coinos token whose header is no base64url JSON object is refused before any request."
+  },
+  {
+    "id": "coinos-jwt-signature",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "        || base64url(signature).is_none()\n",
+    "replace": "        || false\n",
+    "expect_failing": [
+      "spending_expired_and_malformed_tokens_make_no_request"
+    ],
+    "rule": "A Coinos token whose signature is not base64url is refused before any request."
+  },
+  {
+    "id": "coinos-unclamped-receipt-tip",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "    if amount < 0 && tip > 0 && kind != \"internal\" {\n",
+    "replace": "    if false {\n",
+    "expect_failing": [
+      "unknown_types_and_inexact_amounts_refuse_the_sync"
+    ],
+    "rule": "A negative non-internal Coinos row with a tip (an unclamped old receipt) is refused, never booked as a withdrawal."
   }
 ]

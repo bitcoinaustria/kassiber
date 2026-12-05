@@ -22,6 +22,9 @@ const ADDRESS: &str = "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080";
 const LIQUID_ADDRESS: &str = "el1qqfakeliquidaddress0000000000000000000000";
 const AID: &str = "5f0c3a2e-8d1b-4c6e-9a7f-2b4d6e8f0a1c";
 
+/// The owner's Coinos user id, kept apart from the account id `aid`.
+const OWNER: &str = "0wner-uid-5entinel";
+
 fn id(n: u32) -> String {
     format!("00000000-0000-4000-8000-{n:012}")
 }
@@ -29,7 +32,7 @@ fn id(n: u32) -> String {
 /// A record as the server stores it, with `extra` fields.
 fn record(n: u32, kind: &str, amount: i64, created: i64, extra: J) -> J {
     let mut row = json!({
-        "id": id(n), "aid": AID, "uid": AID, "type": kind, "amount": amount,
+        "id": id(n), "aid": AID, "uid": OWNER, "type": kind, "amount": amount,
         "confirmed": true, "created": created, "rate": 95000.5, "currency": "EUR",
     });
     for (key, value) in extra.as_object().unwrap() {
@@ -371,6 +374,7 @@ fn coinos_never_stores_a_preimage_invoice_or_counterparty() {
         "fund-id",
         "coffee",
         "/pay",
+        OWNER,
     ] {
         assert!(!stored.contains(secret), "{secret} was stored");
     }
@@ -412,6 +416,14 @@ fn a_second_sync_stores_nothing_twice_and_takes_newly_confirmed_payments() {
 
 /// Anything but a current read-only token is refused before any request,
 /// and the error quotes no part of it.
+/// The three parts of a current read-only token.
+fn ro_parts() -> Vec<String> {
+    loopback::jwt(r#"{"id":"u-ro"}"#)
+        .split('.')
+        .map(str::to_owned)
+        .collect()
+}
+
 #[test]
 fn spending_expired_and_malformed_tokens_make_no_request() {
     let fake = fake(payments(), 401);
@@ -434,6 +446,15 @@ fn spending_expired_and_malformed_tokens_make_no_request() {
         ),
         ("a.b".to_owned(), "not a Coinos API token"),
         ("a.!!.c".to_owned(), "not a Coinos API token"),
+        // A read-only payload with a header or signature that is no JWT's.
+        (
+            format!("bm90anNvbg.{}.{}", ro_parts()[1], ro_parts()[2]),
+            "not a Coinos API token",
+        ),
+        (
+            format!("{}.{}.a!b", ro_parts()[0], ro_parts()[1]),
+            "not a Coinos API token",
+        ),
         (
             format!("{}.", loopback::coinos_token()),
             "not a Coinos API token",
@@ -532,6 +553,8 @@ fn unknown_types_and_inexact_amounts_refuse_the_sync() {
         (with(2, "ourfee", json!(-1)), "a negative fee or tip"),
         (with(1, "fee", json!(1)), "a fee on a receipt"),
         (with(2, "amount", json!(0)), "an amount of zero"),
+        // A tip on a negative non-internal row: an old, unclamped receipt.
+        (with(2, "tip", json!(10)), "only an old receipt can have"),
         (with(2, "confirmed", J::Null), "no confirmed flag"),
         (with(2, "created", J::Null), "no creation time"),
         (with(4, "hash", json!("not-a-txid")), "no transaction id"),

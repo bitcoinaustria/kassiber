@@ -934,6 +934,10 @@ projections stay Python. Progress and remaining work for this slice:
   - Confirm ecash, fund, reconcile and BOLT12 payments with real records
     (regtest covered every other type); decide whether an on-chain send
     Coinos lists before it confirms needs a later check for replacement.
+- [ ] Exchange HTTP errors: the shared client quotes up to 200 characters of
+  a non-2xx body (credentials withheld) for every exchange; decide whether
+  exchange errors should show only the status, since a self-hosted server's
+  diagnostic text could carry payment data (Coinos review, 2026-12-05).
 - [ ] Exchange contract follow-ups: bring Bull Bitcoin, Coinfinity, Pocket,
   River, Strike and 21bitcoin onto the [exchange contract](docs/reference/exchange-contract.md)
   where they are exchange-shaped (they keep their Python-pinned identities and
