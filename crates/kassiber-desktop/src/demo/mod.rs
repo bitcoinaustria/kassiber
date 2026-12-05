@@ -6,7 +6,8 @@
 //! and **Reset demo** ([`switcher_rows`]); a notice says so once, when it opens.
 //!
 //! - Nothing here reaches the network: the CLI writes local files, and the demo book has no
-//!   sync backend (sync and connection checks fail closed with "no backend"). AI and agents
+//!   sync backend: wallet sync fails closed with "no backend", and the title bar's connection
+//!   check never starts (it lists view-only sample rows instead). AI and agents
 //!   keep their usual explicit gates; the demo's providers are its own (they live in its
 //!   database).
 //! - The demo never becomes the remembered book: while it is open the preferences file keeps
@@ -71,6 +72,10 @@ pub struct Demo {
     /// demo (a round target above the demo's stack), `Some(None)` once removed there. The
     /// owner's goal lives in the shared overview layout and never shows against demo coins.
     pub goal: Option<Option<u64>>,
+    /// SYNTHETIC (scenes and tests): show the demo's view-only parts, the title bar's sample
+    /// connections, on the open book without opening a demo. Nothing else treats the book as
+    /// the demo: no tag, no Leave or Reset, and Settings writes as usual.
+    pub preview: bool,
 }
 
 impl Demo {
@@ -455,7 +460,7 @@ pub fn tag(app: &App, tk: &Tk) -> Option<El> {
 }
 
 /// The demo's mark colour (amber, as the web's demo badge).
-fn amber(tk: &Tk) -> rune::Color {
+pub(crate) fn amber(tk: &Tk) -> rune::Color {
     rune::color::hex(if tk.dark { "#fbbf24" } else { "#b45309" }).expect("hex")
 }
 

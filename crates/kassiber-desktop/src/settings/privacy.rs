@@ -53,8 +53,13 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         "set-offline",
         is_off,
         &t("settings:privacy.offlineLabel"),
-        known && !pending,
+        // Not while the daemon switches books (the demo opening or closing): the write would
+        // land in whichever book's preference files come next.
+        known && !pending && !app.switching(),
         |a, on| {
+            if a.switching() {
+                return;
+            }
             a.settings.offline_failed = false;
             send(
                 a,
