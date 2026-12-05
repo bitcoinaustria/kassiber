@@ -13,7 +13,7 @@ use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::{MASK, Tk};
 use crate::txdetail::widgets::{self as w, Variant};
-use crate::ui::oneline::{Cut, revealed};
+use crate::ui::oneline::{Cut, revealed_sensitive};
 use crate::ui::{ic, surface};
 
 pub const LIMIT: usize = 500;
@@ -91,6 +91,15 @@ pub fn msat_amount(msat: f64, asset: &str) -> String {
 
 /// The widest an entry's id is drawn, in the id's font: longer ids are cut in the middle.
 const ID_CAP: &str = "0000000000000000";
+
+/// An entry's whole id, cut in the middle: about as wide as the old ten-character prefix, but
+/// both ends stay, so ids sharing a prefix still differ. While cut it shows in full on hover;
+/// while sensitive details are hidden it is blurred and has no hover.
+fn id_el(tk: &Tk, id: &str, mono: rune::TextStyle, hidden: bool) -> El {
+    revealed_sensitive(id, Cut::Middle, mono, tk.muted_fg, hidden)
+        .shrink()
+        .max_w(rune::text::measure(ID_CAP, &[], mono, None).0.ceil())
+}
 
 fn pricing_label(e: &Value) -> String {
     let (source, quality) = (s(&e["pricingSourceKind"]), s(&e["pricingQuality"]));
@@ -701,15 +710,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                             .min_w(0.0)
                             .gap(tk.r(0.375))
                             .center_y()
-                            .child(
-                                // About as wide as the old ten-character prefix, but both ends
-                                // of the id stay, so ids sharing a prefix still differ.
-                                revealed(r.id.clone(), Cut::Middle)
-                                    .font(mono)
-                                    .color(tk.muted_fg)
-                                    .shrink()
-                                    .max_w(rune::text::measure(ID_CAP, &[], mono, None).0.ceil()),
-                            )
+                            .child(id_el(tk, &r.id, mono, hidden))
                             .child(text("·").font(xs).color(tk.muted_fg))
                             .child(if hidden {
                                 sens(r.account.clone(), xs, tk.muted_fg, true)
@@ -904,6 +905,21 @@ mod tests {
 
     /// Two ids that share their first characters stay apart: the row keeps the whole id, and
     /// searching for its end finds it.
+    /// A cut id shows in full on hover, but not while sensitive details are hidden.
+    #[test]
+    fn a_hidden_id_has_no_hover() {
+        use crate::ui::oneline::probe::{elements, hovers};
+        let id = "3f9a1c0b7e2d4a6f8b1c3e5d7f9a0b2c4d6e8f0a1b3c5d7e9f1a2b4c6d8e0f1a";
+        let el = |hidden: bool| {
+            move || {
+                let tk = Tk::new(true, 1.0);
+                super::id_el(&tk, id, tk.txs(400.0).mono(), hidden)
+            }
+        };
+        assert_eq!(hovers(&elements(400.0, el(false))), [id.to_owned()]);
+        assert!(hovers(&elements(400.0, el(true))).is_empty());
+    }
+
     #[test]
     fn rows_keep_the_whole_id_and_search_finds_its_end() {
         let summary = serde_json::json!({"needsJournals": false});
