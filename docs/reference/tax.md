@@ -539,7 +539,13 @@ Inspect quarantined transactions:
 ```bash
 kassiber journals quarantined
 kassiber journals quarantine show --transaction <TRANSACTION_ID>
+kassiber journals quarantine explain --transaction <TRANSACTION_ID>
 ```
+
+`explain` adds the causal chain: the row's msat effect left out of its wallet's
+book balance, its pair and components, unresolved msat and any component
+compile failure, the rows waiting on it, and the review steps that would
+resolve it ([explaining one quarantined row](custody-resolution.md#explaining-one-quarantined-row)).
 
 Typed resolution paths:
 

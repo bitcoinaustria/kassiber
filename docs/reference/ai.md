@@ -2305,10 +2305,42 @@ model to read it before retrying a failed call or plan. MCP lists it at
 every grant, classified like `ui.logs.snapshot`. It has no CLI leaf because a
 CLI process holds no earlier failures.
 
-The bundled skill references do not mention the tool yet. Recorded sessions
-read those references verbatim, so new text there waits for a reviewed
-re-record. Until then the tool's description and the plan-failure hint
-carry the guidance.
+### Explaining a quarantined row
+
+`ui_journals_quarantine_explain` (read, local, Rust only) answers for one
+quarantined transaction what `journals quarantine explain` answers (see
+[explaining one quarantined row](custody-resolution.md#explaining-one-quarantined-row)):
+
+- the reason and its evidence;
+- the row's msat effect, which its wallet's book balance leaves out while
+  the row is quarantined;
+- the pair and components with their claims (legs and allocations);
+- the unresolved msat and any component compile failure with its compiler
+  rule;
+- the root the row waits on and the rows waiting on it;
+- `next_steps`, each naming an existing tool, the known arguments and the
+  required fields;
+- `journals.input_version`, to use as `expected_input_version` in a later
+  plan.
+
+The tool is in the review pack, so a quarantine question offers it next to
+`ui_review_cases` and `ui_review_plan`. It is also in the transactions,
+reports and transfers packs.
+
+A `ui_review_plan` preview that leaves a target quarantined is recorded as a
+failure, and its hint points here. Before retrying such a plan, read
+`ui_diagnostics_recent_failures` and this tool for the target. Then change
+what still blocks it.
+
+MCP lists the tool at every grant, classified like `ui.journals.quarantine`.
+Its results pass the usual result redaction. It reads the stored journals
+without refreshing them; stale journals are reported in
+`journals.freshness` and as a first `ui_journals_process` step.
+
+The bundled skill references do not mention `ui_diagnostics_recent_failures`
+or `ui_journals_quarantine_explain` yet. Recorded sessions read those
+references verbatim, so new text there waits for a reviewed re-record. Until
+then the tools' descriptions and the plan-failure hint carry the guidance.
 
 ### Backend certificate errors
 

@@ -357,7 +357,7 @@ pub fn plan_failure(entry: &ToolEntry, result: &Value) -> Option<Value> {
         ),
         (
             "hint",
-            s("The reason after the plan is what still blocks the row; read it before planning again."),
+            s("The reason after the plan is what still blocks the row. Read ui_journals_quarantine_explain for a target before planning again."),
         ),
         (
             "details",

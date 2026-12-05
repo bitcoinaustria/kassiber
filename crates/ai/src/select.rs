@@ -150,6 +150,10 @@ pub const REVIEW_TOOL_NAMES: [&str; 37] = [
     "ui.wallets.list",
 ];
 
+/// Rust-only tools in the review pack. Python's frozen `REVIEW_TOOL_NAMES`
+/// lacks them, so they are listed here instead of growing that list.
+pub const RUST_REVIEW_TOOL_NAMES: [&str; 1] = ["ui.journals.quarantine_explain"];
+
 /// `_CORE_TOOL_NAMES`: the tools of the `core` capability pack.
 pub const CORE_CAPABILITY_TOOL_NAMES: [&str; 6] = [
     "read_skill_reference",
@@ -428,7 +432,7 @@ pub fn tool_capabilities(tool: &ToolEntry) -> BTreeSet<&'static str> {
         return BTreeSet::from([CHAT_DOCUMENT_CAPABILITY]);
     }
     let mut capabilities = BTreeSet::new();
-    if REVIEW_TOOL_NAMES.contains(&name) {
+    if REVIEW_TOOL_NAMES.contains(&name) || RUST_REVIEW_TOOL_NAMES.contains(&name) {
         capabilities.insert("review");
     }
     if CORE_CAPABILITY_TOOL_NAMES.contains(&name) {
@@ -499,7 +503,12 @@ pub fn tool_capabilities(tool: &ToolEntry) -> BTreeSet<&'static str> {
     if ["ui.transfers.", "ui.saved_views.", "ui.custody."]
         .iter()
         .any(|prefix| name.starts_with(prefix))
-        || ["ui.journals.transfers.list", "ui.wallets.identify"].contains(&name)
+        || [
+            "ui.journals.transfers.list",
+            "ui.wallets.identify",
+            "ui.journals.quarantine_explain",
+        ]
+        .contains(&name)
     {
         capabilities.insert("transfers");
     }

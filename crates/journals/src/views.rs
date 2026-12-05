@@ -1186,6 +1186,8 @@ pub fn execute(conn: &Connection, kind: &str, args: Option<&Py>) -> Result<Py, A
         "ui.journals.quarantine" => crate::quarantine::snapshot(conn, args),
         // The assistant's read only; no desktop kind serves it.
         "ui.journals.quarantine.groups" => crate::quarantine::groups::snapshot(conn, args),
+        // The assistant's read, and `journals quarantine explain`.
+        "ui.journals.quarantine_explain" => crate::quarantine::explain::snapshot(conn, args),
         _ => Err(AppError::new(
             "validation",
             format!("unknown journal view {kind}"),

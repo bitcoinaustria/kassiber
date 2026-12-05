@@ -806,6 +806,38 @@ causes; a cause beyond those gets its card from its loaded rows. "Save & next" w
 cause it was opened from. The sidebar's Review badge counts the rows that need the user (`quarantine_attention`) plus the open transfer candidates. The gap editor stays behind developer tools, and the section
 offers exclusion only for price and decision questions.
 
+### Explaining one quarantined row
+
+`kassiber journals quarantine explain --transaction <id>` and the assistant's
+`ui_journals_quarantine_explain` read the stored journals and return, for one
+quarantined row, its causal chain:
+
+- the quarantine reason, evidence and category;
+- the row's signed msat effect (outbound `amount + fee`, or `amount` when the
+  amount includes the fee). A quarantined row gets no quantity posting, so
+  its wallet's book balance leaves this effect out until the row is resolved;
+- the transfer pair the row is a leg of, and the authored components with a
+  leg on it (drafts and the effective revision), with their legs and
+  allocations and the msat allocated on this row. `unallocated_msat` is the
+  principal no active component allocates;
+- the custody issues that name the row. `unresolved.total_msat` sums the
+  issues in `custody_suspense` or `conflicting`. `compile_failure` names the
+  component, the compiler rule (the issue reason), the message and the
+  compiler's details when the component did not compile into claims;
+- the root the row waits on, and the rows waiting on it;
+- `next_steps`: existing workflows, each with its tool, the arguments already
+  known (transaction, gap, component, case id, `expected_input_version`) and
+  the fields still required. Stale journals put `ui_journals_process` first.
+  A waiting row points at its root only. A compile failure leads with
+  revising the component. The list always ends with `ui_review_cases` to
+  confirm the case's supported operations;
+- `journals.input_version` and `journals.freshness`.
+
+It writes nothing and contacts nothing. Another book's rows and issues are
+never read. Slice bounds for booked rows live in
+`journal_quantity_postings`; a quarantined row has no postings, so its
+unresolved quantity comes from its issues.
+
 ## Desktop review
 
 The **Review** screen holds the everyday decisions: the quarantine causes

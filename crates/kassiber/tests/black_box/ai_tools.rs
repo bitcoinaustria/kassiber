@@ -765,3 +765,68 @@ fn test_balance_checkpoint_tools_bind_the_book_and_project_the_read() {
         ["cp-csv"]
     );
 }
+
+/// `ui_journals_quarantine_explain` (docs/reference/ai.md#explaining-a-quarantined-row):
+/// one held row's reason, its signed msat effect left out of the wallet's
+/// book balance, and next steps naming existing tools; the read is bound to
+/// the turn's book, and another book's scope refuses.
+#[test]
+fn test_quarantine_explain_reads_one_row_of_the_turns_book() {
+    let sandbox = sandbox("desktop");
+    let remote = state(REMOTE, "desktop", json!({}));
+    let send = |name: &str, arguments: Value, id: &str, state: Value| -> Value {
+        let mut request = tool(name, arguments, id, state);
+        request["request_id"] = json!(id);
+        let records: Vec<Value> = sandbox
+            .daemon(&[request])
+            .iter()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|record| record["request_id"] != "stop")
+            .collect();
+        output(records.last().unwrap())
+    };
+    let explained = send(
+        "ui_journals_quarantine_explain",
+        json!({"transaction": "c"}),
+        "explain",
+        remote.clone(),
+    );
+    assert_eq!(explained["ok"], true, "{explained}");
+    let data = &explained["envelope"]["data"];
+    assert_eq!(data["transaction"]["transaction_id"], "c", "{data}");
+    assert_eq!(data["quarantine"]["reason"], "missing_fee_price", "{data}");
+    // Outbound 100001 msat plus a 1 msat fee, not in the book balance.
+    assert_eq!(data["balance_effect"]["wallet_msat"], -100_002, "{data}");
+    assert_eq!(data["balance_effect"]["counted_in_book_balance"], false);
+    assert!(data["journals"]["input_version"].is_i64(), "{data}");
+    let steps = data["next_steps"].as_array().unwrap();
+    assert!(!steps.is_empty(), "{data}");
+    assert!(
+        steps.iter().all(|step| step["tool"]
+            .as_str()
+            .is_some_and(|tool| { kassiber_ai::get_tool(tool).is_some() })),
+        "every next step names a catalog tool: {data}"
+    );
+    // The CLI leaf reads the same explanation for its scope.
+    let out = sandbox.machine(&["journals", "quarantine", "explain", "--transaction", "c"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let cli: Value = serde_json::from_str(&out.text()).unwrap();
+    assert_eq!(cli["kind"], "journals.quarantine.explain", "{cli}");
+    assert_eq!(cli["data"]["quarantine"], data["quarantine"]);
+    assert_eq!(cli["data"]["next_steps"], data["next_steps"]);
+    let unknown = send(
+        "ui_journals_quarantine_explain",
+        json!({"transaction": "no-such-row"}),
+        "unknown",
+        remote,
+    );
+    assert_eq!(unknown["ok"], false, "{unknown}");
+    let elsewhere = send(
+        "ui_journals_quarantine_explain",
+        json!({"transaction": "c"}),
+        "elsewhere",
+        json!({"provider_kind": "remote", "provider_on_device": false,
+               "scope_workspace_id": "w", "scope_profile_id": "other"}),
+    );
+    assert_eq!(elsewhere["reason"], "stale_context", "{elsewhere}");
+}

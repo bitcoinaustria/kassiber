@@ -59,6 +59,8 @@ fn tables_match_python() {
         ("wallets.coverage", "wallets.list"),
         ("wallets.attest-coverage", "loans.mark"),
         ("journals.verify", "journals.list"),
+        // One quarantined row's explanation, a read like `quarantine show`.
+        ("journals.quarantine.explain", "journals.quarantine.show"),
         // Pinning a certificate is a trust decision, admin like revealing a token.
         ("backends.trust-certificate", "backends.reveal-token"),
         // A disposable demo book outside the catalog: admin like creating a project.

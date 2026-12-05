@@ -6193,5 +6193,25 @@
       "a_bound_wallet_s_rows_keep_the_platform_s_safeguards"
     ],
     "rule": "A bound row's address columns are read as the bound platform's."
+  },
+  {
+    "id": "JR-explain-issue-scope",
+    "file": "crates/journals/src/quarantine/explain.rs",
+    "find": "         FROM journal_quantity_issues WHERE profile_id = ?\n",
+    "replace": "         FROM journal_quantity_issues WHERE profile_id = ? OR 1\n",
+    "expect_failing": [
+      "a_compile_failure_names_its_rule_slices_dependents_and_next_steps"
+    ],
+    "rule": "A quarantine explanation reads only its own book's custody issues."
+  },
+  {
+    "id": "JR-explain-root-first",
+    "file": "crates/journals/src/quarantine/explain.rs",
+    "find": "        return steps;\n",
+    "replace": "\n",
+    "expect_failing": [
+      "a_waiting_row_points_at_its_root_and_unknown_rows_refuse"
+    ],
+    "rule": "A row waiting on a root is resolved through its root, not its own operations."
   }
 ]

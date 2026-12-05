@@ -16,6 +16,7 @@ use crate::views::{
     unknown, Row,
 };
 
+pub mod explain;
 pub mod groups;
 
 const KIND: &str = "ui.journals.quarantine";
