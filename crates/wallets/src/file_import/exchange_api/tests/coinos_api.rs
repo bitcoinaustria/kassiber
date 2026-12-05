@@ -414,8 +414,6 @@ fn a_second_sync_stores_nothing_twice_and_takes_newly_confirmed_payments() {
     assert_eq!(count(&first.conn, "SELECT count(*) FROM transactions"), 13);
 }
 
-/// Anything but a current read-only token is refused before any request,
-/// and the error quotes no part of it.
 /// The three parts of a current read-only token.
 fn ro_parts() -> Vec<String> {
     loopback::jwt(r#"{"id":"u-ro"}"#)
@@ -423,6 +421,9 @@ fn ro_parts() -> Vec<String> {
         .map(str::to_owned)
         .collect()
 }
+
+/// Anything but a current read-only token is refused before any request,
+/// and the error quotes no part of it.
 
 #[test]
 fn spending_expired_and_malformed_tokens_make_no_request() {
@@ -553,8 +554,8 @@ fn unknown_types_and_inexact_amounts_refuse_the_sync() {
         (with(2, "ourfee", json!(-1)), "a negative fee or tip"),
         (with(1, "fee", json!(1)), "a fee on a receipt"),
         (with(2, "amount", json!(0)), "an amount of zero"),
-        // A tip on a negative non-internal row: an old, unclamped receipt.
-        (with(2, "tip", json!(10)), "only an old receipt can have"),
+        // A tip on a negative non-internal row: an old send or unclamped receipt.
+        (with(2, "tip", json!(10)), "whose direction is unknown"),
         (with(2, "confirmed", J::Null), "no confirmed flag"),
         (with(2, "created", J::Null), "no creation time"),
         (with(4, "hash", json!("not-a-txid")), "no transaction id"),

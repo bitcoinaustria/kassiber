@@ -109,9 +109,10 @@ The whole sync stops, naming the payment, and nothing is stored:
 - a `type` outside the table (quoted only when it is a short lowercase word);
 - an `amount`, `fee`, `ourfee` or `tip` that is not a JSON integer, a
   negative fee or tip, a fee on a receipt, or an amount of zero without a tip;
-- a negative amount with a tip on any but an internal payment: only a
-  receipt stored before Coinos clamped a receipt's tip to the amount received
-  (upstream `a9268a81`, 2026-08) can look like that, and its direction is
+- a negative amount with a tip on any but an internal payment: a send from
+  before Coinos limited tips to internal sends (upstream `fd1617ea`,
+  2026-07) and a receipt from before it clamped a receipt's tip to the amount
+  received (`a9268a81`, 2026-08) both look like that, so its direction is
   unknown;
 - a missing `confirmed` flag or `created` time;
 - an on-chain or Liquid payment whose txid (a send's `hash`, a receipt's

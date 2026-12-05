@@ -3632,6 +3632,6 @@
     "expect_failing": [
       "unknown_types_and_inexact_amounts_refuse_the_sync"
     ],
-    "rule": "A negative non-internal Coinos row with a tip (an unclamped old receipt) is refused, never booked as a withdrawal."
+    "rule": "A negative non-internal Coinos row with a tip (an old send or unclamped receipt, direction unknown) is refused."
   }
 ]
