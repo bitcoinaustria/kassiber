@@ -64,6 +64,17 @@ const INCOMPLETE_HINT: &str = "Kassiber could not check whether the planned comp
 compile. Apply them only after reviewing the plan; after applying, process journals and \
 read the quarantine for any component that does not resolve.";
 
+/// A refusal of the copy or of its journal build with its own code: a busy
+/// book stays `review_transaction_active`, a typed build failure keeps its
+/// code, and an untyped one reads as `journal_build_failed`.
+fn typed(refusal: Refusal) -> AppError {
+    match refusal.code.clone() {
+        Some(code) if !code.is_empty() => AppError::new(code, refusal.message.clone()),
+        _ if refusal.family == "AppError" => crate::service::application_error(refusal),
+        _ => AppError::new("journal_build_failed", refusal.message.clone()),
+    }
+}
+
 /// Whether applying the plan leaves an authored-active component to compile.
 /// `undo` restores a draft and cannot activate in the same step.
 fn activates(args: &Value, plan: &Value) -> bool {
@@ -82,12 +93,11 @@ fn failures(
     plan: &Value,
     sources: &dyn Sources,
 ) -> Result<Vec<Value>, AppError> {
-    let refusal = |error: Refusal| AppError::new("internal_error", error.to_string());
     let key = |conn: &Connection| -> Result<String, Refusal> {
         conn.query_row("SELECT lower(hex(randomblob(32)))", [], |row| row.get(0))
             .map_err(Refusal::from)
     };
-    let copy = pipeline::memory_snapshot(conn, || key(conn)).map_err(refusal)?;
+    let copy = pipeline::memory_snapshot(conn, || key(conn)).map_err(typed)?;
     // The build reads inside the write transaction the apply opens; the
     // copy is dropped with it, unsaved.
     let _simulation = kassiber_store::write_transaction(&copy)
@@ -125,12 +135,20 @@ fn failures(
     let issues = review_workflow::with_state(&copy, scope, &as_of, |state| {
         Ok(state.custody_quantity["issues"].clone())
     })
-    .map_err(|error| AppError::new("internal_error", format!("{error:?}")))?;
+    .map_err(|error| match error {
+        review_workflow::Error::Service(error) => error,
+        review_workflow::Error::Build(refusal) => typed(refusal),
+    })?;
+    let issues = issues.as_array().cloned().unwrap_or_default();
+    let assets = crate::quarantine::transaction_assets(
+        &copy,
+        scope.profile_id,
+        &compile_failure::transaction_ids(&issues),
+    )?;
+    let asset_of = |id: &str| assets.get(id).cloned();
     issues
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(compile_failure::summary)
+        .iter()
+        .filter_map(|issue| compile_failure::summary(issue, &asset_of))
         .filter(|failure| {
             failure["component_id"]
                 .as_str()
@@ -166,6 +184,21 @@ mod tests {
         let many: Vec<Value> = (0..50).map(|i| s(i.to_string())).collect();
         let out = report(plan(), Ok(many.clone()));
         assert_eq!(get(&out, "compile_failures"), Some(&Value::List(many)));
+    }
+
+    #[test]
+    fn an_incomplete_check_keeps_the_refusal_s_code() {
+        let mut busy = Refusal::new(
+            "AppError",
+            "Finish the current write transaction before planning a review",
+        );
+        busy.code = Some("review_transaction_active".into());
+        assert_eq!(typed(busy).code, "review_transaction_active");
+        let mut build = Refusal::new("RuntimeError", "typed build failure");
+        build.code = Some("custody_projection_invariant".into());
+        assert_eq!(typed(build).code, "custody_projection_invariant");
+        let untyped = Refusal::new("ValueError", "bad build");
+        assert_eq!(typed(untyped).code, "journal_build_failed");
     }
 
     #[test]

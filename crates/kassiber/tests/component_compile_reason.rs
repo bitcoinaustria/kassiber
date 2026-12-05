@@ -448,3 +448,75 @@ fn daemon(root: &Path, request: Value) -> Value {
     child.wait().unwrap();
     response
 }
+
+/// A component id of any length the store accepts stays matchable: its plan
+/// names the failure, and its held rows read as that component's.
+#[test]
+fn a_long_authored_component_id_is_still_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    book(&root);
+    let id = format!("breez-close-{}", "x".repeat(300));
+    let spec = root.join("long.json");
+    std::fs::write(
+        &spec,
+        json!([{"component_id": id, "component_type": "manual_bridge",
+        "evidence_kind": "manual_claim", "evidence_grade": "reviewed",
+        "legs": [
+            {"role": "source", "transaction": "close", "amount_msat": 63_967_000},
+            {"role": "destination", "transaction": format!("{SPARROW_TXID}:Sparrow"),
+                "amount_msat": 63_608_000},
+            {"role": "fee", "transaction": "close", "amount_msat": 359_000}
+        ]}])
+        .to_string(),
+    )
+    .unwrap();
+    let spec = spec.to_str().unwrap();
+    let plan = cli(
+        &root,
+        &[
+            "transfers",
+            "components",
+            "plan",
+            "--action",
+            "create",
+            "--file",
+            spec,
+        ],
+    );
+    let failures = plan["data"]["compile_failures"]
+        .as_array()
+        .unwrap_or_else(|| panic!("the plan names the failure: {plan}"));
+    assert_eq!(failures[0]["component_id"], json!(id), "{plan}");
+    assert_fee_failure(&failures[0], &plan);
+    cli(
+        &root,
+        &[
+            "transfers",
+            "components",
+            "apply",
+            "--action",
+            "create",
+            "--file",
+            spec,
+            "--expected-input-version",
+            &version(&plan),
+        ],
+    );
+    cli(&root, &["journals", "process"]);
+    let snapshot = daemon(
+        &root,
+        json!({"request_id": "q", "kind": "ui.journals.quarantine", "args": {"limit": 100}}),
+    );
+    let held = snapshot["data"]["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["transaction_id"] == "close")
+        .unwrap_or_else(|| panic!("the close is held: {snapshot}"));
+    assert_eq!(
+        held["evidence"]["compile_failure"]["component_id"],
+        json!(id)
+    );
+    assert!(held["group_key"].as_str().unwrap().ends_with(&id), "{held}");
+}

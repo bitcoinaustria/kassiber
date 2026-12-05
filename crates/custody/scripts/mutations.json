@@ -26241,11 +26241,31 @@
   {
     "id": "compile-failure-stranded-locations",
     "file": "crates/custody/src/quantity/compile_failure.rs",
-    "find": "            out.insert(\"stranded_msat\".into(), Value::from(total));",
-    "replace": "            out.insert(\"stranded_msat\".into(), stranded.clone());",
+    "find": "                    entry.insert(\"unit\".into(), Value::String(unit));\n",
+    "replace": "                    entry.insert(\"unit\".into(), Value::String(unit));\n                    entry.insert(\"pools\".into(), compiler[\"stranded_msat\"].clone());\n",
     "expect_failing": [
       "a_stranded_route_reports_its_total_without_locations"
     ],
     "rule": "A stranded route reports its total without the custody locations it is keyed by."
+  },
+  {
+    "id": "compile-failure-asset-per-comparison",
+    "file": "crates/custody/src/quantity/compile_failure.rs",
+    "find": "        if let Some(asset) = compiler[\"transaction_id\"]\n            .as_str()\n            .and_then(asset_of)",
+    "replace": "        if let Some(asset) = issue[\"asset\"]\n            .as_str()\n            .map(str::to_owned)",
+    "expect_failing": [
+      "ids_of_any_length_and_large_amounts_survive_in_their_own_asset"
+    ],
+    "rule": "A compared amount reads in the compared transaction's own asset."
+  },
+  {
+    "id": "compile-failure-stranded-per-asset",
+    "file": "crates/custody/src/quantity/compile_failure.rs",
+    "find": "            *totals.entry((asset.into(), unit.into())).or_default() += amount;",
+    "replace": "            *totals.entry((String::new(), unit.into())).or_default() += amount;",
+    "expect_failing": [
+      "a_stranded_route_reports_its_total_without_locations"
+    ],
+    "rule": "Stranded amounts are never summed across assets."
   }
 ]

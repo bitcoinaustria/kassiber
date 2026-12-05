@@ -17,9 +17,10 @@
 //!   fixed rule texts ([`RULES`]) and reported as a stable `rule` code with
 //!   that fixed text. A message the table does not know (for example one that
 //!   interpolates an operand) reads as `rule: "unlisted"` without text;
-//! - ids are bounded, enumerations are checked, amounts are exact integers,
-//!   and a stranded route reports its total without the custody locations it
-//!   is keyed by.
+//! - ids are carried as stored, enumerations are checked,
+//!   amounts are exact integers of any size in the compared transaction's own
+//!   asset, and a stranded route reports one total per asset and unit
+//!   without the custody locations it is keyed by.
 //!
 //! A detail a later compiler rule adds reaches no reader until it is reviewed
 //! here. Nothing here grants authority; the stored projection does not change.
@@ -214,9 +215,6 @@ pub const RULES: &[(&str, &str)] = &[
 /// The code a message the table does not know reads as.
 pub const UNLISTED_RULE: &str = "unlisted";
 
-/// The longest id a reader receives.
-const MAX_ID_CHARS: usize = 128;
-
 /// Identifiers the compiler names in its details.
 const ID_KEYS: [&str; 6] = [
     "transaction_id",
@@ -284,13 +282,38 @@ pub fn rule(message: &str) -> &'static str {
         .map_or(UNLISTED_RULE, |(code, _)| code)
 }
 
+/// An exact integer, however large (`serde_json`'s arbitrary precision keeps
+/// the compiler's `BigInt`s as written).
 fn exact(value: &Value) -> Option<&Value> {
-    (value.is_i64() || value.is_u64()).then_some(value)
+    let text = value.as_number()?.to_string();
+    let digits = text.strip_prefix('-').unwrap_or(&text);
+    (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())).then_some(value)
+}
+
+/// An asset code a reader may receive: a ticker, or a Liquid asset id.
+fn asset_code(asset: &str) -> Option<&str> {
+    let ticker =
+        (1..=16).contains(&asset.len()) && asset.bytes().all(|b| b.is_ascii_alphanumeric());
+    let liquid = asset.len() == 64 && asset.bytes().all(|b| b.is_ascii_hexdigit());
+    (ticker || liquid).then_some(asset)
+}
+
+/// The transaction ids a refused compilation names, for its caller to look up
+/// their assets (each comparison is in its own transaction's asset).
+pub fn transaction_ids<'a>(issues: impl IntoIterator<Item = &'a Value>) -> Vec<String> {
+    issues
+        .into_iter()
+        .filter_map(|issue| issue["details"]["compiler_details"]["transaction_id"].as_str())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// The reader projection of one quantity issue, or `None` when the issue is
-/// not a refused compilation.
-pub fn summary(issue: &Value) -> Option<Value> {
+/// not a refused compilation. `asset_of` names a transaction's asset: an
+/// amount compared on a transaction reads in that transaction's asset (the
+/// receiving leg's own, in a conversion), and without one the projection
+/// names no asset rather than guess.
+pub fn summary(issue: &Value, asset_of: &dyn Fn(&str) -> Option<String>) -> Option<Value> {
     if !ISSUE_TYPES.contains(&issue["issue_type"].as_str()?) {
         return None;
     }
@@ -310,16 +333,12 @@ pub fn summary(issue: &Value) -> Option<Value> {
     {
         out.insert("code".into(), Value::String(reason.into()));
     }
-    if let Some(asset) = issue["asset"]
-        .as_str()
-        .filter(|a| !a.is_empty() && a.len() <= 16 && a.chars().all(|c| c.is_ascii_alphanumeric()))
-    {
-        out.insert("asset".into(), Value::String(asset.into()));
-    }
+    // Ids are the owner's or Kassiber's own identifiers, any length the store
+    // accepts: a refused component must stay matchable to its plan and group.
     let id = |value: &Value| {
         value
             .as_str()
-            .filter(|id| !id.is_empty() && id.chars().count() <= MAX_ID_CHARS)
+            .filter(|id| !id.is_empty())
             .map(|id| Value::String(id.into()))
     };
     for key in ["component_id", "gap_id"] {
@@ -338,22 +357,63 @@ pub fn summary(issue: &Value) -> Option<Value> {
             out.insert(key.into(), Value::String(value.into()));
         }
     }
+    let mut compared = false;
     for key in MSAT_KEYS {
         if let Some(amount) = exact(&compiler[key]) {
             out.insert(key.into(), amount.clone());
+            compared = true;
         }
     }
-    // A stranded route is keyed by custody location; readers get the total.
-    let stranded = &compiler["stranded_msat"];
-    if let Some(amount) = exact(stranded) {
-        out.insert("stranded_msat".into(), amount.clone());
-    } else if let Some(pools) = stranded.as_object() {
-        let total = pools
-            .values()
-            .map(|v| v.as_u64())
-            .try_fold(0u64, |sum, v| sum.checked_add(v?));
-        if let Some(total) = total {
-            out.insert("stranded_msat".into(), Value::from(total));
+    if compared {
+        if let Some(asset) = compiler["transaction_id"]
+            .as_str()
+            .and_then(asset_of)
+            .filter(|a| asset_code(a).is_some())
+        {
+            out.insert("asset".into(), Value::String(asset));
+        }
+    }
+    // A stranded route is keyed by custody location, asset, exposure, unit and
+    // rail: readers get one total per asset and unit, never the locations.
+    if let Some(pools) = compiler["stranded_msat"].as_object() {
+        let mut totals: std::collections::BTreeMap<(String, String), kassiber_pyjson::BigInt> =
+            Default::default();
+        for (key, amount) in pools {
+            let mut parts = key.rsplitn(5, '|');
+            let (_rail, unit, _exposure, asset) =
+                (parts.next(), parts.next(), parts.next(), parts.next());
+            let (Some(unit), Some(asset), Some(amount)) = (unit, asset, exact(amount)) else {
+                continue;
+            };
+            let unit = if (1..=32).contains(&unit.len())
+                && unit
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            {
+                unit
+            } else {
+                continue;
+            };
+            let asset = asset_code(asset).unwrap_or("");
+            let Ok(amount) = amount.to_string().parse::<kassiber_pyjson::BigInt>() else {
+                continue;
+            };
+            *totals.entry((asset.into(), unit.into())).or_default() += amount;
+        }
+        if !totals.is_empty() {
+            let stranded = totals
+                .into_iter()
+                .map(|((asset, unit), amount)| {
+                    let mut entry = Map::new();
+                    if !asset.is_empty() {
+                        entry.insert("asset".into(), Value::String(asset));
+                    }
+                    entry.insert("unit".into(), Value::String(unit));
+                    entry.insert("amount".into(), super::number(&amount));
+                    Value::Object(entry)
+                })
+                .collect();
+            out.insert("stranded".into(), Value::Array(stranded));
         }
     }
     Some(Value::Object(out))
@@ -367,10 +427,18 @@ pub struct Index {
 }
 
 impl Index {
-    pub fn new<'a>(issues: impl IntoIterator<Item = &'a Value>) -> Self {
+    pub fn new<'a>(
+        issues: impl IntoIterator<Item = &'a Value>,
+        asset_of: &dyn Fn(&str) -> Option<String>,
+    ) -> Self {
         let by_id = issues
             .into_iter()
-            .filter_map(|issue| Some((issue["issue_id"].as_str()?.to_owned(), summary(issue)?)))
+            .filter_map(|issue| {
+                Some((
+                    issue["issue_id"].as_str()?.to_owned(),
+                    summary(issue, asset_of)?,
+                ))
+            })
             .collect();
         Index { by_id }
     }
@@ -397,6 +465,15 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// The test book's transaction assets.
+    fn assets(id: &str) -> Option<String> {
+        match id {
+            "out" => Some("BTC".into()),
+            "token-in" => Some("a".repeat(64)),
+            _ => None,
+        }
+    }
+
     fn fee_issue() -> Value {
         json!({
             "issue_id": "i-fee",
@@ -421,7 +498,7 @@ mod tests {
     #[test]
     fn names_the_rule_ids_and_amounts_and_nothing_unlisted() {
         assert_eq!(
-            summary(&fee_issue()).unwrap(),
+            summary(&fee_issue(), &assets).unwrap(),
             json!({
                 "rule": "fee_mismatch",
                 "message": "component fee allocation does not match the observed fee",
@@ -440,10 +517,13 @@ mod tests {
         // Not a compile failure, though it carries a message.
         let mut event = fee_issue();
         event["issue_type"] = json!("custody_interpreter_blocked");
-        assert_eq!(summary(&event), None);
+        assert_eq!(summary(&event, &assets), None);
         assert_eq!(
-            summary(&json!({"issue_type": "component_claim_compile_failed",
-                "reason": "custody_gap_review_required", "details": {"gap_id": "g"}})),
+            summary(
+                &json!({"issue_type": "component_claim_compile_failed",
+                "reason": "custody_gap_review_required", "details": {"gap_id": "g"}}),
+                &assets
+            ),
             None
         );
         // A message that interpolates an operand is never copied.
@@ -452,31 +532,71 @@ mod tests {
             json!("invalid literal for int() with base 10: 'MARKER-not-a-number'");
         issue["details"]["compiler_details"]["claimed_fee_msat"] = json!("359000");
         issue["details"]["compiler_details"]["role"] = json!("MARKER role");
-        issue["details"]["compiler_details"]["transaction_id"] = json!("x".repeat(500));
-        let out = summary(&issue).unwrap();
+        let out = summary(&issue, &assets).unwrap();
         assert_eq!(out["rule"], UNLISTED_RULE);
         assert!(!out.to_string().contains("MARKER"), "{out}");
         assert!(out.get("message").is_none());
         assert!(out.get("claimed_fee_msat").is_none());
         assert!(out.get("role").is_none());
-        assert!(out.get("transaction_id").is_none());
+    }
+
+    #[test]
+    fn ids_of_any_length_and_large_amounts_survive_in_their_own_asset() {
+        // A long authored component id stays matchable to its plan and group.
+        let long = "c".repeat(300);
+        let mut issue = fee_issue();
+        issue["details"]["component_id"] = json!(long);
+        let big: Value = serde_json::from_str("123456789012345678901234567890").unwrap();
+        issue["details"]["compiler_details"]["claimed_fee_msat"] = big.clone();
+        let out = summary(&issue, &assets).unwrap();
+        assert_eq!(out["component_id"], json!(long));
+        assert_eq!(out["claimed_fee_msat"], big);
+        assert_eq!(out["asset"], "BTC");
+        // A target comparison reads in the receiving transaction's asset, a
+        // Liquid asset id included; an unknown transaction names no asset.
+        let mut target = fee_issue();
+        target["details"]["message"] = json!("component claims exceed observed target principal");
+        target["details"]["compiler_details"] = json!({"transaction_id": "token-in",
+            "claimed_msat": 5, "principal_msat": 4});
+        assert_eq!(
+            summary(&target, &assets).unwrap()["asset"],
+            json!("a".repeat(64))
+        );
+        target["details"]["compiler_details"]["transaction_id"] = json!("unknown");
+        assert!(summary(&target, &assets).unwrap().get("asset").is_none());
     }
 
     #[test]
     fn a_stranded_route_reports_its_total_without_locations() {
+        let pools: Value = serde_json::from_str(&format!(
+            r#"{{"untracked-cold|storage|BTC|bitcoin|msat|bitcoin": 9223372036854775807,
+                "other|BTC|bitcoin|msat|bitcoin": 9223372036854775807,
+                "third|BTC|bitcoin|msat|bitcoin": 9223372036854775807,
+                "token-vault|{}|token|msat|liquid": 5}}"#,
+            "B".repeat(64)
+        ))
+        .unwrap();
         let issue = json!({
             "issue_id": "i-route",
             "issue_type": "component_claim_compile_failed",
             "reason": "custody_component_claim_compile",
             "details": {"component_id": "c-2",
                 "message": "transaction-less component route ends without an observed or classified sink",
-                "compiler_details": {"component_id": "c-2",
-                    "stranded_msat": {"wallet|untracked-cold-storage": 1_000, "wallet|other": 234}}}
+                "compiler_details": {"component_id": "c-2", "stranded_msat": pools}}
         });
-        let out = summary(&issue).unwrap();
+        let out = summary(&issue, &assets).unwrap();
         assert_eq!(out["rule"], "route_unterminated");
-        assert_eq!(out["stranded_msat"], 1_234);
-        assert!(!out.to_string().contains("untracked-cold-storage"), "{out}");
+        // One total per asset, exact past u64, never summed across assets.
+        let big: Value = serde_json::from_str("27670116110564327421").unwrap();
+        assert_eq!(
+            out["stranded"],
+            json!([
+                {"asset": "B".repeat(64), "unit": "msat", "amount": 5},
+                {"asset": "BTC", "unit": "msat", "amount": big},
+            ])
+        );
+        assert!(!out.to_string().contains("cold"), "{out}");
+        assert!(!out.to_string().contains("vault"), "{out}");
         let missing = json!({
             "issue_id": "i-leg",
             "issue_type": "component_claim_compile_failed",
@@ -485,7 +605,7 @@ mod tests {
                 "message": "transaction-less route leg needs a custody location",
                 "compiler_details": {"leg_id": "leg-7"}}
         });
-        assert_eq!(summary(&missing).unwrap()["leg_id"], "leg-7");
+        assert_eq!(summary(&missing, &assets).unwrap()["leg_id"], "leg-7");
     }
 
     #[test]
@@ -519,17 +639,37 @@ mod tests {
         }
     }
 
+    /// The desktop reads each rule from its code; every code the table can
+    /// produce has English and Austrian German copy, or the owner would see
+    /// the generic fallback for a rule Kassiber knows.
+    #[test]
+    fn every_rule_code_has_desktop_copy() {
+        for locale in [
+            include_str!("../../../../assets/i18n/locales/en/journals.json"),
+            include_str!("../../../../assets/i18n/locales/de/journals.json"),
+        ] {
+            let copy: Value = serde_json::from_str(locale).unwrap();
+            let rules = &copy["quarantine"]["compileRule"];
+            for code in RULES.iter().map(|(code, _)| *code).chain([UNLISTED_RULE]) {
+                assert!(
+                    rules[code].as_str().is_some_and(|t| !t.is_empty()),
+                    "{code}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_quarantine_finds_its_failed_issue_by_id() {
         let other =
             json!({"issue_id": "i-gap", "reason": "custody_gap_review_required", "details": {}});
-        let index = Index::new([&other, &fee_issue()]);
+        let index = Index::new([&other, &fee_issue()], &assets);
         let detail = json!({"issue_id": "i-gap", "issue_ids": ["i-fee", "i-gap"]});
         assert_eq!(
             index.for_quarantine(&detail).unwrap()["claimed_fee_msat"],
             359_000
         );
-        assert_eq!(Index::new([&other]).for_quarantine(&detail), None);
+        assert_eq!(Index::new([&other], &assets).for_quarantine(&detail), None);
         assert_eq!(index.for_quarantine(&json!({})), None);
     }
 }

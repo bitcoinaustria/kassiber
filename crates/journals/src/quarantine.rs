@@ -853,7 +853,38 @@ fn compile_failures(
             }))
         })
         .collect();
-    Ok(Index::new(&issues))
+    let profile = py_str(&py(profile_id));
+    let ids = kassiber_custody::quantity::compile_failure::transaction_ids(&issues);
+    let assets = transaction_assets(conn, &profile, &ids)?;
+    Ok(Index::new(&issues, &|id| assets.get(id).cloned()))
+}
+
+/// The assets of the named transactions of a profile, for the comparisons a
+/// refused compilation names.
+pub(crate) fn transaction_assets(
+    conn: &Connection,
+    profile_id: &str,
+    ids: &[String],
+) -> Result<HashMap<String, String>, AppError> {
+    let mut assets = HashMap::new();
+    for chunk in ids.chunks(500) {
+        let mut params = vec![Sql::Text(profile_id.to_owned())];
+        params.extend(chunk.iter().map(|id| Sql::Text(id.clone())));
+        let rows = query(
+            conn,
+            &format!(
+                "SELECT id, asset FROM transactions WHERE profile_id = ? AND id IN ({})",
+                vec!["?"; chunk.len()].join(",")
+            ),
+            &params,
+        )?;
+        for row in rows {
+            if let (Sql::Text(id), Sql::Text(asset)) = (row.get("id"), row.get("asset")) {
+                assets.insert(id.clone(), asset.clone());
+            }
+        }
+    }
+    Ok(assets)
 }
 
 /// Why the compilation behind a held row failed, for its evidence.

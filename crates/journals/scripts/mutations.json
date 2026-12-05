@@ -6263,5 +6263,15 @@
       "a_check_that_could_not_run_is_reported_not_clean"
     ],
     "rule": "A compile check that could not run is reported, not shown as clean."
+  },
+  {
+    "id": "compile-failure-incomplete-keeps-code",
+    "file": "crates/journals/src/component_preview.rs",
+    "find": "        Some(code) if !code.is_empty() => AppError::new(code, refusal.message.clone()),\n",
+    "replace": "",
+    "expect_failing": [
+      "an_incomplete_check_keeps_the_refusal_s_code"
+    ],
+    "rule": "An incomplete compile check keeps the refusal's own code."
   }
 ]

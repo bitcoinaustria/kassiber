@@ -2381,8 +2381,11 @@ impl Book for RealBook {
             kassiber_envelope::get(args, "profile"),
         )?;
         let conn = self.conn()?;
-        // The clock is sampled once, here, as `review` samples it.
-        let as_of = REVIEW_SOURCES.now_precise(conn)?;
+        // The clock is sampled once, here, as `review` samples it; its failure
+        // is coded as every other preview failure is.
+        let as_of = REVIEW_SOURCES
+            .now_precise(conn)
+            .map_err(kassiber_journals::review_workflow::coded_failure)?;
         let field = |key| {
             kassiber_envelope::get(args, key)
                 .cloned()

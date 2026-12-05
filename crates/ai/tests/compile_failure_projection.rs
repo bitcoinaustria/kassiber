@@ -1,7 +1,9 @@
 //! The reason a reviewed component failed to compile reaches the assistant
-//! intact. Held rows (`ui.journals.quarantine` evidence), review cases and
-//! plan effects carry `compile_failure(s)` as the allowlist in
-//! `kassiber_custody::quantity::compile_failure` projects it; the tool-result
+//! intact. Held rows (`ui.journals.quarantine` evidence) and activating
+//! component plans (`ui.transfers.components.plan`) carry
+//! `compile_failure(s)` as the allowlist in
+//! `kassiber_custody::quantity::compile_failure` projects it (review cases and
+//! plan effects do not yet, see TODO.md); the tool-result
 //! secret floor must not blank its keys, or the assistant is back to guessing
 //! which rule failed. The allowlist itself carries no descriptor, xpub or
 //! wallet configuration (see its unit tests).
@@ -18,7 +20,8 @@ fn a_compile_failure_survives_the_tool_result_floor() {
         "drift_kind": "evidence_quantity_changed_or_missing",
         "effective_state": "active", "evidence_status": "matched", "payout_id": "p-1",
         "claimed_msat": 63967000, "principal_msat": 63967000, "claimed_fee_msat": 359000,
-        "observed_fee_msat": 0, "stranded_msat": 1}"#;
+        "observed_fee_msat": 0,
+        "stranded": [{"asset": "BTC", "unit": "msat", "amount": 1}]}"#;
     let result = kassiber_pytext::loads(&format!(
         r#"{{"evidence": {{"compile_failure": {failure}}}, "compile_failures": [{failure}],
         "compile_check_incomplete": {{"code": "review_transaction_active", "hint": "h"}}}}"#
