@@ -932,7 +932,8 @@ pub(crate) fn menu_label(tk: &Tk, label: &str) -> El {
             text(label.to_owned())
                 .font(tk.tsm(500.0))
                 .color(tk.fg)
-                .grow(1.0),
+                .wrap_anywhere()
+                .shrink(),
         )
 }
 

@@ -251,8 +251,6 @@ pub fn select_menu(
                 text(lbl.clone())
                     .font(tk.tsm(400.0))
                     .color(tk.fg)
-                    .grow(1.0)
-                    .min_w(0.0)
                     .truncate(),
             );
         if let Some(t) = title {

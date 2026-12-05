@@ -9,6 +9,7 @@ use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::{Tk, Tone};
 use crate::ui::ic;
+use crate::ui::oneline::{Cut, revealed};
 
 /// An Info icon whose tooltip explains `label` (`InfoHint`): a 1 rem button (not a tab stop),
 /// `Info` at 0.75 rem, 60 % opacity, named "What does "<label>" mean?".
@@ -331,10 +332,9 @@ pub fn select_menu(
                     el().size(1.0, 1.0)
                 }))
                 .child(
-                    text(label.clone())
+                    revealed(label.clone(), Cut::of(&label))
                         .font(tk.tsm(400.0))
-                        .color(tk.fg)
-                        .grow(1.0),
+                        .color(tk.fg),
                 ),
             format!("{anchor}-opt-{v}"),
             label,
