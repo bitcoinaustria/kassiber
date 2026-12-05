@@ -886,6 +886,11 @@ projections stay Python. Progress and remaining work for this slice:
   #953). Stamping the row's own statement changes stored bytes the frozen
   Python import vectors pin (BTCPay, Ledger Live, generic rows), so it waits
   for a reviewed vector rewrite.
+- [ ] A legacy send (old default, no statement) re-imported unchanged with
+  `--amount-includes-fee false` does not store the statement (`merge` writes
+  no raw payload without field updates, and the stamp is not a learned
+  marker), so a later `true` still repairs it (Codex on #953). Persist a newly
+  supplied statement on unchanged rows.
 - [ ] Exchange contract follow-ups: bring Bull Bitcoin, Coinfinity, Pocket,
   River, Strike and 21bitcoin onto the [exchange contract](docs/reference/exchange-contract.md)
   where they are exchange-shaped (they keep their Python-pinned identities and
