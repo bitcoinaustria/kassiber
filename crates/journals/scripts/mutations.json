@@ -6243,5 +6243,25 @@
       "coded_and_busy_failures_keep_their_code"
     ],
     "rule": "A busy or locked database keeps its code, so it is still retried as busy."
+  },
+  {
+    "id": "compile-failure-group-per-component",
+    "file": "crates/journals/src/quarantine.rs",
+    "find": "                Some(component) => format!(\"{key}:component:{}\", py_str(component)),",
+    "replace": "                Some(_) => key,",
+    "expect_failing": [
+      "kassiber/component_compile_reason:every_refused_component_of_a_batch_is_named_and_grouped_alone"
+    ],
+    "rule": "Each refused component is its own cause group."
+  },
+  {
+    "id": "compile-failure-check-incomplete",
+    "file": "crates/journals/src/component_preview.rs",
+    "find": "        Ok(failures) if failures.is_empty() => {}\n",
+    "replace": "        Ok(failures) if failures.is_empty() => {}\n        Err(_) => {}\n",
+    "expect_failing": [
+      "a_check_that_could_not_run_is_reported_not_clean"
+    ],
+    "rule": "A compile check that could not run is reported, not shown as clean."
   }
 ]

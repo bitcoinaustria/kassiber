@@ -2270,8 +2270,8 @@
   {
     "id": "review-failure-coded-wiring",
     "file": "crates/kassiber/src/real_store.rs",
-    "find": "            &sources,\n        )\n        .map_err(|error| kassiber_journals::review_workflow::coded_failure(review_error(error)))\n    }\n    fn review_plan_job(",
-    "replace": "            &sources,\n        )\n        .map_err(review_error)\n    }\n    fn review_plan_job(",
+    "find": "fn review_failure(error: kassiber_journals::review_workflow::Error) -> AppError {\n    kassiber_journals::review_workflow::coded_failure(review_error(error))\n}",
+    "replace": "fn review_failure(error: kassiber_journals::review_workflow::Error) -> AppError {\n    review_error(error)\n}",
     "expect_failing": [
       "kassiber/review_component_batch:an_unanticipated_review_failure_reaches_the_assistant_coded"
     ],

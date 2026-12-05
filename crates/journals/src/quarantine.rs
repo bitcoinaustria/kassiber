@@ -817,45 +817,55 @@ fn evidence(
     Ok(evidence)
 }
 
-/// The quantity issues that record a refused compilation (each with its id),
-/// from the last processing. A quarantine names its issue; the reader adds
-/// why it failed (see `kassiber_custody::quantity::compile_failure`).
+/// The refused compilations among the quantity issues of the last
+/// processing, indexed once per read. A quarantine names its issue; the
+/// reader adds why it failed (see `kassiber_custody::quantity::compile_failure`).
 fn compile_failures(
     conn: &Connection,
     profile_id: &Sql,
-) -> Result<Vec<serde_json::Value>, AppError> {
+) -> Result<kassiber_custody::quantity::compile_failure::Index, AppError> {
+    use kassiber_custody::quantity::compile_failure::{Index, ISSUE_TYPES};
     let rows = query(
         conn,
-        "SELECT issue_id, reason, detail_json FROM journal_quantity_issues
-         WHERE profile_id = ? AND detail_json LIKE '%\"message\"%'
-         ORDER BY issue_id",
+        &format!(
+            "SELECT issue_id, issue_type, asset, reason, detail_json FROM journal_quantity_issues
+             WHERE profile_id = ? AND issue_type IN ({}) ORDER BY issue_id",
+            ISSUE_TYPES.map(|t| format!("'{t}'")).join(",")
+        ),
         std::slice::from_ref(profile_id),
     )?;
-    Ok(rows
+    let text = |row: &Row, key: &str| match row.get(key) {
+        Sql::Text(text) => serde_json::Value::String(text.clone()),
+        _ => serde_json::Value::Null,
+    };
+    let issues: Vec<serde_json::Value> = rows
         .iter()
         .filter_map(|row| {
             let Sql::Text(details) = row.get("detail_json") else {
                 return None;
             };
-            let details: serde_json::Value = serde_json::from_str(details).ok()?;
             Some(serde_json::json!({
-                "issue_id": py_str(&py(row.get("issue_id"))).as_str(),
-                "reason": py_str(&py(row.get("reason"))).as_str(),
-                "details": details,
+                "issue_id": text(row, "issue_id"),
+                "issue_type": text(row, "issue_type"),
+                "asset": text(row, "asset"),
+                "reason": text(row, "reason"),
+                "details": serde_json::from_str::<serde_json::Value>(details).ok()?,
             }))
         })
-        .collect())
+        .collect();
+    Ok(Index::new(&issues))
 }
 
 /// Why the compilation behind a held row failed, for its evidence.
-fn compile_failure(detail: &Py, failures: &[serde_json::Value]) -> Option<Py> {
+fn compile_failure(
+    detail: &Py,
+    failures: &kassiber_custody::quantity::compile_failure::Index,
+) -> Option<Py> {
     if failures.is_empty() {
         return None;
     }
-    let detail = kassiber_custody::codec::to_json(detail);
-    let ids = kassiber_custody::quantity::compile_failure::quarantine_issue_ids(&detail);
-    let summary = kassiber_custody::quantity::compile_failure::for_issue_ids(failures, &ids)?;
-    kassiber_custody::codec::from_json(&summary).ok()
+    let summary = failures.for_quarantine(&kassiber_custody::codec::to_json(detail))?;
+    kassiber_custody::codec::from_json(summary).ok()
 }
 
 fn ev<'a>(evidence: &'a [(Key, Py)], key: &str) -> Option<&'a Py> {
@@ -1317,12 +1327,20 @@ fn group_key(item: &Item) -> String {
     let evidence = &item.evidence;
     let text = |key: &str| ev(evidence, key).map(py_str).unwrap_or_default();
     match item.reason.as_str() {
-        "custody_quantity_unresolved" => format!(
-            "{}:{}:{}",
-            item.reason,
-            text("blocker_code"),
-            text("gap_id")
-        ),
+        "custody_quantity_unresolved" => {
+            let key = format!(
+                "{}:{}:{}",
+                item.reason,
+                text("blocker_code"),
+                text("gap_id")
+            );
+            // Each refused component is its own cause: two components that
+            // fail differently must not share one explanation.
+            match ev(evidence, "compile_failure").and_then(|f| get(f, "component_id")) {
+                Some(component) => format!("{key}:component:{}", py_str(component)),
+                None => key,
+            }
+        }
         "ownership_transfer_source_missing" => {
             let mut ids: Vec<String> = match ev(evidence, "missing_source_wallets") {
                 Some(Py::List(items)) => items

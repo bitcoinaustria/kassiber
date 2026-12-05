@@ -26219,13 +26219,33 @@
     "rule": "A compile failure reaches readers only through its allowlist; an unreviewed compiler detail is dropped."
   },
   {
-    "id": "compile-failure-message-bound",
+    "id": "compile-failure-issue-types",
     "file": "crates/custody/src/quantity/compile_failure.rs",
-    "find": ".take(MAX_MESSAGE_CHARS)",
-    "replace": ".take(usize::MAX)",
+    "find": "    if !ISSUE_TYPES.contains(&issue[\"issue_type\"].as_str()?) {\n        return None;\n    }\n",
+    "replace": "",
     "expect_failing": [
       "other_issues_and_unsafe_values_are_left_out"
     ],
-    "rule": "A compile failure's message is bounded."
+    "rule": "Only compile-failure issues read as compile failures; an event or interpreter error never does."
+  },
+  {
+    "id": "compile-failure-fixed-text",
+    "file": "crates/custody/src/quantity/compile_failure.rs",
+    "find": "    if code != UNLISTED_RULE {\n        // The table's own text, never the stored one.\n        let fixed = RULES.iter().find(|(_, text)| *text == message)?.1;\n        out.insert(\"message\".into(), Value::String(fixed.into()));\n    }\n",
+    "replace": "    out.insert(\"message\".into(), Value::String(message.into()));\n",
+    "expect_failing": [
+      "other_issues_and_unsafe_values_are_left_out"
+    ],
+    "rule": "A compile failure never copies the stored message; an unknown one reads as unlisted without text."
+  },
+  {
+    "id": "compile-failure-stranded-locations",
+    "file": "crates/custody/src/quantity/compile_failure.rs",
+    "find": "            out.insert(\"stranded_msat\".into(), Value::from(total));",
+    "replace": "            out.insert(\"stranded_msat\".into(), stranded.clone());",
+    "expect_failing": [
+      "a_stranded_route_reports_its_total_without_locations"
+    ],
+    "rule": "A stranded route reports its total without the custody locations it is keyed by."
   }
 ]

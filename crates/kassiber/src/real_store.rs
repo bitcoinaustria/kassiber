@@ -2369,7 +2369,7 @@ impl Book for RealBook {
             authored_source,
             &sources,
         )
-        .map_err(|error| kassiber_journals::review_workflow::coded_failure(review_error(error)))
+        .map_err(review_failure)
     }
     fn review_plan_job(
         &mut self,
@@ -2398,7 +2398,7 @@ impl Book for RealBook {
             &field("expected_input_version"),
             &as_of,
         )
-        .map_err(review_error)?;
+        .map_err(review_failure)?;
         Ok(Box::new(ReviewPlan(job)))
     }
     fn metadata(
@@ -3517,6 +3517,12 @@ fn review_error(error: kassiber_journals::review_workflow::Error) -> AppError {
     }
 }
 
+/// A review failure as every review entry point returns it: the domain's
+/// error, coded when the domain left it uncoded.
+fn review_failure(error: kassiber_journals::review_workflow::Error) -> AppError {
+    kassiber_journals::review_workflow::coded_failure(review_error(error))
+}
+
 /// The custody plan and apply operations whose uncoded failures are coded
 /// as review failures (`review_workflow::coded_failure`).
 const CUSTODY_REVIEW_OPERATIONS: [&str; 4] = [
@@ -3533,7 +3539,7 @@ impl kassiber_runtime::store::ReviewPlanJob for ReviewPlan {
     fn run(self: Box<Self>, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Value, AppError> {
         self.0
             .run(&REVIEW_SOURCES, cancelled)
-            .map_err(|error| kassiber_journals::review_workflow::coded_failure(review_error(error)))
+            .map_err(review_failure)
     }
 }
 
