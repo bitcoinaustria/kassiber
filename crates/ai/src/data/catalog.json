@@ -8574,6 +8574,36 @@
    "summary_template": "Delete a balance checkpoint",
    "egresses": false,
    "reversible": false
+  },
+  {
+   "name": "ui.diagnostics.recent_failures",
+   "wire_name": "ui_diagnostics_recent_failures",
+   "description": "Read the tool calls that failed earlier in this chat (or, over MCP, this server) for the open book, newest first: the tool, its argument names (never values), the error code, the hint, redacted details such as a custody compiler rule and msat amounts, and the trace_id a failed result carried. A ui_review_plan preview that left a target quarantined is listed too (plan_preview true). Call it before retrying a failed call or plan, so the next attempt changes what failed instead of repeating it. Local read of in-memory records only; other books and chats are never shown, and the records end with the app.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 50,
+      "description": "Most recent records to return (default 10)."
+     },
+     "tool": {
+      "type": "string",
+      "description": "Only this tool's failures (wire or dotted name)."
+     },
+     "trace_id": {
+      "type": "string",
+      "description": "Only the record with this trace_id from a failed result."
+     }
+    }
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.diagnostics.recent_failures",
+   "summary_template": "Read recent failed tool calls",
+   "egresses": false,
+   "reversible": false
   }
  ],
  "aliases": {

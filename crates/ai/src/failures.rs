@@ -99,6 +99,13 @@ pub struct Failure {
     /// Redacted, bounded details (`Null` when there were none).
     pub details: Value,
     pub details_truncated: bool,
+    /// Whether the failed result itself showed the model its details (the
+    /// executor's id-level code allowlist and size bound, a gate's own
+    /// details, or a plan's rows); readback shows details only then.
+    pub details_shown: bool,
+    /// The tool is offered only to full-access providers; a restricted
+    /// reader sees the record without its code, hint or details.
+    pub full_access_only: bool,
     /// A plan preview that answered but cannot be applied.
     pub plan_preview: bool,
     pub data_root: String,
@@ -594,6 +601,43 @@ pub fn record(
     surface: Surface,
     outcome: Outcome<'_>,
 ) -> Option<String> {
+    let shown = |error: &kassiber_envelope::AppError| -> bool {
+        // As `executor::tool_result_from_app_error` decides it.
+        let code = if error.code.is_empty() {
+            "tool_error"
+        } else {
+            error.code.as_str()
+        };
+        let Some(Value::Dict(pairs)) = error.details.as_ref() else {
+            return false;
+        };
+        let kept: Vec<(Key, Value)> = pairs
+            .iter()
+            .filter(|(key, _)| *key != Key::from("remediation"))
+            .cloned()
+            .collect();
+        crate::executor::ERROR_DETAIL_CODES.contains(&code)
+            && !kept.is_empty()
+            && compact(&redact_ai_tool_result(&kassiber_envelope::json_ready(
+                Value::Dict(kept),
+            )))
+            .chars()
+            .count()
+                <= crate::executor::ERROR_DETAILS_MAX_CHARS
+    };
+    let details_shown = match &outcome {
+        Outcome::Error(ToolError::App(error)) => shown(error),
+        Outcome::Error(_) => false,
+        Outcome::Denied(result) => get(result, "details").is_some(),
+        Outcome::Plan(_) => true,
+    };
+    let full_access_only = entry.is_some_and(|entry| {
+        crate::select::on_device_only(entry.provider_name())
+            || entry.daemon_kind.as_deref().is_some_and(|kind| {
+                crate::executor::LOCAL_CUSTODY_READ_KINDS.contains(&kind)
+                    || crate::mutate::CUSTODY_GAP_MUTATING_KINDS.contains(&kind)
+            })
+    });
     let (code, hint, details, plan_preview) = match outcome {
         Outcome::Error(ToolError::App(error)) => (
             if error.code.is_empty() {
@@ -654,6 +698,8 @@ pub fn record(
         hint: hint.map(|hint| bounded(&hint, MAX_HINT_CHARS)),
         details,
         details_truncated,
+        details_shown,
+        full_access_only,
         plan_preview,
         data_root: data_root.to_owned(),
         workspace_id: scope.workspace_id,
@@ -763,8 +809,116 @@ pub fn visible(
         .collect()
 }
 
-/// The assistant's view of one record.
-pub fn for_ai(record: &Failure) -> Value {
+/// The read tool over this store.
+pub const RECENT_FAILURES_TOOL: &str = "ui.diagnostics.recent_failures";
+const DEFAULT_RECENT: usize = 10;
+
+/// `ui.diagnostics.recent_failures`: this reader's records for the open
+/// book, newest first. The scope comes from the turn the call runs in (the
+/// frozen book, its chat turn and session, or the MCP server), never from
+/// the model's arguments; the open book is checked against it first.
+pub(crate) fn read_recent(
+    arguments: &Value,
+    runtime: &mut crate::executor::Runtime<'_>,
+    host: &mut dyn crate::executor::ReadHost,
+) -> Result<Value, ToolError> {
+    let data_root = runtime.data_root.to_owned();
+    let state = &*runtime.state;
+    // The book is checked once: the turn's frozen scope after the check
+    // passes, or (for a caller without one) the single context read.
+    let scope = host.on_request_loop(&mut |book| {
+        crate::executor::assert_scope(book, &data_root, state)?;
+        let (workspace, profile) = match (
+            get(state, "scope_workspace_id"),
+            get(state, "scope_profile_id"),
+        ) {
+            (Some(workspace), Some(profile)) => (workspace.clone(), profile.clone()),
+            _ => book.context()?,
+        };
+        Ok(Value::List(vec![workspace, profile]))
+    })?;
+    let (workspace_id, profile_id) = match &scope {
+        Value::List(ids) if ids.len() == 2 => (text(Some(&ids[0])), text(Some(&ids[1]))),
+        _ => (None, None),
+    };
+    let viewer = Viewer::from_state(state);
+    // A given filter, even an empty one, filters; only an omitted one does
+    // not.
+    let filter = |key: &str| match get(arguments, key) {
+        Some(Value::Str(value)) => Some(kassiber_envelope::py_str(&Value::Str(value.clone()))),
+        _ => None,
+    };
+    let wanted_tool = filter("tool");
+    let wanted_trace = filter("trace_id");
+    let limit = match get(arguments, "limit") {
+        Some(Value::Int(limit)) => usize::try_from(limit.clone()).unwrap_or(DEFAULT_RECENT),
+        _ => DEFAULT_RECENT,
+    };
+    let records: Vec<Failure> = match (workspace_id, profile_id) {
+        (Some(workspace_id), Some(profile_id)) => {
+            visible(&data_root, &workspace_id, &profile_id, &viewer)
+        }
+        // No open book: nothing is anyone's.
+        _ => Vec::new(),
+    };
+    let matching: Vec<&Failure> = records
+        .iter()
+        .filter(|record| {
+            wanted_tool.as_deref().is_none_or(|tool| {
+                let wanted = public_tool_name(tool);
+                !wanted.is_empty()
+                    && (public_tool_name(&record.tool) == wanted
+                        || record
+                            .wire_name
+                            .as_deref()
+                            .is_some_and(|wire| public_tool_name(wire) == wanted))
+            })
+        })
+        .filter(|record| {
+            wanted_trace
+                .as_deref()
+                .is_none_or(|trace| record.trace_id == trace)
+        })
+        .collect();
+    let full_access = crate::executor::full_access(state);
+    let shown: Vec<Value> = matching
+        .iter()
+        .take(limit)
+        .map(|r| for_ai(r, full_access))
+        .collect();
+    let payload = dict([
+        ("scope", s(viewer.as_str())),
+        ("count", Value::Int(shown.len().into())),
+        ("omitted", Value::Int((matching.len() - shown.len()).into())),
+        ("failures", Value::List(shown)),
+        (
+            "note",
+            s("In-memory records of this app session only; they end when Kassiber closes."),
+        ),
+    ]);
+    Ok(redact_ai_tool_result(&dict([
+        ("ok", Value::Bool(true)),
+        (
+            "envelope",
+            kassiber_envelope::success(RECENT_FAILURES_TOOL, payload),
+        ),
+    ])))
+}
+
+/// A tool name in every spelling a caller may use (`ui.journals.quarantine`,
+/// `ui_journals_quarantine`, MCP's `journals_quarantine`), reduced to one.
+/// MCP names its tools with this function too.
+pub fn public_tool_name(name: &str) -> String {
+    let name = name.replace('.', "_");
+    name.strip_prefix("ui_").map_or(name.clone(), str::to_owned)
+}
+
+/// The assistant's view of one record, for a reader with or without full
+/// access. Details are shown only where the failed result itself showed
+/// them to the model. A record of a full-access-only tool shows a
+/// restricted reader no code, hint or details.
+pub fn for_ai(record: &Failure, full_access: bool) -> Value {
+    let restricted = record.full_access_only && !full_access;
     let mut row = vec![
         ("trace_id", s(record.trace_id.as_str())),
         ("at", s(record.at.as_str())),
@@ -777,13 +931,32 @@ pub fn for_ai(record: &Failure) -> Value {
             "argument_keys",
             Value::List(record.argument_keys.iter().map(|k| s(k.as_str())).collect()),
         ),
-        ("code", s(record.code.as_str())),
-        ("hint", record.hint.as_deref().map_or(Value::Null, s)),
+        (
+            "code",
+            s(if restricted {
+                "[withheld]"
+            } else {
+                record.code.as_str()
+            }),
+        ),
+        (
+            "hint",
+            match &record.hint {
+                Some(hint) if !restricted => s(hint.as_str()),
+                _ => Value::Null,
+            },
+        ),
         ("plan_preview", Value::Bool(record.plan_preview)),
-        ("details", record.details.clone()),
     ];
-    if record.details_truncated {
-        row.push(("details_truncated", Value::Bool(true)));
+    if restricted {
+        row.push(("access_withheld", Value::Bool(true)));
+    } else if record.details_shown {
+        row.push(("details", record.details.clone()));
+        if record.details_truncated {
+            row.push(("details_truncated", Value::Bool(true)));
+        }
+    } else if record.details != Value::Null || record.details_truncated {
+        row.push(("details_withheld", Value::Bool(true)));
     }
     dict(row)
 }
@@ -950,6 +1123,76 @@ mod tests {
         );
         let other = crate::catalog::get_tool("ui.review.cases").unwrap();
         assert_eq!(plan_failure(other, &left), None);
+    }
+
+    fn record_with(root: &str, tool: &str, error: kassiber_envelope::AppError) -> Failure {
+        let turn = state("w", "p", Some("turn-r1"), None);
+        let trace = record(
+            crate::catalog::get_tool(tool),
+            &Value::Dict(vec![]),
+            root,
+            &turn,
+            Surface::Chat,
+            Outcome::Error(&ToolError::App(error)),
+        )
+        .unwrap();
+        visible(root, "w", "p", &Viewer::from_state(&turn))
+            .into_iter()
+            .find(|f| f.trace_id == trace)
+            .unwrap()
+    }
+
+    #[test]
+    fn readback_shows_details_only_where_the_result_did() {
+        let root = "/tmp/failures-readback-test";
+        let with = |code: &str| {
+            kassiber_envelope::AppError::new(code, "m")
+                .with_details(dict([("component_id", s("cmp-9"))]))
+        };
+        let hidden = for_ai(
+            &record_with(root, "ui.review.plan", with("custody_quantity_unresolved")),
+            true,
+        );
+        assert_eq!(get(&hidden, "details"), None);
+        assert_eq!(get(&hidden, "details_withheld"), Some(&Value::Bool(true)));
+        let shown = for_ai(
+            &record_with(root, "ui.review.plan", with("custody_component_incomplete")),
+            true,
+        );
+        assert!(compact(&shown).contains("cmp-9"), "{shown:?}");
+        // An allowlisted code whose details were too large for the result
+        // showed only `details_truncated`; readback shows no more.
+        let oversized =
+            kassiber_envelope::AppError::new("custody_component_incomplete", "m").with_details(
+                dict([("component_id", s("cmp-9")), ("blob", s("x ".repeat(7000)))]),
+            );
+        let cut = for_ai(&record_with(root, "ui.review.plan", oversized), true);
+        assert_eq!(get(&cut, "details"), None, "{cut:?}");
+        // A full-access-only tool's record shows a restricted reader nothing
+        // beyond its trace and tool.
+        let gap = kassiber_envelope::AppError::new("custody_gap_return_exceeds_principal", "m")
+            .with_hint("the return exceeds the principal");
+        let record = record_with(root, "ui.custody.review.apply", gap);
+        let restricted = for_ai(&record, false);
+        let text = compact(&restricted);
+        assert!(
+            !text.contains("exceeds") && text.contains("[withheld]"),
+            "{text}"
+        );
+        assert!(compact(&for_ai(&record, true)).contains("exceeds"));
+    }
+
+    #[test]
+    fn a_tool_filter_accepts_every_public_spelling() {
+        for name in [
+            "ui.journals.quarantine",
+            "ui_journals_quarantine",
+            "journals_quarantine",
+        ] {
+            assert_eq!(public_tool_name(name), "journals_quarantine", "{name}");
+        }
+        // The core profile offers the read.
+        assert!(crate::select::core_profile_names().contains(&RECENT_FAILURES_TOOL));
     }
 
     #[test]

@@ -2272,6 +2272,68 @@ Python parity tests and the MCP registry test list them as Rust only.
 MCP lists the read at every grant and the writes from `operator` up, with
 removal marked destructive.
 
+### Diagnosing failed tool calls
+
+`ui_diagnostics_recent_failures` (read, local, Rust only, appended to the
+catalog) lists the failed calls recorded for this chat
+([AI tool failures](logging.md#ai-tool-failures)), newest first. The
+list includes `ui_review_plan` previews that leave a target quarantined. Each
+record has:
+
+- the `trace_id` the failed result carried;
+- the tool;
+- its argument key paths (never values);
+- the error code and hint;
+- `plan_preview`;
+- the record's id-level details (such as a custody compiler rule and msat
+  amounts), shown only where the failed result itself showed details to the
+  model:
+  - for the allowlisted id-level codes (see `ERROR_DETAIL_CODES` above);
+  - for plan previews.
+
+  The size bound applies too: details the result cut to `details_truncated`
+  stay withheld. Otherwise the record says `details_withheld`. The log ring
+  keeps the id-level details for support.
+
+A record of a tool only full-access providers are offered (custody lineage
+and gap tools, the on-device chain-analysis tools) shows a restricted reader
+only its trace and tool, with `code: "[withheld]"` and `access_withheld`.
+This also holds when a saved chat is resumed with another provider.
+
+It takes an optional `limit` (1–50, default 10), `tool` and `trace_id`. A
+given filter filters even when it is empty (an empty one matches nothing).
+The `tool` filter accepts the dotted name, the wire name and MCP's name
+(`journals_quarantine`); MCP names its tools with the same function. Over MCP, a failed call's error carries the same
+`details.trace_id`.
+
+The executor answers the call itself, from RAM; the call never reaches a book
+service. The scope comes from the turn and never from the arguments:
+
+- The open book must still be the turn's frozen book.
+- Only that book's records are shown.
+- For a chat, only records of the same saved session are shown, or of the
+  current turn while a new chat has no id yet. A turn is identified by an
+  internal identity the process issues per turn, never by the caller's
+  request id.
+- Over MCP, only the server's own records are shown.
+
+Another book's or chat's failures never reach it. Records are per process.
+An MCP connection that the operator broker serves through child processes
+(paired desktop calls, `mcp serve --desktop`) keeps no records from one call
+to the next (see TODO.md).
+
+The tool is in the always-offered `core` pack. The `core` tool profile also
+allows it, through the Rust-only `RUST_CORE_TOOL_NAMES`; Python's frozen
+`CORE_TOOL_NAMES` is unchanged. Its description tells the model to read it
+before retrying a failed call or plan. MCP lists it at every grant,
+classified like `ui.logs.snapshot`. It has no CLI leaf because a CLI process
+holds no earlier failures.
+
+The bundled skill references do not mention the tool yet. Recorded sessions
+read those references verbatim, so new text there waits for a reviewed
+re-record. Until then the tool's description and the plan-failure hint
+carry the guidance.
+
 ### Backend certificate errors
 
 A sync or connection failure `tls_certificate_untrusted` means the user's own

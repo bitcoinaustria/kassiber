@@ -728,9 +728,10 @@ fn test_pinned_custody_gap_is_read_for_the_model() {
 /// A failed tool call carries one trace id in its chat record, in the
 /// model's copy of the result and in the daemon's log record, which names
 /// the turn's request, the tool, the argument keys and the error code but
-/// never an argument value (docs/reference/logging.md#ai-tool-failures).
+/// never an argument value (docs/reference/logging.md#ai-tool-failures). The
+/// turn reads it back with ui_diagnostics_recent_failures; another chat cannot.
 #[test]
-fn test_failed_tool_call_is_traced_into_the_log_ring() {
+fn test_failed_tool_call_is_traced_and_read_back_by_its_chat() {
     let mut sandbox = crate::desktop::book_with(PINNED_BOOK);
     sandbox
         .set("KASSIBER_RUST_TEST_AI_TIME", TIME)
@@ -748,7 +749,34 @@ fn test_failed_tool_call_is_traced_into_the_log_ring() {
                 )],
                 None,
             ),
+            responses(
+                vec![function_call(
+                    "call_recent",
+                    "ui_diagnostics_recent_failures",
+                    "{}",
+                )],
+                None,
+            ),
+            // A given but empty filter matches nothing.
+            responses(
+                vec![function_call(
+                    "call_empty",
+                    "ui_diagnostics_recent_failures",
+                    r#"{"tool": ""}"#,
+                )],
+                None,
+            ),
             answer("Done."),
+            // A second chat: another turn and no saved session.
+            responses(
+                vec![function_call(
+                    "call_other",
+                    "ui_diagnostics_recent_failures",
+                    "{}",
+                )],
+                None,
+            ),
+            answer("Nothing."),
         ],
     );
     // The records are asserted below; this scenario keeps no golden.
@@ -766,6 +794,9 @@ fn test_failed_tool_call_is_traced_into_the_log_ring() {
                 "tool_profile": "full", "system_prompt_kind": "kassiber",
                 "messages": [{"role": "user", "content": "Show the quarantine."}]}))),
             step(json!({"kind": "ui.logs.snapshot"})),
+            step(chat(json!({"model": "test-model", "tools_enabled": true,
+                "tool_profile": "full", "system_prompt_kind": "kassiber",
+                "messages": [{"role": "user", "content": "Anything failing?"}]}))),
         ],
     );
     let result = records["r2"]
@@ -798,4 +829,28 @@ fn test_failed_tool_call_is_traced_into_the_log_ring() {
     let text = snapshot.to_string();
     assert!(!text.contains("synthetic-value-73"), "{text}");
     assert!(!text.contains("Show the quarantine"), "{text}");
+    // The same turn reads its failure back by trace id, keys only.
+    let recent = |rid: &str, call: &str| {
+        records[rid]
+            .iter()
+            .find(|r| r["kind"] == "ai.chat.tool_result" && r["data"]["call_id"] == call)
+            .unwrap()["data"]
+            .clone()
+    };
+    let own = recent("r2", "call_recent");
+    assert_eq!(own["ok"], true, "{own}");
+    let data = &own["envelope"]["data"];
+    assert_eq!(data["scope"], "chat_turn", "{data}");
+    let listed = data["failures"].as_array().unwrap();
+    assert_eq!(listed.len(), 1, "{data}");
+    assert_eq!(listed[0]["trace_id"], trace.as_str());
+    assert_eq!(listed[0]["tool"], "ui_journals_quarantine");
+    assert_eq!(listed[0]["code"], "validation");
+    assert_eq!(listed[0]["argument_keys"], json!(["limit", "bogus_field"]));
+    assert!(!data.to_string().contains("synthetic-value-73"));
+    let empty = recent("r2", "call_empty");
+    assert_eq!(empty["envelope"]["data"]["failures"], json!([]), "{empty}");
+    // Another chat in the same book and daemon sees none of it.
+    let other = recent("r4", "call_other");
+    assert_eq!(other["envelope"]["data"]["failures"], json!([]), "{other}");
 }
