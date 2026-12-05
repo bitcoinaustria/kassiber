@@ -381,6 +381,9 @@ fn ai_tool(daemon: &mut Daemon, args: Option<&Value>, request_id: &RequestId) ->
             execute_read_only(&call, &mut runtime, &mut host, planned)
         }
     };
+    // The chat loop takes a failure's trace id off the state for its record;
+    // this harness echoes the state, so it drops it as well.
+    kassiber_ai::executor::take_failure_trace(&mut state);
     let display = kassiber_ai::catalog::get_tool_py(&call.name)
         .map(|entry| kassiber_pyjson::PyStr::from(entry.name.as_str()))
         .unwrap_or_else(|| call.name.clone());

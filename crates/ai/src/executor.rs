@@ -303,8 +303,13 @@ fn message_of(error: &AppError) -> PyStr {
 
 /// The denial Python's executor returns for a failure of `entry`.
 pub fn denial_for(error: ToolError, entry: Option<&str>) -> Value {
+    denial_for_ref(&error, entry)
+}
+
+/// [`denial_for`] without consuming the error.
+pub fn denial_for_ref(error: &ToolError, entry: Option<&str>) -> Value {
     match error {
-        ToolError::App(error) => tool_result_from_app_error(&error, entry),
+        ToolError::App(error) => tool_result_from_app_error(error, entry),
         ToolError::Busy => tool_result_denied(
             "database_busy",
             Some(&PyStr::from(
@@ -557,6 +562,66 @@ pub fn execute_read_only(
     host: &mut dyn ReadHost,
     planned_auto_read: bool,
 ) -> Value {
+    let mut failed = None;
+    let result = execute_read_only_inner(call, runtime, host, planned_auto_read, &mut failed);
+    observe(call, runtime, planned_auto_read, &result, failed.as_ref());
+    result
+}
+
+/// Records a failed call, or a plan preview that cannot be applied, in the
+/// failure store (`crate::failures`), and leaves its trace id in the
+/// runtime state for the chat loop (`take_failure_trace`).
+pub(crate) fn observe(
+    call: &ParsedCall,
+    runtime: &mut Runtime<'_>,
+    planned_auto_read: bool,
+    result: &Value,
+    error: Option<&ToolError>,
+) {
+    use crate::failures::{record, surface_of, Outcome};
+    // A trace id belongs to the call that left it; never to a later one.
+    crate::pyval::pop(runtime.state, FAILURE_TRACE_KEY);
+    let entry = get_tool_py(&call.name);
+    let plan = entry.and_then(|entry| crate::failures::plan_failure(entry, result));
+    let outcome = match (error, &plan) {
+        (Some(error @ ToolError::App(_)), _) => Outcome::Error(error),
+        (Some(_), _) => Outcome::Denied(result),
+        (None, Some(plan)) => Outcome::Plan(plan),
+        (None, None) if get(result, "ok") == Some(&Value::Bool(true)) => return,
+        (None, None) => Outcome::Denied(result),
+    };
+    let surface = surface_of(runtime.state, planned_auto_read);
+    if let Some(trace) = record(
+        entry,
+        &call.call_id,
+        &call.arguments,
+        runtime.data_root,
+        runtime.state,
+        surface,
+        outcome,
+    ) {
+        kassiber_envelope::set(runtime.state, FAILURE_TRACE_KEY, s(trace));
+    }
+}
+
+/// The runtime-state key holding the trace id of the last recorded failure.
+const FAILURE_TRACE_KEY: &str = "last_failure_trace_id";
+
+/// The trace id the last call left, if it failed; cleared on read.
+pub fn take_failure_trace(state: &mut Value) -> Option<PyStr> {
+    match crate::pyval::pop(state, FAILURE_TRACE_KEY) {
+        Value::Str(trace) => Some(trace),
+        _ => None,
+    }
+}
+
+fn execute_read_only_inner(
+    call: &ParsedCall,
+    runtime: &mut Runtime<'_>,
+    host: &mut dyn ReadHost,
+    planned_auto_read: bool,
+    failed: &mut Option<ToolError>,
+) -> Value {
     if let Some(error) = call.argument_error {
         return tool_result_denied(error, None);
     }
@@ -584,7 +649,11 @@ pub fn execute_read_only(
     }
     match read(entry, call, runtime, host) {
         Ok(result) => result,
-        Err(error) => denial_for(error, Some(&entry.name)),
+        Err(error) => {
+            let denial = denial_for_ref(&error, Some(&entry.name));
+            *failed = Some(error);
+            denial
+        }
     }
 }
 
@@ -945,7 +1014,10 @@ pub fn run_auto_reads_pinned(
                 ("needs_consent", Value::Bool(false)),
             ]),
         ));
-        let result = execute_read_only(&call, runtime, host, true);
+        let mut result = execute_read_only(&call, runtime, host, true);
+        if let Some(trace) = take_failure_trace(runtime.state) {
+            kassiber_envelope::set(&mut result, "trace_id", Value::Str(trace));
+        }
         crate::provenance::record_tool_usage(
             runtime.state,
             &PyStr::from(entry.name.as_str()),

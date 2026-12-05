@@ -1416,6 +1416,13 @@ normal terminal `ai.chat` envelope. The provider's output is replayed between
 tool rounds so its reasoning is kept where the endpoint allows (see
 [Stateless requests](#stateless-requests)).
 
+A failed call also gets a `trace_id`, on its `ai.chat.tool_result` record and
+in the model's copy of the result. Planned auto-reads get one too. The same id
+names the call's structured record in the daemon's log ring, next to the
+turn's `request_id` (see [AI tool failures](logging.md#ai-tool-failures)). The
+record keeps the tool, its argument key paths, the error code, the hint and
+redacted details. It never keeps the prompt or an argument value.
+
 Before the provider is called, Kassiber also runs a small deterministic
 read-only router for Kassiber questions. It looks for common accounting intents
 such as pending work, sync readiness, totals, inflow/outflow, balances, tax
