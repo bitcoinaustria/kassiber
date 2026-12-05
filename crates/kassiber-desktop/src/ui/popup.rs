@@ -459,7 +459,7 @@ impl Popup {
 }
 
 /// The element that spans the window (`rune_kit`'s root), read for the width a surface may take.
-const WINDOW_KEY: &str = "kit-root";
+pub(crate) const WINDOW_KEY: &str = "kit-root";
 
 /// How far Rune keeps an anchored overlay inside the window on each side.
 const WINDOW_MARGIN: f32 = 8.0;
