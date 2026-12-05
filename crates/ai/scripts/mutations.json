@@ -2300,8 +2300,8 @@
   {
     "id": "A-failures-details-floor",
     "file": "crates/ai/src/failures.rs",
-    "find": "    let safe = redact_secret_value(&redact_ai_tool_result(&kassiber_envelope::json_ready(",
-    "replace": "    let safe = ((kassiber_envelope::json_ready(",
+    "find": "    let safe = redact_secret_value(&redact_ai_tool_result(&kept));",
+    "replace": "    let safe = kept.clone();",
     "expect_failing": [
       "details_pass_the_secret_floor_and_the_bound"
     ],
@@ -2316,5 +2316,65 @@
       "a_plan_that_leaves_its_target_quarantined_is_a_failure"
     ],
     "rule": "A review plan that leaves a named transaction quarantined is recorded as a failed plan preview."
+  },
+  {
+    "id": "A-failures-key-floor",
+    "file": "crates/ai/src/failures.rs",
+    "find": "    if identifier(&key, 64, b\"\") && redact_secret_text(&key) == key {",
+    "replace": "    if identifier(&key, 64, b\"\") {",
+    "expect_failing": [
+      "credential_shaped_and_free_text_keys_are_withheld"
+    ],
+    "rule": "An argument key the secret floor would mask is withheld from failure records."
+  },
+  {
+    "id": "A-failures-detail-allowlist",
+    "file": "crates/ai/src/failures.rs",
+    "find": "                    if !DETAIL_KEYS.contains(&name.as_str()) {\n                        return None;\n                    }",
+    "replace": "",
+    "expect_failing": [
+      "details_keep_only_id_level_fields"
+    ],
+    "rule": "Failure records keep only id-level detail fields; echoed values, labels and other books' ids are dropped."
+  },
+  {
+    "id": "A-failures-turn-identity",
+    "file": "crates/ai/src/failures.rs",
+    "find": "                        || (turn.is_some() && record.turn == *turn))",
+    "replace": "                        || (turn.is_some() && record.turn == *turn)\n                        || record.request.as_deref() == Some(\"reused-request\"))",
+    "expect_failing": [
+      "readers_see_only_their_book_and_their_session"
+    ],
+    "rule": "A chat's failure records are matched by its internal turn identity, never by a caller-chosen request id."
+  },
+  {
+    "id": "A-failures-cut-effects",
+    "file": "crates/ai/src/failures.rs",
+    "find": "    let new: Vec<&(String, String)> = if whole {",
+    "replace": "    let new: Vec<&(String, String)> = if true {",
+    "expect_failing": [
+      "a_cut_effects_list_names_no_new_rows"
+    ],
+    "rule": "A plan whose effects list was cut names no new rows."
+  },
+  {
+    "id": "A-failures-readback-withheld",
+    "file": "crates/ai/src/failures.rs",
+    "find": "        record.plan_preview || crate::executor::ERROR_DETAIL_CODES.contains(&record.code.as_str());\n",
+    "replace": "        true || crate::executor::ERROR_DETAIL_CODES.contains(&record.code.as_str());\n",
+    "expect_failing": [
+      "readback_shows_details_only_where_the_result_did"
+    ],
+    "rule": "Recent-failure readback shows details only for the allowlisted id-level codes and plan previews."
+  },
+  {
+    "id": "A-failures-core-profile",
+    "file": "crates/ai/src/select.rs",
+    "find": "            .chain(RUST_CORE_TOOL_NAMES.iter())\n",
+    "replace": "",
+    "expect_failing": [
+      "a_tool_filter_accepts_every_public_spelling"
+    ],
+    "rule": "The core tool profile allows the recent-failures read."
   }
 ]

@@ -12,7 +12,8 @@
 //! details. Text passes the secret floor and the assistant's result
 //! redaction before it is stored.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use kassiber_envelope::redaction::{redact_secret_text, redact_secret_value};
@@ -33,11 +34,25 @@ pub const MAX_DETAILS_CHARS: usize = 4000;
 const MAX_HINT_CHARS: usize = 500;
 /// Argument nesting the key paths follow.
 const MAX_KEY_DEPTH: usize = 3;
+/// Argument nodes the key-path walk visits before it stops.
+const MAX_KEY_NODES: usize = 4096;
+/// List items a record's details keep.
+const MAX_DETAIL_ITEMS: usize = 20;
 
 /// Runtime-state keys the chat loop sets so a failure can name its turn
 /// and session. They are internal and never reach the model.
 pub const STATE_CHAT_REQUEST: &str = "chat_request_key";
 pub const STATE_CHAT_SESSION: &str = "chat_session_id";
+/// The turn's internal identity ([`next_turn`]): unlike a caller-chosen
+/// request id it is never reused, so it alone decides which turn a record
+/// belongs to.
+pub const STATE_CHAT_TURN: &str = "chat_turn_id";
+
+/// A new, never reused turn identity for this process.
+pub fn next_turn() -> String {
+    static TURNS: AtomicU64 = AtomicU64::new(0);
+    format!("turn-{}", TURNS.fetch_add(1, Ordering::Relaxed) + 1)
+}
 
 /// Which caller ran the tool.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,8 +102,11 @@ pub struct Failure {
     pub data_root: String,
     pub workspace_id: String,
     pub profile_id: String,
-    /// The daemon request of the chat turn (the `ai.chat` request id).
+    /// The daemon request of the chat turn (the `ai.chat` request id), for
+    /// the log record only: callers choose it and may reuse it.
     pub request: Option<String>,
+    /// The chat turn's internal identity ([`STATE_CHAT_TURN`]).
+    pub turn: Option<String>,
     /// The saved chat session, once it has an id.
     pub session: Option<String>,
 }
@@ -140,11 +158,12 @@ fn fnv64(parts: &[&str]) -> u64 {
     hash
 }
 
-/// The trace id of one call: deterministic for a turn's request and the
-/// model's call id, so the chat record, the daemon request and the log
-/// record can be matched.
-pub fn trace_id(request: Option<&str>, call_id: &str) -> String {
-    format!("tr-{:016x}", fnv64(&[request.unwrap_or(""), call_id]))
+/// The trace id of one record: unique in the process (the record's id is
+/// part of it, so two failed calls that share a provider call id never share
+/// a trace) and reproducible for the same sequence of calls. Neither the
+/// provider's call id nor a caller's request id goes into it.
+fn trace_id(turn: Option<&str>, id: u64) -> String {
+    format!("tr-{:016x}", fnv64(&[turn.unwrap_or(""), &id.to_string()]))
 }
 
 fn text(value: Option<&Value>) -> Option<String> {
@@ -165,19 +184,25 @@ fn bounded(text: &str, max: usize) -> String {
     cut
 }
 
-/// A key as it may appear in a record: identifier-shaped keys pass, anything
-/// else (a model-invented key can be arbitrary text) is withheld.
+/// Whether a text is an identifier: ASCII letters, digits and `_`, `-`,
+/// within `max` bytes.
+fn identifier(text: &str, max: usize, extra: &[u8]) -> bool {
+    !text.is_empty()
+        && text.len() <= max
+        && text
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-' || extra.contains(&b))
+}
+
+/// A key as it may appear in a record: identifier-shaped keys the secret
+/// floor leaves alone pass; anything else (a model-invented key can be
+/// arbitrary text, or a credential) is withheld.
 fn safe_key(key: &Key) -> String {
     let Key::Str(key) = key else {
         return "[key]".into();
     };
     let key = kassiber_envelope::py_str(&Value::Str(key.clone()));
-    if !key.is_empty()
-        && key.len() <= 64
-        && key
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-    {
+    if identifier(&key, 64, b"") && redact_secret_text(&key) == key {
         key
     } else {
         "[key]".into()
@@ -185,57 +210,158 @@ fn safe_key(key: &Key) -> String {
 }
 
 /// The key paths of the arguments, never their values: `operations[].op`.
+/// The walk is bounded: it stops at [`MAX_ARGUMENT_KEYS`] paths or after
+/// [`MAX_KEY_NODES`] nodes, whichever comes first.
 pub fn argument_keys(arguments: &Value) -> Vec<String> {
-    fn walk(value: &Value, prefix: &str, depth: usize, out: &mut Vec<String>) {
-        if depth >= MAX_KEY_DEPTH {
-            return;
+    struct Walk {
+        out: Vec<String>,
+        seen: HashSet<String>,
+        nodes: usize,
+    }
+    impl Walk {
+        fn full(&self) -> bool {
+            self.out.len() >= MAX_ARGUMENT_KEYS || self.nodes >= MAX_KEY_NODES
         }
-        match value {
-            Value::Dict(pairs) => {
-                for (key, item) in pairs {
-                    let path = if prefix.is_empty() {
-                        safe_key(key)
-                    } else {
-                        format!("{prefix}.{}", safe_key(key))
-                    };
-                    if !out.contains(&path) {
-                        out.push(path.clone());
+        fn walk(&mut self, value: &Value, prefix: &str, depth: usize) {
+            if depth >= MAX_KEY_DEPTH {
+                return;
+            }
+            match value {
+                Value::Dict(pairs) => {
+                    for (key, item) in pairs {
+                        if self.full() {
+                            return;
+                        }
+                        self.nodes += 1;
+                        let path = if prefix.is_empty() {
+                            safe_key(key)
+                        } else {
+                            format!("{prefix}.{}", safe_key(key))
+                        };
+                        if self.seen.insert(path.clone()) {
+                            self.out.push(path.clone());
+                        }
+                        self.walk(item, &path, depth + 1);
                     }
-                    walk(item, &path, depth + 1, out);
                 }
-            }
-            Value::List(items) => {
-                let path = format!("{prefix}[]");
-                for item in items {
-                    walk(item, &path, depth, out);
+                Value::List(items) => {
+                    let path = format!("{prefix}[]");
+                    for item in items {
+                        if self.full() {
+                            return;
+                        }
+                        self.nodes += 1;
+                        self.walk(item, &path, depth);
+                    }
                 }
+                _ => {}
             }
-            _ => {}
         }
     }
-    let mut out = Vec::new();
-    walk(arguments, "", 0, &mut out);
-    out.truncate(MAX_ARGUMENT_KEYS);
-    out
+    let mut walk = Walk {
+        out: Vec::new(),
+        seen: HashSet::new(),
+        nodes: 0,
+    };
+    walk.walk(arguments, "", 0);
+    walk.out
 }
 
-/// Details as they may be stored: the assistant's result redaction, the
+/// The detail keys a record may keep: codes, rules, states and ids, and
+/// `*_msat` / `*_count` numbers. Everything else (echoed argument values,
+/// labels, references, another book's ids, free text) is dropped.
+const DETAIL_KEYS: [&str; 34] = [
+    "blocker_code",
+    "blocker_codes",
+    "case_id",
+    "case_ids",
+    "code",
+    "compiler_details",
+    "compiler_rule",
+    "component_id",
+    "current_input_version",
+    "drift_kind",
+    "evidence_status",
+    "expected_input_version",
+    "gap_id",
+    "issue_id",
+    "issue_ids",
+    "issue_type",
+    "kind",
+    "missing",
+    "newly_quarantined",
+    "pair_id",
+    "projection_code",
+    "quarantine_count_after",
+    "quarantine_count_before",
+    "reason",
+    "required",
+    "rule",
+    "sample_truncated",
+    "state",
+    "status",
+    "still_quarantined",
+    "transaction_id",
+    "transaction_ids",
+    "type",
+    "validation_reasons",
+];
+
+/// The id-level part of a detail value: numbers, booleans and identifier
+/// strings, in lists and in mappings of allowed keys, at most three levels.
+fn id_level(value: &Value, depth: usize) -> Option<Value> {
+    if depth > 3 {
+        return None;
+    }
+    match value {
+        Value::Null | Value::Bool(_) | Value::Int(_) => Some(value.clone()),
+        Value::Str(text) => {
+            let text = kassiber_envelope::py_str(&Value::Str(text.clone()));
+            identifier(&text, 96, b".:").then(|| s(text))
+        }
+        Value::List(items) => Some(Value::List(
+            items
+                .iter()
+                .filter_map(|item| id_level(item, depth + 1))
+                .take(MAX_DETAIL_ITEMS)
+                .collect(),
+        )),
+        Value::Dict(pairs) => Some(Value::Dict(
+            pairs
+                .iter()
+                .filter_map(|(key, item)| {
+                    let Key::Str(name) = key else { return None };
+                    let name = kassiber_envelope::py_str(&Value::Str(name.clone()));
+                    let numeric = name.ends_with("_msat") || name.ends_with("_count");
+                    if numeric {
+                        return matches!(item, Value::Int(_)).then(|| (key.clone(), item.clone()));
+                    }
+                    if !DETAIL_KEYS.contains(&name.as_str()) {
+                        return None;
+                    }
+                    Some((key.clone(), id_level(item, depth + 1)?))
+                })
+                .collect(),
+        )),
+        _ => None,
+    }
+}
+
+/// Details as they may be stored: only their id-level fields
+/// ([`DETAIL_KEYS`]), through the assistant's result redaction and the
 /// secret floor, then the size bound.
 fn safe_details(details: Option<&Value>) -> (Value, bool) {
-    let Some(Value::Dict(pairs)) = details else {
+    let Some(details @ Value::Dict(_)) = details else {
         return (Value::Null, false);
     };
-    if pairs.is_empty() {
+    let Some(kept @ Value::Dict(_)) = id_level(&kassiber_envelope::json_ready(details.clone()), 0)
+    else {
+        return (Value::Null, false);
+    };
+    if matches!(&kept, Value::Dict(pairs) if pairs.is_empty()) {
         return (Value::Null, false);
     }
-    let kept: Vec<(Key, Value)> = pairs
-        .iter()
-        .filter(|(key, _)| *key != Key::from("remediation") && *key != Key::from("debug"))
-        .cloned()
-        .collect();
-    let safe = redact_secret_value(&redact_ai_tool_result(&kassiber_envelope::json_ready(
-        Value::Dict(kept),
-    )));
+    let safe = redact_secret_value(&redact_ai_tool_result(&kept));
     let encoded = compact(&safe);
     if encoded.chars().count() > MAX_DETAILS_CHARS {
         return (Value::Null, true);
@@ -317,13 +443,23 @@ pub fn plan_failure(entry: &ToolEntry, result: &Value) -> Option<Value> {
     let artifact = get(result, "envelope").and_then(|envelope| get(envelope, "data"))?;
     let before = quarantined(get(artifact, "before"));
     let after = quarantined(get(artifact, "after"));
+    // The effects list at most 100 rows (`quarantine_count` counts them all):
+    // a row missing from a cut list may still be held, so new rows are only
+    // named when both lists are complete.
+    let complete = |effects: Option<&Value>, listed: usize| matches!(effects.and_then(|e| get(e, "quarantine_count")), Some(Value::Int(n)) if *n == listed.into());
+    let whole = complete(get(artifact, "before"), before.len())
+        && complete(get(artifact, "after"), after.len());
     let mut named = Vec::new();
     named_transactions(get(artifact, "operations")?, &mut named);
     let still: Vec<&(String, String)> = after.iter().filter(|(id, _)| named.contains(id)).collect();
-    let new: Vec<&(String, String)> = after
-        .iter()
-        .filter(|(id, _)| !before.iter().any(|(was, _)| was == id))
-        .collect();
+    let new: Vec<&(String, String)> = if whole {
+        after
+            .iter()
+            .filter(|(id, _)| !before.iter().any(|(was, _)| was == id))
+            .collect()
+    } else {
+        Vec::new()
+    };
     if still.is_empty() && new.is_empty() {
         return None;
     }
@@ -357,7 +493,11 @@ pub fn plan_failure(entry: &ToolEntry, result: &Value) -> Option<Value> {
         ),
         (
             "hint",
-            s("The reason after the plan is what still blocks the row. Read ui_journals_quarantine_explain for a target before planning again."),
+            s(if still.is_empty() {
+                "The plan itself would quarantine these rows (see its after-effects); they are not held now. Change the operations rather than resolving the rows."
+            } else {
+                "The reason after the plan is what still blocks the row. Read ui_journals_quarantine_explain for a target before planning again."
+            }),
         ),
         (
             "details",
@@ -366,19 +506,29 @@ pub fn plan_failure(entry: &ToolEntry, result: &Value) -> Option<Value> {
                 ("newly_quarantined", rows(&new)),
                 ("quarantine_count_before", count(get(artifact, "before"))),
                 ("quarantine_count_after", count(get(artifact, "after"))),
+                ("sample_truncated", Value::Bool(!whole)),
             ]),
         ),
     ]))
 }
 
 /// The scope and correlation the runtime state carries.
-fn scope(state: &Value) -> (String, String, Option<String>, Option<String>) {
-    (
-        text(get(state, "scope_workspace_id")).unwrap_or_default(),
-        text(get(state, "scope_profile_id")).unwrap_or_default(),
-        text(get(state, STATE_CHAT_REQUEST)),
-        text(get(state, STATE_CHAT_SESSION)),
-    )
+struct Scope {
+    workspace_id: String,
+    profile_id: String,
+    request: Option<String>,
+    turn: Option<String>,
+    session: Option<String>,
+}
+
+fn scope(state: &Value) -> Scope {
+    Scope {
+        workspace_id: text(get(state, "scope_workspace_id")).unwrap_or_default(),
+        profile_id: text(get(state, "scope_profile_id")).unwrap_or_default(),
+        request: text(get(state, STATE_CHAT_REQUEST)),
+        turn: text(get(state, STATE_CHAT_TURN)),
+        session: text(get(state, STATE_CHAT_SESSION)),
+    }
 }
 
 /// The surface a call ran on, from its runtime state.
@@ -387,7 +537,7 @@ pub fn surface_of(state: &Value, planned_auto_read: bool) -> Surface {
         Surface::Mcp
     } else if planned_auto_read {
         Surface::AutoRead
-    } else if get(state, STATE_CHAT_REQUEST).is_some() {
+    } else if get(state, STATE_CHAT_TURN).is_some() {
         Surface::Chat
     } else {
         Surface::Direct
@@ -400,7 +550,7 @@ const NOT_FAILURES: [&str; 3] = ["user_denied", "consent_timeout", "cancelled"];
 /// Records one failed call; returns its trace id.
 pub fn record(
     entry: Option<&ToolEntry>,
-    call_id: &PyStr,
+    _call_id: &PyStr,
     arguments: &Value,
     data_root: &str,
     state: &Value,
@@ -436,31 +586,35 @@ pub fn record(
     if NOT_FAILURES.contains(&code.as_str()) {
         return None;
     }
-    let (workspace_id, profile_id, request, session) = scope(state);
-    let call_id = kassiber_envelope::py_str(&Value::Str(call_id.clone()));
-    let trace = trace_id(request.as_deref(), &call_id);
+    let scope = scope(state);
     let (details, details_truncated) = safe_details(details.as_ref());
+    // Everything that walks the input runs before the process-wide lock.
+    let argument_keys = argument_keys(arguments);
+    let at = crate::clock::now_iso();
     let mut store = store();
     store.next_id += 1;
+    let id = store.next_id;
+    let trace = trace_id(scope.turn.as_deref(), id);
     let failure = Failure {
-        id: store.next_id,
-        at: crate::clock::now_iso(),
+        id,
+        at,
         trace_id: trace.clone(),
         tool: entry.map_or_else(|| "[unknown]".to_owned(), |entry| entry.name.clone()),
         wire_name: entry.map(|entry| entry.provider_name().to_owned()),
         kind_class: entry.map(|entry| entry.kind_class.as_str()),
         surface,
-        argument_keys: argument_keys(arguments),
+        argument_keys,
         code: bounded(&code, 80),
         hint: hint.map(|hint| bounded(&hint, MAX_HINT_CHARS)),
         details,
         details_truncated,
         plan_preview,
         data_root: data_root.to_owned(),
-        workspace_id,
-        profile_id,
-        request,
-        session,
+        workspace_id: scope.workspace_id,
+        profile_id: scope.profile_id,
+        request: scope.request,
+        turn: scope.turn,
+        session: scope.session,
     };
     store.records.push_back(failure);
     while store.records.len() > MAX_RECORDS {
@@ -490,9 +644,9 @@ pub fn last_id() -> u64 {
 
 /// A new chat gets its session id at the end of its first turn: that turn's
 /// records join the session.
-pub fn bind_session(request: &str, session: &str) {
+pub fn bind_session(turn: &str, session: &str) {
     for record in store().records.iter_mut() {
-        if record.request.as_deref() == Some(request) && record.session.is_none() {
+        if record.turn.as_deref() == Some(turn) && record.session.is_none() {
             record.session = Some(session.to_owned());
         }
     }
@@ -504,7 +658,7 @@ pub fn bind_session(request: &str, session: &str) {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Viewer {
     Chat {
-        request: Option<String>,
+        turn: Option<String>,
         session: Option<String>,
     },
     Mcp,
@@ -513,20 +667,20 @@ pub enum Viewer {
 
 impl Viewer {
     pub fn from_state(state: &Value) -> Viewer {
-        let (_, _, request, session) = scope(state);
+        let Scope { turn, session, .. } = scope(state);
         match surface_of(state, false) {
             Surface::Mcp => Viewer::Mcp,
-            Surface::Chat | Surface::AutoRead => Viewer::Chat { request, session },
+            Surface::Chat | Surface::AutoRead => Viewer::Chat { turn, session },
             Surface::Direct => Viewer::Direct,
         }
     }
 
     fn sees(&self, record: &Failure) -> bool {
         match self {
-            Viewer::Chat { request, session } => {
+            Viewer::Chat { turn, session } => {
                 matches!(record.surface, Surface::Chat | Surface::AutoRead)
                     && ((session.is_some() && record.session == *session)
-                        || (request.is_some() && record.request == *request))
+                        || (turn.is_some() && record.turn == *turn))
             }
             Viewer::Mcp => record.surface == Surface::Mcp,
             Viewer::Direct => record.surface == Surface::Direct,
@@ -577,9 +731,17 @@ pub(crate) fn read_recent(
 ) -> Result<Value, ToolError> {
     let data_root = runtime.data_root.to_owned();
     let state = &*runtime.state;
+    // The book is checked once: the turn's frozen scope after the check
+    // passes, or (for a caller without one) the single context read.
     let scope = host.on_request_loop(&mut |book| {
         crate::executor::assert_scope(book, &data_root, state)?;
-        let (workspace, profile) = book.context()?;
+        let (workspace, profile) = match (
+            get(state, "scope_workspace_id"),
+            get(state, "scope_profile_id"),
+        ) {
+            (Some(workspace), Some(profile)) => (workspace.clone(), profile.clone()),
+            _ => book.context()?,
+        };
         Ok(Value::List(vec![workspace, profile]))
     })?;
     let (workspace_id, profile_id) = match &scope {
@@ -603,9 +765,14 @@ pub(crate) fn read_recent(
     let matching: Vec<&Failure> = records
         .iter()
         .filter(|record| {
-            wanted_tool
-                .as_deref()
-                .is_none_or(|tool| record.tool == tool || record.wire_name.as_deref() == Some(tool))
+            wanted_tool.as_deref().is_none_or(|tool| {
+                let wanted = public_name(tool);
+                public_name(&record.tool) == wanted
+                    || record
+                        .wire_name
+                        .as_deref()
+                        .is_some_and(|wire| public_name(wire) == wanted)
+            })
         })
         .filter(|record| {
             wanted_trace
@@ -633,7 +800,17 @@ pub(crate) fn read_recent(
     ])))
 }
 
-/// The assistant's view of one record.
+/// A tool name in every spelling a caller may use (`ui.journals.quarantine`,
+/// `ui_journals_quarantine`, MCP's `journals_quarantine`), reduced to one.
+fn public_name(name: &str) -> String {
+    let name = name.replace('.', "_");
+    name.strip_prefix("ui_").map_or(name.clone(), str::to_owned)
+}
+
+/// The assistant's view of one record. Details are shown only where the
+/// failed result itself showed them to the model: for the allowlisted
+/// id-level codes (`executor::ERROR_DETAIL_CODES`) and for plan previews,
+/// whose rows the plan's own result named.
 pub fn for_ai(record: &Failure) -> Value {
     let mut row = vec![
         ("trace_id", s(record.trace_id.as_str())),
@@ -650,10 +827,16 @@ pub fn for_ai(record: &Failure) -> Value {
         ("code", s(record.code.as_str())),
         ("hint", record.hint.as_deref().map_or(Value::Null, s)),
         ("plan_preview", Value::Bool(record.plan_preview)),
-        ("details", record.details.clone()),
     ];
-    if record.details_truncated {
-        row.push(("details_truncated", Value::Bool(true)));
+    let shown =
+        record.plan_preview || crate::executor::ERROR_DETAIL_CODES.contains(&record.code.as_str());
+    if shown {
+        row.push(("details", record.details.clone()));
+        if record.details_truncated {
+            row.push(("details_truncated", Value::Bool(true)));
+        }
+    } else if record.details != Value::Null || record.details_truncated {
+        row.push(("details_withheld", Value::Bool(true)));
     }
     dict(row)
 }
@@ -686,18 +869,15 @@ mod tests {
         assert!(!joined.contains("Pw9Leak") && !joined.contains("c-1") && !joined.contains("0.1"));
     }
 
-    fn state(
-        workspace: &str,
-        profile: &str,
-        request: Option<&str>,
-        session: Option<&str>,
-    ) -> Value {
+    fn state(workspace: &str, profile: &str, turn: Option<&str>, session: Option<&str>) -> Value {
         let mut state = dict([
             ("scope_workspace_id", s(workspace)),
             ("scope_profile_id", s(profile)),
+            // Callers choose and may reuse request ids; they decide nothing.
+            (STATE_CHAT_REQUEST, s("reused-request")),
         ]);
-        if let Some(request) = request {
-            kassiber_envelope::set(&mut state, STATE_CHAT_REQUEST, s(request));
+        if let Some(turn) = turn {
+            kassiber_envelope::set(&mut state, STATE_CHAT_TURN, s(turn));
         }
         if let Some(session) = session {
             kassiber_envelope::set(&mut state, STATE_CHAT_SESSION, s(session));
@@ -724,38 +904,44 @@ mod tests {
         .unwrap()
     }
 
+    fn traces(root: &str, viewer: &Viewer) -> Vec<String> {
+        visible(root, "w", "p", viewer)
+            .into_iter()
+            .map(|f| f.trace_id)
+            .collect()
+    }
+
     #[test]
     fn readers_see_only_their_book_and_their_session() {
         let root = "/tmp/failures-scope-test";
-        let mine = state("w", "p", Some("r1"), Some("s1"));
+        let mine = state("w", "p", Some("turn-a1"), Some("s1"));
         let a = fail(root, &mine, "c1");
-        // The same session's next turn, another session, another book, and
-        // another data root with the same ids.
-        let b = fail(root, &state("w", "p", Some("r2"), Some("s1")), "c2");
-        fail(root, &state("w", "p", Some("r3"), Some("s2")), "c3");
-        fail(root, &state("w", "q", Some("r4"), Some("s1")), "c4");
+        // The same session's next turn, another session (same request id),
+        // another book, and another data root with the same ids.
+        let b = fail(root, &state("w", "p", Some("turn-a2"), Some("s1")), "c2");
+        fail(root, &state("w", "p", Some("turn-a3"), Some("s2")), "c3");
+        fail(root, &state("w", "q", Some("turn-a4"), Some("s1")), "c4");
         fail("/tmp/failures-other-root", &mine, "c5");
         let viewer = Viewer::from_state(&mine);
-        let seen: Vec<String> = visible(root, "w", "p", &viewer)
-            .into_iter()
-            .map(|f| f.trace_id)
-            .collect();
-        assert_eq!(seen, [b, a.clone()]);
+        assert_eq!(traces(root, &viewer), [b, a.clone()]);
+        // An unsaved earlier turn that reused the request id is not claimed
+        // when a later turn's session is bound.
+        let earlier = fail(root, &state("w", "p", Some("turn-a5"), None), "c6");
         // A first turn without a session yet sees only itself until its
         // session is bound.
-        let fresh = state("w", "p", Some("r9"), None);
+        let fresh = state("w", "p", Some("turn-a9"), None);
         let own = fail(root, &fresh, "c9");
-        let seen: Vec<String> = visible(root, "w", "p", &Viewer::from_state(&fresh))
-            .into_iter()
-            .map(|f| f.trace_id)
-            .collect();
-        assert_eq!(seen, std::slice::from_ref(&own));
-        bind_session("r9", "s1");
-        let seen: Vec<String> = visible(root, "w", "p", &viewer)
-            .into_iter()
-            .map(|f| f.trace_id)
-            .collect();
+        assert_eq!(
+            traces(root, &Viewer::from_state(&fresh)),
+            std::slice::from_ref(&own)
+        );
+        bind_session("turn-a9", "s1");
+        let seen = traces(root, &viewer);
         assert_eq!(seen.first(), Some(&own));
+        assert!(!seen.contains(&earlier), "{seen:?}");
+        // A turn without a request id is still a chat turn, never `direct`.
+        let anonymous = state("w", "p", Some("turn-a10"), None);
+        assert_eq!(surface_of(&anonymous, false), Surface::Chat);
         // An MCP reader sees no chat records, a chat reader no MCP ones.
         let mcp = {
             let mut state = state("w", "p", None, None);
@@ -764,14 +950,11 @@ mod tests {
         };
         assert!(visible(root, "w", "p", &Viewer::from_state(&mcp)).is_empty());
         let m = fail(root, &mcp, "c10");
-        let seen: Vec<String> = visible(root, "w", "p", &Viewer::from_state(&mcp))
-            .into_iter()
-            .map(|f| f.trace_id)
-            .collect();
-        assert_eq!(seen, std::slice::from_ref(&m));
-        assert!(!visible(root, "w", "p", &viewer)
-            .iter()
-            .any(|f| f.trace_id == m));
+        assert_eq!(
+            traces(root, &Viewer::from_state(&mcp)),
+            std::slice::from_ref(&m)
+        );
+        assert!(!traces(root, &viewer).contains(&m));
         // Unscoped records never match a book.
         let unscoped = fail(root, &Value::Dict(vec![]), "c11");
         assert!(!visible(root, "", "", &Viewer::Direct)
@@ -824,28 +1007,89 @@ mod tests {
     }
 
     #[test]
-    fn trace_ids_are_stable_per_turn_and_call() {
-        assert_eq!(
-            trace_id(Some("r1"), "call_0"),
-            trace_id(Some("r1"), "call_0")
-        );
+    fn readback_shows_details_only_where_the_result_did() {
+        let root = "/tmp/failures-readback-test";
+        let turn = state("w", "p", Some("turn-r1"), None);
+        let record_with = |code: &str| {
+            let error = ToolError::App(
+                kassiber_envelope::AppError::new(code, "m")
+                    .with_details(dict([("component_id", s("cmp-9"))])),
+            );
+            let trace = record(
+                crate::catalog::get_tool("ui.review.plan"),
+                &PyStr::from("c"),
+                &Value::Dict(vec![]),
+                root,
+                &turn,
+                Surface::Chat,
+                Outcome::Error(&error),
+            )
+            .unwrap();
+            visible(root, "w", "p", &Viewer::from_state(&turn))
+                .into_iter()
+                .find(|f| f.trace_id == trace)
+                .unwrap()
+        };
+        let hidden = for_ai(&record_with("custody_quantity_unresolved"));
+        assert_eq!(get(&hidden, "details"), None);
+        assert_eq!(get(&hidden, "details_withheld"), Some(&Value::Bool(true)));
+        let shown = for_ai(&record_with("custody_component_incomplete"));
+        assert!(compact(&shown).contains("cmp-9"), "{shown:?}");
+    }
+
+    #[test]
+    fn a_tool_filter_accepts_every_public_spelling() {
+        for name in [
+            "ui.journals.quarantine",
+            "ui_journals_quarantine",
+            "journals_quarantine",
+        ] {
+            assert_eq!(public_name(name), "journals_quarantine", "{name}");
+        }
+        // The core profile offers the read.
+        assert!(crate::select::core_profile_names().contains(&RECENT_FAILURES_TOOL));
+    }
+
+    #[test]
+    fn every_record_gets_its_own_trace() {
+        let root = "/tmp/failures-trace-test";
+        // A provider that omits call ids restarts at `call_0` each round.
+        let turn = state("w", "p", Some("turn-t1"), None);
+        let first = fail(root, &turn, "call_0");
+        let second = fail(root, &turn, "call_0");
+        assert_ne!(first, second);
+        assert!(first.starts_with("tr-") && first.len() == 19, "{first}");
+    }
+
+    #[test]
+    fn credential_shaped_and_free_text_keys_are_withheld() {
+        // Assembled at run time so the source holds no token-shaped literal.
+        let token = format!("xo{}-123456789012-abcdefghijklmnop", "xb");
+        let token = token.as_str();
         assert_ne!(
-            trace_id(Some("r1"), "call_0"),
-            trace_id(Some("r2"), "call_0")
+            redact_secret_text(token),
+            token,
+            "the floor knows this shape"
         );
-        assert_ne!(
-            trace_id(Some("r1"), "call_0"),
-            trace_id(Some("r1"), "call_1")
+        let arguments = dict([(token, s("v")), ("limit", Value::Int(1.into()))]);
+        assert_eq!(argument_keys(&arguments), ["[key]", "limit"]);
+        // A wide call stops at the bound instead of walking everything.
+        let wide = Value::Dict(
+            (0..10_000)
+                .map(|n| (Key::from(format!("k{n}").as_str()), Value::Int(n.into())))
+                .collect(),
         );
-        assert!(trace_id(None, "x").starts_with("tr-"));
+        assert_eq!(argument_keys(&wide).len(), MAX_ARGUMENT_KEYS);
     }
 
     #[test]
     fn details_pass_the_secret_floor_and_the_bound() {
         let details = kassiber_pytext::loads(
-            r#"{"rule": "fee_exceeds_principal", "unresolved_msat": 63968000,
+            &r#"{"rule": "fee_exceeds_principal", "unresolved_msat": 63968000,
                 "api_key": "synthetic-secret", "note": "xprv9s21ZrQH143K3GJpoapnV8SFfukcVBSfeCficPSGfubmSFDxo1kuHnLisriDvSnRRuL2Qrg5ggqHKNVpxR86QEC8w35uxmGoggxtQTPvfUu",
-                "remediation": {"tool": "x"}}"#,
+                "component_id": "xo{}-123456789012-abcdefghijklmnop",
+                "remediation": {"tool": "x"}}"#
+                .replace("{}", "xb"),
         )
         .unwrap();
         let (safe, truncated) = safe_details(Some(&details));
@@ -856,11 +1100,70 @@ mod tests {
             "{text}"
         );
         assert!(
-            !text.contains("synthetic-secret") && !text.contains("xprv9s21"),
+            !text.contains("synthetic-secret")
+                && !text.contains("xprv9s21")
+                && !text.contains("abcdefghijklmnop"),
             "{text}"
         );
         assert!(!text.contains("remediation"), "{text}");
-        let big = dict([("blob", s("a ".repeat(MAX_DETAILS_CHARS)))]);
+        let big = Value::Dict(
+            (0..1000)
+                .map(|n| {
+                    (
+                        Key::from(format!("part{n}_msat").as_str()),
+                        Value::Int(n.into()),
+                    )
+                })
+                .collect(),
+        );
         assert_eq!(safe_details(Some(&big)), (Value::Null, true));
+    }
+
+    #[test]
+    fn details_keep_only_id_level_fields() {
+        // Echoed argument values (a rejected tag, unknown keys, a reference),
+        // wallet labels of ambiguous matches and another book's ids are
+        // dropped; codes, ids and msat amounts stay.
+        let details = kassiber_pytext::loads(
+            r#"{"tag": "my private tag text", "unknown": ["what the user typed"],
+                "reference": "synthetic-ref-1", "matches": [{"id": "t1", "wallet": "Synthetic Wallet Label"}],
+                "expected_workspace_id": "w", "expected_profile_id": "other-book",
+                "current_profile_id": "p", "component_id": "cmp-1",
+                "compiler_details": {"projection_code": "custody_component_allocation_required", "message": "free text"},
+                "transaction_ids": ["t1", "t2"], "unresolved_msat": 63968000, "note_msat": "x"}"#,
+        )
+        .unwrap();
+        let (safe, _) = safe_details(Some(&details));
+        let text = compact(&safe);
+        for absent in [
+            "private tag",
+            "what the user",
+            "synthetic-ref",
+            "Synthetic Wallet",
+            "other-book",
+            "expected_workspace_id",
+            "free text",
+            "note_msat",
+        ] {
+            assert!(!text.contains(absent), "{absent}: {text}");
+        }
+        assert_eq!(
+            text,
+            r#"{"compiler_details":{"projection_code":"custody_component_allocation_required"},"component_id":"cmp-1","transaction_ids":["t1","t2"],"unresolved_msat":63968000}"#
+        );
+    }
+
+    #[test]
+    fn a_cut_effects_list_names_no_new_rows() {
+        let entry = crate::catalog::get_tool("ui.review.plan").unwrap();
+        // 101 held rows, 100 listed: a hidden row resurfacing is not new.
+        let result = kassiber_pytext::loads(
+            r#"{"ok": true, "envelope": {"kind": "ui.review.plan", "data": {
+                "operations": [{"type": "exclude", "transaction_id": "t1", "reason": "x"}],
+                "before": {"quarantine_count": 101, "quarantines": [{"transaction_id": "t1", "reason": "a"}]},
+                "after": {"quarantine_count": 100, "quarantines": [{"transaction_id": "hidden", "reason": "b"}]}}}}"#,
+        )
+        .unwrap();
+        assert_eq!(plan_failure(entry, &result), None);
     }
 }

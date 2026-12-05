@@ -160,7 +160,9 @@ impl LogRing {
             "ai tool failed"
         };
         self.append_from(
-            (FAILURE_MODULE, "crates/ai/src/failures.rs"),
+            // The statement that makes this record, so the Logs page's
+            // file and line point at it.
+            (FAILURE_MODULE, "crates/daemon/src/diagnostics.rs"),
             "warning",
             line!(),
             msg,
@@ -826,6 +828,12 @@ mod tests {
                     ("compiler_rule", s("custody_component_allocation_required")),
                     ("unresolved_msat", Value::Int(63_968_000.into())),
                     ("api_key", s("synthetic-secret")),
+                    // Another book's id and an echoed label never enter.
+                    ("expected_profile_id", s("synthetic-other-book")),
+                    (
+                        "matches",
+                        Value::List(vec![dict([("wallet", s("Synthetic Label"))])]),
+                    ),
                 ])),
         );
         let arguments = dict([
@@ -852,7 +860,14 @@ mod tests {
         ring.append_failure(failure);
         let text =
             kassiber_pyjson::dumps(&logs(&ring, None).unwrap(), &Default::default()).unwrap();
-        for absent in ["synthetic-secret", "synthetic-value", "\"w\"", "\"p\""] {
+        for absent in [
+            "synthetic-secret",
+            "synthetic-value",
+            "synthetic-other-book",
+            "Synthetic Label",
+            "\"w\"",
+            "\"p\"",
+        ] {
             assert!(!text.contains(absent), "{absent}: {text}");
         }
         for present in [
