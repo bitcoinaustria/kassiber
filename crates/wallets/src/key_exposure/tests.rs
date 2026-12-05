@@ -763,3 +763,34 @@ fn a_bare_key_script_shows_no_stored_address_text() {
     let report = run(&conn, None);
     assert_eq!(find(&report, &bare)["address"], Value::Null);
 }
+
+#[test]
+fn a_key_revealed_under_one_script_exposes_its_other_scripts() {
+    let conn = book();
+    let k = key(31);
+    let wpkh = p2wpkh(&k);
+    let pkh = format!("76a914{}88ac", hex(hash160::Hash::hash(&k).as_byte_array()));
+    // A multi-script watch: the P2WPKH address was spent from (key on
+    // chain), the P2PKH address of the same key is still funded.
+    tx(
+        &conn,
+        "hot",
+        1,
+        &[],
+        &[(&wpkh, 1_000), (&pkh, 2_000)],
+        &[&wpkh, &pkh],
+    );
+    tx(
+        &conn,
+        "hot",
+        2,
+        &[(id(1), 0, reveal(31))],
+        &[(FOREIGN, 900)],
+        &[],
+    );
+    let report = run(&conn, None);
+    let a = find(&report, &pkh);
+    assert_eq!(a["status"], "in_danger");
+    assert_eq!(a["exposure"], "spent");
+    assert_eq!(a["public_key"], hex(&k));
+}
