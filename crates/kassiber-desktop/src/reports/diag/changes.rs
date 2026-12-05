@@ -18,6 +18,7 @@ use crate::icons as I;
 use crate::theme::Tk;
 use crate::txdetail::widgets::{Size, Variant, button, sens};
 use crate::ui::ic;
+use crate::ui::oneline::{Cut, revealed_sensitive};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
@@ -232,20 +233,6 @@ pub fn tx_label(ev: &Value) -> String {
     .to_owned()
 }
 
-/// `shortId`.
-pub fn short_id(id: &str) -> String {
-    let c: Vec<char> = id.chars().collect();
-    if c.len() > 18 {
-        format!(
-            "{}…{}",
-            c[..10].iter().collect::<String>(),
-            c[c.len() - 6..].iter().collect::<String>()
-        )
-    } else {
-        id.to_owned()
-    }
-}
-
 /// `SOURCE_ICON` and `SOURCE_TONE`.
 pub(super) fn source_glyph(tk: &Tk, source: &str) -> (&'static rune::Icon, Color) {
     match source {
@@ -358,31 +345,32 @@ pub fn change_row(tk: &Tk, ev: &Value, c: &RowCtx) -> El {
                 .help(t("assistant:panel.changes.openTransaction"))
                 .focusable(true)
                 .on_press(move |a: &mut App| crate::txdetail::open(a, &txid, "details"))
+                // The whole id, cut in the middle to about twenty characters; while cut, its
+                // hover shows the whole id (never while hidden), elsewhere "Open transaction".
                 .child(
-                    sens(
-                        tk,
-                        short_id(&tx_label(ev)),
+                    revealed_sensitive(
+                        tx_label(ev),
+                        Cut::Middle,
                         rune::TextStyle::new(tk.r(0.6875), 400.0)
                             .lh(tk.r(1.0))
                             .mono(),
                         tk.muted_fg,
                         c.hide,
                     )
-                    .truncate(),
+                    .max_w(tk.r(8.5))
+                    .shrink(),
                 ),
         );
     if !s(ev, "wallet_label").is_empty() {
         meta = meta.child(
-            sens(
-                tk,
+            revealed_sensitive(
                 format!("· {}", s(ev, "wallet_label")),
+                Cut::Middle,
                 tk.txs(400.0),
                 tk.muted_fg,
                 c.hide,
             )
-            .truncate()
-            .shrink()
-            .min_w(0.0),
+            .shrink(),
         );
     }
     let mut chips = row().gap(tk.r(0.25)).center_y();
