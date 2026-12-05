@@ -8574,6 +8574,30 @@
    "summary_template": "Delete a balance checkpoint",
    "egresses": false,
    "reversible": false
+  },
+  {
+   "name": "ui.reports.key_exposure",
+   "wire_name": "ui_reports_key_exposure",
+   "description": "Read the optional key-exposure check (Q-day preparation, for the extra careful; nothing it finds needs action for everyday use): how many of the book's own Bitcoin addresses have their public key on chain while still funded (in_danger, split into spent and on_receive), were reused while funded or empty, or are clean; the funded msat in each; script type counts; coverage (complete is false when some rows could not be assessed); and the same counts per wallet. Optional wallet (id or label) narrows the receives to one wallet; taproot_hidden counts a Taproot key as exposed only once its address is spent from. Addresses, outpoints and keys are omitted; the Key Exposure page shows them to the user. Local read; contacts nothing.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "wallet": {
+      "type": "string",
+      "description": "Wallet id or label; omit for the whole book."
+     },
+     "taproot_hidden": {
+      "type": "boolean",
+      "description": "Count a Taproot key as exposed only once its address is spent from (default false: exposed from the first receive)."
+     }
+    }
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.reports.key_exposure",
+   "summary_template": "Read key exposure",
+   "egresses": false,
+   "reversible": false
   }
  ],
  "aliases": {
@@ -8653,6 +8677,7 @@
    "/exit-tax",
    "/imports",
    "/journals",
+   "/key-exposure",
    "/logs",
    "/overview",
    "/privacy-mirror",

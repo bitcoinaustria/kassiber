@@ -2720,17 +2720,15 @@ on the CLI, daemon and desktop.
 ## Privacy and security follow-ups
 
 - [ ] Key exposure ([key exposure](docs/reference/key-exposure.md)) follow-ups:
-  give the assistant and MCP a redacted `ui_reports_key_exposure` tool (status
-  counts, script types, amounts and wallet labels; no addresses, outpoints or
-  keys), which needs a reviewed re-record of the sessions that pin the tool
-  list; and an opt-in check of the other script types of a wallet's keys
+  an opt-in check of the other script types of a wallet's keys
   (Keyhole's cross-format scan), which needs consented lookups for addresses
-  the wallet does not watch. The desktop page asks the assistant under
-  Privacy Mirror's screen route until `/key-exposure` joins `SCREEN_ROUTES`
-  (`crates/ai/src/chat/args.rs`, the catalog's route enum), in the same re-record.
+  the wallet does not watch.
   Still open from the #927/#928 external review: a replaced transaction is
   recognized only when the book stores the confirmed spender of the same
   input or retracted the replaced one (otherwise its change still counts);
+  when two stored unconfirmed transactions spend one output and a confirmed
+  third one wins, only the first is marked replaced (`Spend::record` keeps one
+  conflicting spender), so the second one's outputs still count;
   a bare P2PK key carried by an unwatched input's prevout does not join the
   key index yet (only keys an input's unlocking data revealed do);
   an inventory `spent_at` without a spender on a confirmed coin or in an
