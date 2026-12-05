@@ -154,16 +154,20 @@ impl Probes {
             "ui.backends.http.test" => self.http(args),
             "ui.backends.electrum.test" => self.electrum(args),
             "ui.backends.bitcoinrpc.test" => self.core(args, saved),
-            "ui.backends.detect_core" => self.detect(),
+            "ui.backends.detect_core" => self.detect(&detection::bitcoin_dir()?),
             _ => Err(AppError::new(
                 "not_implemented",
                 "Backend probe is not implemented in the Rust backend yet",
             )),
         }
     }
-    fn detect(&self) -> Result<Value> {
+    /// Local Core candidates under `root` that answer. A candidate whose node reports a
+    /// chain other than the network its reference saves (a `test` candidate reaching a
+    /// testnet4 node through a shared port) is dropped: saving it would keep the
+    /// candidate's network, not the node's.
+    pub(crate) fn detect(&self, root: &std::path::Path) -> Result<Value> {
         let mut found = Vec::new();
-        for config in detection::candidates(&detection::bitcoin_dir()?)? {
+        for config in detection::candidates(root)? {
             let result = (|| {
                 let backend = Backend::new(&config, false)?;
                 let consent = Consent::explicit_trigger(backend.request());
@@ -174,6 +178,11 @@ impl Probes {
             let Ok(mut probe) = result else {
                 continue;
             };
+            // Core names its chains as Kassiber stores networks (`main`, `test`,
+            // `testnet4`, `signet`, `regtest`).
+            if probe["chain"].as_str().is_none() || probe["chain"] != config["network"] {
+                continue;
+            }
             for key in [
                 "reachable",
                 "rescan_start_at",

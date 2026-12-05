@@ -14,8 +14,7 @@ use crate::app::App;
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant};
-use crate::ui::ic;
+use crate::ui::button::{Size, Variant, button};
 
 const HEIGHT: f32 = 360.0;
 const PHYSICAL: &str = "#168ca6";
@@ -451,21 +450,20 @@ pub fn view(
         .on_key(move |a: &mut App, ev: &KeyEvent, _tx: &mut Tx| {
             graph_key(a, key, ev, cam, &l_box(gw, gh))
         });
-    // The control strip (top-left).
+    // The control strip (top-left): the canvas's own floating card around the shared `Xs` ghost
+    // buttons.
     let ctrl_btn =
         |k: &str, glyph: &'static rune::Icon, label: String, on: Box<dyn Fn(&mut App)>| {
-            row()
-                .key(format!("sof-g-{key}-{k}"))
-                .size(28.0, 28.0)
-                .center()
-                .radius(tk.r(0.375))
-                .hover(tk.accent)
-                .role("button")
-                .label(label.clone())
-                .help(label)
-                .focusable(true)
-                .on_press(move |a: &mut App| on(a))
-                .child(ic(glyph, tk.r(1.0), tk.fg))
+            crate::ui::button::icon_button(
+                tk,
+                format!("sof-g-{key}-{k}"),
+                Variant::Ghost,
+                tk.r(1.75),
+                glyph,
+                tk.r(0.875),
+                label,
+            )
+            .on_press(move |a: &mut App| on(a))
         };
     let lw = l.width;
     let lh = l.height;
@@ -477,7 +475,7 @@ pub fn view(
         .padding(4.0)
         .gap(4.0)
         .center_y()
-        .radius(8.0)
+        .radius((tk.r(1.75) + 8.0) / 2.0)
         .border(1.0, tk.border)
         .border_layout()
         .fill(tk.card.alpha(0.95))
@@ -494,21 +492,17 @@ pub fn view(
             Box::new(move |a| set_cam(a, key, zoom(cam, 1.0 / 1.3, gw / 2.0, gh / 2.0))),
         ))
         .child(
-            row()
-                .key(format!("sof-g-{key}-fit"))
-                .h(28.0)
-                .px(6.0)
-                .gap(4.0)
-                .center_y()
-                .radius(tk.r(0.375))
-                .hover(tk.accent)
-                .role("button")
-                .label(fit_label.clone())
-                .help(fit_label.clone())
-                .focusable(true)
-                .on_press(move |a: &mut App| set_cam(a, key, fit_cam))
-                .child(ic(&I::FOCUS, tk.r(1.0), tk.fg))
-                .child(text(fit_label).font(tk.px(11.0, 500.0)).color(tk.fg)),
+            button(
+                tk,
+                format!("sof-g-{key}-fit"),
+                Variant::Ghost,
+                Size::Xs,
+                Some(&I::FOCUS),
+                &fit_label,
+                true,
+            )
+            .help(fit_label.clone())
+            .on_press(move |a: &mut App| set_cam(a, key, fit_cam)),
         )
         .child(ctrl_btn(
             "focus",
@@ -667,7 +661,7 @@ pub fn view(
                 );
             if let (Some(txid), true) = (tx_id, open_tx) {
                 strip = strip.child(
-                    kit::button(
+                    button(
                         tk,
                         format!("sof-g-{key}-open"),
                         Variant::Outline,

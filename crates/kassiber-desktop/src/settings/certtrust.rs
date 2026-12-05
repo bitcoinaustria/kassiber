@@ -565,7 +565,7 @@ fn copy_button(app: &App, tk: &Tk, host: &'static Host, value: String) -> El {
         tk,
         format!("{}-copy", host.key),
         Variant::Outline,
-        tk.r(1.5),
+        tk.r(1.75),
         t("settings:certificateTrust.copyFingerprint"),
         (host.get)(app).copied_until > app.clock,
         value,
@@ -764,7 +764,7 @@ fn content(app: &App, tk: &Tk, host: &'static Host) -> El {
                 tk,
                 format!("{k}-done"),
                 Variant::Default,
-                Size::Default,
+                Size::Sm,
                 None,
                 &t("common:actions.done"),
                 true,
@@ -777,7 +777,7 @@ fn content(app: &App, tk: &Tk, host: &'static Host) -> El {
             tk,
             format!("{k}-cancel"),
             Variant::Outline,
-            Size::Default,
+            Size::Sm,
             None,
             &t("common:actions.cancel"),
             !busy,
@@ -796,15 +796,7 @@ fn content(app: &App, tk: &Tk, host: &'static Host) -> El {
         } else {
             format!("{k}-fetch")
         };
-        let mut primary = button(
-            tk,
-            key,
-            Variant::Default,
-            Size::Default,
-            None,
-            &label,
-            !busy,
-        );
+        let mut primary = button(tk, key, Variant::Default, Size::Sm, None, &label, !busy);
         if !busy {
             primary = if review {
                 primary.on_press(move |a: &mut App| trust(a, host))

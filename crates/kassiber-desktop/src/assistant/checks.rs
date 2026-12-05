@@ -561,26 +561,30 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     let Some((msg, _)) = &app.assistant.checks.confirm else {
         return;
     };
-    use crate::settings::controls::{Btn, btn_lg};
+    use crate::ui::button::{Size, Variant, button};
     crate::settings::controls::confirm_dialog(
         app,
         tk,
         layer,
         "asst-confirm-dialog",
         msg,
-        btn_lg(
+        button(
             tk,
             "asst-confirm-cancel",
+            Variant::Outline,
+            Size::Sm,
+            None,
             &t("common:actions.cancel"),
-            Btn::Outline,
             true,
         )
         .on_press(cancel),
-        btn_lg(
+        button(
             tk,
             "asst-confirm-ok",
+            Variant::Default,
+            Size::Sm,
+            None,
             &t("common:actions.ok"),
-            Btn::Primary,
             true,
         )
         .autofocus()

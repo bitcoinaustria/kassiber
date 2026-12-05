@@ -16,7 +16,8 @@ use crate::app::App;
 use crate::i18n::{Lang, t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant, button_surface, field, form_kit};
+use crate::txdetail::widgets::{field, form_kit};
+use crate::ui::button::{Size, Variant, button, button_trailing};
 use crate::ui::ic;
 use crate::ui::oneline::{Cut, revealed};
 
@@ -163,13 +164,13 @@ pub fn demo_button(app: &App, tk: &Tk, blocked: bool) -> El {
         "onboarding:start.tryDemo.title"
     });
     let enabled = !busy && !blocked;
-    let mut demo = f::button_lg(
+    let mut demo = button(
         tk,
         "onb-demo",
         Variant::Ghost,
+        Size::Lg,
         Some(&I::FLASK_CONICAL),
         &label,
-        None,
         enabled,
     )
     .help(t("onboarding:start.tryDemo.tooltip"));
@@ -193,13 +194,14 @@ fn start(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
     if ui.regtest.is_some() && !ui.loading_regtest {
         actions = actions.child(regtest_tile(app, tk));
     }
-    let create = f::button_lg(
+    let create = button_trailing(
         tk,
         "onb-create",
         Variant::Default,
+        Size::Lg,
         Some(&I::BOOK_PLUS),
         &t("onboarding:start.createNew.title"),
-        Some(&I::ARROW_RIGHT),
+        &I::ARROW_RIGHT,
         true,
     )
     .on_press(super::begin_setup);
@@ -208,13 +210,13 @@ fn start(app: &App, tk: &Tk, layer: &mut Vec<El>, panel_h: f32) -> El {
     } else {
         "onboarding:start.openExisting.title"
     });
-    let mut open = f::button_lg(
+    let mut open = button(
         tk,
         "onb-open",
         Variant::Outline,
+        Size::Lg,
         Some(&I::FOLDER_OPEN),
         &open_label,
-        None,
         !ui.importing,
     )
     .help(t("onboarding:start.openExisting.tooltipAvailable"));
@@ -317,6 +319,8 @@ fn balance(s: &str) -> String {
     }
 }
 
+/// The developer regtest book: a choice card (stays special, docs/buttons.md), neutral like the
+/// other start choices; its emerald is only on the server icon.
 fn regtest_tile(app: &App, tk: &Tk) -> El {
     let i = ink(tk);
     let opening = app.onboarding.opening_regtest;
@@ -334,9 +338,10 @@ fn regtest_tile(app: &App, tk: &Tk) -> El {
         .center_y()
         .padding(tk.r(0.75))
         .radius(tk.r(0.75))
-        .border(1.0, emerald.alpha(if tk.dark { 0.3 } else { 0.35 }))
-        .fill(emerald.alpha(0.1))
-        .hover(emerald.alpha(0.15))
+        .border(1.0, tk.border)
+        .border_layout()
+        .fill(crate::ui::button::soft_fill(tk))
+        .hover(tk.fg.alpha(if tk.dark { 0.06 } else { 0.05 }))
         .role("button")
         .label(title.clone())
         .focusable(!opening)
@@ -345,9 +350,9 @@ fn regtest_tile(app: &App, tk: &Tk) -> El {
             row()
                 .size(tk.r(2.0), tk.r(2.0))
                 .center()
-                .radius(tk.r(0.5))
-                .fill(rune::color::hex("#10b981").expect("hex"))
-                .child(ic(&I::SERVER, tk.r(1.0), Color::WHITE)),
+                .radius(tk.r(1.0))
+                .fill(tk.background.alpha(0.6))
+                .child(ic(&I::SERVER, tk.r(1.0), emerald)),
         )
         .child(
             col()
@@ -1048,11 +1053,11 @@ fn connections(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 "onboarding:connections.testConnection"
             });
             let enabled = hint.is_none() && !testing;
-            let mut b = f::button(
+            let mut b = button(
                 tk,
                 "onb-test",
                 Variant::Outline,
-                Size::Default,
+                Size::Sm,
                 Some(glyph),
                 &label,
                 enabled,
@@ -1806,25 +1811,17 @@ fn review_step(app: &App, tk: &Tk) -> El {
                 );
             }
             let control = r.step.map(|s| {
-                button_surface(
+                button(
                     tk,
-                    row()
-                        .key(format!("onb-change-{}", r.area))
-                        .h(tk.r(2.0))
-                        .px(tk.r(0.75))
-                        .center(),
+                    format!("onb-change-{}", r.area),
                     Variant::Ghost,
-                    tk.r(2.0),
+                    Size::Sm,
+                    None,
+                    &t("onboarding:review.change"),
+                    true,
                 )
-                .role("button")
                 .label(tr("onboarding:review.changeArea", &[("area", &area)]))
-                .focusable(true)
                 .on_press(move |a: &mut App| super::jump(a, s))
-                .child(
-                    text(t("onboarding:review.change"))
-                        .font(tk.tsm(500.0))
-                        .color(i.ink3),
-                )
             });
             items.push(f::srow(
                 tk,
@@ -1968,28 +1965,21 @@ fn import_panel(app: &App, tk: &Tk, panel_h: f32) -> El {
         let mut k = form_kit(tk);
         k.c.text_faint = tk.muted_fg;
         let revealed = ui.import_reveal;
-        let reveal = row()
-            .key("import-passphrase-reveal")
-            .size(tk.r(2.0), tk.r(2.0))
-            .center()
-            .radius(tk.r(0.375))
-            .hover(tk.accent)
-            .role("button")
-            .label(t("common:passphraseReveal.show"))
-            .help(t(if revealed {
-                "common:passphraseReveal.hide"
-            } else {
-                "common:passphraseReveal.show"
-            }))
-            .checked(revealed)
-            .focusable(!busy)
-            .disabled(busy)
-            .on_press(|a: &mut App| a.onboarding.import_reveal = !a.onboarding.import_reveal)
-            .child(ic(
-                if revealed { &I::EYE_OFF } else { &I::EYE },
-                tk.r(1.0),
-                tk.muted_fg,
-            ));
+        let reveal = crate::ui::icon_button(
+            tk,
+            "import-passphrase-reveal",
+            if revealed { &I::EYE_OFF } else { &I::EYE },
+            &t("common:passphraseReveal.show"),
+        )
+        .help(t(if revealed {
+            "common:passphraseReveal.hide"
+        } else {
+            "common:passphraseReveal.show"
+        }))
+        .checked(revealed)
+        .focusable(!busy)
+        .disabled(busy)
+        .on_press(|a: &mut App| a.onboarding.import_reveal = !a.onboarding.import_reveal);
         let input = TextInput::new(&ui.import_pass)
             .label(t("onboarding:import.passphraseLabel"))
             .height(tk.r(2.25))
@@ -2005,11 +1995,11 @@ fn import_panel(app: &App, tk: &Tk, panel_h: f32) -> El {
             .build(&k)
             .key("import-passphrase");
         let can = !ui.import_pass.text.is_empty() && !busy;
-        let mut unlock = f::button(
+        let mut unlock = button(
             tk,
             "onb-import-unlock",
             Variant::Default,
-            Size::Default,
+            Size::Sm,
             Some(&I::KEY_ROUND),
             &t("onboarding:import.unlock"),
             can,
@@ -2048,28 +2038,18 @@ fn import_panel(app: &App, tk: &Tk, panel_h: f32) -> El {
     }
     let back_enabled = !ui.loading_profiles && ui.opening_profile.is_none();
     let back_label = t("onboarding:import.backToSetup");
-    let mut back = button_surface(
+    let mut back = button(
         tk,
-        row()
-            .key("onb-import-back")
-            .h(tk.r(2.25))
-            .px(tk.r(0.75))
-            .gap(tk.r(0.5))
-            .center(),
+        "onb-import-back",
         Variant::Ghost,
-        tk.r(2.25),
-    )
-    .role("button")
-    .label(back_label.clone())
-    .focusable(back_enabled)
-    .disabled(!back_enabled)
-    .child(ic(&I::ARROW_LEFT, tk.r(1.0), tk.fg))
-    .child(text(back_label).font(tk.tsm(500.0)).color(tk.fg));
-    back = if back_enabled {
-        back.on_press(super::cancel_import)
-    } else {
-        back.opacity(0.5)
-    };
+        Size::Sm,
+        Some(&I::ARROW_LEFT),
+        &back_label,
+        back_enabled,
+    );
+    if back_enabled {
+        back = back.on_press(super::cancel_import);
+    }
     parts.push(row().child(back));
     let mut content = col().w_full().gap(tk.r(1.25));
     for p in parts {
@@ -2130,7 +2110,7 @@ fn profile_list(app: &App, tk: &Tk) -> El {
             )
             .child(
                 row().child(
-                    f::button(
+                    button(
                         tk,
                         "onb-import-refresh",
                         Variant::Outline,

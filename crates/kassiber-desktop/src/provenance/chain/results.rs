@@ -10,7 +10,7 @@ use super::{report, st};
 use crate::app::{App, Reply};
 use crate::i18n::{t, tr};
 use crate::theme::Tk;
-use crate::txdetail::widgets::Variant;
+use crate::ui::button::{Size, Variant, button};
 
 /// `t(key, { defaultValue })`.
 pub fn t_or(key: &str, default: &str) -> String {
@@ -56,10 +56,11 @@ fn card(tk: &Tk) -> El {
 
 fn inspect_btn(tk: &Tk, k: String, ids: Vec<String>) -> El {
     let enabled = !ids.is_empty();
-    let b = kit::btn(
+    let b = button(
         tk,
         k,
-        Variant::Ghost,
+        Variant::Outline,
+        Size::Xs,
         None,
         &t("chainAnalysis:inspect"),
         enabled,
@@ -149,25 +150,20 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .font(tk.tsm(500.0))
                 .color(tk.fg),
         )
-        .child(
-            select(
-                app,
-                tk,
-                layer,
-                "ca-tab",
-                &t("chainAnalysis:resultView"),
-                s.tab,
-                opts,
-                true,
-                32.0,
-                |a: &mut App, v: &str| {
-                    if let Some(tab) = model::TABS.iter().find(|x| **x == v) {
-                        st(a).tab = tab;
-                    }
-                },
-            )
-            .w(158.0),
-        );
+        .child(kit::menu_select(
+            app,
+            tk,
+            layer,
+            "ca-tab",
+            &t("chainAnalysis:resultView"),
+            s.tab,
+            opts,
+            |a: &mut App, v: &str| {
+                if let Some(tab) = model::TABS.iter().find(|x| **x == v) {
+                    st(a).tab = tab;
+                }
+            },
+        ));
     let mut body = col()
         .w_full()
         .padding(16.0)
@@ -269,10 +265,11 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                                         ),
                                 )
                                 .child(
-                                    kit::btn(
+                                    button(
                                         tk,
                                         format!("ca-x-{i}"),
-                                        Variant::Ghost,
+                                        Variant::Outline,
+                                        Size::Xs,
                                         None,
                                         &t("chainAnalysis:inspect"),
                                         true,
@@ -321,10 +318,11 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                                     .color(tk.fg),
                                 )
                                 .child(
-                                    kit::btn(
+                                    button(
                                         tk,
                                         format!("ca-p-{i}"),
-                                        Variant::Ghost,
+                                        Variant::Outline,
+                                        Size::Xs,
                                         None,
                                         &t("chainAnalysis:inspect"),
                                         true,
@@ -343,10 +341,11 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             } else {
                 body = body.child(
                     row().w_full().justify_end().child(
-                        kit::btn(
+                        button(
                             tk,
                             "ca-frontier-acquire",
                             Variant::Outline,
+                            Size::Sm,
                             None,
                             &t("chainAnalysis:acquire.title"),
                             true,
@@ -389,10 +388,11 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     );
                 if let Some(n) = node {
                     line = line.child(
-                        kit::btn(
+                        button(
                             tk,
                             format!("ca-fr-{i}"),
-                            Variant::Ghost,
+                            Variant::Outline,
+                            Size::Xs,
                             None,
                             &t("chainAnalysis:inspect"),
                             true,
@@ -1061,10 +1061,11 @@ pub fn entropy(
         f.duration,
         psbt.clone(),
     );
-    let run = kit::btn(
+    let run = button(
         tk,
         format!("{p}-run"),
-        Variant::Default,
+        Variant::Outline,
+        Size::Sm,
         None,
         &t("chainAnalysis:entropyPanel.run"),
         enabled,
@@ -1132,10 +1133,11 @@ fn job_view(app: &App, tk: &Tk, w: Which, job: &Value, e: &Entropy) -> El {
             .unwrap_or(false);
         let enabled = !e.cancelling && !requested;
         let id = job.get("job_id").cloned().unwrap_or(Value::Null);
-        let b = kit::btn(
+        let b = button(
             tk,
             format!("{p}-cancel"),
             Variant::Outline,
+            Size::Sm,
             None,
             &t(if requested {
                 "chainAnalysis:workbench.cancelling"
@@ -1217,10 +1219,11 @@ fn job_view(app: &App, tk: &Tk, w: Which, job: &Value, e: &Entropy) -> El {
     if e.poll_error {
         c = c.child(
             row().child(
-                kit::btn(
+                button(
                     tk,
                     format!("{p}-resume"),
                     Variant::Outline,
+                    Size::Sm,
                     None,
                     &t("chainAnalysis:workbench.resume"),
                     true,
@@ -1238,10 +1241,11 @@ fn job_view(app: &App, tk: &Tk, w: Which, job: &Value, e: &Entropy) -> El {
             let rv = r.clone();
             c = c.child(
                 row().child(
-                    kit::btn(
+                    button(
                         tk,
                         format!("{p}-pin"),
                         Variant::Outline,
+                        Size::Sm,
                         None,
                         &t("chainAnalysis:workbench.pinBaseline"),
                         true,
@@ -1607,19 +1611,21 @@ pub fn entropy_result(app: &App, tk: &Tk, w: Which, r: &Value, request: Option<&
                         ),
                 );
             }
-            let prev = kit::btn(
+            let prev = button(
                 tk,
                 format!("{p}-prev"),
                 Variant::Ghost,
+                Size::Sm,
                 None,
                 &t("chainAnalysis:workbench.previous"),
                 shown > 0,
             );
             let next_ok = (shown + 1) * 50 < links.len();
-            let next = kit::btn(
+            let next = button(
                 tk,
                 format!("{p}-next"),
                 Variant::Ghost,
+                Size::Sm,
                 None,
                 &t("chainAnalysis:workbench.next"),
                 next_ok,
@@ -1932,10 +1938,11 @@ fn labels(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         && !subject.trim().is_empty()
         && !label.trim().is_empty()
         && !source.trim().is_empty();
-    let save = kit::btn(
+    let save = button(
         tk,
         "lbl-save",
         Variant::Outline,
+        Size::Sm,
         None,
         &t("chainAnalysis:labels.save"),
         enabled,
@@ -2035,18 +2042,19 @@ fn labels(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         } else {
             "chainAnalysis:labels.delete"
         });
-        let del = if confirm {
-            kit::btn_destructive(tk, format!("lbl-del-{id}"), &label, !busy)
-        } else {
-            kit::btn(
-                tk,
-                format!("lbl-del-{id}"),
-                Variant::Ghost,
-                None,
-                &label,
-                !busy,
-            )
-        };
+        let del = button(
+            tk,
+            format!("lbl-del-{id}"),
+            if confirm {
+                Variant::Destructive
+            } else {
+                Variant::Outline
+            },
+            Size::Xs,
+            None,
+            &label,
+            !busy,
+        );
         let (did, rev) = (
             id.clone(),
             item.get("revision").cloned().unwrap_or(json!(0)),

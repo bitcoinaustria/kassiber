@@ -12,7 +12,7 @@ use crate::app::{App, Load};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant, button};
+use crate::ui::button::{Size, Variant, button};
 use crate::ui::popup::TriggerExt;
 use crate::ui::{Cut, ic, oneline};
 
@@ -147,26 +147,17 @@ fn toolbar(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         .collect::<Vec<_>>()
         .join(" ");
         left = left.child(
-            row()
-                .key("asst-incognito-marker")
-                .gap(tk.r(0.375))
-                .center_y()
-                .radius(999.0)
-                .fill(tk.primary.alpha(0.1))
-                .hover(tk.primary.alpha(0.15))
-                .px(tk.r(0.5))
-                .py(tk.r(0.125))
-                .role("button")
-                .label(t("assistant:page.incognito"))
-                .help(title)
-                .focusable(true)
-                .on_press(|s: &mut App| s.assistant.incognito = false)
-                .child(ic(&I::EYE_OFF, tk.r(0.875), tk.primary))
-                .child(
-                    text(t("assistant:page.incognito"))
-                        .font(tk.txs(500.0))
-                        .color(tk.primary),
-                ),
+            button(
+                tk,
+                "asst-incognito-marker",
+                Variant::Outline,
+                Size::Xs,
+                Some(&I::EYE_OFF),
+                &t("assistant:page.incognito"),
+                true,
+            )
+            .help(title)
+            .on_press(|s: &mut App| s.assistant.incognito = false),
         );
     }
     if has_messages {
@@ -215,11 +206,11 @@ fn toolbar(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     }
     let more_open = matches!(a.menu, Some(Menu::More | Menu::History));
     bar = bar.child(
-        ghost_icon(
+        crate::ui::icon_button(
             tk,
             "asst-more",
             &I::ELLIPSIS,
-            t("assistant:page.moreActions"),
+            &t("assistant:page.moreActions"),
         )
         .menu_trigger(more_open, |s: &mut App| {
             s.assistant.menu = if matches!(s.assistant.menu, Some(Menu::More | Menu::History)) {
@@ -233,25 +224,6 @@ fn toolbar(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         more_menu(app, tk, layer);
     }
     bar
-}
-
-/// A ghost `icon-sm` button (`size-8`, a `size-4` glyph in the foreground).
-fn ghost_icon(tk: &Tk, key: &str, glyph: &'static rune::Icon, label: String) -> El {
-    row()
-        .key(key.to_owned())
-        .size(tk.r(2.0), tk.r(2.0))
-        .center()
-        .radius(tk.r(0.375))
-        .hover(if tk.dark {
-            tk.accent.alpha(0.5)
-        } else {
-            tk.accent
-        })
-        .role("button")
-        .label(label.clone())
-        .help(label)
-        .focusable(true)
-        .child(ic(glyph, tk.r(1.0), tk.fg))
 }
 
 /// `useIncognitoScope`: what the selected provider itself keeps, said next to Incognito.
@@ -477,21 +449,16 @@ fn history_submenu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                     !a.streaming,
                     current,
                 );
-                let trash = row()
-                    .key(format!("asst-history-del-{i}"))
-                    .size(tk.r(1.75), tk.r(1.75))
-                    .center()
-                    .radius(tk.r(0.375))
-                    .hover(if tk.dark {
-                        tk.accent.alpha(0.5)
-                    } else {
-                        tk.accent
-                    })
-                    .role("button")
-                    .label(tr("assistant:history.deleteChat", &[("title", &s.title)]))
-                    .focusable(true)
-                    .on_press(move |s: &mut App| super::delete_session(s, &del))
-                    .child(ic(&I::TRASH_2, tk.r(0.875), tk.muted_fg));
+                let trash = crate::ui::button::icon_button(
+                    tk,
+                    format!("asst-history-del-{i}"),
+                    Variant::Ghost,
+                    tk.r(1.75),
+                    &I::TRASH_2,
+                    tk.r(0.875),
+                    tr("assistant:history.deleteChat", &[("title", &s.title)]),
+                )
+                .on_press(move |s: &mut App| super::delete_session(s, &del));
                 rows = rows.child(
                     row()
                         .key(format!("asst-history-row-{i}"))

@@ -343,32 +343,17 @@ pub fn view(app: &App, tk: &Tk, c: &Conn, chart_w: f32) -> El {
             .label(t("connections:detail.balanceHistory.rangeLabel"));
         for o in options {
             let on = d.range == o;
+            let label = t(&format!(
+                "connections:detail.balanceHistory.range.{}",
+                o.key()
+            ));
             chips = chips.child(
-                row()
-                    .key(format!("wd-range-{}", o.key()))
-                    .px(tk.r(0.5))
-                    .py(tk.r(0.25))
-                    .radius(tk.r(0.375))
-                    .fill(if on { tk.muted } else { Color::TRANSPARENT })
-                    .role("button")
-                    .checked(on)
-                    .label(t(&format!(
-                        "connections:detail.balanceHistory.range.{}",
-                        o.key()
-                    )))
-                    .focusable(true)
-                    .on_press(move |a: &mut App| {
+                crate::ui::chip(tk, &format!("wd-range-{}", o.key()), &label, on).on_press(
+                    move |a: &mut App| {
                         a.wallets.detail.range = o;
                         a.wallets.detail.hist_hover = None;
-                    })
-                    .child(
-                        text(t(&format!(
-                            "connections:detail.balanceHistory.range.{}",
-                            o.key()
-                        )))
-                        .font(tk.txs(500.0))
-                        .color(if on { tk.fg } else { tk.muted_fg }),
-                    ),
+                    },
+                ),
             );
         }
         head = head.child(chips);

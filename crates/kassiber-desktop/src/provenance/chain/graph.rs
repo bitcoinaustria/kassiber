@@ -15,7 +15,7 @@ use crate::app::App;
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::ui::ic;
+use crate::ui::button::{self, Size, Variant};
 
 /// The graph's camera once the user (or a selection) moved it, the viewport it was measured
 /// in and a drag in progress.
@@ -736,20 +736,12 @@ fn node_el(
     e
 }
 
-/// `.ca-graph-controls`: zoom in/out, Fit graph, focus, and the zoom percentage.
+/// `.ca-graph-controls`: zoom in/out, Fit graph, focus, and the zoom percentage. The floating
+/// card stays the canvas's own (it sits over the graph); its controls are the shared `Xs` ghost
+/// buttons.
 fn controls(tk: &Tk, c: Camera, selected: bool) -> El {
     let btn = |k: &str, glyph: &'static rune::Icon, label: String| {
-        row()
-            .key(k.to_owned())
-            .size(28.0, 28.0)
-            .center()
-            .radius(tk.r(0.375))
-            .hover(tk.accent)
-            .role("button")
-            .label(label.clone())
-            .help(label)
-            .focusable(true)
-            .child(ic(glyph, 16.0, tk.fg))
+        button::icon_button(tk, k, Variant::Ghost, tk.r(1.75), glyph, tk.r(0.875), label)
     };
     let fit_label = t("chainAnalysis:graph.fit");
     let focus_label = t(if selected {
@@ -762,7 +754,7 @@ fn controls(tk: &Tk, c: Camera, selected: bool) -> El {
         .padding(4.0)
         .gap(4.0)
         .center_y()
-        .radius(8.0)
+        .radius((tk.r(1.75) + 8.0) / 2.0)
         .border(1.0, tk.border)
         .border_layout()
         .fill(tk.card.alpha(0.95))
@@ -775,21 +767,17 @@ fn controls(tk: &Tk, c: Camera, selected: bool) -> El {
                 .on_press(|a: &mut App| zoom(a, 1.0 / 1.3, None)),
         )
         .child(
-            row()
-                .key("ca-fit")
-                .h(28.0)
-                .px(6.0)
-                .gap(4.0)
-                .center()
-                .radius(tk.r(0.375))
-                .hover(tk.accent)
-                .role("button")
-                .label(fit_label.clone())
-                .help(fit_label.clone())
-                .focusable(true)
-                .on_press(fit)
-                .child(ic(&I::FOCUS, 16.0, tk.fg))
-                .child(text(fit_label).font(tk.px(11.0, 500.0)).color(tk.fg)),
+            button::button(
+                tk,
+                "ca-fit",
+                Variant::Ghost,
+                Size::Xs,
+                Some(&I::FOCUS),
+                &fit_label,
+                true,
+            )
+            .help(fit_label.clone())
+            .on_press(fit),
         )
         .child(btn("ca-focus", &I::CROSSHAIR, focus_label).on_press(focus))
         .child(
