@@ -679,13 +679,20 @@ fn confirm_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>, msg: &str) {
             true,
         )
         .on_press(cancel_confirm),
-        btn_lg(tk, "set-confirm-ok", "OK", Btn::Primary, true)
-            .autofocus()
-            .on_press(|a: &mut App| {
-                if let Some((_, action)) = a.settings.dialog.confirm.take() {
-                    run_confirmed(a, action);
-                }
-            }),
+        // No initial focus on OK, as before: Settings asks before deleting a backend or a
+        // provider and forgetting remembered unlock, where Enter must not approve.
+        btn_lg(
+            tk,
+            "set-confirm-ok",
+            &t("common:actions.ok"),
+            Btn::Primary,
+            true,
+        )
+        .on_press(|a: &mut App| {
+            if let Some((_, action)) = a.settings.dialog.confirm.take() {
+                run_confirmed(a, action);
+            }
+        }),
         cancel_confirm,
     );
 }

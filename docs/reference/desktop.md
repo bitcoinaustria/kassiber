@@ -223,7 +223,15 @@ right panel's sheet and the Settings modal follow T3 Code instead: an opaque
 popover (or page) surface over a dimmed, 4px-blurred backdrop. Dialogs hang
 from one anchor below the title bar (8% of the window height, at least 1rem;
 `dialog_top` in `src/shell/mod.rs`) instead of centring, so a dialog whose
-content changes size grows downward rather than jumping.
+content changes size grows downward rather than jumping. Yes/no confirmations
+are the exception (`confirm_dialog` in `src/settings/controls.rs`, shared by
+Settings and the assistant): they are centred in the window, show the
+message's question as the title with the explanation below, and have no close
+mark; Cancel, Escape and the backdrop close them. A message too long for the
+window (**Check all** names every provider) scrolls above the buttons, which
+stay in reach. The assistant's confirmations focus OK; Settings' confirmations,
+which include deleting a backend or a provider and forgetting remembered
+unlock, open with the dialog itself focused, so Enter never approves them.
 
 Screens share one spacing scale in `src/theme.rs` (page inset, gap between
 cards, gap between blocks, card padding). The title bar names the page and is

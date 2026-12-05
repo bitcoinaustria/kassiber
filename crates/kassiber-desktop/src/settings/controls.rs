@@ -816,7 +816,8 @@ pub fn dialog(
 /// A yes/no confirmation (`window.confirm`, `AlertDialog`): centred in the window over the
 /// faint backdrop, the message's question as its title and the rest below it, then Cancel and
 /// OK. No close mark: Cancel, Escape and the backdrop close it. Shared by Settings and the
-/// assistant so both ask the same way.
+/// assistant so both ask the same way. It never grows past the window: a long message (**Check
+/// all** names every provider) scrolls above the buttons, which stay in reach.
 #[allow(clippy::too_many_arguments)]
 pub fn confirm_dialog(
     app: &App,
@@ -830,6 +831,11 @@ pub fn confirm_dialog(
 ) {
     let (title, body) = split_question(msg);
     let width = tk.r(28.0);
+    let win_h = if app.shell.window_h > 0.0 {
+        app.shell.window_h
+    } else {
+        900.0
+    };
     let mut c = col()
         .w(width)
         .key(key.to_owned())
@@ -850,6 +856,17 @@ pub fn confirm_dialog(
                 .wrap_anywhere(),
         );
     }
+    // The words' viewport takes what the window leaves below the title bar (40pt) after a 1rem
+    // margin each side, the card's padding, the gap and the buttons' row (about 9rem in all).
+    let words = col()
+        .key(format!("{key}-words"))
+        .w_full()
+        .min_h(0.0)
+        .max_h((win_h - 40.0 - tk.r(9.0)).max(tk.r(4.0)))
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(words);
     c = c.child(words).child(
         row()
             .w_full()
@@ -864,7 +881,6 @@ pub fn confirm_dialog(
     } else {
         tk.fg.alpha(0.06)
     };
-    let _ = app;
     layer.push(
         crate::shell::window_backdrop(format!("{key}-scrim"), wash)
             .on_press(close)
@@ -911,6 +927,56 @@ pub fn note(tk: &Tk, glyph: &'static Icon, s: impl Into<String>, color: Color) -
 #[cfg(test)]
 mod confirm_tests {
     use super::split_question;
+    use crate::app::App;
+
+    /// **Check all**'s question for many providers in a short window: the names scroll and both
+    /// buttons stay inside the window.
+    #[test]
+    fn a_long_confirmation_keeps_its_buttons_in_the_window() {
+        let size = (980.0, 480.0);
+        let spec = rune::App::new(rune::AppSpec::<App> {
+            fonts: crate::FONTS,
+            families: (crate::sans_stack(), crate::MONO),
+            setup: Some(crate::setup),
+            poll: Some(crate::poll),
+            on_key: Some(crate::on_key),
+            ..rune::AppSpec::new("Kassiber", size, crate::app::tests::quiet_app, crate::view)
+        });
+        let mut rt = spec.headless_runtime(size, rune::Env::new(true, 1.0));
+        rt.state.onboarding.identity = Some(crate::onboarding::model::Identity {
+            name: "Book".into(),
+            ..Default::default()
+        });
+        rt.state.route = crate::app::Route("/overview".into());
+        rt.state.shell.settings_open = true;
+        let names = (1..=40)
+            .map(|i| format!("Self-hosted inference gateway {i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        crate::settings::dialogs::confirm(
+            &mut rt.state,
+            format!("Check {names} now? Prompts are not sent."),
+            crate::settings::dialogs::Confirmed::CheckProviders(vec![]),
+        );
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        let rect = |key: &str| {
+            rt.elements()
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key}"))
+                .rect
+        };
+        for key in ["set-confirm-cancel", "set-confirm-ok"] {
+            let r = rect(key);
+            assert!(
+                r[1] >= 0.0 && r[1] + r[3] <= size.1,
+                "{key} must stay inside the {}pt window: {r:?}",
+                size.1
+            );
+        }
+    }
 
     #[test]
     fn a_confirmation_leads_with_its_question() {

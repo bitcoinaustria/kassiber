@@ -1571,6 +1571,24 @@ pub const SCENES: &[crate::app::Scene] = &[
             dialogs::Confirmed::CheckProviders(vec![]),
         );
     }),
+    // SYNTHETIC: **Check all**'s one question for many off-device providers: in a short window
+    // the names scroll above the buttons, which stay in reach.
+    ("settings-ai-check-all-long", |a| {
+        open_scene(a, AI);
+        let names = (1..=40)
+            .map(|i| format!("Self-hosted inference gateway {i}"))
+            .collect::<Vec<_>>();
+        crate::i18n::set_lang(a.prefs.lang);
+        dialogs::confirm(
+            a,
+            crate::i18n::tc(
+                "settings:ai.checkConfirm",
+                names.len(),
+                &[("names", &names.join(", "))],
+            ),
+            dialogs::Confirmed::CheckProviders(vec![]),
+        );
+    }),
     // External agents' host setup: a terminal command and a pasted config. They show while the
     // book's agent preference has agents on (`KASSIBER_AGENT_ACCESS_FILE`).
     ("settings-ai-agents", |a| open_scene(a, AI)),

@@ -544,9 +544,15 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             true,
         )
         .on_press(cancel),
-        btn_lg(tk, "asst-confirm-ok", "OK", Btn::Primary, true)
-            .autofocus()
-            .on_press(accept),
+        btn_lg(
+            tk,
+            "asst-confirm-ok",
+            &t("common:actions.ok"),
+            Btn::Primary,
+            true,
+        )
+        .autofocus()
+        .on_press(accept),
         cancel,
     );
 }

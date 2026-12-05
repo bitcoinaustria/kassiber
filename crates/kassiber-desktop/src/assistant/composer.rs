@@ -592,6 +592,31 @@ enum ContextPress {
     Restore(Box<dyn Fn(&mut App)>),
 }
 
+/// The frame context and file cards share: bounded width (the text inside cuts), the hairline
+/// border and the background at `fill` opacity.
+fn card_shell(tk: &Tk, key: String, fill: f32) -> El {
+    row()
+        .key(key)
+        .max_w(tk.r(16.0))
+        .shrink()
+        .gap(tk.r(0.625))
+        .center_y()
+        .radius(tk.r(0.75))
+        .border(1.0, tk.border.alpha(tk.border.a * 0.7))
+        .border_layout()
+        .fill(tk.background.alpha(fill))
+        .padding(tk.r(0.375))
+        .pr(tk.r(0.75))
+        .hover_group()
+}
+
+/// A card's second line (what it is, or that it is left out): cut at the end, whole on hover.
+fn card_caption(tk: &Tk, details: String) -> El {
+    oneline::revealed(details, Cut::End)
+        .font(tk.t2xs(400.0))
+        .color(tk.muted_fg)
+}
+
 /// One context card, shaped like `attachment_card`: a tile, the name and what it is.
 fn context_card(
     tk: &Tk,
@@ -614,19 +639,7 @@ fn context_card(
     } else {
         kind
     };
-    let card = row()
-        .key(key.clone())
-        .max_w(tk.r(16.0))
-        .shrink()
-        .gap(tk.r(0.625))
-        .center_y()
-        .radius(tk.r(0.75))
-        .border(1.0, tk.border.alpha(tk.border.a * 0.7))
-        .border_layout()
-        .fill(tk.background.alpha(if off { 0.3 } else { 0.6 }))
-        .padding(tk.r(0.375))
-        .pr(tk.r(0.75))
-        .hover_group()
+    let card = card_shell(tk, key.clone(), if off { 0.3 } else { 0.6 })
         .role("listitem")
         .label(name.clone())
         .child(
@@ -640,11 +653,7 @@ fn context_card(
         )
         .child(
             // `shrink`, not just `min_w(0)`: see `attachment_card`.
-            col().shrink().child(title).child(
-                oneline::line(details, Cut::End)
-                    .font(tk.t2xs(400.0))
-                    .color(tk.muted_fg),
-            ),
+            col().shrink().child(title).child(card_caption(tk, details)),
         );
     match press {
         ContextPress::Restore(f) => card
@@ -729,19 +738,7 @@ pub fn attachment_card(
         "asst-file-{}",
         remove.clone().unwrap_or_else(|| f.filename.clone())
     );
-    let mut card = row()
-        .key(key.clone())
-        .max_w(tk.r(16.0))
-        .shrink()
-        .gap(tk.r(0.625))
-        .center_y()
-        .radius(tk.r(0.75))
-        .border(1.0, tk.border.alpha(tk.border.a * 0.7))
-        .border_layout()
-        .fill(tk.background.alpha(0.6))
-        .padding(tk.r(0.375))
-        .pr(tk.r(0.75))
-        .hover_group()
+    let mut card = card_shell(tk, key.clone(), 0.6)
         .role("group")
         .label(f.filename.clone())
         .child(tile.a11y_hidden())
@@ -755,11 +752,7 @@ pub fn attachment_card(
                         .font(tk.txs(500.0))
                         .color(tk.fg),
                 )
-                .child(
-                    oneline::line(details, Cut::End)
-                        .font(tk.t2xs(400.0))
-                        .color(tk.muted_fg),
-                ),
+                .child(card_caption(tk, details)),
         );
     if let Some(k) = remove {
         let named = tr(

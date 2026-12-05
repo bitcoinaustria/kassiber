@@ -1955,6 +1955,8 @@ pub const SCENES: &[crate::app::Scene] = &[
     }),
     ("assistant-confirm-remote-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
+        // Worded as a press would word it: in the language the app is drawn in.
+        crate::i18n::set_lang(a.prefs.lang);
         scene_page(a);
         if let Some(p) = a.assistant.providers.ready().and_then(|l| {
             l.iter()
