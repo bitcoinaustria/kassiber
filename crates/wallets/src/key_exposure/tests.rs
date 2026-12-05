@@ -1042,3 +1042,86 @@ fn an_uncompressed_key_on_chain_exposes_the_compressed_keys_scripts() {
     assert_eq!(a["status"], "in_danger");
     assert_eq!(a["public_key"], hex(&point.serialize()));
 }
+
+#[test]
+fn a_key_revealed_by_spending_a_replaced_output_still_counts() {
+    let conn = book();
+    let k = key(45);
+    let pkh = format!("76a914{}88ac", hex(hash160::Hash::hash(&k).as_byte_array()));
+    let (a, wpkh) = (p2wpkh(&key(46)), p2wpkh(&k));
+    tx(
+        &conn,
+        "hot",
+        1,
+        &[],
+        &[(&a, 1_000), (&wpkh, 2_000)],
+        &[&a, &wpkh],
+    );
+    // An unconfirmed parent pays the key's P2PKH form; an unconfirmed child
+    // spends it, putting the key in its scriptSig.
+    let parent = json!({"txid": id(2), "confirmations": 0,
+        "vin": [{"txid": id(1), "vout": 0, "witness": reveal(46)}],
+        "vout": [{"scriptpubkey": &pkh, "value": 900}],
+        "observer_owned_scripts": [&a, &pkh]});
+    insert(&conn, "hot", 2, &parent.to_string());
+    let sig = format!("47{}21{}", "30".repeat(71), hex(&k));
+    let child = json!({"txid": id(3), "confirmations": 0,
+        "vin": [{"txid": id(2), "vout": 0, "scriptsig": sig}],
+        "vout": [{"scriptpubkey": FOREIGN, "value": 800}],
+        "observer_owned_scripts": [&pkh]});
+    insert(&conn, "hot", 3, &child.to_string());
+    // A confirmed replacement of the parent pays elsewhere.
+    let replacement = json!({"txid": id(4), "confirmations": 2,
+        "vin": [{"txid": id(1), "vout": 0, "witness": reveal(46)}],
+        "vout": [{"scriptpubkey": FOREIGN, "value": 950}],
+        "observer_owned_scripts": [&a]});
+    insert(&conn, "hot", 4, &replacement.to_string());
+    let report = run(&conn, None);
+    // The P2PKH output never existed, but its spend's broadcast showed the key.
+    assert!(report["addresses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|x| x["script_pubkey"] != pkh));
+    let other = find(&report, &wpkh);
+    assert_eq!(other["status"], "in_danger");
+    assert_eq!(other["public_key"], hex(&k));
+}
+
+#[test]
+fn an_unconfirmed_receive_that_vanished_with_its_retracted_transaction_is_no_spend() {
+    let conn = book();
+    let (s, kept) = (p2wpkh(&key(47)), p2wpkh(&key(48)));
+    // Hot keeps transaction history; the replaced payment's row was retracted.
+    tx(&conn, "hot", 1, &[], &[(&kept, 1_000)], &[&kept]);
+    let row = |wallet: &str, n: u8, block_height: Option<i64>| {
+        conn.execute(
+            "INSERT INTO wallet_utxos(id,workspace_id,profile_id,wallet_id,chain,network,asset,amount,txid,vout,outpoint,confirmation_status,confirmations,block_height,script_pubkey,anon_history_json,first_seen_at,last_seen_at,spent_at,raw_json)
+             VALUES(?,'w','p',?,'bitcoin','main','BTC',1000000,?,0,?,'unconfirmed',0,?,?,'[]','2025','2025','2025-02','{}')",
+            kassiber_store::rusqlite::params![
+                format!("v{n}-{wallet}"),
+                wallet,
+                id(n),
+                format!("{}:0", id(n)),
+                block_height,
+                s
+            ],
+        )
+        .unwrap();
+    };
+    row("hot", 5, None);
+    let report = run(&conn, None);
+    assert!(report["addresses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|x| x["script_pubkey"] != s));
+    assert_eq!(report["coverage"]["transactions_replaced"], 1);
+    // A confirmed coin, or one of an inventory-only wallet, stays a spend.
+    row("hot", 6, Some(100));
+    row("cold", 7, None);
+    let report = run(&conn, None);
+    let a = find(&report, &s);
+    assert_eq!(a["receive_count"], 2);
+    assert_eq!(a["exposure"], "spent");
+}

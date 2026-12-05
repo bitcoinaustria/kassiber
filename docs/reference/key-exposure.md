@@ -90,7 +90,11 @@ by two wallets counts once and names both. The script decides the address
 shown (a script without an address form, bare P2PK, shows none), and an
 inventory row with an address but no script is read by that address. An
 outpoint the inventory reports as no longer unspent counts as spent even
-without a stored spending input; it is then exposed without a key to show. An
+without a stored spending input; it is then exposed without a key to show.
+The exception is an unconfirmed output that left the inventory without a
+spender while its wallet keeps transaction history and no longer stores the
+funding transaction (retracted after a replacement): that transaction counts
+as replaced and its output as never received. An
 input whose `prevout` names one of the book's scripts counts as a spend from
 that address even when the funding output is not stored, and when the input is
 the wallet's own (its script is in the sync's owned list) it also counts as a
@@ -104,7 +108,8 @@ one, which counts as replaced (`coverage.transactions_replaced`, with its
 unconfirmed descendants): its outputs
 never existed (unless the inventory still reports one unspent), and its other
 inputs stay unspent but count as exposed, since its broadcast put their
-unlocking data out. A zero-value output counts as received but never as
+unlocking data out. A key revealed by spending one of its never-existing
+outputs still exposes that key's other scripts. A zero-value output counts as received but never as
 funded. A key one script put on chain also exposes
 the other single-key scripts of that key (P2PKH, P2WPKH, P2SH-P2WPKH), as a
 multi-script xpub watch wraps one key in each, whichever encoding of the key
