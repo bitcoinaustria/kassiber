@@ -973,11 +973,12 @@ fn region_x(c: &Ctx, from: f64) -> f32 {
     }
 }
 
-/// One activity dot: hit area, the dot (or a mixed-flow pie), and a count label when merged.
 /// Which merged dots draw their count above them. Dense ranges put dots closer than their
 /// counts are wide ("1311" for 13 and 11), so the counts thin out left to right: a count closer
 /// than a digit to any drawn one at about the same height is skipped, and every drawn count
-/// stays whole. A skipped dot keeps its count in its name and hover card.
+/// stays whole. A skipped dot keeps its count in its name and hover card. Widths are measured
+/// in the count's style with the app's fonts, not estimated: the system UI font's tabular
+/// digits are wider than a fixed share of an em.
 fn shown_counts(c: &Ctx, markers: &[Pt]) -> Vec<bool> {
     let st = count_style(c.tk);
     let labels: Vec<Option<CountLabel>> = markers
@@ -991,7 +992,7 @@ fn shown_counts(c: &Ctx, markers: &[Pt]) -> Vec<bool> {
             let r = dot_radius(c, e);
             Some(CountLabel {
                 x: c.marker_x(m),
-                half: super::axes::label_w(&e.count.to_string(), st.size) / 2.0,
+                half: count_w(&e.count.to_string(), st) / 2.0,
                 // The hover lifts the count with the grown dot: the label claims both places,
                 // so what is thinned does not depend on which dot is hovered.
                 top: count_top(y, r, HOVER_SCALE, st),
@@ -999,8 +1000,13 @@ fn shown_counts(c: &Ctx, markers: &[Pt]) -> Vec<bool> {
             })
         })
         .collect();
-    // About a digit apart: closer, two counts read as one number.
-    thin_counts(&labels, st.size * 0.6)
+    // A digit apart: closer, two counts read as one number.
+    thin_counts(&labels, count_w("0", st))
+}
+
+/// The drawn width of `s` (a count, or a digit) in the count's style `st`.
+fn count_w(s: &str, st: rune::TextStyle) -> f32 {
+    rune::text::measure(s, &[], st, None).0
 }
 
 /// The style of a merged dot's count.
@@ -1194,7 +1200,10 @@ fn dot_el(c: &Ctx, i: usize, m: &Pt, show_count: bool) -> El {
 mod tests {
     use rune::{App as RuneApp, AppSpec, Cx, El, Env, Runtime, canvas, el, text};
 
-    use super::{Color, CountLabel, HOVER_SCALE, Shape, count_top, last_tag, surface, thin_counts};
+    use super::{
+        Color, CountLabel, HOVER_SCALE, Shape, count_style, count_top, count_w, last_tag, surface,
+        thin_counts,
+    };
 
     #[test]
     fn counts_check_every_drawn_label_not_only_the_last() {
@@ -1218,6 +1227,41 @@ mod tests {
             thin_counts(&[at(0.0, 0.0), None, at(30.0, 0.0)], 4.0),
             [true, false, true]
         );
+    }
+
+    /// Two counts at the same height, measured with the app's fonts, as `shown_counts` measures
+    /// them: wherever both draw, at least one digit's width separates their ink boxes, which a
+    /// fixed 0.56 em estimate did not ensure for the system UI font's wider digits.
+    #[test]
+    fn drawn_counts_keep_a_measured_digit_apart() {
+        let _fonts = rune::text::with_families(crate::sans_stack(), crate::MONO);
+        let st = count_style(&crate::theme::Tk::new(true, 1.0));
+        let digit = count_w("0", st);
+        assert!(digit > 0.0);
+        let (a, b) = ("13", "11");
+        let (wa, wb) = (count_w(a, st), count_w(b, st));
+        let label = |x: f32, w: f32| {
+            Some(CountLabel {
+                x,
+                half: w / 2.0,
+                top: 0.0,
+                bottom: 12.0,
+            })
+        };
+        let mut both = 0;
+        for step in 0..400 {
+            let d = step as f32 * 0.25;
+            let drawn = thin_counts(&[label(0.0, wa), label(d, wb)], digit);
+            assert!(drawn[0]);
+            let gap = d - wa / 2.0 - wb / 2.0;
+            if drawn[1] {
+                both += 1;
+                assert!(gap >= digit - 1e-3, "{d}: {gap} < {digit}");
+            } else {
+                assert!(gap < digit, "{d}: skipped with {gap} to spare");
+            }
+        }
+        assert!(both > 0, "far apart, both draw");
     }
 
     /// Two close counts that clear each other at rest, but would touch once the lower dot is
