@@ -935,6 +935,16 @@ pub mod fixtures {
         include_bytes!("../tests/fixtures/openssl-ca.pem"),
         include_bytes!("../tests/fixtures/openssl-ca-key.pem"),
     );
+    /// An ordinary `localhost` server leaf `SELF_SIGNED`'s key issued.
+    pub const LEAF_OF_SELF_SIGNED: (&[u8], &[u8]) = (
+        include_bytes!("../tests/fixtures/lnd-leaf.pem"),
+        include_bytes!("../tests/fixtures/lnd-leaf-key.pem"),
+    );
+    /// Self-signed for `localhost`, valid only during 2020.
+    pub const EXPIRED: (&[u8], &[u8]) = (
+        include_bytes!("../tests/fixtures/expired.pem"),
+        include_bytes!("../tests/fixtures/expired-key.pem"),
+    );
     /// Issued by `TEST_CA` for `localhost` and `hidden.onion`.
     pub const CA_SIGNED: (&[u8], &[u8]) = (
         include_bytes!("../tests/fixtures/server.pem"),

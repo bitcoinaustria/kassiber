@@ -560,6 +560,7 @@ fn lwk_transport_fences_pass_through_and_other_failures_are_redacted() {
         ("stale_context", "stale_context"),
         ("tls_certificate_untrusted", "tls_certificate_untrusted"),
         ("tls_certificate_changed", "tls_certificate_changed"),
+        ("tls_certificate_expired", "tls_certificate_expired"),
         ("network_error", "backend_sync_failed"),
         ("protocol_error", "backend_sync_failed"),
     ] {

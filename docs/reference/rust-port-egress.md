@@ -233,8 +233,19 @@ Resolve trust before minting consent:
   is `Error::CertificateUntrusted` (`tls_certificate_untrusted`); with backend
   roots, a leaf that is not pinned and does not chain to them is
   `Error::CertificateChanged` (`tls_certificate_changed`, not retryable).
-  Expiry, name and other faults stay `Error::Tls`. AI provider routes keep
-  reporting both as network errors.
+  An expired certificate, whoever issued it and whether pinned or not, is
+  `Error::CertificateExpired` (`tls_certificate_expired`, not retryable):
+  webpki checks validity dates before the issuer, and a pinned leaf's dates
+  are checked on every connection. `ExplicitInsecure` checks no dates. Name
+  and other faults stay `Error::Tls`.
+- `TlsTrust::into_exact_leaf` turns a single backend certificate into an
+  exact-leaf pin (`RootSource::BackendLeaf`): the verifier accepts only that
+  certificate, in date, and has no CA fallback; anything else is
+  `CertificateChanged` (or `CertificateExpired`). kassiber-chain selects it for
+  the content-addressed pins the confirmed trust flow writes
+  (`certificates/<sha256>.pem` whose one certificate hashes to its name);
+  other backend certificate files keep the pin-or-CA behavior above.
+  AI provider routes keep reporting all three as network errors.
 - `Route::fetch_certificate` serves the explicit
   [certificate trust flow](backends.md#self-signed-certificates). It uses the
   route's gate, proxy and SNI like any connection but its own capturing
