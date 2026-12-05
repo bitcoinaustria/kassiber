@@ -10209,8 +10209,8 @@
   {
     "id": "W-fee-convention-sends-only",
     "file": "crates/wallets/src/file_import.rs",
-    "find": "        .filter(|_| direction == \"outbound\");",
-    "replace": ";",
+    "find": "direction == \"outbound\" && !amount.is_zero())",
+    "replace": "!amount.is_zero())",
     "expect_failing": [
       "the_file_statement_fills_blank_cells_and_a_rows_own_value_wins"
     ],
@@ -10285,6 +10285,36 @@
       "a_file_wallet_keeps_the_answer_for_its_own_format_only"
     ],
     "rule": "A file wallet's saved fee reading applies to its own source format only."
+  },
+  {
+    "id": "W-fee-convention-ledger-rate",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "            if text(row, \"pricing_method\") == \"generic_ledger\"\n",
+    "replace": "            if false\n",
+    "expect_failing": [
+      "a_fee_inclusive_ledger_sale_prices_its_principal"
+    ],
+    "rule": "A fee-inclusive generic-ledger send stores the rate of the principal it moved."
+  },
+  {
+    "id": "W-fee-convention-kept-reading",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "        && !convention_kept\n",
+    "replace": "",
+    "expect_failing": [
+      "a_stated_true_repairs_the_old_default_but_never_a_stated_reading"
+    ],
+    "rule": "A re-import whose fee reading the stored row keeps does not take the price derived from the other reading."
+  },
+  {
+    "id": "W-fee-convention-fee-only-file",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "direction == \"outbound\" && !amount.is_zero())",
+    "replace": "direction == \"outbound\")",
+    "expect_failing": [
+      "a_file_statement_leaves_fee_only_rows_alone"
+    ],
+    "rule": "The file-wide fee statement does not apply to fee-only rows."
   },
   {
     "id": "W-fee-convention-saved",

@@ -107,6 +107,25 @@ fn a_template_or_mapped_ledger_must_state_it_too() {
 }
 
 #[test]
+fn a_fee_inclusive_ledger_sale_prices_its_principal() {
+    // 0.002 BTC debited, 0.00001 of it the fee, sold for USD 100: the rate
+    // is 100 / 0.00199, not 100 / 0.002.
+    let file = "Type,Date,Received Amount,Received Asset,Sent Amount,Sent Asset,Fee Amount,Fee Asset,Tx-ID\n\
+        Sell,2025-01-02,100,USD,0.002,BTC,0.00001,BTC,ledger-sale\n";
+    let conn = fixture();
+    import_stated(&conn, file, Format::Ledger, "Source", None, Some(true)).unwrap();
+    let (rate, value): (String, String) = conn
+        .query_row(
+            "SELECT fiat_rate_exact,fiat_value_exact FROM transactions WHERE external_id='ledger-sale'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(value, "100");
+    assert!(rate.starts_with("50251.256281407"), "{rate}");
+}
+
+#[test]
 fn the_ledger_preview_counts_the_sends_that_need_a_statement() {
     let path = std::env::temp_dir().join(format!(
         "ledger-preview-fee-convention-{}.csv",
@@ -188,6 +207,28 @@ fn a_stated_true_repairs_the_old_default_but_never_a_stated_reading() {
     )
     .unwrap();
     assert!(ignored.contains("amount_includes_fee"), "{ignored}");
+    // The kept reading keeps its valuation and its statement, so the same
+    // re-import again changes nothing.
+    let (_, _, flag, value, raw) = stored(&conn, "send");
+    assert_eq!((flag, value), (0, Some(100.0)));
+    assert_eq!(raw["_kassiber_amount_includes_fee"], json!(false));
+    import_stated(&conn, &file, Format::Csv, "Source", None, Some(true)).unwrap();
+    let (_, _, flag, value, raw) = stored(&conn, "send");
+    assert_eq!((flag, value), (0, Some(100.0)));
+    assert_eq!(raw["_kassiber_amount_includes_fee"], json!(false));
+}
+
+#[test]
+fn a_file_statement_leaves_fee_only_rows_alone() {
+    // Answering the question for the sends does not make a fee-only row
+    // (no amount) a send whose fee exceeds its amount.
+    let conn = fixture();
+    let file = format!("{HEADER}{RECEIVE}{SEND}2025-01-04,fee-only,outbound,BTC,0,0.00001,\n");
+    import_stated(&conn, &file, Format::Csv, "Source", None, Some(true)).unwrap();
+    let (amount, fee, flag, _, raw) = stored(&conn, "fee-only");
+    assert_eq!((amount, fee, flag), (0, 1_000_000, 0));
+    assert!(raw.get("_kassiber_amount_includes_fee").is_none(), "{raw}");
+    assert_eq!(stored(&conn, "send").2, 1);
 }
 
 #[test]

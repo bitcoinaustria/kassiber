@@ -804,11 +804,12 @@ fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> 
     // The row's own statement wins over the file's; its error keeps its
     // place below.
     let own_statement = fee_convention::statement(&text(row, "amount_includes_fee"));
-    // The file-wide statement is about sends; a receipt keeps its own.
+    // The file-wide statement is about sends that move an amount; a receipt
+    // keeps its own, and a fee-only row (no amount) reads the same either way.
     let file_statement = row
         .get(fee_convention::FILE_STATEMENT)
         .and_then(Json::as_bool)
-        .filter(|_| direction == "outbound");
+        .filter(|_| direction == "outbound" && !amount.is_zero());
     let includes_fee = match &own_statement {
         Ok(own) => own.or(file_statement),
         Err(_) => None,
@@ -843,6 +844,20 @@ fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> 
                 r.multiply(&priced_amount)?.finite("fiat_value")
             })
             .transpose()?,
+    };
+    // The generic ledger derives its rate from the whole debit; a
+    // fee-inclusive send's rate prices the principal it moved.
+    let rate = match (&rate, &value) {
+        (Some(_), Some(PriceNumber::Finite(total)))
+            if text(row, "pricing_method") == "generic_ledger"
+                && priced_amount != amount
+                && !priced_amount.is_zero() =>
+        {
+            Some(PriceNumber::Finite(
+                total.div(&priced_amount, &CTX).map_err(decimal_error)?,
+            ))
+        }
+        _ => rate,
     };
     // A value-only price stays a total assertion: its unit rate is validated
     // but not stored, so a later amount correction cannot rescale it.
@@ -1516,6 +1531,15 @@ fn merge(
     if repairs_fee_inclusion(existing, r, stored_by_importer, reviewed)? {
         updates.insert("amount_includes_fee".into(), Sql::Integer(1));
     }
+    // A fee reading the stored row keeps (its correction is ignored) keeps
+    // the valuation and the raw statement that go with it: the incoming
+    // price was derived from the other reading's principal, and a stored
+    // statement taken from the file would flip the reading on the next run.
+    let convention_kept = integer_or_zero(
+        updates
+            .get("amount_includes_fee")
+            .or(existing.get("amount_includes_fee")),
+    ) != integer_or_zero(incoming.get("amount_includes_fee"));
     // A Bull row matched by txid keeps the stored quantities unless it just
     // corrected them, so the stored fingerprint must keep hashing them.
     let same_quantities = r.bull.is_none()
@@ -1566,6 +1590,7 @@ fn merge(
     .iter()
     .any(|k| existing.get(*k).is_some_and(|v| v != &Sql::Null));
     if price
+        && !convention_kept
         && (!had_price
             || priority(&string(incoming, "pricing_source_kind"), "")
                 >= priority(
@@ -1756,6 +1781,12 @@ fn merge(
                 _ => (&[], &[]),
             };
             Some(with_learned(&text, &raw, add, remove)?).filter(|t| *t != stored_text)
+        }
+        other => other,
+    };
+    let written = match written {
+        Some(text) if convention_kept => {
+            Some(fee_convention::keep_statement(&text, &stored_text)?).filter(|t| *t != stored_text)
         }
         other => other,
     };

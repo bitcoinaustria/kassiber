@@ -130,6 +130,23 @@ pub(super) fn stamp(raw_json: String, raw: Json, stated: bool) -> Result<(String
     ))
 }
 
+/// `text` with the fee-reading keys (the row's own `amount_includes_fee` and
+/// [`STAMP`]) as the stored raw record has them, for a re-import whose
+/// reading the stored row keeps.
+pub(super) fn keep_statement(text: &str, stored: &str) -> Result<String, AppError> {
+    let keys = ["amount_includes_fee", STAMP];
+    let (Ok(Py::Dict(mut items)), Ok(Py::Dict(old))) =
+        (kassiber_pytext::loads(text), kassiber_pytext::loads(stored))
+    else {
+        return Ok(text.to_owned());
+    };
+    let reading =
+        |key: &kassiber_pyjson::Key| keys.iter().any(|k| key == &kassiber_pyjson::Key::from(*k));
+    items.retain(|(key, _)| !reading(key));
+    items.extend(old.into_iter().filter(|(key, _)| reading(key)));
+    generic_json::dump(&Py::Dict(items))
+}
+
 /// Whether a stored raw record states the send's fee on top: its own
 /// `amount_includes_fee` reads false, or it took a false file-wide
 /// statement. A stated reading is never flipped by a re-import.
