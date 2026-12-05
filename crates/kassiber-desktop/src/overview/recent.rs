@@ -283,19 +283,19 @@ fn row_el(app: &App, tk: &Tk, s: &Snapshot, r: &RecentRow, i: usize, slot: &Slot
         ))
 }
 
-/// A row's title text: its wallet or counterparty (`recent_rows` never leaves it empty), with
-/// the model's "Unassigned" placeholder translated.
+/// A row's title text: its wallet or counterparty, or the translated "Unassigned" placeholder
+/// when it has neither.
 pub fn counterparty_label(r: &RecentRow) -> String {
-    if is_placeholder(r) {
-        t("overview:recentTx.unassigned")
-    } else {
-        r.counterparty.clone()
+    match &r.counterparty {
+        Some(name) => name.clone(),
+        None => t("overview:recentTx.unassigned"),
     }
 }
 
-/// Whether the row's title is the "Unassigned" placeholder (prose) rather than a name.
+/// Whether the row's title is the "Unassigned" placeholder (prose) rather than a name. A
+/// wallet that is itself named "Unassigned" is a name.
 pub fn is_placeholder(r: &RecentRow) -> bool {
-    r.counterparty == "Unassigned"
+    r.counterparty.is_none()
 }
 
 /// A row's title: a wallet name, a transfer's "from -> to", or the translated "Unassigned"
@@ -445,6 +445,37 @@ mod tests {
                 hide: false,
             }
         }
+    }
+
+    /// A wallet named "Unassigned" is a name (cut in the middle); a transaction with neither a
+    /// wallet nor a counterparty is the translated placeholder (prose, cut at its end).
+    #[test]
+    fn a_wallet_named_unassigned_is_not_the_placeholder() {
+        use crate::model::{Snapshot, Tx, recent_rows};
+        let s = Snapshot {
+            txs: vec![
+                Tx {
+                    id: "a".into(),
+                    account: "Unassigned".into(),
+                    ..Tx::default()
+                },
+                Tx {
+                    id: "b".into(),
+                    ..Tx::default()
+                },
+            ],
+            ..Snapshot::default()
+        };
+        let rows = recent_rows(&s);
+        let named = rows.iter().find(|r| r.id == "a").unwrap();
+        let none = rows.iter().find(|r| r.id == "b").unwrap();
+        assert!(!super::is_placeholder(named));
+        assert_eq!(super::counterparty_label(named), "Unassigned");
+        assert!(super::is_placeholder(none));
+        assert_eq!(
+            super::counterparty_label(none),
+            crate::i18n::t("overview:recentTx.unassigned")
+        );
     }
 
     /// With room to spare, the arrow sits right after the source, however the two names'

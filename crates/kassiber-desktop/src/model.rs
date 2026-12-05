@@ -725,7 +725,9 @@ pub fn status_label(s: TxStatus) -> &'static str {
 pub struct RecentRow {
     pub id: String,
     pub date: String,
-    pub counterparty: String,
+    /// Its wallet or counterparty; `None` when it has neither (shown as "Unassigned", which
+    /// a real wallet can also be named).
+    pub counterparty: Option<String>,
     pub type_label: String,
     pub extra_tags: usize,
     pub status: TxStatus,
@@ -768,8 +770,7 @@ pub fn recent_rows(s: &Snapshot) -> Vec<RecentRow> {
             let counterparty = [&tx.account, &tx.counter]
                 .into_iter()
                 .find(|v| !v.is_empty())
-                .cloned()
-                .unwrap_or_else(|| "Unassigned".into());
+                .cloned();
             RecentRow {
                 id: tx.id.clone(),
                 date: crate::format::tx_date(&tx.date, tx.conf > 0.0),
