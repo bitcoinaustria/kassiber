@@ -4685,9 +4685,10 @@ fn test_desktop_agent_lease_propagates_no_egress_and_preferences_to_workers() {
     });
     let service = Closing(service_with(&fake, runner));
     let data_root = root(&tmp);
+    // An absolute path on every platform (`/real/…` is not absolute on Windows).
     let pref_env = vec![(
         "KASSIBER_AGENT_ACCESS_FILE".to_owned(),
-        "/real/agent-access.json".to_owned(),
+        tmp.path().join("agent-access.json").display().to_string(),
     )];
     service
         .unlock(

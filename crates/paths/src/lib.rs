@@ -18,6 +18,21 @@ use std::{
 pub const DB_FILENAME: &str = "kassiber.sqlite3";
 pub const LEGACY_DB_FILENAME: &str = "satbooks.sqlite3";
 
+/// Directories package managers install command-line tools into (Homebrew on
+/// Apple silicon and Intel, MacPorts), searched after `PATH` for local tools
+/// such as Poppler: an app started from the Finder or the Dock inherits only
+/// `/usr/bin:/bin:/usr/sbin:/sbin`. Empty off Unix.
+pub fn tool_fallback_dirs() -> Vec<PathBuf> {
+    if cfg!(unix) {
+        ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"]
+            .into_iter()
+            .map(PathBuf::from)
+            .collect()
+    } else {
+        Vec::new()
+    }
+}
+
 /// Python's `os.path.abspath`: normalize dots lexically without following
 /// symlinks. This is for explicit user file paths, not project identity.
 pub fn abspath(path: &Path) -> std::io::Result<PathBuf> {
