@@ -796,6 +796,11 @@ static SCENES: &[crate::app::Scene] = &[
     ("chart-hover", |a| {
         chart::scene_hover_at(a, 613.0 - 261.2, 477.0 - 293.9)
     }),
+    // SYNTHETIC: the newest transaction's dot hovered, its wallet renamed in the scene only.
+    ("chart-hover-event", |a| chart::scene_hover_event(a, false)),
+    ("chart-hover-event-hidden", |a| {
+        chart::scene_hover_event(a, true)
+    }),
     ("chart-gear", |a| {
         a.chart.popup = Some(chart::ChartPopup::Gear(chart::View::Compact))
     }),
