@@ -11,7 +11,7 @@ use crate::app::App;
 use crate::i18n::{t, tc};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant, button};
+use crate::ui::button::{Size, Variant, button};
 use crate::ui::{ic, sensitive};
 use crate::wallets::conn::Conn;
 
@@ -188,27 +188,15 @@ pub fn all(app: &App, tk: &Tk, c: &Conn) -> Vec<El> {
         let label = c.label.clone();
         let mut actions = row().gap(tk.r(0.5)).flex_wrap();
         let small = |key: &str, l: String, quick: &'static str, label: String| {
-            // The notice's ink carries into its buttons (`text-amber-900 dark:text-amber-200`).
-            crate::txdetail::widgets::button_surface(
-                tk,
-                row()
-                    .key(key.to_owned())
-                    .h(tk.r(1.75))
-                    .px(tk.r(0.625))
-                    .center(),
-                Variant::Outline,
-                tk.r(1.75),
-            )
-            .role("link")
-            .label(l.clone())
-            .focusable(true)
-            .on_press(move |a: &mut App| {
-                a.navigate(&format!(
-                    "/transactions?wallet={}&quick={quick}",
-                    enc(&label)
-                ))
-            })
-            .child(text(l).font(tk.tsm(500.0)).color(ink))
+            // Plain row actions: the notice's amber stays on its icon and text, not the buttons.
+            button(tk, key, Variant::Outline, Size::Xs, None, &l, true)
+                .role("link")
+                .on_press(move |a: &mut App| {
+                    a.navigate(&format!(
+                        "/transactions?wallet={}&quick={quick}",
+                        enc(&label)
+                    ))
+                })
         };
         if review > 0.0 {
             actions = actions.child(small(

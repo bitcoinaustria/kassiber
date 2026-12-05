@@ -101,7 +101,8 @@ pub fn input(
     }
 }
 
-/// A `SelectTrigger` (`w-fit h-9`), opening `popup`.
+/// A toolbar select (the period): the shared `button::trigger` with the select's semantics (named
+/// `name`, valued `value`), opening `popup`.
 pub fn select(
     tk: &Tk,
     key: &'static str,
@@ -111,7 +112,10 @@ pub fn select(
     open: bool,
 ) -> El {
     crate::ui::popup::trigger(
-        crate::txdetail::widgets::select_trigger(tk, key, &name, &value, true),
+        crate::ui::button::trigger(tk, key, None, &value, true)
+            .role("combobox")
+            .label(name)
+            .a11y_value(value),
         crate::ui::popup::Kind::Listbox,
         open,
         move |a: &mut App| toggle(a, popup),
@@ -221,7 +225,8 @@ fn row_h(tk: &Tk) -> f32 {
     tk.r(0.375) * 2.0 + tk.r(1.25)
 }
 
-/// A `DropdownMenuContent` (`kb-glass-popover rounded-md border p-1`) of `width` under `anchor`.
+/// A `DropdownMenuContent` (`kb-glass-popover rounded-md border p-1`) at least `width` wide under
+/// `anchor`: a longer label (a German one, a long module name) widens it, within the window.
 pub fn menu(
     tk: &Tk,
     layer: &mut Vec<El>,
@@ -234,7 +239,7 @@ pub fn menu(
     let mut p = crate::ui::popup::Popup::menu(anchor, close).list_key(format!("{key}-list"));
     let mut list = col();
     if let Some(w) = width {
-        list = list.w(w - 2.0 * (tk.r(0.25) + 1.0));
+        list = list.min_w(w - 2.0 * (tk.r(0.25) + 1.0));
     } else {
         list = list.min_w(tk.r(8.0) - 2.0 * (tk.r(0.25) + 1.0));
     }
@@ -268,7 +273,12 @@ pub fn menu(
                     r = r.child(ic(g, tk.r(1.0), tk.muted_fg));
                 }
                 p.item(
-                    r.child(text(label.clone()).font(tk.tsm(400.0)).color(tk.fg)),
+                    r.child(
+                        text(label.clone())
+                            .font(tk.tsm(400.0))
+                            .color(tk.fg)
+                            .truncate(),
+                    ),
                     key,
                     label,
                     true,
@@ -335,7 +345,7 @@ pub fn menu(
         |l| {
             let mut s = menu_surface(tk, l);
             if let Some(w) = width {
-                s = s.w(w);
+                s = s.min_w(w);
             }
             s.key(key.to_owned()).max_h(tk.r(28.0))
         },
@@ -388,9 +398,14 @@ pub fn confirm(
                     .on_press(move |a: &mut App| cancel(a)),
                 )
                 .child(
-                    crate::ui::primary_button(tk, &format!("{key}-ok"), None, "OK")
-                        .autofocus()
-                        .on_press_tx(on_ok),
+                    crate::ui::primary_button(
+                        tk,
+                        &format!("{key}-ok"),
+                        None,
+                        &crate::i18n::t("common:actions.ok"),
+                    )
+                    .autofocus()
+                    .on_press_tx(on_ok),
                 ),
         );
     layer.push(

@@ -12,8 +12,8 @@
   {
     "id": "fetch-esplora-tip-read",
     "file": "crates/wallets/src/acquisition/cached.rs",
-    "find": "            depth_height = client\n                .get_text(\"blocks/tip/height\", Some(consent), deadline)",
-    "replace": "            depth_height = client\n                .get_text(\"blocks/tip/unknown\", Some(consent), deadline)",
+    "find": "            depth_height = client\n                .get_text_checked(\"blocks/tip/height\", Some(consent), deadline, &|| {\n                    cancel.check(deadline)\n                })",
+    "replace": "            depth_height = client\n                .get_text_checked(\"blocks/tip/unknown\", Some(consent), deadline, &|| {\n                    cancel.check(deadline)\n                })",
     "expect_failing": [
       "compatibility_cached_esplora_fetches_once_then_reuses_only_complete_membership"
     ],
@@ -413,12 +413,12 @@
   {
     "id": "fetch-revalidate-keeps-route",
     "file": "crates/wallets/src/fetch.rs",
-    "find": "if let Preflight::Prepared(prepared) = preflight {",
-    "replace": "if let Preflight::Prepared(prepared) = Preflight::Prepared(\"\") {",
+    "find": "let mut same = scope == self.scope && checkpoint == self.checkpoint;",
+    "replace": "let mut same = !self.observers.is_empty() && scope == self.scope && checkpoint == self.checkpoint;",
     "expect_failing": [
       "fetch_trimmed_electrum_descriptor_takes_the_compatibility_route"
     ],
-    "rule": "Revalidation keeps the route the ownership index chose."
+    "rule": "A compatibility fetch without BDK observers still passes revalidation when its scope and checkpoint match."
   },
   {
     "id": "fetch-network-check-compares-scope",
@@ -683,6 +683,56 @@
       "btcpay_provenance_routes_enrich_inside_the_savepoint"
     ],
     "rule": "A descriptor wallet's BTCPay provenance routes are read inside its publication savepoint."
+  },
+  {
+    "id": "fetch-parallel-configured-limit",
+    "file": "crates/wallets/src/fetch/parallel.rs",
+    "find": "let limit = configured(&self.backend).unwrap_or_else(|| default_limit(kind, &host));",
+    "replace": "let limit = default_limit(kind, &host);",
+    "expect_failing": [
+      "sync_service_parallel_wallets_limit_holds_across_backend_aliases_of_one_host"
+    ],
+    "rule": "A backend's parallel_wallets setting replaces the default per-host wallet limit."
+  },
+  {
+    "id": "fetch-parallel-smallest-host-limit",
+    "file": "crates/wallets/src/fetch/parallel.rs",
+    "find": "*limit = (*limit).min(lane.limit);",
+    "replace": "*limit = (*limit).max(lane.limit);",
+    "expect_failing": [
+      "aliases_of_one_host_share_the_smallest_limit"
+    ],
+    "rule": "Backends naming one host share the smallest wallet limit among them."
+  },
+  {
+    "id": "fetch-parallel-public-electrum-default",
+    "file": "crates/wallets/src/fetch/parallel.rs",
+    "find": "const PUBLIC_ELECTRUM: usize = 1;",
+    "replace": "const PUBLIC_ELECTRUM: usize = 2;",
+    "expect_failing": [
+      "public_hosts_default_to_few_wallets_and_own_nodes_to_many"
+    ],
+    "rule": "A public Electrum server syncs one wallet at a time by default."
+  },
+  {
+    "id": "sync-parallel-host-lanes",
+    "file": "crates/wallets/src/sync.rs",
+    "find": "Ok(Some(action)) => runnable.push((index, action.parallel_lane())),",
+    "replace": "Ok(Some(_)) => runnable.push((index, None)),",
+    "expect_failing": [
+      "sync_service_parallel_wallets_limit_holds_across_backend_aliases_of_one_host"
+    ],
+    "rule": "Wallet sync schedules prefetch waves by each wallet's backend host."
+  },
+  {
+    "id": "freshness-parallel-host-lanes",
+    "file": "crates/wallets/src/freshness/native.rs",
+    "find": ".map(|(_, _, found)| found.action.parallel_lane())",
+    "replace": ".map(|_| None)",
+    "expect_failing": [
+      "sync_service_parallel_wallets_limit_holds_across_backend_aliases_of_one_host"
+    ],
+    "rule": "Freshness prefetch schedules its waves by each wallet's backend host."
   },
   {
     "id": "fetch-core-range-widened",

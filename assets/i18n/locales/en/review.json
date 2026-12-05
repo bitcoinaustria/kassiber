@@ -1014,14 +1014,12 @@
     "maskAmounts": "Hide amount scale"
   },
   "imports": {
-    "description": "Add watch-only wallet sources, node integrations, exchange imports, and local files.",
     "connections": "Wallets & sources",
     "sourcesHeading": "Connection sources",
     "sourcesSubHeading": "Choose the source type. Only watch-only or read-only flows belong here.",
     "actionConfigure": "Configure",
     "actionSetup": "Setup",
-    "actionPlanned": "Planned",
-    "actionSelected": "Selected"
+    "actionPlanned": "Planned"
   },
   "inbox": {
     "updating": "Updating the books…",

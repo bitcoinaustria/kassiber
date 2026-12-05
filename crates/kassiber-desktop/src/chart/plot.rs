@@ -180,7 +180,7 @@ pub fn drawn_series(vis: Visible, has_fiat: bool) -> Visible {
 }
 
 impl Ctx<'_> {
-    fn x(&self, _col: usize, p: &Pt) -> f32 {
+    pub(super) fn x(&self, _col: usize, p: &Pt) -> f32 {
         self.geo
             .xaxis
             .x_pt(p, self.frame.left as f64, self.frame.right as f64) as f32
@@ -572,17 +572,17 @@ pub fn plot(
                 shape = shape.stroke_with(d, false, 1.0, LineCap::Butt, hair);
             }
             let tag = |label: String, x: f32, y: f32, right_aligned: bool, centred: bool| {
-                let w = 30f32.max((label.chars().count() as f32 * 5.8).round() + 10.0);
+                let w = tag_w(&label);
                 let x = if centred {
-                    (x - w / 2.0).clamp(f.left, (f.right - w).max(f.left))
+                    date_pill_span(&f, &label, x).0
                 } else if right_aligned {
                     x - w
                 } else {
                     x
                 };
                 row()
-                    .absolute(x, y - 7.5)
-                    .size(w, 15.0)
+                    .absolute(x, y - TAG_H / 2.0)
+                    .size(w, TAG_H)
                     .radius(3.0)
                     .fill(tk.fg)
                     .center()
@@ -616,7 +616,13 @@ pub fn plot(
                     false,
                 ));
             }
-            cursor_els.push(tag(day(geo.display_of(i)), x, f.bottom + 20.2, false, true));
+            cursor_els.push(tag(
+                day(geo.display_of(i)),
+                x,
+                f.bottom + DATE_PILL_DY,
+                false,
+                true,
+            ));
         }
     }
 
@@ -788,28 +794,34 @@ pub fn plot(
     if geo.zoomed {
         // Shown only while zoomed: the way back, next to the range it undoes.
         let label = strings::reset_zoom();
-        let w = label.chars().count() as f32 * tk.t2xs(500.0).size * 0.58 + 18.0;
+        let reset = crate::ui::button::button(
+            tk,
+            format!("zoom-reset-{}", view as usize),
+            crate::ui::button::Variant::Outline,
+            crate::ui::button::Size::Xs,
+            None,
+            &label,
+            true,
+        )
+        .help(format!("{label} (0)"))
+        .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+            s.chart.reset_zoom(view);
+            tx.instant();
+        });
+        // Bottom right: the lines and dots gather at the top, the zero line is quiet. The soft
+        // button sits on a popover-coloured plate so the lines do not show through it.
+        let h = tk.r(1.75);
         root = root.child(
             row()
-                .key(format!("zoom-reset-{}", view as usize))
-                // Bottom right: the lines and dots gather at the top, the zero line is quiet.
-                .absolute(f.right - w - 6.0, f.bottom - 26.0)
-                .size(w, 20.0)
-                .center()
-                .radius(10.0)
+                .pin(
+                    None,
+                    None,
+                    Some(f.w - f.right + 6.0),
+                    Some(f.h - f.bottom + 6.0),
+                )
+                .radius(h / 2.0)
                 .fill(tk.popover)
-                .hover(tk.muted)
-                .border(1.0, tk.border)
-                .role("button")
-                .label(label.clone())
-                .help(format!("{label} (0)"))
-                .focusable(true)
-                .cursor(rune::Cursor::Pointer)
-                .on_press_tx(move |s: &mut App, tx: &mut Tx| {
-                    s.chart.reset_zoom(view);
-                    tx.instant();
-                })
-                .child(text(label).font(tk.t2xs(500.0)).color(tk.fg)),
+                .child(reset),
         );
     }
     if ui.measure_armed && gesture.is_none() {
@@ -831,6 +843,24 @@ pub fn plot(
         root = root.child(anchor);
     }
     root
+}
+
+/// The crosshair's value tags and date pill: their height, and the date pill's centre under
+/// the plot (where the x-axis labels sit).
+pub const TAG_H: f32 = 15.0;
+pub const DATE_PILL_DY: f32 = 20.2;
+
+/// A crosshair tag's width for `label`.
+fn tag_w(label: &str) -> f32 {
+    30f32.max((label.chars().count() as f32 * 5.8).round() + 10.0)
+}
+
+/// The date pill's left and right ends in plot points: centred on the hovered column at `x`,
+/// clamped inside the plot. The hover card keeps clear of the same span.
+pub fn date_pill_span(f: &Frame, label: &str, x: f32) -> (f32, f32) {
+    let w = tag_w(label);
+    let left = (x - w / 2.0).clamp(f.left, (f.right - w).max(f.left));
+    (left, left + w)
 }
 
 /// The plot's own element. Everything in it is placed by the data's domain, so on a range

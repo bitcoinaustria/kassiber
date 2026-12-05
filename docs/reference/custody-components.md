@@ -95,7 +95,7 @@ conserved per exposure/unit, so BTC, L-BTC, and Lightning BTC can retain their
 rail identity while sharing Bitcoin exposure. Every carrying-value allocation
 must also remain inside one physical network domain: Bitcoin/Lightning mainnet
 is compatible with Liquid mainnet, testnet with Liquid testnet, and regtest
-with Elements regtest; signet never aliases another network. Known network
+with Elements regtest; signet and testnet4 never alias another network. Known network
 contradictions fail closed even when the authored legs omit network fields and
 only their imported wallet anchors reveal the mismatch. Reviewed conversion
 mode may cross these domains because it does not claim quantity continuity. A

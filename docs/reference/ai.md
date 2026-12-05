@@ -2278,9 +2278,12 @@ removal marked destructive.
 A sync or connection failure `tls_certificate_untrusted` means the user's own
 server presents a certificate no trusted authority signed (often self-signed);
 `tls_certificate_changed` means a backend's pinned certificate no longer
-matches the server. Trusting a certificate is the user's decision, not an
-assistant tool: the assistant points them to **Check certificate…** in the
-backend's settings or on the wallet page, or to
+matches the server; `tls_certificate_expired` means the server's certificate
+has expired, which no trust step can fix (the server's operator has to renew
+it, or the user picks another server). Trusting a certificate is the user's
+decision, not an assistant tool: the assistant points them to **Check
+certificate…** in the backend's settings, in the Add backend form after a
+failed connection test, or on the wallet page, or to
 `kassiber backends trust-certificate <name>`, which shows the SHA-256
 fingerprint to compare first ([self-signed certificates](backends.md#self-signed-certificates)).
 

@@ -2189,6 +2189,18 @@ pub(crate) mod tests {
         app.local.push_back((0, Incoming::Record { request_id: id.to_owned(), envelope: json!({"kind": kind, "schema_version": 1, "request_id": id, "data": data}) }));
     }
 
+    /// An error answer (`error`: the envelope's error object) to request `id`.
+    pub(crate) fn answer_error(app: &mut App, id: &str, error: Value) {
+        let env = json!({"kind": "error", "schema_version": 1, "request_id": id, "error": error});
+        app.local.push_back((
+            0,
+            Incoming::Record {
+                request_id: id.to_owned(),
+                envelope: env,
+            },
+        ));
+    }
+
     fn refuse(app: &mut App, id: &str, code: &str) {
         let env = json!({"kind": "error", "schema_version": 1, "request_id": id, "error": {"code": code, "message": "The active book changed before the requested input was supplied", "retryable": true}});
         app.local.push_back((

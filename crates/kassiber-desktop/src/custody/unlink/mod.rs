@@ -14,13 +14,13 @@ use rune::{Cx, El, Tx, col, row, text};
 use serde_json::{Value, json};
 
 use self::common::{Applied, Fallback, Legs, Owner, PStatus, Preview};
-use super::kit::{self, Var};
 use super::link_model::{self, date_time, kind_key};
 use super::model::{self, AUTOMATIC_UNDO_DAYS, AUTOMATIC_UNDO_REASON, LinkedMove, Pair};
 use crate::app::{App, Reply};
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::button::{self as btn, Size, Variant};
 
 /// "details" shows the move with an Unlink button; "unlink" asks to confirm it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -550,10 +550,11 @@ fn body(
                 let id = r.id.clone();
                 c = c.child(
                     row().child(
-                        kit::btn_xs(
+                        btn::button(
                             tk,
                             "unlink-link-rest",
-                            Var::Default,
+                            Variant::Default,
+                            Size::Xs,
                             Some(&I::LINK_2),
                             &t("review:transfersPage.strip.linkRest"),
                             !busy,
@@ -695,10 +696,11 @@ fn body(
         Mode::Fixed => {
             if !panel {
                 foot = foot.justify_end().child(
-                    kit::btn_md(
+                    btn::button(
                         tk,
                         "unlink-close-btn",
-                        Var::Outline,
+                        Variant::Outline,
+                        Size::Sm,
                         None,
                         &t("review:transfersPage.unlink.close"),
                         true,
@@ -709,10 +711,15 @@ fn body(
         }
         _ if details => {
             foot = foot.justify_between().child(
-                kit::btn_md(
+                btn::button(
                     tk,
                     "unlink-request",
-                    if panel { Var::Outline } else { Var::Ghost },
+                    if panel {
+                        Variant::Outline
+                    } else {
+                        Variant::Ghost
+                    },
+                    Size::Sm,
                     Some(&I::UNLINK),
                     &t("review:transfersPage.details.unlink"),
                     true,
@@ -721,10 +728,11 @@ fn body(
             );
             if !panel {
                 foot = foot.child(
-                    kit::btn_md(
+                    btn::button(
                         tk,
                         "unlink-close-btn",
-                        Var::Outline,
+                        Variant::Outline,
+                        Size::Sm,
                         None,
                         &t("review:transfersPage.unlink.close"),
                         true,
@@ -734,34 +742,39 @@ fn body(
             }
         }
         _ => {
-            let differently = kit::btn_md(
+            let differently = btn::button(
                 tk,
                 "unlink-differently",
-                Var::Ghost,
+                Variant::Ghost,
+                Size::Sm,
                 None,
                 &t("review:transfersPage.unlink.differently"),
                 !busy && ready,
             )
             .on_press(|a: &mut App| confirm(a, true));
-            let keep = kit::btn_md(
+            let keep = btn::button(
                 tk,
                 "unlink-cancel",
-                Var::Outline,
+                Variant::Outline,
+                Size::Sm,
                 None,
                 &t("review:transfersPage.undo.cancel"),
                 !busy,
             )
             .on_press(close);
-            let go = common::destructive_btn(
+            let go = btn::button_busy(
                 tk,
                 "unlink-confirm",
+                Variant::Destructive,
+                Size::Sm,
+                busy,
+                None,
                 &t(if busy {
                     "review:transfersPage.undo.undoing"
                 } else {
                     "review:transfersPage.undo.confirm"
                 }),
                 !busy && ready,
-                busy,
             )
             .on_press(|a: &mut App| confirm(a, false));
             if panel {

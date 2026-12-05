@@ -114,6 +114,7 @@ pub fn prepare(
         "rpc_file",
         "commando_peer_id",
         "display_name",
+        "parallel_wallets",
         "silent_payments",
         "silent_payment_scan_file",
         "silent_payment_scan_path",

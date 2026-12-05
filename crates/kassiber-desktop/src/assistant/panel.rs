@@ -162,23 +162,17 @@ fn resize_handle(tk: &Tk) -> El {
         )
 }
 
-/// A ghost `icon-xs` button (`size-6`, a `size-3.5` glyph).
-fn icon_xs(tk: &Tk, key: &str, glyph: &'static rune::Icon, label: String, ink: Color) -> El {
-    row()
-        .key(key.to_owned())
-        .size(tk.r(1.5), tk.r(1.5))
-        .center()
-        .radius(tk.r(0.375))
-        .hover(if tk.dark {
-            tk.accent.alpha(0.5)
-        } else {
-            tk.accent
-        })
-        .role("button")
-        .label(label.clone())
-        .help(label)
-        .focusable(true)
-        .child(ic(glyph, tk.r(0.875), ink))
+/// The tab bar's ghost icon button (1.75 rem, the size of icon buttons in rows and bars).
+fn icon_xs(tk: &Tk, key: &str, glyph: &'static rune::Icon, label: String) -> El {
+    crate::ui::button::icon_button(
+        tk,
+        key,
+        crate::ui::button::Variant::Ghost,
+        tk.r(1.75),
+        glyph,
+        tk.r(0.875),
+        label,
+    )
 }
 
 /// Arrow keys on a tab: the neighbouring tab of the panel comes forward (with wrap).
@@ -422,20 +416,16 @@ fn tab_bar(app: &App, tk: &Tk, sheet: bool, layer: &mut Vec<El>) -> El {
         }
     }
     let add_open = a.menu == Some(Menu::PanelAdd);
-    let add = icon_xs(
-        tk,
-        "asst-add-surface",
-        &I::PLUS,
-        t("assistant:panel.add"),
-        tk.muted_fg,
-    )
-    .menu_trigger(add_open, |s: &mut App| {
-        s.assistant.menu = if s.assistant.menu == Some(Menu::PanelAdd) {
-            None
-        } else {
-            Some(Menu::PanelAdd)
-        }
-    });
+    let add = icon_xs(tk, "asst-add-surface", &I::PLUS, t("assistant:panel.add")).menu_trigger(
+        add_open,
+        |s: &mut App| {
+            s.assistant.menu = if s.assistant.menu == Some(Menu::PanelAdd) {
+                None
+            } else {
+                Some(Menu::PanelAdd)
+            }
+        },
+    );
     if add_open {
         add_menu(app, tk, layer);
     }
@@ -468,7 +458,6 @@ fn tab_bar(app: &App, tk: &Tk, sheet: bool, layer: &mut Vec<El>) -> El {
                     "asst-panel-more",
                     &I::ELLIPSIS,
                     t("assistant:page.moreActions"),
-                    tk.fg,
                 ),
                 crate::ui::popup::Kind::Menu,
                 open,
@@ -509,7 +498,7 @@ fn tab_bar(app: &App, tk: &Tk, sheet: bool, layer: &mut Vec<El>) -> El {
     }
     if sheet {
         right = right.child(
-            icon_xs(tk, "asst-hide", &I::X, t("assistant:panel.hide"), tk.fg)
+            icon_xs(tk, "asst-hide", &I::X, t("assistant:panel.hide"))
                 .help(format!("{} (Esc)", t("assistant:panel.hide")))
                 .on_press(super::hide_panel),
         );
@@ -526,7 +515,6 @@ fn tab_bar(app: &App, tk: &Tk, sheet: bool, layer: &mut Vec<El>) -> El {
                 "asst-maximize",
                 if max { &I::MINIMIZE_2 } else { &I::MAXIMIZE_2 },
                 label,
-                tk.fg,
             )
             .checked(max)
             .on_press(|a: &mut App| a.detail.maximized = !a.detail.maximized),
@@ -638,11 +626,11 @@ fn add_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             .opacity(if ok { 1.0 } else { 0.5 })
             .child(ic(glyph, tk.r(1.0), tk.muted_fg))
             .child(
-                text(label.clone())
+                oneline::revealed(label.clone(), Cut::of(&label))
                     .font(tk.tsm(400.0))
-                    .color(tk.fg)
-                    .grow(1.0),
+                    .color(tk.fg),
             )
+            .child(el().grow(1.0))
             .child(crate::shell::menu_shortcut(tk, key));
         if ok {
             r = r

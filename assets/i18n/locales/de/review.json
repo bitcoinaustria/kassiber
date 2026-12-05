@@ -1014,14 +1014,12 @@
     "maskAmounts": "Größenordnung ausblenden"
   },
   "imports": {
-    "description": "Füge Watch-only-Wallet-Quellen, Node-Integrationen, Börsen-Importe und lokale Dateien hinzu.",
     "connections": "Wallets & Quellen",
     "sourcesHeading": "Verbindungsquellen",
     "sourcesSubHeading": "Wähle den Quelltyp. Nur Watch-only- oder Read-only-Abläufe gehören hierher.",
     "actionConfigure": "Konfigurieren",
     "actionSetup": "Einrichten",
-    "actionPlanned": "Geplant",
-    "actionSelected": "Ausgewählt"
+    "actionPlanned": "Geplant"
   },
   "inbox": {
     "updating": "Bücher werden aktualisiert…",

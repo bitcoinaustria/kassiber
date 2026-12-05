@@ -92,7 +92,7 @@ pub fn effective_layout(view: &HoldingsView, trend_ok: bool) -> Layout {
     }
 }
 
-/// A muted `text-xs` text button (`hover:text-foreground`, focus ring).
+/// The widget's text actions: a `Variant::Link` that the layout editor's drag passes through.
 fn text_button(
     tk: &Tk,
     key: String,
@@ -102,21 +102,16 @@ fn text_button(
     pv: bool,
     on: fn(&mut App),
 ) -> El {
-    let mut b = row()
-        .key(key)
-        .role("button")
-        .label(label.clone())
-        .focusable(true)
-        .cursor(rune::Cursor::Pointer)
-        .hover_group()
-        .focus_ring(2.0, 0.0, tk.ring)
-        .child(
-            text(label)
-                .font(tk.txs(400.0))
-                .color(tk.muted_fg)
-                .group_color(tk.fg),
-        );
-    b = super::grid::press(b, WidgetId::Holdings, pv, on);
+    let b = crate::ui::button::button(
+        tk,
+        key,
+        crate::ui::button::Variant::Link,
+        crate::ui::button::Size::Xs,
+        None,
+        &label,
+        true,
+    );
+    let mut b = super::grid::press(b, WidgetId::Holdings, pv, on);
     if let Some(h) = help {
         b = b.help(h);
     }
@@ -264,7 +259,7 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, s: &Snapshot, x: &hm::Extras, 
     let foot_h = if foot.is_empty() {
         0.0
     } else {
-        tk.r(1.125) + gap
+        tk.r(1.75) + gap
     };
     let avail = (slot.h - head_h - tk.r(0.5) - foot_h - 2.0 * gap).max(0.0);
 

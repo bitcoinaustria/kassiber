@@ -77,8 +77,13 @@ fn wants(app: &App) -> [Option<Want>; 4] {
         })
     };
     let o = &app.onboarding;
-    // The sync card shows while a refresh runs or failed; the K, only while it runs.
-    let card = shell && !app.locked && app.shell.sync_card_open && app.busy.syncing;
+    // The sync card shows while a refresh runs or failed; the K works only while it runs and its
+    // bar has no share to show (one moving thing at a time once the cells fill).
+    let card = shell
+        && !app.locked
+        && app.shell.sync_card_open
+        && app.busy.syncing
+        && !app.shell.maint.as_ref().is_some_and(|m| m.determinate());
     [
         if shell && !app.locked {
             reveal(

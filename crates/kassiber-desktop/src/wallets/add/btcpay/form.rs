@@ -1,10 +1,8 @@
 //! Form pieces the BTCPay and exchange setup panels share: `SetupField`, shadcn `Input`, the
-//! native `<select>` the panels use (`SELECT_CLASS`), `Badge`, tone notices and buttons with a
-//! `secondary` variant.
+//! native `<select>` the panels use (`SELECT_CLASS`), `Badge` and tone notices; buttons are the
+//! shared `crate::ui::button`.
 
-use rune::{
-    Color, El, Icon, Shadow, Span, TextEdit, TextStyle, col, el, rich, row, text, text_input,
-};
+use rune::{Color, El, Shadow, TextEdit, col, el, row, text, text_input};
 use rune_kit::Placement;
 
 use super::model::Tone;
@@ -251,8 +249,6 @@ pub fn select_menu(
                 text(lbl.clone())
                     .font(tk.tsm(400.0))
                     .color(tk.fg)
-                    .grow(1.0)
-                    .min_w(0.0)
                     .truncate(),
             );
         if let Some(t) = title {
@@ -280,36 +276,6 @@ pub fn select_menu(
         Placement::BottomStart,
         4.0,
     );
-}
-
-/// shadcn `Button` variants used here.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Variant {
-    Secondary,
-    Outline,
-    Ghost,
-}
-
-/// A button: `small` (2 rem) or the default size (2.25 rem), an optional leading glyph (its
-/// size is the shared button's; `spin` shows the spinner instead).
-#[allow(clippy::too_many_arguments)]
-pub fn button(
-    tk: &Tk,
-    key: &str,
-    variant: Variant,
-    small: bool,
-    glyph: Option<(&'static Icon, f32, bool)>,
-    label: &str,
-    enabled: bool,
-) -> El {
-    use crate::ui::button::{Size, Variant as V};
-    let v = match variant {
-        Variant::Secondary | Variant::Outline => V::Outline,
-        Variant::Ghost => V::Ghost,
-    };
-    let size = if small { Size::Sm } else { Size::Default };
-    let busy = glyph.is_some_and(|g| g.2);
-    crate::ui::button::button_busy(tk, key, v, size, busy, glyph.map(|g| g.0), label, enabled)
 }
 
 /// A label in a tone's ink (muted without one), optionally mono (`font-mono text-[11px]`) or
@@ -343,19 +309,6 @@ pub fn badge(tk: &Tk, label: &str, tone: Option<Tone>, mono: bool, struck: bool)
 /// A neutral label (`crate::ui::tag`).
 pub fn badge_secondary(tk: &Tk, label: &str) -> El {
     crate::ui::tag(tk, tk.muted_fg, None, label)
-}
-
-/// A link-styled inline button (`inline-flex items-center gap-1 text-xs underline`).
-pub fn link_button(tk: &Tk, key: &str, glyph: &'static Icon, label: &str, ink: Color) -> El {
-    row()
-        .key(key.to_owned())
-        .gap(tk.r(0.25))
-        .center_y()
-        .role("button")
-        .label(label.to_owned())
-        .focusable(true)
-        .child(ic(glyph, tk.r(0.75), ink))
-        .child(underlined(label, tk.txs(400.0), ink))
 }
 
 /// A two-column grid (`grid grid-cols-2 gap-N`): pairs of equal-width cells.
@@ -392,11 +345,4 @@ pub fn list_item(tk: &Tk, marker: &str, body: El) -> El {
         )
         .child(col().grow(1.0).min_w(0.0).child(body))
         .role("listitem")
-}
-
-/// `underline underline-offset-2` text.
-pub fn underlined(s: &str, font: TextStyle, ink: Color) -> El {
-    rich(s.to_owned(), vec![Span::new(0, s.len()).underline(ink)])
-        .font(font)
-        .color(ink)
 }

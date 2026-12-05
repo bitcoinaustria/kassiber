@@ -626,6 +626,7 @@ mod tests {
             ("liquidtestnet", "test"),
             ("elementsregtest", "regtest"),
             ("signet", "signet"),
+            ("testnet4", "testnet4"),
         ] {
             assert_eq!(
                 network(&json!({"event_key":{"network":input}})),
