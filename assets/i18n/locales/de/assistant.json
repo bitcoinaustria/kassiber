@@ -584,7 +584,10 @@
       "transactions_other": "{{count}} Transaktionen",
       "allCoarse": "jede Transaktion, die auf ihren ungefähren Kurs wartet",
       "classify_pair_residual": "Differenz als Netzwerkgebühr verbuchen",
-      "residualNetworkFee": "Differenz als Netzwerkgebühr verbucht"
+      "residualNetworkFee": "Differenz als Netzwerkgebühr verbucht",
+      "channel_close": "Kanalschließung ins eigene Wallet verbuchen",
+      "closeFee_one": "Schließungsgebühr {{count}} msat",
+      "closeFee_other": "Schließungsgebühr {{count}} msat"
     },
     "tax": {
       "title": "Steuerliche Änderung je Jahr",

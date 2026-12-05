@@ -5287,7 +5287,8 @@
           "custody_gap",
           "kind_override",
           "accept_coarse_prices",
-          "classify_pair_residual"
+          "classify_pair_residual",
+          "channel_close"
          ]
         },
         "transaction_id": {
@@ -5354,7 +5355,12 @@
          "enum": [
           "network_fee"
          ],
-         "description": "pair (same-asset carrying-value transfer) or classify_pair_residual: book the shortfall, the debit beyond the receipt and its observed fee, as network fees the user attests, exactly that amount and booked like an observed transfer fee. Use it when the user says the difference was fees, e.g. a Lightning channel close or sweep to their own wallet that the source row does not state; prefer it to a hand-authored manual_bridge. On pair it applies at pair time; classify_pair_residual changes a held pair afterwards and takes the case's pair.pair_id and pair.pair_fingerprint (as expected_fingerprint), like unpair. Never to clear a hold the user did not explain."
+         "description": "pair (same-asset carrying-value transfer) or classify_pair_residual: book the shortfall, the debit beyond the receipt and its observed fee, as network fees the user attests, exactly that amount and booked like an observed transfer fee. Use it when the user says the difference was fees, e.g. a Lightning channel close or sweep to their own wallet that the source row does not state; prefer it to a hand-authored manual_bridge. For a Lightning channel closed to the user's own on-chain wallet, prefer channel_close (out_transaction_id = the Lightning wallet's closing row, in_transaction_id = the on-chain receipt of the sweep, optional close_fee_msat, reason): one operation pairs them at carrying value and books the shortfall, refusing rows that do not fit with channel_close_direction, _asset, _rail, _chronology or _conservation. On pair it applies at pair time; classify_pair_residual changes a held pair afterwards and takes the case's pair.pair_id and pair.pair_fingerprint (as expected_fingerprint), like unpair. Never to clear a hold the user did not explain."
+        },
+        "close_fee_msat": {
+         "type": "integer",
+         "minimum": 0,
+         "description": "channel_close only, optional: the fee the user read for the close, msat: the whole difference between the closing debit and the receipt. Kassiber refuses the close when it differs (channel_close_conservation)."
         },
         "expires_in_days": {
          "type": "integer",

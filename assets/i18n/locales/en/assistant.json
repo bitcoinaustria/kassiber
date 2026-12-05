@@ -584,7 +584,10 @@
       "transactions_other": "{{count}} transactions",
       "allCoarse": "every transaction waiting on its approximate price",
       "classify_pair_residual": "Book difference as network fee",
-      "residualNetworkFee": "difference booked as network fee"
+      "residualNetworkFee": "difference booked as network fee",
+      "channel_close": "Book channel close to own wallet",
+      "closeFee_one": "close fee {{count}} msat",
+      "closeFee_other": "close fee {{count}} msat"
     },
     "tax": {
       "title": "Tax change by year",

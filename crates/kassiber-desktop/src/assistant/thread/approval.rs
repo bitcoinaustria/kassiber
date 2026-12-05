@@ -44,7 +44,7 @@ fn effects_ok(v: &Value) -> bool {
         && v["quarantines"].is_array()
 }
 
-const OPERATION_TYPES: [&str; 11] = [
+const OPERATION_TYPES: [&str; 12] = [
     "price_override",
     "exclude",
     "custody_component",
@@ -56,6 +56,7 @@ const OPERATION_TYPES: [&str; 11] = [
     "kind_override",
     "accept_coarse_prices",
     "classify_pair_residual",
+    "channel_close",
 ];
 
 /// `reviewArtifact`: a well-formed plan, or `None`.
@@ -547,6 +548,12 @@ fn operation_view(tk: &Tk, op: &Value, hide: bool) -> El {
             None => t("assistant:review.op.allCoarse"),
         }],
         "classify_pair_residual" => vec![residual(op)],
+        "channel_close" => vec![
+            op["close_fee_msat"]
+                .as_u64()
+                .map(|fee| tc("assistant:review.op.closeFee", fee as usize, &[]))
+                .unwrap_or_else(|| t("assistant:review.op.residualNetworkFee")),
+        ],
         _ => vec![
             text_of(&op["pair_kind"]),
             text_of(&op["policy"]),

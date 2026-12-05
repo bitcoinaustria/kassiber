@@ -125,6 +125,11 @@ covers everything the user agreed to:
 - `pair`: `out_transaction_id`, `in_transaction_id`, optional `pair_kind`,
   `policy`, `out_amount_msat` (cross-asset only), `residual` (see below),
   and a reason.
+- `channel_close`: the Lightning wallet's closing row as
+  `out_transaction_id`, the owned on-chain receipt of the sweep as
+  `in_transaction_id`, optional `close_fee_msat` and a reason. It pairs them
+  at carrying value and books the shortfall as attested network fees in one
+  operation.
 - `classify_pair_residual`: a held pair's `pair.pair_id`, its
   `pair.pair_fingerprint` as `expected_fingerprint`, `residual:
   "network_fee"` and a reason. It books the shortfall the pair left in
@@ -154,16 +159,19 @@ covers everything the user agreed to:
   approximate prices are acceptable, and offer `price_override` for any price
   they want corrected instead.
 
-A shortfall the user says was fees, such as a Lightning channel closed to
-their own on-chain wallet whose CSV row states no fee, is booked with
-`residual: "network_fee"`: on `pair` when the two legs are paired, or with
-`classify_pair_residual` on a pair already held with
-`reviewed_residual_suspense`. Prefer these to a hand-authored
+A shortfall the user says was fees is booked with `channel_close` when a
+Lightning channel was closed to their own on-chain wallet (its CSV row
+states no fee), with `residual: "network_fee"` on `pair` for another
+same-asset move, or with `classify_pair_residual` on a pair already held
+with `reviewed_residual_suspense`. Prefer these to a hand-authored
 `manual_bridge` component. Kassiber books exactly the shortfall (the debit
 beyond the receipt and its observed fee) as a fee of the source's own asset
 and rail, the same as an observed transfer fee; it refuses a pair of two
 assets, a taxable or swap pair, a pair sharing a leg with another pair, a
-pair with no shortfall, and one without a reason. Never propose it without
+pair with no shortfall, and one without a reason; `channel_close` also
+refuses rows that do not fit (`channel_close_direction`, `_asset`, `_rail`,
+`_chronology`, `_conservation`; read the hint and ask the user rather than
+picking other rows). Never propose it without
 the user saying the difference was fees; a missing wallet or an external
 payment is not a fee. Cases do not list it among `supported_operations`.
 

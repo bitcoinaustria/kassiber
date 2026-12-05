@@ -70,5 +70,53 @@
     "replace": "                let _ = rail;",
     "expect_failing": ["a_gap_residual_classifies_as_an_attested_network_fee"],
     "rule": "A gap residual booked as a network fee belongs to the rail of the source that paid it."
+  },
+  {
+    "id": "channel-close-direction",
+    "file": "crates/transfers/src/channel_close.rs",
+    "find": "    if text(&out, \"direction\") != \"outbound\" || text(&inbound, \"direction\") != \"inbound\" {",
+    "replace": "    if false {",
+    "expect_failing": ["a_channel_close_intent_refuses_rows_that_do_not_fit"],
+    "rule": "A channel close pairs the Lightning wallet's outbound row with an inbound receipt."
+  },
+  {
+    "id": "channel-close-asset",
+    "file": "crates/transfers/src/channel_close.rs",
+    "find": "    if spec::asset(&value(&out, \"asset\")) != spec::asset(&value(&inbound, \"asset\")) {",
+    "replace": "    if false {",
+    "expect_failing": ["a_channel_close_intent_refuses_rows_that_do_not_fit"],
+    "rule": "A channel close moves one asset."
+  },
+  {
+    "id": "channel-close-rail",
+    "file": "crates/transfers/src/channel_close.rs",
+    "find": "    if out_rail != \"lightning\" || in_rail != \"bitcoin\" {",
+    "replace": "    if false {",
+    "expect_failing": ["a_channel_close_intent_refuses_rows_that_do_not_fit"],
+    "rule": "A channel close moves value from a Lightning wallet to an on-chain Bitcoin wallet."
+  },
+  {
+    "id": "channel-close-chronology",
+    "file": "crates/transfers/src/channel_close.rs",
+    "find": "        (Some(closed), Some(swept)) if swept >= closed => {}",
+    "replace": "        (Some(_), Some(_)) => {}",
+    "expect_failing": ["a_channel_close_intent_refuses_rows_that_do_not_fit"],
+    "rule": "A sweep's receipt never predates the channel close it pays."
+  },
+  {
+    "id": "channel-close-receipt-exceeds",
+    "file": "crates/transfers/src/channel_close.rs",
+    "find": "    if received <= 0 || difference < 0 || received > spec::principal(&out) {",
+    "replace": "    if false {",
+    "expect_failing": ["a_channel_close_intent_refuses_rows_that_do_not_fit"],
+    "rule": "A channel close never pays out more than it debits."
+  },
+  {
+    "id": "channel-close-stated-fee",
+    "file": "crates/transfers/src/channel_close.rs",
+    "find": "        if spec::n(stated) != difference {",
+    "replace": "        if false {",
+    "expect_failing": ["a_channel_close_intent_refuses_rows_that_do_not_fit"],
+    "rule": "A stated close fee must be exactly the difference between the debit and the receipt."
   }
 ]

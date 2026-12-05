@@ -261,6 +261,20 @@ attestation without a reason. The attested pair keeps that shape: unpair it
 to change it. The authored source is the person or tool that confirmed it
 (`cli`, `gui`, `ai_tool` or `user`), never an import.
 
+In one reviewed step, the review operation `channel_close` does both:
+`out_transaction_id` (the Lightning wallet's closing row),
+`in_transaction_id` (the owned on-chain receipt of the sweep), an optional
+`close_fee_msat` (the fee the owner read for the close, the whole difference
+between the closing debit and the receipt) and a `reason`. It pairs the rows
+at carrying value, books the shortfall as above (nothing when there is
+none), and refuses rows that do not fit, each with a hint:
+`channel_close_direction` (not an outbound and an inbound row),
+`channel_close_asset` (two assets), `channel_close_rail` (the outbound is not
+on a Lightning wallet or the receipt not on an on-chain Bitcoin wallet),
+`channel_close_chronology` (the receipt predates the close) and
+`channel_close_conservation` (the receipt exceeds the debit, or a stated
+close fee is not the difference).
+
 The same choice is a review operation: `pair` with `residual`
 `network_fee`, or `classify_pair_residual` (`pair_id`,
 `expected_fingerprint`, `residual`, `reason`) for a held pair, bound to its

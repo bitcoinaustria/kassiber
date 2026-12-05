@@ -1,9 +1,9 @@
 # grant read, access full
 $ mcp serve --workspace w --profile p
 < {"jsonrpc":"2.0","id":"init","result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},… [965 bytes fnv128 da91ee6521ceeb139f9b6f99a15c8ff7]
-< {"jsonrpc":"2.0","id":"legacy-list","result":{"tools":[{"name":"status","title":"Status","descript… [86128 bytes fnv128 9c158369c7d6176f67cba2ea76034df2]
+< {"jsonrpc":"2.0","id":"legacy-list","result":{"tools":[{"name":"status","title":"Status","descript… [86825 bytes fnv128 34d357751959f0788336c9ac0bbd060d]
 < {"jsonrpc":"2.0","id":1,"result":{"supportedVersions":["2026-07-28"],"capabilities":{"tools":{}},"… [1058 bytes fnv128 eb81c857469cca39e589ca23d4720c6c]
-< {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"status","title":"Status","description":"Read K… [86269 bytes fnv128 56ab79ad6c7f0f697dd734b8928139f6]
+< {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"status","title":"Status","description":"Read K… [86966 bytes fnv128 b5788ac90869008039142de0596604e3]
 < {"jsonrpc":"2.0","error":{"code":-32602,"message":"Invalid cursor"},"id":3}
 < {"jsonrpc":"2.0","id":4,"result":{}}
 < {"jsonrpc":"2.0","error":{"code":-32601,"message":"Method not found: resources/list"},"id":5}
@@ -78,7 +78,7 @@ $ mcp serve --workspace w --profile p
 < {"jsonrpc":"2.0","id":"c63","result":{"content":[{"type":"text","text":"validation: AI tool argume… [434 bytes fnv128 ac2542f909481386c34edfbfacc4efa9]
 < {"jsonrpc":"2.0","id":"c64","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [11665 bytes fnv128 3af69b52c47e9d4419278cdc9ba6b9af]
 < {"jsonrpc":"2.0","id":"c65","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [4321 bytes fnv128 4b27218f751ee450960048dca41ab3ca]
-< {"jsonrpc":"2.0","id":"c66","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [34525 bytes fnv128 9732d415ef5bbc3ac507c45647539fd5]
+< {"jsonrpc":"2.0","id":"c66","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [35553 bytes fnv128 b655cef4d20180373d795de0906931ef]
 < {"jsonrpc":"2.0","id":"c67","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [5635 bytes fnv128 494b60cf53939c6226c6e98aa95c2e36]
 < {"jsonrpc":"2.0","id":"c68","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [5711 bytes fnv128 e16692eb2558c3e45f40edb2b5b4ca49]
 < {"jsonrpc":"2.0","id":"c69","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [4905 bytes fnv128 019b4f45e2c7376eab01a86802ac5118]
@@ -201,9 +201,9 @@ $ mcp serve --workspace w --profile p
 # grant read, access restricted
 $ mcp serve --workspace w --profile p
 < {"jsonrpc":"2.0","id":"init","result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},… [965 bytes fnv128 da91ee6521ceeb139f9b6f99a15c8ff7]
-< {"jsonrpc":"2.0","id":"legacy-list","result":{"tools":[{"name":"status","title":"Status","descript… [78128 bytes fnv128 c608f2c71bde859a77e75fa7a901f893]
+< {"jsonrpc":"2.0","id":"legacy-list","result":{"tools":[{"name":"status","title":"Status","descript… [78825 bytes fnv128 8f685ce534fb250e71885f3fe57d123c]
 < {"jsonrpc":"2.0","id":1,"result":{"supportedVersions":["2026-07-28"],"capabilities":{"tools":{}},"… [1058 bytes fnv128 eb81c857469cca39e589ca23d4720c6c]
-< {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"status","title":"Status","description":"Read K… [78269 bytes fnv128 50fc536b02961fc4b515a765c8861c5d]
+< {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"status","title":"Status","description":"Read K… [78966 bytes fnv128 baa0a6eae4dac8be21fe433c77848c14]
 < {"jsonrpc":"2.0","error":{"code":-32602,"message":"Invalid cursor"},"id":3}
 < {"jsonrpc":"2.0","id":4,"result":{}}
 < {"jsonrpc":"2.0","error":{"code":-32601,"message":"Method not found: resources/list"},"id":5}
@@ -278,7 +278,7 @@ $ mcp serve --workspace w --profile p
 < {"jsonrpc":"2.0","id":"c63","result":{"content":[{"type":"text","text":"validation: AI tool argume… [434 bytes fnv128 ac2542f909481386c34edfbfacc4efa9]
 < {"jsonrpc":"2.0","id":"c64","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [11665 bytes fnv128 3af69b52c47e9d4419278cdc9ba6b9af]
 < {"jsonrpc":"2.0","id":"c65","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [4321 bytes fnv128 4b27218f751ee450960048dca41ab3ca]
-< {"jsonrpc":"2.0","id":"c66","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [34525 bytes fnv128 9732d415ef5bbc3ac507c45647539fd5]
+< {"jsonrpc":"2.0","id":"c66","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [35553 bytes fnv128 b655cef4d20180373d795de0906931ef]
 < {"jsonrpc":"2.0","id":"c67","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [5635 bytes fnv128 494b60cf53939c6226c6e98aa95c2e36]
 < {"jsonrpc":"2.0","id":"c68","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [5711 bytes fnv128 e16692eb2558c3e45f40edb2b5b4ca49]
 < {"jsonrpc":"2.0","id":"c69","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [4905 bytes fnv128 019b4f45e2c7376eab01a86802ac5118]
@@ -385,9 +385,9 @@ $ mcp serve --workspace w --profile p
 # grant operator, access full
 $ mcp serve --workspace w --profile p
 < {"jsonrpc":"2.0","id":"init","result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},… [1351 bytes fnv128 3b66ac6937de583eee50b8df26969b0d]
-< {"jsonrpc":"2.0","id":"legacy-list","result":{"tools":[{"name":"status","title":"Status","descript… [117854 bytes fnv128 d02c9f2ef2e3b88cbceceb0b0673907d]
+< {"jsonrpc":"2.0","id":"legacy-list","result":{"tools":[{"name":"status","title":"Status","descript… [118551 bytes fnv128 2ed4d34069e9c54342a6ff30410d12be]
 < {"jsonrpc":"2.0","id":1,"result":{"supportedVersions":["2026-07-28"],"capabilities":{"tools":{}},"… [1444 bytes fnv128 4051991f7ea6dd3d34d7bd8558aef862]
-< {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"status","title":"Status","description":"Read K… [117995 bytes fnv128 d048a4eb869f7eec9529f1e11dd23eb3]
+< {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"status","title":"Status","description":"Read K… [118692 bytes fnv128 aa7cbccd2f4960af16c419a0a14e750a]
 < {"jsonrpc":"2.0","error":{"code":-32602,"message":"Invalid cursor"},"id":3}
 < {"jsonrpc":"2.0","id":4,"result":{}}
 < {"jsonrpc":"2.0","error":{"code":-32601,"message":"Method not found: resources/list"},"id":5}
@@ -470,7 +470,7 @@ $ mcp serve --workspace w --profile p
 < {"jsonrpc":"2.0","id":"c71","result":{"content":[{"type":"text","text":"validation: AI tool argume… [434 bytes fnv128 2a3056040ac03d39cad3601fe1293abe]
 < {"jsonrpc":"2.0","id":"c72","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [11665 bytes fnv128 b6050b0b0d9df0cdaeb8e9f9e77ae752]
 < {"jsonrpc":"2.0","id":"c73","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [4321 bytes fnv128 5d9d102eb37f4784fef01e2bf7a8d413]
-< {"jsonrpc":"2.0","id":"c74","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [34525 bytes fnv128 8f1bec8dfcc3257bfa21922c77f38d0c]
+< {"jsonrpc":"2.0","id":"c74","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [35553 bytes fnv128 45efa016e735ca15dd8ad9f51024c72e]
 < {"jsonrpc":"2.0","id":"c75","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [5635 bytes fnv128 768cca58a25301518949e3998e03c533]
 < {"jsonrpc":"2.0","id":"c76","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [5711 bytes fnv128 f1af989f5631c074132be010f39a951c]
 < {"jsonrpc":"2.0","id":"c77","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [4905 bytes fnv128 a8672960f76be1fb2096845e6f9dfd45]
@@ -663,9 +663,9 @@ $ mcp serve --workspace w --profile p
 # grant operator, access restricted
 $ mcp serve --workspace w --profile p
 < {"jsonrpc":"2.0","id":"init","result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},… [1351 bytes fnv128 3b66ac6937de583eee50b8df26969b0d]
-< {"jsonrpc":"2.0","id":"legacy-list","result":{"tools":[{"name":"status","title":"Status","descript… [107413 bytes fnv128 5d88c1329dbfb2e624b6b65153a0b01c]
+< {"jsonrpc":"2.0","id":"legacy-list","result":{"tools":[{"name":"status","title":"Status","descript… [108110 bytes fnv128 7f8616964a7ebd1dd00cb30ccc00728d]
 < {"jsonrpc":"2.0","id":1,"result":{"supportedVersions":["2026-07-28"],"capabilities":{"tools":{}},"… [1444 bytes fnv128 4051991f7ea6dd3d34d7bd8558aef862]
-< {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"status","title":"Status","description":"Read K… [107554 bytes fnv128 8e6435d661a95889c954a1c6a282f854]
+< {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"status","title":"Status","description":"Read K… [108251 bytes fnv128 880fa415f590763adaf09e56ad166a83]
 < {"jsonrpc":"2.0","error":{"code":-32602,"message":"Invalid cursor"},"id":3}
 < {"jsonrpc":"2.0","id":4,"result":{}}
 < {"jsonrpc":"2.0","error":{"code":-32601,"message":"Method not found: resources/list"},"id":5}
@@ -748,7 +748,7 @@ $ mcp serve --workspace w --profile p
 < {"jsonrpc":"2.0","id":"c71","result":{"content":[{"type":"text","text":"validation: AI tool argume… [434 bytes fnv128 2a3056040ac03d39cad3601fe1293abe]
 < {"jsonrpc":"2.0","id":"c72","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [11665 bytes fnv128 b6050b0b0d9df0cdaeb8e9f9e77ae752]
 < {"jsonrpc":"2.0","id":"c73","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [4321 bytes fnv128 5d9d102eb37f4784fef01e2bf7a8d413]
-< {"jsonrpc":"2.0","id":"c74","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [34525 bytes fnv128 8f1bec8dfcc3257bfa21922c77f38d0c]
+< {"jsonrpc":"2.0","id":"c74","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [35553 bytes fnv128 45efa016e735ca15dd8ad9f51024c72e]
 < {"jsonrpc":"2.0","id":"c75","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [5635 bytes fnv128 768cca58a25301518949e3998e03c533]
 < {"jsonrpc":"2.0","id":"c76","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [5711 bytes fnv128 f1af989f5631c074132be010f39a951c]
 < {"jsonrpc":"2.0","id":"c77","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [4905 bytes fnv128 a8672960f76be1fb2096845e6f9dfd45]
@@ -917,9 +917,9 @@ $ mcp serve --workspace w --profile p
 # grant accounting_decisions, access full
 $ mcp serve --workspace w --profile p
 < {"jsonrpc":"2.0","id":"init","result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},… [1393 bytes fnv128 d333d48876b29199ffde41063e4a938d]
-< {"jsonrpc":"2.0","id":"legacy-list","result":{"tools":[{"name":"status","title":"Status","descript… [150645 bytes fnv128 5e202a7efaf8814e5cacd7be44369733]
+< {"jsonrpc":"2.0","id":"legacy-list","result":{"tools":[{"name":"status","title":"Status","descript… [151342 bytes fnv128 54f090bc4c9bab3800fb89ce1728b350]
 < {"jsonrpc":"2.0","id":1,"result":{"supportedVersions":["2026-07-28"],"capabilities":{"tools":{}},"… [1486 bytes fnv128 714a01a494617a4d8d205492143dcdaa]
-< {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"status","title":"Status","description":"Read K… [150786 bytes fnv128 dd49ac43ad8d6ff807733652eb7cdfdd]
+< {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"status","title":"Status","description":"Read K… [151483 bytes fnv128 ed538b6d970b284ca1dd17ed6f759610]
 < {"jsonrpc":"2.0","error":{"code":-32602,"message":"Invalid cursor"},"id":3}
 < {"jsonrpc":"2.0","id":4,"result":{}}
 < {"jsonrpc":"2.0","error":{"code":-32601,"message":"Method not found: resources/list"},"id":5}
@@ -1004,7 +1004,7 @@ $ mcp serve --workspace w --profile p
 < {"jsonrpc":"2.0","id":"c73","result":{"content":[{"type":"text","text":"validation: AI tool argume… [434 bytes fnv128 e7fb15fea252428c3d17bee22d1eab0c]
 < {"jsonrpc":"2.0","id":"c74","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [11665 bytes fnv128 1a194eb24c6efb974054ece96c309584]
 < {"jsonrpc":"2.0","id":"c75","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [4321 bytes fnv128 0a91cfbb971b9340a56150363f263175]
-< {"jsonrpc":"2.0","id":"c76","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [34525 bytes fnv128 b1e077b9ed0a92371f36789586d65366]
+< {"jsonrpc":"2.0","id":"c76","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [35553 bytes fnv128 664beedfe0ae387c9d503ad1b2f750c0]
 < {"jsonrpc":"2.0","id":"c77","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [5635 bytes fnv128 f099363525b1d8e1e25ee25ad2474955]
 < {"jsonrpc":"2.0","id":"c78","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [5711 bytes fnv128 ed1026830f212af21d0195d13ee58dfe]
 < {"jsonrpc":"2.0","id":"c79","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [4905 bytes fnv128 bd627550e87dddc9a17c07486cb52a47]
@@ -1242,9 +1242,9 @@ $ mcp serve --workspace w --profile p
 # grant accounting_decisions, access restricted
 $ mcp serve --workspace w --profile p
 < {"jsonrpc":"2.0","id":"init","result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},… [1393 bytes fnv128 d333d48876b29199ffde41063e4a938d]
-< {"jsonrpc":"2.0","id":"legacy-list","result":{"tools":[{"name":"status","title":"Status","descript… [139294 bytes fnv128 aaec576b9d2f948433eee6b5aea9eddd]
+< {"jsonrpc":"2.0","id":"legacy-list","result":{"tools":[{"name":"status","title":"Status","descript… [139991 bytes fnv128 134df89f5b243c0255de2a8f36cf1692]
 < {"jsonrpc":"2.0","id":1,"result":{"supportedVersions":["2026-07-28"],"capabilities":{"tools":{}},"… [1486 bytes fnv128 714a01a494617a4d8d205492143dcdaa]
-< {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"status","title":"Status","description":"Read K… [139435 bytes fnv128 3017ee392887687340283aa19b07c973]
+< {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"status","title":"Status","description":"Read K… [140132 bytes fnv128 dd8916f8be14e52b28589788998cbc96]
 < {"jsonrpc":"2.0","error":{"code":-32602,"message":"Invalid cursor"},"id":3}
 < {"jsonrpc":"2.0","id":4,"result":{}}
 < {"jsonrpc":"2.0","error":{"code":-32601,"message":"Method not found: resources/list"},"id":5}
@@ -1329,7 +1329,7 @@ $ mcp serve --workspace w --profile p
 < {"jsonrpc":"2.0","id":"c73","result":{"content":[{"type":"text","text":"validation: AI tool argume… [434 bytes fnv128 e7fb15fea252428c3d17bee22d1eab0c]
 < {"jsonrpc":"2.0","id":"c74","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [11665 bytes fnv128 1a194eb24c6efb974054ece96c309584]
 < {"jsonrpc":"2.0","id":"c75","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [4321 bytes fnv128 0a91cfbb971b9340a56150363f263175]
-< {"jsonrpc":"2.0","id":"c76","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [34525 bytes fnv128 b1e077b9ed0a92371f36789586d65366]
+< {"jsonrpc":"2.0","id":"c76","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [35553 bytes fnv128 664beedfe0ae387c9d503ad1b2f750c0]
 < {"jsonrpc":"2.0","id":"c77","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [5635 bytes fnv128 f099363525b1d8e1e25ee25ad2474955]
 < {"jsonrpc":"2.0","id":"c78","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [5711 bytes fnv128 ed1026830f212af21d0195d13ee58dfe]
 < {"jsonrpc":"2.0","id":"c79","result":{"content":[{"type":"text","text":"{\"tool\":\"read_skill_ref… [4905 bytes fnv128 bd627550e87dddc9a17c07486cb52a47]

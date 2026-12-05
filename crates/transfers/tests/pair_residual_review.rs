@@ -268,3 +268,88 @@ fn review_operations_take_the_residual_only_where_it_applies() {
     assert!(normalize(&classify("network_fee")).is_ok());
     assert!(normalize(&classify("suspense_continuation")).is_err());
 }
+
+fn channel_close(fee: Option<i64>) -> Value {
+    let mut operation = dict([
+        ("type", s("channel_close")),
+        ("out_transaction_id", s("close")),
+        ("in_transaction_id", s("sweep")),
+        ("reason", s("Breez channel close swept to Sparrow")),
+    ]);
+    if let Some(fee) = fee {
+        kassiber_envelope::set(&mut operation, "close_fee_msat", fee.into());
+    }
+    operation
+}
+
+/// `channel_close` composes the pair and its attested fee in one plan.
+#[test]
+fn a_channel_close_intent_pairs_and_books_its_fee_in_one_plan() {
+    for (key, fee) in [("intent", None), ("intent-stated", Some(FEES))] {
+        let (_dir, book) = book();
+        let conn = book.connection();
+        plan_and_apply(conn, Value::List(vec![channel_close(fee)]), key)
+            .unwrap_or_else(|_| panic!("channel close refused"));
+        assert!(held(conn).is_empty(), "{:?}", held(conn));
+        assert_eq!(
+            attested(conn),
+            vec![(FEES, "lightning".into(), "user".into())]
+        );
+    }
+}
+
+#[test]
+fn a_channel_close_intent_refuses_rows_that_do_not_fit() {
+    let cases: [(&str, &str, Value); 6] = [
+        // A stated fee that is not the difference.
+        (
+            "",
+            "channel_close_conservation",
+            channel_close(Some(FEES - 1)),
+        ),
+        // The receipt and the close swapped.
+        ("", "channel_close_direction", {
+            let mut op = channel_close(None);
+            kassiber_envelope::set(&mut op, "out_transaction_id", s("sweep"));
+            kassiber_envelope::set(&mut op, "in_transaction_id", s("close"));
+            op
+        }),
+        (
+            "UPDATE transactions SET occurred_at='2025-02-01T00:00:00Z' WHERE id='sweep'",
+            "channel_close_chronology",
+            channel_close(None),
+        ),
+        (
+            r#"UPDATE wallets SET config_json='{"chain":"bitcoin","network":"main"}' WHERE id='breez'"#,
+            "channel_close_rail",
+            channel_close(None),
+        ),
+        (
+            r#"UPDATE wallets SET config_json='{"chain":"liquid","network":"liquidv1"}' WHERE id='sparrow';
+               UPDATE transactions SET asset='LBTC' WHERE id='sweep'"#,
+            "channel_close_asset",
+            channel_close(None),
+        ),
+        (
+            "UPDATE transactions SET amount=63967001 WHERE id='sweep'",
+            "channel_close_conservation",
+            channel_close(None),
+        ),
+    ];
+    for (setup, code, operation) in cases {
+        let (_dir, book) = book();
+        let conn = book.connection();
+        if !setup.is_empty() {
+            conn.execute_batch(setup).unwrap();
+        }
+        let error = refusal(plan_and_apply(conn, Value::List(vec![operation]), code));
+        assert_eq!(error.code, code, "{error:?}");
+        assert!(error.hint.is_some(), "{error:?}");
+        assert!(attested(conn).is_empty());
+    }
+    let mut negative = channel_close(None);
+    kassiber_envelope::set(&mut negative, "close_fee_msat", (-1).into());
+    assert!(
+        kassiber_transfers::review_operations::normalize(&Value::List(vec![negative])).is_err()
+    );
+}
