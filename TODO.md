@@ -880,6 +880,12 @@ projections stay Python. Progress and remaining work for this slice:
   `transfers_only_confirmed`) to ask about `fee_convention_unconfirmed` /
   `fee_convention_unstated` and pass `amount_includes_fee`, never guessing.
   Until then the blocker's hint carries it.
+- [ ] A generic JSON row with its own `amount_includes_fee` and a supplied
+  `raw_json` object that does not repeat it stores no trace of the explicit
+  reading, so a re-import with the opposite own value can flip it (Codex on
+  #953). Stamping the row's own statement changes stored bytes the frozen
+  Python import vectors pin (BTCPay, Ledger Live, generic rows), so it waits
+  for a reviewed vector rewrite.
 - [ ] Exchange contract follow-ups: bring Bull Bitcoin, Coinfinity, Pocket,
   River, Strike and 21bitcoin onto the [exchange contract](docs/reference/exchange-contract.md)
   where they are exchange-shaped (they keep their Python-pinned identities and
