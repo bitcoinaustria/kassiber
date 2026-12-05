@@ -265,6 +265,17 @@ fn a_stated_true_repairs_the_old_default_but_never_a_stated_reading() {
 }
 
 #[test]
+fn a_ledger_rows_own_statement_wins_over_the_file() {
+    let file = "Type,Date,Sent Amount,Sent Asset,Fee Amount,Fee Asset,Tx-ID,amount_includes_fee\n\
+        Withdrawal,2025-01-02,0.002,BTC,0.00001,BTC,on-top,false\n\
+        Withdrawal,2025-01-03,0.002,BTC,0.00001,BTC,inside,\n";
+    let conn = fixture();
+    import_stated(&conn, file, Format::Ledger, "Source", None, Some(true)).unwrap();
+    assert_eq!(stored(&conn, "on-top").2, 0);
+    assert_eq!(stored(&conn, "inside").2, 1);
+}
+
+#[test]
 fn a_file_statement_leaves_fee_only_rows_alone() {
     // Answering the question for the sends does not make a fee-only row
     // (no amount) a send whose fee exceeds its amount.
