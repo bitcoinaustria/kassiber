@@ -6,16 +6,17 @@ use rune::{El, TextEdit, col, row, text};
 use serde_json::{Value, json};
 
 use super::controls::{
-    Btn, PressIf, amber, btn, desc, disclosure, error_line, group, input, opt, para, select, srow,
-    summary_title, switch,
+    PressIf, amber, desc, disclosure, group, input, opt, para, select, srow, summary_title, switch,
 };
 use super::model::{self, Backend, Layer};
 use super::send;
 use crate::app::{App, Reply};
 use crate::i18n::{t, tc, tr};
 use crate::theme::Tk;
+use crate::ui::button::{Size, Variant, button};
+use crate::ui::error_line;
 
-const ENVIRONMENTS: [&str; 4] = ["main", "test", "signet", "regtest"];
+const ENVIRONMENTS: [&str; 5] = ["main", "test", "testnet4", "signet", "regtest"];
 
 #[derive(Default)]
 pub struct BookNet {
@@ -279,11 +280,13 @@ fn layer_group(app: &App, tk: &Tk, backends: &[Backend], l: Layer) -> El {
         Layer::Lightning => "lnd",
         Layer::Liquid => "liquid",
     };
-    let add = btn(
+    let add = button(
         tk,
         format!("set-add-{id}"),
+        Variant::Outline,
+        Size::Sm,
+        None,
         &t(&format!("settings:networkLayer.{id}.add")),
-        Btn::Outline,
         true,
     )
     .on_press(move |a: &mut App| super::backend::open_add(a, Some(type_id)));
@@ -291,10 +294,7 @@ fn layer_group(app: &App, tk: &Tk, backends: &[Backend], l: Layer) -> El {
         .anchor(anchor)
         .title(t(&format!("settings:networkLayer.{id}.heading")))
         .action(add)
-        .footer(format!(
-            "{} {links}",
-            t(&format!("settings:networkLayer.{id}.blurb"))
-        ));
+        .footer(links);
     if rows.is_empty() {
         g = g.row(para(
             tk,
@@ -303,49 +303,57 @@ fn layer_group(app: &App, tk: &Tk, backends: &[Backend], l: Layer) -> El {
         ));
     } else {
         for b in rows {
-            g = g.row(backend_row(app, tk, b));
+            g = g.row(backend_row(tk, b));
         }
     }
     g.build(app, tk)
 }
 
-/// `BackendLayerRow`.
-fn backend_row(app: &App, tk: &Tk, b: &Backend) -> El {
+/// `BackendLayerRow`: name (with a Standard badge), what it is and who runs it, the endpoint,
+/// and one pencil that opens it. Setting the default and deleting live on the edit page.
+fn backend_row(tk: &Tk, b: &Backend) -> El {
     let trust = model::backend_trust(b);
-    let explorer = model::explorer_base(b);
-    let mut parts: Vec<String> = vec![];
-    if b.is_default {
-        parts.push(t("settings:networkLayer.default"));
-    }
-    parts.push(model::protocol_label(b).to_owned());
-    parts.push(trust.label.clone());
-    if let Some(e) = &explorer {
-        parts.push(tr(
-            "settings:networkLayer.links",
-            &[("host", &model::host_label(e))],
-        ));
-    }
+    let mut parts: Vec<String> = vec![model::protocol_label(b).to_owned(), trust.label.clone()];
     if b.silent_payments == Some(true) {
         parts.push(t("settings:networkLayer.silentPayments"));
     }
-    let mut d = col()
-        .w_full()
+    let mut name = row().w_full().min_w(0.0).gap(tk.r(0.5)).center_y().child(
+        text(b.name.clone())
+            .font(tk.tsm(500.0))
+            .color(tk.fg)
+            .truncate(),
+    );
+    if b.is_default {
+        name = name.child(
+            text(t("settings:networkLayer.default"))
+                .font(tk.txs(500.0))
+                .color(tk.muted_fg)
+                .px(tk.r(0.375))
+                .py(tk.r(0.0625))
+                .radius(tk.r(0.25))
+                .border(1.0, tk.border),
+        );
+    }
+    let mut left = col()
+        .grow(1.0)
         .min_w(0.0)
+        .gap(tk.r(0.125))
+        .child(name)
         .child(
             text(parts.join(" · "))
                 .font(tk.tsm(400.0))
                 .color(tk.muted_fg)
-                .wrap()
+                .wrap_anywhere()
                 .help(trust.note.clone()),
         )
         .child(
             text(b.url.clone())
                 .font(tk.txs(400.0).mono())
                 .color(tk.muted_fg)
-                .truncate(),
+                .truncate_middle(),
         );
     if model::is_coreln_commando(b) {
-        d = d.child(
+        left = left.child(
             text(format!(
                 "{} {}",
                 t("settings:networkLayer.commandoUnsupported"),
@@ -357,54 +365,29 @@ fn backend_row(app: &App, tk: &Tk, b: &Backend) -> El {
             .role("alert"),
         );
     }
-    let mut controls = vec![];
     if !b.on {
-        controls.push(
+        left = left.child(
             text(t("settings:networkLayer.noEndpoint"))
                 .font(tk.tsm(400.0))
                 .color(amber(tk)),
         );
     }
-    if !b.is_default {
-        let pending = app.settings.setting_default.as_deref() == Some(b.id.as_str());
-        let enabled = app.settings.setting_default.is_none();
-        let id = b.id.clone();
-        controls.push(
-            btn(
-                tk,
-                format!("set-default-{}", b.id),
-                &t(if pending {
-                    "settings:networkLayer.settingDefault"
-                } else {
-                    "settings:networkLayer.setDefault"
-                }),
-                Btn::Outline,
-                enabled,
-            )
-            .press_if(enabled, move |a| {
-                a.settings.setting_default = Some(id.clone());
-                send(
-                    a,
-                    "ui.backends.set_default",
-                    json!({"name": id}),
-                    "settings.set_default",
-                );
-            }),
-        );
-    }
     let edit = b.clone();
-    controls.push(
-        btn(
-            tk,
-            format!("set-edit-{}", b.id),
-            &t("common:actions.edit"),
-            Btn::Outline,
-            true,
-        )
-        .label(tr("settings:networkLayer.editAria", &[("name", &b.name)]))
-        .on_press(move |a: &mut App| super::backend::open_edit(a, &edit)),
-    );
-    srow(app, tk, b.name.clone(), Some(d), controls)
+    let pencil = crate::ui::icon_button(
+        tk,
+        &format!("set-edit-{}", b.id),
+        &crate::icons::PENCIL,
+        &tr("settings:networkLayer.editAria", &[("name", &b.name)]),
+    )
+    .on_press(move |a: &mut App| super::backend::open_edit(a, &edit));
+    row()
+        .w_full()
+        .px(tk.r(1.0))
+        .py(tk.r(0.75))
+        .gap(tk.r(1.0))
+        .center_y()
+        .child(left)
+        .child(pencil)
 }
 
 // ---- Book network ----
@@ -434,11 +417,13 @@ fn book_network(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             t("settings:bookNetwork.loadError"),
             None,
             vec![
-                btn(
+                button(
                     tk,
                     "set-bn-retry",
+                    Variant::Outline,
+                    Size::Sm,
+                    None,
                     &t("common:actions.retry"),
-                    Btn::Outline,
                     true,
                 )
                 .on_press(|a: &mut App| load(a)),
@@ -446,30 +431,6 @@ fn book_network(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         ));
     }
     if let Some(b) = b.filter(|_| bound) {
-        let domains = b["domains"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|d| {
-                format!(
-                    "{}: {}",
-                    d["chain"].as_str().unwrap_or(""),
-                    d["network"].as_str().unwrap_or("")
-                )
-            })
-            .collect::<Vec<_>>()
-            .join(" · ");
-        let mut d = col()
-            .w_full()
-            .child(text(domains).font(tk.tsm(400.0)).color(tk.muted_fg).wrap());
-        if let Some(ci) = b["chain_instance_id"].as_str() {
-            d = d.child(
-                text(ci.to_owned())
-                    .font(tk.txs(400.0).mono())
-                    .color(tk.muted_fg)
-                    .wrap_anywhere(),
-            );
-        }
         let env = b["environment"]
             .as_str()
             .or(b["environment_id"].as_str())
@@ -478,7 +439,7 @@ fn book_network(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             app,
             tk,
             t("settings:bookNetwork.environment"),
-            Some(d),
+            None,
             vec![
                 text(t(&format!("settings:bookNetwork.environments.{env}")))
                     .font(tk.tsm(400.0))
@@ -502,13 +463,9 @@ fn book_network(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             None,
             |a, v| a.settings.bn.env = Some(v.to_owned()),
         );
-        g = g.row(srow(
-            app,
-            tk,
-            t("settings:bookNetwork.environment"),
-            None,
-            vec![env_sel],
-        ));
+        // The environment row is placed once the rows under it are known: alone, it also
+        // carries Review binding instead of a row holding only that button.
+        let env_at = g.rows.len();
         if env == "regtest" {
             let field = input(
                 tk,
@@ -523,11 +480,13 @@ fn book_network(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 |a: &mut App| &mut a.settings.bn.instance,
             )
             .w(tk.r(18.0));
-            let newb = btn(
+            let newb = button(
                 tk,
                 "set-bn-new-instance",
+                Variant::Outline,
+                Size::Sm,
+                None,
                 &t("settings:bookNetwork.newInstance"),
-                Btn::Outline,
                 true,
             )
             .on_press(|a: &mut App| a.settings.bn.instance = TextEdit::new(model::uuid_v4()));
@@ -664,34 +623,32 @@ fn book_network(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         }
         let busy =
             app.settings.is_busy("settings.bn_plan") || app.settings.is_busy("settings.bn_bind");
-        let mut actions = row()
-            .w_full()
-            .px(tk.r(1.0))
-            .py(tk.r(0.75))
-            .gap(tk.r(0.5))
-            .justify_end()
-            .child(
-                btn(
-                    tk,
-                    "set-bn-preview",
-                    &t("settings:bookNetwork.preview"),
-                    Btn::Outline,
-                    !busy,
-                )
-                .press_if(!busy, |a| {
-                    a.settings.bn.error = None;
-                    let r = recipe(a);
-                    send(a, "ui.networks.plan", r, "settings.bn_plan");
-                }),
-            );
+        let mut actions = vec![
+            button(
+                tk,
+                "set-bn-preview",
+                Variant::Outline,
+                Size::Sm,
+                None,
+                &t("settings:bookNetwork.preview"),
+                !busy,
+            )
+            .press_if(!busy, |a| {
+                a.settings.bn.error = None;
+                let r = recipe(a);
+                send(a, "ui.networks.plan", r, "settings.bn_plan");
+            }),
+        ];
         if can_apply {
             let bind_busy = app.settings.is_busy("settings.bn_bind");
-            actions = actions.child(
-                btn(
+            actions.push(
+                button(
                     tk,
                     "set-bn-bind",
+                    Variant::Outline,
+                    Size::Sm,
+                    None,
                     &t("settings:bookNetwork.bind"),
-                    Btn::Outline,
                     !bind_busy,
                 )
                 .press_if(!bind_busy, |a| {
@@ -706,7 +663,24 @@ fn book_network(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 }),
             );
         }
-        g = g.row(actions);
+        let env_label = t("settings:bookNetwork.environment");
+        if g.rows.len() == env_at {
+            let mut controls = vec![env_sel];
+            controls.extend(actions);
+            g.rows.push(srow(app, tk, env_label, None, controls));
+        } else {
+            g.rows
+                .insert(env_at, srow(app, tk, env_label, None, vec![env_sel]));
+            g = g.row(
+                row()
+                    .w_full()
+                    .px(tk.r(1.0))
+                    .py(tk.r(0.75))
+                    .gap(tk.r(0.5))
+                    .justify_end()
+                    .children(actions),
+            );
+        }
     }
     if let Some(e) = &bn.error {
         g = g.row(
@@ -789,11 +763,13 @@ fn partition(app: &App, tk: &Tk, inv: &Value) -> El {
             .py(tk.r(0.75))
             .justify_end()
             .child(
-                btn(
+                button(
                     tk,
                     "set-split-preview",
+                    Variant::Outline,
+                    Size::Sm,
+                    None,
                     &t("settings:bookNetwork.preview"),
-                    Btn::Outline,
                     can_preview,
                 )
                 .press_if(can_preview, |a| {
@@ -919,11 +895,13 @@ fn partition(app: &App, tk: &Tk, inv: &Value) -> El {
             ));
             // The destination field, and the desktop's native Save dialog that fills it
             // (`saveFile({ defaultPath: "network-partition.kassiber" })`).
-            let pick = btn(
+            let pick = button(
                 tk,
                 "set-split-dest-pick",
+                Variant::Outline,
+                Size::Sm,
+                None,
                 &t("common:actions.save"),
-                Btn::Outline,
                 true,
             )
             .on_press_tx(|_a: &mut App, tx: &mut rune::Tx| {
@@ -972,11 +950,13 @@ fn partition(app: &App, tk: &Tk, inv: &Value) -> El {
                     .py(tk.r(0.75))
                     .justify_end()
                     .child(
-                        btn(
+                        button(
                             tk,
                             "set-split-export",
+                            Variant::Outline,
+                            Size::Sm,
+                            None,
                             &t("settings:bookNetwork.partition.export"),
-                            Btn::Outline,
                             ok,
                         )
                         .press_if(ok, move |a| {
@@ -1013,13 +993,9 @@ fn partition(app: &App, tk: &Tk, inv: &Value) -> El {
         rows.push(para(tk, t("settings:bookNetwork.partition.saved"), tk.fg).role("status"));
         if !bn.part_saved_actions.is_empty() {
             rows.push(
-                crate::toastopen::links(
-                    tk,
-                    &bn.part_saved_actions,
-                    |a| format!("set-split-{}", a.id),
-                    tk.muted_fg,
-                    tk.fg,
-                )
+                crate::toastopen::links(tk, &bn.part_saved_actions, |a| {
+                    format!("set-split-{}", a.id)
+                })
                 .px(tk.r(1.0))
                 .pb(tk.r(0.75)),
             );

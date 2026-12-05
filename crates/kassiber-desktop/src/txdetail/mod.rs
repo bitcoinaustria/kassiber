@@ -304,6 +304,8 @@ impl Target {
 
 pub struct DetailUi {
     pub open: Option<Box<Open>>,
+    /// The copy button showing its check, and until when.
+    pub copied: Option<(String, f64)>,
     /// The panel's detail tabs, in the order they opened; `active_tab` is the one shown.
     pub tabs: Vec<TabSlot>,
     pub active_tab: usize,
@@ -353,6 +355,7 @@ impl Default for DetailUi {
     fn default() -> Self {
         DetailUi {
             open: None,
+            copied: None,
             tabs: vec![],
             active_tab: 0,
             tab_hover: None,
@@ -1054,7 +1057,8 @@ pub fn docked_width(app: &App) -> f32 {
 /// Opens an external target (attachment URL or file) with the system handler. Headless runs
 /// never open anything.
 pub fn open_external(target: &str) -> bool {
-    if rune::tooling::headless_run().is_some() {
+    // Tooling (snapshots, scenes, the scene check, tests) never hands a link to the browser.
+    if rune::tooling::headless_run().is_some() || crate::persist::file::tooling_run() {
         return true;
     }
     #[cfg(target_os = "macos")]

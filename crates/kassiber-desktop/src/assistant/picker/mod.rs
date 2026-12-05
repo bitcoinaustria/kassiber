@@ -20,7 +20,7 @@ use rune::{Cx, El, Key, KeyEvent, TextEdit, Tx};
 use serde_json::json;
 
 use crate::app::{App, Load, Reply};
-use crate::assistant::model::Provider;
+use crate::assistant::model::{Provider, RowId};
 use crate::theme::Tk;
 use data::{ModelRow, Snapshot};
 
@@ -74,8 +74,12 @@ pub struct State {
     pub footer_error: Option<String>,
     pub focus: Focus,
     pub focus_gen: u32,
-    /// Cached-only listings by provider (`ai.list_models` with `cached_only`).
+    /// Cached-only listings by provider (`ai.list_models` with `cached_only`), each with the
+    /// endpoint it was read for.
     pub listings: HashMap<String, Snapshot>,
+    /// Cached listing reads in flight: each one's ticket (a book reset drops them with their
+    /// answers), provider and the endpoint it was sent for.
+    pub reads: Vec<(crate::app::Ticket, String, String)>,
     /// The restore reads were sent for this provider list.
     pub restored: bool,
 }
@@ -85,25 +89,41 @@ pub fn providers(app: &App) -> Vec<Provider> {
     let Some(all) = app.assistant.providers.ready() else {
         return vec![];
     };
-    let enabled: Vec<&Provider> = all.iter().filter(|p| p.enabled).collect();
     let preferred = app
         .assistant
         .selection
         .as_ref()
         .map(|(p, _)| p.clone())
         .or_else(|| all.iter().find(|p| p.is_default).map(|p| p.name.clone()));
+    // Built-ins the user never set up (`set_up: false`, the settings' "N more providers") stay
+    // out of the picker; the current selection stays so a chat never loses its model.
+    let enabled: Vec<&Provider> = all
+        .iter()
+        .filter(|p| {
+            p.enabled
+                && (p.raw["set_up"].as_bool() != Some(false)
+                    || preferred.as_deref() == Some(p.name.as_str()))
+        })
+        .collect();
     data::dedupe(&enabled, preferred.as_deref())
 }
 
 /// What the last check of `p` left: the cached listing, or a ready runtime check's models
 /// (the newer one wins, as `useRestoreProviderModelChecks` decides).
 pub fn snapshot(app: &App, p: &Provider) -> Option<Snapshot> {
-    let listing = app.assistant.picker.listings.get(&p.name).cloned();
+    // Results belong to the endpoint that was checked, not to the row's name.
+    let listing = app
+        .assistant
+        .picker
+        .listings
+        .get(&p.name)
+        .filter(|s| s.is_for(&p.base_url))
+        .cloned();
     let runtime = app
         .assistant
         .runtime
         .iter()
-        .find(|(n, _)| *n == p.name)
+        .find(|(n, v)| *n == p.name && data::stamped_for(v, &p.base_url))
         .and_then(|(_, v)| {
             let checked = v["checked_at"].as_str()?.to_owned();
             let st = v["providers"].as_array().and_then(|a| a.first());
@@ -116,6 +136,7 @@ pub fn snapshot(app: &App, p: &Provider) -> Option<Snapshot> {
                 stale: v["stale"].as_bool().unwrap_or(false),
                 error: v["error"]["message"].as_str().map(str::to_owned),
                 checked_at: Some(checked),
+                endpoint: Some(p.base_url.clone()),
             })
         });
     match (listing, runtime) {
@@ -353,7 +374,7 @@ pub fn highlighted(app: &App, items: &[Item]) -> Option<usize> {
 /// Why the last check of `p` left no fresh listing: the error of a check run here, else the
 /// cached listing's (stale or failed). Only ever the outcome of a check the user started.
 pub fn provider_warning(app: &App, p: &Provider) -> Option<String> {
-    if let Some(e) = app.assistant.checks.check_errors.get(&p.name) {
+    if let Some(e) = crate::assistant::checks::check_error(app, p) {
         return Some(e.clone());
     }
     snapshot(app, p)
@@ -428,6 +449,15 @@ pub fn close(app: &mut App) {
     s.footer_error = None;
 }
 
+/// The rail's **+**: Settings → Assistant with the providers not set up yet unfolded, where
+/// a built-in is set up and another one added.
+pub fn add_provider(app: &mut App) {
+    close(app);
+    if crate::settings::open_index(app, crate::settings::AI) {
+        app.settings.open.insert("set-ai-notsetup".into(), true);
+    }
+}
+
 pub fn toggle(app: &mut App, host: &'static str) {
     if app.assistant.picker.open == Some(host) {
         close(app);
@@ -460,9 +490,9 @@ pub fn pick(app: &mut App, provider: &str, model: &str) {
     crate::assistant::checks::pick(app, provider, model);
 }
 
-/// The pick itself, once the provider may be used.
-pub fn commit_pick(app: &mut App, provider: &str, model: &str) {
-    app.assistant.selection = Some((provider.to_owned(), model.to_owned()));
+/// The pick itself, once the provider may be used: `model` of the row `p`.
+pub fn commit_pick(app: &mut App, p: &Provider, model: &str) {
+    crate::assistant::choose(app, RowId::of(p), model.to_owned());
     app.assistant.picker.footer_error = None;
     let (opts, _) = effort_options(app);
     if !opts.is_empty() && app.assistant.effort != "auto" && !opts.contains(&app.assistant.effort) {
@@ -680,33 +710,38 @@ pub fn poll(app: &mut App, _tx: &mut Tx) -> bool {
             .map(|p| (p.name.clone(), p.base_url.clone()))
             .collect();
         for (name, url) in checked {
-            app.send(
+            let ticket = app.send_ticket(
                 "ai.list_models",
                 json!({"provider": name, "base_url": url, "cached_only": true}),
                 "assistant.picker.models",
             );
+            app.assistant.picker.reads.push((ticket, name, url));
         }
         changed = true;
     }
-    // A remembered selection whose provider was switched off falls back to the default.
-    if let Some((sp, _)) = &app.assistant.selection
+    if carry_selection(app) {
+        changed = true;
+    }
+    // A provider checked from Settings while the list loaded takes over a choice the list
+    // showed is not this book's (`checks::settings_checked`), if its row is still the one
+    // that was checked.
+    if let Some((row, m)) = app.assistant.checks.candidate.take()
+        && app.assistant.selection.is_none()
         && app
             .assistant
             .providers
             .ready()
-            .is_some_and(|all| all.iter().any(|p| p.name == *sp && !p.enabled))
+            .is_some_and(|all| all.iter().any(|p| p.enabled && row.matches(p)))
     {
-        app.assistant.selection = None;
+        crate::assistant::choose(app, row, m);
         changed = true;
     }
     // Seed a selection from the default provider's saved default model, or the first usable
     // model a previous check listed; a CLI's "default" yields to its first listed model.
     let provs = providers(app);
-    let fallback = provs
-        .iter()
-        .find(|p| p.is_default)
-        .or(provs.first())
-        .cloned();
+    // Without a default (cleared, or its row deleted) the book shows its setup instead of
+    // choosing some other row for the user.
+    let fallback = provs.iter().find(|p| p.is_default).cloned();
     match app.assistant.selection.clone() {
         Some((sp, sm)) if sm == "default" => {
             if let Some(p) = provs.iter().find(|p| p.name == sp && data::is_cli(p))
@@ -714,14 +749,14 @@ pub fn poll(app: &mut App, _tx: &mut Tx) -> bool {
                     .and_then(|s| s.models.into_iter().next())
                     .filter(|m| m.id != "default")
             {
-                app.assistant.selection = Some((sp, first.id));
+                crate::assistant::choose(app, RowId::of(p), first.id);
                 changed = true;
             }
         }
         None => {
             if let Some(p) = fallback {
                 if let Some(d) = &p.default_model {
-                    app.assistant.selection = Some((p.name.clone(), d.clone()));
+                    crate::assistant::choose(app, RowId::of(&p), d.clone());
                     changed = true;
                 } else if let Some(m) = snapshot(app, &p).and_then(|s| {
                     if data::is_cli(&p) {
@@ -730,7 +765,7 @@ pub fn poll(app: &mut App, _tx: &mut Tx) -> bool {
                         s.models.into_iter().find(data::runs_assistant)
                     }
                 }) {
-                    app.assistant.selection = Some((p.name.clone(), m.id));
+                    crate::assistant::choose(app, RowId::of(&p), m.id);
                     changed = true;
                 }
             }
@@ -756,22 +791,129 @@ pub fn poll(app: &mut App, _tx: &mut Tx) -> bool {
     changed
 }
 
+/// The remembered model in the book that is open. The choice is one preference for every
+/// book, but providers are each book's own rows, so a choice is bound to the row it was made
+/// on (`assistant.selection_row`: name, kind and endpoint) and holds only on a row that is
+/// still that one:
+///
+/// - When a book's rows first arrive (after a launch, a book switch or leaving the demo) the
+///   choice may be another book's. It stays on this book's row of the same name, kind and
+///   endpoint, switched on and acknowledged here (the off-device notice is each book's). A
+///   subscription app's choice (`claude-cli://`, `codex-cli://` …, which use this computer's
+///   own sign-in) otherwise moves to this book's acknowledged row of the same app. Anything
+///   else is not carried: this book's own default model takes over (`poll`), or, without one,
+///   its setup shows, rather than naming a provider it does not have.
+/// - After that the choice is this book's: it stays while its row is that row and switched on.
+///   Switched off, removed, or edited to another kind or endpoint, the default's model takes
+///   over; the choice never moves to another row of the same app inside the book.
+///
+/// A saved choice without a recorded row (saved by a build that did not record it) holds on
+/// no row: the names Kassiber gives the apps (the seeded `codex`, Add provider's `codex-cli`)
+/// still stand for that app's locator, anything else falls back as above. A choice made in
+/// the open book before its rows were read (`assistant::choose_here`) binds to its row then.
+///
+/// True when the selection changed.
+fn carry_selection(app: &mut App) -> bool {
+    let Some(all) = app.assistant.providers.ready() else {
+        return false;
+    };
+    let arriving = !app.assistant.selection_settled;
+    app.assistant.selection_settled = true;
+    let Some((sp, sm)) = app.assistant.selection.clone() else {
+        let had_row = app.assistant.selection_row.take().is_some();
+        return had_row;
+    };
+    let row = app.assistant.selection_row.clone().filter(|r| r.name == sp);
+    if row.is_none()
+        && !arriving
+        && let Some(p) = all.iter().find(|p| p.name == sp && p.enabled)
+    {
+        // A choice made in this book before its rows were read (`assistant::choose_here`).
+        app.assistant.selection_row = Some(RowId::of(p));
+        return false;
+    }
+    let acknowledged = |p: &Provider| p.kind == "local" || p.acknowledged_at.is_some();
+    let holds = row.as_ref().is_some_and(|r| {
+        all.iter()
+            .any(|p| r.matches(p) && p.enabled && (!arriving || acknowledged(p)))
+    });
+    if holds {
+        return false;
+    }
+    // A choice made here on a row this list does not have yet (just saved, or written again)
+    // waits for the provider list on its way instead of falling back; a row that is listed
+    // but changed or switched off is judged now.
+    let list_in_flight = app
+        .pending
+        .values()
+        .any(|(_, kind, _)| kind == "ai.providers.list");
+    if !arriving && list_in_flight && !all.iter().any(|p| p.name == sp) {
+        return false;
+    }
+    // Only a choice another book (or an earlier build) made follows its app; one made in this
+    // book whose row went falls back to the default.
+    let target = if arriving || row.is_none() {
+        let runtime = match &row {
+            Some(r) => r.runtime(),
+            None => known_runtime(&sp),
+        };
+        runtime.and_then(|rt| {
+            let mut apps = all.iter().filter(|p| {
+                p.enabled && data::native_runtime(&p.base_url) == Some(rt) && acknowledged(p)
+            });
+            let same_name = apps.clone().find(|p| p.name == sp);
+            same_name.or_else(|| apps.next()).map(RowId::of)
+        })
+    } else {
+        None
+    };
+    // A rejected choice leaves no trace of the row it named: the default that takes over is
+    // judged as itself, and a pick of it stays.
+    match target {
+        Some(r) => crate::assistant::choose(app, r, sm),
+        None => {
+            app.assistant.selection = None;
+            app.assistant.selection_row = None;
+        }
+    }
+    true
+}
+
+/// The subscription app a provider row name stands for when the choice recorded no row: the
+/// names Kassiber gives them (the seeded `codex`, Add provider's `codex-cli`).
+fn known_runtime(name: &str) -> Option<&'static str> {
+    super::setup::AGENTS
+        .iter()
+        .find(|(n, _, _)| *n == name)
+        .map(|(_, _, url)| *url)
+        .or_else(|| crate::settings::aiform::preset(name).map(|p| p.base_url))
+        .and_then(data::native_runtime)
+}
+
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
-    if tag != "assistant.picker.models" || r.error.is_some() {
+    if tag != "assistant.picker.models" {
         return;
     }
-    let Some(name) = r.data["provider"].as_str() else {
+    // The provider and endpoint this read was sent for (the daemon refuses it for a row that
+    // names another).
+    let reads = &app.assistant.picker.reads;
+    let Some(i) = reads.iter().position(|(t, _, _)| t.answers(app)) else {
         return;
     };
+    let (_, name, url) = app.assistant.picker.reads.remove(i);
+    if r.error.is_some() {
+        return;
+    }
     let snap = Snapshot {
         models: ModelRow::parse_list(&r.data["models"]),
         stale: r.data["stale"].as_bool().unwrap_or(false),
         error: r.data["error"]["message"].as_str().map(str::to_owned),
         checked_at: r.data["checked_at"].as_str().map(str::to_owned),
+        endpoint: Some(url),
     };
     // An unchecked endpoint contributes nothing.
     if snap.checked_at.is_some() {
-        app.assistant.picker.listings.insert(name.to_owned(), snap);
+        app.assistant.picker.listings.insert(name, snap);
     }
 }
 
@@ -831,7 +973,10 @@ pub fn mount(app: &App, cx: &mut Cx<App>, tk: &Tk, host: &'static str, layer: &m
 }
 
 fn scene(a: &mut App, selection: Option<(&str, &str)>) {
-    a.assistant.selection = selection.map(|(p, m)| (p.to_owned(), m.to_owned()));
+    match selection {
+        Some((p, m)) => crate::assistant::choose_here(a, p, m),
+        None => a.assistant.selection = None,
+    }
     a.navigate("/assistant");
     crate::assistant::prime(a);
     open(a, "page", false);
@@ -862,8 +1007,35 @@ fn synthetic_listing(a: &mut App) {
             stale: false,
             error: None,
             checked_at: Some("2026-11-16T08:00:00Z".into()),
+            endpoint: Some(ollama_url(a)),
         },
     );
+}
+
+/// The open book's Ollama row's endpoint (the seeded one when the list has none yet).
+fn ollama_url(a: &App) -> String {
+    a.assistant
+        .providers
+        .ready()
+        .and_then(|l| l.iter().find(|p| p.name == "ollama"))
+        .map_or_else(
+            || "http://localhost:11434/v1".into(),
+            |p| p.base_url.clone(),
+        )
+}
+
+/// SYNTHETIC: the listing with ids and names longer than the list is wide, one of them chosen.
+pub fn scene_overflow(a: &mut App) {
+    synthetic_listing(a);
+    let long = crate::assistant::synthetic::LONG_MODEL;
+    let mut named =
+        ModelRow::bare("hf.co/bartowski/Mistral-Small-3.2-24B-Instruct-2506-GGUF:Q6_K_L");
+    named.display_name = Some("Mistral Small 3.2 24B Instruct (June 2025, long context)".into());
+    if let Some(l) = a.assistant.picker.listings.get_mut("ollama") {
+        l.models.insert(0, ModelRow::bare(long));
+        l.models.insert(1, named);
+    }
+    scene(a, Some(("ollama", long)));
 }
 
 fn scene_with_models(a: &mut App) {
@@ -938,9 +1110,17 @@ pub fn scene_remote(a: &mut App) {
 /// SYNTHETIC: Ollama's last check failed (the rail's warning glyph and the header's line).
 pub fn scene_warning(a: &mut App) {
     scene(a, None);
+    let url = providers(a)
+        .into_iter()
+        .find(|p| p.name == "ollama")
+        .map(|p| p.base_url)
+        .unwrap_or_default();
     a.assistant.checks.check_errors.insert(
         "ollama".into(),
-        "Could not reach http://localhost:11434/v1: connection refused.".into(),
+        (
+            url,
+            "Could not reach http://localhost:11434/v1: connection refused.".into(),
+        ),
     );
     a.assistant.picker.view = Some(View::Provider("ollama".into()));
 }
@@ -955,7 +1135,7 @@ pub fn scene_search_models(a: &mut App) {
 /// The picker in the docked side panel's composer (on the Overview), and maximized.
 pub fn scene_panel(a: &mut App) {
     synthetic_listing(a);
-    a.assistant.selection = Some(("ollama".into(), "qwen3.6:35b".into()));
+    crate::assistant::choose_here(a, "ollama", "qwen3.6:35b");
     a.navigate("/overview");
     a.prefs.right_panel_open = true;
     a.assistant.tab_open = true;
@@ -968,9 +1148,452 @@ pub fn scene_panel_max(a: &mut App) {
 }
 /// The closed trigger with its traits: a reasoning level, and Full access named in the toolbar.
 pub fn scene_trigger_traits(a: &mut App) {
-    a.assistant.selection = Some(("claude".into(), "default".into()));
+    crate::assistant::choose_here(a, "claude", "default");
     a.assistant.effort = "high".into();
     a.assistant.permission = crate::assistant::PermissionMode::FullAccess;
     a.navigate("/assistant");
     crate::assistant::prime(a);
+}
+
+#[cfg(test)]
+mod carry_tests {
+    use super::*;
+    use crate::assistant::model::Provider;
+    use serde_json::{Value, json};
+
+    fn provider(name: &str, url: &str, kind: &str, acknowledged: bool, enabled: bool) -> Provider {
+        let ack = if acknowledged {
+            json!("2026-12-04T00:00:00Z")
+        } else {
+            Value::Null
+        };
+        Provider::parse_list(
+            &json!({"providers": [{"name": name, "base_url": url, "kind": kind,
+            "acknowledged_at": ack, "enabled": enabled}]}),
+        )
+        .pop()
+        .unwrap()
+    }
+
+    /// A book whose rows just arrived, with a choice made on its row of that name (or, when it
+    /// has none, a choice saved without a row).
+    fn app(providers: Vec<Provider>, selection: (&str, &str)) -> App {
+        let mut a = crate::app::tests::quiet_app();
+        a.assistant.selection_row = providers
+            .iter()
+            .find(|p| p.name == selection.0)
+            .map(RowId::of);
+        a.assistant.providers = Load::Ready(providers);
+        a.assistant.selection = Some((selection.0.into(), selection.1.into()));
+        a
+    }
+
+    /// The app the selection's row runs on (none unless the row names the selection).
+    fn runtime(a: &App) -> Option<&'static str> {
+        let row = a.assistant.selection_row.as_ref()?;
+        let (sp, _) = a.assistant.selection.as_ref()?;
+        if row.name == *sp { row.runtime() } else { None }
+    }
+
+    fn sel(a: &App) -> Option<(&str, &str)> {
+        a.assistant
+            .selection
+            .as_ref()
+            .map(|(p, m)| (p.as_str(), m.as_str()))
+    }
+
+    /// Another book's Codex (Add provider's `codex-cli`) is this book's acknowledged `codex`.
+    #[test]
+    fn a_subscription_choice_follows_into_the_same_app_acknowledged_here() {
+        let mut a = app(
+            vec![
+                provider("ollama", "http://localhost:11434/v1", "local", false, true),
+                provider("codex", "codex-cli://default", "remote", true, true),
+            ],
+            ("codex-cli", "gpt-6.2-sol"),
+        );
+        assert!(carry_selection(&mut a));
+        assert_eq!(sel(&a), Some(("codex", "gpt-6.2-sol")));
+        assert_eq!(runtime(&a), Some("codex"));
+    }
+
+    /// The off-device notice is each book's: an unacknowledged row does not take the choice,
+    /// and a provider this book does not have (an API key, a server) is not carried at all.
+    #[test]
+    fn a_choice_this_book_cannot_use_leaves_the_book_without_a_model() {
+        let rows = || {
+            vec![
+                provider("ollama", "http://localhost:11434/v1", "local", false, true),
+                provider("codex", "codex-cli://default", "remote", false, true),
+            ]
+        };
+        let mut a = app(rows(), ("codex-cli", "gpt-6.2-sol"));
+        assert!(carry_selection(&mut a));
+        assert_eq!(sel(&a), None);
+        let mut a = app(rows(), ("openrouter", "some/model"));
+        assert!(carry_selection(&mut a));
+        assert_eq!(sel(&a), None);
+    }
+
+    #[test]
+    fn a_choice_whose_row_is_here_stays_unless_it_is_switched_off() {
+        let mut a = app(
+            vec![provider(
+                "codex-cli",
+                "codex-cli://default",
+                "remote",
+                true,
+                true,
+            )],
+            ("codex-cli", "gpt-6.2-sol"),
+        );
+        assert!(!carry_selection(&mut a));
+        assert_eq!(sel(&a), Some(("codex-cli", "gpt-6.2-sol")));
+        let mut a = app(
+            vec![provider(
+                "codex-cli",
+                "codex-cli://default",
+                "remote",
+                true,
+                false,
+            )],
+            ("codex-cli", "gpt-6.2-sol"),
+        );
+        assert!(carry_selection(&mut a));
+        assert_eq!(sel(&a), None);
+    }
+
+    /// A custom-named subscription choice (`work-codex`) keeps which app it runs on across a
+    /// book switch, so it can follow into that app's row in the next book.
+    #[test]
+    fn a_book_switch_keeps_the_choice_s_app() {
+        let mut a = app(
+            vec![provider(
+                "work-codex",
+                "codex-cli://default",
+                "remote",
+                true,
+                true,
+            )],
+            ("work-codex", "gpt-6.2-sol"),
+        );
+        assert!(!carry_selection(&mut a));
+        assert_eq!(runtime(&a), Some("codex"));
+        a.reset_book_state();
+        assert_eq!(runtime(&a), Some("codex"));
+        a.assistant.providers = Load::Ready(vec![provider(
+            "codex",
+            "codex-cli://default",
+            "remote",
+            true,
+            true,
+        )]);
+        assert!(carry_selection(&mut a));
+        assert_eq!(sel(&a), Some(("codex", "gpt-6.2-sol")));
+    }
+
+    /// A choice resolved on Codex under a custom name (`work`) does not land on the next
+    /// book's server that is also called `work`: it goes to that book's Codex.
+    #[test]
+    fn a_subscription_choice_never_lands_on_a_server_by_name() {
+        let mut a = app(
+            vec![provider(
+                "work",
+                "codex-cli://default",
+                "remote",
+                true,
+                true,
+            )],
+            ("work", "gpt-6.2-sol"),
+        );
+        assert!(!carry_selection(&mut a));
+        a.reset_book_state();
+        a.assistant.providers = Load::Ready(vec![
+            provider("work", "https://llm.example.net/v1", "remote", true, true),
+            provider("codex", "codex-cli://default", "remote", true, true),
+        ]);
+        assert!(carry_selection(&mut a));
+        assert_eq!(sel(&a), Some(("codex", "gpt-6.2-sol")));
+        assert_eq!(runtime(&a), Some("codex"));
+        // Without this book's Codex it has no model rather than the server's.
+        a.reset_book_state();
+        a.assistant.selection = Some(("work".into(), "gpt-6.2-sol".into()));
+        a.assistant.selection_row = Some(RowId {
+            name: "work".into(),
+            kind: "remote".into(),
+            base_url: "codex-cli://default".into(),
+        });
+        a.assistant.providers = Load::Ready(vec![provider(
+            "work",
+            "https://llm.example.net/v1",
+            "remote",
+            true,
+            true,
+        )]);
+        assert!(carry_selection(&mut a));
+        assert_eq!(sel(&a), None);
+    }
+
+    /// A server that happens to carry a subscription app's name (`codex-cli` pointed at an
+    /// HTTP endpoint) was resolved as a server: in a book without it, its model does not move
+    /// to that book's Codex.
+    #[test]
+    fn a_server_named_like_an_app_stays_a_server() {
+        let mut a = app(
+            vec![provider(
+                "codex-cli",
+                "https://llm.example.net/v1",
+                "remote",
+                true,
+                true,
+            )],
+            ("codex-cli", "server-model"),
+        );
+        assert!(!carry_selection(&mut a));
+        a.reset_book_state();
+        a.assistant.providers = Load::Ready(vec![provider(
+            "codex",
+            "codex-cli://default",
+            "remote",
+            true,
+            true,
+        )]);
+        assert!(carry_selection(&mut a));
+        assert_eq!(sel(&a), None);
+        // Saved without a row (an earlier build), the name Kassiber gives the app still stands
+        // for it; a row recorded for another name does not count.
+        let mut a = app(
+            vec![provider(
+                "codex",
+                "codex-cli://default",
+                "remote",
+                true,
+                true,
+            )],
+            ("codex-cli", "gpt-6.2-sol"),
+        );
+        a.assistant.selection_row = Some(RowId {
+            name: "ollama".into(),
+            kind: "local".into(),
+            base_url: "http://localhost:11434/v1".into(),
+        });
+        assert!(carry_selection(&mut a));
+        assert_eq!(sel(&a), Some(("codex", "gpt-6.2-sol")));
+    }
+    /// A same-named row of the same app that this book never acknowledged does not take the
+    /// choice: chat would refuse it.
+    #[test]
+    fn a_same_named_app_unacknowledged_here_does_not_take_the_choice() {
+        let mut a = app(
+            vec![provider(
+                "codex",
+                "codex-cli://default",
+                "remote",
+                true,
+                true,
+            )],
+            ("codex", "gpt-6.2-sol"),
+        );
+        assert!(!carry_selection(&mut a));
+        a.reset_book_state();
+        a.assistant.providers = Load::Ready(vec![provider(
+            "codex",
+            "codex-cli://default",
+            "remote",
+            false,
+            true,
+        )]);
+        assert!(carry_selection(&mut a));
+        assert_eq!(sel(&a), None);
+        assert_eq!(a.assistant.selection_row, None);
+    }
+
+    /// A server's choice (`work` over HTTP) does not land on the next book's Codex row that is
+    /// also called `work`.
+    #[test]
+    fn a_server_choice_never_lands_on_an_app_by_name() {
+        let mut a = app(
+            vec![provider(
+                "work",
+                "https://llm.example.net/v1",
+                "remote",
+                true,
+                true,
+            )],
+            ("work", "server-model"),
+        );
+        assert!(!carry_selection(&mut a));
+        a.reset_book_state();
+        a.assistant.providers = Load::Ready(vec![provider(
+            "work",
+            "codex-cli://default",
+            "remote",
+            true,
+            true,
+        )]);
+        assert!(carry_selection(&mut a));
+        assert_eq!(sel(&a), None);
+    }
+
+    fn row(name: &str, url: &str, default: bool, model: Option<&str>) -> Provider {
+        Provider::parse_list(&json!({"providers": [{"name": name, "base_url": url,
+            "kind": "remote", "acknowledged_at": "2026-12-04T00:00:00Z", "enabled": true,
+            "is_default": default, "default_model": model}]}))
+        .pop()
+        .unwrap()
+    }
+
+    fn poll_once(a: &mut App) -> bool {
+        poll(a, &mut rune::Tx::default())
+    }
+
+    /// A rejected choice whose name the next book's default shares (a Codex `work`, then a
+    /// server `work`): the default takes over once and stays, and a pick of another of its
+    /// models survives the next poll.
+    #[test]
+    fn the_default_that_replaces_a_rejected_choice_stays_and_so_does_a_pick() {
+        let mut a = app(
+            vec![provider(
+                "work",
+                "codex-cli://default",
+                "remote",
+                true,
+                true,
+            )],
+            ("work", "gpt-6.2-sol"),
+        );
+        assert!(!carry_selection(&mut a));
+        a.reset_book_state();
+        a.assistant.providers = Load::Ready(vec![row(
+            "work",
+            "https://llm.example.net/v1",
+            true,
+            Some("m1"),
+        )]);
+        assert!(poll_once(&mut a));
+        assert_eq!(sel(&a), Some(("work", "m1")));
+        assert!(!poll_once(&mut a), "the next idle poll changes nothing");
+        assert_eq!(sel(&a), Some(("work", "m1")));
+        let work = providers(&a)
+            .into_iter()
+            .find(|p| p.name == "work")
+            .unwrap();
+        commit_pick(&mut a, &work, "m2");
+        assert!(!poll_once(&mut a));
+        assert_eq!(sel(&a), Some(("work", "m2")));
+    }
+
+    /// Removing the selected subscription alias inside the book hands the chat to the book's
+    /// default, not to another acknowledged row of the same app.
+    #[test]
+    fn removing_the_selected_alias_falls_back_to_the_default() {
+        let ollama = || {
+            let mut p = row("ollama", "http://localhost:11434/v1", true, Some("llama"));
+            p.kind = "local".into();
+            p
+        };
+        let mut a = app(
+            vec![
+                ollama(),
+                row("work-codex", "codex-cli://default", false, None),
+                row("codex", "codex-cli://default", false, None),
+            ],
+            ("work-codex", "gpt-6.2-sol"),
+        );
+        poll_once(&mut a);
+        assert_eq!(sel(&a), Some(("work-codex", "gpt-6.2-sol")));
+        a.assistant.providers = Load::Ready(vec![
+            ollama(),
+            row("codex", "codex-cli://default", false, None),
+        ]);
+        assert!(poll_once(&mut a));
+        assert_eq!(sel(&a), Some(("ollama", "llama")));
+    }
+
+    /// A provider just saved and chosen (Add provider) is not in the list yet: its choice waits
+    /// for the provider list on its way instead of falling back to the default, and holds once
+    /// the list shows the row. Without a list on its way the choice falls back.
+    #[test]
+    fn a_choice_on_a_row_still_being_listed_waits_for_the_list() {
+        let default = || row("default", "https://d.example/v1", true, Some("d1"));
+        let new = row("new", "https://n.example/v1", false, None);
+        let mut a = app(vec![default()], ("default", "d1"));
+        poll_once(&mut a);
+        crate::assistant::choose(&mut a, RowId::of(&new), "n1".into());
+        let id = crate::app::tests::inject(&mut a, "ai.providers.list", "assistant.providers");
+        poll_once(&mut a);
+        assert_eq!(sel(&a), Some(("new", "n1")));
+        a.pending.remove(&id);
+        a.assistant.providers = Load::Ready(vec![default(), new.clone()]);
+        poll_once(&mut a);
+        assert_eq!(sel(&a), Some(("new", "n1")));
+        a.assistant.providers = Load::Ready(vec![default()]);
+        poll_once(&mut a);
+        assert_eq!(sel(&a), Some(("default", "d1")));
+    }
+
+    /// A choice holds on its row as it was chosen: the row edited to another endpoint is
+    /// another row, and the default takes over (its models belong to the old endpoint).
+    #[test]
+    fn a_row_edited_to_another_endpoint_does_not_keep_the_choice() {
+        let mut a = app(
+            vec![
+                row("default", "https://d.example/v1", true, Some("d1")),
+                row("work", "https://a.example/v1", false, None),
+            ],
+            ("work", "a-model"),
+        );
+        poll_once(&mut a);
+        assert_eq!(sel(&a), Some(("work", "a-model")));
+        a.assistant.providers = Load::Ready(vec![
+            row("default", "https://d.example/v1", true, Some("d1")),
+            row("work", "https://b.example/v1", false, None),
+        ]);
+        assert!(poll_once(&mut a));
+        assert_eq!(sel(&a), Some(("default", "d1")));
+    }
+
+    /// The cached listing reads restored from the book answer the provider and endpoint each
+    /// was sent for, by ticket: two reads of one provider at two endpoints are not confused,
+    /// and an answer after a book reset reaches nobody.
+    #[test]
+    fn restored_listings_belong_to_the_read_that_asked() {
+        use crate::app::tests::{answer, inject_ticket};
+        let mut a = crate::app::tests::quiet_app();
+        let (first, t1) = inject_ticket(&mut a, "ai.list_models", "assistant.picker.models");
+        let (second, t2) = inject_ticket(&mut a, "ai.list_models", "assistant.picker.models");
+        a.assistant.picker.reads = vec![
+            (t1, "work".into(), "https://a.example/v1".into()),
+            (t2, "work".into(), "https://b.example/v1".into()),
+        ];
+        let listing = |id: &str| json!({"provider": "work", "models": [{"id": id}], "checked_at": "2026-12-01T00:00:00Z"});
+        answer(&mut a, &first, "ai.list_models", listing("a-model"));
+        a.pump();
+        let got = &a.assistant.picker.listings["work"];
+        assert!(got.is_for("https://a.example/v1"));
+        assert_eq!(got.models[0].id, "a-model");
+        a.reset_book_state();
+        answer(&mut a, &second, "ai.list_models", listing("b-model"));
+        a.pump();
+        assert!(a.assistant.picker.listings.is_empty());
+    }
+
+    /// With this book's default cleared, a rejected choice leaves the book without a model (its
+    /// setup shows) rather than taking some other row's.
+    #[test]
+    fn without_a_default_the_book_shows_its_setup() {
+        let mut a = app(
+            vec![row(
+                "other",
+                "https://llm.example.net/v1",
+                false,
+                Some("m1"),
+            )],
+            ("openrouter", "some/model"),
+        );
+        poll_once(&mut a);
+        assert_eq!(sel(&a), None);
+        assert!(!poll_once(&mut a));
+        assert_eq!(sel(&a), None);
+    }
 }

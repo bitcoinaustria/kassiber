@@ -1,11 +1,15 @@
 //! Complete interpreter compilation from raw snapshots and Rust stages.
 //! Python remains authoritative; these results are comparison-only.
+mod amount_time;
 mod bark;
 pub(crate) mod channels;
 mod chronology;
 mod claims;
 mod consolidation;
+mod counterpart;
+pub mod destination;
 mod exchange;
+mod exchange_lightning;
 mod fanout;
 mod fifo;
 mod holds;
@@ -16,6 +20,7 @@ mod native;
 mod ownership;
 mod pairs;
 mod pipeline;
+pub mod platforms;
 pub(crate) mod privacy;
 mod reconciliation;
 mod recorded;

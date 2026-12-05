@@ -72,11 +72,12 @@ pub fn linked(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                 } else {
                     o.busy.unpair
                 };
-                let mut b = super::widgets::button(
+                let mut b = crate::ui::button::button_busy(
                     tk,
                     "txd-unpair",
                     super::widgets::Variant::Ghost,
                     super::widgets::Size::Xs,
+                    busy,
                     None,
                     &if busy {
                         t("transactions:linked.unpairing")
@@ -204,13 +205,12 @@ pub fn linked(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
             if host || review {
                 c = c.child(
                     row().mt(tk.r(0.75)).child(
-                        super::widgets::button_with(
+                        super::widgets::button(
                             tk,
                             "txd-open-pairing",
                             super::widgets::Variant::Outline,
                             super::widgets::Size::Sm,
                             Some(&I::REPEAT_2),
-                            Some(tk.r(0.875)),
                             &t("transactions:linked.openPairingReview"),
                             true,
                         )
@@ -351,11 +351,12 @@ pub fn linked(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                 } else {
                     t("transactions:linked.loanLink")
                 };
-                let mut b = super::widgets::button(
+                let mut b = crate::ui::button::button_busy(
                     tk,
                     format!("txd-loan-link-{target}"),
                     super::widgets::Variant::Outline,
                     super::widgets::Size::Xs,
+                    busy,
                     None,
                     &label,
                     o.busy.link.is_none(),
@@ -397,7 +398,7 @@ pub fn linked(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
     ));
     if events.is_empty() {
         j = j.child(
-            row().w_full().padding(tk.r(0.75)).child(
+            col().w_full().padding(tk.r(0.75)).child(
                 text(t("transactions:linked.noJournalEntries"))
                     .font(tk.txs(400.0))
                     .color(tk.muted_fg)

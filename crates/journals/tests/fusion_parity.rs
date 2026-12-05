@@ -112,7 +112,15 @@ fn typed_engine_boundary_matches_text_and_refusal_attributes() {
         }
     }
     assert!(successes >= 100);
-    assert!(refusals >= 25);
+    assert_eq!(
+        refusals,
+        cases["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|case| case["response"]["ok"] == false)
+            .count()
+    );
 }
 
 #[test]

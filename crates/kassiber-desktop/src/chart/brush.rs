@@ -105,8 +105,10 @@ impl Nav {
             match d.phase {
                 Phase::Down => {
                     let (at, part) = if part == BrushPart::Track {
-                        let next = center_on(tr.t0, tr.t1, nav.win, tr.t(d.x));
+                        // `d.x` is in the track element, which starts at the track's `x0`.
+                        let next = center_on(tr.t0, tr.t1, nav.win, tr.t(tr.x0 + d.x));
                         nav.apply(s, next);
+                        s.chart.track_press[v] = Some(d.window_point()[0]);
                         (next, BrushPart::Window)
                     } else {
                         (nav.win, part)
@@ -326,6 +328,7 @@ pub fn brush(app: &App, cx: &mut Cx<App>, tk: &Tk, g: &Geo, view: View) -> El {
     let date = |t: f64| Day::from_epoch_days((t / DAY_MS).floor() as i64).long_ui();
     let reset = move |s: &mut App, tx: &mut Tx| {
         s.chart.reset_zoom(view);
+        s.chart.track_press[v] = None;
         tx.instant();
     };
     let held = drag.map(|d| d.part);
@@ -446,12 +449,19 @@ pub fn brush(app: &App, cx: &mut Cx<App>, tk: &Tk, g: &Geo, view: View) -> El {
         .on_key(nav.shift_key(BrushPart::Window))
         .on_drag(nav.drag(BrushPart::Window))
         .on_double_press_tx(reset);
-    // The rest of the track: a press there brings the window to it.
+    // The rest of the track: a press there brings the window to it. Until the pointer moves
+    // away it stays on top of the window it brought, so the second click of a double-click
+    // lands on it too (a double-click pairs presses on one element) and resets the range.
+    let pressed = app.chart.track_press[v].is_some();
     let rest = el()
         .key(format!("brush-track-{v}"))
         .absolute(x0, 0.0)
         .size(tw, H)
-        .cursor(Cursor::Pointer)
+        .cursor(if pressed {
+            Cursor::Grab
+        } else {
+            Cursor::Pointer
+        })
         .a11y_hidden()
         .on_drag(nav.drag(BrushPart::Track))
         .on_double_press_tx(reset);
@@ -462,12 +472,31 @@ pub fn brush(app: &App, cx: &mut Cx<App>, tk: &Tk, g: &Geo, view: View) -> El {
         // Range changes land at once inside the navigator, whatever commit carries them.
         .instant_changes()
         .help(crate::i18n::t("overview:treasury.dragHint"))
-        .on_hover_change(move |s: &mut App, on, _tx: &mut Tx| s.chart.brush_hover[v] = on)
-        .child(track_el)
-        .child(rest)
-        .child(window)
-        .child(limiter(gs, BrushPart::Start))
-        .child(limiter(ge, BrushPart::End));
+        .on_hover_change(move |s: &mut App, on, _tx: &mut Tx| {
+            s.chart.brush_hover[v] = on;
+            if !on {
+                s.chart.track_press[v] = None;
+            }
+        })
+        .on_pointer_move_local(move |s: &mut App, e, tx: &mut Tx| {
+            // The double-click slop (4 pt): further away, the window is the window again.
+            match s.chart.track_press[v] {
+                Some(x) if (e.window_x - x).abs() > 4.0 => s.chart.track_press[v] = None,
+                _ => tx.live_only(),
+            }
+        })
+        .child(track_el);
+    root = if pressed {
+        root.child(window)
+            .child(limiter(gs, BrushPart::Start))
+            .child(limiter(ge, BrushPart::End))
+            .child(rest)
+    } else {
+        root.child(rest)
+            .child(window)
+            .child(limiter(gs, BrushPart::Start))
+            .child(limiter(ge, BrushPart::End))
+    };
     // The window's dates while it is hovered or held: small pills beside each edge, outside
     // the window where there is room, else just inside it.
     if app.chart.brush_hover[v] || drag.is_some() {

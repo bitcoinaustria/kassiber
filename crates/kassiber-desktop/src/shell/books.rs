@@ -166,6 +166,7 @@ pub fn crumb(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     };
     let trigger = row()
         .key("sh-book-crumb")
+        .shrink()
         // `px-1 -mx-1`: the hover fill bleeds past the text, which stays on the crumb's edge.
         .px(tk.r(0.25))
         .mx(-tk.r(0.25))
@@ -202,7 +203,9 @@ pub fn crumb(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .font(tk.tsm(500.0))
                 .color(tk.muted_fg)
                 .max_w(tk.r(10.0))
-                .truncate(),
+                .shrink()
+                // Books in one set often differ only at the end ("… 2024", "… (Teil B)").
+                .truncate_middle(),
         )
         .children(crate::demo::tag(app, tk))
         .child(ic(&I::CHEVRONS_UP_DOWN, tk.r(0.75), tk.muted_fg.alpha(0.5)));
@@ -277,7 +280,7 @@ fn popover(app: &App, tk: &Tk) -> El {
                         text(b.workspace.clone())
                             .font(tk.txs(500.0))
                             .color(tk.muted_fg)
-                            .truncate(),
+                            .truncate_middle(),
                     )
                     .child(
                         text(b.currency.clone())
@@ -348,7 +351,7 @@ fn popover(app: &App, tk: &Tk) -> El {
                         text(b.name.clone())
                             .font(tk.tsm(500.0))
                             .color(tk.fg)
-                            .truncate(),
+                            .truncate_middle(),
                     )
                     .child(
                         text(detail)
@@ -376,11 +379,12 @@ fn popover(app: &App, tk: &Tk) -> El {
         .child(body);
     if let Some(e) = &app.shell.books_error {
         out = out.child(
-            row()
-                .w_full()
-                .px(tk.r(0.75))
-                .py(tk.r(0.375))
-                .child(text(e.clone()).font(tk.txs(400.0)).color(tk.alert.text)),
+            row().w_full().px(tk.r(0.75)).py(tk.r(0.375)).child(
+                text(e.clone())
+                    .font(tk.txs(400.0))
+                    .color(tk.alert.text)
+                    .wrap_anywhere(),
+            ),
         );
     }
     // `border-t p-1`, then the link row `gap-2 rounded-sm px-2 py-1.5 text-sm`.

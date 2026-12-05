@@ -20,6 +20,17 @@ fn canonical(v: &Value) -> String {
 fn data() -> Value {
     kassiber_pytext::loads(include_str!("../fixtures/python_networks.json")).unwrap()
 }
+/// The Python inserts are positional. Bind them to the historical profile columns.
+fn seed_statement(sql: &Value) -> String {
+    py_str(sql).replace(
+        r#"INSERT INTO "profiles" VALUES"#,
+        concat!("INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,",
+            "tax_long_term_days,gains_algorithm,require_coarse_review,bitcoin_rail_carrying_value,",
+            "cost_basis_pool_scope,journal_input_version,last_processed_input_version,",
+            "required_journal_semantics_version,journal_semantics_version,last_processed_at,",
+            "last_processed_tx_count,ownership_review_counts_json,created_at,swap_candidate_count) VALUES"),
+    )
+}
 fn seed(index: usize) -> Fixture {
     let f = Fixture::new();
     let v = data();
@@ -34,7 +45,10 @@ fn seed(index: usize) -> Fixture {
         .execute_batch("PRAGMA foreign_keys=OFF; BEGIN")
         .unwrap();
     for sql in sql {
-        f.book.connection().execute_batch(&py_str(sql)).unwrap();
+        f.book
+            .connection()
+            .execute_batch(&seed_statement(sql))
+            .unwrap();
     }
     f.book
         .connection()
@@ -484,7 +498,10 @@ fn partition_export_preserves_ids_encryption_attachments_and_source() {
                 .execute_batch("PRAGMA foreign_keys=OFF; BEGIN")
                 .unwrap();
             for sql in sql {
-                f.book.connection().execute_batch(&py_str(sql)).unwrap();
+                f.book
+                    .connection()
+                    .execute_batch(&seed_statement(sql))
+                    .unwrap();
             }
             f.book
                 .connection()
@@ -698,4 +715,148 @@ fn partition_refuses_a_book_that_holds_bisq_trades() {
     .unwrap();
     let refused = partition::plan(conn, "profile-1", &args).unwrap_err();
     assert!(refused.message.contains("holds Bisq trades"));
+}
+fn table_sql(f: &Fixture) -> String {
+    f.book
+        .connection()
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='book_network_bindings'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+fn domain(f: &Fixture, chain: &str, network: &str) -> kassiber_setup::Result<Value> {
+    networks::require_chain_domain(
+        f.book.connection(),
+        "profile-1",
+        chain,
+        &s(network),
+        None,
+        "sync",
+    )
+}
+/// Testnet4 is its own environment: binding to it allows only testnet4, and
+/// the book is the first to get the wider bindings table. Testnet3 (`test`,
+/// also spelled `testnet`) is refused in it, and Liquid has no domain there.
+#[test]
+fn testnet4_binding_is_its_own_environment_and_refuses_testnet3() {
+    let f = seed(0);
+    let narrow = table_sql(&f);
+    assert!(!kassiber_store::network_bindings::testnet4_allowed(f.book.connection()).unwrap());
+    let binding = bound(&f, "testnet4", None);
+    assert_eq!(text(&binding, "environment"), "testnet4");
+    let Value::List(domains) = member(&binding, "domains") else {
+        panic!()
+    };
+    assert_eq!(domains.len(), 1);
+    assert_eq!(text(&domains[0], "chain"), "bitcoin");
+    assert_eq!(text(&domains[0], "network"), "testnet4");
+    assert_eq!(table_sql(&f), kassiber_store::network_bindings::wide_sql());
+    assert_ne!(table_sql(&f), narrow);
+    domain(&f, "bitcoin", "testnet4").unwrap();
+    domain(&f, "lightning", "testnet4").unwrap();
+    for testnet3 in ["test", "testnet"] {
+        assert_eq!(
+            domain(&f, "bitcoin", testnet3).unwrap_err().code,
+            "book_network_mismatch"
+        );
+    }
+    assert!(domain(&f, "liquid", "liquidtestnet").is_err());
+    assert!(domain(&f, "liquid", "testnet4").is_err());
+    let testnet3 = dict([("config_json", dict([("network", s("test"))]))]);
+    let testnet4 = dict([("config_json", dict([("network", s("testnet4"))]))]);
+    assert!(networks::observation_matches_binding(
+        &binding, &testnet4, false
+    ));
+    assert!(!networks::observation_matches_binding(
+        &binding, &testnet3, false
+    ));
+    assert_eq!(
+        networks::guard_observation(f.book.connection(), "profile-1", &testnet3, "sync")
+            .unwrap_err()
+            .code,
+        "book_network_mismatch"
+    );
+    networks::guard_observation(f.book.connection(), "profile-1", &testnet4, "sync").unwrap();
+    // The wider table passes this build's structural gate on reopen.
+    let path = f._root.path().join("data");
+    drop(f.book);
+    let book = kassiber_store::Book::open(&path, Default::default()).unwrap();
+    assert!(kassiber_store::network_bindings::testnet4_allowed(book.connection()).unwrap());
+}
+/// A testnet3 book keeps the manifest's table and its own domains: binding to
+/// `test` never widens the table, and testnet4 is refused in it.
+#[test]
+fn testnet3_binding_keeps_the_layout_and_refuses_testnet4() {
+    for environment in ["test", "main"] {
+        let f = seed(0);
+        let before = table_sql(&f);
+        let binding = bound(&f, environment, None);
+        assert_eq!(text(&binding, "environment"), environment);
+        assert_eq!(table_sql(&f), before);
+        assert!(!kassiber_store::network_bindings::testnet4_allowed(f.book.connection()).unwrap());
+        assert_eq!(
+            domain(&f, "bitcoin", "testnet4").unwrap_err().code,
+            "book_network_mismatch"
+        );
+    }
+    let f = seed(0);
+    bound(&f, "test", None);
+    domain(&f, "bitcoin", "test").unwrap();
+    domain(&f, "bitcoin", "testnet").unwrap();
+    domain(&f, "liquid", "liquidtestnet").unwrap();
+}
+/// A wallet's own network evidence keeps the two testnets apart: a testnet4
+/// wallet blocks a testnet3 binding and the other way round.
+#[test]
+fn testnet3_and_testnet4_wallets_block_each_others_binding() {
+    for (wallet, other) in [("testnet4", "test"), ("test", "testnet4")] {
+        let f = seed(0);
+        let conn = f.book.connection();
+        conn.execute(
+            "UPDATE wallets SET config_json=? WHERE id='wallet-a'",
+            [format!("{{\"network\":\"{wallet}\"}}")],
+        )
+        .unwrap();
+        let plan = networks::plan(conn, "profile-1", &args(other)).unwrap();
+        assert_eq!(member(&plan, "can_apply"), &Value::Bool(false), "{wallet}");
+        let Value::List(blockers) = member(&plan, "blockers") else {
+            panic!()
+        };
+        assert!(
+            blockers
+                .iter()
+                .any(|b| text(b, "code") == "different_environment"),
+            "{wallet} in {other}: {}",
+            canonical(&plan)
+        );
+        let fine = networks::plan(conn, "profile-1", &args(wallet)).unwrap();
+        assert_eq!(member(&fine, "can_apply"), &Value::Bool(true), "{wallet}");
+    }
+}
+/// Testnet4 is Bitcoin only: a Liquid row claiming testnet4 is contradictory
+/// evidence for inventory and imports, never a testnet4 wallet.
+#[test]
+fn liquid_rows_on_testnet4_are_contradictory() {
+    let row = |raw: &str, asset: &str| {
+        dict([
+            ("raw_json", s(raw)),
+            ("asset", s(asset)),
+            ("config_json", s("{}")),
+        ])
+    };
+    let (_, _, valid) = networks::evidence(&row(
+        r#"{"chain": "liquid", "network": "testnet4"}"#,
+        "LBTC",
+    ));
+    assert!(!valid);
+    let (_, _, valid) = networks::evidence(&row(r#"{"network": "testnet4"}"#, "LBTC"));
+    assert!(!valid);
+    let (environment, _, valid) = networks::evidence(&row(
+        r#"{"chain": "bitcoin", "network": "testnet4"}"#,
+        "BTC",
+    ));
+    assert!(valid);
+    assert_eq!(environment.as_deref(), Some("testnet4"));
 }

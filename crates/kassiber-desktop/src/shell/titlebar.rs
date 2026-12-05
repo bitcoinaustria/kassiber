@@ -2,7 +2,7 @@
 //! switcher, the page title and Alpha chip, then the right cluster — book status, the refresh
 //! split button, notifications, currency, theme, privacy, network, lock and the side panel.
 
-use rune::{Color, El, Icon, LoopSpec, col, el, row, text};
+use rune::{Color, El, Icon, col, el, row, text};
 use rune_kit::Placement;
 
 use super::sidebar::shortcut;
@@ -11,10 +11,12 @@ use crate::app::{App, Currency, Privacy, ThemeMode};
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::button;
+use crate::ui::ic;
 use crate::ui::popup::{Popup as Popup_, TriggerExt};
-use crate::ui::{dot, ic};
 
-/// A title-bar icon button (`size-8 rounded-md`, muted glyph, row-hover fill, open = active).
+/// A title-bar icon button: the shared 2 rem ghost icon button, in the soft fill while `active`
+/// (its menu or panel open).
 pub(crate) fn bar_button(
     tk: &Tk,
     key: &str,
@@ -22,32 +24,12 @@ pub(crate) fn bar_button(
     label: &str,
     active: bool,
 ) -> El {
-    row()
-        .key(key.to_owned())
-        .size(tk.r(2.0), tk.r(2.0))
-        .center()
-        .radius(tk.r(0.375))
-        .fill(if active {
-            tk.row_active
-        } else {
-            Color::TRANSPARENT
-        })
-        .border(1.0, Color::TRANSPARENT)
-        .border_layout()
-        .hover(tk.row_hover)
-        .role("button")
-        .label(label.to_owned())
-        .help(label.to_owned())
-        .focusable(true)
-        .child(ic(
-            glyph,
-            tk.r(1.0),
-            if active {
-                tk.sidebar_fg
-            } else {
-                tk.sidebar_muted_fg
-            },
-        ))
+    let b = crate::ui::icon_button(tk, key, glyph, label);
+    if active {
+        b.fill(button::soft_fill(tk))
+    } else {
+        b
+    }
 }
 
 fn back_label(forward: bool) -> String {
@@ -65,13 +47,14 @@ fn back_label(forward: bool) -> String {
     tr(key, &[("shortcut", shortcut)])
 }
 
-/// The pre-alpha tag, Omarchy-style: a solid accent block with "ALPHA" cut out of it in the
-/// wordmark's pixel letters (the owner's pick of six variants). `cell` points per pixel.
+/// The pre-alpha tag, Omarchy-style: a solid Bitcoin-orange block (the website's accent) with
+/// "ALPHA" cut out of it in the wordmark's pixel letters (the owner's pick of six variants).
+/// `cell` points per pixel.
 pub(crate) fn alpha_block(tk: &Tk, cell: f32) -> El {
     row()
         .padding(2.0 * cell)
         .radius(cell)
-        .fill(tk.kb_accent)
+        .fill(crate::art::orange())
         .child(super::wordmark::alpha_mark(cell, tk.chrome))
 }
 
@@ -89,14 +72,14 @@ pub(crate) fn alpha_chip(app: &App, tk: &Tk, layer: &mut Vec<El>, folded: bool) 
             .help(t("chrome:preAlpha.label"))
             .focusable(true)
             .on_press(|s: &mut App| s.shell.toggle(Popup::Alpha))
-            .child(crate::ui::dot(tk.r(0.4), tk.kb_accent))
+            .child(crate::ui::dot(tk.r(0.4), crate::art::orange()))
     } else {
         let tag = alpha_block(tk, 1.0);
         row()
             .key("sh-alpha")
             .padding(tk.r(0.125))
             .radius(tk.r(0.25))
-            .hover(tk.kb_accent.alpha(0.10))
+            .hover(crate::art::orange().alpha(0.10))
             .role("button")
             .label(t("chrome:preAlpha.label"))
             .help(t("chrome:preAlpha.label"))
@@ -136,10 +119,14 @@ pub(crate) fn alpha_chip(app: &App, tk: &Tk, layer: &mut Vec<El>, folded: bool) 
                             .min_w(0.0),
                     )
                     .child(
-                        crate::ui::button_xs_outline(
+                        crate::ui::button::button(
                             tk,
                             "sh-alpha-hide",
+                            crate::ui::button::Variant::Outline,
+                            crate::ui::button::Size::Xs,
+                            None,
                             &t("chrome:preAlpha.hide"),
+                            true,
                         )
                         .on_press(|s: &mut App| {
                             s.prefs.alpha_visible = false;
@@ -208,22 +195,32 @@ fn freshness_look(tk: &Tk, f: Freshness) -> (Color, String, bool) {
     (color, t(key), pulse)
 }
 
-fn freshness_dot(tk: &Tk, color: Color, pulse: bool) -> El {
-    let d = dot(tk.r(0.375), color).a11y_hidden();
-    if pulse {
-        d.looping(LoopSpec::opacity(1.2, 0.0, 0.35, 1.0))
-    } else {
-        d
-    }
+/// The state's dot, one square cell in the progress cells' grain. While a job runs it blinks
+/// with their step (every half second) instead of a 60 fps opacity loop.
+fn freshness_dot(app: &App, tk: &Tk, color: Color, pulse: bool) -> El {
+    let dim = pulse && !(super::progress::step(app) / 6).is_multiple_of(2);
+    el().size(tk.r(0.375), tk.r(0.375))
+        .fill(if dim {
+            color.alpha(color.a * 0.35)
+        } else {
+            color
+        })
+        .a11y_hidden()
 }
 
 /// The title bar's book status, only when it's not OK (owner feedback: no standing "Up to date"):
 /// syncing (with the running step), processing, a failed refresh or source, journals waiting.
 /// Up to date draws nothing; the refresh button's tooltip and the refresh menu's header still say
-/// so, and a zero-size live region keeps announcing it to assistive technology.
-fn freshness(app: &App, tk: &Tk) -> El {
+/// so, and a zero-size live region keeps announcing it to assistive technology. In a narrow
+/// window only the dot shows (the words stay in its help and spoken label), so the right cluster
+/// leaves the breadcrumbs room.
+fn freshness(app: &App, tk: &Tk, narrow: bool) -> El {
     let f = freshness_state(app);
     let (color, label, pulse) = freshness_look(tk, f);
+    // The open refresh card shows (and announces) the running step; the title bar gives way.
+    if f == Freshness::Syncing && super::progress::card_open(app) {
+        return el().key("sh-freshness").size(0.0, 0.0);
+    }
     if f == Freshness::Current {
         return el()
             .key("sh-freshness")
@@ -241,15 +238,24 @@ fn freshness(app: &App, tk: &Tk) -> El {
     };
     let mut r = row()
         .key("sh-freshness")
-        .min_w(0.0)
+        .shrink()
         .px(tk.r(0.5))
         .gap(tk.r(0.375))
         .center_y()
         .role("status")
         .label(spoken.clone())
         .help(format!("{} · {spoken}", t("chrome:shell.freshness.label")))
-        .child(freshness_dot(tk, color, pulse))
-        .child(text(label).font(tk.txs(400.0)).color(tk.muted_fg));
+        .child(freshness_dot(app, tk, color, pulse));
+    if narrow {
+        return r;
+    }
+    // The running step gives way first; with none the status words themselves are cut.
+    let words = text(label).font(tk.txs(400.0)).color(tk.muted_fg);
+    r = r.child(if detail.is_some() {
+        words
+    } else {
+        words.truncate()
+    });
     if let Some(d) = detail {
         r = r.child(
             text(format!("· {d}"))
@@ -262,52 +268,55 @@ fn freshness(app: &App, tk: &Tk) -> El {
     r
 }
 
+/// Refresh and its menu as one split pill: it stays special (two pressables sharing one
+/// shape), but uses the ghost icon button's height, ink and hover, rounded only on the outside.
 fn refresh_split(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let open = app.shell.popup == Some(Popup::RefreshMenu);
-    let mut spin = ic(&I::REFRESH_CW, tk.r(1.0), tk.sidebar_muted_fg);
+    let h = tk.r(2.0);
+    let mut spin = ic(&I::REFRESH_CW, tk.r(1.0), tk.muted_fg);
     if app.busy.syncing {
-        spin = spin.looping(LoopSpec::rotation(1.0));
+        // Eighth turns on the progress cells' step: it turns while a refresh runs and costs a
+        // frame only when it moves.
+        spin = spin.rotate((super::progress::step(app) % 8) as f32 * std::f32::consts::FRAC_PI_4);
     }
-    let left = row()
-        .key("sh-refresh")
-        .size(tk.r(2.0), tk.r(2.0))
-        .center()
-        .corners([tk.r(0.375), 0.0, 0.0, tk.r(0.375)])
-        .hover(tk.row_hover)
-        .role("button")
-        .label(t("chrome:shell.refresh"))
-        // The freshness lives here while it's fine: "Up to date · Refresh book set (⌘R)".
-        .help(format!(
-            "{} · {}",
-            freshness_look(tk, freshness_state(app)).1,
-            tr(
-                "chrome:shell.refreshTitle",
-                &[("shortcut", &shortcut("R", false))]
-            )
-        ))
-        .focusable(true)
-        .busy(app.busy.syncing)
-        .on_press(|s: &mut App| s.refresh_book_from_title_bar(false))
-        .child(spin);
-    let caret = row()
-        .key("sh-refresh-caret")
-        .w(tk.r(1.25))
-        .h(tk.r(2.0))
-        .center()
-        .corners([0.0, tk.r(0.375), tk.r(0.375), 0.0])
-        .border_sides([0.0, 0.0, 0.0, 1.0], tk.border.alpha(tk.border.a * 0.6))
-        .border_layout()
-        .fill(if open {
-            tk.row_active
-        } else {
-            Color::TRANSPARENT
-        })
-        .hover(tk.row_hover)
+    let left = button::surface(
+        tk,
+        row().key("sh-refresh").size(h, h).center(),
+        button::Variant::Ghost,
+    )
+    .corners([h / 2.0, 0.0, 0.0, h / 2.0])
+    .role("button")
+    .label(t("chrome:shell.refresh"))
+    // The freshness lives here while it's fine: "Up to date · Refresh book set (⌘R)".
+    .help(format!(
+        "{} · {}",
+        freshness_look(tk, freshness_state(app)).1,
+        tr(
+            "chrome:shell.refreshTitle",
+            &[("shortcut", &shortcut("R", false))]
+        )
+    ))
+    .focusable(true)
+    .busy(app.busy.syncing)
+    .on_press(|s: &mut App| s.refresh_book_from_title_bar(false))
+    .child(spin);
+    let mut caret = button::surface(
+        tk,
+        row().key("sh-refresh-caret").w(tk.r(1.25)).h(h).center(),
+        button::Variant::Ghost,
+    )
+    .corners([0.0, h / 2.0, h / 2.0, 0.0])
+    .border_sides([0.0, 0.0, 0.0, 1.0], tk.border.alpha(tk.border.a * 0.6))
+    .border_layout();
+    if open {
+        caret = caret.fill(button::soft_fill(tk));
+    }
+    let caret = caret
         .role("button")
         .label(t("chrome:shell.refreshMenu.options"))
         .help(t("chrome:shell.refreshMenu.options"))
         .focusable(true)
-        .child(ic(&I::CHEVRON_DOWN, tk.r(0.75), tk.sidebar_muted_fg))
+        .child(ic(&I::CHEVRON_DOWN, tk.r(0.75), tk.muted_fg))
         .menu_trigger(open, |s: &mut App| s.shell.toggle(Popup::RefreshMenu));
     if open {
         let processing = app.busy.processing;
@@ -424,7 +433,7 @@ fn refresh_status(app: &App, tk: &Tk) -> El {
             text(d.clone())
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg)
-                .wrap(),
+                .wrap_anywhere(),
         );
     }
     row()
@@ -446,7 +455,7 @@ fn refresh_status(app: &App, tk: &Tk) -> El {
                     .w_full()
                     .h(tk.r(1.25))
                     .center()
-                    .child(freshness_dot(tk, color, pulse)),
+                    .child(freshness_dot(app, tk, color, pulse)),
             ),
         )
         .child(texts)
@@ -464,31 +473,33 @@ fn currency_toggle(app: &App, tk: &Tk) -> El {
     } else {
         (fiat_symbol, euro, bitcoin)
     };
-    row()
-        .key("sh-currency")
-        .size(tk.r(2.0), tk.r(2.0))
-        .center()
-        .radius(tk.r(0.375))
-        .hover(tk.row_hover)
-        .role("button")
-        .checked(btc)
-        .label(tr(
-            "chrome:currencyToggle.label",
-            &[("current", &current), ("next", &next)],
-        ))
-        .help(tr(
-            "chrome:currencyToggle.title",
-            &[("current", &current), ("next", &next)],
-        ))
-        .focusable(true)
-        .on_press(|s: &mut App| {
-            s.prefs.currency = if s.prefs.currency == Currency::Btc {
-                Currency::Fiat
-            } else {
-                Currency::Btc
-            };
-        })
-        .child(text(glyph).font(tk.tsm(600.0)).color(tk.sidebar_fg))
+    // A ghost icon button whose glyph is the currency's symbol (text, not an icon).
+    let h = tk.r(2.0);
+    button::sized_surface(
+        tk,
+        row().key("sh-currency").size(h, h).center(),
+        button::Variant::Ghost,
+        h,
+    )
+    .role("button")
+    .checked(btc)
+    .label(tr(
+        "chrome:currencyToggle.label",
+        &[("current", &current), ("next", &next)],
+    ))
+    .help(tr(
+        "chrome:currencyToggle.title",
+        &[("current", &current), ("next", &next)],
+    ))
+    .focusable(true)
+    .on_press(|s: &mut App| {
+        s.prefs.currency = if s.prefs.currency == Currency::Btc {
+            Currency::Fiat
+        } else {
+            Currency::Btc
+        };
+    })
+    .child(text(glyph).font(tk.tsm(600.0)).color(tk.sidebar_fg))
 }
 
 fn theme_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
@@ -749,16 +760,19 @@ pub fn view(app: &App, tk: &Tk, folded: bool, narrow: bool, layer: &mut Vec<El>)
                 .on_press(|s: &mut App| s.go_forward()),
         );
 
+    // The breadcrumbs and the right cluster both take their content's width and share any
+    // shortfall (a spacer takes the rest): a long book name or status is cut, not the buttons.
     let crumbs = row()
         .key("sh-crumbs")
-        .grow(1.0)
-        .min_w(0.0)
+        .shrink()
         .pl(tk.r(1.25))
         .gap(tk.r(0.75))
         .center_y()
-        // BreadcrumbBook: the crumb button and its `/` in a `gap-2` span.
+        // BreadcrumbBook: the crumb button and its `/` in a `gap-2` span. It may shrink (the
+        // book name truncates) rather than run under the right cluster.
         .child(
             row()
+                .shrink()
                 .gap(tk.r(0.5))
                 .center_y()
                 .child(books::crumb(app, tk, layer))
@@ -770,21 +784,24 @@ pub fn view(app: &App, tk: &Tk, folded: bool, narrow: bool, layer: &mut Vec<El>)
                 ),
         )
         .child(
+            // The page's own short name stays whole: the book name and the status beside the
+            // buttons give way first.
             text(page_title(app.route.path()))
                 .font(tk.tsm(500.0))
                 .color(tk.sidebar_fg)
                 .role("heading")
-                .level(1)
-                .truncate(),
+                .level(1),
         );
 
+    // The status words give way (cut) before the breadcrumbs do; the buttons keep their size.
     let mut right = row()
         .key("sh-right")
+        .shrink()
         .gap(tk.r(0.125))
         .pl(tk.r(0.5))
         .pr(tk.r(0.5))
         .center_y()
-        .child(freshness(app, tk))
+        .child(freshness(app, tk, narrow))
         .child(refresh_split(app, tk, layer))
         .child(notifications::button(app, tk, layer))
         .child(currency_toggle(app, tk))
@@ -832,6 +849,7 @@ pub fn view(app: &App, tk: &Tk, folded: bool, narrow: bool, layer: &mut Vec<El>)
         .window_drag()
         .child(leading)
         .child(crumbs)
+        .child(el().grow(1.0))
         .child(right)
         .child(el().size(0.0, 0.0))
 }

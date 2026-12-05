@@ -155,7 +155,7 @@ $ daemon
 > {"args":[1],"kind":"ui.overview.snapshot","request_id":1}
 < {"kind":"ui.overview.snapshot","schema_version":1,"data":{"priceEur":3.0,"priceUsd":100000.0,"marketRate":{"asset":"BTC","fiatCurrency":"EUR","pair":"BTC-EUR","rate":0.0,"timestamp":"2025-02-15T00:00:00Z","source":"coinbase","fetchedAt":"… [19935 bytes fnv128 15e8f103f06d7c42dcefab7f5b453177]
 > {"args":{"workspace_id":" w "},"kind":"ui.workspace.overview.snapshot","request_id":2}
-< {"kind":"ui.workspace.overview.snapshot","schema_version":1,"data":{"workspace":{"id":"w","label":"Main"},"scope":{"kind":"workspace","label":"Book set"},"books":[{"profile":{"id":"p","label":"Book","fiatCurrency":"EUR","taxCountry":"at",… [51132 bytes fnv128 eff705779459043e39c80c7741df7754]
+< {"kind":"ui.workspace.overview.snapshot","schema_version":1,"data":{"workspace":{"id":"w","label":"Main"},"scope":{"kind":"workspace","label":"Book set"},"books":[{"profile":{"id":"p","label":"Book","fiatCurrency":"EUR","taxCountry":"at",… [51132 bytes fnv128 d4a64b4cd54e912cdbe815606ca55609]
 > {"args":{"workspace_id":"missing"},"kind":"ui.workspace.overview.snapshot","request_id":3}
 < {"kind":"error","schema_version":1,"error":{"code":"not_found","message":"Book set 'missing' was not found","hint":null,"details":null,"retryable":false,"debug":null},"request_id":3}
 > {"args":{"another":2,"extra":1,"workspace_id":"w"},"kind":"ui.workspace.overview.snapshot","request_id":4}
@@ -167,11 +167,11 @@ $ daemon
 > {"args":null,"kind":"ui.workspace.overview.snapshot","request_id":7}
 < {"kind":"error","schema_version":1,"error":{"code":"validation","message":"ui.workspace.overview.snapshot requires args.workspace_id","hint":null,"details":null,"retryable":false,"debug":null},"request_id":7}
 > {"args":{},"kind":"ui.workspace.health","request_id":8}
-< {"kind":"ui.workspace.health","schema_version":1,"data":{"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","fiat_currency":"EUR","tax_country":"at","tax_long_term_days":365,"gains_algorithm":"FIFO"},"counts":{"walle… [2204 bytes fnv128 d57151a2a1dd925f8b7af3b3e605fcc5]
+< {"kind":"ui.workspace.health","schema_version":1,"data":{"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","fiat_currency":"EUR","tax_country":"at","tax_long_term_days":365,"gains_algorithm":"FIFO"},"counts":{"walle… [2204 bytes fnv128 c93401064b0b2d5c50f71d94684cbf32]
 > {"args":"ignored","kind":"ui.workspace.health","request_id":9}
-< {"kind":"ui.workspace.health","schema_version":1,"data":{"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","fiat_currency":"EUR","tax_country":"at","tax_long_term_days":365,"gains_algorithm":"FIFO"},"counts":{"walle… [2204 bytes fnv128 d57151a49ddd925f8b7af3b3e606ea40]
+< {"kind":"ui.workspace.health","schema_version":1,"data":{"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","fiat_currency":"EUR","tax_country":"at","tax_long_term_days":365,"gains_algorithm":"FIFO"},"counts":{"walle… [2204 bytes fnv128 c9340103470b2d5c50f71d94684a8cdf]
 > {"args":{},"kind":"ui.next_actions","request_id":10}
-< {"kind":"ui.next_actions","schema_version":1,"data":{"health":{"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","fiat_currency":"EUR","tax_country":"at","tax_long_term_days":365,"gains_algorithm":"FIFO"},"counts":{… [2606 bytes fnv128 735cdcb8e09545c10e1b0e5113f05623]
+< {"kind":"ui.next_actions","schema_version":1,"data":{"health":{"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","fiat_currency":"EUR","tax_country":"at","tax_long_term_days":365,"gains_algorithm":"FIFO"},"counts":{… [2606 bytes fnv128 3f24cda3038d4e4736d8e6497a5145ac]
 > {"args":{"ignored":true},"kind":"ui.review.badges","request_id":11}
 < {"kind":"ui.review.badges","schema_version":1,"data":{"quarantine":1,"quarantine_attention":1,"journals_needs_processing":true,"swaps":null,"review":1,"definitions":{"quarantine":"Every quarantined row in the active book; equals ui.journals.quarantine summary.count.","quarantine_attention":"Quarantined root causes plus downstream rows whose root cannot be named; equals ui.journals.quarantine attention_count. Rows waiting on a named root are left out.","journals_needs_processing":"True when journal inputs changed since the last processing; quarantine counts then describe that last processing.","swaps":"Transfer/swap candidates cached by the last matcher run; null until it has run.","review":"What the Review screen asks the user to decide: quarantine_attention plus swaps. Stale journals are flagged, not counted."}},"request_id":11}
 > <shutdown>
@@ -185,7 +185,7 @@ $ daemon
 > {"args":[1],"kind":"ui.overview.snapshot","request_id":1}
 < {"kind":"ui.overview.snapshot","schema_version":1,"data":{"priceEur":3.0,"priceUsd":100000.0,"marketRate":{"asset":"BTC","fiatCurrency":"EUR","pair":"BTC-EUR","rate":0.0,"timestamp":"2025-02-15T00:00:00Z","source":"coinbase","fetchedAt":"… [19956 bytes fnv128 b57301c82fe4fe83f90693bdbc252260]
 > {"args":{"workspace_id":" w "},"kind":"ui.workspace.overview.snapshot","request_id":2}
-< {"kind":"ui.workspace.overview.snapshot","schema_version":1,"data":{"workspace":{"id":"w","label":"Main"},"scope":{"kind":"workspace","label":"Book set"},"books":[{"profile":{"id":"p","label":"Book","fiatCurrency":"EUR","taxCountry":"at",… [51257 bytes fnv128 8a7836b8c8d6532f9902522a275ee7d9]
+< {"kind":"ui.workspace.overview.snapshot","schema_version":1,"data":{"workspace":{"id":"w","label":"Main"},"scope":{"kind":"workspace","label":"Book set"},"books":[{"profile":{"id":"p","label":"Book","fiatCurrency":"EUR","taxCountry":"at",… [51257 bytes fnv128 0fe190afe3ad9a13468ebfdc22747480]
 > {"args":{"workspace_id":"missing"},"kind":"ui.workspace.overview.snapshot","request_id":3}
 < {"kind":"error","schema_version":1,"error":{"code":"not_found","message":"Book set 'missing' was not found","hint":null,"details":null,"retryable":false,"debug":null},"request_id":3}
 > {"args":{"another":2,"extra":1,"workspace_id":"w"},"kind":"ui.workspace.overview.snapshot","request_id":4}
@@ -197,11 +197,11 @@ $ daemon
 > {"args":null,"kind":"ui.workspace.overview.snapshot","request_id":7}
 < {"kind":"error","schema_version":1,"error":{"code":"validation","message":"ui.workspace.overview.snapshot requires args.workspace_id","hint":null,"details":null,"retryable":false,"debug":null},"request_id":7}
 > {"args":{},"kind":"ui.workspace.health","request_id":8}
-< {"kind":"ui.workspace.health","schema_version":1,"data":{"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","fiat_currency":"EUR","tax_country":"at","tax_long_term_days":365,"gains_algorithm":"FIFO"},"counts":{"walle… [2204 bytes fnv128 d57151a2a1dd925f8b7af3b3e605fcc5]
+< {"kind":"ui.workspace.health","schema_version":1,"data":{"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","fiat_currency":"EUR","tax_country":"at","tax_long_term_days":365,"gains_algorithm":"FIFO"},"counts":{"walle… [2204 bytes fnv128 c93401064b0b2d5c50f71d94684cbf32]
 > {"args":"ignored","kind":"ui.workspace.health","request_id":9}
-< {"kind":"ui.workspace.health","schema_version":1,"data":{"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","fiat_currency":"EUR","tax_country":"at","tax_long_term_days":365,"gains_algorithm":"FIFO"},"counts":{"walle… [2204 bytes fnv128 d57151a49ddd925f8b7af3b3e606ea40]
+< {"kind":"ui.workspace.health","schema_version":1,"data":{"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","fiat_currency":"EUR","tax_country":"at","tax_long_term_days":365,"gains_algorithm":"FIFO"},"counts":{"walle… [2204 bytes fnv128 c9340103470b2d5c50f71d94684a8cdf]
 > {"args":{},"kind":"ui.next_actions","request_id":10}
-< {"kind":"ui.next_actions","schema_version":1,"data":{"health":{"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","fiat_currency":"EUR","tax_country":"at","tax_long_term_days":365,"gains_algorithm":"FIFO"},"counts":{… [2606 bytes fnv128 735cdcb8e09545c10e1b0e5113f05623]
+< {"kind":"ui.next_actions","schema_version":1,"data":{"health":{"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","fiat_currency":"EUR","tax_country":"at","tax_long_term_days":365,"gains_algorithm":"FIFO"},"counts":{… [2606 bytes fnv128 3f24cda3038d4e4736d8e6497a5145ac]
 > {"args":{"ignored":true},"kind":"ui.review.badges","request_id":11}
 < {"kind":"ui.review.badges","schema_version":1,"data":{"quarantine":1,"quarantine_attention":1,"journals_needs_processing":true,"swaps":null,"review":1,"definitions":{"quarantine":"Every quarantined row in the active book; equals ui.journals.quarantine summary.count.","quarantine_attention":"Quarantined root causes plus downstream rows whose root cannot be named; equals ui.journals.quarantine attention_count. Rows waiting on a named root are left out.","journals_needs_processing":"True when journal inputs changed since the last processing; quarantine counts then describe that last processing.","swaps":"Transfer/swap candidates cached by the last matcher run; null until it has run.","review":"What the Review screen asks the user to decide: quarantine_attention plus swaps. Stale journals are flagged, not counted."}},"request_id":11}
 > <shutdown>
@@ -215,7 +215,7 @@ $ daemon
 > {"args":[1],"kind":"ui.overview.snapshot","request_id":1}
 < {"kind":"ui.overview.snapshot","schema_version":1,"data":{"priceEur":3.0,"priceUsd":100000.0,"marketRate":{"asset":"BTC","fiatCurrency":"EUR","pair":"BTC-EUR","rate":0.0,"timestamp":"2025-02-15T00:00:00Z","source":"coinbase","fetchedAt":"… [20052 bytes fnv128 31085b9f662e9a57d959a3fdb52b2796]
 > {"args":{"workspace_id":" w "},"kind":"ui.workspace.overview.snapshot","request_id":2}
-< {"kind":"ui.workspace.overview.snapshot","schema_version":1,"data":{"workspace":{"id":"w","label":"Main"},"scope":{"kind":"workspace","label":"Book set"},"books":[{"profile":{"id":"p","label":"Book","fiatCurrency":"EUR","taxCountry":"at",… [51325 bytes fnv128 6a871d5f78a0ea63b8be04007890bc14]
+< {"kind":"ui.workspace.overview.snapshot","schema_version":1,"data":{"workspace":{"id":"w","label":"Main"},"scope":{"kind":"workspace","label":"Book set"},"books":[{"profile":{"id":"p","label":"Book","fiatCurrency":"EUR","taxCountry":"at",… [51325 bytes fnv128 f3db5fa2c4e0ce2ff70cc8f99b9125a5]
 > {"args":{"workspace_id":"missing"},"kind":"ui.workspace.overview.snapshot","request_id":3}
 < {"kind":"error","schema_version":1,"error":{"code":"not_found","message":"Book set 'missing' was not found","hint":null,"details":null,"retryable":false,"debug":null},"request_id":3}
 > {"args":{"another":2,"extra":1,"workspace_id":"w"},"kind":"ui.workspace.overview.snapshot","request_id":4}
@@ -227,11 +227,11 @@ $ daemon
 > {"args":null,"kind":"ui.workspace.overview.snapshot","request_id":7}
 < {"kind":"error","schema_version":1,"error":{"code":"validation","message":"ui.workspace.overview.snapshot requires args.workspace_id","hint":null,"details":null,"retryable":false,"debug":null},"request_id":7}
 > {"args":{},"kind":"ui.workspace.health","request_id":8}
-< {"kind":"ui.workspace.health","schema_version":1,"data":{"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","fiat_currency":"EUR","tax_country":"at","tax_long_term_days":365,"gains_algorithm":"FIFO"},"counts":{"walle… [2204 bytes fnv128 d57151a2a1dd925f8b7af3b3e605fcc5]
+< {"kind":"ui.workspace.health","schema_version":1,"data":{"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","fiat_currency":"EUR","tax_country":"at","tax_long_term_days":365,"gains_algorithm":"FIFO"},"counts":{"walle… [2204 bytes fnv128 c93401064b0b2d5c50f71d94684cbf32]
 > {"args":"ignored","kind":"ui.workspace.health","request_id":9}
-< {"kind":"ui.workspace.health","schema_version":1,"data":{"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","fiat_currency":"EUR","tax_country":"at","tax_long_term_days":365,"gains_algorithm":"FIFO"},"counts":{"walle… [2204 bytes fnv128 d57151a49ddd925f8b7af3b3e606ea40]
+< {"kind":"ui.workspace.health","schema_version":1,"data":{"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","fiat_currency":"EUR","tax_country":"at","tax_long_term_days":365,"gains_algorithm":"FIFO"},"counts":{"walle… [2204 bytes fnv128 c9340103470b2d5c50f71d94684a8cdf]
 > {"args":{},"kind":"ui.next_actions","request_id":10}
-< {"kind":"ui.next_actions","schema_version":1,"data":{"health":{"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","fiat_currency":"EUR","tax_country":"at","tax_long_term_days":365,"gains_algorithm":"FIFO"},"counts":{… [2606 bytes fnv128 735cdcb8e09545c10e1b0e5113f05623]
+< {"kind":"ui.next_actions","schema_version":1,"data":{"health":{"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","fiat_currency":"EUR","tax_country":"at","tax_long_term_days":365,"gains_algorithm":"FIFO"},"counts":{… [2606 bytes fnv128 3f24cda3038d4e4736d8e6497a5145ac]
 > {"args":{"ignored":true},"kind":"ui.review.badges","request_id":11}
 < {"kind":"ui.review.badges","schema_version":1,"data":{"quarantine":1,"quarantine_attention":1,"journals_needs_processing":true,"swaps":null,"review":1,"definitions":{"quarantine":"Every quarantined row in the active book; equals ui.journals.quarantine summary.count.","quarantine_attention":"Quarantined root causes plus downstream rows whose root cannot be named; equals ui.journals.quarantine attention_count. Rows waiting on a named root are left out.","journals_needs_processing":"True when journal inputs changed since the last processing; quarantine counts then describe that last processing.","swaps":"Transfer/swap candidates cached by the last matcher run; null until it has run.","review":"What the Review screen asks the user to decide: quarantine_attention plus swaps. Stale journals are flagged, not counted."}},"request_id":11}
 > <shutdown>
@@ -245,7 +245,7 @@ $ daemon
 > {"args":[1],"kind":"ui.overview.snapshot","request_id":1}
 < {"kind":"ui.overview.snapshot","schema_version":1,"data":{"priceEur":3.0,"priceUsd":0.0,"marketRate":{"asset":"BTC","fiatCurrency":"EUR","pair":"BTC-EUR","rate":null,"timestamp":null,"source":null,"fetchedAt":null,"granularity":null,"meth… [19784 bytes fnv128 6abaebb82e3ed7ef6b0f7d58b5f9accc]
 > {"args":{"workspace_id":" w "},"kind":"ui.workspace.overview.snapshot","request_id":2}
-< {"kind":"ui.workspace.overview.snapshot","schema_version":1,"data":{"workspace":{"id":"w","label":"Main"},"scope":{"kind":"workspace","label":"Book set"},"books":[{"profile":{"id":"p","label":"Book","fiatCurrency":"EUR","taxCountry":"at",… [51163 bytes fnv128 1903cc0996061ccf77e02ff6e69c9203]
+< {"kind":"ui.workspace.overview.snapshot","schema_version":1,"data":{"workspace":{"id":"w","label":"Main"},"scope":{"kind":"workspace","label":"Book set"},"books":[{"profile":{"id":"p","label":"Book","fiatCurrency":"EUR","taxCountry":"at",… [51163 bytes fnv128 5c98b32d5ff11f54c0e2d50020c3ae7e]
 > {"args":{"workspace_id":"missing"},"kind":"ui.workspace.overview.snapshot","request_id":3}
 < {"kind":"error","schema_version":1,"error":{"code":"not_found","message":"Book set 'missing' was not found","hint":null,"details":null,"retryable":false,"debug":null},"request_id":3}
 > {"args":{"another":2,"extra":1,"workspace_id":"w"},"kind":"ui.workspace.overview.snapshot","request_id":4}
@@ -257,11 +257,11 @@ $ daemon
 > {"args":null,"kind":"ui.workspace.overview.snapshot","request_id":7}
 < {"kind":"error","schema_version":1,"error":{"code":"validation","message":"ui.workspace.overview.snapshot requires args.workspace_id","hint":null,"details":null,"retryable":false,"debug":null},"request_id":7}
 > {"args":{},"kind":"ui.workspace.health","request_id":8}
-< {"kind":"ui.workspace.health","schema_version":1,"data":{"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","fiat_currency":"EUR","tax_country":"at","tax_long_term_days":365,"gains_algorithm":"FIFO"},"counts":{"walle… [2206 bytes fnv128 08d10a7e453eb9b3419cd5b36ad6e5ef]
+< {"kind":"ui.workspace.health","schema_version":1,"data":{"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","fiat_currency":"EUR","tax_country":"at","tax_long_term_days":365,"gains_algorithm":"FIFO"},"counts":{"walle… [2206 bytes fnv128 a50eee24649ebfb89d338c8a607ed702]
 > {"args":"ignored","kind":"ui.workspace.health","request_id":9}
-< {"kind":"ui.workspace.health","schema_version":1,"data":{"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","fiat_currency":"EUR","tax_country":"at","tax_long_term_days":365,"gains_algorithm":"FIFO"},"counts":{"walle… [2206 bytes fnv128 08d10a80493eb9b3419cd5b36ad7dd42]
+< {"kind":"ui.workspace.health","schema_version":1,"data":{"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","fiat_currency":"EUR","tax_country":"at","tax_long_term_days":365,"gains_algorithm":"FIFO"},"counts":{"walle… [2206 bytes fnv128 a50eee21609ebfb89d338c8a607ca4af]
 > {"args":{},"kind":"ui.next_actions","request_id":10}
-< {"kind":"ui.next_actions","schema_version":1,"data":{"health":{"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","fiat_currency":"EUR","tax_country":"at","tax_long_term_days":365,"gains_algorithm":"FIFO"},"counts":{… [2608 bytes fnv128 1cee322efa6773f772f5ffa9b99e5bb5]
+< {"kind":"ui.next_actions","schema_version":1,"data":{"health":{"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","fiat_currency":"EUR","tax_country":"at","tax_long_term_days":365,"gains_algorithm":"FIFO"},"counts":{… [2608 bytes fnv128 1e0b8fdf6898d2869e1553556fccbc98]
 > {"args":{"ignored":true},"kind":"ui.review.badges","request_id":11}
 < {"kind":"ui.review.badges","schema_version":1,"data":{"quarantine":1,"quarantine_attention":1,"journals_needs_processing":true,"swaps":null,"review":1,"definitions":{"quarantine":"Every quarantined row in the active book; equals ui.journals.quarantine summary.count.","quarantine_attention":"Quarantined root causes plus downstream rows whose root cannot be named; equals ui.journals.quarantine attention_count. Rows waiting on a named root are left out.","journals_needs_processing":"True when journal inputs changed since the last processing; quarantine counts then describe that last processing.","swaps":"Transfer/swap candidates cached by the last matcher run; null until it has run.","review":"What the Review screen asks the user to decide: quarantine_attention plus swaps. Stale journals are flagged, not counted."}},"request_id":11}
 > <shutdown>
@@ -275,7 +275,7 @@ $ daemon
 > {"args":[1],"kind":"ui.overview.snapshot","request_id":1}
 < {"kind":"ui.overview.snapshot","schema_version":1,"data":{"priceEur":3.0,"priceUsd":0.0,"marketRate":{"asset":"BTC","fiatCurrency":"EUR","pair":"BTC-EUR","rate":null,"timestamp":null,"source":null,"fetchedAt":null,"granularity":null,"meth… [19870 bytes fnv128 d6fb80597a10e1d381e3784bf61b30f1]
 > {"args":{"workspace_id":" w "},"kind":"ui.workspace.overview.snapshot","request_id":2}
-< {"kind":"ui.workspace.overview.snapshot","schema_version":1,"data":{"workspace":{"id":"w","label":"Main"},"scope":{"kind":"workspace","label":"Book set"},"books":[{"profile":{"id":"p","label":"Book","fiatCurrency":"EUR","taxCountry":"at",… [62024 bytes fnv128 3fefede34cd51231d89243aa6002eba2]
+< {"kind":"ui.workspace.overview.snapshot","schema_version":1,"data":{"workspace":{"id":"w","label":"Main"},"scope":{"kind":"workspace","label":"Book set"},"books":[{"profile":{"id":"p","label":"Book","fiatCurrency":"EUR","taxCountry":"at",… [62024 bytes fnv128 c5724f743f5cefa96d740fc409868445]
 > {"args":{"workspace_id":"missing"},"kind":"ui.workspace.overview.snapshot","request_id":3}
 < {"kind":"error","schema_version":1,"error":{"code":"not_found","message":"Book set 'missing' was not found","hint":null,"details":null,"retryable":false,"debug":null},"request_id":3}
 > {"args":{"another":2,"extra":1,"workspace_id":"w"},"kind":"ui.workspace.overview.snapshot","request_id":4}
@@ -287,11 +287,11 @@ $ daemon
 > {"args":null,"kind":"ui.workspace.overview.snapshot","request_id":7}
 < {"kind":"error","schema_version":1,"error":{"code":"validation","message":"ui.workspace.overview.snapshot requires args.workspace_id","hint":null,"details":null,"retryable":false,"debug":null},"request_id":7}
 > {"args":{},"kind":"ui.workspace.health","request_id":8}
-< {"kind":"ui.workspace.health","schema_version":1,"data":{"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","fiat_currency":"EUR","tax_country":"at","tax_long_term_days":365,"gains_algorithm":"FIFO"},"counts":{"walle… [2206 bytes fnv128 08d10a7e453eb9b3419cd5b36ad6e5ef]
+< {"kind":"ui.workspace.health","schema_version":1,"data":{"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","fiat_currency":"EUR","tax_country":"at","tax_long_term_days":365,"gains_algorithm":"FIFO"},"counts":{"walle… [2206 bytes fnv128 a50eee24649ebfb89d338c8a607ed702]
 > {"args":"ignored","kind":"ui.workspace.health","request_id":9}
-< {"kind":"ui.workspace.health","schema_version":1,"data":{"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","fiat_currency":"EUR","tax_country":"at","tax_long_term_days":365,"gains_algorithm":"FIFO"},"counts":{"walle… [2206 bytes fnv128 08d10a80493eb9b3419cd5b36ad7dd42]
+< {"kind":"ui.workspace.health","schema_version":1,"data":{"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","fiat_currency":"EUR","tax_country":"at","tax_long_term_days":365,"gains_algorithm":"FIFO"},"counts":{"walle… [2206 bytes fnv128 a50eee21609ebfb89d338c8a607ca4af]
 > {"args":{},"kind":"ui.next_actions","request_id":10}
-< {"kind":"ui.next_actions","schema_version":1,"data":{"health":{"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","fiat_currency":"EUR","tax_country":"at","tax_long_term_days":365,"gains_algorithm":"FIFO"},"counts":{… [2608 bytes fnv128 1cee322efa6773f772f5ffa9b99e5bb5]
+< {"kind":"ui.next_actions","schema_version":1,"data":{"health":{"workspace":{"id":"w","label":"Main"},"profile":{"id":"p","label":"Book","fiat_currency":"EUR","tax_country":"at","tax_long_term_days":365,"gains_algorithm":"FIFO"},"counts":{… [2608 bytes fnv128 1e0b8fdf6898d2869e1553556fccbc98]
 > {"args":{"ignored":true},"kind":"ui.review.badges","request_id":11}
 < {"kind":"ui.review.badges","schema_version":1,"data":{"quarantine":1,"quarantine_attention":1,"journals_needs_processing":true,"swaps":null,"review":1,"definitions":{"quarantine":"Every quarantined row in the active book; equals ui.journals.quarantine summary.count.","quarantine_attention":"Quarantined root causes plus downstream rows whose root cannot be named; equals ui.journals.quarantine attention_count. Rows waiting on a named root are left out.","journals_needs_processing":"True when journal inputs changed since the last processing; quarantine counts then describe that last processing.","swaps":"Transfer/swap candidates cached by the last matcher run; null until it has run.","review":"What the Review screen asks the user to decide: quarantine_attention plus swaps. Stale journals are flagged, not counted."}},"request_id":11}
 > <shutdown>

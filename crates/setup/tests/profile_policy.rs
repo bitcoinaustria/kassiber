@@ -246,12 +246,12 @@ fn united_states_profiles_follow_the_registry() {
         error.message,
         "Unsupported gains algorithm 'MOVING_AVERAGE' for tax_country='us'"
     );
-    // Generic and Austrian books still refuse the wallet scope.
+    // Austrian books still refuse the wallet scope.
     let error = f.fail(
         "profiles.create",
         dict([
-            ("label", s("G")),
-            ("tax_country", s("generic")),
+            ("label", s("A")),
+            ("tax_country", s("at")),
             ("cost_basis_pool_scope", s("wallet")),
         ]),
     );
@@ -407,5 +407,41 @@ fn a_currency_change_reports_the_rows_it_holds() {
     assert_eq!(
         holds(update),
         expected("USD", 3, vec![("EUR", 2), ("GBP", 1)])
+    );
+}
+
+#[test]
+fn mixed_holdings_order_is_country_controlled_and_invalidates_journals() {
+    let f = Fixture::seed();
+    let setting = || dict([("disposal_order", s("tax_free_first"))]);
+    assert_eq!(f.fail("profiles.set", setting()).code, "validation");
+    policy(&f, "at", "FIFO");
+    assert_eq!(
+        text(&f.run("profiles.get", dict::<&str>([])), "disposal_order"),
+        "taxable_first"
+    );
+    let v = f.version();
+    let preview = f.run(
+        "profiles.configure",
+        dict([
+            ("disposal_order", s("tax_free_first")),
+            ("dry_run", Value::Bool(true)),
+        ]),
+    );
+    assert_eq!(
+        get(get(&preview, "journals").unwrap(), "reprocess"),
+        Some(&Value::Bool(true))
+    );
+    assert_eq!(f.version(), v);
+    f.run("profiles.set", setting());
+    assert_eq!(f.version(), v + 1);
+    f.run("profiles.set", setting());
+    assert_eq!(f.version(), v + 1);
+    assert_eq!(
+        text(
+            &f.run("profiles.settings", dict::<&str>([])),
+            "disposal_order"
+        ),
+        "tax_free_first"
     );
 }

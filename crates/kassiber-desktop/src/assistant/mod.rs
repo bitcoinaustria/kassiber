@@ -23,10 +23,12 @@ pub mod composer;
 pub mod empty;
 pub mod evidence;
 pub mod model;
+pub mod motion;
 pub mod page;
 pub mod panel;
 pub mod picker;
 pub mod screen;
+pub mod setup;
 pub mod stream;
 pub mod synthetic;
 pub mod think;
@@ -38,7 +40,7 @@ use serde_json::{Value, json};
 
 use crate::app::{App, Load, Reply};
 use crate::theme::Tk;
-use model::{ChatFile, Consent, Msg, Provider, SessionList, SessionRow};
+use model::{ChatFile, Consent, Msg, Provider, RowId, SessionList, SessionRow};
 
 /// `AiPermissionMode`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -139,7 +141,11 @@ impl Kind {
 pub struct Focus {
     pub kind: Kind,
     pub id: String,
-    pub label: String,
+    /// The label's string key and day, translated when drawn so a language switch after
+    /// pinning renames the card too (`Focus::label`). An empty day is a placeholder time,
+    /// drawn as "Unconfirmed".
+    pub label_key: &'static str,
+    pub day: String,
     pub context: Value,
     pub book: chat::Book,
     /// The user asked about it ("Ask about this", the panel's Assistant surface): the daemon
@@ -147,6 +153,17 @@ pub struct Focus {
     /// in the detail panel travels as its typed entity; the model reads it when the question
     /// needs it, so unrelated questions don't pay for the packet.
     pub read: bool,
+}
+
+impl Focus {
+    /// The item in plain words, by kind and day, in the current language.
+    pub fn label(&self) -> String {
+        let day = match self.day.as_str() {
+            "" => crate::i18n::t("common:state.unconfirmed"),
+            d => d.to_owned(),
+        };
+        crate::i18n::tr(self.label_key, &[("date", &day)])
+    }
 }
 
 /// This area's UI state (`app.assistant`): the web's `AssistantSessionProvider` state plus the
@@ -163,8 +180,18 @@ pub struct Ui {
     pub incognito: bool,
     pub files: Vec<ChatFile>,
     pub focus: Option<Focus>,
-    /// `assistantModelSelection`: (provider, model).
+    /// `assistantModelSelection`: (provider, model). Set it with [`choose`], which records the
+    /// row it names.
     pub selection: Option<(String, String)>,
+    /// The row the selection was made on (name, kind and endpoint), kept with it in the
+    /// preferences: the choice holds only on a row that is still that one
+    /// (`picker::carry_selection`). `None` for a choice saved before rows were recorded, or one
+    /// naming another provider than the selection.
+    pub selection_row: Option<RowId>,
+    /// The remembered choice was checked against the open book's rows
+    /// (`picker::carry_selection`); false after a launch and every book switch, when it may be
+    /// another book's.
+    pub selection_settled: bool,
     /// `AssistantThinkingEffort` id (`auto`, `low` … `ultra`).
     pub effort: String,
     pub fast_mode: bool,
@@ -193,6 +220,8 @@ pub struct Ui {
     pub hidden_open: Option<(Kind, String)>,
     /// The Transactions chart selection removed from the tray, kept out until it changes.
     pub hidden_chart: Option<crate::transactions::model::ChartSel>,
+    /// The page card is removed: the next question leaves the page out (`tray::toggle_page`).
+    pub page_off: bool,
     /// Bumped by every fresh conversation (`generationRef`) and every submit (`promptRevisionRef`).
     pub generation: u64,
     pub prompt_revision: u64,
@@ -209,6 +238,9 @@ pub struct Ui {
     pub resume_asked: std::collections::VecDeque<u64>,
     pub evidence: evidence::State,
     pub checks: checks::State,
+    /// "Set up the assistant" on the page and panel while no model is chosen (its own copy of
+    /// the provider form; nothing is contacted until Test connection or an agent's Use).
+    pub setup: crate::settings::aiform::AiForm,
     /// The answer being read aloud (its key) and the system voice process.
     pub speaking: Option<(String, std::process::Child)>,
     // ---- The right panel (useUiStore / useRightPanelStore) ----
@@ -231,8 +263,15 @@ pub struct Ui {
     // ---- Overlays and reads ----
     pub menu: Option<Menu>,
     pub providers: Load<Vec<Provider>>,
-    /// Cached-only runtime checks of the coding agents (`ModelSetupCard` status lines).
+    /// Cached-only runtime checks of the coding agents (`ModelSetupCard` status lines), each
+    /// stamped with the endpoint it was taken at (`picker::data::stamp`).
     pub runtime: Vec<(String, Value)>,
+    /// Cached runtime reads in flight: each one's ticket (a book reset drops them with their
+    /// answers), provider and the endpoint it was sent for.
+    pub runtime_reads: Vec<(crate::app::Ticket, String, String)>,
+    /// The agents' saved checks were read into `runtime` (once per book; a check run before
+    /// then fills its own entry and does not stand for the others').
+    pub runtime_restored: bool,
     /// The History submenu's list (`limit: 30`).
     pub sessions: Load<SessionList>,
     /// `RecentChats` (`limit: 3`).
@@ -243,6 +282,8 @@ pub struct Ui {
     pub recent_requested: bool,
     /// A SYNTHETIC scene filled the conversation.
     pub synthetic: bool,
+    /// A SYNTHETIC scene plays a turn out on the clock (`synthetic::replay_poll`).
+    pub replay: bool,
     /// A file is dragged over the composer (the "Drop to attach" hint).
     pub thread_drop: bool,
     /// The recalled prompt's index among this conversation's user prompts (ArrowUp/Down).
@@ -257,6 +298,8 @@ pub struct Ui {
     pub upload_sent: std::collections::VecDeque<String>,
     pub thread: thread::State,
     pub picker: picker::State,
+    /// The loader and figure placeholder while the assistant works.
+    pub motion: motion::State,
     // ---- Below the page (AssistantLayout) ----
     /// The closed bar's compact composer is unfolded (focus or the pointer in it).
     pub bar_unfolded: bool,
@@ -280,6 +323,8 @@ impl Default for Ui {
             files: vec![],
             focus: None,
             selection: None,
+            selection_row: None,
+            selection_settled: false,
             effort: "auto".into(),
             fast_mode: false,
             // DEFAULT_ASSISTANT_PERMISSION_MODE.
@@ -296,6 +341,7 @@ impl Default for Ui {
             last_screen: None,
             hidden_open: None,
             hidden_chart: None,
+            page_off: false,
             generation: 0,
             prompt_revision: 0,
             turn_generation: 0,
@@ -307,6 +353,7 @@ impl Default for Ui {
             resume_asked: Default::default(),
             evidence: Default::default(),
             checks: Default::default(),
+            setup: Default::default(),
             speaking: None,
             tab_open: false,
             surfaces: vec![],
@@ -318,12 +365,15 @@ impl Default for Ui {
             menu: None,
             providers: Load::Idle,
             runtime: vec![],
+            runtime_reads: Default::default(),
+            runtime_restored: false,
             sessions: Load::Idle,
             recent: vec![],
             resume_error: None,
             mounted: false,
             recent_requested: false,
             synthetic: false,
+            replay: false,
             thread_drop: false,
             recall: None,
             next_file: 0,
@@ -332,6 +382,7 @@ impl Default for Ui {
             upload_sent: Default::default(),
             thread: Default::default(),
             picker: Default::default(),
+            motion: Default::default(),
             bar_unfolded: false,
             bar_hover: false,
             announced: Default::default(),
@@ -641,10 +692,12 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     }
     changed |= picker::poll(app, tx);
     changed |= closed::poll(app, tx);
-    changed |= thread::poll_thought(app, tx);
     changed |= thread::action::poll(app);
     changed |= chat::poll(app);
+    changed |= synthetic::replay_poll(app);
+    changed |= thread::work::poll(app, tx);
     changed |= evidence::poll(app, tx);
+    changed |= motion::poll(app, tx);
     if std::mem::take(&mut app.assistant.thread.anchor_new_turn) {
         app.assistant.thread.far = [false, false];
         app.assistant.thread.free = [false, false];
@@ -776,6 +829,23 @@ pub fn on_progress(app: &mut App, tag: &str, envelope: &Value) {
 }
 
 /// `ai.providers.list` (every assistant surface reads it on mount).
+/// Makes `model` of the row `row` the chat's model, remembering which row it is: the choice
+/// holds only while the open book's row of that name is still this one (same kind and
+/// endpoint), and is persisted with it.
+pub fn choose(app: &mut App, row: RowId, model: String) {
+    app.assistant.selection = Some((row.name.clone(), model));
+    app.assistant.selection_row = Some(row);
+}
+
+/// A choice made in the open book before its rows are read (the scenes): it binds to that
+/// book's enabled row of the name when the rows arrive (`picker::carry_selection`), and is
+/// dropped when there is none. Unlike a saved choice it is not judged as another book's.
+pub fn choose_here(app: &mut App, name: &str, model: &str) {
+    app.assistant.selection = Some((name.to_owned(), model.to_owned()));
+    app.assistant.selection_row = None;
+    app.assistant.selection_settled = true;
+}
+
 pub fn load_providers(app: &mut App) {
     if !matches!(app.assistant.providers, Load::Ready(_)) {
         app.assistant.providers = Load::Loading;
@@ -790,6 +860,9 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     }
     match tag {
         "assistant.providers" => match &r.error {
+            // A refetch that fails keeps the rows this book already listed; a book whose rows
+            // never arrived has none, and the chat waits (`chat::ready`).
+            Some(_) if matches!(app.assistant.providers, Load::Ready(_)) => {}
             Some(e) => app.assistant.providers = Load::Failed(e.clone()),
             None => {
                 let list = Provider::parse_list(&r.data);
@@ -801,23 +874,42 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     .map(|p| (p.name.clone(), p.base_url.clone()))
                     .collect();
                 app.assistant.providers = Load::Ready(list);
-                // Read once per mount; a refetch after a check keeps the check's own result.
-                let first = app.assistant.runtime.is_empty() && app.prefs.ai_features;
-                for (name, url) in agents.into_iter().filter(|_| first) {
-                    app.send(
+                // Read once per mount; a refetch after a check keeps the check's own result, and
+                // an agent checked before this read keeps its newer one.
+                let first = !app.assistant.runtime_restored && app.prefs.ai_features;
+                app.assistant.runtime_restored |= first;
+                let unread: Vec<(String, String)> = agents
+                    .into_iter()
+                    .filter(|(n, u)| {
+                        first
+                            && !app
+                                .assistant
+                                .runtime
+                                .iter()
+                                .any(|(r, v)| r == n && picker::data::stamped_for(v, u))
+                    })
+                    .collect();
+                for (name, url) in unread {
+                    let ticket = app.send_ticket(
                         "ai.provider_runtime.status",
                         json!({"provider": name, "base_url": url, "cached_only": true}),
                         "assistant.runtime",
                     );
+                    app.assistant.runtime_reads.push((ticket, name, url));
                 }
             }
         },
-        "assistant.runtime" if r.error.is_none() => {
-            if let Some(name) = r.data["provider"].as_str() {
-                app.assistant.runtime.retain(|(n, _)| n != name);
-                app.assistant
-                    .runtime
-                    .push((name.to_owned(), r.data.clone()));
+        "assistant.runtime" => {
+            // Kept for the provider and endpoint this read was sent for.
+            let reads = &app.assistant.runtime_reads;
+            let Some(i) = reads.iter().position(|(t, _, _)| t.answers(app)) else {
+                return;
+            };
+            let (_, name, url) = app.assistant.runtime_reads.remove(i);
+            if r.error.is_none() {
+                app.assistant.runtime.retain(|(n, _)| *n != name);
+                let kept = picker::data::stamp(&r.data, &url);
+                app.assistant.runtime.push((name, kept));
             }
         }
         "assistant.recent" if r.error.is_none() => {
@@ -1002,15 +1094,14 @@ pub fn ask_about_gap(app: &mut App, gap_id: &str, started: Option<&str>) {
     open_panel(app);
 }
 
-/// The chip's day: the first ten characters of a date ("unconfirmed" for a placeholder time),
-/// or a dash.
+/// The chip's day: the first ten characters of a date, empty for a placeholder time (worded
+/// when drawn, `Focus::label`), or a dash.
 fn day(date: Option<&str>) -> String {
-    date.map(|d| match crate::format::is_unknown_time(d) {
-        true => crate::format::tx_date(d, false),
-        false => d.chars().take(10).collect::<String>(),
-    })
-    .filter(|d| !d.is_empty())
-    .unwrap_or_else(|| "—".into())
+    match date {
+        Some(d) if crate::format::is_unknown_time(d) => String::new(),
+        Some(d) if !d.is_empty() => d.chars().take(10).collect(),
+        _ => "—".into(),
+    }
 }
 
 /// A transaction as the item of a turn: its typed context, its date label (the chip's words,
@@ -1030,7 +1121,8 @@ pub fn transaction_focus(
     Some(Focus {
         kind: Kind::Transaction,
         id: context["entity_id"].as_str()?.to_owned(),
-        label: crate::i18n::tr(label_key, &[("date", &day(date))]),
+        label_key,
+        day: day(date),
         context,
         book,
         read: true,
@@ -1044,7 +1136,8 @@ pub fn gap_focus(gap_id: &str, started: Option<&str>, book: chat::Book) -> Optio
     Some(Focus {
         kind: Kind::CustodyGap,
         id: context["entity_id"].as_str()?.to_owned(),
-        label: crate::i18n::tr("assistant:panel.focusGap", &[("date", &day(started))]),
+        label_key: "assistant:panel.focusGap",
+        day: day(started),
         context,
         book,
         read: true,
@@ -1091,6 +1184,7 @@ pub fn capture(app: &App) -> Option<chat::Parked> {
     Some(chat::Parked {
         context: screen::current_page(app),
         book: chat::book_now(app)?,
+        page_off: false,
     })
 }
 
@@ -1169,7 +1263,7 @@ fn scene_page(a: &mut App) {
 }
 
 fn scene_model(a: &mut App) {
-    a.assistant.selection = Some(("ollama".into(), "qwen3.6:35b".into()));
+    choose_here(a, "ollama", "qwen3.6:35b");
 }
 
 fn scene_surface(a: &mut App, s: Surface) {
@@ -1194,10 +1288,128 @@ fn scene_bar(a: &mut App, mode: &'static str, position: &'static str, working: b
     }
 }
 
+/// The finished turn's timeline opened, with one read opened to its card.
+fn worked_open(a: &mut App) {
+    for k in ["asst-work-wa1", "asst-step-wc1-open"] {
+        a.assistant.thread.toggles.insert(k.into(), true);
+    }
+    synthetic::load_worked(a);
+}
+
+/// SYNTHETIC: every name the assistant shows made too long for its box: staged and sent files,
+/// the model id, and an item pinned with a long label. `panel`: in the side panel over the
+/// Transactions page instead of the assistant page.
+fn scene_overflow(a: &mut App, panel: bool) {
+    choose_here(a, "ollama", synthetic::LONG_MODEL);
+    a.navigate("/transactions");
+    crate::transactions::prime(a, false);
+    let first = a
+        .snapshot()
+        .and_then(|s| s.txs.first())
+        .map(|t| (t.id.clone(), t.date.clone()));
+    if let Some((id, date)) = first {
+        pin_transaction(a, &id, Some(&date), false);
+    }
+    if let Some(f) = a.assistant.focus.as_mut() {
+        // The label is drawn from its day (`Focus::label`): lengthen that.
+        f.day = format!(
+            "{} · Kraken withdrawal to cold storage multisig vault (2-of-3)",
+            f.day
+        );
+    }
+    if panel {
+        scene_panel(a);
+    } else {
+        scene_page(a);
+    }
+    synthetic::load_long(a);
+    a.assistant.files = synthetic::long_files();
+}
+
 fn scene_panel(a: &mut App) {
     a.prefs.right_panel_open = true;
     a.assistant.tab_open = true;
     prime(a);
+}
+
+/// The assistant page with one way of the setup opened, and a preset chosen.
+fn setup_way(a: &mut App, route: &'static str, preset: Option<&str>) {
+    use crate::settings::aiform::{self as af, Slot};
+    scene_page(a);
+    match preset {
+        Some(p) => af::scene_pick(a, Slot::Assistant, route, p),
+        None => af::choose_route(a, Slot::Assistant, route),
+    }
+}
+
+/// SYNTHETIC: the answer of a Test connection for the values shown.
+fn setup_tested(a: &mut App) {
+    use crate::settings::aiform::{self as af, Slot, TestRun};
+    let f = af::form_mut(a, Slot::Assistant);
+    f.test = TestRun {
+        state: "ok",
+        target: af::test_fingerprint(f),
+        listing: af::listing_fingerprint(f),
+        data: json!({
+            "model_count": 3,
+            "models": [{"id": "qwen3.6:35b"}, {"id": "gpt-oss:20b"}, {"id": "llama3.3:70b"}],
+            "probe": {"status": "ok", "model": "qwen3.6:35b", "api_format": "responses"},
+            "api_format": "auto",
+            "detected_api_format": "responses",
+            "tools_accepted": true,
+        }),
+        message: String::new(),
+    };
+}
+
+/// SYNTHETIC: the first agent's check running, the second installed but signed out, the third
+/// not installed.
+fn setup_agent_states(a: &mut App) {
+    let agents: Vec<(String, String)> = a
+        .assistant
+        .providers
+        .ready()
+        .into_iter()
+        .flatten()
+        .filter(|p| p.is_cli())
+        .map(|p| (p.name.clone(), p.base_url.clone()))
+        .collect();
+    let state = |s: &str, msg: &str, url: &str| {
+        picker::data::stamp(
+            &json!({"providers": [{"state": s, "message": msg}], "checked_at": "2026-12-03T10:00:00Z"}),
+            url,
+        )
+    };
+    if let Some((n, _)) = agents.iter().find(|(n, _)| n == "claude") {
+        a.assistant.checks.runtime_pending.insert(n.clone());
+    }
+    if let Some((n, u)) = agents.iter().find(|(n, _)| n == "codex") {
+        a.assistant.runtime.retain(|(r, _)| r != n);
+        a.assistant.runtime.push((
+            n.clone(),
+            state("authentication_required", "Run `codex login`.", u),
+        ));
+    }
+    if let Some((n, u)) = agents.iter().find(|(n, _)| n == "copilot") {
+        a.assistant.runtime.retain(|(r, _)| r != n);
+        a.assistant
+            .runtime
+            .push((n.clone(), state("missing_executable", "", u)));
+    }
+}
+
+/// SYNTHETIC: offline mode on, as the daemon would report it.
+fn setup_offline(a: &mut App) {
+    a.reads.insert(
+        "ui.network.offline".into(),
+        crate::app::Reply {
+            kind: "ui.network.offline".into(),
+            data: json!({"offline": true, "environment_blocked": false}),
+            error: None,
+            error_detail: Value::Null,
+            elapsed: Default::default(),
+        },
+    );
 }
 
 /// Named states for `--scene` (headless snapshots and the parity harness); prefix names with
@@ -1238,6 +1450,29 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_model(a);
         scene_page(a);
         a.assistant.files = synthetic::files();
+    }),
+    // SYNTHETIC: long names everywhere a name is shown (a 70-character report in the composer
+    // and in a sent message, a long model id, a long pinned item): each cuts inside its box.
+    ("assistant-overflow", |a| scene_overflow(a, false)),
+    ("assistant-overflow-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        scene_overflow(a, false);
+    }),
+    ("assistant-panel-overflow", |a| scene_overflow(a, true)),
+    ("assistant-panel-overflow-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        scene_overflow(a, true);
+    }),
+    // SYNTHETIC: a failure whose message carries a long unbroken path: it wraps in its box.
+    ("assistant-overflow-error", |a| {
+        scene_model(a);
+        scene_page(a);
+        a.assistant.error = Some(synthetic::LONG_ERROR.into());
+    }),
+    ("assistant-panel-overflow-error", |a| {
+        scene_model(a);
+        scene_panel(a);
+        a.assistant.error = Some(synthetic::LONG_ERROR.into());
     }),
     ("assistant-panel", scene_panel),
     ("assistant-panel-model", |a| {
@@ -1280,7 +1515,16 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("assistant-panel-transactions", |a| {
         a.navigate("/transactions");
         crate::transactions::prime(a, false);
+        scene_model(a);
         scene_panel(a);
+    }),
+    // The page card removed: the next question leaves the page out.
+    ("assistant-panel-transactions-page-off", |a| {
+        a.navigate("/transactions");
+        crate::transactions::prime(a, false);
+        scene_model(a);
+        scene_panel(a);
+        a.assistant.page_off = true;
     }),
     // The panel's own surfaces (developer tools on, as their pages need).
     ("assistant-panel-logs", |a| scene_surface(a, Surface::Logs)),
@@ -1371,6 +1615,7 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("assistant-ask-about", |a| {
         a.navigate("/transactions");
         crate::transactions::prime(a, false);
+        scene_model(a);
         let first = a
             .snapshot()
             .and_then(|s| s.txs.first())
@@ -1396,8 +1641,8 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_page(a);
         synthetic::load_basics(a);
         for k in [
-            "asst-think-s1",
-            "asst-group-tools:c1",
+            "asst-work-a1",
+            "asst-step-c1-open",
             "asst-tool-c5",
             "asst-tool-c4",
             "asst-visual-c7-table",
@@ -1405,10 +1650,46 @@ pub const SCENES: &[crate::app::Scene] = &[
             a.assistant.thread.toggles.insert(k.into(), true);
         }
     }),
+    // A long cash flow in the side panel: period labels thin out, bar values give way to the
+    // tooltip instead of truncating.
+    ("assistant-panel-cash-flow-long", |a| {
+        scene_model(a);
+        scene_panel(a);
+        synthetic::load_long_cash_flow(a);
+    }),
+    ("assistant-thread-cash-flow-long", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_long_cash_flow(a);
+    }),
     ("assistant-thread-visuals", |a| {
         scene_model(a);
         scene_page(a);
         synthetic::load_visuals(a);
+    }),
+    // A short finished answer with two figures (the website's screenshot): the overview and the
+    // cash flow, nothing still drawing.
+    ("assistant-thread-showcase", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_visuals(a);
+        for m in &mut a.assistant.messages {
+            if m.role == model::Role::User {
+                m.content = "Give me an overview and my cash flow for the last six months.".into();
+            }
+            m.tool_calls
+                .retain(|c| c.call_id == "v1" || c.call_id == "v5");
+            if m.role == model::Role::Assistant {
+                m.content = "Your books at a glance, then the last six months of cash flow. Kassiber drew both figures from the local book.".into();
+            }
+        }
+    }),
+    // The first figure's More menu open: table, CSV and the page it came from.
+    ("assistant-thread-visuals-menu", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_visuals(a);
+        a.assistant.thread.visual_menu = Some("v1".into());
     }),
     ("assistant-thread-approvals", |a| {
         scene_model(a);
@@ -1440,6 +1721,13 @@ pub const SCENES: &[crate::app::Scene] = &[
     ),
     ("assistant-picker-remote", picker::scene_remote),
     ("assistant-picker-warning", picker::scene_warning),
+    ("assistant-picker-overflow", picker::scene_overflow),
+    ("assistant-picker-overflow-panel", |a| {
+        picker::scene_overflow(a);
+        a.navigate("/overview");
+        scene_panel(a);
+        picker::open(a, "panel", false);
+    }),
     ("assistant-picker-panel", picker::scene_panel),
     ("assistant-picker-panel-max", picker::scene_panel_max),
     ("assistant-thread-light", |a| {
@@ -1471,23 +1759,23 @@ pub const SCENES: &[crate::app::Scene] = &[
     // disposable book; on any other book the selection names a provider that is not there).
     ("assistant-live-stub", |a| {
         scene_page(a);
-        a.assistant.selection = Some(("stub".into(), "stub-model".into()));
+        choose_here(a, "stub", "stub-model");
     }),
     ("assistant-live-stub-approval", |a| {
         scene_page(a);
-        a.assistant.selection = Some(("stub".into(), "stub-model".into()));
+        choose_here(a, "stub", "stub-model");
         a.assistant.permission = PermissionMode::Approval;
     }),
     ("assistant-live-stub-bar", |a| {
         scene_bar(a, "composer", "center", false);
-        a.assistant.selection = Some(("stub".into(), "stub-model".into()));
+        choose_here(a, "stub", "stub-model");
         a.assistant.permission = PermissionMode::Approval;
     }),
     ("assistant-live-stub-panel", |a| {
         a.navigate("/transactions");
         crate::transactions::prime(a, false);
         scene_panel(a);
-        a.assistant.selection = Some(("stub".into(), "stub-model".into()));
+        choose_here(a, "stub", "stub-model");
         a.assistant.permission = PermissionMode::Approval;
     }),
     // Live: the page with the Approval permission mode (scripted runs against a local stub).
@@ -1501,14 +1789,122 @@ pub const SCENES: &[crate::app::Scene] = &[
         scene_page(a);
         synthetic::load_pending(a);
     }),
+    // SYNTHETIC: the loader while a tool reads the books, and while a figure is drawn.
+    ("assistant-thread-reading", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_reading(a);
+    }),
+    ("assistant-thread-drawing", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_drawing(a);
+    }),
+    // SYNTHETIC: the work timeline. Live, the thinking step peeks at its reasoning.
+    ("assistant-thread-thinking", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_thinking(a);
+    }),
+    ("assistant-panel-thinking", |a| {
+        scene_model(a);
+        scene_panel(a);
+        synthetic::load_thinking(a);
+    }),
+    // A turn that plays itself out on the clock: reasoning streams into the peek, two reads
+    // slide in, more reasoning, then the answer folds the timeline (for videos of the motion).
+    ("assistant-thread-replay", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_replay(a);
+    }),
+    // A consent in the middle of the work: the steps so far, then the request as a card.
+    ("assistant-thread-consent", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_consent(a);
+    }),
+    ("assistant-thread-consent-light", |a| {
+        a.prefs.theme = crate::app::ThemeMode::Light;
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_consent(a);
+    }),
+    ("assistant-thread-consent-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_consent(a);
+    }),
+    ("assistant-panel-consent", |a| {
+        scene_model(a);
+        scene_panel(a);
+        synthetic::load_consent(a);
+    }),
+    // The same request answered: the card has left and the timeline notes the decision.
+    ("assistant-thread-consent-allowed", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_consent(a);
+        chat::send_consent(a, "cc2", "allow_once");
+    }),
+    ("assistant-thread-consent-denied", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_consent(a);
+        chat::send_consent(a, "cc2", "deny");
+    }),
+    ("assistant-thread-consent-denied-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_consent(a);
+        chat::send_consent(a, "cc2", "deny");
+    }),
+    // A finished turn: its work folded into "Worked for 12s", and opened again.
+    ("assistant-thread-worked", |a| {
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_worked(a);
+    }),
+    ("assistant-thread-worked-open", |a| {
+        scene_model(a);
+        scene_page(a);
+        worked_open(a);
+    }),
+    ("assistant-thread-worked-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_worked(a);
+    }),
+    ("assistant-thread-worked-open-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        scene_model(a);
+        scene_page(a);
+        worked_open(a);
+    }),
+    ("assistant-thread-worked-light", |a| {
+        a.prefs.theme = crate::app::ThemeMode::Light;
+        scene_model(a);
+        scene_page(a);
+        synthetic::load_worked(a);
+    }),
+    ("assistant-thread-worked-open-light", |a| {
+        a.prefs.theme = crate::app::ThemeMode::Light;
+        scene_model(a);
+        scene_page(a);
+        worked_open(a);
+    }),
+    ("assistant-panel-worked-open", |a| {
+        scene_model(a);
+        scene_panel(a);
+        worked_open(a);
+    }),
     ("assistant-thread-streaming", |a| {
         scene_model(a);
         scene_page(a);
         synthetic::load_streaming(a);
-        a.assistant
-            .thread
-            .toggles
-            .insert("asst-think-ls1".into(), true);
         let mut e = TextEdit::new("And the Liquid peg?");
         e.focused = true;
         a.assistant.draft = e;
@@ -1571,16 +1967,18 @@ pub const SCENES: &[crate::app::Scene] = &[
                 .cloned()
         }) {
             a.assistant.checks.confirm = Some((
-                crate::i18n::tr(
+                crate::settings::controls::Ask::tr(
                     "assistant:modelPicker.remoteConfirm",
                     &[("provider", &p.label())],
                 ),
-                checks::After::Pick(p.name.clone(), "default".into()),
+                checks::After::Pick(p.name.clone(), "default".into(), p.base_url.clone()),
             ));
         }
     }),
     ("assistant-confirm-remote-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
+        // Worded as a press would word it: in the language the app is drawn in.
+        crate::i18n::set_lang(a.prefs.lang);
         scene_page(a);
         if let Some(p) = a.assistant.providers.ready().and_then(|l| {
             l.iter()
@@ -1588,25 +1986,82 @@ pub const SCENES: &[crate::app::Scene] = &[
                 .cloned()
         }) {
             a.assistant.checks.confirm = Some((
-                crate::i18n::tr(
+                crate::settings::controls::Ask::tr(
                     "assistant:modelPicker.remoteConfirm",
                     &[("provider", &p.label())],
                 ),
-                checks::After::Pick(p.name.clone(), "default".into()),
+                checks::After::Pick(p.name.clone(), "default".into(), p.base_url.clone()),
             ));
         }
     }),
-    // SYNTHETIC: the setup card while an agent's check runs (no probe is started).
+    // "Set up the assistant" with one way opened in place (nothing is contacted).
+    ("assistant-setup-local", |a| {
+        setup_way(a, "local", Some("ollama"))
+    }),
+    ("assistant-setup-local-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        setup_way(a, "local", Some("ollama"));
+    }),
+    ("assistant-setup-local-light", |a| {
+        a.prefs.theme = crate::app::ThemeMode::Light;
+        setup_way(a, "local", Some("ollama"));
+    }),
+    ("assistant-setup-local-other", |a| {
+        setup_way(a, "local", Some("openai-compatible"))
+    }),
+    // SYNTHETIC: Test connection answered with three models (no probe is started).
+    ("assistant-setup-local-tested", |a| {
+        setup_way(a, "local", Some("ollama"));
+        setup_tested(a);
+    }),
+    ("assistant-setup-local-tested-light", |a| {
+        a.prefs.theme = crate::app::ThemeMode::Light;
+        setup_way(a, "local", Some("ollama"));
+        setup_tested(a);
+    }),
+    ("assistant-setup-local-tested-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        setup_way(a, "local", Some("ollama"));
+        setup_tested(a);
+    }),
+    ("assistant-setup-subscription", |a| {
+        setup_way(a, "app", None)
+    }),
+    ("assistant-setup-subscription-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        setup_way(a, "app", None);
+    }),
+    // SYNTHETIC: an agent's check running, and earlier checks that found one installed but
+    // signed out and one not installed (no probe is started).
     ("assistant-setup-checking", |a| {
+        setup_way(a, "app", None);
+        setup_agent_states(a);
+    }),
+    ("assistant-setup-api", |a| {
+        setup_way(a, "api", Some("openai"))
+    }),
+    ("assistant-setup-api-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        setup_way(a, "api", Some("openai"));
+    }),
+    // SYNTHETIC: offline mode on (the daemon's answer, injected): the remote ways are blocked.
+    ("assistant-setup-offline", |a| {
         scene_page(a);
-        if let Some(p) = a
-            .assistant
-            .providers
-            .ready()
-            .and_then(|l| l.iter().find(|p| p.is_cli()).cloned())
-        {
-            a.assistant.checks.runtime_pending.insert(p.name.clone());
-        }
+        setup_offline(a);
+    }),
+    ("assistant-panel-setup-local", |a| {
+        scene_panel(a);
+        crate::settings::aiform::scene_pick(
+            a,
+            crate::settings::aiform::Slot::Assistant,
+            "local",
+            "ollama",
+        );
+    }),
+    ("assistant-panel-setup-subscription", |a| {
+        scene_panel(a);
+        crate::settings::aiform::choose_route(a, crate::settings::aiform::Slot::Assistant, "app");
+        setup_agent_states(a);
     }),
     // SYNTHETIC: Check models running for the open provider (no probe is started).
     ("assistant-picker-checking", |a| {

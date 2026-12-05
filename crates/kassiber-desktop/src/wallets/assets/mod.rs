@@ -23,8 +23,10 @@ use crate::app::{App, Reply};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::button::{Size, Variant, button};
+use crate::ui::field_error;
 use crate::ui::ic;
-use crate::wallets::add::btcpay::form::{self, Variant, button, error_line, input, xs};
+use crate::wallets::add::btcpay::form::{self, input, xs};
 use model::{ImportAssets, PLAINTEXT_CHANGE_ACK, Rerun, Scope, Shown};
 
 /// Where a notice is mounted.
@@ -358,6 +360,13 @@ pub fn view(app: &App, tk: &Tk, i: Input) -> Option<El> {
     if shown.unread.rows > 0 {
         c = c.child(muted(rows_line("connections:assets.unread", &shown.unread)));
     }
+    if shown.other_network > 0 {
+        c = c.child(muted(tc(
+            "connections:assets.otherNetwork",
+            shown.other_network as usize,
+            &[("rows", &crate::format::count(shown.other_network as usize))],
+        )));
+    }
     if shown.pairs > 0 {
         c = c.child(muted(tc(
             "connections:assets.swapPairs",
@@ -398,9 +407,9 @@ pub fn view(app: &App, tk: &Tk, i: Input) -> Option<El> {
         };
         let mut submit_btn = button(
             tk,
-            &format!("asset-scope-confirm-{}", surface_key(surface)),
-            Variant::Secondary,
-            true,
+            format!("asset-scope-confirm-{}", surface_key(surface)),
+            Variant::Outline,
+            Size::Sm,
             None,
             &submit,
             !busy,
@@ -435,15 +444,15 @@ pub fn view(app: &App, tk: &Tk, i: Input) -> Option<El> {
                 None,
             ));
         if let Some(e) = &error {
-            form_box = form_box.child(error_line(tk, e.clone(), true));
+            form_box = form_box.child(field_error(tk, e.clone(), true));
         }
         form_box = form_box.child(
             row().gap(tk.r(0.5)).child(submit_btn).child(
                 button(
                     tk,
-                    &format!("asset-scope-cancel-{}", surface_key(surface)),
+                    format!("asset-scope-cancel-{}", surface_key(surface)),
                     Variant::Ghost,
-                    true,
+                    Size::Sm,
                     None,
                     &t("connections:assets.confirm.cancel"),
                     true,
@@ -454,7 +463,7 @@ pub fn view(app: &App, tk: &Tk, i: Input) -> Option<El> {
         return Some(c.child(form_box));
     }
     if let Some(e) = error {
-        c = c.child(error_line(tk, e, true));
+        c = c.child(field_error(tk, e, true));
     }
     let action = if shown.offer_tracking {
         Some((
@@ -474,9 +483,9 @@ pub fn view(app: &App, tk: &Tk, i: Input) -> Option<El> {
     if let Some((next, variant, label)) = action {
         let mut b = button(
             tk,
-            &format!("asset-scope-{}-{}", next.as_str(), surface_key(surface)),
+            format!("asset-scope-{}-{}", next.as_str(), surface_key(surface)),
             variant,
-            true,
+            Size::Sm,
             None,
             &label,
             !busy,

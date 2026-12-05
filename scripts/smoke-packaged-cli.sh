@@ -130,7 +130,7 @@ printf '{"request_id":"kraken-bundled-1","kind":"ui.rates.kraken_csv.import","ar
 assert_contains "$kraken_out" '"kind":"ui.rates.kraken_csv.import"'
 assert_contains "$kraken_out" '"bundled":true'
 assert_contains "$kraken_out" '"pairs":2'
-assert_contains "$kraken_out" '"rows":255181'
+assert_contains "$kraken_out" '"rows":263965'
 
 step "SQLCipher book: encrypt, then open with the passphrase"
 operator_root="$scratch/operator"

@@ -10,14 +10,9 @@
 //! (B map risk 4). It keeps, per wallet, how many msat of Altvermögen and of
 //! Neuvermögen are available (a wallet without an id counts as `default`):
 //!
-//! - an inbound row adds its amount to its time's regime (its fee and its
-//!   regime override move nothing);
-//! - an outbound row disposes of its regime override when it has one, else
-//!   of its time's regime, except that a Neu-time disposal from a wallet
-//!   holding Alt but no Neu is Alt, and one from a wallet holding both
-//!   records an election (Wahlrecht). It takes its amount and fee from that
-//!   regime alone, down to zero. (Python's tracker ignored the override, so
-//!   a reviewed Alt sale depleted Neu and the next sale found Alt only.)
+//! - acquisitions add to the reviewed regime or the timestamp's regime;
+//! - disposals consume the wallet's reviewed regime, or its available
+//!   regimes in election order. Only the elected slice records Wahlrecht.
 //! - a move (one without a held leg) is applied at its out leg: it takes
 //!   what it sends from its source, from its preferred regime first and then
 //!   the other (its time's, or Alt when the source holds Alt but no Neu),
@@ -60,6 +55,10 @@ pub(crate) struct Tracked {
     /// `regime_election_row_ids`: the disposals whose Neu regime is an
     /// election, by row.
     pub elected: HashSet<usize>,
+    /// First slice (gross msat) and the regime covering the remainder.
+    pub splits: HashMap<usize, (u128, Regime)>,
+    /// Wallet availability for a designation the row cannot cover.
+    pub shortfalls: HashMap<usize, u128>,
 }
 
 /// `infer_regime_from_timestamp`: Altvermögen strictly before the cutoff.
@@ -148,15 +147,23 @@ impl<'a> Available<'a> {
 /// Per-regime msat, indexed `[alt, neu]`.
 type PerRegime = [u128; 2];
 
-fn slot(regime: Regime) -> usize {
+pub(super) fn slot(regime: Regime) -> usize {
     match regime {
         Regime::Alt => 0,
         Regime::Neu => 1,
     }
 }
 
+fn disposal_order(first: Regime) -> [Regime; 2] {
+    match first {
+        Regime::Neu => [Regime::Neu, Regime::Alt],
+        Regime::Alt => [Regime::Alt, Regime::Neu],
+    }
+}
+
 struct Tracker<'a> {
     rows: &'a [Row],
+    first_disposal_regime: Regime,
     alt: Available<'a>,
     neu: Available<'a>,
     out: Tracked,
@@ -186,12 +193,21 @@ impl<'a> Tracker<'a> {
         if preferred == Regime::Neu && self.alt.get(from) > 0 && self.neu.get(from) == 0 {
             preferred = Regime::Alt;
         }
-        let order = match preferred {
-            Regime::Neu => [Regime::Neu, Regime::Alt],
-            Regime::Alt => [Regime::Alt, Regime::Neu],
-        };
+        let order = disposal_order(preferred);
         let mut moved: PerRegime = [0, 0];
         let mut remaining = sent;
+        // A reviewed transfer regime designates the taxable fee. Reserve it
+        // before moving principal in the source wallet's usual order.
+        if let Some(chosen) = out_row.regime_override {
+            let fee = u128::from(out_row.fee_msat);
+            let available = self.bucket(chosen).get(from);
+            if fee > available {
+                self.out.shortfalls.insert(pair.out, available);
+                return Ok((chosen, flows([0, 0], [0, 0])));
+            }
+            moved[slot(chosen)] = self.bucket(chosen).take(from, fee);
+            remaining -= fee;
+        }
         for regime in order {
             let taken = self.bucket(regime).take(from, remaining);
             moved[slot(regime)] += taken;
@@ -203,7 +219,7 @@ impl<'a> Tracker<'a> {
         // The fee is the first slice of what left the source.
         let mut fee_by: PerRegime = [0, 0];
         let mut remaining_fee = sent.saturating_sub(received);
-        for regime in order {
+        for regime in disposal_order(out_row.regime_override.unwrap_or(preferred)) {
             let fee_slice = moved[slot(regime)].min(remaining_fee);
             if fee_slice == 0 {
                 continue;
@@ -254,25 +270,40 @@ impl<'a> Tracker<'a> {
                 self.bucket(regime).add(key, row.amount_msat.into());
             }
             Direction::Outbound => {
-                let mut regime = regime;
-                if let Some(chosen) = row.regime_override {
-                    // A reviewed regime is the one the sale disposes of, so
-                    // it is the one it depletes: an Alt election leaves the
-                    // wallet's Neu for its next sale.
-                    regime = chosen;
-                } else if regime == Regime::Neu && self.alt.get(key) > 0 {
-                    if self.neu.get(key) == 0 {
-                        regime = Regime::Alt;
-                    } else {
-                        // Both regimes are available: Neu first is an
-                        // exercised designation, not a forced outcome.
-                        self.out.elected.insert(index);
-                    }
-                }
-                self.out.regimes.insert(index, regime);
                 let needed = u128::from(row.amount_msat) + u128::from(row.fee_msat);
-                // A disposal depletes only its own regime; a shortfall is
-                // dropped.
+                let mixed = self.alt.get(key) > 0 && self.neu.get(key) > 0;
+                let [first, second] = disposal_order(self.first_disposal_regime);
+                let regime = row.regime_override.unwrap_or_else(|| {
+                    if mixed {
+                        first
+                    } else if self.alt.get(key) > 0 {
+                        Regime::Alt
+                    } else if self.neu.get(key) > 0 {
+                        Regime::Neu
+                    } else {
+                        regime
+                    }
+                });
+                self.out.regimes.insert(index, regime);
+                let available = self.bucket(regime).get(key);
+                let elected = mixed && row.regime_override.is_none();
+                if elected {
+                    self.out.elected.insert(index);
+                }
+                if needed > available {
+                    let remainder = needed - available;
+                    let other = if elected {
+                        self.bucket(second).get(key)
+                    } else {
+                        0
+                    };
+                    if remainder > other {
+                        self.out.shortfalls.insert(index, available + other);
+                        return Ok(());
+                    }
+                    self.out.splits.insert(index, (available, second));
+                    self.bucket(second).take(key, remainder);
+                }
                 self.bucket(regime).take(key, needed);
             }
         }
@@ -300,6 +331,7 @@ pub(crate) fn track(
     rows: &[Row],
     regime_rows: &[usize],
     moves: &[&MovePair],
+    first_disposal_regime: Regime,
 ) -> EngineResult<Tracked> {
     let visited: HashSet<usize> = regime_rows.iter().copied().collect();
     // `_transfer_actions_for_intra_pairs`: each move is applied at its out
@@ -319,6 +351,7 @@ pub(crate) fn track(
     }
     let mut tracker = Tracker {
         rows,
+        first_disposal_regime,
         alt: Available::default(),
         neu: Available::default(),
         out: Tracked::default(),
@@ -424,7 +457,7 @@ mod tests {
                 book.rows[pair.out].hold.is_none() && book.rows[pair.inbound].hold.is_none()
             })
             .collect();
-        track(book.rows, &order, &moves)
+        track(book.rows, &order, &moves, Regime::Neu)
     }
 
     fn index(request: &LedgerRequest, id: &str) -> usize {
@@ -572,8 +605,7 @@ mod tests {
     #[test]
     fn availability_is_per_wallet_and_a_disposal_depletes_only_its_regime() {
         // `:91`: Neu in another wallet does not make this one's sale Neu.
-        // `:99`: a Neu sale larger than the Neu left drains Neu only, so the
-        // next sale is Alt.
+        // The mixed sale drains its ten Neu and takes forty Alt.
         let request = request(
             vec![
                 row("alt", "A", "inbound", ALT, ALT_US, 100),
@@ -610,6 +642,7 @@ mod tests {
         assert_eq!(regime_of(&request, &tracked, "sell-a"), Some(Regime::Alt));
         assert_eq!(regime_of(&request, &tracked, "drain"), Some(Regime::Neu));
         assert_eq!(regime_of(&request, &tracked, "after"), Some(Regime::Alt));
+        assert_eq!(tracked.splits[&index(&request, "drain")], (10, Regime::Alt));
         assert!(tracked.elected.contains(&index(&request, "drain")));
         assert!(!tracked.elected.contains(&index(&request, "after")));
     }
@@ -742,7 +775,7 @@ mod tests {
             .collect();
         let order = regime_rows(book.rows, &active, |_| true);
         let moves: Vec<&MovePair> = part.pairs.iter().collect();
-        let tracked = track(book.rows, &order, &moves).unwrap();
+        let tracked = track(book.rows, &order, &moves, Regime::Neu).unwrap();
         // Applied at its in leg's later time, the move finds only the Neu
         // the sale left in A, and moves that.
         assert_eq!(tracked.flows[&0], flows([0, 40], [0, 40]));

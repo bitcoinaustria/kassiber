@@ -89,6 +89,7 @@ pub fn transport_error(error: kassiber_net::Error, withheld: &Forms) -> AppError
         | Error::Tls
         | Error::CertificateUntrusted
         | Error::CertificateChanged
+        | Error::CertificateExpired
         | Error::InvalidTimeout
         | Error::HttpInvalid
         | Error::ResponseTooLarge

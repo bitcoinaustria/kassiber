@@ -172,7 +172,7 @@ pub static ENTRIES: &[Entry] = &[
     item(
         "kassiber:navigate:connections",
         VIEW,
-        Text::Own("Connections", "Verbindungen"),
+        Text::Own("Wallets & sources", "Wallets & Quellen"),
         Some("cmd+3"),
         Workspace,
     ),
@@ -294,7 +294,7 @@ pub static ENTRIES: &[Entry] = &[
     item(
         "kassiber:workflow:connections-imports",
         FLOWS,
-        Text::Own("Connections & Imports...", "Verbindungen & Importe..."),
+        Text::Own("Wallets & sources...", "Wallets & Quellen..."),
         None,
         Workspace,
     ),
@@ -457,7 +457,7 @@ pub static ENTRIES: &[Entry] = &[
     item(
         "kassiber:navigate:connections",
         VIEW,
-        Text::Own("Connections", "Verbindungen"),
+        Text::Own("Wallets & sources", "Wallets & Quellen"),
         Some("cmd+3"),
         Workspace,
     ),
@@ -578,7 +578,7 @@ pub static ENTRIES: &[Entry] = &[
     item(
         "kassiber:workflow:connections-imports",
         FLOWS,
-        Text::Own("Connections & Imports...", "Verbindungen & Importe..."),
+        Text::Own("Wallets & sources...", "Wallets & Quellen..."),
         None,
         Workspace,
     ),
@@ -947,7 +947,7 @@ mod tests {
             "Lock Kassiber",
             "Overview",
             "Transactions",
-            "Connections",
+            "Wallets & sources",
             "Books",
             "Reports",
             "Source of Funds",

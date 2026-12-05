@@ -64,7 +64,7 @@
       "swaps": "Steuerneutraler Tausch",
       "swapsNote": "Die Anschaffungskosten gehen auf das erhaltene Asset über",
       "unassigned": "Ohne Kennzahl",
-      "unassignedNote": "Zeilen ohne Kennzahl: jene vor dem 1. März 2022, für die noch die alten Regeln galten, und alle, die die Steuerberechnung nicht zuordnen konnte. Prüfe sie vor der Einreichung: Sie können steuerpflichtig sein."
+      "unassignedNote": "Zeilen ohne Kennzahl: jene vor 2022, für die noch die alten Regeln galten, und alle, die die Steuerberechnung nicht zuordnen konnte. Prüfe sie vor der Einreichung: Sie können steuerpflichtig sein."
     }
   },
   "readiness": {
@@ -92,11 +92,6 @@
       "detail": "Die österreichischen Krypto-Kennzahlen (KZ 172, 174, 176) gelten ab 1. März {{first}}, daher weist {{year}} nur KZ 801 und keine Schätzung mit 27,5 % aus.",
       "tail_one": "{{count}} Zeile hat in diesem Jahr keine Kennzahl; lass sie von einer Steuerberaterin oder einem Steuerberater erklären.",
       "tail_other": "{{count}} Zeilen haben in diesem Jahr keine Kennzahl; lass sie von einer Steuerberaterin oder einem Steuerberater erklären."
-    },
-    "rowsBefore": {
-      "title": "Zeilen vor dem 1. März {{year}}",
-      "detail_one": "{{count}} Zeile aus Jänner oder Februar {{year}} folgte den alten Regeln, außer du hast für die neuen optiert. Sie hat keine Kennzahl, daher gibt es für {{year}} keine E 1kv und keine Schätzung; lass sie von einer Steuerberaterin oder einem Steuerberater erklären.",
-      "detail_other": "{{count}} Zeilen aus Jänner oder Februar {{year}} folgten den alten Regeln, außer du hast für die neuen optiert. Sie haben keine Kennzahl, daher gibt es für {{year}} keine E 1kv und keine Schätzung; lass sie von einer Steuerberaterin oder einem Steuerberater erklären."
     },
     "unassigned": {
       "title": "Zeilen ohne Kennzahl",
@@ -134,7 +129,7 @@
   },
   "rules": {
     "title": "Regeln",
-    "changeInBooks": "In den Büchern ändern",
+    "changeInSettings": "In den Einstellungen ändern",
     "region": "Region",
     "austria": "Österreich",
     "generic": "Generisch",
@@ -218,7 +213,6 @@
       "title": "Steuerbericht",
       "everyYear": "Alle Jahre des Buchs",
       "noKennzahlen": "Keine Krypto-Kennzahlen vor {{year}} · die Buchhaltungsübergabe listet jede Zeile",
-      "rowsBefore": "Keine E 1kv {{year}}: Zeilen vor dem 1. März · die Buchhaltungsübergabe listet jede Zeile",
       "e1kv": "E 1kv {{year}} mit allen Zeilen"
     },
     "handoff": {

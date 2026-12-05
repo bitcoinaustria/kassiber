@@ -1,6 +1,6 @@
-//! Building blocks every part of the Transfers screen shares: shadcn buttons in the sizes the
-//! screen uses, the titled card header and its count, the stat tile, rail icons, the cut wallet
-//! name, exact bitcoin figures, row hints, the readiness pill, the developer badge, dropdown
+//! Building blocks every part of the Transfers screen shares (buttons come from `crate::ui::button`):
+//! the titled card header and its count, the stat tile, rail icons, the cut wallet
+//! name, exact bitcoin figures, row hints, the readiness action, the developer badge, dropdown
 //! menus and dialogs. Each part keeps its own popup state; a menu or dialog is told how to close.
 
 use std::rc::Rc;
@@ -12,10 +12,8 @@ use super::model::Rail;
 use crate::app::App;
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{self, Size, Variant};
+use crate::ui::button::{self as btn, Variant};
 use crate::ui::{ic, sensitive};
-
-pub use widgets::Variant as Var;
 
 // ---- Colours -----------------------------------------------------------------------------------
 
@@ -85,83 +83,6 @@ pub fn emerald_icon(tk: &Tk) -> Color {
         "emerald-600"
     })
 }
-
-// ---- Buttons -----------------------------------------------------------------------------------
-
-/// shadcn `Button size="sm"` (`h-8`).
-pub fn btn(
-    tk: &Tk,
-    key: impl Into<String>,
-    variant: Variant,
-    glyph: Option<&'static Icon>,
-    label: &str,
-    enabled: bool,
-) -> El {
-    widgets::button(tk, key, variant, Size::Sm, glyph, label, enabled)
-}
-
-/// `btn` (the web's `size-3.5` icon is the shared small-button icon).
-pub fn btn35(
-    tk: &Tk,
-    key: impl Into<String>,
-    variant: Variant,
-    glyph: Option<&'static Icon>,
-    label: &str,
-    enabled: bool,
-) -> El {
-    btn(tk, key, variant, glyph, label, enabled)
-}
-
-/// The extra-small button (the inline retry / check-again buttons).
-pub fn btn_xs(
-    tk: &Tk,
-    key: impl Into<String>,
-    variant: Variant,
-    glyph: Option<&'static Icon>,
-    label: &str,
-    enabled: bool,
-) -> El {
-    widgets::button(tk, key, variant, Size::Xs, glyph, label, enabled)
-}
-
-/// The default size (`h-9`).
-pub fn btn_md(
-    tk: &Tk,
-    key: impl Into<String>,
-    variant: Variant,
-    glyph: Option<&'static Icon>,
-    label: &str,
-    enabled: bool,
-) -> El {
-    widgets::button(tk, key, variant, Size::Default, glyph, label, enabled)
-}
-
-/// A button whose leading glyph is the spinner while `busy`.
-pub fn btn_busy(
-    tk: &Tk,
-    key: impl Into<String>,
-    variant: Variant,
-    busy: bool,
-    glyph: Option<&'static Icon>,
-    label: &str,
-    enabled: bool,
-) -> El {
-    crate::ui::button::button_busy(tk, key, variant, Size::Sm, busy, glyph, label, enabled)
-}
-
-/// A ghost/outline square icon button.
-pub fn icon_btn(
-    tk: &Tk,
-    key: impl Into<String>,
-    variant: Variant,
-    side: f32,
-    glyph: &'static Icon,
-    glyph_size: f32,
-    label: String,
-) -> El {
-    widgets::icon_button(tk, key, variant, side, glyph, glyph_size, label)
-}
-
 /// `Loader2 animate-spin`.
 pub fn spinner(tk: &Tk, size: f32, color: Color) -> El {
     let _ = tk;
@@ -193,28 +114,6 @@ pub fn count_chip(tk: &Tk, label: String) -> El {
         .color(tk.muted_fg)
 }
 
-/// `surfaceFilterChipClassName` with an X: a removable filter chip.
-pub fn filter_chip(tk: &Tk, key: impl Into<String>, label: &str, name: String) -> El {
-    row()
-        .key(key.into())
-        .gap(tk.r(0.25))
-        .center_y()
-        .px(tk.r(0.5))
-        .py(tk.r(0.25))
-        .radius(tk.r(0.375))
-        .border(1.0, tk.border)
-        .fill(tk.background)
-        .hover(tk.muted)
-        .role("button")
-        .label(name)
-        .focusable(true)
-        .child(
-            text(label.to_owned())
-                .font(tk.txs(500.0))
-                .color(tk.muted_fg),
-        )
-        .child(ic(&I::X, tk.r(0.75), tk.muted_fg))
-}
 /// The amber icon box of a held question (`size-8 rounded-md border-amber-600/20 bg-amber-50`).
 pub fn amber_box(tk: &Tk, glyph: &'static Icon) -> El {
     let (bg, fg) = if tk.dark {
@@ -233,51 +132,39 @@ pub fn amber_box(tk: &Tk, glyph: &'static Icon) -> El {
         .child(ic(glyph, tk.r(1.0), fg))
 }
 
-#[derive(Clone, Copy)]
-pub enum PillTone {
-    Warning,
-}
-
-/// `ReadinessPill` as a button (`h-7 rounded-md border px-2 text-xs font-medium`).
-#[allow(clippy::too_many_arguments)]
-pub fn readiness_pill(
+/// The readiness action (`ReadinessPill`): an amber warning icon for the state, then a secondary
+/// button that recalculates or retries (`description` is its tooltip), the spinner while `busy`.
+pub fn readiness_action(
     tk: &Tk,
     key: &str,
-    _tone: PillTone,
-    glyph: &'static Icon,
     title: &str,
     description: &str,
     busy: bool,
     busy_title: Option<&str>,
+    on_press: fn(&mut App),
 ) -> El {
-    let fg = ink(tk, "amber");
-    let mut icon = ic(glyph, tk.r(1.0), fg);
-    if busy {
-        icon = icon.looping(rune::LoopSpec::rotation(0.9));
-    }
     let label = if busy {
         busy_title.unwrap_or(title)
     } else {
         title
     };
     row()
-        .key(key.to_owned())
-        .h(tk.r(1.75))
         .gap(tk.r(0.375))
         .center_y()
-        .role("button")
-        .label(label.to_owned())
-        .help(description.to_owned())
-        .focusable(!busy)
-        .disabled(busy)
-        .opacity(if busy { 0.6 } else { 1.0 })
-        .hover_group()
-        .child(icon)
+        .child(ic(&I::TRIANGLE_ALERT, tk.r(0.875), amber_icon(tk)).a11y_hidden())
         .child(
-            text(label.to_owned())
-                .font(tk.tsm(500.0))
-                .color(fg)
-                .group_opacity(1.0, 0.8),
+            btn::button_busy(
+                tk,
+                key.to_owned(),
+                Variant::Outline,
+                btn::Size::Sm,
+                busy,
+                Some(&I::REFRESH_CW),
+                label,
+                !busy,
+            )
+            .help(description.to_owned())
+            .on_press(on_press),
         )
 }
 
@@ -685,11 +572,13 @@ fn menu_of(
         match e {
             Entry::Label(l) => {
                 p.add(
-                    row()
-                        .w_full()
-                        .px(tk.r(0.5))
-                        .py(row_pad)
-                        .child(text(l).font(tk.tsm(500.0)).color(tk.fg)),
+                    row().w_full().px(tk.r(0.5)).py(row_pad).child(
+                        text(l)
+                            .font(tk.tsm(500.0))
+                            .color(tk.fg)
+                            .wrap_anywhere()
+                            .shrink(),
+                    ),
                 );
             }
             Entry::Sep => {
@@ -730,18 +619,23 @@ fn menu_of(
                 if let Some(g) = glyph {
                     r = r.child(ic(g, tk.r(1.0), tk.muted_fg));
                 }
-                let mut line = row()
-                    .gap(tk.r(0.5))
-                    .center_y()
-                    .child(text(label.clone()).font(tk.tsm(400.0)).color(tk.fg));
+                // Labels take their own width (a menu without one fits them) and wrap where the
+                // menu's width, or the window's, is too narrow, as the web's do; a `grow` here
+                // would ask for no width at all (see `ui::popup`).
+                let mut line = row().gap(tk.r(0.5)).center_y().shrink().child(
+                    text(label.clone())
+                        .font(tk.tsm(400.0))
+                        .color(tk.fg)
+                        .wrap_anywhere()
+                        .shrink(),
+                );
                 if badge {
                     line = line.child(dev_badge(tk));
                 }
                 r = match hint {
                     Some(h) => r.child(
                         col()
-                            .min_w(0.0)
-                            .grow(1.0)
+                            .shrink()
                             .child(line)
                             .child(text(h).font(tk.t2xs(400.0)).color(tk.muted_fg).wrap()),
                     ),
@@ -798,10 +692,11 @@ fn menu_of(
                     text(label.clone())
                         .font(tk.tsm(400.0))
                         .color(tk.fg)
-                        .grow(1.0),
+                        .wrap_anywhere()
+                        .shrink(),
                 );
                 if let Some(t) = trailing {
-                    r = r.child(
+                    r = r.child(el().grow(1.0)).child(
                         text(t)
                             .font(tk.txs(400.0).features("'tnum' 1"))
                             .color(tk.muted_fg),
@@ -889,7 +784,7 @@ pub fn dialog(
             }],
         )
     };
-    let close_btn = widgets::icon_button(
+    let close_btn = btn::icon_button(
         tk,
         format!("{key}-close"),
         Variant::Ghost,

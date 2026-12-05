@@ -48,6 +48,7 @@ fn with_client<T>(
         key,
         secret,
         source: exchange.provider,
+        sync: false,
     };
     // An echoed request credential (a signature, say) leaves every error.
     read(&client).map_err(|error| leaving(error, &client))
@@ -117,7 +118,7 @@ pub fn preview(
             &mut *consent,
             BUDGET,
             |client| {
-                let mut mapper = Mapper::new(exchange, scope, "");
+                let mut mapper = Mapper::new(exchange, scope, "").previewing();
                 (exchange.fetch)(client, &mut mapper)?;
                 if client.http.echoed() {
                     return Err(echo_refusal(exchange.provider));

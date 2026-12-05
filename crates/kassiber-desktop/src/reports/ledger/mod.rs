@@ -155,7 +155,7 @@ fn verify_different() -> Value {
         "deterministic": false,
         "differing": 3,
         "truncated": true,
-        "by_wallet": {"Regtest Spending Wallet": 2, "Regtest Cold Storage": 1},
+        "by_wallet": {"Spending": 2, "Cold Storage": 1},
         "by_year": {"2024": 1, "2025": 2},
         "differences": [
             {"table": "journal_entries", "change": "changed", "key": "c0ffee:0", "columns": [{"column": "fiat_value", "stored": "1.00", "recomputed": "1.01"}, {"column": "gain_loss", "stored": "0", "recomputed": "0.01"}]},
@@ -186,12 +186,23 @@ pub const SCENES: &[super::Scene] = &[
         a.reports.ledger.journals.tab = journals::Tab::Reportable;
         journals::prime(a);
     }),
+    ("reports-journals-reportable-hidden", |a| {
+        a.prefs.privacy = crate::app::Privacy::HideAmounts;
+        open(a, "/journals");
+        a.reports.ledger.journals.tab = journals::Tab::Reportable;
+        journals::prime(a);
+    }),
     ("reports-journals-reportable-filtered", |a| {
         open(a, "/journals");
         a.reports.ledger.journals.tab = journals::Tab::Reportable;
         journals::prime(a);
         a.reports.ledger.journals.table.metric = Some("disposals".into());
         a.reports.ledger.journals.table.search = rune::TextEdit::new("spending");
+    }),
+    // SYNTHETIC: long wallet names keep both ends ("Family Foundation…Vault Spending").
+    ("reports-journals-long-names", |a| {
+        open(a, "/journals");
+        journals::scene_long_names(a);
     }),
     // The page's "⋯" menu (Reports, Check reproducibility).
     ("reports-journals-menu", |a| {

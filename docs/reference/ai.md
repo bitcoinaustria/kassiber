@@ -429,64 +429,73 @@ the binary and its models. It does not run Kassiber's own tools, so an
 explicitly started chat remains the final check. Endpoints that speak only Chat
 Completions work through the detected or chosen format.
 
-### Adding a provider in the desktop
+### Setting up the assistant in the desktop
 
-**Add provider** in Settings → Assistant opens a wizard, laid out after
-T3 Code's add-provider wizard, with a step track: **Provider**, **Connection**,
-**Privacy** (only for a provider whose prompts leave this device) and
-**Model**. Nothing contacts the provider until **Test connection** on the last
-step, and no step needs a test to finish.
+One setup, **Set up the assistant**, chooses how Kassiber reaches a model. It
+is drawn the same in three places, sized to its host: the Assistant page and
+side panel while no model is chosen (in place of the composer, which only
+appears once a model is chosen), Settings → Assistant → **Add provider**
+(with Cancel and Add or Save in the page footer), and onboarding's AI step.
+Drawing it contacts nothing.
 
-**Provider** first asks how the model is reached, which is also where prompts
-go, each card with its posture badge:
+It offers three ways, each a card with its posture badge (Local or Remote),
+which opens in place when chosen:
 
 - **On this computer**: Ollama, LM Studio, vLLM, llama.cpp, oMLX, or
   **Other compatible server**. Each local server shows the command that
   starts it the way the assistant needs, to copy; Kassiber never runs it.
   vLLM and llama.cpp refuse tools unless started with a tool parser
-  (`--enable-auto-tool-choice --tool-call-parser …`) or `--jinja`.
-- **Through your subscription app**: the Claude, Codex, OpenCode and GitHub
-  Copilot CLI agents, and **CLI proxy**, a CLIProxyAPI server serving the
-  subscriptions signed in to it as one API: its address, an optional client
-  key, then **Test & discover** (Rust backend only; see
+  (`--enable-auto-tool-choice --tool-call-parser …`) or `--jinja`. A known
+  server keeps its address, name and optional key under **Advanced**; only
+  **Other compatible server** shows the address field directly.
+- **Through your subscription**: the saved Claude, Codex, GitHub Copilot and
+  OpenCode CLI agents as rows, each with **Use** (below), and **CLI proxy**, a
+  CLIProxyAPI server serving the subscriptions signed in to it as one API:
+  its address, an optional client key, then **Test & discover** (see
   [CLI proxy providers](ai-cli-proxy.md)).
 - **With an API key**: OpenAI (`https://api.openai.com/v1`), OpenRouter
-  (`https://openrouter.ai/api/v1`), or **Other OpenAI-compatible API**.
+  (`https://openrouter.ai/api/v1`), or **Other OpenAI-compatible API**, with
+  the API key field (kept in the system keychain).
 
 "OpenAI-compatible" covers any server that speaks the OpenAI API; the two
 "other" entries differ only in posture: the server on this computer starts
 local and follows its address, the hosted API starts remote. A preset fills
 the name, base URL, posture and notes, and says in one line what it is for;
-none brings a model list. **Connection** holds the name, the address and the
-API key (kept in the system keychain), with the posture, API format, store
-choice and notes under **Advanced**. A new OpenAI or OpenRouter provider does
-not get past it without an API key, and leaving it runs the same address
-checks as the address field (below). **Privacy** says that prompts leave this
-device and what does not (descriptors, xpubs, secrets and wallet files), and
-holds the acknowledgement; the wizard does not move on without it. It also
-holds **Restrict what the assistant can use**, unticked, which sets the
-provider's [agent access](#agent-access) to restricted. **Model**
-holds the default model and **Test connection**. Editing a provider opens the
-same wizard at **Connection**, without the provider step, and saves from any
-step.
+none brings a model list. A preset that stands for a provider the book
+already has (the seeded Ollama and oMLX rows, or an OpenAI row added earlier)
+edits that row instead of adding a second one. **Advanced** also holds the
+posture, API format, store choice, notes and a model typed by hand. A new
+OpenAI or OpenRouter provider is not saved without an API key. For a provider
+whose prompts leave this device the way says so and what does not leave
+(descriptors, xpubs, secrets and wallet files), holds the acknowledgement,
+which test and save require, and **Restrict what the assistant can use**,
+unticked, which sets the provider's [agent access](#agent-access) to
+restricted. **Test connection** is the only thing that contacts the provider;
+once it lists models they appear as choices, and on the Assistant page
+**Use** *model* saves the provider, makes it the default and the chat's model.
+In Settings the footer saves without a test. Editing a saved provider opens
+its fields in one column (name, address, key, privacy, model and test).
+Onboarding has no book to ask yet, so its copy never tests or checks: it saves
+the choice when setup finishes. The desktop test
+`assistant::setup::tests::showing_and_choosing_contacts_no_provider` draws the
+setup in every host, opens each way and chooses a preset, and fails on any
+request that would reach a provider.
 
-The posture follows the URL one way only. When the URL field is left, the
-Connection step is left, or the form is tested or saved, a local provider
+The posture follows the URL one way only. When the form is tested or
+saved, a local provider
 whose address is not on this device, or a CLI agent, moves to remote with a
 note saying why ("This address isn't on this device, so it's treated as
-remote."), and the acknowledgement is asked for again; a save that moves it
-returns to the Privacy step. On this device means `localhost`, `127.0.0.0/8`
+remote."), and the acknowledgement is asked for again before a test or save. On this device means `localhost`, `127.0.0.0/8`
 or an IPv6 loopback, read as written like the daemon's own check, so `127.1`
 is not loopback. The form never moves a provider to local and never changes a
 remote or TEE choice.
 
 To use an OpenRouter key, choose **With an API key** → **OpenRouter**, paste
-the key, acknowledge, and press **Test connection** on the Model step.
+the key, acknowledge, and press **Test connection**.
 OpenRouter lists hundreds of models, so without a default model the test lists
 them but checks no reply ("Choose a model to check that it can answer."). The
-Default model field then suggests the listed models that can run the
-assistant, and testing again with one of them checks a reply, the format and
-tools. OpenAI works the same way.
+listed models that can run the assistant then appear as choices, and testing
+again with one of them checks a reply, the format and tools. OpenAI works the same way.
 
 **Advanced** holds the API format: **Auto (recommended)**, **Responses API** or
 **Chat Completions** (see [Choosing the format](#choosing-the-format)). It is
@@ -558,6 +567,30 @@ deletes it; a later check that fails reports it marked stale. `cached_only`
 with `refresh` is refused. `ai.providers.list` also reports each provider's
 `last_checked_at` and `set_up`.
 
+The chosen model is one desktop preference, but provider rows belong to each
+book. The preference names the row it was made on by its name, kind and
+endpoint (base URL or `*-cli://` locator), and a choice holds only on a row
+that is still that one. When a book's rows arrive (after a launch, a book
+switch or leaving the demo) the choice stays on that book's row of the same
+name, kind and endpoint, once it is switched on and acknowledged there, since
+the off-device acknowledgement is per book. A row that only shares the
+choice's name but runs something else, or at another endpoint (a server named
+like the app, an app row named like a server), never takes it. A subscription
+app's choice otherwise moves to that book's acknowledged row for the same app
+(the same `*-cli://` locator, which uses this computer's own sign-in). Any
+other choice does not carry over: the other book's provider is never named
+here. The book's own default provider and its default model take over, and a
+book without a default (cleared, or its row deleted) starts without a model,
+with the assistant showing its setup. A choice saved by an earlier build, which
+kept only the row's name, is treated as made on no row: the names Kassiber
+gives the apps (`codex`, `codex-cli`, …) still stand for that app, and any
+other name falls back to the default. From then on the choice is that book's: a
+pick stays while its row is switched on and unchanged, and the default takes
+over when the row is switched off, removed, or edited to another kind or
+endpoint. It never moves to another row of the same app inside the book. Until
+the book's rows are read and the choice is checked against them, the chat
+sends nothing; if the rows cannot be read, the composer says so and waits.
+
 The model picker restores these saved checks too, including local HTTP model
 lists and CLI runtime inventories. When both kinds exist, the newer check
 wins; a newer not-ready runtime clears an older model list. The picker keeps
@@ -570,9 +603,21 @@ Built-in providers the user has not used yet are folded into a collapsed
 **N more providers** line at the end of the list: a built-in row still at its built-in address and name
 that is not the default, was never checked, and (off-device) was never
 acknowledged. Each row has **Set up**, which switches it on if needed and runs
-its check, asking for the acknowledgement first as any check does, and a
+its check at the endpoint it was pressed for (each row's press waits for its
+own row, so pressing several at once checks each), asking for the
+acknowledgement first as any check does, and a
 remove button that shows on hover or keyboard focus. The group is display only; it never decides whether a provider
 may be contacted, and the model picker still lists every enabled provider.
+A subscription app (Claude, Codex, GitHub Copilot, OpenCode) whose row the
+book no longer has, because it was removed, stays in the group without a
+remove button (also when the book has no provider rows left), and in the
+assistant's setup: **Set up** or **Use** writes its row again as Kassiber seeds
+it, unacknowledged, then checks it at the locator it wrote, asking first; a row
+changed meanwhile is not contacted.
+A successful check from Settings also fills the assistant's picker, and when
+the book has no usable model the chat takes this provider's, as **Use** in the
+assistant's setup does, bound to the row as it was checked: a row replaced
+meanwhile (another endpoint or kind under the name) does not take it.
 Providers the user added are always shown as rows. CLI rows
 also show a **Check models** result from the picker: when it is newer than
 the last runtime check, the row lists its models (and fast mode where one
@@ -587,8 +632,16 @@ desktop sends that `base_url` with `ai.list_models` and the scoped
 `ai.provider_runtime.status`, and if the row now names a different one
 (edited in Settings or from the CLI while the check waited for the
 acknowledgement), the daemon refuses with `ai_provider_changed` instead of
-contacting the new endpoint. Callers that omit `base_url` check whatever the
-row holds. **Test connection** in the provider form needs no such binding,
+contacting the new endpoint. The desktop keeps the endpoint with a check that
+waits (for the acknowledgement, or for a restored row to be listed) and, when
+the row it then reads names another one, sends nothing and says the provider
+changed. **Use** on a switched-off row and **Set up** keep the row as it was
+pressed while it is switched on and listed again, and refuse the same way when
+it changed. The acknowledgement is bound the same way: the desktop sends the
+endpoint its confirmation named with `ai.providers.acknowledge`, and a row
+that names another one by then is refused with `ai_provider_changed` and
+stays unacknowledged, so the replacement still needs its own confirmation.
+Callers that omit `base_url` check, or acknowledge, whatever the row holds. **Test connection** in the provider form needs no such binding,
 since it names the endpoint it tests (see [Connection test](#connection-test)). **Check** asks one provider now:
 `ai.provider_runtime.status` scoped with `provider` for a CLI agent, which
 starts only that CLI, or the picker's `ai.list_models` refresh for an HTTP
@@ -878,10 +931,11 @@ Stored configuration and cached models remain visible without discovery.
 First use still requires Kassiber's off-device acknowledgement.
 
 Until a model is chosen, the empty chat (the Assistant page and the panel)
-shows **Choose a model to start**: the coding agents (Claude, Codex, GitHub
-Copilot, OpenCode) as rows with **Use**, and a link to Settings for local
-models, servers and API keys. Showing it reads only the provider list and
-cached check results. **Use** switches the agent on if needed and runs the
+shows **Set up the assistant** (see
+[Setting up the assistant](#setting-up-the-assistant-in-the-desktop)) in place
+of the composer. Showing it reads only the provider list and cached check
+results. In its subscription way, the coding agents (Claude, Codex, GitHub
+Copilot, OpenCode) are rows with **Use**. **Use** switches the agent on if needed and runs the
 same check as Settings, after the off-device confirmation and refused in
 offline mode; a ready agent becomes the default provider and the chat's
 model, and one that is not ready says why in its row (not installed,
@@ -1599,9 +1653,9 @@ Tax figures come from the core, never from the model's recall of tax law:
   that base is negative. Any report blocker withholds the figure
   (`status: "withheld"`, `estimated_tax_eur_cents: null`). A year before 2022
   has no crypto Kennzahlen: `status: "not_applicable"` with no rate, basis or
-  base, and a note that a Steuerberater states that year. A 2022 with rows
-  from January or February is withheld (`crypto_rows_before_2022_03`), since
-  those rows have no field. KZ 801 Altbestand
+  base, and a note that a Steuerberater states that year. 2022 is estimated
+  whole, as if the taxpayer opted for the new rules from January (§ 124b
+  Z 384 lit. c EStG), and its notes say so. KZ 801 Altbestand
   speculation is listed as an amount and never estimated, because it is taxed
   at the progressive rate. The notes say the figure covers this book only and
   does not deduct KESt an Austrian provider withheld. The desktop's own tax
@@ -1668,10 +1722,18 @@ it.
 The context is
 inserted as untrusted navigation state immediately before the current user
 turn; it never grants filesystem access and is not a replacement for a typed
-read tool. The desktop composer shows what the next question shares in a
-"The assistant sees:" tray, built from the app's typed state by one function
+read tool. Every question shares the page it is asked on, shown as a page card
+beside the attached files in the composer; removing it leaves the page (route,
+filters, counts and the chart selection) out of the next question only, so a
+pinned or open item then travels as its typed entity and capability packs
+alone, and with no item the turn carries no `screen_context`. A page's
+question asked before a model was chosen waits in the composer with the page
+it was asked on, shown as its page card; removing that card sends the draft
+without a page. Whatever else a
+question shares shows as more removable cards in the same row (the folded dock
+shows only these), built from the app's typed state by one function
 (`tray::build` in `crates/kassiber-desktop/src/assistant/tray.rs`) that also
-produces the `screen_context`, so the chips and the request cannot disagree.
+produces the `screen_context`, so the cards and the request cannot disagree.
 In order it lists the item (a transaction, or a custody gap from its review on
 the Transfers page, pinned with "Ask about this" for the following turns until
 the user removes it; with nothing pinned, the transaction open in the detail
@@ -1679,16 +1741,16 @@ panel on any page, else the custody gap under review once its review packet
 has named it in the open book; the user can remove that open item until another
 one opens, and removing it also stops the page's address from naming it), the Transactions chart selection (as the
 bounded filters `chart_flows`, `chart_segment` and `chart_bucket`, removable
-until the selection changes), and the page (not removable). The item adds its
+until the selection changes). The item adds its
 typed entity and capability pack to the page's route and filters; a pinned
-item is also read for the model each turn (see the pre-read router above). Chip
+item is also read for the model each turn (see the pre-read router above). Card
 labels name the item by date and kind and stay on the device; the item's
 identity travels only as that typed entity, never interpolated into the prompt
 text, and nothing is sent before the user presses Send. The
 transaction panel's Assistant surface pins the transaction on screen the same
 way as "Ask about this" without replacing the user's draft. A question queued
 while an answer streams, or held until the open book's provider settings have
-seeded the reasoning effort, keeps the item and chart selection the tray showed
+seeded the reasoning effort, keeps the item and chart selection the cards showed
 when it was submitted and the page it was asked on (route, capability hints, and counts
 with the book state they were counted on, which the daemon still checks);
 navigating, or pinning or clearing another item, before it runs does not
@@ -2178,14 +2240,42 @@ or as cross-book disclosure. The GUI uses that object and the exact tool payload
 chips beside the assistant answer, making the result traceable to
 program-derived facts.
 
+### Balance checkpoints
+
+Three Rust-only tools expose [balance checkpoints](balance-checkpoints.md),
+appended last in the catalog so every Python tool keeps its position; the
+Python parity tests and the MCP registry test list them as Rust only.
+
+- `ui_wallets_checkpoints_list` (read, local): every checkpoint with its
+  comparison (matches, differs with a signed difference, or not comparable
+  and why), each wallet's worst state, and `journals.input_version`. The
+  projection drops `origin_ref` (an imported file or backend name) and
+  `attachment_id`; descriptors, xpubs, backend URLs and credentials are never
+  part of the payload. It never contacts a source.
+- `ui_wallets_checkpoints_add` and `ui_wallets_checkpoints_remove`
+  (mutating, consented, not reversible): a manual balance from a statement,
+  and the removal of a stored checkpoint. Both require
+  `expected_input_version` from the read; the service compares it with the
+  profile's journal input version inside the write's savepoint and refuses
+  a moved book with `stale_context`, as the frozen chat scope refuses
+  another book. Their results are projected like the list, so a repeated
+  add that returns the stored row never shows its import reference. A
+  checkpoint never changes journals, basis or tax results.
+
+MCP lists the read at every grant and the writes from `operator` up, with
+removal marked destructive.
+
 ### Backend certificate errors
 
 A sync or connection failure `tls_certificate_untrusted` means the user's own
 server presents a certificate no trusted authority signed (often self-signed);
 `tls_certificate_changed` means a backend's pinned certificate no longer
-matches the server. Trusting a certificate is the user's decision, not an
-assistant tool: the assistant points them to **Check certificate…** in the
-backend's settings or on the wallet page, or to
+matches the server; `tls_certificate_expired` means the server's certificate
+has expired, which no trust step can fix (the server's operator has to renew
+it, or the user picks another server). Trusting a certificate is the user's
+decision, not an assistant tool: the assistant points them to **Check
+certificate…** in the backend's settings, in the Add backend form after a
+failed connection test, or on the wallet page, or to
 `kassiber backends trust-certificate <name>`, which shows the SHA-256
 fingerprint to compare first ([self-signed certificates](backends.md#self-signed-certificates)).
 
@@ -2214,8 +2304,8 @@ into a typed specification, long-format `rows` and source-specific extras:
 | `balance_history` | `ui.reports.balance_history` | balance per asset over time; amount, value, cost basis, or value vs cost basis | `interval`, `start`, `end`, `wallet`, `asset`, `limit` (buckets, default 60, at most 240) |
 | `portfolio` | `ui.reports.portfolio_summary` | holdings by wallet or asset; value, amount, cost basis or unrealized | `group_by`, `asset` |
 | `tax_summary` | `ui.reports.tax_summary` | realized result per tax year, with each year's breakdown by asset and holding period | none |
-| `cash_flow` | `ui.transactions.dashboard`, with the page's transfer suggestions | received and sent per period, in BTC or fiat; transfers and swaps counted apart | `period`, `wallet` |
-| `transactions` | `ui.transactions.list` | a list of up to 25 transactions that open in the app | `query`, `direction`, `wallet`, `period`, `status`, `sort` (recent, oldest, largest, smallest), `limit` |
+| `cash_flow` | `ui.transactions.dashboard`, with the page's transfer suggestions, between the period's exact bounds | received and sent per period, in BTC or fiat; transfers and swaps counted apart | `period`, `wallet` |
+| `transactions` | `ui.transactions.list` | a list of up to 25 transactions that open in the app; `largest` and `smallest` rank payments in and out only (the Transactions page's Incoming and Outgoing), leaving out transfers between the book's own wallets and swaps | `query`, `direction`, `wallet`, `period`, `status`, `sort` (recent, oldest, largest, smallest), `limit` |
 | `transaction_flow` | `ui.transactions.graph`, local only, and `ui.transactions.resolve` | the transaction detail panel's own graph, with the change to the user's wallets, the amount moved and the fee above it, or the transaction itself when there is no graph | `transaction` (required) |
 | `readiness` | `ui.report.blockers` | a checklist of what blocks reports, each open item with an action | none |
 
@@ -2270,14 +2360,14 @@ visual the router drew and the model then drew again with the same data is
 shown once, as the model's.
 
 The desktop renders each visual as a card under the work log, above the answer
-(`crates/kassiber-desktop/src/assistant/thread/visual.rs`), with a placeholder
-while the daemon draws it. A transaction flow is drawn as input and output
+(`crates/kassiber-desktop/src/assistant/thread/visual.rs`), with dots rising
+into bars in its place while the daemon draws it. A transaction flow is drawn as input and output
 columns from the visual's own payload (positions, wallet labels and amounts),
 never the panel's 3D glass view; the payload, like the model's summary, has no
 outpoints or addresses. Every card has a table view, "Copy as CSV"
 (raw numbers; a text cell that starts with a formula character gets a leading apostrophe),
 "Open larger", and "Open in Kassiber" for the matching page or transaction.
-Follow-up chips and each readiness action send an ordinary prompt through the
+Follow-up suggestions and each readiness action send an ordinary prompt through the
 assistant's send path, so a write it leads to still needs consent. The desktop
 accepts only a version 1 payload with known sources, units, checks and actions
 and shows the tool card for anything else. Series are keyed `s0`, `s1`, …, so no

@@ -29,6 +29,7 @@ mod native;
 mod nav;
 mod onboarding;
 mod osleaks;
+mod overflow;
 mod overview;
 mod persist;
 mod provenance;
@@ -38,6 +39,7 @@ mod secret_floor;
 mod secrets;
 mod settings;
 mod shell;
+mod star;
 mod tax_calendar;
 mod theme;
 mod toastopen;
@@ -203,6 +205,8 @@ fn view_app(app: &App, cx: &mut Cx<App>) -> El {
         "/dev/graph" => txdetail::graph::dev_page(app, cx, &tk, &mut layer),
         #[cfg(feature = "tooling")]
         "/dev/typo" => ui::typo_page(&tk),
+        #[cfg(feature = "tooling")]
+        "/dev/buttons" => ui::button_gallery(app),
         p if wallets::owns(p) => wallets::view(app, cx, &tk, &mut layer),
         p if review::owns(p) => review::view(app, cx, &tk, &mut layer),
         p if reports::owns(p) => reports::view(app, cx, &tk, &mut layer),
@@ -250,13 +254,21 @@ fn poll_app(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     let before = app.toasts.len();
     app.toasts.retain(|t| t.until > clock);
     let mut changed = app.pump() || app.toasts.len() != before || held;
-    if let Some(next) = app.toasts.iter().map(|t| t.until).reduce(f64::min) {
+    // A toast that stays until closed (`star`) has an infinite `until`: no wake for it.
+    if let Some(next) = app
+        .toasts
+        .iter()
+        .map(|t| t.until)
+        .filter(|u| u.is_finite())
+        .reduce(f64::min)
+    {
         tx.wake_after(std::time::Duration::from_secs_f64((next - clock).max(0.05)));
     }
     changed |= shell::on_leave(app);
     changed |= transactions::poll(app, tx);
     changed |= overview::poll(app, tx);
     changed |= settings::poll(app, tx);
+    changed |= star::poll(app, tx);
     changed |= wallets::poll(app, tx);
     changed |= review::poll(app, tx);
     changed |= reports::poll(app, tx);
@@ -272,6 +284,7 @@ fn poll_app(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     changed |= secrets::poll(app, tx);
     changed |= shell::wordmark::poll(app, tx);
     changed |= art::poll(app, tx);
+    changed |= shell::progress::poll(app, tx);
     changed |= shell::skip_link_poll(app, tx);
     changed |= shell::search::poll(app, tx);
     changed |= nav::poll(app, tx);
@@ -416,11 +429,21 @@ fn scene_visual_hover(a: &mut App, call: &str, chart: &str, index: usize) {
     a.assistant.thread.chart_hover = Some((chart.to_owned(), index));
 }
 
+/// The network dropdown as a demo visitor sees it. SYNTHETIC: `demo.preview` shows the demo's
+/// sample connections on the open book without opening a demo (nothing is created, and nothing
+/// else treats the book as the demo). Scenes run with `KASSIBER_NO_EGRESS`, so the dropdown
+/// also shows the offline notice above the sample note. Nothing is sent.
+fn scene_network_demo(a: &mut App) {
+    a.settle(std::time::Duration::from_secs(20));
+    a.demo.preview = true;
+    a.shell.toggle(shell::Popup::Network);
+}
+
 /// A synthetic book refresh at 46 %: the backend fetch of the second of three sources.
 fn scene_sync_running(a: &mut App) {
     a.busy.syncing = true;
     shell::maint::start_refresh(a, false);
-    let p = serde_json::json!({"data": {"phase": "backend_fetch", "job_id": "j1", "job_index": 2, "job_total": 3, "source_label": "Regtest Cold Storage", "source_type": "onchain_wallet", "processed": 120, "total": 200}});
+    let p = serde_json::json!({"data": {"phase": "backend_fetch", "job_id": "j1", "job_index": 2, "job_total": 3, "source_label": "Cold Storage", "source_type": "onchain_wallet", "processed": 120, "total": 200}});
     shell::maint::on_progress(a, "app.freshness_run", &p);
 }
 
@@ -464,8 +487,10 @@ fn all_scenes() -> &'static [crate::app::Scene] {
         nav::SCENES,
         transactions::EXPORT_SCENES,
         toastopen::SCENES,
+        star::SCENES,
         osleaks::SCENES,
         art::SCENES,
+        overflow::SCENES,
     ] {
         all.extend_from_slice(area);
     }
@@ -500,6 +525,18 @@ static SCENES: &[crate::app::Scene] = &[
     // Parity harness: `--scene route --route <path>` navigates (Transactions reads its query);
     // `--scene open-tx --tx <id> [--tab <tab>] [--route <path>]` opens the detail panel.
     ("route", |a| {
+        let args = rune::extra_args();
+        if let Some(r) = app::flag(args, "--route").map(|r| fixtures::expand(&r)) {
+            a.navigate(&r);
+            if r.starts_with("/transactions") {
+                transactions::prime(a, r.contains("period=all"));
+            }
+            prime_route(a);
+        }
+    }),
+    // `--scene demo-route --route <path>`: the same inside an open demo (`KASSIBER_DEMO_ROOT`).
+    ("demo-route", |a| {
+        demo::live(a);
         let args = rune::extra_args();
         if let Some(r) = app::flag(args, "--route").map(|r| fixtures::expand(&r)) {
             a.navigate(&r);
@@ -582,6 +619,7 @@ static SCENES: &[crate::app::Scene] = &[
     }),
     ("dark", |a| a.prefs.theme = app::ThemeMode::Dark),
     ("typo", |a| a.navigate("/dev/typo")),
+    ("buttons", |a| a.navigate("/dev/buttons")),
     ("hide-amounts", |a| {
         a.prefs.privacy = app::Privacy::HideAmounts
     }),
@@ -626,13 +664,14 @@ static SCENES: &[crate::app::Scene] = &[
     ("privacy-menu", |a| a.shell.toggle(shell::Popup::Privacy)),
     ("theme-menu", |a| a.shell.toggle(shell::Popup::Theme)),
     ("network", |a| a.shell.toggle(shell::Popup::Network)),
+    // The demo book's dropdown: three sample rows, tagged, and no Check connections.
+    ("network-demo", scene_network_demo),
+    ("network-demo-de", |a| {
+        a.prefs.lang = i18n::Lang::De;
+        scene_network_demo(a);
+    }),
     ("alpha", |a| a.shell.toggle(shell::Popup::Alpha)),
     ("locked", |a| a.locked = true),
-    // With developer tools on, the lock screen also offers the demo book.
-    ("locked-dev", |a| {
-        a.locked = true;
-        a.prefs.developer_tools = true;
-    }),
     // An unlock attempt while the daemon has not answered yet: the wordmark decrypts again.
     ("locked-attempt", |a| {
         a.locked = true;
@@ -642,13 +681,13 @@ static SCENES: &[crate::app::Scene] = &[
     ("toasts", |a| {
         a.toast(
             app::ToastTone::Success,
-            "BTC price refreshed",
+            &i18n::t("chrome:notifications.feedback.btcPriceRefreshed"),
             None,
             Some("market-rate-refresh"),
         );
         a.toast(
             app::ToastTone::Error,
-            "Could not refresh the BTC price",
+            &i18n::t("chrome:notifications.feedback.btcPriceFailed"),
             Some("The rate provider did not answer.".into()),
             Some("rate-error"),
         );
@@ -656,6 +695,9 @@ static SCENES: &[crate::app::Scene] = &[
     // The sync card mid-refresh: a source's fetch reported 46 % (SYNTHETIC progress; nothing
     // is sent, so no refresh runs).
     ("sync-card", scene_sync_running),
+    // The progress seam's comet, for a job with no percentage: journals processing started
+    // (SYNTHETIC; nothing is sent).
+    ("progress-seam", |a| shell::maint::start_journals(a, false)),
     // Its first moment, before any progress arrived.
     ("sync-card-start", |a| {
         a.busy.syncing = true;
@@ -677,7 +719,7 @@ static SCENES: &[crate::app::Scene] = &[
     ("sync-card-attention", |a| {
         scene_sync_running(a);
         a.busy.syncing = false;
-        let data = serde_json::json!({"completed": [{"id": "j1", "job_type": "wallet_sync", "status": "error", "source_label": "Regtest Cold Storage", "error": {"message": "Connection refused"}}, {"id": "j2", "job_type": "journal_refresh", "status": "done", "result": {"quarantined": 2}}]});
+        let data = serde_json::json!({"completed": [{"id": "j1", "job_type": "wallet_sync", "status": "error", "source_label": "Cold Storage", "error": {"message": "Connection refused"}}, {"id": "j2", "job_type": "journal_refresh", "status": "done", "result": {"quarantined": 2}}]});
         shell::maint::on_refresh_reply(a, &scene_reply(data, None));
     }),
     // The running job in the notification centre, its bar at 46 %.
@@ -776,6 +818,11 @@ static SCENES: &[crate::app::Scene] = &[
     // The parity recipe's pointer: 45 % / 55 % across the plot surface (613, 477 in the window).
     ("chart-hover", |a| {
         chart::scene_hover_at(a, 613.0 - 261.2, 477.0 - 293.9)
+    }),
+    // SYNTHETIC: the newest transaction's dot hovered, its wallet renamed in the scene only.
+    ("chart-hover-event", |a| chart::scene_hover_event(a, false)),
+    ("chart-hover-event-hidden", |a| {
+        chart::scene_hover_event(a, true)
     }),
     ("chart-gear", |a| {
         a.chart.popup = Some(chart::ChartPopup::Gear(chart::View::Compact))

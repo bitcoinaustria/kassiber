@@ -18,6 +18,11 @@ fn cases() -> Vec<Value> {
 fn replay(witnesses: bool) {
     let root = tempfile::tempdir().unwrap();
     let template = Book::create(&root.path().join("template"), None).unwrap();
+    // These frozen whole-book snapshots predate the optional profile election.
+    template
+        .connection()
+        .execute_batch("ALTER TABLE profiles DROP COLUMN disposal_order")
+        .unwrap();
     for case in cases() {
         if witnesses
             && !text(&case, "name").starts_with("ui.")

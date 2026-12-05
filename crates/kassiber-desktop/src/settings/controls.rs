@@ -9,8 +9,9 @@ use crate::app::App;
 use crate::i18n::t;
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant, button_surface, field, form_kit};
+use crate::txdetail::widgets::{Size, Variant, field, form_kit};
 use crate::ui::ic;
+use crate::ui::oneline::{Cut, revealed};
 
 /// One option of a `select`.
 #[derive(Clone)]
@@ -32,16 +33,20 @@ pub fn opt(value: impl Into<String>, label: impl Into<String>) -> Opt {
 
 /// `text-sm text-muted-foreground`, wrapping.
 pub fn muted(tk: &Tk, s: impl Into<String>) -> El {
-    text(s.into()).font(tk.tsm(400.0)).color(tk.muted_fg).wrap()
+    text(s.into())
+        .font(tk.tsm(400.0))
+        .color(tk.muted_fg)
+        .wrap_anywhere()
 }
 
 /// A paragraph inside a group box (`px-4 py-3 text-sm`).
 pub fn para(tk: &Tk, s: impl Into<String>, color: Color) -> El {
-    col()
-        .w_full()
-        .px(tk.r(1.0))
-        .py(tk.r(0.75))
-        .child(text(s.into()).font(tk.tsm(400.0)).color(color).wrap())
+    col().w_full().px(tk.r(1.0)).py(tk.r(0.75)).child(
+        text(s.into())
+            .font(tk.tsm(400.0))
+            .color(color)
+            .wrap_anywhere(),
+    )
 }
 
 /// An outcome row (an import's, a rebuild's, a backup's) with its × (owner request over the web;
@@ -250,41 +255,6 @@ pub fn desc(tk: &Tk, s: impl Into<String>) -> Option<El> {
     Some(muted(tk, s))
 }
 
-/// shadcn `Button` at `size="sm"` (outline, default, ghost) or destructive.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Btn {
-    Outline,
-    Primary,
-    Ghost,
-    Destructive,
-}
-
-pub fn btn(tk: &Tk, key: impl Into<String>, label: &str, kind: Btn, enabled: bool) -> El {
-    btn_sized(tk, key, label, kind, enabled, Size::Sm)
-}
-
-/// The dialog footer buttons (`size="default"`, h-9).
-pub fn btn_lg(tk: &Tk, key: impl Into<String>, label: &str, kind: Btn, enabled: bool) -> El {
-    btn_sized(tk, key, label, kind, enabled, Size::Default)
-}
-
-fn btn_sized(
-    tk: &Tk,
-    key: impl Into<String>,
-    label: &str,
-    kind: Btn,
-    enabled: bool,
-    size: Size,
-) -> El {
-    let variant = match kind {
-        Btn::Outline => Variant::Outline,
-        Btn::Primary => Variant::Default,
-        Btn::Ghost => Variant::Ghost,
-        Btn::Destructive => Variant::Destructive,
-    };
-    crate::ui::button::button(tk, key, variant, size, None, label, enabled)
-}
-
 /// A press handler only while enabled.
 pub trait PressIf {
     fn press_if(self, enabled: bool, f: impl Fn(&mut App) + 'static) -> Self;
@@ -315,7 +285,14 @@ pub fn switch(
     }
 }
 
-/// `SettingsSelect`: a `w-48 h-8` trigger whose option list mounts in `layer` while open.
+/// The widest a [`select`] trigger grows to show its value (20 rem): past it the value cuts with
+/// "…" (`ui::oneline`, in the middle for a host or URL) and shows whole in a tooltip, so a long value doesn't squeeze its row's label.
+const SELECT_MAX_REM: f32 = 20.0;
+
+/// `SettingsSelect`: an `h-8` trigger whose option list mounts in `layer` while open. The web's
+/// trigger is a fixed `w-48`; here it is at least that and grows with its value up to
+/// [`SELECT_MAX_REM`], and the open list is at least the trigger's width and fits its widest
+/// option within the window (`ui::popup::surface_width`).
 #[allow(clippy::too_many_arguments)]
 pub fn select(
     app: &App,
@@ -348,7 +325,8 @@ pub fn select(
     let k = key.to_owned();
     let mut trigger = row()
         .key(key.to_owned())
-        .w(tk.r(12.0))
+        .min_w(tk.r(12.0))
+        .max_w(tk.r(SELECT_MAX_REM))
         .h(tk.r(2.0))
         .px(tk.r(0.75))
         .gap(tk.r(0.5))
@@ -365,10 +343,9 @@ pub fn select(
         .focusable(enabled)
         .disabled(!enabled)
         .child(
-            text(value_text)
+            revealed(value_text.clone(), Cut::of(&value_text))
                 .font(tk.tsm(400.0))
-                .color(if shown.is_some() { tk.fg } else { tk.muted_fg })
-                .truncate(),
+                .color(if shown.is_some() { tk.fg } else { tk.muted_fg }),
         )
         .child(ic(&I::CHEVRON_DOWN, tk.r(1.0), tk.muted_fg.alpha(0.5)));
     if enabled {
@@ -422,10 +399,11 @@ fn select_menu(
             .checked(checked)
             .label(o.label.clone())
             .child(
-                text(o.label.clone())
+                // No `grow`: the list fits the label's own width (see `ui::popup`), and only a
+                // window too narrow for it cuts it.
+                revealed(o.label.clone(), Cut::of(&o.label))
                     .font(tk.tsm(400.0))
-                    .color(tk.fg)
-                    .grow(1.0),
+                    .color(tk.fg),
             )
             .child(
                 row()
@@ -478,41 +456,20 @@ fn select_menu(
     );
 }
 
-/// The ghost copy button (`size="icon-sm"`, Copy → Check for 1.5 s).
+/// The ghost copy button (`size="icon-sm"`): `crate::ui::copy_button` keeping its check in
+/// `settings.copied`.
 pub fn copy_button(app: &App, tk: &Tk, key: &str, value: String, label: String) -> El {
-    let copied = app
-        .settings
-        .copied
-        .as_ref()
-        .is_some_and(|(k, until)| k == key && *until > app.clock);
     let k = key.to_owned();
-    let glyph = if copied {
-        ic(
-            &I::CHECK,
-            tk.r(0.875),
-            crate::settings::controls::emerald(tk),
-        )
-    } else {
-        ic(&I::COPY, tk.r(0.875), tk.fg)
-    };
-    button_surface(
+    crate::ui::copy_button(
         tk,
-        row()
-            .key(key.to_owned())
-            .size(tk.r(2.0), tk.r(2.0))
-            .center(),
+        key,
         Variant::Ghost,
+        tk.r(2.0),
+        label,
+        crate::ui::copied(&app.settings.copied, key, app.clock),
+        value,
+        move |a, until| a.settings.copied = Some((k.clone(), until)),
     )
-    .role("button")
-    .label(label)
-    .focusable(true)
-    .on_press_tx(move |a: &mut App, tx: &mut rune::Tx| {
-        // "Clear clipboard after copy" (30 s) applies to copied values, as `copyTextWithPolicy`.
-        super::effects::copy(a, tx, value.clone());
-        a.settings.copied = Some((k.clone(), a.clock + 1.5));
-        tx.wake_after(std::time::Duration::from_millis(1550));
-    })
-    .child(glyph)
 }
 
 /// `SettingsCopyRow`: the value in mono under its name, a copy button right.
@@ -538,33 +495,29 @@ pub fn copy_row(
     srow_a(app, tk, label, Some(d), controls, anchor)
 }
 
-/// `CommandLine`: a mono command in a muted box with its copy button.
-pub fn command_line(app: &App, tk: &Tk, key: &str, command: &str) -> El {
+/// A mono snippet (a command or a config file) in a muted box, wrapped, with its copy button.
+pub fn code_block(app: &App, tk: &Tk, key: &str, code: &str, copy_label: String) -> El {
     row()
         .w_full()
         .gap(tk.r(0.5))
-        .center_y()
         .radius(tk.r(0.375))
         .border(1.0, tk.border)
         .border_layout()
         .fill(tk.muted.alpha(0.4))
         .px(tk.r(0.75))
-        .py(tk.r(0.375))
+        .py(tk.r(0.5))
         .child(
-            text(command.to_owned())
+            // A word joiner after each hyphen keeps `--workspace` and `kassiber-desktop` whole
+            // (a break there reads as `-- workspace`); overlong tokens still break anywhere.
+            // The copy button copies `code` itself.
+            text(code.replace('-', "-\u{2060}"))
                 .font(tk.txs(400.0).mono())
                 .color(tk.fg)
-                .truncate()
+                .wrap_anywhere()
                 .grow(1.0)
                 .min_w(0.0),
         )
-        .child(copy_button(
-            app,
-            tk,
-            key,
-            command.to_owned(),
-            format!("Copy \"{command}\""),
-        ))
+        .child(copy_button(app, tk, key, code.to_owned(), copy_label))
 }
 
 /// `SettingsDisclosure`: a folded group box (`<details>`), chevron rotating when open.
@@ -637,37 +590,23 @@ pub fn advanced(app: &App, tk: &Tk, key: &'static str, children: Vec<El>) -> El 
     } else {
         "settings:advanced.show"
     });
-    let head = row()
-        .key(format!("{key}-toggle"))
-        .gap(tk.r(0.375))
-        .px(tk.r(0.375))
-        .py(tk.r(0.25))
-        .ml(-tk.r(0.375))
-        .center_y()
-        .radius(tk.r(0.375))
-        .hover(tk.muted.alpha(0.6))
-        .role("button")
-        .label(label)
-        .expanded(open)
-        .focusable(true)
-        .on_press(move |a: &mut App| crate::settings::toggle_open(a, key, false))
-        .child(
-            ic(
-                if open {
-                    &I::CHEVRON_DOWN
-                } else {
-                    &I::CHEVRON_RIGHT
-                },
-                tk.r(1.0),
-                tk.muted_fg,
-            )
-            .a11y_hidden(),
-        )
-        .child(
-            text(t("settings:advanced.title"))
-                .font(tk.tsm(500.0))
-                .color(tk.muted_fg),
-        );
+    // A text action (`Link`): the chevron says whether the groups below are shown.
+    let head = crate::ui::button::button(
+        tk,
+        format!("{key}-toggle"),
+        Variant::Link,
+        Size::Sm,
+        Some(if open {
+            &I::CHEVRON_DOWN
+        } else {
+            &I::CHEVRON_RIGHT
+        }),
+        &t("settings:advanced.title"),
+        true,
+    )
+    .label(label)
+    .expanded(open)
+    .on_press(move |a: &mut App| crate::settings::toggle_open(a, key, false));
     let mut c = col()
         .key(key.to_owned())
         .w_full()
@@ -834,6 +773,172 @@ pub fn dialog(
     layer.push(crate::shell::centered(surface, win_w, width, top));
 }
 
+/// A confirmation's words: the question it leads with (its title) and the rest. Built from the
+/// translation before the names are put in, so a name with a question mark of its own (a URL's
+/// query, a provider called `Which model? Local`) stays whole inside the title instead of
+/// ending the question.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ask {
+    pub title: Option<String>,
+    pub body: String,
+}
+
+impl Ask {
+    pub fn t(key: &str) -> Ask {
+        Ask::tr(key, &[])
+    }
+
+    pub fn tr(key: &str, vars: &[(&str, &str)]) -> Ask {
+        Ask::fill(vars, |v| crate::i18n::tr(key, v))
+    }
+
+    pub fn tc(key: &str, count: usize, vars: &[(&str, &str)]) -> Ask {
+        Ask::fill(vars, |v| crate::i18n::tc(key, count, v))
+    }
+
+    /// Translates with a stand-in for each value (a `count` stays itself: it picks the plural
+    /// form), splits that at its question, then puts the values in.
+    fn fill(vars: &[(&str, &str)], translate: impl Fn(&[(&str, &str)]) -> String) -> Ask {
+        const OPEN: char = '\u{E000}';
+        const CLOSE: char = '\u{E001}';
+        let stand: Vec<String> = (0..vars.len())
+            .map(|i| format!("{OPEN}{i}{CLOSE}"))
+            .collect();
+        let marked: Vec<(&str, &str)> = vars
+            .iter()
+            .zip(&stand)
+            .map(|((k, v), s)| (*k, if *k == "count" { *v } else { s.as_str() }))
+            .collect();
+        let put = |s: &str| {
+            let mut out = String::with_capacity(s.len());
+            let mut rest = s;
+            while let Some(i) = rest.find(OPEN) {
+                out.push_str(&rest[..i]);
+                let after = &rest[i + OPEN.len_utf8()..];
+                let value = after.find(CLOSE).and_then(|j| {
+                    let v = vars.get(after[..j].parse::<usize>().ok()?)?.1;
+                    Some((v, j))
+                });
+                match value {
+                    Some((v, j)) => {
+                        out.push_str(v);
+                        rest = &after[j + CLOSE.len_utf8()..];
+                    }
+                    None => {
+                        out.push(OPEN);
+                        rest = after;
+                    }
+                }
+            }
+            out.push_str(rest);
+            out
+        };
+        let (title, body) = split_question(&translate(&marked));
+        Ask {
+            title: title.as_deref().map(put),
+            body: put(&body),
+        }
+    }
+}
+
+/// A yes/no confirmation (`window.confirm`, `AlertDialog`): centred in the window over the
+/// faint backdrop, the message's question as its title and the rest below it, then Cancel and
+/// OK. No close mark: Cancel, Escape and the backdrop close it. Shared by Settings and the
+/// assistant so both ask the same way. It never grows past the window: a long message (**Check
+/// all** names every provider) scrolls above the buttons, which stay in reach.
+#[allow(clippy::too_many_arguments)]
+pub fn confirm_dialog(
+    app: &App,
+    tk: &Tk,
+    layer: &mut Vec<El>,
+    key: &str,
+    msg: &Ask,
+    cancel: El,
+    ok: El,
+    close: fn(&mut App),
+) {
+    let Ask { title, body } = msg.clone();
+    let width = tk.r(28.0);
+    let win_h = if app.shell.window_h > 0.0 {
+        app.shell.window_h
+    } else {
+        900.0
+    };
+    let mut c = col()
+        .w(width)
+        .key(key.to_owned())
+        .role("alertdialog")
+        .label(title.clone().unwrap_or_else(|| body.clone()))
+        .padding(tk.r(1.5))
+        .gap(tk.r(1.25));
+    let mut words = col().w_full().gap(tk.r(0.5));
+    if let Some(title) = title {
+        // A long unbroken name (a provider URL) breaks inside itself rather than overflow.
+        words = words.child(dialog_title(tk, title).wrap_anywhere());
+    }
+    if !body.is_empty() {
+        words = words.child(
+            text(body)
+                .font(tk.tsm(400.0))
+                .color(tk.muted_fg)
+                .wrap_anywhere(),
+        );
+    }
+    // The words' viewport takes what the window leaves below the title bar (40pt) after a 1rem
+    // margin each side, the card's padding, the gap and the buttons' row (about 9rem in all).
+    let words = col()
+        .key(format!("{key}-words"))
+        .w_full()
+        .min_h(0.0)
+        .max_h((win_h - 40.0 - tk.r(9.0)).max(tk.r(4.0)))
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(words);
+    c = c.child(words).child(
+        row()
+            .w_full()
+            .gap(tk.r(0.5))
+            .justify_end()
+            .child(cancel)
+            .child(ok),
+    );
+    let surface = crate::shell::glass_dialog(tk, c.modal(true, close)).clip_rounded(tk.r(1.0));
+    let wash = if tk.dark {
+        Color::BLACK.alpha(0.22)
+    } else {
+        tk.fg.alpha(0.06)
+    };
+    layer.push(
+        crate::shell::window_backdrop(format!("{key}-scrim"), wash)
+            .on_press(close)
+            .role("none"),
+    );
+    // A full-window layer that only centres the surface (it takes no presses of its own).
+    layer.push(crate::shell::layer_root(
+        crate::shell::window_backdrop(format!("{key}-place"), Color::TRANSPARENT)
+            .role("none")
+            .center()
+            .child(surface),
+    ));
+}
+
+/// A confirmation's question and the rest: "Check {{names}} now? It starts …" →
+/// (`Check {{names}} now?`, `It starts …`). Every confirmation leads with its question, however
+/// long the names put in it make it (the title wraps); one without a question is all body.
+/// Applied to the translation before the names are put in ([`Ask`]).
+fn split_question(msg: &str) -> (Option<String>, String) {
+    let msg = msg.trim();
+    let end = msg
+        .char_indices()
+        .find(|&(i, c)| c == '?' && msg[i + 1..].chars().next().is_none_or(char::is_whitespace))
+        .map(|(i, _)| i);
+    match end {
+        Some(i) => (Some(msg[..=i].to_owned()), msg[i + 1..].trim().to_owned()),
+        None => (None, msg.to_owned()),
+    }
+}
+
 /// `DialogTitle` (`text-lg leading-none font-semibold`).
 pub fn dialog_title(tk: &Tk, s: impl Into<String>) -> El {
     text(s.into())
@@ -843,28 +948,139 @@ pub fn dialog_title(tk: &Tk, s: impl Into<String>) -> El {
         .level(2)
 }
 
-/// A destructive error line.
-pub fn error_line(tk: &Tk, s: impl Into<String>) -> El {
-    text(s.into())
-        .font(tk.tsm(400.0))
-        .color(tk.destructive)
-        .wrap()
-        .role("alert")
+/// A small inline icon + text note in one ink (`crate::ui::icon_note`).
+pub fn note(tk: &Tk, glyph: &'static Icon, s: impl Into<String>, color: Color) -> El {
+    crate::ui::icon_note(tk, glyph, color, color, s)
 }
 
-/// A small inline icon + text note (`flex items-start gap-1.5 text-xs`).
-pub fn note(tk: &Tk, glyph: &'static Icon, s: impl Into<String>, color: Color) -> El {
-    row()
-        .w_full()
-        .gap(tk.r(0.375))
-        .items_start()
-        .child(ic(glyph, tk.r(0.875), color).mt(1.0))
-        .child(
-            text(s.into())
-                .font(tk.txs(400.0))
-                .color(color)
-                .wrap()
-                .grow(1.0)
-                .min_w(0.0),
-        )
+#[cfg(test)]
+mod confirm_tests {
+    use super::{Ask, split_question};
+    use crate::app::App;
+
+    /// A provider whose display name asks a question of its own stays whole in the title, in
+    /// both languages: the question is found in the translation, not in the name.
+    #[test]
+    fn a_name_with_a_question_mark_stays_in_the_title() {
+        let name = "Which model? Local";
+        for (lang, title, body_starts) in [
+            (
+                crate::i18n::Lang::En,
+                format!("Check {name} now?"),
+                "Kassiber starts its CLI",
+            ),
+            (
+                crate::i18n::Lang::De,
+                format!("{name} jetzt prüfen?"),
+                "Kassiber startet dessen CLI",
+            ),
+        ] {
+            crate::i18n::set_lang(lang);
+            let ask = Ask::tc("settings:ai.checkConfirm", 1, &[("names", name)]);
+            assert_eq!(ask.title.as_deref(), Some(title.as_str()), "{lang:?}");
+            assert!(ask.body.starts_with(body_starts), "{lang:?}: {}", ask.body);
+        }
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let ask = Ask::tr("assistant:modelPicker.remoteConfirm", &[("provider", name)]);
+        assert_eq!(ask.title, Some(format!("Use {name} for chat?")));
+        // A value that looks like a stand-in is put in as it is.
+        let odd = "x\u{E000}0\u{E001}y";
+        let ask = Ask::tr(
+            "assistant:modelPicker.remoteDiscoveryConfirm",
+            &[("provider", odd)],
+        );
+        assert_eq!(ask.title, Some(format!("Check models from {odd}?")));
+    }
+
+    /// **Check all**'s question for many providers in a short window: the names scroll and both
+    /// buttons stay inside the window.
+    #[test]
+    fn a_long_confirmation_keeps_its_buttons_in_the_window() {
+        let size = (980.0, 480.0);
+        let spec = rune::App::new(rune::AppSpec::<App> {
+            fonts: crate::FONTS,
+            families: (crate::sans_stack(), crate::MONO),
+            setup: Some(crate::setup),
+            poll: Some(crate::poll),
+            on_key: Some(crate::on_key),
+            ..rune::AppSpec::new("Kassiber", size, crate::app::tests::quiet_app, crate::view)
+        });
+        let mut rt = spec.headless_runtime(size, rune::Env::new(true, 1.0));
+        rt.state.onboarding.identity = Some(crate::onboarding::model::Identity {
+            name: "Book".into(),
+            ..Default::default()
+        });
+        rt.state.route = crate::app::Route("/overview".into());
+        rt.state.shell.settings_open = true;
+        let names = (1..=40)
+            .map(|i| format!("Self-hosted inference gateway {i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        crate::settings::dialogs::confirm(
+            &mut rt.state,
+            super::Ask {
+                title: Some(format!("Check {names} now?")),
+                body: "Prompts are not sent.".into(),
+            },
+            crate::settings::dialogs::Confirmed::CheckProviders(vec![]),
+        );
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        let rect = |key: &str| {
+            rt.elements()
+                .iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("missing {key}"))
+                .rect
+        };
+        for key in ["set-confirm-cancel", "set-confirm-ok"] {
+            let r = rect(key);
+            assert!(
+                r[1] >= 0.0 && r[1] + r[3] <= size.1,
+                "{key} must stay inside the {}pt window: {r:?}",
+                size.1
+            );
+        }
+    }
+
+    #[test]
+    fn a_confirmation_leads_with_its_question() {
+        assert_eq!(
+            split_question("Check Codex now? Kassiber starts its CLI. Prompts are not sent."),
+            (
+                Some("Check Codex now?".to_owned()),
+                "Kassiber starts its CLI. Prompts are not sent.".to_owned()
+            )
+        );
+        assert_eq!(
+            split_question("Codex jetzt prüfen?"),
+            (Some("Codex jetzt prüfen?".to_owned()), String::new())
+        );
+        assert_eq!(
+            split_question("Remove the backend."),
+            (None, "Remove the backend.".to_owned())
+        );
+        // **Check all**'s question names every provider: it stays the title however long.
+        let names = (0..12)
+            .map(|i| format!("Provider number {i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let msg = format!("Check {names} now? Prompts are not sent.");
+        assert_eq!(
+            split_question(&msg),
+            (
+                Some(format!("Check {names} now?")),
+                "Prompts are not sent.".to_owned()
+            )
+        );
+        // A question mark inside a name (a URL's query) does not end the question.
+        assert_eq!(
+            split_question("Delete AI provider 'http://h/v1?x=1'?\n\nCannot be undone."),
+            (
+                Some("Delete AI provider 'http://h/v1?x=1'?".to_owned()),
+                "Cannot be undone.".to_owned()
+            )
+        );
+    }
 }

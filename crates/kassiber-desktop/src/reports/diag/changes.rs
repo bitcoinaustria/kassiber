@@ -18,6 +18,7 @@ use crate::icons as I;
 use crate::theme::Tk;
 use crate::txdetail::widgets::{Size, Variant, button, sens};
 use crate::ui::ic;
+use crate::ui::oneline::{Cut, revealed_sensitive};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
@@ -177,14 +178,14 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     } else {
                         e.clone()
                     }),
-                    None,
+                    Some("activity-revert"),
                 ),
                 None => {
                     app.toast(
                         ToastTone::Success,
                         &t("review:activity.revert.title"),
                         Some(t("review:activity.revert.body")),
-                        None,
+                        Some("activity-revert"),
                     );
                     // The persisted inputs changed: the book's reads (reports, overview,
                     // transactions) refresh, as the detail panel's revert does.
@@ -230,20 +231,6 @@ pub fn tx_label(ev: &Value) -> String {
     .find(|v| !v.is_empty())
     .unwrap_or("")
     .to_owned()
-}
-
-/// `shortId`.
-pub fn short_id(id: &str) -> String {
-    let c: Vec<char> = id.chars().collect();
-    if c.len() > 18 {
-        format!(
-            "{}…{}",
-            c[..10].iter().collect::<String>(),
-            c[c.len() - 6..].iter().collect::<String>()
-        )
-    } else {
-        id.to_owned()
-    }
 }
 
 /// `SOURCE_ICON` and `SOURCE_TONE`.
@@ -353,36 +340,38 @@ pub fn change_row(tk: &Tk, ev: &Value, c: &RowCtx) -> El {
                 .min_w(0.0)
                 .shrink()
                 .radius(tk.r(0.125))
+                .hover_group()
                 .role("link")
                 .label(t("assistant:panel.changes.openTransaction"))
                 .help(t("assistant:panel.changes.openTransaction"))
                 .focusable(true)
                 .on_press(move |a: &mut App| crate::txdetail::open(a, &txid, "details"))
+                // The whole id, cut in the middle to about twenty characters; while cut, its
+                // hover shows the whole id (never while hidden), elsewhere "Open transaction".
                 .child(
-                    sens(
-                        tk,
-                        short_id(&tx_label(ev)),
-                        rune::TextStyle::new(tk.r(0.6875), 400.0)
-                            .lh(tk.r(1.0))
-                            .mono(),
+                    revealed_sensitive(
+                        tx_label(ev),
+                        Cut::Middle,
+                        tk.t2xs(400.0).mono(),
                         tk.muted_fg,
                         c.hide,
                     )
-                    .truncate(),
+                    // A link's hover: muted ink that turns to the foreground.
+                    .group_color(tk.fg)
+                    .max_w(tk.r(8.5))
+                    .shrink(),
                 ),
         );
     if !s(ev, "wallet_label").is_empty() {
         meta = meta.child(
-            sens(
-                tk,
+            revealed_sensitive(
                 format!("· {}", s(ev, "wallet_label")),
+                Cut::Middle,
                 tk.txs(400.0),
                 tk.muted_fg,
                 c.hide,
             )
-            .truncate()
-            .shrink()
-            .min_w(0.0),
+            .shrink(),
         );
     }
     let mut chips = row().gap(tk.r(0.25)).center_y();
@@ -472,27 +461,22 @@ pub(super) fn field_diff(tk: &Tk, ev: &Value, f: &Value, c: &RowCtx) -> El {
     let confirm = c.confirm;
     let hover = c.hover;
     let aria = tr("transactions:history.revertFieldAria", &[("label", &label)]);
-    let mut revert = row()
-        .key(format!("{}-frevert-{fid}", c.key))
-        .size(tk.r(1.5), tk.r(1.5))
-        .center()
-        .radius(tk.r(0.375))
-        .hover(if tk.dark {
-            tk.accent.alpha(0.5)
-        } else {
-            tk.accent
-        })
-        .role("button")
-        .label(aria.clone())
-        .help(aria)
-        .focusable(!c.reverting)
-        .disabled(c.reverting)
-        .opacity(if shown {
-            if c.reverting { 0.5 } else { 1.0 }
-        } else {
-            0.0
-        })
-        .child(ic(&I::ROTATE_CCW, tk.r(0.75), tk.muted_fg));
+    let mut revert = crate::ui::button::icon_button(
+        tk,
+        format!("{}-frevert-{fid}", c.key),
+        Variant::Ghost,
+        tk.r(1.75),
+        &I::ROTATE_CCW,
+        tk.r(0.75),
+        aria,
+    )
+    .focusable(!c.reverting)
+    .disabled(c.reverting)
+    .opacity(if shown {
+        if c.reverting { 0.5 } else { 1.0 }
+    } else {
+        0.0
+    });
     if !c.reverting {
         revert = revert.on_press(move |a: &mut App| confirm(a, e2.clone(), Some(f2.clone())));
     }
@@ -713,12 +697,8 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             "chg-source",
             t("assistant:panel.changes.filter"),
             vec![
-                (Source::All, None, t("assistant:panel.changes.all")),
-                (
-                    Source::Ai,
-                    Some(&I::BOT),
-                    t("assistant:panel.changes.byAssistant"),
-                ),
+                (Source::All, t("assistant:panel.changes.all")),
+                (Source::Ai, t("assistant:panel.changes.byAssistant")),
             ],
             st.source(),
             |a, v| a.reports.diag.chg.source = Some(v),
@@ -791,7 +771,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             let mut b = button(
                 tk,
                 "chg-more",
-                Variant::Ghost,
+                Variant::Link,
                 Size::Xs,
                 None,
                 &t(if busy {
@@ -852,7 +832,7 @@ pub fn sample_events() -> Vec<Value> {
     let now = crate::format::now_secs();
     let at = |ago: f64| super::logstore::iso_from_secs(now - ago);
     vec![
-        json!({"id": "ev-1", "transaction_id": "tx-1", "transaction_external_id": "f3a9c1e2b7d40c55e1a7c9d2f6b8a3e4d5c6b7a8", "wallet_label": "Regtest Cold Storage", "source": "gui", "source_label": "Desktop", "changed_at": at(3_600.0 * 3.0), "summary": "Changed label and note", "families": ["metadata"], "reason": "Cleanup before tax export", "fields": [
+        json!({"id": "ev-1", "transaction_id": "tx-1", "transaction_external_id": "f3a9c1e2b7d40c55e1a7c9d2f6b8a3e4d5c6b7a8", "wallet_label": "Cold Storage", "source": "gui", "source_label": "Desktop", "changed_at": at(3_600.0 * 3.0), "summary": "Changed label and note", "families": ["metadata"], "reason": "Cleanup before tax export", "fields": [
             {"id": "f-1", "field": "label", "label": "Label", "family": "metadata", "before_label": "", "after_label": "Salary", "diff": {}},
             {"id": "f-2", "field": "tags", "label": "Tags", "family": "metadata", "before_label": "income", "after_label": "income, payroll", "diff": {"added": ["payroll"], "removed": []}}
         ]}),

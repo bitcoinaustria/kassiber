@@ -7,10 +7,12 @@ use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{
     ClientConfig, ClientConnection, DigitallySignedStruct, RootCertStore, SignatureScheme,
 };
+use std::collections::HashMap;
 use std::fmt;
 use std::io::Read;
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::SystemTime;
 
 const MAX_CA_BYTES: u64 = 8 * 1024 * 1024;
 
@@ -19,15 +21,73 @@ enum RootSource {
     Host,
     Operator,
     Backend,
+    /// A backend pin the confirmed trust flow wrote: that one certificate is
+    /// accepted as the server's leaf and never as an anchor for another.
+    BackendLeaf,
+}
+
+#[derive(Default)]
+struct ConfigCache {
+    raw: OnceLock<Arc<ClientConfig>>,
+    http: OnceLock<Arc<ClientConfig>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    modified: Option<SystemTime>,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+    #[cfg(unix)]
+    ctime: i64,
+    #[cfg(unix)]
+    ctime_nsec: i64,
+}
+
+fn file_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some(FileStamp {
+            len: meta.len(),
+            modified: meta.modified().ok(),
+            dev: meta.dev(),
+            ino: meta.ino(),
+            ctime: meta.ctime(),
+            ctime_nsec: meta.ctime_nsec(),
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        Some(FileStamp {
+            len: meta.len(),
+            modified: meta.modified().ok(),
+        })
+    }
 }
 
 /// An immutable snapshot, binding consent to the actual selected CA certificates.
 /// Debug omits paths and certificate contents.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct RootCertificates {
     source: RootSource,
     certificates: Arc<[CertificateDer<'static>]>,
+    configs: Arc<ConfigCache>,
 }
+
+impl PartialEq for RootCertificates {
+    fn eq(&self, other: &Self) -> bool {
+        self.source == other.source && self.certificates == other.certificates
+    }
+}
+
+impl Eq for RootCertificates {}
 
 impl fmt::Debug for RootCertificates {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -76,11 +136,35 @@ impl TlsTrust {
             return Self::ca_file(path);
         }
         for path in host_bundles {
-            if let Ok(trust) = Self::from_file(path, RootSource::Host) {
+            if let Ok(trust) = Self::from_host_file(path) {
                 return Ok(trust);
             }
         }
         Ok(Self::BundledRoots)
+    }
+
+    fn from_host_file(path: &Path) -> Result<Self, Error> {
+        static HOST_CACHE: OnceLock<Mutex<HashMap<PathBuf, (FileStamp, RootCertificates)>>> =
+            OnceLock::new();
+        let stamp = file_stamp(path);
+        if let Some(stamp) = stamp {
+            let cache = HOST_CACHE.get_or_init(Default::default);
+            if let Ok(guard) = cache.lock() {
+                if let Some((cached_stamp, roots)) = guard.get(path) {
+                    if *cached_stamp == stamp {
+                        return Ok(Self::Roots(roots.clone()));
+                    }
+                }
+            }
+        }
+        let loaded = Self::from_file(path, RootSource::Host)?;
+        if let (Some(stamp), Self::Roots(roots)) = (stamp, &loaded) {
+            let cache = HOST_CACHE.get_or_init(Default::default);
+            if let Ok(mut guard) = cache.lock() {
+                guard.insert(path.to_path_buf(), (stamp, roots.clone()));
+            }
+        }
+        Ok(loaded)
     }
 
     pub fn ca_file(path: &Path) -> Result<Self, Error> {
@@ -91,13 +175,45 @@ impl TlsTrust {
         Self::from_file(path, RootSource::Backend)
     }
 
+    /// This backend certificate as an exact-leaf pin: the server must present
+    /// exactly this one certificate, in date; it no longer anchors a chain for
+    /// another leaf it signed. For the pins the confirmed trust flow writes;
+    /// any other backend `certificate` file keeps CA validation. Refuses a
+    /// trust that is not one backend certificate.
+    pub fn into_exact_leaf(self) -> Result<Self, Error> {
+        match self {
+            Self::Roots(snapshot)
+                if snapshot.source == RootSource::Backend && snapshot.certificates.len() == 1 =>
+            {
+                // A fresh cache: configs already built for this snapshot verify a
+                // CA chain, not the exact leaf.
+                Ok(Self::Roots(RootCertificates {
+                    source: RootSource::BackendLeaf,
+                    certificates: snapshot.certificates,
+                    configs: Arc::new(ConfigCache::default()),
+                }))
+            }
+            _ => Err(Error::TrustInvalid),
+        }
+    }
+
+    /// Whether this trust accepts only its exact pinned leaf.
+    pub fn is_exact_leaf(&self) -> bool {
+        matches!(self, Self::Roots(snapshot) if snapshot.source == RootSource::BackendLeaf)
+    }
+
     /// The configured certificates' DER bytes; empty for every other trust.
     /// The certificates this trust pins for a backend: only a backend's own
     /// `certificate` setting is verified as exact pins. Operator and host CA
     /// files are ordinary roots, even when they hold a server's leaf.
     pub fn backend_pin_ders(&self) -> Vec<&[u8]> {
         match self {
-            Self::Roots(snapshot) if snapshot.source == RootSource::Backend => {
+            Self::Roots(snapshot)
+                if matches!(
+                    snapshot.source,
+                    RootSource::Backend | RootSource::BackendLeaf
+                ) =>
+            {
                 snapshot.certificates.iter().map(|c| c.as_ref()).collect()
             }
             _ => Vec::new(),
@@ -143,13 +259,17 @@ impl TlsTrust {
         Ok(Self::Roots(RootCertificates {
             source,
             certificates: certificates.into(),
+            configs: Arc::new(ConfigCache::default()),
         }))
     }
 }
 
 fn provider() -> Arc<CryptoProvider> {
     // Fix the provider explicitly: workspace feature unification cannot change it.
-    Arc::new(rustls::crypto::ring::default_provider())
+    static PROVIDER: OnceLock<Arc<CryptoProvider>> = OnceLock::new();
+    PROVIDER
+        .get_or_init(|| Arc::new(rustls::crypto::ring::default_provider()))
+        .clone()
 }
 
 /// The server-certificate verifier for one trust selection. Plaintext has none.
@@ -177,6 +297,13 @@ fn verifier(
     match snapshot {
         Some(snapshot) if snapshot.source == RootSource::Backend => {
             backend_verifier(roots, provider, snapshot.certificates.clone())
+        }
+        Some(snapshot) if snapshot.source == RootSource::BackendLeaf => {
+            Ok(Arc::new(PinnedVerifier {
+                pins: snapshot.certificates.clone(),
+                fallback: None,
+                provider,
+            }))
         }
         _ => Ok(Arc::new(ClassifyingVerifier(webpki_verifier(
             roots, provider,
@@ -215,11 +342,47 @@ fn client_config(
 }
 
 pub(crate) fn config(trust: &TlsTrust, http: bool) -> Result<Option<Arc<ClientConfig>>, Error> {
-    if *trust == TlsTrust::Plaintext {
-        return Ok(None);
+    match trust {
+        TlsTrust::Plaintext => Ok(None),
+        TlsTrust::BundledRoots => {
+            static BUNDLED_RAW: OnceLock<Arc<ClientConfig>> = OnceLock::new();
+            static BUNDLED_HTTP: OnceLock<Arc<ClientConfig>> = OnceLock::new();
+            let slot = if http { &BUNDLED_HTTP } else { &BUNDLED_RAW };
+            if let Some(cached) = slot.get() {
+                return Ok(Some(cached.clone()));
+            }
+            let provider = provider();
+            let built = client_config(verifier(trust, provider.clone())?, provider, http)?;
+            let _ = slot.set(built.clone());
+            Ok(Some(slot.get().cloned().unwrap_or(built)))
+        }
+        TlsTrust::ExplicitInsecure => {
+            static INSECURE_RAW: OnceLock<Arc<ClientConfig>> = OnceLock::new();
+            static INSECURE_HTTP: OnceLock<Arc<ClientConfig>> = OnceLock::new();
+            let slot = if http { &INSECURE_HTTP } else { &INSECURE_RAW };
+            if let Some(cached) = slot.get() {
+                return Ok(Some(cached.clone()));
+            }
+            let provider = provider();
+            let built = client_config(verifier(trust, provider.clone())?, provider, http)?;
+            let _ = slot.set(built.clone());
+            Ok(Some(slot.get().cloned().unwrap_or(built)))
+        }
+        TlsTrust::Roots(snapshot) => {
+            let slot = if http {
+                &snapshot.configs.http
+            } else {
+                &snapshot.configs.raw
+            };
+            if let Some(cached) = slot.get() {
+                return Ok(Some(cached.clone()));
+            }
+            let provider = provider();
+            let built = client_config(verifier(trust, provider.clone())?, provider, http)?;
+            let _ = slot.set(built.clone());
+            Ok(Some(slot.get().cloned().unwrap_or(built)))
+        }
     }
-    let provider = provider();
-    client_config(verifier(trust, provider.clone())?, provider, http).map(Some)
 }
 
 pub(crate) fn wrap(
@@ -250,8 +413,12 @@ fn backend_verifier(
     provider: Arc<CryptoProvider>,
     pins: Arc<[CertificateDer<'static>]>,
 ) -> Result<Arc<dyn ServerCertVerifier>, Error> {
-    let fallback = webpki_verifier(roots, provider)?;
-    Ok(Arc::new(PinnedVerifier { pins, fallback }))
+    let fallback = webpki_verifier(roots, provider.clone())?;
+    Ok(Arc::new(PinnedVerifier {
+        pins,
+        fallback: Some(fallback),
+        provider,
+    }))
 }
 
 /// Why a server certificate failed, when the reason lets the user act on it.
@@ -262,6 +429,9 @@ enum TrustFailure {
     Untrusted,
     /// This backend has a certificate, and the server presented another one.
     Changed,
+    /// The server's certificate is past its end date. Never accepted, pinned
+    /// or not; named so the user is not told only that TLS failed.
+    Expired,
 }
 
 impl fmt::Display for TrustFailure {
@@ -269,18 +439,35 @@ impl fmt::Display for TrustFailure {
         f.write_str(match self {
             Self::Untrusted => "certificate not trusted",
             Self::Changed => "certificate changed",
+            Self::Expired => "certificate expired",
         })
     }
 }
 
 impl std::error::Error for TrustFailure {}
 
-/// Mark a chain failure as untrusted or changed. Only an unknown issuer, or a
-/// self-issued certificate webpki refuses before looking for an issuer (a
-/// self-signed CA:TRUE leaf), qualifies; expiry, name and other faults keep
-/// rustls's error and stay generic TLS failures.
+fn trust_failure(failure: TrustFailure) -> rustls::Error {
+    rustls::Error::InvalidCertificate(rustls::CertificateError::Other(rustls::OtherError(
+        Arc::new(failure),
+    )))
+}
+
+/// Mark a chain failure as untrusted, changed or expired. Only an unknown
+/// issuer, or a self-issued certificate webpki refuses before looking for an
+/// issuer (a self-signed CA:TRUE leaf), is untrusted or changed; an expired
+/// certificate (webpki checks dates before the issuer) is expired whoever
+/// issued it. Name and other faults keep rustls's error and stay generic TLS
+/// failures.
 fn classify(error: rustls::Error, cert: &CertificateDer<'_>, pinned: bool) -> rustls::Error {
     use rustls::CertificateError;
+    if matches!(
+        error,
+        rustls::Error::InvalidCertificate(
+            CertificateError::Expired | CertificateError::ExpiredContext { .. }
+        )
+    ) {
+        return trust_failure(TrustFailure::Expired);
+    }
     let issuer = match &error {
         rustls::Error::InvalidCertificate(CertificateError::UnknownIssuer) => true,
         rustls::Error::InvalidCertificate(CertificateError::Other(_)) => {
@@ -291,14 +478,11 @@ fn classify(error: rustls::Error, cert: &CertificateDer<'_>, pinned: bool) -> ru
     if !issuer {
         return error;
     }
-    let failure = if pinned {
+    trust_failure(if pinned {
         TrustFailure::Changed
     } else {
         TrustFailure::Untrusted
-    };
-    rustls::Error::InvalidCertificate(CertificateError::Other(rustls::OtherError(Arc::new(
-        failure,
-    ))))
+    })
 }
 
 /// A handshake failure as a typed error: a classified certificate failure,
@@ -316,6 +500,7 @@ fn handshake_error(error: std::io::Error) -> Error {
     match failure {
         Some(TrustFailure::Untrusted) => Error::CertificateUntrusted,
         Some(TrustFailure::Changed) => Error::CertificateChanged,
+        Some(TrustFailure::Expired) => Error::CertificateExpired,
         None => Error::from(error),
     }
 }
@@ -361,7 +546,16 @@ impl ServerCertVerifier for ClassifyingVerifier {
 #[derive(Debug)]
 struct PinnedVerifier {
     pins: Arc<[CertificateDer<'static>]>,
-    fallback: Arc<rustls::client::WebPkiServerVerifier>,
+    /// The pins as CA roots for other leaves (a backend `certificate` file of
+    /// the user's own); `None` for an exact-leaf pin, which accepts nothing else.
+    fallback: Option<Arc<rustls::client::WebPkiServerVerifier>>,
+    provider: Arc<CryptoProvider>,
+}
+
+/// Whether `cert` is past its end date at `now` (unreadable dates: no).
+fn past_end(cert: &CertificateDer<'_>, now: UnixTime) -> bool {
+    crate::pinned::describe(cert)
+        .is_ok_and(|summary| i64::try_from(now.as_secs()).is_ok_and(|now| now > summary.not_after))
 }
 
 impl ServerCertVerifier for PinnedVerifier {
@@ -374,12 +568,28 @@ impl ServerCertVerifier for PinnedVerifier {
         now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
         if self.pins.iter().any(|pin| pin.as_ref() == cert.as_ref()) {
-            crate::pinned::verify(cert, now)?;
+            crate::pinned::verify(cert, now).map_err(|error| {
+                // The pinned certificate itself ran out: say so rather than a
+                // generic handshake failure. It is still refused.
+                if past_end(cert, now) {
+                    trust_failure(TrustFailure::Expired)
+                } else {
+                    error
+                }
+            })?;
             Ok(ServerCertVerified::assertion())
-        } else {
-            self.fallback
+        } else if let Some(fallback) = &self.fallback {
+            fallback
                 .verify_server_cert(cert, intermediates, name, ocsp, now)
                 .map_err(|error| classify(error, cert, true))
+        } else {
+            // An exact-leaf pin: any other certificate, whoever signed it, is
+            // a changed certificate (or an expired one).
+            Err(trust_failure(if past_end(cert, now) {
+                TrustFailure::Expired
+            } else {
+                TrustFailure::Changed
+            }))
         }
     }
     fn verify_tls12_signature(
@@ -388,7 +598,12 @@ impl ServerCertVerifier for PinnedVerifier {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        self.fallback.verify_tls12_signature(message, cert, dss)
+        verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &self.provider.signature_verification_algorithms,
+        )
     }
     fn verify_tls13_signature(
         &self,
@@ -396,10 +611,17 @@ impl ServerCertVerifier for PinnedVerifier {
         cert: &CertificateDer<'_>,
         dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        self.fallback.verify_tls13_signature(message, cert, dss)
+        verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &self.provider.signature_verification_algorithms,
+        )
     }
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        self.fallback.supported_verify_schemes()
+        self.provider
+            .signature_verification_algorithms
+            .supported_schemes()
     }
 }
 

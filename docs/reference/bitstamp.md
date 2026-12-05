@@ -24,7 +24,9 @@ withdrawal, deposit and transfer permission off. Optionally restrict the key
 to this computer's IP address, confirm with 2FA, copy the key and the secret
 (shown once) and activate the key from Bitstamp's email. No read reveals a
 key's other permissions, so Kassiber cannot refuse a key that could trade or
-withdraw; it only calls the two read endpoints below. A key bound to a sub
+withdraw; it only calls the three read endpoints below. Bitstamp lists the
+crypto transactions for the main account only; rotki reads them with the
+same two permissions. A key bound to a sub
 account reads that sub account.
 
 ```bash
@@ -46,9 +48,14 @@ UUID v4 per attempt, retries included), `X-Auth-Timestamp` (ms),
    from `since_id=1`, then one past the last id read, until a page holds
    fewer than 1,000 rows. A page whose ids do not start at the cursor and
    strictly rise fails closed.
-2. `/api/v2/account_balances/btc/`: the envelope's `reported_balance`, scope
+2. Only when the history has a BTC deposit or withdrawal:
+   `/api/v2/crypto-transactions/` with `limit=1000&offset=<n>`, from 0, until
+   a page lists fewer than 1,000 entries ([crypto
+   transactions](#crypto-transactions)).
+3. `/api/v2/account_balances/btc/`: the envelope's `reported_balance`, scope
    `account_available_plus_reserved` (`total`, which must equal `available`
-   + `reserved`, each whole msat by its own digits).
+   + `reserved`, each whole msat by its own digits). The sync stores it as an
+   `api` [balance checkpoint](balance-checkpoints.md#exchange-syncs).
 
 Responses are read from their exact JSON lexemes (integers as integers,
 other numbers as decimal text, never through `f64`). A 400/401/403 or a 200
@@ -65,6 +72,47 @@ an id) or `validation` naming the row: no numeric type, a time that is not
 `YYYY-MM-DD HH:MM:SS[.ffffff]`, a negative or non-decimal fee, or any
 currency amount or pair rate, of any asset, that is null or not a plain
 decimal. Times have no documented zone and are read as UTC.
+
+## Crypto transactions
+
+The user transactions never name a chain transaction. Bitstamp's
+`GetCryptoUserTransactions` (2026-12-01, its embedded OpenAPI document)
+lists `deposits` (`currency`, `network`, `txid`, `amount`, Unix `datetime`,
+review `status`) and `withdrawals` (`currency`, `network`,
+`destinationAddress`, `txid`, null while processing, `amount`, `datetime`),
+with no id shared with the user transactions. A sync reads them in the same
+user-triggered sync, after the history, and gives a type 0 or 1 BTC row
+(never 14 or 35) the entry's txid, lowercased in `raw_json.txid`, and a
+withdrawal's `destinationAddress` as given in `raw_json._kassiber_address`,
+only when the two correlate one to one, as rotki pairs them
+(`rotkehlchen/exchanges/bitstamp.py`):
+
+- the entry is of the row's direction, `currency` BTC, `network` `bitcoin`,
+  with a 64-hex txid and a positive whole-msat `amount`; a deposit has no
+  review `status` or `FINALIZED` (never `PENDING`, `IN_PROCESSING`,
+  `REVERTED` or `REJECTED`);
+- its `amount` is the row's exactly: a deposit's amount (a deposit with a
+  fee is refused anyway), a withdrawal's amount plus its fee;
+- it is dated within an hour of the row;
+- no other entry fits the row and the entry fits no other row.
+
+Anything else leaves the row as the ledger states it, which can still link
+to the owner's wallet [by amount and
+time](custody-resolution.md#exchange-movements-without-a-txid) while it has
+no txid. The row's id stays `bitstamp:<id>`. A key Bitstamp refuses them (a
+sub-account key), an answer Kassiber cannot read, or more entries than the
+[row cap](rust-exchange-sync.md) never fails the sync: every row imports
+and `assets.next_step` says what the rows miss. A later sync gives a stored
+row the txid and destination it has since learned, also a row the CSV
+stored first (its own raw row keeps every column and gains the two fields),
+changing nothing else, unless a custody review already anchors it. Both
+sides are indexed by direction and amount and searched by time, so the
+correlation stays `O(n log n)` for a history at the row cap; a provider time
+at the ends of the integer range never reaches the hour around a row. The
+desktop's setup preview never reads the crypto transactions; only the sync
+does. A deposit's addresses are not
+stored as `_kassiber_address`: `destinationAddress` is Bitstamp's own, and
+`originator_address` is what the depositor declared.
 
 ## CSV export
 
@@ -124,8 +172,10 @@ import adds into a second that already holds an order-sensitive row (the
 other direction, or the same direction at another unit cost or fee per
 unit) from an earlier import (either route) is tagged
 `same-second-order-uncertain`,
-as for [Bitvavo](bitvavo.md). Kassiber never reads `crypto-transactions`, so
-records carry no txid; pairing with on-chain wallets uses amount and time.
+as for [Bitvavo](bitvavo.md). The API sync takes a BTC deposit's or
+withdrawal's txid from the [crypto transactions](#crypto-transactions) when
+exactly one entry fits it; the CSV and the rows they do not name carry no
+txid, and pairing those with on-chain wallets uses amount and time.
 
 Bitstamp rate-limits per key: two syncs running at once with the same key
 (two books, or the desktop and the CLI) may fail `rate_limited`; sync again

@@ -1,3 +1,5 @@
+mod support;
+
 use kassiber_envelope::{dict, get, py_str, s};
 use kassiber_pyjson::{dumps, Options, Value};
 use kassiber_store::{
@@ -70,6 +72,7 @@ fn restore(template: &Book, scenario: &Value) -> Connection {
         .run_to_completion(1000, std::time::Duration::ZERO, None)
         .unwrap();
     c.execute_batch("PRAGMA foreign_keys=OFF").unwrap();
+    support::replay_profile_columns(&c, include_str!("component_reads.json"));
     let tables: Vec<String> = c
         .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
         .unwrap()

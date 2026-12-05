@@ -124,19 +124,41 @@ fn rust_only(got: String, expected: String) -> (String, String) {
     (collapse(&got), collapse(&expected))
 }
 
-/// `--changed-rows` (`spec::CHANGED_ROWS_LEAVES`) is a Rust-only flag: its
-/// usage and help are dropped from the Rust text, whitespace collapsed, and
-/// the rest must still match Python's.
+/// Rust-only flags (`--changed-rows`, `mcp serve --desktop`, `backends
+/// create|update --parallel-wallets`): their usage and help, and the
+/// `parallel-wallets` `--clear` choice, are dropped from the Rust text,
+/// whitespace collapsed, and the rest must still match Python's.
 fn rust_only_flag(got: String, expected: String) -> (String, String) {
-    if !got.contains("--changed-rows") || expected.contains("--changed-rows") {
-        return (got, expected);
-    }
     let collapse = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let help = collapse(kassiber_cli::spec::CHANGED_ROWS_HELP);
-    let got = collapse(&got)
-        .replace(&format!(" --changed-rows {{skip,import}} {help}"), "")
-        .replace(" [--changed-rows {skip,import}]", "");
-    (got, collapse(&expected))
+    let mut changed = false;
+    let mut out = got;
+    if out.contains("--changed-rows") && !expected.contains("--changed-rows") {
+        let help = collapse(kassiber_cli::spec::CHANGED_ROWS_HELP);
+        out = collapse(&out)
+            .replace(&format!(" --changed-rows {{skip,import}} {help}"), "")
+            .replace(" [--changed-rows {skip,import}]", "");
+        changed = true;
+    }
+    if out.contains("--parallel-wallets") && !expected.contains("--parallel-wallets") {
+        let help = collapse(kassiber_cli::spec::PARALLEL_WALLETS_HELP);
+        out = collapse(&out)
+            .replace(&format!(" --parallel-wallets N {help}"), "")
+            .replace(" [--parallel-wallets N]", "")
+            .replace(",parallel-wallets,", ",");
+        changed = true;
+    }
+    if out.contains("--desktop") && !expected.contains("--desktop") {
+        let help = collapse(kassiber_cli::spec::MCP_SERVE_DESKTOP_HELP);
+        out = collapse(&out)
+            .replace(&format!(" --desktop {help}"), "")
+            .replace(" [--desktop]", "");
+        changed = true;
+    }
+    if changed {
+        (out, collapse(&expected))
+    } else {
+        (out, expected)
+    }
 }
 
 /// `--cost-basis-pool-scope` has no parser default in Rust (the country
@@ -160,36 +182,48 @@ fn registry_default(argv: &[String], got: &str, expected: String) -> String {
 fn matches_python_argparse() {
     let mut counts = std::collections::BTreeMap::new();
     let mut failures = Vec::new();
+    let write = std::env::var("KASSIBER_GOLDEN_WRITE").as_deref() == Ok("1");
+    assert!(
+        !(write && std::env::var_os("CI").is_some()),
+        "golden writes refused under CI"
+    );
+    let mut lines = Vec::new();
     for (number_, line) in include_str!("data/argparse_cases.txt").lines().enumerate() {
+        let failures_before = failures.len();
+        let mut replacement: Option<(String, String)> = None;
         let case = loads(line).unwrap();
         let op = text(get(&case, "op").unwrap());
         *counts.entry(op.clone()).or_insert(0usize) += 1;
         let at = format!("line {}", number_ + 1);
         match op.as_str() {
             "usage" => {
-                let (got, expected) = cli_proxy_kind(
-                    format_usage(
-                        number(get(&case, "parser").unwrap()),
-                        number(get(&case, "width").unwrap()),
-                    ),
-                    text(get(&case, "text").unwrap()),
+                let raw = format_usage(
+                    number(get(&case, "parser").unwrap()),
+                    number(get(&case, "width").unwrap()),
                 );
+                let expected_text = text(get(&case, "text").unwrap());
+                let (got, expected) = cli_proxy_kind(raw.clone(), expected_text.clone());
                 let (got, expected) = rust_only(got, expected);
                 if got != expected {
+                    if write {
+                        replacement = Some((expected_text, raw));
+                    }
                     failures.push(format!("{at}: usage\n got: {got:?}\nwant: {expected:?}"));
                 }
             }
             "help" => {
-                let (got, expected) = registry_help(
-                    format_help(
-                        number(get(&case, "parser").unwrap()),
-                        number(get(&case, "width").unwrap()),
-                    ),
-                    text(get(&case, "text").unwrap()),
+                let raw = format_help(
+                    number(get(&case, "parser").unwrap()),
+                    number(get(&case, "width").unwrap()),
                 );
+                let expected_text = text(get(&case, "text").unwrap());
+                let (got, expected) = registry_help(raw.clone(), expected_text.clone());
                 let (got, expected) = cli_proxy_kind(got, expected);
                 let (got, expected) = rust_only(got, expected);
                 if got != expected {
+                    if write {
+                        replacement = Some((expected_text, raw));
+                    }
                     failures.push(format!("{at}: help\n got: {got:?}\nwant: {expected:?}"));
                 }
             }
@@ -245,19 +279,35 @@ fn matches_python_argparse() {
                                 .collect(),
                         );
                         let got = dumps(&dict, &Options::new().compact().sort_keys(true)).unwrap();
-                        // The Rust-only `--changed-rows` defaults to null.
-                        let got = if text(ok).contains("changed_rows") {
+                        // The Rust-only `--changed-rows` and `--parallel-wallets`
+                        // default to null, and `mcp serve --desktop` to false.
+                        let mut got = got;
+                        for dest in ["changed_rows", "parallel_wallets"] {
+                            if !text(ok).contains(dest) {
+                                got = got.replace(&format!("\"{dest}\":null,"), "");
+                            }
+                        }
+                        let got = if text(ok).contains("\"desktop\"") {
                             got
                         } else {
-                            got.replace("\"changed_rows\":null,", "")
+                            got.replace("\"desktop\":false,", "")
                         };
+                        if write && got != registry_default(&argv, &got, text(ok)) {
+                            replacement = Some((text(ok), got.clone()));
+                        }
                         got == registry_default(&argv, &got, text(ok))
                     }
                     (Err(Stop::Error { parser, message }), _, Some(error), _) => {
+                        let expected_text = text(get(error, "message").unwrap());
                         let (got, expected) =
-                            cli_proxy_kind(message.clone(), text(get(error, "message").unwrap()));
+                            cli_proxy_kind(message.clone(), expected_text.clone());
                         let (got, expected) = rust_only(got, expected);
-                        *parser == number(get(error, "parser").unwrap()) && got == expected
+                        let same_parser = *parser == number(get(error, "parser").unwrap());
+                        // A reviewed choice change rewrites the message only.
+                        if write && same_parser && got != expected {
+                            replacement = Some((expected_text, message.clone()));
+                        }
+                        same_parser && got == expected
                     }
                     (Err(Stop::Exit { stdout }), _, _, Some(exit)) => {
                         let (stdout, expected) = cli_proxy_kind(stdout.clone(), text(exit));
@@ -272,8 +322,32 @@ fn matches_python_argparse() {
             }
             other => panic!("unknown op {other}"),
         }
+        if write {
+            if let Some((old, new)) = replacement {
+                let encode = |v: &str| {
+                    dumps(&Value::Str(PyStr::from(v)), &Options::new().compact()).unwrap()
+                };
+                let old = encode(&old);
+                assert_eq!(line.matches(&old).count(), 1);
+                lines.push(line.replacen(&old, &encode(&new), 1));
+            } else {
+                assert_eq!(
+                    failures_before,
+                    failures.len(),
+                    "unsupported golden difference at {at}"
+                );
+                lines.push(line.to_owned());
+            }
+        }
     }
-    if !failures.is_empty() {
+    if write {
+        std::fs::write(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/argparse_cases.txt"),
+            lines.join("\n") + "\n",
+        )
+        .unwrap();
+    }
+    if !write && !failures.is_empty() {
         let shown: Vec<&String> = failures.iter().take(8).collect();
         panic!(
             "{} mismatches; first:\n{}",

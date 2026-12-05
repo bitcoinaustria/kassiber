@@ -42,7 +42,7 @@ reports/kassiber-audit-package-20260304-050607/evidence/at-src-559bdcd0cb8c-stmt
 reports/kassiber-audit-package-20260304-050607/evidence/at_odd_ü-f08d85adc8ab-evidence.bin mode=640 mtime_ns=1600000001987654321 text:
 %PDF
 <no newline>
-… [184898 bytes, 5794 lines fnv128 ce55c0487c54dd4b81469ffb53d7d79c]
+… [186638 bytes, 5854 lines fnv128 4e1ec7e17e110560c83b0af8f9721c56]
 $ daemon
 > {"args":{},"kind":"ui.reports.export_audit_package","request_id":"0"}
 < {"kind":"error","schema_version":1,"error":{"code":"app_error","message":"No workspace selected. Create one or run `kassiber context set --workspace ...`.","hint":null,"details":null,"retryable":false,"debug":null},"request_id":"0"}

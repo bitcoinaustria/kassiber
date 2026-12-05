@@ -21,6 +21,12 @@ fn schema(conn: &Connection) {
                 conn.execute_batch(sql).unwrap();
             }
         }
+        // The Python seed and dumps predate `profiles.disposal_order`, and
+        // the snapshots compare whole tables.
+        if kind == "table" {
+            conn.execute_batch("ALTER TABLE profiles DROP COLUMN disposal_order")
+                .unwrap();
+        }
     }
     conn.execute_batch("INSERT INTO chain_index_clock VALUES(1,0)")
         .unwrap();

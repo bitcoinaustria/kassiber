@@ -15,6 +15,7 @@ use crate::app::{App, Currency, Reply};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::oneline::{Cut, revealed};
 use crate::ui::popup::{self, TriggerExt};
 use crate::ui::{ic, sensitive, surface};
 
@@ -821,7 +822,7 @@ fn filters(app: &App, tk: &Tk, layer: &mut Vec<El>, count: usize) -> El {
             tk,
             "wallets-filters",
             Variant::Outline,
-            Size::Default,
+            Size::Sm,
             Some(&I::SLIDERS_HORIZONTAL),
             &menu_label,
             true,
@@ -844,21 +845,13 @@ fn filters(app: &App, tk: &Tk, layer: &mut Vec<El>, count: usize) -> El {
             Some(Popup::Filters)
         }
     });
-    if active > 0 {
-        trigger = trigger.border(1.0, tk.primary);
+    // The number of active filters after the label, as plain muted figures (no tinted pill or
+    // border: the chips below already show which filters are on).
+    if active > 0 && sm {
         trigger = trigger.child(
-            row()
-                .min_w(tk.r(1.0))
-                .h(tk.r(1.0))
-                .px(tk.r(0.25))
-                .center()
-                .radius(tk.r(0.5))
-                .fill(tk.primary)
-                .child(
-                    text(active.to_string())
-                        .font(tk.t2xs(600.0).lh(tk.r(1.0)))
-                        .color(tk.primary_fg),
-                ),
+            text(active.to_string())
+                .font(tk.tsm(500.0).features("'tnum' 1"))
+                .color(tk.muted_fg),
         );
     }
     let count_badge = crate::ui::count(tk, count, if sm { tk.tbase(400.0) } else { tk.tsm(400.0) });
@@ -876,26 +869,16 @@ fn filters(app: &App, tk: &Tk, layer: &mut Vec<El>, count: usize) -> El {
         .filter(|c| coverage::needs_action(row_coverage(app, c).as_ref()))
         .count();
     let on = cov.needs_action;
-    // A toggle beside the Filters trigger, the same size; on, it takes the muted fill.
-    let mut needs_button = crate::ui::button::button(
-        tk,
-        "wallets-needs-action",
-        Variant::Outline,
-        if sm { Size::Default } else { Size::Sm },
-        None,
-        &needs_label,
-        true,
-    )
-    .checked(on)
-    .on_press(move |a: &mut App| set_needs_action(a, !on))
-    .child(
-        text(crate::format::count(needs_count))
-            .font(tk.tsm(500.0).features("'tnum' 1"))
-            .color(tk.muted_fg),
-    );
-    if on {
-        needs_button = needs_button.fill(tk.muted).border(1.0, tk.muted);
-    }
+    // A filter toggle beside the Filters trigger (`ui::chip`, the soft fill while on) with its
+    // count.
+    let needs_button = crate::ui::chip(tk, "wallets-needs-action", &needs_label, on)
+        .gap(tk.r(0.375))
+        .on_press(move |a: &mut App| set_needs_action(a, !on))
+        .child(
+            text(crate::format::count(needs_count))
+                .font(tk.txs(500.0).features("'tnum' 1"))
+                .color(tk.muted_fg),
+        );
     let head = row()
         .w_full()
         .px(if sm { tk.card_pad() } else { tk.r(0.75) })
@@ -931,26 +914,9 @@ fn filters(app: &App, tk: &Tk, layer: &mut Vec<El>, count: usize) -> El {
     }
     let mut out = col().w_full().child(head);
     if st.status.is_some() || st.kind.is_some() || cov.needs_action {
-        let chip_font = if sm { tk.txs(500.0) } else { tk.t2xs(500.0) };
         let small = if sm { tk.txs(400.0) } else { tk.t2xs(400.0) };
-        let chip = |key: &str, label: String, aria: String| {
-            row()
-                .key(key.to_owned())
-                .px(tk.r(0.5))
-                .py(tk.r(0.25))
-                .gap(tk.r(0.25))
-                .center_y()
-                .radius(tk.r(0.375))
-                .fill(tk.background)
-                .border(1.0, tk.border)
-                .border_layout()
-                .hover(tk.muted)
-                .role("button")
-                .label(aria)
-                .focusable(true)
-                .child(text(label).font(chip_font).color(tk.muted_fg))
-                .child(ic(&I::X, tk.r(if sm { 0.75 } else { 0.625 }), tk.muted_fg))
-        };
+        let chip =
+            |key: &str, label: String, aria: String| crate::ui::filter_chip(tk, key, &label, aria);
         let mut chips = row()
             .w_full()
             .flex_wrap()
@@ -997,22 +963,24 @@ fn filters(app: &App, tk: &Tk, layer: &mut Vec<El>, count: usize) -> El {
                 .on_press(|a: &mut App| a.wallets.list.kind = None),
             );
         }
-        let clear = t("connections:filters.clearAll");
         chips = chips.child(
-            row()
-                .key("wallets-chip-clear")
-                .role("button")
-                .label(clear.clone())
-                .focusable(true)
-                .on_press(|a: &mut App| {
-                    a.wallets.list.status = None;
-                    a.wallets.list.kind = None;
-                    let s = search(a);
-                    if s.needs_action || s.period.is_some() {
-                        set_needs_action(a, false);
-                    }
-                })
-                .child(text(clear).font(small).color(tk.destructive)),
+            crate::ui::button::button(
+                tk,
+                "wallets-chip-clear",
+                Variant::Link,
+                Size::Xs,
+                None,
+                &t("connections:filters.clearAll"),
+                true,
+            )
+            .on_press(|a: &mut App| {
+                a.wallets.list.status = None;
+                a.wallets.list.kind = None;
+                let s = search(a);
+                if s.needs_action || s.period.is_some() {
+                    set_needs_action(a, false);
+                }
+            }),
         );
         out = out.child(chips);
     }
@@ -1297,8 +1265,9 @@ fn sort_head(
 
 /// Column widths of `table-fixed` with the web's percentage classes.
 /// Below `lg` the Composition column (`hidden lg:table-cell`) is gone, so the others share its
-/// width as well.
-fn columns(tk: &Tk, table_w: f32, tax_col: bool, lg: bool) -> Vec<f32> {
+/// width as well. `balance_w` is the widest balance cell's content ([`balance_width`]): the
+/// Balance column is never narrower, since amounts are never cut.
+fn columns(tk: &Tk, table_w: f32, tax_col: bool, lg: bool, balance_w: f32) -> Vec<f32> {
     let mut pct: Vec<f32> = if tax_col {
         vec![33.0, 8.0, 7.0, 17.0, 17.0, 6.0, 12.0]
     } else {
@@ -1333,10 +1302,14 @@ fn columns(tk: &Tk, table_w: f32, tax_col: bool, lg: bool) -> Vec<f32> {
         } else {
             0.0
         };
-        let need = rune::text::measure(label, &[], tk.tsm(500.0), None).0
+        let mut need = rune::text::measure(label, &[], tk.tsm(500.0), None).0
             + glyph
             + 2.0 * tk.r(crate::ui::table::PX)
             + 1.0;
+        if k == w.len() - 1 {
+            // The Balance cell's padding (`px-2`) around its widest amount.
+            need = need.max(balance_w + 2.0 * tk.r(0.5) + 1.0);
+        }
         if w[k] < need {
             deficit += need - w[k];
             w[k] = need;
@@ -1344,6 +1317,57 @@ fn columns(tk: &Tk, table_w: f32, tax_col: bool, lg: bool) -> Vec<f32> {
     }
     w[0] = (w[0] - deficit).max(260.0);
     w
+}
+
+/// The two lines of a wallet row's Balance cell, top first: the chosen currency above the
+/// other one, or a backend's status above its wallet count or kind.
+fn balance_lines(app: &App, c: &Conn) -> (String, String) {
+    if c.is_backend() {
+        let top = t(if c.is_default_backend {
+            "connections:table.backendDefault"
+        } else {
+            "connections:table.backendConfigured"
+        });
+        let bottom = if !c.wallet_refs.is_empty() {
+            tc("connections:table.wallets", c.wallet_refs.len(), &[])
+        } else {
+            c.backend_kind.clone().unwrap_or_default()
+        };
+        return (top, bottom);
+    }
+    let fiat = if rate_missing(app) {
+        "—".to_owned()
+    } else {
+        fiat_value(app, c.balance)
+    };
+    let btc = format!("₿ {}", format_btc8(c.balance));
+    if app.prefs.currency == Currency::Fiat {
+        (fiat, btc)
+    } else {
+        (btc, fiat)
+    }
+}
+
+/// The widest Balance cell's content in its own fonts: the column is sized to it, so a large
+/// balance never runs into the column before it (the table scrolls instead).
+fn balance_width(app: &App, tk: &Tk, rows: &[Conn]) -> f32 {
+    let measure = |s: &str, style| rune::text::measure(s, &[], style, None).0;
+    rows.iter()
+        .map(|c| {
+            let (top, bottom) = balance_lines(app, c);
+            measure(&top, tk.tsm(500.0).features("'tnum' 1"))
+                .max(measure(&bottom, tk.txs(400.0).features("'tnum' 1")))
+        })
+        .fold(0.0, f32::max)
+}
+
+/// The table's width: `avail`, or the sum of its columns when that is more. Longer (German)
+/// headers can take more than the Connection column can give up before it reaches its 260 pt
+/// floor; the table then widens to its columns (and scrolls) rather than leaving the last ones
+/// past its rows' borders and hover. The sum is not rounded up: columns that fit `avail` give
+/// back `avail` give or take float noise, inside the scroll helper's 0.5 pt tolerance.
+fn fitted_width(avail: f32, w: &[f32]) -> f32 {
+    avail.max(w.iter().sum::<f32>())
 }
 
 fn table(
@@ -1380,7 +1404,8 @@ fn table(
         .map(|[w, _]| w)
         .unwrap_or(1100.0);
     let table_w = (card_w - 2.0 * pad_x).max(1080.0);
-    let w = columns(tk, table_w, tax_col, lg);
+    let w = columns(tk, table_w, tax_col, lg, balance_width(app, tk, &rows));
+    let table_w = fitted_width(table_w, &w);
     let mut head = row()
         .w(table_w)
         .fill(tk.muted.alpha(0.5))
@@ -1534,23 +1559,16 @@ fn wallet_row(
     let hidden = app.prefs.hide_sensitive();
     let hide_shares = app.prefs.hide_shares();
     let backend = c.is_backend();
-    let fiat_mode = app.prefs.currency == Currency::Fiat;
     let pct = if total > 0.0 {
         c.balance / total * 100.0
     } else {
         0.0
     };
-    let fiat_label = if rate_missing(app) {
-        "—".to_owned()
-    } else {
-        fiat_value(app, c.balance)
-    };
-    let btc_label = format!("₿ {}", format_btc8(c.balance));
     let mut meta: Vec<String> = Vec::new();
+    // A backend's endpoint gets its own line, cut in the middle (host and port stay); the
+    // rest of the metadata carries counts, which wrap rather than cut.
+    let endpoint = c.endpoint.clone().filter(|_| backend);
     if backend {
-        if let Some(e) = &c.endpoint {
-            meta.push(e.clone());
-        }
         if c.is_default_backend {
             meta.push(t("connections:table.meta.defaultBackend"));
         }
@@ -1596,16 +1614,29 @@ fn wallet_row(
     };
     // Connection cell: `min-w-[260px] pr-6`, badge `mt-0.5`, name + metadata.
     let mut name_col = col()
-        .min_w(0.0)
+        .shrink()
         .grow(1.0)
-        .child(crate::ui::table::cell_text(
-            c.label.clone(),
-            tk.tsm(500.0),
-            tk.fg,
-        ));
+        // Names that differ only at the end ("Cold Storage", "Cold Storage 2024") stay told
+        // apart: the cut keeps both ends.
+        .child(
+            revealed(c.label.clone(), Cut::Middle)
+                .font(tk.tsm(500.0))
+                .color(tk.fg),
+        );
+    if let Some(e) = endpoint {
+        name_col = name_col.child(
+            revealed(e, Cut::Middle)
+                .font(tk.txs(400.0))
+                .color(tk.muted_fg)
+                .mt(tk.r(0.25)),
+        );
+    }
     if !meta.is_empty() {
         name_col = name_col.child(
-            crate::ui::table::cell_text(meta.join(" · "), tk.txs(400.0), tk.muted_fg)
+            text(meta.join(" · "))
+                .font(tk.txs(400.0))
+                .color(tk.muted_fg)
+                .wrap()
                 .mt(tk.r(0.25)),
         );
     }
@@ -1635,12 +1666,19 @@ fn wallet_row(
     r = r.on_press(move |a: &mut App| a.navigate(&format!("/connections/{id}")));
     r = r.child(cell(next(), tk.r(0.5), tk.r(1.5)).child(name_row));
     // Kind: a muted label.
-    r = r.child(cell(next(), tk.r(0.5), tk.r(0.5)).child(crate::ui::tag(
-        tk,
-        tk.muted_fg,
-        None,
-        super::conn::category_display(c.category_label()),
-    )));
+    // The tag gives way in a narrow Kind column ("Infrastructure" at 1100 pt): it cuts and
+    // shows its whole label on hover.
+    r = r.child(
+        cell(next(), tk.r(0.5), tk.r(0.5)).child(
+            crate::ui::tag(
+                tk,
+                tk.muted_fg,
+                None,
+                super::conn::category_display(c.category_label()),
+            )
+            .shrink(),
+        ),
+    );
     r = r.child(
         cell(next(), tk.r(0.5), tk.r(0.5))
             .justify_end()
@@ -1657,14 +1695,16 @@ fn wallet_row(
     r = r.child(cell(next(), tk.r(0.5), tk.r(0.5)).child(coverage_cell(app, tk, c)));
     let comp_w = next();
     if lg {
+        // A real source is an endpoint (cut in the middle); the fallback is a label (cut at
+        // the end).
+        let (source, how) = match c.sync_source.clone() {
+            Some(s) => (s, Cut::Middle),
+            None => (t("connections:table.backendEndpoint"), Cut::End),
+        };
         let content = if backend {
-            text(
-                c.sync_source
-                    .clone()
-                    .unwrap_or_else(|| t("connections:table.backendEndpoint")),
-            )
-            .font(tk.txs(400.0))
-            .color(tk.muted_fg)
+            crate::ui::oneline::line(source.clone(), how)
+                .font(tk.txs(400.0))
+                .color(tk.muted_fg)
         } else {
             let track_w = comp_w - 2.0 * tk.r(0.5);
             let mut bar = row()
@@ -1683,9 +1723,14 @@ fn wallet_row(
             }
             bar
         };
-        // The cell is `align-top`; the 0.5 rem bar sits at the top of its line box.
-        r = r
-            .child(cell(comp_w, tk.r(0.5), tk.r(0.5)).child(row().help(comp_title).child(content)));
+        // The cell is `align-top`; the 0.5 rem bar sits at the top of its line box. A
+        // backend's hover shows its whole sync source above what the cell means.
+        let tip = if backend {
+            row().help(source).help_row(comp_title)
+        } else {
+            row().help(comp_title)
+        };
+        r = r.child(cell(comp_w, tk.r(0.5), tk.r(0.5)).child(tip.shrink().child(content)));
     }
     if tax_col {
         r = r.child(
@@ -1707,33 +1752,21 @@ fn wallet_row(
                 }),
         );
     }
+    let (top, bottom) = balance_lines(app, c);
     let bal = if backend {
         col()
             .items_end()
             .child(
-                text(t(if c.is_default_backend {
-                    "connections:table.backendDefault"
-                } else {
-                    "connections:table.backendConfigured"
-                }))
-                .font(tk.tsm(500.0).features("'tnum' 1"))
-                .color(tk.fg),
+                text(top)
+                    .font(tk.tsm(500.0).features("'tnum' 1"))
+                    .color(tk.fg),
             )
             .child(
-                text(if !c.wallet_refs.is_empty() {
-                    tc("connections:table.wallets", c.wallet_refs.len(), &[])
-                } else {
-                    c.backend_kind.clone().unwrap_or_default()
-                })
-                .font(tk.txs(400.0).features("'tnum' 1"))
-                .color(tk.muted_fg),
+                text(bottom)
+                    .font(tk.txs(400.0).features("'tnum' 1"))
+                    .color(tk.muted_fg),
             )
     } else {
-        let (top, bottom) = if fiat_mode {
-            (fiat_label.clone(), btc_label.clone())
-        } else {
-            (btc_label.clone(), fiat_label.clone())
-        };
         let key = c.id.clone();
         col()
             .items_end()
@@ -1830,12 +1863,13 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
         return;
     }
     let period = r.data["period_end"].as_str().map(str::to_owned);
+    let shown = coverage::report_shown(app, &r.data);
     if let Some((p, state)) = app.wallets.list.period_coverage.as_mut()
         && (r.error.is_some() || period.as_deref().is_none_or(|x| x == p))
     {
         *state = match r.error {
             Some(_) => PeriodCoverage::Failed,
-            None => PeriodCoverage::Ready(r.data.clone()),
+            None => PeriodCoverage::Ready(shown),
         };
     }
 }
@@ -1934,11 +1968,67 @@ pub const SCENES: &[crate::app::Scene] = &[
         super::scene_route(a, "/connections");
         a.wallets.list.status = Some("error");
     }),
+    // Worst-case names, backend URLs and file names (`super::scene_long_values`): every
+    // one cuts inside its column instead of running into the next.
+    ("wallets-list-long", |a| {
+        super::scene_route(a, "/connections");
+        super::scene_long_values(a);
+        scene_long_backend(a);
+    }),
+    ("wallets-list-long-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        super::scene_route(a, "/connections");
+        super::scene_long_values(a);
+        scene_long_backend(a);
+    }),
+    // A 10,000 BTC balance in either currency: its column widens and the table scrolls.
+    ("wallets-list-long-balance", |a| {
+        super::scene_route(a, "/connections");
+        super::scene_large_balance(a, None);
+    }),
+    ("wallets-list-long-balance-fiat-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        a.prefs.currency = crate::app::Currency::Fiat;
+        super::scene_route(a, "/connections");
+        super::scene_large_balance(a, None);
+    }),
     ("wallets-list-sorted", |a| {
         super::scene_route(a, "/connections");
         a.wallets.list.sort = Some((SortKey::Balance, false));
     }),
 ];
+
+/// Whether `scene` is one of the long-value list scenes, which only mean something on the
+/// wallets list itself (`super::scene_page`).
+#[cfg(test)]
+pub fn scene_is_long(scene: &str) -> bool {
+    scene.starts_with("wallets-list-long")
+}
+
+/// Adds a backend row with a long endpoint and sync source to the loaded snapshot (scene
+/// helper): the render book has no backend rows, and their endpoint line and sync-source cell
+/// are where a long URL runs out of its column.
+fn scene_long_backend(app: &mut App) {
+    let Some(rows) = app
+        .reads
+        .get_mut("ui.overview.snapshot")
+        .and_then(|r| r.data.get_mut("connections"))
+        .and_then(Value::as_array_mut)
+    else {
+        return;
+    };
+    rows.push(serde_json::json!({
+        "id": "scene-long-backend",
+        "label": "Home node — Fulcrum on the basement server behind the office VPN",
+        "kind": "backend",
+        "role": "backend",
+        "backendKind": "electrum",
+        "isDefaultBackend": true,
+        "balance": 0.0,
+        "syncSource": "ssl://fulcrum.a-very-long-self-hosted-hostname.home.example.internal:50002",
+        "endpoint": "ssl://electrum.a-very-long-self-hosted-hostname.home.example.internal:50002",
+    }));
+}
 
 #[cfg(test)]
 mod tests {
@@ -1965,6 +2055,74 @@ mod tests {
         let labels: Vec<_> = v.iter().map(|c| c.label.as_str()).collect();
         // On-chain before Liquid; Address list before Wallet export.
         assert_eq!(labels, ["Z", "a", "b"]);
+    }
+
+    /// A table whose columns fit its card is exactly as wide as the card, so it doesn't
+    /// scroll (R1-BUG-01: rounding the column sum up made 1942 pt read as 1943).
+    #[test]
+    fn a_table_that_fits_does_not_scroll() {
+        let tk = Tk::new(false, 1.0);
+        for avail in [1080.0_f32, 1100.0, 1337.5, 1942.0, 2400.0] {
+            for (tax, lg) in [(false, true), (true, true), (false, false)] {
+                let w = columns(&tk, avail, tax, lg, 0.0);
+                let table_w = fitted_width(avail, &w);
+                let (_, overflow) = crate::ui::table::fit(avail, table_w);
+                assert!(!overflow, "{avail} pt (tax {tax}, lg {lg}) -> {table_w} pt");
+            }
+        }
+        // Columns that need more than the card still widen the table.
+        assert_eq!(fitted_width(1000.0, &[600.0, 500.0]), 1100.0);
+    }
+
+    /// A balance wider than its column's share widens the Balance column, whichever currency
+    /// is on top, so it never runs into Composition: the table scrolls instead (R3-SPEC-01).
+    #[test]
+    fn a_large_balance_widens_its_column() {
+        let tk = Tk::new(false, 1.0);
+        let mut app = crate::app::tests::quiet_app();
+        app.overview = crate::app::Load::Ready(
+            crate::model::Snapshot::parse(&serde_json::json!({
+                "priceEur": 80_000.0,
+                "marketRate": {"fiatCurrency": "EUR", "rate": 80_000.0},
+                "fiat": {"fiatCurrency": "EUR"},
+            }))
+            .unwrap(),
+        );
+        let rich = Conn {
+            id: "rich".into(),
+            balance: 10_000.123_456_78,
+            ..Default::default()
+        };
+        let rows = [rich.clone(), conn("small", "address", "bitcoin")];
+        let measure = |s: &str, style| rune::text::measure(s, &[], style, None).0;
+        for currency in [Currency::Btc, Currency::Fiat] {
+            app.prefs.currency = currency;
+            let (top, bottom) = balance_lines(&app, &rich);
+            let btc = if currency == Currency::Btc {
+                &top
+            } else {
+                &bottom
+            };
+            assert_eq!(btc, "₿ 10000.12345678");
+            let need = measure(&top, tk.tsm(500.0).features("'tnum' 1"))
+                .max(measure(&bottom, tk.txs(400.0).features("'tnum' 1")));
+            let balance_w = balance_width(&app, &tk, &rows);
+            assert_eq!(
+                balance_w, need,
+                "{currency:?}: the widest row sizes the column"
+            );
+            for (tax, lg) in [(false, true), (true, true), (false, false)] {
+                let w = columns(&tk, 1080.0, tax, lg, balance_w);
+                let content = w[w.len() - 1] - 2.0 * tk.r(0.5);
+                assert!(
+                    content >= need,
+                    "{currency:?} (tax {tax}, lg {lg}): {content} pt for a {need} pt balance"
+                );
+                // Every column keeps its width: the table is as wide as their sum.
+                let table_w = fitted_width(1080.0, &w);
+                assert!(table_w >= w.iter().sum::<f32>());
+            }
+        }
     }
 
     #[test]

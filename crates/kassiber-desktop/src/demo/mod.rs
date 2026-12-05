@@ -6,7 +6,8 @@
 //! and **Reset demo** ([`switcher_rows`]); a notice says so once, when it opens.
 //!
 //! - Nothing here reaches the network: the CLI writes local files, and the demo book has no
-//!   sync backend (sync and connection checks fail closed with "no backend"). AI and agents
+//!   sync backend: wallet sync fails closed with "no backend", and the title bar's connection
+//!   check never starts (it lists view-only sample rows instead). AI and agents
 //!   keep their usual explicit gates; the demo's providers are its own (they live in its
 //!   database).
 //! - The demo never becomes the remembered book: while it is open the preferences file keeps
@@ -30,6 +31,7 @@ use rune::{El, Tx, col, row, text};
 use serde_json::Value;
 
 use crate::app::{App, ToastTone};
+use crate::assistant::model::RowId;
 use crate::i18n::t;
 use crate::icons as I;
 use crate::onboarding::model::Identity;
@@ -51,6 +53,10 @@ pub struct Saved {
     root: Option<PathBuf>,
     identity: Option<Identity>,
     route: String,
+    /// The assistant's model choice (`assistant.selection`) and the row it was made on
+    /// (`assistant.selection_row`): the demo starts without one and leaving gives this one back.
+    selection: Option<(String, String)>,
+    selection_row: Option<RowId>,
 }
 
 #[derive(Default)]
@@ -66,6 +72,10 @@ pub struct Demo {
     /// demo (a round target above the demo's stack), `Some(None)` once removed there. The
     /// owner's goal lives in the shared overview layout and never shows against demo coins.
     pub goal: Option<Option<u64>>,
+    /// SYNTHETIC (scenes and tests): show the demo's view-only parts, the title bar's sample
+    /// connections, on the open book without opening a demo. Nothing else treats the book as
+    /// the demo: no tag, no Leave or Reset, and Settings writes as usual.
+    pub preview: bool,
 }
 
 impl Demo {
@@ -82,6 +92,18 @@ pub fn persisted_identity(app: &App) -> Option<Identity> {
     }
 }
 
+/// The assistant model choice the preferences file keeps, with the row it was made on: the real
+/// book's while the demo is open.
+pub fn persisted_selection(app: &App) -> Option<(String, String, Option<RowId>)> {
+    let (selection, row) = match (&app.demo.active, &app.demo.saved) {
+        (Some(_), Some(saved)) => (&saved.selection, &saved.selection_row),
+        _ => (&app.assistant.selection, &app.assistant.selection_row),
+    };
+    let (p, m) = selection.clone()?;
+    let row = row.clone().filter(|r| r.name == p);
+    Some((p, m, row))
+}
+
 /// The route the preferences file keeps: the real book's while the demo is open.
 pub fn persisted_route(app: &App) -> String {
     match (&app.demo.active, &app.demo.saved) {
@@ -89,45 +111,6 @@ pub fn persisted_route(app: &App) -> String {
         (Some(_), None) => String::new(),
         _ => app.route.0.clone(),
     }
-}
-
-/// The demo's preference environment, for the agent command in Settings → Assistant.
-pub fn agent_env(app: &App) -> Option<&[(String, String)]> {
-    app.demo.active.as_ref().map(|s| s.env.as_slice())
-}
-
-/// `claude mcp add … -e KEY=VALUE … -- <launcher> <args>`.
-pub fn claude_command(launcher: &[String], args: &[String], env: &[(String, String)]) -> String {
-    let q = crate::settings::model::shell_quote;
-    let mut parts: Vec<String> = ["claude", "mcp", "add", "kassiber"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-    for (k, v) in env {
-        parts.push("-e".into());
-        parts.push(format!("{k}={v}"));
-    }
-    parts.push("--".into());
-    parts.extend(launcher.iter().cloned());
-    parts.extend(args.iter().cloned());
-    parts.iter().map(|s| q(s)).collect::<Vec<_>>().join(" ")
-}
-
-/// The JSON host config with the demo's environment.
-pub fn json_config(launcher: &[String], args: &[String], env: &[(String, String)]) -> String {
-    let (cmd, rest) = launcher
-        .split_first()
-        .map(|(c, r)| (c.clone(), r.to_vec()))
-        .unwrap_or(("kassiber".into(), vec![]));
-    let all: Vec<String> = rest.into_iter().chain(args.iter().cloned()).collect();
-    let env: serde_json::Map<String, Value> = env
-        .iter()
-        .map(|(k, v)| (k.clone(), Value::String(v.clone())))
-        .collect();
-    serde_json::to_string_pretty(
-        &serde_json::json!({"mcpServers": {"kassiber": {"command": cmd, "args": all, "env": env}}}),
-    )
-    .unwrap_or_default()
 }
 
 // ---- Creating a copy ---------------------------------------------------------------------
@@ -266,9 +249,9 @@ fn fail(app: &mut App, message: String) {
 /// The demo book's identity (the bundled book's labels); kept in memory only.
 fn identity() -> Identity {
     Identity {
-        name: "Full Accounting".into(),
+        name: "Regtest Demo".into(),
         workspace: "Regtest Demo".into(),
-        profile: "Full Accounting".into(),
+        profile: "Regtest Demo".into(),
         country: "AT".into(),
         encrypted: false,
         tax_country: Some("at".into()),
@@ -294,6 +277,8 @@ fn open(app: &mut App, session: Session) {
             root: app.daemon.launch.data_root.clone(),
             identity: app.onboarding.identity.clone(),
             route: app.route.0.clone(),
+            selection: app.assistant.selection.clone(),
+            selection_row: app.assistant.selection_row.clone(),
         })
     };
     app.demo.switching = true;
@@ -315,6 +300,9 @@ fn open(app: &mut App, session: Session) {
             app.demo.saved = saved;
             app.demo.active = Some(session);
             app.demo.goal = None;
+            // The demo's providers are its own rows: it starts without the real book's model.
+            app.assistant.selection = None;
+            app.assistant.selection_row = None;
             crate::onboarding::enter_app(app, identity());
             // The one notice: the tag in the title bar marks the demo from here on.
             let (tone, key) = if reset {
@@ -422,7 +410,12 @@ pub fn ended(app: &mut App) {
     let Some(session) = app.demo.active.take() else {
         return;
     };
-    app.demo.saved = None;
+    // The real book's model choice comes back with its book.
+    if let Some(saved) = app.demo.saved.take() {
+        app.assistant.selection = saved.selection;
+        app.assistant.selection_row = saved.selection_row;
+        app.assistant.selection_settled = false;
+    }
     app.demo.error = None;
     app.demo.goal = None;
     remove_copy(&session.state_root);
@@ -467,7 +460,7 @@ pub fn tag(app: &App, tk: &Tk) -> Option<El> {
 }
 
 /// The demo's mark colour (amber, as the web's demo badge).
-fn amber(tk: &Tk) -> rune::Color {
+pub(crate) fn amber(tk: &Tk) -> rune::Color {
     rune::color::hex(if tk.dark { "#fbbf24" } else { "#b45309" }).expect("hex")
 }
 
@@ -576,7 +569,7 @@ fn settle(a: &mut App) {
 
 /// A live demo for headless runs: refuses without `KASSIBER_DEMO_ROOT`, so a scene never
 /// writes under the real state root.
-fn live(a: &mut App) {
+pub(crate) fn live(a: &mut App) {
     if demo_base().is_none() {
         a.demo.error = Some("KASSIBER_DEMO_ROOT is not set".into());
         return;
@@ -683,35 +676,6 @@ mod tests {
     }
 
     #[test]
-    fn agent_commands_carry_the_demo_environment() {
-        let env = vec![(
-            "KASSIBER_AGENT_ACCESS_FILE".to_owned(),
-            "/d/g/config/agent-access.json".to_owned(),
-        )];
-        let args: Vec<String> = ["--data-root", "/d/g/data", "mcp", "serve"]
-            .iter()
-            .map(|s| s.to_string())
-            .collect();
-        let cmd = claude_command(&["kassiber".into()], &args, &env);
-        assert_eq!(
-            cmd,
-            "claude mcp add kassiber -e KASSIBER_AGENT_ACCESS_FILE=/d/g/config/agent-access.json -- kassiber --data-root /d/g/data mcp serve"
-        );
-        let json: Value = serde_json::from_str(&json_config(
-            &["/A/Kassiber".into(), "--cli".into()],
-            &args,
-            &env,
-        ))
-        .unwrap();
-        assert_eq!(json["mcpServers"]["kassiber"]["command"], "/A/Kassiber");
-        assert_eq!(json["mcpServers"]["kassiber"]["args"][0], "--cli");
-        assert_eq!(
-            json["mcpServers"]["kassiber"]["env"]["KASSIBER_AGENT_ACCESS_FILE"],
-            "/d/g/config/agent-access.json"
-        );
-    }
-
-    #[test]
     fn only_marked_copies_are_removed() {
         let dir = std::env::temp_dir().join(format!("kassiber-demo-test-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("plain")).unwrap();
@@ -800,6 +764,14 @@ mod tests {
             Exit::SelectProject,
         ] {
             let mut app = stub_app();
+            let home_model = Some(("codex-cli".to_owned(), "gpt-6.2-sol".to_owned()));
+            let home_row = RowId {
+                name: "codex-cli".into(),
+                kind: "remote".into(),
+                base_url: "codex-cli://default".into(),
+            };
+            app.assistant.selection = home_model.clone();
+            app.assistant.selection_row = Some(home_row.clone());
             let session = copy(&format!("{exit:?}"));
             open(&mut app, session.clone());
             // Opening never blocks: the banner's spinner shows while the copy's daemon warms.
@@ -814,6 +786,20 @@ mod tests {
                 "the real book stays the remembered one"
             );
             assert_eq!(persisted_route(&app), "/transactions");
+            // The demo's providers are its own: it starts without the real book's model, and
+            // a model chosen in the demo is never remembered.
+            assert_eq!(app.assistant.selection, None, "{exit:?}");
+            assert_eq!(app.assistant.selection_row, None, "{exit:?}");
+            app.assistant.selection = Some(("codex".into(), "default".into()));
+            assert_eq!(
+                persisted_selection(&app),
+                Some((
+                    "codex-cli".into(),
+                    "gpt-6.2-sol".into(),
+                    Some(home_row.clone())
+                )),
+                "the real choice is remembered with its row"
+            );
             let demo_pid = app.daemon.pid();
 
             match exit {
@@ -849,6 +835,16 @@ mod tests {
                 "{exit:?}"
             );
             assert!(!session.state_root.exists(), "{exit:?}: the copy is gone");
+            assert_eq!(
+                app.assistant.selection, home_model,
+                "{exit:?}: the real model is back"
+            );
+            // With the row it was made on, so the real book's rows judge it as itself.
+            assert_eq!(
+                app.assistant.selection_row.as_ref(),
+                Some(&home_row),
+                "{exit:?}"
+            );
             assert_ne!(app.daemon.pid(), demo_pid);
             match exit {
                 Exit::Leave => {

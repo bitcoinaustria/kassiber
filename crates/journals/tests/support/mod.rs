@@ -65,6 +65,16 @@ pub fn load_schema(c: &Connection, dump: &Value, schema: &Value) {
     for o in objects.iter().filter(|o| o[0] == "table") {
         c.execute_batch(o[3].as_str().unwrap()).unwrap();
     }
+    // Replay a captured profile with the columns its reference had. Prebuild
+    // returns SELECT * and the persistence witnesses compare whole tables.
+    if schema.is_null()
+        && dump["profiles"]["columns"]
+            .as_array()
+            .is_some_and(|columns| !columns.iter().any(|column| column == "disposal_order"))
+    {
+        c.execute_batch("ALTER TABLE profiles DROP COLUMN disposal_order")
+            .unwrap();
+    }
     insert_dump(c, dump);
     for kind in ["index", "view", "trigger"] {
         for o in objects.iter().filter(|o| o[0] == kind) {

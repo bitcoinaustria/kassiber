@@ -1,3 +1,5 @@
+mod support;
+
 use kassiber_envelope::{dict, get, py_str, s};
 use kassiber_pyjson::{dumps, Options, Value};
 use kassiber_store::{
@@ -133,6 +135,7 @@ fn run_sequences(input: &str) {
     let dir = tempfile::tempdir().unwrap();
     let book = Book::create(dir.path(), None).unwrap();
     let c = book.connection();
+    support::replay_profile_columns(c, input);
     for scenario in list(field(&fixture, "scenarios")) {
         c.execute_batch("SAVEPOINT pair_oracle_scenario").unwrap();
         for sql in list(field(scenario, "sql")) {

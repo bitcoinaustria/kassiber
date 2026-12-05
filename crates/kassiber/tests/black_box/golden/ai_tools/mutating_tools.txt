@@ -953,7 +953,7 @@ $ daemon
 === book changes after the writes
 - chain_index_clock: id=i:1 | revision=i:34
 - chain_index_dirty: source_table=t:"profiles" | source_key=i:-1 | revision=i:34
-- profiles: id=t:"p" | workspace_id=t:"w" | label=t:"Book" | fiat_currency=t:"EUR" | tax_country=t:"… [531 bytes fnv128 fc6dc2cd07900c94490b7b655f416e22]
+- profiles: id=t:"p" | workspace_id=t:"w" | label=t:"Book" | fiat_currency=t:"EUR" | tax_country=t:"… [553 bytes fnv128 7a120681debe183bc98dd4e802c793dc]
 - (117 tables, 106 empty)
 + chain_index_clock: id=i:1 | revision=i:38
 + chain_index_dirty: source_table=t:"profiles" | source_key=i:-1 | revision=i:38
@@ -963,7 +963,7 @@ $ daemon
 + custody_component_evidence_commitments: id=t:"afb5aebdec2d899fb107a78fabdeb031bbda12193411646f5b4b… [429 bytes fnv128 4ab29159afdbecd14a62d1f796b34632]
 + custody_component_legs: id=t:"0790989a-ec50-5d6c-ac9c-2772c808e667" | component_id=t:"43faf282-fb3… [603 bytes fnv128 5cdfc204b736609b6c90b7c0c1a874f9]
 + custody_component_legs: id=t:"80b7c4fb-7201-56f5-a670-1e13b5b90336" | component_id=t:"43faf282-fb3… [611 bytes fnv128 75f3d8080e0513a2eac22e6a01eb2de6]
-… [6283 bytes, 16 lines fnv128 f091c81badd3d10a84c5051722cbe52e]
+… [6327 bytes, 16 lines fnv128 ac8042fce5ee296bddaeb3599a5678c6]
 # fixture desktop
 $ daemon
 > #0
@@ -1017,11 +1017,11 @@ $ daemon
 === book changes after the writes
 - chain_index_clock: id=i:1 | revision=i:34
 - chain_index_dirty: source_table=t:"profiles" | source_key=i:-1 | revision=i:34
-- profiles: id=t:"p" | workspace_id=t:"w" | label=t:"Book" | fiat_currency=t:"EUR" | tax_country=t:"… [531 bytes fnv128 fc6dc2cd07900c94490b7b655f416e22]
+- profiles: id=t:"p" | workspace_id=t:"w" | label=t:"Book" | fiat_currency=t:"EUR" | tax_country=t:"… [553 bytes fnv128 7a120681debe183bc98dd4e802c793dc]
 - (117 tables, 106 empty)
 + chain_index_clock: id=i:1 | revision=i:36
 + chain_index_dirty: source_table=t:"profiles" | source_key=i:-1 | revision=i:36
-+ profiles: id=t:"p" | workspace_id=t:"w" | label=t:"Book" | fiat_currency=t:"EUR" | tax_country=t:"… [531 bytes fnv128 b40751319ae66ada11caf1089733f927]
++ profiles: id=t:"p" | workspace_id=t:"w" | label=t:"Book" | fiat_currency=t:"EUR" | tax_country=t:"… [553 bytes fnv128 2fea931732712870a8718eb9c9b635cd]
 + transaction_pair_dismissals: id=t:"<uuid#4>" | workspace_id=t:"w" | profile_id=t:"p" | out_transaction_id=t:"g" | in_transaction_id=t:"a" | reason=NULL | created_at=t:"2026-03-04T05:06:07Z" | expires_at=t:"<later>"
 + (117 tables, 105 empty)
 # fixture desktop
@@ -1110,12 +1110,12 @@ $ daemon
 === book changes after the writes
 - chain_index_clock: id=i:1 | revision=i:34
 - chain_index_dirty: source_table=t:"profiles" | source_key=i:-1 | revision=i:34
-- profiles: id=t:"p" | workspace_id=t:"w" | label=t:"Book" | fiat_currency=t:"EUR" | tax_country=t:"… [531 bytes fnv128 fc6dc2cd07900c94490b7b655f416e22]
+- profiles: id=t:"p" | workspace_id=t:"w" | label=t:"Book" | fiat_currency=t:"EUR" | tax_country=t:"… [553 bytes fnv128 7a120681debe183bc98dd4e802c793dc]
 - (117 tables, 106 empty)
 + chain_index_clock: id=i:1 | revision=i:36
 + chain_index_dirty: source_table=t:"profiles" | source_key=i:-1 | revision=i:36
 + loan_legs: id=t:"<uuid#7>" | workspace_id=t:"w" | profile_id=t:"p" | transaction_id=t:"g" | loan_id=NULL | role=t:"collateral_lock" | note=NULL | deleted_at=NULL | created_at=t:"<now>"
-+ profiles: id=t:"p" | workspace_id=t:"w" | label=t:"Book" | fiat_currency=t:"EUR" | tax_country=t:"… [531 bytes fnv128 b40751319ae66ada11caf1089733f927]
++ profiles: id=t:"p" | workspace_id=t:"w" | label=t:"Book" | fiat_currency=t:"EUR" | tax_country=t:"… [553 bytes fnv128 2fea931732712870a8718eb9c9b635cd]
 + (117 tables, 105 empty)
 # fixture desktop
 $ daemon
@@ -1669,15 +1669,15 @@ $ daemon
 === book changes after the writes
 - chain_index_clock: id=i:1 | revision=i:27
 - chain_index_dirty: source_table=t:"profiles" | source_key=i:-1 | revision=i:16
-- profiles: id=t:"p" | workspace_id=t:"ws" | label=t:"Book" | fiat_currency=t:"EUR" | tax_country=t:… [558 bytes fnv128 7c5f21536e61a5bb8dc4568530e62371]
+- profiles: id=t:"p" | workspace_id=t:"ws" | label=t:"Book" | fiat_currency=t:"EUR" | tax_country=t:… [580 bytes fnv128 186d16766c75d30f5b79fdaf1b85af97]
 - (117 tables, 100 empty)
 + chain_index_clock: id=i:1 | revision=i:28
 + chain_index_dirty: source_table=t:"profiles" | source_key=i:-1 | revision=i:28
 + freshness_jobs: id=t:"<uuid#15>" | profile_id=t:"p" | job_type=t:"journal_refresh" | source_key=t:… [601 bytes fnv128 344fd172861afc28408173da179354e8]
 + freshness_source_states: profile_id=t:"p" | source_key=t:"journals:p" | source_type=t:"journals" |… [502 bytes fnv128 c736e581830143898e2823c5b383a1f1]
-+ profiles: id=t:"p" | workspace_id=t:"ws" | label=t:"Book" | fiat_currency=t:"EUR" | tax_country=t:… [557 bytes fnv128 461dff0c614778e1d377fc50448403ab]
++ profiles: id=t:"p" | workspace_id=t:"ws" | label=t:"Book" | fiat_currency=t:"EUR" | tax_country=t:… [579 bytes fnv128 e208d4d3c9480eb5d6304c1295828069]
 + (117 tables, 98 empty)
-… [2523 bytes, 10 lines fnv128 8bbbe9538cd2af8ee9d0dd1a904fd84e]
+… [2567 bytes, 10 lines fnv128 3405954d08da1f56e97f3d8434d9c5be]
 # fixture reports
 $ daemon
 > #0
@@ -1796,7 +1796,7 @@ $ daemon
 === book changes after the writes
 - chain_index_clock: id=i:1 | revision=i:27
 - chain_index_dirty: source_table=t:"profiles" | source_key=i:-1 | revision=i:16
-- profiles: id=t:"p" | workspace_id=t:"ws" | label=t:"Book" | fiat_currency=t:"EUR" | tax_country=t:… [558 bytes fnv128 7c5f21536e61a5bb8dc4568530e62371]
+- profiles: id=t:"p" | workspace_id=t:"ws" | label=t:"Book" | fiat_currency=t:"EUR" | tax_country=t:… [580 bytes fnv128 186d16766c75d30f5b79fdaf1b85af97]
 - (117 tables, 100 empty)
 + chain_index_clock: id=i:1 | revision=i:31
 + chain_index_dirty: source_table=t:"profiles" | source_key=i:-1 | revision=i:31
@@ -1806,7 +1806,7 @@ $ daemon
 + custody_component_evidence_commitments: id=t:"72df14404237a6bcb1353130945a88266d8cc6dd418b626daa85… [430 bytes fnv128 37b89c6f54d6429706a4254011c51caa]
 + custody_component_legs: id=t:"0ad3271c-4aae-53af-88ce-82c6fe549e50" | component_id=t:"49c84233-cc6… [611 bytes fnv128 6682667166f18bbe5eba3c70d2807b47]
 + custody_component_legs: id=t:"56e03302-1a6e-5afc-ba5e-821d5f904995" | component_id=t:"49c84233-cc6… [615 bytes fnv128 7d5e52c15e99e31fb35411c73932d8f5]
-… [6343 bytes, 16 lines fnv128 8ee0f2bf525e6b48d20b441ea04bc257]
+… [6387 bytes, 16 lines fnv128 19bdfb376ba9cea22a44d4c7b8a75787]
 # fixture reports
 $ daemon
 > #0
@@ -1860,11 +1860,11 @@ $ daemon
 === book changes after the writes
 - chain_index_clock: id=i:1 | revision=i:27
 - chain_index_dirty: source_table=t:"profiles" | source_key=i:-1 | revision=i:16
-- profiles: id=t:"p" | workspace_id=t:"ws" | label=t:"Book" | fiat_currency=t:"EUR" | tax_country=t:… [558 bytes fnv128 7c5f21536e61a5bb8dc4568530e62371]
+- profiles: id=t:"p" | workspace_id=t:"ws" | label=t:"Book" | fiat_currency=t:"EUR" | tax_country=t:… [580 bytes fnv128 186d16766c75d30f5b79fdaf1b85af97]
 - (117 tables, 100 empty)
 + chain_index_clock: id=i:1 | revision=i:29
 + chain_index_dirty: source_table=t:"profiles" | source_key=i:-1 | revision=i:29
-+ profiles: id=t:"p" | workspace_id=t:"ws" | label=t:"Book" | fiat_currency=t:"EUR" | tax_country=t:… [538 bytes fnv128 612d8e9317bf4f1f7decdb0e99bf6470]
++ profiles: id=t:"p" | workspace_id=t:"ws" | label=t:"Book" | fiat_currency=t:"EUR" | tax_country=t:… [560 bytes fnv128 b56cc0b4887f8bc3ce64d9ff4551cb42]
 + transaction_pair_dismissals: id=t:"<uuid#4>" | workspace_id=t:"ws" | profile_id=t:"p" | out_transaction_id=t:"out" | in_transaction_id=t:"in" | reason=NULL | created_at=t:"2026-03-04T05:06:07Z" | expires_at=t:"<later>"
 + (117 tables, 99 empty)
 # fixture reports
@@ -1953,12 +1953,12 @@ $ daemon
 === book changes after the writes
 - chain_index_clock: id=i:1 | revision=i:27
 - chain_index_dirty: source_table=t:"profiles" | source_key=i:-1 | revision=i:16
-- profiles: id=t:"p" | workspace_id=t:"ws" | label=t:"Book" | fiat_currency=t:"EUR" | tax_country=t:… [558 bytes fnv128 7c5f21536e61a5bb8dc4568530e62371]
+- profiles: id=t:"p" | workspace_id=t:"ws" | label=t:"Book" | fiat_currency=t:"EUR" | tax_country=t:… [580 bytes fnv128 186d16766c75d30f5b79fdaf1b85af97]
 - (117 tables, 100 empty)
 + chain_index_clock: id=i:1 | revision=i:29
 + chain_index_dirty: source_table=t:"profiles" | source_key=i:-1 | revision=i:29
 + loan_legs: id=t:"<uuid#23>" | workspace_id=t:"ws" | profile_id=t:"p" | transaction_id=t:"out" | loan_id=NULL | role=t:"collateral_lock" | note=NULL | deleted_at=NULL | created_at=t:"<now>"
-+ profiles: id=t:"p" | workspace_id=t:"ws" | label=t:"Book" | fiat_currency=t:"EUR" | tax_country=t:… [538 bytes fnv128 612d8e9317bf4f1f7decdb0e99bf6470]
++ profiles: id=t:"p" | workspace_id=t:"ws" | label=t:"Book" | fiat_currency=t:"EUR" | tax_country=t:… [560 bytes fnv128 b56cc0b4887f8bc3ce64d9ff4551cb42]
 + (117 tables, 99 empty)
 # fixture reports
 $ daemon
@@ -2163,7 +2163,7 @@ $ daemon
 > #2
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [2947 bytes fnv128 94ff5ac40e1dd1813515f8003d8f54b2]
 > #3
-< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3141 bytes fnv128 f63b7e2da669d5f61385d093f9053b29]
+< {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [3141 bytes fnv128 36851f2c9484ebaaead3b2a10baaedd1]
 > #4
 < {"kind":"test.ai_tool","schema_version":1,"data":{"tool_result":{"kind":"ai.chat.tool_result","sch… [1045 bytes fnv128 70c9907e53438a5f8c5ded650a7f48a8]
 > #5
@@ -2198,10 +2198,10 @@ $ daemon
 + filed_report_snapshots: id=t:"<uuid#34>" | workspace_id=t:"ws" | profile_id=t:"p" | report_kind=t:… [798 bytes fnv128 2ee87b0d6fce5aa910cb31df55bb8a21]
 + filed_report_snapshots: id=t:"<uuid#37>" | workspace_id=t:"ws" | profile_id=t:"p" | report_kind=t:… [774 bytes fnv128 600a1027cb7da7d1c351e7667c048e1e]
 + filed_report_snapshots: id=t:"<uuid#33>" | workspace_id=t:"ws" | profile_id=t:"p" | report_kind=t:… [798 bytes fnv128 417d21c6a597f6b6880969867eb29d13]
-+ filed_report_snapshots: id=t:"<uuid#35>" | workspace_id=t:"ws" | profile_id=t:"p" | report_kind=t:… [799 bytes fnv128 ad026b2516a3007e4b4e3d0bacba2abd]
++ filed_report_snapshots: id=t:"<uuid#35>" | workspace_id=t:"ws" | profile_id=t:"p" | report_kind=t:… [799 bytes fnv128 7357b837f2c069a677cc744b2a7be520]
 + filed_report_snapshots: id=t:"<uuid#36>" | workspace_id=t:"ws" | profile_id=t:"p" | report_kind=t:… [745 bytes fnv128 53b64c6f3198863db3910a812f72469d]
 + (117 tables, 98 empty)
-… [4675 bytes, 12 lines fnv128 fdfdc31d6a58fd867393dd0c8d9fe0e7]
+… [4675 bytes, 12 lines fnv128 fd13198fd2f77bbb24ac30d6b3e6f7c6]
 # fixture reports
 $ daemon
 > #0

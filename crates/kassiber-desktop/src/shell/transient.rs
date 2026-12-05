@@ -86,8 +86,9 @@ fn leave_page(app: &mut App, from: &str) {
     }
 }
 
-/// The × that dismisses an outcome strip (`size-7` ghost button, the strip's ink, an
-/// accessible "Dismiss"). `key` must be unique on the page.
+/// The × that dismisses an outcome strip: a 1.75 rem ghost icon button on the shared surface,
+/// its glyph in the strip's ink (the shared icon button's glyph is always muted), named
+/// "Dismiss". `key` must be unique on the page.
 pub(crate) fn dismiss(
     tk: &Tk,
     key: impl Into<String>,
@@ -95,19 +96,20 @@ pub(crate) fn dismiss(
     on_press: impl Fn(&mut App) + 'static,
 ) -> El {
     let label = crate::i18n::t("chrome:notifications.dismissShort");
-    row()
-        .key(key.into())
-        .size(tk.r(1.75), tk.r(1.75))
-        .center()
-        .radius(tk.r(0.375))
-        .hover(tk.row_hover)
-        .role("button")
-        .label(label.clone())
-        .help(label)
-        .focusable(true)
-        .cursor(rune::Cursor::Pointer)
-        .on_press(on_press)
-        .child(ic(&crate::icons::X, tk.r(0.875), ink).a11y_hidden())
+    let side = tk.r(1.75);
+    crate::ui::button::sized_surface(
+        tk,
+        row().key(key.into()).size(side, side).center(),
+        crate::ui::button::Variant::Ghost,
+        side,
+    )
+    .role("button")
+    .label(label.clone())
+    .help(label)
+    .focusable(true)
+    .cursor(rune::Cursor::Pointer)
+    .on_press(on_press)
+    .child(ic(&crate::icons::X, tk.r(0.875), ink).a11y_hidden())
 }
 
 #[cfg(test)]

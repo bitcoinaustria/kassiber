@@ -148,6 +148,7 @@ fn ensure_schema_compat(
         ),
     )?;
     ensure_column(conn, "profiles", "swap_candidate_count", "INTEGER")?;
+    ensure_column(conn, "profiles", "disposal_order", "TEXT")?;
     if ensure_column(conn, "profiles", "ownership_review_counts_json", "TEXT")? {
         execute(
             conn,
@@ -247,6 +248,14 @@ fn ensure_schema_compat(
     crate::semantics::legacy_pair_fee(conn, observer)?;
     crate::semantics::price_currency(conn, observer)?;
     crate::semantics::bark_onchain_settlement(conn, observer)?;
+    crate::semantics::binance_onchain_scope(conn, observer)?;
+    crate::semantics::binance_bitcoin_rails(conn, observer)?;
+    crate::semantics::exchange_amount_time(conn, observer)?;
+    crate::semantics::exchange_link_hardening(conn, observer)?;
+    crate::semantics::exchange_recorded_counterpart(conn, observer)?;
+    crate::fee_reading::migrate(conn, observer)?;
+    crate::semantics::coinbase_network_scope(conn, observer)?;
+    crate::semantics::exchange_lightning_hash(conn, observer)?;
     transaction_page_index(conn, observer)?;
     // Import-run coverage metadata (docs/reference/imports.md#import-runs):
     // additive and NULL for runs recorded before it.
@@ -744,6 +753,33 @@ mod tests {
                 cookie + 1
             );
         }
+    }
+
+    #[test]
+    fn legacy_disposal_order_defaults_without_invalidating_processed_books() {
+        let root = tempfile::tempdir().unwrap();
+        let mut book = crate::Book::create(root.path(), None).unwrap();
+        let conn = &mut book.connection;
+        conn.execute_batch(
+            "ALTER TABLE profiles DROP COLUMN disposal_order;
+            INSERT INTO workspaces VALUES('w','Workspace','fixed');
+            INSERT INTO profiles(id,workspace_id,label,tax_country,journal_input_version,created_at)
+            VALUES('p','w','Book','at',17,'fixed');",
+        )
+        .unwrap();
+        migrate(conn, &mut |_| panic!("identity must survive"), &mut |_| {
+            Ok(())
+        })
+        .unwrap();
+        let row: (Option<String>, i64) = conn
+            .query_row(
+                "SELECT disposal_order,journal_input_version FROM profiles WHERE id='p'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(row, (None, 17));
+        crate::schema::verify(conn).unwrap();
     }
 
     #[test]

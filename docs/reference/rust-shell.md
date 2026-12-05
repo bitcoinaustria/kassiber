@@ -4031,15 +4031,16 @@ Main sync 1's S7 slice brought the Reports screen to main #706.
 income; exact `transactionIds` up to the Transactions read's 128-id cap),
 lots with asset, category, entry type, exact quantity and Kennzahl, the
 core's `indicativeTax` for Austrian EUR books (`kassiber_reports::tax_estimate`,
-computed without the report blockers) and `rowsBeforeCryptoKennzahlen`. A root
+computed without the report blockers). A root
 without a book and a book without a country report `GENERIC`. The crypto
-Kennzahlen (KZ 172, 174, 176) start on 1 March 2022 in Vienna
+Kennzahlen (KZ 172, 174, 176) start on 1 January 2022 in Vienna, assuming the
+§ 124b Z 384 lit. c option for January and February 2022
 (`calendar::before_crypto_kennzahlen`): earlier rows are stated in no field in
 the capital-gains report and its CSV and full exports, the E 1kv detail rows
 and the year handoff; the Kennzahl summary before 2022 lists only KZ 801; the
-E 1kv report, its text, CSV and XLSX forms refuse a year before 2022 and a 2022
-with January or February crypto rows; an exit-tax departure before that day
-has no rate, no estimated tax, no KZ 174/176 and EXIT-011.
+E 1kv report, its text, CSV and XLSX forms refuse a year before 2022; an
+exit-tax departure before 1 March 2022 has no rate, no estimated tax, no
+KZ 174/176 and EXIT-011.
 `ui.journals.events.list` events carry the `explanationReference`
 `ui.reports.explain_capital_gain` accepts (`kassiber_reports::result_reference`)
 for current, taxable disposals and income. The AI projections that drop these
@@ -4068,8 +4069,8 @@ current cases when it names none and which records S3's acceptance per
 transaction. Effects carry `tax`: per-year realized gain/loss and income
 from the journal entries the state would store (written inside a savepoint
 that is always rolled back), and for an Austrian EUR book the Kennzahlen
-and the indicative tax, withheld by the active book's report blockers and
-by rows dated before 1 March 2022 (`kassiber_journals` `review_tax`,
+and the indicative tax, withheld by the active book's report blockers
+(`kassiber_journals` `review_tax`,
 `kassiber_reports::review_figures`). Artifacts and receipts carry the
 `delta`; apply recomputes it from the artifact's own effects with Python's
 `_tax_delta` semantics (`kassiber_transfers::review_delta`), so a malformed
@@ -18488,12 +18489,14 @@ else byte for byte.
 
 | `ui.connections.exchange.status`, `.test`, `.create` and `.sync` set up and sync exchange API connections in the desktop ([exchange connections in the desktop](exchange-desktop.md)); Python does not advertise them and answers each with `daemon_unavailable` without writing; the Rust daemon advertises them after Python's kinds | the desktop flow is new in Rust | `exchange_api/tests/desktop_api.rs`, `tests/test_rust_exchange_desktop.py`, `tests/test_python_rust_only_exchange_desktop.py`, `crates/runtime/tests/capabilities.rs`, `tests/test_connection_catalog_drift.py` |
 | `wallets coverage [--wallet W] [--period-end D] [--check-file]` and `wallets attest-coverage --wallet W (--kind K --date D [--note N] \| --clear)`, and the daemon kinds `ui.sources.coverage` and `ui.sources.attest_coverage` ([source coverage](desktop.md#sources-live-sync-and-file-snapshots)); they follow `sync-bitpanda` in usage, are described from the in-tree `crates/cli/tests/data/rust_only_describe.json`, carry `read` and `accounting_decisions`, are AI and MCP tools appended after Python's catalog so every Python tool keeps its index, and the daemon lists the kinds in `kassiber_daemon::RUST_ONLY_KINDS`, so recorded replays leave them out of `daemon.ready` | coverage is new in Rust | `crates/cli/tests/describe_drift.rs`, `argparse_parity.rs`, `crates/runtime/tests/capabilities.rs`, `crates/ai/tests/python_vectors.rs` (`RUST_ONLY`), `crates/mcp/tests/registry.rs` (`RUST_ONLY`), `crates/kassiber/tests/desktop_sources.rs` |
+| `wallets checkpoints list\|add\|remove\|import\|export` and `ui.wallets.checkpoints.{list,add,remove,import,export}` ([balance checkpoints](balance-checkpoints.md)); `wallets` usage lists `checkpoints` after `identify`, `commands describe` adds the five leaves (list read, the rest operator), and the daemon advertises the kinds after Python's. Recorded sessions and frozen books predate them: their replays leave the kinds (`kassiber_daemon::RUST_ONLY_KINDS`) and the empty `balance_checkpoints` table (`routing_ports/replay.rs`, `privacy_transport/mod.rs`, `black_box/legacy_ledger.rs`) out of the comparison. The assistant and MCP get `ui_wallets_checkpoints_list|add|remove` ([AI](ai.md#balance-checkpoints)), appended last to the tool catalog | new in Rust | `crates/kassiber/tests/black_box/balance_checkpoints.rs`, `crates/cli/tests/describe_drift.rs`, `crates/cli/tests/argparse_parity.rs`, `crates/cli/src/operator.rs` (`wallets_checkpoints_leaves_classify_under_their_own_capability`), `crates/runtime/tests/capabilities.rs` |
 | `journals verify` ([journal reproducibility](replay-bundle.md#reproducibility-check)); `journals` usage lists it after Python's choices; `commands describe` adds it from its own reviewed entry, placed after the group's last Python leaf (capability `read`) | the check is new in Rust | `crates/cli/tests/argparse_parity.rs` (`rust_only`), `crates/cli/tests/describe_drift.rs` (`data/rust_only_describe.jsonl`), `crates/runtime/tests/capabilities.rs`, `crates/kassiber/tests/journals_verify.rs` |
 | `profiles settings` (read) and `profiles configure` (an accounting decision, `--dry-run`) ([book settings](tax.md#book-settings)); `profiles` usage lists them after Python's choices; `commands describe` adds them from their own reviewed entries (capabilities as `profiles get` and `profiles set`) | every setting of any book, with a preview, and the book's own tax calendar are new in Rust | `crates/cli/tests/argparse_parity.rs` (`rust_only`), `crates/cli/tests/describe_drift.rs` (`data/rust_only_describe.jsonl`), `crates/runtime/tests/capabilities.rs`, `crates/setup/tests/book_settings.rs` |
 | `ui.profiles.settings` (read) | the desktop's book settings for any book; not an AI tool yet | `crates/runtime/tests/capabilities.rs`, `crates/setup/tests/book_settings.rs` |
 | `ui.journals.verify` (read) | the check for the desktop and the assistant; the assistant and MCP (`journals_verify`, a read at every grant) get it, appended after Python's tools in the catalog | `crates/runtime/tests/capabilities.rs`, `crates/kassiber/tests/journals_verify.rs`, `crates/ai/tests/python_vectors.rs`, `crates/mcp/tests/registry.rs` |
 | `diagnostics replay-bundle export\|verify` ([replay bundles](replay-bundle.md#replay-bundle)); `diagnostics` usage lists `replay-bundle` after Python's choices; `commands describe` adds both leaves from their own reviewed entries (capabilities `operator`, `read`; `verify` needs no database) | the bundle is new in Rust | `crates/cli/tests/argparse_parity.rs` (`rust_only`), `crates/cli/tests/describe_drift.rs`, `crates/runtime/tests/capabilities.rs`, `crates/kassiber/tests/replay_bundle.rs` |
 | `ui.diagnostics.replay_bundle.export` (operator) | bundle export for the desktop; not an assistant or MCP tool | `crates/runtime/tests/capabilities.rs`, `crates/kassiber/tests/replay_bundle.rs` |
+| `reports key-exposure [--wallet W] [--taproot-hidden]` and `ui.reports.key_exposure` ([key exposure](key-exposure.md)); `reports` usage lists `key-exposure` after `privacy-mirror`, `commands describe` describes it from its own grammar (capability `read`, as `reports privacy-mirror`), and the daemon lists the kind in `kassiber_daemon::RUST_ONLY_KINDS`; not an assistant or MCP tool yet | the check is new in Rust | `crates/wallets/src/key_exposure/tests.rs`, `crates/cli/tests/describe_drift.rs`, `crates/cli/tests/argparse_parity.rs`, `crates/runtime/tests/capabilities.rs` |
 
 | `backends trust-certificate NAME [--fingerprint SHA256]` and the desktop kinds `ui.backends.certificate.fetch` / `ui.backends.certificate.trust` fetch a saved backend's TLS certificate and pin it after the user confirms its fingerprint ([self-signed certificates](backends.md#self-signed-certificates)); Python has neither | confirmed trust on first use is new in Rust | `crates/kassiber/tests/backend_certificates.rs`, `crates/chain/src/certificates/tests.rs`, `crates/cli/tests/argparse_parity.rs` (`rust_only`), `crates/cli/tests/describe_drift.rs` (pinned description), `crates/runtime/tests/capabilities.rs` (`admin` like `backends reveal-token` and `ui.backends.delete`; the fetch kind `operator` like the connection tests), `crates/cli/tests/certificate_trust_reachability.rs` |
 

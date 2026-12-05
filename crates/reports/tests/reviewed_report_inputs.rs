@@ -53,7 +53,7 @@ fn austrian_kz_174_rounds_the_exact_stored_gain() {
     )
     .unwrap();
     let (_, profile) = kassiber_setup::references::scope(conn, &dict::<&str>([])).unwrap();
-    let (kennzahlen, _) =
+    let kennzahlen =
         kassiber_reports::review_figures::kennzahl_summary(conn, &profile, 2025).unwrap();
     let (_, cents) = kennzahlen.into_iter().find(|row| row.0 == 174).unwrap();
     assert_eq!(cents, 100.into());

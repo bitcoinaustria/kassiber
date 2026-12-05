@@ -395,15 +395,6 @@ pub(super) fn report(
     let eur_book = text(&profile, "fiat_currency").to_uppercase() == "EUR"
         && truthy(value(&profile, "fiat_currency"));
     let applies = austrian::e1kv_applies(year);
-    let mut old_rule_rows = None;
-    let mut old_rules = || -> Result<i64> {
-        if old_rule_rows.is_none() {
-            old_rule_rows = Some(austrian::rows_before_crypto_kennzahlen(
-                conn, &profile, year,
-            )?);
-        }
-        Ok(old_rule_rows.unwrap())
-    };
     // The core's indicative tax for an Austrian EUR book, computed without the
     // report blockers: Reports marks it provisional for the causes it checks.
     let indicative = if austrian && eur_book {
@@ -417,7 +408,7 @@ pub(super) fn report(
                 ))
             })
             .collect::<Result<Vec<_>>>()?;
-        let estimate = tax_estimate::austrian_indicative_tax(year, &pairs, &[], old_rules()?);
+        let estimate = tax_estimate::austrian_indicative_tax(year, &pairs, &[]);
         if text(&estimate, "status") == "not_applicable" {
             // Before the E 1kv there is no 27.5 % figure to show.
             Value::Null
@@ -438,13 +429,6 @@ pub(super) fn report(
         }
     } else {
         Value::Null
-    };
-    // Rows the E 1kv export refuses: classified for a crypto Kennzahl but
-    // dated before 1 March 2022.
-    let before = if austrian && eur_book && applies {
-        old_rules()?
-    } else {
-        0
     };
     let labels = cut.book.map(|book| {
         // The book's own tax year: its first day, zone and each year's
@@ -471,7 +455,6 @@ pub(super) fn report(
         // An Austrian year before the crypto Kennzahlen: none, no estimate.
         ("e1kvApplies", Value::Bool(austrian && applies)),
         ("indicativeTax", indicative),
-        ("rowsBeforeCryptoKennzahlen", Value::Int(before.into())),
         (
             "status",
             dict([

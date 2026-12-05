@@ -112,6 +112,27 @@ pub fn check_fee(send_msat: i128, fee_msat: i128) -> FeeCheck {
     FeeCheck::Plausible
 }
 
+/// The fee check of a linked transfer: a move between layers or assets (a peg, a swap) pays its
+/// service and both networks, so a fee over 1% is what it costs, not a sign of a wrong link,
+/// as `pair_warnings` already treats it. A mismatch (over 10% gone) is still flagged.
+pub fn linked_fee_check(send_msat: i128, fee_msat: i128, cross_layer: bool) -> FeeCheck {
+    match check_fee(send_msat, fee_msat) {
+        FeeCheck::High if cross_layer => FeeCheck::Plausible,
+        c => c,
+    }
+}
+
+/// Whether a link moves coins between layers or assets: its rails or assets differ, or it was
+/// recorded as a peg or swap.
+pub fn crosses_layers(from: Rail, to: Rail, same_asset: bool, kind: Option<&str>) -> bool {
+    from != to
+        || !same_asset
+        || matches!(
+            kind_key(kind),
+            "pegIn" | "pegOut" | "submarine" | "reverseSubmarine" | "chainSwap" | "refund"
+        )
+}
+
 /// The terms a pair had, as its record lists them, to link it again with (`RelinkTerms`).
 /// Kept as the exact JSON values the record had (a number already rounded is refused later).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -973,6 +994,32 @@ mod tests {
         assert_eq!(check_fee(100_000_000, 1_000), FeeCheck::Plausible);
         assert_eq!(check_fee(100_000_000, 5_000_000), FeeCheck::High);
         assert_eq!(check_fee(100_000_000, 50_000_000), FeeCheck::Mismatch);
+        // A swap's or peg's fee over 1% is its cost; over 10% still doesn't add up.
+        assert_eq!(
+            linked_fee_check(100_000_000, 5_000_000, false),
+            FeeCheck::High
+        );
+        assert_eq!(
+            linked_fee_check(100_000_000, 5_000_000, true),
+            FeeCheck::Plausible
+        );
+        assert_eq!(
+            linked_fee_check(100_000_000, 50_000_000, true),
+            FeeCheck::Mismatch
+        );
+        assert!(crosses_layers(Rail::Onchain, Rail::Liquid, true, None));
+        assert!(crosses_layers(
+            Rail::Onchain,
+            Rail::Onchain,
+            true,
+            Some("chain-swap")
+        ));
+        assert!(!crosses_layers(
+            Rail::Onchain,
+            Rail::Onchain,
+            true,
+            Some("manual")
+        ));
     }
 
     fn leg(id: &str, side: LegSide, asset: &str, rail: Rail, at: &str, msat: i128) -> LinkLeg {

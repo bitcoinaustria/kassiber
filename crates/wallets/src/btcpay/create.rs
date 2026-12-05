@@ -52,10 +52,10 @@ fn setup_network(args: &Value) -> Result<String> {
     let network = opt_str(args, "network")?
         .map(|n| kassiber_pytext::lower(kassiber_pytext::strip(&text(&n))))
         .unwrap_or_else(|| "main".into());
-    if !["main", "test", "signet", "regtest"].contains(&network.as_str()) {
+    if !["main", "test", "testnet4", "signet", "regtest"].contains(&network.as_str()) {
         return Err(
             validation(format!("Unsupported BTCPay network '{network}'"))
-                .with_hint("Choose one of: main, test, signet, regtest."),
+                .with_hint("Choose one of: main, test, testnet4, signet, regtest."),
         );
     }
     Ok(network)

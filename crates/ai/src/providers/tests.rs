@@ -151,7 +151,7 @@ fn acp_agent_can_be_acknowledged_and_chosen_first_in_an_old_book() {
         )
         .unwrap();
     assert!(text(
-        &acknowledge(&book.conn, "copilot").unwrap(),
+        &acknowledge(&book.conn, "copilot", &Value::Null).unwrap(),
         "acknowledged_at"
     )
     .is_some());
@@ -633,7 +633,7 @@ fn a_check_marks_a_built_in_provider_set_up_until_its_address_changes() {
     // Edited away from its built-in address, it counts as the user's own.
     assert_eq!(*field(row(&listed, "omlx"), "set_up"), Value::Bool(true));
     // An acknowledged off-device built-in counts; a local one needs more.
-    acknowledge(conn, "codex").unwrap();
+    acknowledge(conn, "codex", &Value::Null).unwrap();
     let listed = list_with_default(conn).unwrap();
     assert_eq!(*field(row(&listed, "codex"), "set_up"), Value::Bool(true));
     assert_eq!(*field(row(&listed, "claude"), "set_up"), Value::Bool(false));
@@ -1185,7 +1185,7 @@ fn gates_refuse_in_python_order() {
         Some(&ollama)
     )
     .is_err());
-    acknowledge(&book.conn, "codex").unwrap();
+    acknowledge(&book.conn, "codex", &Value::Null).unwrap();
     require_test_target_acknowledged(
         "codex-cli://default",
         Some("remote"),
@@ -1194,7 +1194,7 @@ fn gates_refuse_in_python_order() {
     )
     .unwrap();
     assert_eq!(contactable_cli_runtimes(&book.conn).unwrap(), ["codex"]);
-    acknowledge(&book.conn, "claude").unwrap();
+    acknowledge(&book.conn, "claude", &Value::Null).unwrap();
     assert_eq!(
         contactable_cli_runtimes(&book.conn).unwrap(),
         ["claude", "codex"]
@@ -1338,4 +1338,21 @@ fn a_local_provider_becoming_a_cli_proxy_must_be_acknowledged_again() {
         None
     )
     .is_err());
+}
+
+#[test]
+fn an_acknowledgement_binds_to_the_endpoint_the_user_confirmed() {
+    let book = book();
+    create_simple(&book.conn, "work", "https://a.example/v1", Some("remote")).unwrap();
+    // The user is asked about a.example; the row is edited meanwhile.
+    update_with(&book.conn, "work", |u| {
+        u.base_url = s("https://b.example/v1")
+    })
+    .unwrap();
+    let error = acknowledge(&book.conn, "work", &s("https://a.example/v1")).unwrap_err();
+    assert_eq!(error.code, "ai_provider_changed");
+    assert!(text(&get(&book.conn, "work").unwrap(), "acknowledged_at").is_none());
+    // The endpoint the row names now is acknowledged when that is the one confirmed.
+    acknowledge(&book.conn, "work", &s("https://b.example/v1/")).unwrap();
+    assert!(text(&get(&book.conn, "work").unwrap(), "acknowledged_at").is_some());
 }

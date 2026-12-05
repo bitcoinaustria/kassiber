@@ -7,9 +7,11 @@
 //! destinations it declares (Python tests `hasattr(parsed, "workspace")`).
 
 use crate::argparse::{parse_args, Context};
-use kassiber_envelope::{command_path, AppError};
-use kassiber_pyjson::Value;
+use kassiber_envelope::{command_path, dict, s, AppError};
+use kassiber_pyjson::{PyStr, Value};
 use kassiber_runtime::capabilities::{cli_capability, Capability};
+use kassiber_setup::agent_access::{grant_allows, narrower_grant, GRANTS};
+use std::path::PathBuf;
 
 /// A classified command line.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,6 +90,106 @@ pub fn classify(argv: &[String]) -> Result<Classification, AppError> {
         command_path: path,
         capability,
     })
+}
+
+fn agent_access_path(preference_env: &[(String, String)]) -> Result<PathBuf, AppError> {
+    if let Some((_, path)) = preference_env
+        .iter()
+        .find(|(key, _)| key == "KASSIBER_AGENT_ACCESS_FILE")
+    {
+        return Ok(PathBuf::from(path));
+    }
+    let context = kassiber_paths::Context::from_env()
+        .map_err(|error| AppError::new(error.code, error.message.to_string()))?;
+    kassiber_setup::agent_access::preference_path(&context)
+}
+
+fn effective_desktop_grant(recorded_grant: &str, lease_capability: Capability) -> &'static str {
+    let known = |name: &str| GRANTS.iter().copied().find(|candidate| *candidate == name);
+    let leased = known(lease_capability.as_str()).unwrap_or("read");
+    let recorded = known(recorded_grant).unwrap_or("read");
+    let narrowed = narrower_grant(recorded, leased);
+    known(narrowed).unwrap_or("read")
+}
+
+/// Build the broker-side MCP tool catalog and instructions for a desktop agent
+/// session using this binary's tool definitions and the session's preference
+/// file (so Demo mode uses its own `agent-access.json`).
+pub fn desktop_mcp_descriptor(
+    lease_capability: Capability,
+    preference_env: &[(String, String)],
+) -> Result<Value, AppError> {
+    let status = agent_access_path(preference_env)
+        .map(|path| kassiber_setup::agent_access::read(&path))
+        .unwrap_or_default();
+    let grant = effective_desktop_grant(status.grant, lease_capability);
+    let mcp_available = status.mcp_enabled && status.ai_features_enabled != Some(false);
+    Ok(dict([
+        (
+            "instructions",
+            s(kassiber_mcp::tools::instructions_for(grant).as_str()),
+        ),
+        (
+            "tools",
+            Value::List(kassiber_mcp::tools::tool_definitions(
+                grant,
+                status.agent_access,
+            )),
+        ),
+        ("grant", s(grant)),
+        ("agent_access", s(status.agent_access)),
+        ("mcp_available", Value::Bool(mcp_available)),
+    ]))
+}
+
+/// Validate a forward-only desktop MCP tool call against this broker build's
+/// tool catalog, grant, access mode, and lease capability, returning the
+/// effective `--grant` value to pass to `kassiber mcp call`.
+pub fn validate_desktop_mcp_call(
+    tool_name: &str,
+    arguments: &Value,
+    lease_capability: Capability,
+    preference_env: &[(String, String)],
+) -> Result<String, AppError> {
+    let path = agent_access_path(preference_env)?;
+    let status = kassiber_setup::agent_access::require_mcp_access(&path)?;
+    let name = PyStr::from(tool_name);
+    let Some(tool) = kassiber_mcp::tools::entry_for(&name) else {
+        return Err(AppError::new(
+            "unknown_tool",
+            format!("unknown Kassiber MCP tool: {tool_name}"),
+        ));
+    };
+    if let Some(refusal) = kassiber_mcp::tools::refusal_for(tool, status.grant, status.agent_access)
+    {
+        return Err(refusal);
+    }
+    let effective = effective_desktop_grant(status.grant, lease_capability);
+    let required = tool.required.as_str();
+    if !grant_allows(effective, required) {
+        return Err(AppError::new(
+            "interaction_required",
+            format!("the operator lease does not cover {}", tool.name),
+        )
+        .with_hint(
+            "Ask the user to stop and restart Access to this book in Kassiber (Settings, Assistant, External agents) after updating their grant, then retry.",
+        )
+        .with_details(dict([
+            ("reason", s("operator_capability_insufficient")),
+            ("required", s(required)),
+            ("leased", s(lease_capability.as_str())),
+        ]))
+        .retryable(true));
+    }
+    kassiber_ai::validate::validate_arguments(tool.entry, arguments).map_err(
+        |error| match error {
+            kassiber_ai::ToolError::App(error) => error,
+            kassiber_ai::ToolError::Busy | kassiber_ai::ToolError::Unexpected => {
+                AppError::new("tool_error", "The Kassiber tool failed unexpectedly")
+            }
+        },
+    )?;
+    Ok(effective.to_owned())
 }
 
 #[cfg(test)]
@@ -204,5 +306,29 @@ mod tests {
             .filter(|dest| !known.contains(dest))
             .collect();
         assert!(missing.is_empty(), "{missing:?}");
+    }
+
+    /// Each `wallets checkpoints` leaf reaches the broker under its own path
+    /// and capability, not the bare group (which has none).
+    #[test]
+    fn wallets_checkpoints_leaves_classify_under_their_own_capability() {
+        for (leaf, extra, expected) in [
+            ("list", &[][..], Capability::Read),
+            (
+                "add",
+                &["--wallet", "w", "--btc", "1", "--date", "2025-01-01"][..],
+                Capability::Operator,
+            ),
+            ("remove", &["--id", "c"][..], Capability::Operator),
+            ("import", &["--file", "c.csv"][..], Capability::Operator),
+            ("export", &[][..], Capability::Operator),
+        ] {
+            let mut items = vec!["--machine", "wallets", "checkpoints", leaf];
+            items.extend_from_slice(extra);
+            let parsed =
+                classify(&argv(&items)).unwrap_or_else(|error| panic!("{leaf}: {error:?}"));
+            assert_eq!(parsed.command_path, format!("wallets.checkpoints.{leaf}"));
+            assert_eq!(parsed.capability, expected, "{leaf}");
+        }
     }
 }

@@ -19,7 +19,22 @@ const FIELDS: &[&str] = &[
     "require_coarse_review",
     "bitcoin_rail_carrying_value",
     "cost_basis_pool_scope",
+    "disposal_order",
 ];
+pub(crate) fn disposal_order(profile: &Value, country: &Country) -> Result<Value> {
+    let order = optional(profile, "disposal_order").map(py_str);
+    match order.as_deref() {
+        Some(order) if country.disposal_orders.contains(&order) => Ok(s(order)),
+        Some(order) => Err(AppError::new(
+            "validation",
+            format!("Unsupported disposal order '{order}' for {}", country.code),
+        )),
+        None => Ok(country
+            .disposal_orders
+            .first()
+            .map_or(Value::Null, |v| s(*v))),
+    }
+}
 fn negative(value: &Value) -> bool {
     matches!(value, Value::Int(n) if n < &0.into())
 }
@@ -190,7 +205,9 @@ fn policy(values: &Value, check_algorithm: bool, create: bool) -> Result<Value> 
             ),
         ])));
     }
+    let order = disposal_order(values, country)?;
     let mut result = values.clone();
+    replace(&mut result, "disposal_order", order);
     replace(&mut result, "tax_country", s(country.code));
     replace(
         &mut result,
@@ -226,7 +243,7 @@ pub(crate) fn create(conn: &Connection, args: &Value, sources: &dyn Sources) -> 
     }
     let normalized = policy(args, true, true)?;
     let id = sources.uuid(conn)?;
-    conn.execute("INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,tax_long_term_days,gains_algorithm,bitcoin_rail_carrying_value,cost_basis_pool_scope,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",rusqlite::params![id,wid,text(args,"label"),text(&normalized,"fiat_currency"),text(&normalized,"tax_country"),number(get(&normalized,"tax_long_term_days").unwrap())?,text(&normalized,"gains_algorithm"),optional(args,"bitcoin_rail_carrying_value").is_none_or(truthy),text(&normalized,"cost_basis_pool_scope"),sources.now(conn)?]).map_err(|e| {
+    conn.execute("INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,tax_long_term_days,gains_algorithm,bitcoin_rail_carrying_value,cost_basis_pool_scope,disposal_order,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)",rusqlite::params![id,wid,text(args,"label"),text(&normalized,"fiat_currency"),text(&normalized,"tax_country"),number(get(&normalized,"tax_long_term_days").unwrap())?,text(&normalized,"gains_algorithm"),optional(args,"bitcoin_rail_carrying_value").is_none_or(truthy),text(&normalized,"cost_basis_pool_scope"),optional(&normalized,"disposal_order").map(py_str),sources.now(conn)?]).map_err(|e| {
         if integrity(&e) { AppError::new("conflict",format!("Profile '{}' already exists in workspace '{}'",text(args,"label"),text(&w,"label"))).with_hint("Choose a different profile label or update the existing profile.") }
         else { sql_error(e) }
     })?;
@@ -308,6 +325,18 @@ fn details(conn: &Connection, w: &Value, p: &Value) -> Result<Value> {
     // settings can reset it.
     let readable = super::book_settings::readable(conn, &text(p, "id"), country)?;
     let mut details = dict(fields);
+    replace(&mut details, "disposal_order", disposal_order(p, country)?);
+    replace(
+        &mut details,
+        "allowed_disposal_orders",
+        Value::List(
+            country
+                .disposal_orders
+                .iter()
+                .map(|order| s(*order))
+                .collect(),
+        ),
+    );
     if let Some(invalid) = readable.invalid {
         replace(&mut details, "calendar_invalid", invalid);
     } else if readable.stored.0.is_some() || readable.stored.1.is_some() {
@@ -324,12 +353,8 @@ fn update(conn: &Connection, args: &Value) -> Result<Value> {
     let (w, mut p) = references::scope(conn, args)?;
     let (current_pool, _) = stored_pool_scope(&p)?;
     replace(&mut p, "cost_basis_pool_scope", s(current_pool));
-    let mut merged = p.clone();
-    for key in FIELDS {
-        if let Some(v) = optional(args, key) {
-            replace(&mut merged, key, v.clone());
-        }
-    }
+    let old_order = disposal_order(&p, tax_country(&p)?)?;
+    replace(&mut p, "disposal_order", old_order);
     if let Some(v) = optional(args, "tax_long_term_days") {
         if negative(v) {
             return Err(
@@ -347,6 +372,15 @@ fn update(conn: &Connection, args: &Value) -> Result<Value> {
             );
         }
     }
+    let mut merged = p.clone();
+    if optional(args, "tax_country").is_some() && tax_country(args)?.code != tax_country(&p)?.code {
+        replace(&mut merged, "disposal_order", Value::Null);
+    }
+    for key in FIELDS {
+        if let Some(v) = optional(args, key) {
+            replace(&mut merged, key, v.clone());
+        }
+    }
     let normalized = policy(
         &merged,
         optional(args, "gains_algorithm").is_some() || optional(args, "tax_country").is_some(),
@@ -359,7 +393,7 @@ fn update(conn: &Connection, args: &Value) -> Result<Value> {
             get(&p, k) != get(&normalized, k)
         }
     });
-    conn.execute("UPDATE profiles SET label=?,fiat_currency=?,tax_country=?,tax_long_term_days=?,gains_algorithm=?,require_coarse_review=?,bitcoin_rail_carrying_value=?,cost_basis_pool_scope=? WHERE id=?",rusqlite::params![text(&normalized,"label"),text(&normalized,"fiat_currency"),text(&normalized,"tax_country"),number(get(&normalized,"tax_long_term_days").unwrap())?,text(&normalized,"gains_algorithm"),flag(&normalized,"require_coarse_review"),flag(&normalized,"bitcoin_rail_carrying_value"),text(&normalized,"cost_basis_pool_scope"),text(&p,"id")]).map_err(sql_error)?;
+    conn.execute("UPDATE profiles SET label=?,fiat_currency=?,tax_country=?,tax_long_term_days=?,gains_algorithm=?,require_coarse_review=?,bitcoin_rail_carrying_value=?,cost_basis_pool_scope=?,disposal_order=? WHERE id=?",rusqlite::params![text(&normalized,"label"),text(&normalized,"fiat_currency"),text(&normalized,"tax_country"),number(get(&normalized,"tax_long_term_days").unwrap())?,text(&normalized,"gains_algorithm"),flag(&normalized,"require_coarse_review"),flag(&normalized,"bitcoin_rail_carrying_value"),text(&normalized,"cost_basis_pool_scope"),optional(&normalized,"disposal_order").map(py_str),text(&p,"id")]).map_err(sql_error)?;
     if changed {
         conn.execute("UPDATE profiles SET last_processed_at=NULL,last_processed_tx_count=0,journal_input_version=journal_input_version+1,ownership_review_counts_json=NULL WHERE id=?",[text(&p,"id")]).map_err(sql_error)?;
     }
@@ -462,11 +496,13 @@ pub fn execute(
         "profiles.list" => {
             let w = references::workspace(conn, args)?;
             let current = setting(conn, "context_profile")?.unwrap_or_default();
-            let result=rows(conn,"SELECT id,label,fiat_currency,tax_country,tax_long_term_days,gains_algorithm,bitcoin_rail_carrying_value,cost_basis_pool_scope,created_at FROM profiles WHERE workspace_id=? ORDER BY created_at ASC",[text(&w,"id")])?;
+            let result=rows(conn,"SELECT id,label,fiat_currency,tax_country,tax_long_term_days,gains_algorithm,bitcoin_rail_carrying_value,cost_basis_pool_scope,disposal_order,created_at FROM profiles WHERE workspace_id=? ORDER BY created_at ASC",[text(&w,"id")])?;
             Ok(Value::List(
                 result
                     .into_iter()
                     .map(|mut r| {
+                        let order = disposal_order(&r, tax_country(&r)?)?;
+                        replace(&mut r, "disposal_order", order);
                         let rail = flag(&r, "bitcoin_rail_carrying_value");
                         replace(&mut r, "bitcoin_rail_carrying_value", Value::Bool(rail));
                         let created = get(&r, "created_at").unwrap().clone();
@@ -476,9 +512,9 @@ pub fn execute(
                         let selected = text(&r, "id") == current;
                         replace(&mut r, "current", s(if selected { "yes" } else { "" }));
                         replace(&mut r, "created_at", created);
-                        r
+                        Ok(r)
                     })
-                    .collect(),
+                    .collect::<Result<Vec<_>>>()?,
             ))
         }
         "profiles.get" => {
@@ -487,7 +523,7 @@ pub fn execute(
         }
         "profiles.set" => {
             if FIELDS.iter().all(|k| optional(args, k).is_none()) {
-                return Err(AppError::new("validation","profiles set requires at least one field to update").with_hint("Pass one or more of --label, --fiat-currency, --tax-country, --tax-long-term-days, --gains-algorithm, --require-coarse-review, --bitcoin-rail-carrying-value, --cost-basis-pool-scope"));
+                return Err(AppError::new("validation","profiles set requires at least one field to update").with_hint("Pass one or more of --label, --fiat-currency, --tax-country, --tax-long-term-days, --gains-algorithm, --require-coarse-review, --bitcoin-rail-carrying-value, --cost-basis-pool-scope, --disposal-order"));
             }
             update(conn, args)
         }

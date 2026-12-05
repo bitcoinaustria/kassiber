@@ -82,6 +82,9 @@ pub struct Queued {
 pub struct Parked {
     pub context: Option<Value>,
     pub book: Book,
+    /// The user removed its page card: the draft waits without the page, which a restore
+    /// shares again (the page it was asked on, not the one open now).
+    pub page_off: bool,
 }
 
 /// What a submitted question was asked under (`asked`).
@@ -117,10 +120,12 @@ fn take_finished<T>(app: &App, list: &mut Vec<(String, T)>) -> Option<T> {
 
 // ---- Readiness ---------------------------------------------------------------------------------
 
-/// `effortSeeded`: the providers (and so the selected provider's stored default) are loaded.
+/// `effortSeeded`: this book's provider rows (and so the selected provider's stored default)
+/// are loaded and the remembered model was checked against them (`picker::carry_selection`).
+/// Until then the selection may still name another book's provider, so nothing is sent; a
+/// list that failed to load leaves the chat waiting too.
 pub fn effort_seeded(app: &App) -> bool {
-    matches!(app.assistant.providers, crate::app::Load::Ready(_))
-        || app.assistant.providers_failed()
+    matches!(app.assistant.providers, crate::app::Load::Ready(_)) && app.assistant.selection_settled
 }
 
 /// `ready`: sends wait for the effort seed and the open book's ids.
@@ -130,6 +135,9 @@ pub fn ready(app: &App) -> bool {
 
 /// `sendBlockedReason`.
 pub fn send_blocked_reason(app: &App) -> Option<String> {
+    if app.assistant.providers_failed() {
+        return Some(t("assistant:composer.providerSettingsFailed"));
+    }
     if !effort_seeded(app) {
         return Some(t("assistant:composer.loadingProviderSettings"));
     }
@@ -310,19 +318,28 @@ pub fn send_prompt(app: &mut App, prompt: &str, explicit: Option<Parked>) -> boo
         app.assistant.parked = page.map(|context| Parked {
             context: Some(context),
             book: h.book,
+            page_off: false,
         });
         return true;
     }
     let mut handoff = explicit;
-    if handoff.is_none()
-        && let Some(parked) = app.assistant.parked.take()
-    {
+    if handoff.is_none() && app.assistant.parked.is_some() {
+        // A page's request shares exactly what its cards show (`tray::build`): its page, or,
+        // with the page card removed, nothing at all; never what is open now. It stays a page
+        // request, so a book switch while it waits does not hand its text to another draft.
+        let shown = super::tray::build(app).screen;
+        let Some(parked) = app.assistant.parked.take() else {
+            return false;
+        };
         if !same_book(&parked.book, now.as_ref()) {
             replace_draft(app, "", false);
             notice_book_switched(app, false, true);
             return false;
         }
-        handoff = Some(parked);
+        handoff = Some(Parked {
+            context: Some(shown),
+            ..parked
+        });
     }
     let book = match &handoff {
         Some(h) => h.book.clone(),
@@ -345,6 +362,8 @@ pub fn send_prompt(app: &mut App, prompt: &str, explicit: Option<Parked>) -> boo
         ),
         None => {
             let shared = super::tray::build(app);
+            // A removed page card leaves out this question's page only.
+            app.assistant.page_off = false;
             (shared.item, shared.screen)
         }
     };
@@ -534,6 +553,7 @@ pub fn run_turn(
         Some(a) => (a.context.clone(), a.pin.clone()),
         None => {
             let shared = super::tray::build(app);
+            app.assistant.page_off = false;
             (shared.screen, shared.item)
         }
     };
@@ -620,8 +640,6 @@ pub fn run_turn(
         );
         return false;
     };
-    // A streaming answer is not a foreground read: it does not hold the route progress line.
-    app.busy.reads = app.busy.reads.saturating_sub(1);
     app.assistant.streaming = true;
     app.assistant.turn = Some(Turn {
         request_id,
@@ -709,8 +727,6 @@ fn on_mutation(app: &mut App, _kind: &str) {
 
 /// The terminal `ai.chat` record.
 fn on_chat_reply(app: &mut App, r: &Reply) {
-    // The send took this one back off the foreground count; `handle` just took it again.
-    app.busy.reads += 1;
     let Some(turn) = app.assistant.turn.as_ref() else {
         return;
     };
@@ -890,6 +906,7 @@ pub fn clear_chat(app: &mut App) {
     app.assistant.menu = None;
     app.assistant.queued.clear();
     app.assistant.focus = None;
+    app.assistant.page_off = false;
     start_fresh(app);
 }
 
@@ -899,6 +916,20 @@ pub fn clear_chat(app: &mut App) {
 pub fn send_consent(app: &mut App, call_id: &str, decision: &str) {
     if !app.prefs.ai_features {
         return;
+    }
+    // The card fades out from here and the timeline notes the decision (`thread::work`).
+    if let Some(c) = app
+        .assistant
+        .pending_consents
+        .iter()
+        .find(|c| c.call_id == call_id)
+    {
+        let d = super::thread::work::Decided {
+            consent: c.clone(),
+            allowed: decision != "deny",
+            at: app.clock,
+        };
+        app.assistant.thread.decided.insert(call_id.to_owned(), d);
     }
     // A SYNTHETIC scene has no running request to answer: its rows take the answer as a
     // recorded one would, so the scene shows what follows; nothing is sent.
@@ -1112,6 +1143,7 @@ pub fn edit(app: &mut App, id: &str, next: &str) {
             return;
         };
         let shared = super::tray::build(app);
+        app.assistant.page_off = false;
         let item = Queued {
             prompt: trimmed,
             pin: shared.item,

@@ -22,10 +22,11 @@ use std::cell::Cell;
 use rune::{Color, Cx, El, Shape, Tx, canvas, row};
 
 use crate::app::App;
+pub(crate) use grid::{COLUMNS, ROWS};
 use grid::{Frame, Motion, Reveal};
 use play::{Env, Slot, Want};
 
-/// Bitcoin orange, as in the app icon's wedge, for cells still in motion (`NOISE_FILL`).
+/// Bitcoin orange, for cells still in motion (`NOISE_FILL`).
 fn noise() -> Color {
     rune::color::hex("#f7931a").expect("hex")
 }
@@ -57,6 +58,11 @@ impl Marks {
     pub fn reduced_motion(&self) -> bool {
         self.reduced.get()
     }
+
+    #[cfg(test)]
+    pub fn set_reduced_for_test(&self, on: bool) {
+        self.reduced.set(on);
+    }
 }
 
 /// What each site shows now, as the view decides it (None: not on screen).
@@ -71,8 +77,13 @@ fn wants(app: &App) -> [Option<Want>; 4] {
         })
     };
     let o = &app.onboarding;
-    // The sync card shows while a refresh runs or failed; the K, only while it runs.
-    let card = shell && !app.locked && app.shell.sync_card_open && app.busy.syncing;
+    // The sync card shows while a refresh runs or failed; the K works only while it runs and its
+    // bar has no share to show (one moving thing at a time once the cells fill).
+    let card = shell
+        && !app.locked
+        && app.shell.sync_card_open
+        && app.busy.syncing
+        && !app.shell.maint.as_ref().is_some_and(|m| m.determinate());
     [
         if shell && !app.locked {
             reveal(
@@ -176,7 +187,7 @@ fn frame(app: &App, site: Site) -> (Option<Frame>, Option<Want>) {
 
 /// `document.visibilityState === "hidden"`: the window is minimized, or on macOS not visible at
 /// all (covered, on another Space, the app hidden), as WebKit reports a page hidden.
-fn window_hidden() -> bool {
+pub(crate) fn window_hidden() -> bool {
     let Some(h) = crate::persist::window::handle() else {
         return false;
     };

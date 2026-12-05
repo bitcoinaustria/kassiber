@@ -7,9 +7,40 @@
 //! fakes. The runner that launches children is a separate seam
 //! ([`Runner`]).
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use kassiber_ownership::CanonicalProject;
-use std::path::PathBuf;
+use kassiber_pyjson::Value;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+/// The only preference-file environment overrides a desktop agent session may
+/// carry into brokered MCP workers (used by Demo mode and isolated tests).
+pub const ALLOWED_PREFERENCE_ENV_KEYS: [&str; 3] = [
+    "KASSIBER_AGENT_ACCESS_FILE",
+    "KASSIBER_OFFLINE_PREFERENCE_FILE",
+    "KASSIBER_WALLET_BACKEND_LOOKUP_FILE",
+];
+
+/// Validate a desktop agent session's preference-file overrides: allowlisted
+/// keys only, no duplicates, non-empty absolute paths without NUL bytes.
+pub fn validate_preference_env(entries: &[(String, String)]) -> Result<()> {
+    let mut seen = HashSet::new();
+    for (key, value) in entries {
+        if !ALLOWED_PREFERENCE_ENV_KEYS.contains(&key.as_str())
+            || !seen.insert(key.as_str())
+            || value.is_empty()
+            || value.chars().count() > 4096
+            || value.contains('\0')
+            || !Path::new(value).is_absolute()
+        {
+            return Err(Error::App(kassiber_envelope::AppError::new(
+                "operator_protocol_error",
+                "invalid broker preference environment override",
+            )));
+        }
+    }
+    Ok(())
+}
 
 /// `Capability` (`command_capabilities.py`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -120,6 +151,55 @@ pub trait Backend: Send + Sync {
         passphrase: &str,
         expected_database_identity: Option<&str>,
     ) -> Result<Box<dyn Database>>;
+    /// Open an existing plaintext database without a passphrase, failing closed
+    /// on encrypted databases (used only by desktop plaintext agent sessions).
+    fn open_plaintext_database(
+        &self,
+        data_root: &str,
+        expected_database_identity: Option<&str>,
+    ) -> Result<Box<dyn Database>> {
+        let _ = (data_root, expected_database_identity);
+        Err(Error::App(kassiber_envelope::AppError::new(
+            "passphrase_required",
+            "database is encrypted and requires a passphrase",
+        )))
+    }
+    /// Verify that `peer_pid` is the live desktop process holding exclusive
+    /// desktop ownership of `project` before opening a passphrase-free
+    /// `desktop_plaintext` agent session.
+    fn verify_desktop_owner(&self, project: &CanonicalProject, peer_pid: u32) -> Result<()> {
+        let _ = (project, peer_pid);
+        Ok(())
+    }
+    /// Advertise the MCP instructions and tool definitions for a desktop agent
+    /// session using this broker build's tool catalog.
+    fn desktop_mcp_descriptor(
+        &self,
+        lease_capability: Capability,
+        preference_env: &[(String, String)],
+    ) -> Result<Value> {
+        let _ = (lease_capability, preference_env);
+        Err(Error::App(kassiber_envelope::AppError::new(
+            "operator_desktop_mcp_unsupported",
+            "this broker backend does not support desktop MCP descriptors",
+        )))
+    }
+    /// Validate a desktop MCP tool call against this broker build's tool
+    /// catalog, grant and access settings, returning the effective grant to
+    /// pass to `mcp call`.
+    fn validate_desktop_mcp_call(
+        &self,
+        tool: &str,
+        arguments: &Value,
+        lease_capability: Capability,
+        preference_env: &[(String, String)],
+    ) -> Result<String> {
+        let _ = (tool, arguments, lease_capability, preference_env);
+        Err(Error::App(kassiber_envelope::AppError::new(
+            "operator_desktop_mcp_unsupported",
+            "this broker backend does not support desktop MCP calls",
+        )))
+    }
     /// `resolve_config_root(data_root) / "auth_backoff.json"`.
     fn auth_backoff_path(&self, data_root: &str) -> Result<Option<PathBuf>>;
     /// `effective_unlock_mode(data_root)`.
@@ -167,6 +247,8 @@ pub struct Dispatch {
     pub working_directory: Option<String>,
     pub no_egress: bool,
     pub owner_tokens: Vec<kassiber_ipc::process::Inheritable>,
+    /// Allowlisted preference-file overrides carried from a desktop agent lease.
+    pub preference_env: Vec<(String, String)>,
 }
 
 /// `OperationResult`.
@@ -187,9 +269,17 @@ impl OperationResult {
     }
 }
 
-/// Runs one dispatched operation with the lease passphrase.
+/// Runs one dispatched operation with the lease passphrase (or without one for
+/// a plaintext desktop agent session).
 pub trait Runner: Send + Sync {
     fn run(&self, dispatch: &Dispatch, passphrase: &[u8]) -> Result<OperationResult>;
+
+    fn run_without_passphrase(&self, dispatch: &Dispatch) -> Result<OperationResult> {
+        let _ = dispatch;
+        Err(Error::Value(
+            "this runner does not support plaintext operations".into(),
+        ))
+    }
 }
 
 impl<F> Runner for F

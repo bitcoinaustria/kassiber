@@ -104,9 +104,13 @@ still lists the tools of the recorded grant but every call returns
 - the desktop app: **Settings → Assistant → External agents**, which shows
   **Allow agents**, the grant (**Read**, **Read and operate**, **Accounting
   decisions**), a **Restrict results** switch, what the selected grant allows,
-  and then the command for the current book. A first enable preselects
-  **Accounting decisions** with full access; a recorded choice is kept.
-  Changing the grant while agents are on applies to the next call;
+  and then the permanent setup (a command or JSON config running
+  `kassiber mcp serve --desktop`) for the host picked under **Set up in**,
+  which works across every book you open and allow in Kassiber without
+  reconfiguring your MCP client. A first enable preselects **Accounting
+  decisions** with full access; a recorded choice is kept. Changing the grant
+  while agents are on ends any active desktop session so the next start leases
+  the updated grant;
 - `kassiber mcp enable [--grant read|operator|accounting_decisions]
   [--agent-access full|restricted]` in the user's own terminal. It describes
   what the chosen grant allows, asks for confirmation, and refuses
@@ -234,65 +238,112 @@ neither is ever created.
   for the capability it needs; nothing is queued.
 - **`manual` encrypted books** return `interaction_required` with
   `details.reason = database_passphrase`.
-- **From the desktop:** with external agents on, the External agents row in
-  Settings offers *Unlock for agents* for the open encrypted book when agents
-  cannot open it on their own (not for plaintext or `unattended` books). It
-  uses the passphrase the desktop already holds after its own unlock (typed,
-  Touch ID, or the OS credential store); the renderer never receives it. The
-  result is an **agent session**, narrower than a terminal lease:
-  - It carries the user's External agents grant as its capability, never
-    admin. Changing the grant ends the session, so the next unlock leases
-    exactly the new grant.
-  - It admits only `mcp call` tool calls, each within that capability.
-    Ordinary CLI commands such as `kassiber transactions list` are refused
-    (`agent_session_scope`).
-  - It admits them only from `kassiber mcp serve` processes the user
-    allowed. Each server registers itself on its first call and holds that
-    registration open with a heartbeat. The broker takes the process id from
-    the OS, not from the caller, and hands that connection a token the server
-    must present with every call, so a process that later reuses the id is a
-    stranger. The registration ends when the process exits. Until the user allows it, calls return `interaction_required` with
-    `details.reason = agent_pairing_required` and a hint to allow the agent
-    in Kassiber; the row lists it as "*claude* wants to use this book" with
-    Allow and Deny. The name is the program that started the server and is
-    display only.
-  - Allowing needs a random control secret that only the desktop holds, so a
-    program talking to the broker directly cannot allow itself. Deny also
-    withdraws an earlier approval, closes that registration, cancels its
-    queued calls, withholds the results of any it already ran, and keeps the
-    process refused (`agent_pairing_denied`) until the book is unlocked for
-    agents again. The session covers the whole project, so switching books
-    within it keeps it; opening another project ends it.
-  - It ends after 15 minutes without a tool call, when the desktop locks,
-    quits, opens another project, rotates the passphrase, or restores a backup, when
-    external agents or AI features are turned off, and after at most 8 hours.
-    A new session never inherits an earlier approval.
+- **From the desktop (`kassiber mcp serve --desktop`):** with external agents
+  on, the External agents row in Settings offers a single permanent setup
+  command (`kassiber mcp serve --desktop`, with no `--data-root`,
+  `--workspace`, `--profile`, or demo environment overrides) and an **Access
+  to this book** session control for **every** open book — encrypted
+  (`manual`, `brokered`, or `unattended`), plaintext, and Demo.
+  - On encrypted books, clicking *Unlock for agents* hands the passphrase the
+    desktop already holds after its own unlock to the per-user operator broker
+    over a secret frame; the renderer never receives it. On `unattended`
+    encrypted books, the session preserves `unattended` mode on disk instead of
+    switching it to `brokered`.
+  - On plaintext and Demo books, clicking *Allow on this book* opens a
+    passphrase-free `desktop_plaintext` agent session in the broker. Under
+    Kassiber's same-user local threat model, the broker authenticates the IPC
+    peer PID from the OS (`SO_PEERCRED`/`LOCAL_PEERPID`) and matches it against
+    the live advisory-locked desktop ownership record for that open book
+    (rejecting ordinary non-owner same-user callers; the kernel does not attest
+    that the recorded PID holds the advisory lock), verifies the database is
+    plaintext (failing closed on encrypted databases), and binds the session to
+    the desktop's live owner-watch connection, pinned `(workspace, profile)`,
+    all three resolved preference-file paths (`KASSIBER_AGENT_ACCESS_FILE`,
+    `KASSIBER_OFFLINE_PREFERENCE_FILE`, `KASSIBER_WALLET_BACKEND_LOOKUP_FILE`),
+    and any `KASSIBER_NO_EGRESS` restriction without changing on-disk unlock
+    mode.
+  - The resulting **agent session** is narrower than a terminal lease:
+    - It carries the user's External agents grant as its capability, never
+      admin. Changing the grant ends the session, so the next start leases
+      exactly the new grant.
+    - It admits only `mcp call` tool calls, each within that capability and
+      within the lease's pinned `(workspace, profile)` (both for `--desktop`
+      and legacy pinned clients; another book in the same project is refused
+      with `agent_session_scope`). Ordinary CLI commands such as
+      `kassiber transactions list` are refused (`agent_session_scope`).
+    - It admits them only from `kassiber mcp serve` processes the user
+      allowed. Each server registers itself on its first call
+      (`agent_session_open`, with `desktop: true` for `--desktop`) and holds
+      that registration open with a heartbeat. The broker takes the process id
+      from the OS, not from the caller, and hands that connection a token the
+      server must present with every call, so a process that later reuses the
+      id is a stranger. The registration ends when the process exits. Until the
+      user allows it, calls return `interaction_required` with
+      `details.reason = agent_pairing_required` and a hint to allow the agent
+      in Kassiber; the row lists it as "*claude* wants to use this book" with
+      Allow and Deny. The name is the program that started the server and is
+      display only.
+    - Allowing needs a random control secret that only the desktop holds, so a
+      program talking to the broker directly cannot allow itself. Deny also
+      withdraws an earlier approval, closes that registration, cancels its
+      queued calls, withholds the results of any it already ran, and keeps the
+      process refused (`agent_pairing_denied`) until access is started again.
+    - Each session is pinned to the single book (`data_root`, `workspace`,
+      `profile`) open when it was started and bound to a live desktop-owner IPC
+      watch connection (`desktop_owner_watch`). Switching, creating, deleting,
+      or resetting books/workspaces, opening or creating another project,
+      entering/leaving/resetting Demo, encrypting a plaintext book, locking,
+      quitting (or crashing/being killed), rotating the passphrase, restoring a
+      backup, or turning external agents or AI features off ends the session
+      immediately and withholds outstanding agent results (`agent_session_ended`);
+      a new session never inherits an earlier approval, so an agent never
+      silently moves to another book. It also ends after 15 minutes without a
+      tool call and after at most 8 hours.
+    - `--desktop` never opens SQLite directly, never starts a broker, serves
+      `initialize` locally with zero broker contact (and never creates the
+      broker runtime directory when probing), and fails closed when no desktop
+      session is active (`desktop_session_required`) or when more than one
+      desktop book is open for agents at once (`desktop_session_ambiguous`,
+      enforced even for already-paired servers and re-checked atomically under
+      the final admission lock). Because `--desktop` sends only the tool name
+      and JSON arguments (`desktop_mcp_call`) and reads tool definitions from
+      the broker (`desktop_agent_descriptor`) when a broker endpoint exists, it
+      stays forward-only across Kassiber upgrades within the same broker
+      protocol version without hitting `operator_broker_build_mismatch` (the
+      running broker validates and runs every call using its own build, while
+      `--desktop` still double-redacts the returned tool output). `--desktop`
+      refuses `--data-root`, `--project`, `--env-file`, `--workspace`, and
+      `--profile`.
 
   The row shows each allowed agent's call count. While the session exists
   the desktop asks the broker for waiting agents and activity (every few
   seconds while the row is on screen, every 30 seconds otherwise); without a
   session it contacts no broker. Until the broker confirms the lock, the row
   keeps showing the session and the desktop retries. A lease that is already
-  open, for example from a terminal, is neither replaced nor locked. Granting
-  binds the book to `brokered` mode. A book that was `manual` returns to
-  `manual` when the desktop's session ends, through whichever broker is
-  running then, unless someone chose another mode since. If no broker is
-  running by then, the book stays `brokered`, and a terminal needs
-  `kassiber operator unlock`. The broker it starts runs the desktop's build,
-  so point agents at the command the row shows.
+  open, for example from a terminal, is neither replaced nor locked. For
+  `manual` encrypted books, granting temporarily binds the book to `brokered`
+  mode and returns it to `manual` when the desktop's session ends (unless
+  someone chose another mode since) so legacy pinned `kassiber mcp serve`
+  clients also keep working; `unattended`, plaintext, and Demo books never
+  change their on-disk mode.
 
-  Pairing stops other programs from simply connecting to the broker. It is
-  not a boundary against a program running as the same OS user that goes
-  after the allowed server itself: on Linux such a program can reach the
-  server's input and output through `/proc`, and, with
-  `kernel.yama.ptrace_scope=0`, its memory. See
-  [privacy and security](privacy-and-security.md#external-agents-mcp).
+  Pairing stops other programs from simply connecting to the broker. For
+  plaintext books, closing Kassiber or stopping access ends MCP access, while
+  the SQLite file itself remains readable on disk to other programs running as
+  the same OS user until the book is encrypted. Pairing is also not a boundary
+  against a program running as the same OS user that goes after the allowed
+  server itself: on Linux such a program can reach the server's input and
+  output through `/proc`, and, with `kernel.yama.ptrace_scope=0`, its memory.
+  See [privacy and security](privacy-and-security.md#external-agents-mcp).
 
 A broker from an earlier build that is still running cannot bind caller
-context; MCP calls are refused against it (`operator_broker_outdated`) until
-the user restarts the broker. Calls go only to a broker of the server's own
-build; another build's broker is refused with `operator_broker_build_mismatch`
-(see [several builds](operator-broker.md#several-builds-on-one-machine)).
+context; pinned MCP calls are refused against it (`operator_broker_outdated`)
+until the user restarts the broker. Pinned `kassiber mcp serve` calls go only
+to a broker of the server's own build (`operator_broker_build_mismatch`; see
+[several builds](operator-broker.md#several-builds-on-one-machine));
+`kassiber mcp serve --desktop` is a forward-only bridge over the versioned
+broker protocol so an already-running MCP host keeps working across upgrades
+once the new desktop app starts its session.
 Arguments are validated against the tool's schema before anything is queued,
 and a brokered result is redacted again in the server process. At most 32 tool calls may be in flight; more are
 refused with a retryable `-32000` error rather than queued without bound, and
@@ -308,12 +359,33 @@ because its tool may write.
 
 ## Host configuration
 
-Once agents are enabled, the desktop shows a ready `claude mcp add` command
-for the current book and copies an equivalent JSON config for other hosts. Both
-use the installed terminal command, or the app's own launcher with `--cli`,
-which forwards stdio to the bundled CLI. By hand, use absolute paths if
-`kassiber` is not on the host's `PATH`. Pinning the project and book is
-recommended:
+Once agents are enabled, the desktop's **Set up in** picker shows one permanent
+setup for the chosen host (`<launcher> mcp serve --desktop`) with a copy
+button. Because it connects only to the desktop's active agent session, the
+same entry works for encrypted books, plaintext books, and the Demo book
+without editing your MCP host config when you switch books, reset the demo, or
+upgrade Kassiber:
+
+| Host | Setup |
+| --- | --- |
+| Claude Code | `claude mcp add kassiber -- <launcher> mcp serve --desktop` in a terminal |
+| Codex | `codex mcp add kassiber -- <launcher> mcp serve --desktop` in a terminal |
+| Cursor | `mcpServers` entry for `~/.cursor/mcp.json` or a project's `.cursor/mcp.json` |
+| Claude Desktop | `mcpServers` entry for `claude_desktop_config.json` (Settings → Developer → Edit Config) |
+| VS Code | `servers` entry with `"type": "stdio"` for `.vscode/mcp.json` or the user configuration |
+| Gemini CLI | `mcpServers` entry for `~/.gemini/settings.json` |
+| Other (JSON) | the generic `mcpServers` entry most local MCP hosts accept |
+
+Every setup uses the installed terminal command, or the app's own launcher
+with `--cli`, which forwards stdio to the bundled CLI. All of them start the
+same local stdio server; hosts that only take a remote URL cannot use it. On
+Windows the commands are quoted for PowerShell. Gemini CLI expands `$VAR` and
+VS Code and Cursor substitute `${...}` in their config files with no escape,
+so when a launcher path contains those the desktop warns that the JSON could
+start another folder and points to the command hosts or Claude Desktop.
+
+For headless or CLI-only use without the desktop app, register a pinned server
+by hand (using an absolute path if `kassiber` is not on the host's `PATH`):
 
 ```json
 {
@@ -328,17 +400,19 @@ recommended:
 ```
 
 For Claude Code: `claude mcp add kassiber -- kassiber mcp serve --workspace
-<book set> --profile <book>`. Claude Code and Codex use the legacy handshake
+<book set> --profile <book>`; Codex takes the same form with `codex mcp add`.
+Claude Code and Codex use the legacy handshake
 for local stdio servers by default and opt into `2026-07-28` separately; both
 eras work.
 
-The [demo book](demo.md) has its own agent setting: its command and JSON
-config carry `KASSIBER_AGENT_ACCESS_FILE` and `KASSIBER_OFFLINE_PREFERENCE_FILE`
-for the demo copy, so enabling agents in the demo changes nothing for the
-user's books.
+The [demo book](demo.md) keeps its own agent setting (`agent-access.json`,
+`offline-mode.json`, `wallet-backend-lookup.json`): when you allow access on
+the demo in Settings → Assistant, the desktop passes the demo's preference
+files into its broker session so the same `mcp serve --desktop` host config
+reads the demo's grant and stops automatically when you leave the demo.
 
-For an encrypted book, the user runs `kassiber operator unlock --capability
-<grant>` (the grant they chose for agents) in their own terminal for each work
-session, or uses *Unlock for agents* in the desktop. A successful unlock also
+For an encrypted book without the desktop app, the user runs
+`kassiber operator unlock --capability <grant>` (the grant they chose for
+agents) in their own terminal for each work session. A successful unlock also
 selects brokered mode for the project. `kassiber operator lock` ends the
 session.

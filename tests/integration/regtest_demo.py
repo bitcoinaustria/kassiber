@@ -741,15 +741,49 @@ def _cycle_activity_mode(cycle: int) -> str:
     return "normal"
 
 
-def _cycle_timestamp(first_target_ts: int, cycle: int, days_between_cycles: int) -> int:
-    jitter_days = _stress_jitter_bp(cycle, 79, 5)
+def _add_months(ts: int, months: int) -> int:
+    moment = datetime.fromtimestamp(ts, tz=timezone.utc)
+    index = moment.month - 1 + months
+    year, month = moment.year + index // 12, index % 12 + 1
+    return int(moment.replace(year=year, month=month).timestamp())
+
+
+def _cycle_timestamp(
+    first_target_ts: int,
+    cycle: int,
+    days_between_cycles: int,
+    calendar_months: bool = False,
+) -> int:
+    """When a cycle starts. With `calendar_months` a cycle is a calendar month
+    (the first target's day of month, give or take two days), so a monthly bill
+    is paid once per month; otherwise cycles are `days_between_cycles` apart,
+    give or take five days."""
     hour = (_stress_jitter_bp(cycle, 83, 11) + 11) % 24
+    if calendar_months:
+        jitter_days = _stress_jitter_bp(cycle, 79, 2)
+        return _add_months(first_target_ts, cycle - 1) + jitter_days * SECONDS_PER_DAY + hour * 3600
+    jitter_days = _stress_jitter_bp(cycle, 79, 5)
     return first_target_ts + ((cycle - 1) * days_between_cycles + jitter_days) * SECONDS_PER_DAY + hour * 3600
 
 
-def _event_timestamp(cycle_ts: int, cycle: int, slot: int) -> int:
+def _event_timestamp(cycle_ts: int, cycle: int, slot: int, window_end: int | None = None) -> int:
+    """When a cycle's event at `slot` happens.
+
+    Without a window the events follow each other hourly from the cycle's
+    start. With one (the next cycle's start), they spread over the month like a
+    business's: each slot one or two days after the previous, during working
+    hours (08:00-18:00 UTC), and the events that do not fit stack on the last
+    day before the window closes. The chain's clock only moves forward, so a
+    slot that would land before the previous block is mined just after it.
+    """
     minute_jitter = _stress_jitter_bp(cycle, 101 + slot, 45)
-    return cycle_ts + slot * 3600 + minute_jitter * 60
+    if window_end is None:
+        return cycle_ts + slot * 3600 + minute_jitter * 60
+    day_start = cycle_ts - cycle_ts % SECONDS_PER_DAY
+    last_day = max((window_end - day_start) // SECONDS_PER_DAY - 2, 0)
+    day = min(sum(1 + (_stress_jitter_bp(cycle, 131 + step, 1) + 1) % 2 for step in range(slot)), last_day)
+    hour = 8 + (_stress_jitter_bp(cycle, 137 + slot, 4) + 4) % 9
+    return day_start + day * SECONDS_PER_DAY + hour * 3600 + (minute_jitter + 45) * 60
 
 
 def _rare_receipt_multiplier(cycle: int, wallet_index: int, wallet_count: int) -> Decimal:
@@ -1240,7 +1274,11 @@ def estimate_scenario_end_ts(scenario: dict[str, Any], *, start_ts: int | None =
         days_between_cycles = int(stress.get("days_between_cycles") or 0)
         if cycles > 0 and days_between_cycles > 0:
             first_target_ts = current_ts + (2 * SECONDS_PER_DAY)
-            last_cycle_ts = first_target_ts + ((cycles - 1) * days_between_cycles * SECONDS_PER_DAY)
+            last_cycle_ts = (
+                _add_months(first_target_ts, cycles - 1)
+                if stress.get("calendar_months")
+                else first_target_ts + ((cycles - 1) * days_between_cycles * SECONDS_PER_DAY)
+            )
             current_ts = max(current_ts, last_cycle_ts + (7 * SECONDS_PER_DAY))
 
     silent_payment_wallets = [
@@ -1468,6 +1506,35 @@ def _select_utxos(
     )
 
 
+def _select_combined_utxos(
+    url: str,
+    username: str,
+    password: str,
+    wallet: DemoWallet,
+    needed: Decimal,
+    *,
+    max_inputs: int = 4,
+) -> list[dict[str, Any]] | None:
+    """A payment funded the way a wallet's coin selection often does it: the
+    smallest coins that still matter (at least a quarter of the payment)
+    combined until they cover it. Dust, small point-of-sale receipts and the
+    coins a scheduled consolidation waits for stay untouched. None when no
+    such combination of at most `max_inputs` coins exists."""
+    floor = max(needed / 4, Decimal("0.001"))
+    candidates = sorted(
+        (utxo for utxo in _wallet_utxos(url, username, password, wallet) if Decimal(str(utxo["amount"])) >= floor),
+        key=lambda item: (Decimal(str(item["amount"])), item["txid"], item["vout"]),
+    )
+    selected: list[dict[str, Any]] = []
+    total = Decimal("0")
+    for utxo in candidates[:max_inputs]:
+        selected.append(utxo)
+        total += Decimal(str(utxo["amount"])).quantize(SAT)
+        if total >= needed:
+            return selected
+    return None
+
+
 def _send_raw_transaction(
     url: str,
     username: str,
@@ -1501,9 +1568,24 @@ def _send_from_wallet(
     wallet: DemoWallet,
     outputs: dict[str, Decimal],
     fee: Decimal,
+    *,
+    combine: bool = False,
 ) -> str:
     needed = sum(outputs.values(), Decimal("0")) + fee
-    selected = _select_utxos(url, username, password, wallet, needed)
+    selected = None
+    if combine:
+        selected = _select_combined_utxos(url, username, password, wallet, needed)
+        if selected is not None and len(selected) > 1:
+            # More inputs, more bytes: keep a conservative one-sat/vbyte floor
+            # (legacy inputs are the largest) so the payment clears relay policy.
+            relay_floor = (Decimal(len(selected) * 180 + (len(outputs) + 1) * 34 + 60) * SAT).quantize(SAT)
+            if fee < relay_floor:
+                fee = relay_floor
+                needed = sum(outputs.values(), Decimal("0")) + fee
+                if sum((Decimal(str(u["amount"])).quantize(SAT) for u in selected), Decimal("0")) < needed:
+                    selected = None
+    if selected is None:
+        selected = _select_utxos(url, username, password, wallet, needed)
     input_amount = sum((Decimal(str(utxo["amount"])).quantize(SAT) for utxo in selected), Decimal("0"))
     change = (input_amount - needed).quantize(SAT)
     if change < 0:
@@ -2005,6 +2087,69 @@ def _execute_scenario_operation(
         raise RuntimeError(f"Unsupported scenario operation kind: {kind}")
 
 
+def _batched_withdrawal_outputs(
+    url: str,
+    username: str,
+    password: str,
+    recipients_wallet: str,
+    seed: int,
+) -> dict[str, Decimal]:
+    """Other customers' withdrawals in the same exchange payout: exchanges batch
+    withdrawals, so an owned receipt shares its transaction with 2-6 foreign
+    outputs of ordinary sizes. They go to a wallet this demo never watches."""
+    rng = random.Random(f"exchange-batch-{seed}")
+    outputs: dict[str, Decimal] = {}
+    for _ in range(rng.randint(2, 6)):
+        address = rpc(url, username, password, "getnewaddress", ["", "bech32"], wallet=recipients_wallet)
+        outputs[address] = _log_uniform_btc(rng, Decimal("0.0015"), Decimal("0.08"))
+    return outputs
+
+
+def _fresh_counterparty_address(
+    url: str,
+    username: str,
+    password: str,
+    counterparty_wallets: dict[str, str],
+    counterparty_addresses: dict[str, str],
+    counterparty: str,
+) -> str:
+    """A new address of a counterparty for each payment, as a supplier's
+    invoice or an exchange deposit page hands out; only a counterparty without
+    its own wallet falls back to its one known address."""
+    wallet = counterparty_wallets.get(counterparty)
+    if wallet is None:
+        return counterparty_addresses[counterparty]
+    return rpc(url, username, password, "getnewaddress", ["", "bech32"], wallet=wallet)
+
+
+def _log_uniform_btc(rng: random.Random, low: Decimal, high: Decimal) -> Decimal:
+    """A ragged amount between `low` and `high`, small amounts more likely."""
+    ratio = float(high / low)
+    value = float(low) * (ratio ** rng.random())
+    return Decimal(str(value)).quantize(SAT)
+
+
+def _fund_payer_coins(
+    url: str,
+    username: str,
+    password: str,
+    faucet_wallet: str,
+    payer_wallets: dict[str, str],
+    *,
+    coins: int = 240,
+) -> dict[str, Decimal]:
+    """Many varied coins for each paying counterparty (customers, the exchange),
+    so their payments combine several inputs as a real payer's wallet does,
+    instead of every receipt spending one oversized faucet coin."""
+    outputs: dict[str, Decimal] = {}
+    for key, wallet_name in sorted(payer_wallets.items()):
+        rng = random.Random(f"payer-coins-{key}")
+        for index in range(coins):
+            address = rpc(url, username, password, "getnewaddress", [f"{key} coin {index}", "bech32"], wallet=wallet_name)
+            outputs[address] = _log_uniform_btc(rng, Decimal("0.002"), Decimal("0.4"))
+    return outputs
+
+
 def _generate_stress_history(
     url: str,
     elements_url: str,
@@ -2031,6 +2176,7 @@ def _generate_stress_history(
 
     cycles = int(stress["cycles"])
     days_between_cycles = int(stress["days_between_cycles"])
+    calendar_months = bool(stress.get("calendar_months"))
     receipt_plan = dict(sorted(stress["receipt_btc"].items()))
     payment_plan = list(sorted(stress["payment_btc"].items()))
     fee = _btc(stress["fee_btc"])
@@ -2055,14 +2201,22 @@ def _generate_stress_history(
     for event in stress.get("mining_events") or []:
         mining_by_cycle.setdefault(int(event["cycle"]), []).append(event)
     operations_by_cycle: dict[int, list[dict[str, Any]]] = {}
+    # A wallet combines coins for routine payments only once its scheduled
+    # consolidations are done: until then its small coins are what they gather.
+    consolidated_after: dict[str, int] = {}
     for operation in scenario.get("operations") or []:
         if operation.get("cycle") is not None:
             operations_by_cycle.setdefault(int(operation["cycle"]), []).append(operation)
+            if operation.get("kind") == "many_input_consolidation":
+                role = str(operation["wallet"])
+                consolidated_after[role] = max(consolidated_after.get(role, 0), int(operation["cycle"]))
     expenses = stress.get("business_expenses") or {}
     expense_schedule = expenses.get("schedule") or []
     expense_every = int(expenses.get("every_cycles") or 1)
     expense_fee = _btc(expenses.get("fee_btc") or stress["fee_btc"])
     pool = stress.get("pool_payouts") or {}
+    liquid_payments = stress.get("liquid_payments") or {}
+    liquid_payment_count = 0
     first_target_ts = current_ts + (2 * SECONDS_PER_DAY)
     rotations_count = 0
     liquid_rotations_count = 0
@@ -2070,6 +2224,7 @@ def _generate_stress_history(
     internal_transfer_count = 0
     internal_transfer_ids: list[str] = []
     business_expense_count = 0
+    expense_events: list[dict[str, Any]] = []
     swap_bridge_count = 0
     mined_reward_count = 0
     pool_payout_count = 0
@@ -2086,7 +2241,14 @@ def _generate_stress_history(
 
     for cycle in range(cycles):
         cycle_number = cycle + 1
-        cycle_ts = _cycle_timestamp(first_target_ts, cycle_number, days_between_cycles)
+        cycle_ts = _cycle_timestamp(first_target_ts, cycle_number, days_between_cycles, calendar_months)
+        # The month's events spread until the next cycle starts; the last
+        # cycle keeps them close, so the history ends where the scenario says.
+        window_end = (
+            _cycle_timestamp(first_target_ts, cycle_number + 1, days_between_cycles, calendar_months)
+            if cycle_number < cycles
+            else None
+        )
         cycle_rate = _cached_rate_at_or_before(rate_history, cycle_ts)
         cycle_rates.append(cycle_rate)
         fee_multiplier = _fee_curve_multiplier(stress, cycle_ts)
@@ -2136,7 +2298,7 @@ def _generate_stress_history(
                 password,
                 mining_address,
                 current_ts,
-                _event_timestamp(cycle_ts, cycle_number, 0),
+                _event_timestamp(cycle_ts, cycle_number, 0, window_end),
             )
 
         for rotation in liquid_rotations_by_cycle.get(cycle_number, []):
@@ -2175,7 +2337,7 @@ def _generate_stress_history(
                 password,
                 liquid_mining_address,
                 elements_current_ts,
-                _event_timestamp(cycle_ts, cycle_number, 0),
+                _event_timestamp(cycle_ts, cycle_number, 0, window_end),
             )
 
         event_slot = 1
@@ -2204,33 +2366,47 @@ def _generate_stress_history(
                         ),
                     )
                 )
-            receipt_outputs = {
-                wallet.receive_address(): varied_amount
-                for _key, wallet, varied_amount in receipt_targets
-            }
-            receipt_key = f"stress_receipt_{cycle_number:03d}_{run_index + 1}"
-            receipt_source = ("customer_pool", "exchange")[(cycle_number + run_index) % 2]
-            txids[receipt_key] = rpc(
-                url,
-                username,
-                password,
-                "sendmany",
-                ["", receipt_outputs],
-                wallet=counterparty_wallets[receipt_source],
-            )
-            if truth is not None:
-                for _key, wallet, _varied_amount_value in receipt_targets:
+            # Each wallet's receipt is its own payer's transaction on its own
+            # day: customers pay the merchant, an exchange withdrawal funds the
+            # treasury, never one transaction paying every wallet at once.
+            for wallet_index, (key, wallet, varied_amount) in enumerate(receipt_targets):
+                receipt_outputs = {wallet.receive_address(): varied_amount}
+                receipt_key = f"stress_receipt_{cycle_number:03d}_{run_index + 1}_{key}"
+                receipt_source = str(
+                    receipt_plan[key].get("source")
+                    if isinstance(receipt_plan[key], dict) and receipt_plan[key].get("source")
+                    else ("customer_pool", "exchange")[(cycle_number + run_index + wallet_index) % 2]
+                )
+                if receipt_source == "exchange" and "exchange_customers" in counterparty_wallets:
+                    receipt_outputs.update(
+                        _batched_withdrawal_outputs(
+                            url,
+                            username,
+                            password,
+                            counterparty_wallets["exchange_customers"],
+                            cycle_number * 7 + run_index * 3 + wallet_index,
+                        )
+                    )
+                txids[receipt_key] = rpc(
+                    url,
+                    username,
+                    password,
+                    "sendmany",
+                    ["", receipt_outputs],
+                    wallet=counterparty_wallets[receipt_source],
+                )
+                if truth is not None:
                     truth.record_transaction(receipt_key, txids[receipt_key], wallet, "inbound")
-            current_ts = _mine_at(
-                url,
-                username,
-                password,
-                mining_address,
-                current_ts,
-                _event_timestamp(cycle_ts, cycle_number, event_slot),
-            )
-            receipt_event_count += 1
-            event_slot += 1
+                current_ts = _mine_at(
+                    url,
+                    username,
+                    password,
+                    mining_address,
+                    current_ts,
+                    _event_timestamp(cycle_ts, cycle_number, event_slot, window_end),
+                )
+                receipt_event_count += 1
+                event_slot += 1
 
         for operation in operations_by_cycle.get(cycle_number, []):
             resolved = _resolved_operation(
@@ -2259,14 +2435,14 @@ def _generate_stress_history(
                 password,
                 mining_address,
                 current_ts,
-                _event_timestamp(cycle_ts, cycle_number, event_slot),
+                _event_timestamp(cycle_ts, cycle_number, event_slot, window_end),
             )
             scheduled_operation_count += 1
             event_slot += 1
 
         for event in mining_by_cycle.get(cycle_number, []):
             miner = active_wallet(event["role"])
-            mine_ts = max(_event_timestamp(cycle_ts, cycle_number, event_slot), current_ts + 600)
+            mine_ts = max(_event_timestamp(cycle_ts, cycle_number, event_slot, window_end), current_ts + 600)
             rpc(url, username, password, "setmocktime", [mine_ts])
             block_hashes = rpc(
                 url,
@@ -2303,7 +2479,9 @@ def _generate_stress_history(
                 username,
                 password,
                 active_wallet(payer_key),
-                {counterparty_addresses[destination]: _varied_amount(
+                {_fresh_counterparty_address(
+                    url, username, password, counterparty_wallets, counterparty_addresses, destination
+                ): _varied_amount(
                     base_amount,
                     cycle_number,
                     salt=17 + payment_index,
@@ -2316,6 +2494,8 @@ def _generate_stress_history(
                     salt=23 + payment_index,
                     spread_bp=fee_spread_bp,
                 ),
+                combine=(cycle_number + payment_index) % 2 == 0
+                and cycle_number > consolidated_after.get(payer_key, 0),
             )
             if truth is not None:
                 truth.record_transaction(payment_key, txids[payment_key], active_wallet(payer_key), "outbound")
@@ -2325,7 +2505,7 @@ def _generate_stress_history(
                 password,
                 mining_address,
                 current_ts,
-                _event_timestamp(cycle_ts, cycle_number, event_slot),
+                _event_timestamp(cycle_ts, cycle_number, event_slot, window_end),
             )
             payment_event_count += 1
             event_slot += 1
@@ -2340,9 +2520,12 @@ def _generate_stress_history(
                     expense.get("id") or expense.get("category") or f"expense_{cycle_number:03d}"
                 )
                 expense_key = f"business_expense_{cycle_number:03d}_{expense_id}"
+                # A bill is paid at that day's rate, so its bitcoin amount
+                # matches the invoice's euro total on the day it is paid.
+                expense_ts = _event_timestamp(cycle_ts, cycle_number, event_slot, window_end)
                 expense_amount = _recurring_btc(
                     expense,
-                    rate=cycle_rate,
+                    rate=_cached_rate_at_or_before(rate_history, max(expense_ts, current_ts + 600)),
                     label=f"stress.business_expenses.schedule.{expense_id}",
                 )
                 txids[expense_key] = _send_from_wallet(
@@ -2351,7 +2534,14 @@ def _generate_stress_history(
                     password,
                     active_wallet(expense["role"]),
                     {
-                        counterparty_addresses[str(expense.get("counterparty") or "supplier")]: expense_amount
+                        _fresh_counterparty_address(
+                            url,
+                            username,
+                            password,
+                            counterparty_wallets,
+                            counterparty_addresses,
+                            str(expense.get("counterparty") or "supplier"),
+                        ): expense_amount
                     },
                     _varied_amount(
                         (expense_fee * fee_multiplier).quantize(SAT),
@@ -2359,6 +2549,8 @@ def _generate_stress_history(
                         salt=31 + expense_index,
                         spread_bp=fee_spread_bp,
                     ),
+                    combine=(cycle_number + expense_index) % 2 == 1
+                    and cycle_number > consolidated_after.get(str(expense["role"]), 0),
                 )
                 if truth is not None:
                     truth.record_transaction(
@@ -2374,7 +2566,21 @@ def _generate_stress_history(
                     password,
                     mining_address,
                     current_ts,
-                    _event_timestamp(cycle_ts, cycle_number, event_slot),
+                    expense_ts,
+                )
+                expense_events.append(
+                    {
+                        "key": expense_key,
+                        "expense": expense_id,
+                        "cycle": cycle_number,
+                        "txid": txids[expense_key],
+                        "wallet": active_wallet(expense["role"]).label,
+                        "amount_btc": format(expense_amount, "f"),
+                        "amount_eur": expense.get("amount_eur"),
+                        "paid_at": _iso_from_ts(current_ts),
+                        # The month the bill covers: its cycle's month.
+                        "period": _iso_from_ts(cycle_ts)[:7],
+                    }
                 )
                 event_slot += 1
 
@@ -2402,7 +2608,7 @@ def _generate_stress_history(
                 password,
                 mining_address,
                 current_ts,
-                _event_timestamp(cycle_ts, cycle_number, event_slot),
+                _event_timestamp(cycle_ts, cycle_number, event_slot, window_end),
             )
             pool_payout_count += 1
             event_slot += 1
@@ -2449,7 +2655,7 @@ def _generate_stress_history(
                 password,
                 mining_address,
                 current_ts,
-                _event_timestamp(cycle_ts, cycle_number, event_slot),
+                _event_timestamp(cycle_ts, cycle_number, event_slot, window_end),
             )
             internal_transfer_counts[rule_id] += 1
             internal_transfer_count += 1
@@ -2460,8 +2666,8 @@ def _generate_stress_history(
             bridge_id = bridge["id"]
             source = active_wallet(bridge["from_role"])
             target = active_wallet(bridge["to_role"])
-            out_ts = _event_timestamp(cycle_ts, cycle_number, event_slot)
-            in_ts = _event_timestamp(cycle_ts, cycle_number, event_slot + 1)
+            out_ts = _event_timestamp(cycle_ts, cycle_number, event_slot, window_end)
+            in_ts = _event_timestamp(cycle_ts, cycle_number, event_slot + 1, window_end)
             if _is_core_wallet(source):
                 txids[f"{bridge_id}_out"] = _send_from_wallet(
                     url,
@@ -2563,6 +2769,54 @@ def _generate_stress_history(
                 current_ts = max(current_ts, in_ts)
             event_slot += 2
 
+        if (
+            liquid_payments.get("enabled")
+            and cycle_number >= int(liquid_payments["start_cycle"])
+            and (cycle_number - int(liquid_payments["start_cycle"])) % int(liquid_payments["every_cycles"]) == 0
+        ):
+            # Routine Liquid business: a customer pays in L-BTC, a supplier is
+            # paid from the same wallet a few days later.
+            liquid_wallet = active_wallet(str(liquid_payments["role"]))
+            for direction, spec_key in (("inbound", "receipt"), ("outbound", "payment")):
+                event_ts = _event_timestamp(cycle_ts, cycle_number, event_slot, window_end)
+                amount = _varied_amount(
+                    _recurring_btc(
+                        liquid_payments[spec_key],
+                        rate=cycle_rate,
+                        label=f"stress.liquid_payments.{spec_key}",
+                    ),
+                    cycle_number,
+                    salt=171 if direction == "inbound" else 173,
+                    spread_bp=variation_bp,
+                    ragged_sats=991 if direction == "inbound" else 0,
+                    scale=receipt_scale if direction == "inbound" else spend_scale,
+                )
+                elements_current_ts = max(elements_current_ts, event_ts - 600)
+                liquid_key = f"liquid_{spec_key}_{cycle_number:03d}"
+                txids[liquid_key] = rpc(
+                    elements_url,
+                    username,
+                    password,
+                    "sendtoaddress",
+                    [
+                        liquid_wallet.receive_address() if direction == "inbound" else liquid_external_address,
+                        amount,
+                    ],
+                    wallet=liquid_faucet_wallet if direction == "inbound" else liquid_wallet.core_wallet,
+                )
+                if truth is not None:
+                    truth.record_transaction(liquid_key, txids[liquid_key], liquid_wallet, direction, asset="LBTC")
+                elements_current_ts = _mine_at(
+                    elements_url,
+                    username,
+                    password,
+                    liquid_mining_address,
+                    elements_current_ts,
+                    event_ts,
+                )
+                liquid_payment_count += 1
+                event_slot += 1
+
     # A retired Liquid receive descriptor can still collect a delayed peg-in
     # after its scheduled migration. Sweep those stragglers once the historical
     # timeline is complete, mirroring the operational catch-up pass an
@@ -2608,6 +2862,7 @@ def _generate_stress_history(
         "receipt_wallets": len(receipt_plan),
         "payment_wallets": len(payment_plan),
         "business_expenses": business_expense_count,
+        "expense_events": expense_events,
         "receipt_events": receipt_event_count,
         "payment_events": payment_event_count,
         "scheduled_operations": scheduled_operation_count,
@@ -2621,13 +2876,14 @@ def _generate_stress_history(
         "internal_transfers": internal_transfer_count,
         "internal_transfer_ids": internal_transfer_ids,
         "swap_bridges": swap_bridge_count,
+        "liquid_payments": liquid_payment_count,
         "mined_rewards": mined_reward_count,
         "variation_bp": variation_bp,
         "economic_regimes": regime_labels_seen,
         "first_cycle_rate": format(cycle_rates[0], "f") if cycle_rates else None,
         "last_cycle_rate": format(cycle_rates[-1], "f") if cycle_rates else None,
         "rows_expected": (
-            receipt_event_count * len(receipt_plan)
+            receipt_event_count
             + payment_event_count
             + business_expense_count
             + (rotations_count * 2)
@@ -2637,6 +2893,7 @@ def _generate_stress_history(
             + (swap_bridge_count * 2)
             + mined_reward_count
             + pool_payout_count
+            + liquid_payment_count
         ),
         "span_days": (cycles - 1) * days_between_cycles + _stress_jitter_bp(cycles, 79, 5),
     }
@@ -4536,6 +4793,10 @@ def run_demo(
                 [counterparty.replace("_", " "), "bech32"],
                 wallet=wallet_name,
             )
+        exchange_customers = f"kassiber-demo-{run_id}-exchange-customers"
+        _ensure_wallet(url, username, password, exchange_customers)
+        created_core_wallets.append(exchange_customers)
+        counterparty_wallets["exchange_customers"] = exchange_customers
         rpc(
             url,
             username,
@@ -4544,11 +4805,29 @@ def run_demo(
             [
                 "",
                 {
+                    # The payers' reserve coin; their many small coins follow below.
                     counterparty_addresses[key]: (
-                        Decimal("1000") if key in {"customer_pool", "exchange"} else Decimal("100")
+                        Decimal("50") if key in {"customer_pool", "exchange"} else Decimal("100")
                     )
                     for key in counterparty_addresses
                 },
+            ],
+            wallet=faucet_wallet,
+        )
+        rpc(
+            url,
+            username,
+            password,
+            "sendmany",
+            [
+                "",
+                _fund_payer_coins(
+                    url,
+                    username,
+                    password,
+                    faucet_wallet,
+                    {key: counterparty_wallets[key] for key in ("customer_pool", "exchange")},
+                ),
             ],
             wallet=faucet_wallet,
         )
@@ -4641,6 +4920,12 @@ def run_demo(
         for wallet_key in funded_wallet_keys:
             truth.record_transaction("initial_funding", txids["initial_funding"], wallets[wallet_key], "inbound")
         current_ts = _mine(url, username, password, faucet_wallet, mining_address, current_ts)
+        # Liquid opens later than the Bitcoin books: its wallets start when the
+        # scenario says the organization adopted it (never before mainnet).
+        liquid_start = (scenario.get("stress") or {}).get("liquid_start_time")
+        if liquid_start:
+            elements_current_ts = max(elements_current_ts, _parse_iso_to_ts(str(liquid_start)))
+            rpc(elements_url, username, password, "setmocktime", [elements_current_ts])
         elements_current_ts = _seed_live_liquid_wallets(
             elements_url,
             username,

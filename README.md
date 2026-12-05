@@ -14,7 +14,7 @@ server. The desktop app is written in Rust with the
 [Rune](https://github.com/anomalyco/rune) UI framework
 ([`crates/kassiber-desktop`](crates/kassiber-desktop/README.md)).
 
-**Pre-alpha:** expect breaking changes and incorrect accounting or tax output.
+**Alpha:** expect breaking changes and incorrect accounting or tax output.
 Do not use Kassiber as the sole basis for filings or financial decisions.
 
 ## What it covers

@@ -13,6 +13,7 @@ pub(crate) mod maint;
 mod network;
 mod notifications;
 pub(crate) mod overlays;
+pub(crate) mod progress;
 pub(crate) mod search;
 pub(crate) mod sidebar;
 pub(crate) mod titlebar;
@@ -66,6 +67,9 @@ pub struct Recent {
     pub book: String,
 }
 
+/// How many Recent entries each book keeps ([`ShellUi::note`]).
+pub const RECENT_PER_BOOK: usize = 20;
+
 pub struct ShellUi {
     pub popup: Option<Popup>,
     /// The sync card is in the foreground (not "Continue in background").
@@ -112,6 +116,8 @@ pub struct ShellUi {
     pub panel_rect: [f32; 4],
     /// The animated wordmarks (nav, lock screen, Welcome, the sync card's K).
     pub marks: wordmark::Marks,
+    /// The route progress seam's clock.
+    pub progress: progress::Progress,
     /// The route path the leave hook last saw (`transient::on_leave`).
     pub page: String,
 }
@@ -148,6 +154,7 @@ impl Default for ShellUi {
             panel_rect: [0.0; 4],
             window_h: 0.0,
             marks: Default::default(),
+            progress: Default::default(),
             page: String::new(),
         }
     }
@@ -179,17 +186,27 @@ impl ShellUi {
         let Some(book) = self.book.clone() else {
             return;
         };
+        // The same secret floor as toasts and the RAM log.
+        let floor = crate::reports::diag::redact::secret_floor_text;
         self.recent.insert(
             0,
             Recent {
-                title: title.to_owned(),
-                body,
+                title: floor(title),
+                body: body.map(|b| floor(&b)),
                 tone,
                 at,
-                book,
+                book: book.clone(),
             },
         );
-        self.recent.truncate(20);
+        // Twenty per book: a busy book does not push out another's history.
+        let mut kept = 0;
+        self.recent.retain(|r| {
+            if r.book != book {
+                return true;
+            }
+            kept += 1;
+            kept <= RECENT_PER_BOOK
+        });
     }
 
     /// The open book's Recent entries.
@@ -646,14 +663,14 @@ pub(crate) fn popover_header(tk: &Tk, title: &str, desc: Option<&str>, trailing:
             .color(tk.fg)
             .role("heading")
             .level(2)
-            .wrap(),
+            .wrap_anywhere(),
     );
     if let Some(d) = desc {
         texts = texts.child(
             text(d.to_owned())
                 .font(tk.tsm(400.0))
                 .color(tk.muted_fg)
-                .wrap(),
+                .wrap_anywhere(),
         );
     }
     let mut r = row()
@@ -790,7 +807,7 @@ pub(crate) fn menu_row_spaced(
             text(label.to_owned())
                 .font(tk.tsm(400.0))
                 .color(tk.fg)
-                .wrap()
+                .wrap_anywhere()
                 .grow(1.0)
                 .min_w(0.0),
         );
@@ -829,7 +846,7 @@ pub(crate) fn menu_row(
         text(label.to_owned())
             .font(tk.tsm(400.0))
             .color(tk.fg)
-            .wrap()
+            .wrap_anywhere()
             .grow(1.0)
             .min_w(0.0),
     );
@@ -862,14 +879,14 @@ pub(crate) fn check_row(
         text(label.to_owned())
             .font(tk.tsm(400.0))
             .color(tk.fg)
-            .wrap(),
+            .wrap_anywhere(),
     );
     if let Some(d) = detail {
         label_col = label_col.child(
             text(d.to_owned())
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg)
-                .wrap(),
+                .wrap_anywhere(),
         );
     }
     let mut content = row()
@@ -919,7 +936,8 @@ pub(crate) fn menu_label(tk: &Tk, label: &str) -> El {
             text(label.to_owned())
                 .font(tk.tsm(500.0))
                 .color(tk.fg)
-                .grow(1.0),
+                .wrap_anywhere()
+                .shrink(),
         )
 }
 
@@ -968,6 +986,13 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
         .border(1.0, tk.border.alpha(tk.border.a * 0.7))
         .border_layout()
         .clip_rounded(tk.r(1.0))
+        // The lock's night side under its page (`crate::art`).
+        .children(
+            (app.locked && app.onboarding.import_root_error.is_none()).then(|| {
+                let (w, h) = crate::art::lock_panel_size(app, tk);
+                crate::art::backdrop(app, w, h, &crate::art::lock_light(app, tk, w, h))
+            }),
+        )
         .child({
             // The docked transaction detail panel sits beside the scrolling page (both screens).
             let main = col()
@@ -1011,17 +1036,11 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
                 .children(dock)
         });
     // The card shows for a running or failed book refresh until "Continue in background"
-    // (running) or "Close" (failed); the progress line shows under it and for any other job.
-    let card = !app.locked
-        && app.shell.sync_card_open
-        && app
-            .shell
-            .maint
-            .as_ref()
-            .is_some_and(|m| m.job == maint::Job::BookRefresh);
-    let job_running = app.shell.maint.as_ref().is_some_and(|m| !m.failed);
-    if (app.busy.reads > 0 || job_running) && !app.locked {
-        panel = panel.child(overlays::route_progress(app, tk, !card));
+    // (running) or "Close" (failed); while it is closed the progress seam shows the job, and
+    // reads that take a moment.
+    let card = progress::card_open(app);
+    if progress::shows(app) {
+        panel = panel.child(progress::view(app, tk));
     }
     if card {
         // In the window's overlay layer over the panel's rect, not inside the page: page
@@ -1037,6 +1056,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
     if !app.locked {
         panel = panel.children(crate::nav::affordance(app, tk));
     }
+    // The books just opened: the sunrise over where the lock stood, then the page fades in.
+    layer.extend(crate::art::sunrise_overlay(app, tk));
     let mut body = row().w_full().grow(1.0).min_h(0.0);
     if !app.locked {
         body = body.child(sidebar::view(app, tk, folded, layer));

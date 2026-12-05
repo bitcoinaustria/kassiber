@@ -57,7 +57,11 @@ fn frozen_python_desktop_responses_and_database_states() {
         } else {
             dict([("error", get(record, "error").unwrap().clone())])
         };
-        assert_eq!(canonical(&outcome), canonical(&expected), "{index} {kind}");
+        assert_eq!(
+            canonical(&legacy_profile_projection(&outcome)),
+            canonical(&expected),
+            "{index} {kind}"
+        );
         let Value::Dict(tables) = get(record, "state").unwrap() else {
             panic!()
         };
@@ -93,7 +97,7 @@ fn frozen_python_desktop_responses_and_database_states() {
                 .collect::<std::result::Result<Vec<_>, _>>()
                 .unwrap();
             assert_eq!(
-                canonical(&Value::List(values)),
+                canonical(&legacy_profile_projection(&Value::List(values))),
                 canonical(expected),
                 "state {index} {kind} {table}"
             );

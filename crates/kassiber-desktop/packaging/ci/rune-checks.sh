@@ -60,6 +60,8 @@ if [ -n "$book" ]; then
   cp -R "$book"/. "$scratch/book/"
 else
   "$kassiber_bin" --data-root "$scratch/book" init >/dev/null
+  # Only this book may skip the wallet scenes it cannot draw; on a --book they must draw.
+  export KASSIBER_SCENE_CHECK_DEFAULT_BOOK=1
 fi
 # Linux runners have no display: Rune's headless runtime needs none (no window is opened).
 run cargo test --locked --release checks::scenes_are_accessible_and_translated -- --ignored --nocapture

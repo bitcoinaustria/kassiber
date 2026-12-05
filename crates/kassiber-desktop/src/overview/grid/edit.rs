@@ -4,7 +4,7 @@
 //! header's Edit button, and ends with Done or Escape. With the keyboard: arrows move the
 //! focused tile, S changes its size, Delete removes it; each change is announced.
 
-use rune::{Color, Drag, El, Key, KeyEvent, LiveRegion, Phase, Shadow, Tx, row, text};
+use rune::{Color, Drag, El, Key, KeyEvent, LiveRegion, Phase, Tx, row, text};
 
 use super::model::{Layout, Size, WidgetId, pack};
 use super::{copy, gallery, title};
@@ -248,9 +248,10 @@ fn remove(a: &mut App, id: WidgetId, tx: &mut Tx) {
     }
 }
 
-/// The remove badge on a tile's top left corner.
+/// The remove badge on a tile's top left corner. Stays its own control: it overlaps the tile's
+/// edge, so it needs an opaque fill; it has the size and circle of a `1.75` icon button.
 pub fn remove_badge(tk: &Tk, id: WidgetId, name: &str) -> El {
-    let d = tk.r(1.625);
+    let d = tk.r(1.75);
     let fill = if tk.dark {
         Color::WHITE.mix(tk.card, 0.22)
     } else {
@@ -264,12 +265,6 @@ pub fn remove_badge(tk: &Tk, id: WidgetId, name: &str) -> El {
         .radius(d / 2.0)
         .fill(fill)
         .hover(fill.mix(tk.alert.solid, 0.55))
-        .box_shadow(Shadow {
-            y: 1.0,
-            blur: 4.0,
-            color: Color::BLACK.alpha(0.25),
-            ..Shadow::default()
-        })
         .role("button")
         .label(copy::remove_named(name))
         .focusable(true)
@@ -278,22 +273,24 @@ pub fn remove_badge(tk: &Tk, id: WidgetId, name: &str) -> El {
         .on_press_tx(move |a: &mut App, tx: &mut Tx| remove(a, id, tx))
         .child(ic(
             &I::MINUS,
-            tk.r(1.0),
+            tk.r(0.875),
             if tk.dark { tk.background } else { tk.card },
         ))
 }
 
 /// The size control on a tile's bottom right corner: its size, a press takes the next one.
+/// Stays its own control: it sits over the tile's content, so its fill is opaque; otherwise it is
+/// an `Xs` button (height, pill, text).
 pub fn size_pill(tk: &Tk, id: WidgetId, name: &str, size: Size, w: f32, h: f32) -> El {
-    let ph = tk.r(1.5);
+    let ph = tk.r(1.75);
     let label = copy::size(size);
     row()
         .key(format!("ov-size-{}", id.id()))
         .pin(None, None, Some(tk.r(0.625)), Some(tk.r(0.625)))
         .max_w((w - tk.r(1.25)).max(0.0))
         .h(ph.min(h))
-        .px(tk.r(0.5))
-        .gap(tk.r(0.3))
+        .px(tk.r(0.625))
+        .gap(tk.r(0.25))
         .center_y()
         .radius(ph / 2.0)
         .fill(tk.fg.mix(tk.card, 0.86))
@@ -305,7 +302,7 @@ pub fn size_pill(tk: &Tk, id: WidgetId, name: &str, size: Size, w: f32, h: f32) 
         .cursor(rune::Cursor::Pointer)
         .on_press_tx(move |a: &mut App, tx: &mut Tx| cycle(a, id, tx))
         .child(ic(&I::MAXIMIZE_2, tk.r(0.75), tk.fg))
-        .child(text(label).font(tk.t2xs(600.0)).color(tk.fg))
+        .child(text(label).font(tk.txs(500.0)).color(tk.fg))
 }
 
 /// The page header's buttons: Add connection and Edit; while editing, Add widget, Reset and Done.
