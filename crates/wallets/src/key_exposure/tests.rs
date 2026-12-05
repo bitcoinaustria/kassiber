@@ -1125,3 +1125,76 @@ fn an_unconfirmed_receive_that_vanished_with_its_retracted_transaction_is_no_spe
     assert_eq!(a["receive_count"], 2);
     assert_eq!(a["exposure"], "spent");
 }
+
+#[test]
+fn a_bare_key_a_replaced_transaction_paid_to_stays_out() {
+    let conn = book();
+    let k = key(49);
+    let (a, wpkh, bare) = (p2wpkh(&key(50)), p2wpkh(&k), format!("21{}ac", hex(&k)));
+    tx(
+        &conn,
+        "hot",
+        1,
+        &[],
+        &[(&a, 1_000), (&wpkh, 2_000)],
+        &[&a, &wpkh],
+    );
+    // The replaced transaction paid the key bare; nothing spent that output.
+    let replaced = json!({"txid": id(2), "confirmations": 0,
+        "vin": [{"txid": id(1), "vout": 0, "witness": reveal(50)}],
+        "vout": [{"scriptpubkey": &bare, "value": 900}],
+        "observer_owned_scripts": [&a, &bare]});
+    insert(&conn, "hot", 2, &replaced.to_string());
+    let replacement = json!({"txid": id(3), "confirmations": 2,
+        "vin": [{"txid": id(1), "vout": 0, "witness": reveal(50)}],
+        "vout": [{"scriptpubkey": FOREIGN, "value": 950}],
+        "observer_owned_scripts": [&a]});
+    insert(&conn, "hot", 3, &replacement.to_string());
+    let report = run(&conn, None);
+    assert!(report["addresses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|x| x["script_pubkey"] != bare));
+    let other = find(&report, &wpkh);
+    assert_eq!(other["status"], "in_danger");
+    assert_eq!(other["public_key"], hex(&k));
+}
+
+#[test]
+fn a_stored_confirmation_time_settles_a_graph_without_one() {
+    let conn = book();
+    let (s, change) = (p2wpkh(&key(51)), p2wpkh(&key(52)));
+    tx(&conn, "hot", 1, &[], &[(&s, 1_000)], &[&s]);
+    // Bitcoin Core graphs carry no confirmation; `confirmed_at` does. The
+    // earlier spend kept its change; the confirmed one replaced it.
+    tx(
+        &conn,
+        "hot",
+        2,
+        &[(id(1), 0, reveal(51))],
+        &[(&change, 900)],
+        &[&s, &change],
+    );
+    tx(
+        &conn,
+        "cold",
+        3,
+        &[(id(1), 0, reveal(51))],
+        &[(FOREIGN, 950)],
+        &[],
+    );
+    conn.execute(
+        "UPDATE transactions SET confirmed_at = '2025-01-03T00:00:00Z' WHERE id = 'tx3-cold'",
+        [],
+    )
+    .unwrap();
+    let report = run(&conn, None);
+    assert_eq!(find(&report, &s)["outputs"][0]["spent_by"], id(3));
+    assert!(report["addresses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|x| x["script_pubkey"] != change));
+    assert_eq!(report["coverage"]["transactions_replaced"], 1);
+}
