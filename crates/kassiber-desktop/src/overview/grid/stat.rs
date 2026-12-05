@@ -12,6 +12,7 @@ use rune::{Color, Cx, El, Icon, TextStyle, col, el, row, text};
 use super::frame;
 use crate::app::App;
 use crate::theme::Tk;
+use crate::ui::oneline::{Cut, revealed_sensitive};
 use crate::ui::{ic, sensitive};
 
 /// A tile's figure: text (masked by the caller where needed, blurred while amounts are hidden
@@ -29,6 +30,15 @@ pub enum Figure {
     },
 }
 
+/// A tile's muted line: its text, colour, whether it blurs while amounts are hidden, and where it
+/// is cut when too long.
+struct Line {
+    text: String,
+    ink: Option<Color>,
+    sensitive: bool,
+    cut: Cut,
+}
+
 pub struct Stat {
     key: String,
     glyph: &'static Icon,
@@ -37,7 +47,7 @@ pub struct Stat {
     /// A part of the label its caption never cuts (a tax rate), when it is in the label.
     keep: Option<String>,
     figure: Figure,
-    line: Option<(String, Option<Color>, bool)>,
+    line: Option<Line>,
     spark: Option<(Vec<f64>, Color)>,
     fade: f32,
     action: Option<(&'static str, String, crate::app::Handler)>,
@@ -124,14 +134,27 @@ impl Stat {
         self
     }
 
-    pub fn line(mut self, s: impl Into<String>) -> Stat {
-        self.line = Some((s.into(), None, false));
-        self
+    pub fn line(self, s: impl Into<String>) -> Stat {
+        self.line_with(s, None, false)
     }
 
     /// The muted line with its own colour and whether it blurs while amounts are hidden.
     pub fn line_with(mut self, s: impl Into<String>, ink: Option<Color>, sensitive: bool) -> Stat {
-        self.line = Some((s.into(), ink, sensitive));
+        self.line = Some(Line {
+            text: s.into(),
+            ink,
+            sensitive,
+            cut: Cut::End,
+        });
+        self
+    }
+
+    /// Where the muted line is cut when too long: [`Cut::Middle`] for a name or host whose end
+    /// tells it apart. It cuts at its end otherwise.
+    pub fn line_cut(mut self, how: Cut) -> Stat {
+        if let Some(l) = &mut self.line {
+            l.cut = how;
+        }
         self
     }
 
@@ -369,18 +392,18 @@ fn tile(app: &App, tk: &Tk, s: Stat, style: TextStyle, inner_w: f32, room_for_sp
         .min_w(0.0)
         .gap(tk.r(0.125))
         .child(figure.opacity(s.fade));
-    if let Some((line, ink, sens)) = s.line {
+    if let Some(l) = s.line {
+        // Shows in full on hover while cut, but never what the blur hides.
         body = body.child(
-            sensitive(
-                line.clone(),
+            revealed_sensitive(
+                l.text,
+                l.cut,
                 tk.txs(400.0),
-                ink.unwrap_or(tk.muted_fg),
-                hide && sens,
+                l.ink.unwrap_or(tk.muted_fg),
+                hide && l.sensitive,
             )
             .single_line()
-            .truncate()
-            .min_w(0.0)
-            .help_when_truncated(line),
+            .min_w(0.0),
         );
     }
     c = c.child(body);
@@ -417,6 +440,54 @@ fn tile(app: &App, tk: &Tk, s: Stat, style: TextStyle, inner_w: f32, room_for_sp
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const DETAIL: &str = "0.12345678 BTC taxable · 0.87654321 BTC tax-free since 2024";
+
+    fn narrow_tile(app: &App, _: &mut Cx<App>) -> El {
+        let tk = Tk::new(true, 1.0);
+        let s = Stat::new("t", &crate::icons::WALLET, "Wallet", "1.00000000")
+            .sensitive(true)
+            .line_with(DETAIL, None, true);
+        col().child(col().w(140.0).min_w(0.0).child(tile(
+            app,
+            &tk,
+            s,
+            TextStyle::new(20.0, 600.0),
+            100.0,
+            false,
+        )))
+    }
+
+    fn hovers(privacy: crate::app::Privacy) -> Vec<String> {
+        let spec = rune::AppSpec::new(
+            "tile",
+            (600.0, 300.0),
+            crate::app::tests::quiet_app,
+            narrow_tile,
+        );
+        let mut rt =
+            rune::App::new(spec).headless_runtime((600.0, 300.0), rune::Env::new(true, 1.0));
+        rt.state.prefs.privacy = privacy;
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        crate::ui::oneline::probe::hovers(&rt.elements())
+    }
+
+    /// A cut amount line shows in full on hover, but not while amounts are hidden: the hover
+    /// would show what the blur hides.
+    #[test]
+    fn a_hidden_line_is_not_revealed_on_hover() {
+        use crate::app::Privacy;
+        assert!(hovers(Privacy::Normal).contains(&DETAIL.to_owned()));
+        for p in [Privacy::HideAmounts, Privacy::HideAll] {
+            assert!(
+                hovers(p).iter().all(|h| !h.contains("0.876")),
+                "{p:?}: {:?}",
+                hovers(p)
+            );
+        }
+    }
 
     #[test]
     fn tiles_wrap_into_even_rows() {

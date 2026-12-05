@@ -126,9 +126,69 @@ pub fn revealed_sensitive(
     if hidden { e } else { e.help_when_truncated(s) }
 }
 
+/// Lays out an element on its own, for tests of what a line shows and reveals.
+#[cfg(test)]
+pub(crate) mod probe {
+    use std::rc::Rc;
+
+    use rune::{App as RuneApp, AppSpec, Cx, El, Env, col};
+
+    #[derive(Default)]
+    struct Probe {
+        width: f32,
+        build: Option<Rc<dyn Fn() -> El>>,
+    }
+
+    fn view(s: &Probe, _: &mut Cx<Probe>) -> El {
+        let inner = s.build.as_ref().map_or_else(rune::el, |b| b());
+        col().child(col().w(s.width).min_w(0.0).child(inner))
+    }
+
+    /// The laid-out elements of `build`'s element in a column `width` points wide.
+    pub(crate) fn elements(width: f32, build: impl Fn() -> El + 'static) -> Vec<rune::ElementInfo> {
+        let spec = AppSpec::new("probe", (900.0, 200.0), Probe::default, view);
+        let mut rt = RuneApp::new(spec).headless_runtime((900.0, 200.0), Env::new(true, 1.0));
+        rt.state = Probe {
+            width,
+            build: Some(Rc::new(build)),
+        };
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        rt.elements()
+    }
+
+    /// Every hover text among `els`.
+    pub(crate) fn hovers(els: &[rune::ElementInfo]) -> Vec<String> {
+        els.iter().filter_map(|e| e.help.clone()).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A cut sensitive line reveals its whole text on hover, but not while hidden.
+    #[test]
+    fn a_hidden_line_has_no_hover() {
+        let id = "3f9a1c0b7e2d4a6f8b1c3e5d7f9a0b2c4d6e8f0a1b3c5d7e9f1a2b4c6d8e0f1a";
+        let build = move |hidden: bool| {
+            move || {
+                revealed_sensitive(
+                    id,
+                    Cut::Middle,
+                    rune::TextStyle::new(12.0, 400.0),
+                    rune::Color::WHITE,
+                    hidden,
+                )
+            }
+        };
+        assert_eq!(
+            probe::hovers(&probe::elements(120.0, build(false))),
+            [id.to_owned()]
+        );
+        assert!(probe::hovers(&probe::elements(120.0, build(true))).is_empty());
+    }
 
     #[test]
     fn names_and_ids_cut_in_the_middle() {

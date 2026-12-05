@@ -870,7 +870,9 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, _layer: &mut Vec<El>) -> El {
         st = if first.is_empty() {
             st.line(t("review:egress.status.unexpected"))
         } else {
+            // A host's end (its domain and port) tells it apart.
             st.line_with(first, Some(tk.destructive), false)
+                .line_cut(Cut::Middle)
         };
         stats.push(st);
     }
