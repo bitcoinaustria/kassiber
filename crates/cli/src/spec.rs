@@ -111,6 +111,7 @@ pub const RUST_ONLY_LEAVES: &[&str] = &[
     "wallets.import-bitfinex",
     "wallets.sync-bitcoinde",
     "wallets.import-bitcoinde",
+    "wallets.sync-coinos",
     "wallets.coverage",
     "wallets.attest-coverage",
     "journals.verify",
@@ -177,6 +178,7 @@ pub const CHANGED_ROWS_LEAVES: &[&str] = &[
     "wallets.sync-bitstamp",
     "wallets.sync-bitfinex",
     "wallets.sync-bitcoinde",
+    "wallets.sync-coinos",
     "wallets.import-ledger",
 ];
 /// `--amount-includes-fee`, a flag only the Rust backend accepts, on the
@@ -199,8 +201,14 @@ pub const PARALLEL_WALLETS_HELP: &str = "Wallets one sync fetches from this back
 pub const MCP_SERVE_DESKTOP_HELP: &str = "Forward MCP calls through the running Kassiber desktop app's active agent session (cannot be combined with --data-root, --project, --env-file, --workspace, or --profile)";
 /// Backend kinds only the Rust backend accepts, extra `--kind` choices of
 /// `backends create` and `backends update`.
-pub const RUST_ONLY_BACKEND_KINDS: &[&str] =
-    &["bitpanda", "bitvavo", "bitstamp", "bitfinex", "bitcoinde"];
+pub const RUST_ONLY_BACKEND_KINDS: &[&str] = &[
+    "bitpanda",
+    "bitvavo",
+    "bitstamp",
+    "bitfinex",
+    "bitcoinde",
+    "coinos",
+];
 
 /// The `--cost-basis-pool-scope` help: each country's scopes, its default
 /// when it has a choice.
