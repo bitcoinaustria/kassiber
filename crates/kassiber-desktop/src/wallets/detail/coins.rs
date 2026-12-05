@@ -11,7 +11,7 @@ use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::txdetail::widgets::{Variant, button_surface};
-use crate::ui::oneline::{Cut, revealed};
+use crate::ui::oneline::{Cut, line, revealed};
 use crate::ui::{ic, sensitive};
 
 /// `UTXO_PAGE_SIZE`.
@@ -490,6 +490,27 @@ fn fmt_outpoint(v: &str) -> String {
         .rev()
         .collect();
     format!("{head}…{tail}:{vout}")
+}
+
+/// An address or outpoint in its cell: the whole value on one line, cut in the middle by the
+/// room it gets (the column asks for its short form's width). While amounts are hidden, the
+/// short form masked, with nothing to hover. `reveal`: whole on hover while cut; off where the
+/// caller names the value on hover itself (the outpoint's button), so it has one tooltip.
+fn identifier(
+    full: &str,
+    short: String,
+    style: rune::TextStyle,
+    color: Color,
+    hide: bool,
+    reveal: bool,
+) -> El {
+    if hide {
+        sensitive(short, style, color, true).truncate()
+    } else if reveal {
+        revealed(full, Cut::Middle).font(style).color(color)
+    } else {
+        line(full, Cut::Middle).font(style).color(color)
+    }
 }
 
 fn fmt_address(v: &str) -> String {
@@ -978,9 +999,15 @@ fn table(
                     .gap(tk.r(0.25))
                     .center_y()
                     .child(
-                        sensitive(fmt_address(addr), tk.txs(400.0).mono(), tk.muted_fg, hide)
-                            .truncate()
-                            .shrink(),
+                        identifier(
+                            addr,
+                            fmt_address(addr),
+                            tk.txs(400.0).mono(),
+                            tk.muted_fg,
+                            hide,
+                            true,
+                        )
+                        .shrink(),
                     )
                     .child(ui::copy_button(
                         tk,
@@ -999,26 +1026,37 @@ fn table(
             crate::ui::table::chip(tk, crate::ui::table::Tone::Info, None, status_label(r))
         };
         let rf = reference.clone();
-        let op_btn = row()
+        // The whole outpoint, cut in the middle; the button's hover names it whole. Masked,
+        // neither its name nor a hover gives it away.
+        let mut op_btn = row()
             .key(format!("wd-utxo-op-{key}"))
+            .min_w(0.0)
+            .shrink()
             .role("button")
             .label(if hide {
                 crate::ui::hidden_amount()
             } else {
-                fmt_outpoint(&op)
+                op.clone()
             })
-            .help(tr(
-                "connections:utxos.openLocalTransaction",
-                &[("outpoint", &fmt_outpoint(&op))],
-            ))
             .focusable(true)
             .on_press(move |a: &mut App| super::actions::open_utxo_transaction(a, &rf))
-            .child(sensitive(
-                fmt_outpoint(&op),
-                tk.txs(400.0).mono(),
-                tk.fg,
-                hide,
+            .child(
+                identifier(
+                    &op,
+                    fmt_outpoint(&op),
+                    tk.txs(400.0).mono(),
+                    tk.fg,
+                    hide,
+                    false,
+                )
+                .shrink(),
+            );
+        if !hide {
+            op_btn = op_btn.help(tr(
+                "connections:utxos.openLocalTransaction",
+                &[("outpoint", &op)],
             ));
+        }
         let rf2 = reference.clone();
         let mut tr_ = row()
             .key(format!("wd-utxo-{key}"))
@@ -1174,4 +1212,116 @@ pub fn panel(app: &App, tk: &Tk, width: f32) -> Vec<El> {
     }
     out.push(inventory(app, tk, width));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::Privacy;
+
+    const ADDRESS: &str =
+        "bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlhsceneaddressfortheoverflowtest";
+    const TXID: &str = "f591a36e0b7e2d4a6f8b1c3e5d7f9a0b2c4d6e8f0a1b3c5d7e9f1a2b4c6d5794b0";
+
+    fn app(privacy: Privacy) -> App {
+        let mut app = crate::app::tests::quiet_app();
+        app.prefs.privacy = privacy;
+        app.wallets.detail.utxo_visible = PAGE;
+        app.wallets.detail.utxos = Read::Ready(serde_json::json!({"utxos": [{
+            "id": "u1",
+            "outpoint": format!("{TXID}:3"),
+            "transaction_id": "tx-1",
+            "address": ADDRESS,
+            "amount": 0.5,
+            "amount_sat": 50_000_000,
+            "asset": "BTC",
+            "confirmation_status": "confirmed",
+            "block_time": "2025-03-05T12:00:00Z",
+            "branch_label": "Receive",
+            "address_index": 7,
+        }]}));
+        app
+    }
+
+    /// The inventory in a window narrow enough to cut both identifiers.
+    fn render(make: fn() -> App) -> Vec<rune::ElementInfo> {
+        fn view(app: &App, _cx: &mut rune::Cx<App>) -> El {
+            crate::i18n::set_lang(app.prefs.lang);
+            let tk = app.tk();
+            rune_kit::root(col().w(760.0).child(inventory(app, &tk, 760.0)), vec![])
+        }
+        let mut rt = rune::App::new(rune::AppSpec::new("coins", (760.0, 400.0), make, view))
+            .headless_runtime((760.0, 400.0), rune::Env::new(true, 1.0));
+        for _ in 0..3 {
+            rt.frame(1.0 / 60.0);
+        }
+        rt.elements()
+    }
+
+    /// Normal mode: the address and outpoint cells hold the whole values (cut in the middle by
+    /// layout) and name them whole on hover; the copy buttons keep them too.
+    #[test]
+    fn coin_identifiers_are_whole_and_revealed_on_hover() {
+        let els = render(|| app(Privacy::Normal));
+        let op = format!("{TXID}:3");
+        let address = els
+            .iter()
+            .find(|e| e.text.as_deref() == Some(ADDRESS))
+            .expect("the address text holds the whole address");
+        assert_eq!(address.help.as_deref(), Some(ADDRESS), "whole on hover");
+        assert!(
+            els.iter().any(|e| e.text.as_deref() == Some(op.as_str())),
+            "the outpoint text holds the whole outpoint"
+        );
+        let button = els
+            .iter()
+            .find(|e| e.key.as_deref() == Some("wd-utxo-op-u1"))
+            .expect("the outpoint's button");
+        assert_eq!(button.label.as_deref(), Some(op.as_str()));
+        assert!(
+            button.help.as_deref().is_some_and(|h| h.contains(&op)),
+            "its hover names the whole outpoint: {:?}",
+            button.help
+        );
+        // Cut: the cells are narrower than the whole values.
+        let op_text = els.iter().find(|e| e.text.as_deref() == Some(op.as_str()));
+        let op_w =
+            rune::text::measure(&op, &[], app(Privacy::Normal).tk().txs(400.0).mono(), None).0;
+        assert!(
+            op_text.is_some_and(|e| e.rect[2] < op_w),
+            "the outpoint is cut to its column"
+        );
+    }
+
+    /// Privacy modes: both stay masked, and no hover, name or text gives either away.
+    #[test]
+    fn masked_coin_identifiers_have_no_hover() {
+        for make in [(|| app(Privacy::HideAmounts)) as fn() -> App, || {
+            app(Privacy::HideAll)
+        }] {
+            let els = render(make);
+            for e in &els {
+                for s in [&e.text, &e.label, &e.help].into_iter().flatten() {
+                    assert!(
+                        !s.contains(ADDRESS) && !s.contains(TXID),
+                        "{:?} gives a whole identifier away: {s}",
+                        e.key
+                    );
+                }
+                if let Some(h) = &e.help {
+                    assert!(
+                        !h.contains(&TXID[..8]) && !h.contains(&ADDRESS[..12]),
+                        "{:?} hovers an identifier: {h}",
+                        e.key
+                    );
+                }
+            }
+            let button = els
+                .iter()
+                .find(|e| e.key.as_deref() == Some("wd-utxo-op-u1"))
+                .expect("the outpoint's button");
+            assert_eq!(button.help, None);
+            assert_eq!(button.label, Some(crate::ui::hidden_amount()));
+        }
+    }
 }
