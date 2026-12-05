@@ -827,34 +827,23 @@ fn job_row(app: &App, tk: &Tk) -> El {
             }
             _ => Some(p),
         });
-    let indeterminate = maint.is_none_or(|m| m.indeterminate || m.value.is_none());
-    let value = maint.and_then(|m| m.value).unwrap_or(0.0).clamp(0.0, 100.0) as f32;
-    // `h-1.5 rounded-full bg-muted`, the fill `bg-primary` (half width while indeterminate).
-    let track = tk.r(26.0);
-    let fill = if indeterminate {
-        let w = track / 2.0;
-        let mut f = el().w(w).h_full().radius(tk.r(0.1875)).fill(tk.primary);
-        if !app.shell.marks.reduced_motion() {
-            f = f.looping(rune::LoopSpec::slide(0.9, [-w, 0.0], [track, 0.0]));
-        } else {
-            f = f.w_full();
-        }
-        f
-    } else {
-        el().w(track * value / 100.0)
-            .h_full()
-            .radius(tk.r(0.1875))
-            .fill(tk.primary)
-    };
-    let bar = el()
+    // The progress cells, as the route seam and the refresh card draw them, over a faint track.
+    let w = app.shell.progress.note_w;
+    let mut bar = el()
         .key("sh-note-running-bar")
         .w_full()
-        .h(tk.r(0.375))
-        .radius(tk.r(0.1875))
-        .fill(tk.muted)
-        .clip_rounded(tk.r(0.1875))
-        .a11y_hidden()
-        .child(fill);
+        .h(super::progress::HEIGHT)
+        .clip_rounded(0.0)
+        .on_layout(|a: &mut App, r: [f32; 4]| a.shell.progress.note_w = r[2])
+        .a11y_hidden();
+    if w > 0.0 {
+        bar = bar.child(super::progress::cells(
+            app,
+            tk,
+            w,
+            super::progress::shown(app),
+        ));
+    }
     let mut head = row().gap(tk.r(0.25)).center_y().child(
         text(title.clone())
             .font(tk.tsm(500.0))

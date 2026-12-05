@@ -552,48 +552,6 @@ fn touch_id_notes(app: &App, tk: &Tk, mut form: El) -> El {
     form
 }
 
-/// `RouteTopProgressLine`: a 3 px line over the top of the page panel while reads load or a job
-/// runs; a percentage fills it, otherwise a third of it slides. Its label is an off-screen live
-/// region unless the sync card announces instead.
-pub fn route_progress(app: &App, tk: &Tk, announce: bool) -> El {
-    let maint = app.shell.maint.as_ref().filter(|m| !m.failed);
-    let reduced = app.shell.marks.reduced_motion();
-    let mut line = el()
-        .key("sh-progress")
-        .absolute(0.0, 0.0)
-        .w_full()
-        .h(3.0)
-        .clip_rounded(0.0);
-    let fill = match maint.filter(|m| m.determinate()) {
-        Some(m) => {
-            let pct = m.value.unwrap_or(0.0).clamp(0.0, 100.0) as f32 / 100.0;
-            row()
-                .key("sh-progress-fill")
-                .w_full()
-                .h(3.0)
-                .child(
-                    el().h(3.0)
-                        .grow(pct.max(0.0001))
-                        .fill(tk.primary.alpha(0.8)),
-                )
-                .child(el().h(3.0).grow((1.0 - pct).max(0.0001)))
-        }
-        None if reduced => el().w_full().h(3.0).fill(tk.primary.alpha(0.8)),
-        None => {
-            let w = tk.r(20.0);
-            el().w(w)
-                .h(3.0)
-                .fill(tk.primary.alpha(0.8))
-                .looping(LoopSpec::slide(0.9, [-w * 1.2, 0.0], [w * 6.0, 0.0]))
-        }
-    };
-    line = line.child(fill.a11y_hidden());
-    if let (true, Some(m)) = (announce, maint) {
-        line = line.child(el().size(1.0, 1.0).role("status").label(m.route_label()));
-    }
-    line
-}
-
 /// FirstSyncCard's header: the working K (an X once the refresh failed) in a `size-10
 /// rounded-lg` primary-tinted tile, beside the `text-sm` title and the `text-xs` body (an
 /// alert when it carries the failure).
@@ -606,7 +564,7 @@ fn sync_card_header(
     alert: bool,
 ) -> El {
     let (tint, icon) = if failed {
-        (tk.destructive, ic(&I::X, tk.r(1.25), tk.destructive))
+        (tk.destructive, super::progress::cell_x(tk.destructive))
     } else {
         (
             tk.primary,
@@ -674,7 +632,6 @@ pub fn sync_card(app: &App, tk: &Tk, at: Option<[f32; 4]>) -> El {
         return el();
     };
     let failed = m.failed;
-    let reduced = app.shell.marks.reduced_motion();
     // A book's very first sync says so (`isFirstSync`); the title is always the progress's own.
     let first = crate::onboarding::is_first_sync(app);
     let body = if failed {
@@ -743,46 +700,24 @@ pub fn sync_card(app: &App, tk: &Tk, at: Option<[f32; 4]>) -> El {
                         .color(tk.muted_fg),
                 ),
         );
-    // `h-1.5 rounded-full bg-primary/15`; the fill `bg-primary/80` (`bg-destructive/80` failed).
-    let ink = if failed {
-        tk.destructive.alpha(tk.destructive.a * 0.8)
-    } else {
-        tk.primary.alpha(0.8)
-    };
-    let track = el()
+    // The progress cells over their faint track, as the route seam draws them; a failed refresh
+    // fills its share in the destructive colour, still.
+    let h = super::progress::HEIGHT;
+    let mut bar = el()
+        .key("sh-sync-bar")
         .w_full()
-        .h(tk.r(0.375))
-        .radius(tk.r(0.1875))
-        .fill(tk.primary.alpha(0.15))
-        .clip_rounded(tk.r(0.1875))
+        .h(h)
+        .clip_rounded(0.0)
+        .on_layout(|a: &mut App, r: [f32; 4]| a.shell.progress.card_w = r[2])
         .a11y_hidden();
-    let bar = if determinate {
-        let pct = value as f32 / 100.0;
-        track.child(
-            row()
-                .key("sh-sync-fill")
-                .w_full()
-                .h_full()
-                .child(
-                    el().h_full()
-                        .grow(pct.max(0.0001))
-                        .radius(tk.r(0.1875))
-                        .fill(ink),
-                )
-                .child(el().h_full().grow((1.0 - pct).max(0.0001))),
-        )
-    } else if failed || reduced {
-        track.child(el().w_full().h_full().radius(tk.r(0.1875)).fill(ink))
-    } else {
-        let w = tk.r(14.0);
-        track.child(
-            el().w(w)
-                .h_full()
-                .radius(tk.r(0.1875))
-                .fill(ink)
-                .looping(LoopSpec::slide(0.9, [-w, 0.0], [tk.r(42.0), 0.0])),
-        )
-    };
+    let w = app.shell.progress.card_w;
+    if failed && w > 0.0 {
+        let pct = determinate.then_some(value as f32 / 100.0);
+        bar = bar.child(super::progress::failed_cells(tk, w, pct).key("sh-sync-fill"));
+    } else if w > 0.0 {
+        let pct = super::progress::shown(app);
+        bar = bar.child(super::progress::cells(app, tk, w, pct).key("sh-sync-fill"));
+    }
     let progress = col()
         .w_full()
         .pt(tk.r(1.0))
@@ -809,31 +744,24 @@ pub fn sync_card(app: &App, tk: &Tk, at: Option<[f32; 4]>) -> El {
         let done = determinate && i < if failed { failed_index } else { active };
         let this_failed = failed && i == failed_index;
         let is_active = !failed && i == active;
+        use super::progress::Mark;
         let dot = row()
             .size(tk.r(1.0), tk.r(1.0))
             .center()
-            .radius(tk.r(0.5))
-            .a11y_hidden();
-        let dot = if this_failed {
-            dot.fill(tk.destructive)
-                .child(ic(&I::X, tk.r(0.75), Color::WHITE))
-        } else if done {
-            dot.fill(tk.primary.alpha(0.8))
-                .child(ic(&I::CHECK, tk.r(0.75), tk.background))
-        } else if is_active {
-            let spin = ic(&I::LOADER_CIRCLE, tk.r(0.875), tk.primary);
-            dot.child(if reduced {
-                spin
-            } else {
-                spin.looping(LoopSpec::rotation(1.0))
-            })
-        } else {
-            dot.child(
-                el().size(tk.r(0.375), tk.r(0.375))
-                    .radius(tk.r(0.1875))
-                    .fill(tk.muted_fg.alpha(tk.muted_fg.a * 0.4)),
-            )
-        };
+            .a11y_hidden()
+            .child(super::progress::mark(
+                app,
+                tk,
+                if this_failed {
+                    Mark::Failed
+                } else if done {
+                    Mark::Done
+                } else if is_active {
+                    Mark::Running
+                } else {
+                    Mark::Waiting
+                },
+            ));
         let (style, color) = if this_failed {
             (tk.txs(500.0), tk.destructive)
         } else if done {

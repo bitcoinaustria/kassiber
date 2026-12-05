@@ -2,7 +2,7 @@
 //! switcher, the page title and Alpha chip, then the right cluster — book status, the refresh
 //! split button, notifications, currency, theme, privacy, network, lock and the side panel.
 
-use rune::{Color, El, Icon, LoopSpec, col, el, row, text};
+use rune::{Color, El, Icon, col, el, row, text};
 use rune_kit::Placement;
 
 use super::sidebar::shortcut;
@@ -12,8 +12,8 @@ use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::button;
+use crate::ui::ic;
 use crate::ui::popup::{Popup as Popup_, TriggerExt};
-use crate::ui::{dot, ic};
 
 /// A title-bar icon button: the shared 2 rem ghost icon button, in the soft fill while `active`
 /// (its menu or panel open).
@@ -195,13 +195,17 @@ fn freshness_look(tk: &Tk, f: Freshness) -> (Color, String, bool) {
     (color, t(key), pulse)
 }
 
-fn freshness_dot(tk: &Tk, color: Color, pulse: bool) -> El {
-    let d = dot(tk.r(0.375), color).a11y_hidden();
-    if pulse {
-        d.looping(LoopSpec::opacity(1.2, 0.0, 0.35, 1.0))
-    } else {
-        d
-    }
+/// The state's dot, one square cell in the progress cells' grain. While a job runs it blinks
+/// with their step (every half second) instead of a 60 fps opacity loop.
+fn freshness_dot(app: &App, tk: &Tk, color: Color, pulse: bool) -> El {
+    let dim = pulse && !(super::progress::step(app) / 6).is_multiple_of(2);
+    el().size(tk.r(0.375), tk.r(0.375))
+        .fill(if dim {
+            color.alpha(color.a * 0.35)
+        } else {
+            color
+        })
+        .a11y_hidden()
 }
 
 /// The title bar's book status, only when it's not OK (owner feedback: no standing "Up to date"):
@@ -213,6 +217,10 @@ fn freshness_dot(tk: &Tk, color: Color, pulse: bool) -> El {
 fn freshness(app: &App, tk: &Tk, narrow: bool) -> El {
     let f = freshness_state(app);
     let (color, label, pulse) = freshness_look(tk, f);
+    // The open refresh card shows (and announces) the running step; the title bar gives way.
+    if f == Freshness::Syncing && super::progress::card_open(app) {
+        return el().key("sh-freshness").size(0.0, 0.0);
+    }
     if f == Freshness::Current {
         return el()
             .key("sh-freshness")
@@ -237,7 +245,7 @@ fn freshness(app: &App, tk: &Tk, narrow: bool) -> El {
         .role("status")
         .label(spoken.clone())
         .help(format!("{} · {spoken}", t("chrome:shell.freshness.label")))
-        .child(freshness_dot(tk, color, pulse));
+        .child(freshness_dot(app, tk, color, pulse));
     if narrow {
         return r;
     }
@@ -267,7 +275,9 @@ fn refresh_split(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let h = tk.r(2.0);
     let mut spin = ic(&I::REFRESH_CW, tk.r(1.0), tk.muted_fg);
     if app.busy.syncing {
-        spin = spin.looping(LoopSpec::rotation(1.0));
+        // Eighth turns on the progress cells' step: it turns while a refresh runs and costs a
+        // frame only when it moves.
+        spin = spin.rotate((super::progress::step(app) % 8) as f32 * std::f32::consts::FRAC_PI_4);
     }
     let left = button::surface(
         tk,
@@ -445,7 +455,7 @@ fn refresh_status(app: &App, tk: &Tk) -> El {
                     .w_full()
                     .h(tk.r(1.25))
                     .center()
-                    .child(freshness_dot(tk, color, pulse)),
+                    .child(freshness_dot(app, tk, color, pulse)),
             ),
         )
         .child(texts)
