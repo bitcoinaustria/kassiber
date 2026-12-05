@@ -159,8 +159,8 @@ fn headline(p: &Value) -> String {
     }
 }
 
-/// What the check could not cover, as tags: unchecked transactions (amber, the result may be
-/// incomplete) and other chains (muted).
+/// What the check could not cover, as tags: unchecked transactions, unreadable outputs and
+/// disagreeing amounts (amber, the result may be incomplete) and other chains (muted).
 fn signals(tk: &Tk, p: &Value) -> Vec<El> {
     let coverage = p.get("coverage").cloned().unwrap_or(Value::Null);
     let complete = coverage
@@ -180,6 +180,19 @@ fn signals(tk: &Tk, p: &Value) -> Vec<El> {
             tc(
                 "keyExposure:coverage.inventoryUnreadable",
                 unread as usize,
+                &[],
+            ),
+        ));
+    }
+    let conflicts = n(&coverage, "amount_conflicts");
+    if !complete && conflicts > 0 {
+        out.push(crate::ui::tag(
+            tk,
+            crate::reports::books::kit::amber(tk),
+            Some(&I::TRIANGLE_ALERT),
+            tc(
+                "keyExposure:coverage.amountConflicts",
+                conflicts as usize,
                 &[],
             ),
         ));

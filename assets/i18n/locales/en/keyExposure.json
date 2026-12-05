@@ -32,7 +32,9 @@
     "otherChain_one": "{{count}} transaction on another chain (such as Liquid) is not assessed.",
     "otherChain_other": "{{count}} transactions on other chains (such as Liquid) are not assessed.",
     "inventoryUnreadable_one": "{{count}} stored output could not be read (no script or address); the result may be incomplete.",
-    "inventoryUnreadable_other": "{{count}} stored outputs could not be read (no script or address); the result may be incomplete."
+    "inventoryUnreadable_other": "{{count}} stored outputs could not be read (no script or address); the result may be incomplete.",
+    "amountConflicts_one": "{{count}} stored output has amounts that disagree between wallets; its amount is left out.",
+    "amountConflicts_other": "{{count}} stored outputs have amounts that disagree between wallets; their amounts are left out."
   },
   "list": {
     "title": "Addresses",

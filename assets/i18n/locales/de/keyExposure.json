@@ -32,7 +32,9 @@
     "otherChain_one": "{{count}} Transaktion auf einer anderen Chain (etwa Liquid) wird nicht bewertet.",
     "otherChain_other": "{{count}} Transaktionen auf anderen Chains (etwa Liquid) werden nicht bewertet.",
     "inventoryUnreadable_one": "{{count}} gespeichertes UTXO konnte nicht gelesen werden (kein Skript, keine Adresse); das Ergebnis ist womöglich unvollständig.",
-    "inventoryUnreadable_other": "{{count}} gespeicherte UTXOs konnten nicht gelesen werden (kein Skript, keine Adresse); das Ergebnis ist womöglich unvollständig."
+    "inventoryUnreadable_other": "{{count}} gespeicherte UTXOs konnten nicht gelesen werden (kein Skript, keine Adresse); das Ergebnis ist womöglich unvollständig.",
+    "amountConflicts_one": "Bei {{count}} gespeicherten UTXO widersprechen sich die Beträge zwischen Wallets; der Betrag bleibt offen.",
+    "amountConflicts_other": "Bei {{count}} gespeicherten UTXOs widersprechen sich die Beträge zwischen Wallets; die Beträge bleiben offen."
   },
   "list": {
     "title": "Adressen",
