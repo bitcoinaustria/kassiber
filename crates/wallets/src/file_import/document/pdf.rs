@@ -26,9 +26,14 @@ fn missing(tool: &str) -> AppError {
     .with_hint("Install poppler-utils, or export the statement pages as images and import those.")
     .with_details(dict([("tool", s(tool))]))
 }
+/// `tool` on `PATH`, then in the package-manager directories: a Finder-started
+/// app's `PATH` has no Homebrew directory.
 fn find(tool: &str) -> Result<PathBuf, AppError> {
     let paths = std::env::var_os("PATH").unwrap_or_default();
-    for directory in std::env::split_paths(&paths) {
+    let directories = std::env::split_paths(&paths)
+        .filter(|directory| !directory.as_os_str().is_empty())
+        .chain(kassiber_paths::tool_fallback_dirs());
+    for directory in directories {
         let candidate = directory.join(tool);
         if candidate.is_file() {
             #[cfg(unix)]

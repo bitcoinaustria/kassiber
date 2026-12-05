@@ -21,8 +21,8 @@ use crate::assistant::model::Provider;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::ui::ic;
 use crate::ui::popup::TriggerExt;
+use crate::ui::{Cut, ic, oneline};
 
 static STAR_FILLED: Icon = Icon {
     name: "kb-star-filled",
@@ -225,13 +225,17 @@ pub fn trigger(app: &App, tk: &Tk, host: &'static str) -> El {
     if let Some(c) = &current {
         r = r.child(provider_glyph(tk, c, tk.r(1.0)));
     }
+    // "Provider · model id": a cut in the middle keeps the provider and the model id's tail
+    // (its size and quantization); the trigger's tooltip has the whole label.
+    let cut = if a.selection.is_some() {
+        Cut::Middle
+    } else {
+        Cut::End
+    };
     r = r.child(
-        text(label)
+        oneline::line(label, cut)
             .font(tk.tsm(500.0).lh(tk.r(0.875)))
-            .color(ink)
-            .truncate()
-            .min_w(0.0)
-            .shrink(),
+            .color(ink),
     );
     if effort_label.is_some() || fast_on {
         let mut traits = row().gap(tk.r(0.25)).center_y();
@@ -927,7 +931,8 @@ fn content(app: &App, tk: &Tk, groups: &[super::Group], list_items: &[super::Ite
                     text(e.clone())
                         .font(tk.t2xs(400.0))
                         .color(tk.destructive)
-                        .wrap(),
+                        .wrap_anywhere()
+                        .shrink(),
                 ),
         );
     }
@@ -1033,13 +1038,11 @@ fn model_row(
         .or_else(|| m.prefix.as_ref().and(m.base_model.clone()))
         .unwrap_or_else(|| m.id.clone());
     let show_id = name != m.id;
+    // A model id keeps its tail (size, quantization) when cut; a display name cuts at the end.
     let mut title = row().gap(tk.r(0.375)).center_y().min_w(0.0).child(
-        text(name.clone())
+        oneline::revealed(name.clone(), Cut::of(&name))
             .font(tk.tsm(400.0).lh(tk.r(1.25)))
-            .color(tk.fg)
-            .truncate()
-            .min_w(0.0)
-            .shrink(),
+            .color(tk.fg),
     );
     if let Some(prefix) = &m.prefix {
         title = title.child(
@@ -1106,20 +1109,17 @@ fn model_row(
             );
         if show_id {
             line = line.child(
-                text(format!("· {}", m.id))
+                oneline::revealed(format!("· {}", m.id), Cut::Middle)
                     .font(sub.mono())
-                    .color(tk.muted_fg.alpha(0.8))
-                    .truncate()
-                    .min_w(0.0),
+                    .color(tk.muted_fg.alpha(0.8)),
             );
         }
         left = left.child(line);
     } else if show_id {
         left = left.child(
-            text(m.id.clone())
+            oneline::revealed(m.id.clone(), Cut::Middle)
                 .font(sub.mono())
-                .color(tk.muted_fg.alpha(0.8))
-                .truncate(),
+                .color(tk.muted_fg.alpha(0.8)),
         );
     }
     let mut right = row().gap(tk.r(0.25)).center_y();

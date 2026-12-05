@@ -683,7 +683,13 @@ fn level_details(app: &App, tk: &Tk, r: &Value, omitted: bool) -> Option<El> {
                 .py(tk.r(0.375))
                 .gap(tk.r(0.75))
                 .center_y()
-                .child(text(date).font(tk.txs(400.0)).color(tk.muted_fg).w(110.0))
+                .child(
+                    text(date)
+                        .font(tk.txs(400.0))
+                        .color(tk.muted_fg)
+                        .truncate()
+                        .w(110.0),
+                )
                 .child(
                     text(name)
                         .font(tk.txs(500.0))
@@ -692,12 +698,19 @@ fn level_details(app: &App, tk: &Tk, r: &Value, omitted: bool) -> Option<El> {
                         .grow(1.0)
                         .w(0.0),
                 )
-                .child(text(kind).font(tk.txs(400.0)).color(tk.muted_fg).w(90.0))
+                .child(
+                    text(kind)
+                        .font(tk.txs(400.0))
+                        .color(tk.muted_fg)
+                        .truncate()
+                        .w(90.0),
+                )
                 .child(amt.w(120.0).align(rune::Align::End))
                 .child(
                     text(prov)
                         .font(tk.txs(400.0))
                         .color(tk.muted_fg)
+                        .truncate()
                         .w(70.0)
                         .align(rune::Align::End),
                 );

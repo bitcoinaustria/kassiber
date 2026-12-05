@@ -551,14 +551,14 @@ fn card_with(
         text(title.to_owned())
             .font(tk.tsm(500.0))
             .color(tk.fg)
-            .wrap(),
+            .wrap_anywhere(),
     );
     if let Some(b) = body {
         texts = texts.child(
             text(b.to_owned())
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg)
-                .wrap(),
+                .wrap_anywhere(),
         );
     }
     if !details.is_empty() {
@@ -858,10 +858,12 @@ fn job_row(app: &App, tk: &Tk) -> El {
         .clip_rounded(tk.r(0.1875))
         .a11y_hidden()
         .child(fill);
-    let mut head = row()
-        .gap(tk.r(0.25))
-        .center_y()
-        .child(text(title.clone()).font(tk.tsm(500.0)).color(tk.fg).wrap());
+    let mut head = row().gap(tk.r(0.25)).center_y().child(
+        text(title.clone())
+            .font(tk.tsm(500.0))
+            .color(tk.fg)
+            .wrap_anywhere(),
+    );
     let mut words = col().grow(1.0).min_w(0.0);
     if refresh {
         head = head.child(ic(&I::CHEVRON_RIGHT, tk.r(0.875), tk.muted_fg));
@@ -887,7 +889,7 @@ fn job_row(app: &App, tk: &Tk) -> El {
             text(p)
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg)
-                .wrap()
+                .wrap_anywhere()
                 .mt(tk.r(0.25)),
         );
     }

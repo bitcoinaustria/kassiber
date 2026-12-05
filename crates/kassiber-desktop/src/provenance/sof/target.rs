@@ -843,7 +843,12 @@ fn target_row(tk: &Tk, r: &Value, active: bool, md: bool, hidden: bool, last: bo
                 .min_w(0.0)
                 .shrink()
                 .gap(tk.r(0.25))
-                .child(tb::cell_text(desc, tk.tsm(500.0), tk.fg))
+                .child(if desc == txid {
+                    // A bare txid keeps both ends.
+                    tb::cell_text(desc, tk.tsm(500.0), tk.fg).truncate_middle()
+                } else {
+                    tb::cell_text(desc, tk.tsm(500.0), tk.fg)
+                })
                 .child(meta),
         );
     let amount = tb::num(tk, model::tx_signed_amount(r), amount_ink, hidden);
@@ -883,11 +888,9 @@ fn target_row(tk: &Tk, r: &Value, active: bool, md: bool, hidden: bool, last: bo
         button
             .child(main)
             .child(row().w(150.0).justify_end().child(amount))
-            .child(row().w(160.0).min_w(0.0).child(tb::cell_text(
-                model::tx_wallet(r),
-                tk.tsm(400.0),
-                tk.muted_fg,
-            )))
+            .child(row().w(160.0).min_w(0.0).child(
+                tb::cell_text(model::tx_wallet(r), tk.tsm(400.0), tk.muted_fg).truncate_middle(),
+            ))
             .child(flow_col)
     } else {
         button.child(
@@ -903,7 +906,8 @@ fn target_row(tk: &Tk, r: &Value, active: bool, md: bool, hidden: bool, last: bo
                         model::tx_wallet(r)
                     ))
                     .font(tk.tsm(400.0))
-                    .color(tk.muted_fg),
+                    .color(tk.muted_fg)
+                    .truncate_middle(),
                 ),
         )
     };
@@ -1186,7 +1190,8 @@ fn coverage_panel(app: &App, tk: &Tk, cov: Option<&Value>, loading: bool) -> El 
                 .child(
                     text(t(&format!("sourceFunds:coverageBucket.{name}")).to_uppercase())
                         .font(tk.txs(400.0).tracking(0.3))
-                        .color(tk.fg.alpha(0.7)),
+                        .color(tk.fg.alpha(0.7))
+                        .truncate(),
                 )
                 .child(crate::ui::sensitive(
                     format!("{amount:.8}"),

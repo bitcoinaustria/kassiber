@@ -108,9 +108,10 @@ fn provider_rows_refuse_another_platforms_wallet() {
 }
 
 /// A date without a clock is marked as known only to the day, in the
-/// shared step (a generic CSV into an exchange's wallet) and from 21bitcoin's
-/// own reader; a time of day is not, and nor is a row of a wallet the
-/// exchange-transfer links never read.
+/// shared step (a generic CSV into an exchange's wallet or a generic wallet
+/// bound to one) and from 21bitcoin's own reader; a time of day is not, and
+/// nor is a row of a wallet the exchange-transfer links never read (an
+/// unbound generic wallet).
 #[test]
 fn a_date_without_a_clock_is_marked_day_precision() {
     let conn = book();
@@ -128,6 +129,19 @@ fn a_date_without_a_clock_is_marked_day_precision() {
     let raw = raws(&conn);
     assert_eq!(raw["day2"][TIME_PRECISION], "day");
     assert_eq!(raw["clock2"].get(TIME_PRECISION), None);
+    // A generic wallet the owner bound to a platform is read as that
+    // platform's, so its rows take the markers too.
+    conn.execute_batch("INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('bound','ws','p','Bound','custom','{\"exchange_platform_binding\":\"bitstamp\"}','2025-01-01');").unwrap();
+    import_into(
+        &conn,
+        &csv.replace("day,", "day3,").replace("clock,", "clock3,"),
+        Format::Csv,
+        "Bound",
+    )
+    .unwrap();
+    let raw = raws(&conn);
+    assert_eq!(raw["day3"][TIME_PRECISION], "day");
+    assert_eq!(raw["clock3"].get(TIME_PRECISION), None);
     import_into(
         &conn,
         &format!("{TWENTYONE}in,03.01.2022 10:11:12,BTC,0.002,,,BTC,0,deposit,receive\n"),
@@ -183,6 +197,39 @@ fn a_reimport_keeping_the_stored_time_keeps_its_day_marker() {
         ),
         3
     );
+}
+
+/// A dated withdrawal imported into a generic wallet before the owner bound
+/// it to River gains its destination address and its day marker together on
+/// one re-import of the same file: the address does not leave the day out.
+#[test]
+fn a_reimport_after_binding_learns_the_address_and_the_day_together() {
+    let conn = book();
+    conn.execute_batch("INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('generic','ws','p','Generic','custom','{}','2025-01-01');").unwrap();
+    let stored = |conn: &Connection| -> Vec<Json> {
+        conn.prepare("SELECT raw_json FROM transactions")
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .map(|raw| serde_json::from_str(&raw.unwrap()).unwrap())
+            .collect()
+    };
+    let csv = format!("{RIVER}2025-01-15,0.001,BTC,,,{MAIN},\n");
+    import_into(&conn, &csv, Format::River, "Generic").unwrap();
+    let raw = stored(&conn);
+    assert_eq!(raw.len(), 1);
+    assert_eq!(raw[0].get(markers::ADDRESS), None, "{raw:?}");
+    assert_eq!(raw[0].get(TIME_PRECISION), None);
+    conn.execute(
+        "UPDATE wallets SET config_json='{\"exchange_platform_binding\":\"river\"}' WHERE id='generic'",
+        [],
+    )
+    .unwrap();
+    import_into(&conn, &csv, Format::River, "Generic").unwrap();
+    let raw = stored(&conn);
+    assert_eq!(raw.len(), 1);
+    assert_eq!(raw[0][markers::ADDRESS], MAIN, "{raw:?}");
+    assert_eq!(raw[0][TIME_PRECISION], "day");
 }
 
 /// Strike: a withdrawal's Bitcoin address is kept; a Lightning address or

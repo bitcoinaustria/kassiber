@@ -11,7 +11,7 @@ use crate::assistant::model::{Msg, MsgStatus, ToolCall, ToolStatus};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::ui::ic;
+use crate::ui::{Cut, ic, oneline};
 
 /// `bg-message`: the page background mixed 8 % toward white (dark), `#ebebed` (light).
 fn message_fill(tk: &Tk) -> Color {
@@ -154,7 +154,7 @@ pub fn user(app: &App, tk: &Tk, m: &Msg, page: bool) -> El {
     let mut body = text(m.content.clone())
         .font(tk.tsm(400.0))
         .color(tk.fg)
-        .wrap()
+        .wrap_anywhere()
         .selectable(true);
     let mut bubble = col()
         .max_w(max_w(width))
@@ -775,7 +775,8 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
                     ))
                     .font(tk.tsm(400.0))
                     .color(tk.destructive)
-                    .wrap(),
+                    .wrap_anywhere()
+                    .shrink(),
                 ),
         );
     }
@@ -857,16 +858,24 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
                         .child(
                             text(source.to_uppercase())
                                 .font(tk.t2xs(500.0))
-                                .color(tk.muted_fg),
+                                .color(tk.muted_fg)
+                                .truncate(),
                         )
-                        .child(text(label).font(tk.tsm(500.0)).color(tk.fg).mt(2.0));
+                        .child({
+                            // A source named by a file or an id keeps both ends when cut.
+                            let cut = Cut::of(&label);
+                            oneline::revealed(label, cut)
+                                .font(tk.tsm(500.0))
+                                .color(tk.fg)
+                                .mt(2.0)
+                        });
                     if let Some(d) = detail {
                         card = card.child(
                             text(d)
                                 .font(tk.txs(400.0))
                                 .color(tk.muted_fg)
                                 .mt(2.0)
-                                .wrap(),
+                                .wrap_anywhere(),
                         );
                     }
                     card
@@ -910,7 +919,8 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
                         })
                         .font(tk.txs(400.0))
                         .color(tk.muted_fg)
-                        .wrap(),
+                        .wrap_anywhere()
+                        .shrink(),
                     ),
             );
         }
@@ -960,7 +970,8 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
             )
             .font(tk.tsm(400.0))
             .color(tk.destructive)
-            .wrap(),
+            .wrap_anywhere()
+            .shrink(),
         );
         if let Some(code) = &m.error_code {
             line = line.child(

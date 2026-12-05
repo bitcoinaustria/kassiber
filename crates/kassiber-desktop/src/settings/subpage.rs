@@ -485,7 +485,7 @@ pub fn view(app: &App, tk: &Tk, kind: Kind, layer: &mut Vec<El>) -> El {
             text(d)
                 .font(tk.tsm(400.0))
                 .color(tk.muted_fg)
-                .wrap()
+                .wrap_anywhere()
                 .max_w(tk.r(48.0)),
         );
     }
@@ -496,7 +496,12 @@ pub fn view(app: &App, tk: &Tk, kind: Kind, layer: &mut Vec<El>) -> El {
             tk,
             "set-page-aside",
             None,
-            vec![text(a).font(tk.tsm(400.0)).color(tk.muted_fg).wrap()],
+            vec![
+                text(a)
+                    .font(tk.tsm(400.0))
+                    .color(tk.muted_fg)
+                    .wrap_anywhere(),
+            ],
         )
     });
     let mut main = col().w_full().min_w(0.0);

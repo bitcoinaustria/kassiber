@@ -1115,10 +1115,26 @@ fn a_linked_and_an_internal_coinbase_send_reproduce_in_the_bundle() {
 /// wallet A's observed receipt of exactly its amount 30 minutes later, paid
 /// to `ADDRESS`: SQL to add to a frozen book.
 fn exchange_rows(named: &str) -> String {
+    let platform = if named.is_empty() {
+        serde_json::json!({"type": "1"})
+    } else {
+        serde_json::json!({"type": "1", "_kassiber_address": named})
+    };
+    platform_rows("bitstamp", &platform)
+}
+
+/// The receipt's txid in [`platform_rows`].
+const RECEIPT_TXID: &str = "e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7e7";
+
+/// A withdrawal without a typed txid from a wallet of platform `kind` whose
+/// raw object is `platform`, and wallet A's observed receipt of exactly its
+/// amount 30 minutes later, paid to `ADDRESS`: SQL to add to a frozen book.
+fn platform_rows(kind: &str, platform: &Value) -> String {
+    let platform = platform.to_string().replace('\'', "''");
     let script = kassiber_custody::interpretation::destination::resolve(ADDRESS)
         .unwrap()
         .script;
-    let txid = "e7".repeat(32);
+    let txid = RECEIPT_TXID;
     let raw = serde_json::json!({
         "txid": txid,
         "status": {"confirmed": true, "block_height": 840000},
@@ -1138,19 +1154,14 @@ fn exchange_rows(named: &str) -> String {
         .unwrap()
         .0;
     let quantity = kassiber_custody::evidence::observed_hash(&row).unwrap().0;
-    let platform = if named.is_empty() {
-        serde_json::json!({"type": "1"}).to_string()
-    } else {
-        serde_json::json!({"type": "1", "_kassiber_address": named}).to_string()
-    };
     let columns = "id,workspace_id,profile_id,wallet_id,external_id,external_id_kind,fingerprint,occurred_at,confirmed_at,direction,asset,amount,fee,amount_includes_fee,fiat_currency,fiat_rate,fiat_value,fiat_price_source,fiat_rate_exact,fiat_value_exact,kind,raw_json,created_at";
     format!(
         "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES
-           ('w-x','w','p','Bitstamp','bitstamp','{{\"chain\": \"bitcoin\", \"network\": \"main\"}}','2020'),
+           ('w-x','w','p','Platform','{kind}','{{\"chain\": \"bitcoin\", \"network\": \"main\"}}','2020'),
            ('w-a','w','p','Wallet A','address','{{\"chain\": \"bitcoin\", \"network\": \"main\", \"addresses\": [\"{ADDRESS}\"]}}','2020');
          INSERT INTO transactions({columns}) VALUES
-           ('x-buy','w','p','w-x','bitstamp:buy',NULL,'fp-x-buy','2026-01-02T10:00:00Z','2026-01-02T10:00:00Z','inbound','BTC',100100000000,0,0,'EUR',50000.0,50050.0,'manual','50000','50050.00000000','buy','{{\"type\": \"2\"}}','2020'),
-           ('x-out','w','p','w-x','bitstamp:out',NULL,'fp-x-out','2026-02-01T10:00:00Z','2026-02-01T10:00:00Z','outbound','BTC',50000000000,10000000,0,'EUR',50000.0,25000.0,'manual','50000','25000.00000000','withdrawal','{platform}','2020'),
+           ('x-buy','w','p','w-x','x:buy',NULL,'fp-x-buy','2026-01-02T10:00:00Z','2026-01-02T10:00:00Z','inbound','BTC',100100000000,0,0,'EUR',50000.0,50050.0,'manual','50000','50050.00000000','buy','{{\"type\": \"2\"}}','2020'),
+           ('x-out','w','p','w-x','x:out',NULL,'fp-x-out','2026-02-01T10:00:00Z','2026-02-01T10:00:00Z','outbound','BTC',50000000000,10000000,0,'EUR',50000.0,25000.0,'manual','50000','25000.00000000','withdrawal','{platform}','2020'),
            ('a-in','w','p','w-a','{txid}','txid','fp-a-in','2026-02-01T10:30:00Z','2026-02-01T10:30:00Z','inbound','BTC',50000000000,0,0,'EUR',50000.0,25000.0,'manual','50000','25000.00000000','deposit','{raw}','2020');
          INSERT INTO chain_observation_provenance(transaction_id,workspace_id,profile_id,wallet_id,authority_version,observer_ids_json,observer_kinds_json,chain,network,application_revision,graph_hash,quantity_hash,fee_attribution,observed_at,updated_at) VALUES('a-in','w','p','w-a',1,'[\"obs-1\"]','[\"esplora\"]','bitcoin','main','test-rev','{graph}','{quantity}','exact','2026-11-30T12:00:00Z','2026-11-30T12:00:00Z');
          UPDATE profiles SET journal_input_version = journal_input_version + 1;"
@@ -1205,6 +1216,95 @@ fn a_named_address_decides_alike_in_the_bundle() {
         if named == ADDRESS {
             assert!(inputs.contains("kassiber-script:main:"), "{named}");
         }
+        drop(book);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+/// The values custody's exchange rules compare raw platform fields against
+/// survive the projection as written, River's columns under any spelling,
+/// so a projected bundle links (or refuses) each withdrawal exactly as the
+/// book did and the export stays faithful: Binance's rails, `transferType`
+/// and `txId`, Bitstamp's internal types, River's rail and address columns.
+#[test]
+fn platform_rails_and_columns_decide_alike_in_the_bundle() {
+    let other = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
+    let cases = [
+        ("bitstamp", serde_json::json!({"type": "1"}), true),
+        ("bitstamp", serde_json::json!({"type": "14"}), false),
+        ("bitstamp", serde_json::json!({"type": " 35 "}), false),
+        ("binance", serde_json::json!({"network": "BTC"}), true),
+        ("binance", serde_json::json!({"network": "SEGWITBTC"}), true),
+        (
+            "binance",
+            serde_json::json!({"network": "LIGHTNING"}),
+            false,
+        ),
+        (
+            "binance",
+            serde_json::json!({"network": "BTC", "transferType": 0}),
+            true,
+        ),
+        (
+            "binance",
+            serde_json::json!({"network": "BTC", "transferType": " 0"}),
+            true,
+        ),
+        (
+            "binance",
+            serde_json::json!({"network": "BTC", "transferType": 1}),
+            false,
+        ),
+        (
+            "binance",
+            serde_json::json!({"network": "BTC", "transferType": "1"}),
+            false,
+        ),
+        (
+            "binance",
+            serde_json::json!({"network": "BTC", "txId": RECEIPT_TXID, "txid": RECEIPT_TXID}),
+            true,
+        ),
+        ("river", serde_json::json!({" METHOD ": "Lightning"}), false),
+        ("river", serde_json::json!({"method": "Bitcoin"}), true),
+        ("river", serde_json::json!({"DESTINATION": other}), false),
+        ("river", serde_json::json!({"destination": ADDRESS}), true),
+    ];
+    for (kind, platform, links) in cases {
+        let case = format!("{kind} {platform}");
+        let (root, book) = book("plain-unchanged", &platform_rows(kind, &platform));
+        let linked: i64 = book
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM journal_custody_decisions WHERE source_transaction_id = 'x-out' AND reason IN ('exchange_amount_time_unique', 'exchange_txid_exact')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            linked == 1,
+            links,
+            "{case}: {:?}",
+            quarantine_reasons(book.connection())
+        );
+        let exported = export(book.connection());
+        let manifest = &exported.manifest;
+        assert_eq!(
+            manifest["pseudonymization"]["faithful"], true,
+            "{case}: {manifest:#}"
+        );
+        assert_eq!(manifest["stored_check"]["status"], "identical", "{case}");
+        assert_eq!(
+            kassiber_replay::verify(&exported.sealed, PASSPHRASE, 3).unwrap()["status"],
+            "identical",
+            "{case}"
+        );
+        let document = open(&exported.sealed);
+        let inputs = document["parts"]["inputs"].as_str().unwrap();
+        assert!(
+            !inputs.contains(ADDRESS) && !inputs.contains(other),
+            "{case}"
+        );
         drop(book);
         std::fs::remove_dir_all(root).unwrap();
     }

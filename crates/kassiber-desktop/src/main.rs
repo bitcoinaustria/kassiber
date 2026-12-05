@@ -29,6 +29,7 @@ mod native;
 mod nav;
 mod onboarding;
 mod osleaks;
+mod overflow;
 mod overview;
 mod persist;
 mod provenance;
@@ -476,6 +477,7 @@ fn all_scenes() -> &'static [crate::app::Scene] {
         star::SCENES,
         osleaks::SCENES,
         art::SCENES,
+        overflow::SCENES,
     ] {
         all.extend_from_slice(area);
     }
@@ -650,11 +652,6 @@ static SCENES: &[crate::app::Scene] = &[
     ("network", |a| a.shell.toggle(shell::Popup::Network)),
     ("alpha", |a| a.shell.toggle(shell::Popup::Alpha)),
     ("locked", |a| a.locked = true),
-    // With developer tools on, the lock screen also offers the demo book.
-    ("locked-dev", |a| {
-        a.locked = true;
-        a.prefs.developer_tools = true;
-    }),
     // An unlock attempt while the daemon has not answered yet: the wordmark decrypts again.
     ("locked-attempt", |a| {
         a.locked = true;
