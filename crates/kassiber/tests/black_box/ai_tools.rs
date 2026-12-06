@@ -767,3 +767,64 @@ fn test_balance_checkpoint_tools_bind_the_book_and_project_the_read() {
         ["cp-csv"]
     );
 }
+
+/// `ui_reports_key_exposure` (docs/reference/key-exposure.md#assistant-and-mcp):
+/// the assistant reads the report's counts and amounts; the address, script
+/// and transaction id the owner's report names stay out.
+#[test]
+fn test_key_exposure_reads_counts_without_chain_identities() {
+    let sandbox = sandbox("desktop");
+    let key = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+    let script = format!("5120{key}");
+    let txid = "ab".repeat(32);
+    let raw = json!({
+        "txid": txid,
+        "vin": [],
+        "vout": [{"scriptpubkey": script, "value": 5000}],
+        "observer_owned_scripts": [script],
+    });
+    sandbox.sql(&format!(
+        "INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,raw_json,created_at)
+         VALUES('ke','w','p','cold','ke','2025-03-01T00:00:00Z','inbound','BTC',0,'{raw}','2025');"
+    ));
+    let remote = state(REMOTE, "desktop", json!({}));
+    let send = |arguments: Value, id: &str| -> Value {
+        let mut request = tool("ui_reports_key_exposure", arguments, id, remote.clone());
+        request["request_id"] = json!(id);
+        let records: Vec<Value> = sandbox
+            .daemon(&[request])
+            .iter()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|record| record["request_id"] != "stop")
+            .collect();
+        output(records.last().unwrap())
+    };
+    let read = send(json!({}), "exposure");
+    assert_eq!(read["ok"], true, "{read}");
+    let data = &read["envelope"]["data"];
+    assert_eq!(data["summary"]["in_danger_on_receive_count"], 1, "{data}");
+    assert_eq!(data["summary"]["in_danger_msat"], "5000000", "{data}");
+    assert_eq!(data["wallets"][0]["label"], "Cold", "{data}");
+    assert_eq!(
+        data["wallets"][0]["script_type_counts"]["p2tr"], 1,
+        "{data}"
+    );
+    let text = data.to_string();
+    for identity in [key, txid.as_str(), "bcrt1", "\"addresses\""] {
+        assert!(
+            !text.contains(identity),
+            "{identity} reached the assistant: {text}"
+        );
+    }
+    // Taproot counted only once spent from: the same coin is clean.
+    let hidden = send(json!({"wallet": "cold", "taproot_hidden": true}), "hidden");
+    let data = &hidden["envelope"]["data"];
+    assert_eq!(data["summary"]["in_danger_count"], 0, "{data}");
+    assert_eq!(data["summary"]["clean_funded_count"], 1, "{data}");
+    assert_eq!(
+        data["scope"]["wallet"],
+        json!({"id": "cold", "label": "Cold"})
+    );
+    let refused = send(json!({"format": "csv"}), "refused");
+    assert_eq!(refused["ok"], false, "{refused}");
+}

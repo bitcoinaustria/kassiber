@@ -776,8 +776,8 @@ shows the book's own Bitcoin addresses flagged for address reuse and for public
 keys already on chain, after Keyhole (see [key exposure](key-exposure.md)). Its
 wording presents it as optional Q-day preparation for the extra careful, not an
 urgent problem: a public key alone cannot spend coins today. Nothing on it is styled as an alarm (no red). Its header follows the
-other report pages: the title with an "Optional · Q-day prep" tag, the answer in
-one line by the report's state (a key revealed by a spend leads, then keys
+title bar, which names the page, so the header does not repeat the title: an
+"Optional · Q-day prep" tag, the answer in one line by the report's state (a key revealed by a spend leads, then keys
 public by script type; never reassuring while coverage is incomplete), and
 coverage gaps as tags. Three cards with Overview-style captions follow. "Coins
 by key exposure" shows per funded kind (revealed by a spend, public by script
@@ -794,13 +794,15 @@ address, kind and counts; "Show N empty addresses" adds the rest. A row opens to
 button for the outpoint (what a wallet's coin control selects), its full
 address, and its public key folded away. A folded "What this is about" explains
 Q-day, when each script type shows its key, and that the check is local. Amounts blur while amounts are
-hidden; addresses blur too (named "Hidden address"), the squares' labels then
-omit both, and with shares hidden the bar is left out. A kind holding an
+hidden; addresses, outpoints, scripts and public keys blur too (named "Hidden
+address"), the squares' labels then omit both, and with shares hidden the bar is left out. A kind holding an
 output of unknown amount shows "Amount unknown" and no bar. The read goes out
 with `App::send_ticket`, so a newer read or a book change drops an older answer. The read is local and read-only like Privacy Mirror's (refetched on
-mount and each book refresh cycle, retried before an error shows); nothing of
-it reaches the assistant, which sees the page as Privacy Mirror's privacy
-context.
+mount and each book refresh cycle, retried before an error shows). Nothing the
+page shows reaches the assistant: asked from this page, it gets the
+`/key-exposure` screen route with the privacy pack and reads the report's
+redacted counts through `ui_reports_key_exposure`
+([key exposure](key-exposure.md#assistant-and-mcp)).
 
 Settings -> AI providers displays each provider's API-key presence plus storage
 location/state. Saving provider metadata does not include the raw key in the

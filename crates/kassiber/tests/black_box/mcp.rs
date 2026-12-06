@@ -109,8 +109,13 @@ fn test_every_grant_lists_and_runs_what_it_covers() {
 /// One grant's session on a fresh copy of the desktop book: the sandbox,
 /// its dump before, and the reply lines.
 fn run_case(case: &Value) -> (Sandbox, String, Vec<String>) {
+    run_case_on(case, DESKTOP)
+}
+
+/// [`run_case`] on a book seeded with `seed`.
+fn run_case_on(case: &Value, seed: &str) -> (Sandbox, String, Vec<String>) {
     use std::os::unix::fs::PermissionsExt;
-    let mut sandbox = Sandbox::book(DESKTOP);
+    let mut sandbox = Sandbox::book(seed);
     let runtime = sandbox.path("rt");
     std::fs::create_dir_all(&runtime).unwrap();
     std::fs::set_permissions(&runtime, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -142,4 +147,63 @@ fn run_case(case: &Value) -> (Sandbox, String, Vec<String>) {
 
 fn writeln_line(t: &mut Transcript, sandbox: &Sandbox, line: &str) -> std::fmt::Result {
     std::fmt::Write::write_fmt(t.text_mut(), format_args!("< {}\n", sandbox.scrub(line)))
+}
+
+/// `reports_key_exposure` over `mcp serve` at the `read` grant with restricted
+/// access (docs/reference/key-exposure.md#assistant-and-mcp): the read runs on
+/// the query-only connection and returns counts, never the address, script or
+/// transaction id of the receive it counted.
+#[test]
+fn test_key_exposure_reads_counts_at_the_read_grant() {
+    let cases: Vec<Value> = serde_json::from_str(include_str!("ai/mcp_every_grant.json")).unwrap();
+    let case = cases
+        .iter()
+        .find(|case| case["grant"] == "read" && case["access"] == "restricted")
+        .unwrap();
+    let messages = case["messages"].as_array().unwrap();
+    let mut session: Vec<Value> = messages
+        .iter()
+        .filter(|m| {
+            matches!(
+                m["method"].as_str(),
+                Some("initialize" | "notifications/initialized")
+            )
+        })
+        .cloned()
+        .collect();
+    let mut call = messages
+        .iter()
+        .find(|m| m["method"] == "tools/call")
+        .unwrap()
+        .clone();
+    call["id"] = Value::from("ke");
+    call["params"]["name"] = Value::from("reports_key_exposure");
+    call["params"]["arguments"] = serde_json::json!({"wallet": "cold"});
+    session.push(call);
+    let key = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798";
+    let script = format!("5120{key}");
+    let txid = "ab".repeat(32);
+    let raw = serde_json::json!({
+        "txid": txid, "vin": [],
+        "vout": [{"scriptpubkey": script, "value": 5000}],
+        "observer_owned_scripts": [script],
+    });
+    let mut frozen = case.clone();
+    frozen["messages"] = Value::Array(session);
+    let seed = format!(
+        "{DESKTOP}\nINSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,raw_json,created_at) \
+         VALUES('ke','w','p','cold','ke','2025-03-01T00:00:00Z','inbound','BTC',0,'{raw}','2025');"
+    );
+    let (_, _, lines) = run_case_on(&frozen, &seed);
+    let reply: Value = lines
+        .iter()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .find(|reply| reply["id"] == "ke")
+        .unwrap_or_else(|| panic!("{lines:?}"));
+    let text = reply.to_string();
+    assert!(reply["result"]["isError"] != true, "{text}");
+    assert!(text.contains("in_danger_on_receive_count"), "{text}");
+    for identity in [key, txid.as_str(), "bcrt1"] {
+        assert!(!text.contains(identity), "{identity} reached MCP: {text}");
+    }
 }
