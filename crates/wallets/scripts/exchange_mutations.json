@@ -3234,8 +3234,8 @@
   {
     "id": "exchange-sync-corrections-refuse",
     "file": "crates/wallets/src/file_import/exchange_api.rs",
-    "find": "        mode: None,\n        changed_rows,\n    };",
-    "replace": "        mode: None,\n        changed_rows: changed_rows.or(Some(ChangedRows::Import)),\n    };",
+    "find": "        mode: None,\n        changed_rows,\n        amount_includes_fee: None,\n    };",
+    "replace": "        mode: None,\n        changed_rows: changed_rows.or(Some(ChangedRows::Import)),\n        amount_includes_fee: None,\n    };",
     "rule": "An API sync that corrects a stored row's amount refuses until the user answers.",
     "expect_failing": [
       "bitvavo_api_correction_of_an_exported_row_waits_for_the_users_choice"
