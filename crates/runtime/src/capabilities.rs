@@ -200,7 +200,7 @@ const DAEMON_READ_KINDS: &str = "
     ui.wallets.ledger_preview ui.wallets.import_preview ui.wallets.analyze_file ui.wallets.preview_descriptor
     ui.imports.list
     ui.wallets.detect_script_types ui.connections.sources ui.connections.btcpay.key_guide
-    ui.connections.exchange.status
+    ui.connections.exchange.status ui.connections.coinos.key_guide
     ui.connections.node.snapshot ui.reports.lightning_profitability
     ui.metadata.bip329.preview ui.exports.preview ui.reports.cross_check
     ai.providers.list ai.providers.get
@@ -259,6 +259,7 @@ const DAEMON_OPERATOR_KINDS: &str = "
     ui.connections.btcpay.create ui.connections.bullbitcoin_wallet.create
     ui.connections.btcpay.discover ui.connections.btcpay.test
     ui.connections.exchange.test ui.connections.exchange.preview ui.connections.exchange.create ui.connections.exchange.sync
+    ui.connections.coinos.test ui.connections.coinos.discover ui.connections.coinos.create
     ui.metadata.bip329.import ui.metadata.bip329.export ui.wallets.update
     ui.wallets.sync ai.chat ai.chat.cancel ai.chat.permission_mode ai.tool_call.consent ui.chat.attachments.upload
 ";

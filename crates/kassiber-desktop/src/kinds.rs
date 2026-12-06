@@ -243,6 +243,11 @@ pub const ALLOWED_DAEMON_KINDS: &[&str] = &[
     "ui.connections.exchange.preview",
     "ui.connections.exchange.create",
     "ui.connections.exchange.sync",
+    // The one Coinos setup (docs/reference/coinos.md#desktop-setup).
+    "ui.connections.coinos.key_guide",
+    "ui.connections.coinos.test",
+    "ui.connections.coinos.discover",
+    "ui.connections.coinos.create",
     "ui.sources.coverage",
     "ui.sources.attest_coverage",
     "ui.connections.node.snapshot",

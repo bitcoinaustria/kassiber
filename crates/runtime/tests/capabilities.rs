@@ -137,6 +137,17 @@ fn tables_match_python() {
             "ui.connections.btcpay.create",
         ),
         ("ui.connections.exchange.sync", "ui.connections.btcpay.test"),
+        // The one Coinos setup mirrors BTCPay's.
+        (
+            "ui.connections.coinos.key_guide",
+            "ui.connections.btcpay.key_guide",
+        ),
+        ("ui.connections.coinos.test", "ui.connections.btcpay.test"),
+        (
+            "ui.connections.coinos.discover",
+            "ui.connections.btcpay.discover",
+        ),
+        ("ui.connections.coinos.create", "ui.connections.btcpay.create"),
         ("ui.sources.coverage", "ui.wallets.list"),
         ("ui.sources.attest_coverage", "ui.loans.mark"),
         ("ui.journals.verify", "ui.journals.snapshot"),

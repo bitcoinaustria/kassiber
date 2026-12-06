@@ -1,0 +1,245 @@
+//! The desktop's one Coinos setup through the real daemon
+//! (docs/reference/coinos.md#desktop-setup): recognition, the local plan, the
+//! main token refused before any request, and the wallets `create` makes.
+//! The book runs under `KASSIBER_NO_EGRESS`, so a request that did leave
+//! would answer `network_egress_disabled`.
+
+#![cfg(feature = "test-harness")]
+
+mod support;
+
+use kassiber_envelope::get;
+use kassiber_pyjson::Value;
+use support::{kind_of, path, text, Desk};
+
+const SAMPLE: &str =
+    include_str!("../../../docs/exchanges/samples/coinosv3/coinos-history-2026-01-15.csv");
+const BOARD: &str = "e268b9b4aec632f82850c83b8e7be0c25e7506564bcee6cc80dd5d39afd59540";
+const ZPUB: &str = "zpub6rFR7y4Q2AijBEqTUquhVz398htDFrtymD9xYYfG1m4wAcvPhXNfE3EfH1r1ADqtfSdVCToUG868RvUUkgDKf31mGDtKsAYz2oz2AGutZYs";
+
+fn data(record: &Value) -> &Value {
+    assert_ne!(kind_of(record), "error", "{record:?}");
+    get(record, "data").expect("data")
+}
+
+fn error_code(record: &Value) -> &str {
+    assert_eq!(kind_of(record), "error", "{record:?}");
+    path(record, &["error", "code"]).and_then(text).unwrap()
+}
+
+fn list(value: &Value, key: &str) -> Vec<Value> {
+    match get(value, key) {
+        Some(Value::List(items)) => items.clone(),
+        other => panic!("{key}: {other:?}"),
+    }
+}
+
+/// A JWT-shaped token with `payload` (the signature is the server's
+/// business; Kassiber reads only the payload).
+fn jwt(payload: &str) -> String {
+    let part = |text: &str| {
+        kassiber_chain::encode_base64(text.as_bytes())
+            .trim_end_matches('=')
+            .replace('+', "-")
+            .replace('/', "_")
+    };
+    format!("{}.{}.c2lnbmF0dXJl", part(r#"{"alg":"HS256"}"#), part(payload))
+}
+
+fn export(desk: &Desk) -> String {
+    let file = desk.base_path().join("coinos-history-2026-01-15.csv");
+    std::fs::write(&file, SAMPLE).unwrap();
+    file.to_string_lossy().into_owned()
+}
+
+fn wallets(desk: &Desk) -> Vec<(String, String, String)> {
+    let conn = desk.connection();
+    let mut statement = conn
+        .prepare("SELECT label,kind,config_json FROM wallets WHERE profile_id='p' ORDER BY created_at,label")
+        .unwrap();
+    statement
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+#[test]
+fn the_guide_is_local_and_names_the_servers_docs_page() {
+    let desk = Desk::new("desktop_coinos_unrecorded");
+    let guide = desk.ask("ui.connections.coinos.key_guide", "{}");
+    assert_eq!(path(data(&guide), &["docs_url"]).and_then(text), Some("https://coinos.io/docs"));
+    let guide = desk.ask(
+        "ui.connections.coinos.key_guide",
+        r#"{"url": "https://pay.example.org/api"}"#,
+    );
+    assert_eq!(
+        path(data(&guide), &["docs_url"]).and_then(text),
+        Some("https://pay.example.org/docs")
+    );
+    let refused = desk.ask("ui.connections.coinos.key_guide", r#"{"token": "x"}"#);
+    assert_eq!(error_code(&refused), "validation");
+}
+
+/// The main token (and anything that is no read-only token) is refused by
+/// every kind before any request: the answer is `auth_error`, never the
+/// `network_egress_disabled` a request would get. A read-only token reaches
+/// the network only from `test` and `discover`.
+#[test]
+fn the_main_token_is_refused_before_any_request() {
+    let desk = Desk::new("desktop_coinos_unrecorded");
+    let main = jwt(r#"{"id":"5f0c3a2e-8d1b-4c6e-9a7f-2b4d6e8f0a1c"}"#);
+    for kind in ["test", "discover", "create"] {
+        let refused = desk.ask(
+            &format!("ui.connections.coinos.{kind}"),
+            &format!(r#"{{"token": "{main}"}}"#),
+        );
+        assert_eq!(error_code(&refused), "auth_error", "{kind}");
+        let shown = format!("{refused:?}");
+        assert!(!shown.contains(&main), "{kind}: {shown}");
+        assert!(shown.contains("read-only token"), "{kind}: {shown}");
+    }
+    let read_only = jwt(r#"{"id":"0wner-ro"}"#);
+    for kind in ["test", "discover"] {
+        let blocked = desk.ask(
+            &format!("ui.connections.coinos.{kind}"),
+            &format!(r#"{{"token": "{read_only}"}}"#),
+        );
+        assert_eq!(error_code(&blocked), "network_egress_disabled", "{kind}");
+    }
+    assert!(wallets(&desk).iter().all(|(_, kind, _)| kind != "coinos"));
+    assert_eq!(
+        desk.connection()
+            .query_row("SELECT count(*) FROM backends", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    let nothing = desk.ask("ui.connections.coinos.discover", "{}");
+    assert_eq!(error_code(&nothing), "validation");
+}
+
+/// A coinos v3 export is planned locally: the rows it would import, its
+/// held and Savings rows, the wallets to create with free labels, and the
+/// on-chain rows no owned wallet observes.
+#[test]
+fn a_v3_export_is_planned_locally_with_its_counterparts() {
+    let desk = Desk::new("desktop_coinos_unrecorded");
+    let file = export(&desk);
+    // An owned wallet already observes the board's funding transaction, and
+    // a wallet holds the default Spending label.
+    desk.change(&format!(
+        "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('spending','w','p','coinos v3 Spending','custom','{{}}','2025');
+         INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,external_id,asset,direction,amount,fee,occurred_at,created_at)
+         VALUES('board','w','p','cold','board-fp','{BOARD}','BTC','outbound',100000000,0,'2026-01-06T10:00:00Z','2026');"
+    ));
+    let before = wallets(&desk);
+    let plan = desk.ask(
+        "ui.connections.coinos.discover",
+        &format!(r#"{{"file": "{file}"}}"#),
+    );
+    let plan = data(&plan);
+    assert_eq!(get(plan, "account"), Some(&Value::Null));
+    let rows = |key: &str| path(plan, &["file", key]).cloned();
+    assert_eq!(rows("rows"), Some(Value::from(11)));
+    assert_eq!(rows("held"), Some(Value::from(1)));
+    assert_eq!(rows("savings_rows"), Some(Value::from(5)));
+    let labels: Vec<(String, String)> = list(plan, "wallets")
+        .iter()
+        .map(|w| {
+            (
+                path(w, &["role"]).and_then(text).unwrap().to_owned(),
+                path(w, &["label"]).and_then(text).unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            ("coinosv3".to_owned(), "coinos v3 Spending 2".to_owned()),
+            ("savings".to_owned(), "coinos Savings".to_owned()),
+        ]
+    );
+    let counterparts: Vec<String> = list(plan, "counterparts")
+        .iter()
+        .map(|c| path(c, &["txid"]).and_then(text).unwrap()[..8].to_owned())
+        .collect();
+    assert_eq!(counterparts, ["732991d3", "4787030a"]);
+    let codes: Vec<String> = list(plan, "prompts")
+        .iter()
+        .map(|p| path(p, &["code"]).and_then(text).unwrap().to_owned())
+        .collect();
+    assert_eq!(codes, ["savings_key", "held_rows", "counterparts"]);
+    assert_eq!(wallets(&desk), before);
+    // Another file is refused, naming the expected header.
+    std::fs::write(&file, "date,amount\r\n2026-01-01,1\r\n").unwrap();
+    let refused = desk.ask(
+        "ui.connections.coinos.discover",
+        &format!(r#"{{"file": "{file}"}}"#),
+    );
+    assert_eq!(error_code(&refused), "validation");
+}
+
+/// `create` makes the coinos v3 wallet on the export and the Savings
+/// descriptor wallet from its zpub; a taken label or a bad key leaves
+/// nothing behind.
+#[test]
+fn create_makes_the_spending_and_savings_wallets() {
+    let desk = Desk::new("desktop_coinos_unrecorded");
+    // The account a new wallet lands in, as every book has.
+    desk.change("INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,asset,created_at) VALUES('treasury','w','p','treasury','Treasury','asset','BTC','2025');");
+    let file = export(&desk);
+    let before = wallets(&desk);
+    let bad_key = desk.ask(
+        "ui.connections.coinos.create",
+        &format!(r#"{{"file": "{file}", "savings_key": "ypub-not-a-zpub"}}"#),
+    );
+    assert_eq!(error_code(&bad_key), "validation");
+    let taken = desk.ask(
+        "ui.connections.coinos.create",
+        &format!(r#"{{"file": "{file}", "savings_key": "{ZPUB}", "labels": {{"savings": "Cold"}}}}"#),
+    );
+    assert_eq!(error_code(&taken), "conflict");
+    assert_eq!(wallets(&desk), before);
+    let created = desk.ask(
+        "ui.connections.coinos.create",
+        &format!(r#"{{"file": "{file}", "savings_key": "{ZPUB}", "sync": true}}"#),
+    );
+    let created = data(&created);
+    let made: Vec<(String, String)> = list(created, "wallets")
+        .iter()
+        .map(|w| {
+            (
+                path(w, &["kind"]).and_then(text).unwrap().to_owned(),
+                path(w, &["label"]).and_then(text).unwrap().to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        made,
+        [
+            ("coinosv3".to_owned(), "coinos v3 Spending".to_owned()),
+            ("descriptor".to_owned(), "coinos Savings".to_owned()),
+        ]
+    );
+    // No account wallet, so nothing synced here; both import on refresh.
+    assert_eq!(get(created, "sync"), None);
+    assert_eq!(list(created, "refresh").len(), 2);
+    let after = wallets(&desk);
+    let config = |label: &str| -> serde_json::Value {
+        let (_, _, config) = after.iter().find(|(l, _, _)| l == label).unwrap();
+        serde_json::from_str(config).unwrap()
+    };
+    let spending = config("coinos v3 Spending");
+    assert_eq!(spending["source_format"], "coinosv3_csv");
+    assert_eq!(spending["source_file"], file);
+    let savings = config("coinos Savings");
+    assert!(savings["descriptor"].as_str().unwrap().starts_with("wpkh(xpub6CatWdiZ"));
+    assert!(savings["change_descriptor"].as_str().unwrap().ends_with("/1/*)"));
+    // Nothing was imported: the rows arrive with the wallets' refresh.
+    assert_eq!(
+        desk.connection()
+            .query_row("SELECT count(*) FROM transactions WHERE wallet_id IN (SELECT id FROM wallets WHERE kind IN ('coinosv3','descriptor'))", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+}

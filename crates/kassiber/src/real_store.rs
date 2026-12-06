@@ -3,6 +3,7 @@
 //! contract without opening a network client.
 mod backends;
 mod certificates;
+mod coinos;
 mod connections;
 mod demo;
 mod exchange;
@@ -1552,6 +1553,9 @@ impl Book for RealBook {
         }
         if exchange::COMMANDS.contains(&operation) {
             return self.exchange_service(operation, args);
+        }
+        if coinos::COMMANDS.contains(&operation) {
+            return self.coinos_service(operation, args);
         }
         if sources::COMMANDS.contains(&operation) {
             return self.sources_service(operation, args);
