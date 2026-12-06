@@ -36,15 +36,11 @@ concurrency:
 # as passing.
 #
 # `ci` is the fast lane: Rust crates, tooling and the Linux desktop build.
-# `ci-full` adds the full lane: the recorded-session replay (32 runners), the
-# chain-observer harness and the macOS/Windows desktop builds. Use `ci-full`
-# when a change reaches what the replayed sessions record (CLI or daemon
-# output, stored data, the AI catalog, prompts or skill references); main runs
-# the full lane after every merge either way. Even under `ci-full` the replay
-# is skipped when a pull request changes only the desktop app (its own
-# workspace, not in the replayed binaries), docs/ or top-level Markdown (the
-# `changes` job). The conditions are spelled out per job because job-level
-# `if:` cannot read workflow `env`:
+# `ci-full` adds the full lane: the chain-observer harness and the
+# macOS/Windows desktop builds (plus the platform credential, Linux packaging
+# and prerelease-binary workflows). The recorded-session replay runs nightly
+# and on manual dispatch in `.github/workflows/integration.yml`. The conditions
+# are spelled out per job because job-level `if:` cannot read workflow `env`:
 #   fast lane:  github.event_name == 'push' || label is `ci` or `ci-full`
 #   full lane:  github.event_name == 'push' || label is `ci-full`
 # A manual run (workflow_dispatch) runs only the desktop job, on the chosen OS.
@@ -93,7 +89,7 @@ jobs:
 
       - name: Fetch pinned test data
         shell: bash
-        run: scripts/fetch-test-data.sh
+        run: scripts/fetch-test-data.sh --exclude tests/data/sessions
 
       # rust-toolchain.toml pins one toolchain for every crate and workflow.
       - name: Set up Rust
@@ -124,20 +120,21 @@ jobs:
       - name: Lint
         run: cargo clippy --workspace --all-targets --features kassiber-journals/test-harness --locked -- -D warnings
 
-      - name: Run tests
-        run: cargo test --workspace --features kassiber-journals/test-harness --locked
-
-      - name: Verify ledger bytes under custody JSON features
-        run: scripts/check-ledger-features.sh
+      # Fast-fail structural checks before the full workspace test run.
+      # Every catalog entry applies to the tree and belongs to a suite.
+      - name: Validate mutation catalogs
+        run: cargo run --locked -p kassiber-mutation-check -- check
 
       # Release CI packages into a relative output directory; both archive
       # formats must land there.
       - name: Check the CLI archive packaging
         run: scripts/check-cli-archive.sh
 
-      # Every catalog entry applies to the tree and belongs to a suite.
-      - name: Validate mutation catalogs
-        run: cargo run --locked -p kassiber-mutation-check -- check
+      - name: Verify ledger bytes under custody JSON features
+        run: scripts/check-ledger-features.sh
+
+      - name: Run tests
+        run: cargo test --workspace --features kassiber-journals/test-harness --locked
 
       # The network tape (crates/net/src/tape.rs) is test-observer code; a
       # product build of the binary must not contain it.
@@ -146,9 +143,11 @@ jobs:
           cargo build --locked -p kassiber
           scripts/check-no-test-tape.sh target/debug/kassiber
 
-      # The egress observer only exists in harness builds; test it there too.
+      # The egress observer only exists in harness builds; run only the targets
+      # gated on `test-observer` (`chokepoint` and `dependencies` already ran
+      # in the workspace pass above).
       - name: Run egress observer tests
-        run: cargo test -p kassiber-net --features test-observer --locked
+        run: cargo test -p kassiber-net --features test-observer --locked --lib --test startup
 
       # The binary's harness build adds the observer, the in-memory store, and
       # the daemon's protocol test kinds; the supervisor-rule tests need it.
@@ -173,158 +172,6 @@ jobs:
           python3 -I -m unittest discover -s tests/tooling -t . -v
           python3 -I -m unittest discover -s tests/integration -t . -p test_product_free.py -v
 
-  changes:
-    name: Detect replay-relevant changes
-    if: github.event_name == 'push' || github.event.label.name == 'ci-full'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      replay: ${{ steps.paths.outputs.replay }}
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-        with:
-          fetch-depth: 0
-
-      # Main always replays. A pull request skips it when every changed path is
-      # the desktop app, docs/ or top-level Markdown. Skill references are
-      # Markdown under crates/ai and compiled into the binary, so they replay.
-      - name: Decide whether the recorded sessions replay
-        id: paths
-        shell: bash
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" != pull_request || -z "$BASE_SHA" ]]; then
-            echo "replay=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # Read the whole list first: `grep -q` stopping early would make a
-          # large diff's `git diff` fail under pipefail and skip the replay.
-          changed="$(git diff --name-only "$BASE_SHA"...HEAD)"
-          relevant="$(grep -vE '^(crates/kassiber-desktop/|docs/|[^/]+\.md$)' <<< "$changed" || true)"
-          if [[ -z "$changed" || -n "$relevant" ]]; then
-            echo "replay=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "replay=false" >> "$GITHUB_OUTPUT"
-            echo "Only the desktop app, docs or top-level Markdown changed; the recorded sessions do not replay." >> "$GITHUB_STEP_SUMMARY"
-          fi
-
-  session-replay-build:
-    name: Recorded sessions (build)
-    needs: changes
-    if: needs.changes.outputs.replay == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    env:
-      # The binary and every example the recordings name, built without debug
-      # info so the build fits the runner's disk and the artifact stays small.
-      CARGO_PROFILE_DEV_DEBUG: "0"
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-
-      - name: Fetch pinned test data
-        shell: bash
-        run: scripts/fetch-test-data.sh
-
-      - name: Set up Rust
-        uses: ./.github/actions/setup-rust
-        with:
-          cache-key: rust-session-replay
-          save-cache: "true"
-
-      - name: Build the replayed binaries
-        run: scripts/replay-sessions.sh build
-
-      - name: Pack the replayed binaries
-        run: scripts/replay-sessions.sh pack replay-binaries.tar
-
-      - name: Upload the replayed binaries
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: replay-binaries
-          path: replay-binaries.tar
-          if-no-files-found: error
-          retention-days: 1
-
-  session-replay:
-    name: Recorded sessions (${{ matrix.part }})
-    needs: session-replay-build
-    if: github.event_name == 'push' || github.event.label.name == 'ci-full'
-    runs-on: ubuntu-latest
-    # About 24,000 sessions take hours on one 4-core runner. Each part
-    # replays every 32nd session (session-replay --part K/N): about 760
-    # sessions, 16 minutes with 4 jobs locally, about 20-25 on a runner.
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        part: ["1/32", "2/32", "3/32", "4/32", "5/32", "6/32", "7/32", "8/32",
-               "9/32", "10/32", "11/32", "12/32", "13/32", "14/32", "15/32", "16/32",
-               "17/32", "18/32", "19/32", "20/32", "21/32", "22/32", "23/32",
-               "24/32", "25/32", "26/32", "27/32", "28/32", "29/32", "30/32",
-               "31/32", "32/32"]
-    steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
-
-      - name: Fetch pinned test data
-        shell: bash
-        run: scripts/fetch-test-data.sh
-
-      - name: Download the replayed binaries
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: replay-binaries
-
-      - name: Unpack the replayed binaries
-        run: scripts/replay-sessions.sh unpack replay-binaries.tar
-
-      # Debug builds of age read its message catalogue (rust-embed) from the
-      # crate's registry source at run time; without it the first age error
-      # message panics. The pinned toolchain fetches the same registry path
-      # the build job compiled against.
-      - name: Set up Rust
-        uses: ./.github/actions/setup-rust
-
-      - name: Fetch Rust crates
-        run: cargo fetch --locked
-
-      # The document import and chat PDF paths run Poppler, as the product
-      # does; without it their tests skip and recorded sessions differ.
-      - name: Install Poppler
-        # The runners' Ubuntu mirror has had resolver outages of several
-        # minutes; retry with backoff instead of failing the job.
-        run: |
-          for attempt in 1 2 3 4 5; do
-            if sudo apt-get -o Acquire::Retries=3 update \
-              && sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends poppler-utils; then
-              break
-            fi
-            if [ "$attempt" -eq 5 ]; then exit 1; fi
-            sleep $((attempt * 30))
-          done
-          command -v pdftotext pdfinfo pdftoppm
-
-      # A replay recreates each session's recorded paths under /mnt in a
-      # user and mount namespace (docs/plan/22-python-removal.md#session-replay).
-      # Ubuntu runners restrict unprivileged user namespaces through
-      # AppArmor; this job lifts that restriction for its own runner only.
-      - name: Allow unprivileged user namespaces
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-
-      - name: Replay this part of the recorded product sessions
-        env:
-          KASSIBER_REPLAY_PREBUILT: "1"
-        run: scripts/replay-sessions.sh --part "${{ matrix.part }}"
-
-      - name: Upload the replay report
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: session-replay-${{ strategy.job-index }}-${{ github.run_attempt }}
-          path: target/session-replay-report.tsv
-          if-no-files-found: warn
-          retention-days: 7
-
   chain-observers:
     name: Chain observers (Linux Docker)
     if: github.event_name == 'push' || github.event.label.name == 'ci-full'
@@ -334,10 +181,6 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           fetch-depth: 0
-
-      - name: Fetch pinned test data
-        shell: bash
-        run: scripts/fetch-test-data.sh
 
       - name: Detect observer-sensitive changes
         id: observer_paths
@@ -366,6 +209,11 @@ jobs:
           else
             echo "run=true" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Fetch pinned test data
+        if: steps.observer_paths.outputs.run == 'true'
+        shell: bash
+        run: scripts/fetch-test-data.sh --exclude tests/data/sessions
 
       - name: Set up Rust
         if: steps.observer_paths.outputs.run == 'true'
@@ -432,7 +280,7 @@ jobs:
       # corpus, which is locked test data.
       - name: Fetch pinned test data
         shell: bash
-        run: scripts/fetch-test-data.sh
+        run: scripts/fetch-test-data.sh --only crates/envelope/tests/data
 
       # The desktop crate is its own Cargo workspace with its own target
       # directory, cached apart from the root workspace's.
@@ -459,8 +307,6 @@ jobs:
     if: always() && github.event_name != 'workflow_dispatch'
     needs:
       - tax-engine
-      - changes
-      - session-replay
       - tooling
       - chain-observers
       - desktop
@@ -478,24 +324,18 @@ jobs:
         run: |
           echo "### Required CI" >> "$GITHUB_STEP_SUMMARY"
           echo "- Rust crates: ${{ needs.tax-engine.result }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Recorded sessions: ${{ needs.session-replay.result }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- Tooling scripts: ${{ needs.tooling.result }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- Chain observers: ${{ needs.chain-observers.result }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- Desktop app: ${{ needs.desktop.result }}" >> "$GITHUB_STEP_SUMMARY"
 
       # The full-lane jobs are skipped, not failed, under `ci`; there a skip
-      # counts as passing. Under `ci-full` and on main every job must succeed,
-      # except a replay the `changes` job skipped for a desktop- or docs-only
-      # pull request.
+      # counts as passing. Under `ci-full` and on main every job must succeed.
       - name: Enforce required checks
         env:
           FULL_LANE: ${{ github.event_name == 'push' || github.event.label.name == 'ci-full' }}
-          REPLAY: ${{ needs.changes.outputs.replay }}
-          CHANGES_RESULT: ${{ needs.changes.result }}
           RESULTS: >-
             ${{ needs.tax-engine.result }}
             ${{ needs.tooling.result }} ${{ needs.desktop.result }}
-          REPLAY_RESULT: ${{ needs.session-replay.result }}
           OBSERVERS_RESULT: ${{ needs.chain-observers.result }}
         shell: bash
         run: |
@@ -504,16 +344,7 @@ jobs:
           done
           if [ "$FULL_LANE" != true ]; then
             # The fast lane skips the full-lane jobs; a skip counts as passing.
-            for result in "$REPLAY_RESULT" "$OBSERVERS_RESULT"; do
-              [ "$result" = success ] || [ "$result" = skipped ] || exit 1
-            done
+            [ "$OBSERVERS_RESULT" = success ] || [ "$OBSERVERS_RESULT" = skipped ] || exit 1
             exit 0
           fi
           [ "$OBSERVERS_RESULT" = success ] || exit 1
-          # A replay may be skipped only on a change detection that succeeded.
-          [ "$CHANGES_RESULT" = success ] || exit 1
-          if [ "$REPLAY" = true ]; then
-            [ "$REPLAY_RESULT" = success ] || exit 1
-          else
-            [ "$REPLAY_RESULT" = skipped ] || exit 1
-          fi

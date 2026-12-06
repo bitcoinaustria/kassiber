@@ -321,6 +321,10 @@ pub fn hand_over(command: &mut std::process::Command, descriptors: Vec<(i32, i32
 #[derive(Clone, Debug)]
 pub struct Blobs {
     dir: PathBuf,
+    /// When true, `put` writes raw uncompressed files directly without 4 KiB
+    /// page splitting or level-9 gzip. Used for ephemeral per-session replay
+    /// scratch stores; `get` already reads uncompressed files transparently.
+    raw: bool,
 }
 
 /// Blobs this large are stored as pages; the SQLCipher and SQLite page size.
@@ -331,6 +335,17 @@ impl Blobs {
     pub fn new(dir: &Path) -> Self {
         Self {
             dir: dir.join("blobs"),
+            raw: false,
+        }
+    }
+
+    /// Ephemeral store for replay after-state comparison: skips 4 KiB page
+    /// splitting and level-9 gzip compression while staying readable by
+    /// [`Blobs::new`] (e.g. during `--update` re-recording).
+    pub fn uncompressed(dir: &Path) -> Self {
+        Self {
+            dir: dir.join("blobs"),
+            raw: true,
         }
     }
 
@@ -344,6 +359,14 @@ impl Blobs {
     /// most of a book's pages recur across sessions.
     pub fn put(&self, bytes: &[u8]) -> io::Result<String> {
         let hash = hex(&Sha256::digest(bytes));
+        if self.raw {
+            let path = self.path(&hash);
+            if !path.exists() {
+                fs::create_dir_all(path.parent().unwrap())?;
+                fs::write(&path, bytes)?;
+            }
+            return Ok(hash);
+        }
         if bytes.len() < PAGED_MIN {
             self.put_raw(&hash, bytes)?;
             return Ok(hash);
@@ -369,14 +392,23 @@ impl Blobs {
         self.write_compressed(&path, bytes)
     }
 
-    fn write_compressed(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+    fn write_compressed_level(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        level: flate2::Compression,
+    ) -> io::Result<()> {
         use flate2::write::GzEncoder;
         fs::create_dir_all(path.parent().unwrap())?;
         let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-        let mut encoder = GzEncoder::new(Vec::new(), flate2::Compression::new(9));
+        let mut encoder = GzEncoder::new(Vec::new(), level);
         io::Write::write_all(&mut encoder, bytes)?;
         fs::write(&tmp, encoder.finish()?)?;
         fs::rename(&tmp, path)
+    }
+
+    fn write_compressed(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        self.write_compressed_level(path, bytes, flate2::Compression::new(9))
     }
 
     fn read_compressed(path: &Path) -> io::Result<Vec<u8>> {
@@ -448,8 +480,8 @@ impl Blobs {
         Ok(vec![(hash.to_owned(), self.get(hash)?)])
     }
 
-    /// Store one part `raw_parts` produced (a page list stays compressed,
-    /// content is kept as it is).
+    /// Store one part `raw_parts` produced (a page list stays compressed with
+    /// fast gzip for quick extraction, content is kept as it is).
     pub fn put_part(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
         let hash = name.trim_end_matches(".pages");
         if name.ends_with(".pages") {
@@ -457,16 +489,20 @@ impl Blobs {
             if path.exists() {
                 return Ok(());
             }
-            return self.write_compressed(&path, bytes);
+            return self.write_compressed_level(&path, bytes, flate2::Compression::fast());
         }
         let path = self.path(hash);
         if path.exists() || path.with_extension("gz").exists() {
             return Ok(());
         }
-        fs::create_dir_all(path.parent().unwrap())?;
-        let tmp = path.with_extension(format!("tmp{}", std::process::id()));
-        fs::write(&tmp, bytes)?;
-        fs::rename(&tmp, &path)
+        match fs::write(&path, bytes) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                fs::create_dir_all(path.parent().unwrap())?;
+                fs::write(&path, bytes)
+            }
+            Err(err) => Err(err),
+        }
     }
 
     /// The stored (compressed) size of a blob.
