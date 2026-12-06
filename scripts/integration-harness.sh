@@ -405,6 +405,10 @@ run_bitcoin_electrum_parity_smoke() {
   py_unittest tests.integration.test_live_bitcoin_electrum_parity -v
 }
 
+run_backend_checks_smoke() {
+  py_unittest tests.integration.test_live_backend_checks -v
+}
+
 run_bitcoin_backend_suite() {
   run_bitcoin_core_smoke
   run_bitcoin_electrum_parity_smoke
@@ -1234,6 +1238,10 @@ run_bitcoin_electrum() {
   run_with_bitcoin_core run_bitcoin_electrum_parity_smoke
 }
 
+run_backend_checks() {
+  run_with_bitcoin_core run_backend_checks_smoke
+}
+
 run_sync_benchmark_lane() {
   py scripts/benchmark-wallet-sync.py "$@"
 }
@@ -1756,6 +1764,9 @@ case "$MODE" in
   bitcoin-electrum)
     run_bitcoin_electrum
     ;;
+  backend-checks)
+    run_backend_checks
+    ;;
   sync-benchmark)
     run_sync_benchmark "${@:2}"
     ;;
@@ -1802,7 +1813,7 @@ case "$MODE" in
     ( run_regtest_demo_full )
     ;;
   *)
-    echo "usage: $0 [fast|chain-analysis|bitcoin-core|bitcoin-electrum|sync-benchmark [options]|chain-observers [all|bitcoin|liquid]|slow|demo|demo-full|demo-up|demo-tick [N]|demo-down [--purge]|boltz-liquid|custody-desktop|lightning-business|btcpay|btcpay-bark|silent-payments|all]" >&2
+    echo "usage: $0 [fast|chain-analysis|bitcoin-core|bitcoin-electrum|backend-checks|sync-benchmark [options]|chain-observers [all|bitcoin|liquid]|slow|demo|demo-full|demo-up|demo-tick [N]|demo-down [--purge]|boltz-liquid|custody-desktop|lightning-business|btcpay|btcpay-bark|silent-payments|all]" >&2
     exit 2
     ;;
 esac

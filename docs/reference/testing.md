@@ -358,6 +358,9 @@ export KASSIBER_REGTEST_RPC_PASSWORD=...
 ./scripts/integration-harness.sh bitcoin-core
 # Or run only the Fulcrum/Electrum parity slice:
 ./scripts/integration-harness.sh bitcoin-electrum
+# Or the network questions and holdings checks against Core, Fulcrum and
+# the Esplora shim (tests/integration/test_live_backend_checks.py):
+./scripts/integration-harness.sh backend-checks
 ```
 
 ### Runtime selection
