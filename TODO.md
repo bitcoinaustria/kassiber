@@ -902,6 +902,16 @@ projections stay Python. Progress and remaining work for this slice:
   `fee_reading_needs_reimport`. Cancelled target orders an earlier build
   stored as a sale and a receive, and open ones it stored as a sale, stay
   until the owner excludes them; detect and hold them in the same pass.
+- [ ] Strike Lightning identity repair: a payment to a Lightning address or
+  LNURL with a `Transaction Hash` is read as a Lightning payment since #960
+  (identity `strike:<Reference>`, the hash as its payment hash). A row an
+  earlier build stored under the hash as a chain txid no longer matches by
+  fingerprint or id, so re-importing the export refuses it as re-identified
+  and asks to skip (keeping the old chain identity) or import a second row.
+  Add an importer-authored identity repair like `fee_inclusive_repair`
+  (same Reference, the stored txid equal to the new payment hash) that
+  moves the stored row to the corrected identity, with an upgrade re-import
+  regression (Codex on #960).
 - [ ] Strike balance check: `GET /v1/balances` (`partner.balances.read`) as
   an `api` balance checkpoint against the CSV-imported wallet (BTC `total`
   plus `stacks`), user-triggered only. The API cannot replace the export (no
@@ -1846,13 +1856,18 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
   in-transit custody, and cross-period balances/basis/reports. Looser matching
   or quarantine exclusion is not a fix.
 - [ ] Resolve the remaining BTCPay folded-in-fee disposal cases. Sends that
-  completed BTCPay payouts explain now book their fee separately; a send BTCPay
-  did not create as a payout (for example from its wallet send page) still
-  carries the fee inside the amount and can overstate proceeds, and an
-  owned-plus-external batched payment can absorb the external outflow into
-  transfer fees. Recover fee evidence from an authoritative source or expose
-  an explicit fee-unknown state; correct net holdings alone do not prove
-  correct tax treatment.
+  completed BTCPay payouts explain now book their fee separately, and a
+  wallet-source send whose transaction another wallet names books as a move
+  when the observed graph proves it (`btcpay_txid_exact`) and is held as
+  `btcpay_send_unproven` otherwise (2026-12-05). Still held: a sweep to an
+  exchange deposit (no observed graph proves the fee; a mixed batch with an
+  owned receipt could prove it) and a send that also paid a third party. A payment to someone else BTCPay did
+  not create as a payout (for example from its wallet send page) still
+  carries the fee inside the amount and can overstate proceeds. Recover fee
+  evidence from an authoritative source; correct net holdings alone do not
+  prove correct tax treatment. The same unknown-fee hold could cover other
+  graphless fee-inclusive sends (generic imports) naming an own wallet's
+  transaction.
 - [ ] Resolve the deferred unknown-change-script case: a self-transfer's change
   outside the ownership index can appear as an external disposal. Archived
   policies, historical derivation floors, and bounded deeper scans mitigate

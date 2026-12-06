@@ -1255,6 +1255,7 @@
         "exchangeLightning": "Börse: Lightning-Hash",
         "exchangeRecorded": "Börse: Eintrag",
         "bark": "Bark-Txid",
+        "btcpay": "BTCPay-Txid",
         "chain": "Automatisch"
       },
       "fixed": {

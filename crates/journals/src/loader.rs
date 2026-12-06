@@ -301,6 +301,27 @@ fn binding(value: &Value) -> bool {
     }))
 }
 
+/// Whether a wallet configuration is a BTCPay on-chain wallet source:
+/// `sync_source = btcpay`, neither the Bark wallet nor a payment ledger.
+/// Custody sees only the derived fact
+/// (`kassiber_custody::interpretation::btcpay_chain::WALLET_SOURCE`), never
+/// the configuration.
+fn btcpay_wallet_source(config: &Value) -> bool {
+    use kassiber_custody::interpretation::btcpay_chain::{BARK_METHODS, LEDGER_MODES};
+    let field = |key: &str| match get(config, key) {
+        Value::Str(text) => text.as_str().map(|t| t.trim().to_owned()),
+        _ => None,
+    };
+    let lower = |key: &str| field(key).map(|t| t.to_lowercase()).unwrap_or_default();
+    let method = field("payment_method_id")
+        .unwrap_or_default()
+        .to_uppercase()
+        .replace('_', "-");
+    lower("sync_source") == "btcpay"
+        && !LEDGER_MODES.contains(&lower("source_mode").as_str())
+        && !BARK_METHODS.contains(&method.as_str())
+}
+
 fn safe_row(mut row: Value, configs: &mut HashMap<String, (String, bool)>) -> Result<Value> {
     for key in ["config_json", "wallet_config_json"] {
         if matches!(&row,Value::Dict(values) if values.iter().any(|(k,_)| matches!(k,Key::Str(k) if k.is(key))))
@@ -321,11 +342,19 @@ fn safe_row(mut row: Value, configs: &mut HashMap<String, (String, bool)>) -> Re
                     _ => raw.clone(),
                 };
                 let mapping = matches!(&value, Value::Dict(_));
+                let wallet_source = mapping && btcpay_wallet_source(&value);
                 let mut facts = if let Value::Dict(values) = value {
                     Value::Dict(values.into_iter().filter(|(key,value)| matches!(key,Key::Str(key) if ["chain","network","samourai","chain_instance_id","bitcoin_network","chain_network"].iter().any(|name|key.is(name)) || (key.is(kassiber_custody::interpretation::platforms::BINDING) && binding(value)))).collect())
                 } else {
                     dict([])
                 };
+                if wallet_source {
+                    set(
+                        &mut facts,
+                        kassiber_custody::interpretation::btcpay_chain::WALLET_SOURCE,
+                        Value::Bool(true),
+                    );
+                }
                 let block = get(&facts, "samourai");
                 if !matches!(block, Value::Null)
                     || matches!(&facts,Value::Dict(v) if v.iter().any(|(k,_)|matches!(k,Key::Str(k) if k.is("samourai"))))
