@@ -126,8 +126,11 @@ The result adds `coinosv3_skipped`, `coinosv3_held` and
   provenance (`coinosv3_csv` is trusted like `phoenix_csv`), so a platform's
   Lightning withdrawal or deposit naming the same hash links as an
   own-account transfer ([exchange Lightning payments](custody-resolution.md#exchange-lightning-payments)).
-  A `receive` the coinos registrar forwarded from Lightning names only its
-  VTXO and stays unlinked.
+  A coinos.io Lightning send links to the `ln-receive` it paid the same way
+  ([Coinos](coinos.md#lightning-payment-hashes)). A `receive` the coinos
+  registrar forwarded from Lightning names only its VTXO and stays
+  unlinked; `transfers suggest` offers it with a payment of the same amount
+  by amount and time.
 - Ark `send` and `receive` rows (VTXO ids) stay unlinked movements.
 
 The `coinosv3` wallet kind is not a Lightning wallet kind: its on-chain rows

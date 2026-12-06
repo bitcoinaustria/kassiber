@@ -592,7 +592,7 @@ rows).
 ## Exchange Lightning payments
 
 A platform's Lightning payout or deposit (today Strike's and River's CSV
-imports, which keep the payment hash) names no txid, and its payment hash
+imports and the Coinos API sync, which keep the payment hash) names no txid, and its payment hash
 alone never linked to the owner's wallet: the recorded hash rule needs two
 stamped LND or Core Lightning records. The owner decided (2026-12-01) that
 a payment between a platform and the owner's own Lightning wallet links by
@@ -622,10 +622,12 @@ when all of these hold:
 A row's `payment_hash_source` is never authority by itself: a generic
 ledger, CSV or JSON file may write any label. The journal loader reads each
 hashed row's provenance (`payment_hash_provenance`): the format of every
-file import that created it, or `btcpay_sync` for a BTCPay-synced wallet's
-row no file import created. An `importer` hash is an adapter's only when
-every import of its row was Strike's, River's, Phoenix's or the Bull
-Bitcoin wallet's own CSV format; a `btcpay` or `btcpay_bark` hash only from
+file import that created it, or for a row no file import created,
+`btcpay_sync` in a BTCPay-synced wallet and `coinos_api` in a `coinos`
+wallet (the Coinos API sync's). An `importer` hash is an adapter's only when
+every import of its row was Strike's, River's, Phoenix's, the Bull Bitcoin
+wallet's or coinos v3's own CSV format, or the row is the Coinos sync's; a
+`btcpay` or `btcpay_bark` hash only from
 the BTCPay sync; an LND or Core Lightning record by the provenance its
 adapter stamps (which file imports strip). Every other hash, including a
 generic file claiming `importer` or `btcpay`, rows imported before import
