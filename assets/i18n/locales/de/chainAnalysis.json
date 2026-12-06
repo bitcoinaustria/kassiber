@@ -334,7 +334,7 @@
   "watch": {
     "action": "Beobachten",
     "rule": "Bedingung",
-    "localOnly": "Lokale Nachweise aktuell halten",
+    "localOnly": "Prüft lokale Nachweise, solange dieses Buch entsperrt ist. Keine Netzwerkanfragen. Fehlende Nachweise bedeuten nicht, dass eine Bedingung geklärt ist.",
     "threshold": "Bestätigungen",
     "preview": "Vorschau",
     "baseline": "Ausgangslage: {{status}}",

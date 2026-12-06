@@ -143,7 +143,7 @@
       "previewReady": "Exakte Revisionsvorschau erfolgreich",
       "revision": "Komponentenrevision {{current}} wird in derselben Historie durch Revision {{next}} ersetzt.",
       "amounts": "Die Revision führt {{retained}} fort und lässt {{residual}} für eine getrennte Restentscheidung offen.",
-      "confirmation": "Ich habe diese exakten geänderten Beträge geprüft und bestätige, dass diese Revision die fortgeführte Eigenverwahrung abbildet.",
+      "confirmation": "Ich habe diese exakten geänderten Beträge geprüft und bestätige, dass diese Revision die fortgeführte Verwahrung abbildet.",
       "confirm": "Brückenrevision aktivieren",
       "confirming": "Revision wird aktiviert…"
     }
@@ -169,22 +169,22 @@
     "confirm": "Exakten Rest klassifizieren",
     "confirming": "Rest wird klassifiziert…",
     "custodyState": {
-      "external_confirmed": "Die geprüfte Menge verlässt deine Eigenverwahrung.",
-      "internal_reviewed": "Die geprüfte Menge bleibt in deiner Eigenverwahrung.",
+      "external_confirmed": "Die geprüfte Menge verlässt deine Verwahrung.",
+      "internal_reviewed": "Die geprüfte Menge bleibt in deiner Verwahrung.",
       "custody_suspense": "Die geprüfte Menge bleibt als Schwebeposten offen und blockiert weiterhin die endgültigen Anschaffungskosten."
     },
     "options": {
       "external_payment": {
         "label": "Externe Zahlung",
-        "description": "Die Menge verließ deine Eigenverwahrung als Zahlung; die steuerliche Bedeutung bleibt getrennt."
+        "description": "Die Menge verließ deine Verwahrung als Zahlung; die steuerliche Bedeutung bleibt getrennt."
       },
       "external_disposal": {
         "label": "Externe Veräußerung",
-        "description": "Die Menge verließ deine Eigenverwahrung in einer geprüften Veräußerung; die länderspezifische Behandlung bleibt getrennt."
+        "description": "Die Menge verließ deine Verwahrung in einer geprüften Veräußerung; die länderspezifische Behandlung bleibt getrennt."
       },
       "external_gift": {
         "label": "Externe Schenkung",
-        "description": "Die Menge verließ deine Eigenverwahrung als Schenkung; eine länderspezifische Steuerprüfung ist weiterhin erforderlich."
+        "description": "Die Menge verließ deine Verwahrung als Schenkung; eine länderspezifische Steuerprüfung ist weiterhin erforderlich."
       },
       "external_loss": {
         "label": "Externer Verlust",

@@ -466,7 +466,7 @@
     "exportDraft": "Unvollständiger Entwurf — Exporte bleiben zur Prüfung verfügbar."
   },
   "exitTax": {
-    "description": "Wegzugsbesteuerung für deine Bitcoin bei Aufgabe der österreichischen steuerlichen Ansässigkeit (§ 27 Abs 6 EStG). Schätzung zum heutigen Marktwert.",
+    "description": "Wegzugsbesteuerung für deine Bitcoin bei Aufgabe der österreichischen steuerlichen Ansässigkeit (§ 27 Abs 6 EStG). Schätzung zum Marktwert am gewählten Wegzugsdatum.",
     "departureDate": "Wegzugsdatum",
     "pickDate": "Datum wählen",
     "calendar": {

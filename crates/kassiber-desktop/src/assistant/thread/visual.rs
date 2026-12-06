@@ -258,7 +258,11 @@ pub fn number(v: f64, max_digits: usize, min_digits: usize) -> String {
     while frac.len() > min_digits && frac.ends_with('0') {
         frac.pop();
     }
-    let (g, d) = if de() { ('.', ',') } else { (',', '.') };
+    let (g, d) = match lang() {
+        crate::i18n::Lang::En => (',', '.'),
+        crate::i18n::Lang::DeCh => ('’', '.'),
+        crate::i18n::Lang::De | crate::i18n::Lang::DeDe => ('.', ','),
+    };
     let mut grouped = String::new();
     for (i, ch) in int.chars().enumerate() {
         if i > 0 && (int.len() - i) % 3 == 0 {
@@ -4128,6 +4132,9 @@ mod tests {
         assert_eq!(date("2025-08-05", "quarter"), "Q3 2025");
         crate::i18n::set_lang(Lang::De);
         assert_eq!(number(1234567.5, 2, 0), "1.234.567,5");
+        assert_eq!(date("2025-03-05", "short"), "5. März 2025");
+        crate::i18n::set_lang(Lang::DeCh);
+        assert_eq!(number(1234567.5, 2, 0), "1’234’567.5");
         assert_eq!(date("2025-03-05", "short"), "5. März 2025");
         crate::i18n::set_lang(Lang::En);
     }
