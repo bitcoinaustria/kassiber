@@ -645,10 +645,11 @@ fn block_inputs(graph: &Value, txid: &str, raw: &Value) -> Option<Value> {
     }
     let mut valued = Vec::with_capacity(inputs.len());
     for (entry, from_core) in inputs.iter().zip(core) {
-        let same = |key: &str| {
-            entry[key].as_str().map(str::to_lowercase)
-                == from_core[key].as_str().map(str::to_lowercase)
-                || (entry[key].is_u64() && entry[key] == from_core[key])
+        // A text value (the txid) compares case-insensitively, a number
+        // (the vout) exactly; anything else never matches.
+        let same = |key: &str| match (entry[key].as_str(), from_core[key].as_str()) {
+            (Some(ours), Some(theirs)) => ours.eq_ignore_ascii_case(theirs),
+            _ => entry[key].is_u64() && entry[key] == from_core[key],
         };
         if !same("txid") || !same("vout") {
             return None;
@@ -2372,5 +2373,26 @@ mod named_tests {
         assert!(!inputs_valued(&json!({"vin": [{"prevout": {"value": 5}}]})));
         assert!(!inputs_valued(&json!({"vin": []})));
         assert!(!inputs_valued(&json!({})));
+    }
+}
+
+#[cfg(test)]
+mod block_input_tests {
+    use super::block_inputs;
+    use serde_json::json;
+
+    fn reply(vout: serde_json::Value) -> serde_json::Value {
+        json!({"txid": "AA", "vin": [{"txid": "BB", "vout": vout,
+            "prevout": {"value": 0.0001, "scriptPubKey": {"hex": "0014ab"}}}]})
+    }
+
+    /// Core's reply values the graph's inputs only when each names the same
+    /// coin: the txid in any case, the output index exactly.
+    #[test]
+    fn a_reply_spending_another_output_values_nothing() {
+        let graph = json!({"txid": "aa", "vin": [{"txid": "bb", "vout": 0}]});
+        assert!(block_inputs(&graph, "aa", &reply(json!(0))).is_some());
+        assert!(block_inputs(&graph, "aa", &reply(json!(1))).is_none());
+        assert!(block_inputs(&graph, "aa", &reply(json!("0"))).is_none());
     }
 }
