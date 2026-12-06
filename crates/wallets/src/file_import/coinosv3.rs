@@ -310,18 +310,18 @@ fn record(row: &csv::Row, n: usize) -> Result<Read, AppError> {
     let occurred = date(n, &cell(0)?)?;
     let amount = sats(n, "Amount (sats)", &cell(4)?)?;
     let fee = sats(n, "Fee (sats)", &cell(5)?)?;
-    let net = sats(n, "Net (sats)", &cell(6)?)?;
+    let net_sats = sats(n, "Net (sats)", &cell(6)?)?;
     // arkCsvRow: a payment in states no fee and nets its amount; a payment
     // out states its amount negative, its fee apart, and nets both.
     let adds_up = if inbound {
-        amount >= 0 && fee == 0 && net == amount
+        amount >= 0 && fee == 0 && net_sats == amount
     } else {
-        amount <= 0 && fee >= 0 && net == amount - fee && (kind != "refresh" || amount == 0)
+        amount <= 0 && fee >= 0 && net_sats == amount - fee && (kind != "refresh" || amount == 0)
     };
     if !adds_up {
-        return Err(refuse(n, format!("{kind} states Amount {amount}, Fee {fee} and Net {net}, which do not add up as the app writes them")));
+        return Err(refuse(n, format!("{kind} states Amount {amount}, Fee {fee} and Net {net_sats}, which do not add up as the app writes them")));
     }
-    if net == 0 {
+    if net_sats == 0 {
         if kind == "refresh" {
             // A free renewal the user asked for: the app lists it, nothing moved.
             return Ok(Read::FreeRenewal);
@@ -398,11 +398,11 @@ fn record(row: &csv::Row, n: usize) -> Result<Read, AppError> {
     raw.insert("rail".into(), json!(rail));
     raw.insert("amount_sats".into(), json!(amount));
     raw.insert("fee_sats".into(), json!(fee));
-    raw.insert("net_sats".into(), json!(net));
+    raw.insert("net_sats".into(), json!(net_sats));
     let held = kind == "spent-elsewhere";
     let (external, anonymous) = match identity {
         Some(reference) => (format!("coinosv3:{kind}:{reference}"), false),
-        None => (format!("coinosv3:{kind}:{occurred}:{net}"), true),
+        None => (format!("coinosv3:{kind}:{occurred}:{net_sats}"), true),
     };
     let description = if held {
         "coinos v3 coin spent elsewhere (details not synced)".to_owned()
@@ -430,7 +430,7 @@ fn record(row: &csv::Row, n: usize) -> Result<Read, AppError> {
                 "anonymous": anonymous,
                 "row": n,
                 "type": kind,
-                "sats": net,
+                "sats": net_sats,
                 "invoice_network": invoice_network,
                 "address": address.is_some().then_some(to),
             },

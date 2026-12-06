@@ -10625,8 +10625,8 @@
   {
     "id": "W-coinosv3-outgoing-sum",
     "file": "crates/wallets/src/file_import/coinosv3.rs",
-    "find": "net == amount - fee",
-    "replace": "net == amount + fee",
+    "find": "net_sats == amount - fee",
+    "replace": "net_sats == amount + fee",
     "expect_failing": [
       "coinosv3_sample_books_every_spending_type_and_leaves_savings_out",
       "coinosv3_refuses_rows_the_app_cannot_have_written"
@@ -10636,8 +10636,8 @@
   {
     "id": "W-coinosv3-incoming-fee",
     "file": "crates/wallets/src/file_import/coinosv3.rs",
-    "find": "amount >= 0 && fee == 0 && net == amount",
-    "replace": "amount >= 0 && net == amount",
+    "find": "amount >= 0 && fee == 0 && net_sats == amount",
+    "replace": "amount >= 0 && net_sats == amount",
     "expect_failing": [
       "coinosv3_refuses_rows_the_app_cannot_have_written"
     ],
