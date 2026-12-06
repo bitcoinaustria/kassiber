@@ -902,6 +902,16 @@ projections stay Python. Progress and remaining work for this slice:
   `fee_reading_needs_reimport`. Cancelled target orders an earlier build
   stored as a sale and a receive, and open ones it stored as a sale, stay
   until the owner excludes them; detect and hold them in the same pass.
+- [ ] Strike Lightning identity repair: a payment to a Lightning address or
+  LNURL with a `Transaction Hash` is read as a Lightning payment since #960
+  (identity `strike:<Reference>`, the hash as its payment hash). A row an
+  earlier build stored under the hash as a chain txid no longer matches by
+  fingerprint or id, so re-importing the export refuses it as re-identified
+  and asks to skip (keeping the old chain identity) or import a second row.
+  Add an importer-authored identity repair like `fee_inclusive_repair`
+  (same Reference, the stored txid equal to the new payment hash) that
+  moves the stored row to the corrected identity, with an upgrade re-import
+  regression (Codex on #960).
 - [ ] Strike balance check: `GET /v1/balances` (`partner.balances.read`) as
   an `api` balance checkpoint against the CSV-imported wallet (BTC `total`
   plus `stacks`), user-triggered only. The API cannot replace the export (no
