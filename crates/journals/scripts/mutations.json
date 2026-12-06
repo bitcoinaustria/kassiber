@@ -6273,5 +6273,15 @@
       "an_incomplete_check_keeps_the_refusal_s_code"
     ],
     "rule": "An incomplete compile check keeps the refusal's own code."
+  },
+  {
+    "id": "coinos-bound-row-needs-bitcoin-type",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "        \"coinos\" => lower(&raw.field(\"type\")) != \"bitcoin\",\n",
+    "replace": "        \"coinos\" => false,\n",
+    "expect_failing": [
+      "a_bound_wallet_s_rows_keep_the_platform_s_safeguards"
+    ],
+    "rule": "A wallet bound to Coinos links by amount and time only when its row's type is bitcoin."
   }
 ]

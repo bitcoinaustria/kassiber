@@ -124,7 +124,8 @@ pub fn execute(
     }
     let operation = match namespace.text("wallets_command").unwrap_or_default() {
         command @ ("sync-kraken" | "sync-coinbase" | "sync-binance" | "sync-bitpanda"
-        | "sync-bitvavo" | "sync-bitstamp" | "sync-bitfinex" | "sync-bitcoinde") => {
+        | "sync-bitvavo" | "sync-bitstamp" | "sync-bitfinex" | "sync-bitcoinde"
+        | "sync-coinos") => {
             return book.import_exchange_api(
                 &profile_id,
                 &wallet,

@@ -1209,6 +1209,34 @@ fn off_chain_platform_movements_never_match() {
     assert_eq!(decisions(&conn), vec![e("p-out", "in-a", 0)], "description");
 }
 
+/// Coinos payments over Lightning, Liquid, between Coinos users and in
+/// ecash carry their rail marker, as `exchange_api/coinos.rs` stores them,
+/// and never match an equal on-chain receipt; the same withdrawal on chain
+/// (stored without its txid here) links by amount and time.
+#[test]
+fn coinos_off_chain_payments_never_match() {
+    let id = "coinos:00000000-0000-4000-8000-000000000002";
+    for (kind, rail) in [
+        ("lightning", "lightning"),
+        ("bolt12", "lightning"),
+        ("liquid", "liquid"),
+        ("internal", "internal"),
+        ("fund", "internal"),
+        ("ecash", "ecash"),
+        ("reconcile", "internal"),
+    ] {
+        let raw = json!({"id": "00000000-0000-4000-8000-000000000002", "type": kind,
+            "amount": -50_000_000, "confirmed": true, "normalized_network": rail});
+        let conn = platform_withdrawal("coinos", id, false, &raw.to_string());
+        assert_unlinked(&conn, kind);
+    }
+    let raw = json!({"id": "00000000-0000-4000-8000-000000000002", "type": "bitcoin",
+        "amount": -50_000_000, "confirmed": true});
+    let conn = platform_withdrawal("coinos", id, false, &raw.to_string());
+    run_journals(&conn);
+    assert_eq!(decisions(&conn), vec![e("p-out", "in-a", 0)]);
+}
+
 /// A Kraken withdrawal its funding status lists as `Bitcoin Lightning`,
 /// stored as the API sync stores it (kassiber-wallets'
 /// `kraken_funding_status_gives_on_chain_btc_movements_their_txid_by_refid`

@@ -382,7 +382,7 @@ until the user excludes it.
 
 The [exchange links](custody-resolution.md#exchange-withdrawals-that-name-their-txid)
 changed again on 2026-12-01: both rules share one platform registry (a
-platform row naming a valid txid of any of the 14 platform kinds links
+platform row naming a valid txid of any of the then 14 platform kinds links
 exactly, where earlier builds held one outside the six-kind txid list),
 exact links are gated by movement kind and typed rail, a counterpart
 contradicting the address a row names is refused (a payout a foreign output
@@ -471,6 +471,17 @@ The same build lets native HTLC claims and refunds reserve their rows
 before amount-and-time links. No released build carried amount-and-time
 links, so no stored journal needs that ordering repaired; a book a
 development build of them processed is covered by rebuilding it.
+
+## Coinos platform kind
+
+On 2026-12-05 `coinos` joined custody's platform registry and the SQL list
+of the exchange invalidations above (15 kinds). No invalidation and no
+semantics bump: earlier builds refused the wallet kind and the platform
+binding `coinos`, so no stored book holds a row the wider registry decides
+differently, and a Coinos sync marks the journals stale like any import.
+An older build that reopens a book holding a `coinos` wallet reads it as an
+ordinary wallet: its withdrawals do not link to the owner's wallets. Use the
+current binary for such books.
 
 ## BTCPay Bark on-chain settlements
 

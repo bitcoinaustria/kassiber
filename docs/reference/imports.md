@@ -28,6 +28,7 @@ written.
 - Bitvavo transaction-history CSV exports and the Bitvavo read-only API sync
 - Bitfinex Reports trades, movements and ledgers CSV exports and the Bitfinex read-only API sync
 - Bitcoin.de BTC account statement CSV exports and the Bitcoin.de read-only API sync
+- the Coinos (coinos.io) custodial account through its read-only API token
 - CoinTracking transaction CSV exports with complete history (Bitcoin rows;
   other crypto assets with the wallet's `asset_scope` set to `crypto`)
 - Blockpit transaction CSV exports with filters cleared (Bitcoin rows; other
@@ -53,6 +54,7 @@ Format references used by the dedicated importers:
 - Bitvavo transaction-history CSV export (Transaction history → Export), layout pinned by public samples: <https://support.bitvavo.com/hc/en-us/articles/44936625205137-How-can-I-download-my-tax-report>; Bitvavo REST API: <https://docs.bitvavo.com/docs/rest-api/introduction/>
 - Bitfinex Reports CSV columns: `bfx-report` (<https://github.com/bitfinexcom/bfx-report>); API v2: <https://docs.bitfinex.com/docs/rest-auth>
 - Bitcoin.de BTC account statement CSV (mein Bitcoin.de → Kontoauszug), layout pinned by public samples; Trading API v4 as archived: <https://web.archive.org/web/20201202191159/https://www.bitcoin.de/de/api/tapi/v4/docu>
+- Coinos REST API: the server source on git.coinos.io (`routes/payments.ts`, `lib/payments.ts`, `lib/auth.ts`) and the signed-in <https://coinos.io/docs> page ([spec](../exchanges/coinos.md))
 - CoinTracking transaction CSV export: <https://cointracking.freshdesk.com/en/support/solutions/articles/29000031008-create-backup-restore-or-export-your-account-data>
 - CoinTracking transaction types: <https://cointracking.freshdesk.com/en/support/solutions/articles/29000042783>
 - Blockpit transaction CSV export: <https://intercom.help/blockpit/en/articles/12137149-how-to-export-my-blockpit-transactions-as-a-csv-file>
@@ -2409,7 +2411,7 @@ depending on DALI at runtime. Exchange/order evidence stays separate from later
 self-custody wallet sync evidence.
 
 In the desktop (Rust backend), Add connection → Exchanges sets up Kraken,
-Coinbase, Binance, Bitpanda, Bitvavo, Bitstamp, Bitfinex and Bitcoin.de with a read-only key, a Test connection and
+Coinbase, Binance, Bitpanda, Bitvavo, Bitstamp, Bitfinex, Bitcoin.de and Coinos with a read-only key, a Test connection and
 Sync now, storing the same backend and wallet the commands below do; see
 [exchange connections in the desktop](exchange-desktop.md).
 
@@ -2724,6 +2726,24 @@ scope the CSV skips another coin's statement or row and names it in
 sync before any request, the CSV naming the coin). Unmapped types and
 anything Kassiber cannot book exactly refuse the whole import by name. [Bitcoin.de](bitcoinde.md) records the key setup,
 API, CSV layout, mapping and every refusal.
+
+### Coinos API
+
+Rust backend only. `wallets sync-coinos` reads the custodial coinos.io
+account with its read-only token (a `coinos` backend, the token in `token`;
+Kassiber decodes the token locally and refuses the main token, which can
+spend, before any request) into one `coinos` wallet. Every payment is a BTC
+`deposit` or `withdrawal` with no price: Lightning and BOLT12, Liquid,
+internal, fund, ecash and balance-correction payments carry their rail in
+`raw_json.normalized_network` and never link to an on-chain row by amount and
+time; on-chain payments keep their txid and link by it. A receipt stores its
+amount plus tip, a send its amount with the routing or network fee plus
+Coinos's fee. Unconfirmed payments are counted in
+`skipped.unconfirmed_payments` and read by a later sync; an unknown type or
+an inexact amount refuses the sync by payment. Preimages, invoices, raw
+transactions, memos and the counterparty are never stored, and there is no
+provider balance. [Coinos](coinos.md) records the token, requests, mapping
+and refusals.
 
 ### Binance API and Supplemental CSV
 

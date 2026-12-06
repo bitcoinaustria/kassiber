@@ -3487,5 +3487,151 @@
       "a_file_row_cannot_mark_itself_or_a_stored_row_reversed"
     ],
     "rule": "A file import's own _kassiber_reversed_by is stripped; only the Kraken API sync sets it."
+  },
+  {
+    "id": "coinos-token-checked-before-sync",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, AppError> {\n    read_only_token(client.key, now()?.as_secs())?;\n",
+    "replace": "fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, AppError> {\n",
+    "expect_failing": [
+      "spending_expired_and_malformed_tokens_make_no_request"
+    ],
+    "rule": "A token that is not a current read-only token is refused before the sync's first request."
+  },
+  {
+    "id": "coinos-main-token-refused",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "    if !id.ends_with(\"-ro\") {",
+    "replace": "    if id.is_empty() {",
+    "expect_failing": [
+      "spending_expired_and_malformed_tokens_make_no_request",
+      "coinos_check_reads_one_payment_and_proves_the_token_cannot_spend"
+    ],
+    "rule": "The main token (payload id without -ro) can spend and is refused locally."
+  },
+  {
+    "id": "coinos-expired-token-refused",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "Some(exp) if exp > now as f64 => Ok(()),",
+    "replace": "Some(_) => Ok(()),",
+    "expect_failing": [
+      "spending_expired_and_malformed_tokens_make_no_request"
+    ],
+    "rule": "A token whose exp claim has passed is refused."
+  },
+  {
+    "id": "coinos-check-me-must-refuse",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "    if !REFUSED.contains(&me.status) {",
+    "replace": "    if REFUSED.is_empty() {",
+    "expect_failing": [
+      "coinos_check_reads_one_payment_and_proves_the_token_cannot_spend"
+    ],
+    "rule": "A token that reads /me can spend: the key check refuses it."
+  },
+  {
+    "id": "coinos-unconfirmed-left-out",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "        Py::Bool(false) => return Ok(None),",
+    "replace": "        Py::Bool(false) => {}",
+    "expect_failing": [
+      "coinos_reads_its_payments_and_maps_every_type",
+      "the_regtest_in_flight_payment_is_left_out"
+    ],
+    "rule": "An unconfirmed payment (pending deposit, in-flight Lightning payment) is counted and not stored."
+  },
+  {
+    "id": "coinos-unknown-type-refused",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "        \"reconcile\" => (Some(\"internal\"), \"balance correction\"),\n        _ => return None,",
+    "replace": "        \"reconcile\" => (Some(\"internal\"), \"balance correction\"),\n        _ => (Some(\"internal\"), \"other\"),",
+    "expect_failing": [
+      "unknown_types_and_inexact_amounts_refuse_the_sync"
+    ],
+    "rule": "An unknown payment type refuses the sync instead of booking a guessed movement."
+  },
+  {
+    "id": "coinos-receipt-includes-tip",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "(amount.checked_add(tip), Some(0))",
+    "replace": "(Some(amount), Some(0))",
+    "expect_failing": [
+      "coinos_reads_its_payments_and_maps_every_type",
+      "the_regtest_history_imports_to_the_accounts_balance"
+    ],
+    "rule": "A receipt stores its amount plus the tip Coinos keeps apart."
+  },
+  {
+    "id": "coinos-send-fee-includes-ourfee",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "fee.checked_add(ourfee).and_then(|f| f.checked_add(tip))",
+    "replace": "fee.checked_add(tip)",
+    "expect_failing": [
+      "coinos_reads_its_payments_and_maps_every_type",
+      "the_regtest_history_imports_to_the_accounts_balance"
+    ],
+    "rule": "A send's fee is the network or routing fee plus Coinos's own fee."
+  },
+  {
+    "id": "coinos-liquid-txid-apart",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "            } else {\n                \"liquid_txid\"\n            };",
+    "replace": "            } else {\n                \"txid\"\n            };",
+    "expect_failing": [
+      "coinos_reads_its_payments_and_maps_every_type",
+      "the_regtest_history_imports_to_the_accounts_balance"
+    ],
+    "rule": "A Liquid txid is never stored as txid, which custody reads as a Bitcoin transaction."
+  },
+  {
+    "id": "coinos-lightning-rail-marked",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "        \"lightning\" => (Some(\"lightning\"), \"Lightning\"),",
+    "replace": "        \"lightning\" => (None, \"Lightning\"),",
+    "expect_failing": [
+      "coinos_reads_its_payments_and_maps_every_type"
+    ],
+    "rule": "A Lightning payment carries the lightning rail marker, so it never links to an on-chain row by amount and time."
+  },
+  {
+    "id": "coinos-raw-allowlist",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "    for key in [\"id\", \"aid\", \"iid\", \"currency\"] {",
+    "replace": "    for key in [\"id\", \"aid\", \"iid\", \"currency\", \"ref\", \"hash\"] {",
+    "expect_failing": [
+      "coinos_never_stores_a_preimage_invoice_or_counterparty",
+      "the_regtest_history_imports_to_the_accounts_balance"
+    ],
+    "rule": "raw_json keeps only the allowlist: never the preimage or counterparty (ref) or an invoice (hash)."
+  },
+  {
+    "id": "coinos-jwt-header",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "        || object(header).is_none()\n",
+    "replace": "        || false\n",
+    "expect_failing": [
+      "spending_expired_and_malformed_tokens_make_no_request"
+    ],
+    "rule": "A Coinos token whose header is no base64url JSON object is refused before any request."
+  },
+  {
+    "id": "coinos-jwt-signature",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "        || base64url(signature).is_none()\n",
+    "replace": "        || false\n",
+    "expect_failing": [
+      "spending_expired_and_malformed_tokens_make_no_request"
+    ],
+    "rule": "A Coinos token whose signature is not base64url is refused before any request."
+  },
+  {
+    "id": "coinos-unclamped-receipt-tip",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "    if amount < 0 && tip > 0 && kind != \"internal\" {\n",
+    "replace": "    if false {\n",
+    "expect_failing": [
+      "unknown_types_and_inexact_amounts_refuse_the_sync"
+    ],
+    "rule": "A negative non-internal Coinos row with a tip (an old send or unclamped receipt, direction unknown) is refused."
   }
 ]

@@ -73,6 +73,7 @@ const BOUNDS: &[(u64, [f32; 4])] = &[
     (0xb0cbdca062d9ee70, [0.000, 0.000, 0.561, 1.000]), // btcpay.svg
     (0xed50d37f67e2a08f, [0.063, 0.119, 0.938, 0.883]), // bullbitcoin-mark.png
     (0xb1ba5851802f8529, [0.000, 0.000, 0.998, 1.000]), // coinbase.svg
+    (0x24f6bc5c408d6df1, [0.000, 0.000, 1.000, 1.000]), // coinos.svg
     (0x34fcd9d09906cdf0, [0.000, 0.000, 1.000, 1.000]), // coinfinity-mark.svg
     (0x4c8951eabeab8bbf, [0.084, 0.199, 0.955, 0.670]), // cointracking.svg
     (0x13520bb838c057fe, [0.207, 0.041, 0.820, 0.959]), // coldcard.svg

@@ -901,6 +901,28 @@ pub static SOURCES: &[Source] = &[
         docs_href: Some("https://docs.public.bitpanda.com/api-key-generation"),
     },
     Source {
+        id: "coinos",
+        title: Label::Name("Coinos"),
+        description: "connections:catalog.sources.coinos.description",
+        category: "exchanges",
+        planned: false,
+        dev_only: false,
+        path_label: Some("connections:catalog.paths.apiImport"),
+        format_label: Some(Label::Key("connections:catalog.formats.readOnlyApiKey")),
+        details: "connections:catalog.sources.coinos.details",
+        art: Art::File(
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../assets/logos/integrations/coinos.svg"
+            )),
+            "svg",
+            false,
+        ),
+        size: Size::Square(2.25),
+        frame: Frame::Default,
+        docs_href: Some("https://coinos.io/docs"),
+    },
+    Source {
         id: "bitvavo-api",
         title: Label::Name("Bitvavo"),
         description: "connections:catalog.sources.bitvavo-api.description",

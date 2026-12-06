@@ -1511,6 +1511,7 @@
       "bitstamp": "Öffne in Bitstamp Einstellungen → API-Zugang und erstelle einen neuen Key. Schalte nur die unten genannten Leseberechtigungen ein, bestätige mit deinem Zwei-Faktor-Code, kopiere den API-Key und das Secret (Bitstamp zeigt das Secret nur einmal an) und aktiviere den Key über die Bestätigungs-E-Mail. Bitstamp verrät Kassiber nicht, was ein Key sonst noch darf, also lass alle Berechtigungen für Handel, Auszahlungen, Einzahlungen und Überträge ausgeschaltet.",
       "bitfinex": "Öffne in Bitfinex Konto → API Keys → Create New Key und wähle nur Leserechte. Bitfinex schickt einen Bestätigungslink per E-Mail; danach kopierst du den API-Key und das API-Key-Secret, das Bitfinex nur einmal anzeigt. Optional beschränkst du den Key auf deine IP-Adresse. Kassiber lehnt einen Key mit Schreibrechten ab.",
       "bitcoinde": "Öffne in Bitcoin.de mein Bitcoin.de → Trading-API und erstelle einen neuen Key. Hake nur die unten genannten Methoden an und lass alle Order-, Handels- und Auszahlungsmethoden aus; optional beschränkst du den Key auf deine IP-Adresse. Kopiere den API-Key und das API-Secret; Bitcoin.de zeigt das Secret nur einmal an. Kassiber lehnt einen Key ab, der mehr als lesen darf.",
+      "coinos": "Melde dich auf coinos.io an und öffne coinos.io/docs. Kopiere den dort angezeigten Read-only-Token und füge ihn unten ein; er kann nur deine Zahlungen lesen. Füge nie deinen Haupt-Token ein: Er kann Geld ausgeben, und Kassiber lehnt ihn ab, bevor Coinos kontaktiert wird.",
       "grant": "Nur einschalten",
       "deny": "Ausgeschaltet lassen",
       "open": "API-Key-Seite von {{provider}} öffnen"
@@ -2219,6 +2220,15 @@
           "BTC/EUR-Trades behalten die exakten Euro-Beträge, die tatsächlich geflossen sind; Einzahlungen, Auszahlungen mit ihrer Netzwerkgebühr und Gutschriften werden ebenfalls importiert",
           "Der Kontoauszug listet Buchungen bis zum Vortag; die Buchungen von heute kommen mit dem nächsten Sync",
           "Kassiber kontaktiert Bitcoin.de nur, wenn du den Key testest oder auf „Sync starten“ drückst"
+        ]
+      },
+      "coinos": {
+        "description": "Coinos-Kontoverlauf über den Read-only-Token.",
+        "details": [
+          "Braucht den Read-only-Token von coinos.io/docs; der Haupt-Token, der Geld ausgeben kann, wird vor jeder Anfrage abgelehnt",
+          "Lightning-, On-Chain-, Liquid- und interne Zahlungen werden als BTC-Einzahlungen und -Auszahlungen importiert; noch offene Zahlungen kommen mit dem nächsten Sync",
+          "Coinos Savings ist eine On-Chain-Wallet: Füge sie mit ihrem öffentlichen Schlüssel hinzu, nicht hier",
+          "Kassiber kontaktiert Coinos nur, wenn du den Token testest oder auf „Sync starten“ drückst"
         ]
       }
     }
