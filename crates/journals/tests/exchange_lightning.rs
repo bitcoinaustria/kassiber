@@ -823,6 +823,13 @@ fn file_import(
             companion: None,
             timezone: None,
             changed_rows: None,
+            // A generic file states its sends' fees on top.
+            amount_includes_fee: matches!(
+                format,
+                kassiber_wallets::file_import::Format::Csv
+                    | kassiber_wallets::file_import::Format::Json
+            )
+            .then_some(false),
         },
         None,
     )

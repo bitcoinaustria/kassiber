@@ -848,6 +848,49 @@ projections stay Python. Progress and remaining work for this slice:
   mix coins; the CSV names other-coin statements and rows it skips); a cross-process
   nonce lock if concurrent CLI and desktop syncs of one key turn out common
   (a refused nonce asks to sync again meanwhile).
+- [ ] CoinTracking and Blockpit fee readings: CoinTracking's developer and
+  support say its CSV amounts already include the fee (a sell's amount is
+  the gross spent, a buy's the net received), but the importer stores a
+  same-asset send fee on top and nets a buy's fee from its amount again.
+  Verify against CoinTracking's current CSV help and a real export, find
+  Blockpit's documented reading, then declare both in their importers
+  (stored fee-inclusive with `FEE_INCLUSIVE_REPAIR`) with a golden departure.
+  Generic imports must state the reading since 2026-12-05
+  (imports.md#fees-on-sends); these two were left out because their formats
+  define it.
+- [ ] Dedicated importers on the implicit fee-on-top default: River,
+  21bitcoin, Coinfinity, the Bull wallet CSV and the exchange contract's
+  `push` store a send's fee with `amount_includes_fee` absent. Confirm each
+  export's reading on chain, as Strike's was, and state it explicitly.
+- [ ] Fee-convention hint from the chain: when the exchange txid matcher's
+  withdrawal shape holds but the principals differ, and the owned outputs
+  equal the amount less the fee (or the amount for a fee-inclusive row), add
+  "the receipt matches the other fee reading" as detail on the
+  `recorded_transfer_authority_conflict` hold (positive fee, a unique
+  withdrawal, the complete owned-output sum, any named destination agreeing).
+  Advisory only: never rewrite the observation or add a report block. The
+  Lightning payment-hash equivalent stays a suggestion (a routing fee and a
+  receiver deduction can coincide).
+- [ ] The invalid `amount_includes_fee` cell hint still says "leave the column
+  blank for false"; a blank cell now falls back to the file's
+  `--amount-includes-fee` statement. The text is pinned by the frozen Python
+  import vectors, so reword it with a reviewed vector rewrite.
+- [ ] With the next reviewed session re-record, tell the assistant in
+  `crates/ai/skill_references/wallets-backends.md` (after
+  `transfers_only_confirmed`) to ask about `fee_convention_unconfirmed` /
+  `fee_convention_unstated` and pass `amount_includes_fee`, never guessing.
+  Until then the blocker's hint carries it.
+- [ ] A generic JSON row with its own `amount_includes_fee` and a supplied
+  `raw_json` object that does not repeat it stores no trace of the explicit
+  reading, so a re-import with the opposite own value can flip it (Codex on
+  #953). Stamping the row's own statement changes stored bytes the frozen
+  Python import vectors pin (BTCPay, Ledger Live, generic rows), so it waits
+  for a reviewed vector rewrite.
+- [ ] A legacy send (old default, no statement) re-imported unchanged with
+  `--amount-includes-fee false` does not store the statement (`merge` writes
+  no raw payload without field updates, and the stamp is not a learned
+  marker), so a later `true` still repairs it (Codex on #953). Persist a newly
+  supplied statement on unchanged rows.
 - [ ] Strike fee-inclusive repair on open: Strike sends and sales with a
   `Fee BTC` are stored fee-inclusive since 2026-12-05, but rows an earlier
   build stored are repaired only when the export is imported again (which
