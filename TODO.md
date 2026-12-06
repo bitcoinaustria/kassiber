@@ -446,6 +446,12 @@ compared the Rust backend's hand-written code with plan 21's named crates.
 - [x] Native Bitcoin Core RPC wallet sync (descriptor and address imports,
   `listsinceblock`/`listtransactions`, watch-only node wallets)
   ([round 2](docs/reference/rust-native-wallet-gaps.md#c6-bitcoin-core-rpc-wallets)).
+- [ ] Core receipt input values (#957 CodeRabbit follow-ups; each fails
+  closed, the receipt stays unvalued and unlinked): capture receipt names
+  for Core address-list wallets too (`fetch.rs` passes an empty `Named`);
+  keep a receipt whose `getrawtransaction` hit a transport timeout before the
+  sync deadline retryable instead of `Prevouts::Unavailable`; count a txid
+  two withdrawals name once per row in `fetch/core.rs`.
 - [x] Unblind Liquid `ct(<view key>, ...)` wallets natively with embit's
   view-key derivation
   ([round 2](docs/reference/rust-native-wallet-gaps.md#c10-liquid-view-keys)).
