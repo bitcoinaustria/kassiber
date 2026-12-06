@@ -710,5 +710,15 @@
       "partition_refuses_a_book_that_holds_merchant_invoices"
     ],
     "rule": "A network partition refuses a book with merchant invoices instead of dropping them."
+  },
+  {
+    "id": "wipe-discards-merchant-evidence",
+    "file": "crates/setup/src/profile_reset.rs",
+    "find": "                    \"DELETE FROM merchant_evidence_records WHERE profile_id = ?\",",
+    "replace": "                    \"DELETE FROM merchant_evidence_records WHERE 0 AND profile_id = ?\",",
+    "expect_failing": [
+      "wipe_everything_discards_merchant_evidence_and_its_links"
+    ],
+    "rule": "Wipe everything discards the book's merchant evidence; the keep-decisions reset keeps it."
   }
 ]
