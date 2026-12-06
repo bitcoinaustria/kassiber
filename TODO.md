@@ -2559,7 +2559,25 @@ See [tax countries](docs/reference/tax-countries.md) and
   amount-and-time and payment-hash rules (PR #888 R1-STD-05); the
   `exchange-lightning-hash-v1` selection compares `lower(trim(...))` hashes,
   which the raw `payment_hash` index cannot serve, and a book it does not
-  select runs it again on every open (R1-BUG-01).
+  select runs it again on every open (R1-BUG-01; `own-lightning-hash-v1`
+  groups its read but also reruns in an unselected book). Own-wallet links
+  (2026-12-05): the evidence reason stays `exchange_lightning_hash` for
+  stored decisions; the bark on-chain provenance loader
+  (`bark_sync_provenance` in `crates/journals/src/loader/direct.rs`) still
+  skips `source_mode == "payment_ledger"` while BTCPay stores `"payments"`
+  (left to the Bark worker).
+  Own-wallet payment-hash follow-ups from the #964 review (2026-12-06):
+  admit a Lightning file receipt in a `custom` wallet (R1-SPEC-05); a
+  regression for a native HTLC claim plus a competing Lightning receipt
+  (R1-BUG-02); a hashless node refresh re-stamping a file row that keeps
+  the file's hash (R1-SPEC-02); strip tabs and NBSP like custody in the
+  `own-lightning-hash-v1` selection SQL (R1-STD-03); avoid the quadratic
+  edge scan for one hash on many rows (R1-STD-04); the AI journal-processing
+  reference's dismissal guidance for own-wallet links, with a session
+  re-record (R1-STD-07). Round 2: group own-wallet rows by their resolved
+  network (row, else the bound book's) so an explicit-signet wallet and a
+  networkless one in a signet-bound book link (R1-SPEC-03/R2-STD-01); share
+  one predicate between the edge and rival scans (R2-STD-03).
 
 - [ ] Follow-ups to the [transfer markers](docs/reference/imports.md#transfer-markers)
   (2026-12-01): pass Bitvavo's CSV `Address` and Bitfinex's `DESCRIPTION`

@@ -522,8 +522,8 @@
         "provide": "Halte fest, was der Handel tatsächlich bewegt hat: Prüfe die Transaktion mit einer Custody-Komponente oder einer Verknüpfung, oder schließe sie aus, wenn sie nicht dir gehört."
       },
       "exchangeLightningHashAmbiguous": {
-        "title": "Mehrere Einträge teilen den Payment-Hash dieser Börsenzahlung",
-        "why": "Die Lightning-Zahlung der Börse nennt einen Payment-Hash, den mehr als ein anderer Eintrag in deinem Buch ebenfalls nennt. Eine Zahlung verknüpft genau zwei Einträge, also rät Kassiber nicht, welcher es war; Steuerberichte warten, bis du wählst.",
+        "title": "Mehrere Einträge teilen den Payment-Hash dieser Lightning-Zahlung",
+        "why": "Diese Lightning-Zahlung nennt einen Payment-Hash, den mehr als ein anderer Eintrag in deinem Buch ebenfalls nennt. Eine Zahlung verknüpft genau zwei Einträge, also rät Kassiber nicht, welcher es war; Steuerberichte warten, bis du wählst.",
         "provide": "Verknüpfe sie in den Abgleich-Werkzeugen mit der richtigen Transaktion. Ist ein Eintrag doppelt importiert, schließe ihn aus; passt keiner, verwirf die Vorschläge."
       },
       "feeReadingReimport": {

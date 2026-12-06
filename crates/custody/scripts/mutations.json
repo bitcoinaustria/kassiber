@@ -26529,5 +26529,35 @@
       "btcpay_row_without_sync_provenance_is_not_linked"
     ],
     "rule": "BTCPay sync provenance binds the row's raw object as the loader read it."
+  },
+  {
+    "id": "own-lightning-chain-kind",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "    kind.contains(\"chain\") || hash_source(row).contains(\"chain\")\n",
+    "replace": "    hash_source(row).contains(\"chain\")\n",
+    "expect_failing": [
+      "interpretation_recorded_lightning_wrong_kind"
+    ],
+    "rule": "A node's chain record (a chain kind) never counts as a Lightning wallet row for a payment-hash link."
+  },
+  {
+    "id": "own-lightning-chain-source",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "    kind.contains(\"chain\") || hash_source(row).contains(\"chain\")\n",
+    "replace": "    kind.contains(\"chain\")\n",
+    "expect_failing": [
+      "interpretation_recorded_lightning_chain_hash"
+    ],
+    "rule": "A hash a chain source wrote is no payment hash and never links two Lightning wallets."
+  },
+  {
+    "id": "own-lightning-known-network",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "    matches!((resolved(out), resolved(incoming)), (Some(a), Some(b)) if a == b)\n",
+    "replace": "    resolved(out).unwrap_or_else(|| \"main\".into()) == resolved(incoming).unwrap_or_else(|| \"main\".into())\n",
+    "expect_failing": [
+      "interpretation_recorded_lightning_no_network"
+    ],
+    "rule": "Two own Lightning wallets link only on one known network; an unknown network never matches a default."
   }
 ]

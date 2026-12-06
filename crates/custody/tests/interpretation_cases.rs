@@ -341,10 +341,55 @@ fn interpretation_consolidation_projection() {
     }
 }
 
+/// `KASSIBER_GOLDEN_WRITE=1` (refused under `CI`) rewrites the `partial` of
+/// every case that differs after a reviewed custody change
+/// (docs/plan/22-python-removal.md#generators-become-frozen-goldens).
+fn golden_write() -> bool {
+    let write = std::env::var_os("KASSIBER_GOLDEN_WRITE").is_some_and(|v| v == "1");
+    assert!(
+        !(write && std::env::var_os("CI").is_some()),
+        "KASSIBER_GOLDEN_WRITE is refused in CI"
+    );
+    write
+}
+
 #[test]
 fn interpretation_pipeline_projection() {
     let vectors = vectors();
     assert_eq!(vectors.len(), 343);
+    if golden_write() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/custody_interpretation_cases.json"
+        );
+        use kassiber_custody::codec;
+        use kassiber_pyjson::{Key, Value as Py};
+        let original = std::fs::read_to_string(path).unwrap();
+        let options = kassiber_pyjson::Options::new().indent(2);
+        let text = |v: &Py| kassiber_pyjson::dumps(v, &options).unwrap() + "\n";
+        let mut stored = codec::loads(&original).unwrap();
+        assert_eq!(text(&stored), original, "the golden does not round-trip");
+        let Py::List(cases) = &mut stored else {
+            panic!("a list of cases")
+        };
+        for (case, vector) in cases.iter_mut().zip(vectors) {
+            let snapshot: Snapshot = serde_json::from_value(vector["input"].clone()).unwrap();
+            let actual = interpretation::partial(&snapshot).unwrap();
+            if actual == vector["partial"] {
+                continue;
+            }
+            let Py::Dict(items) = case else {
+                panic!("a case")
+            };
+            for (key, value) in items.iter_mut() {
+                if matches!(key, Key::Str(s) if s.as_str() == Some("partial")) {
+                    *value = codec::from_json(&actual).unwrap();
+                }
+            }
+        }
+        std::fs::write(path, text(&stored)).unwrap();
+        return;
+    }
     for vector in vectors {
         let snapshot: Snapshot = serde_json::from_value(vector["input"].clone()).unwrap();
         assert_eq!(
