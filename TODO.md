@@ -934,8 +934,6 @@ projections stay Python. Progress and remaining work for this slice:
     automatically like platform-to-wallet ones.
   - Decode BOLT12 invoices (`lni1…`) for their payment hash and chain, so a
     BOLT12 send without a preimage still links and its network is checked.
-  - B: the Coinos v3 history CSV (`coinos-history-YYYY-MM-DD.csv`, the Ark
-    spending account; Savings rows stay with the descriptor wallet).
   - [x] C: merchant evidence: Coinos invoices (amounts, tip, status, POS
     items, the fiat price derived from the rate, plain-text memo and the
     payments that paid them) in the opt-in, source-neutral
