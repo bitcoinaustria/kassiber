@@ -6,7 +6,7 @@
   "refreshFailed": "Die letzte Aktualisierung ist fehlgeschlagen; das ist das vorige Ergebnis.",
   "unavailable": {
     "title": "Key Exposure ist nicht verfügbar",
-    "body": "Der Bericht konnte nicht gelesen werden. Versuch es gleich noch einmal."
+    "body": "Der Bericht konnte nicht gelesen werden. Versuche es gleich noch einmal."
   },
   "amountUnknown": "Betrag unbekannt",
   "scriptOther": "Anderes Skript",
@@ -31,10 +31,10 @@
     "incomplete_other": "{{count}} Transaktionen konnten nicht geprüft werden; das Ergebnis ist womöglich unvollständig.",
     "otherChain_one": "{{count}} Transaktion auf einer anderen Chain (etwa Liquid) wird nicht bewertet.",
     "otherChain_other": "{{count}} Transaktionen auf anderen Chains (etwa Liquid) werden nicht bewertet.",
-    "inventoryUnreadable_one": "{{count}} gespeichertes UTXO konnte nicht gelesen werden (kein Skript, keine Adresse); das Ergebnis ist womöglich unvollständig.",
-    "inventoryUnreadable_other": "{{count}} gespeicherte UTXOs konnten nicht gelesen werden (kein Skript, keine Adresse); das Ergebnis ist womöglich unvollständig.",
-    "amountConflicts_one": "Bei {{count}} gespeicherten UTXO widersprechen sich die Beträge zwischen Wallets; der Betrag bleibt offen.",
-    "amountConflicts_other": "Bei {{count}} gespeicherten UTXOs widersprechen sich die Beträge zwischen Wallets; die Beträge bleiben offen."
+    "inventoryUnreadable_one": "{{count}} gespeicherter Output konnte nicht gelesen werden (kein Skript, keine Adresse); das Ergebnis ist womöglich unvollständig.",
+    "inventoryUnreadable_other": "{{count}} gespeicherte Outputs konnten nicht gelesen werden (kein Skript, keine Adresse); das Ergebnis ist womöglich unvollständig.",
+    "amountConflicts_one": "Bei {{count}} gespeichertem Output widersprechen sich die Beträge zwischen Wallets; der Betrag wird ausgelassen.",
+    "amountConflicts_other": "Bei {{count}} gespeicherten Outputs widersprechen sich die Beträge zwischen Wallets; die Beträge werden ausgelassen."
   },
   "list": {
     "title": "Adressen",
@@ -42,7 +42,7 @@
     "shown": "{{shown}} von {{total}} angezeigt",
     "showMore_one": "{{count}} weitere anzeigen",
     "showMore_other": "{{count}} weitere anzeigen",
-    "noneFunded": "Keine dieser Adressen hält gerade Guthaben.",
+    "noneFunded": "Keine dieser Adressen hat derzeit Guthaben.",
     "showEmpty_one": "{{count}} leere Adresse anzeigen",
     "showEmpty_other": "{{count}} leere Adressen anzeigen",
     "hideEmpty": "Leere Adressen ausblenden",
@@ -58,9 +58,9 @@
     "copyKey": "Public Key kopieren",
     "noKey": {
       "on_receive": "Im Skript enthalten, nicht aufgeführt",
-      "spent": "Durch eine Ausgabe offengelegt; kein einzelner Key zum Anzeigen (keiner gespeichert, oder eine Multisig- bzw. Skript-Ausgabe)",
+      "spent": "Durch eine Ausgabe offengelegt; kein einzelner Key zum Anzeigen (keiner gespeichert oder eine Multisig- bzw. Skript-Ausgabe)",
       "hidden": "Noch nicht on-chain",
-      "taprootUncounted": "Steht im Output selbst; wird nicht gezählt, solange Taproot-Keys nicht als offengelegt zählen"
+      "taprootUncounted": "Steht im Output selbst; wird nicht mitgezählt, solange Taproot-Keys nicht als offengelegt gelten"
     },
     "outputs": "Outputs",
     "outputsHead": "Outputs: {{count}}, davon {{unspent}} unausgegeben",
@@ -89,16 +89,16 @@
     "onReceive": "Sobald Guthaben eingeht",
     "onSpend": "Sobald von der Adresse ausgegeben wird",
     "reuse": "Eine wiederverwendete Adresse verknüpft ihre Zahlungen – schon heute ein Privatsphäre-Problem.",
-    "local": "Läuft auf diesem Gerät aus der gesyncten Historie; kein Server wird kontaktiert.",
+    "local": "Läuft lokal auf diesem Gerät auf Basis der synchronisierten Historie; es wird kein Server kontaktiert.",
     "checked_one": "{{count}} Transaktion auf diesem Gerät geprüft; kein Server wurde kontaktiert.",
     "checked_other": "{{count}} Transaktionen auf diesem Gerät geprüft; kein Server wurde kontaktiert.",
-    "move": "Wer vorsorgen will, verschiebt Guthaben hinter öffentlichen Keys auf frische Native-SegWit-Adressen (P2WPKH), in Etappen, wenn überhaupt: Viele Adressen zusammenzulegen verknüpft sie on-chain, und jede Verschiebung kostet Gebühren."
+    "move": "Wenn du vorsorgen willst, verschiebe Guthaben hinter öffentlichen Keys auf neue Native-SegWit-Adressen (P2WPKH), in Etappen, wenn überhaupt: Viele Adressen zusammenzulegen verknüpft sie on-chain, und jede Verschiebung kostet Gebühren."
   },
   "map": {
     "barLabel": "Guthaben nach Key-Offenlegung",
     "grid": "Adressen nach Wallet",
     "noWallet": "Keine Wallet",
-    "noFunds": "Keine dieser Adressen hält gerade Guthaben.",
+    "noFunds": "Keine dieser Adressen hat derzeit Guthaben.",
     "addresses_one": "{{count}} Adresse",
     "addresses_other": "{{count}} Adressen",
     "cell": "{{address}} · {{risk}} · {{amount}}",

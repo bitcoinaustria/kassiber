@@ -816,9 +816,10 @@ mod tests {
                 assert!(tree.contains(day), "{lang:?}: the item's chip");
                 assert!(!tree.contains(id), "{lang:?}: no raw id on screen");
                 if id == "cg_1" {
-                    let word = match lang {
-                        crate::i18n::Lang::En => "Custody gap",
-                        crate::i18n::Lang::De => "Verwahrungslücke",
+                    let word = if lang.is_german() {
+                        "Verwahrungslücke"
+                    } else {
+                        "Custody gap"
                     };
                     assert!(tree.contains(word), "{lang:?}: the gap's chip names it");
                 }

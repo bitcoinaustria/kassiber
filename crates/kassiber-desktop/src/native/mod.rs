@@ -21,7 +21,7 @@ pub mod notify;
 pub mod terminal;
 pub mod update;
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use rune::{El, KeyEvent, Tx};
@@ -47,7 +47,25 @@ static HANDLE: OnceLock<rune::AppHandle<App>> = OnceLock::new();
 /// Launches another process handed over before the app's handle existed.
 static EARLY: Mutex<Vec<Vec<String>>> = Mutex::new(Vec::new());
 /// The language Rune's own menu labels take (`rune::set_labels`).
-static LABELS_DE: AtomicBool = AtomicBool::new(false);
+static LABELS_LANG: AtomicU8 = AtomicU8::new(0);
+
+fn encode_lang(lang: Lang) -> u8 {
+    match lang {
+        Lang::En => 0,
+        Lang::De => 1,
+        Lang::DeDe => 2,
+        Lang::DeCh => 3,
+    }
+}
+
+fn decode_lang(code: u8) -> Lang {
+    match code {
+        1 => Lang::De,
+        2 => Lang::DeDe,
+        3 => Lang::DeCh,
+        _ => Lang::En,
+    }
+}
 
 /// How long a link waits for the first reads before it is handled with what the app knows.
 const PENDING_GRACE: f64 = 10.0;
@@ -73,14 +91,7 @@ pub fn claim_instance() -> bool {
 pub fn install(app: rune::App<App>) -> rune::App<App> {
     let _ = HANDLE.set(app.handle());
     rune::set_labels(|label| {
-        menu::rune_label(
-            label,
-            if LABELS_DE.load(Ordering::Relaxed) {
-                Lang::De
-            } else {
-                Lang::En
-            },
-        )
+        menu::rune_label(label, decode_lang(LABELS_LANG.load(Ordering::Relaxed)))
     });
     // Built enabled, as Tauri builds them; the first poll applies the app's state.
     let initial = menu::MenuState {
@@ -193,7 +204,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     }
     let state = menu::MenuState::of(app);
     if app.native.menu != Some(state) {
-        LABELS_DE.store(state.lang == Lang::De, Ordering::Relaxed);
+        LABELS_LANG.store(encode_lang(state.lang), Ordering::Relaxed);
         match HANDLE.get().map(|h| h.set_menu(menu::items(&state))) {
             // Not running yet: try again next frame.
             Some(Err(rune::MenuError::NotRunning)) | None => {
