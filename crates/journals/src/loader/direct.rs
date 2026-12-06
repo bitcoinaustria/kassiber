@@ -803,9 +803,12 @@ pub fn load_read_snapshot(
 
 /// Where each active row naming a payment hash came from, as custody must
 /// trust it: the format of every file import that created the row, or
-/// `btcpay_sync` for a row of a BTCPay-synced wallet no file import created.
-/// A row's `payment_hash_source` is text a generic file may write; this is
-/// not.
+/// `btcpay_sync` for a row no file import created that the BTCPay sync
+/// provably wrote (`kassiber_wallets::btcpay::synced`: a payment-ledger row
+/// bound to its stored BTCPay record and hash, or a Bark Lightning row with
+/// the sync's shape and identity). A row's `payment_hash_source` and a
+/// wallet's `sync_source` are text a file or the user may write; neither
+/// alone is provenance.
 fn payment_hash_provenance(conn: &Connection, profile_id: &str) -> Result<Vec<Value>> {
     let batches = table_exists(conn, "import_batch_transactions")?;
     let formats = if batches {
@@ -815,7 +818,8 @@ fn payment_hash_provenance(conn: &Connection, profile_id: &str) -> Result<Vec<Va
         "NULL"
     };
     let mut statement = conn.prepare(&format!(
-        "SELECT t.id, {formats}, w.config_json FROM transactions t \
+        "SELECT t.id, {formats}, w.config_json, t.external_id, t.direction, t.payment_hash, \
+         t.payment_hash_source, t.raw_json FROM transactions t \
          JOIN wallets w ON w.id = t.wallet_id \
          WHERE t.profile_id = ? AND t.excluded = 0 \
            AND t.payment_hash IS NOT NULL AND t.payment_hash != '' \
@@ -823,27 +827,38 @@ fn payment_hash_provenance(conn: &Connection, profile_id: &str) -> Result<Vec<Va
     ))?;
     let rows = statement
         .query_map([profile_id], |row| {
+            let text = |i: usize| -> rusqlite::Result<String> {
+                Ok(row.get::<_, Option<String>>(i)?.unwrap_or_default())
+            };
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, Option<String>>(1)?,
                 row.get::<_, Option<String>>(2)?,
+                [text(3)?, text(4)?, text(5)?, text(6)?, text(7)?],
             ))
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let mut out = Vec::new();
-    for (id, formats, config) in rows {
+    for (id, formats, config, [external_id, direction, hash, hash_source, raw_json]) in rows {
         let mut sources: Vec<String> = match formats {
             Some(formats) => formats.split('\u{1f}').map(str::to_owned).collect(),
             None => {
-                let synced = config
+                let config = config
                     .and_then(|config| serde_json::from_str::<J>(&config).ok())
-                    .and_then(|config| {
-                        config
-                            .get("sync_source")
-                            .and_then(J::as_str)
-                            .map(|s| s.trim().eq_ignore_ascii_case("btcpay"))
-                    })
-                    .unwrap_or(false);
+                    .unwrap_or(J::Null);
+                let synced = kassiber_wallets::btcpay::synced::owns_payment_hash(
+                    conn,
+                    profile_id,
+                    &config,
+                    &kassiber_wallets::btcpay::synced::HashedRow {
+                        external_id: &external_id,
+                        direction: &direction,
+                        payment_hash: &hash,
+                        payment_hash_source: &hash_source,
+                        raw_json: &raw_json,
+                    },
+                )
+                .map_err(app_refusal)?;
                 if synced {
                     vec!["btcpay_sync".to_owned()]
                 } else {
