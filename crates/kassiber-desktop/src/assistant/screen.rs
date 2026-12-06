@@ -135,6 +135,10 @@ pub fn context_for(pathname: &str, search: &str) -> Value {
         }
         "/chain-analysis" => ctx("/chain-analysis", &["privacy", "transactions", "transfers"]),
         "/privacy-mirror" => ctx("/privacy-mirror", &["privacy"]),
+        // The daemon's canonical screen routes (crates/ai/src/chat/args.rs `SCREEN_ROUTES`) have
+        // no `/key-exposure` yet, so the page asks under Privacy Mirror's route and privacy pack.
+        // Nothing of the key-exposure report goes along: it is not an assistant tool.
+        "/key-exposure" => ctx("/privacy-mirror", &["privacy"]),
         "/egress" => ctx("/egress", &["privacy"]),
         "/exit-tax" => {
             let mut m = ctx("/exit-tax", &["reports"]);
@@ -401,6 +405,10 @@ mod tests {
             json!({"year": 2024})
         );
         assert_eq!(context_for("/nowhere", "")["route"], "/overview");
+        assert_eq!(
+            context_for("/key-exposure", ""),
+            json!({"route": "/privacy-mirror", "capabilities": ["privacy"]})
+        );
         assert_eq!(
             context_for("/connections/w%201", "")["entity_id"],
             Value::Null

@@ -244,7 +244,7 @@ pub(super) fn prepare(record: &Py) -> Result<csv::Row, AppError> {
             .map_or(Json::Null, |v| json!(py_str(v)));
         data.as_object_mut().unwrap().remove(alias);
     }
-    // The flag keeps its spelling for `fee_flag`, which accepts only an
+    // The flag keeps its spelling for `fee_convention::statement`, which accepts only an
     // explicit true or false: a JSON `"false"` or `0.0` must not read as true.
     data["amount_includes_fee"] = json!(match get(record, "amount_includes_fee") {
         None | Some(Py::Null) => String::new(),

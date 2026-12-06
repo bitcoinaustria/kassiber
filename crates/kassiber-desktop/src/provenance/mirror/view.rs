@@ -1157,14 +1157,15 @@ fn payload_view(app: &App, cx: &Cx<App>, tk: &Tk, p: &Value) -> El {
     )
 }
 
-/// `Button variant="ghost" size="icon-sm"` with `RefreshCw` (`animate-spin` while fetching). Built
-/// on the shared surface because the shared icon button has no busy state that spins its glyph.
+/// `Button variant="ghost" size="icon-sm"` with `RefreshCw` (the loading glyph while fetching). Built
+/// on the shared surface because the shared icon button has no busy state that swaps its glyph.
 fn refresh_button(tk: &Tk, refreshing: bool) -> El {
     let label = t("privacyMirror:refresh");
-    let mut glyph = ic(&I::REFRESH_CW, tk.r(1.0), tk.muted_fg);
-    if refreshing {
-        glyph = glyph.looping(rune::LoopSpec::rotation(1.0));
-    }
+    let glyph = if refreshing {
+        crate::ui::loading(tk.r(1.0), tk.muted_fg)
+    } else {
+        ic(&I::REFRESH_CW, tk.r(1.0), tk.muted_fg)
+    };
     let b = button::sized_surface(
         tk,
         row().key("pm-refresh").size(tk.r(2.0), tk.r(2.0)).center(),

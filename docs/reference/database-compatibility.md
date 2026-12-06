@@ -625,7 +625,9 @@ stored raw record proves the old reading:
   `mining_fee_sat * 1000 + service_fee_msat` reproduce the stored amount and
   fee: the same;
 - a generic row whose record holds the file's `amount_includes_fee` text: the
-  flag becomes that text read as today's importer reads it.
+  flag becomes that text read as today's importer reads it. A record that took
+  the file-wide statement for a blank cell (`_kassiber_amount_includes_fee`,
+  imports since 2026-12-05) is read by that statement instead.
 
 Amount, fee, id and fingerprint stay as stored. A row an active authored
 custody component anchors keeps its committed evidence, and a row its record

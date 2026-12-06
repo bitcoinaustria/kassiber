@@ -566,7 +566,7 @@ fn onboarding_import_json_runs_the_journal_step() {
     import(
         &mut desk,
         &format!(
-            r#"{{"source_format": "json", "source_file": {}, "wallet": " Imports "}}"#,
+            r#"{{"source_format": "json", "source_file": {}, "wallet": " Imports ", "amount_includes_fee": false}}"#,
             file_arg(&files, "rows.json")
         ),
     );
@@ -583,7 +583,7 @@ fn onboarding_import_csv_with_journals_disabled() {
     import(
         &mut desk,
         &format!(
-            r#"{{"source_format": "csv", "source_file": {}, "wallet": "imports"}}"#,
+            r#"{{"source_format": "csv", "source_file": {}, "wallet": "imports", "amount_includes_fee": false}}"#,
             file_arg(&files, "rows.csv")
         ),
     );

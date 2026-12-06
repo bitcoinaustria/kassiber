@@ -498,7 +498,7 @@ fn content_and_mount(
                 .child(ic(&I::SCAN_LINE, tk.r(2.5), Color::WHITE.alpha(0.8))),
         );
     let glyph = if s.starting {
-        ic(&I::LOADER_CIRCLE, tk.r(0.875), Color::WHITE).looping(rune::LoopSpec::rotation(0.9))
+        crate::ui::loading(tk.r(0.875), Color::WHITE)
     } else {
         ic(
             if s.error.is_some() {
