@@ -364,7 +364,7 @@ pub fn checkpoints_for_ai(payload: Value) -> Value {
 /// `ui.journals.quarantine_explain` for the assistant. Custody-gap issues
 /// link a source and its returns across wallet history, so a restricted
 /// provider (whose custody-gap reads are refused) gets their type, state and
-/// amount without their details.
+/// amount without their details or the transactions they connect.
 pub fn quarantine_explain_for_ai(payload: Value, full_access: bool) -> Value {
     if full_access {
         return payload;
@@ -381,8 +381,17 @@ pub fn quarantine_explain_for_ai(payload: Value, full_access: bool) -> Value {
                 if !gap {
                     return issue;
                 }
-                let mut issue = issue;
+                let Value::Dict(fields) = issue else {
+                    return issue;
+                };
+                let mut issue = Value::Dict(
+                    fields
+                        .into_iter()
+                        .filter(|(key, _)| *key != Key::from("transaction_ids_omitted"))
+                        .collect(),
+                );
                 set(&mut issue, "details", Value::Null);
+                set(&mut issue, "transaction_ids", Value::Null);
                 set(&mut issue, "details_withheld", Value::Bool(true));
                 issue
             })

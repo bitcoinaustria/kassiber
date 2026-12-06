@@ -13,6 +13,7 @@ fn payload() -> Value {
                             "allocation_count": 1, "allocations_omitted": 0}],
             "issues": [
               {"issue_type": "custody_gap_review_hold", "state": "custody_suspense", "amount_msat": 9,
+               "transaction_ids": ["src", "ret"], "transaction_ids_omitted": 2,
                "details": {"gap_id": "cg_1", "held_transaction_ids": ["src", "ret"], "residual_msat": 3}},
               {"issue_type": "unresolved_quantity", "state": "custody_suspense", "amount_msat": 4,
                "details": {"selected_claim_id": null}}]}}"#,
@@ -29,7 +30,10 @@ fn a_restricted_provider_gets_no_custody_gap_links() {
     let restricted = quarantine_explain_for_ai(payload(), false);
     let shown = text(&restricted);
     assert!(
-        !shown.contains("held_transaction_ids") && !shown.contains("\"src\""),
+        !shown.contains("held_transaction_ids")
+            && !shown.contains("\"src\"")
+            && !shown.contains("\"ret\"")
+            && !shown.contains("transaction_ids_omitted"),
         "{shown}"
     );
     assert!(
@@ -37,7 +41,10 @@ fn a_restricted_provider_gets_no_custody_gap_links() {
         "{shown}"
     );
     let full = text(&quarantine_explain_for_ai(payload(), true));
-    assert!(full.contains("held_transaction_ids"), "{full}");
+    assert!(
+        full.contains("held_transaction_ids") && full.contains("\"ret\""),
+        "{full}"
+    );
 }
 
 #[test]

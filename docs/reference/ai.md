@@ -2368,7 +2368,8 @@ what still blocks it.
 MCP lists the tool at every grant, classified like `ui.journals.quarantine`.
 Its results pass the usual result redaction. Over MCP, `next_steps` use MCP
 tool names and list only the tools the agent's grant offers. A restricted
-provider gets custody-gap issues without their details. For a book whose
+provider gets custody-gap issues without their details or the transactions
+they connect (`transaction_ids: null`). For a book whose
 journals were never processed, the assistant gets the `unavailable` marker
 and only the processing step. It reads the stored journals
 without refreshing them. Stale journals are reported in `journals.freshness`,
