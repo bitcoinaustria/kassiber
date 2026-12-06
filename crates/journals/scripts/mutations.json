@@ -6260,6 +6260,76 @@
     "rule": "A bound row's address columns are read as the bound platform's."
   },
   {
+    "id": "JR-explain-issue-scope",
+    "file": "crates/journals/src/quarantine/explain.rs",
+    "find": "         FROM journal_quantity_issues WHERE profile_id = ?\n",
+    "replace": "         FROM journal_quantity_issues WHERE profile_id = ? OR 1\n",
+    "expect_failing": [
+      "a_compile_failure_names_its_rule_slices_dependents_and_next_steps"
+    ],
+    "rule": "A quarantine explanation reads only its own book's custody issues."
+  },
+  {
+    "id": "JR-explain-root-first",
+    "file": "crates/journals/src/quarantine/explain.rs",
+    "find": "        return steps;\n",
+    "replace": "\n",
+    "expect_failing": [
+      "a_waiting_row_points_at_its_root_and_unknown_rows_refuse"
+    ],
+    "rule": "A row waiting on a root is resolved through its root, not its own operations."
+  },
+  {
+    "id": "JR-explain-posted",
+    "file": "crates/journals/src/quarantine/explain.rs",
+    "find": "    let counted = posted != BigInt::from(0);\n",
+    "replace": "    let counted = false;\n",
+    "expect_failing": [
+      "a_price_hold_reports_its_posting_and_the_shared_principal"
+    ],
+    "rule": "A quarantine explanation reports the wallet posting the book actually made for the row."
+  },
+  {
+    "id": "JR-explain-candidate-uncounted",
+    "file": "crates/journals/src/quarantine/explain.rs",
+    "find": "const UNRESOLVED_STATES: [&str; 2] = [\"custody_suspense\", \"conflicting\"];",
+    "replace": "const UNRESOLVED_STATES: [&str; 3] = [\"custody_suspense\", \"conflicting\", \"custody_candidate\"];",
+    "expect_failing": [
+      "a_compile_failure_names_its_rule_slices_dependents_and_next_steps"
+    ],
+    "rule": "Legacy custody_candidate issues are listed but not counted as unresolved quantity."
+  },
+  {
+    "id": "JR-explain-all-roots",
+    "file": "crates/journals/src/quarantine/explain.rs",
+    "find": "if id != txid && held.contains(&id) && !roots.contains(&id) {",
+    "replace": "if false && id != txid && held.contains(&id) && !roots.contains(&id) {",
+    "expect_failing": [
+      "every_root_is_named_and_invalid_amounts_stay_unknown"
+    ],
+    "rule": "A waiting row names every held row it waits on, not only the earliest root."
+  },
+  {
+    "id": "JR-explain-wallet-scope",
+    "file": "crates/journals/src/quarantine/explain.rs",
+    "find": "           AND p.location_id = t.wallet_id AND p.asset = t.asset\",",
+    "replace": "           AND 1\",",
+    "expect_failing": [
+      "every_root_is_named_and_invalid_amounts_stay_unknown"
+    ],
+    "rule": "A quarantine explanation counts only postings to the row's own wallet and asset."
+  },
+  {
+    "id": "JR-explain-invalid-amounts",
+    "file": "crates/journals/src/quarantine/explain.rs",
+    "find": "    if principal < BigInt::from(0) {",
+    "replace": "    if false {",
+    "expect_failing": [
+      "every_root_is_named_and_invalid_amounts_stay_unknown"
+    ],
+    "rule": "An invalid leg (included fee above the amount) leaves the explanation's amounts unknown."
+  },
+  {
     "id": "compile-failure-quarantine-evidence",
     "file": "crates/journals/src/quarantine.rs",
     "find": "            evidence.push((Key::from(\"compile_failure\"), failure));",
@@ -6338,6 +6408,106 @@
       "an_incomplete_check_keeps_the_refusal_s_code"
     ],
     "rule": "An incomplete compile check keeps the refusal's own code."
+  },
+  {
+    "id": "btcpay-wallet-source-fact",
+    "file": "crates/journals/src/loader.rs",
+    "find": "                let wallet_source = mapping && btcpay_wallet_source(&value);\n",
+    "replace": "                let wallet_source = false;\n",
+    "expect_failing": [
+      "an_unproven_batch_sweep_to_own_wallets_is_held_not_disposed"
+    ],
+    "rule": "The loader marks a BTCPay on-chain wallet source for custody."
+  },
+  {
+    "id": "btcpay-wallet-source-bark",
+    "file": "crates/journals/src/loader.rs",
+    "find": "        && !BARK_METHODS.contains(&method.as_str())\n",
+    "replace": "",
+    "expect_failing": [
+      "only_btcpay_on_chain_wallet_sources_are_held_from_their_config"
+    ],
+    "rule": "The BTCPay Bark wallet is not an on-chain wallet source."
+  },
+  {
+    "id": "btcpay-wallet-source-ledger",
+    "file": "crates/journals/src/loader.rs",
+    "find": "        && !LEDGER_MODES.contains(&lower(\"source_mode\").as_str())\n",
+    "replace": "",
+    "expect_failing": [
+      "only_btcpay_on_chain_wallet_sources_are_held_from_their_config"
+    ],
+    "rule": "A BTCPay payment ledger is not an on-chain wallet source."
+  },
+  {
+    "id": "btcpay-wallet-source-sync",
+    "file": "crates/journals/src/loader.rs",
+    "find": "    lower(\"sync_source\") == \"btcpay\"\n",
+    "replace": "    true\n",
+    "expect_failing": [
+      "only_btcpay_on_chain_wallet_sources_are_held_from_their_config"
+    ],
+    "rule": "Only a wallet configured with BTCPay sync is a BTCPay wallet source."
+  },
+  {
+    "id": "btcpay-chain-provenance-stamp",
+    "file": "crates/journals/src/loader/direct.rs",
+    "find": "        if !stamped\n",
+    "replace": "        if false\n",
+    "expect_failing": [
+      "the_loader_proves_only_rows_the_btcpay_sync_stamped"
+    ],
+    "rule": "Only a row carrying the BTCPay sync's marker has BTCPay sync provenance."
+  },
+  {
+    "id": "btcpay-chain-provenance-keys",
+    "file": "crates/journals/src/loader/direct.rs",
+    "find": "            || !raw.keys().all(|k| ALLOWED_KEYS.contains(&k.as_str()))\n",
+    "replace": "",
+    "expect_failing": [
+      "the_loader_proves_only_rows_the_btcpay_sync_stamped"
+    ],
+    "rule": "A BTCPay wallet-history row with any other raw field has no sync provenance."
+  },
+  {
+    "id": "btcpay-chain-provenance-txid",
+    "file": "crates/journals/src/loader/direct.rs",
+    "find": "            || text(get(&row, \"external_id\")).trim().to_ascii_lowercase() != txid\n",
+    "replace": "",
+    "expect_failing": [
+      "the_loader_proves_only_rows_the_btcpay_sync_stamped"
+    ],
+    "rule": "A BTCPay wallet-history row proves only the txid it is stored under."
+  },
+  {
+    "id": "btcpay-chain-provenance-method",
+    "file": "crates/journals/src/loader/direct.rs",
+    "find": "            || !matches!(method.as_str(), \"BTC-CHAIN\" | \"BTC\")\n",
+    "replace": "",
+    "expect_failing": [
+      "the_loader_proves_only_rows_the_btcpay_sync_stamped"
+    ],
+    "rule": "Only a BTC-CHAIN wallet source's rows have BTCPay on-chain sync provenance."
+  },
+  {
+    "id": "btcpay-chain-provenance-store",
+    "file": "crates/journals/src/loader/direct.rs",
+    "find": "            || field(\"store_id\").is_empty()\n",
+    "replace": "",
+    "expect_failing": [
+      "the_loader_proves_only_rows_the_btcpay_sync_stamped"
+    ],
+    "rule": "A BTCPay wallet source without a store has no sync provenance."
+  },
+  {
+    "id": "btcpay-chain-provenance-joined",
+    "file": "crates/journals/src/loader/direct.rs",
+    "find": "    bark_provenance.extend(btcpay_chain_provenance(conn, &profile_id)?);\n",
+    "replace": "",
+    "expect_failing": [
+      "the_loader_proves_only_rows_the_btcpay_sync_stamped"
+    ],
+    "rule": "BTCPay on-chain sync provenance reaches custody."
   },
   {
     "id": "own-lightning-book-network",

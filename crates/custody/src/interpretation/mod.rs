@@ -2,6 +2,7 @@
 //! Python remains authoritative; these results are comparison-only.
 mod amount_time;
 mod bark;
+pub mod btcpay_chain;
 pub(crate) mod channels;
 mod chronology;
 mod claims;

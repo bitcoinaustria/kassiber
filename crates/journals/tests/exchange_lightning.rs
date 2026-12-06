@@ -1706,3 +1706,227 @@ fn a_loan_leg_keeps_its_rule() {
         held(&conn)
     );
 }
+
+fn price_unpriced(conn: &Connection) {
+    conn.execute(
+        "UPDATE transactions
+         SET fiat_currency = 'EUR',
+             fiat_rate = 50000.0,
+             fiat_value = (CAST(amount AS REAL) / 100000000000.0) * 50000.0,
+             fiat_price_source = 'manual',
+             fiat_rate_exact = '50000',
+             fiat_value_exact = printf('%.8f', (CAST(amount AS REAL) / 100000000000.0) * 50000.0)
+         WHERE fiat_rate IS NULL",
+        [],
+    )
+    .unwrap();
+}
+
+/// Real `Format::Strike` CSV Lightning withdrawals store the 64-hex payment
+/// hash in Strike's `Transaction Hash` column alongside `_strike_lightning: true`.
+/// That column must never give the row an on-chain scope; it must link cleanly
+/// to both Phoenix and a BTCPay Bark wallet by payment hash.
+#[test]
+fn real_strike_csv_lightning_with_transaction_hash_links_to_phoenix_and_bark() {
+    let scratch = Scratch::new("strike-csv-lightning");
+    // No `Fee BTC`: whether Strike's Lightning `Amount BTC` includes its fee
+    // is unproven (an on-chain send's does), and the link needs one
+    // principal, so this pins only the Lightning identity.
+    let strike_csv = scratch.path().join("strike.csv");
+    std::fs::write(
+        &strike_csv,
+        format!(
+            "Reference,Date & Time (UTC),Transaction Type,Amount BTC,Fee BTC,Destination,Transaction Hash\n\
+             ref-ln-1,Feb 01 2026 10:00:00,Send,-0.005,,lnbc5m1psynthetic,{HASH}\n"
+        ),
+    )
+    .unwrap();
+    // 1. Strike CSV -> Phoenix CSV receipt.
+    let conn = book();
+    file_import(
+        &conn,
+        "Strike",
+        &strike_csv,
+        kassiber_wallets::file_import::Format::Strike,
+    );
+    let phoenix_csv = scratch.path().join("phoenix.csv");
+    std::fs::write(
+        &phoenix_csv,
+        format!(
+            "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,payment_hash\n\
+             {SETTLED},ph-1,lightning_received,500000000,0,0,{HASH}\n"
+        ),
+    )
+    .unwrap();
+    file_import(
+        &conn,
+        "Phoenix",
+        &phoenix_csv,
+        kassiber_wallets::file_import::Format::Phoenix,
+    );
+    price_unpriced(&conn);
+    run_journals(&conn);
+    assert!(held(&conn).is_empty(), "{:?}", held(&conn));
+    let decs = decisions(&conn);
+    assert_eq!(decs.len(), 1, "{decs:?}");
+    assert_eq!(decs[0].2, "exchange_lightning_hash");
+
+    // 2. Strike CSV -> BTCPay Bark Lightning receive.
+    let conn = book();
+    insert_wallet(
+        &conn,
+        "w-bark",
+        "Bark",
+        "custom",
+        json!({
+            "sync_source": "btcpay",
+            "backend": "merchant",
+            "store_id": "shop",
+            "payment_method_id": "BTC-ARK",
+            "chain": "bitcoin",
+            "network": "main",
+        }),
+    );
+    file_import(
+        &conn,
+        "Strike",
+        &strike_csv,
+        kassiber_wallets::file_import::Format::Strike,
+    );
+    lightning(
+        &conn,
+        "bark-ln-in",
+        "w-bark",
+        SETTLED,
+        "inbound",
+        BTC / 200,
+        0,
+        "deposit",
+        r#"{"source":"btcpay_bark_wallet","part":"principal","kind":"lightning-receive","bark_payment_hash":"1111111111111111111111111111111111111111111111111111111111111111"}"#,
+        HASH,
+        "btcpay_bark",
+    );
+    price_unpriced(&conn);
+    run_journals(&conn);
+    assert!(held(&conn).is_empty(), "{:?}", held(&conn));
+    let decs = decisions(&conn);
+    assert_eq!(decs.len(), 1, "{decs:?}");
+    assert_eq!(decs[0].1, "bark-ln-in");
+    assert_eq!(decs[0].2, "exchange_lightning_hash");
+}
+
+/// Real `Format::River` CSV Lightning withdrawals carrying a 64-hex
+/// `Transaction ID` alongside `Method: Lightning` and `Payment Hash` must stay
+/// off-chain and link by payment hash rather than acquiring a chain event key.
+#[test]
+fn real_river_csv_lightning_with_hex_transaction_id_links_by_payment_hash() {
+    let scratch = Scratch::new("river-csv-lightning");
+    let conn = open_book();
+    insert_wallet(
+        &conn,
+        "w-river",
+        "River",
+        "river",
+        json!({"chain": "bitcoin", "network": "main"}),
+    );
+    insert_wallet(&conn, "w-ph", "Phoenix", "phoenix", json!({}));
+    insert_tx(
+        &conn,
+        "buy",
+        "w-river",
+        "river:buy",
+        false,
+        "2026-01-02T10:00:00Z",
+        "inbound",
+        BTC,
+        0,
+        "buy",
+        "{}",
+    );
+    let river_csv = scratch.path().join("river.csv");
+    std::fs::write(
+        &river_csv,
+        format!(
+            "Date,Sent Amount,Sent Currency,Received Amount,Received Currency,Fee Amount,Fee Currency,Tag,Method,Transaction ID,Payment Hash\n\
+             2026-02-01 10:00:00,0.005,BTC,,,0.000001,BTC,Withdrawal,Lightning,{OTHER_HASH},{HASH}\n"
+        ),
+    )
+    .unwrap();
+    file_import(
+        &conn,
+        "River",
+        &river_csv,
+        kassiber_wallets::file_import::Format::River,
+    );
+    phoenix_receipt(&conn, "ph-in", "w-ph", BTC / 200, HASH);
+    price_unpriced(&conn);
+    run_journals(&conn);
+    assert!(held(&conn).is_empty(), "{:?}", held(&conn));
+    let decs = decisions(&conn);
+    assert_eq!(decs.len(), 1, "{decs:?}");
+    assert_eq!(decs[0].1, "ph-in");
+    assert_eq!(decs[0].2, "exchange_lightning_hash");
+}
+
+/// Real `Format::Phoenix` CSV outbound Lightning send (fee-inclusive per #894)
+/// links to a Strike Lightning deposit via payment hash: one transfer plus one
+/// payer fee.
+#[test]
+fn real_phoenix_csv_outbound_send_links_to_strike_deposit() {
+    let scratch = Scratch::new("phoenix-csv-send");
+    let conn = book();
+    let phoenix_csv = scratch.path().join("phoenix.csv");
+    // Phoenix CSV amount_msat for lightning_sent is negative gross debit
+    // (principal 500_000_000 msat + service_fee 50_000 msat = 500_050_000 msat).
+    std::fs::write(
+        &phoenix_csv,
+        format!(
+            "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,payment_hash\n\
+             2026-01-05T10:00:00Z,fund,lightning_received,1000000000,0,0,{OTHER_HASH}\n\
+             {PAID},ph-out,lightning_sent,-500050000,0,50000,{HASH}\n"
+        ),
+    )
+    .unwrap();
+    file_import(
+        &conn,
+        "Phoenix",
+        &phoenix_csv,
+        kassiber_wallets::file_import::Format::Phoenix,
+    );
+    let strike_csv = scratch.path().join("strike.csv");
+    std::fs::write(
+        &strike_csv,
+        format!(
+            "Reference,Date & Time (UTC),Transaction Type,Amount BTC,Fee BTC,Destination,Transaction Hash\n\
+             ref-dep-1,Feb 01 2026 10:00:02,Receive,0.005,0,lnbc5m1pdeposit,{HASH}\n"
+        ),
+    )
+    .unwrap();
+    file_import(
+        &conn,
+        "Strike",
+        &strike_csv,
+        kassiber_wallets::file_import::Format::Strike,
+    );
+    price_unpriced(&conn);
+    run_journals(&conn);
+    assert!(held(&conn).is_empty(), "{:?}", held(&conn));
+    let decs = decisions(&conn);
+    assert_eq!(decs.len(), 1, "{decs:?}");
+    assert_eq!(decs[0].2, "exchange_lightning_hash");
+    let out_id = decs[0].0.clone();
+    let in_id = decs[0].1.clone();
+    let ents = entries(&conn);
+    assert!(
+        ents.contains(&e("transfer_fee", &out_id, 50_000)),
+        "{ents:?}"
+    );
+    assert!(
+        ents.contains(&e("transfer_in", &in_id, BTC / 200)),
+        "{ents:?}"
+    );
+    assert!(
+        ents.contains(&e("transfer_out", &out_id, BTC / 200 + 50_000)),
+        "{ents:?}"
+    );
+}
