@@ -3789,3 +3789,12 @@ pub(crate) fn btcpay_metadata(
     )?;
     Ok(result)
 }
+
+/// The Bark sync's provenance on a Bark on-chain principal payload
+/// (`generic_json::stamp_provenance` under the sync's label); any other
+/// payload stays as it is. Rows the sync writes some other way (a payment
+/// ledger switched to the Bark wallet) carry it like freshly synced ones.
+pub(crate) fn bark_sync_raw(raw_json: &str) -> Result<String, AppError> {
+    let raw: Json = serde_json::from_str(raw_json).unwrap_or(Json::Null);
+    generic_json::stamp_provenance("btcpay-bark:", raw_json.to_owned(), raw).map(|(raw, _)| raw)
+}

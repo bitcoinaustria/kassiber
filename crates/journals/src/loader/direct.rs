@@ -945,7 +945,11 @@ fn bark_sync_provenance(conn: &Connection, profile_id: &str) -> Result<Vec<Value
             .get("source_mode")
             .and_then(J::as_str)
             .map(|s| s.trim().to_ascii_lowercase());
-        if source_mode.as_deref() == Some("payment_ledger") {
+        // A payment ledger books BTCPay's payments, not the Bark wallet's
+        // rows. The ledger stores `payments` (`btcpay::ledger::SOURCE_MODE`,
+        // as Python did); `payment_ledger` is only the setup action's name,
+        // refused too in case a book holds it.
+        if matches!(source_mode.as_deref(), Some("payments" | "payment_ledger")) {
             continue;
         }
         let payment_method = cfg

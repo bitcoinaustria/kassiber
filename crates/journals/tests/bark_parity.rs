@@ -543,3 +543,31 @@ fn a_file_claiming_to_be_the_bark_sync_links_nothing() {
         assert!(ids.contains(&id.to_owned()), "{id} must be held: {ids:?}");
     }
 }
+
+#[test]
+fn a_payment_ledger_wallet_grants_no_bark_sync_provenance() {
+    let conn = book();
+    bark_row(
+        &conn,
+        "bark-out",
+        "send-onchain",
+        Some(TXID),
+        "outbound",
+        BTC / 2,
+        BARK_FEE,
+    );
+    let raw = graph(TXID, INPUT_SCRIPT, &[(&script(ADDRESS_A), BTC / 2000)], BTC);
+    receipt(&conn, "in-a", "w-a", TXID, BTC / 2, &raw);
+    // The ledger's stored source mode (`btcpay::ledger::SOURCE_MODE`).
+    conn.execute(
+        "UPDATE wallets SET config_json = json_set(config_json, '$.source_mode', 'payments') WHERE id = 'w-bark'",
+        [],
+    )
+    .unwrap();
+
+    run_journals(&conn);
+
+    assert_eq!(decisions(&conn), vec![]);
+    let ids: Vec<_> = held(&conn).into_iter().map(|h| h.0).collect();
+    assert_eq!(ids, vec!["bark-out".to_owned(), "in-a".to_owned()]);
+}
