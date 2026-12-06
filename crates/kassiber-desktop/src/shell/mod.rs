@@ -13,6 +13,7 @@ pub(crate) mod maint;
 mod network;
 mod notifications;
 pub(crate) mod overlays;
+pub(crate) mod progress;
 pub(crate) mod search;
 pub(crate) mod sidebar;
 pub(crate) mod titlebar;
@@ -115,6 +116,8 @@ pub struct ShellUi {
     pub panel_rect: [f32; 4],
     /// The animated wordmarks (nav, lock screen, Welcome, the sync card's K).
     pub marks: wordmark::Marks,
+    /// The route progress seam's clock.
+    pub progress: progress::Progress,
     /// The route path the leave hook last saw (`transient::on_leave`).
     pub page: String,
 }
@@ -151,6 +154,7 @@ impl Default for ShellUi {
             panel_rect: [0.0; 4],
             window_h: 0.0,
             marks: Default::default(),
+            progress: Default::default(),
             page: String::new(),
         }
     }
@@ -301,6 +305,7 @@ pub const PAGES: &[(&str, &str)] = &[
     ("/source-of-funds", "chrome:routeMeta.sourceOfFunds.title"),
     ("/exit-tax", "nav:book.exitTax"),
     ("/privacy-mirror", "nav:book.privacyMirror"),
+    ("/key-exposure", "nav:book.keyExposure"),
     ("/chain-analysis", "nav:book.chainAnalysis"),
     ("/egress", "nav:book.egress"),
     ("/books", "chrome:routeMeta.books.title"),
@@ -932,7 +937,8 @@ pub(crate) fn menu_label(tk: &Tk, label: &str) -> El {
             text(label.to_owned())
                 .font(tk.tsm(500.0))
                 .color(tk.fg)
-                .grow(1.0),
+                .wrap_anywhere()
+                .shrink(),
         )
 }
 
@@ -1031,17 +1037,11 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, page: El, layer: &mut Vec<El>)
                 .children(dock)
         });
     // The card shows for a running or failed book refresh until "Continue in background"
-    // (running) or "Close" (failed); the progress line shows under it and for any other job.
-    let card = !app.locked
-        && app.shell.sync_card_open
-        && app
-            .shell
-            .maint
-            .as_ref()
-            .is_some_and(|m| m.job == maint::Job::BookRefresh);
-    let job_running = app.shell.maint.as_ref().is_some_and(|m| !m.failed);
-    if (app.foreground_busy() || job_running) && !app.locked {
-        panel = panel.child(overlays::route_progress(app, tk, !card));
+    // (running) or "Close" (failed); while it is closed the progress seam shows the job, and
+    // reads that take a moment.
+    let card = progress::card_open(app);
+    if progress::shows(app) {
+        panel = panel.child(progress::view(app, tk));
     }
     if card {
         // In the window's overlay layer over the panel's rect, not inside the page: page

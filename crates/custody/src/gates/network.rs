@@ -101,6 +101,7 @@ fn domains(raw: &Payload, config: &Payload, asset: &SqlValue) -> (Option<String>
                     "main" | "mainnet" | "bitcoin" | "liquid" | "liquidv1" => "main",
                     "test" | "testnet" | "liquidtestnet" => "test",
                     "regtest" | "elements" | "elementsregtest" => "regtest",
+                    "testnet4" => "testnet4",
                     "signet" => "signet",
                     _ => return (None, false),
                 };
@@ -109,10 +110,12 @@ fn domains(raw: &Payload, config: &Payload, asset: &SqlValue) -> (Option<String>
         }
     }
     let asset = normalized(asset).replace("l-btc", "lbtc");
+    // Testnet4 is Bitcoin only: Liquid evidence there is a contradiction.
     if families.len() > 1
         || domains.len() > 1
         || asset == "btc" && families.contains("liquid")
         || asset == "lbtc" && families.contains("bitcoin")
+        || domains.contains("testnet4") && (families.contains("liquid") || asset == "lbtc")
     {
         return (None, false);
     }
@@ -698,6 +701,7 @@ mod tests {
                 json!(null),
                 json!("main"),
                 json!("regtest"),
+                json!("testnet4"),
                 json!("signet"),
                 json!("invalid"),
                 json!(false),
@@ -709,6 +713,33 @@ mod tests {
                     assert_eq!(evidence(&row), super::super::evidence(&value));
                 }
             }
+        }
+    }
+
+    /// Testnet4 is Bitcoin only: Liquid evidence on it contradicts itself, in
+    /// both implementations, while Bitcoin testnet4 evidence stays valid.
+    #[test]
+    fn liquid_evidence_on_testnet4_is_a_contradiction() {
+        for (raw, asset, valid) in [
+            (
+                json!({"chain":"liquid","network":"testnet4"}),
+                "LBTC",
+                false,
+            ),
+            (json!({"network":"testnet4"}), "LBTC", false),
+            (
+                json!({"chain":"elements","network":"testnet4"}),
+                "other",
+                false,
+            ),
+            (json!({"chain":"bitcoin","network":"testnet4"}), "BTC", true),
+            (json!({"network":"testnet4"}), "BTC", true),
+        ] {
+            let value = json!({"asset":asset,"raw_json":raw});
+            let row = serde_json::from_value(value.clone()).unwrap();
+            let found = evidence(&row);
+            assert_eq!(found.2, valid, "{value}");
+            assert_eq!(found, super::super::evidence(&value), "{value}");
         }
     }
 

@@ -89,6 +89,8 @@ fn tables_match_python() {
         ("reports.export-wealth-pdf", "reports.export-exit-tax-pdf"),
         ("reports.export-wealth-xlsx", "reports.export-exit-tax-xlsx"),
         ("reports.export-wealth-csv", "reports.export-csv"),
+        // Address reuse and key exposure: a local read beside the mirror.
+        ("reports.key-exposure", "reports.privacy-mirror"),
         // Balance checkpoints (docs/reference/balance-checkpoints.md): listing is a
         // read beside the wallets list; the writes and the export are operator.
         ("wallets.checkpoints.list", "wallets.list"),
@@ -176,6 +178,7 @@ fn tables_match_python() {
             "ui.reports.export_exit_tax_xlsx",
         ),
         ("ui.reports.export_wealth_csv", "ui.reports.export_csv"),
+        ("ui.reports.key_exposure", "ui.reports.privacy_mirror"),
         ("ui.wallets.checkpoints.list", "ui.wallets.list"),
         ("ui.wallets.checkpoints.add", "ui.attachments.add"),
         ("ui.wallets.checkpoints.remove", "ui.attachments.remove"),

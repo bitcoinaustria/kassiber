@@ -1,0 +1,137 @@
+{
+  "intro": "Optional, for the extra careful: preparation for Q-day. Harmless today. Shows which of your addresses already have their public key on chain, and which were reused.",
+  "loading": "Checking addresses…",
+  "refresh": "Refresh",
+  "retry": "Try again",
+  "refreshFailed": "The last refresh failed; this is the previous result.",
+  "unavailable": {
+    "title": "Key exposure is unavailable",
+    "body": "The report could not be read. Try again in a moment."
+  },
+  "amountUnknown": "Amount unknown",
+  "scriptOther": "Other script",
+  "headline": {
+    "revealed_one": "{{count}} address holds coins behind a key a spend already revealed",
+    "revealed_other": "{{count}} addresses hold coins behind keys a spend already revealed",
+    "byType_one": "{{count}} address holds coins behind a key public from the first receive",
+    "byType_other": "{{count}} addresses hold coins behind keys public from the first receive",
+    "reused_one": "{{count}} address received more than once",
+    "reused_other": "{{count}} addresses received more than once",
+    "clean": "No address reuse and no funded exposed keys found",
+    "cleanPartial": "Nothing found in the transactions that could be checked",
+    "no_addresses": "No addresses to check yet",
+    "noneAssessable": "No addresses could be checked yet"
+  },
+  "headlineBody": {
+    "no_addresses": "Once a wallet has synced, the addresses it received to are checked here.",
+    "noneAssessable": "The stored transactions carry no transaction graph or address list to check; a wallet sync adds them."
+  },
+  "coverage": {
+    "incomplete_one": "{{count}} transaction could not be checked; the result may be incomplete.",
+    "incomplete_other": "{{count}} transactions could not be checked; the result may be incomplete.",
+    "otherChain_one": "{{count}} transaction on another chain (such as Liquid) is not assessed.",
+    "otherChain_other": "{{count}} transactions on other chains (such as Liquid) are not assessed.",
+    "inventoryUnreadable_one": "{{count}} stored output could not be read (no script or address); the result may be incomplete.",
+    "inventoryUnreadable_other": "{{count}} stored outputs could not be read (no script or address); the result may be incomplete.",
+    "amountConflicts_one": "{{count}} stored output has amounts that disagree between wallets; its amount is left out.",
+    "amountConflicts_other": "{{count}} stored outputs have amounts that disagree between wallets; their amounts are left out."
+  },
+  "list": {
+    "title": "Addresses",
+    "emptyFilter": "No addresses of this kind.",
+    "shown": "{{shown}} of {{total}} shown",
+    "showMore_one": "Show {{count}} more",
+    "showMore_other": "Show {{count}} more",
+    "noneFunded": "None of these addresses holds coins right now.",
+    "showEmpty_one": "Show {{count}} empty address",
+    "showEmpty_other": "Show {{count}} empty addresses",
+    "hideEmpty": "Hide empty addresses",
+    "titleCount": "Addresses, {{count}}"
+  },
+  "row": {
+    "counts": "received {{received}}× · spent {{spent}}×",
+    "empty": "Empty",
+    "copyAddress": "Copy address",
+    "address": "Address",
+    "script": "Script (no address form)",
+    "publicKey": "Public key",
+    "copyKey": "Copy public key",
+    "noKey": {
+      "on_receive": "In the script, not listed",
+      "spent": "Revealed by a spend; no single key to show (none stored, or a multisig or script spend)",
+      "hidden": "Not on chain yet",
+      "taprootUncounted": "In the output itself; not counted while Taproot keys are not counted as exposed"
+    },
+    "outputs": "Outputs",
+    "outputsHead": "Outputs: {{count}}, {{unspent}} unspent",
+    "copyOutpoint": "Copy outpoint (txid:vout)",
+    "label": "{{address}} — {{kind}}",
+    "copyScript": "Copy script",
+    "publicKeyEncoding": "Public key · {{encoding}}",
+    "meta": "{{type}} · {{counts}}",
+    "metaWallets": "{{type}} · {{counts}} · {{wallets}}"
+  },
+  "encoding": {
+    "compressed": "compressed",
+    "uncompressed": "uncompressed",
+    "x_only": "x-only (Taproot)"
+  },
+  "output": {
+    "spent": "Spent",
+    "unspent": "Unspent"
+  },
+  "why": {
+    "title": "What this is about",
+    "body": "Q-day is when a quantum computer could work out a private key from its public key. Nobody can today, nobody knows when or if, and no address type is quantum-safe yet. Most address types show only a hash of the key until they are spent from; Taproot and bare pay-to-pubkey show the key from the first receive.",
+    "tableLabel": "When the public key appears on chain",
+    "when": "Key on chain",
+    "types": "Script types",
+    "onReceive": "As soon as coins arrive",
+    "onSpend": "Once the address is spent from",
+    "reuse": "Reusing an address links its payments, a privacy issue already today.",
+    "local": "Runs on this device from synced history; no server is contacted.",
+    "checked_one": "Checked {{count}} transaction on this device; no server was contacted.",
+    "checked_other": "Checked {{count}} transactions on this device; no server was contacted.",
+    "move": "If you want to prepare, move coins whose key is public to fresh native SegWit (P2WPKH) addresses, in batches, if at all: merging many addresses into one links them on chain, and every move costs fees."
+  },
+  "map": {
+    "barLabel": "Coins by key exposure",
+    "grid": "Addresses by wallet",
+    "noWallet": "No wallet",
+    "noFunds": "None of these addresses holds coins right now.",
+    "addresses_one": "{{count}} address",
+    "addresses_other": "{{count}} addresses",
+    "cell": "{{address}} · {{risk}} · {{amount}}",
+    "cellNoAmount": "{{address}} · {{risk}}",
+    "risk": {
+      "revealed": "Key revealed by a spend",
+      "byType": "Key public by script type",
+      "reusedHidden": "Reused, key still hidden",
+      "safe": "Not exposed",
+      "emptyReused": "Empty · reused",
+      "emptyClean": "Empty · used once"
+    },
+    "hint": {
+      "revealed": "optional: move, in batches",
+      "byType": "only another address type helps",
+      "reusedHidden": "spend each out in one go",
+      "safe": "nothing to do"
+    },
+    "emptyLeftOut_one": "{{count}} empty address not shown",
+    "emptyLeftOut_other": "{{count}} empty addresses not shown",
+    "taproot": {
+      "label": "Count Taproot keys as exposed",
+      "hint": "On: a Taproot key counts as public from the first receive. Off: only once its address is spent from."
+    },
+    "more_one": "+{{count}} more",
+    "more_other": "+{{count}} more",
+    "fewer": "Show fewer",
+    "entryNote": "{{addresses}} · {{hint}}"
+  },
+  "filter": {
+    "show": "Show only: {{kind}}",
+    "clear": "Clear filter: {{kind}}"
+  },
+  "title": "Key Exposure",
+  "optional": "Optional · Q-day prep"
+}

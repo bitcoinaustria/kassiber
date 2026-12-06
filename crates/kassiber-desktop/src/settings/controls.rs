@@ -11,6 +11,7 @@ use crate::icons as I;
 use crate::theme::Tk;
 use crate::txdetail::widgets::{Size, Variant, field, form_kit};
 use crate::ui::ic;
+use crate::ui::oneline::{Cut, revealed};
 
 /// One option of a `select`.
 #[derive(Clone)]
@@ -254,41 +255,6 @@ pub fn desc(tk: &Tk, s: impl Into<String>) -> Option<El> {
     Some(muted(tk, s))
 }
 
-/// shadcn `Button` at `size="sm"` (outline, default, ghost) or destructive.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Btn {
-    Outline,
-    Primary,
-    Ghost,
-    Destructive,
-}
-
-pub fn btn(tk: &Tk, key: impl Into<String>, label: &str, kind: Btn, enabled: bool) -> El {
-    btn_sized(tk, key, label, kind, enabled, Size::Sm)
-}
-
-/// The dialog footer buttons (`size="default"`, h-9).
-pub fn btn_lg(tk: &Tk, key: impl Into<String>, label: &str, kind: Btn, enabled: bool) -> El {
-    btn_sized(tk, key, label, kind, enabled, Size::Default)
-}
-
-fn btn_sized(
-    tk: &Tk,
-    key: impl Into<String>,
-    label: &str,
-    kind: Btn,
-    enabled: bool,
-    size: Size,
-) -> El {
-    let variant = match kind {
-        Btn::Outline => Variant::Outline,
-        Btn::Primary => Variant::Default,
-        Btn::Ghost => Variant::Ghost,
-        Btn::Destructive => Variant::Destructive,
-    };
-    crate::ui::button::button(tk, key, variant, size, None, label, enabled)
-}
-
 /// A press handler only while enabled.
 pub trait PressIf {
     fn press_if(self, enabled: bool, f: impl Fn(&mut App) + 'static) -> Self;
@@ -319,7 +285,14 @@ pub fn switch(
     }
 }
 
-/// `SettingsSelect`: a `w-48 h-8` trigger whose option list mounts in `layer` while open.
+/// The widest a [`select`] trigger grows to show its value (20 rem): past it the value cuts with
+/// "…" (`ui::oneline`, in the middle for a host or URL) and shows whole in a tooltip, so a long value doesn't squeeze its row's label.
+const SELECT_MAX_REM: f32 = 20.0;
+
+/// `SettingsSelect`: an `h-8` trigger whose option list mounts in `layer` while open. The web's
+/// trigger is a fixed `w-48`; here it is at least that and grows with its value up to
+/// [`SELECT_MAX_REM`], and the open list is at least the trigger's width and fits its widest
+/// option within the window (`ui::popup::surface_width`).
 #[allow(clippy::too_many_arguments)]
 pub fn select(
     app: &App,
@@ -352,7 +325,8 @@ pub fn select(
     let k = key.to_owned();
     let mut trigger = row()
         .key(key.to_owned())
-        .w(tk.r(12.0))
+        .min_w(tk.r(12.0))
+        .max_w(tk.r(SELECT_MAX_REM))
         .h(tk.r(2.0))
         .px(tk.r(0.75))
         .gap(tk.r(0.5))
@@ -369,10 +343,9 @@ pub fn select(
         .focusable(enabled)
         .disabled(!enabled)
         .child(
-            text(value_text)
+            revealed(value_text.clone(), Cut::of(&value_text))
                 .font(tk.tsm(400.0))
-                .color(if shown.is_some() { tk.fg } else { tk.muted_fg })
-                .truncate(),
+                .color(if shown.is_some() { tk.fg } else { tk.muted_fg }),
         )
         .child(ic(&I::CHEVRON_DOWN, tk.r(1.0), tk.muted_fg.alpha(0.5)));
     if enabled {
@@ -426,10 +399,11 @@ fn select_menu(
             .checked(checked)
             .label(o.label.clone())
             .child(
-                text(o.label.clone())
+                // No `grow`: the list fits the label's own width (see `ui::popup`), and only a
+                // window too narrow for it cuts it.
+                revealed(o.label.clone(), Cut::of(&o.label))
                     .font(tk.tsm(400.0))
-                    .color(tk.fg)
-                    .grow(1.0),
+                    .color(tk.fg),
             )
             .child(
                 row()
@@ -616,37 +590,23 @@ pub fn advanced(app: &App, tk: &Tk, key: &'static str, children: Vec<El>) -> El 
     } else {
         "settings:advanced.show"
     });
-    let head = row()
-        .key(format!("{key}-toggle"))
-        .gap(tk.r(0.375))
-        .px(tk.r(0.375))
-        .py(tk.r(0.25))
-        .ml(-tk.r(0.375))
-        .center_y()
-        .radius(tk.r(0.375))
-        .hover(tk.muted.alpha(0.6))
-        .role("button")
-        .label(label)
-        .expanded(open)
-        .focusable(true)
-        .on_press(move |a: &mut App| crate::settings::toggle_open(a, key, false))
-        .child(
-            ic(
-                if open {
-                    &I::CHEVRON_DOWN
-                } else {
-                    &I::CHEVRON_RIGHT
-                },
-                tk.r(1.0),
-                tk.muted_fg,
-            )
-            .a11y_hidden(),
-        )
-        .child(
-            text(t("settings:advanced.title"))
-                .font(tk.tsm(500.0))
-                .color(tk.muted_fg),
-        );
+    // A text action (`Link`): the chevron says whether the groups below are shown.
+    let head = crate::ui::button::button(
+        tk,
+        format!("{key}-toggle"),
+        Variant::Link,
+        Size::Sm,
+        Some(if open {
+            &I::CHEVRON_DOWN
+        } else {
+            &I::CHEVRON_RIGHT
+        }),
+        &t("settings:advanced.title"),
+        true,
+    )
+    .label(label)
+    .expanded(open)
+    .on_press(move |a: &mut App| crate::settings::toggle_open(a, key, false));
     let mut c = col()
         .key(key.to_owned())
         .w_full()

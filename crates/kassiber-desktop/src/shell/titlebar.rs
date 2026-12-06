@@ -2,7 +2,7 @@
 //! switcher, the page title and Alpha chip, then the right cluster — book status, the refresh
 //! split button, notifications, currency, theme, privacy, network, lock and the side panel.
 
-use rune::{Color, El, Icon, LoopSpec, col, el, row, text};
+use rune::{Color, El, Icon, col, el, row, text};
 use rune_kit::Placement;
 
 use super::sidebar::shortcut;
@@ -11,10 +11,12 @@ use crate::app::{App, Currency, Privacy, ThemeMode};
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::button;
+use crate::ui::ic;
 use crate::ui::popup::{Popup as Popup_, TriggerExt};
-use crate::ui::{dot, ic};
 
-/// A title-bar icon button (`size-8 rounded-md`, muted glyph, row-hover fill, open = active).
+/// A title-bar icon button: the shared 2 rem ghost icon button, in the soft fill while `active`
+/// (its menu or panel open).
 pub(crate) fn bar_button(
     tk: &Tk,
     key: &str,
@@ -22,32 +24,12 @@ pub(crate) fn bar_button(
     label: &str,
     active: bool,
 ) -> El {
-    row()
-        .key(key.to_owned())
-        .size(tk.r(2.0), tk.r(2.0))
-        .center()
-        .radius(tk.r(0.375))
-        .fill(if active {
-            tk.row_active
-        } else {
-            Color::TRANSPARENT
-        })
-        .border(1.0, Color::TRANSPARENT)
-        .border_layout()
-        .hover(tk.row_hover)
-        .role("button")
-        .label(label.to_owned())
-        .help(label.to_owned())
-        .focusable(true)
-        .child(ic(
-            glyph,
-            tk.r(1.0),
-            if active {
-                tk.sidebar_fg
-            } else {
-                tk.sidebar_muted_fg
-            },
-        ))
+    let b = crate::ui::icon_button(tk, key, glyph, label);
+    if active {
+        b.fill(button::soft_fill(tk))
+    } else {
+        b
+    }
 }
 
 fn back_label(forward: bool) -> String {
@@ -137,10 +119,14 @@ pub(crate) fn alpha_chip(app: &App, tk: &Tk, layer: &mut Vec<El>, folded: bool) 
                             .min_w(0.0),
                     )
                     .child(
-                        crate::ui::button_xs_outline(
+                        crate::ui::button::button(
                             tk,
                             "sh-alpha-hide",
+                            crate::ui::button::Variant::Outline,
+                            crate::ui::button::Size::Xs,
+                            None,
                             &t("chrome:preAlpha.hide"),
+                            true,
                         )
                         .on_press(|s: &mut App| {
                             s.prefs.alpha_visible = false;
@@ -209,39 +195,44 @@ fn freshness_look(tk: &Tk, f: Freshness) -> (Color, String, bool) {
     (color, t(key), pulse)
 }
 
-fn freshness_dot(tk: &Tk, color: Color, pulse: bool) -> El {
-    let d = dot(tk.r(0.375), color).a11y_hidden();
-    if pulse {
-        d.looping(LoopSpec::opacity(1.2, 0.0, 0.35, 1.0))
-    } else {
-        d
-    }
+/// The state's dot, one square cell in the progress cells' grain. While a job runs it blinks
+/// with their step (every half second) instead of a 60 fps opacity loop.
+fn freshness_dot(app: &App, tk: &Tk, color: Color, pulse: bool) -> El {
+    let dim = pulse && !(super::progress::step(app) / 6).is_multiple_of(2);
+    el().size(tk.r(0.375), tk.r(0.375))
+        .fill(if dim {
+            color.alpha(color.a * 0.35)
+        } else {
+            color
+        })
+        .a11y_hidden()
 }
 
-/// The title bar's book status, only when it's not OK (owner feedback: no standing "Up to date"):
-/// syncing (with the running step), processing, a failed refresh or source, journals waiting.
-/// Up to date draws nothing; the refresh button's tooltip and the refresh menu's header still say
-/// so, and a zero-size live region keeps announcing it to assistive technology. In a narrow
-/// window only the dot shows (the words stay in its help and spoken label), so the right cluster
-/// leaves the breadcrumbs room.
+/// The title bar's book status, only when it needs the user (owner feedback: no standing "Up to
+/// date", and a running job is the notifications' to show): a failed refresh or source, or
+/// journals waiting. Up to date and a running sync or journal run draw nothing here; the
+/// refresh button, the seam, the refresh card and the notifications show the work, the refresh
+/// button's tooltip and the refresh menu's header still name the state, and a zero-size live
+/// region keeps announcing it to assistive technology. In a narrow window only the dot shows
+/// (the words stay in its help and spoken label), so the right cluster leaves the breadcrumbs
+/// room.
 fn freshness(app: &App, tk: &Tk, narrow: bool) -> El {
     let f = freshness_state(app);
-    let (color, label, pulse) = freshness_look(tk, f);
-    if f == Freshness::Current {
+    let (color, label, _) = freshness_look(tk, f);
+    // The open refresh card shows (and announces) the running step; the title bar gives way.
+    if f == Freshness::Syncing && super::progress::card_open(app) {
+        return el().key("sh-freshness").size(0.0, 0.0);
+    }
+    if matches!(
+        f,
+        Freshness::Current | Freshness::Syncing | Freshness::Processing
+    ) {
         return el()
             .key("sh-freshness")
             .size(0.0, 0.0)
             .role("status")
             .label(label);
     }
-    let detail = match (f, &app.busy.progress) {
-        (Freshness::Syncing, Some(p)) => Some(p.clone()),
-        _ => None,
-    };
-    let spoken = match &detail {
-        Some(d) => format!("{label} · {d}"),
-        None => label.clone(),
-    };
     let mut r = row()
         .key("sh-freshness")
         .shrink()
@@ -249,77 +240,71 @@ fn freshness(app: &App, tk: &Tk, narrow: bool) -> El {
         .gap(tk.r(0.375))
         .center_y()
         .role("status")
-        .label(spoken.clone())
-        .help(format!("{} · {spoken}", t("chrome:shell.freshness.label")))
-        .child(freshness_dot(tk, color, pulse));
+        .label(label.clone())
+        .help(format!("{} · {label}", t("chrome:shell.freshness.label")))
+        .child(freshness_dot(app, tk, color, false));
     if narrow {
         return r;
     }
-    // The running step gives way first; with none the status words themselves are cut.
-    let words = text(label).font(tk.txs(400.0)).color(tk.muted_fg);
-    r = r.child(if detail.is_some() {
-        words
-    } else {
-        words.truncate()
-    });
-    if let Some(d) = detail {
-        r = r.child(
-            text(format!("· {d}"))
-                .font(tk.txs(400.0))
-                .color(tk.muted_fg.alpha(0.8))
-                .max_w(tk.r(16.0))
-                .truncate(),
-        );
-    }
+    r = r.child(
+        text(label)
+            .font(tk.txs(400.0))
+            .color(tk.muted_fg)
+            .truncate(),
+    );
     r
 }
 
+/// Refresh and its menu as one split pill: it stays special (two pressables sharing one
+/// shape), but uses the ghost icon button's height, ink and hover, rounded only on the outside.
 fn refresh_split(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let open = app.shell.popup == Some(Popup::RefreshMenu);
-    let mut spin = ic(&I::REFRESH_CW, tk.r(1.0), tk.sidebar_muted_fg);
-    if app.busy.syncing {
-        spin = spin.looping(LoopSpec::rotation(1.0));
+    let h = tk.r(2.0);
+    // Busy while either job runs: a refresh waits for both (`refresh_book_with`).
+    let working = app.busy.syncing || app.busy.processing;
+    let spin = if working {
+        crate::ui::loading(tk.r(1.0), tk.muted_fg)
+    } else {
+        ic(&I::REFRESH_CW, tk.r(1.0), tk.muted_fg)
+    };
+    let left = button::surface(
+        tk,
+        row().key("sh-refresh").size(h, h).center(),
+        button::Variant::Ghost,
+    )
+    .corners([h / 2.0, 0.0, 0.0, h / 2.0])
+    .role("button")
+    .label(t("chrome:shell.refresh"))
+    // The freshness lives here while it's fine: "Up to date · Refresh book set (⌘R)".
+    .help(format!(
+        "{} · {}",
+        freshness_look(tk, freshness_state(app)).1,
+        tr(
+            "chrome:shell.refreshTitle",
+            &[("shortcut", &shortcut("R", false))]
+        )
+    ))
+    .focusable(true)
+    .busy(working)
+    .on_press(|s: &mut App| s.refresh_book_from_title_bar(false))
+    .child(spin);
+    let mut caret = button::surface(
+        tk,
+        row().key("sh-refresh-caret").w(tk.r(1.25)).h(h).center(),
+        button::Variant::Ghost,
+    )
+    .corners([0.0, h / 2.0, h / 2.0, 0.0])
+    .border_sides([0.0, 0.0, 0.0, 1.0], tk.border.alpha(tk.border.a * 0.6))
+    .border_layout();
+    if open {
+        caret = caret.fill(button::soft_fill(tk));
     }
-    let left = row()
-        .key("sh-refresh")
-        .size(tk.r(2.0), tk.r(2.0))
-        .center()
-        .corners([tk.r(0.375), 0.0, 0.0, tk.r(0.375)])
-        .hover(tk.row_hover)
-        .role("button")
-        .label(t("chrome:shell.refresh"))
-        // The freshness lives here while it's fine: "Up to date · Refresh book set (⌘R)".
-        .help(format!(
-            "{} · {}",
-            freshness_look(tk, freshness_state(app)).1,
-            tr(
-                "chrome:shell.refreshTitle",
-                &[("shortcut", &shortcut("R", false))]
-            )
-        ))
-        .focusable(true)
-        .busy(app.busy.syncing)
-        .on_press(|s: &mut App| s.refresh_book_from_title_bar(false))
-        .child(spin);
-    let caret = row()
-        .key("sh-refresh-caret")
-        .w(tk.r(1.25))
-        .h(tk.r(2.0))
-        .center()
-        .corners([0.0, tk.r(0.375), tk.r(0.375), 0.0])
-        .border_sides([0.0, 0.0, 0.0, 1.0], tk.border.alpha(tk.border.a * 0.6))
-        .border_layout()
-        .fill(if open {
-            tk.row_active
-        } else {
-            Color::TRANSPARENT
-        })
-        .hover(tk.row_hover)
+    let caret = caret
         .role("button")
         .label(t("chrome:shell.refreshMenu.options"))
         .help(t("chrome:shell.refreshMenu.options"))
         .focusable(true)
-        .child(ic(&I::CHEVRON_DOWN, tk.r(0.75), tk.sidebar_muted_fg))
+        .child(ic(&I::CHEVRON_DOWN, tk.r(0.75), tk.muted_fg))
         .menu_trigger(open, |s: &mut App| s.shell.toggle(Popup::RefreshMenu));
     if open {
         let processing = app.busy.processing;
@@ -458,7 +443,7 @@ fn refresh_status(app: &App, tk: &Tk) -> El {
                     .w_full()
                     .h(tk.r(1.25))
                     .center()
-                    .child(freshness_dot(tk, color, pulse)),
+                    .child(freshness_dot(app, tk, color, pulse)),
             ),
         )
         .child(texts)
@@ -476,31 +461,33 @@ fn currency_toggle(app: &App, tk: &Tk) -> El {
     } else {
         (fiat_symbol, euro, bitcoin)
     };
-    row()
-        .key("sh-currency")
-        .size(tk.r(2.0), tk.r(2.0))
-        .center()
-        .radius(tk.r(0.375))
-        .hover(tk.row_hover)
-        .role("button")
-        .checked(btc)
-        .label(tr(
-            "chrome:currencyToggle.label",
-            &[("current", &current), ("next", &next)],
-        ))
-        .help(tr(
-            "chrome:currencyToggle.title",
-            &[("current", &current), ("next", &next)],
-        ))
-        .focusable(true)
-        .on_press(|s: &mut App| {
-            s.prefs.currency = if s.prefs.currency == Currency::Btc {
-                Currency::Fiat
-            } else {
-                Currency::Btc
-            };
-        })
-        .child(text(glyph).font(tk.tsm(600.0)).color(tk.sidebar_fg))
+    // A ghost icon button whose glyph is the currency's symbol (text, not an icon).
+    let h = tk.r(2.0);
+    button::sized_surface(
+        tk,
+        row().key("sh-currency").size(h, h).center(),
+        button::Variant::Ghost,
+        h,
+    )
+    .role("button")
+    .checked(btc)
+    .label(tr(
+        "chrome:currencyToggle.label",
+        &[("current", &current), ("next", &next)],
+    ))
+    .help(tr(
+        "chrome:currencyToggle.title",
+        &[("current", &current), ("next", &next)],
+    ))
+    .focusable(true)
+    .on_press(|s: &mut App| {
+        s.prefs.currency = if s.prefs.currency == Currency::Btc {
+            Currency::Fiat
+        } else {
+            Currency::Btc
+        };
+    })
+    .child(text(glyph).font(tk.tsm(600.0)).color(tk.sidebar_fg))
 }
 
 fn theme_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {

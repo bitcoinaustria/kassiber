@@ -60,6 +60,7 @@ fn canonical_network(chain: &str, v: &Value) -> Option<&'static str> {
         match t.as_str() {
             "bitcoin" | "main" | "mainnet" => Some("main"),
             "test" | "testnet" => Some("test"),
+            "testnet4" => Some("testnet4"),
             "regtest" => Some("regtest"),
             "signet" => Some("signet"),
             _ => None,

@@ -514,48 +514,49 @@ pub fn pill(app: &App, tk: &Tk) -> Option<El> {
         &[("current", &u.current_version), ("latest", &latest)],
     );
     let label = tr("chrome:shell.version.updateLabel", &[("version", &latest)]);
-    let small = |c: Color| ic(&I::DOWNLOAD, tk.r(0.875), c);
-    let main = row()
-        .key("sh-update-main")
-        .h_full()
-        .grow(1.0)
-        .min_w(0.0)
-        .px(tk.r(0.5))
-        .gap(tk.r(0.5))
-        .center_y()
-        .radius(tk.r(0.5))
-        .hover(tk.primary.alpha(0.07))
-        .role("button")
-        .label(tooltip.clone())
-        .help(tooltip)
-        .focusable(true)
-        .on_press_tx(move |_: &mut App, tx| {
-            let _ = tx.open_url(&url);
-        })
-        .child(small(tk.primary).a11y_hidden())
-        .child(text(label).font(tk.txs(500.0)).color(tk.primary).truncate());
-    let dismiss_label = t("chrome:shell.version.updateDismiss");
-    let dismiss = row()
-        .key("sh-update-dismiss")
-        .w(tk.r(1.25))
-        .h(tk.r(1.25))
-        .mr(tk.r(0.25))
-        .center()
-        .radius(tk.r(0.375))
-        .role("button")
-        .label(dismiss_label.clone())
-        .help(dismiss_label)
-        .focusable(true)
-        .on_press(|a: &mut App| a.native.update.dismissed = true)
-        .child(ic(&I::X, tk.r(0.875), tk.primary.alpha(0.6)).a11y_hidden());
+    // It stays special (an action and its dismiss in one banner-wide pill), but in the
+    // secondary button's soft fill and ink at the `Xs` height, the dismiss a shared icon button.
+    let h = tk.r(1.75);
+    let main = crate::ui::button::sized_surface(
+        tk,
+        row()
+            .key("sh-update-main")
+            .h_full()
+            .grow(1.0)
+            .min_w(0.0)
+            .px(tk.r(0.625))
+            .gap(tk.r(0.375))
+            .center_y(),
+        crate::ui::button::Variant::Ghost,
+        h,
+    )
+    .role("button")
+    .label(tooltip.clone())
+    .help(tooltip)
+    .focusable(true)
+    .on_press_tx(move |_: &mut App, tx| {
+        let _ = tx.open_url(&url);
+    })
+    .child(ic(&I::DOWNLOAD, tk.r(0.75), tk.fg).a11y_hidden())
+    .child(text(label).font(tk.txs(500.0)).color(tk.fg).truncate());
+    let dismiss = crate::ui::button::icon_button(
+        tk,
+        "sh-update-dismiss",
+        crate::ui::button::Variant::Ghost,
+        h,
+        &I::X,
+        tk.r(0.75),
+        t("chrome:shell.version.updateDismiss"),
+    )
+    .on_press(|a: &mut App| a.native.update.dismissed = true);
     Some(
         row()
             .key("sh-update")
             .w_full()
-            .h(tk.r(1.75))
+            .h(h)
             .center_y()
-            .radius(tk.r(0.5))
-            .fill(tk.primary.alpha(0.15))
+            .radius(h / 2.0)
+            .fill(crate::ui::button::soft_fill(tk))
             .child(main)
             .child(dismiss),
     )

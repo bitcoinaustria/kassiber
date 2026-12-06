@@ -23,6 +23,7 @@ use crate::app::{App, ToastTone};
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::button::{self, Size, Variant};
 use crate::ui::{Cut, ic, oneline};
 
 /// T3 Code's stop mark (ai-02.tsx `StopIcon`).
@@ -374,22 +375,13 @@ fn recall_key(s: &mut App, ev: &KeyEvent) -> bool {
 /// The toolbar: attach, the model picker, then send
 /// (`min-h-[44px] px-2.5 pb-2.5 gap-1`).
 fn toolbar(app: &App, cx: &mut Cx<App>, tk: &Tk, o: Opts, layer: &mut Vec<El>) -> El {
-    let attach = row()
-        .key(format!("asst-attach-{}", o.host))
-        .size(tk.r(2.0), tk.r(2.0))
-        .center()
-        .radius(999.0)
-        .hover(if tk.dark {
-            tk.accent.alpha(0.5)
-        } else {
-            tk.accent
-        })
-        .role("button")
-        .label(t("assistant:composer.attach"))
-        .help(t("assistant:composer.attach"))
-        .focusable(true)
-        .on_press_tx(|s: &mut App, tx: &mut Tx| attach_file(s, tx))
-        .child(ic(&I::PLUS, tk.r(1.0), tk.muted_fg));
+    let attach = crate::ui::icon_button(
+        tk,
+        &format!("asst-attach-{}", o.host),
+        &I::PLUS,
+        &t("assistant:composer.attach"),
+    )
+    .on_press_tx(|s: &mut App, tx: &mut Tx| attach_file(s, tx));
     if app.assistant.picker.open == Some(o.host) {
         picker::mount(app, cx, tk, o.host, layer);
     }
@@ -418,34 +410,22 @@ fn toolbar(app: &App, cx: &mut Cx<App>, tk: &Tk, o: Opts, layer: &mut Vec<El>) -
     bar.child(pick).child(actions)
 }
 
-/// The round Stop button, in the Bitcoin orange of the working assistant (its loader and the
-/// composer's rim) rather than a destructive red: stopping an answer loses nothing. Hover
-/// darkens to the orange's shaded face.
+/// The round Stop button: a secondary circle beside Send rather than a destructive red, as
+/// stopping an answer loses nothing.
 fn stop_button(tk: &Tk, host: &str) -> El {
-    let label = t("assistant:composer.stopGenerating");
-    let orange = crate::art::orange();
-    row()
-        .key(format!("asst-stop-{host}"))
-        .size(tk.r(2.0), tk.r(2.0))
-        .center()
-        .radius(999.0)
-        .fill(orange)
-        .hover(rune::color::hex("#d97d0e").expect("hex"))
-        .box_shadow(Shadow {
-            y: 1.0,
-            blur: 2.0,
-            color: orange.alpha(0.30),
-            ..Shadow::default()
-        })
-        .role("button")
-        .label(label.clone())
-        .help(label)
-        .focusable(true)
-        .on_press(chat::abort)
-        .child(ic(&STOP_MARK, 12.0, Color::WHITE))
+    button::icon_button(
+        tk,
+        format!("asst-stop-{host}"),
+        Variant::Outline,
+        tk.r(2.0),
+        &STOP_MARK,
+        12.0,
+        t("assistant:composer.stopGenerating"),
+    )
+    .on_press(chat::abort)
 }
 
-/// The round send button (`bg-primary`, a faint foreground tint while there is nothing to
+/// The round send button, the composer's primary (a dimmed primary while there is nothing to
 /// send). While an answer streams it queues (`ListPlus`). Named by why it is held, else by what
 /// it does; the tooltip adds the keys.
 fn send_button(app: &App, tk: &Tk, host: &str) -> El {
@@ -470,41 +450,29 @@ fn send_button(app: &App, tk: &Tk, host: &str) -> El {
             t("assistant:composer.newLine")
         )
     });
-    let mut b = row()
-        .key(format!("asst-send-{host}"))
-        .size(tk.r(2.0), tk.r(2.0))
-        .center()
-        .radius(999.0)
-        .role("button")
-        .label(label)
-        .help(tip);
-    if can {
-        b = b
-            .fill(tk.primary)
-            .hover(tk.primary.alpha(0.9))
-            .box_shadow(Shadow {
-                y: 1.0,
-                blur: 2.0,
-                color: tk.primary.alpha(0.24),
-                ..Shadow::default()
-            })
-            .focusable(true)
-            .on_press({
-                let host = host.to_owned();
-                move |s: &mut App| submit_from(s, &host)
-            })
-            .child(if queue {
-                ic(&I::LIST_PLUS, tk.r(1.0), tk.primary_fg)
-            } else {
-                ic(&SEND_ARROW, 14.0, tk.primary_fg)
-            });
+    let (glyph, size): (&'static Icon, f32) = if queue {
+        (&I::LIST_PLUS, tk.r(1.0))
     } else {
-        b = b
-            .fill(tk.fg.alpha(0.12))
-            .disabled(true)
-            .child(ic(&SEND_ARROW, 14.0, tk.muted_fg));
+        (&SEND_ARROW, 14.0)
+    };
+    let b = button::icon_button(
+        tk,
+        format!("asst-send-{host}"),
+        Variant::Default,
+        tk.r(2.0),
+        glyph,
+        size,
+        label,
+    )
+    .help(tip);
+    if can {
+        b.on_press({
+            let host = host.to_owned();
+            move |s: &mut App| submit_from(s, &host)
+        })
+    } else {
+        b.focusable(false).disabled(true).opacity(0.5)
     }
-    b
 }
 
 /// `Suggestions`: `flex-wrap justify-center gap-2` pills that put the prompt in the field.
@@ -514,23 +482,16 @@ fn suggestions(tk: &Tk, host: &'static str) -> El {
         let label = t(&format!("assistant:prompts.{key}.text"));
         let prompt_key = format!("assistant:prompts.{key}.prompt");
         r = r.child(
-            row()
-                .key(format!("asst-suggest-{host}-{i}"))
-                .px(tk.r(0.75))
-                .py(tk.r(0.375))
-                .gap(tk.r(0.5))
-                .center_y()
-                .radius(999.0)
-                .fill(tk.muted.alpha(if tk.dark { 0.4 } else { 0.5 }))
-                .border(1.0, tk.border.alpha(tk.border.a * 0.6))
-                .border_layout()
-                .hover(tk.muted)
-                .role("button")
-                .label(label.clone())
-                .focusable(true)
-                .on_press(move |s: &mut App| fill_prompt(s, &t(&prompt_key)))
-                .child(ic(glyph, tk.r(1.0), tk.muted_fg))
-                .child(text(label).font(tk.tsm(400.0)).color(tk.muted_fg)),
+            button::button(
+                tk,
+                format!("asst-suggest-{host}-{i}"),
+                Variant::Outline,
+                Size::Sm,
+                Some(*glyph),
+                &label,
+                true,
+            )
+            .on_press(move |s: &mut App| fill_prompt(s, &t(&prompt_key))),
         );
     }
     r
@@ -663,31 +624,37 @@ fn context_card(
             .focusable(true)
             .on_press(move |s: &mut App| f(s)),
         ContextPress::Remove(f) => card.child(
-            row()
-                .key(format!("{key}-remove"))
-                .absolute(0.0, 0.0)
-                .size(20.0, 20.0)
-                .offset(-6.0, -6.0)
-                .center()
-                .radius(10.0)
-                .border(1.0, tk.border)
-                .border_layout()
-                .fill(tk.background)
-                .box_shadow(Shadow {
-                    y: 1.0,
-                    blur: 2.0,
-                    color: Color::BLACK.alpha(0.05),
-                    ..Shadow::default()
-                })
-                .group_opacity(0.0, 1.0)
-                .role("button")
-                .label(tr("assistant:panel.removeContext", &[("label", &name)]))
-                .help(tr("assistant:panel.removeContext", &[("label", &name)]))
-                .focusable(true)
-                .on_press(move |s: &mut App| f(s))
-                .child(ic(&I::X, tk.r(0.75), tk.muted_fg)),
+            remove_badge(
+                tk,
+                format!("{key}-remove"),
+                tr("assistant:panel.removeContext", &[("label", &name)]),
+                tr("assistant:panel.removeContext", &[("label", &name)]),
+            )
+            .on_press(move |s: &mut App| f(s)),
         ),
     }
+}
+
+/// The × on a card's corner, shown while the card is hovered. It stays special: a 20 px badge
+/// that overlaps the card's corner, so it keeps an opaque fill and a hairline (no shadow).
+fn remove_badge(tk: &Tk, key: String, label: String, help: String) -> El {
+    row()
+        .key(key)
+        .absolute(0.0, 0.0)
+        .size(20.0, 20.0)
+        .offset(-6.0, -6.0)
+        .center()
+        .radius(10.0)
+        .border(1.0, tk.border)
+        .border_layout()
+        .fill(tk.background)
+        .hover(tk.accent)
+        .group_opacity(0.0, 1.0)
+        .role("button")
+        .label(label)
+        .help(help)
+        .focusable(true)
+        .child(ic(&I::X, tk.r(0.75), tk.muted_fg))
 }
 
 /// `ChatAttachmentCard`: a type tile, the name, the type and size (or `note`), and a remove
@@ -760,29 +727,13 @@ pub fn attachment_card(
             &[("filename", &f.filename)],
         );
         card = card.child(
-            row()
-                .key(format!("{key}-remove"))
-                .absolute(0.0, 0.0)
-                .size(20.0, 20.0)
-                .offset(-6.0, -6.0)
-                .center()
-                .radius(10.0)
-                .border(1.0, tk.border)
-                .border_layout()
-                .fill(tk.background)
-                .box_shadow(Shadow {
-                    y: 1.0,
-                    blur: 2.0,
-                    color: Color::BLACK.alpha(0.05),
-                    ..Shadow::default()
-                })
-                .group_opacity(0.0, 1.0)
-                .role("button")
-                .label(named)
-                .help(t("assistant:composer.removeAttachment"))
-                .focusable(true)
-                .on_press(move |s: &mut App| s.assistant.files.retain(|f| f.key != k))
-                .child(ic(&I::X, tk.r(0.75), tk.muted_fg)),
+            remove_badge(
+                tk,
+                format!("{key}-remove"),
+                named,
+                t("assistant:composer.removeAttachment"),
+            )
+            .on_press(move |s: &mut App| s.assistant.files.retain(|f| f.key != k)),
         );
     }
     card

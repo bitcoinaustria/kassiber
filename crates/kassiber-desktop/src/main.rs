@@ -205,6 +205,8 @@ fn view_app(app: &App, cx: &mut Cx<App>) -> El {
         "/dev/graph" => txdetail::graph::dev_page(app, cx, &tk, &mut layer),
         #[cfg(feature = "tooling")]
         "/dev/typo" => ui::typo_page(&tk),
+        #[cfg(feature = "tooling")]
+        "/dev/buttons" => ui::button_gallery(app),
         p if wallets::owns(p) => wallets::view(app, cx, &tk, &mut layer),
         p if review::owns(p) => review::view(app, cx, &tk, &mut layer),
         p if reports::owns(p) => reports::view(app, cx, &tk, &mut layer),
@@ -282,6 +284,7 @@ fn poll_app(app: &mut App, clock: f64, tx: &mut Tx) -> bool {
     changed |= secrets::poll(app, tx);
     changed |= shell::wordmark::poll(app, tx);
     changed |= art::poll(app, tx);
+    changed |= shell::progress::poll(app, tx);
     changed |= shell::skip_link_poll(app, tx);
     changed |= shell::search::poll(app, tx);
     changed |= nav::poll(app, tx);
@@ -616,6 +619,7 @@ static SCENES: &[crate::app::Scene] = &[
     }),
     ("dark", |a| a.prefs.theme = app::ThemeMode::Dark),
     ("typo", |a| a.navigate("/dev/typo")),
+    ("buttons", |a| a.navigate("/dev/buttons")),
     ("hide-amounts", |a| {
         a.prefs.privacy = app::Privacy::HideAmounts
     }),
@@ -691,6 +695,9 @@ static SCENES: &[crate::app::Scene] = &[
     // The sync card mid-refresh: a source's fetch reported 46 % (SYNTHETIC progress; nothing
     // is sent, so no refresh runs).
     ("sync-card", scene_sync_running),
+    // The progress seam's comet, for a job with no percentage: journals processing started
+    // (SYNTHETIC; nothing is sent).
+    ("progress-seam", |a| shell::maint::start_journals(a, false)),
     // Its first moment, before any progress arrived.
     ("sync-card-start", |a| {
         a.busy.syncing = true;

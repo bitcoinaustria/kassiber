@@ -281,44 +281,45 @@ pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, page: bool, layer: &mut Vec<E
         .child(scroll);
     if shows_jump(th.far[idx], th.free[idx], th.off_bottom[idx]) {
         let label = t("assistant:thread.scrollToLatest");
+        // An `Xs` ghost pill that floats over the thread, so it keeps an opaque card fill and a
+        // hairline to stay readable over the text under it.
+        let h = tk.r(1.75);
         layer.push(
-            row()
-                .key(format!("{key}-latest"))
-                .anchored(
-                    format!("{key}-frame"),
-                    rune::Side::Bottom,
-                    rune::Align::Center,
-                    -tk.r(2.75),
-                )
-                .gap(tk.r(0.375))
-                .center_y()
-                .radius(999.0)
-                .border(1.0, tk.border.alpha(tk.border.a * 0.6))
-                .border_layout()
-                .fill(tk.card)
-                .px(tk.r(0.75))
-                .py(tk.r(0.25))
-                .box_shadow(rune::Shadow {
-                    y: 1.0,
-                    blur: 2.0,
-                    color: rune::Color::BLACK.alpha(0.05),
-                    ..Default::default()
-                })
-                .role("button")
-                .label(label.clone())
-                .help(label)
-                .focusable(true)
-                .on_press_tx(move |s: &mut App, tx: &mut Tx| {
-                    s.assistant.thread.far[idx] = false;
-                    s.assistant.thread.free[idx] = false;
-                    tx.scroll_to_bottom(key);
-                })
-                .child(ic(&I::CHEVRON_DOWN, tk.r(0.875), tk.muted_fg).a11y_hidden())
-                .child(
-                    text(t("assistant:thread.scrollToLatestShort"))
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg),
-                ),
+            crate::ui::button::sized_surface(
+                tk,
+                row()
+                    .key(format!("{key}-latest"))
+                    .anchored(
+                        format!("{key}-frame"),
+                        rune::Side::Bottom,
+                        rune::Align::Center,
+                        -tk.r(2.75),
+                    )
+                    .h(h)
+                    .px(tk.r(0.625))
+                    .gap(tk.r(0.25))
+                    .center_y(),
+                crate::ui::button::Variant::Ghost,
+                h,
+            )
+            .fill(tk.card)
+            .border(1.0, tk.border.alpha(tk.border.a * 0.6))
+            .border_layout()
+            .role("button")
+            .label(label.clone())
+            .help(label)
+            .focusable(true)
+            .on_press_tx(move |s: &mut App, tx: &mut Tx| {
+                s.assistant.thread.far[idx] = false;
+                s.assistant.thread.free[idx] = false;
+                tx.scroll_to_bottom(key);
+            })
+            .child(ic(&I::CHEVRON_DOWN, tk.r(0.75), tk.muted_fg).a11y_hidden())
+            .child(
+                text(t("assistant:thread.scrollToLatestShort"))
+                    .font(tk.txs(500.0))
+                    .color(tk.fg),
+            ),
         );
     }
     if let Some(open) = &app.assistant.thread.expanded_visual {

@@ -2,7 +2,8 @@
 //! `generate_anchor_vectors.py` records every request the unchanged Python
 //! adapter made against a deterministic chain and the reply it received. The
 //! Rust acquisition receives the same replies through loopback fakes and must
-//! issue the same requests and derive the same freshness checkpoint.
+//! derive the same freshness facts. Esplora hashes in the captures are translated
+//! from legacy Electrum order before serving them to the current client.
 use super::*;
 use crate::acquisition::tests::{run, scope};
 use kassiber_net::test_support::{FakeElectrum, FakeProvider};
@@ -53,13 +54,45 @@ fn rekey(checkpoint: &Value, from: &str, to: &str) -> Value {
     checkpoint
 }
 
+fn forward_hash(hash: &str) -> String {
+    let mut bytes = Vec::<u8>::from_hex(hash).unwrap();
+    bytes.reverse();
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn forward_keys(entries: &mut Value) {
+    if let Some(entries) = entries.as_object_mut() {
+        *entries = std::mem::take(entries)
+            .into_iter()
+            .map(|(hash, value)| (forward_hash(&hash), value))
+            .collect();
+    }
+}
+
+fn forward_checkpoint(mut checkpoint: Value) -> Value {
+    if !checkpoint.is_object() {
+        return checkpoint;
+    }
+    if let Some(stats) = checkpoint.get_mut("esplora_scripthashes") {
+        forward_keys(stats);
+    }
+    if let Some(scripts) = checkpoint
+        .get_mut("esplora_history_memberships")
+        .and_then(|v| v.get_mut("scripts"))
+    {
+        forward_keys(scripts);
+    }
+    checkpoint["esplora_scripthash_order"] = json!(cache::ESPLORA_HASH_ORDER);
+    checkpoint
+}
+
 fn acquisition(case: &Value, kind: &str, url: &str) -> Acquisition {
     let checkpoint = if kind == "esplora" {
-        rekey(
+        forward_checkpoint(rekey(
             &case["checkpoint"],
             &membership_key(PYTHON_URL),
             &membership_key(url),
-        )
+        ))
     } else {
         case["checkpoint"].clone()
     };
@@ -123,10 +156,13 @@ fn compare(case: &Value, actual: &Value, url: &str) {
     } else {
         actual["freshness_checkpoint"].clone()
     };
-    assert_eq!(
-        checkpoint, case["freshness_checkpoint"],
-        "{name}: checkpoint"
-    );
+    let expected = case["freshness_checkpoint"].clone();
+    let expected = if case["protocol"] == "esplora" {
+        forward_checkpoint(expected)
+    } else {
+        expected
+    };
+    assert_eq!(checkpoint, expected, "{name}: checkpoint");
     assert_eq!(
         actual["scripts_changed"], case["scripts_changed"],
         "{name}: changed"
@@ -165,16 +201,80 @@ fn esplora_history_anchors_match_python_requests_and_checkpoints() {
                 target.trim_start_matches('/').to_owned()
             })
             .collect();
-        let expected: Vec<&str> = requests
+        let expected: Vec<String> = requests
             .iter()
-            .map(|r| r["path"].as_str().unwrap())
+            .map(|r| {
+                let path = r["path"].as_str().unwrap();
+                path.strip_prefix("scripthash/")
+                    .and_then(|suffix| suffix.split_at_checked(64))
+                    .map_or_else(
+                        || path.to_owned(),
+                        |(hash, suffix)| format!("scripthash/{}{suffix}", forward_hash(hash)),
+                    )
+            })
             .collect();
-        same(
-            &paths,
-            &expected.iter().map(|p| p.to_string()).collect::<Vec<_>>(),
-            name,
-        );
+        same(&paths, &expected, name);
         compare(case, &actual, server.base());
+    }
+}
+
+#[test]
+fn legacy_esplora_checkpoint_reloads_all_histories_without_retractions() {
+    let first = cases("esplora")
+        .into_iter()
+        .find(|c| c["name"] == "first_sync")
+        .unwrap();
+    // The old record already has the current tip and its height. The first
+    // request therefore needs only its hash before refreshing all scripts.
+    let requests = first["requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| (!matches!(i, 1 | 2)).then_some(r))
+        .collect::<Vec<_>>();
+    let server = FakeProvider::replies(
+        requests
+            .iter()
+            .map(|r| {
+                (
+                    r["status"].as_u64().unwrap() as u16,
+                    r["body"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect(),
+    )
+    .unwrap();
+    let mut legacy = rekey(
+        &first["freshness_checkpoint"],
+        &membership_key(PYTHON_URL),
+        &membership_key(server.base()),
+    );
+    // A prior membership that the new histories omit must not retract a
+    // transaction during the hash-order migration.
+    legacy["esplora_history_memberships"]["scripts"]
+        .as_object_mut()
+        .unwrap()
+        .values_mut()
+        .next()
+        .unwrap()["txids"] = json!(["ab".repeat(32)]);
+    let action = Acquisition::new_cached(
+        scope(),
+        &json!({"kind":"esplora","name":"fixture","url":server.base(),"batch_size":1}),
+        &targets(),
+        "fixture",
+        &legacy,
+        &json!({}),
+        "main",
+    )
+    .unwrap();
+    let actual = run(&action).unwrap();
+    assert_eq!(actual["observer_retracted_external_ids"], json!([]));
+    compare(&first, &actual, server.base());
+    let paths = server.requests();
+    for hash in legacy["esplora_scripthashes"].as_object().unwrap().keys() {
+        let path = format!("GET /scripthash/{}/txs/chain ", forward_hash(hash));
+        assert!(paths.iter().any(|request| request.starts_with(&path)));
     }
 }
 

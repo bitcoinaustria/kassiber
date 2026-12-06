@@ -437,7 +437,7 @@ pub fn expand_button(tk: &Tk) -> El {
     crate::ui::button::icon_button(
         tk,
         "graph-expand",
-        crate::ui::button::Variant::Outline,
+        crate::ui::button::Variant::Ghost,
         tk.r(2.0),
         &I::MAXIMIZE_2,
         tk.r(1.0),

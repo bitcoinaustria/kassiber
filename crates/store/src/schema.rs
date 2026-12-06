@@ -46,6 +46,8 @@ pub fn verify(conn: &Connection) -> Result<()> {
     let manifest: Value = serde_json::from_str(MANIFEST).expect("checked-in schema manifest");
     // Opt-in objects (bank statements, provider trade holds) are expected once the book uses them.
     let expected = crate::optional::expected_objects(conn, &manifest)?;
+    // A book bound to testnet4 has the wider bindings table.
+    let expected = crate::network_bindings::expected(conn, expected)?;
     // Identical SQLite definitions imply identical parsed structure. Avoid
     // creating a second database and walking every pragma on the usual fresh
     // schema. Historical ALTER layouts still take the full normalized gate.
