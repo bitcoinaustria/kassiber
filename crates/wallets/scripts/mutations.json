@@ -10548,7 +10548,7 @@
     "find": "IN ('lightning-send', 'lightning-receive')",
     "replace": "IN ('lightning-send')",
     "expect_failing": [
-      "unstamped_bark_lightning_rows_make_one_full_read"
+      "unstamped_bark_rows_make_one_full_read"
     ],
     "rule": "An unstamped Bark Lightning send or receipt makes the next Bark read take the whole history."
   },
@@ -10558,8 +10558,18 @@
     "find": "    if truthy(&page_field(checkpoint, BARK_ROW_PROVENANCE)) {\n",
     "replace": "    if false {\n",
     "expect_failing": [
-      "unstamped_bark_lightning_rows_make_one_full_read"
+      "unstamped_bark_rows_make_one_full_read"
     ],
     "rule": "The whole Bark history is read for the stamp only once."
+  },
+  {
+    "id": "W-bark-reread-onchain",
+    "file": "crates/wallets/src/sync/btcpay.rs",
+    "find": "                         AND json_type(t.raw_json, '$._kassiber_provenance') IS NULL))\n",
+    "replace": "                         AND 0))\n",
+    "expect_failing": [
+      "unstamped_bark_rows_make_one_full_read"
+    ],
+    "rule": "An unstamped Bark on-chain principal row naming its transaction makes the next Bark read take the whole history once."
   }
 ]
