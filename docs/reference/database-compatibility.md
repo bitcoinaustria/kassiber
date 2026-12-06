@@ -474,11 +474,15 @@ development build of them processed is covered by rebuilding it.
 
 ## BTCPay on-chain wallet-source sends
 
-Before 2026-12-05 a BTCPay on-chain wallet source's send (BTCPay states only
+Before 2026-12-05 a BTCPay on-chain wallet source's row and an own wallet's
+observed row of the same transaction were at best held as
+`recorded_transfer_authority_conflict`, and a send (BTCPay states only
 its net debit, a manual send with the fee inside) booked as a disposal when its
 transaction paid two of the owner's wallets or an exchange deposit, beside
 new acquisitions, and those journals passed freshness checks. This build
-holds it as `btcpay_send_unproven`
+books a row the sync wrote that the observed graph proves exactly as a move
+(`btcpay_txid_exact`) and holds any other such send as
+`btcpay_send_unproven`
 ([BTCPay on-chain wallet history](custody-resolution.md#btcpay-on-chain-wallet-history)).
 
 Opening a processed book runs the one-time `btcpay-chain-links-v1`

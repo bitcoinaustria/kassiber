@@ -87,6 +87,11 @@ fn compose_impl(
             bark::promote(auto, context, snapshot, &native::dismissed(snapshot)?)?
         };
         exchange_proofs.extend(bark_proofs);
+        // BTCPay wallet-source rows the sync wrote, proven by an owned
+        // observed row of the same transaction.
+        let (auto, btcpay_proofs) =
+            btcpay_chain::promote(auto, context, snapshot, &native::dismissed(snapshot)?)?;
+        exchange_proofs.extend(btcpay_proofs);
         let mut auto = auto;
         let loan_ids = || {
             snapshot
