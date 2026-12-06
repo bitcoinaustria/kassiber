@@ -1821,12 +1821,40 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
   exchange row whose stored fiat is not the rate times the quantity (a
   fiat fee on top or taken off) is taxed at the rate: a Strike sale of
   0.001 BTC at `BTC Price` 100000 that credited 99 after a fee of 1 is
-  booked with proceeds 100, and a buy that cost 1001 with basis 1000.
-  Every importer that stores a price beside a fee-adjusted fiat value
-  does this, before and after the 2026-12-05 Strike changes (PR #935
-  review R1-BUG-1). Decide whether the projection carries the stored fiat
-  per slice or importers store the effective rate; either changes tax
-  amounts and needs owner sign-off and a golden rewrite.
+  booked with proceeds 100, and a buy that cost 1001 with basis 1000
+  (PR #935 review R1-BUG-1).
+  - Affected: importers that store a stated price beside a fee-adjusted
+    total, namely Strike, Coinfinity, Pocket, the Kraken API trades and the
+    Binance API fiat payments. Importers that derive the rate from the total
+    (River, Bitstamp, Bitvavo, Bitfinex, the Binance CSV, CoinTracking,
+    Blockpit, the generic ledger) are unaffected. A fee hidden in the spread
+    is part of the exchange's price, which pricing never replaces
+    (`journals/src/prebuild/pricing.rs`), and is not separable; leave it.
+  - No fiat-fee column exists: importers fold an explicit fiat fee into
+    `fiat_value`. The engine's buy entry already takes
+    `fiat_in_with_fee = fiat_in_no_fee + fiat_fee`, but the walk passes 0;
+    a sale's `fiat_fee` only means its BTC fee units.
+  - Fix options: (a) the projection keeps the stored total, split across
+    the row's custody slices by quantity with the rounding remainder on
+    one slice so they sum to the stored total, so the fee is deducted in
+    every country (no schema change); (b) store the fiat fee
+    on its own, gross at the stated price, and let each country decide
+    (migration, about 20 importers, sale expenses in the engine and
+    reports). Choose after the Austrian rule below; both change tax
+    amounts and need owner sign-off and the reviewed golden rewrite.
+  - Owner or adviser question: are explicit purchase and sale fees
+    deductible for Austrian Neuvermögen (§ 27a Abs. 4 Z 2, § 20 Abs. 2 EStG
+    suggest not) and for Altvermögen speculation (§ 31)? If Neuvermögen
+    excludes them, today's rate-only valuation is accidentally right there
+    for the five importers above and (a) would be wrong; take (b) with a
+    per-country switch. (b) then also covers the importers that derive the
+    rate from a fee-adjusted total (Bitvavo, River and the rest above):
+    their fee sits inside the rate and must be stored on its own as well,
+    recovered from `raw_json` for existing rows.
+  - Independent importer bug: Kraken API buys leave the fee out of the
+    cost (`crates/wallets/src/file_import/exchange_api/kraken.rs`, `cost`).
+  - Unknown: whether 21bitcoin and Coinbase sale amounts are already net
+    of the fee.
 - [x] Python reference (wrong numbers): FIFO lot order among acquisitions
   sharing `occurred_at` and `created_at` fell back to the random row id, so
   books built from the same import booked different gains. Composition, the
