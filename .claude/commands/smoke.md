@@ -1,8 +1,7 @@
 Run the CLI smoke checks only — faster than the full gate, covers the behavior pin.
 
-The CLI smoke suite now runs as recorded sessions: replay the sessions the old
-`tests/test_cli_smoke.py` recorded against this checkout's binary, then run the
-binary's own black-box tests. The recordings are locked test data, so fetch
+The CLI smoke suite runs as recorded sessions: replay the CLI smoke sessions
+against this checkout's binary, then run the binary's own black-box tests. The recordings are locked test data, so fetch
 them first if the lock changed.
 
 ```bash

@@ -434,9 +434,86 @@ pub struct Report {
 
 /// Validate every suite's entries against the tree, and that every catalog in
 /// the tree belongs to a suite. `strict` also refuses legacy entries.
+/// Every identifier in the Rust sources under `crates/` and `tax-engine/`:
+/// test functions, names a test macro generates, modules. A cargo filter
+/// selects the tests whose path contains it, so a killer's name has to begin
+/// one of these.
+pub fn rust_identifiers(root: &Path) -> BTreeSet<String> {
+    let mut identifiers = BTreeSet::new();
+    for base in ["crates", "tax-engine"] {
+        collect_identifiers(&root.join(base), &mut identifiers);
+    }
+    identifiers
+}
+
+fn collect_identifiers(dir: &Path, out: &mut BTreeSet<String>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if entry.file_name() != "target" {
+                collect_identifiers(&path, out);
+            }
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            let Ok(text) = fs::read_to_string(&path) else {
+                continue;
+            };
+            for word in text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+                if word.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
+                    out.insert(word.to_owned());
+                }
+            }
+        }
+    }
+}
+
+/// The test name a cargo filter selects by: the part after
+/// `package[/binary]:`, or else the last `::` segment.
+fn filter_name(test: &str) -> Option<&str> {
+    let name = if !test.contains("::") && test.contains(':') {
+        test.split_once(':')?.1
+    } else {
+        test.rsplit("::").find(|segment| !segment.is_empty())?
+    };
+    (!name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+        .then_some(name)
+}
+
+/// Killers whose name begins no identifier in the Rust sources: a test the
+/// change renamed or deleted while the catalog still expects it to fail.
+/// `run` would find these too, but only after building every suite.
+pub fn stale_filters(mutations: &[Mutation], identifiers: &BTreeSet<String>) -> Vec<String> {
+    let mut found = Vec::new();
+    for mutation in mutations {
+        for test in &mutation.expect_failing {
+            if is_pytest_id(test) {
+                continue;
+            }
+            let Some(name) = filter_name(test) else {
+                continue;
+            };
+            let known = identifiers
+                .range(name.to_owned()..)
+                .next()
+                .is_some_and(|word| word.starts_with(name));
+            if !known {
+                found.push(format!(
+                    "{}: no Rust test name begins with {name:?} (killer {test:?}); \
+                     update the catalog with the test it renamed or replaced",
+                    mutation.id
+                ));
+            }
+        }
+    }
+    found
+}
+
 pub fn check(root: &Path, config: &Config, only: &[String], strict: bool) -> Report {
     let mut report = Report::default();
     let mut covered = BTreeSet::new();
+    let identifiers = rust_identifiers(root);
     for suite in &config.suites {
         covered.extend(suite.catalogs.iter().cloned());
         if !only.is_empty() && !only.contains(&suite.name) {
@@ -472,6 +549,7 @@ pub fn check(root: &Path, config: &Config, only: &[String], strict: bool) -> Rep
         report.problems.extend(
             problems(&mutations, root)
                 .into_iter()
+                .chain(stale_filters(&mutations, &identifiers))
                 .map(|p| format!("{}: {p}", suite.name)),
         );
     }
@@ -504,6 +582,34 @@ mod tests {
             "expect_failing": [tests], "rule": "a rule",
         })
         .to_string()
+    }
+
+    #[test]
+    fn killers_must_name_a_rust_test() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir_all(dir.path().join("crates/x/tests")).unwrap();
+        fs::write(
+            dir.path().join("crates/x/tests/t.rs"),
+            "#[test]\nfn keeps_order() {}\ncases! { generated_case => 1 }\n",
+        )
+        .unwrap();
+        let catalog = format!(
+            "[{},{},{},{},{}]",
+            entry("a", "f.rs", "x", "keeps_order"),
+            entry("b", "f.rs", "x", "t::keeps_"),
+            entry("c", "f.rs", "x", "kassiber/black_box:generated_case"),
+            entry("d", "f.rs", "x", "ledger::tests::renamed_away"),
+            entry("e", "f.rs", "x", "pkg/bin:gone")
+        );
+        let found = stale_filters(
+            &parse_catalog(&catalog).unwrap(),
+            &rust_identifiers(dir.path()),
+        );
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(
+            found[0].starts_with("d: ") && found[1].starts_with("e: "),
+            "{found:?}"
+        );
     }
 
     #[test]

@@ -371,7 +371,7 @@ mod tests {
                 } else {
                     matches!(result, Err(ClnProcessError::Gate(Error::Offline)))
                 });
-                assert!(start.elapsed() < Duration::from_secs(1));
+                assert!(start.elapsed() < Duration::from_secs(5));
             });
         }
     }

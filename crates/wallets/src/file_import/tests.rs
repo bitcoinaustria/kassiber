@@ -3,17 +3,29 @@ use super::*;
 pub(super) fn fixture() -> Connection {
     fixture_codec(false)
 }
+fn creation_statements() -> &'static [String] {
+    static STATEMENTS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    STATEMENTS.get_or_init(|| {
+        let creation: Json =
+            serde_json::from_str(include_str!("../../../store/fixtures/creation.json")).unwrap();
+        creation["statements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|sql| sql.as_str().unwrap().to_owned())
+            .collect()
+    })
+}
+
 pub(super) fn fixture_codec(encrypted: bool) -> Connection {
     let conn = Connection::open_in_memory().unwrap();
     if encrypted {
-        conn.execute_batch("PRAGMA key='disposable-test-key'")
+        conn.execute_batch("PRAGMA key='disposable-test-key'; PRAGMA kdf_iter=4000;")
             .unwrap();
     }
     conn.execute_batch("PRAGMA foreign_keys=ON").unwrap();
-    let creation: Json =
-        serde_json::from_str(include_str!("../../../store/fixtures/creation.json")).unwrap();
-    for sql in creation["statements"].as_array().unwrap() {
-        conn.execute_batch(sql.as_str().unwrap()).unwrap();
+    for sql in creation_statements() {
+        conn.execute_batch(sql).unwrap();
     }
     conn.execute_batch("INSERT INTO workspaces(id,label,created_at) VALUES('ws','Workspace','2025-01-01');
         INSERT INTO profiles(id,workspace_id,label,created_at) VALUES('p','ws','Book','2025-01-01'),('q','ws','Other','2025-01-01');

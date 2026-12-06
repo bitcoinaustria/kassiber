@@ -1678,7 +1678,7 @@ The fixture regeneration check executes the original Python assertions too.
 The separate generator compares **2,000 projections and 2,000 permutations**.
 Both engines independently assert this per-scenario count matrix; signatures
 and exact counts are checked in
-[`custody_quantity_primitive_counts.json`](../../tests/fixtures/custody_quantity_primitive_counts.json).
+`custody_quantity_primitive_counts.json` (a Python-era fixture, no longer in the tree).
 These are primitive inputs, separate from raw v1 snapshots and stage outputs.
 
 | Scenario | Books per engine | Decision states |

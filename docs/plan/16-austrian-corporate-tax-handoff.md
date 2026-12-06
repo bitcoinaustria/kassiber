@@ -11,7 +11,7 @@ Historical record only; links to the deleted general-accounting reference docs r
 
 **Former status:** Superseded research baseline; do not execute its staged delivery
 plan. [Spec 17](17-general-accounting-and-private-ai-spec.md) owns accepted
-scope and [the acceptance record](../reference/general-accounting-acceptance.md)
+scope and the acceptance record (`docs/reference/general-accounting-acceptance.md` at tag `archive/general-ledger`)
 owns delivery evidence. Source and form claims below describe the dated research.
 **As of:** 2026-09-03.
 **Legal gate:** Kassiber is not tax advice. Austrian corporate filings must be
