@@ -2099,6 +2099,27 @@ See [tax countries](docs/reference/tax-countries.md) and
   (`request started`/`finished`) carry the caller's request id unfloored;
   failure records already pass it through the secret floor.
 
+- [ ] Deferred (edge case): `ui_journals_quarantine_explain` selects the
+  active profile after the turn's book check, like the other journal reads;
+  a broker switching books in between could explain the other book's row.
+  Passing the frozen scope into journal reads would cover all of them.
+- [ ] Deferred (edge case): the explanation bounds its top-level lists but
+  not nested compiler details or missing-wallet evidence; no realistic book
+  has produced an oversized one.
+- [ ] Deferred (performance, unmeasured): explaining a root still computes
+  pair guidance for every paired dependent, including those past the
+  25-row display limit.
+
+- [ ] Deferred (edge case): the balance trace dates a row by its first
+  posting; several postings on one anchor at different times move the
+  balance together at the first.
+- [ ] Deferred (heuristic): the assistant's checkpoint projection keeps its
+  own copy of `checkpoints::PRIVATE_FIELDS` (kassiber-ai does not depend on
+  kassiber-wallets); both list the same two fields.
+- [ ] Deferred (performance, unmeasured): a narrow balance trace still
+  reads the profile's pair contexts, the wallet's checkpoint history and
+  chain checkpoints for every wallet.
+
 ## Quarantine follow-ups
 
 - [ ] Teach the assistant the owner-attested network-fee residual

@@ -3186,6 +3186,7 @@ dependencies = [
 name = "kassiber-workspace"
 version = "0.1.0"
 dependencies = [
+ "kassiber-custody",
  "kassiber-envelope",
  "kassiber-pydecimal",
  "kassiber-pyjson",
@@ -3198,6 +3199,7 @@ dependencies = [
  "kassiber-transactions",
  "kassiber-transfers",
  "kassiber-wallets",
+ "serde_json",
  "tempfile",
 ]
 

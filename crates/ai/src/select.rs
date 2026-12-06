@@ -150,9 +150,18 @@ pub const REVIEW_TOOL_NAMES: [&str; 37] = [
     "ui.wallets.list",
 ];
 
+/// Rust-only tools in the review pack. Python's frozen `REVIEW_TOOL_NAMES`
+/// lacks them, so they are listed here instead of growing that list.
+pub const RUST_REVIEW_TOOL_NAMES: [&str; 2] =
+    ["ui.journals.quarantine_explain", "ui.wallets.balance_trace"];
+
 /// Rust-only tools the `core` profile also allows. Python's frozen
 /// `CORE_TOOL_NAMES` lacks them; the profile's allowlist is their union.
-pub const RUST_CORE_TOOL_NAMES: [&str; 1] = ["ui.diagnostics.recent_failures"];
+pub const RUST_CORE_TOOL_NAMES: [&str; 3] = [
+    "ui.diagnostics.recent_failures",
+    "ui.journals.quarantine_explain",
+    "ui.wallets.balance_trace",
+];
 
 /// The `core` profile's allowlist: [`CORE_TOOL_NAMES`] and
 /// [`RUST_CORE_TOOL_NAMES`].
@@ -445,7 +454,7 @@ pub fn tool_capabilities(tool: &ToolEntry) -> BTreeSet<&'static str> {
         return BTreeSet::from([CHAT_DOCUMENT_CAPABILITY]);
     }
     let mut capabilities = BTreeSet::new();
-    if REVIEW_TOOL_NAMES.contains(&name) {
+    if REVIEW_TOOL_NAMES.contains(&name) || RUST_REVIEW_TOOL_NAMES.contains(&name) {
         capabilities.insert("review");
     }
     if CORE_CAPABILITY_TOOL_NAMES.contains(&name) {
@@ -478,7 +487,12 @@ pub fn tool_capabilities(tool: &ToolEntry) -> BTreeSet<&'static str> {
     }
     if name.starts_with("ui.reports.")
         || name.starts_with("ui.rates.")
-        || ["ui.report.blockers", "ui.audit.changes_since_last_answer"].contains(&name)
+        || [
+            "ui.report.blockers",
+            "ui.audit.changes_since_last_answer",
+            "ui.wallets.balance_trace",
+        ]
+        .contains(&name)
     {
         capabilities.insert("reports");
     }
@@ -516,7 +530,12 @@ pub fn tool_capabilities(tool: &ToolEntry) -> BTreeSet<&'static str> {
     if ["ui.transfers.", "ui.saved_views.", "ui.custody."]
         .iter()
         .any(|prefix| name.starts_with(prefix))
-        || ["ui.journals.transfers.list", "ui.wallets.identify"].contains(&name)
+        || [
+            "ui.journals.transfers.list",
+            "ui.wallets.identify",
+            "ui.journals.quarantine_explain",
+        ]
+        .contains(&name)
     {
         capabilities.insert("transfers");
     }

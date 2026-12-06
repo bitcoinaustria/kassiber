@@ -4,7 +4,7 @@
 use crate::spec::*;
 
 /// Every parser `build_parser()` builds, depth first; index 0 is `kassiber`.
-pub(crate) static PARSERS: [Parser; 423] = [
+pub(crate) static PARSERS: [Parser; 425] = [
     Parser {
         prog: "kassiber",
         description: Some("Open-source, local-first Bitcoin accounting with wallet buckets and multi-wallet support. CLI surface of the Kassiber suite; a desktop GUI is also available."),
@@ -3550,7 +3550,7 @@ pub(crate) static PARSERS: [Parser; 423] = [
         description: None,
         actions: &[
         Action { kind: ActionKind::Help, option_strings: &["-h", "--help"], dest: Some("help"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::Suppress, value_type: ValueType::Str, required: false, help: Help::Text("show this help message and exit"), metavar: None, choices: None, subparsers: None },
-        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("quarantine_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("show", 237), ("clear", 238), ("groups", 239), ("resolve", 240)], choice_help: &[ChoiceHelp { dest: "groups", metavar: "groups", help: Help::Text("Quarantine counts and msat totals by reason and root cause") }] }) },
+        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("quarantine_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("show", 237), ("clear", 238), ("groups", 239), ("resolve", 240), ("explain", 423)], choice_help: &[ChoiceHelp { dest: "groups", metavar: "groups", help: Help::Text("Quarantine counts and msat totals by reason and root cause") }] }) },
         ],
         options: &[("-h", 0), ("--help", 0)],
         mutex_groups: &[],
@@ -6334,7 +6334,7 @@ pub(crate) static PARSERS: [Parser; 423] = [
         description: Some("Balances a source reported for a wallet, compared with the book (diagnostics only)"),
         actions: &[
         Action { kind: ActionKind::Help, option_strings: &["-h", "--help"], dest: Some("help"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::Suppress, value_type: ValueType::Str, required: false, help: Help::Text("show this help message and exit"), metavar: None, choices: None, subparsers: None },
-        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("checkpoints_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("list", 417), ("add", 418), ("remove", 419), ("import", 420), ("export", 421)], choice_help: &[ChoiceHelp { dest: "list", metavar: "list", help: Help::Text("List checkpoints and how each compares with the book") }, ChoiceHelp { dest: "add", metavar: "add", help: Help::Text("Record a balance you read yourself, e.g. from a statement") }, ChoiceHelp { dest: "remove", metavar: "remove", help: Help::Text("Delete a stored checkpoint") }, ChoiceHelp { dest: "import", metavar: "import", help: Help::Text("Import checkpoints from CSV (date,wallet,btc_amount,asset,origin,note)") }, ChoiceHelp { dest: "export", metavar: "export", help: Help::Text("Export stored checkpoints as CSV") }] }) },
+        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("checkpoints_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("list", 417), ("add", 418), ("remove", 419), ("import", 420), ("export", 421), ("trace", 424)], choice_help: &[ChoiceHelp { dest: "list", metavar: "list", help: Help::Text("List checkpoints and how each compares with the book") }, ChoiceHelp { dest: "add", metavar: "add", help: Help::Text("Record a balance you read yourself, e.g. from a statement") }, ChoiceHelp { dest: "remove", metavar: "remove", help: Help::Text("Delete a stored checkpoint") }, ChoiceHelp { dest: "import", metavar: "import", help: Help::Text("Import checkpoints from CSV (date,wallet,btc_amount,asset,origin,note)") }, ChoiceHelp { dest: "export", metavar: "export", help: Help::Text("Export stored checkpoints as CSV") }, ChoiceHelp { dest: "trace", metavar: "trace", help: Help::Text("Walk a wallet's computed balance: which rows count, which are left out, and the checkpoints beside it") }] }) },
         ],
         options: &[("-h", 0), ("--help", 0)],
         mutex_groups: &[],
@@ -6431,6 +6431,38 @@ pub(crate) static PARSERS: [Parser; 423] = [
         options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--wallet", 3), ("--taproot-hidden", 4)],
         mutex_groups: &[],
         sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4] }],
+        defaults: &[],
+    },
+    Parser {
+        prog: "kassiber journals quarantine explain",
+        description: Some("Explain why one transaction is quarantined: its reason and evidence, its msat movement and what the book posted for it to its wallet, its transfer pairs and custody components, unresolved msat and any component compile failure, the rows it waits on and the rows waiting on it, and the review steps that would resolve it. Read-only."),
+        actions: &[
+        Action { kind: ActionKind::Help, option_strings: &["-h", "--help"], dest: Some("help"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::Suppress, value_type: ValueType::Str, required: false, help: Help::Text("show this help message and exit"), metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--workspace"], dest: Some("workspace"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--profile"], dest: Some("profile"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--transaction"], dest: Some("transaction"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Text("Kassiber id or external id (txid) of the quarantined transaction"), metavar: None, choices: None, subparsers: None },
+        ],
+        options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--transaction", 3)],
+        mutex_groups: &[],
+        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3] }],
+        defaults: &[],
+    },
+    Parser {
+        prog: "kassiber wallets checkpoints trace",
+        description: Some("Walk one wallet's computed book balance over a window: each row's msat effect and what the book actually posted for it to this wallet (a quarantined row may or may not keep its quantity; unprocessed rows post nothing), the balance after each row, and the wallet's checkpoints with the effect of the rows left out up to each one. Reads stored data only."),
+        actions: &[
+        Action { kind: ActionKind::Help, option_strings: &["-h", "--help"], dest: Some("help"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::Suppress, value_type: ValueType::Str, required: false, help: Help::Text("show this help message and exit"), metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--workspace"], dest: Some("workspace"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--profile"], dest: Some("profile"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Missing, metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--wallet"], dest: Some("wallet"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Text("Wallet id or label"), metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--asset"], dest: Some("asset"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("BTC (default) or LBTC"), metavar: None, choices: Some(&["BTC", "LBTC"]), subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--start"], dest: Some("start"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Window start: a date (from its UTC midnight) or a date-time with an offset"), metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--end"], dest: Some("end"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Window end: a date (through its last UTC microsecond) or a date-time with an offset"), metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--limit"], dest: Some("limit"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Int, required: false, help: Help::Text("Rows to list (1-500, default 100); totals cover every row"), metavar: None, choices: None, subparsers: None },
+        ],
+        options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--wallet", 3), ("--asset", 4), ("--start", 5), ("--end", 6), ("--limit", 7)],
+        mutex_groups: &[],
+        sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4, 5, 6, 7] }],
         defaults: &[],
     },
 ];
