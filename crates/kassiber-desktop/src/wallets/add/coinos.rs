@@ -376,6 +376,11 @@ fn plan_view(app: &App, tk: &Tk, plan: &Value) -> El {
             );
             list = list.child(form::list_item(tk, "•", xs(tk, line, tk.muted_fg)));
         }
+        // A v3 board, offboard or exit is usually the Savings side: the key field explains it.
+        let savings_side = others.iter().any(|o| o["source"] == "coinosv3");
+        if savings_side && st(app).savings_key.text.trim().is_empty() {
+            list = list.child(xs(tk, t("connections:coinos.counterparts.savings"), tk.fg));
+        }
         c = c.child(form::notice_with(tk, Tone::Warning, vec![list]));
     }
     c

@@ -1638,8 +1638,9 @@
     },
     "counterparts": {
       "title": "Wallets Kassiber does not track",
-      "body_one": "{{count}} on-chain transaction went to or came from a wallet Kassiber does not track. Add that wallet to see both sides; Kassiber never assumes it is yours.",
-      "body_other": "{{count}} on-chain transactions went to or came from wallets Kassiber does not track. Add those wallets to see both sides; Kassiber never assumes they are yours.",
+      "body_one": "{{count}} on-chain or Liquid transaction went to or came from a wallet Kassiber does not track. Add that wallet to see both sides; Kassiber never assumes it is yours.",
+      "body_other": "{{count}} on-chain or Liquid transactions went to or came from wallets Kassiber does not track. Add those wallets to see both sides; Kassiber never assumes they are yours.",
+      "savings": "coinos v3 boards, offboards and exits usually move to or from Savings: add the Savings public key above and Kassiber observes that side itself.",
       "to": "{{txid}}: {{amount}} BTC sent ({{network}})",
       "from": "{{txid}}: {{amount}} BTC received ({{network}})"
     },
@@ -2014,6 +2015,14 @@
           "Phoenix type is preserved as a tag"
         ]
       },
+      "coinosv3": {
+        "description": "Spending (Ark) history CSV import from the self-custodial coinos v3 app.",
+        "details": [
+          "Imports Ark, Lightning, board, offboard and exit rows of Spending",
+          "Add Savings as a descriptor wallet from the zpub the app shows",
+          "Coins the app lists as spent elsewhere are held for review"
+        ]
+      },
       "bullbitcoin-wallet": {
         "description": "Unified wallet transaction CSV import.",
         "details": [
@@ -2292,7 +2301,7 @@
           "Kassiber recognizes what you give it: the coinos.io read-only token syncs the account, the v3 export imports Spending",
           "The main token, which can spend, is refused before any request",
           "Savings is an on-chain wallet: add its public key in the same setup, or skip it",
-          "Kassiber contacts Coinos only when you check a token or press Sync now"
+          "Kassiber contacts Coinos only when you check a token, add it with Import the history right after adding ticked, or press Sync now"
         ]
       }
     }

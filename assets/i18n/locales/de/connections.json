@@ -1638,8 +1638,9 @@
     },
     "counterparts": {
       "title": "Wallets, die Kassiber nicht verfolgt",
-      "body_one": "{{count}} On-Chain-Transaktion ging an eine Wallet oder kam von einer Wallet, die Kassiber nicht verfolgt. Füge diese Wallet hinzu, um beide Seiten zu sehen; Kassiber nimmt nie an, dass sie dir gehört.",
-      "body_other": "{{count}} On-Chain-Transaktionen gingen an Wallets oder kamen von Wallets, die Kassiber nicht verfolgt. Füge diese Wallets hinzu, um beide Seiten zu sehen; Kassiber nimmt nie an, dass sie dir gehören.",
+      "body_one": "{{count}} On-Chain- oder Liquid-Transaktion ging an eine Wallet oder kam von einer Wallet, die Kassiber nicht verfolgt. Füge diese Wallet hinzu, um beide Seiten zu sehen; Kassiber nimmt nie an, dass sie dir gehört.",
+      "body_other": "{{count}} On-Chain- oder Liquid-Transaktionen gingen an Wallets oder kamen von Wallets, die Kassiber nicht verfolgt. Füge diese Wallets hinzu, um beide Seiten zu sehen; Kassiber nimmt nie an, dass sie dir gehören.",
+      "savings": "Boards, Offboards und Exits von coinos v3 gehen meist an Savings oder kommen von dort: Füge oben den öffentlichen Savings-Schlüssel hinzu, dann beobachtet Kassiber diese Seite selbst.",
       "to": "{{txid}}: {{amount}} BTC gesendet ({{network}})",
       "from": "{{txid}}: {{amount}} BTC empfangen ({{network}})"
     },
@@ -2014,6 +2015,14 @@
           "Der Phoenix-Typ bleibt als Tag erhalten"
         ]
       },
+      "coinosv3": {
+        "description": "CSV-Import des Ausgaben-Verlaufs (Ark) aus der selbstverwahrten coinos-v3-App.",
+        "details": [
+          "Importiert Ark-, Lightning-, Board-, Offboard- und Exit-Zeilen der Ausgaben",
+          "Füge die Ersparnisse als Descriptor-Wallet aus dem zpub hinzu, den die App zeigt",
+          "Coins, die die App als anderswo ausgegeben anzeigt, werden zur Prüfung zurückgehalten"
+        ]
+      },
       "bullbitcoin-wallet": {
         "description": "CSV-Import aller Wallet-Transaktionen.",
         "details": [
@@ -2292,7 +2301,7 @@
           "Kassiber erkennt, was du angibst: Der Read-only-Token von coinos.io synchronisiert das Konto, der v3-Export importiert die Ausgaben",
           "Der Haupt-Token, der Geld ausgeben kann, wird vor jeder Anfrage abgelehnt",
           "Savings ist eine On-Chain-Wallet: Füge ihren öffentlichen Schlüssel in derselben Einrichtung hinzu oder überspringe ihn",
-          "Kassiber kontaktiert Coinos nur, wenn du einen Token prüfst oder auf „Sync starten“ drückst"
+          "Kassiber kontaktiert Coinos nur, wenn du einen Token prüfst, es mit „Verlauf gleich nach dem Hinzufügen importieren“ hinzufügst oder auf „Sync starten“ drückst"
         ]
       }
     }

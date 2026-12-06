@@ -3565,7 +3565,7 @@ fn fields(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> 
                     "connections:add.field.selectExportFileTitle",
                     &[("title", "coinos v3")],
                 ),
-                file_filters(src.id),
+                file_filters("coinosv3"),
                 super::coinos::pick,
             );
             vec![super::coinos::panel(app, cx, tk, browse, footer)]

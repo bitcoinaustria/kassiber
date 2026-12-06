@@ -222,12 +222,14 @@ pub fn meta(id: &str) -> Meta {
         "bitstamp-api" => m(Some(ExchangeApi), None, Some("bitstamp"), None, None, None),
         "bitfinex" => m(Some(ExchangeApi), None, Some("bitfinex"), None, None, None),
         "bitcoinde-api" => m(Some(ExchangeApi), None, Some("bitcoinde"), None, None, None),
-        // One setup for both Coinos sources: the account API (wallet kind `coinos`) and the
-        // v3 export (`coinosv3`); the wallet list finds this source by either kind.
-        "coinos" => m(
-            Some(Coinos),
+        // One setup for both Coinos sources: the account API (wallet kind `coinos`), the v3
+        // export and the Savings key.
+        "coinos" => m(Some(Coinos), None, Some("coinos"), None, None, None),
+        // A newer export for an existing coinos v3 wallet (history mode only).
+        "coinosv3" => m(
+            Some(FileWallet),
             Some("coinosv3"),
-            Some("coinos"),
+            None,
             Some("coinosv3_csv"),
             None,
             None,
@@ -319,6 +321,12 @@ pub fn meta(id: &str) -> Meta {
         "bip329" => m(Some(Bip329), None, None, None, None, None),
         _ => Meta::default(),
     }
+}
+
+/// Sources the picker and the import page offer only in history mode: they import a newer file
+/// into an existing wallet, while new wallets of that kind come from another setup.
+pub fn history_only(id: &str) -> bool {
+    id == "coinosv3"
 }
 
 impl Meta {
@@ -443,7 +451,6 @@ mod tests {
             .collect();
         assert_eq!(exchanges, kinds);
         assert_eq!(meta("coinos").setup, Some(SetupKind::Coinos));
-        assert!(source("coinosv3").is_none());
     }
 
     #[test]
@@ -486,7 +493,7 @@ mod tests {
 pub fn refresh_hint_key(id: &str) -> Option<&'static str> {
     Some(match id {
         "phoenix" => "phoenix",
-        "coinos" => "coinosv3",
+        "coinosv3" => "coinosv3",
         "river" => "river",
         "bullbitcoin" => "bullbitcoin",
         "pocket-bitcoin" => "pocketbitcoin",
