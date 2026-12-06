@@ -567,7 +567,7 @@ const GENERIC: Country = Country {
     code: "generic",
     iso: None,
     name_en: "Generic",
-    name_de: "Allgemein",
+    name_de: "Generisch",
     name_local: None,
     preview: false,
     rules: Rules::Generic,

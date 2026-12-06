@@ -1,0 +1,16 @@
+{
+  "common:datePicker.monthsFull.jan": "Januar",
+  "common:datePicker.monthsShort.jan": "Jan.",
+  "onboarding:books.create.copyHint": "Kopiert nur Steuerregelung, Währung, Haltedauer und Tranchenauswahl. Wallets, Konten und Transaktionen bleiben im ursprünglichen Buch.",
+  "onboarding:books.method.MOVING_AVERAGE_FIFO_PERIOD": "Durchschnittspreis pro Wallet, Haltedauer nach FIFO",
+  "onboarding:books.settings.fields.tax_long_term_days": "Langfristige Haltedauer",
+  "onboarding:books.settings.holding.never": "Bücher für {{country}} verwenden keine langfristige Haltedauer.",
+  "onboarding:books.settings.pool.global_then_wallet.help": "Ein Pool bis Ende 2024; am 1. Januar 2025 werden die verbleibenden Anschaffungskosten auf die Wallets aufgeteilt.",
+  "onboarding:books.settings.sections.holding": "Haltedauer",
+  "onboarding:books.settings.taxYear.presets.calendar": "1. Januar (Kalenderjahr)",
+  "onboarding:essentials.longTermDays": "Langfristige Haltedauer (Tage)",
+  "onboarding:review.tax.noteGeneric": "{{days}} Tage langfristige Haltedauer.",
+  "overview:widgets.age.title": "Bestand nach Haltedauer",
+  "overview:widgets.tax.realized": "Realisierte Gewinne dieses Jahr",
+  "settings:bookPage.holding": "Haltedauer"
+}
