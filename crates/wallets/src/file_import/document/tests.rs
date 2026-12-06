@@ -142,6 +142,7 @@ fn import(
             confidence_threshold: &Py::Null,
             attach_evidence: attach,
             check_evidence_budget: false,
+            amount_includes_fee: None,
         },
         None,
     )
@@ -362,6 +363,7 @@ fn document_source_refusals_and_explicit_empty_selection_never_write() {
         confidence_threshold: &Py::Null,
         attach_evidence: true,
         check_evidence_budget: false,
+        amount_includes_fee: None,
     };
     assert_eq!(
         import_draft(&conn, request(), None).unwrap_err().code,
@@ -523,6 +525,7 @@ fn document_evidence_budget_and_source_limit_refuse_before_writes() {
         confidence_threshold: &Py::Null,
         attach_evidence: true,
         check_evidence_budget: false,
+        amount_includes_fee: None,
     };
     assert_eq!(
         import_draft(&conn, request, None).unwrap_err().code,

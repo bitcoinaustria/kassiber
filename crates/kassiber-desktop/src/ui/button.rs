@@ -189,12 +189,9 @@ fn build(
     let link = variant == Variant::Link;
     let hov = |el: El| if link { link_hover(el, tk) } else { el };
     if busy {
-        b = b.busy(true).child(hov(ic(
-            &crate::icons::LOADER_CIRCLE,
-            glyph_size.unwrap_or(icon),
-            icon_fg,
-        )
-        .looping(rune::LoopSpec::rotation(0.9))));
+        b = b
+            .busy(true)
+            .child(hov(crate::ui::loading(glyph_size.unwrap_or(icon), icon_fg)));
     } else if let Some(g) = glyph {
         b = b.child(hov(ic(g, glyph_size.unwrap_or(icon), icon_fg)));
     }

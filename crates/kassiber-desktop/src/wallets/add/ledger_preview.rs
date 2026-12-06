@@ -63,6 +63,8 @@ pub fn set_source(app: &mut App, source: Option<Source>) {
     st.data = None;
     st.error = None;
     st.source = source.clone();
+    // A new file asks its own fee question.
+    app.wallets.add.form.amount_includes_fee = None;
     let Some(src) = source else { return };
     let generation = st.generation;
     let args = json!({ "filename": src.filename, "source_bytes_base64": src.bytes_b64 });
@@ -88,6 +90,21 @@ pub fn blocks_submit(app: &App) -> bool {
         || d.get("confident").and_then(Value::as_bool) == Some(false)
         || num(d, "errors") > 0.0
         || num(d, "mapped") <= 0.0
+}
+
+/// Sends with a fee in the previewed file: it must say whether their amounts include it.
+pub fn sends_with_fee(app: &App) -> bool {
+    app.wallets
+        .add
+        .ledger
+        .data
+        .as_ref()
+        .is_some_and(|d| num(d, "sends_with_fee") > 0.0)
+}
+
+/// The import waits for the user's answer to the fee question.
+pub fn needs_fee_answer(app: &App) -> bool {
+    sends_with_fee(app) && app.wallets.add.form.amount_includes_fee.is_none()
 }
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
@@ -206,11 +223,7 @@ pub fn view(app: &App, tk: &Tk) -> Option<El> {
                 .border(1.0, tk.border)
                 .border_layout()
                 .busy(true)
-                .child(
-                    ic(&I::LOADER_CIRCLE, tk.r(1.0), tk.muted_fg)
-                        .looping(rune::LoopSpec::rotation(0.9))
-                        .a11y_hidden(),
-                )
+                .child(crate::ui::loading(tk.r(1.0), tk.muted_fg).a11y_hidden())
                 .child(
                     text(t("connections:add.genericLedger.preview.loading"))
                         .font(tk.txs(400.0))

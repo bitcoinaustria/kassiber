@@ -6298,5 +6298,115 @@
       "a_bound_wallet_s_rows_keep_the_platform_s_safeguards"
     ],
     "rule": "A bound row's address columns are read as the bound platform's."
+  },
+  {
+    "id": "compile-failure-quarantine-evidence",
+    "file": "crates/journals/src/quarantine.rs",
+    "find": "            evidence.push((Key::from(\"compile_failure\"), failure));",
+    "replace": "",
+    "expect_failing": [
+      "kassiber/component_compile_reason:an_unmatched_fee_leg_names_the_rule_and_amounts_on_the_plan_and_held_rows"
+    ],
+    "rule": "A row held by a refused component compilation names the rule and amounts in its evidence."
+  },
+  {
+    "id": "compile-failure-component-plan",
+    "file": "crates/journals/src/component_preview.rs",
+    "find": "        Some(\"create\") => get(plan, \"activate\").is_some_and(truthy),",
+    "replace": "        Some(\"create\") => false,",
+    "expect_failing": [
+      "kassiber/component_compile_reason:an_unmatched_fee_leg_names_the_rule_and_amounts_on_the_plan_and_held_rows"
+    ],
+    "rule": "An activating component plan names the planned components the compiler would refuse."
+  },
+  {
+    "id": "compile-failure-component-plan-wiring",
+    "file": "crates/kassiber/src/real_store.rs",
+    "find": "        if operation == \"transfers.components.plan\" {\n            // Name the planned components the compiler would refuse.",
+    "replace": "        if false {\n            // Name the planned components the compiler would refuse.",
+    "expect_failing": [
+      "kassiber/component_compile_reason:an_unmatched_fee_leg_names_the_rule_and_amounts_on_the_plan_and_held_rows"
+    ],
+    "rule": "The book's component plan carries the compile check."
+  },
+  {
+    "id": "review-failure-coded",
+    "file": "crates/journals/src/review_workflow.rs",
+    "find": "    if !busy && (error.code.is_empty() || error.code == \"internal_error\") {",
+    "replace": "    if false {",
+    "expect_failing": [
+      "an_uncoded_review_failure_is_coded_with_a_hint"
+    ],
+    "rule": "An uncoded review failure is coded review_operation_failed with a hint."
+  },
+  {
+    "id": "review-failure-busy-kept",
+    "file": "crates/journals/src/review_workflow.rs",
+    "find": "    if !busy && (error.code.is_empty()",
+    "replace": "    if (error.code.is_empty()",
+    "expect_failing": [
+      "coded_and_busy_failures_keep_their_code"
+    ],
+    "rule": "A busy or locked database keeps its code, so it is still retried as busy."
+  },
+  {
+    "id": "compile-failure-group-per-component",
+    "file": "crates/journals/src/quarantine.rs",
+    "find": "                Some(component) => format!(\"{key}:component:{}\", py_str(component)),",
+    "replace": "                Some(_) => key,",
+    "expect_failing": [
+      "kassiber/component_compile_reason:every_refused_component_of_a_batch_is_named_and_grouped_alone"
+    ],
+    "rule": "Each refused component is its own cause group."
+  },
+  {
+    "id": "compile-failure-check-incomplete",
+    "file": "crates/journals/src/component_preview.rs",
+    "find": "        Ok(failures) if failures.is_empty() => {}\n",
+    "replace": "        Ok(failures) if failures.is_empty() => {}\n        Err(_) => {}\n",
+    "expect_failing": [
+      "a_check_that_could_not_run_is_reported_not_clean"
+    ],
+    "rule": "A compile check that could not run is reported, not shown as clean."
+  },
+  {
+    "id": "compile-failure-incomplete-keeps-code",
+    "file": "crates/journals/src/component_preview.rs",
+    "find": "        Some(code) if !code.is_empty() => AppError::new(code, refusal.message.clone()),\n",
+    "replace": "",
+    "expect_failing": [
+      "an_incomplete_check_keeps_the_refusal_s_code"
+    ],
+    "rule": "An incomplete compile check keeps the refusal's own code."
+  },
+  {
+    "id": "own-lightning-book-network",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "recorded::network_domain(row).or_else(|| imports.book.clone());",
+    "replace": "recorded::network_domain(row);",
+    "expect_failing": [
+      "own_payments_need_one_known_network"
+    ],
+    "rule": "A wallet that names no network takes the network the book is bound to."
+  },
+  {
+    "id": "own-lightning-recorded-competitor-held",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "            if !reserved\n",
+    "replace": "            if true || !reserved\n",
+    "expect_failing": [
+      "a_receipt_competing_with_a_recorded_node_pair_is_held"
+    ],
+    "rule": "A row as exact against a pair another rule made is held as a second candidate, never booked apart."
+  },
+  {
+    "id": "own-lightning-rivals-only-recorded",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "taken.contains(&anchor(&rows[**i])) && recorded::lightning_row(&rows[**i])",
+    "replace": "taken.contains(&anchor(&rows[**i]))",
+    "expect_failing": [
+      "a_loan_leg_keeps_its_rule"
+    ],
+    "rule": "Only the recorded node rule's stamped records can make a leftover row a rival; loan, channel and Samourai legs never do."
   }
 ]

@@ -820,6 +820,13 @@ fn file_import(
             companion: None,
             timezone: None,
             changed_rows: None,
+            // A generic file states its sends' fees on top.
+            amount_includes_fee: matches!(
+                format,
+                kassiber_wallets::file_import::Format::Csv
+                    | kassiber_wallets::file_import::Format::Json
+            )
+            .then_some(false),
         },
         None,
     )
@@ -1040,7 +1047,8 @@ fn ledger_payment(
         "Shop",
         "custom",
         json!({"sync_source": "btcpay", "backend": "shop", "store_id": STORE,
-               "source_mode": "payments", "payment_method_ids": ["BTC-LN"]}),
+               "source_mode": "payments", "payment_method_ids": ["BTC-LN"],
+               "chain": "bitcoin", "network": "main"}),
     );
     let record_type = if direction == "inbound" {
         "payment"
@@ -1084,7 +1092,7 @@ fn bark_wallet(conn: &Connection) {
     conn.execute(
         "INSERT OR IGNORE INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES('w-bark','w','p','Bark','custom',?,'2026-01-01T00:00:00Z')",
         [json!({"sync_source": "btcpay", "backend": "shop", "store_id": STORE,
-                "payment_method_id": "BTC-ARK"})
+                "payment_method_id": "BTC-ARK", "chain": "bitcoin", "network": "main"})
         .to_string()],
     )
     .unwrap();
@@ -1195,15 +1203,21 @@ fn nwc(conn: &Connection, id: &str, wallet: &str, direction: &str, amount_msat: 
     );
 }
 
-/// The owner's Lightning wallets, each funded with 0.01 BTC by a row that
-/// names no payment hash.
+/// The owner's Lightning wallets on mainnet, each funded with 0.01 BTC by a
+/// row that names no payment hash.
 fn own_book() -> Connection {
+    own_book_on(json!({"network": "main"}))
+}
+
+/// The owner's Lightning wallets with the node, Phoenix and NWC wallets'
+/// `config`, each funded with 0.01 BTC by a row that names no payment hash.
+fn own_book_on(config: serde_json::Value) -> Connection {
     let conn = open_book();
-    insert_wallet(&conn, "w-cln", "Node", "coreln", json!({}));
-    insert_wallet(&conn, "w-lnd", "LND", "lnd", json!({}));
-    insert_wallet(&conn, "w-ph", "Phoenix", "phoenix", json!({}));
-    insert_wallet(&conn, "w-nwc", "Alby", "nwc", json!({}));
-    insert_wallet(&conn, "w-nwc2", "Alby 2", "nwc", json!({}));
+    insert_wallet(&conn, "w-cln", "Node", "coreln", config.clone());
+    insert_wallet(&conn, "w-lnd", "LND", "lnd", config.clone());
+    insert_wallet(&conn, "w-ph", "Phoenix", "phoenix", config.clone());
+    insert_wallet(&conn, "w-nwc", "Alby", "nwc", config.clone());
+    insert_wallet(&conn, "w-nwc2", "Alby 2", "nwc", config);
     bark_wallet(&conn);
     for wallet in ["w-bark", "w-cln", "w-lnd", "w-ph", "w-nwc", "w-nwc2"] {
         insert_tx(
@@ -1328,6 +1342,72 @@ fn an_own_payment_hash_on_three_rows_holds_them() {
     assert!(own_entries(&conn)
         .iter()
         .all(|entry| entry.0 != "disposal" && entry.0 != "acquisition"));
+}
+
+/// Two of the owner's wallets whose network nothing names (no scope, raw
+/// network or wallet config) in a book bound to no network: an unknown
+/// network never matches a default, so the payment stays as before. Once
+/// the book is bound, both wallets take its network and the payment links.
+#[test]
+fn own_payments_need_one_known_network() {
+    let conn = own_book_on(json!({}));
+    nwc(&conn, "nwc-out", "w-nwc", "outbound", BTC / 200, SAT);
+    phoenix_receipt(&conn, "ph-in", "w-ph", BTC / 200, HASH);
+    run_journals(&conn);
+    assert!(decisions(&conn).is_empty(), "{:?}", decisions(&conn));
+    assert!(own_entries(&conn).iter().any(|entry| entry.0 == "disposal"));
+
+    conn.execute(
+        "INSERT INTO book_network_bindings(profile_id,environment_id,environment,chain_instance_id,domains_json,acknowledgements_json,inventory_digest,created_at) VALUES('p','env-main','main',NULL,'[]','[]','x','2026-01-01T00:00:00Z')",
+        [],
+    )
+    .unwrap();
+    run_journals(&conn);
+    assert!(held(&conn).is_empty(), "{:?}", held(&conn));
+    assert_eq!(decisions(&conn), linked("nwc-out", "ph-in"));
+}
+
+/// The recorded node rule pairs the LND payment with the Core Lightning
+/// invoice first; Bark's equally exact receipt of the same hash is a second
+/// candidate of that payment. It is held for the owner's pick rather than
+/// booked as a separate acquisition; the recorded pair stays.
+#[test]
+fn a_receipt_competing_with_a_recorded_node_pair_is_held() {
+    let conn = own_book();
+    node(&conn, "lnd-out", "w-lnd", "outbound", BTC / 200, SAT, HASH);
+    node(&conn, "cln-in", "w-cln", "inbound", BTC / 200, 0, HASH);
+    bark_lightning(&conn, "bark-in", "inbound", BTC / 200, 0, HASH);
+    run_journals(&conn);
+    assert_eq!(
+        held(&conn),
+        vec![(
+            "bark-in".into(),
+            "exchange_lightning_hash_ambiguous".into(),
+            0
+        )]
+    );
+    assert!(own_entries(&conn)
+        .iter()
+        .all(|entry| !(entry.1 == "bark-in" && entry.0 == "acquisition")));
+    let detail: String = conn
+        .query_row(
+            "SELECT detail_json FROM journal_quarantines WHERE transaction_id = 'bark-in'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let detail: serde_json::Value = serde_json::from_str(&detail).unwrap();
+    assert_eq!(
+        detail["candidate_transaction_ids"],
+        json!(["cln-in", "lnd-out"])
+    );
+    assert_eq!(
+        rows(
+            &conn,
+            "SELECT source_transaction_id, reason, 0 FROM journal_custody_decisions WHERE state = 'internal_verified'"
+        ),
+        vec![("lnd-out".into(), "lightning_payment_hash".into(), 0)]
+    );
 }
 
 /// Rows that are not one exact payment between two of the owner's wallets
@@ -1682,5 +1762,14 @@ fn a_loan_leg_keeps_its_rule() {
             .any(|d| d.2 == "exchange_lightning_hash"),
         "{:?}",
         decisions(&conn)
+    );
+    // Nor is the loan leg a rival of a pair another rule made: the receipt
+    // takes no payment-hash hold.
+    assert!(
+        held(&conn)
+            .iter()
+            .all(|h| h.1 != "exchange_lightning_hash_ambiguous"),
+        "{:?}",
+        held(&conn)
     );
 }
