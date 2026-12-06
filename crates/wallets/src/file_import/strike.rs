@@ -215,7 +215,13 @@ fn record(row: csv::Row) -> Result<Option<csv::Row>, AppError> {
             ["lnbc", "lntb", "lnbcrt", "lightning:"]
                 .iter()
                 .any(|p| river::column(s).starts_with(p))
-        });
+        })
+        // A payment to a Lightning address or LNURL that names a hash: the
+        // hash is the payment's, never an on-chain transaction id.
+        || (transaction.is_some()
+            && destination
+                .as_deref()
+                .is_some_and(markers::lightning_destination));
     let payment_hash = if lightning {
         transaction.as_deref().and_then(hash)
     } else {
