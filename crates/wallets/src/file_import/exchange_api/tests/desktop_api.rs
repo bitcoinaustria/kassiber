@@ -640,12 +640,23 @@ fn coinos_history_reads_the_list_once_and_never_with_the_main_token() {
     let networks: Vec<&str> = refs.iter().map(|r| r.network).collect();
     assert_eq!(networks.iter().filter(|n| **n == "bitcoin").count(), 2);
     assert_eq!(networks.iter().filter(|n| **n == "liquid").count(), 2);
-    let seen: Vec<String> = fake.seen.lock().unwrap().iter().map(|r| r.target.clone()).collect();
+    let seen: Vec<String> = fake
+        .seen
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|r| r.target.clone())
+        .collect();
     assert_eq!(seen, ["/payments"]);
     fake.seen.lock().unwrap().clear();
     let mut main = backend("coinos", &fake.url);
-    main["token"] = json!(loopback::jwt(r#"{"id":"5f0c3a2e-8d1b-4c6e-9a7f-2b4d6e8f0a1c"}"#));
-    assert!(read(&main, true, false).unwrap_err().message.contains("can spend"));
+    main["token"] = json!(loopback::jwt(
+        r#"{"id":"5f0c3a2e-8d1b-4c6e-9a7f-2b4d6e8f0a1c"}"#
+    ));
+    assert!(read(&main, true, false)
+        .unwrap_err()
+        .message
+        .contains("can spend"));
     assert!(desktop::coinos_read_only(main["token"].as_str().unwrap()).is_err());
     assert!(desktop::coinos_read_only(&loopback::coinos_token()).is_ok());
     let refused = read(&backend("coinos", &fake.url), false, false).unwrap_err();

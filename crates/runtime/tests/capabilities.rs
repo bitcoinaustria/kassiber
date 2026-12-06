@@ -147,7 +147,10 @@ fn tables_match_python() {
             "ui.connections.coinos.discover",
             "ui.connections.btcpay.discover",
         ),
-        ("ui.connections.coinos.create", "ui.connections.btcpay.create"),
+        (
+            "ui.connections.coinos.create",
+            "ui.connections.btcpay.create",
+        ),
         ("ui.sources.coverage", "ui.wallets.list"),
         ("ui.sources.attest_coverage", "ui.loans.mark"),
         ("ui.journals.verify", "ui.journals.snapshot"),

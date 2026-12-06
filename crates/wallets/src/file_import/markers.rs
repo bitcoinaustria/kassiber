@@ -172,10 +172,7 @@ pub(super) fn apply(
 
 /// The network an address must belong to: the book's bound environment,
 /// mainnet when the book has none. Read under the write lock.
-pub(super) fn book_network(
-    lock: &Connection,
-    profile: &str,
-) -> Result<bitcoin::Network, AppError> {
+pub(super) fn book_network(lock: &Connection, profile: &str) -> Result<bitcoin::Network, AppError> {
     let environment: Option<String> = lock
         .query_row(
             "SELECT environment FROM book_network_bindings WHERE profile_id=?",

@@ -43,7 +43,11 @@ fn jwt(payload: &str) -> String {
             .replace('+', "-")
             .replace('/', "_")
     };
-    format!("{}.{}.c2lnbmF0dXJl", part(r#"{"alg":"HS256"}"#), part(payload))
+    format!(
+        "{}.{}.c2lnbmF0dXJl",
+        part(r#"{"alg":"HS256"}"#),
+        part(payload)
+    )
 }
 
 fn export(desk: &Desk) -> String {
@@ -68,7 +72,10 @@ fn wallets(desk: &Desk) -> Vec<(String, String, String)> {
 fn the_guide_is_local_and_names_the_servers_docs_page() {
     let desk = Desk::new("desktop_coinos_unrecorded");
     let guide = desk.ask("ui.connections.coinos.key_guide", "{}");
-    assert_eq!(path(data(&guide), &["docs_url"]).and_then(text), Some("https://coinos.io/docs"));
+    assert_eq!(
+        path(data(&guide), &["docs_url"]).and_then(text),
+        Some("https://coinos.io/docs")
+    );
     let guide = desk.ask(
         "ui.connections.coinos.key_guide",
         r#"{"url": "https://pay.example.org/api"}"#,
@@ -196,7 +203,9 @@ fn create_makes_the_spending_and_savings_wallets() {
     assert_eq!(error_code(&bad_key), "validation");
     let taken = desk.ask(
         "ui.connections.coinos.create",
-        &format!(r#"{{"file": "{file}", "savings_key": "{ZPUB}", "labels": {{"savings": "Cold"}}}}"#),
+        &format!(
+            r#"{{"file": "{file}", "savings_key": "{ZPUB}", "labels": {{"savings": "Cold"}}}}"#
+        ),
     );
     assert_eq!(error_code(&taken), "conflict");
     assert_eq!(wallets(&desk), before);
@@ -233,8 +242,14 @@ fn create_makes_the_spending_and_savings_wallets() {
     assert_eq!(spending["source_format"], "coinosv3_csv");
     assert_eq!(spending["source_file"], file);
     let savings = config("coinos Savings");
-    assert!(savings["descriptor"].as_str().unwrap().starts_with("wpkh(xpub6CatWdiZ"));
-    assert!(savings["change_descriptor"].as_str().unwrap().ends_with("/1/*)"));
+    assert!(savings["descriptor"]
+        .as_str()
+        .unwrap()
+        .starts_with("wpkh(xpub6CatWdiZ"));
+    assert!(savings["change_descriptor"]
+        .as_str()
+        .unwrap()
+        .ends_with("/1/*)"));
     // Nothing was imported: the rows arrive with the wallets' refresh.
     assert_eq!(
         desk.connection()

@@ -18,8 +18,10 @@ pub fn docs_url(api: &str) -> Result<String, AppError> {
         .or_else(|| base.strip_prefix("http://"))
         .unwrap_or_default();
     if host.is_empty() || host.contains(char::is_whitespace) {
-        return Err(AppError::new("validation", "The Coinos server URL is not a web address")
-            .with_hint("Use https://coinos.io/api, or a self-hosted server's API address."));
+        return Err(
+            AppError::new("validation", "The Coinos server URL is not a web address")
+                .with_hint("Use https://coinos.io/api, or a self-hosted server's API address."),
+        );
     }
     Ok(format!("{base}/docs"))
 }
@@ -170,15 +172,15 @@ pub fn savings_config(key: &str) -> Result<Json, AppError> {
         "zpub" | "vpub" => json!({}),
         "xpub" | "tpub" => json!({"script_type": "p2wpkh"}),
         _ => {
-            return Err(AppError::new(
-                "validation",
-                "The Savings key is not a zpub",
+            return Err(
+                AppError::new("validation", "The Savings key is not a zpub").with_hint(
+                    "In the coinos v3 app open Savings → Show public key and copy the zpub.",
+                ),
             )
-            .with_hint("In the coinos v3 app open Savings → Show public key and copy the zpub."))
         }
     };
-    let material = crate::material::normalize(key, &options)
-        .map_err(crate::descriptors::Error::into_app)?;
+    let material =
+        crate::material::normalize(key, &options).map_err(crate::descriptors::Error::into_app)?;
     let mut config = json!({"chain": "bitcoin"});
     for field in ["descriptor", "change_descriptor", "network"] {
         if let Some(value) = material.get(field) {
@@ -198,14 +200,26 @@ mod tests {
 
     #[test]
     fn the_guide_names_the_servers_own_docs_page() {
-        assert_eq!(docs_url("https://coinos.io/api").unwrap(), "https://coinos.io/docs");
-        assert_eq!(docs_url("https://pay.example.org/api/").unwrap(), "https://pay.example.org/docs");
-        assert_eq!(docs_url("http://127.0.0.1:23119").unwrap(), "http://127.0.0.1:23119/docs");
+        assert_eq!(
+            docs_url("https://coinos.io/api").unwrap(),
+            "https://coinos.io/docs"
+        );
+        assert_eq!(
+            docs_url("https://pay.example.org/api/").unwrap(),
+            "https://pay.example.org/docs"
+        );
+        assert_eq!(
+            docs_url("http://127.0.0.1:23119").unwrap(),
+            "http://127.0.0.1:23119/docs"
+        );
         for bad in ["", "coinos.io/api", "ftp://coinos.io/api", "https://"] {
             assert_eq!(docs_url(bad).unwrap_err().code, "validation", "{bad}");
         }
         let guide = key_guide("https://coinos.io/api").unwrap();
-        assert_eq!(kassiber_envelope::get(&guide, "docs_url"), Some(&s("https://coinos.io/docs")));
+        assert_eq!(
+            kassiber_envelope::get(&guide, "docs_url"),
+            Some(&s("https://coinos.io/docs"))
+        );
     }
 
     /// A Savings key becomes the BIP84 descriptor pair; a zpub and the same
@@ -244,7 +258,12 @@ mod tests {
             amount: "0.001".into(),
             source: "coinosv3",
         };
-        let kept = unexplained(&conn, "p", vec![item("AA"), item("bb"), item("cc"), item("bb")]).unwrap();
+        let kept = unexplained(
+            &conn,
+            "p",
+            vec![item("AA"), item("bb"), item("cc"), item("bb")],
+        )
+        .unwrap();
         let txids: Vec<&str> = kept.iter().map(|k| k.txid.as_str()).collect();
         assert_eq!(txids, ["bb", "cc"]);
     }

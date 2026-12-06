@@ -205,6 +205,7 @@ pub const SCENES: &[Scene] = &join(&[
     node::SCENES,
     add::SCENES,
     add::btcpay::SCENES,
+    add::coinos::SCENES,
     add::exchange::SCENES,
 ]);
 
@@ -214,6 +215,7 @@ const N_SCENES: usize = list::SCENES.len()
     + node::SCENES.len()
     + add::SCENES.len()
     + add::btcpay::SCENES.len()
+    + add::coinos::SCENES.len()
     + add::exchange::SCENES.len();
 
 const fn join(parts: &[&[Scene]]) -> [Scene; N_SCENES] {

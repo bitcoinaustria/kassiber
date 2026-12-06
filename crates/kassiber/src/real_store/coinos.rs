@@ -134,7 +134,8 @@ impl RealBook {
     }
 
     fn coinos_scope(&self) -> Result<(String, String), AppError> {
-        let (workspace, profile) = kassiber_setup::references::scope(self.conn()?, &dict::<&str>([]))?;
+        let (workspace, profile) =
+            kassiber_setup::references::scope(self.conn()?, &dict::<&str>([]))?;
         let id = |v: &Value| kassiber_envelope::py_str(get(v, "id").unwrap_or(&Value::Null));
         Ok((id(&workspace), id(&profile)))
     }
@@ -143,13 +144,22 @@ impl RealBook {
     fn coinos_check(&mut self, token: &str, url: &str) -> Result<Value, AppError> {
         self.exchange_service(
             "ui.connections.exchange.test",
-            &dict([("exchange", s("coinos")), ("api_key", s(token)), ("url", s(url))]),
+            &dict([
+                ("exchange", s("coinos")),
+                ("api_key", s(token)),
+                ("url", s(url)),
+            ]),
         )
     }
 
     /// The whole payment list, read as the sync reads it; nothing written.
-    fn coinos_history(&mut self, token: &str, url: &str) -> Result<(Vec<Value>, Option<Value>), AppError> {
-        let backend = serde_json::json!({"name": "coinos", "kind": "coinos", "url": url, "token": token});
+    fn coinos_history(
+        &mut self,
+        token: &str,
+        url: &str,
+    ) -> Result<(Vec<Value>, Option<Value>), AppError> {
+        let backend =
+            serde_json::json!({"name": "coinos", "kind": "coinos", "url": url, "token": token});
         let mut minted = None;
         // Only the user's explicit discover press reaches this; the grant
         // ends with the request.
@@ -220,7 +230,11 @@ impl RealBook {
             .zip(given)
             .filter(|(_, given)| *given)
             .map(|(((role, kind, _), label), _)| {
-                let mut wallet = vec![("role", s(*role)), ("kind", s(*kind)), ("label", s(label.as_str()))];
+                let mut wallet = vec![
+                    ("role", s(*role)),
+                    ("kind", s(*kind)),
+                    ("label", s(label.as_str())),
+                ];
                 if *role == "savings" {
                     wallet.push(("optional", Value::Bool(true)));
                 }
@@ -256,7 +270,11 @@ impl RealBook {
         };
         let defaults = self.coinos_labels(&profile)?;
         let mut plan: Vec<(&str, &str, String)> = Vec::new();
-        let given = [input.token.is_some(), input.file.is_some(), savings.is_some()];
+        let given = [
+            input.token.is_some(),
+            input.file.is_some(),
+            savings.is_some(),
+        ];
         for (((role, kind, _), default), given) in ROLES.iter().zip(defaults).zip(given) {
             if !given {
                 continue;
@@ -267,8 +285,15 @@ impl RealBook {
                     .as_str()
                     .map(|l| kassiber_pytext::strip(l).to_owned())
                     .filter(|l| !l.is_empty())
-                    .ok_or_else(|| AppError::new("validation", format!("labels.{role} must not be empty")))?,
-                Some(_) => return Err(AppError::new("validation", format!("labels.{role} must be a string"))),
+                    .ok_or_else(|| {
+                        AppError::new("validation", format!("labels.{role} must not be empty"))
+                    })?,
+                Some(_) => {
+                    return Err(AppError::new(
+                        "validation",
+                        format!("labels.{role} must be a string"),
+                    ))
+                }
             };
             if plan.iter().any(|(_, _, l)| l.eq_ignore_ascii_case(&label))
                 || label_taken(self.conn()?, &profile, &label)?
@@ -349,13 +374,21 @@ impl RealBook {
             .filter(|(_, role, _, _)| *role != "coinos")
             .map(|(_, _, label, _)| s(label.as_str()))
             .collect();
-        let mut result = vec![("wallets", Value::List(wallets)), ("refresh", Value::List(refresh))];
+        let mut result = vec![
+            ("wallets", Value::List(wallets)),
+            ("refresh", Value::List(refresh)),
+        ];
         if let (true, Some(wallet)) = (sync, account_wallet) {
-            match self.exchange_service("ui.connections.exchange.sync", &dict([("wallet", s(wallet))])) {
+            match self.exchange_service(
+                "ui.connections.exchange.sync",
+                &dict([("wallet", s(wallet))]),
+            ) {
                 Ok(sync) => result.push(("sync", sync)),
                 Err(error) => result.push((
                     "sync_error",
-                    get(&error.envelope(None), "error").cloned().unwrap_or(Value::Null),
+                    get(&error.envelope(None), "error")
+                        .cloned()
+                        .unwrap_or(Value::Null),
                 )),
             }
         }
@@ -412,12 +445,20 @@ fn file_summary(plan: &CoinosV3Plan) -> Value {
 fn prompts(plan: Option<&CoinosV3Plan>, counterparts: &[ChainRef]) -> Value {
     let mut prompts = vec![dict([
         ("code", s("savings_key")),
-        ("message", s("Add the Savings public key so Kassiber observes Savings itself, or skip it.")),
+        (
+            "message",
+            s("Add the Savings public key so Kassiber observes Savings itself, or skip it."),
+        ),
     ])];
     if let Some(held) = plan.map(|p| p.held).filter(|n| *n > 0) {
         prompts.push(dict([
             ("code", s("held_rows")),
-            ("message", s(format!("{held} row(s) the app lists as spent elsewhere are held for review."))),
+            (
+                "message",
+                s(format!(
+                    "{held} row(s) the app lists as spent elsewhere are held for review."
+                )),
+            ),
         ]));
     }
     if !counterparts.is_empty() {
