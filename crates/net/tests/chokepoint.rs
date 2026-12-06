@@ -1,13 +1,26 @@
 //! Conservative source/dependency review guard, not a sandbox or macro expander.
 //! Parse Cargo TOML instead of guessing its table/feature syntax. Cargo metadata
 //! separately verifies workspace declarations; neither path starts a connector.
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 use toml_edit::{DocumentMut, Item, TableLike};
 
 fn compact(source: &str) -> String {
-    source.chars().filter(|c| !c.is_whitespace()).collect()
+    let mut out = String::with_capacity(source.len());
+    if source.is_ascii() {
+        for chunk in source.split_ascii_whitespace() {
+            out.push_str(chunk);
+        }
+    } else {
+        for chunk in source.split_whitespace() {
+            out.push_str(chunk);
+        }
+    }
+    out
 }
 
 /// Rust source with its comments and string, byte and char literals blanked
@@ -140,25 +153,29 @@ fn hyper_reference(source: &str) -> bool {
 fn bypass(source: &str) -> bool {
     let hyper = hyper_reference(source);
     // Parsing an address literal is pure; keep every connector/import check below.
-    let source = compact(source)
-        .replace(
-            "usestd::net::{IpAddr,Ipv4Addr,Ipv6Addr};",
-            "useReviewedAddressLiteral;",
-        )
-        .replace(
-            "parse::<std::net::Ipv4Addr>()",
-            "parse::<ReviewedAddressLiteral>()",
-        )
-        .replace(
-            "parse::<std::net::Ipv6Addr>()",
-            "parse::<ReviewedAddressLiteral>()",
-        )
-        .replace(
-            "parse::<std::net::IpAddr>()",
-            "parse::<ReviewedAddressLiteral>()",
-        )
-        .replace("std::net::IpAddr::V4", "ReviewedV4Literal")
-        .replace("std::net::IpAddr::V6", "ReviewedV6Literal");
+    let mut compacted = compact(source);
+    if compacted.contains("std::net") {
+        compacted = compacted
+            .replace(
+                "usestd::net::{IpAddr,Ipv4Addr,Ipv6Addr};",
+                "useReviewedAddressLiteral;",
+            )
+            .replace(
+                "parse::<std::net::Ipv4Addr>()",
+                "parse::<ReviewedAddressLiteral>()",
+            )
+            .replace(
+                "parse::<std::net::Ipv6Addr>()",
+                "parse::<ReviewedAddressLiteral>()",
+            )
+            .replace(
+                "parse::<std::net::IpAddr>()",
+                "parse::<ReviewedAddressLiteral>()",
+            )
+            .replace("std::net::IpAddr::V4", "ReviewedV4Literal")
+            .replace("std::net::IpAddr::V6", "ReviewedV6Literal");
+    }
+    let source = compacted;
     [
         "TcpStream",
         "TcpListener",
@@ -225,15 +242,18 @@ fn bypass(source: &str) -> bool {
                 || source.contains("\"full\"")))
 }
 
-fn reviewed() -> BTreeMap<&'static str, Vec<&'static str>> {
-    include_str!("reviewed-dependencies.txt")
-        .lines()
-        .filter(|line| !line.starts_with('#') && !line.is_empty())
-        .map(|line| {
-            let mut words = line.split_whitespace();
-            (words.next().unwrap(), words.collect())
-        })
-        .collect()
+fn reviewed() -> &'static BTreeMap<&'static str, Vec<&'static str>> {
+    static REVIEWED: OnceLock<BTreeMap<&'static str, Vec<&'static str>>> = OnceLock::new();
+    REVIEWED.get_or_init(|| {
+        include_str!("reviewed-dependencies.txt")
+            .lines()
+            .filter(|line| !line.starts_with('#') && !line.is_empty())
+            .map(|line| {
+                let mut words = line.split_whitespace();
+                (words.next().unwrap(), words.collect())
+            })
+            .collect()
+    })
 }
 
 fn allowed_feature(dependency: &str, feature: &str) -> bool {
@@ -381,45 +401,65 @@ fn manifest_invalid(source: &str, own: bool, desktop: bool) -> bool {
 // File, enclosing function, exact call line. Each entry grants one occurrence,
 // not permission to launch arbitrary children elsewhere in a reviewed file.
 fn source_without_reviewed_children(relative: &Path, source: &str) -> String {
-    reviewed_children_in(relative, source, source)
+    reviewed_children_in(relative, source, source).into_owned()
+}
+
+fn reviewed_calls_by_file() -> &'static BTreeMap<&'static str, Vec<(&'static str, &'static str)>> {
+    static CALLS: OnceLock<BTreeMap<&'static str, Vec<(&'static str, &'static str)>>> =
+        OnceLock::new();
+    CALLS.get_or_init(|| {
+        let mut by_file: BTreeMap<&'static str, Vec<(&'static str, &'static str)>> =
+            BTreeMap::new();
+        for line in include_str!("reviewed-process-calls.txt")
+            .lines()
+            .filter(|line| !line.starts_with('#') && !line.is_empty())
+        {
+            let mut parts = line.splitn(3, '|');
+            if let (Some(file), Some(function), Some(call)) =
+                (parts.next(), parts.next(), parts.next())
+            {
+                by_file.entry(file).or_default().push((function, call));
+            }
+        }
+        by_file
+    })
 }
 
 /// Reviewed calls are bound to their exact source line, literals included;
 /// `checked` is the same file line for line (or its code-only view), which is
 /// what the rest of the scan reads.
-fn reviewed_children_in(relative: &Path, source: &str, checked: &str) -> String {
-    let calls = include_str!("reviewed-process-calls.txt");
-    let mut remaining: Vec<_> = calls
-        .lines()
-        .filter(|line| !line.starts_with('#') && !line.is_empty())
-        .collect();
-    let mut function = "";
-    source
-        .lines()
-        .zip(checked.lines())
-        .map(|(line, checked)| {
-            if let Some((_, definition)) = line.split_once("fn ") {
-                function = definition.split(['(', '<']).next().unwrap().trim();
-            }
-            let entry = format!(
-                "{}|{}|{}",
-                relative
-                    .components()
-                    .map(|component| component.as_os_str().to_string_lossy())
-                    .collect::<Vec<_>>()
-                    .join("/"),
-                function,
-                line.trim()
-            );
-            if let Some(index) = remaining.iter().position(|allowed| *allowed == entry) {
-                remaining.remove(index);
-                checked.replacen("Command::new", "ReviewedChild", 1)
-            } else {
-                checked.to_owned()
-            }
-        })
+fn reviewed_children_in<'a>(relative: &Path, source: &str, checked: &'a str) -> Cow<'a, str> {
+    let normalized = relative
+        .components()
+        .map(|component| component.as_os_str().to_string_lossy())
         .collect::<Vec<_>>()
-        .join("\n")
+        .join("/");
+    let Some(entries) = reviewed_calls_by_file().get(normalized.as_str()) else {
+        return Cow::Borrowed(checked);
+    };
+    let mut remaining = entries.clone();
+    let mut function = "";
+    Cow::Owned(
+        source
+            .lines()
+            .zip(checked.lines())
+            .map(|(line, checked)| {
+                if let Some((_, definition)) = line.split_once("fn ") {
+                    function = definition.split(['(', '<']).next().unwrap().trim();
+                }
+                let trimmed = line.trim();
+                if let Some(index) = remaining.iter().position(|&(allowed_fn, allowed_line)| {
+                    allowed_fn == function && allowed_line == trimmed
+                }) {
+                    remaining.remove(index);
+                    checked.replacen("Command::new", "ReviewedChild", 1)
+                } else {
+                    checked.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
 }
 
 /// `kassiber-ipc` alone may name std's `AF_UNIX` module and make `AF_UNIX`
@@ -456,10 +496,103 @@ fn instance_allowance(source: &str) -> String {
 }
 
 fn scan(path: &Path, own: &Path, failures: &mut Vec<String>) {
-    walk(path, path, own, false, failures);
+    let mut source_files = Vec::new();
+    walk(path, path, own, false, failures, &mut source_files);
+    if source_files.is_empty() {
+        return;
+    }
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get().min(8))
+        .unwrap_or(4)
+        .min(source_files.len());
+    let next = AtomicUsize::new(0);
+    let found = Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                let mut local = Vec::new();
+                loop {
+                    let index = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(file) = source_files.get(index) else {
+                        break;
+                    };
+                    let relative = file.strip_prefix(path).unwrap();
+                    if scan_source_file(file, relative) {
+                        local.push(file.display().to_string());
+                    }
+                }
+                if !local.is_empty() {
+                    found.lock().unwrap().extend(local);
+                }
+            });
+        }
+    });
+    let mut found = found.into_inner().unwrap();
+    found.sort();
+    failures.extend(found);
 }
 
-fn walk(path: &Path, root: &Path, own: &Path, in_crate: bool, failures: &mut Vec<String>) {
+fn scan_source_file(path: &Path, relative: &Path) -> bool {
+    let bytes = fs::read(path).unwrap();
+    let source = String::from_utf8_lossy(&bytes);
+    let is_rs = path.extension().is_some_and(|ext| ext == "rs");
+    // Rust is checked as code: prose in its comments and literals is
+    // not a network reference. Other covered files stay whole.
+    let code_buf;
+    let source: Cow<'_, str> = if is_rs {
+        code_buf = code_only(&source);
+        reviewed_children_in(relative, &source, &code_buf)
+    } else {
+        reviewed_children_in(relative, &source, &source)
+    };
+    let source: Cow<'_, str> = if relative.starts_with(IPC_SOURCE) {
+        Cow::Owned(local_ipc_allowance(&source))
+    } else if relative == Path::new(INSTANCE_SOURCE) {
+        Cow::Owned(instance_allowance(&source))
+    } else {
+        source
+    };
+    let net_identifier = is_rs && {
+        let literal_checked: Cow<'_, str> = if source.contains("std::net") {
+            Cow::Owned(
+                source
+                    .replace(
+                        "use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};",
+                        "use ReviewedAddressLiteral;",
+                    )
+                    .replace(
+                        "parse::<std::net::Ipv4Addr>()",
+                        "parse::<ReviewedAddressLiteral>()",
+                    )
+                    .replace(
+                        "parse::<std::net::Ipv6Addr>()",
+                        "parse::<ReviewedAddressLiteral>()",
+                    )
+                    .replace(
+                        "parse::<std::net::IpAddr>()",
+                        "parse::<ReviewedAddressLiteral>()",
+                    )
+                    .replace("std::net::IpAddr::V4", "ReviewedV4Literal")
+                    .replace("std::net::IpAddr::V6", "ReviewedV6Literal"),
+            )
+        } else {
+            Cow::Borrowed(&source)
+        };
+        literal_checked
+            .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .any(|word| word == "net")
+    };
+    bypass(&source) || net_identifier
+}
+
+fn walk(
+    path: &Path,
+    root: &Path,
+    own: &Path,
+    in_crate: bool,
+    failures: &mut Vec<String>,
+    source_files: &mut Vec<PathBuf>,
+) {
     // Only exact generated checkout roots are excluded, never arbitrary nested
     // directories named build/dist/vendor (or even target/node_modules).
     let relative = path.strip_prefix(root).unwrap();
@@ -524,7 +657,14 @@ fn walk(path: &Path, root: &Path, own: &Path, in_crate: bool, failures: &mut Vec
             }
         };
         for entry in entries {
-            walk(&entry.unwrap().path(), root, own, in_crate, failures);
+            walk(
+                &entry.unwrap().path(),
+                root,
+                own,
+                in_crate,
+                failures,
+                source_files,
+            );
         }
     } else if metadata.is_file() {
         if manifest || cargo_config {
@@ -540,48 +680,7 @@ fn walk(path: &Path, root: &Path, own: &Path, in_crate: bool, failures: &mut Vec
             && !path.starts_with(own)
             && path.file_name().is_none_or(|name| name != "Cargo.lock")
         {
-            let bytes = fs::read(path).unwrap();
-            let source = String::from_utf8_lossy(&bytes);
-            // Rust is checked as code: prose in its comments and literals is
-            // not a network reference. Other covered files stay whole.
-            let source = if path.extension().is_some_and(|ext| ext == "rs") {
-                reviewed_children_in(relative, &source, &code_only(&source))
-            } else {
-                source_without_reviewed_children(relative, &source)
-            };
-            let source = if relative.starts_with(IPC_SOURCE) {
-                local_ipc_allowance(&source)
-            } else if relative == Path::new(INSTANCE_SOURCE) {
-                instance_allowance(&source)
-            } else {
-                source
-            };
-            let literal_checked = source
-                .replace(
-                    "use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};",
-                    "use ReviewedAddressLiteral;",
-                )
-                .replace(
-                    "parse::<std::net::Ipv4Addr>()",
-                    "parse::<ReviewedAddressLiteral>()",
-                )
-                .replace(
-                    "parse::<std::net::Ipv6Addr>()",
-                    "parse::<ReviewedAddressLiteral>()",
-                )
-                .replace(
-                    "parse::<std::net::IpAddr>()",
-                    "parse::<ReviewedAddressLiteral>()",
-                )
-                .replace("std::net::IpAddr::V4", "ReviewedV4Literal")
-                .replace("std::net::IpAddr::V6", "ReviewedV6Literal");
-            let net_identifier = path.extension().is_some_and(|ext| ext == "rs")
-                && literal_checked
-                    .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-                    .any(|word| word == "net");
-            if bypass(&source) || net_identifier {
-                failures.push(path.display().to_string());
-            }
+            source_files.push(path.to_path_buf());
         }
     } else {
         failures.push(format!("{}: special file refused", path.display()));
@@ -1052,12 +1151,14 @@ fn disappearing_unrelated_cache_files_do_not_mask_missing_crate_sources() {
     let root = tempfile::tempdir().unwrap();
     let own = root.path().join("net");
     let mut failures = Vec::new();
+    let mut source_files = Vec::new();
     walk(
         &root.path().join("cache.pyc.temporary"),
         root.path(),
         &own,
         false,
         &mut failures,
+        &mut source_files,
     );
     assert!(failures.is_empty());
     for (filename, in_crate) in [
@@ -1072,6 +1173,7 @@ fn disappearing_unrelated_cache_files_do_not_mask_missing_crate_sources() {
             &own,
             in_crate,
             &mut failures,
+            &mut source_files,
         );
     }
     assert_eq!(failures.len(), 4);
