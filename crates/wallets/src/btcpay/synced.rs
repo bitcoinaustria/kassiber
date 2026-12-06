@@ -7,8 +7,12 @@
 //! and raw payload. The proof is bound to the row itself: a payment-ledger
 //! row names the stable key of the stored BTCPay provenance record (which
 //! only the sync writes) that names the same payment hash; a Bark Lightning
-//! row carries the Bark sync's raw shape for the wallet's own store, its
-//! payment hash, and the sync's identity for that Bark row.
+//! row carries the Bark sync's provenance stamp (`bark::sync_stamped`, which
+//! file imports strip), its raw shape for the wallet's own store, its payment
+//! hash, and the sync's identity for that Bark row. A Bark row stored before
+//! the sync stamped Lightning rows takes the stamp on the next sync
+//! (`sync::btcpay::bark_wallet` reads the whole history once); until then it
+//! proves nothing.
 use super::{bark, ledger, Result};
 use kassiber_chain::btcpay::payment_methods::{self as methods, BARK_PAYMENT_METHOD_ID};
 use kassiber_store::rusqlite::{Connection, OptionalExtension};
@@ -134,6 +138,7 @@ pub fn owns_payment_hash(
             };
             let bark_row = trimmed(raw.get("bark_row_id"));
             if ledger_wallet
+                || !bark::sync_stamped(&raw)
                 || methods::canonical(method) != BARK_PAYMENT_METHOD_ID
                 || lower(raw.get("part")) != bark::PART_PRINCIPAL
                 || lower(raw.get("kind")) != kind

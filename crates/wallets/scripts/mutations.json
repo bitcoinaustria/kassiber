@@ -10501,5 +10501,55 @@
       "a_file_wallet_keeps_the_answer_for_its_own_format_only"
     ],
     "rule": "A file wallet's saved fee reading applies to every import of its own source format."
+  },
+  {
+    "id": "W-bark-sync-lightning-stamp",
+    "file": "crates/wallets/src/file_import/generic_json.rs",
+    "find": "    items.push((Key::from(BARK_SYNC), Py::Bool(true)));\n",
+    "replace": "",
+    "expect_failing": [
+      "only_the_bark_sync_stamps_a_lightning_row_it_owns"
+    ],
+    "rule": "The Bark sync stamps each Lightning send and receipt it writes."
+  },
+  {
+    "id": "W-bark-sync-stamp-stripped",
+    "file": "crates/wallets/src/file_import/generic_json.rs",
+    "find": "\n                || s.as_str() == Some(BARK_SYNC))",
+    "replace": ")",
+    "expect_failing": [
+      "only_the_bark_sync_stamps_a_lightning_row_it_owns"
+    ],
+    "rule": "A file import never carries the Bark sync's Lightning stamp."
+  },
+  {
+    "id": "W-bark-sync-stamp-upgrade",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "            || v.get(BARK_SYNC) == Some(&Json::Bool(true))\n",
+    "replace": "",
+    "expect_failing": [
+      "only_the_bark_sync_stamps_a_lightning_row_it_owns"
+    ],
+    "rule": "A Bark Lightning row stored without the stamp takes it when the sync reads it again."
+  },
+  {
+    "id": "W-bark-reread-kinds",
+    "file": "crates/wallets/src/sync/btcpay.rs",
+    "find": "IN ('lightning-send', 'lightning-receive')",
+    "replace": "IN ('lightning-send')",
+    "expect_failing": [
+      "unstamped_bark_lightning_rows_make_one_full_read"
+    ],
+    "rule": "An unstamped Bark Lightning send or receipt makes the next Bark read take the whole history."
+  },
+  {
+    "id": "W-bark-reread-once",
+    "file": "crates/wallets/src/sync/btcpay.rs",
+    "find": "    if truthy(&page_field(checkpoint, BARK_ROW_PROVENANCE)) {\n",
+    "replace": "    if false {\n",
+    "expect_failing": [
+      "unstamped_bark_lightning_rows_make_one_full_read"
+    ],
+    "rule": "The whole Bark history is read for the stamp only once."
   }
 ]

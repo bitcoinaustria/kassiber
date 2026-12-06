@@ -1099,7 +1099,8 @@ fn bark_wallet(conn: &Connection) {
 }
 
 /// The owner's Bark wallet (BTCPay's `BTC-ARK` rail) and a Lightning send
-/// or receipt as its sync stores it: the principal, and a send's fee.
+/// or receipt as its sync stores it, with the sync's provenance stamp: the
+/// principal, and a send's fee.
 fn bark_lightning(
     conn: &Connection,
     id: &str,
@@ -1119,6 +1120,7 @@ fn bark_lightning(
         "fee_msat": fee_msat, "invoice_id": null, "kind": kind, "movement_id": null,
         "outpoint": null, "part": "principal", "source": "btcpay_bark_wallet",
         "store_id": STORE, "transaction_hash": null,
+        "_kassiber_bark_sync": true,
     });
     insert_tx(
         conn,
@@ -1415,10 +1417,11 @@ fn a_receipt_competing_with_a_recorded_node_pair_is_held() {
 /// principal one satoshi short, a receipt with a fee of its own, a row the
 /// owner classified, and BTCPay- or Bark-labelled rows the sync provably
 /// did not write (no stored record, a record naming another hash, a Bark
-/// row whose raw hash differs) beside a self-reported counterpart.
+/// row without the sync's stamp or whose raw hash differs) beside a
+/// self-reported counterpart.
 #[test]
 fn inexact_or_unproven_own_payments_stay_apart() {
-    let cases: [Case; 9] = [
+    let cases: [Case; 10] = [
         ("two self-reported", |conn| {
             nwc(conn, "out", "w-nwc", "outbound", BTC / 200, SAT);
             nwc(conn, "in", "w-nwc2", "inbound", BTC / 200, 0);
@@ -1467,6 +1470,17 @@ fn inexact_or_unproven_own_payments_stay_apart() {
             ledger_payment(conn, "in", "inbound", BTC / 200, HASH, true);
             conn.execute(
                 "UPDATE wallets SET config_json = json_set(config_json, '$.store_id', 'other') WHERE id = 'w-pay'",
+                [],
+            )
+            .unwrap();
+        }),
+        ("bark row without the sync's stamp", |conn| {
+            // R1-SPEC-02: a file import copying the Bark sync's shape, hash
+            // and fallback identity, stored outside any import batch.
+            nwc(conn, "in", "w-nwc", "inbound", BTC / 200, 0);
+            bark_lightning(conn, "out", "outbound", BTC / 200, 2 * SAT, HASH);
+            conn.execute(
+                "UPDATE transactions SET raw_json = json_remove(raw_json, '$._kassiber_bark_sync') WHERE id = 'out'",
                 [],
             )
             .unwrap();
