@@ -417,7 +417,11 @@ pub(super) fn compile_with_scopes(
                 };
             quarantines.push(quarantine(row,id,"recorded_transfer_authority_conflict",&json!({"pairing_source":name,"authoritative_transaction_id":authoritative,"observation_authority_reason":observation["observation_authority_reason"],"required_for":"authoritative_same_event_wallet_observation"}))?);
             blocked.insert(id.clone());
-            if crate::graph::is_bark_onchain_row(out) || crate::graph::is_bark_onchain_row(incoming)
+            // A Bark or coinos v3 on-chain move is the other half of the
+            // observed transaction: neither leg books alone until reviewed.
+            if crate::graph::is_bark_onchain_row(out)
+                || crate::graph::is_bark_onchain_row(incoming)
+                || coinosv3_row(row)
             {
                 quarantines.push(quarantine(
                     authoritative_row,
@@ -733,6 +737,22 @@ pub(super) fn native_audits<P: std::borrow::Borrow<Value>>(
         audits.push(json!({"pairing_source":name,"out_id":oi,"in_id":ii,"out_anchor_transaction_id":oa,"in_anchor_transaction_id":ia,"from_wallet_id":source["wallet_id"],"to_wallet_id":text(&incoming["wallet_id"]),"asset":asset,"occurred_at":source["occurred_at"],"crypto_received_msat":received,"crypto_fee_msat":fee,"crypto_sent_msat":sum(&received, &fee)}));
     }
     Ok(audits)
+}
+
+/// A board, offboard or exit the coinos v3 history import stored in a
+/// `coinosv3` wallet, naming the Savings wallet's transaction
+/// (docs/reference/coinosv3.md#links-to-other-wallets). The wallet kind alone
+/// is no evidence: the row must carry the importer's reserved mark, which
+/// the wallets import strips from every other input.
+fn coinosv3_row(row: &Value) -> bool {
+    use crate::python_text::PythonText;
+    let raw = crate::graph::transfer_object_ref(&row["raw_json"]);
+    text(&row["wallet_kind"]).py_strip().py_lower() == "coinosv3"
+        && *raw.field(crate::evidence::COINOSV3_IMPORT_MARK) == "coinosv3_csv"
+        && matches!(
+            raw.field("type").as_str(),
+            Some("board" | "offboard" | "exit")
+        )
 }
 
 #[cfg(test)]

@@ -9,6 +9,7 @@ record of how that provider's rows are interpreted.
   written up as a filled spec (illustrative reference; the code is the source of
   truth).
 - **Implemented specs:** [binance.md](binance.md), [bisq.md](bisq.md),
+  [coinosv3.md](coinosv3.md),
   [bitcoinde.md](bitcoinde.md), [bitfinex.md](bitfinex.md), [bitstamp.md](bitstamp.md),
   [bitvavo.md](bitvavo.md), [coinbase.md](coinbase.md), [coinos.md](coinos.md),
   [kraken.md](kraken.md), and

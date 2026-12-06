@@ -161,6 +161,7 @@ pub fn execute(
         "import-csv"
         | "import-json"
         | "import-phoenix"
+        | "import-coinosv3"
         | "import-river"
         | "import-bull"
         | "import-bullbitcoin"
@@ -220,6 +221,7 @@ pub fn execute(
                         kassiber_wallets::file_import::Format::Pocket
                     }
                     Some("import-phoenix") => kassiber_wallets::file_import::Format::Phoenix,
+                    Some("import-coinosv3") => kassiber_wallets::file_import::Format::CoinosV3,
                     Some("import-btcpay") => {
                         if namespace.text("input_format") == Some("json") {
                             kassiber_wallets::file_import::Format::BtcpayJson

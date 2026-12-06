@@ -10,6 +10,7 @@ mod bull;
 mod bull_wallet;
 mod changed;
 mod coinfinity;
+mod coinosv3;
 pub(crate) mod csv;
 pub mod document;
 pub mod document_chat;
@@ -78,6 +79,7 @@ pub enum Format {
     Csv,
     Json,
     Phoenix,
+    CoinosV3,
     River,
     Bull,
     BullWallet,
@@ -119,6 +121,7 @@ impl Format {
             "btcpay_json" => Self::BtcpayJson,
             "btcpay_csv" => Self::BtcpayCsv,
             "phoenix_csv" => Self::Phoenix,
+            "coinosv3_csv" => Self::CoinosV3,
             "river_csv" => Self::River,
             "bullbitcoin_csv" => Self::Bull,
             "bullbitcoin_wallet_csv" => Self::BullWallet,
@@ -150,6 +153,7 @@ impl Format {
             Self::BtcpayJson => "btcpay_json",
             Self::Json => "json",
             Self::Phoenix => "phoenix_csv",
+            Self::CoinosV3 => "coinosv3_csv",
             Self::River => "river_csv",
             Self::Bull => "bullbitcoin_csv",
             Self::BullWallet => "bullbitcoin_wallet_csv",
@@ -199,6 +203,7 @@ impl Format {
                 "Bisq imports read the book for their escrow timeline",
             )),
             Self::Phoenix => phoenix::parse(csv::load(file)?),
+            Self::CoinosV3 => coinosv3::read(file).map(|(rows, _)| rows),
             Self::River => river::parse(csv::load(file)?),
             Self::Bull => bull::parse(csv::load(file)?, None, &mut Default::default()),
             Self::BullWallet => bull_wallet::parse(csv::load(file)?),
@@ -531,7 +536,7 @@ const ADAPTER_HASH_SOURCES: [&str; 3] = ["importer", "btcpay", "btcpay_bark"];
 fn own_hash_sources(format: Format, records: &mut [Record]) {
     let importer = matches!(
         format,
-        Format::Strike | Format::River | Format::Phoenix | Format::BullWallet
+        Format::Strike | Format::River | Format::Phoenix | Format::BullWallet | Format::CoinosV3
     );
     for record in records {
         let label = kassiber_pytext::lower(kassiber_pytext::strip(&string(
@@ -653,6 +658,9 @@ struct Record {
     bull: Option<Bull>,
     /// True only for rows normalized inside BTCPay Bark sync (`import_records`).
     bark_sync: bool,
+    /// A coinos v3 row held for review: stored excluded and tagged with
+    /// this reason (`coinosv3::SPENT_ELSEWHERE`), set only by that import.
+    hold: Option<&'static str>,
     /// The ledger row that books this provider movement back, set only by
     /// the Kraken API sync (`exchange_api::reversed`); the marker of any
     /// other input is stripped (`generic_json::REVERSED_BY`).
@@ -1152,6 +1160,7 @@ fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> 
         deferred,
         bull: Bull::from_row(row),
         bark_sync: label.starts_with("btcpay-bark:"),
+        hold: None,
         reversed_by: None,
         fee_inclusive_repair: row.get(FEE_INCLUSIVE_REPAIR) == Some(&Json::Bool(true)),
         fee_stated: includes_fee.is_some(),
@@ -2273,12 +2282,17 @@ fn run(
         _ => None,
     };
     let mut voided: Vec<kassiber_pyjson::PyStr> = vec![];
+    let mut coinos = None;
     let (rows, tally) = if let Some(bundle) = &bundle {
         (wasabi::rows(&bundle.records)?, None)
     } else if request.format == Format::Ledger {
         (ledger::load(&request.file, column_map)?, None)
     } else if request.format == Format::BullWallet {
         (bull_wallet::parse_all(csv::load(&request.file)?)?, None)
+    } else if request.format == Format::CoinosV3 {
+        let (rows, skipped) = coinosv3::read(&request.file)?;
+        coinos = Some(skipped);
+        (rows, None)
     } else if request.format == Format::Bisq {
         // `exchange::wallet` resolved a bisq wallet: the escrow ledger and
         // its held trades belong to a dedicated one.
@@ -2340,6 +2354,12 @@ fn run(
     };
     fee_convention::settle(request.format, &mut records)?;
     own_hash_sources(request.format, &mut records);
+    if request.format == Format::CoinosV3 {
+        for (record, row) in records.iter_mut().zip(&rows) {
+            record.hold = coinosv3::hold(&row.data);
+            coinosv3::stamp(record)?;
+        }
+    }
     // Identical ID-less rows of a generic file stay separate rows.
     if matches!(
         request.format,
@@ -2381,6 +2401,16 @@ fn run(
             } else {
                 exchange::require_platform(&lock, wallet, label, kind)?;
             }
+        }
+        // A coinos v3 export books Spending only, into its own wallet: never
+        // into the Savings descriptor wallet or another source's.
+        if request.format == Format::CoinosV3 {
+            exchange::require_kind(&lock, wallet, "coinos v3", "coinosv3")?;
+            // Under the lock, as the book's network and the stored rows a
+            // newer export is compared with cannot change before it writes.
+            let network = markers::book_network(&lock, &request.profile_id)?;
+            coinosv3::check_networks(network, &rows)?;
+            coinosv3::hold_possible_duplicates(&lock, &wallet.id, &rows, &mut records)?;
         }
     }
     // Under the lock: the book's network the addresses are checked against
@@ -2473,6 +2503,9 @@ fn run(
     }
     .map_err(database_error)?;
     let result = result.map(|mut outcome| {
+        if let Some(skipped) = &coinos {
+            coinosv3::envelope(&mut outcome, skipped);
+        }
         if let (Some((total, network, skipped)), Py::Dict(pairs)) = (&bull_wallet, &mut outcome) {
             let at = pairs
                 .iter()
@@ -2652,6 +2685,7 @@ fn lookup(
         deferred: None,
         bull: None,
         bark_sync: r.bark_sync,
+        hold: r.hold,
         reversed_by: r.reversed_by.clone(),
         fee_inclusive_repair: r.fee_inclusive_repair,
         fee_stated: r.fee_stated,
@@ -3015,13 +3049,23 @@ fn insert_settled_records(
             }
             let review = r.bull.as_ref().and_then(|b| b.review.as_deref());
             let booked_back = r.reversed_by.is_some();
-            if review.is_some() || booked_back {
+            if review.is_some() || r.hold.is_some() || booked_back {
                 fields.insert("excluded".into(), Sql::Integer(1));
             }
             insert(conn, "transactions", &fields)?;
             if let Some(reason) = review {
                 bull_review_tag(conn, (profile, workspace), &id, reason, ids)?;
             }
+            if let Some(reason) = r.hold {
+                tag_transaction(
+                    conn,
+                    (profile, workspace),
+                    &id,
+                    &coinosv3::tags(reason),
+                    ids,
+                )?;
+            }
+            let review = review.or(r.hold);
             if booked_back {
                 reversal_tag(conn, (profile, workspace), &id, ids)?;
             }

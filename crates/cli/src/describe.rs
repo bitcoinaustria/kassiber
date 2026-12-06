@@ -207,6 +207,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "wallets.import-pocket",
     "wallets.import-pocketbitcoin",
     "wallets.import-phoenix",
+    "wallets.import-coinosv3",
     "wallets.create",
     "wallets.list",
     "wallets.get",

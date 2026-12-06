@@ -16,6 +16,7 @@ pub const KINDS: &[&str] = &[
     "lnd",
     "nwc",
     "phoenix",
+    "coinosv3",
     "river",
     "bullbitcoin",
     "coinfinity",

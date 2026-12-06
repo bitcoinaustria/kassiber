@@ -142,6 +142,14 @@ pub fn meta(id: &str) -> Meta {
             None,
             None,
         ),
+        "coinosv3" => m(
+            Some(FileWallet),
+            Some("coinosv3"),
+            None,
+            Some("coinosv3_csv"),
+            None,
+            None,
+        ),
         "bullbitcoin-wallet" => m(
             Some(BullbitcoinWallet),
             Some("bullbitcoin"),
@@ -470,6 +478,7 @@ mod tests {
 pub fn refresh_hint_key(id: &str) -> Option<&'static str> {
     Some(match id {
         "phoenix" => "phoenix",
+        "coinosv3" => "coinosv3",
         "river" => "river",
         "bullbitcoin" => "bullbitcoin",
         "pocket-bitcoin" => "pocketbitcoin",

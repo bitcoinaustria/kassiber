@@ -39,8 +39,9 @@ pub(super) const SOURCE: &str = "exchange_lightning_hash";
 /// The hold of a platform row whose payment hash several rows name.
 pub(super) const AMBIGUOUS_HASH: &str = "exchange_lightning_hash_ambiguous";
 /// File import formats whose importer writes the `importer` hash source.
-const IMPORTER_FORMATS: [&str; 4] = [
+const IMPORTER_FORMATS: [&str; 5] = [
     "bullbitcoin_wallet_csv",
+    "coinosv3_csv",
     "phoenix_csv",
     "river_csv",
     "strike_csv",

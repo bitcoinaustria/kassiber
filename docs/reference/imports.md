@@ -17,6 +17,7 @@ written.
 - BTCPay Greenfield confirmed wallet history
 - Wasabi Wallet sanitized RPC/export bundles
 - Phoenix CSV exports
+- coinos v3 history CSV exports (Spending; Savings is a descriptor wallet)
 - River Bitcoin Activity / Account Activity CSV exports
 - Bull Bitcoin order CSV exports
 - Bull Bitcoin unified wallet transaction CSV exports
@@ -43,6 +44,7 @@ Format references used by the dedicated importers:
 
 - BTCPay Greenfield API: <https://docs.btcpayserver.org/Development/GreenFieldExample/>
 - Wasabi RPC export methods: <https://docs.wasabiwallet.io/using-wasabi/RPC.html>
+- coinos v3 history CSV, pinned from the app's source at git.coinos.io (`coinos/v3` `8249966`): `src/app.js` (`historyCsv`), `src/features/ark.js` (`arkCsvRow`, `ONCHAIN_ARK`), `src/ark/manager.js` (movement types), `src/i18n.js` and `src/locales/*.json` (`savingLabel`, `spendingLabel`) ([spec](../exchanges/coinosv3.md))
 - River Account Activity CSV: <https://support.river.com/hc/en-us/articles/45513824178963-How-do-I-download-my-account-activity>
 - Bull Bitcoin order CSV export from the Bull account order history
 - Bull Bitcoin wallet CSV export from the Bull mobile wallet transaction-history export
@@ -1770,6 +1772,43 @@ kassiber wallets create \
   --source-file /path/to/phoenix-export.csv \
   --source-format phoenix_csv
 ```
+
+## coinos v3
+
+```bash
+kassiber wallets create --label "coinos Spending" --kind coinosv3
+kassiber wallets import-coinosv3 \
+  --wallet "coinos Spending" \
+  --file /path/to/coinos-history-2026-01-15.csv
+```
+
+The self-custodial coinos v3 app exports one history for its two balances.
+Only **Spending** (Ark) rows are booked, into a `coinosv3` wallet (another
+kind is refused); **Savings** rows are counted in `coinosv3_skipped` and the
+result's `next_step` asks for the Savings zpub as a descriptor wallet. In
+short:
+
+- every Spending type maps to a plain movement (`receive`, `send`, `deposit`
+  for a board, `withdrawal` for an offboard or exit, `fee` for a renewal);
+  an unknown label, type, rail or status, a non-integer amount, or Amount,
+  Fee and Net that do not add up refuses the file, naming the row
+- `pending` rows are skipped; a coin the app lists as spent elsewhere
+  ("details not synced") is stored excluded and tagged `coinosv3-review`
+  for review, never a guessed disposal; so is a newer export's Lightning
+  receipt that may be an earlier export's Ark receive told again
+  (`coinosv3_possible_duplicates`), never merged
+- ids are `coinosv3:<type>:<reference>` (a renewal adds its date, fee and
+  number, as one round can hold several paid renewals), so a newer export
+  adds only new rows
+- an invoice or on-chain `To` of another network than the book's refuses
+  the file, naming the row
+- board, offboard and exit keep their on-chain txid (`raw_json.txid`);
+  Lightning rows keep a typed `payment_hash` that links to a platform's
+  Lightning row naming the same hash
+- the invoice, the fiat column, the note and every `To` that is not an
+  on-chain address are dropped
+
+Details: [coinos v3](coinosv3.md).
 
 ## River
 
