@@ -680,6 +680,121 @@ fn chain_balance(
     )))
 }
 
+/// The stored-coin source filter of a chain-synced wallet row (`id`, `kind`,
+/// `config_json`), or `None` when the wallet is not chain-synced.
+fn chain_source_filter(
+    conn: &Connection,
+    row: &Value,
+    default: Option<&str>,
+) -> Result<Option<SourceFilter>> {
+    let config = json_config(&val(row, "config_json"));
+    let summary = backend_summary(&text(row, "kind"), &config, default);
+    if string_or_empty(get(&config, "source_format")) != "wasabi_bundle"
+        && ![
+            "backend_descriptor",
+            "backend_addresses",
+            "backend_silent_payment",
+        ]
+        .contains(&summary.sync_mode)
+    {
+        return Ok(None);
+    }
+    let backend = backend_row(conn, &summary.name)?;
+    Ok(Some(source_filter(&config, &summary, backend.as_ref())))
+}
+
+/// A chain-synced Bitcoin wallet's stored coins, for a holdings check
+/// (docs/reference/balance-checkpoints.md#checking-against-a-backend): its
+/// unspent BTC outputs and every script it has received to, under the same
+/// source filter as its chain checkpoint, with the networks that filter
+/// names. Local read; `None` when the wallet is not chain-synced Bitcoin.
+pub fn chain_coins(
+    conn: &Connection,
+    profile: &str,
+    wallet_id: &str,
+) -> Result<Option<ChainCoins>> {
+    use kassiber_wallets::backend_query::holdings::{script_hex, Known, Output};
+    use kassiber_wallets::spend_cost::Coin;
+    let default = default_backend(conn)?;
+    let Some(row) = rows(
+        conn,
+        "SELECT id, kind, config_json FROM wallets WHERE profile_id = ? AND id = ?",
+        [profile, wallet_id],
+    )?
+    .into_iter()
+    .next() else {
+        return Ok(None);
+    };
+    let Some(filter) = chain_source_filter(conn, &row, default.as_deref())? else {
+        return Ok(None);
+    };
+    let values = |name: &str| {
+        filter
+            .iter()
+            .find(|(column, _)| *column == name)
+            .map(|(_, values)| values.clone())
+            .unwrap_or_default()
+    };
+    // The canonical chain comes first, then its aliases.
+    if values("chain")
+        .first()
+        .is_some_and(|chain| chain != "bitcoin")
+    {
+        return Ok(None);
+    }
+    let mut params = vec![SqlValue::Text(wallet_id.to_owned())];
+    let clause = filter_sql(&filter, &mut params);
+    let mut known = Known::default();
+    let mut coins = Vec::new();
+    let mut scripts = BTreeSet::new();
+    for row in rows(
+        conn,
+        &format!(
+            "SELECT txid, vout, amount, script_pubkey, address, spent_at FROM wallet_utxos \
+             WHERE wallet_id = ? AND UPPER(asset) = 'BTC' {clause} ORDER BY txid, vout"
+        ),
+        params_from_iter(params),
+    )? {
+        let script = script_hex(&text(&row, "script_pubkey"), &text(&row, "address"));
+        if let Some(script) = &script {
+            scripts.insert(script.clone());
+        }
+        if truthy(&val(&row, "spent_at")) {
+            continue;
+        }
+        let vout = u32::try_from(py_int(&val(&row, "vout"))?).map_err(|_| {
+            AppError::new("internal_error", "Stored coin has an invalid output index")
+        })?;
+        let amount_msat = i64::try_from(msat(&val(&row, "amount"))?)
+            .map_err(|_| AppError::new("internal_error", "Stored coin has an invalid amount"))?;
+        known.unspent.push(Output {
+            txid: text(&row, "txid").to_ascii_lowercase(),
+            vout,
+            amount_msat,
+        });
+        coins.push(Coin {
+            amount_msat,
+            script_hex: script.unwrap_or_default(),
+        });
+    }
+    known.scripts = scripts.into_iter().collect();
+    Ok(Some(ChainCoins {
+        known,
+        networks: values("network"),
+        coins,
+    }))
+}
+
+/// A chain-synced Bitcoin wallet's stored coins (`chain_coins`).
+pub struct ChainCoins {
+    /// Unspent outputs and every script received to, for a holdings check.
+    pub known: kassiber_wallets::backend_query::holdings::Known,
+    /// The networks the wallet's source filter names.
+    pub networks: Vec<String>,
+    /// Unspent outputs with their scripts, for a spending estimate.
+    pub coins: Vec<kassiber_wallets::spend_cost::Coin>,
+}
+
 /// The UTXO inventory the wallet's last sync stored, exactly, as balance
 /// checkpoints (docs/reference/balance-checkpoints.md): one per asset, as of
 /// the last refresh, under the same source filter `chain_balance` uses.
@@ -695,20 +810,9 @@ pub fn chain_checkpoints(
         "SELECT id, kind, config_json FROM wallets WHERE profile_id = ? ORDER BY id",
         [profile],
     )? {
-        let config = json_config(&val(&row, "config_json"));
-        let summary = backend_summary(&text(&row, "kind"), &config, default.as_deref());
-        if string_or_empty(get(&config, "source_format")) != "wasabi_bundle"
-            && ![
-                "backend_descriptor",
-                "backend_addresses",
-                "backend_silent_payment",
-            ]
-            .contains(&summary.sync_mode)
-        {
+        let Some(filter) = chain_source_filter(conn, &row, default.as_deref())? else {
             continue;
-        }
-        let backend = backend_row(conn, &summary.name)?;
-        let filter = source_filter(&config, &summary, backend.as_ref());
+        };
         let id = text(&row, "id");
         let mut params = vec![SqlValue::Text(id.clone())];
         let clause = filter_sql(&filter, &mut params);

@@ -363,6 +363,23 @@ fn write_new(file: &str, text: &str) -> Result<()> {
         .map_err(|e| AppError::new("filesystem_error", e.to_string()))
 }
 
+/// Store a holdings check's total as a `node` checkpoint
+/// (docs/reference/balance-checkpoints.md#checking-against-a-backend). The
+/// backend was asked before; no write lock is held over network work. The
+/// daemon's `expected_input_version` binds the write to the book it read.
+pub fn record_check(
+    conn: &Connection,
+    profile: &str,
+    args: &Value,
+    check: &checkpoints::Check<'_>,
+) -> Result<Value> {
+    let lock = kassiber_store::WriteLock::begin(conn, "checkpoint_check")
+        .map_err(kassiber_wallets::database_error)?;
+    let result =
+        bound(conn, profile, args).and_then(|()| checkpoints::record_check(conn, profile, check));
+    finish(lock, result)
+}
+
 fn finish(lock: kassiber_store::WriteLock<'_>, result: Result<Value>) -> Result<Value> {
     match &result {
         Ok(_) => lock.commit(),

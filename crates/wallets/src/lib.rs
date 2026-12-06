@@ -32,6 +32,7 @@ pub mod lwk;
 mod network;
 pub mod psbt;
 pub mod psbt_privacy;
+pub mod spend_cost;
 pub use lifecycle::{
     account as resolve_account, execute, execute_with_creation_identity, CreationIdentity,
     Operation,
