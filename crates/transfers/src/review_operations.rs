@@ -13,7 +13,13 @@ pub const MAX_DISMISSAL_DAYS: i64 = 3650;
 pub const CUSTODY_GAP_ACTIONS: [&str; 5] =
     ["create", "dismiss", "revise", "reopen", "classify_residual"];
 /// Operations that change which transfer candidates are open.
-pub const PAIRING_OPERATION_TYPES: [&str; 4] = ["pair", "unpair", "dismiss_pair", "undismiss_pair"];
+pub const PAIRING_OPERATION_TYPES: [&str; 5] = [
+    "pair",
+    "unpair",
+    "dismiss_pair",
+    "undismiss_pair",
+    "channel_close",
+];
 type Result<T> = std::result::Result<T, AppError>;
 
 /// Pair creation, candidate dismissal and custody-gap review: (required,
@@ -105,11 +111,71 @@ fn supported(message: &str, choices: &[&str]) -> AppError {
     )]))
 }
 
+/// Fields an operation accepts beyond its frozen (required, optional) pair,
+/// validated on their own: `residual` on `pair` books the pair's principal
+/// shortfall as network fees the owner attests instead of a suspense.
+fn extension_fields(kind: &str) -> &'static [&'static str] {
+    match kind {
+        "pair" => &["residual"],
+        _ => &[],
+    }
+}
+
+fn residual(operation: &Value, key: &str) -> Result<()> {
+    let residuals = crate::pair_authoring::RESIDUALS;
+    if !get(operation, key).is_none_or(|v| residuals.iter().any(|known| v == &s(*known))) {
+        return Err(supported(
+            "Pair residual classification is unsupported",
+            residuals,
+        ));
+    }
+    Ok(())
+}
+
+/// `channel_close`: the Lightning wallet's closing row, the owned on-chain
+/// receipt of its sweep, an optional `close_fee_msat` the owner read for the
+/// close (a non-negative integer) and a reason.
+fn channel_close(operation: &mut Value) -> Result<()> {
+    let required = ["type", "out_transaction_id", "in_transaction_id", "reason"];
+    if !required.iter().all(|key| get(operation, key).is_some())
+        || !allowed_keys(
+            operation,
+            &[
+                "type",
+                "out_transaction_id",
+                "in_transaction_id",
+                "close_fee_msat",
+                "reason",
+            ],
+        )
+    {
+        return Err(error(
+            "channel_close review requires out_transaction_id, in_transaction_id, reason and accepts close_fee_msat",
+        ));
+    }
+    for key in ["out_transaction_id", "in_transaction_id", "reason"] {
+        trimmed(operation, key)?;
+    }
+    reason(operation)?;
+    if get(operation, "out_transaction_id") == get(operation, "in_transaction_id") {
+        return Err(error("A channel close pairs two different transactions"));
+    }
+    if get(operation, "close_fee_msat").is_some()
+        && !matches!(get(operation, "close_fee_msat"), Some(Value::Int(n)) if n >= &0.into())
+    {
+        return Err(error(
+            "channel_close close_fee_msat must be a non-negative integer",
+        ));
+    }
+    Ok(())
+}
+
 fn term(operation: &mut Value, kind: &str) -> Result<()> {
     let (required, optional) = term_fields(kind).expect("a term operation");
+    let extensions = extension_fields(kind);
     let fields: BTreeSet<String> = keys(operation)
         .into_iter()
-        .filter(|key| key != "type")
+        .filter(|key| key != "type" && !extensions.contains(&key.as_str()))
         .collect();
     if !required.iter().all(|key| fields.contains(*key))
         || fields
@@ -149,6 +215,7 @@ fn term(operation: &mut Value, kind: &str) -> Result<()> {
             {
                 return Err(supported("Pair review policy is unsupported", policies));
             }
+            residual(operation, "residual")?;
             if get(operation, "out_amount_msat").is_some()
                 && !matches!(get(operation, "out_amount_msat"), Some(Value::Int(n)) if n > &0.into())
             {
@@ -287,6 +354,32 @@ pub fn normalize(operations: &Value) -> Result<Value> {
             ) {
                 return Err(error("Custody review request contains unsupported fields"));
             }
+            continue;
+        }
+        if kind == "channel_close" {
+            channel_close(operation)?;
+            continue;
+        }
+        if kind == "classify_pair_residual" {
+            if !exact(
+                operation,
+                &[
+                    "type",
+                    "pair_id",
+                    "expected_fingerprint",
+                    "residual",
+                    "reason",
+                ],
+            ) {
+                return Err(error(
+                    "This review requires exactly pair_id, expected_fingerprint, residual and reason",
+                ));
+            }
+            for key in ["pair_id", "expected_fingerprint", "residual", "reason"] {
+                trimmed(operation, key)?;
+            }
+            residual(operation, "residual")?;
+            reason(operation)?;
             continue;
         }
         if [
