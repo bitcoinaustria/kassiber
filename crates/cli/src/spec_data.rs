@@ -4,7 +4,7 @@
 use crate::spec::*;
 
 /// Every parser `build_parser()` builds, depth first; index 0 is `kassiber`.
-pub(crate) static PARSERS: [Parser; 424] = [
+pub(crate) static PARSERS: [Parser; 425] = [
     Parser {
         prog: "kassiber",
         description: Some("Open-source, local-first Bitcoin accounting with wallet buckets and multi-wallet support. CLI surface of the Kassiber suite; a desktop GUI is also available."),
@@ -6328,7 +6328,7 @@ pub(crate) static PARSERS: [Parser; 424] = [
         description: Some("Balances a source reported for a wallet, compared with the book (diagnostics only)"),
         actions: &[
         Action { kind: ActionKind::Help, option_strings: &["-h", "--help"], dest: Some("help"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::Suppress, value_type: ValueType::Str, required: false, help: Help::Text("show this help message and exit"), metavar: None, choices: None, subparsers: None },
-        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("checkpoints_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("list", 417), ("add", 418), ("remove", 419), ("import", 420), ("export", 421), ("trace", 423)], choice_help: &[ChoiceHelp { dest: "list", metavar: "list", help: Help::Text("List checkpoints and how each compares with the book") }, ChoiceHelp { dest: "add", metavar: "add", help: Help::Text("Record a balance you read yourself, e.g. from a statement") }, ChoiceHelp { dest: "remove", metavar: "remove", help: Help::Text("Delete a stored checkpoint") }, ChoiceHelp { dest: "import", metavar: "import", help: Help::Text("Import checkpoints from CSV (date,wallet,btc_amount,asset,origin,note)") }, ChoiceHelp { dest: "export", metavar: "export", help: Help::Text("Export stored checkpoints as CSV") }, ChoiceHelp { dest: "trace", metavar: "trace", help: Help::Text("Walk a wallet's computed balance: which rows count, which are left out, and the checkpoints beside it") }] }) },
+        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("checkpoints_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("list", 417), ("add", 418), ("remove", 419), ("import", 420), ("export", 421), ("trace", 424)], choice_help: &[ChoiceHelp { dest: "list", metavar: "list", help: Help::Text("List checkpoints and how each compares with the book") }, ChoiceHelp { dest: "add", metavar: "add", help: Help::Text("Record a balance you read yourself, e.g. from a statement") }, ChoiceHelp { dest: "remove", metavar: "remove", help: Help::Text("Delete a stored checkpoint") }, ChoiceHelp { dest: "import", metavar: "import", help: Help::Text("Import checkpoints from CSV (date,wallet,btc_amount,asset,origin,note)") }, ChoiceHelp { dest: "export", metavar: "export", help: Help::Text("Export stored checkpoints as CSV") }, ChoiceHelp { dest: "trace", metavar: "trace", help: Help::Text("Walk a wallet's computed balance: which rows count, which are left out, and the checkpoints beside it") }] }) },
         ],
         options: &[("-h", 0), ("--help", 0)],
         mutex_groups: &[],
