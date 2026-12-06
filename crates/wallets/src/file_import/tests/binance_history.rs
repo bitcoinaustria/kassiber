@@ -48,6 +48,7 @@ fn import_after(
         companion: None,
         timezone: None,
         changed_rows: None,
+        amount_includes_fee: None,
     };
     let result = execute(&conn, request(), None);
     if result.is_ok() {
@@ -420,6 +421,7 @@ fn binance_supplemental_refuses_a_wallet_holding_transaction_history_rows() {
         companion: None,
         timezone: None,
         changed_rows: None,
+        amount_includes_fee: None,
     };
     provider_source(&conn, Format::Binance);
     let error = execute(&conn, request, None).unwrap_err();
@@ -466,6 +468,7 @@ fn binance_history_marks_fee_included_withdrawals_and_off_chain_rails() {
         companion: None,
         timezone: None,
         changed_rows: None,
+        amount_includes_fee: None,
     };
     let marked = |conn: &Connection| -> Vec<String> {
         conn.prepare(

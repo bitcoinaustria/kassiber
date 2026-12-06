@@ -1975,6 +1975,14 @@ supersedes the active revision atomically), `supersede`, `undo`, and
 input version moved. A revision spec from the model is validated against the
 create contract, and a conversion cannot activate or attest its own review.
 These are authored component mutations, not generic AI pairing shortcuts.
+An activating plan names every planned component the quantity compiler would
+refuse in `compile_failures` (rule code, ids and msat amounts), or says
+`compile_check_incomplete` when the check could not run, and a held row's
+`evidence.compile_failure` in `ui.journals.quarantine` says why an applied
+one failed, so the model fixes the named rule instead of retrying variants
+(see [custody resolution](custody-resolution.md#why-a-transaction-is-quarantined)).
+A review or custody plan/apply failure the domain did not code reaches the
+model as `review_operation_failed` with a hint, not as a bare `tool_error`.
 
 `ui_review_plan` is the what-if path and the batch path. It applies up to 50
 typed operations to an in-memory copy of the book and never persists, so it

@@ -497,7 +497,9 @@ fn test_attachment_import_flow_matches_python() {
             "label": "Exchange ledger", "kind": "delimited", "new": true, "token": "t"}]});
         let local = state(LOCAL, fixture, files.clone());
         let remote = state(REMOTE, fixture, files);
-        let target = json!({"new_wallet": {"label": "Exchange import"}});
+        // The user answered that the export's send amounts include their fee.
+        let target =
+            json!({"new_wallet": {"label": "Exchange import"}, "amount_includes_fee": true});
         let before = sandbox.dump();
         let mut live = Live::start(&sandbox);
         let restricted = live.send(
@@ -586,7 +588,7 @@ fn test_attachment_import_flow_matches_python() {
             &sandbox,
             tool(
                 "ui_wallets_import_attachment_plan",
-                json!({"wallet": "Exchange import"}),
+                json!({"wallet": "Exchange import", "amount_includes_fee": true}),
                 "call_present",
                 local.clone(),
             ),
@@ -596,7 +598,7 @@ fn test_attachment_import_flow_matches_python() {
             &sandbox,
             tool(
                 "ui_wallets_import_attachment_plan",
-                json!({"wallet": "Exchange import"}),
+                json!({"wallet": "Exchange import", "amount_includes_fee": true}),
                 "call_present_r",
                 remote,
             ),
