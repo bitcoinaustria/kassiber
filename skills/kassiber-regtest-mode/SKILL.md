@@ -126,7 +126,7 @@ cheap status lane before doing expensive work:
 
 `demo-status` should be read-only: print whether the manifest exists, whether
 the Compose project is running, whether RPC is reachable, the data root to pass
-to the desktop's `scripts/run.sh`, and the exact next command (`demo-up`, `demo-tick`, or
+to `crates/kassiber-desktop/scripts/run.sh`, and the exact next command (`demo-up`, `demo-tick`, or
 `demo-down`). It must not start Docker or mutate the book.
 
 ## Guardrails

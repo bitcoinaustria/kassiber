@@ -353,7 +353,18 @@ def native_replay_lifecycle(root: Path, cli: Callable[..., dict[str, Any]]) -> d
         writer.writerow(["txid", "occurred_at", "direction", "asset", "amount", "fee"])
         writer.writerow([FAST_TXIDS["withdrawal"], FAST_TIMES["withdrawal_time"], "inbound", "BTC", "0.006", "0"])
         writer.writerow([FAST_TXIDS["deposit"], FAST_TIMES["deposit_time"], "outbound", "BTC", "0.002", "0.00001"])
-    cli(root, "wallets", "import-csv", *scope, "--wallet", wallet["id"], "--file", str(source))
+    cli(
+        root,
+        "wallets",
+        "import-csv",
+        *scope,
+        "--wallet",
+        wallet["id"],
+        "--file",
+        str(source),
+        "--amount-includes-fee",
+        "false",
+    )
     price_native_fixture_rows(root, profile, wallet)
     return reconcile_exports(data_root=root, artifact_dir=root / "evidence", workspace="Exchange tests",
                              profile=profile, native_wallet=wallet, txids=FAST_TXIDS, times=FAST_TIMES, cli=cli,

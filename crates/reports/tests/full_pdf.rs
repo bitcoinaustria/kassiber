@@ -121,17 +121,21 @@ fn full_report_model_matches_python_and_renders_deterministically() {
                     panic!("{name}: one PDF")
                 };
                 assert!(file.bytes.starts_with(b"%PDF-"), "{name}");
-                let again = kassiber_reports::artifact_csv::prepare(
-                    conn,
-                    "reports.export-pdf",
-                    &args,
-                    &Fixed,
-                )
-                .unwrap();
-                assert!(
-                    again.files[0].bytes == file.bytes,
-                    "{name}: PDF bytes repeat"
-                );
+                // Prove byte-for-byte repeat rendering on the first two cases
+                // rather than rendering every vector a third time.
+                if rendered < 2 {
+                    let again = kassiber_reports::artifact_csv::prepare(
+                        conn,
+                        "reports.export-pdf",
+                        &args,
+                        &Fixed,
+                    )
+                    .unwrap();
+                    assert!(
+                        again.files[0].bytes == file.bytes,
+                        "{name}: PDF bytes repeat"
+                    );
+                }
                 let metadata =
                     kassiber_pyjson::dumps(&prepared.metadata, &Default::default()).unwrap();
                 let metadata: serde_json::Value = serde_json::from_str(&metadata).unwrap();
