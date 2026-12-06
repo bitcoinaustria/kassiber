@@ -95,7 +95,7 @@ conserved per exposure/unit, so BTC, L-BTC, and Lightning BTC can retain their
 rail identity while sharing Bitcoin exposure. Every carrying-value allocation
 must also remain inside one physical network domain: Bitcoin/Lightning mainnet
 is compatible with Liquid mainnet, testnet with Liquid testnet, and regtest
-with Elements regtest; signet never aliases another network. Known network
+with Elements regtest; signet and testnet4 never alias another network. Known network
 contradictions fail closed even when the authored legs omit network fields and
 only their imported wallet anchors reveal the mismatch. Reviewed conversion
 mode may cross these domains because it does not claim quantity continuity. A
@@ -427,6 +427,11 @@ interpretation is `revise` of that component with `--activate` (or
 supersedes the old revision atomically. `supersede` retires it without a
 replacement, after which its anchors book or quarantine as raw rows again.
 When several components conflict, supersede all but one and revise that one.
+A revision maps the leg ids it is given onto its own; a new component stores
+supplied leg and allocation ids as they are. Those ids are unique across the
+book and stay with superseded revisions, so creating a replacement with the
+old component's leg ids is refused as a `conflict` naming the id; give it
+fresh ids or omit them.
 
 Updates create immutable revisions. Competing active revisions (for example
 from an older book) stay visible and ineffective until the user resolves them.

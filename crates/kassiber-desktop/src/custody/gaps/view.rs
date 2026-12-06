@@ -8,10 +8,11 @@ use serde_json::Value;
 use super::model::{self, ActionMode, Gap, fmt_date, fmt_msat};
 use super::{Detail, Rd};
 use crate::app::App;
-use crate::custody::kit::{self, Entry, Var};
+use crate::custody::kit::{self, Entry};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::button::{self as btn, Size, Variant};
 use crate::ui::popup::TriggerExt;
 use crate::ui::{ic, sensitive};
 
@@ -364,10 +365,11 @@ pub fn content(
                     ),
                 ))
                 .child(
-                    kit::btn_md(
+                    btn::button(
                         tk,
                         "cg-more",
-                        Var::Outline,
+                        Variant::Outline,
+                        Size::Sm,
                         None,
                         &t(if s.loading_more {
                             "custodyGaps:pagination.loading"
@@ -602,10 +604,11 @@ fn gap_card(
             ),
         ));
     let id = g.gap_id.clone();
-    let btn = kit::btn(
+    let btn = btn::button(
         tk,
         format!("cg-review-{}", g.gap_id),
-        Var::Outline,
+        Variant::Outline,
+        Size::Sm,
         None,
         &t(if expanded {
             "custodyGaps:card.hideReview"
@@ -738,10 +741,11 @@ fn details(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         let (id, started) = (g.gap_id.clone(), g.started_at.clone());
         c = c.child(
             row().w_full().justify_end().child(
-                kit::btn(
+                btn::button(
                     tk,
                     "cg-ask",
-                    Var::Ghost,
+                    Variant::Ghost,
+                    Size::Sm,
                     Some(&I::SPARKLES),
                     &t("assistant:panel.askAbout"),
                     true,
@@ -842,10 +846,11 @@ fn details(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .gap(tk.r(0.5))
                 .flex_wrap()
                 .child(
-                    kit::btn(
+                    btn::button(
                         tk,
                         "cg-preview",
-                        Var::Default,
+                        Variant::Default,
+                        Size::Sm,
                         None,
                         &t(if planning {
                             "custodyGaps:actions.previewing"
@@ -857,10 +862,11 @@ fn details(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                     .on_press(|a: &mut App| super::plan(a, "create")),
                 )
                 .child(
-                    kit::btn(
+                    btn::button(
                         tk,
                         "cg-dismiss",
-                        Var::Outline,
+                        Variant::Outline,
+                        Size::Sm,
                         None,
                         &t("custodyGaps:actions.dismiss"),
                         !planning && !d.applying,
@@ -910,10 +916,11 @@ fn details(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             )
             .child(
                 row().child(
-                    kit::btn(
+                    btn::button(
                         tk,
                         "cg-correction-preview-btn",
-                        Var::Outline,
+                        Variant::Outline,
+                        Size::Sm,
                         None,
                         &(if planning {
                             t("custodyGaps:correction.previewing")
@@ -1161,10 +1168,11 @@ fn confirmation(
                 .min_w(0.0)
                 .a11y_hidden(),
         );
-    let btn = kit::btn(
+    let btn = btn::button(
         tk,
         "cg-confirm-apply",
-        Var::Default,
+        Variant::Default,
+        Size::Sm,
         None,
         &(if d.applying { pending_label } else { confirm }),
         !d.applying && enabled && checked,
@@ -1486,10 +1494,11 @@ fn residual_form(
         )
         .child(
             row().child(
-                kit::btn(
+                btn::button(
                     tk,
                     "cg-residual-preview-btn",
-                    Var::Outline,
+                    Variant::Outline,
+                    Size::Sm,
                     None,
                     &t(if planning {
                         "custodyGaps:residual.previewing"
@@ -1614,10 +1623,11 @@ pub fn dismiss_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         .child(
             kit::dialog_footer(tk)
                 .child(
-                    kit::btn_md(
+                    btn::button(
                         tk,
                         "cg-dismiss-cancel",
-                        Var::Outline,
+                        Variant::Outline,
+                        Size::Sm,
                         None,
                         &t("common:actions.cancel"),
                         true,
@@ -1625,9 +1635,17 @@ pub fn dismiss_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                     .on_press(close),
                 )
                 .child(
-                    kit::btn_md(tk, "cg-dismiss-ok", Var::Default, None, "OK", true)
-                        .autofocus()
-                        .on_press(super::confirm_dismiss),
+                    btn::button(
+                        tk,
+                        "cg-dismiss-ok",
+                        Variant::Default,
+                        Size::Sm,
+                        None,
+                        "OK",
+                        true,
+                    )
+                    .autofocus()
+                    .on_press(super::confirm_dismiss),
                 ),
         );
     kit::dialog(

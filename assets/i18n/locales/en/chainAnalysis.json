@@ -249,6 +249,7 @@
     "proposal": "Proposal · optional comparison",
     "noFile": "No file selected.",
     "networkHelp": "Scripts do not encode the network. Chain membership and unspentness are not verified.",
+    "networkUnavailable": "PSBT inspection is not available in testnet4 books yet: chain analysis does not support testnet4.",
     "payjoin": "Payjoin proposal checks",
     "enablePayjoin": "Apply explicit BIP78 constraints",
     "paymentIndex": "Original payment output index",

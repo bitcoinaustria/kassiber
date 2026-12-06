@@ -288,22 +288,19 @@ pub fn summary_of(app: &App, cx: &Cx<App>, tk: &Tk, src: &'static Source) -> El 
     }
     if let Some(href) = src.docs_href {
         badges = badges.child(
-            row()
-                .px(tk.r(0.5))
-                .py(tk.r(0.125))
-                .radius(tk.r(0.375))
-                .border(1.0, tk.border)
-                .role("link")
-                .label(t("connections:add.docs"))
-                .focusable(true)
-                .on_press_tx(move |_a: &mut App, tx: &mut Tx| {
-                    let _ = tx.open_url(href);
-                })
-                .child(
-                    text(t("connections:add.docs"))
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg),
-                ),
+            crate::ui::button::button(
+                tk,
+                format!("add-docs-{}", src.id),
+                crate::ui::button::Variant::Link,
+                crate::ui::button::Size::Xs,
+                Some(&crate::icons::EXTERNAL_LINK),
+                &t("connections:add.docs"),
+                true,
+            )
+            .role("link")
+            .on_press_tx(move |_a: &mut App, tx: &mut Tx| {
+                let _ = tx.open_url(href);
+            }),
         );
     }
     head = head.child(badges);
@@ -354,17 +351,6 @@ pub fn summary_of(app: &App, cx: &Cx<App>, tk: &Tk, src: &'static Source) -> El 
                         .wrap(),
                 ),
         )
-}
-
-/// shadcn `Button` (`h-9 px-4 text-sm font-medium rounded-md`), outline or primary.
-pub fn button(tk: &Tk, key: &str, label: &str, primary: bool, enabled: bool) -> El {
-    use crate::ui::button::{Size, Variant};
-    let variant = if primary {
-        Variant::Default
-    } else {
-        Variant::Outline
-    };
-    crate::ui::button::button(tk, key, variant, Size::Default, None, label, enabled)
 }
 
 /// The source step's body (`renderSourceStep`): categories, the searchable source list, and the

@@ -7,7 +7,7 @@ use rune::{Color, Cx, El, col, el, row, text};
 use rune_kit::{Placement, TextInput};
 use serde_json::Value;
 
-use super::kit::{self, Var};
+use super::kit;
 use super::model::{self, Group, Item, Snap, s};
 use super::state::{self, PAGE, PropKind};
 use super::{Popup, toggle};
@@ -15,6 +15,7 @@ use crate::app::App;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::button::{self as btn, Size, Variant};
 use crate::ui::{ic, sensitive, surface};
 
 /// Actions whose button already says what to do.
@@ -155,10 +156,11 @@ fn cause_panel(
             t("journals:quarantine.freshness.staleTitle")
         };
         let processing = app.busy.processing;
-        let mut b = kit::btn_busy(
+        let mut b = btn::button_busy(
             tk,
             "rv-fresh-process",
-            Var::Default,
+            Variant::Default,
+            Size::Sm,
             processing,
             Some(&I::REFRESH_CW),
             &t("journals:quarantine.cta.processJournals"),
@@ -220,16 +222,19 @@ fn cause_panel(
                 ),
         );
         if waiting > 0 {
-            let mut w = row().gap(tk.r(0.25)).items_end().flex_wrap().child(
+            let mut w = row().gap(tk.r(0.25)).center_y().flex_wrap().child(
                 text(tc("journals:quarantine.summary.waiting", waiting, &[]))
                     .font(tk.txs(400.0))
                     .color(tk.muted_fg),
             );
             if !app.review.rv.q.waiting_shown {
                 w = w.child(
-                    kit::link(
+                    btn::button(
                         tk,
                         "rv-show-waiting",
+                        Variant::Link,
+                        Size::Xs,
+                        None,
                         &t("journals:quarantine.summary.showWaiting"),
                         true,
                     )
@@ -255,10 +260,11 @@ fn cause_panel(
         if app.prefs.ai_features && att_count > 0 {
             // `FixWithAssistant`: disabled while an answer streams.
             let idle = !app.assistant.streaming;
-            let mut b = kit::btn_md(
+            let mut b = btn::button(
                 tk,
                 "rv-fix-assistant",
-                Var::Outline,
+                Variant::Outline,
+                Size::Sm,
                 Some(&I::SPARKLES),
                 &t("journals:quarantine.actions.fixWithAssistant"),
                 idle,
@@ -295,8 +301,16 @@ fn cause_panel(
                 )
             };
             block = block.child(
-                kit::btn(tk, "rv-causes-more", Var::Ghost, None, &label, true)
-                    .on_press(|a: &mut App| a.review.rv.all_causes = !a.review.rv.all_causes),
+                btn::button(
+                    tk,
+                    "rv-causes-more",
+                    Variant::Ghost,
+                    Size::Sm,
+                    None,
+                    &label,
+                    true,
+                )
+                .on_press(|a: &mut App| a.review.rv.all_causes = !a.review.rv.all_causes),
             );
         }
         sec = sec.child(block);
@@ -320,17 +334,19 @@ fn not_loaded(app: &App, tk: &Tk, msg: String) -> El {
     let q = &app.review.rv.q;
     let mut r = row()
         .gap(tk.r(0.5))
-        .items_end()
+        .center_y()
         .flex_wrap()
         .child(text(msg).font(tk.txs(400.0)).color(tk.muted_fg));
     if q.has_more() {
-        let mut l = kit::link_named(
+        let mut l = btn::button_busy(
             tk,
             "rv-load-more-btn",
-            &t("journals:quarantine.causes.loadMore"),
-            t("journals:quarantine.causes.loadMore"),
-            !q.more_loading,
+            Variant::Link,
+            Size::Xs,
             q.more_loading,
+            None,
+            &t("journals:quarantine.causes.loadMore"),
+            !q.more_loading,
         );
         if !q.more_loading {
             l = l.on_press(state::load_more);
@@ -485,7 +501,6 @@ fn card(app: &App, cx: &mut Cx<App>, tk: &Tk, snap: &Snap, g: &Group, layer: &mu
         // general cannot bring that link back.
         .filter(|a| !(unlinked && a.kind == "sync_wallet"))
         .collect();
-    let primary_taken = accept || (!price_rows.is_empty() && !entering);
     let provide_inline = !rows.pairs.is_empty()
         || (!accept
             && price_rows.is_empty()
@@ -592,10 +607,13 @@ fn card(app: &App, cx: &mut Cx<App>, tk: &Tk, snap: &Snap, g: &Group, layer: &mu
                     .role("listitem")
                     .child(text("•").font(tk.tsm(400.0)).color(tk.muted_fg))
                     .child(
-                        text(f.clone())
-                            .font(tk.tsm(400.0))
-                            .color(tk.muted_fg)
-                            .wrap(),
+                        sensitive(
+                            f.text.clone(),
+                            tk.tsm(400.0),
+                            tk.muted_fg,
+                            hidden && f.amounts,
+                        )
+                        .wrap(),
                     ),
             );
         }
@@ -674,10 +692,11 @@ fn card(app: &App, cx: &mut Cx<App>, tk: &Tk, snap: &Snap, g: &Group, layer: &mu
             })
             .count();
         let k1 = gkey.clone();
-        let mut preview = kit::btn(
+        let mut preview = btn::button(
             tk,
             format!("{key_id}-preview"),
-            Var::Default,
+            Variant::Default,
+            Size::Sm,
             None,
             &tc("journals:quarantine.price.preview", filled, &[]),
             filled > 0,
@@ -701,10 +720,11 @@ fn card(app: &App, cx: &mut Cx<App>, tk: &Tk, snap: &Snap, g: &Group, layer: &mu
             .flex_wrap()
             .child(preview)
             .child(
-                kit::btn(
+                btn::button(
                     tk,
                     format!("{key_id}-price-cancel"),
-                    Var::Ghost,
+                    Variant::Ghost,
+                    Size::Sm,
                     None,
                     &t("journals:quarantine.pair.cancel"),
                     true,
@@ -745,7 +765,7 @@ fn card(app: &App, cx: &mut Cx<App>, tk: &Tk, snap: &Snap, g: &Group, layer: &mu
         if accept {
             let scope = scope.clone().unwrap();
             r = r.child(
-                kit::btn(tk, format!("{key_id}-accept"), Var::Default, None, &tc("journals:quarantine.accept.action", rows.root_count, &[]), true).on_press(move |a: &mut App| {
+                btn::button(tk, format!("{key_id}-accept"), Variant::Outline, Size::Sm, None, &tc("journals:quarantine.accept.action", rows.root_count, &[]), true).on_press(move |a: &mut App| {
                     state::start_proposal(a, PropKind::Accept, scope.clone(), vec![serde_json::json!({ "type": "accept_coarse_prices", "reason": model::ACCEPT_PRICES_REASON })]);
                 }),
             );
@@ -758,10 +778,11 @@ fn card(app: &App, cx: &mut Cx<App>, tk: &Tk, snap: &Snap, g: &Group, layer: &mu
                 t("journals:quarantine.price.enter")
             };
             r = r.child(
-                kit::btn(
+                btn::button(
                     tk,
                     format!("{key_id}-enter"),
-                    if accept { Var::Outline } else { Var::Default },
+                    Variant::Outline,
+                    Size::Sm,
                     None,
                     &label,
                     true,
@@ -773,20 +794,16 @@ fn card(app: &App, cx: &mut Cx<App>, tk: &Tk, snap: &Snap, g: &Group, layer: &mu
             let sync = a.kind == "sync_wallet";
             let busy = sync && app.review.rv.sync_pending;
             let disabled = a.kind == "wait_for_confirmation" || busy;
-            let variant = if i == 0 && !primary_taken {
-                Var::Default
-            } else {
-                Var::Outline
-            };
             let label = if unlinked && a.kind == "pair_transfer" {
                 t("journals:quarantine.cta.linkDifferently")
             } else {
                 model::action_label(a)
             };
-            let mut b = kit::btn_busy(
+            let mut b = btn::button_busy(
                 tk,
                 format!("{key_id}-act-{i}"),
-                variant,
+                Variant::Outline,
+                Size::Sm,
                 busy,
                 None,
                 &label,
@@ -804,10 +821,11 @@ fn card(app: &App, cx: &mut Cx<App>, tk: &Tk, snap: &Snap, g: &Group, layer: &mu
         {
             let (g2, id) = (g.clone(), first.clone());
             r = r.child(
-                kit::btn(
+                btn::button(
                     tk,
                     format!("{key_id}-open"),
-                    Var::Outline,
+                    Variant::Outline,
+                    Size::Sm,
                     None,
                     &t("journals:quarantine.cta.openTransaction"),
                     true,
@@ -827,10 +845,11 @@ fn card(app: &App, cx: &mut Cx<App>, tk: &Tk, snap: &Snap, g: &Group, layer: &mu
                 .clone()
                 .or_else(|| g.earliest_occurred_at.clone());
             r = r.child(
-                kit::btn(
+                btn::button(
                     tk,
                     format!("{key_id}-ask"),
-                    Var::Ghost,
+                    Variant::Ghost,
+                    Size::Sm,
                     Some(&I::SPARKLES),
                     &t("assistant:panel.askAbout"),
                     true,
@@ -1255,17 +1274,20 @@ fn list_footer(
     }
     if hidden || can_load {
         let busy = !hidden && q.more_loading;
-        let mut l = kit::link_named(
+        let mut l = btn::button_busy(
             tk,
             format!("{key_id}-more"),
-            &t("journals:quarantine.causes.showMoreRows"),
-            tr(
-                "journals:quarantine.causes.showMoreRowsOf",
-                &[("cause", cause)],
-            ),
-            !busy,
+            Variant::Link,
+            Size::Xs,
             busy,
-        );
+            None,
+            &t("journals:quarantine.causes.showMoreRows"),
+            !busy,
+        )
+        .label(tr(
+            "journals:quarantine.causes.showMoreRowsOf",
+            &[("cause", cause)],
+        ));
         if !busy {
             let k = gkey.to_owned();
             l = l.on_press(move |a: &mut App| {
@@ -1280,17 +1302,19 @@ fn list_footer(
     if expanded && shown > SHOWN_ROWS {
         let k = gkey.to_owned();
         r = r.child(
-            kit::link_named(
+            btn::button(
                 tk,
                 format!("{key_id}-fewer"),
+                Variant::Link,
+                Size::Xs,
+                None,
                 &t("journals:quarantine.causes.showFewerTransactions"),
-                tr(
-                    "journals:quarantine.causes.showFewerRowsOf",
-                    &[("cause", cause)],
-                ),
                 true,
-                false,
             )
+            .label(tr(
+                "journals:quarantine.causes.showFewerRowsOf",
+                &[("cause", cause)],
+            ))
             .on_press(move |a: &mut App| state::card_mut(a, &k).expanded = false),
         );
     }
@@ -1461,11 +1485,15 @@ fn pair_list(
                 hidden,
             ));
         if !facts.is_empty() {
+            let line: Vec<&str> = facts.iter().map(|f| f.text.as_str()).collect();
             legs = legs.child(
-                text(facts.join(" "))
-                    .font(tk.txs(400.0))
-                    .color(tk.muted_fg)
-                    .wrap(),
+                sensitive(
+                    line.join(" "),
+                    tk.txs(400.0),
+                    tk.muted_fg,
+                    hidden && facts.iter().any(|f| f.amounts),
+                )
+                .wrap(),
             );
         }
         let (gg, id) = (g.clone(), it.id.clone());
@@ -1494,10 +1522,11 @@ fn pair_list(
         let (item, sc) = ((*it).clone(), scope.clone());
         line = line.child(
             row().pr(tk.r(0.75)).center_y().child(
-                kit::btn(
+                btn::button(
                     tk,
                     format!("{key_id}-unpair-{}", it.id),
-                    Var::Outline,
+                    Variant::Outline,
+                    Size::Sm,
                     None,
                     &t("journals:quarantine.pair.unpair"),
                     true,
@@ -1523,10 +1552,11 @@ fn pair_list(
         if !picked_items.is_empty() {
             let (items, sc) = (picked_items.clone(), scope.clone());
             r = r.child(
-                kit::btn(
+                btn::button(
                     tk,
                     format!("{key_id}-unpair-picked"),
-                    Var::Default,
+                    Variant::Default,
+                    Size::Sm,
                     None,
                     &tc(
                         "journals:quarantine.pair.unpairPicked",
@@ -1540,10 +1570,11 @@ fn pair_list(
         }
         let gk = g.key.clone();
         r = r.child(
-            kit::btn(
+            btn::button(
                 tk,
                 format!("{key_id}-clear-picked"),
-                Var::Ghost,
+                Variant::Ghost,
+                Size::Sm,
                 None,
                 &t("journals:quarantine.pair.clearPicked"),
                 true,
@@ -1625,10 +1656,11 @@ fn queue(app: &App, tk: &Tk, att: &Snap) -> El {
                 )
                 .child(el().grow(1.0))
                 .child(
-                    kit::btn(
+                    btn::button(
                         tk,
                         "rv-queue-hide",
-                        Var::Ghost,
+                        Variant::Ghost,
+                        Size::Sm,
                         None,
                         &t("journals:quarantine.queue.hide"),
                         true,
@@ -1660,10 +1692,11 @@ fn queue(app: &App, tk: &Tk, att: &Snap) -> El {
         }
         sec = sec.child(
             b.child(
-                kit::btn(
+                btn::button(
                     tk,
                     "rv-queue-retry",
-                    Var::Outline,
+                    Variant::Outline,
+                    Size::Sm,
                     None,
                     &t("common:actions.retry"),
                     true,
@@ -1779,10 +1812,11 @@ fn queue(app: &App, tk: &Tk, att: &Snap) -> El {
         let end = (q.offset + items.len()).min(total);
         let from = if items.is_empty() { 0 } else { q.offset + 1 };
         let off = q.offset;
-        let mut prev = kit::btn(
+        let mut prev = btn::button(
             tk,
             "rv-queue-prev",
-            Var::Outline,
+            Variant::Outline,
+            Size::Sm,
             None,
             &t("journals:quarantine.paging.previous"),
             off > 0,
@@ -1790,10 +1824,11 @@ fn queue(app: &App, tk: &Tk, att: &Snap) -> El {
         if off > 0 {
             prev = prev.on_press(move |a: &mut App| state::set_offset(a, off.saturating_sub(PAGE)));
         }
-        let mut next = kit::btn(
+        let mut next = btn::button(
             tk,
             "rv-queue-next",
-            Var::Outline,
+            Variant::Outline,
+            Size::Sm,
             None,
             &t("journals:quarantine.paging.next"),
             end < total,

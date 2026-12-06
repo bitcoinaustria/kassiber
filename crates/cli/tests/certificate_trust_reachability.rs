@@ -1,5 +1,6 @@
 //! Trusting a backend's certificate is the user's trust decision: no AI or
-//! MCP tool fetches or pins one, under any of its names.
+//! MCP tool fetches or pins one, under any of its names, for a saved backend
+//! or for a new one the Add backend form describes (same kinds, `url` args).
 
 const NAMES: [&str; 6] = [
     "backends.trust-certificate",

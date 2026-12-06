@@ -29,6 +29,7 @@ use crate::custody::link_model::LegSide;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::button::{self, Size, Variant};
 use crate::ui::ic;
 
 const PAIR_KINDS: [&str; 9] = [
@@ -928,11 +929,11 @@ pub fn undo_control(app: &App, tk: &Tk, key: &str, msg_id: &str, c: &ToolCall) -
     }
     let running = state == Some(&UndoState::Running);
     let enabled = !running && book_now(app).is_some();
-    let mut b = crate::ui::button::button_busy(
+    let mut b = button::button_busy(
         tk,
         format!("{key}-undo"),
-        crate::txdetail::widgets::Variant::Outline,
-        crate::txdetail::widgets::Size::Sm,
+        Variant::Outline,
+        Size::Xs,
         running,
         Some(&I::UNDO_2),
         &t(if running {

@@ -10,7 +10,7 @@ use rune::{Cx, El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
 use rune_kit::{Placement, TextInput};
 use serde_json::{Value, json};
 
-use super::super::kit::{self, Entry, Var};
+use super::super::kit::{self, Entry};
 use super::super::link_model::{
     self, Blocked, Candidate, Difference, FeeCheck, LegSide, LinkLeg, PICK_LIMIT, RECEIPT_WINDOWS,
     bps_text, date_part, date_time, time_part, window_key,
@@ -21,6 +21,7 @@ use crate::app::{App, Reply};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::button::{self as btn, Size, Variant};
 use crate::ui::popup::TriggerExt;
 use crate::ui::{ic, sensitive};
 
@@ -440,10 +441,11 @@ pub fn view(
     };
     let widen = || {
         wider.map(|w| {
-            kit::btn_xs(
+            btn::button(
                 tk,
                 "link-widen",
-                Var::Outline,
+                Variant::Outline,
+                Size::Xs,
                 None,
                 &t(&format!(
                     "review:transfersPage.link.widen.{}",
@@ -497,10 +499,11 @@ pub fn view(
                 )
                 .child(
                     row().child(
-                        kit::btn(
+                        btn::button(
                             tk,
                             "link-list-retry",
-                            Var::Outline,
+                            Variant::Outline,
+                            Size::Sm,
                             None,
                             &t("review:transfersPage.effects.retry"),
                             true,
@@ -546,10 +549,11 @@ pub fn view(
         if narrowed && searched.is_none() {
             c = c.child(
                 row().mt(tk.r(0.5)).child(
-                    kit::btn(
+                    btn::button(
                         tk,
                         "link-show-all",
-                        Var::Outline,
+                        Variant::Outline,
+                        Size::Sm,
                         None,
                         &t("review:transfersPage.link.showAll"),
                         true,
@@ -1048,11 +1052,11 @@ fn candidate_row(
             .pr(tk.r(0.5))
             .justify_end()
             .child(
-                kit::icon_btn(
+                btn::icon_button(
                     tk,
                     format!("link-cand-open-{i}"),
-                    Var::Ghost,
-                    tk.r(1.5),
+                    Variant::Ghost,
+                    tk.r(1.75),
                     &I::ARROW_UP_RIGHT,
                     tk.r(0.875),
                     t("review:transfersPage.showInTransactions"),

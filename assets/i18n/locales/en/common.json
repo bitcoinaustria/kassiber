@@ -77,7 +77,8 @@
   },
   "privacy": {
     "hiddenAmount": "Hidden amount",
-    "hiddenShare": "Hidden share"
+    "hiddenShare": "Hidden share",
+    "hiddenAddress": "Hidden address"
   },
   "passphraseReveal": {
     "show": "Show passphrase",

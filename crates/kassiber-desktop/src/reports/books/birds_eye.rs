@@ -681,21 +681,22 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, ws: &str, layer: &mut Vec<El>)
 }
 
 /// The set-wide refresh (`ui.workspace.freshness.run`, network egress: only from here): a quiet
-/// icon button, the spinner while the run lasts.
+/// ghost icon button, the spinner while the run lasts. Built on `sized_surface` because the shared
+/// `icon_button` has no busy state.
 fn refresh_button(tk: &Tk, running: bool) -> El {
     let label = t("overview:birdsEye.refresh");
     let side = tk.r(2.0);
     let glyph = if running {
-        ic(&I::LOADER_CIRCLE, tk.r(1.0), tk.muted_fg).looping(rune::LoopSpec::rotation(0.9))
+        crate::ui::loading(tk.r(1.0), tk.muted_fg)
     } else {
         ic(&I::REFRESH_CW, tk.r(1.0), tk.muted_fg)
     };
-    let mut b = crate::ui::button::surface(
+    let mut b = crate::ui::button::sized_surface(
         tk,
         row().key("be-refresh").size(side, side).center(),
         Variant::Ghost,
+        side,
     )
-    .radius(crate::ui::button::radius(tk, side))
     .role("button")
     .label(label.clone())
     .help(label)
@@ -995,7 +996,7 @@ fn book_row(
         Variant::Ghost,
         tk.r(1.75),
         &I::ELLIPSIS,
-        tk.r(1.0),
+        tk.r(0.875),
         tr("onboarding:books.row.actions", &[("name", &label)]),
     );
     let toggle_key = pop.clone();
@@ -1313,9 +1314,7 @@ fn recent_row(
     });
     let amount = sensitive(
         primary.clone(),
-        TextStyle::new(13.0, 600.0)
-            .lh(13.0 * 1.25)
-            .features("'tnum' 1"),
+        tk.tsm(600.0).features("'tnum' 1"),
         ink,
         hide,
     )
@@ -1364,7 +1363,7 @@ fn recent_row(
                 .child(crate::overview::counterparty_el(
                     tk,
                     &r.title,
-                    TextStyle::new(13.0, 500.0).lh(13.0 * 1.25),
+                    tk.tsm(500.0),
                     hide,
                 ))
                 .child(meta),

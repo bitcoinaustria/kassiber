@@ -16,6 +16,7 @@ use crate::assistant::model::{Consent, ToolCall, ToolStatus};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::button::{self, Size, Variant};
 use crate::ui::{Cut, ic, oneline};
 
 const PLAN_BOUND: [&str; 3] = [
@@ -597,39 +598,38 @@ fn operation_view(tk: &Tk, op: &Value, hide: bool) -> El {
     li
 }
 
-/// A `<details>`: a summary row that toggles its content.
+/// A `<details>`: a summary that toggles its content.
 fn details(app: &App, tk: &Tk, key: String, summary: String, body: impl FnOnce() -> El) -> El {
     let open = is_open(app, &key, false);
     let k = key.clone();
     let mut c = col().key(key.clone()).w_full().child(
-        row()
-            .key(format!("{key}-summary"))
-            .gap(tk.r(0.25))
-            .center_y()
-            .py(tk.r(0.5))
-            .role("button")
-            .expanded(open)
-            .label(summary.clone())
-            .focusable(true)
-            .on_press(move |a: &mut App| toggle(a, &k, false))
-            .child(
-                ic(
-                    if open {
-                        &I::CHEVRON_DOWN
-                    } else {
-                        &I::CHEVRON_RIGHT
-                    },
-                    tk.r(0.75),
-                    tk.muted_fg,
-                )
-                .a11y_hidden(),
-            )
-            .child(text(summary).font(tk.txs(400.0)).color(tk.muted_fg)),
+        row().py(tk.r(0.125)).child(
+            disclosure(tk, format!("{key}-summary"), &summary, open)
+                .on_press(move |a: &mut App| toggle(a, &k, false)),
+        ),
     );
     if open {
         c = c.child(body());
     }
     c
+}
+
+/// A disclosure summary: a `Link` whose chevron points down while `open`.
+pub(super) fn disclosure(tk: &Tk, key: String, label: &str, open: bool) -> El {
+    button::button(
+        tk,
+        key,
+        Variant::Link,
+        Size::Xs,
+        Some(if open {
+            &I::CHEVRON_DOWN
+        } else {
+            &I::CHEVRON_RIGHT
+        }),
+        label,
+        true,
+    )
+    .expanded(open)
 }
 
 fn raw_json(app: &App, tk: &Tk, key: String, v: &Value) -> El {
@@ -964,11 +964,11 @@ pub fn receipt_card(app: &App, tk: &Tk, r: &Value) -> El {
         c = c.child(rem);
     }
     c.child(
-        crate::txdetail::widgets::button(
+        button::button(
             tk,
             format!("{key}-open"),
-            crate::txdetail::widgets::Variant::Ghost,
-            crate::txdetail::widgets::Size::Sm,
+            Variant::Ghost,
+            Size::Xs,
             Some(&I::ARROW_UP_RIGHT),
             &t("assistant:review.receipt.openQuarantine"),
             true,
@@ -976,38 +976,6 @@ pub fn receipt_card(app: &App, tk: &Tk, r: &Value) -> El {
         .on_press(|a: &mut App| a.navigate("/review")),
     )
     .child(raw_json(app, tk, format!("{key}-raw"), r))
-}
-
-/// An inline action of the approval row (`font-medium underline-offset-2`, underlined on hover).
-/// A consent decision as a pill (Nativ's `btn-pill btn-sm`): the quiet one outlined, the
-/// approving one filled.
-fn pill(tk: &Tk, key: String, label: String, filled: bool, ink: Color, enabled: bool) -> El {
-    let mut b = row()
-        .key(key)
-        .h(tk.r(1.75))
-        .px(tk.r(0.75))
-        .center()
-        .radius(999.0)
-        .role("button")
-        .label(label.clone());
-    b = if filled {
-        b.fill(ink)
-            .child(text(label).font(tk.txs(500.0)).color(tk.background))
-    } else {
-        b.border(1.0, tk.border)
-            .border_layout()
-            .hover(if tk.dark {
-                tk.accent.alpha(0.5)
-            } else {
-                tk.accent
-            })
-            .child(text(label).font(tk.txs(500.0)).color(ink))
-    };
-    if enabled {
-        b.focusable(true)
-    } else {
-        b.disabled(true).opacity(0.5)
-    }
 }
 
 /// The row's More menu (`side="top" align="start" min-w-44`).
@@ -1173,29 +1141,10 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
         });
         let bk = bkey.clone();
         let mut coll = col().w_full().min_w(0.0).child(
-            row()
-                .key(format!("{bkey}-trigger"))
-                .gap(tk.r(0.25))
-                .center_y()
-                .radius(tk.r(0.25))
-                .role("button")
-                .expanded(open)
-                .label(label.clone())
-                .focusable(true)
-                .on_press(move |a: &mut App| toggle(a, &bk, true))
-                .child(
-                    ic(
-                        if open {
-                            &I::CHEVRON_DOWN
-                        } else {
-                            &I::CHEVRON_RIGHT
-                        },
-                        tk.r(0.75),
-                        tk.muted_fg,
-                    )
-                    .a11y_hidden(),
-                )
-                .child(text(label.clone()).font(tk.txs(400.0)).color(tk.muted_fg)),
+            row().child(
+                disclosure(tk, format!("{bkey}-trigger"), &label, open)
+                    .on_press(move |a: &mut App| toggle(a, &bk, true)),
+            ),
         );
         if open {
             let inner = if kind == "review" {
@@ -1343,28 +1292,31 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
     let can_session = can_approve && r.can_allow_session;
     let live = app.prefs.ai_features && app.assistant.streaming;
     let (id_d, id_a) = (r.call_id.clone(), r.call_id.clone());
-    let mut decline = pill(
+    let mut decline = button::button(
         tk,
         format!("{key}-decline"),
-        t("assistant:consent.deny"),
-        false,
-        tk.fg,
+        Variant::Outline,
+        Size::Xs,
+        None,
+        &t("assistant:consent.deny"),
         live,
     );
     if live {
         decline = decline
             .on_press(move |s: &mut App| crate::assistant::chat::send_consent(s, &id_d, "deny"));
     }
-    let mut approve_btn = pill(
+    // The approving decision is the card's one primary; a rollback removes, so it is red.
+    let mut approve_btn = button::button(
         tk,
         format!("{key}-approve"),
-        approve,
-        true,
         if kind == "rollback" {
-            tk.destructive.alpha(0.85)
+            Variant::Destructive
         } else {
-            tk.fg
+            Variant::Default
         },
+        Size::Xs,
+        None,
+        &approve,
         live && can_approve,
     );
     if live && can_approve {
@@ -1374,25 +1326,20 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
     }
     let menu_open = app.assistant.thread.consent_menu.as_deref() == Some(r.call_id.as_str());
     let id_m = r.call_id.clone();
-    let mut more = row()
-        .key(format!("{key}-more"))
-        .size(tk.r(1.75), tk.r(1.75))
-        .center()
-        .radius(999.0)
-        .role("button")
-        .label(t("assistant:consent.moreOptions"))
-        .help(t("assistant:consent.more"))
-        .expanded(menu_open)
-        .child(ic(&I::ELLIPSIS, tk.r(1.0), tk.muted_fg).a11y_hidden());
-    more = if live {
-        more.focusable(true).hover(if tk.dark {
-            tk.accent.alpha(0.5)
-        } else {
-            tk.accent
-        })
-    } else {
-        more.disabled(true).opacity(0.5)
-    };
+    let mut more = button::icon_button(
+        tk,
+        format!("{key}-more"),
+        Variant::Ghost,
+        tk.r(1.75),
+        &I::ELLIPSIS,
+        tk.r(0.875),
+        t("assistant:consent.moreOptions"),
+    )
+    .help(t("assistant:consent.more"))
+    .expanded(menu_open);
+    if !live {
+        more = more.focusable(false).disabled(true).opacity(0.5);
+    }
     if live {
         more = crate::ui::popup::trigger(
             more,
@@ -1525,11 +1472,11 @@ pub fn wallet_request_card(app: &App, tk: &Tk, c: &ToolCall) -> Option<El> {
         .unwrap_or_else(|| t("assistant:walletRequest.why"));
     let state = crate::assistant::evidence::wallet_card_state(app, &c.call_id);
     let enabled = same_book && state == "idle";
-    let mut act = crate::txdetail::widgets::button(
+    let mut act = button::button(
         tk,
         format!("{key}-act"),
-        crate::txdetail::widgets::Variant::Outline,
-        crate::txdetail::widgets::Size::Sm,
+        Variant::Outline,
+        Size::Xs,
         None,
         &t("assistant:walletRequest.action"),
         enabled,

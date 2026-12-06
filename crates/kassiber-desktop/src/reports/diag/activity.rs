@@ -538,46 +538,22 @@ fn filters_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     );
 }
 
-/// The Filters button: outline `h-9`, its count of set filters beside the label.
+/// The Filters menu: a toolbar `button::trigger`, its count of set filters in the label (no
+/// count pill).
 fn filters_button(tk: &Tk, open: bool, count: usize) -> El {
     let label = t("review:activity.filters");
-    let mut b = crate::txdetail::widgets::button_surface(
-        tk,
-        row()
-            .key("act-filters")
-            .h(tk.r(2.25))
-            .px(tk.r(0.75))
-            .gap(tk.r(0.5))
-            .center(),
-        Variant::Outline,
-        tk.r(2.25),
-    )
-    .role("button")
-    .label(if count > 0 {
+    let label = if count > 0 {
         format!("{label} ({count})")
     } else {
-        label.clone()
-    })
-    .focusable(true)
-    .child(ic(&I::SLIDERS_HORIZONTAL, tk.r(1.0), tk.fg))
-    .child(text(label).font(tk.tsm(500.0)).color(tk.fg).single_line());
-    if count > 0 {
-        b = b.child(
-            row()
-                .min_w(tk.r(1.25))
-                .h(tk.r(1.25))
-                .px(tk.r(0.375))
-                .radius(999.0)
-                .center()
-                .fill(tk.primary)
-                .a11y_hidden()
-                .child(
-                    text(count.to_string())
-                        .font(tk.txs(600.0))
-                        .color(tk.primary_fg),
-                ),
-        );
-    }
+        label
+    };
+    let b = crate::ui::button::trigger(
+        tk,
+        "act-filters",
+        Some(&I::SLIDERS_HORIZONTAL),
+        &label,
+        true,
+    );
     crate::ui::popup::trigger(b, crate::ui::popup::Kind::Menu, open, |a: &mut App| {
         let open = a.reports.diag.popup == Some(Popup::ActFilters);
         a.reports.diag.popup = if open { None } else { Some(Popup::ActFilters) };
@@ -599,12 +575,13 @@ fn toolbar(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     if popup == Some(Popup::ActFilters) {
         filters_menu(app, tk, layer);
     }
-    let h9 = tk.r(2.25);
+    // The toolbar's height: the `Sm` buttons beside it.
+    let h8 = tk.r(2.0);
     let k = crate::txdetail::widgets::form_kit(tk);
     let mut search = rune_kit::TextInput::new(&st.transaction)
         .label(t("review:activity.transaction"))
         .placeholder(t("review:activity.transactionPlaceholder"))
-        .height(h9)
+        .height(h8)
         .text_style(tk.tsm(400.0))
         .leading_icon(&I::SEARCH);
     if !st.transaction.text.is_empty() {
@@ -661,14 +638,15 @@ fn toolbar(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             stale,
             &[("count", &stale.to_string())],
         );
-        let process = crate::reports::ledger::common::action(
+        let process = crate::ui::button::button_busy(
             tk,
             "act-process",
             Variant::Default,
-            &I::REFRESH_CW,
-            &t("review:activity.process"),
+            Size::Sm,
             busy,
-            true,
+            Some(&I::REFRESH_CW),
+            &t("review:activity.process"),
+            !busy,
         );
         let process = if busy {
             process
@@ -1112,15 +1090,7 @@ pub fn view(app: &App, _cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         } else {
             t("review:activity.loadMore")
         };
-        let mut b = button(
-            tk,
-            "act-more",
-            Variant::Outline,
-            Size::Sm,
-            None,
-            &label,
-            !busy,
-        );
+        let mut b = button(tk, "act-more", Variant::Link, Size::Xs, None, &label, !busy);
         if !busy {
             b = b.on_press(load_more);
         }
@@ -1181,13 +1151,14 @@ mod tests {
     }
 
     /// With its submenu closed, the Filters menu's Wallet item names the selected wallet in
-    /// its subtitle, cut inside the menu and shown in full on hover; "All wallets" is not.
+    /// its subtitle, cut inside the menu and shown in full on hover; "All wallets" is not. The
+    /// menu fits its rows up to the window, so the window here is too narrow for the name.
     #[test]
     fn the_filters_menu_reveals_the_selected_wallet() {
         use crate::ui::oneline::probe::{elements, hovers};
         const WALLET: &str = "Family Foundation Treasury Multisig Vault Spending Wallet 2";
         let menu = |wallet: &'static str| {
-            elements(400.0, move || {
+            elements(240.0, move || {
                 let mut app = crate::app::tests::quiet_app();
                 app.reports.diag.act.wallet = TextEdit::new(wallet);
                 let tk = Tk::new(true, 1.0);
@@ -1205,7 +1176,7 @@ mod tests {
             .iter()
             .find(|e| e.text.as_deref() == Some(WALLET))
             .expect("the subtitle names the wallet");
-        assert!(d.rect[0] + d.rect[2] <= 400.5, "{:?}", d.rect);
+        assert!(d.rect[0] + d.rect[2] <= 240.5, "{:?}", d.rect);
         assert_eq!(hovers(&els), [WALLET.to_owned()]);
         assert!(hovers(&menu("")).is_empty());
     }
