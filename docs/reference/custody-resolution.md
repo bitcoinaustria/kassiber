@@ -69,6 +69,8 @@ establish an external origin.
 | A platform row's counterpart is a record, not an observation: an own wallet's file-imported row (Ledger Live, Wasabi, BTCPay export, Bull wallet, generic import) naming a valid txid, or another platform wallet's movement row; both name the same txid and the exact principal, or the platform row names none and the record is its only exact amount-and-time candidate | Automatic MOVE with the `exchange_recorded_counterpart` evidence, after the observer-backed rules and only among the rows they left free; several candidates hold as `exchange_transfer_ambiguous`. See [recorded counterparts](#recorded-counterparts). |
 | A custodial platform's Lightning withdrawal or deposit row and one of the owner's Lightning wallet rows (LND, Core Lightning, Phoenix, NWC, BTCPay Lightning ledger, Bark) name the same settled payment hash, in opposite directions, for exactly the same principal, and at least one hash comes from an adapter | Automatic MOVE with the `exchange_lightning_hash` evidence; a hash naming more rows holds them as `exchange_lightning_hash_ambiguous`. See [exchange Lightning payments](#exchange-lightning-payments). |
 | A BTCPay Bark on-chain send (`send-onchain`, `offboard`, or `onchain-send`) names the txid of owned receipts whose owned outputs, in one wallet or split across several, add up to exactly its principal; or an owned wallet's observed send pays exactly a Bark `onchain-receive` | Automatic MOVE with the `bark_txid_exact` evidence; see [exchange withdrawals and Bark sends](#exchange-withdrawals-that-name-their-txid) and [Bark deposits](#exchange-deposits). A Bark row against a platform or file-imported row of the same txid is a [recorded counterpart](#recorded-counterparts). Anything less exact keeps today's hold or candidate. |
+| A BTCPay on-chain wallet source's row the sync wrote (row-bound provenance) and owned observed rows of the same transaction prove it exactly: a send whose net debit is the owned outputs (one or several wallets) plus the graph's miner fee, or a receipt that is everything an owned send moved out of the book | Automatic MOVE with the `btcpay_txid_exact` evidence, split across the receiving wallets, the miner fee booked once. See [BTCPay on-chain wallet history](#btcpay-on-chain-wallet-history). |
+| A BTCPay on-chain wallet source's send (BTCPay states only its net debit, usually with the fee inside) names a transaction another wallet of the book names (an observed receipt, an exchange deposit, a file record), and no rule links it | Held as `btcpay_send_unproven`, the other rows as `transfer_pair_dependency_blocked`; never a disposal beside new acquisitions. A send naming a transaction no other wallet names stays a payment. See [BTCPay on-chain wallet history](#btcpay-on-chain-wallet-history). |
 | The recipient synced first and its native inputs imply a missing debit from another connected wallet | `ownership_transfer_source_missing` holds the receipt until the sender's history is available. It does not invent a new acquisition or an absent debit. |
 | A collaborative transaction returns a wallet's entire contribution while another participant funds the recipient or pays the fee | Complete native wallet-net evidence rules out a missing debit. A proven zero-movement observer row is non-economic; foreign-paid fees are not attributed to the owner. |
 | An address list and a later descriptor overlap on some receipt outputs | Complete current native evidence and canonical script ownership apportion the receipt once per output. Imported rows remain unchanged. Incomplete or conflicting evidence produces a targeted quantity hold. |
@@ -523,6 +525,84 @@ never inferred from rows. No stored book carries the key before this
 build, so no upgrade invalidation is needed.
 
 
+## BTCPay on-chain wallet history
+
+A classic BTCPay on-chain wallet (`BTC-CHAIN`) synced as a wallet source
+(`btcpay setup --route STORE=wallet_source`: a `custom` wallet with
+`sync_source = btcpay`, neither the Bark wallet nor a payment ledger) reads
+Greenfield's wallet history, which states only the net amount that left the
+wallet: no fee, outputs or addresses. A send that completed payouts explain
+stores its fee apart ([imports](imports.md#btcpay)); any other send (a sweep
+from BTCPay's wallet send page) is stored with the fee inside its amount
+and fee 0, so its amount alone never says what part reached whom. Custody
+never reads the wallet configuration: the journal loader passes it only the
+derived fact `btcpay_wallet_source: true` beside the chain and network (the
+snapshot refuses any other value), as it passes a platform binding.
+
+A send (either kind) whose transaction another wallet of the book names
+(an own wallet's observed receipt, an exchange deposit row naming the txid,
+a file-imported row), left free by every other rule, is held as
+`btcpay_send_unproven` (report-blocking; detail `txid` and
+`counterpart_transaction_ids`), and each of those rows as
+`transfer_pair_dependency_blocked`, instead of booking a disposal beside new
+acquisitions (`crates/custody/src/interpretation/btcpay_chain.rs`). Earlier
+builds booked a batch sweep to two own wallets as a disposal and two
+acquisitions, and a sweep to a Kraken deposit (BTCPay's gross 500,418,000
+msat against the deposit's 500,000,000) as a disposal. A sweep to one own
+wallet already formed a same-txid pair and keeps its
+`recorded_transfer_authority_conflict` hold. A send naming a transaction no
+other wallet of the book names stays a presumed disposal, and a send the
+owner classified (a kind, taxability or Austrian override, or an applied
+commercial document) is not held. Linking it by hand (`transfers pair`),
+classifying it, or excluding it resolves the hold; the rows it held follow.
+
+### Exact BTCPay moves
+
+A row with that provenance books as a transfer between the owner's own
+wallets without review (`internal_verified`, reason `btcpay_txid_exact`)
+when every other row naming its transaction is an owned wallet's observed
+row in another wallet, none excluded, dismissed against it or anchored, the
+owner decided nothing about the BTCPay row, and:
+
+- **a send** (a manual sweep stored with fee 0, or a payout whose fee
+  BTCPay's payouts told it): every other row is an observed receipt, each
+  in its own wallet; the receipts' complete, fully valued graph has no
+  input the book owns and owned outputs of one owner each, the owners are
+  exactly the receiving wallets and each receipt is exactly its wallet's
+  outputs (the exchange split rule's checks); and BTCPay's net debit equals
+  those owned outputs plus the graph's miner fee (`sum(vin) - sum(vout)`),
+  a stated fee being that fee. Change back to BTCPay's own wallet is
+  allowed (the debit is net of it); any other output the book does not own
+  breaks the equality. One move per receiving wallet, the moves of a split
+  sharing one atomic group (`pair-group:btcpay-txid:<txid>`); a send of
+  unknown fee books the graph's miner fee once, as the transfer fee of one
+  move, a payout its stated fee;
+- **a receipt**: the one other row is an owned observed send whose inputs
+  are its wallet's alone, whose owned outputs are its change and whose
+  other outputs add up to exactly the receipt (the exchange deposit rule);
+  the send's network fee books as the transfer fee.
+
+Each move's proof binds both quantities, the txid and its outputs (pair id
+`btcpay-txid:<txid>:<vout>[,<vout>…]`), and the pair compiler revalidates
+it; one failing leg drops the whole send. Anything less exact keeps its
+hold: a single receipt the `recorded_transfer_authority_conflict`, several
+`btcpay_send_unproven`. A sweep to an exchange deposit stays held, since no
+observed graph proves its fee. Dismissing a leg (`transfers dismiss`, or
+"Undo pairing" under **Transfers → Paired moves**) undoes the whole move
+and returns the rows to those holds.
+
+Since 2026-12-05 the BTCPay sync stamps each wallet-history row it writes
+with `_kassiber_provenance: {"import_source": "btcpay"}` (file imports
+always strip the marker, so a file cannot claim it). The journal loader
+passes custody row-bound provenance for such a row (its quantity and raw
+hashes, in the list it keeps for Bark sends) only when the row sits in a
+`BTC-CHAIN` wallet source with a store, outside every file import batch,
+names its typed txid, and its raw object holds nothing but the
+wallet-history fields and the marker. Rows a sync stored before then take
+the marker when the sync reads them again: the first sync with this build
+reads the wallet's whole history once (unchanged pages otherwise return no
+rows).
+
 ## Exchange Lightning payments
 
 A platform's Lightning payout or deposit (today Strike's and River's CSV
@@ -581,6 +661,18 @@ Lightning row as Lightning, so the move crosses rails like a native HTLC
 transition. The pair compiler rechecks both rows, their hash provenance,
 the shared hash, the principals, the network and the pair id. Dismissing
 the pair undoes it, like an amount-and-time link.
+
+Such a platform row never takes a chain identity, so its txid-shaped
+column (Strike's `Transaction Hash`, River's `Transaction ID`, which River
+also stores as the row's id) cannot pose as an on-chain txid: neither the
+physical scope nor the event key reads a Strike row marked
+`_strike_lightning`, a River row (also of a wallet bound to River) whose
+`Method` is Lightning or that names a payment hash, or a row whose
+`normalized_network` is `lightning` or `internal` and that has no typed
+`txid` (a typed txid keeps naming its transaction, so a row marked off chain
+that names an owned receipt stays in conflict). Strike's importer marks a
+send to a Lightning address or LNURL that names a `Transaction Hash` as
+Lightning, keeping the hash as its payment hash.
 
 When the hash names more rows (one payout recorded by two of the owner's
 wallets, a duplicate platform row, or any third row naming the hash),

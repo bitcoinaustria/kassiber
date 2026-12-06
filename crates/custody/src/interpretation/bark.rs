@@ -40,7 +40,8 @@ pub(super) fn pair_id(txid: &str, outputs: &[Output]) -> String {
     format!("bark-txid:{txid}:{}", exchange::vouts(outputs))
 }
 
-/// Row-bound Bark sync provenance loaded from SQLite
+/// Row-bound BTCPay sync provenance loaded from SQLite (Bark sends and
+/// on-chain wallet-history rows; each rule checks its own row shape)
 /// (`transaction_id -> (observed_hash, graph_hash)`).
 pub(super) type Provenance = BTreeMap<String, (String, String)>;
 

@@ -596,6 +596,12 @@ const CONFIG: Schema = &[
         kassiber_custody::interpretation::platforms::BINDING,
         F::Enum(&kassiber_custody::interpretation::platforms::KINDS),
     ),
+    // A BTCPay on-chain wallet source, as the journal loader derives it
+    // (`custody/src/interpretation/btcpay_chain.rs`): only `true`.
+    (
+        kassiber_custody::interpretation::btcpay_chain::WALLET_SOURCE,
+        F::Bool,
+    ),
 ];
 const SAMOURAI: Schema = &[
     ("role", F::Enum(SAMOURAI_ROLES)),

@@ -234,7 +234,8 @@ fn a_reimport_after_binding_learns_the_address_and_the_day_together() {
 
 /// Strike: a withdrawal's Bitcoin address is kept; a Lightning address or
 /// LNURL is Lightning and a username a Strike-internal transfer, unless a
-/// transaction hash names the move.
+/// transaction hash names the move. A hash on a payment to a Lightning
+/// address is its payment hash, never a chain transaction id.
 #[test]
 fn strike_destinations_mark_address_or_rail() {
     let conn = book();
@@ -247,6 +248,10 @@ fn strike_destinations_mark_address_or_rail() {
         format!(
             "hashed,Mar 09 2026 14:00:00,Send,-0.001,0,satoshi,{}",
             "ab".repeat(32)
+        ),
+        format!(
+            "lnhash,Mar 09 2026 15:00:00,Send,-0.001,0,alice@example.com,{}",
+            "cd".repeat(32)
         ),
     ];
     import_kind(
@@ -268,6 +273,16 @@ fn strike_destinations_mark_address_or_rail() {
     assert_eq!(marks("strike:user"), (None, Some(json!("internal"))));
     assert_eq!(marks("strike:received"), (None, None));
     assert_eq!(marks(&"ab".repeat(32)), (None, None));
+    assert_eq!(marks("strike:lnhash"), (None, None));
+    assert_eq!(raw["strike:lnhash"]["_strike_lightning"], json!(true));
+    let payment_hash: String = conn
+        .query_row(
+            "SELECT payment_hash FROM transactions WHERE external_id = 'strike:lnhash'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(payment_hash, "cd".repeat(32));
 }
 
 /// River: an untagged one-sided row to or from a Bitcoin address is a

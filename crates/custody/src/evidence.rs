@@ -291,6 +291,47 @@ pub(crate) fn coinbase_internal(kind: &str, raw: &crate::graph::TransferValue<'_
                 )
         })
 }
+/// A Strike CSV Lightning payment (`_strike_lightning: true`): Strike's export
+/// puts the Lightning payment hash in its `Transaction Hash` column, which is
+/// never an on-chain transaction id.
+pub(crate) fn strike_lightning(raw: &crate::graph::TransferValue<'_>) -> bool {
+    truth(&raw.field("_strike_lightning"))
+}
+/// An explicit off-chain rail marker written by an exchange or wallet importer
+/// (`normalized_network` of `lightning` or `internal`), so a 64-hex payment
+/// hash or internal reference in a CSV column never becomes a chain identity.
+/// A typed `txid` still names its transaction: a row marked off chain that
+/// names an observed receipt contradicts itself and keeps that conflict.
+pub(crate) fn off_chain_rail(raw: &crate::graph::TransferValue<'_>) -> bool {
+    strip(&text(&raw.field("txid"))).is_empty()
+        && matches!(
+            strip(&text(&raw.field("normalized_network")))
+                .py_lower()
+                .as_str(),
+            "lightning" | "internal"
+        )
+}
+/// A River CSV Lightning row (`Method` containing `lightning` or a stored
+/// `payment_hash`) of a River wallet or a wallet bound to River: its
+/// `Transaction ID` is never an on-chain Bitcoin txid.
+pub(crate) fn river_lightning<F: Fields + ?Sized>(
+    row: &F,
+    raw: &crate::graph::TransferValue<'_>,
+) -> bool {
+    use crate::interpretation::platforms;
+    if platforms::effective_kind(row) != "river" {
+        return false;
+    }
+    if !strip(&text(row.at("payment_hash"))).is_empty() {
+        return true;
+    }
+    raw.as_object().is_some_and(|map| {
+        map.iter().any(|(k, v)| {
+            platforms::river_column(k) == "method"
+                && strip(&text(v)).py_lower().contains("lightning")
+        })
+    })
+}
 /// The chain transaction a Coinbase BTC row on the bitcoin network names:
 /// its `network.hash`, when that is a txid. Builds before 2026-12-01 also
 /// stored it as the row's external id. The physical scope refuses a move
@@ -454,6 +495,9 @@ pub(crate) fn event_key_of<F: Fields + ?Sized>(row: &F) -> Result<EventKey, Erro
     if binance_internal(&wallet_kind, raw())
         || (wallet_kind == "binance" && !binance_chain_rail(&raw().field("network")))
         || coinbase_internal(&wallet_kind, raw())
+        || strike_lightning(raw())
+        || off_chain_rail(raw())
+        || river_lightning(row, raw())
     {
         candidates.clear();
     }
