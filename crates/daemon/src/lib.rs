@@ -140,6 +140,7 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.checkpoints.export",
     "ui.reports.key_exposure",
     "ui.backends.query",
+    "ui.wallets.checkpoints.check",
 ];
 
 /// Every kind `daemon.ready` advertises.

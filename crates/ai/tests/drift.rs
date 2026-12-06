@@ -130,8 +130,9 @@ fn embedded_catalog_has_every_definition() {
     // source coverage tools, ui.reports.wealth_preview, the three balance
     // checkpoint tools, ui.diagnostics.recent_failures and
     // ui.journals.quarantine_explain and ui.wallets.balance_trace, and
-    // ui.backends.query.
-    assert_eq!(tools().len(), 190);
+    // ui.backends.query, ui.wallets.checkpoints.check and
+    // ui.wallets.spend_cost.
+    assert_eq!(tools().len(), 192);
     let reads = tools()
         .iter()
         .filter(|tool| tool.kind_class == KindClass::ReadOnly)
@@ -140,8 +141,8 @@ fn embedded_catalog_has_every_definition() {
     // ui.sources.coverage, ui.reports.wealth_preview,
     // ui.wallets.checkpoints.list, ui.diagnostics.recent_failures and
     // ui.journals.quarantine_explain and ui.wallets.balance_trace, and
-    // ui.backends.query.
-    assert_eq!(reads, 119);
+    // ui.backends.query and ui.wallets.spend_cost.
+    assert_eq!(reads, 120);
     let egressing: Vec<&str> = tools()
         .iter()
         .filter(|tool| tool.egresses)
@@ -160,6 +161,7 @@ fn embedded_catalog_has_every_definition() {
             "ui.chain_analysis.acquire.apply",
             "ui.chain_analysis.sources.run",
             "ui.backends.query",
+            "ui.wallets.checkpoints.check",
         ]
     );
     // `REVERSIBLE_TOOLS` is the one place reversibility is assigned.

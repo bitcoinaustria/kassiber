@@ -8799,6 +8799,73 @@
    "summary_template": "Ask a Bitcoin backend about the network",
    "egresses": true,
    "reversible": false
+  },
+  {
+   "name": "ui.wallets.checkpoints.check",
+   "wire_name": "ui_wallets_checkpoints_check",
+   "description": "Check, after explicit consent, one chain-synced Bitcoin wallet's coins against one of the user's Bitcoin backends (the book's default unless backend names another): Bitcoin Core is asked about each coin the book holds, Esplora and Electrum about each script the book knows. The total is stored as a node balance checkpoint at the backend's tip (height and hash in its note) and compared with the book; differences list outpoints the backend sees spent, coins on known scripts the book lacks, and amount mismatches. This contacts that backend and tells it which coins or scripts the user holds, so prefer the user's own node. Pass expected_input_version from ui_wallets_checkpoints_list; a changed book refuses the write. A difference is a review item (usually: sync the wallet), never a correction; it changes no journals, cost basis or tax results.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "wallet",
+     "expected_input_version"
+    ],
+    "properties": {
+     "wallet": {
+      "type": "string",
+      "description": "Wallet id or label."
+     },
+     "backend": {
+      "type": "string",
+      "description": "Backend name from ui_backends_list; omit for the book's default backend."
+     },
+     "expected_input_version": {
+      "type": "integer",
+      "description": "journals.input_version from the last ui_wallets_checkpoints_list."
+     }
+    }
+   },
+   "kind_class": "mutating",
+   "daemon_kind": "ui.wallets.checkpoints.check",
+   "summary_template": "Check a wallet's coins against a Bitcoin backend",
+   "egresses": true,
+   "reversible": false
+  },
+  {
+   "name": "ui.wallets.spend_cost",
+   "wire_name": "ui_wallets_spend_cost",
+   "description": "Estimate what spending one chain-synced Bitcoin wallet's coins would cost at one or more fee rates (sat/vB), from the coins its last sync stored: coins by script type with typical input sizes, the size and fee of consolidating every coin into one output and what that output would receive, and how many coins cost more to spend than they hold. Local: it contacts nothing; take fee rates from ui_backends_query fees or from the user. The answer also says that spending coins together links them as one owner. Advice only: Kassiber builds, signs and broadcasts nothing.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "wallet",
+     "sat_per_vb"
+    ],
+    "properties": {
+     "wallet": {
+      "type": "string",
+      "description": "Wallet id or label."
+     },
+     "sat_per_vb": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 6,
+      "items": {
+       "type": "number",
+       "exclusiveMinimum": 0,
+       "maximum": 10000
+      },
+      "description": "Fee rates in sat/vB to price, e.g. [2, 10, 40]."
+     }
+    }
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.wallets.spend_cost",
+   "summary_template": "Estimate a wallet's spending cost",
+   "egresses": false,
+   "reversible": false
   }
  ],
  "aliases": {

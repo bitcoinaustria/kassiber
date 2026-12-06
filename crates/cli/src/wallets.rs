@@ -61,6 +61,7 @@ pub fn execute(
                 "attachment",
                 "id",
                 "file",
+                "backend",
             ]
             .into_iter()
             .filter_map(|key| namespace.get(key).map(|value| (key, value.clone()))),
