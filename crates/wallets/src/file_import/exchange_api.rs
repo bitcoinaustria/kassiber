@@ -277,6 +277,7 @@ pub fn execute_recording(
                 conn,
                 &request,
                 &wallet,
+                None,
                 &rows,
                 &normalized,
                 &mut ids,

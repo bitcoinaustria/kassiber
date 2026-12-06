@@ -2405,15 +2405,44 @@ fn run(
             }
         }
     }
+    // The exchange account's rows already in another wallet: the import goes
+    // there (`exchange_api::account_wallet`), so its markers and cancelled
+    // rows are read for that wallet.
+    let merged = match &wallet {
+        Some(wallet) if mode != Some("relevant") => exchange_api::account_wallet(
+            request.format,
+            None,
+            &lock,
+            &request.profile_id,
+            wallet,
+            &records,
+            None,
+        )?,
+        _ => None,
+    };
+    let destination = merged
+        .as_ref()
+        .map(|merge| &merge.wallet)
+        .or(wallet.as_ref());
     // Under the lock: the book's network the addresses are checked against
     // cannot change before the rows are stored.
-    if let Some(wallet) = &wallet {
-        markers::apply(&lock, &request.profile_id, &wallet.id, &rows, &mut records)?;
+    if let Some(destination) = destination {
+        markers::apply(
+            &lock,
+            &request.profile_id,
+            &destination.id,
+            &rows,
+            &mut records,
+        )?;
     }
     // A cancelled transaction an earlier import stored, checked under the
-    // write lock so no concurrent import can store one meanwhile.
+    // write lock so no concurrent import can store one meanwhile; a
+    // redirected import checks the wallet it named as well.
     if let (false, Some(wallet)) = (voided.is_empty(), &wallet) {
         exchange_api::guard_voided(&lock, &wallet.id, &voided)?;
+        if let Some(merge) = &merged {
+            exchange_api::guard_voided(&lock, &merge.wallet.id, &voided)?;
+        }
     }
     let mut selected = vec![];
     let result = if mode == Some("relevant") {
@@ -2422,7 +2451,8 @@ fn run(
         apply_records(
             conn,
             &request,
-            wallet.as_ref().expect("wallet import"),
+            destination.expect("wallet import"),
+            merged.as_ref(),
             &rows,
             &records,
             &mut ids,
@@ -3211,6 +3241,7 @@ fn apply(
         conn,
         request,
         wallet,
+        None,
         rows,
         records,
         ids,
@@ -3224,7 +3255,13 @@ fn apply(
 fn apply_records(
     conn: &Connection,
     request: &Request,
+    // The wallet the rows go to: the named one, or the one holding the
+    // exchange account (`exchange_api::account_wallet`), which the caller
+    // resolved under its write.
     wallet: &crate::Wallet,
+    // A file import sent there, for the result's `merged_into` (an API
+    // sync reports its own).
+    merged: Option<&exchange_api::Merge>,
     rows: &[csv::Row],
     records: &[Record],
     ids: &mut Ids<'_>,
@@ -3235,17 +3272,6 @@ fn apply_records(
     selected: &mut Vec<Option<String>>,
 ) -> Result<Py, AppError> {
     let profile = &request.profile_id;
-    // The account's rows already in another wallet: the import goes there.
-    let merged = exchange_api::account_wallet(
-        request.format,
-        api_source,
-        conn,
-        profile,
-        wallet,
-        records,
-        None,
-    )?;
-    let wallet = merged.as_ref().map_or(wallet, |merge| &merge.wallet);
     let (workspace, currency): (String, String) = conn
         .query_row(
             "SELECT workspace_id,fiat_currency FROM profiles WHERE id=?",
@@ -3465,7 +3491,7 @@ fn apply_records(
     };
     // A `skip` answer stands while the run that recorded it is in the book.
     changed::remember(conn, &wallet.id, &answered, batch.as_deref())?;
-    if let Some(merge) = &merged {
+    if let Some(merge) = merged {
         result.push(("merged_into", merge.envelope()));
     }
     if elsewhere > 0 {

@@ -1022,6 +1022,9 @@ content, so its rows deduplicate only within one wallet.
   (`wallet_id`, `wallet`), the one the import named (`requested_wallet`), and
   how many of the rows both already held before
   (`duplicates_left_in_requested_wallet`, copies the owner excludes there).
+  The rows take the [transfer markers](#exchange-wallets-and-transfer-markers)
+  of that wallet's platform, and a withdrawal the import shows cancelled
+  refuses it while either wallet still books it.
 - A row is the account's when the other wallet holds it under the same
   external ID, direction and asset, and that wallet is of the exchange's kind
   or the row names the exchange as counterparty. Excluded rows do not count.
