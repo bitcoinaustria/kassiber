@@ -2122,6 +2122,42 @@ See [tax countries](docs/reference/tax-countries.md) and
 
 ## Quarantine follow-ups
 
+- [ ] Teach the assistant the owner-attested network-fee residual
+  (`pair` with `residual`, `classify_pair_residual`, guided gap
+  `classify_residual` with `network_fee`, and the `channel_close` intent;
+  [a channel close to your own wallet](docs/reference/custody-components.md#a-channel-close-to-your-own-wallet)).
+  The catalog schemas describe them, but
+  `crates/ai/skill_references/journal-processing.md` still lacks them: an
+  edit changes the verbatim read-tools output, so it waits for a reviewed
+  re-record of the affected sessions and a test-data lock bump. The text
+  should prefer these, and `channel_close` for a Lightning channel closed
+  to an own wallet, to a hand-authored `manual_bridge`.
+- [ ] List `classify_pair_residual` among a pair suspense case's
+  `supported_operations`. The frozen review-case vectors pin the list, so
+  it needs the reviewed regeneration flow and owner sign-off; until then
+  the docs say such a case accepts it.
+- [ ] Accept a Bull Bitcoin self-custodial wallet's on-chain receipt as a
+  `channel_close` sweep. Deferred (edge case): the `bullbitcoin` kind is a
+  platform for every row, and telling its wallet export from its exchange
+  ledger needs the import's own route evidence.
+- [ ] Reuse one active-reference read for a `channel_close`'s shared-leg
+  check and its pair authoring. Deferred (off-topic): a performance change
+  without a measured problem.
+- [ ] Include a gap's attested network fee in the transfer audit
+  (`journals transfers list`). A gap's `classify_residual` with
+  `network_fee` books a component fee leg, not a pair term with
+  `owner_attested_network_fee`, so the audit's fee and `sent_msat` leave it
+  out while journal processing books it. Read the reviewed fee allocations
+  of gap components there too (Codex review on #937).
+- [ ] Give a pair edit's consent card (`ui.transfers.update` with
+  `residual`) its own read of the pair's fee, as the pair card has; today
+  it shows the stated `expected_network_fee_msat` among the raw arguments,
+  which Kassiber holds the write to.
+- [ ] Send the assistant consent card's attestable-fee read
+  (`ui.transfers.pair_options`) with `App::send_ticket`. Deferred (edge
+  case): a book reset clears the read and its id, and no wrong amount
+  reaching a card was shown; the card already blocks approval until the
+  exact fee is read.
 - [ ] Name a refused component compilation in review cases and review-plan
   effects. Held rows (`evidence.compile_failure`) and activating component
   plans (`compile_failures`) already do

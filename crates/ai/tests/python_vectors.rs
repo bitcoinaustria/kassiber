@@ -190,8 +190,15 @@ fn catalog_validation_matches_python() {
     for case in section("validation") {
         let tool = get_tool(text(field(case, "tool"))).unwrap();
         let mut have = outcome(validate_arguments(tool, field(case, "arguments")));
-        // `wealth` is a Rust-only report kind added after the frozen Python vector.
-        if tool.name == "ui.reports.export" {
+        // Rust-only choices added after the frozen Python vectors: the
+        // `wealth` report kind, and the `network_fee` residual classification
+        // (docs/reference/custody-components.md#a-channel-close-to-your-own-wallet).
+        let added = match tool.name.as_str() {
+            "ui.reports.export" => Some("wealth"),
+            "ui.custody.review.plan" | "ui.custody.review.apply" => Some("network_fee"),
+            _ => None,
+        };
+        if let Some(added) = added {
             if let Value::Dict(ref mut top) = have {
                 if let Some((_, Value::Dict(err))) = top
                     .iter_mut()
@@ -205,7 +212,7 @@ fn catalog_validation_matches_python() {
                             .iter_mut()
                             .find(|(k, _)| *k == kassiber_pyjson::Key::from("allowed"))
                         {
-                            allowed.retain(|v| *v != s("wealth"));
+                            allowed.retain(|v| *v != s(added));
                         }
                     }
                 }

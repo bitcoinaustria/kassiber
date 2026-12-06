@@ -2508,7 +2508,7 @@ dependencies = [
 
 [[package]]
 name = "kassiber"
-version = "1.0.0-alpha.0"
+version = "1.0.0-alpha.1"
 dependencies = [
  "flate2",
  "kassiber-ai",
@@ -3131,6 +3131,7 @@ version = "0.1.0"
 dependencies = [
  "bitcoin_hashes 0.14.101",
  "flate2",
+ "kassiber-ai",
  "kassiber-custody",
  "kassiber-envelope",
  "kassiber-journals",
