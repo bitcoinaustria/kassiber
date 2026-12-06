@@ -1660,3 +1660,43 @@ fn consent_previews_never_write() {
     assert!(fake.writes.is_empty() && fake.audits.is_empty());
     assert_eq!(fake.reads, vec!["review.preview"]);
 }
+
+#[test]
+fn an_attested_network_fee_runs_only_at_the_amount_the_call_states() {
+    for (name, mut arguments) in [
+        (
+            "ui.transfers.pair",
+            dict([
+                ("tx_out", s("close")),
+                ("tx_in", s("sweep")),
+                ("policy", s("carrying-value")),
+                ("residual", s("network_fee")),
+                ("notes", s("Channel close fees")),
+            ]),
+        ),
+        (
+            "ui.transfers.update",
+            dict([
+                ("pair_id", s("pair-1")),
+                ("residual", s("network_fee")),
+                ("notes", s("Channel close fees")),
+            ]),
+        ),
+    ] {
+        let mut fake = book();
+        let result = write(&mut fake, &mut consented(), name, arguments.clone(), None);
+        assert!(
+            format!("{result:?}").contains("pair_residual_fee_unstated"),
+            "{name}: {result:?}"
+        );
+        assert!(fake.writes.is_empty(), "{name}");
+        kassiber_envelope::set(
+            &mut arguments,
+            "expected_network_fee_msat",
+            Value::Int(359_000.into()),
+        );
+        let mut fake = book();
+        write(&mut fake, &mut consented(), name, arguments, None);
+        assert_eq!(fake.writes.len(), 1, "{name}");
+    }
+}

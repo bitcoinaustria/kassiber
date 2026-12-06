@@ -692,6 +692,21 @@ fn mutate(
                 )
                 .into());
             }
+            // An attested fee is an amount the owner signs off on: the call states it
+            // (the card shows it, and Kassiber refuses a shortfall that is now different).
+            if matches!(kind, "ui.transfers.pair" | "ui.transfers.update")
+                && get(arguments, "residual") == Some(&s("network_fee"))
+                && get(arguments, "expected_network_fee_msat").is_none()
+            {
+                return Err(AppError::new(
+                    "pair_residual_fee_unstated",
+                    "Booking a pair's shortfall as a network fee needs the exact fee the user approves",
+                )
+                .with_hint(
+                    "Read ui.transfers.pair_options for the pair's legs and pass its attestable_network_fee_msat as expected_network_fee_msat.",
+                )
+                .into());
+            }
             scoped(runtime, host, &mut |book, _| {
                 Ok(envelope(kind, book.mutate(kind, arguments, "ai_tool")?))
             })

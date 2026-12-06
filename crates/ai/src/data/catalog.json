@@ -2343,6 +2343,7 @@
        "external_disposal",
        "external_gift",
        "external_loss",
+       "network_fee",
        "retained_custody",
        "suspense_continuation"
       ]
@@ -2393,6 +2394,7 @@
        "external_disposal",
        "external_gift",
        "external_loss",
+       "network_fee",
        "retained_custody",
        "suspense_continuation"
       ]
@@ -3120,6 +3122,18 @@
        "string",
        "null"
       ]
+     },
+     "residual": {
+      "type": "string",
+      "enum": [
+       "network_fee"
+      ],
+      "description": "Book this single pair's shortfall as network fees the user attests (same-asset carrying-value transfer only); requires notes stating the reason and expected_network_fee_msat. The pair then keeps that shape: unpair it to change it."
+     },
+     "expected_network_fee_msat": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Required with residual: the exact fee the user approves, the attestable_network_fee_msat ui.transfers.pair_options reads for the pair's legs; refused (pair_residual_changed) if the shortfall is different."
      }
     }
    },
@@ -3213,6 +3227,18 @@
      "out_amount": {
       "type": "string",
       "description": "Optional partial amount of the outbound consumed by this pair; the remainder can resolve as a same-asset self-transfer. UNIT WARNING: this is a decimal BTC string (e.g. '0.05'), the only non-msat amount in this surface. Every amount you read from a candidate is integer millisatoshi \u2014 divide by 100,000,000,000 before putting it here. Omit it to consume the whole outbound."
+     },
+     "residual": {
+      "type": "string",
+      "enum": [
+       "network_fee"
+      ],
+      "description": "Same-asset carrying-value transfer only (kind manual, coinjoin or whirlpool): book the shortfall (the outbound debit beyond the receipt and its observed fee) as network fees the user attests, e.g. a Lightning channel close and sweep the source row does not state. Requires notes stating the reason and expected_network_fee_msat; refused when there is no shortfall. Omit to keep the shortfall a reviewed suspense."
+     },
+     "expected_network_fee_msat": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Required with residual: the exact fee the user approves, the attestable_network_fee_msat ui.transfers.pair_options reads for these legs (an undo restores the one attested before); the pair is refused (pair_residual_changed) if the shortfall is now different."
      }
     }
    },
@@ -5286,7 +5312,9 @@
           "undismiss_pair",
           "custody_gap",
           "kind_override",
-          "accept_coarse_prices"
+          "accept_coarse_prices",
+          "classify_pair_residual",
+          "channel_close"
          ]
         },
         "transaction_id": {
@@ -5348,6 +5376,18 @@
          "minimum": 1,
          "description": "pair, cross-asset only: swapped part of the outbound, msat."
         },
+        "residual": {
+         "type": "string",
+         "enum": [
+          "network_fee"
+         ],
+         "description": "pair (same-asset carrying-value transfer) or classify_pair_residual: book the shortfall, the debit beyond the receipt and its observed fee, as network fees the user attests, exactly that amount and booked like an observed transfer fee. Use it when the user says the difference was fees, e.g. a Lightning channel close or sweep to their own wallet that the source row does not state; prefer it to a hand-authored manual_bridge. For a Lightning channel closed to the user's own on-chain wallet, prefer channel_close (out_transaction_id = the Lightning wallet's closing row, in_transaction_id = the on-chain receipt of the sweep, optional close_fee_msat, reason): one operation pairs them at carrying value and books the shortfall, refusing rows that do not fit with channel_close_direction, _asset (BTC only), _payment (a settled Lightning payment is no close), _rail (the receipt must be an owned on-chain receipt with its txid in a self-custody or chain-observed wallet), _chronology, _shared_leg or _conservation. On pair it applies at pair time; classify_pair_residual changes a held pair afterwards and takes the case's pair.pair_id and pair.pair_fingerprint (as expected_fingerprint), like unpair. Never to clear a hold the user did not explain."
+        },
+        "close_fee_msat": {
+         "type": "integer",
+         "minimum": 0,
+         "description": "channel_close only, optional: the fee the user read for the close, msat: the whole difference between the closing debit and the receipt. Kassiber refuses the close when it differs (channel_close_conservation)."
+        },
         "expires_in_days": {
          "type": "integer",
          "minimum": 1,
@@ -5376,6 +5416,7 @@
           "external_disposal",
           "external_gift",
           "external_loss",
+          "network_fee",
           "retained_custody",
           "suspense_continuation"
          ],
@@ -5747,6 +5788,14 @@
          },
          "accounting_totals": {
           "type": "array"
+         },
+         "attested_fees": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+           "type": "object"
+          },
+          "description": "Network fees the owner attests in this batch, as the plan computed them; pass them back unchanged."
          }
         }
        },
@@ -5833,6 +5882,14 @@
          },
          "accounting_totals": {
           "type": "array"
+         },
+         "attested_fees": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+           "type": "object"
+          },
+          "description": "Network fees the owner attests in this batch, as the plan computed them; pass them back unchanged."
          }
         }
        },
