@@ -951,7 +951,7 @@
    "tape": {"templates":["GET /api/v1/stores/shop/invoices?skip=0&take=100&includePaymentMethods=true HTTP/1.1\r\nHost: 127.0.0.1:42419\r\nConnection: close\r\nAccept-Encoding: identity\r\nAccept: application/json\r\nAuthorization: token synthetic-btcpay-secret\r\n\r\n","HTTP/1.0 200 OK\r\nServer: BaseHTTP/0.6 Python/3.11.17\r\nDate: Thu, 01 Jan 2026 00:00:00 GMT\r\nContent-Length: 331\r\n\r\n","[{\"id\": \"inv-bln\", \"status\": \"Settled\", \"currency\": \"EUR\", \"amount\": \"10.00\", \"createdTime\": 1767312000, \"paymentMethods\": [{\"paymentMethodId\": \"BTC-LN\", \"rate\": \"50000\", \"payments\": [{\"id\": \"\u0001\", \"value\": \"0.0003\", \"status\": \"Settled\", \"receivedDate\": 1767312000}]}]}]","GET /api/v1/stores/shop/payouts?includeCancelled=false HTTP/1.1\r\nHost: 127.0.0.1:42419\r\nConnection: close\r\nAccept-Encoding: identity\r\nAccept: application/json\r\nAuthorization: token synthetic-btcpay-secret\r\n\r\n","HTTP/1.0 200 OK\r\nServer: BaseHTTP/0.6 Python/3.11.17\r\nDate: Thu, 01 Jan 2026 00:00:00 GMT\r\nContent-Length: 355\r\n\r\n","[{\"id\": \"po-ln\", \"pullPaymentId\": \"pp-ln\", \"payoutMethodId\": \"BTC-LN\", \"state\": \"Completed\", \"date\": 1767312000, \"payoutAmount\": \"0.00003\", \"payoutCurrency\": \"BTC\", \"originalCurrency\": \"EUR\", \"originalAmount\": \"1.50\", \"paymentProof\": {\"proofType\": \"PayoutLightningBlob\", \"paymentHash\": \"\u0001\"}}]","GET /api/v1/stores/shop/pull-payments?includeArchived=true HTTP/1.1\r\nHost: 127.0.0.1:42419\r\nConnection: close\r\nAccept-Encoding: identity\r\nAccept: application/json\r\nAuthorization: token synthetic-btcpay-secret\r\n\r\n","HTTP/1.0 200 OK\r\nServer: BaseHTTP/0.6 Python/3.11.17\r\nDate: Thu, 01 Jan 2026 00:00:00 GMT\r\nContent-Length: 2\r\n\r\n","GET /api/v1/stores/shop/payment-methods/BTC-ARK/wallet/transactions?statusFilter=Confirmed&skip=0&limit=100 HTTP/1.1\r\nHost: 127.0.0.1:42419\r\nConnection: close\r\nAccept-Encoding: identity\r\nAccept: application/json\r\nAuthorization: token synthetic-btcpay-secret\r\n\r\n","HTTP/1.0 200 OK\r\nServer: BaseHTTP/0.6 Python/3.11.17\r\nDate: Thu, 01 Jan 2026 00:00:00 GMT\r\nContent-Length: 596\r\n\r\n","[{\"id\": \"21-1\", \"kind\": \"lightning-send\", \"amount\": \"-0.00003020\", \"fee\": \"0.00000020\", \"status\": \"Confirmed\", \"confirmations\": 1, \"timestamp\": 1767312000, \"comment\": \"\", \"labels\": {}, \"paymentHash\": \"\u0001\"}, {\"id\": \"20-1\", \"kind\": \"lightning-receive\", \"amount\": \"0.00030000\", \"fee\": \"0\", \"status\": \"Confirmed\", \"confirmations\": 1, \"timestamp\": 1767312000, \"comment\": \"\", \"labels\": {\"invoice\": {\"type\": \"invoice\", \"text\": \"invoice\", \"ref\": \"inv-bln\"}}, \"paymentHash\": \"\u0001\"}]"],"connections":[[1,false,"127.0.0.1",42419,1,null,[["w",229,[0]],["r",[1]],["r",[2,"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"]]]],[2,false,"127.0.0.1",42419,1,null,[["w",208,[3]],["r",[4]],["r",[5,"b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3"]]]],[3,false,"127.0.0.1",42419,1,null,[["w",212,[6]],["r",[7]],["r","[]"]]],[4,false,"127.0.0.1",42419,1,null,[["w",261,[8]],["r",[9]],["r",[10,"b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3","b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"]]]]]},
    "expect": {
     "exit": 0,
-    "stdout": "{\n  \"kind\": \"wallets.sync\",\n  \"schema_version\": 1,\n  \"data\": [\n    {\n      \"wallet\": \"Bark\",\n      \"status\": \"synced\",\n      \"source\": \"btcpay-bark:merchant:shop\",\n      \"imported\": 0,\n      \"skipped\": 2,\n      \"unchanged\": 2,\n      \"journal_invalidated\": true,\n      \"inserted_records\": [],\n      \"updated_records\": [],\n      \"btcpay_notes_set\": 0,\n      \"btcpay_tags_added\": 1,\n      \"btcpay_tags_created\": 1,\n      \"backend\": \"merchant\",\n      \"backend_kind\": \"btcpay\",\n      \"backend_url\": \"http://127.0.0.1:42419\",\n      \"store_id\": \"shop\",\n      \"payment_method_id\": \"BTC-ARK\",\n      \"page_size\": 100,\n      \"fetched\": 2,\n      \"bark\": {\n        \"linked_to_payments\": 2,\n        \"ambiguous_payments\": 0,\n        \"identities_rekeyed\": 0,\n        \"lightning_ledger_rows_moved\": 2,\n        \"migrated_from_payment_ledger\": false,\n        \"ledger_rows_kept\": 0\n      },\n      \"pages_fetched\": 1,\n      \"stopped_by_known_page\": false,\n      \"stop_reason\": \"end_of_results\",\n      \"deep_audit\": null,\n      \"invoice_provenance\": {\n        \"invoices_seen\": 1,\n        \"records_inserted\": 0,\n        \"records_updated\": 2,\n        \"payouts_seen\": 1,\n        \"payout_records_inserted\": 0,\n        \"payout_records_updated\": 1,\n        \"backend\": \"merchant\",\n        \"backend_kind\": \"btcpay\",\n        \"backend_url\": \"http://127.0.0.1:42419\",\n        \"store_id\": \"shop\",\n        \"page_size\": 100,\n        \"pages_fetched\": 1,\n        \"invoices_hydrated\": 0,\n        \"stopped_by_known_page\": false,\n        \"stop_reason\": \"end_of_results\",\n        \"deep_audit\": null,\n        \"payouts_available\": true,\n        \"payouts_permission_missing\": false,\n        \"suggestions\": {\n          \"created\": 0,\n          \"total\": 2\n        },\n        \"status\": \"synced\"\n      },\n      \"freshness_checkpoint\": {\n        \"backend\": {\n          \"name\": \"merchant\",\n          \"kind\": \"btcpay\"\n        },\n        \"btcpay_pages\": {\n          \"0\": {\n            \"fingerprint\": \"bb7bc955baed54b251f30a5edd68eda61700f78a343dfa158eae331c8f144c9b\",\n            \"stable_ids\": [\n              \"20-1\",\n              \"21-1\"\n            ],\n            \"rows\": 2,\n            \"page_size\": 100\n          }\n        },\n        \"btcpay_pagination\": {\n          \"unchanged_page_window\": 5,\n          \"deep_audit_pages\": 1,\n          \"last_stop_reason\": \"end_of_results\",\n          \"next_deep_audit_skip\": null\n        },\n        \"store_id\": \"shop\",\n        \"payment_method_id\": \"BTC-ARK\",\n        \"invoice_provenance\": {\n          \"backend\": {\n            \"name\": \"merchant\",\n            \"kind\": \"btcpay\"\n          },\n          \"btcpay_invoice_pages\": {\n            \"0\": {\n              \"fingerprint\": \"7a61c2d3aab467176db77eff27d8d7d95bbb3f5ae585137ab825b3e0f154d09d\",\n              \"stable_ids\": [\n                \"inv-bln\"\n              ],\n              \"rows\": 1,\n              \"page_size\": 100\n            }\n          },\n          \"btcpay_invoice_pagination\": {\n            \"unchanged_page_window\": 5,\n            \"deep_audit_pages\": 1,\n            \"last_stop_reason\": \"end_of_results\",\n            \"next_deep_audit_skip\": null\n          },\n          \"store_id\": \"shop\"\n        }\n      }\n    }\n  ]\n}\n",
+    "stdout": "{\n  \"kind\": \"wallets.sync\",\n  \"schema_version\": 1,\n  \"data\": [\n    {\n      \"wallet\": \"Bark\",\n      \"status\": \"synced\",\n      \"source\": \"btcpay-bark:merchant:shop\",\n      \"imported\": 0,\n      \"skipped\": 2,\n      \"unchanged\": 0,\n      \"journal_invalidated\": true,\n      \"inserted_records\": [],\n      \"updated_records\": [\n        {\n          \"transaction_id\": \"e96157e5-9d39-4be3-bc8d-95fdde370c89\",\n          \"external_id\": \"btcpay:shop:payout:po-ln\",\n          \"wallet\": \"Bark\",\n          \"asset\": \"BTC\",\n          \"direction\": \"outbound\",\n          \"amount_msat\": 3000000,\n          \"changed_fields\": [\n            \"raw_json\"\n          ],\n          \"pricing_external_ref\": null\n        },\n        {\n          \"transaction_id\": \"9c77578e-6723-44d2-a94f-ace3dd12c957\",\n          \"external_id\": \"btcpay:shop:invoice:inv-bln:payment:b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2\",\n          \"wallet\": \"Bark\",\n          \"asset\": \"BTC\",\n          \"direction\": \"inbound\",\n          \"amount_msat\": 30000000,\n          \"changed_fields\": [\n            \"raw_json\"\n          ],\n          \"pricing_external_ref\": null\n        }\n      ],\n      \"btcpay_notes_set\": 0,\n      \"btcpay_tags_added\": 1,\n      \"btcpay_tags_created\": 1,\n      \"backend\": \"merchant\",\n      \"backend_kind\": \"btcpay\",\n      \"backend_url\": \"http://127.0.0.1:42419\",\n      \"store_id\": \"shop\",\n      \"payment_method_id\": \"BTC-ARK\",\n      \"page_size\": 100,\n      \"fetched\": 2,\n      \"bark\": {\n        \"linked_to_payments\": 2,\n        \"ambiguous_payments\": 0,\n        \"identities_rekeyed\": 0,\n        \"lightning_ledger_rows_moved\": 2,\n        \"migrated_from_payment_ledger\": false,\n        \"ledger_rows_kept\": 0\n      },\n      \"pages_fetched\": 1,\n      \"stopped_by_known_page\": false,\n      \"stop_reason\": \"end_of_results\",\n      \"deep_audit\": null,\n      \"invoice_provenance\": {\n        \"invoices_seen\": 1,\n        \"records_inserted\": 0,\n        \"records_updated\": 2,\n        \"payouts_seen\": 1,\n        \"payout_records_inserted\": 0,\n        \"payout_records_updated\": 1,\n        \"backend\": \"merchant\",\n        \"backend_kind\": \"btcpay\",\n        \"backend_url\": \"http://127.0.0.1:42419\",\n        \"store_id\": \"shop\",\n        \"page_size\": 100,\n        \"pages_fetched\": 1,\n        \"invoices_hydrated\": 0,\n        \"stopped_by_known_page\": false,\n        \"stop_reason\": \"end_of_results\",\n        \"deep_audit\": null,\n        \"payouts_available\": true,\n        \"payouts_permission_missing\": false,\n        \"suggestions\": {\n          \"created\": 0,\n          \"total\": 2\n        },\n        \"status\": \"synced\"\n      },\n      \"freshness_checkpoint\": {\n        \"backend\": {\n          \"name\": \"merchant\",\n          \"kind\": \"btcpay\"\n        },\n        \"btcpay_pages\": {\n          \"0\": {\n            \"fingerprint\": \"bb7bc955baed54b251f30a5edd68eda61700f78a343dfa158eae331c8f144c9b\",\n            \"stable_ids\": [\n              \"20-1\",\n              \"21-1\"\n            ],\n            \"rows\": 2,\n            \"page_size\": 100\n          }\n        },\n        \"btcpay_pagination\": {\n          \"unchanged_page_window\": 5,\n          \"deep_audit_pages\": 1,\n          \"last_stop_reason\": \"end_of_results\",\n          \"next_deep_audit_skip\": null\n        },\n        \"store_id\": \"shop\",\n        \"payment_method_id\": \"BTC-ARK\",\n        \"invoice_provenance\": {\n          \"backend\": {\n            \"name\": \"merchant\",\n            \"kind\": \"btcpay\"\n          },\n          \"btcpay_invoice_pages\": {\n            \"0\": {\n              \"fingerprint\": \"7a61c2d3aab467176db77eff27d8d7d95bbb3f5ae585137ab825b3e0f154d09d\",\n              \"stable_ids\": [\n                \"inv-bln\"\n              ],\n              \"rows\": 1,\n              \"page_size\": 100\n            }\n          },\n          \"btcpay_invoice_pagination\": {\n            \"unchanged_page_window\": 5,\n            \"deep_audit_pages\": 1,\n            \"last_stop_reason\": \"end_of_results\",\n            \"next_deep_audit_skip\": null\n          },\n          \"store_id\": \"shop\"\n        }\n      }\n    }\n  ]\n}\n",
     "stderr": "",
     "changes": {
      "{tmp}/data/kassiber.sqlite3": {
@@ -962,7 +962,7 @@
           [
            1,
            1,
-           28
+           30
           ]
          ]
         },
@@ -972,25 +972,25 @@
            6,
            "wallets",
            -1,
-           28
+           30
           ],
           [
            7,
            "profiles",
            -1,
-           27
+           29
           ],
           [
            15,
            "transactions",
            1,
-           25
+           27
           ],
           [
            16,
            "transactions",
            2,
-           24
+           26
           ]
          ]
         },
@@ -1115,7 +1115,7 @@
            null,
            null,
            0,
-           "{\"amount_msat\": 30000000, \"bark_payment_hash\": \"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2\", \"bark_row_id\": \"20-1\", \"fee_msat\": 0, \"invoice_id\": \"inv-bln\", \"kind\": \"lightning-receive\", \"movement_id\": null, \"outpoint\": null, \"part\": \"principal\", \"source\": \"btcpay_bark_wallet\", \"store_id\": \"shop\", \"transaction_hash\": null}",
+           "{\"_kassiber_bark_sync\": true, \"amount_msat\": 30000000, \"bark_payment_hash\": \"b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2\", \"bark_row_id\": \"20-1\", \"fee_msat\": 0, \"invoice_id\": \"inv-bln\", \"kind\": \"lightning-receive\", \"movement_id\": null, \"outpoint\": null, \"part\": \"principal\", \"source\": \"btcpay_bark_wallet\", \"store_id\": \"shop\", \"transaction_hash\": null}",
            "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
            "btcpay_bark",
            null,
@@ -1166,7 +1166,7 @@
            null,
            null,
            0,
-           "{\"amount_msat\": -3020000, \"bark_payment_hash\": \"b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3\", \"bark_row_id\": \"21-1\", \"fee_msat\": 20000, \"invoice_id\": null, \"kind\": \"lightning-send\", \"movement_id\": null, \"outpoint\": null, \"part\": \"principal\", \"source\": \"btcpay_bark_wallet\", \"store_id\": \"shop\", \"transaction_hash\": null}",
+           "{\"_kassiber_bark_sync\": true, \"amount_msat\": -3020000, \"bark_payment_hash\": \"b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3\", \"bark_row_id\": \"21-1\", \"fee_msat\": 20000, \"invoice_id\": null, \"kind\": \"lightning-send\", \"movement_id\": null, \"outpoint\": null, \"part\": \"principal\", \"source\": \"btcpay_bark_wallet\", \"store_id\": \"shop\", \"transaction_hash\": null}",
            "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
            "btcpay_bark",
            null,
@@ -1293,7 +1293,7 @@
           [
            1,
            1,
-           29
+           31
           ]
          ]
         },
@@ -1303,7 +1303,7 @@
            6,
            "wallets",
            -1,
-           29
+           31
           ]
          ]
         }

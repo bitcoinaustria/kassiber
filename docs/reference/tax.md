@@ -353,7 +353,8 @@ and only the owner's exclusion clears a gross-fee hold or a movement
 Coinbase never completed ([Coinbase](../exchanges/coinbase.md#custody-scope)).
 A platform's Lightning payout or deposit and one of the owner's Lightning
 wallet rows (LND, Core Lightning, Phoenix, NWC, BTCPay Lightning ledger,
-Bark) naming the same settled payment hash book as a transfer at carrying
+Bark), or two of the owner's Lightning wallets on one known network,
+naming the same settled payment hash book as a transfer at carrying
 value when the recipient's principal equals the payer's exactly, the
 hash names no other row, and at least one side's hash comes from one of
 Kassiber's own adapters rather than a generic file (`exchange_lightning_hash`); the payer's fee stays

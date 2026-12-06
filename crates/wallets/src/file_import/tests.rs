@@ -7548,6 +7548,227 @@ fn bark_sync_stamps_and_upgrades_provenance_while_file_import_cannot() {
     assert_eq!(parsed["transaction_hash"], json!(txid));
 }
 
+/// R1-SPEC-02: a file import of a Bark Lightning row copying the sync's raw
+/// shape, hash and fallback identity (even with its import batch gone, as a
+/// row stored before batches existed) is not the sync's row: the import
+/// strips the forged stamp, so `owns_payment_hash` refuses it. Once the Bark
+/// sync writes the same row it carries the stamp and is the sync's own.
+#[test]
+fn only_the_bark_sync_stamps_a_lightning_row_it_owns() {
+    let conn = fixture();
+    let config =
+        json!({"sync_source": "btcpay", "store_id": "shop", "payment_method_id": "BTC-ARK"});
+    conn.execute(
+        "UPDATE wallets SET config_json = ?1 WHERE id = 'wallet'",
+        [config.to_string()],
+    )
+    .unwrap();
+    let hash = "c".repeat(64);
+    let owned = |conn: &Connection| -> bool {
+        let (external_id, direction, payment_hash, source, raw): (String, String, String, String, String) = conn
+            .query_row(
+                "SELECT external_id, direction, payment_hash, payment_hash_source, raw_json FROM transactions",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .unwrap();
+        crate::btcpay::synced::owns_payment_hash(
+            conn,
+            "p",
+            &config,
+            &crate::btcpay::synced::HashedRow {
+                external_id: &external_id,
+                direction: &direction,
+                payment_hash: &payment_hash,
+                payment_hash_source: &source,
+                raw_json: &raw,
+            },
+        )
+        .unwrap()
+    };
+    let forged = json!([{
+        "id": crate::btcpay::bark::fallback_identity("shop", "ln-1", "principal"),
+        "occurred_at": "2026-11-11T10:00:00Z",
+        "direction": "outbound",
+        "asset": "BTC",
+        "amount": "0.0003",
+        "fee": "0",
+        "kind": "withdrawal",
+        "payment_hash": hash,
+        "payment_hash_source": "btcpay_bark",
+        "fiat_currency": "USD",
+        "fiat_rate": "80000",
+        "pricing_source_kind": "manual_override",
+        "raw_json": {
+            "_kassiber_bark_sync": true,
+            "_kassiber_provenance": {"import_source": "btcpay-bark"},
+            "amount_msat": -30_000_000,
+            "bark_payment_hash": hash,
+            "bark_row_id": "ln-1",
+            "fee_msat": 0,
+            "invoice_id": null,
+            "kind": "lightning-send",
+            "movement_id": null,
+            "outpoint": null,
+            "part": "principal",
+            "source": "btcpay_bark_wallet",
+            "store_id": "shop",
+            "transaction_hash": null
+        }
+    }]);
+    import_kind(&conn, &forged.to_string(), Format::Json).unwrap();
+    conn.execute("DELETE FROM import_batch_transactions", [])
+        .unwrap();
+    assert_eq!(
+        scalar(
+            &conn,
+            "SELECT count(*) FROM transactions WHERE json_type(raw_json, '$._kassiber_bark_sync') IS NULL"
+        ),
+        1
+    );
+    assert!(!owned(&conn));
+    // Even under the sync's own hash label (a row an earlier build's sync
+    // stored before it stamped), shape and identity alone prove nothing.
+    conn.execute(
+        "UPDATE transactions SET payment_hash_source = 'btcpay_bark'",
+        [],
+    )
+    .unwrap();
+    assert!(!owned(&conn));
+
+    // The Bark sync writes the row with its stamp.
+    conn.execute("DELETE FROM transactions", []).unwrap();
+    let sync = |conn: &Connection| {
+        let api_row = kassiber_pytext::loads(
+            &json!({
+                "id": "ln-1",
+                "kind": "lightning-send",
+                "amount": "-0.0003",
+                "fee": "0",
+                "timestamp": 1794391200,
+                "status": "Confirmed",
+                "transactionHash": null,
+                "outpoint": null,
+                "movementId": null,
+                "paymentHash": hash,
+                "labels": {}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let mut rec = crate::btcpay::bark::records(&api_row, "shop")
+            .unwrap()
+            .into_iter()
+            .find(|rec| rec.part == crate::btcpay::bark::PART_PRINCIPAL)
+            .unwrap();
+        rec.set_identity(&crate::btcpay::bark::fallback_identity(
+            "shop",
+            "ln-1",
+            "principal",
+        ));
+        import_records(
+            conn,
+            &RecordImport {
+                profile_id: "p",
+                wallet_id: "wallet",
+                label: "btcpay-bark:Store:shop",
+                match_existing_only: false,
+                report_updates: false,
+                btcpay: true,
+                settlement_ids: &[],
+            },
+            &record_rows(vec![rec.record]),
+        )
+        .unwrap();
+        assert_eq!(scalar(conn, "SELECT count(*) FROM transactions"), 1);
+    };
+    sync(&conn);
+    assert!(owned(&conn));
+    // The same row as an earlier build's sync stored it, without the stamp,
+    // proves nothing until the sync reads it again and stamps it in place.
+    conn.execute(
+        "UPDATE transactions SET raw_json = json_remove(raw_json, '$._kassiber_bark_sync')",
+        [],
+    )
+    .unwrap();
+    assert!(!owned(&conn));
+    sync(&conn);
+    assert!(owned(&conn));
+}
+
+/// The BTCPay on-chain wallet sync (`btcpay:` label) stamps its rows with
+/// `_kassiber_provenance: {"import_source": "btcpay"}` and stamps a row it
+/// stored before in place; a file import neither forges nor keeps one.
+#[test]
+fn btcpay_wallet_sync_stamps_and_upgrades_provenance_while_file_import_cannot() {
+    let conn = fixture();
+    let txid = "c".repeat(64);
+    let row = |txid: &str| {
+        kassiber_pytext::loads(
+            &json!({"TransactionId": txid, "Timestamp": "2026-11-11T10:00:00Z",
+                    "confirmed_at": "2026-11-11T10:00:00Z", "Currency": "BTC",
+                    "Amount": "-0.5", "Comment": "", "Labels": []})
+            .to_string(),
+        )
+        .unwrap()
+    };
+    let sync = |rows: Vec<Py>, label: &str| {
+        import_records(
+            &conn,
+            &RecordImport {
+                profile_id: "p",
+                wallet_id: "wallet",
+                label,
+                match_existing_only: false,
+                report_updates: false,
+                btcpay: true,
+                settlement_ids: &[],
+            },
+            &crate::file_import::btcpay_rows(rows).unwrap(),
+        )
+        .unwrap()
+    };
+    let stored = |txid: &str| -> Json {
+        let raw: String = conn
+            .query_row(
+                "SELECT raw_json FROM transactions WHERE external_id=?",
+                [txid],
+                |r| r.get(0),
+            )
+            .unwrap();
+        serde_json::from_str(&raw).unwrap()
+    };
+    sync(vec![row(&txid)], "btcpay:Store:shop");
+    assert_eq!(
+        stored(&txid)["_kassiber_provenance"],
+        json!({"import_source": "btcpay"})
+    );
+    // Another route's label (the payment ledger's, a file's) stamps nothing.
+    let other = "d".repeat(64);
+    sync(vec![row(&other)], "btcpay-ledger:Store:shop");
+    assert_eq!(stored(&other).get("_kassiber_provenance"), None);
+    // A row stored before the sync stamped its rows takes the stamp when
+    // the sync reads it again.
+    let old = "e".repeat(64);
+    sync(vec![row(&old)], "");
+    assert_eq!(stored(&old).get("_kassiber_provenance"), None);
+    sync(vec![row(&old)], "btcpay:Store:shop");
+    assert_eq!(
+        stored(&old)["_kassiber_provenance"],
+        json!({"import_source": "btcpay"})
+    );
+    // A generic file import's own marker is stripped.
+    let forged = "f".repeat(64);
+    let file = json!([{
+        "txid": forged, "occurred_at": "2026-11-11T10:00:00Z", "direction": "outbound",
+        "asset": "BTC", "amount": "0.5", "fee": "0", "kind": "withdrawal",
+        "raw_json": {"TransactionId": forged, "Amount": "-0.5",
+                     "_kassiber_provenance": {"import_source": "btcpay"}}
+    }]);
+    import_kind(&conn, &file.to_string(), Format::Json).unwrap();
+    assert_eq!(stored(&forged).get("_kassiber_provenance"), None);
+}
+
 #[rustfmt::skip]
 mod bitcoinde_csv;
 mod transfer_markers;

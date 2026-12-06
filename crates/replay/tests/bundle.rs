@@ -891,15 +891,17 @@ fn projected_ids_keep_the_original_order() {
 }
 
 /// A Bitstamp Lightning withdrawal whose hash a generic file reported, and
-/// the BTCPay-synced payment naming the same hash: the link survives
-/// pseudonymization, so the projected book books the same transfer.
+/// the BTCPay payment ledger's payment naming the same hash (bound to the
+/// sync's stored record): the link survives pseudonymization, so the
+/// projected book books the same transfer.
 const LIGHTNING_PAIR: &str = "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES
     ('w-x','w','p','Exchange','bitstamp','{}','2020'),
-    ('w-pay','w','p','Shop','custom','{\"sync_source\": \"btcpay\"}','2020');
+    ('w-pay','w','p','Shop','custom','{\"sync_source\": \"btcpay\", \"store_id\": \"shop\", \"source_mode\": \"payments\", \"payment_method_ids\": [\"BTC-LN\"]}','2020');
 INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,fingerprint,occurred_at,confirmed_at,direction,asset,amount,fee,amount_includes_fee,fiat_currency,fiat_rate,fiat_value,fiat_price_source,fiat_rate_exact,fiat_value_exact,kind,raw_json,payment_hash,payment_hash_source,created_at) VALUES
     ('x-buy','w','p','w-x','bitstamp:buy','fp-x-buy','2024-03-01T10:00:00Z','2024-03-01T10:00:00Z','inbound','BTC',1000000000,0,0,'EUR',50000,500,'manual','50000','500','buy','{}',NULL,NULL,'2020'),
     ('x-out','w','p','w-x','bitstamp:out','fp-x-out','2024-03-02T10:00:00Z','2024-03-02T10:00:00Z','outbound','BTC',500000000,0,0,'EUR',50000,250,'manual','50000','250','withdrawal','{}','ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12','generic_ledger','2020'),
-    ('pay-in','w','p','w-pay','btcpay:shop:pay','fp-pay-in','2024-03-02T10:00:01Z','2024-03-02T10:00:01Z','inbound','BTC',500000000,0,0,'EUR',50000,250,'manual','50000','250','deposit','{}','ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12','btcpay','2020');
+    ('pay-in','w','p','w-pay','btcpay:shop:pay','fp-pay-in','2024-03-02T10:00:01Z','2024-03-02T10:00:01Z','inbound','BTC',500000000,0,0,'EUR',50000,250,'manual','50000','250','deposit','{\"record_type\": \"payment\", \"source\": \"btcpay_payment_ledger\", \"stable_key\": \"btcpay:shop:pay\", \"store_id\": \"shop\"}','ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12','btcpay','2020');
+INSERT INTO btcpay_provenance_records(id,workspace_id,profile_id,store_id,record_type,stable_key,payment_hash,created_at,updated_at) VALUES('rec-pay','w','p','shop','payment','btcpay:shop:pay','ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12','2020','2020');
 INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,imported_at) VALUES('b-x','w','p','w-x','generic_ledger','2020');
 INSERT INTO import_batch_transactions(batch_id,transaction_id) VALUES('b-x','x-buy'),('b-x','x-out');";
 

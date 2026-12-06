@@ -146,7 +146,7 @@ fn bound<R: Fields + ?Sized>(row: &R) -> Option<&'static str> {
 /// The wallet kind whose provider safeguards (rail, off-chain and address
 /// fields) apply to the row: the platform a bound wallet is bound to, else
 /// the row's own wallet kind, stripped and lowercased.
-pub(super) fn effective_kind<R: Fields + ?Sized>(row: &R) -> String {
+pub(crate) fn effective_kind<R: Fields + ?Sized>(row: &R) -> String {
     bound(row).map_or_else(
         || text(row.at("wallet_kind")).py_strip().py_lower(),
         str::to_owned,

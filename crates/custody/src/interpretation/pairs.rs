@@ -1,7 +1,7 @@
 //! Generic pair compilation. A source label never substitutes for endpoint
 //! authority. Native proof production supplies bound compiler-only proofs.
 use super::{
-    amount_time, anchor, bark,
+    amount_time, anchor, bark, btcpay_chain,
     claims::{claim, principal, slice},
     counterpart, exchange, exchange_lightning, recorded, Context,
 };
@@ -248,7 +248,7 @@ pub(super) fn compile_with_proofs(
             &BTreeMap::new(),
             proofs,
             exchange_proofs,
-            &BTreeMap::new(),
+            &Default::default(),
         );
     }
     let endpoints: BTreeSet<_> = pairs
@@ -299,6 +299,8 @@ pub(super) fn compile_with_scopes(
                 exchange::ProofSource::Exchange
             } else if name == amount_time::SOURCE {
                 exchange::ProofSource::AmountTime
+            } else if name == btcpay_chain::SOURCE {
+                exchange::ProofSource::BtcpayChain
             } else {
                 return None;
             };
@@ -383,6 +385,14 @@ pub(super) fn compile_with_scopes(
                 .is_some_and(|p| {
                     p.validates_for(exchange::ProofSource::AmountTime, pair, source, target)
                 });
+        let exact_btcpay = name == btcpay_chain::SOURCE
+            && !inconsistent.contains(&out_id)
+            && !failed.contains(&out_id)
+            && exchange_proofs
+                .get(&(out_id.clone(), in_id.clone()))
+                .is_some_and(|p| {
+                    p.validates_for(exchange::ProofSource::BtcpayChain, pair, source, target)
+                });
         let exact_lightning = name == exchange_lightning::SOURCE
             && exchange_lightning::exact(pair, source, target, imports);
         let exact_counterpart = name == counterpart::SOURCE
@@ -398,7 +408,8 @@ pub(super) fn compile_with_scopes(
         // An exchange move whose proof fails, alone or as a group, keeps the
         // hold of the row match it was promoted from.
         let chain_candidate = (matches!(name.as_str(), "row_matched" | "recorded_fanout")
-            || (name == exchange::SOURCE && !exact_exchange))
+            || (name == exchange::SOURCE && !exact_exchange)
+            || (name == btcpay_chain::SOURCE && !exact_btcpay))
             && source["event_key"] == target["event_key"]
             && source["event_key"]["native_namespace"] == "chain"
             && matches!(
@@ -475,6 +486,7 @@ pub(super) fn compile_with_scopes(
             && !exact_transition
             && !exact_exchange
             && !exact_bark
+            && !exact_btcpay
             && !exact_amount_time
             && !exact_lightning
             && !exact_counterpart
@@ -782,7 +794,7 @@ mod tests {
             &scopes,
             &proofs,
             &BTreeMap::new(),
-            &BTreeMap::new(),
+            &Default::default(),
         )
         .unwrap_or_else(|code| json!({"error_code":code}));
         assert_eq!(compiled, vector["expected"], "{case}");

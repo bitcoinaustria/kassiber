@@ -902,6 +902,16 @@ projections stay Python. Progress and remaining work for this slice:
   `fee_reading_needs_reimport`. Cancelled target orders an earlier build
   stored as a sale and a receive, and open ones it stored as a sale, stay
   until the owner excludes them; detect and hold them in the same pass.
+- [ ] Strike Lightning identity repair: a payment to a Lightning address or
+  LNURL with a `Transaction Hash` is read as a Lightning payment since #960
+  (identity `strike:<Reference>`, the hash as its payment hash). A row an
+  earlier build stored under the hash as a chain txid no longer matches by
+  fingerprint or id, so re-importing the export refuses it as re-identified
+  and asks to skip (keeping the old chain identity) or import a second row.
+  Add an importer-authored identity repair like `fee_inclusive_repair`
+  (same Reference, the stored txid equal to the new payment hash) that
+  moves the stored row to the corrected identity, with an upgrade re-import
+  regression (Codex on #960).
 - [ ] Strike balance check: `GET /v1/balances` (`partner.balances.read`) as
   an `api` balance checkpoint against the CSV-imported wallet (BTC `total`
   plus `stacks`), user-triggered only. The API cannot replace the export (no
@@ -1846,13 +1856,18 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
   in-transit custody, and cross-period balances/basis/reports. Looser matching
   or quarantine exclusion is not a fix.
 - [ ] Resolve the remaining BTCPay folded-in-fee disposal cases. Sends that
-  completed BTCPay payouts explain now book their fee separately; a send BTCPay
-  did not create as a payout (for example from its wallet send page) still
-  carries the fee inside the amount and can overstate proceeds, and an
-  owned-plus-external batched payment can absorb the external outflow into
-  transfer fees. Recover fee evidence from an authoritative source or expose
-  an explicit fee-unknown state; correct net holdings alone do not prove
-  correct tax treatment.
+  completed BTCPay payouts explain now book their fee separately, and a
+  wallet-source send whose transaction another wallet names books as a move
+  when the observed graph proves it (`btcpay_txid_exact`) and is held as
+  `btcpay_send_unproven` otherwise (2026-12-05). Still held: a sweep to an
+  exchange deposit (no observed graph proves the fee; a mixed batch with an
+  owned receipt could prove it) and a send that also paid a third party. A payment to someone else BTCPay did
+  not create as a payout (for example from its wallet send page) still
+  carries the fee inside the amount and can overstate proceeds. Recover fee
+  evidence from an authoritative source; correct net holdings alone do not
+  prove correct tax treatment. The same unknown-fee hold could cover other
+  graphless fee-inclusive sends (generic imports) naming an own wallet's
+  transaction.
 - [ ] Resolve the deferred unknown-change-script case: a self-transfer's change
   outside the ownership index can appear as an external disposal. Archived
   policies, historical derivation floors, and bounded deeper scans mitigate
@@ -2532,9 +2547,9 @@ See [tax countries](docs/reference/tax-countries.md) and
   once its importer stores the net amount (#894; add a real-format Phoenix
   send integration test, one transfer plus one payer fee, once both are
   stacked); a hash a generic file import of an earlier build filled onto
-  an adapter's row, or a `btcpay`-labelled row a pre-batch file import wrote
-  into a BTCPay-synced wallet, still reads as the adapter's (no stored
-  provenance says otherwise; R2-SPEC-01/R2-SPEC-02 residue); a BTCPay
+  an adapter's row still reads as the adapter's (no stored provenance says
+  otherwise; R2-SPEC-01 residue; BTCPay ledger and Bark hashes are
+  row-bound since 2026-12-05); a BTCPay
   CSV/JSON-imported row the sync later fills reads as self-reported
   (R2-BUG-01, fails closed); Kraken and Binance importers write no payment
   hash (their Lightning rows carry only `normalized_network`), and 21bitcoin
@@ -2544,7 +2559,35 @@ See [tax countries](docs/reference/tax-countries.md) and
   amount-and-time and payment-hash rules (PR #888 R1-STD-05); the
   `exchange-lightning-hash-v1` selection compares `lower(trim(...))` hashes,
   which the raw `payment_hash` index cannot serve, and a book it does not
-  select runs it again on every open (R1-BUG-01).
+  select runs it again on every open (R1-BUG-01; `own-lightning-hash-v1`
+  groups its read but also reruns in an unselected book). Own-wallet links
+  (2026-12-05): the evidence reason stays `exchange_lightning_hash` for
+  stored decisions; the bark on-chain provenance loader
+  (`bark_sync_provenance` in `crates/journals/src/loader/direct.rs`) still
+  skips `source_mode == "payment_ledger"` while BTCPay stores `"payments"`
+  (left to the Bark worker).
+  Own-wallet payment-hash follow-ups from the #964 review (2026-12-06):
+  admit a Lightning file receipt in a `custom` wallet (R1-SPEC-05); a
+  regression for a native HTLC claim plus a competing Lightning receipt
+  (R1-BUG-02); a hashless node refresh re-stamping a file row that keeps
+  the file's hash (R1-SPEC-02); strip tabs and NBSP like custody in the
+  `own-lightning-hash-v1` selection SQL (R1-STD-03); avoid the quadratic
+  edge scan for one hash on many rows (R1-STD-04); the AI journal-processing
+  reference's dismissal guidance for own-wallet links, with a session
+  re-record (R1-STD-07). Round 2: group own-wallet rows by their resolved
+  network (row, else the bound book's) so an explicit-signet wallet and a
+  networkless one in a signet-bound book link (R1-SPEC-03/R2-STD-01); share
+  one predicate between the edge and rival scans (R2-STD-03). Codex on
+  #964 (P2): a stamped LND or Core Lightning row a loan leg reserves still
+  counts as a rival, so a matching receipt elsewhere is held as
+  `exchange_lightning_hash_ambiguous` (fails closed, blocks reports); track
+  the recorded node rule's own pairs separately from `taken`.
+  Codex on #965 (P2): a BTCPay provenance refresh
+  (`btcpay::provenance::sync`, `btcpay_records::upsert_record`) that
+  changes or drops an already-booked payout's payment hash flips
+  `owns_payment_hash` without touching the transaction, so processed
+  journals stay current; mark the profile stale when a provenance write
+  changes that predicate, with a refresh-after-processing regression.
 
 - [ ] Follow-ups to the [transfer markers](docs/reference/imports.md#transfer-markers)
   (2026-12-01): pass Bitvavo's CSV `Address` and Bitfinex's `DESCRIPTION`
