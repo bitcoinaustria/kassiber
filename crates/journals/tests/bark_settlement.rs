@@ -735,6 +735,8 @@ fn generic_file_import_cannot_claim_bark_authority_even_into_bark_wallet() {
                 companion: None,
                 timezone: None,
                 changed_rows: None,
+                // The forged rows state their fee on top, as Bark's own rows read.
+                amount_includes_fee: Some(false),
             },
             None,
         )
