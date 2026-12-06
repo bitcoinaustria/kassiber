@@ -499,6 +499,15 @@ release. The calculation semantics version is not bumped, for the reason
 given for `binance-onchain-scope-v1` above
 (`btcpay_chain_links_invalidates_books_sharing_a_btcpay_txid_once`).
 
+The same build stamps BTCPay wallet-history rows with
+`_kassiber_provenance: {"import_source": "btcpay"}`. Stored rows are never
+rewritten on upgrade: the store cannot tell a sync's row from one a file
+import wrote before import batches existed. Instead the next BTCPay sync of
+each wallet source reads its whole history once (the freshness checkpoint
+then records `btcpay_row_provenance`) and stamps the rows it reads again in
+place; until then they cannot be linked and stay held as above. Older
+builds keep the marker in the raw object and ignore it.
+
 ## BTCPay Bark on-chain settlements
 
 [BTCPay Bark on-chain sends](custody-resolution.md#exchange-withdrawals-that-name-their-txid)

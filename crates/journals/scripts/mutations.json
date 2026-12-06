@@ -6383,5 +6383,65 @@
       "only_btcpay_on_chain_wallet_sources_are_held_from_their_config"
     ],
     "rule": "Only a wallet configured with BTCPay sync is a BTCPay wallet source."
+  },
+  {
+    "id": "btcpay-chain-provenance-stamp",
+    "file": "crates/journals/src/loader/direct.rs",
+    "find": "        if !stamped\n",
+    "replace": "        if false\n",
+    "expect_failing": [
+      "the_loader_proves_only_rows_the_btcpay_sync_stamped"
+    ],
+    "rule": "Only a row carrying the BTCPay sync's marker has BTCPay sync provenance."
+  },
+  {
+    "id": "btcpay-chain-provenance-keys",
+    "file": "crates/journals/src/loader/direct.rs",
+    "find": "            || !raw.keys().all(|k| ALLOWED_KEYS.contains(&k.as_str()))\n",
+    "replace": "",
+    "expect_failing": [
+      "the_loader_proves_only_rows_the_btcpay_sync_stamped"
+    ],
+    "rule": "A BTCPay wallet-history row with any other raw field has no sync provenance."
+  },
+  {
+    "id": "btcpay-chain-provenance-txid",
+    "file": "crates/journals/src/loader/direct.rs",
+    "find": "            || text(get(&row, \"external_id\")).trim().to_ascii_lowercase() != txid\n",
+    "replace": "",
+    "expect_failing": [
+      "the_loader_proves_only_rows_the_btcpay_sync_stamped"
+    ],
+    "rule": "A BTCPay wallet-history row proves only the txid it is stored under."
+  },
+  {
+    "id": "btcpay-chain-provenance-method",
+    "file": "crates/journals/src/loader/direct.rs",
+    "find": "            || !matches!(method.as_str(), \"BTC-CHAIN\" | \"BTC\")\n",
+    "replace": "",
+    "expect_failing": [
+      "the_loader_proves_only_rows_the_btcpay_sync_stamped"
+    ],
+    "rule": "Only a BTC-CHAIN wallet source's rows have BTCPay on-chain sync provenance."
+  },
+  {
+    "id": "btcpay-chain-provenance-store",
+    "file": "crates/journals/src/loader/direct.rs",
+    "find": "            || field(\"store_id\").is_empty()\n",
+    "replace": "",
+    "expect_failing": [
+      "the_loader_proves_only_rows_the_btcpay_sync_stamped"
+    ],
+    "rule": "A BTCPay wallet source without a store has no sync provenance."
+  },
+  {
+    "id": "btcpay-chain-provenance-joined",
+    "file": "crates/journals/src/loader/direct.rs",
+    "find": "    bark_provenance.extend(btcpay_chain_provenance(conn, &profile_id)?);\n",
+    "replace": "",
+    "expect_failing": [
+      "the_loader_proves_only_rows_the_btcpay_sync_stamped"
+    ],
+    "rule": "BTCPay on-chain sync provenance reaches custody."
   }
 ]
