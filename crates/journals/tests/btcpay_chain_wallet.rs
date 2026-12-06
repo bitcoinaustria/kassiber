@@ -303,3 +303,100 @@ fn only_btcpay_on_chain_wallet_sources_are_held_from_their_config() {
         );
     }
 }
+
+/// The ids the loader's row-bound BTCPay sync provenance names.
+fn proven(conn: &Connection) -> Vec<String> {
+    conn.execute_batch("BEGIN").unwrap();
+    let profile = kassiber_custody::codec::from_json(&json!({
+        "id": "p", "workspace_id": "w", "label": "Main", "fiat_currency": "EUR",
+        "tax_country": "generic", "tax_long_term_days": 365, "gains_algorithm": "FIFO",
+        "require_coarse_review": 0, "bitcoin_rail_carrying_value": 1,
+        "cost_basis_pool_scope": "global", "journal_input_version": 1,
+    }))
+    .unwrap();
+    let loaded =
+        kassiber_journals::loader::load_read_snapshot(conn, profile, "2026-11-30T12:15:31Z")
+            .unwrap();
+    conn.execute_batch("ROLLBACK").unwrap();
+    let mut ids: Vec<String> = loaded
+        .custody()
+        .bark_sync_provenance
+        .iter()
+        .flatten()
+        .map(|record| {
+            record
+                .get("transaction_id")
+                .unwrap()
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    ids.sort();
+    ids
+}
+
+/// The loader proves only a row the BTCPay sync stamped: in a BTCPay
+/// on-chain wallet source, outside every file import batch, its raw object
+/// only the wallet-history fields and the marker, naming its typed txid.
+#[test]
+fn the_loader_proves_only_rows_the_btcpay_sync_stamped() {
+    let conn = open_book();
+    batch_sweep(&conn, true);
+    assert_eq!(proven(&conn), vec!["send".to_owned()]);
+    let raw = |extra: Value| {
+        let mut raw: Value =
+            serde_json::from_str(&btcpay_raw(TXID_FUND, "1", "2026-01-02T10:00:00Z", true))
+                .unwrap();
+        for (key, value) in extra.as_object().unwrap() {
+            raw[key] = value.clone();
+        }
+        raw.to_string()
+    };
+    let set_fund = |raw: String| {
+        conn.execute(
+            "UPDATE transactions SET raw_json = ? WHERE id = 'fund'",
+            [raw],
+        )
+        .unwrap();
+    };
+    // A stamped receipt is proven too.
+    set_fund(raw(json!({})));
+    assert_eq!(proven(&conn), vec!["fund".to_owned(), "send".to_owned()]);
+    // Any other field, another marker or another txid: not the sync's row.
+    for extra in [
+        json!({"note": "x"}),
+        json!({"_kassiber_provenance": {"import_source": "btcpay", "x": 1}}),
+        json!({"_kassiber_provenance": {"import_source": "btcpay-bark"}}),
+        json!({"TransactionId": TXID_SWEEP}),
+        json!({"Currency": "LBTC"}),
+    ] {
+        set_fund(raw(extra.clone()));
+        assert_eq!(proven(&conn), vec!["send".to_owned()], "{extra}");
+    }
+    // A row a file import created (or touched) is never the sync's.
+    conn.execute_batch(
+        "INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,imported_at)
+           VALUES('b','w','p','w-pay','btcpay_json','2026-11-01T00:00:00Z');
+         INSERT INTO import_batch_transactions(batch_id,transaction_id) VALUES('b','send');",
+    )
+    .unwrap();
+    assert_eq!(proven(&conn), Vec::<String>::new());
+    conn.execute("DELETE FROM import_batch_transactions", [])
+        .unwrap();
+    // Neither is a row of a Bark wallet, a payment ledger or another kind.
+    for config in [
+        json!({"sync_source": "btcpay", "payment_method_id": "BTC-ARK", "store_id": "shop"}),
+        json!({"sync_source": "btcpay", "payment_method_id": "BTC-CHAIN", "store_id": "shop",
+               "source_mode": "payments"}),
+        json!({"sync_source": "btcpay", "payment_method_id": "BTC-CHAIN"}),
+        json!({"payment_method_id": "BTC-CHAIN", "store_id": "shop"}),
+    ] {
+        conn.execute(
+            "UPDATE wallets SET config_json = ? WHERE id = 'w-pay'",
+            [config.to_string()],
+        )
+        .unwrap();
+        assert_eq!(proven(&conn), Vec::<String>::new(), "{config}");
+    }
+}

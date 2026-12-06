@@ -535,6 +535,18 @@ owner classified (a kind, taxability or Austrian override, or an applied
 commercial document) is not held. Linking it by hand (`transfers pair`),
 classifying it, or excluding it resolves the hold; the rows it held follow.
 
+Since 2026-12-05 the BTCPay sync stamps each wallet-history row it writes
+with `_kassiber_provenance: {"import_source": "btcpay"}` (file imports
+always strip the marker, so a file cannot claim it). The journal loader
+passes custody row-bound provenance for such a row (its quantity and raw
+hashes, in the list it keeps for Bark sends) only when the row sits in a
+`BTC-CHAIN` wallet source with a store, outside every file import batch,
+names its typed txid, and its raw object holds nothing but the
+wallet-history fields and the marker. Rows a sync stored before then take
+the marker when the sync reads them again: the first sync with this build
+reads the wallet's whole history once (unchanged pages otherwise return no
+rows).
+
 ## Exchange Lightning payments
 
 A platform's Lightning payout or deposit (today Strike's and River's CSV

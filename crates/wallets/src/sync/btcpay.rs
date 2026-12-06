@@ -223,6 +223,45 @@ fn page_field_or(meta: &Value, key: &str, default: Value) -> Value {
     get(meta, key).cloned().unwrap_or(default)
 }
 
+/// The checkpoint key saying this wallet's history was read once since the
+/// sync stamps its rows (`file_import::generic_json::BTCPAY_SYNC`).
+const ROW_PROVENANCE: &str = "btcpay_row_provenance";
+
+/// The checkpoint a wallet-history read starts from, and whether it reads
+/// the whole history: once, when rows the sync stored before it stamped
+/// them (outside file import batches) lack the marker, since unchanged
+/// pages return no rows and would never stamp them.
+fn history_checkpoint(
+    conn: &Connection,
+    scope: &Scope<'_>,
+    checkpoint: &Value,
+) -> Result<(Value, bool)> {
+    if truthy(&page_field(checkpoint, ROW_PROVENANCE)) {
+        return Ok((checkpoint.clone(), false));
+    }
+    let unstamped: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM transactions t
+               WHERE t.profile_id = ?1 AND t.wallet_id = ?2
+                 AND (CASE WHEN json_valid(t.raw_json) AND json_type(t.raw_json) = 'object'
+                   THEN json_type(t.raw_json, '$.TransactionId') IS NOT NULL
+                     AND json_type(t.raw_json, '$._kassiber_provenance') IS NULL
+                   ELSE 0 END)
+                 AND NOT EXISTS (SELECT 1 FROM import_batch_transactions b
+                   WHERE b.transaction_id = t.id))",
+            [scope.profile_id, scope.wallet_id().as_str()],
+            |row| row.get(0),
+        )
+        .map_err(crate::database_error)?;
+    if !unstamped {
+        return Ok((checkpoint.clone(), false));
+    }
+    let mut from = checkpoint.clone();
+    pop(&mut from, "btcpay_pages");
+    pop(&mut from, "btcpay_pagination");
+    Ok((from, true))
+}
+
 /// `_sync_btcpay_wallet` for a wallet whose `sync_source` is BTCPay.
 pub(crate) fn sync_wallet(
     conn: &Connection,
@@ -279,14 +318,9 @@ pub(crate) fn sync_wallet(
     // Payouts first: they tell the wallet import how much of a send was fee.
     let (mut provenance, provenance_checkpoint) =
         store_provenance(&env, scope, &name, &store_id, false, &previous_provenance)?;
+    let (read_from, reread) = history_checkpoint(conn, scope, &checkpoint)?;
     let (rows, meta) = wallet_history(
-        &env,
-        scope,
-        &backend,
-        &store_id,
-        &method,
-        page_size,
-        &checkpoint,
+        &env, scope, &backend, &store_id, &method, page_size, &read_from,
     )?;
     // The store's provenance is already written; the import stands alone.
     nested(conn, || {
@@ -368,9 +402,13 @@ pub(crate) fn sync_wallet(
                 ),
                 ("store_id", s(store.as_str())),
                 ("payment_method_id", s(method.as_str())),
+                (ROW_PROVENANCE, Value::Int(1.into())),
             ] {
                 set(&mut checkpoint, key, value);
             }
+        }
+        if reread {
+            set(&mut outcome, "provenance_reread", Value::Bool(true));
         }
         for (key, value) in fields {
             set(&mut outcome, key, value);
@@ -1136,6 +1174,61 @@ mod tests {
         assert_eq!(booked, 2);
         drop(conn);
         clean();
+    }
+
+    /// Rows the sync stored before it stamped them make the next read take
+    /// the whole history once; stamped or file-imported rows, or a
+    /// checkpoint saying the history was read since, do not.
+    #[test]
+    fn unstamped_history_rows_make_one_full_read() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE transactions(id TEXT, profile_id TEXT, wallet_id TEXT, raw_json TEXT);
+             CREATE TABLE import_batch_transactions(batch_id TEXT, transaction_id TEXT);",
+        )
+        .unwrap();
+        let wallet = dict([("id", s("w"))]);
+        let scope = Scope {
+            workspace_id: "ws",
+            profile_id: "p",
+            wallet: &wallet,
+        };
+        let paged = dict([
+            ("btcpay_pages", dict([("0", s("x"))])),
+            (
+                "btcpay_pagination",
+                dict([("legacy_wallet_paths", Value::Bool(true))]),
+            ),
+            ("store_id", s("shop")),
+        ]);
+        let read = |checkpoint: &Value| history_checkpoint(&conn, &scope, checkpoint).unwrap();
+        assert_eq!(read(&paged), (paged.clone(), false));
+        let insert = |id: &str, raw: &str| {
+            conn.execute(
+                "INSERT INTO transactions VALUES(?1, 'p', 'w', ?2)",
+                [id, raw],
+            )
+            .unwrap();
+        };
+        insert(
+            "stamped",
+            r#"{"TransactionId": "t", "_kassiber_provenance": {"import_source": "btcpay"}}"#,
+        );
+        insert("other", r#"{"txid": "t"}"#);
+        insert("file", r#"{"TransactionId": "t"}"#);
+        conn.execute(
+            "INSERT INTO import_batch_transactions VALUES('b', 'file')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(read(&paged), (paged.clone(), false));
+        insert("old", r#"{"TransactionId": "t"}"#);
+        let (from, reread) = read(&paged);
+        assert!(reread);
+        assert_eq!(from, dict([("store_id", s("shop"))]));
+        let mut done = paged.clone();
+        set(&mut done, ROW_PROVENANCE, Value::Int(1.into()));
+        assert_eq!(read(&done), (done.clone(), false));
     }
 
     fn error(code: &str, details: &str) -> AppError {
