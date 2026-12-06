@@ -2358,6 +2358,26 @@
     "rule": "A plan whose effects list was cut names no new rows."
   },
   {
+    "id": "A-failures-readback-withheld",
+    "file": "crates/ai/src/failures.rs",
+    "find": "    } else if record.details_shown {\n",
+    "replace": "    } else if true {\n",
+    "expect_failing": [
+      "readback_shows_details_only_where_the_result_did"
+    ],
+    "rule": "Recent-failure readback shows details only where the failed result itself showed them."
+  },
+  {
+    "id": "A-failures-core-profile",
+    "file": "crates/ai/src/select.rs",
+    "find": "            .chain(RUST_CORE_TOOL_NAMES.iter())\n",
+    "replace": "",
+    "expect_failing": [
+      "a_tool_filter_accepts_every_public_spelling"
+    ],
+    "rule": "The core tool profile allows the recent-failures read."
+  },
+  {
     "id": "A-failures-no-echoes",
     "file": "crates/ai/src/failures.rs",
     "find": "(identifier(&text, 96, b\".:\") && !echoes.contains(&text))",
@@ -2386,6 +2406,16 @@
       "a_caller_request_id_passes_the_secret_floor"
     ],
     "rule": "A caller's request id passes the secret floor before a failure record keeps it."
+  },
+  {
+    "id": "A-failures-readback-access",
+    "file": "crates/ai/src/failures.rs",
+    "find": "    let restricted = record.full_access_only && !full_access;\n",
+    "replace": "    let restricted = false;\n",
+    "expect_failing": [
+      "readback_shows_details_only_where_the_result_did"
+    ],
+    "rule": "A restricted reader never sees the code, hint or details of a full-access-only tool's failure."
   },
   {
     "id": "review-leg-id-reuse",

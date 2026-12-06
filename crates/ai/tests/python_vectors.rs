@@ -90,16 +90,19 @@ const RUST_ONLY_TOOLS: &[&str] = &[
     "ui.wallets.checkpoints.add",
     "ui.wallets.checkpoints.list",
     "ui.wallets.checkpoints.remove",
+    "ui.diagnostics.recent_failures",
 ];
 
 /// Rust-only tools and their capabilities, checked here since Python's vectors lack them.
-const RUST_ONLY: [(&str, &[&str]); 6] = [
+const RUST_ONLY: [(&str, &[&str]); 7] = [
     ("ui.sources.coverage", &["operations", "wallets"]),
     ("ui.sources.attest_coverage", &["operations", "wallets"]),
     ("ui.reports.wealth_preview", &["reports"]),
     ("ui.wallets.checkpoints.add", &["operations", "wallets"]),
     ("ui.wallets.checkpoints.list", &["operations", "wallets"]),
     ("ui.wallets.checkpoints.remove", &["operations", "wallets"]),
+    // Offered every turn: retrying blind is what it prevents.
+    ("ui.diagnostics.recent_failures", &["core"]),
 ];
 
 fn python_tools() -> impl Iterator<Item = &'static kassiber_ai::ToolEntry> {

@@ -269,6 +269,16 @@ the call ends. This applies to a paired desktop call and to
 support bundle. Carrying them over needs a reviewed broker-to-desktop channel
 (see TODO.md).
 
+`ui_diagnostics_recent_failures` (see [AI](ai.md#diagnosing-failed-tool-calls))
+reads the store back. It shows only records of the open book, and within
+that book only:
+
+- for a chat, the records of the same chat session, or of the current turn
+  before a new chat has an id;
+- for MCP, the server's own records.
+
+Another book's or another session's records never reach it.
+
 ## Tracebacks in error envelopes
 
 `internal_error` envelopes carry a sanitized `error.debug` string: paths
