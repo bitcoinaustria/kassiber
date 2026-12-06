@@ -427,6 +427,10 @@
      "transfers_only_confirmed": {
       "type": "boolean",
       "description": "Only after the user confirmed a file with no Type column is transfers only."
+     },
+     "amount_includes_fee": {
+      "type": "boolean",
+      "description": "The user's answer whether the file's send amounts already include their fee: true (whole debit, fee included) or false (fee paid on top). Ask when the plan blocks with fee_convention_unconfirmed; never guess."
      }
     }
    },
@@ -486,6 +490,10 @@
      "transfers_only_confirmed": {
       "type": "boolean",
       "description": "Only after the user confirmed a file with no Type column is transfers only."
+     },
+     "amount_includes_fee": {
+      "type": "boolean",
+      "description": "The user's answer whether the file's send amounts already include their fee: true (whole debit, fee included) or false (fee paid on top). Ask when the plan blocks with fee_convention_unconfirmed; never guess."
      },
      "plan_digest": {
       "type": "string",
@@ -4177,6 +4185,10 @@
         "minLength": 1
        }
       }
+     },
+     "amount_includes_fee": {
+      "type": "boolean",
+      "description": "The user's answer whether the document's send amounts already include their fee: true (whole debit, fee included) or false (fee paid on top). Ask when the plan blocks with fee_convention_unstated; never guess."
      }
     }
    },
@@ -4228,6 +4240,10 @@
         "minLength": 1
        }
       }
+     },
+     "amount_includes_fee": {
+      "type": "boolean",
+      "description": "The user's answer whether the document's send amounts already include their fee: true (whole debit, fee included) or false (fee paid on top). Ask when the plan blocks with fee_convention_unstated; never guess."
      },
      "plan_digest": {
       "type": "string",
