@@ -632,9 +632,14 @@ row's invoice label, the payment amount telling apart the VTXOs of one
 movement) or a payout (by payment hash or transaction) is booked under that
 payment's provenance key, so it links exactly; other rows are booked as
 `btcpay-bark:{store}:{row id}` and move to the provenance key once BTCPay
-reports the payment. Bark payment hashes (`payment_hash_source =
-btcpay_bark`) never pair automatically with another wallet; review such
-transfers. On-chain rows link under the exchange rules (2026-12-05; see
+reports the payment. A Bark Lightning send or receipt (`payment_hash_source =
+btcpay_bark`) links by its payment hash with one exact counterpart of the
+owner's other Lightning wallets or a platform
+([exchange Lightning payments](custody-resolution.md#exchange-lightning-payments))
+only with the `_kassiber_bark_sync` stamp the sync writes on it, which file
+imports strip; the first sync with a build that stamps reads the wallet's
+whole history once when earlier Lightning rows lack it (its outcome reports
+`provenance_reread: true`). On-chain rows link under the exchange rules (2026-12-05; see
 [custody resolution](custody-resolution.md#exchange-withdrawals-that-name-their-txid)):
 a send (`send-onchain`, `offboard`, `onchain-send`) whose `transactionHash`
 names owned watch-only wallets' observed receipts whose owned outputs add up
