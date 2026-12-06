@@ -129,8 +129,9 @@ fn embedded_catalog_has_every_definition() {
     // Python's 176, ui.journals.verify, the three bank-line tools, the two
     // source coverage tools, ui.reports.wealth_preview, the three balance
     // checkpoint tools, ui.diagnostics.recent_failures and
-    // ui.journals.quarantine_explain and ui.wallets.balance_trace.
-    assert_eq!(tools().len(), 189);
+    // ui.journals.quarantine_explain and ui.wallets.balance_trace, and
+    // ui.backends.query.
+    assert_eq!(tools().len(), 190);
     let reads = tools()
         .iter()
         .filter(|tool| tool.kind_class == KindClass::ReadOnly)
@@ -138,8 +139,9 @@ fn embedded_catalog_has_every_definition() {
     // Python's 110, ui.journals.verify, the bank-line suggestions,
     // ui.sources.coverage, ui.reports.wealth_preview,
     // ui.wallets.checkpoints.list, ui.diagnostics.recent_failures and
-    // ui.journals.quarantine_explain and ui.wallets.balance_trace.
-    assert_eq!(reads, 118);
+    // ui.journals.quarantine_explain and ui.wallets.balance_trace, and
+    // ui.backends.query.
+    assert_eq!(reads, 119);
     let egressing: Vec<&str> = tools()
         .iter()
         .filter(|tool| tool.egresses)
@@ -157,6 +159,7 @@ fn embedded_catalog_has_every_definition() {
             "ui.rates.latest",
             "ui.chain_analysis.acquire.apply",
             "ui.chain_analysis.sources.run",
+            "ui.backends.query",
         ]
     );
     // `REVERSIBLE_TOOLS` is the one place reversibility is assigned.

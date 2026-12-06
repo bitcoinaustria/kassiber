@@ -93,10 +93,11 @@ const RUST_ONLY_TOOLS: &[&str] = &[
     "ui.diagnostics.recent_failures",
     "ui.journals.quarantine_explain",
     "ui.wallets.balance_trace",
+    "ui.backends.query",
 ];
 
 /// Rust-only tools and their capabilities, checked here since Python's vectors lack them.
-const RUST_ONLY: [(&str, &[&str]); 9] = [
+const RUST_ONLY: [(&str, &[&str]); 10] = [
     ("ui.sources.coverage", &["operations", "wallets"]),
     ("ui.sources.attest_coverage", &["operations", "wallets"]),
     ("ui.reports.wealth_preview", &["reports"]),
@@ -115,6 +116,7 @@ const RUST_ONLY: [(&str, &[&str]); 9] = [
         "ui.wallets.balance_trace",
         &["operations", "reports", "review", "wallets"],
     ),
+    ("ui.backends.query", &["operations", "wallets"]),
 ];
 
 fn python_tools() -> impl Iterator<Item = &'static kassiber_ai::ToolEntry> {

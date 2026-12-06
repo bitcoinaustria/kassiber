@@ -8745,6 +8745,60 @@
    "summary_template": "Trace a wallet's balance",
    "egresses": false,
    "reversible": false
+  },
+  {
+   "name": "ui.backends.query",
+   "wire_name": "ui_backends_query",
+   "description": "Ask one of the user's Bitcoin backends (Bitcoin Core RPC, Esplora/mempool, or Electrum; the book's default unless backend names another) a fixed question about the Bitcoin network: tip (height, hash, time), sync_status (Core only: blocks vs headers, verification progress, pruning), fees (estimates in sat/vB for 1, 3, 6, 12, 24 and 144 blocks), mempool (size, total fees, minimum fee, fee histogram where the backend has one), block (by height, or by hash except on Electrum), tx_status (found, confirmations, block, vsize, fee where known, whether it signals RBF, for any txid), fee_bump (an unconfirmed transaction's fee rate against the estimates and the mempool minimum, and per target what a replacement (RBF, assuming a 1 sat/vB increment) or a child spending one output (CPFP, assuming 110 vB) would pay; advice only, Kassiber builds, signs and broadcasts nothing, so tell the user to bump it in their own wallet), mining (Core only: difficulty, network hashrate) or node_info (Core or Electrum: version, connection counts, reachable networks). This contacts that backend, so it always asks the user first, and asking about a txid tells that server the user is interested in it. A question the backend kind cannot answer returns supported=false with a reason and contacts nothing; say so instead of guessing. Answers are network observations, not accounting evidence: never treat them as ownership, cost basis or a tax fact.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "question"
+    ],
+    "properties": {
+     "question": {
+      "type": "string",
+      "enum": [
+       "tip",
+       "sync_status",
+       "fees",
+       "mempool",
+       "block",
+       "tx_status",
+       "fee_bump",
+       "mining",
+       "node_info"
+      ],
+      "description": "The question to ask."
+     },
+     "backend": {
+      "type": "string",
+      "description": "Backend name from ui_backends_list; omit for the book's default backend."
+     },
+     "height": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295,
+      "description": "Block height, for question=block (give height or hash)."
+     },
+     "hash": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{64}$",
+      "description": "Block hash, for question=block (give height or hash)."
+     },
+     "txid": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{64}$",
+      "description": "Transaction id, for question=tx_status or fee_bump."
+     }
+    }
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.backends.query",
+   "summary_template": "Ask a Bitcoin backend about the network",
+   "egresses": true,
+   "reversible": false
   }
  ],
  "aliases": {
