@@ -223,8 +223,10 @@ fn page_field_or(meta: &Value, key: &str, default: Value) -> Value {
     get(meta, key).cloned().unwrap_or(default)
 }
 
-/// The checkpoint key saying this wallet's history was read once since the
-/// sync stamps its rows (`file_import::generic_json::BTCPAY_SYNC`).
+/// The checkpoint key saying this wallet's history was read in full once
+/// because rows lacked the sync's stamp
+/// (`file_import::generic_json::BTCPAY_SYNC`); a row the full read could not
+/// stamp (one BTCPay no longer lists) never forces another.
 const ROW_PROVENANCE: &str = "btcpay_row_provenance";
 
 /// The checkpoint a wallet-history read starts from, and whether it reads
@@ -402,9 +404,13 @@ pub(crate) fn sync_wallet(
                 ),
                 ("store_id", s(store.as_str())),
                 ("payment_method_id", s(method.as_str())),
-                (ROW_PROVENANCE, Value::Int(1.into())),
             ] {
                 set(&mut checkpoint, key, value);
+            }
+            // Recorded only once a full read happened, so a wallet whose
+            // rows were stamped from the start keeps Python's checkpoint.
+            if reread {
+                set(&mut checkpoint, ROW_PROVENANCE, Value::Int(1.into()));
             }
         }
         if reread {
