@@ -5,17 +5,21 @@
 //! - another platform wallet's movement row (two of the owner's exchange
 //!   accounts).
 //!
-//! Neither has observer authority, so neither exchange rule can pair it.
+//! - a BTCPay Bark wallet's on-chain send or receive the Bark sync wrote
+//!   (since 2026-12-05), against a platform row or a file-imported row.
+//!
+//! None has observer authority, so neither exchange rule can pair it.
 //! The owner decided (2026-12-01) that such a row is the counterpart of a
 //! platform row when both name the same txid and the exact principal, or,
 //! for a platform row naming no txid, when it is the only row of exact
 //! principal within the amount-and-time window and the platform row its only
-//! candidate. A file row without a txid never counts. The rule runs after
+//! candidate. A file row without a txid never counts, and a Bark row links
+//! only by the txid it names, never by amount and time. The rule runs after
 //! the observer-backed rules and only over rows they left free, so it never
 //! outranks or displaces an observed counterpart; several candidates hold.
 use super::{
     amount_time::{self, DayOnly},
-    anchor,
+    anchor, bark,
     claims::principal,
     destination,
     exchange::ExchangeTxidProof,
@@ -43,6 +47,9 @@ enum Side {
     /// A row of one of the owner's wallets imported from a file, naming a
     /// valid txid.
     File,
+    /// A BTCPay Bark wallet's on-chain principal row (`bark::shaped`); it
+    /// counts only with the Bark sync's provenance (`Admit`).
+    Bark,
 }
 
 /// Tax-tool migration wallet kinds: one export mixes every account the user
@@ -54,8 +61,10 @@ const MIGRATION: [&str; 2] = ["blockpit", "cointracking"];
 /// authority, the owner deciding nothing about it, and either a platform
 /// row its typed data does not mark off chain (a deposit without a fee of
 /// its own) or a file-imported row of another wallet that names a valid
-/// txid and never had observer provenance. A Bark row has its own rule; a
-/// migration wallet's row is never a file record.
+/// txid and never had observer provenance, or a Bark on-chain principal
+/// row in its own shape (whose sync provenance `Admit` checks); any other
+/// row with a Bark payload (a file claiming to be one) is none. A migration
+/// wallet's row is never a file record.
 fn side<R: Row + ?Sized>(row: &R, observation: &Value) -> Option<Side> {
     if truth(&observation["authoritative_chain_observation"])
         || !amount_time::bitcoin(observation)
@@ -63,9 +72,11 @@ fn side<R: Row + ?Sized>(row: &R, observation: &Value) -> Option<Side> {
         || !platforms::movement(row.at("kind"))
         || amount_time::decided(row)
         || invalid_transfer_identity(row)
-        || graph::is_bark_onchain_row_ref(row)
     {
         return None;
+    }
+    if graph::is_bark_onchain_row_ref(row) {
+        return (bark::shaped(row) && amount_time::chain_event(observation)).then_some(Side::Bark);
     }
     if amount_time::platform_kind(row) {
         let credited_fee =
@@ -128,22 +139,36 @@ fn day<R: Row + ?Sized>(out: &R, incoming: &R) -> DayOnly {
     }
 }
 
-/// The pair compiler's recheck of a recorded move: both sides recorded, at
-/// least one a platform row, in different wallets on one network, the exact
+/// Whether a recorded move may join these two sides: a platform row and
+/// any other recorded row, or a Bark row and a file row. Two file rows, and
+/// two Bark rows (two of the owner's Bark stores), never.
+fn sides_pair(from: Side, to: Side) -> bool {
+    match (from, to) {
+        (Side::Bark, Side::Bark) => false,
+        (Side::Platform, _) | (_, Side::Platform) => true,
+        (Side::Bark, Side::File) | (Side::File, Side::Bark) => true,
+        (Side::File, Side::File) => false,
+    }
+}
+
+/// The pair compiler's recheck of a recorded move: both sides recorded
+/// (`sides_pair`), in different wallets on one network, the exact
 /// principal; and either one Bitcoin transaction both name, or a platform
-/// row naming no txid within the window of the other.
+/// row naming no txid within the window of the other (never for a Bark row).
 pub(super) fn shape(pair: &Value, source: &Value, target: &Value) -> bool {
     let (out, incoming) = (&pair["out"], &pair["in"]);
     let (Some(from), Some(to)) = (side(out, source), side(incoming, target)) else {
         return false;
     };
     let same_event = source["event_key"] == target["event_key"] && amount_time::chain_event(source);
-    let window = ((from == Side::Platform && txidless(out))
-        || (to == Side::Platform && txidless(incoming)))
+    let window = from != Side::Bark
+        && to != Side::Bark
+        && ((from == Side::Platform && txidless(out))
+            || (to == Side::Platform && txidless(incoming)))
         && amount_time::paired(source, target, day(out, incoming));
     let network = source["event_key"]["network"].as_str().unwrap_or_default();
     let both = from == Side::Platform && to == Side::Platform;
-    (from == Side::Platform || to == Side::Platform)
+    sides_pair(from, to)
         && addresses_agree(out, incoming, network, same_event, both)
         && source["direction"] == "outbound"
         && target["direction"] == "inbound"
@@ -178,6 +203,17 @@ pub(super) fn link(
 ) -> Result<Linked, String> {
     let mut linked = Linked::default();
     let mut taken = taken.clone();
+    // Bark rows the Bark sync wrote, unchanged since; any other Bark-shaped
+    // row (a file claiming to be one) is no side at all.
+    let provenance = bark::provenance(snapshot);
+    let mut synced = BTreeSet::new();
+    for row in &snapshot.transactions {
+        let id = anchor(row);
+        if graph::is_bark_onchain_row_ref(row) && bark::synced(&row.json(), &id, &provenance)? {
+            synced.insert(id);
+        }
+    }
+    let admitted = |id: &str, side: Side| side != Side::Bark || synced.contains(id);
     let free = |id: &str, taken: &Ids| {
         !id.is_empty() && !taken.contains(id) && !context.excluded.contains(id)
     };
@@ -198,6 +234,14 @@ pub(super) fn link(
             || dismissed.contains(&(out_id.clone(), in_id.clone()))
             || source["event_key"] != target["event_key"]
             || !shape(pair, source, target)
+            || [
+                (&pair["out"], &out_id, source),
+                (&pair["in"], &in_id, target),
+            ]
+            .into_iter()
+            .any(|(row, id, observation)| {
+                side(row, observation).is_none_or(|side| !admitted(id, side))
+            })
         {
             continue;
         }
@@ -213,7 +257,8 @@ pub(super) fn link(
     let recorded = |row: &Record| {
         let id = anchor(row);
         let observation = context.observations.get(&id)?;
-        Some((id.clone(), side(row, observation)?))
+        let side = side(row, observation).filter(|side| admitted(&id, *side))?;
+        Some((id.clone(), side))
     };
     // Same txid, more than one row on a side: a platform row whose receipts
     // together conserve its principal (a split), or with two receipts of
@@ -386,7 +431,8 @@ fn window(
         let Some(observation) = context.observations.get(&id) else {
             continue;
         };
-        let Some(side) = side(row, observation) else {
+        // A Bark row links only by the txid it names.
+        let Some(side) = side(row, observation).filter(|side| *side != Side::Bark) else {
             continue;
         };
         let open =
