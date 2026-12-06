@@ -2,7 +2,7 @@
 //! text and select fields, option cards, check rows, settings-style groups and rows, the step
 //! footer and the step track.
 
-use rune::{Color, El, LoopSpec, TextEdit, TextStyle, col, el, row, text};
+use rune::{Color, El, TextEdit, TextStyle, col, el, row, text};
 use rune_kit::Placement;
 use rune_kit::TextInput;
 
@@ -10,7 +10,8 @@ use crate::app::App;
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant, button_surface, button_with, field, form_kit};
+use crate::txdetail::widgets::{field, form_kit};
+use crate::ui::button::{Size, Variant, button, button_busy, button_trailing};
 use crate::ui::ic;
 use crate::ui::oneline::{Cut, revealed};
 
@@ -137,32 +138,25 @@ impl<'a> Text<'a> {
             input = input.secure().revealed(self.revealed);
             let key = self.key;
             let show = t("common:passphraseReveal.show");
-            let reveal = row()
-                .key(format!("{key}-reveal"))
-                .size(tk.r(2.0), tk.r(2.0))
-                .center()
-                .radius(tk.r(0.375))
-                .hover(tk.accent)
-                .role("button")
-                .label(show)
-                .help(t(if self.revealed {
-                    "common:passphraseReveal.hide"
-                } else {
-                    "common:passphraseReveal.show"
-                }))
-                .checked(self.revealed)
-                .focusable(!self.disabled)
-                .disabled(self.disabled)
-                .on_press(move |a: &mut App| {
-                    if !a.onboarding.reveal.remove(key) {
-                        a.onboarding.reveal.insert(key);
-                    }
-                })
-                .child(ic(
-                    if self.revealed { &I::EYE_OFF } else { &I::EYE },
-                    tk.r(1.0),
-                    tk.muted_fg,
-                ));
+            let reveal = crate::ui::icon_button(
+                tk,
+                &format!("{key}-reveal"),
+                if self.revealed { &I::EYE_OFF } else { &I::EYE },
+                &show,
+            )
+            .help(t(if self.revealed {
+                "common:passphraseReveal.hide"
+            } else {
+                "common:passphraseReveal.show"
+            }))
+            .checked(self.revealed)
+            .focusable(!self.disabled)
+            .disabled(self.disabled)
+            .on_press(move |a: &mut App| {
+                if !a.onboarding.reveal.remove(key) {
+                    a.onboarding.reveal.insert(key);
+                }
+            });
             input = input.trailing(row().pr(tk.r(0.125)).child(reveal));
         }
         let mut f = field(tk, input.build(&k).key(self.key.to_owned())).border(
@@ -770,23 +764,16 @@ pub fn step_actions(
     if let Some(b) = back {
         let back_label = t("common:actions.back");
         right = right.child(
-            button_surface(
+            button(
                 tk,
-                row()
-                    .key("onb-back")
-                    .h(tk.r(2.25))
-                    .px(tk.r(0.75))
-                    .gap(tk.r(0.5))
-                    .center(),
+                "onb-back",
                 Variant::Ghost,
-                tk.r(2.25),
+                Size::Sm,
+                Some(&I::ARROW_LEFT),
+                &back_label,
+                true,
             )
-            .role("button")
-            .label(back_label.clone())
-            .focusable(true)
-            .on_press(b)
-            .child(ic(&I::ARROW_LEFT, tk.r(0.875), i.ink2))
-            .child(text(back_label).font(tk.tsm(500.0)).color(i.ink2)),
+            .on_press(b),
         );
     }
     let enabled = !disabled && !busy;
@@ -795,35 +782,33 @@ pub fn step_actions(
     } else {
         label_text.unwrap_or_else(|| t("common:actions.continue"))
     };
-    let mut primary = button_surface(
-        tk,
-        row()
-            .key("onb-continue")
-            .h(tk.r(2.25))
-            .px(tk.r(0.75))
-            .gap(tk.r(0.5))
-            .center(),
-        Variant::Default,
-        tk.r(2.25),
-    )
-    .role("button")
-    .label(text_label.clone())
-    .focusable(enabled)
-    .disabled(!enabled)
+    // The step's one primary: a forward arrow after the label, the spinner before it while busy.
+    let mut primary = if busy {
+        button_busy(
+            tk,
+            "onb-continue",
+            Variant::Default,
+            Size::Sm,
+            true,
+            None,
+            &text_label,
+            enabled,
+        )
+    } else {
+        button_trailing(
+            tk,
+            "onb-continue",
+            Variant::Default,
+            Size::Sm,
+            None,
+            &text_label,
+            &I::ARROW_RIGHT,
+            enabled,
+        )
+    }
     .default_button();
     if enabled {
         primary = primary.on_press(submit);
-    } else {
-        primary = primary.opacity(0.5);
-    }
-    if busy {
-        primary = primary
-            .child(ic(&I::LOADER_CIRCLE, tk.r(1.0), tk.primary_fg).looping(LoopSpec::rotation(1.0)))
-            .child(text(text_label).font(tk.tsm(500.0)).color(tk.primary_fg));
-    } else {
-        primary = primary
-            .child(text(text_label).font(tk.tsm(500.0)).color(tk.primary_fg))
-            .child(ic(&I::ARROW_RIGHT, tk.r(0.875), tk.primary_fg));
     }
     right = right.child(primary);
     row()
@@ -964,53 +949,6 @@ pub fn error_banner(tk: &Tk, msg: &str) -> El {
 pub fn note(tk: &Tk, glyph: &'static rune::Icon, s: &str) -> El {
     let c = ink(tk).ink3;
     crate::ui::icon_note(tk, glyph, c, c, s)
-}
-
-/// `Button size="lg"`: `crate::ui::button` at `Size::Lg`, with an optional trailing glyph.
-pub fn button_lg(
-    tk: &Tk,
-    key: &str,
-    variant: Variant,
-    glyph: Option<&'static rune::Icon>,
-    label_text: &str,
-    trailing: Option<&'static rune::Icon>,
-    enabled: bool,
-) -> El {
-    match trailing {
-        Some(g) => crate::ui::button::button_trailing(
-            tk,
-            key,
-            variant,
-            Size::Lg,
-            glyph,
-            label_text,
-            g,
-            enabled,
-        ),
-        None => crate::ui::button::button(tk, key, variant, Size::Lg, glyph, label_text, enabled),
-    }
-}
-
-/// A plain shadcn button (re-export for the views).
-pub fn button(
-    tk: &Tk,
-    key: &str,
-    variant: Variant,
-    size: Size,
-    glyph: Option<&'static rune::Icon>,
-    label_text: &str,
-    enabled: bool,
-) -> El {
-    button_with(
-        tk,
-        key.to_owned(),
-        variant,
-        size,
-        glyph,
-        None,
-        label_text,
-        enabled,
-    )
 }
 
 /// `t("network.label", …)` for a reach and moment.

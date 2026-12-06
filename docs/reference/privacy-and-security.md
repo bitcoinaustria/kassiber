@@ -111,7 +111,7 @@ configurable.
 | Every 5 minutes while the window is visible, once this session has already reached the open book's servers itself: a wallet sync or book refresh, a connection test, or **Check connections**. The first round runs one interval after that first contact | only the backends that book's wallets sync from, as the daemon resolves them (defaults included); never rate providers, exchanges, or other listed services | the same probe as **Check connections**, bound to that book with `expected_scope`, so a round stops once another book is open | the same as the row above, repeated on that interval, which also tells those servers when Kassiber is running. Being online alone starts nothing: launch, opening a book, and display reads never count as contact, and opening another book starts over. There is no separate switch; the panel's **Online** switch (offline mode) stops it. It also pauses while the system reports no network, the window is hidden, or maintenance is running. Results stay in memory for the session and are dropped when offline mode turns on |
 | Desktop launch after 10 seconds and every 24 hours while open when the setup / **Settings → Privacy → Allow GitHub update checks** permission is enabled; macOS **Check for Updates…** and clicking the sidebar version line check only under the same permission | stable builds: `https://api.github.com/repos/bitcoinaustria/kassiber/releases/latest`; prerelease builds: `https://api.github.com/repos/bitcoinaustria/kassiber/releases?per_page=20` (GitHub, one page) | unauthenticated HTTPS GET; redirects refused | IP, User-Agent, request timing, and that a Kassiber release check occurred; no project, wallet, book, build hash, hostname, device, or installation identifier is sent |
 | Explicit `kassiber update` while the same permission is enabled | matching stable/prerelease GitHub endpoint above | foreground unauthenticated HTTPS GET; redirects refused | same release-check metadata as above. No other CLI command contacts GitHub: the update banner shown by ordinary commands only reads the local cache an explicit check or the desktop wrote, and nothing refreshes it in the background |
-| Explicit `kassiber backends trust-certificate <name>`, or **Fetch certificate** / **Trust this server** in the desktop certificate dialog (backend settings, or beside a sync error caused by an untrusted or changed certificate) | only that saved backend's server, through its configured proxy | a TLS handshake that stops after the server's certificate and handshake signature are checked; no application data, no backend credentials, no HTTP request to the backend. The configured proxy is still negotiated as for any connection (SOCKS5, or HTTP `CONNECT` for HTTP backends, including the proxy's own credentials). **Trust this server** repeats the handshake once and pins the certificate only if it matches the fingerprint the user confirmed | IP, request timing, the TLS server name (SNI), and that a client looked at the server's certificate. Never on launch, display reads, status, opening Settings, a connection test, or a sync; offline mode and `KASSIBER_NO_EGRESS` refuse it before any connection. Not an AI or MCP tool. See [self-signed certificates](backends.md#self-signed-certificates) |
+| Explicit `kassiber backends trust-certificate <name>`, or **Fetch certificate** / **Trust this server** in the desktop certificate dialog (backend settings, beside a sync error caused by an untrusted or changed certificate, or in the Add backend form after its connection test failed on the certificate) | only that saved backend's server, through its configured proxy; for a backend being added, only the form's endpoint through the form's proxy (and **Trust this server** then re-runs the form's connection test with the pin) | a TLS handshake that stops after the server's certificate and handshake signature are checked; no application data, no backend credentials, no HTTP request to the backend. The configured proxy is still negotiated as for any connection (SOCKS5, or HTTP `CONNECT` for HTTP backends, including the proxy's own credentials). **Trust this server** repeats the handshake once and pins the certificate only if it matches the fingerprint the user confirmed | IP, request timing, the TLS server name (SNI), and that a client looked at the server's certificate. Never on launch, display reads, status, opening Settings, a connection test, or a sync; offline mode and `KASSIBER_NO_EGRESS` refuse it before any connection. Trusting a new backend's certificate saves no backend. Not an AI or MCP tool. See [self-signed certificates](backends.md#self-signed-certificates) |
 | `wallets sync` against the built-in `mempool` backend | `https://mempool.bitcoin-austria.at/api` (Bitcoin Austria) | Esplora over HTTPS | IP, User-Agent, scripthashes, query timing, descriptor scan shape |
 | `wallets sync` against the built-in `fulcrum` default | `ssl://index.bitcoin-austria.at:50002` (Bitcoin Austria) | Electrum JSON-RPC over TLS | IP, queried scripthashes, query timing |
 | `wallets sync` against the built-in `liquid` default | `ssl://les.bullbitcoin.com:995` (BullBitcoin) | Electrum JSON-RPC over TLS | IP, queried Liquid scripthashes, query timing |
@@ -146,6 +146,11 @@ An already transmitted request cannot be recalled.
 Saved freshness cancellation is rechecked before each subsequent compatibility
 HTTP request or Electrum batch, including active-book prefetch. Network workers
 wait for that check on the thread owning the book's SQLite connection.
+Each multi-wallet sync limits simultaneous wallet fetches per configured host.
+The public defaults are one Electrum wallet and two Esplora wallets. See
+[parallel wallet syncs](backends.md#parallel-wallet-syncs) for overrides and scope.
+The transport reads the live offline preference before sending a request,
+including on pooled HTTP sockets.
 HTTP retry backoff with an active cancellation check sleeps in at most 100 ms
 slices and rechecks between slices; it keeps the same retry and total-wait caps.
 Native BDK/LWK Electrum observers check before opening connections, between
@@ -405,10 +410,10 @@ with an unknown evidence label and a limitation; it cannot claim an exact zero.
 **Online** in the title-bar connection panel (off means offline), **Settings →
 Privacy → Work offline**, and `kassiber offline on|off|status` set one machine-wide switch,
 in the manner of Sparrow Wallet's offline mode. It is stored in an owner-only
-`config/offline-mode.json` under the state root, so the desktop daemon and
-every CLI process read it before connecting. A file that exists but is
-unreadable, symlinked, or of an unknown schema counts as offline. Reading or
-changing the switch contacts nothing and needs no unlocked book.
+`config/offline-mode.json` under the state root. The desktop daemon and every
+CLI process resolve the same path and read it before connecting. A file that
+exists but is unreadable, symlinked, or of an unknown schema counts as offline.
+Reading or changing the switch contacts nothing and needs no unlocked book.
 
 While it is on, every boundary `KASSIBER_NO_EGRESS` covers refuses with
 `network_egress_disabled`, loopback nodes included. So do the paths that
@@ -1067,6 +1072,13 @@ Export performs no network I/O.
   compare the fingerprint with the server itself before confirming. After
   that, a different certificate fails with `tls_certificate_changed` and is
   never accepted or re-pinned without the same explicit confirmation.
+  For a public server you do not run (some listed servers use self-signed
+  certificates), compare it with a fingerprint the operator publishes, not
+  with what the same connection shows. With verification on, an expired
+  certificate is never accepted, pinned or not (`tls_certificate_expired`);
+  `INSECURE=1` skips every certificate check, dates included. A pin the
+  trust flow wrote accepts only that exact certificate, never another leaf
+  it signed.
 - **Plain HTTP to Bitcoin Core is only safe on localhost.** Kassiber
   will send RPC credentials over `http://` to whatever URL you
   configure. Tunnel remote nodes over SSH / VPN / TLS proxy.
@@ -1191,6 +1203,22 @@ memory. Kassiber sends no app attribution headers, such as OpenRouter's
   backend URLs, wallet config JSON, or raw wallet files. Wallet and backend
   tools return labels, kinds, URL presence flags, credential presence flags,
   and status-style metadata only.
+- **Compile-failure reasons are an allowlist, not error text.** A held row's
+  `evidence.compile_failure` and an activating component plan's
+  `compile_failures` (see [custody resolution](custody-resolution.md#why-a-transaction-is-quarantined))
+  carry a stable `rule` code with the compiler's fixed text for that code, the
+  issue code, the compared transaction's asset code, the component, gap,
+  transaction, allocation, leg and payout ids as stored, checked enumerations
+  (`role`, `drift_kind`, `effective_state`, `evidence_status`) and exact
+  integer amounts. The stored compiler message is never copied: a message
+  the rule table does not know (one that quotes an operand, say) reads as
+  `rule: "unlisted"` without text. A stranded route reports one total per
+  asset and unit, never the custody locations it is keyed by. Only the three compile-failure
+  issue types qualify, so an event or interpreter error never reaches a
+  provider this way. `compile_check_incomplete` carries only the check's
+  error code and a fixed hint, and `review_operation_failed` keeps the
+  domain's message under the same tool-result redaction as every other
+  error.
 - **Mutating AI tools require explicit consent.** The mutating surface covers
   maintenance, metadata, transfer, loan, source-of-funds, review, and
   accounting tools; each is classified in the tool catalog. Each call emits a redacted preview and waits

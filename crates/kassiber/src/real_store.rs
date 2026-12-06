@@ -134,6 +134,14 @@ fn context() -> Result<Context, AppError> {
     Context::from_env().map_err(error)
 }
 
+fn live_offline_state() -> kassiber_net::Offline {
+    match kassiber_setup::offline::state_from_env() {
+        Some(true) => kassiber_net::Offline::Offline,
+        Some(false) => kassiber_net::Offline::Online,
+        None => kassiber_net::Offline::Unavailable,
+    }
+}
+
 /// Whether offline mode (failing closed on an unreadable preference) or
 /// `KASSIBER_NO_EGRESS` refuses the graph's automatic wallet-backend lookup.
 fn wallet_backend_offline(context: &Context) -> bool {
@@ -1136,25 +1144,12 @@ impl kassiber_wallets::analysis_ops::Runtime for AnalysisRuntime {
         kassiber_wallets::analysis_ops::SystemRuntime { offline: true }.epoch()
     }
     fn offline(&self) -> bool {
-        Context::from_env()
-            .ok()
-            .and_then(|ctx| kassiber_setup::offline::preference_path(&ctx).ok())
-            .is_none_or(|path| kassiber_setup::offline::enabled(&path))
+        kassiber_setup::offline::state_from_env().unwrap_or(true)
     }
     /// Re-reads the preference on every route check, failing closed.
     fn gate(&self) -> kassiber_net::Gate {
-        use kassiber_net::{Gate, Ledger, Offline};
-        Gate::new(
-            || match Context::from_env()
-                .ok()
-                .and_then(|ctx| kassiber_setup::offline::preference_path(&ctx).ok())
-            {
-                Some(path) if kassiber_setup::offline::enabled(&path) => Offline::Offline,
-                Some(_) => Offline::Online,
-                None => Offline::Unavailable,
-            },
-            Ledger::default(),
-        )
+        use kassiber_net::{Gate, Ledger};
+        Gate::new(live_offline_state, Ledger::default())
     }
 }
 impl kassiber_setup::Sources for ReportSources {
@@ -1635,7 +1630,7 @@ impl Book for RealBook {
             return self.identify_wallets(args);
         }
         if kassiber_chain::probes::KINDS.contains(&operation) {
-            use kassiber_net::{Gate, Ledger, Offline};
+            use kassiber_net::{Gate, Ledger};
             let args = serde_json::from_str::<serde_json::Value>(
                 &kassiber_pyjson::dumps(args, &Default::default())
                     .map_err(|_| AppError::new("validation", "Invalid probe arguments"))?,
@@ -1649,17 +1644,7 @@ impl Book for RealBook {
                 .filter(|s| !s.trim().is_empty())
                 .map(|name| self.backends.resolve(self.conn()?, name))
                 .transpose()?;
-            let gate = Gate::new(
-                || match Context::from_env()
-                    .ok()
-                    .and_then(|ctx| kassiber_setup::offline::preference_path(&ctx).ok())
-                {
-                    Some(path) if kassiber_setup::offline::enabled(&path) => Offline::Offline,
-                    Some(_) => Offline::Online,
-                    None => Offline::Unavailable,
-                },
-                Ledger::process(),
-            );
+            let gate = Gate::new(live_offline_state, Ledger::process());
             // This branch is reached only for one explicit registered daemon
             // request, after expected_scope and database unlock checks.
             let consent =
@@ -2091,19 +2076,7 @@ impl Book for RealBook {
             } else {
                 kassiber_wallets::freshness::native::Consent::report_read(&plan)
             };
-            let gate = kassiber_net::Gate::new(
-                || match Context::from_env()
-                    .ok()
-                    .and_then(|ctx| kassiber_setup::offline::preference_path(&ctx).ok())
-                {
-                    Some(path) if kassiber_setup::offline::enabled(&path) => {
-                        kassiber_net::Offline::Offline
-                    }
-                    Some(_) => kassiber_net::Offline::Online,
-                    None => kassiber_net::Offline::Unavailable,
-                },
-                kassiber_net::Ledger::default(),
-            );
+            let gate = kassiber_net::Gate::new(live_offline_state, kassiber_net::Ledger::default());
             let backends = &self.backends;
             let conn = self
                 .book
@@ -2322,16 +2295,27 @@ impl Book for RealBook {
         let sources = journals::Sources;
         #[cfg(not(feature = "test-harness"))]
         let sources = kassiber_transfers::SystemSources;
-        kassiber_transfers::execute_with_sources(
-            self.conn()?,
-            &kassiber_transfers::Scope {
-                workspace_id: &workspace_id,
-                profile_id: &profile_id,
-            },
-            operation,
-            args,
-            &sources,
-        )
+        let scope = kassiber_transfers::Scope {
+            workspace_id: &workspace_id,
+            profile_id: &profile_id,
+        };
+        let conn = self.conn()?;
+        let result =
+            kassiber_transfers::execute_with_sources(conn, &scope, operation, args, &sources)
+                .map_err(|error| {
+                    if CUSTODY_REVIEW_OPERATIONS.contains(&operation) {
+                        kassiber_journals::review_workflow::coded_failure(error)
+                    } else {
+                        error
+                    }
+                })?;
+        if operation == "transfers.components.plan" {
+            // Name the planned components the compiler would refuse.
+            return Ok(kassiber_journals::component_preview::with_compile_failures(
+                conn, &scope, args, result, &sources,
+            ));
+        }
+        Ok(result)
     }
     fn review(
         &mut self,
@@ -2358,7 +2342,7 @@ impl Book for RealBook {
             authored_source,
             &sources,
         )
-        .map_err(review_error)
+        .map_err(review_failure)
     }
     fn review_plan_job(
         &mut self,
@@ -2370,8 +2354,11 @@ impl Book for RealBook {
             kassiber_envelope::get(args, "profile"),
         )?;
         let conn = self.conn()?;
-        // The clock is sampled once, here, as `review` samples it.
-        let as_of = REVIEW_SOURCES.now_precise(conn)?;
+        // The clock is sampled once, here, as `review` samples it; its failure
+        // is coded as every other preview failure is.
+        let as_of = REVIEW_SOURCES
+            .now_precise(conn)
+            .map_err(kassiber_journals::review_workflow::coded_failure)?;
         let field = |key| {
             kassiber_envelope::get(args, key)
                 .cloned()
@@ -2387,7 +2374,7 @@ impl Book for RealBook {
             &field("expected_input_version"),
             &as_of,
         )
-        .map_err(review_error)?;
+        .map_err(review_failure)?;
         Ok(Box::new(ReviewPlan(job)))
     }
     fn metadata(
@@ -3207,18 +3194,8 @@ impl Book for RealBook {
         grant: kassiber_wallets::freshness::graph::Grant,
         stop: &kassiber_wallets::scan::Cancellation,
     ) -> Result<Option<Value>, AppError> {
-        use kassiber_net::{Gate, Ledger, Offline};
-        let gate = Gate::new(
-            || match Context::from_env()
-                .ok()
-                .and_then(|ctx| kassiber_setup::offline::preference_path(&ctx).ok())
-            {
-                Some(path) if kassiber_setup::offline::enabled(&path) => Offline::Offline,
-                Some(_) => Offline::Online,
-                None => Offline::Unavailable,
-            },
-            Ledger::process(),
-        );
+        use kassiber_net::{Gate, Ledger};
+        let gate = Gate::new(live_offline_state, Ledger::process());
         let backends = &self.backends;
         let conn = self
             .book
@@ -3506,12 +3483,29 @@ fn review_error(error: kassiber_journals::review_workflow::Error) -> AppError {
     }
 }
 
+/// A review failure as every review entry point returns it: the domain's
+/// error, coded when the domain left it uncoded.
+fn review_failure(error: kassiber_journals::review_workflow::Error) -> AppError {
+    kassiber_journals::review_workflow::coded_failure(review_error(error))
+}
+
+/// The custody plan and apply operations whose uncoded failures are coded
+/// as review failures (`review_workflow::coded_failure`).
+const CUSTODY_REVIEW_OPERATIONS: [&str; 4] = [
+    "transfers.components.plan",
+    "transfers.components.apply",
+    "transfers.gaps.plan",
+    "transfers.gaps.apply",
+];
+
 /// A desktop review preview: the plan runs on the daemon's worker.
 struct ReviewPlan(kassiber_journals::review_workflow::PlanJob);
 
 impl kassiber_runtime::store::ReviewPlanJob for ReviewPlan {
     fn run(self: Box<Self>, cancelled: &(dyn Fn() -> bool + Sync)) -> Result<Value, AppError> {
-        self.0.run(&REVIEW_SOURCES, cancelled).map_err(review_error)
+        self.0
+            .run(&REVIEW_SOURCES, cancelled)
+            .map_err(review_failure)
     }
 }
 
@@ -3691,23 +3685,13 @@ impl RealBook {
         preview_token: Option<&str>,
         resolved: &mut Option<String>,
     ) -> Result<Value, AppError> {
-        use kassiber_net::{Consent, Gate, Ledger, Offline};
+        use kassiber_net::{Consent, Gate, Ledger};
         use kassiber_wallets::file_import::{exchange_api, Identity};
         // backends.resolve_backend(runtime_config, name) over the merged view.
         let mut backends = self.backends.clone();
         backends.merge(self.conn()?)?;
         let config = backends.resolve_configured(self.conn()?, Some(backend))?;
-        let gate = Gate::new(
-            || match Context::from_env()
-                .ok()
-                .and_then(|ctx| kassiber_setup::offline::preference_path(&ctx).ok())
-            {
-                Some(path) if kassiber_setup::offline::enabled(&path) => Offline::Offline,
-                Some(_) => Offline::Online,
-                None => Offline::Unavailable,
-            },
-            Ledger::process(),
-        );
+        let gate = Gate::new(live_offline_state, Ledger::process());
         #[cfg(feature = "test-harness")]
         let identity = std::env::var("KASSIBER_RUST_TEST_IMPORT_IDS")
             .ok()

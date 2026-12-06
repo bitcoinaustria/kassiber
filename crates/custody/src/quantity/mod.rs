@@ -2,6 +2,7 @@
 //! comparison-only artifacts never write or grant accounting authority.
 pub mod allocation;
 mod arbitration;
+pub mod compile_failure;
 pub(crate) use arbitration::DecisionRef;
 pub use arbitration::PostingView;
 pub mod balances;

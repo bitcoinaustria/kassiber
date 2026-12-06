@@ -24,12 +24,13 @@ pub mod refresh;
 use rune::{Cx, El, TextEdit, Tx, col, row, text};
 use serde_json::{Value, json};
 
-use super::btcpay::form::{self, Variant, button, input, setup_field, xs};
+use super::btcpay::form::{self, input, setup_field, xs};
 use super::btcpay::model::Tone;
 use crate::app::{App, Reply, ToastTone};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::button::{Size, Variant, button, button_busy};
 use crate::ui::field_error;
 use crate::ui::ic;
 use crate::wallets::conn::Conn;
@@ -626,12 +627,14 @@ pub fn panel(
         ))
         .child(
             row().child(
-                form::link_button(
+                button(
                     tk,
                     "exchange-key-page",
-                    &I::EXTERNAL_LINK,
+                    Variant::Link,
+                    Size::Xs,
+                    Some(&I::EXTERNAL_LINK),
                     &tr("connections:exchange.guide.open", &[("provider", provider)]),
-                    tk.fg,
+                    true,
                 )
                 .on_press_tx(move |a: &mut App, tx: &mut Tx| {
                     stm(a).link_error = None;
@@ -696,12 +699,13 @@ pub fn panel(
     out = out.child(xs(tk, t("connections:exchange.field.stored"), tk.muted_fg));
 
     let pending = s.test_pending;
-    let mut test_btn = button(
+    let mut test_btn = button_busy(
         tk,
         "exchange-test",
         Variant::Outline,
-        true,
-        pending.then_some((&I::LOADER_CIRCLE, tk.r(1.0), true)),
+        Size::Sm,
+        pending,
+        None,
         &if pending {
             t("connections:exchange.test.pending")
         } else {
@@ -839,12 +843,13 @@ pub fn sync_card(app: &App, _cx: &mut Cx<App>, tk: &Tk, c: &Conn, disabled: bool
     let pending = mine && sync_pending(app);
     let enabled = !(disabled || pending || needs_rust || key_stored == Some(false));
 
-    let mut sync_btn = button(
+    let mut sync_btn = button_busy(
         tk,
         "exchange-sync-now",
         Variant::Outline,
-        true,
-        Some((&I::REFRESH_CW, tk.r(1.0), pending)),
+        Size::Sm,
+        pending,
+        Some(&I::REFRESH_CW),
         &if pending {
             t("connections:exchange.sync.running")
         } else {

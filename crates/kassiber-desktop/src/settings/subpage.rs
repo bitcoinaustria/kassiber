@@ -17,10 +17,10 @@ use std::hash::{Hash, Hasher};
 
 use rune::{El, ScrollSpec, col, row, text};
 
-use super::controls::{Btn, btn_lg};
 use crate::app::App;
 use crate::i18n::{t, tc};
 use crate::theme::Tk;
+use crate::ui::button::{Size, Variant, button};
 
 /// Which sub-page is open. Each one's open flag stays in its form state (the replies that
 /// finish a flow clear it), so this is derived, never stored on its own.
@@ -244,6 +244,8 @@ pub fn adopt(app: &mut App, before: Option<Vec<u64>>) {
 pub fn close_page(app: &mut App) {
     let s = &mut app.settings;
     s.backend.open = false;
+    // The certificate dialog goes with its page: a fetch or trust still running answers nobody.
+    s.backend.cert = Default::default();
     s.aiform.open = false;
     s.dialog.reset_open = false;
     s.dialog.delete_open = false;
@@ -603,7 +605,15 @@ pub fn view(app: &App, tk: &Tk, kind: Kind, layer: &mut Vec<El>) -> El {
 
 /// The page's Cancel: the same leave as Back.
 pub fn cancel_button(tk: &Tk, key: &str, enabled: bool) -> El {
-    let b = btn_lg(tk, key, &t("common:actions.cancel"), Btn::Outline, enabled);
+    let b = button(
+        tk,
+        key,
+        Variant::Outline,
+        Size::Sm,
+        None,
+        &t("common:actions.cancel"),
+        enabled,
+    );
     if enabled {
         b.on_press(|a: &mut App| leave(a, After::Back))
     } else {
@@ -627,22 +637,26 @@ pub fn discard_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                 .gap(tk.r(0.5))
                 .justify_end()
                 .child(
-                    btn_lg(
+                    button(
                         tk,
                         "set-discard-cancel",
+                        Variant::Outline,
+                        Size::Sm,
+                        None,
                         &t("common:actions.cancel"),
-                        Btn::Outline,
                         true,
                     )
                     .autofocus()
                     .on_press(|a: &mut App| a.settings.discard = None),
                 )
                 .child(
-                    btn_lg(
+                    button(
                         tk,
                         "set-discard-ok",
+                        Variant::Destructive,
+                        Size::Sm,
+                        None,
                         &t("transactions:sheet.footer.discard"),
-                        Btn::Destructive,
                         true,
                     )
                     .on_press(discard_confirmed),
@@ -663,16 +677,17 @@ pub fn discard_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
 /// The breadcrumb's middle crumb while a page is open: pressing it is Back.
 pub fn crumb(tk: &Tk, parent: usize) -> El {
     let label = section_label(parent);
-    row()
-        .key("set-crumb-section")
-        .radius(tk.r(0.25))
-        .px(tk.r(0.125))
-        .role("link")
-        .label(label.clone())
-        .focusable(true)
-        .hover(tk.accent)
-        .on_press(|a: &mut App| leave(a, After::Back))
-        .child(text(label).font(tk.tsm(400.0)).color(tk.muted_fg))
+    button(
+        tk,
+        "set-crumb-section",
+        Variant::Link,
+        Size::Sm,
+        None,
+        &label,
+        true,
+    )
+    .role("link")
+    .on_press(|a: &mut App| leave(a, After::Back))
 }
 
 /// Page anchors a deep link may name (`/settings/<slug>#<anchor>`): the section they belong to.

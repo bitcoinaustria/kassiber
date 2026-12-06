@@ -10,10 +10,24 @@ use crate::i18n::t;
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::ic;
+use crate::ui::oneline::{Cut, revealed};
 
 /// Closes whichever select or menu is open in this part.
 pub fn close_popup(a: &mut App) {
     a.reports.books.popup = None;
+}
+
+/// A dialog's close ×: the shared ghost icon button at 1.75 rem.
+fn close_button(tk: &Tk, key: &str) -> El {
+    crate::ui::button::icon_button(
+        tk,
+        format!("{key}-close"),
+        crate::ui::button::Variant::Ghost,
+        tk.r(1.75),
+        &I::X,
+        tk.r(0.875),
+        t("common:actions.close"),
+    )
 }
 
 /// `DialogContent className="sm:max-w-md"`: a faint `kb-glass-backdrop`, then the
@@ -57,18 +71,10 @@ pub fn dialog(
             .on_press(close)
             .a11y_hidden(),
     );
-    let close_btn = row()
-        .key(format!("{key}-close"))
-        .size(tk.r(1.75), tk.r(1.75))
-        .center()
-        .radius(tk.r(0.375))
-        .hover(tk.accent)
-        .role("button")
-        .label(t("common:actions.close"))
-        .focusable(true)
-        .on_press(close)
-        .child(ic(&I::X, tk.r(1.0), tk.muted_fg))
-        .pin(None, Some(tk.r(0.75)), Some(tk.r(0.75)), None);
+    let close_btn =
+        close_button(tk, key)
+            .on_press(close)
+            .pin(None, Some(tk.r(0.75)), Some(tk.r(0.75)), None);
     let width = (win_w - tk.r(2.0)).min(tk.r(28.0));
     let surface = crate::shell::glass_dialog(
         tk,
@@ -128,18 +134,10 @@ pub fn dialog_scroll(
             .on_press(close)
             .a11y_hidden(),
     );
-    let close_btn = row()
-        .key(format!("{key}-close"))
-        .size(tk.r(1.75), tk.r(1.75))
-        .center()
-        .radius(tk.r(0.375))
-        .hover(tk.accent)
-        .role("button")
-        .label(t("common:actions.close"))
-        .focusable(true)
-        .on_press(close)
-        .child(ic(&I::X, tk.r(1.0), tk.muted_fg))
-        .pin(None, Some(tk.r(0.75)), Some(tk.r(0.75)), None);
+    let close_btn =
+        close_button(tk, key)
+            .on_press(close)
+            .pin(None, Some(tk.r(0.75)), Some(tk.r(0.75)), None);
     let width = (win_w - tk.r(2.0)).min(width);
     let max_h = (win_h - top - tk.r(1.0)).max(tk.r(12.0));
     let body = col()
@@ -371,26 +369,21 @@ pub fn select_menu(
     choose: impl Fn(&mut App, &str) + Clone + 'static,
 ) {
     let mut p = crate::ui::popup::Popup::listbox(anchor, close_popup);
-    // The popup's scroll viewport doesn't pass its content's width up, so the list takes the
-    // widest row's width itself (label, Preview badge, the check's `pr-8`): never narrower
-    // than its trigger, and no row clipped mid-badge.
-    let widest = options
-        .iter()
-        .map(|(_, label, badge)| option_w(tk, label, *badge))
-        .fold(0.0, f32::max);
+    // The list fits its widest row (label, Preview badge, the check's `pr-8`) as long as no
+    // label `grow`s (see `ui::popup`), and is never narrower than its trigger.
     let list = col()
-        .min_w(min_w.max(widest + 2.0 * tk.r(0.25)))
+        .min_w(min_w)
         .padding(tk.r(0.25))
         .label(anchor.to_owned());
     for (v, label, badge) in options {
         let checked = v == current;
         let pick = choose.clone();
         let val = v.clone();
-        let mut item = row()
-            .min_w(0.0)
-            .grow(1.0)
-            .center_y()
-            .child(text(label.clone()).font(tk.tsm(400.0)).color(tk.fg));
+        let mut item = row().shrink().center_y().child(
+            revealed(label.clone(), Cut::of(&label))
+                .font(tk.tsm(400.0))
+                .color(tk.fg),
+        );
         if badge {
             item = item.child(preview_badge(tk));
         }
@@ -439,20 +432,6 @@ pub fn select_menu(
     );
 }
 
-/// An option row's natural width: `pl-2`, the label, the Preview badge (`ml-1.5`, `px-2`,
-/// its hairline) where it has one, then `pr-8` for the check.
-fn option_w(tk: &Tk, label: &str, badge: bool) -> f32 {
-    let m = |s: &str, style: rune::TextStyle| rune::text::measure(s, &[], style, None).0;
-    let mut w = tk.r(0.5) + m(label, tk.tsm(400.0)) + tk.r(2.0);
-    if badge {
-        w += tk.r(0.375)
-            + 2.0 * tk.r(0.5)
-            + 2.0
-            + m(&t("common:taxCountry.previewBadge"), tk.txs(500.0));
-    }
-    w.ceil() + 1.0
-}
-
 /// A `DropdownMenuContent` under `anchor` (`p-1`, `w-48` here), modal as Radix's default.
 /// `items` are (row, key, label) from [`menu_item`].
 pub fn dropdown(
@@ -493,5 +472,11 @@ pub fn menu_item(tk: &Tk, key: &str, glyph: &'static Icon, label: &str) -> El {
         .label(label.to_owned())
         .focusable(true)
         .child(ic(glyph, tk.r(1.0), tk.muted_fg))
-        .child(text(label.to_owned()).font(tk.tsm(400.0)).color(tk.fg))
+        .child(
+            text(label.to_owned())
+                .font(tk.tsm(400.0))
+                .color(tk.fg)
+                .wrap_anywhere()
+                .shrink(),
+        )
 }

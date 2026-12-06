@@ -848,6 +848,21 @@ projections stay Python. Progress and remaining work for this slice:
   mix coins; the CSV names other-coin statements and rows it skips); a cross-process
   nonce lock if concurrent CLI and desktop syncs of one key turn out common
   (a refused nonce asks to sync again meanwhile).
+- [ ] Strike fee-inclusive repair on open: Strike sends and sales with a
+  `Fee BTC` are stored fee-inclusive since 2026-12-05, but rows an earlier
+  build stored are repaired only when the export is imported again (which
+  also moves an executed target order stored as its reservation to the
+  execution, and proves rows from before import runs by their raw record,
+  `fee_reading::record_of`). Extend `kassiber_store::fee_reading::classify`
+  with a Strike source under a new migration id (the raw record reproduces
+  `Amount BTC` and `Fee BTC`), holding rows a review anchors as
+  `fee_reading_needs_reimport`. Cancelled target orders an earlier build
+  stored as a sale and a receive, and open ones it stored as a sale, stay
+  until the owner excludes them; detect and hold them in the same pass.
+- [ ] Strike balance check: `GET /v1/balances` (`partner.balances.read`) as
+  an `api` balance checkpoint against the CSV-imported wallet (BTC `total`
+  plus `stacks`), user-triggered only. The API cannot replace the export (no
+  payment or currency-exchange listing).
 - [ ] Exchange contract follow-ups: bring Bull Bitcoin, Coinfinity, Pocket,
   River, Strike and 21bitcoin onto the [exchange contract](docs/reference/exchange-contract.md)
   where they are exchange-shaped (they keep their Python-pinned identities and
@@ -1745,6 +1760,20 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
 
 ## Accounting correctness and custody
 
+- [ ] Exchange fiat lost in the finalized tax projection: a custody slice
+  keeps the row's `fiat_rate` and clears `fiat_value`/`fiat_value_exact`
+  (`crates/custody/src/finalized_projection/principal.rs`), and the tax
+  engine values a row by its rate before its stored value
+  (`tax-engine/core/src/ledger/normalize.rs`, `spot_price`). A priced
+  exchange row whose stored fiat is not the rate times the quantity (a
+  fiat fee on top or taken off) is taxed at the rate: a Strike sale of
+  0.001 BTC at `BTC Price` 100000 that credited 99 after a fee of 1 is
+  booked with proceeds 100, and a buy that cost 1001 with basis 1000.
+  Every importer that stores a price beside a fee-adjusted fiat value
+  does this, before and after the 2026-12-05 Strike changes (PR #935
+  review R1-BUG-1). Decide whether the projection carries the stored fiat
+  per slice or importers store the effective rate; either changes tax
+  amounts and needs owner sign-off and a golden rewrite.
 - [x] Python reference (wrong numbers): FIFO lot order among acquisitions
   sharing `occurred_at` and `created_at` fell back to the random row id, so
   books built from the same import booked different gains. Composition, the
@@ -2029,6 +2058,44 @@ See [tax countries](docs/reference/tax-countries.md) and
 
 ## Quarantine follow-ups
 
+- [ ] Name a refused component compilation in review cases and review-plan
+  effects. Held rows (`evidence.compile_failure`) and activating component
+  plans (`compile_failures`) already do
+  ([why a transaction is quarantined](docs/reference/custody-resolution.md#why-a-transaction-is-quarantined));
+  `review cases` and the plan's `before`/`after` do not, because adding the
+  key changes frozen Python goldens: `crates/transfers/tests/review_cases.json`,
+  `review_plans.json` and the review effects and apply vectors all contain
+  compile-failure scenarios. Implementation: project
+  `state.custody_quantity["issues"]` through
+  `kassiber_custody::quantity::compile_failure` in
+  `review_workflow::cases` (per quarantine, by `quarantine_issue_ids`) and in
+  `review_effects::effects_without_tax` (outside the economic digest). Done
+  when the owner signs off the additive golden diff, the goldens are rewritten
+  through their write mode with a test-data lock bump, and
+  `crates/kassiber/tests/component_compile_reason.rs` asserts both surfaces.
+- [ ] Run the activating component plan's compile check off the daemon request
+  loop. `transfers.components.plan` with activation builds the journals of an
+  in-memory copy synchronously, so the desktop's daemon serves nothing else
+  meanwhile. Measured on 2026-12-05 with a debug build on a synthetic book:
+  2,000 rows, draft plan 0.15 s against activating plan 1.0 s; 10,000 rows,
+  0.45 s against 4.6 s (a `journals process` there took 3.2 s). Move it onto
+  the review worker path (`ReviewPlanJob`, cancellable by a newer preview) as
+  `ui.review.plan` does. Done when a status request queued behind an
+  activating component preview answers without waiting for the build.
+- [ ] Teach the assistant's static texts compile failures, book-wide leg ids
+  and `review_operation_failed`. `crates/ai/skill_references/journal-processing.md`
+  should say: read `compile_failure(s)` before retrying a component; a plain
+  `fee` leg equals the source's recorded fee, and an unrecorded network fee
+  the owner confirms is a `reviewed_residual:network_fee` leg; a replacement
+  created beside a supersede needs fresh leg ids. The AI catalog's leg `id`
+  description ("Stable component-local leg id") invites models to reuse the
+  superseded component's ids. Recorded sessions pin the skill-reference text
+  and the catalog is the recorded Python registry, so both change with a
+  reviewed session re-record and a test-data lock bump. Alternatively, `create`
+  could map supplied leg ids onto derived ones as `revise` does, which changes
+  stored ids for every create that supplies them (frozen book fixtures name
+  explicit ids).
+
 - [ ] Resolve outbound collaborative rows without excluding them. A received
   Payjoin now clears through its acquisition kind
   ([a Payjoin you received](docs/reference/custody-resolution.md#a-payjoin-you-received)),
@@ -2174,6 +2241,25 @@ See [tax countries](docs/reference/tax-countries.md) and
 
 ## Imports, source evidence, and wallet workflows
 
+- [ ] Testnet4 follow-ups ([book networks](docs/reference/book-networks.md#testnet3-and-testnet4)):
+  chain analysis (`chain-analysis … --network`, graph queries, labels, watches,
+  acquisition, PSBT reads and the assistant's graph tools) still refuses
+  `testnet4` (owner decision pending): its network lists are pinned by frozen
+  goldens (`analysis_traversal.json`, `analysis_watches.json`, the AI
+  `vectors.json`, then the MCP `registry.json`), and acquisition's `genesis()`
+  allowlist leaves `testnet4` out although `kassiber_chain::genesis` has its
+  hash; and a bare `tpub`/`upub`/`vpub` pasted without
+  an explicit network is labelled `test` (testnet3) by `ui.wallets.create` and
+  script-type detection, so in a testnet4 (or signet/regtest) book the desktop
+  should pass the book's bound network instead of leaving it to the key prefix;
+  Esplora and compatibility-Electrum sync trust the backend's saved network
+  (as for signet and testnet3 before testnet4): verifying the endpoint's
+  genesis block there adds a request to every such sync and its recordings;
+  a BTCPay store's `tb1` methods (which BTCPay names `test`) cannot be
+  mapped onto an already tracked testnet4 wallet, because `network_compatible`
+  turns off `existing_wallet` with the balance imports: that action only
+  attaches provenance, so it could stay open once the store's chain is checked
+  (its node's genesis block), while the balance imports stay refused.
 - [x] Import bank statements (CAMT.053, bank CSV) as source-of-funds evidence:
   exact amounts, masked IBANs, deduped re-imports, rollback, exact unique
   purchase suggestions, accept into a reviewed `fiat_purchase` source, report
@@ -2459,6 +2545,18 @@ Remaining:
 
 ## Desktop and handoffs
 
+- [ ] Dropdown and menu text fit follow-ups (review of `t3/dropdown-text-fit`):
+  the trailing spacer in `kit_menu` and similar rows adds one extra row gap
+  (Rune has no `ml-auto`); submenus (`kit_menu` sub path, `Popup::mount_sub`)
+  skip the window cap of `ui::popup::surface_width`; the overview menu's
+  separators keep a fixed width and its sub-trigger labels still `grow`;
+  `custody/kit.rs` `menu_of` sets `.w` on rows while the surface may now be
+  wider. Still cut outside dropdowns (German): onboarding stepper, AI preset
+  cards, journals sort button, overview goal value, assistant picker hints and
+  reasoning column. Headless scenes never learn the window size
+  (`shell.window_w` stays 0), so window-sized surfaces render at their
+  fallback widths: the Settings modal at 1440 pt in a 980×700 render, the
+  network popover (`network`, `overflow-network`) at 2 pt.
 - [ ] Add `--draft` and `--privacy-mode` to the non-wealth CLI report exports
   (`crates/cli/src/spec_data.rs`, forwarded by `crates/cli/src/reports.rs`).
   The desktop and assistant exports already accept both, and the CLI has them
@@ -2709,6 +2807,26 @@ on the CLI, daemon and desktop.
 
 ## Privacy and security follow-ups
 
+- [ ] Key exposure ([key exposure](docs/reference/key-exposure.md)) follow-ups:
+  give the assistant and MCP a redacted `ui_reports_key_exposure` tool (status
+  counts, script types, amounts and wallet labels; no addresses, outpoints or
+  keys), which needs a reviewed re-record of the sessions that pin the tool
+  list; and an opt-in check of the other script types of a wallet's keys
+  (Keyhole's cross-format scan), which needs consented lookups for addresses
+  the wallet does not watch. The desktop page asks the assistant under
+  Privacy Mirror's screen route until `/key-exposure` joins `SCREEN_ROUTES`
+  (`crates/ai/src/chat/args.rs`, the catalog's route enum), in the same re-record.
+  Still open from the #927/#928 external review: a replaced transaction is
+  recognized only when the book stores the confirmed spender of the same
+  input or retracted the replaced one (otherwise its change still counts);
+  a bare P2PK key carried by an unwatched input's prevout does not join the
+  key index yet (only keys an input's unlocking data revealed do);
+  an inventory `spent_at` without a spender on a confirmed coin or in an
+  inventory-only wallet, and a hashlock-only P2WSH spend, count as exposed
+  (cautious by design until the owner decides otherwise);
+  amounts stay in the accessibility value under the app-wide hide modes
+  (`ui::sensitive`, an app-wide choice).
+
 - [ ] Backend certificate trust ([self-signed certificates](docs/reference/backends.md#self-signed-certificates))
   follow-ups: let the notification for an untrusted or
   changed certificate open the trust dialog directly (its source condition
@@ -2716,8 +2834,12 @@ on the CLI, daemon and desktop.
   title-bar connection check. Carry managed pins in `.kassiber` backups and
   rebind their paths on restore, so a restored backend keeps its confirmed
   trust instead of failing closed until it is trusted again. Teach the
-  `wallets-backends` skill reference the two certificate error codes (now in
-  docs/reference/ai.md) in the next reviewed re-record of its sessions.
+  `wallets-backends` skill reference the three certificate error codes (now
+  in docs/reference/ai.md) in the next reviewed re-record of its sessions.
+  Remove a pin trusted from the Add backend form that was never saved (and a
+  deleted backend's pin) once no backend names it; both stay on disk today.
+  Editing a saved backend's URL or proxy keeps its pinned certificate (the
+  Add form drops a pin on any endpoint change); drop or re-review it there too.
 
 - [ ] Harden against infostealers running as the user: `exports/` and
   `attachments/` sit outside SQLCipher, CLI remembered unlock on Linux is
