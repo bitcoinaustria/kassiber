@@ -82,18 +82,162 @@ require_command hdiutil
 require_command rustup
 require_command cargo
 
+resolve_install_target() {
+  # Update the copy macOS already knows: two bundles with one identifier make
+  # Finder, Spotlight and `open -a` start whichever LaunchServices prefers.
+  # Without one, install to ~/Applications, which needs no administrator.
+  local installed="" dir
+  for dir in /Applications "$HOME/Applications"; do
+    if [ -d "$dir/$APP_PRODUCT_NAME.app" ]; then
+      if [ -n "$installed" ]; then
+        echo "WARNING: $dir/$APP_PRODUCT_NAME.app is a second copy; macOS may open it instead." >&2
+      else
+        installed="$dir/$APP_PRODUCT_NAME.app"
+      fi
+    fi
+  done
+  printf '%s' "${installed:-$HOME/Applications/$APP_PRODUCT_NAME.app}"
+}
+
+is_idle_gui_mcp_forwarder() {
+  local comm="$1" command="$2" args
+  if [ "${command#"$comm"}" != "$command" ]; then
+    args="${command#"$comm"}"
+  else
+    args="${command#* }"
+    [ "$args" = "$command" ] && args=""
+  fi
+  args="${args#"${args%%[![:space:]]*}"}"
+  case "$args" in
+    "--cli "*) args="${args#--cli }" ;;
+    "cli "*) args="${args#cli }" ;;
+    *) return 1 ;;
+  esac
+  args="${args#"${args%%[![:space:]]*}"}"
+  case " $args " in
+    *" --operator-broker-server "*|*" daemon "*|*" mcp call "*) return 1 ;;
+  esac
+  case "$args" in
+    --provider-broker|--provider-broker\ *|--provider-broker-mcp|--provider-broker-mcp\ *)
+      return 0
+      ;;
+    "mcp serve"|"mcp serve "*|-*" mcp serve"|-*" mcp serve "*)
+      return 0
+      ;;
+  esac
+  return 1
+}
+
+require_install_target_closed() {
+  local installed="$1"
+  local my_uid ps_out line pid uid rest comm command blocking=""
+  my_uid="$(id -u)"
+  if ! ps_out="$(ps -axo pid=,uid=,comm=)"; then
+    echo "Could not inspect running processes with ps; refusing to overwrite $installed." >&2
+    exit 1
+  fi
+  [ -n "$ps_out" ] || return 0
+  while IFS= read -r line; do
+    line="${line#"${line%%[![:space:]]*}"}"
+    [ -n "$line" ] || continue
+    pid="${line%%[[:space:]]*}"
+    rest="${line#"$pid"}"
+    rest="${rest#"${rest%%[![:space:]]*}"}"
+    uid="${rest%%[[:space:]]*}"
+    comm="${rest#"$uid"}"
+    comm="${comm#"${comm%%[![:space:]]*}"}"
+    case "$pid" in
+      ''|*[!0-9]*) continue ;;
+    esac
+    [ "$uid" = "$my_uid" ] || continue
+    case "$comm" in
+      "$installed/Contents/MacOS/"*)
+        command="$(ps -ww -o command= -p "$pid" 2>/dev/null || true)"
+        if [ -z "$command" ]; then
+          if kill -0 "$pid" 2>/dev/null; then
+            command="$comm"
+          else
+            continue
+          fi
+        fi
+        if is_idle_gui_mcp_forwarder "$comm" "$command"; then
+          continue
+        fi
+        blocking="${blocking}  pid ${pid}: ${command}
+"
+        ;;
+    esac
+  done <<< "$ps_out"
+  if [ -n "$blocking" ]; then
+    echo "Quit $APP_PRODUCT_NAME ($installed) before installing over it, then run this script again:" >&2
+    printf '%s' "$blocking" >&2
+    exit 1
+  fi
+}
+
+warn_running_from_installed() {
+  local installed="$1"
+  local my_uid ps_out line pid uid rest comm command parent parent_command found=""
+  my_uid="$(id -u)"
+  if ! ps_out="$(ps -axo pid=,uid=,comm= 2>/dev/null)"; then
+    return 0
+  fi
+  [ -n "$ps_out" ] || return 0
+  while IFS= read -r line; do
+    line="${line#"${line%%[![:space:]]*}"}"
+    [ -n "$line" ] || continue
+    pid="${line%%[[:space:]]*}"
+    rest="${line#"$pid"}"
+    rest="${rest#"${rest%%[![:space:]]*}"}"
+    uid="${rest%%[[:space:]]*}"
+    comm="${rest#"$uid"}"
+    comm="${comm#"${comm%%[![:space:]]*}"}"
+    case "$pid" in
+      ''|*[!0-9]*) continue ;;
+    esac
+    [ "$uid" = "$my_uid" ] || continue
+    case "$comm" in
+      "$installed/Contents/"*)
+        command="$(ps -ww -o command= -p "$pid" 2>/dev/null || printf '%s' "$comm")"
+        parent="$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ' || true)"
+        parent_command="$(ps -o command= -p "${parent:-0}" 2>/dev/null | cut -c1-120 || true)"
+        found="${found}  pid ${pid}: ${command}
+    started by pid ${parent:-?}: ${parent_command:-unknown}
+"
+        ;;
+    esac
+  done <<< "$ps_out"
+  if [ -n "$found" ]; then
+    echo >&2
+    echo "WARNING: These background processes are still running from the replaced" >&2
+    echo "bundle ($installed/Contents/):" >&2
+    printf '%s' "$found" >&2
+    echo "Restart their parent client(s) so they pick up the newly installed binary." >&2
+  fi
+}
+
+INSTALL_TARGET=""
+if [ "$INSTALL" -eq 1 ]; then
+  case ",$BUNDLES," in
+    *,app,*) ;;
+    *)
+      echo "--install needs the app bundle; include app in BUNDLES." >&2
+      exit 2
+      ;;
+  esac
+  INSTALL_TARGET="$(resolve_install_target)"
+  require_install_target_closed "$INSTALL_TARGET"
+fi
+
 DATA_HELPER="$ROOT/scripts/macos-kassiber-data.sh"
 # Fail before the long build rather than after it: the snapshot needs every
-# Kassiber process stopped. The snapshot itself runs last, closest to the
-# app's first launch.
-if [ "$BACKUP" -eq 1 ]; then
-  running="$(pgrep -fl 'Contents/MacOS/kassiber-ui|kassiber-cli-[a-z0-9_]+-apple-darwin|--operator-broker-server|-m kassiber( |$)' || true)"
-  if [ -n "$running" ]; then
-    echo "Kassiber is running. Quit every Kassiber app and CLI so your books can be" >&2
-    echo "backed up before this build opens them (or pass --no-backup):" >&2
-    printf '%s\n' "$running" >&2
-    exit 3
-  fi
+# blocking Kassiber process stopped (idle MCP servers with no open book files
+# are tolerated). The snapshot itself runs last, closest to the app's first
+# launch.
+if [ "$BACKUP" -eq 1 ] && ! "$DATA_HELPER" check; then
+  echo "Your books are backed up before this build opens them; quit the processes" >&2
+  echo "above, or pass --no-backup to skip the backup." >&2
+  exit 3
 fi
 
 # The product version lives in the backend crate.
@@ -226,9 +370,11 @@ snapshot) before this build can open them. List or restore with:
   $DATA_HELPER list
   $DATA_HELPER restore <snapshot>"
   else
-    snapshot_note="Backup: FAILED. Quit every Kassiber app, then run
-  $DATA_HELPER snapshot
-before opening $APP_PRODUCT_NAME."
+    rc=$?
+    echo >&2
+    echo "Backup failed (exit $rc); refusing to finish or install $APP_PRODUCT_NAME without a snapshot." >&2
+    echo "Resolve the error above and retry, or pass --no-backup to skip the backup." >&2
+    exit "$rc"
   fi
 fi
 
@@ -238,24 +384,8 @@ if [ "$INSTALL" -eq 1 ]; then
     echo "--install needs the app bundle; include app in BUNDLES." >&2
     exit 1
   fi
-  # Update the copy macOS already knows: two bundles with one identifier make
-  # Finder, Spotlight and `open -a` start whichever LaunchServices prefers.
-  # Without one, install to ~/Applications, which needs no administrator.
-  installed=""
-  for dir in /Applications "$HOME/Applications"; do
-    if [ -d "$dir/$APP_PRODUCT_NAME.app" ]; then
-      if [ -n "$installed" ]; then
-        echo "WARNING: $dir/$APP_PRODUCT_NAME.app is a second copy; macOS may open it instead." >&2
-      else
-        installed="$dir/$APP_PRODUCT_NAME.app"
-      fi
-    fi
-  done
-  installed="${installed:-$HOME/Applications/$APP_PRODUCT_NAME.app}"
-  if pgrep -f "$installed/Contents/MacOS/" >/dev/null 2>&1; then
-    echo "Quit $APP_PRODUCT_NAME ($installed) before installing over it, then run this script again." >&2
-    exit 1
-  fi
+  installed="$INSTALL_TARGET"
+  require_install_target_closed "$installed"
   if [ ! -e "$installed" ]; then
     mkdir -p "$(dirname "$installed")"
     run ditto "$OUTPUT_DIR/$APP_PRODUCT_NAME.app" "$installed"
@@ -273,6 +403,7 @@ if [ "$INSTALL" -eq 1 ]; then
   fi
   run codesign --verify --deep --strict "$installed"
   run "$ROOT/scripts/install-macos-desktop-cli.sh" "$installed"
+  warn_running_from_installed "$installed"
   install_note="Installed: $installed
 Open it with: open \"$installed\""
 fi

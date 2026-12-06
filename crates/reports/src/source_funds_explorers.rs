@@ -199,6 +199,10 @@ pub fn link(conn: &Connection, txid: &str, tx: &Value) -> Result<Option<Value>> 
                 "mempool.space testnet".into(),
                 "https://mempool.space/testnet".into(),
             )),
+            ("bitcoin", "testnet4") => Some((
+                "mempool.space testnet4".into(),
+                "https://mempool.space/testnet4".into(),
+            )),
             ("bitcoin", "signet") => Some((
                 "mempool.space signet".into(),
                 "https://mempool.space/signet".into(),

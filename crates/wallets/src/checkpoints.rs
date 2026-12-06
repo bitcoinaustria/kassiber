@@ -21,6 +21,9 @@ pub const ORIGINS: [&str; 5] = ["api", "file", "chain", "node", "manual"];
 /// The origins stored in `balance_checkpoints`; `chain` and `node` are derived.
 pub const STORED_ORIGINS: [&str; 3] = ["api", "file", "manual"];
 pub const ASSETS: [&str; 2] = ["BTC", "LBTC"];
+/// Checkpoint fields a read for the assistant or a trace leaves out: an
+/// imported file or backend name, and an attachment.
+pub const PRIVATE_FIELDS: [&str; 2] = ["origin_ref", "attachment_id"];
 const MSAT_PER_BTC: i128 = 100_000_000_000;
 /// BTC amounts are whole msat: at most 11 fractional digits.
 const BTC_DECIMALS: usize = 11;
@@ -415,7 +418,12 @@ pub fn compare(
             .map_err(database_error)?;
         while let Some(row) = rows.next().map_err(database_error)? {
             let at: Option<String> = row.get(0).map_err(database_error)?;
-            if let Some(at) = at.as_deref().and_then(time::parse) {
+            // The unknown-time placeholder is no time (it parses as 1970).
+            if let Some(at) = at
+                .as_deref()
+                .filter(|at| !kassiber_envelope::occurred_at::is_unknown(at))
+                .and_then(time::parse)
+            {
                 first = Some(first.map_or(at, |f| f.min(at)));
             }
         }
@@ -451,7 +459,11 @@ pub fn compare(
         while let Some(row) = rows.next().map_err(database_error)? {
             let at: Option<String> = row.get(0).map_err(database_error)?;
             let amount: i64 = row.get(1).map_err(database_error)?;
-            let Some(at) = at.as_deref().and_then(time::parse) else {
+            let Some(at) = at
+                .as_deref()
+                .filter(|at| !kassiber_envelope::occurred_at::is_unknown(at))
+                .and_then(time::parse)
+            else {
                 return Ok(unknown(
                     "undated_postings",
                     "Some of the wallet's journal postings have no date, so its balance at this time is unknown.".into(),
@@ -534,7 +546,7 @@ pub fn compare(
     );
     if quarantined > 0 {
         message.push_str(&format!(
-            " {quarantined} quarantined transaction(s) of this wallet are not in the book balance."
+            " {quarantined} quarantined transaction(s) of this wallet may be missing from the book balance (a quarantined row may or may not keep its quantity)."
         ));
     }
     if excluded > 0 {
@@ -563,10 +575,12 @@ pub fn compare(
 /// differ from the imported history. Exchange modules name their scope.
 pub fn scope_note(scope: &str) -> Option<&'static str> {
     Some(match scope {
-        "kraken_spot" => "Kraken's figure is the spot balance (XXBT/XBT); staked and Earn balances (XBT.F, XBT.B, XBT.S, XBT.M, XBT.P) and futures are excluded, but funds still in transit are included.",
-        "coinbase_btc_accounts" => "Coinbase's figure is the sum of every BTC account's balance, including vaults; a pending send or receive may already be included.",
-        "binance_spot_free_plus_locked" => "Binance's figure is the spot wallet (free plus locked in open orders); Earn, Funding, margin and futures wallets are excluded. Binance spot trades are not imported from the API, so they appear as a difference.",
-        "bitpanda_wallet_balance_after" => "Bitpanda's figure is each BTC wallet's balance after its latest BTC transaction; staking and Earn balances held outside those wallets are not included.",
+        "spot_free_plus_locked" => "Binance's figure is the spot wallet (free plus locked in open orders); Earn, Funding, margin and futures wallets are excluded. Binance spot trades are not imported from the API, so they appear as a difference.",
+        "wallets_balance_after_latest_transaction" => "Bitpanda's figure is each BTC wallet's balance after its latest BTC transaction; staking and Earn balances held outside those wallets are not included.",
+        "spot_available_plus_in_order" => "Bitvavo's figure is the spot balance (available plus in open orders); staking and other products are excluded.",
+        "account_available_plus_reserved" => "Bitstamp's figure is the account's BTC total (available plus reserved in open orders).",
+        "exchange_and_funding_wallets" => "Bitfinex's figure is the BTC of the exchange and funding wallets (BTC in open orders or lent out included); the margin wallet is excluded.",
+        "account_statement_balance_after_last_booking" => "Bitcoin.de's figure is the account statement's balance after its last booking.",
         "kraken_ledger_balance" => "Kraken's ledger export balance is the spot balance after the file's last BTC row.",
         "file_running_balance" => "The file's running balance is the balance after its last row.",
         "chain_utxo_set" => "The chain figure is the unspent outputs the last sync observed; a transaction seen after that sync is not included.",

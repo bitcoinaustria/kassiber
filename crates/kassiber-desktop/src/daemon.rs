@@ -1555,11 +1555,16 @@ impl Supervisor {
         self.launch.env = sw.env;
         self.backoff.reset();
         Some(Ok(old.map(|p| {
-            let tail = p.stderr.text();
-            break_once(&p.broken);
-            kill(&p.child);
+            let pgen = p.pgen;
+            let stderr = p.stderr.clone();
+            // Drop without marking broken first so `Process::drop` sends
+            // `daemon.shutdown` (giving the old daemon a clean chance to
+            // revoke any active desktop agent lease and close its book)
+            // before falling back to `kill`.
+            drop(p);
+            let tail = stderr.text();
             self.record("replaced", "data root changed", &tail, "");
-            p.pgen
+            pgen
         })))
     }
 }

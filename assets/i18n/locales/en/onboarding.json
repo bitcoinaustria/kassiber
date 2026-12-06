@@ -136,6 +136,7 @@
       "description": "Changes apply to this book only. You see what will change before anything is saved.",
       "loadError": "Could not load this book's settings.",
       "reviewChanges": "Review changes",
+      "discardChanges": "Discard changes",
       "afterSwitch": "Save the region first; you can change this afterwards.",
       "on": "On",
       "off": "Off",
@@ -155,10 +156,9 @@
       "taxYear": {
         "startLabel": "Tax year starts",
         "custom": "Custom date",
-        "customLabel": "Start date (MM-DD)",
-        "customPlaceholder": "MM-DD",
-        "customHint": "Month and day, for example 10-01 for 1 October.",
-        "customInvalid": "Enter a date as MM-DD, for example 07-01. 29 February can't be used.",
+        "customMonth": "Month",
+        "customDay": "Day",
+        "customInvalid": "Choose a month and a day. 29 February can't be used.",
         "zoneLabel": "Time zone",
         "zoneNote": "Tax years and days begin at midnight in this time zone.",
         "example": "Current tax year {{label}}: {{from}} to {{to}}",
@@ -190,7 +190,7 @@
         "regionUnsupported": "Not available for {{country}} books.",
         "default": "Default",
         "only": "This is the only pool {{country}} books can use.",
-        "perCoin": "Each coin is pooled on its own: BTC and L-BTC never share a pool. Cost basis moves between them only as set under Review options."
+        "perCoin": "Each Bitcoin layer keeps its own pool: on-chain BTC and L-BTC never share one. Cost basis moves between layers only as set under Review options."
       },
       "holding": {
         "note": "Coins held longer than this count as long-term.",
@@ -208,9 +208,10 @@
         "gains_algorithm": "Accounting method",
         "cost_basis_pool_scope": "Cost basis pool",
         "require_coarse_review": "Review daily-rate prices",
-        "bitcoin_rail_carrying_value": "Carry cost basis between BTC and L-BTC",
+        "bitcoin_rail_carrying_value": "Carry cost basis between Bitcoin layers",
         "tax_year_start": "Tax year starts",
-        "timezone": "Time zone"
+        "timezone": "Time zone",
+        "disposal_order": "Holdings used first"
       },
       "preview": {
         "title": "Review changes",
@@ -237,6 +238,20 @@
         "timezoneUnknown": "That time zone isn't supported.",
         "timezoneLocked": "This region's time zone can't be changed.",
         "bookSwitched": "The open book changed while this was open. Close and try again."
+      },
+      "order": {
+        "at": {
+          "label": "Use Altbestand first",
+          "description": "When a wallet holds both, a sale takes its tax-free Altbestand (bought before 1 March 2021) before its Neubestand. Off: Neubestand first, which keeps the Altbestand tax-free for later."
+        },
+        "generic": {
+          "label": "Use tax-free holdings first",
+          "description": "When a wallet holds both, a sale takes its tax-free holdings before its taxable ones."
+        },
+        "values": {
+          "taxable_first": "Taxable holdings first",
+          "tax_free_first": "Tax-free holdings first"
+        }
       }
     }
   },
@@ -254,7 +269,8 @@
       "aiLocal": "Local · {{name}}",
       "aiRemote": "Remote · {{name}}",
       "encrypted": "Encrypted",
-      "plaintext": "Not encrypted"
+      "plaintext": "Not encrypted",
+      "aiLater": "Later"
     }
   },
   "steps": {
@@ -370,28 +386,10 @@
     "credentialsWarning": "Don't paste tokens, passwords or cookies here. Add them after setup."
   },
   "ai": {
-    "local": {
-      "title": "Local model",
-      "description": "Ollama, oMLX or another OpenAI-compatible server on this device."
-    },
-    "remote": {
-      "title": "Remote provider",
-      "description": "An OpenAI-compatible API or a subscription app (Codex, Claude, OpenCode, GitHub Copilot). Prompts and book context leave this device."
-    },
     "disabled": {
       "title": "No AI",
       "description": "Hides the Assistant and chat."
     },
-    "providerPrivacy": "Provider privacy",
-    "providerPrivacyDescription": "TEE providers claim a trusted-execution path. Kassiber still treats them as off-device.",
-    "providerName": "Provider name",
-    "providerNamePlaceholderLocal": "ollama or omlx",
-    "providerNamePlaceholderRemote": "openai or maple",
-    "baseUrl": "Base URL",
-    "baseUrlPlaceholderRemote": "https://…/v1 or claude-cli://default",
-    "baseUrlDescription": "An OpenAI Responses-compatible /v1 address, or a CLI locator such as claude-cli://default.",
-    "remoteAck": "I understand prompts may leave this device.",
-    "remoteAckDescription": "Labels, notes, hostnames and report details can be sensitive.",
     "offlineNote": "AI is off while offline."
   },
   "essentials": {
@@ -453,7 +451,7 @@
     "updateChecksDescription": "GitHub sees your IP address, Kassiber version and the time."
   },
   "aiStep": {
-    "title": "Choose AI assistance"
+    "title": "Set up the assistant"
   },
   "review": {
     "title": "Review setup",
@@ -490,8 +488,8 @@
     "ai": {
       "valueDisabled": "Disabled",
       "value": "{{kind}}: {{name}}",
-      "fallbackName": "assistant",
-      "noteRemote": "Receives the book context you approve."
+      "noteRemote": "Receives the book context you approve.",
+      "valueLater": "Set up later in the assistant"
     },
     "updates": {
       "valueEnabled": "GitHub checks allowed",
@@ -539,8 +537,6 @@
     "offOffline": "Off while offline",
     "offUntilSetUp": "Off until you set it up",
     "loadingServers": "Loading the server list…",
-    "customPending": "The server you enter",
-    "localPending": "A server on this device",
-    "remotePending": "The provider you choose"
+    "customPending": "The server you enter"
   }
 }

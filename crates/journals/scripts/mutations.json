@@ -2647,7 +2647,7 @@
     "expect_failing": [
       "storage_encodings_and_markers_match_python"
     ],
-    "rule": "UUID hex retains each digest byte\u2019s high nibble."
+    "rule": "UUID hex retains each digest byte’s high nibble."
   },
   {
     "id": "JP-uuid-low-digit",
@@ -2657,7 +2657,7 @@
     "expect_failing": [
       "storage_encodings_and_markers_match_python"
     ],
-    "rule": "UUID hex retains each digest byte\u2019s low nibble."
+    "rule": "UUID hex retains each digest byte’s low nibble."
   },
   {
     "id": "JP-padding-shortcut-negative-limit",
@@ -5258,5 +5258,1335 @@
       "rate_rows_leave_out_prices_in_another_currency"
     ],
     "rule": "The journal snapshot's rate rows leave out prices in another currency."
+  },
+  {
+    "id": "quarantine-restore-pairing-merged-conflicts",
+    "file": "crates/journals/src/quarantine.rs",
+    "find": "        .chain(merged)\n",
+    "replace": "        .chain(merged.into_iter().take(0))\n",
+    "expect_failing": [
+      "a_dismissal_matches_only_the_held_rows_exact_pair"
+    ],
+    "rule": "Restore pairing also reads the authority conflicts merged into additional_reasons, so undoing any split-payout leg offers it."
+  },
+  {
+    "id": "exchange-amount-time-unique-counterpart",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "            || edge.legs.iter().any(|(c, _)| observed_degree[*c] != 1)\n",
+    "replace": "            || edge.legs.iter().any(|(c, _)| observed_degree[*c] > usize::MAX - 1)\n",
+    "expect_failing": [
+      "two_matching_withdrawals_hold_both"
+    ],
+    "rule": "A receipt that fits two platform withdrawals links to neither; both are held."
+  },
+  {
+    "id": "exchange-amount-time-unique-row",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "        if platform_degree[edge.platform] != 1\n",
+    "replace": "        if false\n",
+    "expect_failing": [
+      "two_matching_receipts_hold_the_withdrawal"
+    ],
+    "rule": "A withdrawal that fits two receipts links to neither and is held."
+  },
+  {
+    "id": "exchange-amount-time-window-before",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "credited >= sent - us(BEFORE_SECONDS)",
+    "replace": "credited >= sent - us(BEFORE_SECONDS) - 1_000_000",
+    "expect_failing": [
+      "inexact_amount_or_time_stays_a_disposal"
+    ],
+    "rule": "The credit may come at most 2 hours before the send."
+  },
+  {
+    "id": "exchange-amount-time-window-after",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "credited <= sent + us(AFTER_SECONDS)",
+    "replace": "credited <= sent + us(AFTER_SECONDS) + 1_000_000",
+    "expect_failing": [
+      "inexact_amount_or_time_stays_a_disposal"
+    ],
+    "rule": "The credit may come at most 72 hours after the send."
+  },
+  {
+    "id": "exchange-amount-time-dismissal",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "if dismissed.contains(&(out_id.clone(), in_id.clone()))",
+    "replace": "if false && dismissed.contains(&(out_id.clone(), in_id.clone()))",
+    "expect_failing": [
+      "a_dismissal_undoes_the_move_for_good"
+    ],
+    "rule": "A dismissed pair is no candidate, so undoing the move lasts."
+  },
+  {
+    "id": "exchange-amount-time-deposit-graph",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "Some(scope) => exchange::deposit_outputs(&json, other_obs, &scope, index)?,",
+    "replace": "Some(scope) => exchange::receipt_outputs(&json, other_obs, &scope, index)?.map(|o| (o, Vec::new())),",
+    "expect_failing": [
+      "unique_amount_time_deposit_books_a_transfer"
+    ],
+    "rule": "A deposit's send must have moved everything out of the book to the platform."
+  },
+  {
+    "id": "exchange-amount-time-taken",
+    "file": "crates/custody/src/interpretation/safety.rs",
+    "find": "            taken.extend(auto.iter().flat_map(holds::anchors));\n",
+    "replace": "",
+    "expect_failing": [
+      "a_receipt_an_exact_txid_move_links_is_not_reused"
+    ],
+    "rule": "A receipt another rule already pairs is no candidate."
+  },
+  {
+    "id": "exchange-amount-time-hold-blocks",
+    "file": "crates/custody/src/interpretation/safety.rs",
+    "find": "        other_blocked.extend(window.held.iter().cloned());\n",
+    "replace": "",
+    "expect_failing": [
+      "two_matching_receipts_hold_the_withdrawal"
+    ],
+    "rule": "A held ambiguous platform row books neither a disposal nor a move."
+  },
+  {
+    "id": "exchange-amount-time-compiler",
+    "file": "crates/custody/src/interpretation/pairs.rs",
+    "find": "            && !exact_amount_time\n",
+    "replace": "",
+    "expect_failing": [
+      "unique_amount_time_withdrawal_books_a_transfer"
+    ],
+    "rule": "The pair compiler books a validated amount-and-time proof."
+  },
+  {
+    "id": "exchange-amount-time-upgrade",
+    "file": "crates/store/src/compat_ordered.rs",
+    "find": "    crate::semantics::exchange_amount_time(conn, observer)?;\n",
+    "replace": "",
+    "expect_failing": [
+      "upgrade_invalidates_a_processed_book_with_platform_rows_until_rebuilt"
+    ],
+    "rule": "Opening a processed book with platform rows without a txid invalidates it once."
+  },
+  {
+    "id": "exchange-amount-time-movement-kinds",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "        && platforms::movement(row.at(\"kind\"))\n",
+    "replace": "",
+    "expect_failing": [
+      "a_platform_sale_never_links"
+    ],
+    "rule": "Only a platform's deposit or withdrawal rows link by amount and time, never a trade."
+  },
+  {
+    "id": "exchange-amount-time-hold-candidates",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "        linked.held.insert(other.id.clone());\n",
+    "replace": "",
+    "expect_failing": [
+      "two_matching_sends_hold_the_deposit_and_both_sends_across_the_year_end"
+    ],
+    "rule": "Every candidate of an ambiguous platform row is held, so a send dated before the deposit books no disposal."
+  },
+  {
+    "id": "exchange-amount-time-candidate-root",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "            DEPENDENT,\n",
+    "replace": "            AMBIGUOUS,\n",
+    "expect_failing": [
+      "two_matching_receipts_hold_the_withdrawal"
+    ],
+    "rule": "A held candidate names the ambiguous platform row it waits on."
+  },
+  {
+    "id": "exchange-amount-time-decided-platform",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "                && !decided(side.row)\n",
+    "replace": "",
+    "expect_failing": [
+      "a_reviewed_row_is_never_taken_over"
+    ],
+    "rule": "A platform row the owner classified is never taken over by an automatic link."
+  },
+  {
+    "id": "exchange-amount-time-decided-observed",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "(chain_side(o) && !decided(row) && ",
+    "replace": "(chain_side(o) && ",
+    "expect_failing": [
+      "a_reviewed_row_is_never_taken_over"
+    ],
+    "rule": "A receipt the owner classified (income) is never taken over by an automatic link."
+  },
+  {
+    "id": "exchange-amount-time-names-txid",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "                && !names_txid(side.row)\n",
+    "replace": "",
+    "expect_failing": [
+      "a_platform_row_naming_an_unusable_txid_never_matches"
+    ],
+    "rule": "A platform row naming a txid it cannot be scoped by never matches by amount."
+  },
+  {
+    "id": "exchange-amount-time-off-chain",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "                && !off_chain(side.row)\n",
+    "replace": "",
+    "expect_failing": [
+      "off_chain_platform_movements_never_match"
+    ],
+    "rule": "A platform row its own data marks as Lightning or internal never matches by amount."
+  },
+  {
+    "id": "exchange-amount-time-strike-lightning",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "    if truth(&raw.field(\"_strike_lightning\"))\n",
+    "replace": "    if false\n",
+    "expect_failing": [
+      "off_chain_platform_movements_never_match"
+    ],
+    "rule": "A Strike row marked Lightning never matches by amount."
+  },
+  {
+    "id": "exchange-amount-time-bitstamp-internal",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "platforms::BITSTAMP_INTERNAL_TYPES.contains(&lower(&raw.field(\"type\")).as_str())",
+    "replace": "[\"14\"].contains(&lower(&raw.field(\"type\")).as_str())",
+    "expect_failing": [
+      "off_chain_platform_movements_never_match"
+    ],
+    "rule": "Bitstamp sub-account and inter-account transfers never match by amount."
+  },
+  {
+    "id": "exchange-amount-time-binance-internal",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "            crate::evidence::binance_internal(&kind, &raw)\n                ||",
+    "replace": "            false\n                ||",
+    "expect_failing": [
+      "off_chain_platform_movements_never_match"
+    ],
+    "rule": "A Binance internal transfer never matches by amount."
+  },
+  {
+    "id": "exchange-amount-time-binance-segwit-rail",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "                    \"\" | \"btc\" | \"segwitbtc\"\n",
+    "replace": "                    \"\" | \"btc\"\n",
+    "expect_failing": [
+      "off_chain_platform_movements_never_match"
+    ],
+    "rule": "A Binance row on the SEGWITBTC rail is on chain and matches by amount."
+  },
+  {
+    "id": "exchange-amount-time-coinbase-email",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "                || crate::evidence::coinbase_internal(&kind, &raw)\n",
+    "replace": "",
+    "expect_failing": [
+      "off_chain_platform_movements_never_match"
+    ],
+    "rule": "A Coinbase move inside Coinbase (to an email address, a user or an account, or off_blockchain) never matches by amount."
+  },
+  {
+    "id": "exchange-amount-time-coinbase-repair-status",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "        problems.push(\"status_not_completed\");\n",
+    "replace": "",
+    "expect_failing": [
+      "a_known_wrong_coinbase_movement_is_held_for_repair"
+    ],
+    "rule": "A Coinbase movement stored without a completed status is held for repair."
+  },
+  {
+    "id": "exchange-amount-time-coinbase-repair-fee",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "        problems.push(\"network_fee_included\");\n",
+    "replace": "",
+    "expect_failing": [
+      "a_known_wrong_coinbase_movement_is_held_for_repair"
+    ],
+    "rule": "A Coinbase send stored with its stated network fee inside its amount is held for repair."
+  },
+  {
+    "id": "exchange-amount-time-coinbase-repair-unmatched",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "            !linked.held.contains(&side.id)\n                && ",
+    "replace": "            ",
+    "expect_failing": [
+      "a_known_wrong_coinbase_movement_is_held_for_repair"
+    ],
+    "rule": "A Coinbase movement held for repair never links by amount and time."
+  },
+  {
+    "id": "exchange-amount-time-payment-hash",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "    if !text(row.at(\"payment_hash\")).py_strip().is_empty() {\n        return true;\n    }\n",
+    "replace": "",
+    "expect_failing": [
+      "off_chain_platform_movements_never_match"
+    ],
+    "rule": "A platform row with a Lightning payment hash never matches by amount."
+  },
+  {
+    "id": "exchange-amount-time-replaced",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "                .all(|(c, _)| !replaced.contains(&observed[*c].id))\n",
+    "replace": "                .all(|(c, _)| c == c)\n",
+    "expect_failing": [
+      "a_replaced_receipt_is_no_candidate"
+    ],
+    "rule": "A transaction a confirmed conflicting spend replaced is no candidate; its replacement is."
+  },
+  {
+    "id": "exchange-amount-time-search-after",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "bucket.partition_point(|(t, _)| *t <= at + span)",
+    "replace": "bucket.partition_point(|(t, _)| *t <= at)",
+    "expect_failing": [
+      "unique_amount_time_withdrawal_books_a_transfer"
+    ],
+    "rule": "The time search reaches receipts after a withdrawal."
+  },
+  {
+    "id": "exchange-amount-time-search-before",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "bucket.partition_point(|(t, _)| *t < at - span)",
+    "replace": "bucket.partition_point(|(t, _)| *t < at)",
+    "expect_failing": [
+      "unique_amount_time_deposit_books_a_transfer"
+    ],
+    "rule": "The time search reaches sends before a deposit."
+  },
+  {
+    "id": "exchange-lightning-link",
+    "file": "crates/custody/src/interpretation/safety.rs",
+    "find": "                exchange_lightning::link(context, snapshot, &native::dismissed(snapshot)?, &taken)?;",
+    "replace": "                exchange_lightning::Linked::default();",
+    "expect_failing": [
+      "strike_lightning_withdrawal_to_phoenix_books_a_transfer"
+    ],
+    "rule": "A platform Lightning payout and the owner's Lightning receipt naming one payment hash are linked."
+  },
+  {
+    "id": "exchange-lightning-revalidate",
+    "file": "crates/custody/src/interpretation/pairs.rs",
+    "find": "            && exchange_lightning::exact(pair, source, target, imports);\n",
+    "replace": "            && false;\n",
+    "expect_failing": [
+      "strike_lightning_withdrawal_to_phoenix_books_a_transfer"
+    ],
+    "rule": "The pair compiler books an exchange Lightning link only after rechecking it."
+  },
+  {
+    "id": "exchange-lightning-cross-rail",
+    "file": "crates/custody/src/interpretation/pairs.rs",
+    "find": "            && !exact_transition\n            && !exact_lightning\n",
+    "replace": "            && !exact_transition\n",
+    "expect_failing": [
+      "strike_lightning_withdrawal_to_phoenix_books_a_transfer"
+    ],
+    "rule": "A platform row and a Lightning wallet row are one payment across the rail label."
+  },
+  {
+    "id": "exchange-lightning-principal",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "        && principal(out) == principal(incoming)\n",
+    "replace": "\n",
+    "expect_failing": [
+      "inexact_or_self_reported_hashes_stay_a_disposal",
+      "inexact_or_unproven_own_payments_stay_apart"
+    ],
+    "rule": "A payment-hash link needs exactly equal principals."
+  },
+  {
+    "id": "exchange-lightning-direction",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "        && incoming[\"direction\"] == \"inbound\"\n",
+    "replace": "\n",
+    "expect_failing": [
+      "two_payers_of_one_hash_each_name_only_the_receipt"
+    ],
+    "rule": "A payment-hash link needs the payer outbound and the recipient inbound."
+  },
+  {
+    "id": "exchange-lightning-deposit-fee",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "        && (platform_payer || incoming[\"fee_msat\"].as_i64() == Some(0))\n",
+    "replace": "\n",
+    "expect_failing": [
+      "inexact_or_self_reported_hashes_stay_a_disposal",
+      "inexact_or_unproven_own_payments_stay_apart"
+    ],
+    "rule": "A receipt with a fee of its own (a platform deposit, an own wallet paid by another) never links by payment hash."
+  },
+  {
+    "id": "exchange-lightning-self-reported",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "        && (out.1, incoming.1) != (Origin::SelfReported, Origin::SelfReported)\n",
+    "replace": "\n",
+    "expect_failing": [
+      "inexact_or_self_reported_hashes_stay_a_disposal",
+      "inexact_or_unproven_own_payments_stay_apart"
+    ],
+    "rule": "Two hashes generic imports report for themselves never link."
+  },
+  {
+    "id": "exchange-lightning-decided",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "        && !amount_time::decided(row)\n",
+    "replace": "\n",
+    "expect_failing": [
+      "inexact_or_self_reported_hashes_stay_a_disposal"
+    ],
+    "rule": "A row the owner classified never links by payment hash."
+  },
+  {
+    "id": "exchange-lightning-wallet-adapters",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "        \"btcpay\" | \"btcpay_bark\" => only(&[BTCPAY_SYNC]),\n",
+    "replace": "        \"btcpay\" | \"btcpay_bark\" => true,\n",
+    "expect_failing": [
+      "inexact_or_self_reported_hashes_stay_a_disposal"
+    ],
+    "rule": "A btcpay or btcpay_bark hash counts as the BTCPay sync's only from a synced row no file import created."
+  },
+  {
+    "id": "exchange-lightning-unique-hash",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": " if members.len() == 2 => {",
+    "replace": " if true => {",
+    "expect_failing": [
+      "a_hash_naming_a_third_row_holds_the_pair"
+    ],
+    "rule": "A hash naming a third row holds the pair instead of linking it."
+  },
+  {
+    "id": "exchange-lightning-ambiguous-hold",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "                        AMBIGUOUS_HASH,\n",
+    "replace": "                        DEPENDENT,\n",
+    "expect_failing": [
+      "two_owned_receipts_of_one_hash_hold_the_withdrawal"
+    ],
+    "rule": "A payout whose hash several owned rows name is held as ambiguous."
+  },
+  {
+    "id": "native-before-amount-time",
+    "file": "crates/custody/src/interpretation/safety.rs",
+    "find": "            taken.extend(native_ids.iter().cloned());\n",
+    "replace": "",
+    "expect_failing": [
+      "a_native_htlc_claim_outranks_an_amount_time_match"
+    ],
+    "rule": "Native HTLC proofs reserve their rows before amount-and-time links."
+  },
+  {
+    "id": "exchange-lightning-upgrade",
+    "file": "crates/store/src/compat_ordered.rs",
+    "find": "    crate::semantics::exchange_lightning_hash(conn, observer)?;\n",
+    "replace": "",
+    "expect_failing": [
+      "upgrade_invalidates_a_processed_book_with_a_shared_hash_until_rebuilt"
+    ],
+    "rule": "Opening a processed book whose platform row shares a payment hash with another wallet invalidates it once."
+  },
+  {
+    "id": "exchange-lightning-importer-authority",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "        \"importer\" => only(&IMPORTER_FORMATS),\n",
+    "replace": "        \"importer\" => true,\n",
+    "expect_failing": [
+      "inexact_or_self_reported_hashes_stay_a_disposal"
+    ],
+    "rule": "An importer hash counts as an adapter's only from that importer's own file format; a row stored with the label from a generic import (an earlier build) stays self-reported."
+  },
+  {
+    "id": "exchange-lightning-own-hash-sources",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "    own_hash_sources(request.format, &mut records);\n",
+    "replace": "",
+    "expect_failing": [
+      "a_hash_a_generic_file_fills_onto_an_adapter_row_stays_self_reported"
+    ],
+    "rule": "A generic file's adapter hash label is stored as its own report, so filling it onto an adapter's row never lends it authority."
+  },
+  {
+    "id": "own-lightning-wallet-pairs",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "    (out.0, incoming.0) != (Role::Platform, Role::Platform)\n",
+    "replace": "    (out.0 == Role::Platform) != (incoming.0 == Role::Platform)\n",
+    "expect_failing": [
+      "bark_and_own_core_lightning_pay_each_other_as_transfers",
+      "own_lnd_paying_the_own_btcpay_ledger_invoice_is_a_transfer",
+      "own_nwc_paying_own_phoenix_is_a_transfer"
+    ],
+    "rule": "Two of the owner's Lightning wallets naming one payment hash link like a platform and a wallet."
+  },
+  {
+    "id": "own-lightning-books-without-platforms",
+    "file": "crates/custody/src/interpretation/safety.rs",
+    "find": "        if has_hashes {\n            lightning =",
+    "replace": "        if platforms && has_hashes {\n            lightning =",
+    "expect_failing": [
+      "bark_and_own_core_lightning_pay_each_other_as_transfers"
+    ],
+    "rule": "The payment-hash rule runs in a book without platform wallets."
+  },
+  {
+    "id": "own-lightning-taken-without-platforms",
+    "file": "crates/custody/src/interpretation/safety.rs",
+    "find": "        if platforms || has_hashes {\n",
+    "replace": "        if platforms {\n",
+    "expect_failing": [
+      "a_loan_leg_keeps_its_rule"
+    ],
+    "rule": "Rows another rule pairs are no payment-hash candidates in a book without platform wallets."
+  },
+  {
+    "id": "own-lightning-same-wallet",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "        && out[\"wallet_id\"] != incoming[\"wallet_id\"]\n",
+    "replace": "\n",
+    "expect_failing": [
+      "inexact_or_unproven_own_payments_stay_apart"
+    ],
+    "rule": "Both legs in one wallet never link by payment hash."
+  },
+  {
+    "id": "own-lightning-recheck-pair-id",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "        && pair[\"pair_id\"] == pair_id(&anchor(out), &anchor(incoming), b.0)\n",
+    "replace": "        && pair[\"pair_id\"] == pair_id(&anchor(incoming), &anchor(out), b.0)\n",
+    "expect_failing": [
+      "bark_and_own_core_lightning_pay_each_other_as_transfers"
+    ],
+    "rule": "The pair compiler rechecks the pair id naming the payer and the recipient."
+  },
+  {
+    "id": "btcpay-sync-hash-record",
+    "file": "crates/wallets/src/btcpay/synced.rs",
+    "find": "    let Some((kind, stored_hash)) = found else {\n        return Ok(false);\n    };\n",
+    "replace": "    let Some((kind, stored_hash)) = found else {\n        return Ok(true);\n    };\n",
+    "expect_failing": [
+      "inexact_or_unproven_own_payments_stay_apart"
+    ],
+    "rule": "A BTCPay ledger hash counts as the sync's only with the sync's stored provenance record."
+  },
+  {
+    "id": "btcpay-sync-hash-record-hash",
+    "file": "crates/wallets/src/btcpay/synced.rs",
+    "find": "                Some((record_type, hash)),\n",
+    "replace": "                None,\n",
+    "expect_failing": [
+      "inexact_or_unproven_own_payments_stay_apart"
+    ],
+    "rule": "A BTCPay ledger row's stored provenance record must name the same payment hash."
+  },
+  {
+    "id": "btcpay-sync-bark-hash",
+    "file": "crates/wallets/src/btcpay/synced.rs",
+    "find": "                || !trimmed(raw.get(\"bark_payment_hash\")).eq_ignore_ascii_case(hash)\n",
+    "replace": "",
+    "expect_failing": [
+      "inexact_or_unproven_own_payments_stay_apart"
+    ],
+    "rule": "A Bark Lightning row counts as the sync's only when its Bark payload names the same payment hash."
+  },
+  {
+    "id": "btcpay-sync-hash-row-bound",
+    "file": "crates/journals/src/loader/direct.rs",
+    "find": "                if synced {\n                    vec![\"btcpay_sync\".to_owned()]",
+    "replace": "                if synced || config.get(\"sync_source\").is_some() {\n                    vec![\"btcpay_sync\".to_owned()]",
+    "expect_failing": [
+      "inexact_or_unproven_own_payments_stay_apart"
+    ],
+    "rule": "A BTCPay-synced wallet's configuration alone never makes a hash the sync's."
+  },
+  {
+    "id": "own-lightning-upgrade",
+    "file": "crates/store/src/compat_ordered.rs",
+    "find": "    crate::semantics::own_lightning_hash(conn, observer)?;\n",
+    "replace": "",
+    "expect_failing": [
+      "upgrade_invalidates_a_processed_book_with_an_own_shared_hash_until_rebuilt"
+    ],
+    "rule": "Opening a processed book whose own wallets share a payment hash invalidates it once."
+  },
+  {
+    "id": "exchange-amount-time-replaced-alone",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "    if !edges.is_empty() {\n        let replaced",
+    "replace": "    if edges.len() > 1 {\n        let replaced",
+    "expect_failing": [
+      "a_replaced_receipt_is_no_candidate_even_alone"
+    ],
+    "rule": "A replaced transaction is no candidate even when it is the only one."
+  },
+  {
+    "id": "exchange-amount-time-note-not-lightning",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "    if truth(&raw.field(\"_strike_lightning\"))\n",
+    "replace": "    if truth(&raw.field(\"_strike_lightning\")) || text(row.at(\"description\")).py_lower().contains(\"lightning\") || raw.as_object().is_some_and(|o| o.values().any(|v| v.as_str().is_some_and(|v| v.to_lowercase().contains(\"lightning\"))))\n",
+    "expect_failing": [
+      "off_chain_platform_movements_never_match"
+    ],
+    "rule": "A note or description naming Lightning never decides that a platform row stayed off chain."
+  },
+  {
+    "id": "exchange-amount-time-invoice-destination",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "        || DESTINATION_FIELDS\n",
+    "replace": "        || DESTINATION_FIELDS[..0]\n",
+    "expect_failing": [
+      "off_chain_platform_movements_never_match"
+    ],
+    "rule": "A Lightning invoice or LNURL in a platform row's destination field marks it off chain."
+  },
+  {
+    "id": "exchange-amount-time-river-method",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "            .any(|method| lower(method).contains(\"lightning\")),\n",
+    "replace": "            .any(|method| lower(method).contains(\"never-a-rail\")),\n",
+    "expect_failing": [
+      "off_chain_platform_movements_never_match"
+    ],
+    "rule": "A River row whose Method is Lightning never matches by amount."
+  },
+  {
+    "id": "exchange-amount-time-named-address",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "            if let Some(found) = found.as_ref().filter(|found| agrees(found)) {",
+    "replace": "            if let Some(found) = found.as_ref() {",
+    "expect_failing": [
+      "a_named_withdrawal_address_picks_or_vetoes_the_receipt",
+      "a_named_deposit_address_must_agree_with_the_send"
+    ],
+    "rule": "A counterpart contradicting the address the platform row names is no candidate."
+  },
+  {
+    "id": "exchange-amount-time-day-source",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "credited >= day - us(BEFORE_SECONDS) && credited < day + DAY + us(AFTER_SECONDS)",
+    "replace": "credited >= day - us(BEFORE_SECONDS) && credited < day + us(AFTER_SECONDS)",
+    "expect_failing": [
+      "a_day_only_withdrawal_covers_its_whole_day"
+    ],
+    "rule": "A withdrawal known only to the day may be received up to 72 hours after the day's end."
+  },
+  {
+    "id": "exchange-amount-time-day-target",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "day <= sent + us(AFTER_SECONDS) && day + DAY > sent - us(BEFORE_SECONDS)",
+    "replace": "day <= sent + us(AFTER_SECONDS) && day > sent - us(BEFORE_SECONDS)",
+    "expect_failing": [
+      "a_day_only_deposit_covers_its_whole_day"
+    ],
+    "rule": "A deposit known only to the day may be credited any time that day."
+  },
+  {
+    "id": "exchange-amount-time-day-marker",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "        == \"day\"\n",
+    "replace": "        == \"never\"\n",
+    "expect_failing": [
+      "a_day_only_deposit_covers_its_whole_day",
+      "a_day_only_withdrawal_covers_its_whole_day"
+    ],
+    "rule": "The importers' day-precision marker widens the window to the whole day."
+  },
+  {
+    "id": "exchange-amount-time-day-span",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "+ if day == DayOnly::Neither { 0 } else { DAY };",
+    "replace": "+ 0;",
+    "expect_failing": [
+      "a_day_only_withdrawal_covers_its_whole_day"
+    ],
+    "rule": "The time search reaches a day-only row's whole window."
+  },
+  {
+    "id": "exchange-platform-registry-drift",
+    "file": "crates/store/src/semantics.rs",
+    "find": "'pocketbitcoin','river','strike')\"",
+    "replace": "'pocketbitcoin','river')\"",
+    "expect_failing": [
+      "the_invalidation_selects_custody_s_platform_and_movement_kinds"
+    ],
+    "rule": "The store's invalidation selects every platform kind custody links."
+  },
+  {
+    "id": "exchange-txid-every-platform",
+    "file": "crates/custody/src/interpretation/platforms.rs",
+    "find": "    \"bitstamp\",\n",
+    "replace": "    \"bitstamp-retired\",\n",
+    "expect_failing": [
+      "every_platform_kind_books_a_payout_naming_its_txid"
+    ],
+    "rule": "Every custodial platform's row naming a valid txid links exactly."
+  },
+  {
+    "id": "exchange-txid-named-address",
+    "file": "crates/custody/src/interpretation/exchange.rs",
+    "find": "                .filter(|outputs| destination::pays(&named, outputs))\n",
+    "replace": "",
+    "expect_failing": [
+      "a_named_payout_address_must_be_the_receipt_s"
+    ],
+    "rule": "A same-txid receipt contradicting the payout address the platform row names is not its counterpart."
+  },
+  {
+    "id": "exchange-amount-time-fee-room",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "        fee_ceiling(principal(observation))\n",
+    "replace": "        0\n",
+    "expect_failing": [
+      "a_fee_inclusive_withdrawal_books_the_difference_as_its_fee"
+    ],
+    "rule": "A fee-inclusive withdrawal links a receipt that leaves at most its fee ceiling."
+  },
+  {
+    "id": "exchange-amount-time-fee-ceiling-percent",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "    (gross / 100).min(100_000_000)\n",
+    "replace": "    (gross / 50).min(100_000_000)\n",
+    "expect_failing": [
+      "a_fee_inclusive_withdrawal_holds_or_stays_without_one_fitting_receipt"
+    ],
+    "rule": "The fee folded into a withdrawal is at most 1 % of it."
+  },
+  {
+    "id": "exchange-amount-time-fee-ceiling-sats",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "    (gross / 100).min(100_000_000)\n",
+    "replace": "    (gross / 100).min(100_001_000)\n",
+    "expect_failing": [
+      "a_fee_inclusive_withdrawal_holds_or_stays_without_one_fitting_receipt"
+    ],
+    "rule": "The fee folded into a withdrawal is at most 100,000 sat."
+  },
+  {
+    "id": "exchange-amount-time-fee-marker",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "    raw.field(\"_kassiber_fee_included\").as_bool() == Some(true)\n",
+    "replace": "    true\n",
+    "expect_failing": [
+      "a_fee_inclusive_withdrawal_holds_or_stays_without_one_fitting_receipt"
+    ],
+    "rule": "Only a withdrawal marked fee-inclusive may leave a fee for the receipt."
+  },
+  {
+    "id": "exchange-amount-time-fee-books",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "            if edge.fee > 0 {\n",
+    "replace": "            if edge.fee < 0 {\n",
+    "expect_failing": [
+      "a_fee_inclusive_withdrawal_books_the_difference_as_its_fee"
+    ],
+    "rule": "The move of a fee-inclusive withdrawal claims its whole amount, so the difference books as its fee."
+  },
+  {
+    "id": "exchange-amount-time-split",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "            edges.push(Edge {\n                platform: p,\n                legs: members.iter().copied().zip(split).collect(),\n",
+    "replace": "            std::mem::drop(Edge {\n                platform: p,\n                legs: members.iter().copied().zip(split).collect(),\n",
+    "expect_failing": [
+      "a_withdrawal_split_across_two_wallets_books_both_legs",
+      "a_split_withdrawal_holds_with_two_fitting_transactions_and_stays_with_none"
+    ],
+    "rule": "A withdrawal without a txid paid in one transaction to several owned wallets is a candidate."
+  },
+  {
+    "id": "exchange-amount-time-split-total",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "        let mut split = by_total.get(&gross).map(|b| near(b)).unwrap_or_default();\n",
+    "replace": "        let mut split: Vec<usize> = by_total.range(gross - 1_000..=gross).flat_map(|(_, b)| near(b)).collect();\n",
+    "expect_failing": [
+      "a_split_withdrawal_holds_with_two_fitting_transactions_and_stays_with_none"
+    ],
+    "rule": "Only a transaction whose receipts add up to exactly the withdrawal is a split candidate."
+  },
+  {
+    "id": "exchange-amount-time-split-group",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "            if split {\n",
+    "replace": "            if false {\n",
+    "expect_failing": [
+      "a_withdrawal_split_across_two_wallets_books_both_legs"
+    ],
+    "rule": "The legs of a split payout share one atomic group, persisted on both decisions."
+  },
+  {
+    "id": "exchange-txid-movement-gate",
+    "file": "crates/custody/src/interpretation/exchange.rs",
+    "find": "        && super::platforms::movement(&row[\"kind\"])\n",
+    "replace": "",
+    "expect_failing": [
+      "an_exact_txid_row_that_is_no_on_chain_movement_never_links"
+    ],
+    "rule": "An exact-txid platform row links only as a movement, never as a trade."
+  },
+  {
+    "id": "exchange-txid-off-chain-gate",
+    "file": "crates/custody/src/interpretation/exchange.rs",
+    "find": "        && !super::amount_time::off_chain(row)\n",
+    "replace": "",
+    "expect_failing": [
+      "an_exact_txid_row_that_is_no_on_chain_movement_never_links"
+    ],
+    "rule": "An exact-txid platform row its typed data marks off chain never links."
+  },
+  {
+    "id": "exchange-txid-foreign-named-payout",
+    "file": "crates/custody/src/interpretation/exchange.rs",
+    "find": "                    foreign.insert(out_id);\n                    continue;\n",
+    "replace": "                    foreign.insert(out_id.clone());\n",
+    "expect_failing": [
+      "a_payout_whose_named_address_a_foreign_output_pays_is_a_disposal"
+    ],
+    "rule": "A payout whose named address a foreign output of the batch receives is a plain disposal, not a hold."
+  },
+  {
+    "id": "exchange-river-any-case",
+    "file": "crates/custody/src/interpretation/platforms.rs",
+    "find": "        .filter(|(key, _)| river_column(key) == name)\n",
+    "replace": "        .filter(|(key, _)| key.as_str() == name)\n",
+    "expect_failing": [
+      "off_chain_platform_movements_never_match",
+      "a_named_withdrawal_address_picks_or_vetoes_the_receipt"
+    ],
+    "rule": "River's columns are read in any case its importer accepts."
+  },
+  {
+    "id": "exchange-link-hardening-upgrade",
+    "file": "crates/store/src/compat_ordered.rs",
+    "find": "    crate::semantics::exchange_link_hardening(conn, observer)?;\n",
+    "replace": "",
+    "expect_failing": [
+      "upgrade_invalidates_a_processed_book_with_platform_rows_until_rebuilt"
+    ],
+    "rule": "A book an earlier build rebuilt for amount-and-time links rebuilds once more for the hardened links."
+  },
+  {
+    "id": "exchange-recorded-principal",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "        && principal(source) == principal(target)\n        && (same_event || window)",
+    "replace": "        && (same_event || window)",
+    "expect_failing": [
+      "a_file_row_without_a_txid_or_exact_amount_never_counts"
+    ],
+    "rule": "A recorded counterpart carries exactly the platform row's principal."
+  },
+  {
+    "id": "exchange-recorded-platform-side",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "    (from == Side::Platform || to == Side::Platform)\n",
+    "replace": "    true\n",
+    "expect_failing": [
+      "a_file_row_without_a_txid_or_exact_amount_never_counts"
+    ],
+    "rule": "A recorded move has a platform row on one side; two file rows naming one txid are no exchange move."
+  },
+  {
+    "id": "exchange-recorded-provenance",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "    (observation[\"observation_authority_reason\"] == \"provenance_missing\"\n",
+    "replace": "    (true\n",
+    "expect_failing": [
+      "a_file_row_without_a_txid_or_exact_amount_never_counts"
+    ],
+    "rule": "Only a row that never had observer provenance is a file record; a stale observation is not."
+  },
+  {
+    "id": "exchange-recorded-credited-fee",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "        return (!credited_fee\n",
+    "replace": "        return (true\n",
+    "expect_failing": [
+      "two_exchange_deposits_hold_and_one_account_never_links_itself"
+    ],
+    "rule": "A platform deposit with a fee of its own is no recorded counterpart."
+  },
+  {
+    "id": "exchange-recorded-window",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "                || !amount_time::paired(source, target, day(out.row, incoming.row))\n",
+    "replace": "",
+    "expect_failing": [
+      "a_receipt_outside_the_window_is_no_second_candidate"
+    ],
+    "rule": "A recorded counterpart without a shared txid falls within the amount-and-time window."
+  },
+  {
+    "id": "exchange-recorded-dismissal",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "            if dismissed.contains(&(out.id.clone(), incoming.id.clone()))\n                || !amount_time",
+    "replace": "            if false\n                || !amount_time",
+    "expect_failing": [
+      "a_dismissal_undoes_the_recorded_move"
+    ],
+    "rule": "A dismissed recorded move is not re-created."
+  },
+  {
+    "id": "exchange-recorded-unique",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "        if degree[a] != 1 || degree[b] != 1 {",
+    "replace": "        if false {",
+    "expect_failing": [
+      "two_file_candidates_hold_the_withdrawal",
+      "two_exchange_deposits_hold_and_one_account_never_links_itself"
+    ],
+    "rule": "A recorded move books only when both sides have exactly one candidate; several hold."
+  },
+  {
+    "id": "exchange-recorded-txid-group-hold",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "            if !split && exact < 2 {\n",
+    "replace": "            if true {\n",
+    "expect_failing": [
+      "two_file_candidates_hold_the_withdrawal"
+    ],
+    "rule": "A same-txid group holds only when its receipts conserve the withdrawal: together, or two of them each."
+  },
+  {
+    "id": "exchange-recorded-after-observers",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "    taken.extend(auto.iter().flat_map(super::holds::anchors));\n",
+    "replace": "",
+    "expect_failing": [
+      "an_observed_counterpart_is_never_displaced"
+    ],
+    "rule": "An observer-backed link is never displaced by a recorded counterpart."
+  },
+  {
+    "id": "exchange-recorded-compiled",
+    "file": "crates/custody/src/interpretation/pairs.rs",
+    "find": "            && !exact_lightning\n            && !exact_counterpart\n",
+    "replace": "            && !exact_lightning\n",
+    "expect_failing": [
+      "a_file_receipt_naming_its_txid_is_the_withdrawal_s_counterpart"
+    ],
+    "rule": "Only a revalidated recorded proof books the recorded move."
+  },
+  {
+    "id": "exchange-recorded-address-mismatch",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "        (Named::Script(paid), Named::Script(credited)) => paid == credited,\n",
+    "replace": "        (Named::Script(_), Named::Script(_)) => true,\n",
+    "expect_failing": [
+      "a_batch_txid_links_only_rows_naming_the_same_address"
+    ],
+    "rule": "Two named addresses that differ never make a recorded move."
+  },
+  {
+    "id": "exchange-recorded-batch-address",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "        _ => !(batch && platforms),\n",
+    "replace": "        _ => true,\n",
+    "expect_failing": [
+      "a_batch_txid_links_only_rows_naming_the_same_address"
+    ],
+    "rule": "Two exchange accounts on one batch txid link only when both name the same address."
+  },
+  {
+    "id": "exchange-recorded-migration",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "        && !MIGRATION.contains(&kind.as_str()))\n",
+    "replace": "        && true)\n",
+    "expect_failing": [
+      "a_migration_row_is_never_a_recorded_counterpart"
+    ],
+    "rule": "A CoinTracking or Blockpit row is never a file record of an own wallet."
+  },
+  {
+    "id": "exchange-recorded-reserved",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "            || reserved.contains(&out_id)\n",
+    "replace": "",
+    "expect_failing": [
+      "a_loan_leg_is_never_a_recorded_transfer"
+    ],
+    "rule": "A loan leg (or another reserved row) never becomes a recorded transfer."
+  },
+  {
+    "id": "exchange-recorded-dismissed-hold",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "                        && !dismissed.contains(&pair)\n",
+    "replace": "",
+    "expect_failing": [
+      "a_shared_txid_holds_only_conserving_candidates_until_dismissed"
+    ],
+    "rule": "Dismissed pairings no longer hold a same-txid group."
+  },
+  {
+    "id": "exchange-recorded-conserving-hold",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "                    .sum::<i128>()\n                    == whole;\n",
+    "replace": "                    .sum::<i128>()\n                    >= 0;\n",
+    "expect_failing": [
+      "a_shared_txid_holds_only_conserving_candidates_until_dismissed"
+    ],
+    "rule": "Receipts that do not add up to the withdrawal are no split candidate."
+  },
+  {
+    "id": "exchange-amount-time-file-record-scope",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "        if let Some(scope) = scope.filter(|_| !file_record) {\n",
+    "replace": "        if let Some(scope) = scope {\n",
+    "expect_failing": [
+      "a_file_row_never_breaks_an_observed_split"
+    ],
+    "rule": "A file record naming an observed split's txid never breaks the split."
+  },
+  {
+    "id": "exchange-platform-binding",
+    "file": "crates/custody/src/interpretation/platforms.rs",
+    "find": "    platform(row.at(\"wallet_kind\")) || bound(row).is_some()\n",
+    "replace": "    platform(row.at(\"wallet_kind\"))\n",
+    "expect_failing": [
+      "a_bound_wallet_s_withdrawal_links_like_the_platform_s"
+    ],
+    "rule": "A generic import wallet the owner bound to a platform counts as that platform."
+  },
+  {
+    "id": "exchange-platform-bindable",
+    "file": "crates/custody/src/interpretation/platforms.rs",
+    "find": "    if !BINDABLE.contains(&kind.as_str()) {\n",
+    "replace": "    if false {\n",
+    "expect_failing": [
+      "an_unbound_wallet_or_a_label_never_links"
+    ],
+    "rule": "Only a generic import wallet takes a platform binding; a migration wallet never does."
+  },
+  {
+    "id": "exchange-platform-binding-loaded",
+    "file": "crates/journals/src/loader.rs",
+    "find": " || (key.is(kassiber_custody::interpretation::platforms::BINDING) && binding(value))",
+    "replace": "",
+    "expect_failing": [
+      "a_bound_wallet_s_withdrawal_links_like_the_platform_s"
+    ],
+    "rule": "The journal loader hands custody the wallet's platform binding."
+  },
+  {
+    "id": "exchange-platform-binding-canonical",
+    "file": "crates/journals/src/loader.rs",
+    "find": "&& binding(value))",
+    "replace": "&& true)",
+    "expect_failing": [
+      "an_unbound_wallet_or_a_label_never_links"
+    ],
+    "rule": "Only a binding's canonical value reaches custody."
+  },
+  {
+    "id": "exchange-platform-effective-rail",
+    "file": "crates/custody/src/interpretation/amount_time.rs",
+    "find": "    let kind = platforms::effective_kind(row);\n",
+    "replace": "    let kind = text(row.at(\"wallet_kind\")).py_strip().py_lower();\n",
+    "expect_failing": [
+      "a_bound_wallet_s_rows_keep_the_platform_s_safeguards"
+    ],
+    "rule": "A bound row is held to the bound platform's rail and off-chain fields."
+  },
+  {
+    "id": "exchange-platform-effective-address",
+    "file": "crates/custody/src/interpretation/destination.rs",
+    "find": "    let kind = super::platforms::effective_kind(row);\n",
+    "replace": "    let kind = crate::codec::text(row.at(\"wallet_kind\")).py_strip().py_lower();\n",
+    "expect_failing": [
+      "a_bound_wallet_s_rows_keep_the_platform_s_safeguards"
+    ],
+    "rule": "A bound row's address columns are read as the bound platform's."
+  },
+  {
+    "id": "JR-explain-issue-scope",
+    "file": "crates/journals/src/quarantine/explain.rs",
+    "find": "         FROM journal_quantity_issues WHERE profile_id = ?\n",
+    "replace": "         FROM journal_quantity_issues WHERE profile_id = ? OR 1\n",
+    "expect_failing": [
+      "a_compile_failure_names_its_rule_slices_dependents_and_next_steps"
+    ],
+    "rule": "A quarantine explanation reads only its own book's custody issues."
+  },
+  {
+    "id": "JR-explain-root-first",
+    "file": "crates/journals/src/quarantine/explain.rs",
+    "find": "        return steps;\n",
+    "replace": "\n",
+    "expect_failing": [
+      "a_waiting_row_points_at_its_root_and_unknown_rows_refuse"
+    ],
+    "rule": "A row waiting on a root is resolved through its root, not its own operations."
+  },
+  {
+    "id": "JR-explain-posted",
+    "file": "crates/journals/src/quarantine/explain.rs",
+    "find": "    let counted = posted != BigInt::from(0);\n",
+    "replace": "    let counted = false;\n",
+    "expect_failing": [
+      "a_price_hold_reports_its_posting_and_the_shared_principal"
+    ],
+    "rule": "A quarantine explanation reports the wallet posting the book actually made for the row."
+  },
+  {
+    "id": "JR-explain-candidate-uncounted",
+    "file": "crates/journals/src/quarantine/explain.rs",
+    "find": "const UNRESOLVED_STATES: [&str; 2] = [\"custody_suspense\", \"conflicting\"];",
+    "replace": "const UNRESOLVED_STATES: [&str; 3] = [\"custody_suspense\", \"conflicting\", \"custody_candidate\"];",
+    "expect_failing": [
+      "a_compile_failure_names_its_rule_slices_dependents_and_next_steps"
+    ],
+    "rule": "Legacy custody_candidate issues are listed but not counted as unresolved quantity."
+  },
+  {
+    "id": "JR-explain-all-roots",
+    "file": "crates/journals/src/quarantine/explain.rs",
+    "find": "if id != txid && held.contains(&id) && !roots.contains(&id) {",
+    "replace": "if false && id != txid && held.contains(&id) && !roots.contains(&id) {",
+    "expect_failing": [
+      "every_root_is_named_and_invalid_amounts_stay_unknown"
+    ],
+    "rule": "A waiting row names every held row it waits on, not only the earliest root."
+  },
+  {
+    "id": "JR-explain-wallet-scope",
+    "file": "crates/journals/src/quarantine/explain.rs",
+    "find": "           AND p.location_id = t.wallet_id AND p.asset = t.asset\",",
+    "replace": "           AND 1\",",
+    "expect_failing": [
+      "every_root_is_named_and_invalid_amounts_stay_unknown"
+    ],
+    "rule": "A quarantine explanation counts only postings to the row's own wallet and asset."
+  },
+  {
+    "id": "JR-explain-invalid-amounts",
+    "file": "crates/journals/src/quarantine/explain.rs",
+    "find": "    if principal < BigInt::from(0) {",
+    "replace": "    if false {",
+    "expect_failing": [
+      "every_root_is_named_and_invalid_amounts_stay_unknown"
+    ],
+    "rule": "An invalid leg (included fee above the amount) leaves the explanation's amounts unknown."
+  },
+  {
+    "id": "compile-failure-quarantine-evidence",
+    "file": "crates/journals/src/quarantine.rs",
+    "find": "            evidence.push((Key::from(\"compile_failure\"), failure));",
+    "replace": "",
+    "expect_failing": [
+      "kassiber/component_compile_reason:an_unmatched_fee_leg_names_the_rule_and_amounts_on_the_plan_and_held_rows"
+    ],
+    "rule": "A row held by a refused component compilation names the rule and amounts in its evidence."
+  },
+  {
+    "id": "compile-failure-component-plan",
+    "file": "crates/journals/src/component_preview.rs",
+    "find": "        Some(\"create\") => get(plan, \"activate\").is_some_and(truthy),",
+    "replace": "        Some(\"create\") => false,",
+    "expect_failing": [
+      "kassiber/component_compile_reason:an_unmatched_fee_leg_names_the_rule_and_amounts_on_the_plan_and_held_rows"
+    ],
+    "rule": "An activating component plan names the planned components the compiler would refuse."
+  },
+  {
+    "id": "compile-failure-component-plan-wiring",
+    "file": "crates/kassiber/src/real_store.rs",
+    "find": "        if operation == \"transfers.components.plan\" {\n            // Name the planned components the compiler would refuse.",
+    "replace": "        if false {\n            // Name the planned components the compiler would refuse.",
+    "expect_failing": [
+      "kassiber/component_compile_reason:an_unmatched_fee_leg_names_the_rule_and_amounts_on_the_plan_and_held_rows"
+    ],
+    "rule": "The book's component plan carries the compile check."
+  },
+  {
+    "id": "review-failure-coded",
+    "file": "crates/journals/src/review_workflow.rs",
+    "find": "    if !busy && (error.code.is_empty() || error.code == \"internal_error\") {",
+    "replace": "    if false {",
+    "expect_failing": [
+      "an_uncoded_review_failure_is_coded_with_a_hint"
+    ],
+    "rule": "An uncoded review failure is coded review_operation_failed with a hint."
+  },
+  {
+    "id": "review-failure-busy-kept",
+    "file": "crates/journals/src/review_workflow.rs",
+    "find": "    if !busy && (error.code.is_empty()",
+    "replace": "    if (error.code.is_empty()",
+    "expect_failing": [
+      "coded_and_busy_failures_keep_their_code"
+    ],
+    "rule": "A busy or locked database keeps its code, so it is still retried as busy."
+  },
+  {
+    "id": "compile-failure-group-per-component",
+    "file": "crates/journals/src/quarantine.rs",
+    "find": "                Some(component) => format!(\"{key}:component:{}\", py_str(component)),",
+    "replace": "                Some(_) => key,",
+    "expect_failing": [
+      "kassiber/component_compile_reason:every_refused_component_of_a_batch_is_named_and_grouped_alone"
+    ],
+    "rule": "Each refused component is its own cause group."
+  },
+  {
+    "id": "compile-failure-check-incomplete",
+    "file": "crates/journals/src/component_preview.rs",
+    "find": "        Ok(failures) if failures.is_empty() => {}\n",
+    "replace": "        Ok(failures) if failures.is_empty() => {}\n        Err(_) => {}\n",
+    "expect_failing": [
+      "a_check_that_could_not_run_is_reported_not_clean"
+    ],
+    "rule": "A compile check that could not run is reported, not shown as clean."
+  },
+  {
+    "id": "compile-failure-incomplete-keeps-code",
+    "file": "crates/journals/src/component_preview.rs",
+    "find": "        Some(code) if !code.is_empty() => AppError::new(code, refusal.message.clone()),\n",
+    "replace": "",
+    "expect_failing": [
+      "an_incomplete_check_keeps_the_refusal_s_code"
+    ],
+    "rule": "An incomplete compile check keeps the refusal's own code."
+  },
+  {
+    "id": "btcpay-wallet-source-fact",
+    "file": "crates/journals/src/loader.rs",
+    "find": "                let wallet_source = mapping && btcpay_wallet_source(&value);\n",
+    "replace": "                let wallet_source = false;\n",
+    "expect_failing": [
+      "an_unproven_batch_sweep_to_own_wallets_is_held_not_disposed"
+    ],
+    "rule": "The loader marks a BTCPay on-chain wallet source for custody."
+  },
+  {
+    "id": "btcpay-wallet-source-bark",
+    "file": "crates/journals/src/loader.rs",
+    "find": "        && !BARK_METHODS.contains(&method.as_str())\n",
+    "replace": "",
+    "expect_failing": [
+      "only_btcpay_on_chain_wallet_sources_are_held_from_their_config"
+    ],
+    "rule": "The BTCPay Bark wallet is not an on-chain wallet source."
+  },
+  {
+    "id": "btcpay-wallet-source-ledger",
+    "file": "crates/journals/src/loader.rs",
+    "find": "        && !LEDGER_MODES.contains(&lower(\"source_mode\").as_str())\n",
+    "replace": "",
+    "expect_failing": [
+      "only_btcpay_on_chain_wallet_sources_are_held_from_their_config"
+    ],
+    "rule": "A BTCPay payment ledger is not an on-chain wallet source."
+  },
+  {
+    "id": "btcpay-wallet-source-sync",
+    "file": "crates/journals/src/loader.rs",
+    "find": "    lower(\"sync_source\") == \"btcpay\"\n",
+    "replace": "    true\n",
+    "expect_failing": [
+      "only_btcpay_on_chain_wallet_sources_are_held_from_their_config"
+    ],
+    "rule": "Only a wallet configured with BTCPay sync is a BTCPay wallet source."
+  },
+  {
+    "id": "btcpay-chain-provenance-stamp",
+    "file": "crates/journals/src/loader/direct.rs",
+    "find": "        if !stamped\n",
+    "replace": "        if false\n",
+    "expect_failing": [
+      "the_loader_proves_only_rows_the_btcpay_sync_stamped"
+    ],
+    "rule": "Only a row carrying the BTCPay sync's marker has BTCPay sync provenance."
+  },
+  {
+    "id": "btcpay-chain-provenance-keys",
+    "file": "crates/journals/src/loader/direct.rs",
+    "find": "            || !raw.keys().all(|k| ALLOWED_KEYS.contains(&k.as_str()))\n",
+    "replace": "",
+    "expect_failing": [
+      "the_loader_proves_only_rows_the_btcpay_sync_stamped"
+    ],
+    "rule": "A BTCPay wallet-history row with any other raw field has no sync provenance."
+  },
+  {
+    "id": "btcpay-chain-provenance-txid",
+    "file": "crates/journals/src/loader/direct.rs",
+    "find": "            || text(get(&row, \"external_id\")).trim().to_ascii_lowercase() != txid\n",
+    "replace": "",
+    "expect_failing": [
+      "the_loader_proves_only_rows_the_btcpay_sync_stamped"
+    ],
+    "rule": "A BTCPay wallet-history row proves only the txid it is stored under."
+  },
+  {
+    "id": "btcpay-chain-provenance-method",
+    "file": "crates/journals/src/loader/direct.rs",
+    "find": "            || !matches!(method.as_str(), \"BTC-CHAIN\" | \"BTC\")\n",
+    "replace": "",
+    "expect_failing": [
+      "the_loader_proves_only_rows_the_btcpay_sync_stamped"
+    ],
+    "rule": "Only a BTC-CHAIN wallet source's rows have BTCPay on-chain sync provenance."
+  },
+  {
+    "id": "btcpay-chain-provenance-store",
+    "file": "crates/journals/src/loader/direct.rs",
+    "find": "            || field(\"store_id\").is_empty()\n",
+    "replace": "",
+    "expect_failing": [
+      "the_loader_proves_only_rows_the_btcpay_sync_stamped"
+    ],
+    "rule": "A BTCPay wallet source without a store has no sync provenance."
+  },
+  {
+    "id": "btcpay-chain-provenance-joined",
+    "file": "crates/journals/src/loader/direct.rs",
+    "find": "    bark_provenance.extend(btcpay_chain_provenance(conn, &profile_id)?);\n",
+    "replace": "",
+    "expect_failing": [
+      "the_loader_proves_only_rows_the_btcpay_sync_stamped"
+    ],
+    "rule": "BTCPay on-chain sync provenance reaches custody."
+  },
+  {
+    "id": "own-lightning-book-network",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "recorded::network_domain(row).or_else(|| imports.book.clone());",
+    "replace": "recorded::network_domain(row);",
+    "expect_failing": [
+      "own_payments_need_one_known_network"
+    ],
+    "rule": "A wallet that names no network takes the network the book is bound to."
+  },
+  {
+    "id": "own-lightning-recorded-competitor-held",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "            if !reserved\n",
+    "replace": "            if true || !reserved\n",
+    "expect_failing": [
+      "a_receipt_competing_with_a_recorded_node_pair_is_held"
+    ],
+    "rule": "A row as exact against a pair another rule made is held as a second candidate, never booked apart."
+  },
+  {
+    "id": "own-lightning-rivals-only-recorded",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "taken.contains(&anchor(&rows[**i])) && recorded::lightning_row(&rows[**i])",
+    "replace": "taken.contains(&anchor(&rows[**i]))",
+    "expect_failing": [
+      "a_loan_leg_keeps_its_rule"
+    ],
+    "rule": "Only the recorded node rule's stamped records can make a leftover row a rival; loan, channel and Samourai legs never do."
+  },
+  {
+    "id": "btcpay-sync-bark-stamp",
+    "file": "crates/wallets/src/btcpay/synced.rs",
+    "find": "                || !bark::sync_stamped(&raw)\n",
+    "replace": "",
+    "expect_failing": [
+      "inexact_or_unproven_own_payments_stay_apart"
+    ],
+    "rule": "A Bark Lightning row counts as the sync's only with the stamp only the Bark sync writes, not by shape and identity."
   }
 ]

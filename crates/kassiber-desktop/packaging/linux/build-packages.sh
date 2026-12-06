@@ -53,6 +53,10 @@ done
 die() { echo "build-packages: $*" >&2; exit 1; }
 for f in "$rune_bin" "$kassiber_bin" "$build_info"; do [ -f "$f" ] || die "missing input: '$f'"; done
 [ -n "$version" ] || die "--version is required"
+# Debian sorts `~` before everything, so a SemVer pre-release (1.0.0-alpha.0) is packaged as
+# 1.0.0~alpha.0 and the stable 1.0.0 upgrades it. A `-` would start a Debian revision that sorts
+# after 1.0.0. scripts/package-cli-deb.sh and scripts/package-*-rpm.sh map it the same way.
+deb_version="${version//-/\~}"
 case "$arch" in amd64) triple=x86_64-unknown-linux-gnu; appimage_arch=x86_64; label=linux-x64 ;; arm64) triple=aarch64-unknown-linux-gnu; appimage_arch=aarch64; label=linux-arm64 ;; *) die "--arch is amd64 or arm64" ;; esac
 
 mkdir -p "$output"
@@ -80,7 +84,7 @@ deb_root="$work/deb"
 stage_tree "$deb_root"
 install -d "$deb_root/DEBIAN"
 installed_kb="$(du -sk "$deb_root/usr" | cut -f1)"
-sed -e "s/@@VERSION@@/$version/" -e "s/@@ARCH@@/$arch/" -e "s/@@INSTALLED_KB@@/$installed_kb/" \
+sed -e "s/@@VERSION@@/$deb_version/" -e "s/@@ARCH@@/$arch/" -e "s/@@INSTALLED_KB@@/$installed_kb/" \
   "$here/debian/control.in" > "$deb_root/DEBIAN/control"
 # The paths scripts/package-desktop-rpm.sh requires before it repacks the deb.
 for p in usr/bin/kassiber usr/bin/kassiber-ui usr/lib/Kassiber usr/share/applications/Kassiber.desktop; do

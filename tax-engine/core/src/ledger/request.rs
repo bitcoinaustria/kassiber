@@ -153,11 +153,21 @@ pub enum Country {
         timezone: Option<String>,
     },
     /// Austria.
-    At {},
+    At {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        disposal_order: Option<DisposalOrder>,
+    },
     /// The United States (`docs/reference/tax-country-us.md`).
     Us {},
     /// A country whose rules the registry states one by one.
     Rules(crate::model::RulesSpec),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DisposalOrder {
+    TaxableFirst,
+    TaxFreeFirst,
 }
 
 /// An accounting method.

@@ -56,9 +56,12 @@ pub const AI: usize = 7;
 pub const DATA: usize = 8;
 pub const TERMINAL: usize = 9;
 pub const DEVELOPER: usize = 10;
+/// The open book's settings (country, tax year, cost basis, review options): last in the array
+/// so stored indexes keep their meaning, first in the rail by its group.
+pub const BOOK: usize = 11;
 
 /// The rail order; `app.shell.settings_section` indexes it.
-pub static SECTIONS: [Section; 11] = [
+pub static SECTIONS: [Section; 12] = [
     Section {
         slug: "appearance",
         key: "appearance",
@@ -125,9 +128,16 @@ pub static SECTIONS: [Section; 11] = [
         group: "desktop",
         icon: &I::WRENCH,
     },
+    Section {
+        slug: "book",
+        key: "book",
+        group: "book",
+        icon: &I::BOOK_OPEN,
+    },
 ];
 
-const GROUPS: [&str; 6] = [
+const GROUPS: [&str; 7] = [
+    "book",
     "general",
     "data",
     "privacySecurity",
@@ -151,6 +161,7 @@ pub fn section_for_slug(slug: &str) -> Option<usize> {
         "data" | "storage" => DATA,
         "terminal" | "desktop" => TERMINAL,
         "developer" | "logs" => DEVELOPER,
+        "book" | "books" | "tax" => BOOK,
         _ => return None,
     })
 }
@@ -179,6 +190,9 @@ pub struct LocalPrefs {
     pub closed_bar: &'static str,
     pub dock_position: &'static str,
     pub permission_mode: &'static str,
+    /// The MCP host External agents shows the setup for (`model::AGENT_HOSTS`). Kept here, not
+    /// in `ai::Agents`, so a lock or book switch does not reset it.
+    pub agent_host: &'static str,
     pub tool_profiles: HashMap<String, String>,
     pub explorer_fallbacks_allowed: bool,
 }
@@ -199,6 +213,7 @@ impl Default for LocalPrefs {
             closed_bar: "hidden",
             dock_position: "right",
             permission_mode: "auto",
+            agent_host: model::AGENT_HOSTS[0],
             tool_profiles: HashMap::new(),
             explorer_fallbacks_allowed: true,
         }
@@ -243,9 +258,9 @@ pub struct Ui {
     /// kept outside the form, which starts over when it opens.
     pub backend_tests: std::collections::VecDeque<String>,
     pub aiform: aiform::AiForm,
-    /// The tested values (`aiform::TestRun::target`) of each provider test in flight, oldest
-    /// first; kept outside the form, which starts over each time it opens.
-    pub aiform_tests: std::collections::VecDeque<String>,
+    /// The form copy and tested values (`aiform::TestRun::target`) of each provider test in
+    /// flight, oldest first; kept outside the forms, which start over each time they open.
+    pub aiform_tests: std::collections::VecDeque<(aiform::Slot, String)>,
     /// Counts openings of the provider form.
     pub aiform_opens: u64,
     /// The provider save in flight, outside the form (which starts over when it reopens).
@@ -425,6 +440,7 @@ fn leave_section(app: &mut App, sec: usize) {
         }
         BITCOIN | LIGHTNING | LIQUID => s.bn = network::BookNet::default(),
         PRIVACY => s.privacy_filter = None,
+        BOOK => crate::reports::books::settings::close_page(app),
         AI => {
             s.ai.update_error = None;
             s.ai.ack_error = None;
@@ -463,7 +479,21 @@ fn load_section(app: &mut App, sec: usize) {
             send(app, "status", json!({"storage": true}), "settings.storage");
         }
         TERMINAL => desktop::load_terminal(app),
+        BOOK => open_book_page(app),
         _ => {}
+    }
+}
+
+/// Settings › Book: the open book's settings, from the book list the shell already reads.
+fn open_book_page(app: &mut App) {
+    let p = crate::reports::books::model::parse(
+        app.read("ui.profiles.snapshot").unwrap_or(&Value::Null),
+    );
+    if let Some(pr) = p.profile(&p.active_workspace, &p.active_profile) {
+        let (ws, id, name) = (p.active_workspace.clone(), pr.id.clone(), pr.name.clone());
+        crate::reports::books::settings::open_page(app, &ws, &id, &name);
+    } else {
+        app.send("ui.profiles.snapshot", Value::Null, "app.profiles");
     }
 }
 
@@ -504,14 +534,14 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                             "settings:defaultBackend.updatedBody",
                             &[("name", &display)],
                         )),
-                        None,
+                        Some("default-backend"),
                     );
                 }
                 Some(e) => app.toast(
                     ToastTone::Warning,
                     &t("settings:defaultBackend.failedTitle"),
                     Some(e.clone()),
-                    None,
+                    Some("default-backend"),
                 ),
             }
             refresh_backends(app);
@@ -812,6 +842,7 @@ fn section_body(app: &App, tk: &Tk, sec: usize, layer: &mut Vec<El>) -> El {
         AI => ai::view(app, tk, layer),
         DATA => data::view(app, tk, layer),
         TERMINAL => desktop::terminal_view(app, tk),
+        BOOK => crate::reports::books::settings::page_view(app, tk, layer),
         _ => desktop::developer_view(app, tk),
     }
 }
@@ -858,20 +889,9 @@ fn header(tk: &Tk, sec: usize, page: Option<String>) -> El {
             .gap(tk.r(0.5))
             .center_y()
             .child(
-                crate::txdetail::widgets::button_surface(
-                    tk,
-                    row()
-                        .key("set-page-back")
-                        .size(tk.r(2.0), tk.r(2.0))
-                        .center(),
-                    crate::txdetail::widgets::Variant::Ghost,
-                )
-                .role("button")
-                .label(back.clone())
-                .help(format!("{back} (Esc)"))
-                .focusable(true)
-                .on_press(|a: &mut App| subpage::leave(a, subpage::After::Back))
-                .child(ic(&I::CHEVRON_LEFT, tk.r(1.0), tk.fg).a11y_hidden()),
+                crate::ui::icon_button(tk, "set-page-back", &I::CHEVRON_LEFT, &back)
+                    .help(format!("{back} (Esc)"))
+                    .on_press(|a: &mut App| subpage::leave(a, subpage::After::Back)),
             )
             .child(crumbs);
     }
@@ -886,28 +906,20 @@ fn header(tk: &Tk, sec: usize, page: Option<String>) -> El {
         .border_layout()
         .child(crumbs)
         .child(
-            crate::txdetail::widgets::button_surface(
-                tk,
-                row().key("set-close").size(tk.r(2.0), tk.r(2.0)).center(),
-                crate::txdetail::widgets::Variant::Ghost,
-            )
-            .role("button")
-            .label(close_label.clone())
-            .help(format!("{close_label} (Esc)"))
-            .focusable(true)
-            .on_press(|a: &mut App| subpage::leave(a, subpage::After::Close))
-            .child(ic(&I::X, tk.r(1.0), tk.fg)),
+            crate::ui::icon_button(tk, "set-close", &I::X, &close_label)
+                .help(format!("{close_label} (Esc)"))
+                .on_press(|a: &mut App| subpage::leave(a, subpage::After::Close)),
         )
 }
 
 /// Per-layer backend counts on the rail (`counts`).
-fn counts(app: &App) -> [usize; 11] {
+fn counts(app: &App) -> [usize; SECTIONS.len()] {
     let list: Vec<model::Backend> = app
         .read("ui.backends.settings.list")
         .and_then(|v| v["backends"].as_array())
         .map(|a| a.iter().map(model::backend_from_row).collect())
         .unwrap_or_default();
-    let mut c = [0usize; 11];
+    let mut c = [0usize; SECTIONS.len()];
     c[BITCOIN] = model::for_layer(&list, model::Layer::Bitcoin).len();
     c[LIGHTNING] = model::for_layer(&list, model::Layer::Lightning).len();
     c[LIQUID] = model::for_layer(&list, model::Layer::Liquid).len();
@@ -1064,6 +1076,7 @@ fn cert_presented(changed: bool) -> certtrust::Presented {
         not_before: Some("2026-01-01T00:00:00Z".into()),
         not_after: Some("2036-01-01T00:00:00Z".into()),
         self_signed: true,
+        names: vec!["node.local".into()],
         replaces: changed.then(|| "01:F4:A0:43:BF:C6:EC:5F:FD:F3:BD:53:2D:B6:45:B8:A9:79:36:70:93:1B:07:96:90:3F:F0:C4:72:1C:B3:E8".into()),
         clears_insecure: changed,
         revision: "5f".repeat(32),
@@ -1086,6 +1099,48 @@ fn cert_dialog(
     st.error = error;
 }
 
+/// The daemon's fixed connection-test line for an expired certificate.
+const EXPIRED_LINE: &str = "Connection failed: The server's TLS certificate has expired";
+
+/// A new Electrum backend on a custom TLS endpoint whose last test failed with `line`.
+fn add_cert_scene(a: &mut App, line: &str) {
+    open_scene(a, BITCOIN);
+    backend::open_add(a, Some("bitcoin"));
+    prime(a);
+    let f = &mut a.settings.backend;
+    f.source = "custom";
+    f.preset = "electrum".into();
+    f.name = rune::TextEdit::new("Home node");
+    f.e_host = rune::TextEdit::new("node.local");
+    f.e_port = rune::TextEdit::new("50002");
+    f.e_ssl = true;
+    f.test = "fail";
+    f.test_log = format!("Opening Electrum connection to ssl://node.local:50002\n{line}");
+}
+
+/// The trust dialog over a new backend's form, in `phase`.
+fn add_cert_dialog(
+    a: &mut App,
+    phase: certtrust::Phase,
+    presented: Option<certtrust::Presented>,
+    error: Option<&'static str>,
+) {
+    add_cert_scene(a, UNTRUSTED_LINE);
+    certtrust::open_candidate(
+        a,
+        &backend::CERT_HOST,
+        "Home node",
+        Some(certtrust::Problem::Untrusted),
+    );
+    let st = &mut a.settings.backend.cert;
+    st.phase = phase;
+    st.presented = presented.map(|mut p| {
+        p.backend.clear();
+        p
+    });
+    st.error = error;
+}
+
 fn open_scene(a: &mut App, i: usize) {
     a.shell.settings_open = true;
     a.shell.settings_section = i;
@@ -1096,6 +1151,10 @@ fn open_scene(a: &mut App, i: usize) {
 pub const SCENES: &[crate::app::Scene] = &[
     ("settings-appearance", |a| open_scene(a, APPEARANCE)),
     ("settings-market", |a| open_scene(a, MARKET)),
+    ("settings-book", |a| {
+        open_scene(a, BOOK);
+        crate::wallets::common::pump_until(a, |a| a.reports.books.form.base.is_some());
+    }),
     ("settings-bitcoin", |a| open_scene(a, BITCOIN)),
     ("settings-lightning", |a| {
         a.prefs.developer_tools = true;
@@ -1161,7 +1220,26 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("settings-ai-form", |a| {
         open_scene(a, AI);
         aiform::open_add(a);
-        aiform::scene_pick(a, "local", "ollama");
+        aiform::scene_pick(a, aiform::Slot::Settings, "local", "ollama");
+        subpage::rebase(a);
+    }),
+    ("settings-ai-form-subscription", |a| {
+        open_scene(a, AI);
+        aiform::open_add(a);
+        prime(a);
+        crate::assistant::settle(a);
+        aiform::choose_route(a, aiform::Slot::Settings, "app");
+        subpage::rebase(a);
+    }),
+    ("settings-ai-form-api", |a| {
+        open_scene(a, AI);
+        aiform::open_add(a);
+        aiform::scene_pick(a, aiform::Slot::Settings, "api", "openai");
+        subpage::rebase(a);
+    }),
+    ("settings-ai-edit", |a| {
+        open_scene(a, AI);
+        aiform::open_edit(a, "ollama");
         subpage::rebase(a);
     }),
     // Sub-pages (owner request: flows open as pages inside the modal, not stacked dialogs).
@@ -1182,6 +1260,22 @@ pub const SCENES: &[crate::app::Scene] = &[
         backend::open_add(a, Some("bitcoin"));
         prime(a);
     }),
+    // The server select open: its list fits its widest option (a book bound to a network
+    // with public servers; elsewhere the select isn't shown).
+    ("settings-page-backend-add-server", |a| {
+        open_scene(a, BITCOIN);
+        backend::open_add(a, Some("bitcoin"));
+        prime(a);
+        a.settings.select = Some("set-be-preset".into());
+    }),
+    ("settings-page-backend-add-server-light-de", |a| {
+        a.prefs.theme = crate::app::ThemeMode::Light;
+        a.prefs.lang = crate::i18n::Lang::De;
+        open_scene(a, BITCOIN);
+        backend::open_add(a, Some("bitcoin"));
+        prime(a);
+        a.settings.select = Some("set-be-preset".into());
+    }),
     ("settings-page-backend-add-lightning", |a| {
         a.prefs.developer_tools = true;
         open_scene(a, LIGHTNING);
@@ -1197,6 +1291,15 @@ pub const SCENES: &[crate::app::Scene] = &[
             backend::open_edit(a, &b);
         }
         prime(a);
+    }),
+    ("settings-page-backend-parallel-select", |a| {
+        open_scene(a, BITCOIN);
+        let list = model::backends(a.read("ui.backends.settings.list"), None);
+        if let Some(b) = list.into_iter().find(|b| b.id == "bitcoin-mempool-regtest") {
+            backend::open_edit(a, &b);
+        }
+        prime(a);
+        a.settings.select = Some("set-be-parallel".into());
     }),
     ("settings-page-backend-privacy", |a| {
         open_scene(a, PRIVACY);
@@ -1229,14 +1332,14 @@ pub const SCENES: &[crate::app::Scene] = &[
         a.prefs.theme = crate::app::ThemeMode::Light;
         open_scene(a, AI);
         aiform::open_add(a);
-        aiform::scene_pick(a, "local", "ollama");
+        aiform::scene_pick(a, aiform::Slot::Settings, "local", "ollama");
         subpage::rebase(a);
     }),
     ("settings-page-ai-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
         open_scene(a, AI);
         aiform::open_add(a);
-        aiform::scene_pick(a, "local", "ollama");
+        aiform::scene_pick(a, aiform::Slot::Settings, "local", "ollama");
         subpage::rebase(a);
     }),
     ("settings-page-ai-link", |a| {
@@ -1290,7 +1393,7 @@ pub const SCENES: &[crate::app::Scene] = &[
             backend::open_edit(a, &b);
             dialogs::confirm(
                 a,
-                crate::i18n::tr("settings:deleteBackend.confirm", &[("name", &b.name)]),
+                controls::Ask::tr("settings:deleteBackend.confirm", &[("name", &b.name)]),
                 dialogs::Confirmed::DeleteBackend(b.id.clone()),
             );
         }
@@ -1420,6 +1523,85 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("certdelta-cert-dialog-expired", |a| {
         cert_dialog(a, None, certtrust::Phase::Error, None, Some("unpinnable"))
     }),
+    ("certdelta-cert-dialog-expired-date", |a| {
+        cert_dialog(a, None, certtrust::Phase::Error, None, Some("expired"));
+        a.settings.backend.cert.error_date = Some("2021-01-01T00:00:00Z".into());
+    }),
+    ("certdelta-cert-dialog-expired-date-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        cert_dialog(a, None, certtrust::Phase::Error, None, Some("expired"));
+        a.settings.backend.cert.error_date = Some("2021-01-01T00:00:00Z".into());
+    }),
+    // ---- A new backend's certificate (the Add backend form; synthetic, nothing is fetched) ----
+    ("certdelta-add-test-untrusted", |a| {
+        add_cert_scene(a, UNTRUSTED_LINE)
+    }),
+    ("certdelta-add-test-untrusted-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        add_cert_scene(a, UNTRUSTED_LINE)
+    }),
+    ("certdelta-add-test-expired", |a| {
+        add_cert_scene(a, EXPIRED_LINE)
+    }),
+    ("certdelta-add-test-expired-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        add_cert_scene(a, EXPIRED_LINE)
+    }),
+    ("certdelta-add-dialog-intro", |a| {
+        add_cert_dialog(a, certtrust::Phase::Intro, None, None)
+    }),
+    ("certdelta-add-dialog-review", |a| {
+        add_cert_dialog(
+            a,
+            certtrust::Phase::Review,
+            Some(cert_presented(false)),
+            None,
+        )
+    }),
+    ("certdelta-add-dialog-review-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        add_cert_dialog(
+            a,
+            certtrust::Phase::Review,
+            Some(cert_presented(false)),
+            None,
+        )
+    }),
+    ("certdelta-add-pinned", |a| {
+        add_cert_scene(a, UNTRUSTED_LINE);
+        let pin = "/data/certificates/814cf598.pem".to_owned();
+        let f = &mut a.settings.backend;
+        f.certificate = rune::TextEdit::new(&pin);
+        f.pinned = Some(backend::Pinned {
+            path: pin,
+            fingerprint: cert_presented(false).fingerprint,
+            endpoint: certtrust::Candidate {
+                kind: "electrum".into(),
+                url: "ssl://node.local:50002".into(),
+                proxy: None,
+            },
+        });
+        f.test = "ok";
+        f.test_log = "Opening Electrum connection to ssl://node.local:50002\nConnected.".into();
+    }),
+    ("certdelta-add-pinned-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        add_cert_scene(a, UNTRUSTED_LINE);
+        let pin = "/data/certificates/814cf598.pem".to_owned();
+        let f = &mut a.settings.backend;
+        f.certificate = rune::TextEdit::new(&pin);
+        f.pinned = Some(backend::Pinned {
+            path: pin,
+            fingerprint: cert_presented(false).fingerprint,
+            endpoint: certtrust::Candidate {
+                kind: "electrum".into(),
+                url: "ssl://node.local:50002".into(),
+                proxy: None,
+            },
+        });
+        f.test = "ok";
+        f.test_log = "Opening Electrum connection to ssl://node.local:50002\nConnected.".into();
+    }),
     ("certdelta-cert-dialog-offline-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
         cert_dialog(a, None, certtrust::Phase::Error, None, Some("offline"))
@@ -1476,10 +1658,84 @@ pub const SCENES: &[crate::app::Scene] = &[
         }
         prime(a);
     }),
+    // Set up on a not-yet-set-up off-device built-in: the confirmation before its first check.
+    ("settings-ai-setup-confirm", |a| {
+        open_scene(a, AI);
+        a.settings.open.insert("set-ai-notsetup".into(), true);
+        ai::check_many(a, vec!["codex".into()]);
+    }),
     ("settings-ai-expanded", |a| {
         open_scene(a, AI);
         a.settings.open.insert("set-ai-card-ollama".into(), true);
         a.settings.open.insert("set-ai-notsetup".into(), true);
+    }),
+    // SYNTHETIC: a book with no provider rows left still offers the removed subscription apps,
+    // without a remove button.
+    ("settings-ai-no-rows", |a| {
+        open_scene(a, AI);
+        a.reads.insert(
+            "ai.providers.list".into(),
+            crate::app::Reply {
+                kind: "ai.providers.list".into(),
+                data: serde_json::json!({"providers": []}),
+                error: None,
+                error_detail: serde_json::Value::Null,
+                elapsed: std::time::Duration::ZERO,
+            },
+        );
+        a.settings.open.insert("set-ai-notsetup".into(), true);
+    }),
+    // SYNTHETIC: **Check**'s question for a provider with a long unbroken name: the title wraps.
+    ("settings-ai-check-long-name", |a| {
+        open_scene(a, AI);
+        let name = "SelfHostedInferenceGatewayInternalExampleCompanyClusterEuCentral1Node7";
+        // Worded as a press would word it: in the language the app is drawn in.
+        crate::i18n::set_lang(a.prefs.lang);
+        dialogs::confirm(
+            a,
+            controls::Ask::tc("settings:ai.checkConfirm", 1, &[("names", name)]),
+            dialogs::Confirmed::CheckProviders(vec![]),
+        );
+    }),
+    // SYNTHETIC: **Check**'s question for a provider whose name asks a question of its own:
+    // the name stays whole in the title.
+    ("settings-ai-check-question-name", |a| {
+        open_scene(a, AI);
+        crate::i18n::set_lang(a.prefs.lang);
+        dialogs::confirm(
+            a,
+            controls::Ask::tc(
+                "settings:ai.checkConfirm",
+                1,
+                &[("names", "Which model? Local")],
+            ),
+            dialogs::Confirmed::CheckProviders(vec![]),
+        );
+    }),
+    // SYNTHETIC: **Check all**'s one question for many off-device providers: in a short window
+    // the names scroll above the buttons, which stay in reach.
+    ("settings-ai-check-all-long", |a| {
+        open_scene(a, AI);
+        let names = (1..=40)
+            .map(|i| format!("Self-hosted inference gateway {i}"))
+            .collect::<Vec<_>>();
+        crate::i18n::set_lang(a.prefs.lang);
+        dialogs::confirm(
+            a,
+            controls::Ask::tc(
+                "settings:ai.checkConfirm",
+                names.len(),
+                &[("names", &names.join(", "))],
+            ),
+            dialogs::Confirmed::CheckProviders(vec![]),
+        );
+    }),
+    // External agents' host setup: a terminal command and a pasted config. They show while the
+    // book's agent preference has agents on (`KASSIBER_AGENT_ACCESS_FILE`).
+    ("settings-ai-agents", |a| open_scene(a, AI)),
+    ("settings-ai-agents-vscode", |a| {
+        a.settings.prefs.agent_host = "vscode";
+        open_scene(a, AI);
     }),
     // The pages' Advanced folds opened (and the book-network connection list).
     ("settings-market-advanced", |a| {

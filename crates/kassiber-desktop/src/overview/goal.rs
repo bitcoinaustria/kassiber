@@ -659,16 +659,20 @@ pub fn mount_sheet(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     if app.ov.goal_error.is_some()
         && let Err(e) = parse_goal(&app.ov.goal_edit.text)
     {
-        field = field.child(controls::error_line(tk, error_text(e)));
+        field = field.child(crate::ui::error_line(tk, error_text(e)));
     }
+    use crate::ui::button::{Size, Variant, button};
     let mut buttons = row().w_full().gap(tk.r(0.5)).center_y();
+
     if has_target(app) {
         buttons = buttons.child(
-            controls::btn_lg(
+            button(
                 tk,
                 "goal-remove",
+                Variant::Destructive,
+                Size::Sm,
+                None,
                 &remove_goal(),
-                controls::Btn::Ghost,
                 true,
             )
             .on_press_tx(clear),
@@ -677,21 +681,25 @@ pub fn mount_sheet(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     buttons = buttons
         .child(el().grow(1.0))
         .child(
-            controls::btn_lg(
+            button(
                 tk,
                 "goal-cancel",
+                Variant::Outline,
+                Size::Sm,
+                None,
                 &t("common:actions.cancel"),
-                controls::Btn::Outline,
                 true,
             )
             .on_press(close),
         )
         .child(
-            controls::btn_lg(
+            button(
                 tk,
                 "goal-save",
+                Variant::Default,
+                Size::Sm,
+                None,
                 &t("common:actions.save"),
-                controls::Btn::Primary,
                 true,
             )
             .on_press_tx(save),

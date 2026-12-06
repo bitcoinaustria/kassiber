@@ -82,7 +82,7 @@ def seed(home: Path) -> dict:
         # A real generated receipt whose economic origin has deliberately not been authored.
         unresolved = conn.execute(
             "SELECT t.id, t.profile_id FROM transactions t JOIN profiles p ON p.id=t.profile_id "
-            "WHERE p.label='Full Accounting' AND t.direction='inbound' AND t.amount>0 "
+            "WHERE p.label='Regtest Demo' AND t.direction='inbound' AND t.amount>0 "
             "ORDER BY t.occurred_at, t.id LIMIT 1"
         ).fetchone()
         sources = conn.execute("SELECT id FROM source_funds_sources WHERE profile_id=? AND label=?", (profile, LABEL)).fetchall()

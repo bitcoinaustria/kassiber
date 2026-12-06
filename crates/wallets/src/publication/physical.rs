@@ -116,6 +116,7 @@ pub(crate) fn canonical_network(chain: &str, value: &Value) -> Option<&'static s
         match text.as_str() {
             "bitcoin" | "main" | "mainnet" => "main",
             "test" | "testnet" => "test",
+            "testnet4" => "testnet4",
             "regtest" => "regtest",
             "signet" => "signet",
             _ => return None,

@@ -112,7 +112,7 @@ fn bdk_record_projection_preserves_evidence_and_fences_reuse() {
     assert_eq!(raw["vin"][0]["vout"], u32::MAX);
 }
 
-fn prepared_spend(missing_prevout: bool) -> Prepared {
+fn prepared_spend(missing_prevout: bool, confirmed: bool) -> Prepared {
     let a = action(None);
     let mut wallet = a.fresh_wallet().unwrap();
     wallet
@@ -150,7 +150,17 @@ fn prepared_spend(missing_prevout: bool) -> Prepared {
             },
         );
     }
-    update.seen_ats.insert((tx.compute_txid(), 100));
+    if confirmed {
+        // BDK verifies owned-input signatures only on unconfirmed
+        // transactions; the fixture's witness is not a real signature.
+        let anchor = ConfirmationBlockTime {
+            block_id: wallet.latest_checkpoint().block_id(),
+            confirmation_time: 100,
+        };
+        update.anchors.insert((anchor, tx.compute_txid()));
+    } else {
+        update.seen_ats.insert((tx.compute_txid(), 100));
+    }
     wallet
         .apply_update(Update {
             tx_update: update,
@@ -170,7 +180,7 @@ fn prepared_spend(missing_prevout: bool) -> Prepared {
 
 #[test]
 fn bdk_owned_spend_requires_proven_fee_and_preserves_exact_witness_graph() {
-    let p = prepared_spend(false);
+    let p = prepared_spend(false, true);
     let record = &p
         .records("fixture", "1:fixture", None, None)
         .unwrap()
@@ -181,7 +191,7 @@ fn bdk_owned_spend_requires_proven_fee_and_preserves_exact_witness_graph() {
     let raw: Value = serde_json::from_str(record["raw_json"].as_str().unwrap()).unwrap();
     assert_eq!(raw["vin"][0]["witness"], json!(["abcd"]));
     assert_eq!(raw["fee"], 3999);
-    let e = prepared_spend(true)
+    let e = prepared_spend(true, true)
         .records("fixture", "1:fixture", None, None)
         .err()
         .unwrap();
@@ -191,6 +201,19 @@ fn bdk_owned_spend_requires_proven_fee_and_preserves_exact_witness_graph() {
     )
     .unwrap();
     assert_eq!(details["missing"], "network_fee");
+}
+
+/// A server can forge an unconfirmed spend of the wallet's coins. BDK 3.2.1
+/// drops one whose owned-input witness does not verify, so it never becomes
+/// a record; the confirmed copy above is kept.
+#[test]
+fn bdk_drops_an_unconfirmed_spend_with_an_unverified_owned_input() {
+    let p = prepared_spend(false, false);
+    assert!(p
+        .records("fixture", "1:fixture", None, None)
+        .unwrap()
+        .records
+        .is_empty());
 }
 fn config() -> Value {
     json!({"kind":"electrum","url":"tcp://127.0.0.1:1","batch_size":2})
@@ -738,6 +761,80 @@ fn bdk_incremental_widens_until_a_full_unused_gap_and_fixed_stops() {
         .is_empty());
 }
 #[test]
+fn bdk_widening_rechecks_earlier_scripts_after_a_tip_change() {
+    struct Advancing {
+        fake: Fake,
+        subscriptions: usize,
+        advance_tip: bool,
+        late_history: BTreeMap<String, Value>,
+    }
+    impl Rpc for Advancing {
+        fn call(&mut self, method: &str, params: Value) -> Result<Value> {
+            if method == "blockchain.headers.subscribe" {
+                self.subscriptions += 1;
+                if self.subscriptions == 3 {
+                    if self.advance_tip {
+                        self.fake.tip += 1;
+                    }
+                    self.fake.history.append(&mut self.late_history);
+                }
+            }
+            self.fake.call(method, params)
+        }
+    }
+
+    let action_without_history = action(None);
+    let mut empty = Fake::new(&action_without_history, 0, false, true);
+    empty.history.clear();
+    let state = action_without_history
+        .execute(&mut empty, 100)
+        .unwrap()
+        .changeset();
+    for advance_tip in [true, false] {
+        let current = action(Some(&state));
+        let mut fake = Fake::new(&current, 2, false, false);
+        fake.header = empty.header;
+        let script = current
+            .wallet()
+            .unwrap()
+            .public_descriptor(KeychainKind::External)
+            .at_derivation_index(0)
+            .unwrap()
+            .script_pubkey();
+        let hash = crate::scan::script_hash(&script.to_hex_string()).unwrap();
+        let (mut parent, mut late) = fixture_tx(script, false);
+        parent.lock_time = absolute::LockTime::from_consensus(1);
+        late.input[0].previous_output = OutPoint::new(parent.compute_txid(), 0);
+        let id = late.compute_txid().to_string();
+        fake.txs.insert(
+            parent.compute_txid().to_string(),
+            consensus::encode::serialize_hex(&parent),
+        );
+        fake.txs
+            .insert(id.clone(), consensus::encode::serialize_hex(&late));
+        let mut backend = Advancing {
+            fake,
+            subscriptions: 0,
+            advance_tip,
+            late_history: BTreeMap::from([(hash, json!([{"tx_hash":id,"height":0}]))]),
+        };
+        let result = current.execute(&mut backend, 200).unwrap();
+        if advance_tip {
+            assert_eq!(result.wallet.latest_checkpoint().height(), 13);
+            assert!(result.canonical_txids.contains(&id));
+        } else {
+            // A mempool arrival after this script was queried must be visible
+            // on the next explicit sync, even if the block tip is identical.
+            let next = action(Some(&result.changeset()))
+                .execute(&mut backend, 201)
+                .unwrap();
+            assert_eq!(next.wallet.latest_checkpoint().height(), 12);
+            assert!(next.canonical_txids.contains(&id));
+        }
+    }
+}
+
+#[test]
 fn bdk_widening_refuses_after_exactly_sixty_four_unsettled_passes() {
     let a = action(None);
     let mut fake = Fake::new(&a, 0, false, false);
@@ -1226,8 +1323,10 @@ fn bdk_chain_snapshot_recovers_agreement_and_preserves_a_later_behind_tip() {
     let mut protocol = Protocol {
         rpc: &mut fake,
         txs: BTreeMap::new(),
+        txouts: BTreeMap::new(),
         headers: BTreeMap::from([(2, old), (0, old)]),
         anchors: BTreeMap::new(),
+        verified_anchors: BTreeMap::new(),
     };
     let recovered = protocol.chain_snapshot(prior.clone()).unwrap();
     assert_eq!(recovered.height(), 12);
@@ -1325,8 +1424,10 @@ fn bdk_preflight_does_not_seed_the_scan_header_cache() {
     let mut protocol = Protocol {
         rpc: &mut fake,
         txs: BTreeMap::new(),
+        txouts: BTreeMap::new(),
         headers: BTreeMap::new(),
         anchors: BTreeMap::new(),
+        verified_anchors: BTreeMap::new(),
     };
     let old = protocol.rpc.header;
     protocol.headers.insert(
@@ -1349,4 +1450,43 @@ fn bdk_preflight_does_not_seed_the_scan_header_cache() {
             .count(),
         2
     );
+}
+
+#[test]
+fn bdk_incremental_reuses_prior_txs_prevouts_and_verified_anchors_and_supports_electrum_14_hex() {
+    let a = action(None);
+    let mut fake = Fake::new(&a, 2, true, false);
+    let first = a.execute(&mut fake, 100).unwrap();
+    let state = first.changeset();
+    // Incremental sync against the same canonical chain must reuse already-fetched
+    // transactions, previous outputs, and verified anchors without re-fetching them.
+    let reload = action(Some(&state));
+    fake.calls.clear();
+    let restarted = reload.execute(&mut fake, 101).unwrap();
+    assert_eq!(restarted.changeset(), state);
+    assert_eq!(
+        fake.calls
+            .iter()
+            .filter(|(m, _)| m == "blockchain.transaction.get")
+            .count(),
+        0
+    );
+    assert_eq!(
+        fake.calls
+            .iter()
+            .filter(|(m, _)| m == "blockchain.transaction.get_merkle")
+            .count(),
+        0
+    );
+    // Electrum 1.4 `blockchain.block.headers` returns concatenated 80-byte `hex`.
+    let a = action(None);
+    let mut fake14 = Fake::new(&a, 0, true, false);
+    let header_hex = consensus::encode::serialize_hex(&fake14.header);
+    fake14.overrides.insert(
+        "blockchain.block.headers".into(),
+        json!({"count": 8, "hex": header_hex.repeat(8)}),
+    );
+    let p14 = a.execute(&mut fake14, 100).unwrap();
+    assert_eq!(p14.wallet.transactions().count(), 1);
+    assert_eq!(p14.wallet.latest_checkpoint().height(), 12);
 }

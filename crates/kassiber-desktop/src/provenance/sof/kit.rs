@@ -9,7 +9,8 @@ use super::Popup;
 use crate::app::App;
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{self as w, Size, Variant};
+use crate::txdetail::widgets as w;
+use crate::ui::button::{Size, Variant, button};
 use crate::ui::ic;
 
 pub type EditFn = fn(&mut App) -> &mut TextEdit;
@@ -180,27 +181,7 @@ pub fn notice(tk: &Tk, hue: &Hue, text_l: Color, text_d: Color) -> (Color, Color
 
 /// A box in a notice tone: `rounded-md border px-3 py-2`.
 pub fn notice_box(tk: &Tk, tone: (Color, Color, Color)) -> El {
-    col()
-        .w_full()
-        .min_w(0.0)
-        .px(tk.r(0.75))
-        .py(tk.r(0.5))
-        .radius(tk.r(0.375))
-        .fill(tone.0)
-        .border(1.0, tone.1)
-        .border_layout()
-}
-
-pub fn button(
-    tk: &Tk,
-    key: impl Into<String>,
-    variant: Variant,
-    size: Size,
-    glyph: Option<&'static Icon>,
-    label: &str,
-    enabled: bool,
-) -> El {
-    w::button(tk, key, variant, size, glyph, label, enabled)
+    crate::ui::tinted_box(tk, tone.0, tone.1)
 }
 
 /// `rounded-md border` (the plain bordered boxes).
@@ -308,7 +289,10 @@ pub fn search_input(
         .role("searchbox")
         .on_edit(access)
         .grow(1.0)
-        .min_w(0.0);
+        .min_w(0.0)
+        // A placeholder wider than the field stops at its edge instead of running under the
+        // buttons beside it.
+        .clip_rounded(0.0);
     frame(tk, key)
         .h(tk.r(2.0))
         .pl(tk.r(0.75))
@@ -393,7 +377,8 @@ pub fn checkbox(tk: &Tk, key: &str, on: bool, l: &str, toggle: impl Fn(&mut App)
         )
 }
 
-/// A `<details>` summary: the disclosure triangle then the label; `open` flips the triangle.
+/// A `<details>` summary: the disclosure chevron the app's disclosures share (right while
+/// closed, down while open), then the label.
 pub fn summary(
     tk: &Tk,
     key: &str,
@@ -403,17 +388,12 @@ pub fn summary(
     color: Color,
     toggle: impl Fn(&mut App) + 'static,
 ) -> El {
-    // The `<summary>` disclosure marker: a filled triangle, pointing down when open.
-    let s = tk.r(0.5);
-    let pts = if open {
-        vec![[0.0, s * 0.15], [s, s * 0.15], [s * 0.5, s * 0.9]]
+    let glyph = if open {
+        &I::CHEVRON_DOWN
     } else {
-        vec![[s * 0.15, 0.0], [s * 0.9, s * 0.5], [s * 0.15, s]]
+        &I::CHEVRON_RIGHT
     };
-    let tri = rune::canvas(rune::Shape::new().view_box(s, s).fill(pts, color))
-        .size(s, s)
-        .mr(tk.r(0.125))
-        .a11y_hidden();
+    let tri = ic(glyph, tk.r(0.875), tk.muted_fg).a11y_hidden();
     row()
         .key(key.to_owned())
         .gap(tk.r(0.375))
@@ -673,26 +653,17 @@ pub fn select(
     )
 }
 
-/// The accent-ink inline action (`text-xs font-medium text-[var(--kb-accent)] hover:underline`).
-pub fn accent_link(
+/// A gate's inline action: the shared `Link` button (`Xs`, its glyph leading).
+pub fn gate_link(
     tk: &Tk,
     key: String,
     glyph: &'static Icon,
     l: &str,
     on: impl Fn(&mut App) + 'static,
 ) -> El {
-    row()
-        .key(key)
-        .mt(tk.r(0.5))
-        .gap(tk.r(0.25))
-        .center_y()
-        .role("button")
-        .label(l.to_owned())
-        .focusable(true)
-        .cursor(rune::Cursor::Pointer)
+    button(tk, key, Variant::Link, Size::Xs, Some(glyph), l, true)
+        .mt(tk.r(0.25))
         .on_press(on)
-        .child(ic(glyph, tk.r(0.875), tk.kb_accent).a11y_hidden())
-        .child(text(l.to_owned()).font(tk.txs(500.0)).color(tk.kb_accent))
 }
 
 /// A responsive grid: `cols` equal columns `gap` apart, filled row by row.

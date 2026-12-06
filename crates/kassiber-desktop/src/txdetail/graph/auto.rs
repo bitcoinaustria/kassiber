@@ -228,7 +228,7 @@ pub fn set_enabled(app: &mut crate::app::App, on: bool) {
             crate::app::ToastTone::Error,
             setting_text("failed"),
             None,
-            None,
+            Some("txd-auto-lookup"),
         ),
     }
 }
@@ -243,16 +243,16 @@ pub fn setting_text(key: &str) -> &'static str {
             "Transaktionsdetails vom Backend der Wallet ergänzen",
         ),
         "on" => (
-            "Opening a transaction whose spent amounts are not stored asks the backend that wallet already syncs from for them (the transaction id and the ids of the transactions it spends). No other server is asked. Offline mode turns it off.",
-            "Beim Öffnen einer Transaktion, deren ausgegebene Beträge nicht gespeichert sind, wird das Backend gefragt, von dem diese Wallet ohnehin synchronisiert (Transaktions-ID und die IDs der ausgegebenen Transaktionen). Kein anderer Server wird gefragt. Der Offline-Modus schaltet es ab.",
+            "Opening a transaction asks only the wallet's own backend for missing spent amounts, by transaction id.",
+            "Beim Öffnen einer Transaktion wird nur das eigene Backend der Wallet nach fehlenden Beträgen gefragt, per Transaktions-ID.",
         ),
         "off" => (
             "Off: opening a transaction sends nothing. “Look up on-chain” still asks on request.",
             "Aus: Beim Öffnen einer Transaktion wird nichts gesendet. „On-Chain abfragen“ fragt weiterhin auf Anfrage.",
         ),
         "fixed" => (
-            "On by default. This build cannot change it here because no preference file is configured.",
-            "Standardmäßig an. Ohne konfigurierte Einstellungsdatei lässt es sich hier nicht ändern.",
+            "On. Without a preference file it cannot be changed here.",
+            "An. Ohne Einstellungsdatei lässt es sich hier nicht ändern.",
         ),
         "failed" => (
             "The setting could not be saved.",

@@ -18,6 +18,7 @@ open questions in TODO.md.
 - **Samples:** `samples/bitstamp/example.csv`, synthetic, in the column
   layout third-party parsers document.
 - **Format:** comma, UTF-8; ISO-8601 times; dot decimals, unsigned (the type
-  gives the direction); `ID`; no txid. **API:** v2, HMAC-SHA256 with a
+  gives the direction); `ID`; no txid (the API sync takes BTC txids from
+  the crypto transactions, [Bitstamp](../reference/bitstamp.md#crypto-transactions)). **API:** v2, HMAC-SHA256 with a
   random nonce; no read reveals a key's permissions, so the guide names
   every permission to leave off.

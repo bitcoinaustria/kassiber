@@ -217,6 +217,28 @@ pub const SCENES: &[super::Scene] = &[
         a.reports.diag.popup = Some(Popup::ActFilters);
         a.reports.diag.act.sub = Some("source");
     }),
+    // SYNTHETIC (as above), with the Filters menu's Wallet submenu open.
+    ("reports-activity-filters-wallet", |a| {
+        go(a, "/activity");
+        activity::inject_sample(a);
+        a.reports.diag.popup = Some(Popup::ActFilters);
+        a.reports.diag.act.sub = Some("wallet");
+    }),
+    // SYNTHETIC (as above), with a long wallet name typed in the scene only as the wallet
+    // filter and the Filters menu open on its parent item: the subtitle cuts it in the middle.
+    ("reports-activity-filters-wallet-selected", |a| {
+        go(a, "/activity");
+        a.reports.diag.act.wallet =
+            rune::TextEdit::new("Family Foundation Treasury Multisig Vault Spending 2");
+        activity::inject_sample(a);
+        a.reports.diag.popup = Some(Popup::ActFilters);
+    }),
+    // SYNTHETIC (as above) with sensitive details hidden: ids and wallets blur, no hover.
+    ("reports-activity-sample-hidden", |a| {
+        a.prefs.privacy = crate::app::Privacy::HideAmounts;
+        go(a, "/activity");
+        activity::inject_sample(a);
+    }),
     // SYNTHETIC (as above), with the first edit's "⋯" menu open.
     ("reports-activity-row-menu", |a| {
         go(a, "/activity");

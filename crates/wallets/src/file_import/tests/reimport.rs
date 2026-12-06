@@ -13,7 +13,8 @@ fn csv(rows: &[&str]) -> String {
 }
 
 fn run(conn: &Connection, content: &str, choice: Option<ChangedRows>) -> Result<Py, AppError> {
-    import_with(conn, content, Format::Csv, "Source", choice)
+    // The sends' fees were paid on top.
+    import_stated(conn, content, Format::Csv, "Source", choice, Some(false))
 }
 
 fn int(result: &Py, key: &str) -> i64 {
@@ -148,6 +149,7 @@ fn a_changed_date_format_behind_a_synthetic_id_waits_for_the_users_choice() {
             std::thread::current().id()
         ));
         std::fs::write(&path, content).unwrap();
+        provider_source(&conn, Format::Coinfinity);
         let result = execute(
             &conn,
             Request {
@@ -159,6 +161,7 @@ fn a_changed_date_format_behind_a_synthetic_id_waits_for_the_users_choice() {
                 companion: None,
                 timezone: None,
                 changed_rows: choice,
+                amount_includes_fee: None,
             },
             None,
         );

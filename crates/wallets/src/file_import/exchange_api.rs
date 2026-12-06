@@ -22,6 +22,7 @@ mod bitpanda;
 pub(super) mod bitstamp;
 pub(super) mod bitvavo;
 mod coinbase;
+pub(super) use coinbase::settled_since as coinbase_settled_since;
 mod contract;
 pub mod desktop;
 mod kraken;
@@ -175,6 +176,7 @@ pub fn execute_recording(
         key,
         secret,
         source: label,
+        sync: true,
     };
     // Each read rechecks the gate itself, after local steps Python takes first
     // (such as decoding the Kraken secret).
@@ -185,12 +187,16 @@ pub fn execute_recording(
         records,
         tally,
         skipped,
+        voided,
     } = mapper.finish();
     if client.http.echoed() {
         return Err(echo_refusal(label));
     }
     let fetched = records.len();
-    let (rows, normalized) = normalized_rows(records)?;
+    let (mut rows, mut normalized) = normalized_rows(records)?;
+    if exchange.kind == "kraken" {
+        reversed(&rows, &mut normalized)?;
+    }
     // The history the user answered the asset question for, or nothing.
     if let Some(token) = preview_token {
         check_history(&book, &kind, &normalized, scope, token)?;
@@ -204,6 +210,7 @@ pub fn execute_recording(
         timezone: None,
         mode: None,
         changed_rows,
+        amount_includes_fee: None,
     };
     kassiber_store::begin_write_savepoint(conn, "exchange_api_import").map_err(database_error)?;
     let source = format!("{kind}:api:{}", lossy(&name));
@@ -236,6 +243,7 @@ pub fn execute_recording(
             return Err(error);
         }
     };
+    let requested = wallet.id.clone();
     let (wallet, request) = match &merged {
         Some(merge) => (
             merge.wallet.clone(),
@@ -247,48 +255,83 @@ pub fn execute_recording(
         None => (wallet, request),
     };
     let mut selected = vec![];
-    let result = apply_records(
-        conn,
-        &request,
-        &wallet,
-        &rows,
-        &normalized,
-        &mut ids,
-        None,
-        Some(&source),
-        None,
-        &mut selected,
-    )
-    .and_then(|result| {
-        if exchange.same_second_tags {
-            let inserted: Vec<String> = match at(&result, "inserted_records") {
-                Py::List(items) => items
-                    .iter()
-                    .map(|item| lossy(&text(at(item, "transaction_id"))))
-                    .collect(),
-                _ => vec![],
-            };
-            tag_same_second(conn, profile, &wallet.id, &inserted, true, &mut ids)?;
-        }
-        if let Some(after_insert) = exchange.after_insert {
-            after_insert(conn, profile, &wallet.id, &rows, &mut ids)?;
-        }
-        Ok(result)
-    })
-    .and_then(|mut result| match exchange.after_sync {
-        Some(after_sync) => {
-            after_sync(conn, profile, &wallet.id, &mut result, &mut ids).map(|()| result)
-        }
-        None => Ok(result),
-    })
-    // A revoked or offline route never publishes a book.
-    // Both legs of each swap are stored now; pair them in the same write.
-    .and_then(|mut result| {
-        let pairs = swaps::pair(conn, profile, &rows, &normalized, &selected)?;
-        kassiber_envelope::set(&mut result, "swap_pairs", Py::from(pairs.unwrap_or(0)));
-        Ok(result)
-    })
-    .and_then(|result| client.authorize().map(|()| result));
+    // Inside the write reservation, so no other writer changes the stored
+    // ids it reads, or stores a voided row, before the records publish; the
+    // stored-id errors leave scrubbed.
+    // A redirected sync also refuses while the named wallet still books a row
+    // the exchange cancelled.
+    let result = guard_voided(conn, &wallet.id, &voided)
+        .and_then(|()| match &merged {
+            Some(_) => guard_voided(conn, &requested, &voided),
+            None => Ok(()),
+        })
+        .and_then(|()| stored_ids(exchange, conn, &wallet.id, &mut rows, &mut normalized))
+        .and_then(|()| match exchange.stored_ids {
+            Some(settle) => {
+                settle(conn, &wallet.id, &mut normalized).map_err(|error| leaving(error, &client))
+            }
+            None => Ok(None),
+        })
+        .and_then(|kept| {
+            let mut result = apply_records(
+                conn,
+                &request,
+                &wallet,
+                &rows,
+                &normalized,
+                &mut ids,
+                None,
+                Some(&source),
+                None,
+                &mut selected,
+            )?;
+            if let Some((key, rows)) = kept {
+                kassiber_envelope::set(&mut result, key, rows);
+            }
+            Ok(result)
+        })
+        .and_then(|result| {
+            if exchange.same_second_tags {
+                let inserted: Vec<String> = match at(&result, "inserted_records") {
+                    Py::List(items) => items
+                        .iter()
+                        .map(|item| lossy(&text(at(item, "transaction_id"))))
+                        .collect(),
+                    _ => vec![],
+                };
+                tag_same_second(conn, profile, &wallet.id, &inserted, true, &mut ids)?;
+            }
+            if let Some(after_insert) = exchange.after_insert {
+                after_insert(conn, profile, &wallet.id, &rows, &mut ids)?;
+            }
+            Ok(result)
+        })
+        .and_then(|mut result| match exchange.after_sync {
+            Some(after_sync) => {
+                after_sync(conn, profile, &wallet.id, &mut result, &mut ids).map(|()| result)
+            }
+            None => Ok(result),
+        })
+        // A revoked or offline route never publishes a book.
+        // Both legs of each swap are stored now; pair them in the same write.
+        .and_then(|mut result| {
+            let pairs = swaps::pair(conn, profile, &rows, &normalized, &selected)?;
+            kassiber_envelope::set(&mut result, "swap_pairs", Py::from(pairs.unwrap_or(0)));
+            Ok(result)
+        })
+        // The provider's balance this sync already read becomes an `api`
+        // balance checkpoint in the same write, so a refused publication
+        // stores neither.
+        .map(|mut result| {
+            let stored = balance.as_ref().and_then(|balance| {
+                balance_checkpoint(conn, profile, &wallet.id, balance, source.clone())
+            });
+            if let Some(id) = stored {
+                kassiber_envelope::set(&mut result, "balance_checkpoint_id", s(id));
+            }
+            result
+        })
+        .and_then(|result| client.authorize().map(|()| result));
     match &result {
         Ok(_) => conn.execute_batch("RELEASE exchange_api_import"),
         Err(_) => conn.execute_batch("ROLLBACK TO exchange_api_import;RELEASE exchange_api_import"),
@@ -383,6 +426,10 @@ pub(super) fn tags_same_second(format: Format) -> bool {
     contract::registry::by_format(format).is_some_and(|(exchange, _)| exchange.same_second_tags)
 }
 
+/// An exchange export's import rows, the rows its asset scope left out, and
+/// the record ids it shows never took effect ([`guard_voided`]).
+pub(super) type Loaded = (Vec<csv::Row>, assets::Tally, Vec<PyStr>);
+
 /// An exchange file export's records as import rows, and the rows the
 /// wallet's asset scope left out; `None` for a format no exchange owns.
 /// Without a target wallet the export is read in the `bitcoin` scope.
@@ -390,7 +437,7 @@ pub(super) fn load_file(
     format: Format,
     file: &str,
     target: Option<tax_platform::Target<'_>>,
-) -> Result<Option<(Vec<csv::Row>, assets::Tally)>, AppError> {
+) -> Result<Option<Loaded>, AppError> {
     let Some((exchange, export)) = contract::registry::by_format(format) else {
         return Ok(None);
     };
@@ -408,7 +455,7 @@ pub(super) fn load_file(
             original: Some(record),
         })
         .collect();
-    Ok(Some((rows, mapped.tally)))
+    Ok(Some((rows, mapped.tally, mapped.voided)))
 }
 
 /// Refuses an exchange file export into a wallet that syncs the exchange's
@@ -804,6 +851,52 @@ fn guard_file_rows(conn: &Connection, exchange: &Descriptor, wallet: &str) -> Re
     )))
 }
 
+/// Refuses an import while the wallet still counts a row an earlier import
+/// stored for a transaction the provider has since cancelled (a Bitvavo
+/// withdrawal and its `withdrawal_cancelled` credit): the import books
+/// neither, so the stored withdrawal would stay a payment, or an automatic
+/// transfer link. The user excludes it; Kassiber never rewrites a stored
+/// row. Callers hold the writer (the import's `WriteLock` or write
+/// savepoint). The error names Kassiber's own transaction ids only, never
+/// the provider's.
+pub(super) fn guard_voided(
+    conn: &Connection,
+    wallet: &str,
+    voided: &[PyStr],
+) -> Result<(), AppError> {
+    let find = "SELECT id FROM transactions WHERE wallet_id=?1 AND external_id=?2 AND coalesce(excluded,0)=0";
+    let mut held = vec![];
+    for external_id in voided {
+        let external = lossy(external_id);
+        let found: Option<String> = conn
+            .query_row(
+                find,
+                kassiber_store::rusqlite::params![wallet, external],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(database_error)?;
+        held.extend(found);
+    }
+    let Some(id) = held.first() else {
+        return Ok(());
+    };
+    Err(AppError::new(
+        "validation",
+        format!(
+            "This wallet stores {} transaction(s) the exchange has since cancelled (first: {id})",
+            held.len()
+        ),
+    )
+    .with_hint(format!(
+        "Exclude each from accounting (kassiber metadata records excluded set --transaction {id} --reason \"cancelled by the exchange\"), then import or sync again."
+    ))
+    .with_details(dict([(
+        "transaction_ids",
+        Py::List(held.iter().map(|id| s(id.as_str())).collect()),
+    )])))
+}
+
 /// Refuses an API sync into a wallet that holds an exchange file export's
 /// rows when the two sources give a transaction different identities.
 fn guard_api_wallet(
@@ -880,6 +973,36 @@ fn provider_balance(
         ("book_msat", Py::from(book)),
         ("difference_msat", Py::from(book as i128 - provider as i128)),
     ]))
+}
+
+/// Stores the provider's known BTC balance as an `api` balance checkpoint
+/// (docs/reference/balance-checkpoints.md) of the synced wallet and returns
+/// its id; an identical checkpoint already stored is reused. A balance is a
+/// diagnostic: an unknown figure stores nothing, and a checkpoint that cannot
+/// be stored is rolled back alone and never fails the sync.
+fn balance_checkpoint(
+    conn: &Connection,
+    profile: &str,
+    wallet: &str,
+    balance: &contract::Balance,
+    source: String,
+) -> Option<String> {
+    let msat = *balance.msat.as_ref().ok()?;
+    let lock = kassiber_store::WriteLock::begin(conn, "exchange_balance_checkpoint").ok()?;
+    let new = crate::checkpoints::New {
+        wallet_id: wallet.to_owned(),
+        asset: "BTC".to_owned(),
+        as_of: balance.as_of.clone(),
+        amount_msat: msat,
+        origin: "api",
+        scope: Some(balance.scope.to_owned()),
+        origin_ref: Some(source),
+        attachment_id: None,
+        note: None,
+    };
+    let (id, _) = crate::checkpoints::record(&lock, profile, &new).ok()?;
+    lock.commit().ok()?;
+    Some(id)
 }
 
 /// The backend's name and its exchange kind, which must be `expected` when
@@ -998,6 +1121,7 @@ fn exchange(kind: &str) -> Result<&'static Descriptor, AppError> {
 
 /// `_get_or_create_exchange_api_wallet`: an explicit reference, else the
 /// provider's default label, else a new wallet (Python commits it at once).
+/// A found wallet must have the exchange's kind (`exchange::require_kind`).
 fn wallet(
     conn: &Connection,
     profile: &str,
@@ -1006,22 +1130,74 @@ fn wallet(
     backend: &PyStr,
     ids: &mut Ids<'_>,
 ) -> Result<crate::Wallet, AppError> {
-    if !reference.is_empty() {
-        return resolve(conn, profile, reference);
-    }
     let label = exchange(kind)?.provider;
-    let existing: Option<String> = conn
-        .query_row(
+    let existing: Option<String> = if reference.is_empty() {
+        conn.query_row(
             "SELECT id FROM wallets WHERE profile_id=? AND lower(label)=lower(?) LIMIT 1",
             [profile, label],
             |r| r.get(0),
         )
         .optional()
-        .map_err(database_error)?;
+        .map_err(database_error)?
+    } else {
+        Some(reference.to_owned())
+    };
     if let Some(id) = existing {
-        return resolve(conn, profile, &id);
+        // Never a wallet of another kind: its rows would not link.
+        let wallet = resolve(conn, profile, &id)?;
+        exchange::require_kind(conn, &wallet, label, kind)?;
+        return Ok(wallet);
     }
     create_wallet(conn, profile, label, kind, &lossy(backend), None, ids)
+}
+
+/// The exchange's settlement of fetched records with the rows the wallet
+/// already stores under another identity (Binance's movements stored under
+/// their txid by earlier builds): the records it changes are normalized
+/// again. Runs inside the sync's write.
+fn stored_ids(
+    exchange: &Descriptor,
+    conn: &Connection,
+    wallet: &str,
+    rows: &mut Vec<csv::Row>,
+    normalized: &mut Vec<Record>,
+) -> Result<(), AppError> {
+    if exchange.kind != binance::EXCHANGE.kind {
+        return Ok(());
+    }
+    let mut records: Vec<Py> = rows
+        .iter()
+        .map(|row| row.original.clone().unwrap_or(Py::Null))
+        .collect();
+    if binance::stored_ids(conn, wallet, &mut records)? {
+        (*rows, *normalized) = normalized_rows(records)?;
+    }
+    Ok(())
+}
+
+/// Kraken's reversed funding (`kraken::reversal`): the records whose raw row
+/// names the row that books them back. `normalize` strips that marker from
+/// every input, so only this sync re-applies it.
+fn reversed(rows: &[csv::Row], normalized: &mut [Record]) -> Result<(), AppError> {
+    for (row, record) in rows.iter().zip(normalized.iter_mut()) {
+        let raw = row
+            .original
+            .as_ref()
+            .and_then(|original| get(original, "raw_json"))
+            .and_then(|raw| match raw {
+                Py::Str(text) => text.as_str().map(str::to_owned),
+                _ => None,
+            })
+            .and_then(|text| serde_json::from_str::<Json>(&text).ok());
+        let by = raw
+            .as_ref()
+            .and_then(|raw| raw.get(generic_json::REVERSED_BY))
+            .and_then(Json::as_str);
+        if let Some(by) = by {
+            mark_reversed(record, by)?;
+        }
+    }
+    Ok(())
 }
 
 /// Fetched records as import rows and normalized records.
@@ -1174,6 +1350,11 @@ struct Client<'a> {
     key: &'a str,
     secret: &'a str,
     source: &'static str,
+    /// The user's own sync (`wallets sync-<kind>`, the desktop's Sync now),
+    /// not the desktop's asset preview or key check: only it makes the reads
+    /// an exchange needs for evidence beyond the history (Bitvavo's funding
+    /// histories).
+    sync: bool,
 }
 impl Client<'_> {
     fn authorize(&self) -> Result<(), AppError> {

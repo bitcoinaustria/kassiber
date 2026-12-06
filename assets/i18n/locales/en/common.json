@@ -2,6 +2,7 @@
   "actions": {
     "save": "Save",
     "cancel": "Cancel",
+    "ok": "OK",
     "close": "Close",
     "reset": "Reset",
     "retry": "Retry",
@@ -76,7 +77,8 @@
   },
   "privacy": {
     "hiddenAmount": "Hidden amount",
-    "hiddenShare": "Hidden share"
+    "hiddenShare": "Hidden share",
+    "hiddenAddress": "Hidden address"
   },
   "passphraseReveal": {
     "show": "Show passphrase",

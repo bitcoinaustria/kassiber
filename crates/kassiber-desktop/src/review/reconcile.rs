@@ -12,13 +12,14 @@ use rune::{Color, Cx, El, Key, KeyEvent, TextEdit, Tx, col, el, row, text};
 use rune_kit::{Placement, TextArea, TextInput};
 use serde_json::{Value, json};
 
-use super::kit::{self, Var};
+use super::kit;
 use super::model::{num, s, strs};
 use super::{Popup, toggle};
 use crate::app::{App, Reply, Route};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::button::{self as btn, Size, Variant};
 use crate::ui::{ic, sensitive, surface};
 
 #[derive(Default)]
@@ -558,37 +559,39 @@ fn verify_actions(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Option<El> {
             tc("review:reconcile.verifyOnChain", vcount, &[])
         };
         let name = backend.as_ref().map(model_display).unwrap_or_default();
-        let mut v = crate::reports::ledger::common::action(
+        let mut v = btn::button_busy(
             tk,
             "rc-verify",
-            Var::Outline,
-            &I::GLOBE,
-            &label,
+            Variant::Outline,
+            Size::Sm,
             rc.verifying,
+            Some(&I::GLOBE),
+            &label,
             !busy,
         )
         .help(tr("review:reconcile.verifyHint", &[("backend", &name)]));
         if !busy {
             v = v.on_press(on_verify);
         }
+        // A split button: one pill cut in two, the backend menu on the right half.
+        let round = btn::radius(tk, tk.r(2.0));
         let mut group = row().center_y().child(if backends.len() > 1 {
-            v.corners([tk.r(0.375), 0.0, 0.0, tk.r(0.375)])
+            v.corners([round, 0.0, 0.0, round])
         } else {
             v
         });
         if backends.len() > 1 {
-            let mut chev = crate::txdetail::widgets::icon_button(
+            let mut chev = btn::icon_button(
                 tk,
                 "rc-verify-backend",
-                Var::Outline,
+                Variant::Outline,
                 tk.r(2.0),
                 &I::CHEVRON_DOWN,
-                tk.r(1.0),
+                tk.r(0.875),
                 t("review:reconcile.verifyBackend"),
             )
-            .w(tk.r(2.0))
-            .ml(-1.0)
-            .corners([0.0, tk.r(0.375), tk.r(0.375), 0.0])
+            .ml(1.0)
+            .corners([0.0, round, round, 0.0])
             .expanded(app.review.popup == Some(Popup::VerifyBackend));
             if !busy {
                 chev = crate::ui::popup::trigger(
@@ -611,10 +614,11 @@ fn verify_actions(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Option<El> {
         actions = actions.child(group);
     }
     if rc.verifying {
-        let mut stop = kit::btn(
+        let mut stop = btn::button(
             tk,
             "rc-stop",
-            Var::Ghost,
+            Variant::Ghost,
+            Size::Sm,
             Some(&I::SQUARE),
             &t("review:reconcile.stopVerify"),
             !rc.cancel_pending,
@@ -816,7 +820,7 @@ fn input_section(app: &App, tk: &Tk, hidden: bool, busy: bool, side_by_side: boo
                         text(name.clone())
                             .font(tk.txs(500.0))
                             .color(tk.fg)
-                            .truncate()
+                            .truncate_middle()
                             .min_w(0.0),
                     )
                     .child(
@@ -837,10 +841,11 @@ fn input_section(app: &App, tk: &Tk, hidden: bool, busy: bool, side_by_side: boo
         );
     }
     let mut bar = row().w_full().gap(tk.r(0.5)).center_y();
-    let mut import = kit::btn(
+    let mut import = btn::button(
         tk,
         "rc-import-csv",
-        Var::Ghost,
+        Variant::Ghost,
+        Size::Sm,
         Some(&I::FILE_SPREADSHEET),
         &t("review:reconcile.importCsv"),
         !busy,
@@ -850,10 +855,11 @@ fn input_section(app: &App, tk: &Tk, hidden: bool, busy: bool, side_by_side: boo
     }
     bar = bar.child(import);
     if has_input {
-        let mut clear = kit::btn(
+        let mut clear = btn::button(
             tk,
             "rc-clear",
-            Var::Ghost,
+            Variant::Ghost,
+            Size::Sm,
             None,
             &t("review:reconcile.clear"),
             !busy,
@@ -874,11 +880,11 @@ fn input_section(app: &App, tk: &Tk, hidden: bool, busy: bool, side_by_side: boo
     } else {
         "Ctrl+Enter"
     };
-    let mut check = crate::ui::button::button(
+    let mut check = btn::button(
         tk,
         "rc-check",
-        crate::ui::button::Variant::Default,
-        crate::ui::button::Size::Sm,
+        Variant::Default,
+        Size::Sm,
         Some(&I::SEARCH),
         &label,
         enabled,
@@ -1092,10 +1098,11 @@ fn results_column(
             .key("rc-filter-query"),
     );
     let copied = app.clock < rc.copied_until;
-    let mut copy = kit::btn(
+    let mut copy = btn::button(
         tk,
         "rc-copy-csv",
-        Var::Outline,
+        Variant::Outline,
+        Size::Sm,
         Some(&I::CLIPBOARD_COPY),
         &if copied {
             t("review:reconcile.copied")
@@ -1239,17 +1246,17 @@ fn results_column(
                     .child(if hidden {
                         sensitive(input.clone(), tk.txs(400.0).mono(), tk.fg, true)
                             .single_line()
-                            .truncate()
+                            .truncate_middle()
                             .min_w(0.0)
                     } else {
-                        tb::cell_text(input.clone(), tk.txs(400.0).mono(), tk.fg)
+                        tb::cell_text(input.clone(), tk.txs(400.0).mono(), tk.fg).truncate_middle()
                     })
                     .child(
-                        crate::txdetail::widgets::icon_button(
+                        btn::icon_button(
                             tk,
                             format!("rc-copy-{index}"),
-                            Var::Ghost,
-                            tk.r(1.5),
+                            Variant::Ghost,
+                            tk.r(1.75),
                             &I::COPY,
                             tk.r(0.75),
                             t("review:reconcile.copyInputAria"),
@@ -1267,7 +1274,8 @@ fn results_column(
         if owner.is_empty() {
             match_cell = match_cell.child(tb::dash(tk));
         } else {
-            match_cell = match_cell.child(tb::cell_text(owner, tk.tsm(500.0), tk.fg));
+            match_cell =
+                match_cell.child(tb::cell_text(owner, tk.tsm(500.0), tk.fg).truncate_middle());
             if !branch.is_empty() {
                 match_cell = match_cell.child(tb::cell_text(branch, tk.txs(400.0), tk.muted_fg));
             }
@@ -1478,7 +1486,7 @@ fn legs_breakdown(tk: &Tk, legs: &[Value], hidden: bool) -> El {
                 ))
                 .font(tk.txs(500.0))
                 .color(kit::emerald_text(tk))
-                .truncate()
+                .truncate_middle()
             } else {
                 text(t("review:reconcile.legs.external"))
                     .font(tk.txs(400.0))

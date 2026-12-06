@@ -385,7 +385,7 @@ fn esplora_cached_positive_membership_avoids_probes_and_http_workers_are_bounded
         .map_err(descriptors::Error::into_app)
         .unwrap()
         .unwrap();
-    let hash = script_hash(
+    let hash = esplora_query_hash(
         plan.derive(Some(0), 0, 1)
             .map_err(descriptors::Error::into_app)
             .unwrap()[0]["script_pubkey"]
@@ -396,7 +396,7 @@ fn esplora_cached_positive_membership_avoids_probes_and_http_workers_are_bounded
     let a = action(
         "esplora",
         server.base(),
-        json!({"esplora_scripthashes":{hash:{"tx_count":1}}}),
+        json!({"esplora_scripthash_order":crate::compatibility_cache::ESPLORA_HASH_ORDER,"esplora_scripthashes":{hash:{"tx_count":1}}}),
         Some(config),
     );
     let grant = DiscoveryConsent::explicit_trigger(&a);
@@ -421,6 +421,63 @@ fn esplora_cached_positive_membership_avoids_probes_and_http_workers_are_bounded
     // Overscan is observable in Python: checked includes the whole batch while
     // retained targets stop exactly at the unused gap.
     assert_eq!(result["history_cache"], json!({}));
+}
+
+#[test]
+fn esplora_and_electrum_encode_the_issue_811_script_in_protocol_order() {
+    let script = "0014e8df018c7e326cc253faac7e46cdc51e68542c42";
+    assert_eq!(
+        esplora_query_hash(script).unwrap(),
+        "9cf341ff91bedbce174cbefcca08a9934075cf7d59c50f8dc0b71f14f6a7d3f8"
+    );
+    assert_eq!(
+        script_hash(script).unwrap(),
+        "f8d3a7f6141fb7c08d0fc5597dcf754093a908cafcbe4c17cedbbe91ff41f39c"
+    );
+}
+
+#[test]
+fn legacy_esplora_discovery_queries_forward_hashes_without_reusing_old_counts() {
+    let server =
+        FakeProvider::new(r#"{"chain_stats":{"tx_count":0},"mempool_stats":{"tx_count":0}}"#)
+            .unwrap();
+    let config = wallet("wpkh", 3);
+    let plan = descriptors::load(&config)
+        .map_err(descriptors::Error::into_app)
+        .unwrap()
+        .unwrap();
+    let target = &plan
+        .derive(Some(0), 0, 1)
+        .map_err(descriptors::Error::into_app)
+        .unwrap()[0];
+    let script = target["script_pubkey"].as_str().unwrap();
+    let legacy = script_hash(script).unwrap();
+    let forward = esplora_query_hash(script).unwrap();
+    // An unversioned record cannot prove even a matching key belongs to
+    // this script. Only the server response may reset the gap counter.
+    let action = action(
+        "esplora",
+        server.base(),
+        json!({"esplora_scripthashes":{&legacy:{"tx_count":1}, &forward:{"tx_count":1}}}),
+        Some(config),
+    );
+    let grant = DiscoveryConsent::explicit_trigger(&action);
+    let result = action
+        .run(
+            &gate(Offline::Online),
+            &scope(),
+            Some(&grant),
+            deadline(),
+            &Cancellation::default(),
+            |_| {},
+        )
+        .unwrap();
+    assert_eq!(result["targets"].as_array().unwrap().len(), 6);
+    let requests = server.requests();
+    assert!(requests
+        .iter()
+        .any(|r| r.starts_with(&format!("GET /scripthash/{forward} "))));
+    assert!(!requests.iter().any(|r| r.contains(&legacy)));
 }
 
 #[test]

@@ -198,6 +198,16 @@ const DEFERRED_ALLOWED: &[(&str, &str, &str)] = &[
         "read-only snapshot",
     ),
     (
+        "crates/workspace/src/balance_trace.rs",
+        "trace",
+        "read-only snapshot: one wallet's balance walk, its checkpoints and the input version, rolled back",
+    ),
+    (
+        "crates/journals/src/quarantine/explain.rs",
+        "explain_row",
+        "read-only snapshot: one quarantined row's explanation and its input version, rolled back",
+    ),
+    (
         "crates/journals/src/review_workflow.rs",
         "request_input",
         "read-only snapshot",
@@ -231,6 +241,11 @@ const DEFERRED_ALLOWED: &[(&str, &str, &str)] = &[
         "crates/reports/src/psbt_privacy.rs",
         "report_with_baseline",
         "read-only snapshot",
+    ),
+    (
+        "crates/wallets/src/key_exposure.rs",
+        "report",
+        "read-only snapshot: one consistent read of history and inventory, released without writes",
     ),
     (
         "crates/reports/src/source_funds_review.rs",

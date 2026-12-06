@@ -38,6 +38,10 @@ fn gain_reads_refuse_malformed_retained_lot_pricing_as_mismatch() {
 fn check(cases: Vec<serde_json::Value>) {
     let root = tempfile::tempdir().unwrap();
     let book = Book::create(&root.path().join("data"), None).unwrap();
+    // Replay the historical whole-row inserts and snapshots in their original schema.
+    book.connection()
+        .execute_batch("ALTER TABLE profiles DROP COLUMN disposal_order")
+        .unwrap();
     for case in cases {
         let conn = book.connection();
         conn.execute_batch("SAVEPOINT gain_fixture").unwrap();

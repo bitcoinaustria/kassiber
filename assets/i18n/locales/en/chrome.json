@@ -50,6 +50,7 @@
       "title": "Extras",
       "exitCalculator": "Exit-Calculator",
       "privacyMirror": "Privacy Mirror",
+      "keyExposure": "Key Exposure",
       "egress": "Network Monitor",
       "chainAnalysis": "Chain Analysis"
     },
@@ -57,7 +58,8 @@
       "fallbackWorkspace": "My Books",
       "fallbackProfile": "Private",
       "books": "Books",
-      "menuLabel": "{{name}} · {{detail}}: books and lock"
+      "menuLabel": "{{name}} · {{detail}}: books and lock",
+      "menuLabelName": "{{name}}: books and lock"
     },
     "version": {
       "devTitle": "Kassiber local dev build ({{commit}})",
@@ -109,7 +111,9 @@
   "projects": {
     "menuLabel": "Book sets",
     "switchFailedTitle": "Could not switch book set",
-    "switchFailedBody": "Kassiber could not open that book set."
+    "switchFailedBody": "Kassiber could not open that book set.",
+    "approveFailedTitle": "Could not approve book set folder",
+    "approveFailedBody": "Check the permissions of the app's config folder, then choose the book set again."
   },
   "routeMeta": {
     "activity": {
@@ -123,7 +127,7 @@
     },
     "wallets": {
       "label": "Search wallets",
-      "placeholder": "Search wallets, imports, backends…"
+      "placeholder": "Search wallets, exchanges, nodes, files…"
     },
     "booksOverview": {
       "title": "Book set overview",
@@ -163,6 +167,10 @@
     "privacyMirror": {
       "label": "Search Privacy Mirror",
       "placeholder": "Search linkage, adversaries, evidence…"
+    },
+    "keyExposure": {
+      "label": "Search Kassiber",
+      "placeholder": "Search pages, actions, transactions…"
     },
     "exitTax": {
       "label": "Search exit tax",
@@ -524,14 +532,8 @@
     "importRootOpening": "Kassiber is still opening the selected local books folder.",
     "passphraseRequiredError": "Enter your passphrase.",
     "touchIdNotFound": "No passphrase is saved for Touch ID. Unlock once with the passphrase to save it again.",
-    "title": "Unlock your books",
-    "sessionTitle": "Your books are locked",
-    "lead": {
-      "encrypted": "Enter the passphrase to decrypt them on this device.",
-      "daemon-auth": "Enter the passphrase again to show them.",
-      "session": "Nothing from your books shows while Kassiber is locked."
-    },
     "passphrase": "Passphrase",
+    "encrypted": "Encrypted",
     "touchIdUnavailableReason": "Touch ID unlock is unavailable: {{reason}}",
     "touchIdUnavailable": "Touch ID unlock is not available right now.",
     "touchIdNotSetUpReason": "Touch ID unlock is not set up: {{reason}}",
@@ -539,7 +541,6 @@
     "useTouchIdNextTime": "Use Touch ID next time",
     "useTouchIdNextTimeBody": "Saves your passphrase in the macOS Keychain for this app, readable only after Touch ID. The CLI's saved unlock is separate.",
     "waitingForTouchId": "Waiting for Touch ID…",
-    "touchIdLead": "Confirm with Touch ID in the macOS prompt.",
     "unlockWithTouchId": "Unlock with Touch ID",
     "unlocking": "Unlocking…",
     "unlock": "Unlock",
@@ -575,6 +576,10 @@
     "columnState": "State",
     "columnConnection": "Connection",
     "columnEndpoint": "Endpoint",
+    "sample": {
+      "tag": "Sample",
+      "note": "Demo book: sample connections. Nothing is contacted."
+    },
     "route": {
       "tor": "Tor",
       "proxy": "Proxy",
@@ -588,7 +593,8 @@
       "online": "Connections online",
       "neutral": "Connections not checked",
       "none": "Nothing connected",
-      "offlineMode": "Offline mode"
+      "offlineMode": "Offline mode",
+      "sample": "Sample connections (demo book)"
     },
     "health": {
       "healthy": "Healthy",
@@ -597,7 +603,8 @@
       "notCheckable": "Not checkable",
       "notChecked": "Not checked",
       "skipped": "Check skipped",
-      "offline": "Offline"
+      "offline": "Offline",
+      "notContacted": "Not contacted"
     },
     "unsupportedTitle": "HTTP explorer backends are listed but not checked from here. Connection checks cover Electrum / Fulcrum backends.",
     "checkPassed": "Connection check passed.",
@@ -804,6 +811,15 @@
     "region": "Messages ({hotkey})",
     "dismiss": "Dismiss"
   },
+  "starPrompt": {
+    "title": "Enjoying Kassiber?",
+    "body": "A star on GitHub helps more people find Kassiber.",
+    "open": "Star on GitHub",
+    "openName": "Star on GitHub: opens your browser, Kassiber itself sends nothing",
+    "never": "Don't ask again",
+    "thanksTitle": "Thanks for stopping by!",
+    "thanksBody": "GitHub is open in your browser. We won't ask again."
+  },
   "demo": {
     "badge": "Demo",
     "region": "Demo book",
@@ -816,7 +832,7 @@
     "resetDone": "The demo book was reset.",
     "opened": "You're in the demo book: sample data, separate from your own books. Click the book name to leave it.",
     "tryEntry": "Try the demo book",
-    "mcpHint": "In the demo, the agent command opens only the demo book and uses the demo's own agent settings."
+    "mcpHint": "Your MCP setup stays the same for the demo. Allow access below while you are in the demo; it uses the demo's own settings and stops automatically when you leave or close Kassiber."
   },
   "maintProgress": {
     "sourceOf": "Source {{index}} of {{total}}",

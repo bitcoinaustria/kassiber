@@ -12,7 +12,7 @@ use crate::i18n::{t, tc};
 use crate::icons as I;
 use crate::settings::controls::{checkbox, input, labelled};
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant, button};
+use crate::txdetail::widgets::{Size, Variant, button, icon_button};
 use crate::ui::ic;
 
 pub const KIND: &str = "ui.diagnostics.replay_bundle.export";
@@ -266,7 +266,7 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                     tk,
                     "replay-bundle-done",
                     Variant::Default,
-                    Size::Default,
+                    Size::Sm,
                     None,
                     &t("common:actions.close"),
                     true,
@@ -280,7 +280,7 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                 tk,
                 "replay-bundle-export",
                 Variant::Default,
-                Size::Default,
+                Size::Sm,
                 None,
                 &t("review:logs.replayBundle.export"),
                 ready,
@@ -296,7 +296,7 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                             tk,
                             "replay-bundle-cancel",
                             Variant::Outline,
-                            Size::Default,
+                            Size::Sm,
                             None,
                             &t("common:actions.cancel"),
                             true,
@@ -343,17 +343,18 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         .child(col().w_full().px(tk.r(1.25)).py(tk.r(1.0)).child(body))
         .child(footer)
         .child(
-            row()
-                .key("replay-bundle-close")
-                .absolute(dw - tk.r(1.0) - tk.r(1.0), tk.r(1.0))
-                .size(tk.r(1.0), tk.r(1.0))
-                .center()
-                .opacity(0.7)
-                .role("button")
-                .label(t("common:actions.close"))
-                .focusable(true)
-                .on_press(close)
-                .child(ic(&I::X, tk.r(1.0), tk.fg)),
+            // The shared close ×, centred where the header's `top-4 right-4` glyph was.
+            icon_button(
+                tk,
+                "replay-bundle-close",
+                Variant::Ghost,
+                tk.r(1.75),
+                &I::X,
+                tk.r(0.875),
+                t("common:actions.close"),
+            )
+            .absolute(dw - tk.r(2.375), tk.r(0.625))
+            .on_press(close),
         );
     layer.push(
         row()

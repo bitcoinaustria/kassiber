@@ -62,6 +62,33 @@ fn frozen_python_setup_responses_and_database_states() {
     let f = Fixture::new();
     for (i, record) in records.iter().enumerate() {
         let command = text(record, "command");
+        // The historical refusal used wallet for generic. Exercise the
+        // new behavior and roll back before replaying the remaining states.
+        if get(record, "error").and_then(|error| get(error, "message"))
+            == Some(&s("Unsupported cost-basis pool scope 'wallet'"))
+        {
+            f.book
+                .connection()
+                .execute_batch("SAVEPOINT wallet_election")
+                .unwrap();
+            let response = kassiber_setup::profiles::execute(
+                f.book.connection(),
+                &command,
+                get(record, "args").unwrap(),
+                &f.sources,
+            )
+            .unwrap();
+            assert_eq!(text(&response, "cost_basis_pool_scope"), "wallet");
+            f.book
+                .connection()
+                .execute_batch("ROLLBACK TO wallet_election; RELEASE wallet_election")
+                .unwrap();
+            assert_eq!(
+                canonical(&legacy_profile_projection(&state(&f))),
+                canonical(get(record, "state").unwrap())
+            );
+            continue;
+        }
         let result = kassiber_setup::execute(
             f.book.connection(),
             &command,
@@ -87,12 +114,15 @@ fn frozen_python_setup_responses_and_database_states() {
             dict([("error", get(record, "error").unwrap().clone())])
         };
         assert_eq!(
-            canonical(&outcome),
-            canonical(&expected),
+            canonical(&legacy_profile_projection(&outcome)),
+            canonical(&expected).replace(
+                "--bitcoin-rail-carrying-value, --cost-basis-pool-scope\"",
+                "--bitcoin-rail-carrying-value, --cost-basis-pool-scope, --disposal-order\""
+            ),
             "record {i}: {command}"
         );
         assert_eq!(
-            canonical(&state(&f)),
+            canonical(&legacy_profile_projection(&state(&f))),
             canonical(get(record, "state").unwrap()),
             "state after record {i}: {command}"
         );

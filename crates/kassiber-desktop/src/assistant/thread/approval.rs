@@ -16,7 +16,8 @@ use crate::assistant::model::{Consent, ToolCall, ToolStatus};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::ui::ic;
+use crate::ui::button::{self, Size, Variant};
+use crate::ui::{Cut, ic, oneline};
 
 const PLAN_BOUND: [&str; 3] = [
     "ui.wallets.import_attachment.apply",
@@ -44,7 +45,7 @@ fn effects_ok(v: &Value) -> bool {
         && v["quarantines"].is_array()
 }
 
-const OPERATION_TYPES: [&str; 10] = [
+const OPERATION_TYPES: [&str; 12] = [
     "price_override",
     "exclude",
     "custody_component",
@@ -55,6 +56,8 @@ const OPERATION_TYPES: [&str; 10] = [
     "custody_gap",
     "kind_override",
     "accept_coarse_prices",
+    "classify_pair_residual",
+    "channel_close",
 ];
 
 /// `reviewArtifact`: a well-formed plan, or `None`.
@@ -143,13 +146,19 @@ fn fact(tk: &Tk, label: &str, value: El) -> El {
             text(label.to_owned())
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg)
-                .grow(1.0),
+                .wrap()
+                .grow(1.0)
+                .shrink(),
         )
         .child(value)
 }
 
+/// A fact's value on one line: a long wallet name cuts at its end, an id or file name in its
+/// middle, and shows whole on hover.
 fn value_text(tk: &Tk, s: impl Into<String>) -> El {
-    text(s.into())
+    let s = s.into();
+    let cut = Cut::of(&s);
+    oneline::revealed(s, cut)
         .font(tk.tsm(500.0).features("'tnum' 1"))
         .color(tk.fg)
 }
@@ -484,7 +493,17 @@ fn effects_view(tk: &Tk, before: Option<&Value>, after: &Value) -> El {
         .child(dl)
 }
 
-fn operation_view(tk: &Tk, op: &Value, hide: bool) -> El {
+/// The plan's `after.attested_fees` entry for operation `index`: the exact network fee the
+/// owner attests there, as the daemon computed it for this preview.
+fn attested_fee(artifact: &Value, index: usize) -> Option<Value> {
+    artifact["after"]["attested_fees"]
+        .as_array()?
+        .iter()
+        .find(|e| e["operation"].as_u64() == Some(index as u64))
+        .cloned()
+}
+
+fn operation_view(tk: &Tk, op: &Value, attested: Option<&Value>, hide: bool) -> El {
     let ty = op["type"].as_str().unwrap_or("custody_component");
     let key = format!("assistant:review.op.{ty}");
     let title = if OPERATION_TYPES.contains(&ty) {
@@ -530,6 +549,8 @@ fn operation_view(tk: &Tk, op: &Value, hide: bool) -> El {
             Some(ids) => tc("assistant:review.op.transactions", ids.len(), &[]),
             None => t("assistant:review.op.allCoarse"),
         }],
+        "classify_pair_residual" => vec![],
+        "channel_close" => vec![],
         _ => vec![
             text_of(&op["pair_kind"]),
             text_of(&op["policy"]),
@@ -550,6 +571,47 @@ fn operation_view(tk: &Tk, op: &Value, hide: bool) -> El {
     }
     if op["pair_id"].is_string() {
         li = li.child(mono(text_of(&op["pair_id"])));
+    }
+    // The close fee the owner stated, hidden like every amount when amounts are.
+    if !op["close_fee_msat"].is_null() {
+        let asset = attested.and_then(|e| e["asset"].as_str()).unwrap_or("BTC");
+        li = li.child(
+            row()
+                .flex_wrap()
+                .child(
+                    text(format!("{}: ", t("assistant:review.op.closeFee")))
+                        .font(tk.txs(400.0))
+                        .color(tk.fg),
+                )
+                .child(crate::ui::sensitive(
+                    custody_msat(&op["close_fee_msat"], asset),
+                    tk.txs(400.0).mono(),
+                    tk.fg,
+                    hide,
+                )),
+        );
+    }
+    // The exact network fee the owner attests, only where the plan books one.
+    if let Some(fee) = attested.filter(|e| !e["network_fee_msat"].is_null()) {
+        let amount = custody_msat(
+            &fee["network_fee_msat"],
+            fee["asset"].as_str().unwrap_or("BTC"),
+        );
+        li = li.child(
+            row()
+                .flex_wrap()
+                .child(
+                    text(format!("{}: ", t("assistant:review.op.residualNetworkFee")))
+                        .font(tk.txs(400.0))
+                        .color(tk.fg),
+                )
+                .child(crate::ui::sensitive(
+                    amount,
+                    tk.txs(400.0).mono(),
+                    tk.fg,
+                    hide,
+                )),
+        );
     }
     for (field, label) in [
         ("fiat_rate", "assistant:review.op.rate"),
@@ -591,34 +653,15 @@ fn operation_view(tk: &Tk, op: &Value, hide: bool) -> El {
     li
 }
 
-/// A `<details>`: a summary row that toggles its content.
+/// A `<details>`: a summary that toggles its content.
 fn details(app: &App, tk: &Tk, key: String, summary: String, body: impl FnOnce() -> El) -> El {
     let open = is_open(app, &key, false);
     let k = key.clone();
     let mut c = col().key(key.clone()).w_full().child(
-        row()
-            .key(format!("{key}-summary"))
-            .gap(tk.r(0.25))
-            .center_y()
-            .py(tk.r(0.5))
-            .role("button")
-            .expanded(open)
-            .label(summary.clone())
-            .focusable(true)
-            .on_press(move |a: &mut App| toggle(a, &k, false))
-            .child(
-                ic(
-                    if open {
-                        &I::CHEVRON_DOWN
-                    } else {
-                        &I::CHEVRON_RIGHT
-                    },
-                    tk.r(0.75),
-                    tk.muted_fg,
-                )
-                .a11y_hidden(),
-            )
-            .child(text(summary).font(tk.txs(400.0)).color(tk.muted_fg)),
+        row().py(tk.r(0.125)).child(
+            disclosure(tk, format!("{key}-summary"), &summary, open)
+                .on_press(move |a: &mut App| toggle(a, &k, false)),
+        ),
     );
     if open {
         c = c.child(body());
@@ -626,18 +669,35 @@ fn details(app: &App, tk: &Tk, key: String, summary: String, body: impl FnOnce()
     c
 }
 
+/// A disclosure summary: a `Link` whose chevron points down while `open`.
+pub(super) fn disclosure(tk: &Tk, key: String, label: &str, open: bool) -> El {
+    button::button(
+        tk,
+        key,
+        Variant::Link,
+        Size::Xs,
+        Some(if open {
+            &I::CHEVRON_DOWN
+        } else {
+            &I::CHEVRON_RIGHT
+        }),
+        label,
+        true,
+    )
+    .expanded(open)
+}
+
 fn raw_json(app: &App, tk: &Tk, key: String, v: &Value) -> El {
     let body = serde_json::to_string_pretty(v).unwrap_or_default();
+    // The raw call names every amount it books (fees included): hidden like any amount.
+    let hide = app.prefs.hide_sensitive();
     details(app, tk, key, t("assistant:review.rawJson"), || {
         super::nested_scroll(col().w_full().max_h(tk.r(16.0)))
             .radius(tk.r(0.375))
             .fill(tk.muted)
             .padding(tk.r(0.75))
             .child(
-                text(body)
-                    .font(tk.txs(400.0).mono())
-                    .color(tk.muted_fg)
-                    .wrap_anywhere(),
+                crate::ui::sensitive(body, tk.txs(400.0).mono(), tk.muted_fg, hide).wrap_anywhere(),
             )
     })
 }
@@ -804,11 +864,15 @@ pub fn proposal_view(app: &App, tk: &Tk, key: &str, a: &Value, wide: bool) -> El
         .w_full()
         .label(tc("assistant:review.operations", ops.len(), &[]))
         .child(h4(tk, tc("assistant:review.operations", ops.len(), &[])));
-    for op in ops.iter().take(6) {
-        list = list.child(operation_view(tk, op, hide));
+    for (i, op) in ops.iter().enumerate().take(6) {
+        list = list.child(operation_view(tk, op, attested_fee(a, i).as_ref(), hide));
     }
     if ops.len() > 6 {
-        let rest: Vec<Value> = ops[6..].to_vec();
+        let rest: Vec<(Value, Option<Value>)> = ops[6..]
+            .iter()
+            .enumerate()
+            .map(|(i, op)| (op.clone(), attested_fee(a, i + 6)))
+            .collect();
         list = list.child(details(
             app,
             tk,
@@ -816,8 +880,8 @@ pub fn proposal_view(app: &App, tk: &Tk, key: &str, a: &Value, wide: bool) -> El
             tc("assistant:review.more", ops.len() - 6, &[]),
             move || {
                 let mut c = col().w_full();
-                for op in &rest {
-                    c = c.child(operation_view(tk, op, hide));
+                for (op, fee) in &rest {
+                    c = c.child(operation_view(tk, op, fee.as_ref(), hide));
                 }
                 c
             },
@@ -958,11 +1022,11 @@ pub fn receipt_card(app: &App, tk: &Tk, r: &Value) -> El {
         c = c.child(rem);
     }
     c.child(
-        crate::txdetail::widgets::button(
+        button::button(
             tk,
             format!("{key}-open"),
-            crate::txdetail::widgets::Variant::Ghost,
-            crate::txdetail::widgets::Size::Sm,
+            Variant::Ghost,
+            Size::Xs,
             Some(&I::ARROW_UP_RIGHT),
             &t("assistant:review.receipt.openQuarantine"),
             true,
@@ -970,23 +1034,6 @@ pub fn receipt_card(app: &App, tk: &Tk, r: &Value) -> El {
         .on_press(|a: &mut App| a.navigate("/review")),
     )
     .child(raw_json(app, tk, format!("{key}-raw"), r))
-}
-
-/// An inline action of the approval row (`font-medium underline-offset-2`, underlined on hover).
-fn inline_action(tk: &Tk, key: String, label: String, ink: Color, enabled: bool) -> El {
-    let b = row()
-        .key(key)
-        .center_y()
-        .gap(2.0)
-        .radius(tk.r(0.125))
-        .role("button")
-        .label(label.clone())
-        .child(text(label).font(tk.txs(500.0)).color(ink));
-    if enabled {
-        b.focusable(true)
-    } else {
-        b.disabled(true).opacity(0.5)
-    }
 }
 
 /// The row's More menu (`side="top" align="start" min-w-44`).
@@ -1033,8 +1080,9 @@ fn more_menu(tk: &Tk, r: &Consent, can_session: bool, layer: &mut Vec<El>) {
     );
 }
 
-/// `PendingApprovalRow`: what will run, the plan or arguments, the risks, then "Waiting for
-/// approval · Decline · Approve · More".
+/// `PendingApprovalRow`, drawn as Nativ's consent card (`tcard`): a soft filled panel with
+/// the request's icon and title, what will run (the plan, or the call in a code block), the
+/// risks, then Deny and the one primary decision as pills and the rarer choices under ⋯.
 pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
     let key = format!("asst-approval-{}", r.call_id);
     let kind = if r.name == "ui.review.apply" {
@@ -1056,11 +1104,10 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
     };
     let glyph: &'static rune::Icon = match kind {
         _ if native.is_some() => native.as_ref().map_or(&I::SQUARE_PEN, |n| n.glyph()),
-        "tool" if r.egresses => &I::GLOBE,
         "review" => &I::LIST_CHECKS,
         "import" => &I::FILE_UP,
         "rollback" => &I::ROTATE_CCW,
-        _ => &I::SQUARE_PEN,
+        _ => &I::WRENCH,
     };
     let applied = r
         .review_preview
@@ -1072,7 +1119,7 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
         "import" => "assistant:consent.plan.confirmImport",
         "rollback" => "assistant:consent.plan.confirmRollback",
         _ if native.is_some() => "assistant:action.apply",
-        _ => "assistant:consent.approve",
+        _ => "assistant:consent.allow",
     });
     let reason = match kind {
         "review" => Some(t("assistant:consent.apply.description")),
@@ -1109,26 +1156,37 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
                     )
                     .font(tk.tsm(500.0).lh(tk.r(0.875) * 1.625))
                     .color(tk.fg)
-                    .wrap(),
+                    .wrap_anywhere(),
                 )
-                .child(match &native {
-                    Some(_) => text(t("assistant:action.proposed"))
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg),
-                    None => text(r.name.clone())
-                        .font(tk.t2xs(400.0).mono())
-                        .color(tk.muted_fg)
-                        .truncate(),
+                .children(match &native {
+                    Some(_) => Some(
+                        text(t("assistant:action.proposed"))
+                            .font(tk.txs(400.0))
+                            .color(tk.muted_fg),
+                    ),
+                    // A plain call names itself in its code block.
+                    None if kind == "tool" => None,
+                    None => Some(
+                        text(r.name.clone())
+                            .font(tk.t2xs(400.0).mono())
+                            .color(tk.muted_fg)
+                            .truncate(),
+                    ),
                 }),
         );
     let mut body = col()
         .w_full()
         .min_w(0.0)
-        .pl(tk.r(1.875))
+        .pl(if native.is_some() { tk.r(1.875) } else { 0.0 })
         .pb(tk.r(0.25))
         .gap(tk.r(0.375));
     if let Some(reason) = reason {
-        body = body.child(text(reason).font(tk.txs(400.0)).color(tk.muted_fg).wrap());
+        body = body.child(
+            text(reason)
+                .font(tk.txs(400.0))
+                .color(tk.muted_fg)
+                .wrap_anywhere(),
+        );
     }
     let has_body = kind != "tool";
     if has_body {
@@ -1141,29 +1199,10 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
         });
         let bk = bkey.clone();
         let mut coll = col().w_full().min_w(0.0).child(
-            row()
-                .key(format!("{bkey}-trigger"))
-                .gap(tk.r(0.25))
-                .center_y()
-                .radius(tk.r(0.25))
-                .role("button")
-                .expanded(open)
-                .label(label.clone())
-                .focusable(true)
-                .on_press(move |a: &mut App| toggle(a, &bk, true))
-                .child(
-                    ic(
-                        if open {
-                            &I::CHEVRON_DOWN
-                        } else {
-                            &I::CHEVRON_RIGHT
-                        },
-                        tk.r(0.75),
-                        tk.muted_fg,
-                    )
-                    .a11y_hidden(),
-                )
-                .child(text(label.clone()).font(tk.txs(400.0)).color(tk.muted_fg)),
+            row().child(
+                disclosure(tk, format!("{bkey}-trigger"), &label, open)
+                    .on_press(move |a: &mut App| toggle(a, &bk, true)),
+            ),
         );
         if open {
             let inner = if kind == "review" {
@@ -1249,23 +1288,29 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
                     &r.arguments_preview,
                 )),
         );
-    } else if r
-        .arguments_preview
-        .as_object()
-        .is_some_and(|o| !o.is_empty())
-    {
+    } else {
+        // Nativ's `tc-code`: what will run, the call and its arguments, in a quieter inset.
+        let args = r
+            .arguments_preview
+            .as_object()
+            .filter(|o| !o.is_empty())
+            .map(|_| serde_json::to_string_pretty(&r.arguments_preview).unwrap_or_default());
+        let code = match args {
+            Some(a) => format!("{} {a}", r.name),
+            None => r.name.clone(),
+        };
         body = body.child(
             super::nested_scroll(col().w_full().max_h(tk.r(10.0)))
-                .radius(tk.r(0.375))
-                .fill(tk.muted.alpha(0.55))
-                .px(tk.r(0.5))
-                .py(tk.r(0.25))
+                .radius(tk.r(0.625))
+                .fill(tk.background.alpha(if tk.dark { 0.55 } else { 0.8 }))
+                .px(tk.r(0.75))
+                .py(tk.r(0.5))
                 .label(t("assistant:consent.arguments"))
                 .focusable(true)
                 .child(
-                    text(serde_json::to_string_pretty(&r.arguments_preview).unwrap_or_default())
-                        .font(tk.t2xs(400.0).mono().lh(tk.r(1.25)))
-                        .color(tk.fg)
+                    text(code)
+                        .font(tk.txs(400.0).mono().lh(tk.r(1.125)))
+                        .color(tk.muted_fg)
                         .wrap_anywhere(),
                 ),
         );
@@ -1299,38 +1344,38 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
                 Some("applied") => review_receipt(&p["receipt"]).is_some(),
                 _ => false,
             }),
-        "tool" => true,
+        // A pair attesting its shortfall waits for the exact fee it would book.
+        "tool" => super::action::attested_fee_ready(app, &r.name, &r.arguments_preview),
         _ => r.arguments_preview["status"].as_str() == Some("ready"),
     };
     let can_session = can_approve && r.can_allow_session;
     let live = app.prefs.ai_features && app.assistant.streaming;
-    let dot = || {
-        text("·")
-            .font(tk.txs(400.0))
-            .color(tk.muted_fg)
-            .a11y_hidden()
-    };
     let (id_d, id_a) = (r.call_id.clone(), r.call_id.clone());
-    let mut decline = inline_action(
+    let mut decline = button::button(
         tk,
         format!("{key}-decline"),
-        t("assistant:consent.decline"),
-        tk.muted_fg,
+        Variant::Outline,
+        Size::Xs,
+        None,
+        &t("assistant:consent.deny"),
         live,
     );
     if live {
         decline = decline
             .on_press(move |s: &mut App| crate::assistant::chat::send_consent(s, &id_d, "deny"));
     }
-    let mut approve_btn = inline_action(
+    // The approving decision is the card's one primary; a rollback removes, so it is red.
+    let mut approve_btn = button::button(
         tk,
         format!("{key}-approve"),
-        approve,
         if kind == "rollback" {
-            tk.destructive.alpha(0.85)
+            Variant::Destructive
         } else {
-            tk.fg
+            Variant::Default
         },
+        Size::Xs,
+        None,
+        &approve,
         live && can_approve,
     );
     if live && can_approve {
@@ -1340,16 +1385,20 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
     }
     let menu_open = app.assistant.thread.consent_menu.as_deref() == Some(r.call_id.as_str());
     let id_m = r.call_id.clone();
-    let mut more = inline_action(
+    let mut more = button::icon_button(
         tk,
         format!("{key}-more"),
-        t("assistant:consent.more"),
-        tk.muted_fg,
-        live,
+        Variant::Ghost,
+        tk.r(1.75),
+        &I::ELLIPSIS,
+        tk.r(0.875),
+        t("assistant:consent.moreOptions"),
     )
-    .label(t("assistant:consent.moreOptions"))
-    .expanded(menu_open)
-    .child(ic(&I::CHEVRON_DOWN, tk.r(0.75), tk.muted_fg).a11y_hidden());
+    .help(t("assistant:consent.more"))
+    .expanded(menu_open);
+    if !live {
+        more = more.focusable(false).disabled(true).opacity(0.5);
+    }
     if live {
         more = crate::ui::popup::trigger(
             more,
@@ -1368,23 +1417,14 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
     if menu_open && live {
         more_menu(tk, r, can_session, layer);
     }
+    // Nativ's `tc-foot`: Deny, the one primary decision, then the rarer choices.
     body = body.child(
         row()
+            .w_full()
             .flex_wrap()
             .gap(tk.r(0.5))
             .center_y()
-            .child(
-                row()
-                    .gap(tk.r(0.25))
-                    .center_y()
-                    .child(ic(&I::SHIELD, tk.r(0.75), amber(tk)).a11y_hidden())
-                    .child(
-                        text(t("assistant:consent.waiting"))
-                            .font(tk.txs(400.0))
-                            .color(amber(tk)),
-                    ),
-            )
-            .child(dot())
+            .pt(tk.r(0.25))
             .child(decline)
             .child(approve_btn)
             .child(more),
@@ -1404,7 +1444,12 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
             .fill(tk.card)
             .padding(tk.r(0.75))
     } else {
-        frame.px(2.0).py(2.0)
+        // Nativ's consent card (`tcard`): a soft filled panel, no border.
+        frame
+            .radius(tk.r(1.0))
+            .fill(tk.muted.alpha(if tk.dark { 0.7 } else { 1.0 }))
+            .padding(tk.r(1.0))
+            .gap(tk.r(0.5))
     };
     frame
         .role("group")
@@ -1416,9 +1461,18 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
                 .map_or_else(|| r.summary.clone(), |n| n.title())
         ))
         // `tabIndex={-1}`: focus moves here when the row appears (`closed::poll`), Tab skips it.
+        // The soft panel draws no ring for that programmatic focus (its pills ring under Tab).
         .focusable(true)
         .tab_index(-1)
-        .focus_ring(2.0, 0.0, tk.ring.alpha(tk.ring.a * 0.7))
+        .focus_ring(
+            2.0,
+            0.0,
+            if native.is_some() {
+                tk.ring.alpha(tk.ring.a * 0.7)
+            } else {
+                rune::Color::TRANSPARENT
+            },
+        )
         .child(head)
         .child(body)
 }
@@ -1477,11 +1531,11 @@ pub fn wallet_request_card(app: &App, tk: &Tk, c: &ToolCall) -> Option<El> {
         .unwrap_or_else(|| t("assistant:walletRequest.why"));
     let state = crate::assistant::evidence::wallet_card_state(app, &c.call_id);
     let enabled = same_book && state == "idle";
-    let mut act = crate::txdetail::widgets::button(
+    let mut act = button::button(
         tk,
         format!("{key}-act"),
-        crate::txdetail::widgets::Variant::Outline,
-        crate::txdetail::widgets::Size::Sm,
+        Variant::Outline,
+        Size::Xs,
         None,
         &t("assistant:walletRequest.action"),
         enabled,
@@ -1532,6 +1586,22 @@ pub fn wallet_request_card(app: &App, tk: &Tk, c: &ToolCall) -> Option<El> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn an_operation_finds_the_fee_its_plan_attests() {
+        let a = json!({"after": {"attested_fees": [
+            {"operation": 0, "asset": "BTC", "network_fee_msat": 359_000},
+            {"operation": 2, "asset": "BTC", "network_fee_msat": null}
+        ]}});
+        assert_eq!(
+            attested_fee(&a, 0).unwrap()["network_fee_msat"],
+            json!(359_000)
+        );
+        assert!(attested_fee(&a, 1).is_none());
+        // A close with no shortfall is listed without an amount: no fee is shown.
+        assert!(attested_fee(&a, 2).unwrap()["network_fee_msat"].is_null());
+        assert_eq!(custody_msat(&json!(359_000), "BTC"), "0.00000359 BTC");
+    }
 
     #[test]
     fn custody_amounts_are_exact() {

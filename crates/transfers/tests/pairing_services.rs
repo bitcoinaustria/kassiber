@@ -1,3 +1,5 @@
+mod support;
+
 use kassiber_envelope::{dict, get, py_str, s};
 use kassiber_pyjson::{dumps, Options, Value};
 use kassiber_store::{
@@ -101,6 +103,7 @@ fn options() -> pairing::PairingOptions {
 fn restore(c: &Connection, scenario: &Value) {
     let name = py_str(field(scenario, "name"));
     c.execute_batch("PRAGMA foreign_keys=OFF; BEGIN").unwrap();
+    support::replay_profile_columns(c, include_str!("pairing_services.json"));
     let tables: Vec<String> = c
         .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
         .unwrap()

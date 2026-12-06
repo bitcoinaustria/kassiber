@@ -24,12 +24,14 @@ pub mod refresh;
 use rune::{Cx, El, TextEdit, Tx, col, row, text};
 use serde_json::{Value, json};
 
-use super::btcpay::form::{self, Variant, button, error_line, input, setup_field, xs};
+use super::btcpay::form::{self, input, setup_field, xs};
 use super::btcpay::model::Tone;
 use crate::app::{App, Reply, ToastTone};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::button::{Size, Variant, button, button_busy};
+use crate::ui::field_error;
 use crate::ui::ic;
 use crate::wallets::conn::Conn;
 use model::{Credentials, ErrorInfo};
@@ -494,16 +496,9 @@ pub fn error_notice(tk: &Tk, provider: &str, e: &ErrorInfo) -> El {
     let kind = model::error_kind(e.code.as_deref());
     let perms = model::refused_permissions(e);
     let ink = tk.destructive;
-    let mut c = col()
-        .w_full()
-        .min_w(0.0)
-        .px(tk.r(0.75))
-        .py(tk.r(0.5))
+    let (fill, border) = crate::ui::destructive_tint(tk);
+    let mut c = crate::ui::tinted_box(tk, fill, border)
         .gap(tk.r(0.25))
-        .radius(tk.r(0.375))
-        .fill(tk.destructive.alpha(0.1))
-        .border(1.0, tk.destructive.alpha(0.5))
-        .border_layout()
         .role("alert")
         .child(
             text(tr(
@@ -632,12 +627,14 @@ pub fn panel(
         ))
         .child(
             row().child(
-                form::link_button(
+                button(
                     tk,
                     "exchange-key-page",
-                    &I::EXTERNAL_LINK,
+                    Variant::Link,
+                    Size::Xs,
+                    Some(&I::EXTERNAL_LINK),
                     &tr("connections:exchange.guide.open", &[("provider", provider)]),
-                    tk.fg,
+                    true,
                 )
                 .on_press_tx(move |a: &mut App, tx: &mut Tx| {
                     stm(a).link_error = None;
@@ -648,7 +645,7 @@ pub fn panel(
             ),
         );
     if let Some(e) = &s.link_error {
-        guide_box = guide_box.child(error_line(tk, e.clone(), false));
+        guide_box = guide_box.child(field_error(tk, e.clone(), false));
     }
 
     let mut out = col()
@@ -702,12 +699,13 @@ pub fn panel(
     out = out.child(xs(tk, t("connections:exchange.field.stored"), tk.muted_fg));
 
     let pending = s.test_pending;
-    let mut test_btn = button(
+    let mut test_btn = button_busy(
         tk,
         "exchange-test",
         Variant::Outline,
-        true,
-        pending.then_some((&I::LOADER_CIRCLE, tk.r(1.0), true)),
+        Size::Sm,
+        pending,
+        None,
         &if pending {
             t("connections:exchange.test.pending")
         } else {
@@ -795,7 +793,7 @@ pub fn panel(
         test = test.child(error_notice(tk, provider, e));
     }
     if s.show_errors && issue.is_none() && !ok_tested {
-        test = test.child(error_line(
+        test = test.child(field_error(
             tk,
             t("connections:exchange.issue.test_first"),
             false,
@@ -845,12 +843,13 @@ pub fn sync_card(app: &App, _cx: &mut Cx<App>, tk: &Tk, c: &Conn, disabled: bool
     let pending = mine && sync_pending(app);
     let enabled = !(disabled || pending || needs_rust || key_stored == Some(false));
 
-    let mut sync_btn = button(
+    let mut sync_btn = button_busy(
         tk,
         "exchange-sync-now",
         Variant::Outline,
-        true,
-        Some((&I::REFRESH_CW, tk.r(1.0), pending)),
+        Size::Sm,
+        pending,
+        Some(&I::REFRESH_CW),
         &if pending {
             t("connections:exchange.sync.running")
         } else {
@@ -942,15 +941,25 @@ pub fn sync_card(app: &App, _cx: &mut Cx<App>, tk: &Tk, c: &Conn, disabled: bool
             ),
         };
         let pair = |dt: String, dd: String| -> El {
+            // The value names a backend, whose name is one unbreakable word: it may break
+            // anywhere rather than run past the card.
             row()
                 .w_full()
+                .min_w(0.0)
                 .py(tk.r(0.375))
                 .gap(tk.r(0.75))
                 .justify_between()
                 .border_sides([0.0, 0.0, 1.0, 0.0], tk.border.alpha(tk.border.a * 0.6))
                 .border_layout()
                 .child(text(dt).font(tk.txs(400.0)).color(tk.muted_fg))
-                .child(text(dd).font(tk.txs(500.0)).color(tk.fg).wrap().min_w(0.0))
+                .child(
+                    text(dd)
+                        .font(tk.txs(500.0))
+                        .color(tk.fg)
+                        .wrap_anywhere()
+                        .shrink()
+                        .min_w(0.0),
+                )
         };
         card = card.child(form::grid2(
             tk.r(1.5),

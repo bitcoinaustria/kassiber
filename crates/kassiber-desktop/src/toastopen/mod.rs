@@ -23,7 +23,7 @@ use std::rc::Rc;
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use rune::{El, Tx, row, text};
+use rune::{El, Tx, row};
 
 use crate::app::{App, ToastTone};
 use crate::i18n::{Lang, t, tr};
@@ -57,6 +57,23 @@ pub struct ToastAction {
     /// The accessible name (names the file, so two toasts' actions stay distinct).
     pub name: String,
     pub run: Rc<dyn Fn(&mut App)>,
+    pub look: ActionLook,
+}
+
+/// How a toast action is drawn. Text is the default; a button suits an action the toast exists
+/// for (`star`'s "Star on GitHub").
+#[derive(Clone, Copy, Default)]
+pub enum ActionLook {
+    #[default]
+    Link,
+    /// The filled primary button (`Xs`), with an optional leading icon.
+    Primary(Option<&'static rune::Icon>),
+}
+
+impl ActionLook {
+    pub fn is_button(self) -> bool {
+        !matches!(self, ActionLook::Link)
+    }
 }
 
 impl std::fmt::Debug for ToastAction {
@@ -183,6 +200,7 @@ pub fn actions(saved: Option<Saved>) -> Vec<ToastAction> {
                 &[("name", &file)],
             ),
             run: Rc::new(move |a: &mut App| run(a, &target, Act::Open)),
+            look: ActionLook::Link,
         });
     }
     let target = s;
@@ -191,6 +209,7 @@ pub fn actions(saved: Option<Saved>) -> Vec<ToastAction> {
         label: reveal_label(os),
         name: reveal_name(os, &file),
         run: Rc::new(move |a: &mut App| run(a, &target, Act::Reveal)),
+        look: ActionLook::Link,
     });
     out
 }
@@ -500,34 +519,33 @@ pub fn toast_key(action: &ToastAction, toast_id: u64) -> String {
     format!("sh-toast-{}-{toast_id}", action.id)
 }
 
-/// The actions as plain text controls on one line: `rest` colour, `hover` colour while the
-/// pointer or keyboard focus is on one. No button chrome, no icons.
-pub fn links(
-    tk: &Tk,
-    actions: &[ToastAction],
-    key: impl Fn(&ToastAction) -> String,
-    rest: rune::Color,
-    hover: rune::Color,
-) -> El {
+/// The actions on one line: shared `Link` buttons, or a primary button for an [`ActionLook`]
+/// that asks for one.
+pub fn links(tk: &Tk, actions: &[ToastAction], key: impl Fn(&ToastAction) -> String) -> El {
     let mut r = row().gap(tk.r(0.75)).center_y();
     for a in actions.iter().take(2) {
         let run = a.run.clone();
-        r = r.child(
-            row()
-                .key(key(a))
-                .role("button")
-                .label(a.name.clone())
-                .focusable(true)
-                .cursor(rune::Cursor::Pointer)
-                .hover_group()
-                .on_press(move |s: &mut App| run(s))
-                .child(
-                    text(a.label.clone())
-                        .font(tk.txs(500.0))
-                        .color(rest)
-                        .group_color(hover),
-                ),
-        );
+        let (variant, icon) = match a.look {
+            ActionLook::Link => (crate::ui::button::Variant::Link, None),
+            ActionLook::Primary(icon) => (crate::ui::button::Variant::Default, icon),
+        };
+        let mut b = crate::ui::button::button(
+            tk,
+            key(a),
+            variant,
+            crate::ui::button::Size::Xs,
+            icon,
+            &a.label,
+            true,
+        )
+        .label(a.name.clone())
+        .cursor(rune::Cursor::Pointer)
+        .on_press(move |s: &mut App| run(s));
+        // A name that says more than the label (where a button leads) is its tooltip.
+        if variant != crate::ui::button::Variant::Link && a.name != a.label {
+            b = b.help(a.name.clone());
+        }
+        r = r.child(b);
     }
     r
 }
@@ -590,7 +608,77 @@ pub const SCENES: &[crate::app::Scene] = &[
             (act.run)(a);
         }
     }),
+    // Every toast form side by side, over the demo book, for one look at their consistency.
+    ("toast-gallery", gallery_tones),
+    ("toast-gallery-forms", gallery_forms),
+    ("toast-gallery-de", |a| {
+        a.prefs.lang = crate::i18n::Lang::De;
+        crate::i18n::set_lang(crate::i18n::Lang::De);
+        gallery_forms(a);
+    }),
+    ("toast-gallery-light", |a| {
+        a.prefs.theme = crate::app::ThemeMode::Light;
+        gallery_forms(a);
+    }),
 ];
+
+/// The four tones: a title alone and titles with a body.
+fn gallery_tones(a: &mut App) {
+    crate::star::backdrop(a);
+    a.toasts.clear();
+    a.toast(
+        ToastTone::Info,
+        &t("chrome:demo.opened"),
+        None,
+        Some("g-info"),
+    );
+    a.toast(
+        ToastTone::Success,
+        &t("review:activity.revert.title"),
+        Some(t("review:activity.revert.body")),
+        Some("g-ok"),
+    );
+    a.toast(
+        ToastTone::Warning,
+        &t("settings:marketData.openLinkErrorTitle"),
+        Some(t("settings:marketData.openLinkErrorBody")),
+        Some("g-warn"),
+    );
+    a.toast(
+        ToastTone::Error,
+        &t("transactions:dashboard.export.failed"),
+        Some(t("settings:marketData.openLinkErrorBody")),
+        Some("g-err"),
+    );
+    hold(a);
+}
+
+/// The forms: a repeat (×3), text actions (a saved file), a button that stays (`star`), and
+/// the transfers page's note with its undo (drawn in the same stack).
+fn gallery_forms(a: &mut App) {
+    crate::star::backdrop(a);
+    a.navigate("/transfers");
+    crate::custody::page::inject_note(a, false);
+    a.toasts.clear();
+    for _ in 0..3 {
+        a.toast(
+            ToastTone::Error,
+            &t("transactions:dashboard.export.failed"),
+            None,
+            Some("g-err"),
+        );
+    }
+    scene_saved(a);
+    crate::star::show(a);
+    hold(a);
+}
+
+/// A snapshot is one frame: nothing should time out of it.
+fn hold(a: &mut App) {
+    for x in &mut a.toasts {
+        x.until = f64::INFINITY;
+    }
+}
 
 #[cfg(test)]
 mod tests {

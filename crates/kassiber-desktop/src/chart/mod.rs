@@ -31,7 +31,7 @@ use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::model::{self, Snapshot};
 use crate::theme::Tk;
-use crate::ui::{ic, outline_button, primary_button};
+use crate::ui::{ic, outline_button};
 
 pub use data::{AFlow, Period};
 use data::{Event, Pt, Range, Win};
@@ -127,6 +127,10 @@ pub struct ChartUi {
     /// The visible time window per view; `None` is the range chip's.
     pub brush: [Option<Win>; 2],
     pub drag: [Option<BrushDrag>; 2],
+    /// Where (window x) a press on the navigator's dimmed track just brought the window,
+    /// until the pointer moves away: the track stays on top there, so a second click pairs
+    /// with the first as a double-click instead of landing on the window.
+    pub track_press: [Option<f32>; 2],
     pub brush_hover: [bool; 2],
     pub hover: [Option<usize>; 2],
     pub hover_dot: [Option<usize>; 2],
@@ -176,6 +180,7 @@ impl Default for ChartUi {
             show_last: true,
             brush: [None; 2],
             drag: [None; 2],
+            track_press: [None; 2],
             brush_hover: [false; 2],
             hover: [None; 2],
             hover_dot: [None; 2],
@@ -293,6 +298,9 @@ pub struct Geo {
     pub btc_axis: axes::YAxis,
     pub price_axis: axes::YAxis,
     pub fiat_axis: bool,
+    /// Whether the history has any fiat figure at all. Without a rate every price, value and
+    /// basis point is 0, and their lines, tags and axis would draw a made-up 0–1 scale.
+    pub has_fiat: bool,
     pub btc_tag_domain: Option<(f64, f64)>,
     pub last_bal: Option<f64>,
     pub last_price: Option<f64>,
@@ -461,6 +469,12 @@ fn build_geo(ui: &ChartUi, s: &Snapshot, c: &Cache, view: View) -> Geo {
     );
     let plot_idx: Vec<usize> = cols.iter().map(|c| c.0).collect();
     let pos = |v: Option<f64>| v.filter(|v| v.is_finite() && *v > 0.0);
+    // Over the whole history, so zooming into a flat stretch doesn't flip the axis.
+    let has_fiat = display.iter().any(|p| {
+        [p.l_price, p.l_val, p.l_avg]
+            .into_iter()
+            .any(|v| pos(v).is_some())
+    });
     let mut plot: Vec<Pt> = if ui.log_y {
         cols.iter()
             .map(|&(i, at)| {
@@ -612,7 +626,8 @@ fn build_geo(ui: &ChartUi, s: &Snapshot, c: &Cache, view: View) -> Geo {
         xaxis,
         btc_axis,
         price_axis,
-        fiat_axis: !pct,
+        fiat_axis: !pct && has_fiat,
+        has_fiat,
         btc_tag_domain,
         last_bal: last(&|p| p.l_bal),
         last_price: last(&|p| p.l_price),
@@ -839,8 +854,18 @@ pub(crate) fn card(
             .layout_size("btc-activity-x")
             .map(|s| s[1])
             .unwrap_or(800.0);
-        // 250 pt of chrome around the plot, with a 60 pt brush; the navigator is lower.
-        (win - 250.0 + 60.0 - brush::H).max(260.0)
+        // The plot takes what the header, legend and toolbar leave. They wrap (a German header
+        // takes a line more at 1100 pt), so measure them; before the first layout, assume
+        // 250 pt of chrome around the plot with a 60 pt brush (the navigator is lower).
+        let measured = ["chart-head-x", "chart-legend-x", "chart-toolbar-x"]
+            .map(|k| cx.layout_size(k).map(|s| s[1]));
+        match measured {
+            [Some(head), Some(legend), Some(tools)] => {
+                let chrome = 2.0 * tk.r(0.75) + 2.0 * tk.r(0.75) + head + legend + tools;
+                (win - chrome - brush_h).max(260.0)
+            }
+            _ => (win - 250.0 + 60.0 - brush::H).max(260.0),
+        }
     } else {
         crate::overview::chart_block_h(app, tk) - toolbar_h - brush_h
     };
@@ -873,7 +898,7 @@ pub(crate) fn card(
         view,
         frame,
         hide,
-        vis: app.chart.vis,
+        vis: plot::drawn_series(app.chart.vis, g.has_fiat),
         active: app.chart.active,
         cur: &cur,
     };
@@ -938,7 +963,7 @@ pub(crate) fn card(
                         true,
                     )),
             )
-            .child(toolbar)
+            .child(col().key("chart-toolbar-x").w_full().child(toolbar))
     } else {
         block.child(toolbar)
     };
@@ -998,8 +1023,9 @@ fn empty(tk: &Tk, view: View) -> El {
         .child(
             row()
                 .gap(tk.r(0.5))
+                // Inside the card, beside the page's own Add connection: secondary.
                 .child(
-                    primary_button(
+                    outline_button(
                         tk,
                         &format!("chart-add-connection{sfx}"),
                         Some(&I::PLUS),
@@ -1173,28 +1199,32 @@ fn header(app: &App, tk: &Tk, s: &Snapshot, g: Option<&Geo>, view: View, has_dat
                     .completeness
                     .basis_uncovered_msat
                     .is_some_and(|m| m > 0.0);
+                // A `Variant::Link` text action with the warning's amber on its icon, built on
+                // the link surface because the copy can quote an amount the privacy modes blur.
                 sum = sum.child(
-                    row()
-                        .key(key)
-                        .role("button")
-                        .focusable(true)
-                        .cursor(rune::Cursor::Pointer)
-                        .on_press(move |a: &mut App| {
-                            a.chart.popup = Some(ChartPopup::BasisGap(view, 0))
-                        })
-                        .child(
-                            col()
-                                .child(crate::ui::sensitive(
-                                    copy.clone(),
-                                    tk.txs(600.0),
-                                    amber,
-                                    hide && amount,
-                                ))
-                                .child(dotted_underline(
-                                    amber,
-                                    copy.chars().count() as f32 * tk.txs(600.0).size * 0.55,
-                                )),
-                        ),
+                    crate::ui::button::surface(
+                        tk,
+                        row()
+                            .key(key)
+                            .gap(tk.r(0.25))
+                            .center_y()
+                            .role("button")
+                            .focusable(true),
+                        crate::ui::button::Variant::Link,
+                    )
+                    .on_press(move |a: &mut App| {
+                        a.chart.popup = Some(ChartPopup::BasisGap(view, 0))
+                    })
+                    .child(ic(&I::TRIANGLE_ALERT, tk.r(0.75), amber))
+                    .child(
+                        crate::ui::sensitive(
+                            copy.clone(),
+                            tk.txs(500.0),
+                            tk.muted_fg,
+                            hide && amount,
+                        )
+                        .group_color(tk.fg),
+                    ),
                 );
             } else {
                 sum = sum.child(text(copy).font(tk.txs(600.0)).color(amber).help(hint));
@@ -1256,25 +1286,19 @@ fn header(app: &App, tk: &Tk, s: &Snapshot, g: Option<&Geo>, view: View, has_dat
             }),
         )
     };
-    row()
+    let head = row()
         .w_full()
         .gap(tk.r(0.5))
         .items_start()
         .justify_between()
         .child(left)
-        .child(right)
-}
-
-/// A dotted underline (`underline decoration-dotted`): the renderer has no text decorations
-/// with dash styles, so draw the dots.
-fn dotted_underline(color: Color, w: f32) -> El {
-    let mut s = Shape::new();
-    let mut x = 0.0;
-    while x < w {
-        s = s.line([x, 1.0], [x + 1.0, 1.0], 1.0, rune::LineCap::Butt, color);
-        x += 3.0;
+        .child(right);
+    // The expanded plot's height subtracts this row's measured height.
+    if expanded {
+        head.key("chart-head-x")
+    } else {
+        head
     }
-    canvas(s).size(w, 2.0).mt(1.0)
 }
 
 fn legend(app: &App, tk: &Tk, view: View) -> El {
@@ -1339,15 +1363,18 @@ fn legend(app: &App, tk: &Tk, view: View) -> El {
         if ui.active.is_some() && ui.active != Some(k) {
             opacity = 0.4;
         }
+        // A series toggle: `ui::chip`'s shape and hover, its swatch before the label; on and off
+        // read by the opacity, as a legend's do (the swatch is why it is built here).
+        let chip_h = tk.r(1.5);
         r = r.child(
             row()
                 .key(format!("legend-{k:?}{sfx}"))
+                .h(chip_h)
                 .gap(tk.r(0.375))
-                .px(tk.r(0.375))
-                .py(tk.r(0.125))
+                .px(tk.r(0.625))
                 .center_y()
-                .radius(tk.r(0.375))
-                .hover(tk.muted.alpha(0.45))
+                .radius(chip_h / 2.0)
+                .hover(crate::ui::button::soft_fill(tk))
                 .opacity(opacity)
                 // `transition-[background-color,opacity] duration-200`: only the fade eases; its
                 // place lands with the card's.
@@ -1411,6 +1438,60 @@ pub fn scene_hover_at(a: &mut App, x: f32, y: f32) {
         .map(|(i, _)| i);
     a.chart.hover[0] = i;
     a.chart.tip_pos.set([x, y]);
+}
+
+/// SYNTHETIC scene state: ungrouped dots, the last transaction's wallet renamed in the scene
+/// only to a long unbroken name, and the pointer on that transaction's dot, so its card shows
+/// the whole id (none while `hidden`) and the cut name. Uses the 1440 × 900 window's plot.
+pub fn scene_hover_event(a: &mut App, hidden: bool) {
+    const WALLET: &str = "FamilyFoundationTreasuryMultisigVaultSpendingWallet2024";
+    if hidden {
+        a.prefs.privacy = crate::app::Privacy::HideAmounts;
+    }
+    a.chart.group = false;
+    let frame = |g: &Geo| {
+        plot::Frame::new(
+            782.0,
+            420.0 - (7.2 + 1.0 + 7.2 + 18.0) - brush::H,
+            false,
+            g.region.is_some(),
+            g.navigable(),
+        )
+    };
+    // The newest dot of a transaction with a long id.
+    let Some(s) = a.snapshot() else { return };
+    let g = geo(&a.chart, s, View::Compact);
+    let Some(target) = g
+        .markers
+        .iter()
+        .rev()
+        .filter_map(|m| m.ev.as_ref())
+        .find(|e| e.id.as_ref().is_some_and(|id| id.len() > 18))
+        .and_then(|e| e.tx_id.clone())
+    else {
+        return;
+    };
+    if let crate::app::Load::Ready(s) = &mut a.overview {
+        for tx in s.activity_txs.iter_mut().chain(s.txs.iter_mut()) {
+            if tx.id == target {
+                tx.account = WALLET.into();
+            }
+        }
+        // A new revision, so the chart reads the renamed wallet.
+        s.rev += 1;
+    }
+    let Some(s) = a.snapshot() else { return };
+    let g = geo(&a.chart, s, View::Compact);
+    let Some((i, m)) = g.markers.iter().enumerate().find(|(_, m)| {
+        m.ev.as_ref()
+            .is_some_and(|e| e.tx_id.as_deref() == Some(target.as_str()))
+    }) else {
+        return;
+    };
+    let f = frame(&g);
+    let x = g.xaxis.x_pt(m, f.left as f64, f.right as f64) as f32;
+    a.chart.hover_dot[0] = Some(i);
+    a.chart.tip_pos.set([x, f.top + 40.0]);
 }
 
 /// Scene helper: hover either view's plot at a point in its own coordinates, with the

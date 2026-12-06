@@ -9,7 +9,7 @@ use crate::app::App;
 use crate::i18n::t;
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant};
+use crate::ui::button::{Size, Variant, button};
 use crate::ui::ic;
 
 /// `screenShellClassName mx-auto max-w-6xl`.
@@ -55,7 +55,8 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     let selected_tx_id = super::selected_tx_id(app);
     let can_export = super::can_export(app);
 
-    // The step rail: `ol grid grid-cols-2 gap-2 sm:grid-cols-4`.
+    // The step rail: `ol grid grid-cols-2 gap-2 sm:grid-cols-4`. The steps stay their own control
+    // (a numbered wizard rail, not buttons); the current one takes the soft button fill.
     let mut steps = row()
         .w_full()
         .gap(tk.r(0.5))
@@ -91,15 +92,6 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             .gap(tk.r(0.5))
             .center_y()
             .radius(tk.r(0.5))
-            .border(
-                1.0,
-                if active {
-                    tk.primary.alpha(0.4)
-                } else {
-                    rune::Color::TRANSPARENT
-                },
-            )
-            .border_layout()
             .role("button")
             .label(if i < position {
                 label.clone()
@@ -117,14 +109,14 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                     .truncate(),
             );
         if active {
-            b = b.fill(tk.primary.alpha(0.05));
+            b = b.fill(crate::ui::button::soft_fill(tk));
         } else if enabled {
-            b = b.hover(tk.muted);
+            b = b.hover(crate::ui::button::soft_fill(tk));
         }
         if enabled {
             b = b.on_press(move |a: &mut App| super::go_stage(a, st));
         } else {
-            b = b.opacity(0.4);
+            b = b.opacity(0.5);
         }
         steps = steps.child(b);
     }
@@ -202,7 +194,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                         ),
                 )
                 .child(
-                    kit::button(
+                    button(
                         tk,
                         "sof-change",
                         Variant::Ghost,
@@ -241,7 +233,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                         .wrap(),
                 )
                 .child(
-                    kit::button(
+                    button(
                         tk,
                         "sof-retry",
                         Variant::Outline,
@@ -272,7 +264,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                             .wrap(),
                     )
                     .child(
-                        kit::button(
+                        button(
                             tk,
                             "sof-retry-diagram",
                             Variant::Outline,
@@ -315,7 +307,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                             .shrink(),
                     )
                     .child(
-                        kit::button(
+                        button(
                             tk,
                             "sof-resolve",
                             Variant::Outline,
@@ -365,11 +357,11 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         .justify_between()
         .border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
         .border_layout();
-    let back = kit::button(
+    let back = button(
         tk,
         "sof-back",
         Variant::Ghost,
-        Size::Default,
+        Size::Sm,
         Some(&I::ARROW_LEFT),
         &t("sourceFunds:journey.back"),
         position > 0,
@@ -401,30 +393,20 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
 
 /// The primary button with its trailing arrow (`<Button>{label}<ArrowRight/></Button>`).
 fn forward_button(tk: &Tk, label: &str, enabled: bool) -> El {
-    let b = crate::txdetail::widgets::button_surface(
+    let b = crate::ui::button::button_trailing(
         tk,
-        row()
-            .key("sof-forward")
-            .h(tk.r(2.25))
-            .px(tk.r(0.75))
-            .gap(tk.r(0.5))
-            .center(),
+        "sof-forward",
         Variant::Default,
-    )
-    .role("button")
-    .label(label.to_owned())
-    .focusable(enabled)
-    .disabled(!enabled)
-    .child(
-        text(label.to_owned())
-            .font(tk.tsm(500.0))
-            .color(tk.primary_fg),
-    )
-    .child(ic(&I::ARROW_RIGHT, tk.r(1.0), tk.primary_fg));
+        Size::Sm,
+        None,
+        label,
+        &I::ARROW_RIGHT,
+        enabled,
+    );
     if enabled {
         b.on_press(super::forward)
     } else {
-        b.opacity(0.5)
+        b
     }
 }
 

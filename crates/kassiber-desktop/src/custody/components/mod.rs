@@ -18,10 +18,11 @@ use rune::{Color, Cx, El, TextEdit, Tx, col, el, row, text};
 use serde_json::{Value, json};
 
 use crate::app::{App, Reply};
-use crate::custody::kit::{self, Var};
+use crate::custody::kit;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::button::{self as btn, Size, Variant};
 use crate::ui::ic;
 
 const PAGE: usize = 25;
@@ -435,6 +436,11 @@ fn badge(tk: &Tk, label: String, variant: &str) -> El {
 
 /// The amber box of backend validation issues (`validationIssues`, the review's issues).
 pub fn issue_box(tk: &Tk, title: &str, lines: Vec<String>) -> El {
+    issue_box_masked(tk, title, lines.into_iter().map(|l| (l, false)).collect())
+}
+
+/// [`issue_box`] whose lines each say whether Hide amounts masks them.
+pub fn issue_box_masked(tk: &Tk, title: &str, lines: Vec<(String, bool)>) -> El {
     let (fg, bg, border) = if tk.dark {
         (
             tw("amber-100"),
@@ -445,7 +451,7 @@ pub fn issue_box(tk: &Tk, title: &str, lines: Vec<String>) -> El {
         (tw("amber-950"), tw("amber-50"), tw("amber-300").alpha(0.6))
     };
     let mut list = col().w_full().gap(tk.r(0.25)).pl(tk.r(1.0)).mt(tk.r(0.25));
-    for l in lines {
+    for (l, masked) in lines {
         list = list.child(
             row()
                 .w_full()
@@ -453,9 +459,7 @@ pub fn issue_box(tk: &Tk, title: &str, lines: Vec<String>) -> El {
                 .items_start()
                 .child(text("•").font(tk.txs(400.0)).color(fg).a11y_hidden())
                 .child(
-                    text(l)
-                        .font(tk.txs(400.0))
-                        .color(fg)
+                    crate::ui::sensitive(l, tk.txs(400.0), fg, masked)
                         .wrap()
                         .grow(1.0)
                         .min_w(0.0),
@@ -472,17 +476,9 @@ pub fn issue_box(tk: &Tk, title: &str, lines: Vec<String>) -> El {
         .child(list)
 }
 
-/// A destructive box (`rounded-md border-destructive/40 bg-destructive/10 p-3 text-sm`).
+/// A failure box (`crate::ui::error_box`) under `key`.
 fn error_box(tk: &Tk, key: &str, s: String) -> El {
-    col()
-        .key(key.to_owned())
-        .w_full()
-        .padding(tk.r(0.75))
-        .radius(tk.r(0.375))
-        .border(1.0, tk.destructive.alpha(0.4))
-        .fill(tk.destructive.alpha(0.1))
-        .role("alert")
-        .child(text(s).font(tk.tsm(400.0)).color(tk.destructive).wrap())
+    crate::ui::error_box(tk, s).key(key.to_owned())
 }
 
 /// One component's row (`rounded-lg border p-4`).
@@ -667,22 +663,14 @@ fn component_row(app: &App, tk: &Tk, c: &Value, wide: bool) -> El {
     }
     // Actions by state.
     let mut actions = row().gap(tk.r(0.5)).flex_wrap();
-    let spin = |glyph: &'static rune::Icon| if pending_here { None } else { Some(glyph) };
-    let lead_spinner = |b: El, fg: Color| {
-        if pending_here {
-            b.child(kit::spinner(tk, tk.r(1.0), fg))
-        } else {
-            b
-        }
-    };
-    let _ = lead_spinner;
     if (state == "draft" || state == "active") && model::is_guided_editable(ctype) {
         let cc = c.clone();
         actions = actions.child(
-            kit::btn(
+            btn::button(
                 tk,
                 format!("cc-edit-{id}"),
-                Var::Outline,
+                Variant::Outline,
+                Size::Sm,
                 Some(&I::PENCIL),
                 &t(if state == "draft" {
                     "review:swap.components.editDraft"
@@ -695,14 +683,23 @@ fn component_row(app: &App, tk: &Tk, c: &Value, wide: bool) -> El {
         );
     }
     let act_btn = |key: String,
-                   variant: Var,
+                   variant: Variant,
                    glyph: &'static rune::Icon,
                    label: String,
                    enabled: bool,
                    c: Value,
                    action: Action| {
-        kit::btn_busy(tk, key, variant, pending_here, spin(glyph), &label, enabled)
-            .on_press(move |a: &mut App| mutate(a, &c, action))
+        btn::button_busy(
+            tk,
+            key,
+            variant,
+            Size::Sm,
+            pending_here,
+            Some(glyph),
+            &label,
+            enabled,
+        )
+        .on_press(move |a: &mut App| mutate(a, &c, action))
     };
     match state {
         "draft" => {
@@ -710,7 +707,7 @@ fn component_row(app: &App, tk: &Tk, c: &Value, wide: bool) -> El {
             actions = actions
                 .child(act_btn(
                     format!("cc-activate-{id}"),
-                    Var::Default,
+                    Variant::Outline,
                     &I::CHECK,
                     t("review:swap.components.activate"),
                     !busy_any && activatable,
@@ -719,7 +716,7 @@ fn component_row(app: &App, tk: &Tk, c: &Value, wide: bool) -> El {
                 ))
                 .child(act_btn(
                     format!("cc-retire-{id}"),
-                    Var::Outline,
+                    Variant::Outline,
                     &I::TRASH_2,
                     t("review:swap.components.retireDraft"),
                     !busy_any,
@@ -730,7 +727,7 @@ fn component_row(app: &App, tk: &Tk, c: &Value, wide: bool) -> El {
         "active" => {
             actions = actions.child(act_btn(
                 format!("cc-supersede-{id}"),
-                Var::Outline,
+                Variant::Outline,
                 &I::UNLINK,
                 t("review:swap.components.supersede"),
                 !busy_any,
@@ -741,7 +738,7 @@ fn component_row(app: &App, tk: &Tk, c: &Value, wide: bool) -> El {
         "superseded" => {
             actions = actions.child(act_btn(
                 format!("cc-undo-{id}"),
-                Var::Outline,
+                Variant::Outline,
                 &I::UNDO_2,
                 t("review:swap.components.undo"),
                 !busy_any,
@@ -835,7 +832,8 @@ fn component_row(app: &App, tk: &Tk, c: &Value, wide: bool) -> El {
                         ))
                         .font(tk.txs(400.0))
                         .color(tk.muted_fg)
-                        .mt(tk.r(0.25)),
+                        .mt(tk.r(0.25))
+                        .wrap(),
                     );
                 }
                 let reference = leg["transaction_id"]
@@ -847,7 +845,7 @@ fn component_row(app: &App, tk: &Tk, c: &Value, wide: bool) -> El {
                         .font(tk.txs(400.0).mono())
                         .color(tk.muted_fg)
                         .mt(tk.r(0.25))
-                        .truncate(),
+                        .truncate_middle(),
                 );
                 line = line.child(b);
             }
@@ -939,10 +937,11 @@ pub fn resolver(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El
     let xl = win_w >= tk.r(80.0);
     let sm = win_w >= tk.r(40.0);
     let _ = page_w;
-    let new_btn = kit::btn(
+    let new_btn = btn::button(
         tk,
         "cc-new",
-        Var::Default,
+        Variant::Default,
+        Size::Sm,
         Some(&I::PLUS),
         &t("review:swap.components.new"),
         true,
@@ -1062,10 +1061,11 @@ pub fn resolver(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El
             if comps.len() > visible {
                 list = list.child(
                     row().w_full().pt(tk.r(0.25)).justify_center().child(
-                        kit::btn(
+                        btn::button(
                             tk,
                             "cc-load-more",
-                            Var::Outline,
+                            Variant::Outline,
+                            Size::Sm,
                             None,
                             &t("review:swap.loadMore"),
                             true,
@@ -1199,33 +1199,34 @@ fn confirm_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
         })
-        .child(form::component_preview(app, tk, comp));
+        .child(form::component_preview(app, tk, comp))
+        .children(form::compile_findings(app, tk, &c.plan, comp));
     let confirm_label = t(match c.action {
         Action::Activate => "review:swap.components.form.confirmActivation",
         Action::Retire => "review:swap.components.confirmAction.button.retire",
         Action::Supersede => "review:swap.components.confirmAction.button.supersede",
         Action::Undo => "review:swap.components.form.confirmDraft",
     });
-    let mut confirm = kit::btn_busy(
+    let mut confirm = btn::button_busy(
         tk,
         "cc-confirm-apply",
-        Var::Default,
+        Variant::Default,
+        Size::Sm,
         c.applying,
         None,
         &confirm_label,
         !c.applying,
-    )
-    .h(tk.r(2.25))
-    .px(tk.r(1.0));
+    );
     if !c.applying {
         confirm = confirm.on_press(confirm_action);
     }
     let footer = kit::dialog_footer(tk)
         .child(
-            kit::btn_md(
+            btn::button(
                 tk,
                 "cc-confirm-cancel",
-                Var::Outline,
+                Variant::Outline,
+                Size::Sm,
                 None,
                 &t("common:actions.cancel"),
                 !c.applying,
@@ -1382,10 +1383,10 @@ fn editor_dialog(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
             }],
         )
     };
-    let close_btn = kit::icon_btn(
+    let close_btn = btn::icon_button(
         tk,
         "cc-dialog-close",
-        Var::Ghost,
+        Variant::Ghost,
         tk.r(1.75),
         &I::X,
         tk.r(1.0),

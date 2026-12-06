@@ -27,6 +27,7 @@ fn standard_network(environment: &str, chain: &str) -> Option<&'static str> {
         ("main", "liquid") => Some("liquidv1"),
         ("test", "bitcoin") => Some("test"),
         ("test", "liquid") => Some("liquidtestnet"),
+        ("testnet4", "bitcoin") => Some("testnet4"),
         ("signet", "bitcoin") => Some("signet"),
         ("regtest", "bitcoin") => Some("regtest"),
         ("regtest", "liquid") => Some("elementsregtest"),
@@ -116,6 +117,7 @@ fn evidence(config: &Value, raw: &Value, asset: &str) -> Evidence {
                 let domain = match network.to_lowercase().as_str() {
                     "main" | "mainnet" | "bitcoin" | "liquid" | "liquidv1" => "main",
                     "test" | "testnet" | "liquidtestnet" => "test",
+                    "testnet4" => "testnet4",
                     "signet" => "signet",
                     "regtest" | "elements" | "elementsregtest" => "regtest",
                     _ => {
@@ -133,6 +135,9 @@ fn evidence(config: &Value, raw: &Value, asset: &str) -> Evidence {
     valid &= chains.len() <= 1 && domains.len() <= 1 && instances.len() <= 1;
     valid &= !(asset == "BTC" && chains.contains("liquid")
         || ["LBTC", "L-BTC"].contains(&asset) && chains.contains("bitcoin"));
+    // Testnet4 is Bitcoin only: Liquid evidence there is a contradiction.
+    valid &= !(domains.contains("testnet4")
+        && (chains.contains("liquid") || ["LBTC", "L-BTC"].contains(&asset)));
     Evidence {
         environment: domains.into_iter().next(),
         instance: instances.into_iter().next(),
@@ -193,20 +198,44 @@ pub fn guard_import(
     raw: &Value,
     asset: &str,
 ) -> Result<(), AppError> {
-    let mut raw = raw.clone();
-    if kind == "coinbase" && raw.get("network").is_some_and(Value::is_object) {
-        // Coinbase's transaction network object holds hash/fee/status data,
-        // not a main/test/regtest declaration.
-        raw.as_object_mut()
-            .expect("network implies object")
-            .remove("network");
-    }
-    if kind == "binance" && asset == "BTC" && raw.get("network") == Some(&json!("BTC")) {
-        // Binance names the coin's transfer rail; "BTC" is Bitcoin on chain,
-        // and Binance runs on mainnet only. Other rails stay unsupported.
+    let mut raw = coinbase_network(kind, raw, asset);
+    binance_rail(kind, &mut raw, asset);
+    guard_evidence(conn, profile, evidence(config, &raw, asset), "import")
+}
+/// Binance names a coin's transfer rail in `network`: on a BTC row "BTC" and
+/// "SEGWITBTC" are Bitcoin on chain, "LIGHTNING" bitcoin off chain, and
+/// Binance runs on mainnet only. The importer leaves token rails out; any
+/// other rail stays unsupported.
+fn binance_rail(kind: &str, raw: &mut Value, asset: &str) {
+    if kind == "binance"
+        && asset == "BTC"
+        && raw
+            .get("network")
+            .and_then(Value::as_str)
+            .is_some_and(|rail| kassiber_custody::evidence::BINANCE_BITCOIN_RAILS.contains(&rail))
+    {
         raw["network"] = json!("main");
     }
-    guard_evidence(conn, profile, evidence(config, &raw, asset), "import")
+}
+/// Coinbase's transaction network object holds hash, fee and status data,
+/// not a main/test/regtest declaration: on a BTC row one naming the bitcoin
+/// network is mainnet evidence, as custody reads it
+/// (`kassiber_custody::evidence::coinbase_network_names_bitcoin`), and any
+/// other declares nothing.
+fn coinbase_network(kind: &str, raw: &Value, asset: &str) -> Value {
+    let mut raw = raw.clone();
+    if kind == "coinbase" && raw.get("network").is_some_and(Value::is_object) {
+        if asset == "BTC"
+            && kassiber_custody::evidence::coinbase_network_names_bitcoin(&raw["network"])
+        {
+            raw["network"] = json!("main");
+        } else {
+            raw.as_object_mut()
+                .expect("network implies object")
+                .remove("network");
+        }
+    }
+    raw
 }
 pub fn guard_history(
     conn: &Connection,
@@ -214,6 +243,15 @@ pub fn guard_history(
     wallet: &str,
     config: &Value,
 ) -> Result<(), AppError> {
+    let kind: String = conn
+        .query_row(
+            "SELECT coalesce(kind,'') FROM wallets WHERE id=?",
+            [wallet],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(database_error)?
+        .unwrap_or_default();
     let mut stmt = conn
         .prepare("SELECT asset,raw_json FROM transactions WHERE wallet_id=?")
         .map_err(database_error)?;
@@ -224,9 +262,11 @@ pub fn guard_history(
         .map_err(database_error)?;
     for row in rows {
         let (asset, raw) = row.map_err(database_error)?;
-        let raw = raw
+        let mut raw = raw
             .and_then(|r| serde_json::from_str(&r).ok())
             .unwrap_or(Value::Null);
+        raw = coinbase_network(&kind, &raw, &asset);
+        binance_rail(&kind, &mut raw, &asset);
         guard_evidence(
             conn,
             profile,
@@ -235,4 +275,30 @@ pub fn guard_history(
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod testnet4_tests {
+    use super::*;
+
+    /// An import row claiming Liquid on testnet4 is contradictory evidence
+    /// (testnet4 is Bitcoin only), so it never passes as a testnet4 row.
+    #[test]
+    fn liquid_on_testnet4_is_never_valid_import_evidence() {
+        let none = json!({});
+        for (raw, asset) in [
+            (json!({"chain": "liquid", "network": "testnet4"}), "LBTC"),
+            (json!({"network": "testnet4"}), "LBTC"),
+            (json!({"chain": "liquid", "network": "testnet4"}), "BTC"),
+        ] {
+            assert!(!evidence(&none, &raw, asset).valid, "{raw} {asset}");
+        }
+        let bitcoin = evidence(
+            &none,
+            &json!({"chain": "bitcoin", "network": "testnet4"}),
+            "BTC",
+        );
+        assert!(bitcoin.valid);
+        assert_eq!(bitcoin.environment.as_deref(), Some("testnet4"));
+    }
 }

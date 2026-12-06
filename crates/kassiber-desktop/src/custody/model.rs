@@ -387,7 +387,12 @@ pub fn can_undo_automatic(item: &Lineage) -> bool {
     item.custody_state == "internal_verified"
         && matches!(
             item.evidence_reason.as_str(),
-            "exchange_txid_exact" | "bark_txid_exact"
+            "exchange_txid_exact"
+                | "exchange_amount_time_unique"
+                | "exchange_lightning_hash"
+                | "exchange_recorded_counterpart"
+                | "bark_txid_exact"
+                | "btcpay_txid_exact"
         )
 }
 
@@ -608,7 +613,17 @@ pub fn build_linked_moves(
             listed.source = Source::Reviewed;
             listed.pair_id = Some(p.id.clone());
             listed.pair_kind = Some(p.kind.clone());
-            if p.swap_fee_msat.is_some_and(|f| f != 0) {
+            let attested = p.raw["swap_fee_kind"].as_str() == Some("owner_attested_network_fee");
+            let observed = listed.fee_msat.filter(|f| *f != 0);
+            if attested && observed.is_some() {
+                // The term keeps only the shortfall the owner attested; the move also paid the
+                // fee its send states.
+                listed.fee_msat = observed.zip(p.swap_fee_msat).map(|(o, a)| o + a);
+                listed.fee_fiat = listed
+                    .fee_fiat
+                    .zip(p.swap_fee_fiat_value)
+                    .map(|(o, a)| o + a);
+            } else if p.swap_fee_msat.is_some_and(|f| f != 0) {
                 listed.fee_msat = p.swap_fee_msat;
                 listed.fee_fiat = p.swap_fee_fiat_value;
             }
@@ -961,7 +976,11 @@ pub fn automatic_link_kind(evidence: Option<&str>) -> &'static str {
         "multi_source_consolidation" => "consolidation",
         "channel_lifecycle" => "channel",
         "exchange_txid_exact" => "exchange",
+        "exchange_amount_time_unique" => "exchangeAmountTime",
+        "exchange_lightning_hash" => "exchangeLightning",
+        "exchange_recorded_counterpart" => "exchangeRecorded",
         "bark_txid_exact" => "bark",
+        "btcpay_txid_exact" => "btcpay",
         _ => "chain",
     }
 }
@@ -969,7 +988,8 @@ pub fn automatic_link_kind(evidence: Option<&str>) -> &'static str {
 /// `fixedLinkKind`.
 pub fn fixed_link_kind(evidence: Option<&str>) -> &'static str {
     match automatic_link_kind(evidence) {
-        "exchange" | "bark" => "chain",
+        "exchange" | "exchangeAmountTime" | "exchangeLightning" | "exchangeRecorded" | "bark"
+        | "btcpay" => "chain",
         k => k,
     }
 }
@@ -993,7 +1013,11 @@ pub fn lineage_evidence_key(evidence: &str, custody_state: &str) -> &'static str
         "row_matched" => "custodyGaps:lineage.evidence.rowMatched",
         "verified_native_transfer" => "custodyGaps:lineage.evidence.nativeTransfer",
         "exchange_txid_exact" => "custodyGaps:lineage.evidence.exchangeTxid",
+        "exchange_amount_time_unique" => "custodyGaps:lineage.evidence.exchangeAmountTime",
+        "exchange_lightning_hash" => "custodyGaps:lineage.evidence.exchangeLightning",
+        "exchange_recorded_counterpart" => "custodyGaps:lineage.evidence.exchangeRecorded",
         "bark_txid_exact" => "custodyGaps:lineage.evidence.barkTxid",
+        "btcpay_txid_exact" => "custodyGaps:lineage.evidence.btcpayTxid",
         "reviewed_transfer_pair" | "manual" | "bulk_exact" | "bulk_selected" | "rule_auto" => {
             "custodyGaps:lineage.evidence.reviewedTransfer"
         }
@@ -1031,8 +1055,8 @@ mod tests {
     #[test]
     fn splits_wallet_names() {
         assert_eq!(
-            split_wallet_name("Regtest Liquid Treasury 2024 Rotation"),
-            ("Regtest Liquid Treasury".into(), " 2024 Rotation".into())
+            split_wallet_name("Liquid Treasury 2024 Rotation"),
+            ("Liquid Treasury".into(), " 2024 Rotation".into())
         );
         assert_eq!(split_wallet_name("Short"), ("Short".into(), "".into()));
     }
@@ -1049,6 +1073,18 @@ mod tests {
         assert_eq!(moves.len(), 1);
         assert_eq!(moves[0].source, Source::Reviewed);
         assert_eq!(moves[0].pair_id.as_deref(), Some("p"));
+    }
+
+    #[test]
+    fn an_attested_fee_adds_to_the_observed_fee() {
+        let lin = Lineage::parse(
+            &json!({"out_transaction_id":"a","in_transaction_id":"b","occurred_at":"2024-01-01T00:00:00Z","asset":"BTC","amount_msat":"1000","custody_state":"internal_reviewed","evidence_reason":"reviewed_custody_component","rail":"bitcoin","basis_state":"eligible","from_wallet_label":"A","to_wallet_label":"B","fee_msat":"100000"}),
+        );
+        let pair = Pair::parse(
+            &json!({"id":"p","out_transaction_id":"a","in_transaction_id":"b","kind":"manual","policy":"carrying-value","swap_fee_msat":359000,"swap_fee_kind":"owner_attested_network_fee","out":{"transaction_id":"a","wallet":"A","asset":"BTC","occurred_at":"2024-01-01T00:00:00Z","amount_msat":1000},"in":{"transaction_id":"b","wallet":"B","asset":"BTC","occurred_at":"2024-01-01T00:00:00Z","amount_msat":1000}}),
+        );
+        let moves = build_linked_moves(&[lin], &[pair], &[]);
+        assert_eq!(moves[0].fee_msat, Some(459_000));
     }
 
     #[test]
@@ -1098,6 +1134,51 @@ mod tests {
             "bark_txid_exact",
             "internal_verified"
         )));
+        assert!(can_undo_automatic(&lineage(
+            "exchange_amount_time_unique",
+            "internal_verified"
+        )));
+        assert_eq!(
+            automatic_link_kind(Some("exchange_amount_time_unique")),
+            "exchangeAmountTime"
+        );
+        assert_eq!(
+            fixed_link_kind(Some("exchange_amount_time_unique")),
+            "chain"
+        );
+        assert_eq!(
+            lineage_evidence_key("exchange_amount_time_unique", "internal_verified"),
+            "custodyGaps:lineage.evidence.exchangeAmountTime"
+        );
+        assert!(can_undo_automatic(&lineage(
+            "exchange_lightning_hash",
+            "internal_verified"
+        )));
+        assert_eq!(
+            automatic_link_kind(Some("exchange_lightning_hash")),
+            "exchangeLightning"
+        );
+        assert_eq!(fixed_link_kind(Some("exchange_lightning_hash")), "chain");
+        assert_eq!(
+            lineage_evidence_key("exchange_lightning_hash", "internal_verified"),
+            "custodyGaps:lineage.evidence.exchangeLightning"
+        );
+        assert!(can_undo_automatic(&lineage(
+            "exchange_recorded_counterpart",
+            "internal_verified"
+        )));
+        assert_eq!(
+            automatic_link_kind(Some("exchange_recorded_counterpart")),
+            "exchangeRecorded"
+        );
+        assert_eq!(
+            fixed_link_kind(Some("exchange_recorded_counterpart")),
+            "chain"
+        );
+        assert_eq!(
+            lineage_evidence_key("exchange_recorded_counterpart", "internal_verified"),
+            "custodyGaps:lineage.evidence.exchangeRecorded"
+        );
         assert!(!can_undo_automatic(&lineage(
             "row_matched",
             "internal_verified"

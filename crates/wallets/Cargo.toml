@@ -123,12 +123,13 @@ kassiber-xlsx = { path = "../xlsx" }
 # address cryptography cannot be safely replaced with standard-library code.
 bitcoin = "0.32"
 miniscript = "12"
-elements-miniscript = "0.4"
-# Match bdkpython 3.0.0's wallet/index/update semantics. The protocol adapters
+elements-miniscript = "0.5"
+# Exact pins: bdkpython 3.0.0's wallet/index/update semantics, recorded in the
+# goldens, are re-verified on each bump. The protocol adapters
 # are deliberately absent: their connectors would bypass kassiber-net.
-bdk_wallet = { version = "=3.0.0", default-features = false, features = ["std"] }
-bdk_chain = { version = "=0.23.3", default-features = false, features = ["std"] }
-bdk_core = { version = "=0.6.3", default-features = false, features = ["std"] }
+bdk_wallet = { version = "=3.2.1", default-features = false, features = ["std"] }
+bdk_chain = { version = "=0.23.4", default-features = false, features = ["std"] }
+bdk_core = { version = "=0.6.4", default-features = false, features = ["std"] }
 serde_json = { version = "1", features = ["arbitrary_precision"] }
 sha2 = "0.11"
 # Single-use Bitstamp request nonces; the standard library has no portable
@@ -136,12 +137,13 @@ sha2 = "0.11"
 getrandom = "=0.4.3"
 regex = "1"
 flate2 = { version = "=1.1.9", default-features = false, features = ["rust_backend"] }
-# Match the lwk 0.18.0 Python binding's wollet, update and store semantics.
+# Exact pin: the lwk 0.18.0 Python binding's wollet, update and store semantics,
+# recorded in the vectors, are re-verified on each bump.
 # Default features are off: no Electrum, Esplora, Waterfalls, registry or
 # price clients. Chain data reaches it only through kassiber-net (lwk.rs).
-lwk_wollet = { version = "=0.18.0", default-features = false }
-# Its network parameters; the version lwk_wollet 0.18.0 resolves offline.
-lwk_common = { version = "=0.18.1", default-features = false }
+lwk_wollet = { version = "=0.20.0", default-features = false }
+# Its network parameters, at the version lwk_wollet requires.
+lwk_common = { version = "=0.20.0", default-features = false }
 
 [dev-dependencies]
 kassiber-test-support = { path = "../test-support" }

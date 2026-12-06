@@ -13,6 +13,7 @@ use crate::app::App;
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::{MASK, Tk};
+use crate::ui::button::{Size, Variant, button, button_busy};
 use crate::ui::{ic, surface};
 use crate::wallets::conn::{Conn, kind_label};
 
@@ -46,39 +47,12 @@ fn mono(tk: &Tk, size_rem: f32, line_rem: f32, w: f32) -> TextStyle {
 
 // ---- Buttons ---------------------------------------------------------------------------------
 
-#[derive(Clone, Copy, PartialEq)]
-enum Variant {
-    Default,
-    Outline,
-}
-
-/// shadcn `Button size="sm"`: `h-8 gap-1.5 rounded-md px-3 text-sm font-medium` (`px-2.5` with an
-/// icon), a 1 rem icon.
-fn button_sm(
-    tk: &Tk,
-    key: &str,
-    variant: Variant,
-    glyph: Option<&'static Icon>,
-    label: &str,
-    enabled: bool,
-    spin: bool,
-) -> El {
-    use crate::ui::button as b;
-    let v = match variant {
-        Variant::Default => b::Variant::Default,
-        Variant::Outline => b::Variant::Outline,
-    };
-    b::button_busy(tk, key, v, b::Size::Sm, spin, glyph, label, enabled)
-}
-
-/// The Refresh button (`onSync`, egress on press). `wide` keeps the header button as wide as its
-/// longest label (`invisible` Refresh / Refreshing stacked in one grid cell).
-#[allow(clippy::too_many_arguments)]
+/// The Refresh button (`onSync`, egress on press), a secondary `Sm` button that spins while
+/// busy. `wide` keeps the header button as wide as its longest label (Refresh / Refreshing), so
+/// the header does not jump.
 fn refresh_button(
-    app: &App,
     tk: &Tk,
     key: &str,
-    variant: Variant,
     c: &Conn,
     busy: bool,
     wide: bool,
@@ -89,7 +63,16 @@ fn refresh_button(
     } else {
         t("connections:node.header.refresh")
     };
-    let mut b = button_sm(tk, key, variant, Some(&I::REFRESH_CW), &label, !busy, busy).busy(busy);
+    let mut b = button_busy(
+        tk,
+        key,
+        Variant::Outline,
+        Size::Sm,
+        busy,
+        Some(&I::REFRESH_CW),
+        &label,
+        !busy,
+    );
     if wide {
         let w = [
             t("connections:node.header.refresh"),
@@ -98,15 +81,12 @@ fn refresh_button(
         .iter()
         .map(|s| rune::text::measure(s, &[], tk.tsm(500.0), None).0)
         .fold(0.0f32, f32::max);
-        // `h-8 gap-2` (pageHeaderActionClassName), px-2.5, the 1 rem icon, the widest label.
-        b = b
-            .gap(tk.r(0.5))
-            .w(w + tk.r(1.0) + tk.r(0.5) + 2.0 * tk.r(0.625) + 2.0);
+        // The `Sm` metrics: px 0.75 with a glyph, the 0.875 rem glyph, gap 0.375, the label.
+        b = b.w(w + tk.r(0.875) + tk.r(0.375) + 2.0 * tk.r(0.75) + 2.0);
     }
     if let Some(n) = a11y {
         b = b.label(n);
     }
-    let _ = app;
     let id = c.id.clone();
     if busy {
         b
@@ -115,11 +95,19 @@ fn refresh_button(
     }
 }
 
-/// A link styled as an outline `sm` button (`Button asChild` around a router `Link`).
+/// A secondary `Sm` button that navigates (`Button asChild` around a router `Link`).
 fn link_button(tk: &Tk, key: &str, glyph: &'static Icon, label: &str, to: String) -> El {
-    button_sm(tk, key, Variant::Outline, Some(glyph), label, true, false)
-        .role("link")
-        .on_press(move |a: &mut App| a.navigate(&to))
+    button(
+        tk,
+        key,
+        Variant::Outline,
+        Size::Sm,
+        Some(glyph),
+        label,
+        true,
+    )
+    .role("link")
+    .on_press(move |a: &mut App| a.navigate(&to))
 }
 
 fn transactions_route(c: &Conn) -> String {
@@ -355,49 +343,20 @@ fn dv_sens(tk: &Tk, s: impl Into<String>, mono_font: bool, hide: bool) -> El {
     sens(s, f, tk.fg, hide).truncate()
 }
 
-/// `CopyButton` (outline `icon-xs`, `Copy` → `Check` for 1.1 s, named Copy / Copied).
+/// `CopyButton` (outline `icon-xs`): `crate::ui::copy_button` keeping its check in
+/// `wallets.node.copied`.
 fn copy_button(app: &App, tk: &Tk, key: &str, value: String) -> El {
-    let copied = app
-        .wallets
-        .node
-        .copied
-        .as_ref()
-        .is_some_and(|(k, _)| k == key);
-    let label = if copied {
-        t("chrome:copyButton.copied")
-    } else {
-        t("chrome:copyButton.copy")
-    };
     let k = key.to_owned();
-    let glyph = if copied {
-        ic(
-            &I::CHECK,
-            tk.r(0.75),
-            if tk.dark {
-                rune::color::hex("#34d399").unwrap()
-            } else {
-                rune::color::hex("#059669").unwrap()
-            },
-        )
-    } else {
-        ic(&I::COPY, tk.r(0.75), tk.fg)
-    };
-    crate::ui::outline_surface(
+    crate::ui::copy_button(
         tk,
-        row()
-            .key(format!("node-copy-{key}"))
-            .size(tk.r(1.5), tk.r(1.5))
-            .center()
-            .radius(tk.r(0.375)),
+        format!("node-copy-{key}"),
+        crate::ui::button::Variant::Outline,
+        tk.r(1.75),
+        t("chrome:copyButton.copy"),
+        crate::ui::copied(&app.wallets.node.copied, key, app.clock),
+        value,
+        move |a, until| a.wallets.node.copied = Some((k.clone(), until)),
     )
-    .role("button")
-    .label(label)
-    .focusable(true)
-    .on_press_tx(move |a: &mut App, tx: &mut Tx| {
-        crate::osleaks::clipboard::copy(a, tx, value.clone());
-        a.wallets.node.copied = Some((k.clone(), a.clock + 1.1));
-    })
-    .child(glyph)
 }
 
 /// `ConnectionAssetBadge size="md"` (LND's lightning-labs.svg on its violet tile included).
@@ -450,10 +409,8 @@ pub fn page(
             .gap(tk.r(0.5))
             .items_start()
             .child(refresh_button(
-                app,
                 tk,
                 "node-empty-refresh",
-                Variant::Outline,
                 c,
                 busy,
                 false,
@@ -527,7 +484,7 @@ fn header(
     let back = crate::ui::button::icon_button(
         tk,
         "node-back",
-        crate::ui::button::Variant::Outline,
+        Variant::Ghost,
         tk.r(2.0),
         &I::ARROW_LEFT,
         tk.r(1.0),
@@ -618,10 +575,8 @@ fn header(
         .justify_between()
         .child(left)
         .child(refresh_button(
-            app,
             tk,
             "node-header-refresh",
-            Variant::Outline,
             c,
             busy,
             true,
@@ -847,10 +802,8 @@ fn hero(app: &App, tk: &Tk, c: &Conn, n: &Node, busy: bool, w: f32) -> El {
         .gap(tk.r(0.5))
         .justify_center()
         .child(refresh_button(
-            app,
             tk,
             "node-hero-refresh",
-            Variant::Default,
             c,
             busy,
             false,
@@ -900,55 +853,28 @@ fn tabs(tk: &Tk, sm: bool, current: Tab) -> El {
     let mut items = Vec::new();
     for tab in Tab::ALL {
         let active = tab == current;
-        let (fill, border) = if !active {
-            (Color::TRANSPARENT, Color::TRANSPARENT)
-        } else if tk.dark {
-            (tk.input.alpha(tk.input.a * 0.3), tk.input)
-        } else {
-            (tk.background, Color::TRANSPARENT)
-        };
-        let ink = if active || !tk.dark {
-            tk.fg
-        } else {
-            tk.muted_fg
-        };
-        let mut b = row()
-            .key(format!("node-tab-{}", tab.key()))
-            .h(tk.r(1.75) + 2.0)
-            .px(tk.r(0.5))
-            .center()
-            .radius(tk.r(0.375))
-            .fill(fill)
-            .border(1.0, border)
-            .border_layout()
+        items.push(
+            crate::ui::segment(
+                tk,
+                &format!("node-tab-{}", tab.key()),
+                tab_label(tab),
+                active,
+            )
             .role("tab")
-            .checked(active)
-            .label(tab_label(tab))
-            .focusable(true)
             .focus_selected(active)
             .on_press(move |a: &mut App| {
                 a.wallets.node.tab = tab;
                 a.wallets.node.open_channel = None;
-            })
-            .child(text(tab_label(tab)).font(tk.tsm(500.0)).color(ink));
-        if active {
-            b = b.box_shadow(Shadow {
-                y: 1.0,
-                blur: 2.0,
-                color: Color::BLACK.alpha(0.05),
-                ..Default::default()
-            });
-        }
-        items.push(b);
+            }),
+        );
     }
+    // The shared segmented control, keeping the tab roles: one track from `sm`, narrower one
+    // track per pair of tabs.
     let cols = if sm { 5 } else { 2 };
     let mut list = col()
         .key("node-tabs")
         .w_full()
-        .padding(tk.r(0.25))
         .gap(tk.r(0.25))
-        .radius(tk.r(0.5))
-        .fill(tk.muted)
         .role("tablist")
         .label(
             Tab::ALL
@@ -960,14 +886,15 @@ fn tabs(tk: &Tk, sm: bool, current: Tab) -> El {
         .focus_group();
     let mut it = items.into_iter().peekable();
     while it.peek().is_some() {
-        let mut r = row().w_full().gap(tk.r(0.25));
+        let mut r = Vec::new();
         for _ in 0..cols {
-            r = match it.next() {
-                Some(e) => r.child(e.grow(1.0).min_w(0.0)),
-                None => r.child(el().grow(1.0)),
-            };
+            r.push(match it.next() {
+                Some(e) => e.grow(1.0).min_w(0.0),
+                None => el().grow(1.0),
+            });
         }
-        list = list.child(r);
+        // Each row is only styling: the tabs belong to the one tablist above, not to a group.
+        list = list.child(crate::ui::segmented(tk, r).w_full().role("none"));
     }
     list
 }
@@ -1511,23 +1438,16 @@ fn channels_card(app: &App, cx: &Cx<App>, tk: &Tk, sm: bool, n: &Node, layer: &m
         } else {
             tr("connections:node.channels.showClosed", &[("value", &v)])
         };
-        // `variant="ghost" size="sm" className="text-xs"`.
-        let b = row()
-            .key("node-toggle-closed")
-            .h(tk.r(2.0))
-            .px(tk.r(0.75))
-            .center()
-            .radius(tk.r(0.375))
-            .hover(if tk.dark {
-                tk.accent.alpha(0.5)
-            } else {
-                tk.accent
-            })
-            .role("button")
-            .label(label.clone())
-            .focusable(true)
-            .on_press(move |a: &mut App| a.wallets.node.show_closed = Some(!show_closed))
-            .child(text(label).font(tk.txs(500.0)).color(tk.fg));
+        let b = button(
+            tk,
+            "node-toggle-closed",
+            Variant::Ghost,
+            Size::Xs,
+            None,
+            &label,
+            true,
+        )
+        .on_press(move |a: &mut App| a.wallets.node.show_closed = Some(!show_closed));
         head = head.child(b);
     }
     let cols = [
@@ -2467,18 +2387,18 @@ fn channel_sheet(app: &App, tk: &Tk, ch: &Channel, total_cap: f64, layer: &mut V
         1440.0
     };
     let width = (win_w - tk.r(3.0)).min(if win_w >= 640.0 { tk.r(28.0) } else { f32::MAX });
-    let close_btn = row()
-        .key("node-sheet-close")
-        .absolute(width - tk.r(1.0) - tk.r(1.0) - 1.0, tk.r(1.0))
-        .size(tk.r(1.0), tk.r(1.0))
-        .center()
-        .opacity(0.7)
-        .radius(2.0)
-        .role("button")
-        .label("Close")
-        .focusable(true)
-        .on_press(close)
-        .child(ic(&I::X, tk.r(1.0), tk.fg));
+    // The shared ghost close, centred where the sheet's 1 rem X sat.
+    let close_btn = crate::ui::button::icon_button(
+        tk,
+        "node-sheet-close",
+        Variant::Ghost,
+        tk.r(1.75),
+        &I::X,
+        tk.r(1.0),
+        t("common:actions.close"),
+    )
+    .absolute(width - tk.r(2.375) - 1.0, tk.r(0.625))
+    .on_press(close);
     let rim = if tk.dark {
         Color::WHITE.alpha(0.06)
     } else {

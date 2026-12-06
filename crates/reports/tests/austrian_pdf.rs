@@ -346,3 +346,31 @@ fn a_long_wallet_name_keeps_every_disposal_column_on_the_page() {
     let rendered = report_design::rendered_pdf(&document).unwrap();
     assert_eq!(rendered.off_page, Vec::<String>::new());
 }
+
+/// A summary whose range reaches back before the crypto Kennzahlen (2022) lists the years that
+/// have them instead of refusing the whole summary.
+#[test]
+fn an_austrian_summary_before_2022_skips_the_years_without_kennzahlen() {
+    let root = tempfile::tempdir().unwrap();
+    let book = Book::create(&root.path().join("data"), None).unwrap();
+    let conn = book.connection();
+    conn.execute_batch(include_str!("data/book.sql")).unwrap();
+    conn.execute_batch("UPDATE profiles SET tax_country='at' WHERE id='p';")
+        .unwrap();
+    let args = kassiber_pytext::loads(
+        r#"{"workspace": "ws", "profile": "p", "start": "2019-01-01T00:00:00Z", "end": "2023-06-30T00:00:00Z"}"#,
+    )
+    .unwrap();
+    let model = report_design::summary_model(conn, &args, &Fixed)
+        .unwrap_or_else(|e| panic!("summary refused: {}", error(e)));
+    let model: serde_json::Value =
+        serde_json::from_str(&kassiber_pyjson::dumps(&model, &Default::default()).unwrap())
+            .unwrap();
+    let years: Vec<&str> = model["kennzahlen"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    assert_eq!(years, ["2022", "2023"]);
+}

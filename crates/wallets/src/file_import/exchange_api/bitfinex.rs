@@ -49,6 +49,7 @@ pub(super) static EXCHANGE: Descriptor = Descriptor {
     after_insert: Some(mapping::tag_unchecked),
     before_insert: None,
     after_sync: None,
+    stored_ids: None,
 };
 
 fn read<'r, T>(

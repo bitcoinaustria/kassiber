@@ -6,8 +6,7 @@ use rune::{Color, Cx, El, Span, TextEdit, TextStyle, Tx, col, el, rich, row, tex
 use serde_json::Value;
 
 use super::btcpay::form::{
-    Variant, badge, badge_secondary, button, error_line, input, notice, select_menu,
-    select_trigger, setup_field, xs,
+    badge, badge_secondary, input, notice, select_menu, select_trigger, setup_field, xs,
 };
 use super::btcpay::model::Tone;
 use super::libs::{address_list, backend_rows, wallet_material};
@@ -18,6 +17,8 @@ use crate::app::App;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::button::{Size, Variant, button, button_busy};
+use crate::ui::field_error;
 use crate::ui::ic;
 
 type Access = fn(&mut App) -> &mut TextEdit;
@@ -343,7 +344,7 @@ fn backend_select(
                         tk,
                         "add-open-backend-settings",
                         Variant::Outline,
-                        true,
+                        Size::Sm,
                         None,
                         &t("connections:add.field.openBackendSettings"),
                         true,
@@ -364,7 +365,7 @@ fn browse(
     filters: Vec<(String, Vec<&'static str>)>,
     on_pick: fn(&mut App, String),
 ) -> El {
-    button(tk, key, Variant::Outline, false, None, &label, true).on_press_tx(
+    button(tk, key, Variant::Outline, Size::Sm, None, &label, true).on_press_tx(
         move |_a: &mut App, tx: &mut Tx| {
             let mut opts = rune::FileDialogOptions {
                 title: title.clone(),
@@ -580,7 +581,7 @@ fn source_file_setup(app: &App, tk: &Tk, sync_label: Option<String>) -> Vec<El> 
                                 tk,
                                 "add-template-xlsx",
                                 Variant::Outline,
-                                true,
+                                Size::Sm,
                                 None,
                                 &t(if busy {
                                     "connections:add.genericLedger.templateWorking"
@@ -600,7 +601,7 @@ fn source_file_setup(app: &App, tk: &Tk, sync_label: Option<String>) -> Vec<El> 
                                 tk,
                                 "add-template-csv",
                                 Variant::Ghost,
-                                true,
+                                Size::Sm,
                                 None,
                                 &t("connections:add.genericLedger.downloadCsv"),
                                 !busy,
@@ -616,11 +617,58 @@ fn source_file_setup(app: &App, tk: &Tk, sync_label: Option<String>) -> Vec<El> 
         if let Some(p) = ledger_preview::view(app, tk) {
             out.push(p);
         }
+        if ledger_preview::sends_with_fee(app) {
+            out.push(fee_question(app, tk, true));
+        }
+    }
+    if GENERIC_FORMATS.contains(&m.source_format.unwrap_or_default()) && !ledger {
+        out.push(fee_question(app, tk, false));
     }
     if let Some(l) = sync_label {
         out.push(sync_after(app, tk, &l));
     }
     out
+}
+
+/// The generic formats whose files say whether a send's amount includes its fee
+/// (docs/reference/imports.md#fee-inclusive-sends).
+pub const GENERIC_FORMATS: [&str; 3] = ["csv", "json", "generic_ledger"];
+
+/// Whether the file's send amounts include their fee: asked once the ledger preview finds sends
+/// with a fee (`required`), offered for a generic CSV/JSON file the dialog cannot read ahead.
+fn fee_question(app: &App, tk: &Tk, required: bool) -> El {
+    let stated = st(app).form.amount_includes_fee;
+    let label = t("connections:add.feeConvention.label");
+    setup_field(
+        tk,
+        &label,
+        toggle2(
+            tk,
+            "connection-fee-convention",
+            (
+                &t("connections:add.feeConvention.included"),
+                stated == Some(true),
+                |a: &mut App| {
+                    stm(a).form.amount_includes_fee = Some(true);
+                    super::inputs_changed(a);
+                },
+            ),
+            (
+                &t("connections:add.feeConvention.onTop"),
+                stated == Some(false),
+                |a: &mut App| {
+                    stm(a).form.amount_includes_fee = Some(false);
+                    super::inputs_changed(a);
+                },
+            ),
+        ),
+        None,
+        Some(t(if required {
+            "connections:add.feeConvention.requiredHelper"
+        } else {
+            "connections:add.feeConvention.optionalHelper"
+        })),
+    )
 }
 
 fn set_companion_file(a: &mut App, path: String) {
@@ -686,33 +734,19 @@ fn bisq_fields(app: &App, tk: &Tk) -> Vec<El> {
     ]
 }
 
-/// A two-button toggle (`grid grid-cols-2 gap-2`, the active one `secondary`).
+/// A two-way toggle: one full-width segmented control, the chosen side raised.
 fn toggle2(tk: &Tk, key: &str, a: (&str, bool, fn(&mut App)), b: (&str, bool, fn(&mut App))) -> El {
     let cell = |k: String, (label, on, f): (&str, bool, fn(&mut App))| {
-        col().grow(1.0).min_w(0.0).child(
-            button(
-                tk,
-                &k,
-                if on {
-                    Variant::Secondary
-                } else {
-                    Variant::Outline
-                },
-                false,
-                None,
-                label,
-                true,
-            )
-            .w_full()
-            .checked(on)
-            .on_press(f),
-        )
+        crate::ui::segment(tk, &k, label.to_owned(), on)
+            .grow(1.0)
+            .min_w(0.0)
+            .on_press(f)
     };
-    row()
-        .w_full()
-        .gap(tk.r(0.5))
-        .child(cell(format!("{key}-a"), a))
-        .child(cell(format!("{key}-b"), b))
+    crate::ui::segmented(
+        tk,
+        vec![cell(format!("{key}-a"), a), cell(format!("{key}-b"), b)],
+    )
+    .w_full()
 }
 
 /// Text with `<code>…</code>` spans (react-i18next `Trans` with `code: <InlineCode/>`).
@@ -922,7 +956,7 @@ fn core_coverage(app: &App, tk: &Tk) -> Option<El> {
                         tk,
                         "add-coverage-check",
                         Variant::Outline,
-                        true,
+                        Size::Sm,
                         None,
                         &t("connections:add.core.coverageCheck"),
                         true,
@@ -1108,36 +1142,17 @@ fn descriptor_preview(app: &App, tk: &Tk) -> Option<El> {
                         .grow(1.0)
                         .min_w(0.0),
                 )
-                .child(
-                    row()
-                        .key(format!("add-copy-{address}"))
-                        .px(tk.r(0.5))
-                        .py(tk.r(0.125))
-                        .radius(tk.r(0.375))
-                        .border(1.0, tk.border)
-                        .border_layout()
-                        .hover(tk.muted.alpha(0.4))
-                        .role("button")
-                        .label(t("connections:add.descriptor.copyAddress"))
-                        .help(t("connections:add.descriptor.copyAddress"))
-                        .focusable(true)
-                        .on_press_tx(move |a: &mut App, tx: &mut Tx| {
-                            crate::osleaks::clipboard::copy(a, tx, addr.clone());
-                            stm(a).copied_address = Some(addr.clone());
-                        })
-                        .child(
-                            text(
-                                t(if copied {
-                                    "connections:add.descriptor.copied"
-                                } else {
-                                    "connections:add.descriptor.copy"
-                                })
-                                .to_uppercase(),
-                            )
-                            .font(tk.t2xs(400.0).tracking(0.3))
-                            .color(tk.muted_fg),
-                        ),
-                ),
+                // The check stays on the last copied address (`copied_address`), not timed.
+                .child(crate::ui::copy_button(
+                    tk,
+                    format!("add-copy-{address}"),
+                    Variant::Ghost,
+                    tk.r(1.75),
+                    t("connections:add.descriptor.copyAddress"),
+                    copied,
+                    address.clone(),
+                    move |a, _| stm(a).copied_address = Some(addr.clone()),
+                )),
         );
     }
     Some(plain_box(
@@ -1188,8 +1203,8 @@ fn descriptor_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
                 tk,
                 "add-scan",
                 Variant::Outline,
-                true,
-                Some((&I::SCAN_LINE, tk.r(1.0), false)),
+                Size::Sm,
+                Some(&I::SCAN_LINE),
                 &t("connections:add.descriptor.scan"),
                 true,
             )
@@ -1316,7 +1331,7 @@ fn descriptor_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
         tk,
         "add-preview-addresses",
         Variant::Outline,
-        true,
+        Size::Sm,
         None,
         &t(if pending {
             "connections:add.descriptor.deriving"
@@ -1676,7 +1691,7 @@ fn silent_payment_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
         ));
     }
     if let Some(e) = err(app, "spAcknowledgeFullHistoryWarning") {
-        hist.push(error_line(tk, e, false));
+        hist.push(field_error(tk, e, false));
     }
     out.push(plain_box(tk, tk.r(0.5), hist));
     if f.sp_scan_mode == "server_assisted" {
@@ -1701,7 +1716,7 @@ fn silent_payment_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
                 },
             ));
         if let Some(e) = err(app, "spAcknowledgeServerWarning") {
-            c = c.child(error_line(tk, e, false));
+            c = c.child(field_error(tk, e, false));
         }
         out.push(c);
     }
@@ -1770,7 +1785,7 @@ fn silent_payment_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
         tk,
         "add-bip329-export",
         Variant::Outline,
-        false,
+        Size::Sm,
         None,
         &t(if busy {
             "connections:add.bip329.exporting"
@@ -2013,7 +2028,7 @@ fn wasabi_fields(app: &App, tk: &Tk) -> Vec<El> {
             .child(super::btcpay::form::label(tk, &name))
             .child(ta);
         match err(app, ek) {
-            Some(e) => field = field.child(error_line(tk, e, false)),
+            Some(e) => field = field.child(field_error(tk, e, false)),
             None => {
                 field = field.child(
                     col()
@@ -2049,7 +2064,7 @@ fn wasabi_fields(app: &App, tk: &Tk) -> Vec<El> {
         .child(super::btcpay::form::label(tk, &an))
         .child(ta);
     match err(app, "wasabiAdditional") {
-        Some(e) => field = field.child(error_line(tk, e, false)),
+        Some(e) => field = field.child(field_error(tk, e, false)),
         None => {
             field = field.child(code_text(
                 tk,
@@ -3028,16 +3043,13 @@ fn core_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
     let f = &s.form;
     let mut out = vec![label_field(app, tk)];
     let detecting = s.core_detect_pending;
-    let db = button(
+    let db = button_busy(
         tk,
         "add-core-detect",
         Variant::Outline,
-        true,
-        if detecting {
-            Some((&I::LOADER_CIRCLE, tk.r(1.0), true))
-        } else {
-            None
-        },
+        Size::Sm,
+        detecting,
+        None,
         &t("connections:add.core.detect"),
         !detecting,
     );
@@ -3109,14 +3121,16 @@ fn core_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
                         .wrap(),
                 );
             }
-            let b = crate::txdetail::widgets::button_surface(
+            // A multi-line card: the 0.5 rem corners of a full-height control.
+            let b = crate::ui::button::surface(
                 tk,
                 row()
                     .key(format!("add-core-candidate-{i}"))
                     .w_full()
                     .px(tk.r(1.0))
                     .py(tk.r(0.5))
-                    .items_start(),
+                    .items_start()
+                    .radius(tk.r(0.5)),
                 crate::txdetail::widgets::Variant::Outline,
             )
             .role("button")
@@ -3160,6 +3174,11 @@ fn core_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
     let nets = vec![
         ("main".into(), t("connections:add.core.networkMain"), true),
         ("test".into(), t("connections:add.core.networkTest"), true),
+        (
+            "testnet4".into(),
+            t("connections:add.core.networkTestnet4"),
+            true,
+        ),
         (
             "signet".into(),
             t("connections:add.core.networkSignet"),
@@ -3293,16 +3312,13 @@ fn core_fields(app: &App, tk: &Tk, layer: &mut Vec<El>) -> Vec<El> {
     }
     let testing = s.core_test_pending;
     let enabled = !testing && !f.core_url.text.trim().is_empty();
-    let tb = button(
+    let tb = button_busy(
         tk,
         "add-core-test",
         Variant::Outline,
-        true,
-        if testing {
-            Some((&I::LOADER_CIRCLE, tk.r(1.0), true))
-        } else {
-            None
-        },
+        Size::Sm,
+        testing,
+        None,
         &t("connections:add.core.test"),
         enabled,
     );
@@ -3894,7 +3910,7 @@ pub fn body(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             tk,
             "add-cancel-scan",
             Variant::Outline,
-            true,
+            Size::Sm,
             None,
             &stop_label,
             !cancelling,

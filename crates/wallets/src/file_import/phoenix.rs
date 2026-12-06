@@ -52,7 +52,55 @@ fn record(row: csv::Row) -> Result<csv::Row, AppError> {
     };
     let mining_fee = integer(&row, "mining_fee_sat")? * 1000;
     let service_fee = integer(&row, "service_fee_msat")?;
-    let fee = btc(&(mining_fee + service_fee))?;
+    // A negative fee field would turn into a fee on top once the row's
+    // magnitudes are taken: refused, like any fee Phoenix's own types cannot
+    // produce.
+    let refuse = |message: String| {
+        Err(AppError::new("validation", message)
+            .with_hint("Phoenix exports never write a negative fee, and a fee bump or liquidity purchase moves exactly its fees. Check the export."))
+    };
+    for (key, value) in [
+        ("mining_fee_sat", &mining_fee),
+        ("service_fee_msat", &service_fee),
+    ] {
+        if *value < 0.into() {
+            return refuse(format!(
+                "Phoenix payment {} ({kind}) has a negative {key}",
+                text(&row, "id")
+            ));
+        }
+    }
+    let fee_msat = mining_fee + service_fee;
+    // A fee bump or a liquidity purchase is only fees: its debit is exactly
+    // the fees it states.
+    if ["fee_bumping", "liquidity_purchase"].contains(&kind.as_str())
+        && fee_msat.clone() != amount_signed.clone() * -1
+    {
+        return refuse(format!(
+            "Phoenix payment {} ({kind}) moves {} msat but states {fee_msat} msat of fees",
+            text(&row, "id"),
+            amount_signed.clone() * -1
+        ));
+    }
+    // Phoenix writes lightning-kmp's `amount`: for a payment out, what left
+    // the wallet, fees included (a Lightning send's routing fee, a splice's or
+    // channel close's mining fee, a fee bump or liquidity purchase that is
+    // only fees); for a payment in, what arrived after its fees. A send keeps
+    // the debit as its amount and is marked fee-inclusive, so its principal
+    // is the amount less the fee; a receipt's fees were never in the wallet.
+    let includes_fee = direction == "outbound" && fee_msat > 0.into();
+    if includes_fee && fee_msat > amount_signed.clone() * -1 {
+        return Err(AppError::new(
+            "validation",
+            format!(
+                "Phoenix payment {} ({kind}) sends {} msat with a larger fee of {fee_msat} msat",
+                text(&row, "id"),
+                amount_signed.clone() * -1
+            ),
+        )
+        .with_hint("Phoenix's amount for a payment out already includes its fees, so the fees cannot be larger. Check the export."));
+    }
+    let fee = btc(&fee_msat)?;
     let value = optional(&row, "amount_fiat")
         .map(|value| {
             let first = value
@@ -94,6 +142,7 @@ fn record(row: csv::Row) -> Result<csv::Row, AppError> {
         data: json!({
             "txid":row.get("id"),"occurred_at":row.get("date"),"direction":direction,"asset":"BTC",
             "amount":amount.to_string(),"fee":fee.to_string(),
+            "amount_includes_fee":if includes_fee {"true"} else {""},FEE_INCLUSIVE_REPAIR:includes_fee,
             "fiat_rate":rate.as_ref().map(PriceNumber::exact).transpose()?,"fiat_value":value.as_ref().map(PriceNumber::exact).transpose()?,
             "kind":kind,"description":description,"counterparty":optional(&row,"destination"),
             "payment_hash":payment_hash,"payment_hash_source":payment_hash.as_ref().map(|_|"importer"),

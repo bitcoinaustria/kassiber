@@ -16,11 +16,12 @@ use crate::reports::ledger::common as lc;
 use crate::theme::Tk;
 use crate::txdetail::widgets::{self as w, Size, Variant};
 use crate::ui::ic;
+use crate::ui::oneline::{Cut, revealed, revealed_sensitive};
 use crate::ui::table::EDGE;
 use rune_kit::Placement;
 
-/// A file row's one action (owner rule: one visible action per row): an outline `h-8` Export
-/// button, its glyph the spinner while one of `fmts` runs and a green check for 5 s after it
+/// A file row's one action (owner rule: one visible action per row): a secondary `Sm` Export
+/// button, its glyph the spinner while one of `fmts` runs and a check for 5 s after it
 /// finished. `menu` makes it the trigger of the formats menu (a chevron after the label).
 #[allow(clippy::too_many_arguments)]
 fn export_button(
@@ -39,44 +40,21 @@ fn export_button(
         .done
         .is_some_and(|(d, y, _)| fmts.contains(&d) && y == year);
     let enabled = ui.active.is_none() && !disabled;
-    let glyph = if loading {
-        ic(&I::LOADER_CIRCLE, tk.r(0.875), tk.fg).looping(rune::LoopSpec::rotation(1.0))
-    } else if success {
-        ic(
-            &I::CHECK,
-            tk.r(0.875),
-            hexc(if tk.dark { "#34d399" } else { "#059669" }),
-        )
-    } else {
-        ic(&I::DOWNLOAD, tk.r(0.875), tk.fg)
-    };
-    let mut b = w::button_surface(
+    let mut b = crate::ui::button::button_busy(
         tk,
-        row()
-            .key(key.to_owned())
-            .h(tk.r(2.0))
-            .px(tk.r(0.625))
-            .gap(tk.r(0.375))
-            .center(),
+        key,
         Variant::Outline,
+        Size::Sm,
+        loading,
+        Some(if success { &I::CHECK } else { &I::DOWNLOAD }),
+        &t("reports:files.export"),
+        enabled,
     )
-    .role("button")
-    .label(name)
-    .busy(loading)
-    .focusable(enabled)
-    .disabled(!enabled)
-    .child(glyph)
-    .child(
-        text(t("reports:files.export"))
-            .font(tk.tsm(500.0))
-            .color(tk.fg)
-            .single_line(),
-    );
+    .label(name);
     if menu.is_some() {
-        b = b.child(ic(&I::CHEVRON_DOWN, tk.r(0.875), tk.muted_fg));
-    }
-    if !enabled {
-        b = b.opacity(0.5);
+        // `button_trailing` has no busy state, so the menu chevron is added here, in the ink
+        // and size the shared trailing glyph has.
+        b = b.child(ic(&I::CHEVRON_DOWN, tk.r(0.875), tk.fg));
     }
     match (menu, fmts) {
         (Some((open, popup)), _) if enabled => {
@@ -216,24 +194,23 @@ fn file_row(
         .role("listitem")
         .child(head);
     if let Some((summary, open, fold, body)) = options {
+        // A disclosure: a text action with the fold's chevron in front.
         li = li.child(
-            row()
-                .key(format!("{key}-options"))
-                .mt(tk.r(0.375))
-                .ml(-tk.r(0.375))
-                .px(tk.r(0.375))
-                .h(tk.r(1.5))
-                .min_w(0.0)
-                .max_w(tk.r(20.0))
-                .gap(tk.r(0.25))
-                .center_y()
-                .radius(tk.r(0.375))
-                .hover(tk.muted.alpha(0.6))
-                .cursor(rune::Cursor::Pointer)
-                .role("button")
-                .label(summary.clone())
+            row().mt(tk.r(0.375)).min_w(0.0).max_w(tk.r(20.0)).child(
+                w::button(
+                    tk,
+                    format!("{key}-options"),
+                    Variant::Link,
+                    Size::Xs,
+                    Some(if open {
+                        &I::CHEVRON_DOWN
+                    } else {
+                        &I::CHEVRON_RIGHT
+                    }),
+                    &summary,
+                    true,
+                )
                 .expanded(open)
-                .focusable(true)
                 .on_press(move |a: &mut App| {
                     let ui = &mut a.reports.report;
                     ui.fold = if ui.fold == Some(fold) {
@@ -241,24 +218,8 @@ fn file_row(
                     } else {
                         Some(fold)
                     };
-                })
-                .child(ic(
-                    if open {
-                        &I::CHEVRON_DOWN
-                    } else {
-                        &I::CHEVRON_RIGHT
-                    },
-                    tk.r(0.875),
-                    tk.muted_fg,
-                ))
-                .child(
-                    text(summary)
-                        .font(tk.txs(400.0))
-                        .color(tk.muted_fg)
-                        .truncate()
-                        .min_w(0.0)
-                        .shrink(),
-                ),
+                }),
+            ),
         );
         if open {
             li = li.child(
@@ -521,6 +482,7 @@ fn wallet_dropdown(app: &App, tk: &Tk, layer: &mut Vec<El>, pick: Pick, label: S
             let on = sel.contains(&wc.id);
             let id = wc.id.clone();
             let mut item = Item::new(wc.label.clone())
+                .revealed(Cut::Middle)
                 .checked(on)
                 // The last selected wallet stays: an empty selection exports nothing.
                 .disabled(on && chosen <= 1)
@@ -602,38 +564,12 @@ fn wealth_calendar(app: &App, tk: &Tk, year: i32) -> El {
     // 31 Dec of whichever year is currently viewed in the calendar.
     let chip_w = (grid_w - gap) / 2.0;
     let chip = |key: &str, label: String, iso: String| {
-        let active = resolved == iso;
-        let (fill, ink) = if active {
-            (tk.primary, tk.primary_fg)
-        } else {
-            (tk.muted.alpha(0.6), tk.fg)
-        };
-        let mut c = row()
-            .key(key.to_owned())
+        crate::ui::chip(tk, key, &label, resolved == iso)
             .w(chip_w)
-            .h(tk.r(1.75))
-            .center()
-            .radius(tk.r(0.375))
-            .fill(fill)
-            .cursor(rune::Cursor::Pointer)
-            .role("button")
-            .label(label.clone())
-            .checked(active)
-            .focusable(true)
             .on_press(move |a: &mut App| {
                 a.reports.report.wealth.as_of = iso.clone();
                 a.reports.report.popup = None;
             })
-            .child(
-                text(label)
-                    .font(super::widgets::tnum(tk.txs(500.0)))
-                    .color(ink)
-                    .single_line(),
-            );
-        if !active {
-            c = c.hover(tk.accent);
-        }
-        c
     };
     let today_iso = super::today_iso();
     let viewed_ye = format!("{vy:04}-12-31");
@@ -696,43 +632,32 @@ fn wealth_calendar(app: &App, tk: &Tk, year: i32) -> El {
             t("reports:files.wealth.calendar.nextYears"),
         ),
     };
+    // Month ▾ / Year ▾: a toolbar button with its chevron, in the secondary fill while its grid
+    // is open.
     let cap_pill =
         |key: &str, text_val: String, aria_label: String, active: bool, on_click: fn(&mut App)| {
-            let mut p = row()
-                .key(key.to_owned())
-                .h(tk.r(2.0))
-                .px(tk.r(0.5))
-                .gap(tk.r(0.25))
-                .center()
-                .radius(tk.r(0.375))
-                .cursor(rune::Cursor::Pointer)
-                .role("button")
-                .label(aria_label)
-                .a11y_value(text_val.clone())
-                .expanded(active)
-                .focusable(true)
-                .on_press(on_click)
-                .child(
-                    text(text_val)
-                        .font(super::widgets::tnum(tk.tsm(600.0)))
-                        .color(tk.fg)
-                        .single_line(),
-                )
-                .child(ic(
-                    if active {
-                        &I::CHEVRON_UP
-                    } else {
-                        &I::CHEVRON_DOWN
-                    },
-                    tk.r(0.75),
-                    tk.muted_fg,
-                ));
-            p = if active {
-                p.fill(tk.accent)
-            } else {
-                p.hover(tk.accent)
-            };
-            p
+            crate::ui::button::button_trailing(
+                tk,
+                key,
+                if active {
+                    Variant::Outline
+                } else {
+                    Variant::Ghost
+                },
+                Size::Sm,
+                None,
+                &text_val,
+                if active {
+                    &I::CHEVRON_UP
+                } else {
+                    &I::CHEVRON_DOWN
+                },
+                true,
+            )
+            .label(aria_label)
+            .a11y_value(text_val.clone())
+            .expanded(active)
+            .on_press(on_click)
         };
     let center_ctrl = match view {
         CalView::Years => cap_pill(
@@ -816,7 +741,7 @@ fn wealth_calendar(app: &App, tk: &Tk, year: i32) -> El {
                             w.cal_view = CalView::Days;
                         });
                     b = if is_sel {
-                        b.fill(tk.primary)
+                        b.fill(crate::ui::button::soft_fill(tk))
                     } else if is_now {
                         b.hover(tk.accent).border(1.0, tk.ring).border_layout()
                     } else {
@@ -826,7 +751,7 @@ fn wealth_calendar(app: &App, tk: &Tk, year: i32) -> El {
                         b.child(
                             text(months_short(lang())[m as usize])
                                 .font(tk.tsm(if is_sel { 600.0 } else { 400.0 }))
-                                .color(if is_sel { tk.primary_fg } else { tk.fg }),
+                                .color(tk.fg),
                         ),
                     );
                 }
@@ -867,7 +792,7 @@ fn wealth_calendar(app: &App, tk: &Tk, year: i32) -> El {
                             w.cal_view = CalView::Days;
                         });
                     b = if is_sel {
-                        b.fill(tk.primary)
+                        b.fill(crate::ui::button::soft_fill(tk))
                     } else if is_now {
                         b.hover(tk.accent).border(1.0, tk.ring).border_layout()
                     } else {
@@ -881,7 +806,7 @@ fn wealth_calendar(app: &App, tk: &Tk, year: i32) -> El {
                                 } else {
                                     400.0
                                 })))
-                                .color(if is_sel { tk.primary_fg } else { tk.fg }),
+                                .color(tk.fg),
                         ),
                     );
                 }
@@ -928,9 +853,7 @@ fn wealth_calendar(app: &App, tk: &Tk, year: i32) -> El {
                     let iso = format!("{y:04}-{:02}-{d:02}", m + 1);
                     let is_sel = !before_floor && (y, m, d) == selected;
                     let is_today = !before_floor && (y, m, d) == today;
-                    let ink = if is_sel {
-                        tk.primary_fg
-                    } else if inside {
+                    let ink = if is_sel || inside {
                         tk.fg
                     } else if before_floor {
                         tk.muted_fg.alpha(tk.muted_fg.a * 0.25)
@@ -962,7 +885,7 @@ fn wealth_calendar(app: &App, tk: &Tk, year: i32) -> El {
                                 ui.popup = None;
                             });
                         b = if is_sel {
-                            b.fill(tk.primary)
+                            b.fill(crate::ui::button::soft_fill(tk))
                         } else if is_today {
                             b.hover(tk.accent).border(1.0, tk.ring).border_layout()
                         } else {
@@ -1174,9 +1097,7 @@ fn audit_options(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
             scope_label,
             false,
             true,
-            true,
             open,
-            false,
         ),
         crate::ui::popup::Kind::Listbox,
         open,
@@ -1236,9 +1157,7 @@ fn audit_options(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
                 .unwrap_or_else(|| t("reports:files.audit.chooseCase")),
             current.is_none(),
             true,
-            true,
             open,
-            false,
         );
         let trigger = crate::ui::popup::trigger(
             trigger,
@@ -1310,21 +1229,27 @@ fn medium_date(s: &str) -> String {
     }
 }
 
-fn short_txid(v: &str) -> String {
-    if v.chars().count() > 20 {
-        let c: Vec<char> = v.chars().collect();
-        format!(
-            "{}…{}",
-            c[..10].iter().collect::<String>(),
-            c[c.len() - 6..].iter().collect::<String>()
-        )
-    } else {
-        v.to_owned()
-    }
+/// A quarantined row's id, cut in the middle to about twenty characters' width so both
+/// ends stay visible. The text node holds the whole id, so copying it and its accessibility
+/// value keep every character; the whole id also shows on hover while it is cut. While
+/// sensitive details are hidden it is blurred and has no hover.
+fn txid_el(tk: &Tk, id: &str, hidden: bool) -> El {
+    revealed_sensitive(
+        id,
+        Cut::Middle,
+        rune::TextStyle::new(tk.r(0.75), 400.0).mono(),
+        tk.muted_fg,
+        hidden,
+    )
+    .max_w(tk.r(TXID_MAX_REM))
+    .shrink()
 }
 
+/// The quarantine id's width cap: about 20 monospace characters at 0.75 rem.
+const TXID_MAX_REM: f32 = 9.0;
+
 /// `QuarantineExportBlockNotice`.
-fn quarantine_notice(tk: &Tk, q: &super::Quarantine, draft_fmt: Option<Fmt>) -> El {
+fn quarantine_notice(tk: &Tk, q: &super::Quarantine, draft_fmt: Option<Fmt>, hidden: bool) -> El {
     let amber = hexc(if tk.dark { "#fbbf24" } else { "#d97706" });
     let mut c = col()
         .w_full()
@@ -1399,17 +1324,11 @@ fn quarantine_notice(tk: &Tk, q: &super::Quarantine, draft_fmt: Option<Fmt>) -> 
                         .min_w(0.0)
                         .gap(tk.r(0.5))
                         .child(
-                            text(tx["wallet"].as_str().unwrap_or("").to_owned())
+                            revealed(tx["wallet"].as_str().unwrap_or(""), Cut::Middle)
                                 .font(tk.txs(500.0))
-                                .color(tk.fg)
-                                .truncate(),
+                                .color(tk.fg),
                         )
-                        .child(
-                            text(short_txid(id))
-                                .font(rune::TextStyle::new(tk.r(0.75), 400.0).mono())
-                                .color(tk.muted_fg)
-                                .truncate(),
-                        ),
+                        .child(txid_el(tk, id, hidden)),
                 )
                 .child(
                     text(tx["reason"].as_str().unwrap_or("").to_owned())
@@ -1505,7 +1424,8 @@ fn export_status(app: &App, tk: &Tk, s: &Status) -> El {
             text(p.clone())
                 .font(rune::TextStyle::new(tk.r(0.75), 400.0).mono().lh(tk.r(1.0)))
                 .color(ink.alpha(ink.a * 0.8))
-                .truncate()
+                // A path's file name is at the end: keep both ends.
+                .truncate_middle()
                 .w_full()
                 .mt(tk.r(0.25))
                 .help(p.clone()),
@@ -1532,14 +1452,8 @@ fn export_status(app: &App, tk: &Tk, s: &Status) -> El {
     // path, so the narrow Files column keeps the message's width.
     if s.tone != StatusTone::Error && !s.actions.is_empty() {
         body = body.child(
-            crate::toastopen::links(
-                tk,
-                &s.actions,
-                |a| format!("rep-export-{}", a.id),
-                ink.alpha(ink.a * 0.8),
-                ink,
-            )
-            .mt(tk.r(0.375)),
+            crate::toastopen::links(tk, &s.actions, |a| format!("rep-export-{}", a.id))
+                .mt(tk.r(0.375)),
         );
     }
     // Open: only for a desktop-local path while the status is not an error.
@@ -1565,27 +1479,16 @@ fn export_status(app: &App, tk: &Tk, s: &Status) -> El {
         .child(ic(glyph, tk.r(1.0), ink).mt(tk.r(0.125)))
         .child(body);
     if let Some(path) = openable {
-        let b = w::button_surface(
+        let b = w::button(
             tk,
-            row()
-                .key("rep-export-open")
-                .h(tk.r(1.75))
-                .px(tk.r(0.5))
-                .gap(tk.r(0.375))
-                .center(),
+            "rep-export-open",
             Variant::Outline,
+            Size::Xs,
+            Some(&I::EXTERNAL_LINK),
+            &t("common:actions.open"),
+            true,
         )
-        .fill(tk.background)
-        .role("button")
-        .label(t("common:actions.open"))
-        .focusable(true)
-        .on_press(move |a: &mut App| super::open_export(a, &path))
-        .child(ic(&I::EXTERNAL_LINK, tk.r(0.875), tk.fg))
-        .child(
-            text(t("common:actions.open"))
-                .font(tk.txs(500.0))
-                .color(tk.fg),
-        );
+        .on_press(move |a: &mut App| super::open_export(a, &path));
         strip = strip.child(b);
     }
     let _ = app;
@@ -1608,12 +1511,7 @@ pub fn panel(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, r: &Report, 
     } else {
         year >= super::model::E1KV_FIRST_TAX_YEAR
     };
-    let before = if r.year == year {
-        r.rows_before_fields
-    } else {
-        0.0
-    };
-    let refused = region == Region::At && (!e1kv || before > 0.0);
+    let refused = region == Region::At && !e1kv;
     let wallets = ui.wallets.as_deref().unwrap_or(&[]);
     let picker = wallets.len() > 1;
     let selected = if picker {
@@ -1707,7 +1605,12 @@ pub fn panel(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, r: &Report, 
                         .padding(tk.r(0.75))
                         .border_sides([0.0, 0.0, 1.0, 0.0], tk.border)
                         .border_layout()
-                        .child(quarantine_notice(tk, q, s.can_export_draft)),
+                        .child(quarantine_notice(
+                            tk,
+                            q,
+                            s.can_export_draft,
+                            app.prefs.hide_sensitive(),
+                        )),
                 ),
                 None => card.child(export_status(app, tk, s)),
             };
@@ -1722,8 +1625,6 @@ pub fn panel(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, r: &Report, 
             "reports:files.tax.noKennzahlen",
             &[("year", &super::model::E1KV_FIRST_TAX_YEAR.to_string())],
         )
-    } else if before > 0.0 {
-        tr("reports:files.tax.rowsBefore", &[("year", &y)])
     } else {
         tr("reports:files.tax.e1kv", &[("year", &y)])
     };
@@ -1938,4 +1839,20 @@ pub fn panel(app: &App, cx: &Cx<App>, tk: &Tk, layer: &mut Vec<El>, r: &Report, 
             true,
         ));
     card.child(list)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::theme::Tk;
+    use crate::ui::oneline::probe::{elements, hovers};
+
+    /// A quarantined row's cut id shows in full on hover, but not while sensitive details are
+    /// hidden.
+    #[test]
+    fn a_hidden_quarantine_id_has_no_hover() {
+        let id = "3f9a1c0b7e2d4a6f8b1c3e5d7f9a0b2c4d6e8f0a1b3c5d7e9f1a2b4c6d8e0f1a";
+        let el = |hidden: bool| move || super::txid_el(&Tk::new(true, 1.0), id, hidden);
+        assert_eq!(hovers(&elements(400.0, el(false))), [id.to_owned()]);
+        assert!(hovers(&elements(400.0, el(true))).is_empty());
+    }
 }

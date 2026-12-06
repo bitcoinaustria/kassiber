@@ -12,7 +12,8 @@ use crate::overview::grid::stat::{self, Stat};
 use crate::provenance::chain::model::Workspace;
 use crate::provenance::chain::results::t_or;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{self as w, Variant};
+use crate::txdetail::widgets as w;
+use crate::ui::button::{self, Size, Variant, button};
 use crate::ui::table::{self as tb, Tone};
 use crate::ui::{ic, surface};
 
@@ -304,13 +305,12 @@ fn finding_row(app: &App, tk: &Tk, f: &Value, explain: bool, index: Option<usize
     let inv = f.get("investigation").cloned().unwrap_or(Value::Null);
     let tab = finding_tab(&category);
     let inv2 = inv.clone();
-    let investigate_btn = w::button_with(
+    let investigate_btn = button(
         tk,
         format!("pm-inv-{id}"),
         Variant::Outline,
-        w::Size::Sm,
+        Size::Xs,
         Some(&I::ARROW_UP_RIGHT),
-        Some(tk.r(0.875)),
         &t("privacyMirror:investigate"),
         true,
     )
@@ -338,13 +338,12 @@ fn finding_row(app: &App, tk: &Tk, f: &Value, explain: bool, index: Option<usize
         if explain {
             let asking = app.provenance.mirror.asking || app.assistant.streaming;
             // Keyed `…-ask`: it sends the projection to the assistant (an AI request), so audits skip it.
-            let b = w::button_with(
+            let b = button(
                 tk,
                 format!("pm-explain-{id}-ask"),
                 Variant::Ghost,
-                w::Size::Sm,
+                Size::Xs,
                 Some(&I::SPARKLES),
-                Some(tk.r(0.875)),
                 &t("privacyMirror:explain"),
                 !asking,
             );
@@ -473,13 +472,12 @@ fn header(app: &App, tk: &Tk, investigation: Option<&Value>) -> El {
     if let Some(investigation) = investigation {
         let asking = s.asking || app.assistant.streaming;
         if app.prefs.ai_features {
-            let b = w::button_with(
+            let b = button(
                 tk,
                 "pm-ask",
                 Variant::Outline,
-                w::Size::Sm,
+                Size::Sm,
                 Some(&I::SPARKLES),
-                Some(tk.r(0.875)),
                 &t("privacyMirror:ask"),
                 !asking,
             );
@@ -491,13 +489,12 @@ fn header(app: &App, tk: &Tk, investigation: Option<&Value>) -> El {
         }
         let inv = investigation.clone();
         actions = actions.child(
-            w::button_with(
+            button(
                 tk,
                 "pm-workbench",
                 Variant::Outline,
-                w::Size::Sm,
+                Size::Sm,
                 Some(&I::ARROW_UP_RIGHT),
-                Some(tk.r(0.875)),
                 &t("privacyMirror:workbench"),
                 true,
             )
@@ -912,16 +909,16 @@ fn payload_view(app: &App, cx: &Cx<App>, tk: &Tk, p: &Value) -> El {
     if head == "no_local_evidence" || head == "no_owned_outputs" {
         card = card.child(
             row().mt(tk.r(0.75)).child(
-                w::button(
+                button::button_trailing(
                     tk,
                     "pm-connect",
                     Variant::Outline,
-                    w::Size::Sm,
+                    Size::Sm,
                     None,
                     &t("privacyMirror:connect"),
+                    &I::ARROW_UP_RIGHT,
                     true,
                 )
-                .child(ic(&I::ARROW_UP_RIGHT, tk.r(0.875), tk.fg))
                 .on_press(|a: &mut App| crate::shell::go(a, "/connections")),
             ),
         );
@@ -1122,17 +1119,16 @@ fn payload_view(app: &App, cx: &Cx<App>, tk: &Tk, p: &Value) -> El {
     let inv_psbt = investigation.clone();
     let inv_ds = investigation;
     let link = |k: &str, glyph: &'static rune::Icon, label: String| {
-        w::button_with(
+        button::button_trailing(
             tk,
             k.to_owned(),
-            Variant::Ghost,
-            w::Size::Sm,
+            Variant::Link,
+            Size::Sm,
             Some(glyph),
-            Some(tk.r(0.875)),
             &label,
+            &I::ARROW_UP_RIGHT,
             true,
         )
-        .child(ic(&I::ARROW_UP_RIGHT, tk.r(0.75), tk.muted_fg).a11y_hidden())
     };
     page.child(
         row()
@@ -1161,17 +1157,20 @@ fn payload_view(app: &App, cx: &Cx<App>, tk: &Tk, p: &Value) -> El {
     )
 }
 
-/// `Button variant="ghost" size="icon-sm"` with `RefreshCw` (`animate-spin` while fetching).
+/// `Button variant="ghost" size="icon-sm"` with `RefreshCw` (the loading glyph while fetching). Built
+/// on the shared surface because the shared icon button has no busy state that swaps its glyph.
 fn refresh_button(tk: &Tk, refreshing: bool) -> El {
     let label = t("privacyMirror:refresh");
-    let mut glyph = ic(&I::REFRESH_CW, tk.r(1.0), tk.muted_fg);
-    if refreshing {
-        glyph = glyph.looping(rune::LoopSpec::rotation(1.0));
-    }
-    let b = w::button_surface(
+    let glyph = if refreshing {
+        crate::ui::loading(tk.r(1.0), tk.muted_fg)
+    } else {
+        ic(&I::REFRESH_CW, tk.r(1.0), tk.muted_fg)
+    };
+    let b = button::sized_surface(
         tk,
         row().key("pm-refresh").size(tk.r(2.0), tk.r(2.0)).center(),
         Variant::Ghost,
+        tk.r(2.0),
     )
     .role("button")
     .label(label.clone())
@@ -1396,16 +1395,16 @@ fn coverage_section(app: &App, tk: &Tk, summary: &Value, coverage: &Value, p: &V
                                 .min_w(0.0),
                         )
                         .child(
-                            w::button(
+                            button::button_trailing(
                                 tk,
                                 format!("pm-ent-{i}"),
-                                Variant::Ghost,
-                                w::Size::Sm,
+                                Variant::Outline,
+                                Size::Xs,
                                 None,
                                 &t("privacyMirror:entropy.inspect"),
+                                &I::ARROW_UP_RIGHT,
                                 true,
                             )
-                            .child(ic(&I::ARROW_UP_RIGHT, tk.r(0.75), tk.fg))
                             .on_press(move |a: &mut App| {
                                 investigate(a, &inv, Workspace::Graph, "entropy")
                             }),

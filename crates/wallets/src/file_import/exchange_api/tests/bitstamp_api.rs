@@ -50,13 +50,17 @@ struct Script {
     rows: Vec<J>,
     /// Replies served instead of the scripted one, by request ordinal.
     faults: Vec<(usize, u16, String)>,
+    /// The crypto transactions' first page.
+    crypto: J,
+    /// Their later pages, by `offset` / 1,000 (empty past the last).
+    crypto_later: Vec<J>,
 }
 impl Script {
     fn new() -> Self {
-        Self { rows: history(), faults: vec![] }
+        Self::with(history())
     }
     fn with(rows: Vec<J>) -> Self {
-        Self { rows, faults: vec![] }
+        Self { rows, faults: vec![], crypto: json!({"deposits": [], "withdrawals": [], "ripple_iou_transactions": []}), crypto_later: vec![] }
     }
     fn reply(&self, ordinal: usize, target: &str) -> (u16, String) {
         if let Some((_, status, body)) = self.faults.iter().find(|(at, _, _)| *at == ordinal) {
@@ -73,6 +77,14 @@ impl Script {
                 (200, J::Array(page).to_string())
             }
             "/api/v2/account_balances/btc/" => (200, BALANCE.into()),
+            "/api/v2/crypto-transactions/" => {
+                // Each offset its own page, so a second-page read is proven.
+                let page = match param("offset").unwrap() as usize / 1000 {
+                    0 => self.crypto.clone(),
+                    n => self.crypto_later.get(n - 1).cloned().unwrap_or_else(|| json!({"deposits": [], "withdrawals": []})),
+                };
+                (200, page.to_string())
+            }
             _ => (404, r#"{"status": "error", "reason": "Not found"}"#.into()),
         }
     }
@@ -162,10 +174,11 @@ fn bitstamp_reads_only_and_maps_every_btc_event() {
     assert_eq!(targets(&fake), [
         "/api/v2/user_transactions/?limit=1000&since_id=1&sort=asc",
         "/api/v2/user_transactions/?limit=1000&since_id=1088&sort=asc",
+        "/api/v2/crypto-transactions/?limit=1000&offset=0",
         "/api/v2/account_balances/btc/?",
     ]);
     let nonces = nonces.lock().unwrap().clone();
-    assert_eq!(nonces.iter().collect::<std::collections::BTreeSet<_>>().len(), 3);
+    assert_eq!(nonces.iter().collect::<std::collections::BTreeSet<_>>().len(), 4);
     assert_eq!(rows(&conn), expected());
     let sql = "SELECT raw_json, pricing_external_ref, pricing_pair, description FROM transactions WHERE external_id='bitstamp:00000000000000000005'";
     let stored: (String, String, String, String) = conn.query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap();
@@ -289,9 +302,11 @@ fn bitstamp_malformed_pages_fail_closed() {
         (0, deposit("eth_eur", json!("x")), "Bitstamp transaction '1' has a ETH/EUR rate that is not an exact decimal"),
         (0, J::Array(vec![tx(5, "0", "2024-01-01 00:00:00", &[]), tx(4, "0", "2024-01-01 00:00:00", &[])]).to_string(),
             "Bitstamp returned transaction 4 out of id order; nothing was imported"),
-        (2, r#"{"currency": "eur", "total": "1", "available": "1", "reserved": "0"}"#.to_owned(), "Bitstamp balance is not the BTC balance"),
-        (2, r#"{"currency": "btc", "total": "1e-3", "available": "1e-3", "reserved": "0"}"#.to_owned(), "Bitstamp BTC balance was not an exact BTC amount"),
-        (2, r#"{"currency": "btc", "total": "1.1", "available": "1", "reserved": "0"}"#.to_owned(),
+        // The balance is read after both history pages and the crypto
+        // transactions.
+        (3, r#"{"currency": "eur", "total": "1", "available": "1", "reserved": "0"}"#.to_owned(), "Bitstamp balance is not the BTC balance"),
+        (3, r#"{"currency": "btc", "total": "1e-3", "available": "1e-3", "reserved": "0"}"#.to_owned(), "Bitstamp BTC balance was not an exact BTC amount"),
+        (3, r#"{"currency": "btc", "total": "1.1", "available": "1", "reserved": "0"}"#.to_owned(),
             "Bitstamp BTC balance total is not its available plus reserved amount"),
     ] {
         let mut script = Script::new();
@@ -702,4 +717,315 @@ fn bitstamp_key_moves_only_to_a_wallet_that_can_sync_with_it() {
     assert_eq!(backend("Bitstamp file"), None);
     assert!(backend("Bitstamp").is_some());
     assert_eq!(rows(&conn), expected());
+}
+
+const TX_DEPOSIT: &str = "AB01AB01AB01AB01AB01AB01AB01AB01AB01AB01AB01AB01AB01AB01AB01AB01";
+const TX_PAYOUT: &str = "cd02cd02cd02cd02cd02cd02cd02cd02cd02cd02cd02cd02cd02cd02cd02cd02";
+const PAYOUT_TO: &str = "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq";
+/// `history()`'s BTC deposit (id 3, 2024-01-03 00:00:00) and withdrawal (id
+/// 4, 2024-01-04 12:30:45, 0.004 BTC and a 0.0001 BTC fee) as the crypto
+/// transactions list them: Unix times, JSON numbers, the withdrawal's
+/// amount with its fee (as rotki pairs them).
+fn crypto_deposit() -> J {
+    json!({"id": 7, "currency": "BTC", "network": "bitcoin", "txid": TX_DEPOSIT, "amount": 0.005, "datetime": 1_704_240_600_i64, "status": "FINALIZED", "destinationAddress": "1BitstampDepositAddress"})
+}
+fn crypto_withdrawal() -> J {
+    json!({"currency": "BTC", "network": "bitcoin", "destinationAddress": PAYOUT_TO, "txid": TX_PAYOUT, "amount": 0.0041, "datetime": 1_704_371_400_i64})
+}
+fn crypto(deposits: Vec<J>, withdrawals: Vec<J>) -> J {
+    json!({"deposits": deposits, "withdrawals": withdrawals, "ripple_iou_transactions": []})
+}
+fn raw_of(conn: &Connection, id: i64) -> J {
+    let raw: String = conn.query_row("SELECT raw_json FROM transactions WHERE external_id=?", [format!("bitstamp:{id:0>20}")], |r| r.get(0)).unwrap();
+    serde_json::from_str(&raw).unwrap()
+}
+
+/// The crypto transactions give a BTC deposit its txid and a withdrawal its
+/// txid and destination, each on a one-to-one correlation; the ledger id
+/// stays the row's identity and nothing else of the row changes.
+#[test]
+fn bitstamp_crypto_transactions_give_btc_movements_their_txid() {
+    let mut script = Script::new();
+    script.crypto = crypto(vec![crypto_deposit()], vec![crypto_withdrawal()]);
+    let (fake, conn) = (serve_script(script).0, book());
+    let result = sync_into(&conn, &fake);
+    assert_eq!(at(&result, "imported"), &Py::from(8), "{result:?}");
+    assert_eq!(rows(&conn), expected());
+    let deposit = raw_of(&conn, 3);
+    assert_eq!((deposit["txid"].as_str(), deposit.get("_kassiber_address")), (Some(TX_DEPOSIT.to_lowercase().as_str()), None));
+    let payout = raw_of(&conn, 4);
+    assert_eq!((payout["txid"].as_str(), payout["_kassiber_address"].as_str()), (Some(TX_PAYOUT), Some(PAYOUT_TO)));
+    assert_eq!(payout["id"], json!(4));
+    // Moves between Bitstamp accounts never touch the chain.
+    for id in [6, 7] {
+        assert_eq!(raw_of(&conn, id).get("txid"), None, "{id}");
+    }
+    let note = kassiber_pyjson::dumps(at(&result, "assets"), &Default::default()).unwrap();
+    assert!(!note.contains("crypto transactions"), "{note}");
+}
+
+/// Only a unique, settled, exact correlation names a txid: two entries for
+/// one row, a deposit still under review, a withdrawal entry stating the
+/// amount without its fee, an entry over an hour away, or one on another
+/// network leave the row as the ledger states it.
+#[test]
+fn bitstamp_crypto_transactions_name_a_txid_only_on_a_unique_settled_match() {
+    let with = |entry: J, key: &str, value: J| { let mut entry = entry; entry[key] = value; entry };
+    let cases: Vec<(&str, J)> = vec![
+        ("two withdrawals", crypto(vec![], vec![crypto_withdrawal(), with(crypto_withdrawal(), "txid", json!("ef".repeat(32)))])),
+        ("pending deposit", crypto(vec![with(crypto_deposit(), "status", json!("PENDING"))], vec![])),
+        ("reverted deposit", crypto(vec![with(crypto_deposit(), "status", json!("REVERTED"))], vec![])),
+        ("net amount", crypto(vec![], vec![with(crypto_withdrawal(), "amount", json!(0.004))])),
+        ("a day later", crypto(vec![with(crypto_deposit(), "datetime", json!(1_704_326_400_i64))], vec![])),
+        ("lightning", crypto(vec![], vec![with(crypto_withdrawal(), "network", json!("lightning"))])),
+        ("withdrawal pending", crypto(vec![], vec![with(crypto_withdrawal(), "txid", J::Null)])),
+    ];
+    for (case, answer) in cases {
+        let mut script = Script::new();
+        script.crypto = answer;
+        let (fake, conn) = (serve_script(script).0, book());
+        let result = sync_into(&conn, &fake);
+        assert_eq!(at(&result, "imported"), &Py::from(8), "{case}: {result:?}");
+        for id in [3, 4] {
+            let raw = raw_of(&conn, id);
+            assert_eq!((raw.get("txid"), raw.get("_kassiber_address")), (None, None), "{case}: {id}");
+        }
+    }
+    // One entry fitting two ledger rows names neither.
+    let mut rows = history();
+    rows.push(tx(13, "0", "2024-01-03 00:20:00", &[("btc", json!("0.00500000"))]));
+    let mut script = Script::with(rows);
+    script.crypto = crypto(vec![crypto_deposit()], vec![]);
+    let (fake, conn) = (serve_script(script).0, book());
+    sync_into(&conn, &fake);
+    for id in [3, 13] {
+        assert_eq!(raw_of(&conn, id).get("txid"), None, "{id}");
+    }
+}
+
+/// A key Bitstamp refuses the crypto transactions (a sub-account key) still
+/// imports every row and says why; once they can be read, the next sync
+/// gives the stored rows their txid and destination in place.
+#[test]
+fn bitstamp_sync_without_crypto_transactions_imports_every_row_and_learns_later() {
+    let mut script = Script::new();
+    script.crypto = json!({"status": "error", "reason": "Missing permission", "code": "API0003"});
+    let (fake, conn) = (serve_script(script).0, book());
+    let result = sync_into(&conn, &fake);
+    assert_eq!(at(&result, "imported"), &Py::from(8), "{result:?}");
+    assert_eq!(raw_of(&conn, 4).get("txid"), None);
+    let note = kassiber_pyjson::dumps(at(&result, "assets"), &Default::default()).unwrap();
+    assert!(note.contains("Bitstamp refused its crypto transactions for this API key") && note.contains("only when exactly one receipt matches their amount and time"), "{note}");
+    assert!(!note.contains("Missing permission"), "{note}");
+    let mut script = Script::new();
+    script.crypto = crypto(vec![crypto_deposit()], vec![crypto_withdrawal()]);
+    let fixed = serve_script(script).0;
+    let again = sync_into(&conn, &fixed);
+    assert_eq!(at(&again, "imported"), &Py::from(0), "{again:?}");
+    let learned = kassiber_pyjson::dumps(at(&again, "updated_records"), &Default::default()).unwrap();
+    for id in ["bitstamp:00000000000000000003", "bitstamp:00000000000000000004"] {
+        assert!(learned.contains(&format!(r#""external_id": "{id}", "wallet": "Bitstamp", "asset": "BTC""#)), "{learned}");
+    }
+    assert_eq!(raw_of(&conn, 4)["_kassiber_address"].as_str(), Some(PAYOUT_TO));
+    assert_eq!(raw_of(&conn, 3)["txid"].as_str(), Some(TX_DEPOSIT.to_lowercase().as_str()));
+    assert_eq!(rows(&conn), expected());
+}
+
+/// The crypto transactions are read only inside the consented sync: none
+/// without consent or offline, none after the egress switch closes behind
+/// the user transactions, and then nothing is stored.
+#[test]
+fn bitstamp_crypto_transactions_are_read_only_inside_the_consented_sync() {
+    let (fake, _) = serve_script(Script::new());
+    let refused = run(&backend("bitstamp", &fake.url), "bitstamp", "", false, online());
+    assert_eq!(refused.result.unwrap_err().code, "interaction_required");
+    assert!(run(&backend("bitstamp", &fake.url), "bitstamp", "", true, Arc::new(AtomicBool::new(true))).result.is_err());
+    assert!(fake.seen.lock().unwrap().is_empty());
+
+    let offline = online();
+    let flag = offline.clone();
+    let script = Script::new();
+    let watched = serve("bitstamp", move |ordinal, _, target| {
+        let path = target.split('?').next().unwrap();
+        assert_eq!(path, "/api/v2/user_transactions/", "{target} was sent offline");
+        if target.contains("since_id=1088") {
+            flag.store(true, Ordering::SeqCst);
+        }
+        script.reply(ordinal, target)
+    });
+    let run = run(&backend("bitstamp", &watched.url), "bitstamp", "", true, offline);
+    assert_eq!(run.result.unwrap_err().code, "network_egress_disabled");
+    assert_eq!(watched.seen.lock().unwrap().len(), 2);
+    assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 0);
+}
+
+/// The crypto transactions page by `offset`: a full first page of other
+/// entries (an ETH withdrawal, a BTC one of another amount), then the page
+/// with the history's own deposit and withdrawal, whose rows learn their
+/// txids; then a short page ends the read.
+#[test]
+fn bitstamp_crypto_transactions_page_by_offset() {
+    let other = |n: i64| json!({"currency": "ETH", "network": "ethereum", "destinationAddress": "0xabc", "txid": format!("{n:064x}"), "amount": 1, "datetime": 1_704_371_400_i64});
+    let mut script = Script::new();
+    script.crypto = crypto(vec![], (0..1000).map(other).collect());
+    script.crypto_later = vec![crypto(vec![crypto_deposit()], vec![crypto_withdrawal()])];
+    let (fake, conn) = (serve_script(script).0, book());
+    sync_into(&conn, &fake);
+    let crypto_reads: Vec<String> = targets(&fake).into_iter().filter(|t| t.starts_with("/api/v2/crypto-transactions/")).collect();
+    assert_eq!(crypto_reads, ["/api/v2/crypto-transactions/?limit=1000&offset=0", "/api/v2/crypto-transactions/?limit=1000&offset=1000"]);
+    assert_eq!(raw_of(&conn, 4)["txid"].as_str(), Some(TX_PAYOUT));
+    assert_eq!(raw_of(&conn, 3)["txid"].as_str(), Some(TX_DEPOSIT.to_lowercase().as_str()));
+}
+
+/// A provider time at the ends of the integer range never overflows into
+/// the hour around a row: the row stays as the ledger states it.
+#[test]
+fn bitstamp_crypto_transactions_at_extreme_times_name_no_txid() {
+    for time in [i64::MIN, i64::MIN + 1, i64::MAX, -1_704_240_600] {
+        let mut deposit = crypto_deposit();
+        deposit["datetime"] = json!(time);
+        let mut withdrawal = crypto_withdrawal();
+        withdrawal["datetime"] = json!(time);
+        let mut script = Script::new();
+        script.crypto = crypto(vec![deposit], vec![withdrawal]);
+        let (fake, conn) = (serve_script(script).0, book());
+        sync_into(&conn, &fake);
+        for id in [3, 4] {
+            assert_eq!(raw_of(&conn, id).get("txid"), None, "{time}: {id}");
+        }
+    }
+}
+
+/// A book that first imported Bitstamp's CSV holds those rows under the
+/// CSV's own raw row; a later API sync gives them the txid and destination
+/// it learns, keeping one row each. A row a custody review anchors keeps
+/// its stored evidence.
+#[test]
+fn bitstamp_csv_rows_learn_txids_from_a_later_sync() {
+    for reviewed in [false, true] {
+        let conn = book();
+        import_into(&conn, CSV, crate::file_import::Format::Bitstamp, "").unwrap();
+        let before = raw_of(&conn, 4);
+        assert_eq!(before.get("txid"), None);
+        if reviewed {
+            conn.execute_batch(
+                "INSERT INTO custody_components(id,lineage_id,workspace_id,profile_id,revision,component_type,state,created_at)
+                   SELECT 'c1','l1',workspace_id,profile_id,1,'manual_bridge','draft','2026-11-30T00:00:00Z'
+                   FROM transactions WHERE external_id='bitstamp:00000000000000000004';
+                 INSERT INTO custody_component_legs(id,component_id,workspace_id,profile_id,ordinal,role,rail,asset,exposure,conservation_unit,amount_msat,transaction_id,anchor_transaction_id,created_at)
+                   SELECT 'leg1','c1',workspace_id,profile_id,0,'source','bitcoin','BTC','bitcoin','msat',amount,id,id,'2026-11-30T00:00:00Z'
+                   FROM transactions WHERE external_id='bitstamp:00000000000000000004';
+                 UPDATE custody_components SET state='active' WHERE id='c1';").unwrap();
+        }
+        let mut script = Script::new();
+        script.crypto = crypto(vec![crypto_deposit()], vec![crypto_withdrawal()]);
+        let fake = serve_script(script).0;
+        sync_into(&conn, &fake);
+        assert_eq!(rows(&conn), expected(), "{reviewed}");
+        let deposit = raw_of(&conn, 3);
+        assert_eq!(deposit["txid"].as_str(), Some(TX_DEPOSIT.to_lowercase().as_str()), "{reviewed}");
+        let payout = raw_of(&conn, 4);
+        if reviewed {
+            assert_eq!(payout, before);
+        } else {
+            assert_eq!((payout["txid"].as_str(), payout["_kassiber_address"].as_str()), (Some(TX_PAYOUT), Some(PAYOUT_TO)));
+            // Everything else of the CSV's raw row stays.
+            let mut stripped = payout.clone();
+            for key in ["txid", "_kassiber_address"] {
+                stripped.as_object_mut().unwrap().remove(key);
+            }
+            assert_eq!(stripped, before);
+        }
+        // A later CSV import keeps what the row learned.
+        import_into(&conn, CSV, crate::file_import::Format::Bitstamp, "").unwrap();
+        assert_eq!(raw_of(&conn, 3)["txid"].as_str(), Some(TX_DEPOSIT.to_lowercase().as_str()), "{reviewed}");
+    }
+}
+
+/// The desktop's setup preview reads the history and the balance only;
+/// the crypto transactions belong to the sync the user starts.
+#[test]
+fn bitstamp_setup_preview_reads_no_crypto_transactions() {
+    let (fake, _) = serve_script(Script::new());
+    let gate = Gate::new(|| kassiber_net::Offline::Online, kassiber_net::Ledger::default());
+    let consent = &mut |route: &Route| Some(Consent::explicit_trigger(route.request()));
+    desktop::preview(&book(), &backend("bitstamp", &fake.url), &gate, "test", consent).unwrap();
+    let sent = targets(&fake);
+    assert!(!sent.is_empty());
+    assert!(sent.iter().all(|t| !t.starts_with("/api/v2/crypto-transactions/")), "{sent:?}");
+}
+
+type Checkpoint = (String, String, String, i64, String, String, Option<String>);
+fn checkpoints(conn: &Connection) -> Vec<Checkpoint> {
+    let sql = "SELECT id, asset, as_of, amount_msat, origin, scope, origin_ref FROM balance_checkpoints ORDER BY created_at, id";
+    let mut statement = conn.prepare(sql).unwrap();
+    let read = |r: &kassiber_store::rusqlite::Row<'_>| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?));
+    statement.query_map([], read).unwrap().collect::<Result<_, _>>().unwrap()
+}
+
+/// The balance the sync already read is stored as an `api` checkpoint of the
+/// synced wallet, with no request of its own; the card output is unchanged.
+#[test]
+fn bitstamp_sync_stores_its_reported_balance_as_a_checkpoint() {
+    let (fake, _) = serve_script(Script::new());
+    let conn = book();
+    let result = sync_into(&conn, &fake);
+    // The history pages, the crypto transactions and the balance: nothing
+    // for the checkpoint.
+    assert_eq!(targets(&fake).len(), 4);
+    let stored = checkpoints(&conn);
+    assert_eq!(stored.len(), 1, "{stored:?}");
+    let (id, asset, as_of, msat, origin, scope, source) = &stored[0];
+    assert_eq!(at(&result, "balance_checkpoint_id"), &s(id.as_str()));
+    assert_eq!((asset.as_str(), *msat, origin.as_str(), scope.as_str()), ("BTC", 851_000_000, "api", "account_available_plus_reserved"));
+    assert_eq!(source.as_deref(), Some("bitstamp:api:fixture"));
+    assert_eq!(at(at(&result, "reported_balance"), "as_of"), &s(as_of.as_str()));
+    let wallet: String = conn.query_row("SELECT wallet_id FROM balance_checkpoints", [], |r| r.get(0)).unwrap();
+    assert_eq!(count(&conn, &format!("SELECT count(*) FROM wallets WHERE id='{wallet}' AND kind='bitstamp'")), 1);
+    let card = kassiber_pyjson::dumps(at(&result, "provider_balance"), &Default::default()).unwrap();
+    assert_eq!(card, r#"{"status": "mismatch", "asset": "BTC", "provider_msat": 851000000, "book_msat": 941000000, "difference_msat": 90000000}"#);
+}
+
+/// A checkpoint that cannot be stored is rolled back alone: the history is
+/// imported and the card still compares the balance.
+#[test]
+fn a_balance_checkpoint_that_cannot_be_stored_never_fails_the_sync() {
+    let (fake, _) = serve_script(Script::new());
+    let conn = book();
+    conn.execute_batch("CREATE TEMP TRIGGER refuse_checkpoint BEFORE INSERT ON balance_checkpoints BEGIN SELECT RAISE(ABORT, 'refused'); END;").unwrap();
+    let result = sync_into(&conn, &fake);
+    assert_eq!(at(&result, "imported"), &Py::from(8));
+    assert_eq!(at(&result, "balance_checkpoint_id"), &Py::Null);
+    assert_eq!(at(at(&result, "provider_balance"), "status"), &s("mismatch"));
+    assert_eq!(rows(&conn), expected());
+    assert!(checkpoints(&conn).is_empty());
+    assert!(conn.is_autocommit(), "the sync's write is closed");
+}
+
+/// A sync that fails, or is refused before publication, stores no checkpoint.
+#[test]
+fn a_failed_or_unpublished_sync_stores_no_checkpoint() {
+    let mut script = Script::new();
+    // The balance is the fourth read, after the crypto transactions.
+    script.faults = vec![(3, 200, r#"{"currency": "btc", "total": "1", "available": "0", "reserved": "0"}"#.into())];
+    let (_, run) = sync(script);
+    assert_eq!(run.result.unwrap_err().code, "protocol_error");
+    assert!(checkpoints(&run.conn).is_empty());
+
+    use kassiber_store::rusqlite::functions::FunctionFlags;
+    let fake = serve_script(Script::new()).0;
+    let offline = online();
+    let flag = offline.clone();
+    let run = loopback::run_prepared(&backend("bitstamp", &fake.url), "bitstamp", "", true, offline, &move |conn| {
+        let flag = flag.clone();
+        conn.create_scalar_function("go_offline", 0, FunctionFlags::SQLITE_UTF8, move |_| {
+            flag.store(true, Ordering::SeqCst);
+            Ok(0)
+        })
+        .unwrap();
+        conn.execute_batch("CREATE TEMP TRIGGER offline_on_checkpoint AFTER INSERT ON balance_checkpoints BEGIN SELECT go_offline(); END;").unwrap();
+    });
+    assert_eq!(run.result.unwrap_err().code, "network_egress_disabled");
+    assert!(checkpoints(&run.conn).is_empty());
+    assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 0);
 }

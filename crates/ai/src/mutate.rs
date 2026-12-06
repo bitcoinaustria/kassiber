@@ -90,6 +90,19 @@ pub fn execute_mutating(
     host: &mut dyn ReadHost,
     custody_audit: Option<&CustodyAudit>,
 ) -> Value {
+    let mut failed = None;
+    let result = execute_mutating_inner(call, runtime, host, custody_audit, &mut failed);
+    crate::executor::observe(call, runtime, false, &result, failed.as_ref());
+    result
+}
+
+fn execute_mutating_inner(
+    call: &crate::executor::ParsedCall,
+    runtime: &mut Runtime<'_>,
+    host: &mut dyn ReadHost,
+    custody_audit: Option<&CustodyAudit>,
+    failed: &mut Option<ToolError>,
+) -> Value {
     if let Some(error) = call.argument_error {
         return tool_result_denied(error, None);
     }
@@ -117,14 +130,19 @@ pub fn execute_mutating(
     match mutate(entry, call, runtime, host, custody_audit) {
         Ok(result) => with_undo(entry, call, result),
         Err(ToolError::App(error)) => {
-            crate::executor::tool_result_from_app_error(&error, Some(&entry.name))
+            let denial = crate::executor::tool_result_from_app_error(&error, Some(&entry.name));
+            *failed = Some(ToolError::App(error));
+            denial
         }
         // The mutating executor has no lock-contention branch: Python's
         // `except Exception` answers every other failure the same way.
-        Err(ToolError::Busy | ToolError::Unexpected) => tool_result_denied(
-            "tool_error",
-            Some(&PyStr::from("AI tool execution failed unexpectedly")),
-        ),
+        Err(error @ (ToolError::Busy | ToolError::Unexpected)) => {
+            *failed = Some(error);
+            tool_result_denied(
+                "tool_error",
+                Some(&PyStr::from("AI tool execution failed unexpectedly")),
+            )
+        }
     }
 }
 
@@ -649,6 +667,19 @@ fn mutate(
                 Ok(envelope(kind, payload))
             })
         }
+        // Balance checkpoints (docs/reference/balance-checkpoints.md): the
+        // service refuses a write whose expected_input_version is stale.
+        "ui.wallets.checkpoints.add" | "ui.wallets.checkpoints.remove" => {
+            scoped(runtime, host, &mut |book, _| {
+                // Projected like the list: a repeated add returns the stored
+                // row, which must not show its import reference.
+                let payload = book.mutate(kind, arguments, "ai_tool")?;
+                Ok(envelope(
+                    kind,
+                    crate::projections::checkpoint_entry_for_ai(payload),
+                ))
+            })
+        }
         _ if kind.starts_with("ui.transfers.") || kind.starts_with("ui.saved_views.") => {
             if kind == "ui.transfers.update"
                 && !["kind", "policy", "notes"]
@@ -658,6 +689,21 @@ fn mutate(
                 return Err(AppError::new(
                     "validation",
                     "ui.transfers.update requires kind, policy, or notes",
+                )
+                .into());
+            }
+            // An attested fee is an amount the owner signs off on: the call states it
+            // (the card shows it, and Kassiber refuses a shortfall that is now different).
+            if matches!(kind, "ui.transfers.pair" | "ui.transfers.update")
+                && get(arguments, "residual") == Some(&s("network_fee"))
+                && get(arguments, "expected_network_fee_msat").is_none()
+            {
+                return Err(AppError::new(
+                    "pair_residual_fee_unstated",
+                    "Booking a pair's shortfall as a network fee needs the exact fee the user approves",
+                )
+                .with_hint(
+                    "Read ui.transfers.pair_options for the pair's legs and pass its attestable_network_fee_msat as expected_network_fee_msat.",
                 )
                 .into());
             }

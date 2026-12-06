@@ -27,6 +27,7 @@ fn domain(v: &Value) -> Option<&'static str> {
         "main" | "mainnet" | "bitcoin" | "liquid" | "liquidv1" => Some("main"),
         "test" | "testnet" | "liquidtestnet" => Some("test"),
         "regtest" | "elements" | "elementsregtest" => Some("regtest"),
+        "testnet4" => Some("testnet4"),
         "signet" => Some("signet"),
         _ => None,
     }
@@ -55,10 +56,12 @@ fn domain_evidence(raw: &Value, config: &Value, asset: &Value) -> (Option<String
         }
     }
     let asset = normalized(asset).replace("l-btc", "lbtc");
+    // Testnet4 is Bitcoin only: Liquid evidence there is a contradiction.
     if families.len() > 1
         || domains.len() > 1
         || asset == "btc" && families.contains("liquid")
         || asset == "lbtc" && families.contains("bitcoin")
+        || domains.contains("testnet4") && (families.contains("liquid") || asset == "lbtc")
     {
         return (None, false);
     }
@@ -79,11 +82,24 @@ fn evidence(row: &Value) -> (Option<String>, Option<String>, bool) {
     });
     if raw["source"] == "bullbitcoin_wallet_csv"
         && ["bitcoin", "liquid", "lightning"].contains(&text(&raw["network"]).py_lower().as_str())
-        || row["wallet_kind"] == "coinbase" && raw["network"].is_object()
     {
         raw.as_object_mut().unwrap().remove("network");
     }
-    if row["wallet_kind"] == "binance" && row["asset"] == "BTC" && raw["network"] == "BTC" {
+    if row["wallet_kind"] == "coinbase" && raw["network"].is_object() {
+        if row["asset"] == "BTC" && crate::evidence::coinbase_network_names_bitcoin(&raw["network"])
+        {
+            raw["network"] = "main".into();
+        } else {
+            raw.as_object_mut().unwrap().remove("network");
+        }
+    }
+    // Binance's bitcoin rails, as `gates/network.rs` reads them.
+    if row["wallet_kind"] == "binance"
+        && row["asset"] == "BTC"
+        && crate::evidence::BINANCE_BITCOIN_RAILS
+            .iter()
+            .any(|rail| raw["network"] == *rail)
+    {
         raw["network"] = "main".into();
     }
     let (mut environment, mut valid) = domain_evidence(&raw, &config, &row["asset"]);

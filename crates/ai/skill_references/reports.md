@@ -11,7 +11,7 @@ Preferred defaults:
 - `--format plain reports balance-sheet` for current balances by account, bucket, asset, or wallet
 - `--machine reports summary` for exact rollups that should be quoted back without hand math
 - `--machine reports tax-summary` for exact yearly gain/loss buckets and totals from the tax engine
-- `--machine reports austrian-e1kv --year <YYYY>` for the Austrian E 1kv handoff envelope (crypto Kennzahlen cover realisations from 1 March 2022: an earlier year, or a 2022 with January-February rows, is refused, and a year before 2022 has no indicative tax)
+- `--machine reports austrian-e1kv --year <YYYY>` for the Austrian E 1kv handoff envelope (crypto Kennzahlen cover 2022 onward, assuming the § 124b Z 384 lit. c option for January-February 2022, which the `AT-2022-OPTION` assumption states: an earlier year is refused and has no indicative tax)
 - `reports export-pdf`, `reports export-csv`, or `reports export-xlsx` when the user explicitly asks for a complete report file
 - `reports export-year-handoff --year <YYYY>` when the user does bookkeeping (EA, Jahresabschluss) outside Kassiber and needs one year's Bitcoin rows
 - `--machine reports cross-check --tool cointracking|blockpit --file <csv> [--year <YYYY>]` when the user asks whether CoinTracking or Blockpit agrees with Kassiber
@@ -173,6 +173,11 @@ Total rows only emit quantity when the grouped rows all belong to the same asset
 Prefer these rows over summing `capital-gains` output manually.
 
 ## Capital gains
+
+Generic books offer global or per-wallet cost basis. For Austrian books,
+`ui.profiles.snapshot` exposes `disposalOrder` and `allowedDisposalOrders`.
+`taxable_first` (default) consumes Neu first in a mixed wallet.
+`tax_free_first` consumes Alt first. Reprocess journals after a change.
 
 ```bash
 kassiber --format csv --output capital-gains.csv reports capital-gains

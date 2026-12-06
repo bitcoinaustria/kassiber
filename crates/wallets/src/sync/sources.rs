@@ -253,6 +253,11 @@ pub(crate) fn import_file(
                 .filter(|v| kassiber_envelope::truthy(v))
                 .map(py_str),
             changed_rows: None,
+            // The statement the user gave when the file wallet was set up.
+            amount_includes_fee: match get(&config, "source_amount_includes_fee") {
+                Some(Value::Bool(stated)) => Some(*stated),
+                _ => None,
+            },
         },
         None,
     )?;

@@ -595,7 +595,7 @@ pub fn forget_all_done(app: &mut App, r: &Reply) {
         ToastTone::Success,
         &t("settings:touchId.forgetAllTitle"),
         Some(t("settings:touchId.forgetAllBody")),
-        None,
+        Some("touch-id.forget-all"),
     );
 }
 
@@ -631,7 +631,7 @@ fn stored(app: &mut App, origin: StoreOrigin, r: Result<TouchIdPassphraseStatus,
                 ToastTone::Success,
                 &t("settings:touchIdEnroll.notifyTitle"),
                 Some(t("settings:touchIdEnroll.notifyBody")),
-                None,
+                Some("touch-id.enroll"),
             );
         }
         StoreOrigin::ChangePassphrase => {

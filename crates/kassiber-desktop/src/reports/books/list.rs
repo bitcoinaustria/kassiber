@@ -1,7 +1,7 @@
 //! The Books page (BooksView, WorkspaceSection and BookRow in Books.tsx): the intro and the
 //! New book set action, then one card per book set with its books as rows.
 
-use rune::{Color, El, col, el, row, text};
+use rune::{El, col, el, row, text};
 use rune_kit::{Placement, TextInput};
 use serde_json::json;
 
@@ -12,7 +12,7 @@ use crate::app::{App, Reply};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant, button, button_surface, form_kit, spinner};
+use crate::txdetail::widgets::{Size, Variant, button, form_kit, icon_button, spinner};
 use crate::ui::{ic, surface};
 
 /// `openBook`: switch at once and land on its Overview (nothing for the open book, or while a
@@ -186,16 +186,24 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             &t("onboarding:books.newBookSet"),
             true,
         )
-        .px(tk.r(0.75))
         .on_press(|a: &mut App| dialogs::request_create_workspace(a)),
     );
+    // What a book is, on the left; the set actions on the right (they floated alone before).
     let header = row()
         .w_full()
-        .gap(tk.r(0.75))
+        .gap(tk.r(1.5))
         .center_y()
-        .justify_between()
-        .justify_end()
-        .child(actions.help(t("onboarding:books.intro")));
+        .child(
+            text(t("onboarding:books.intro"))
+                .font(tk.tsm(400.0))
+                .color(tk.muted_fg)
+                .wrap()
+                .grow(1.0)
+                .min_w(0.0)
+                .max_w(tk.r(44.0)),
+        )
+        .child(el().grow(1.0))
+        .child(actions);
     let mut out = page(tk).child(header);
     if let Some(e) = &b.switch_error {
         out = out.child(
@@ -235,23 +243,32 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     out
 }
 
+/// "2 books · since 2026-12-02".
+fn set_meta(w: &Workspace) -> String {
+    let mut out = crate::i18n::tc("onboarding:import.bookCount", w.profiles.len(), &[]);
+    if !w.created.is_empty() {
+        out = format!(
+            "{out} · {}",
+            tr("onboarding:books.meta.since", &[("date", &w.created)])
+        );
+    }
+    out
+}
+
 /// One book set: identity and set actions, its books, then "New book in …".
 fn workspace_section(app: &App, tk: &Tk, active: &str, w: &Workspace, layer: &mut Vec<El>) -> El {
     let menu_key = format!("books-ws-actions-{}", w.id);
     let ws_id = w.id.clone();
     let actions_label = tr("onboarding:books.workspace.actions", &[("name", &w.name)]);
-    let more = button_surface(
+    let more = icon_button(
         tk,
-        row()
-            .key(menu_key.clone())
-            .size(tk.r(2.0), tk.r(2.0))
-            .center(),
+        menu_key.clone(),
         Variant::Ghost,
-    )
-    .role("button")
-    .label(actions_label.clone())
-    .focusable(true)
-    .child(ic(&I::ELLIPSIS, tk.r(1.0), tk.fg));
+        tk.r(2.0),
+        &I::ELLIPSIS,
+        tk.r(1.0),
+        actions_label.clone(),
+    );
     let ws_open = app.reports.books.popup.as_deref() == Some(&format!("ws:{}", w.id));
     let more = crate::ui::popup::trigger(
         more,
@@ -267,42 +284,37 @@ fn workspace_section(app: &App, tk: &Tk, active: &str, w: &Workspace, layer: &mu
         },
     );
     if app.reports.books.popup.as_deref() == Some(&format!("ws:{}", w.id)) {
-        let (a, bw, oid) = (w.clone(), w.clone(), w.id.clone());
-        let items = vec![
-            (
+        let bw = w.clone();
+        let mut items = vec![(
+            kit::menu_item(
+                tk,
+                "books-ws-rename",
+                &I::PENCIL,
+                &t("onboarding:books.workspace.rename"),
+            )
+            .on_press(move |s: &mut App| dialogs::request_rename_workspace(s, &bw)),
+            "books-ws-rename".to_owned(),
+            t("onboarding:books.workspace.rename"),
+        )];
+        // Deleting works on the open set, behind Settings › Data's typed confirmation.
+        if w.profiles.iter().any(|p| p.id == active) {
+            items.push((
                 kit::menu_item(
                     tk,
-                    "books-ws-overview",
-                    &I::EYE,
-                    &t("onboarding:books.workspace.overview"),
+                    "books-ws-delete",
+                    &I::TRASH_2,
+                    &t("settings:deleteBooks.title"),
                 )
-                .on_press(move |s: &mut App| s.navigate(&format!("/books/{oid}/birds-eye"))),
-                "books-ws-overview".to_owned(),
-                t("onboarding:books.workspace.overview"),
-            ),
-            (
-                kit::menu_item(
-                    tk,
-                    "books-ws-new-book",
-                    &I::PLUS,
-                    &t("onboarding:books.workspace.newBook"),
-                )
-                .on_press(move |s: &mut App| dialogs::request_create_profile(s, &a, None)),
-                "books-ws-new-book".to_owned(),
-                t("onboarding:books.workspace.newBook"),
-            ),
-            (
-                kit::menu_item(
-                    tk,
-                    "books-ws-rename",
-                    &I::PENCIL,
-                    &t("onboarding:books.workspace.rename"),
-                )
-                .on_press(move |s: &mut App| dialogs::request_rename_workspace(s, &bw)),
-                "books-ws-rename".to_owned(),
-                t("onboarding:books.workspace.rename"),
-            ),
-        ];
+                .on_press(|s: &mut App| {
+                    s.reports.books.popup = None;
+                    if crate::settings::open_index(s, crate::settings::DATA) {
+                        crate::settings::dialogs::open_delete_books(s);
+                    }
+                }),
+                "books-ws-delete".to_owned(),
+                t("settings:deleteBooks.title"),
+            ));
+        }
         kit::dropdown(
             tk,
             layer,
@@ -353,7 +365,9 @@ fn workspace_section(app: &App, tk: &Tk, active: &str, w: &Workspace, layer: &mu
                         .role("heading"),
                 )
                 .child(
-                    text(model::workspace_meta(w, true))
+                    // The rows say each book's region and currency; the set, how many books it
+                    // holds and since when.
+                    text(set_meta(w))
                         .font(tk.txs(400.0))
                         .color(tk.muted_fg)
                         .truncate(),
@@ -375,22 +389,15 @@ fn workspace_section(app: &App, tk: &Tk, active: &str, w: &Workspace, layer: &mu
             ),
         );
     } else {
-        let any_status = w
-            .profiles
-            .iter()
-            .any(|p| book_status(app, p, p.id == active).is_some());
-        let table_key = format!("books-table-{}", w.id);
-        let c = cols(app, tk, &table_key, any_status);
-        let mut table = col()
-            .key(table_key)
-            .w_full()
-            .role("table")
-            .label(tr("onboarding:books.table.label", &[("name", &w.name)]))
-            .child(header_row(tk, c));
         let pending = app.reports.books.pending_open.clone();
+        let mut list = col()
+            .key(format!("books-list-{}", w.id))
+            .w_full()
+            .role("list")
+            .label(tr("onboarding:books.table.label", &[("name", &w.name)]));
         let n = w.profiles.len();
         for (i, p) in w.profiles.iter().enumerate() {
-            table = table.child(book_row(
+            list = list.child(book_row(
                 app,
                 tk,
                 layer,
@@ -399,11 +406,10 @@ fn workspace_section(app: &App, tk: &Tk, active: &str, w: &Workspace, layer: &mu
                 pending.as_deref() == Some(p.id.as_str()),
                 pending.is_some(),
                 w,
-                c,
                 i + 1 == n,
             ));
         }
-        card = card.child(table);
+        card = card.child(list);
     }
     let a = w.clone();
     card.child(
@@ -433,56 +439,6 @@ fn workspace_section(app: &App, tk: &Tk, active: &str, w: &Workspace, layer: &mu
                 .color(tk.muted_fg),
             ),
     )
-}
-
-/// The columns a book table shows at the window's width: Book, Region (with the tax year when
-/// it isn't the country's), Currency, Cost basis (method over pool scope), Wallets, then the
-/// status (only where a book needs action) and the row actions.
-#[derive(Clone, Copy)]
-struct Cols {
-    region: bool,
-    currency: bool,
-    basis: bool,
-    wallets: bool,
-    status: bool,
-}
-
-/// Columns by the table's own width at the last layout (the card, not the window: the sidebar
-/// and a side panel take their share), else the window's less the sidebar. The Book column
-/// keeps at least 14 rem; status takes room before the facts do.
-fn cols(app: &App, tk: &Tk, key: &str, status: bool) -> Cols {
-    let win = if app.shell.window_w > 0.0 {
-        app.shell.window_w - 260.0
-    } else {
-        1180.0
-    };
-    let w = rune::memo::layout_size(key)
-        .map(|[w, _]| w)
-        .filter(|w| *w > 0.0)
-        .unwrap_or(win);
-    let mut room = w
-        - tk.r(2.0 * crate::ui::table::EDGE)
-        - tk.r(14.0)
-        - tk.r(W_ACTIONS)
-        - if status { tk.r(W_STATUS) } else { 0.0 };
-    let mut take = |need: f32| {
-        let fits = room >= tk.r(need);
-        if fits {
-            room -= tk.r(need);
-        }
-        fits
-    };
-    let region = take(W_REGION);
-    let basis = region && take(W_BASIS);
-    let currency = basis && take(W_CURRENCY);
-    let wallets = currency && take(W_WALLETS);
-    Cols {
-        region,
-        currency,
-        basis,
-        wallets,
-        status,
-    }
 }
 
 /// What a book needs, in a few words: only when there is something to do (signal, not
@@ -525,77 +481,9 @@ fn calendar_note(app: &App, p: &Profile) -> Option<String> {
     Some(out)
 }
 
-const W_REGION: f32 = 12.0;
-const W_CURRENCY: f32 = 5.5;
-const W_BASIS: f32 = 13.0;
-const W_WALLETS: f32 = 5.0;
-const W_STATUS: f32 = 12.5;
-const W_ACTIONS: f32 = 7.25;
-
-fn header_row(tk: &Tk, c: Cols) -> El {
-    use crate::ui::table::{EDGE, HEAD_H, head, th, th_text};
-    let mut h = head(tk)
-        .h(tk.r(HEAD_H))
-        .px(tk.r(EDGE - 0.5))
-        .center_y()
-        .child(th(
-            tk,
-            None,
-            false,
-            th_text(tk, t("onboarding:books.table.book")),
-        ));
-    if c.region {
-        h = h.child(th(
-            tk,
-            Some(tk.r(W_REGION)),
-            false,
-            th_text(tk, t("onboarding:books.renameProfile.regionLabel")),
-        ));
-    }
-    if c.currency {
-        h = h.child(th(
-            tk,
-            Some(tk.r(W_CURRENCY)),
-            false,
-            th_text(tk, t("onboarding:books.table.currency")),
-        ));
-    }
-    if c.basis {
-        h = h.child(th(
-            tk,
-            Some(tk.r(W_BASIS)),
-            false,
-            th_text(tk, t("onboarding:books.settings.sections.costBasis")),
-        ));
-    }
-    if c.wallets {
-        h = h.child(th(
-            tk,
-            Some(tk.r(W_WALLETS)),
-            true,
-            th_text(tk, t("onboarding:books.profileCard.wallets")),
-        ));
-    }
-    if c.status {
-        h = h.child(th(
-            tk,
-            Some(tk.r(W_STATUS)),
-            false,
-            th_text(tk, t("onboarding:books.table.status")),
-        ));
-    }
-    // The actions column has no visible header; it is named for assistive technology.
-    h.child(th(
-        tk,
-        Some(tk.r(W_ACTIONS)),
-        true,
-        text(t("onboarding:books.table.actions"))
-            .font(tk.tsm(500.0))
-            .color(Color::TRANSPARENT)
-            .a11y_hidden(),
-    ))
-}
-
+/// One book: who it is ("Austria · EUR · Moving average (Austrian) · 13 wallets"), what it
+/// needs (only when something waits), and its "⋯". The row itself opens another book; the open
+/// one is marked Current and does nothing.
 #[allow(clippy::too_many_arguments)]
 fn book_row(
     app: &App,
@@ -606,22 +494,20 @@ fn book_row(
     pending: bool,
     locked: bool,
     w: &Workspace,
-    c: Cols,
     last: bool,
 ) -> El {
-    use crate::ui::table::{EDGE, PY, cell_text, chip, td, tr as table_row};
     let (tile_bg, tile_fg) = if active {
         (tk.primary, tk.primary_fg)
     } else {
         (tk.muted, tk.muted_fg)
     };
-    let region = model::region_label(p.country());
-    let cal = calendar_note(app, p);
-    let mut name_line = row()
-        .min_w(0.0)
-        .gap(tk.r(0.5))
-        .center_y()
-        .child(cell_text(p.name.clone(), tk.tsm(500.0), tk.fg).shrink());
+    let mut name_line = row().min_w(0.0).gap(tk.r(0.5)).center_y().child(
+        text(p.name.clone())
+            .font(tk.tsm(500.0))
+            .color(tk.fg)
+            .truncate()
+            .shrink(),
+    );
     if active {
         name_line = name_line.child(badge_secondary(
             tk,
@@ -629,18 +515,37 @@ fn book_row(
             None,
         ));
     }
-    let mut book = col().min_w(0.0).gap(tk.r(0.125)).child(name_line);
-    if !c.region {
-        // Narrow: the region, currency and tax year under the name.
-        let mut sub = vec![region.clone()];
-        if !p.fiat_currency.is_empty() {
-            sub.push(p.fiat_currency.clone());
-        }
-        if let Some(n) = &cal {
-            sub.push(n.clone());
-        }
-        book = book.child(cell_text(sub.join(" · "), tk.txs(400.0), tk.muted_fg));
+    if p.preview {
+        name_line = name_line.child(preview_badge(tk));
     }
+    let mut facts = vec![model::region_label(p.country())];
+    if !p.fiat_currency.is_empty() {
+        facts.push(p.fiat_currency.clone());
+    }
+    if let Some(m) = p.gains_algorithm.as_deref() {
+        facts.push(model::method_label(m));
+    }
+    // The pool scope only where it isn't the whole book (the common case says nothing).
+    if let Some(scope) = p.pool_scope.as_deref().filter(|s| *s != "global") {
+        facts.push(model::pool_scope_label(scope));
+    }
+    if let Some(n) = calendar_note(app, p) {
+        facts.push(n);
+    }
+    if let Ok(count) = p.wallets.trim().parse::<usize>() {
+        facts.push(tc("chrome:bookSwitcher.wallets", count, &[]));
+    }
+    let who = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(tk.r(0.125))
+        .child(name_line)
+        .child(
+            text(facts.join(" · "))
+                .font(tk.txs(400.0))
+                .color(tk.muted_fg)
+                .truncate(),
+        );
     let lead = row()
         .size(tk.r(2.25), tk.r(2.25))
         .center()
@@ -652,181 +557,65 @@ fn book_row(
                 .font(tk.txs(600.0))
                 .color(tile_fg),
         );
-    let mut r = table_row(tk, last)
+    let mut r = row()
         .key(format!("books-row-{}", p.id))
-        .px(tk.r(EDGE - 0.5))
-        .role("row")
-        .label(p.name.clone())
-        .child(td(
-            tk,
-            None,
-            false,
-            PY,
-            row()
-                .w_full()
-                .min_w(0.0)
-                .gap(tk.r(0.75))
-                .center_y()
-                .child(lead)
-                .child(book.grow(1.0)),
-        ));
+        .w_full()
+        .px(tk.r(1.25))
+        .py(tk.r(0.75))
+        .gap(tk.r(0.75))
+        .center_y()
+        .role("listitem")
+        .child(lead)
+        .child(who);
+    if !last {
+        r = r.border_sides([0.0, 0.0, 1.0, 0.0], tk.border);
+    }
+    if let Some((tone, label)) = book_status(app, p, active) {
+        r = r.child(crate::ui::table::chip(tk, tone, None, label).role("status"));
+    }
+    if pending {
+        r = r.child(spinner(tk, tk.r(0.875)));
+    }
     if active {
         r = r.fill(tk.muted.alpha(0.4));
+    } else {
+        let id = p.id.clone();
+        r = r
+            .role("button")
+            .label(tr(
+                "onboarding:books.profileCard.switchTo",
+                &[("name", &p.name)],
+            ))
+            .focusable(!locked)
+            .disabled(locked)
+            .hover(tk.muted.alpha(0.4))
+            .on_press(move |a: &mut App| open_book(a, &id))
+            .child(
+                text(t("onboarding:books.row.open"))
+                    .font(tk.txs(500.0))
+                    .color(tk.muted_fg)
+                    .a11y_hidden(),
+            )
+            .child(ic(&I::CHEVRON_RIGHT, tk.r(0.875), tk.muted_fg).a11y_hidden());
     }
-    if c.region {
-        let mut line = row()
-            .min_w(0.0)
-            .center_y()
-            .child(cell_text(region.clone(), tk.tsm(400.0), tk.fg).shrink());
-        if p.preview {
-            line = line.child(preview_badge(tk));
-        }
-        let mut cell = col().w_full().min_w(0.0).gap(tk.r(0.125)).child(line);
-        if c.currency {
-            if let Some(n) = &cal {
-                cell = cell.child(cell_text(n.clone(), tk.txs(400.0), tk.muted_fg));
-            }
-        } else {
-            let mut sub = Vec::new();
-            if !p.fiat_currency.is_empty() {
-                sub.push(p.fiat_currency.clone());
-            }
-            if let Some(n) = &cal {
-                sub.push(n.clone());
-            }
-            if !sub.is_empty() {
-                cell = cell.child(cell_text(sub.join(" · "), tk.txs(400.0), tk.muted_fg));
-            }
-        }
-        r = r.child(td(tk, Some(tk.r(W_REGION)), false, PY, cell));
-    }
-    if c.currency {
-        r = r.child(td(
-            tk,
-            Some(tk.r(W_CURRENCY)),
-            false,
-            PY,
-            cell_text(
-                if p.fiat_currency.is_empty() {
-                    "—".to_owned()
-                } else {
-                    p.fiat_currency.clone()
-                },
-                tk.tsm(400.0),
-                tk.fg,
-            ),
-        ));
-    }
-    if c.basis {
-        let method = p
-            .gains_algorithm
-            .as_deref()
-            .map(model::method_label)
-            .unwrap_or_else(|| "—".into());
-        let pool = model::pool_scope_label(p.pool_scope.as_deref().unwrap_or("global"));
-        r = r.child(td(
-            tk,
-            Some(tk.r(W_BASIS)),
-            false,
-            PY,
-            col()
-                .w_full()
-                .min_w(0.0)
-                .gap(tk.r(0.125))
-                .child(cell_text(method, tk.tsm(400.0), tk.fg))
-                .child(cell_text(pool, tk.txs(400.0), tk.muted_fg)),
-        ));
-    }
-    if c.wallets {
-        r = r.child(td(
-            tk,
-            Some(tk.r(W_WALLETS)),
-            true,
-            PY,
-            text(p.wallets.clone())
-                .font(tk.tsm(400.0).features("'tnum' 1"))
-                .color(tk.fg),
-        ));
-    }
-    if c.status {
-        let cell = match book_status(app, p, active) {
-            Some((tone, label)) => chip(tk, tone, None, label).role("status"),
-            None => el(),
-        };
-        r = r.child(td(tk, Some(tk.r(W_STATUS)), false, PY, cell));
-    }
-    r.child(td(
-        tk,
-        Some(tk.r(W_ACTIONS)),
-        true,
-        PY,
-        row_actions(app, tk, layer, p, active, pending, locked, w),
-    ))
+    r.child(row_menu(app, tk, layer, p, w))
 }
 
-/// The row's one visible action (Open; the open book has none) and its "⋯" menu: Book
-/// settings, New book from these settings.
-#[allow(clippy::too_many_arguments)]
-fn row_actions(
-    app: &App,
-    tk: &Tk,
-    layer: &mut Vec<El>,
-    p: &Profile,
-    active: bool,
-    pending: bool,
-    locked: bool,
-    w: &Workspace,
-) -> El {
-    let mut actions = row().gap(tk.r(0.25)).center_y().justify_end();
-    if !active {
-        let id = p.id.clone();
-        let mut open = button_surface(
-            tk,
-            row()
-                .key(format!("books-open-{}", p.id))
-                .h(tk.r(2.0))
-                .px(tk.r(0.75))
-                .gap(tk.r(0.375))
-                .center(),
-            Variant::Outline,
-        )
-        .role("button")
-        .label(tr(
-            "onboarding:books.profileCard.switchTo",
-            &[("name", &p.name)],
-        ))
-        .focusable(!locked)
-        .disabled(locked)
-        .on_press(move |a: &mut App| open_book(a, &id));
-        if locked {
-            open = open.opacity(0.5);
-        }
-        if pending {
-            open = open.child(spinner(tk, tk.r(0.875)));
-        }
-        actions = actions.child(
-            open.child(
-                text(t("onboarding:books.row.open"))
-                    .font(tk.tsm(500.0))
-                    .color(tk.fg),
-            ),
-        );
-    }
+/// A book's rare actions: its settings (Settings › Book for the open one) and a new book from
+/// them.
+fn row_menu(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Profile, w: &Workspace) -> El {
     let menu_key = format!("books-row-actions-{}", p.id);
     let pop = format!("book:{}", p.id);
     let is_open = app.reports.books.popup.as_deref() == Some(pop.as_str());
-    let more = button_surface(
+    let more = icon_button(
         tk,
-        row()
-            .key(menu_key.clone())
-            .size(tk.r(1.75), tk.r(1.75))
-            .center(),
+        menu_key.clone(),
         Variant::Ghost,
-    )
-    .role("button")
-    .label(tr("onboarding:books.row.actions", &[("name", &p.name)]))
-    .focusable(true)
-    .child(ic(&I::ELLIPSIS, tk.r(1.0), tk.fg));
+        tk.r(1.75),
+        &I::ELLIPSIS,
+        tk.r(0.875),
+        tr("onboarding:books.row.actions", &[("name", &p.name)]),
+    );
     let toggle_key = pop.clone();
     let more = crate::ui::popup::trigger(
         more,
@@ -878,5 +667,5 @@ fn row_actions(
             items,
         );
     }
-    actions.child(more)
+    more
 }

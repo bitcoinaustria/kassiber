@@ -30,8 +30,12 @@
       "multiSourceConsolidation": "Several of your wallets paid into one transaction",
       "rowMatched": "Both wallets saw the same transaction",
       "nativeTransfer": "The same transaction in both wallets",
-      "exchangeTxid": "Exchange withdrawal names this transaction",
+      "exchangeTxid": "Exchange withdrawal or deposit names this transaction",
+      "exchangeAmountTime": "Only matching amount and time for an exchange withdrawal or deposit",
+      "exchangeLightning": "Both Lightning payments name the same payment hash",
+      "exchangeRecorded": "Exchange withdrawal or deposit matches a record of yours, not seen by a wallet backend",
       "barkTxid": "Bark send names this transaction",
+      "btcpayTxid": "A BTCPay wallet send or receipt names this transaction, and the chain data proves it",
       "reviewedTransfer": "You linked these",
       "reviewedGapBridge": "You confirmed a route through a missing wallet",
       "channelLifecycle": "Lightning channel opened or closed",
@@ -185,6 +189,10 @@
       "external_loss": {
         "label": "External loss",
         "description": "Control of the quantity was lost; country-specific tax review is still required."
+      },
+      "network_fee": {
+        "label": "Network fee",
+        "description": "The owner attests the quantity paid network fees (a channel close or sweep the source row does not state); it books like an observed transfer fee."
       },
       "retained_custody": {
         "label": "Retained custody",
