@@ -161,6 +161,20 @@ fn rust_only_flag(got: String, expected: String) -> (String, String) {
             .replace(" [--desktop]", "");
         changed = true;
     }
+    // `transfers pair|update --residual` and the `network_fee` residual
+    // classification of `transfers gaps plan|apply`
+    // (docs/reference/custody-components.md#a-channel-close-to-your-own-wallet).
+    if out.contains("--residual") && !expected.contains("--residual") {
+        let help = collapse(kassiber_cli::spec::PAIR_RESIDUAL_HELP);
+        out = collapse(&out)
+            .replace(&format!(" --residual {{network_fee}} {help}"), "")
+            .replace(" [--residual {network_fee}]", "");
+        changed = true;
+    }
+    if out.contains(",network_fee,") && !expected.contains("network_fee") {
+        out = collapse(&out).replace(",network_fee,", ",");
+        changed = true;
+    }
     if changed {
         (out, collapse(&expected))
     } else {
@@ -299,6 +313,13 @@ fn matches_python_argparse() {
                             got
                         } else {
                             got.replace("\"desktop\":false,", "")
+                        };
+                        // `transfers pair|update --residual` defaults to null.
+                        let got = if text(ok).contains("\"residual\"") {
+                            got
+                        } else {
+                            got.replace(",\"residual\":null", "")
+                                .replace("\"residual\":null,", "")
                         };
                         if write && got != registry_default(&argv, &got, text(ok)) {
                             replacement = Some((text(ok), got.clone()));
