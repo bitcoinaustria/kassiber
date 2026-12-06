@@ -4,7 +4,7 @@
 use crate::spec::*;
 
 /// Every parser `build_parser()` builds, depth first; index 0 is `kassiber`.
-pub(crate) static PARSERS: [Parser; 425] = [
+pub(crate) static PARSERS: [Parser; 426] = [
     Parser {
         prog: "kassiber",
         description: Some("Open-source, local-first Bitcoin accounting with wallet buckets and multi-wallet support. CLI surface of the Kassiber suite; a desktop GUI is also available."),
@@ -1563,7 +1563,7 @@ pub(crate) static PARSERS: [Parser; 425] = [
         description: None,
         actions: &[
         Action { kind: ActionKind::Help, option_strings: &["-h", "--help"], dest: Some("help"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::Suppress, value_type: ValueType::Str, required: false, help: Help::Text("show this help message and exit"), metavar: None, choices: None, subparsers: None },
-        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("backends_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("list", 112), ("kinds", 113), ("get", 114), ("create", 115), ("update", 116), ("delete", 117), ("set-default", 118), ("clear-default", 119), ("reveal-token", 120), ("trust-certificate", 385)], choice_help: &[ChoiceHelp { dest: "reveal-token", metavar: "reveal-token", help: Help::Text("Print the raw token / auth-header for a backend (requires database unlock)") }] }) },
+        Action { kind: ActionKind::SubParsers, option_strings: &[], dest: Some("backends_command"), nargs: Nargs::Parser, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Missing, metavar: None, choices: None, subparsers: Some(&SubParsers { names: &[("list", 112), ("kinds", 113), ("get", 114), ("create", 115), ("update", 116), ("delete", 117), ("set-default", 118), ("clear-default", 119), ("reveal-token", 120), ("trust-certificate", 385), ("query", 425)], choice_help: &[ChoiceHelp { dest: "reveal-token", metavar: "reveal-token", help: Help::Text("Print the raw token / auth-header for a backend (requires database unlock)") }] }) },
         ],
         options: &[("-h", 0), ("--help", 0)],
         mutex_groups: &[],
@@ -6463,6 +6463,22 @@ pub(crate) static PARSERS: [Parser; 425] = [
         options: &[("-h", 0), ("--help", 0), ("--workspace", 1), ("--profile", 2), ("--wallet", 3), ("--asset", 4), ("--start", 5), ("--end", 6), ("--limit", 7)],
         mutex_groups: &[],
         sections: &[Section { title: "positional arguments", description: None, actions: &[] }, Section { title: "options", description: None, actions: &[0, 1, 2, 3, 4, 5, 6, 7] }],
+        defaults: &[],
+    },
+    Parser {
+        prog: "kassiber backends query",
+        description: Some("Ask one Bitcoin backend (the named one, else the book's default) one fixed question: tip, sync_status, fees, mempool, block, tx_status, fee_bump, mining or node_info. An explicit network request to that backend only; offline mode and KASSIBER_NO_EGRESS refuse it. The answer is network information, not accounting evidence."),
+        actions: &[
+        Action { kind: ActionKind::Help, option_strings: &["-h", "--help"], dest: Some("help"), nargs: Nargs::Zero, constant: Lit::None, default: Lit::Suppress, value_type: ValueType::Str, required: false, help: Help::Text("show this help message and exit"), metavar: None, choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &[], dest: Some("question"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: true, help: Help::Text("The question to ask"), metavar: None, choices: Some(&["tip", "sync_status", "fees", "mempool", "block", "tx_status", "fee_bump", "mining", "node_info"]), subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--backend"], dest: Some("backend"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Backend name (default: the book's default backend)"), metavar: Some("NAME"), choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--height"], dest: Some("height"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Int, required: false, help: Help::Text("Block height (block)"), metavar: Some("N"), choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--hash"], dest: Some("hash"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Block hash (block)"), metavar: Some("HASH"), choices: None, subparsers: None },
+        Action { kind: ActionKind::Store, option_strings: &["--txid"], dest: Some("txid"), nargs: Nargs::Single, constant: Lit::None, default: Lit::None, value_type: ValueType::Str, required: false, help: Help::Text("Transaction id (tx_status, fee_bump)"), metavar: Some("TXID"), choices: None, subparsers: None },
+        ],
+        options: &[("-h", 0), ("--help", 0), ("--backend", 2), ("--height", 3), ("--hash", 4), ("--txid", 5)],
+        mutex_groups: &[],
+        sections: &[Section { title: "positional arguments", description: None, actions: &[1] }, Section { title: "options", description: None, actions: &[0, 2, 3, 4, 5] }],
         defaults: &[],
     },
 ];

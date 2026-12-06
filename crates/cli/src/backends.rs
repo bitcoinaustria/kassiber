@@ -14,6 +14,7 @@ pub const COMMANDS: &[&str] = &[
     "backends.clear-default",
     "backends.reveal-token",
     "backends.trust-certificate",
+    "backends.query",
 ];
 pub fn execute(book: &mut dyn Book, command: &str, args: &Namespace) -> Result<Value, AppError> {
     book.service(

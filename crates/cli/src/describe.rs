@@ -75,6 +75,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "backends.clear-default",
     "backends.reveal-token",
     "backends.trust-certificate",
+    "backends.query",
     "secrets.init",
     "backup.export",
     "backup.import",

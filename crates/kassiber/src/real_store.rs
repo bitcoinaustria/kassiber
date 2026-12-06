@@ -1210,6 +1210,38 @@ fn wallet_identity() -> Option<kassiber_wallets::CreationIdentity> {
 }
 
 impl RealBook {
+    /// `ui.backends.query`: one fixed network question for one Bitcoin
+    /// backend (the named one, else the book's default). Reached only for one
+    /// explicit registered daemon request (the desktop's action, or a
+    /// consented AI or MCP tool call), so the request is granted here; the
+    /// gate still refuses it in offline mode and under `KASSIBER_NO_EGRESS`.
+    fn backend_query(&mut self, args: &Value) -> Result<Value, AppError> {
+        use kassiber_net::{Gate, Ledger};
+        use kassiber_wallets::backend_query;
+        let args = serde_json::from_str::<serde_json::Value>(
+            &kassiber_pyjson::dumps(args, &Default::default())
+                .map_err(|_| AppError::new("validation", "Invalid backend question"))?,
+        )
+        .map_err(|_| AppError::new("validation", "Invalid backend question"))?;
+        let question = backend_query::parse(&args)?;
+        let name = match args.get("backend") {
+            None | Some(serde_json::Value::Null) => "",
+            Some(serde_json::Value::String(name)) => name.as_str(),
+            Some(_) => return Err(AppError::new("validation", "backend must be a string")),
+        };
+        let backend = kassiber_wallets::sync::resolve_backend(self.conn()?, &self.backends, name)?;
+        let gate = Gate::new(live_offline_state, Ledger::process());
+        let value = backend_query::run(
+            &backend,
+            &question,
+            &gate,
+            crate::version::current(),
+            std::time::Instant::now() + backend_query::BUDGET,
+        )?;
+        kassiber_pytext::loads(&value.to_string())
+            .map_err(|_| AppError::new("internal_error", "Invalid backend answer"))
+    }
+
     /// Workspace shell reads (`kassiber-workspace`); `None` for other operations.
     fn workspace_read(&self, operation: &str, args: &Value) -> Option<Result<Value, AppError>> {
         use kassiber_envelope::{get, truthy};
@@ -1674,6 +1706,20 @@ impl Book for RealBook {
         }
         if certificates::COMMANDS.contains(&operation) {
             return self.backend_certificate(operation, args);
+        }
+        if operation == "ui.backends.query" {
+            return self.backend_query(args);
+        }
+        if operation == "backends.query" {
+            // `kassiber backends query`: the same questions from the CLI, an
+            // explicit user command. Only the question's own arguments pass.
+            let keys = ["question", "backend", "height", "hash", "txid"];
+            let picked = kassiber_envelope::dict(keys.iter().filter_map(|key| {
+                kassiber_envelope::get(args, key)
+                    .filter(|value| !matches!(value, Value::Null))
+                    .map(|value| (*key, value.clone()))
+            }));
+            return self.backend_query(&picked);
         }
         if operation == "ui.backends.lightning.test" {
             // One explicit desktop request for one configured backend.
