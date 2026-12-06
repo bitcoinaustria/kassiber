@@ -638,8 +638,9 @@ owner's other Lightning wallets or a platform
 ([exchange Lightning payments](custody-resolution.md#exchange-lightning-payments))
 only with the `_kassiber_bark_sync` stamp the sync writes on it, which file
 imports strip; the first sync with a build that stamps reads the wallet's
-whole history once when earlier Lightning or on-chain rows lack it (its outcome reports
-`provenance_reread: true`). On-chain rows link under the exchange rules (2026-12-05; see
+whole history once when an earlier Lightning row lacks `_kassiber_bark_sync`
+or an earlier on-chain principal row naming its 64-character transaction hash
+lacks `_kassiber_provenance` (its outcome reports `provenance_reread: true`). On-chain rows link under the exchange rules (2026-12-05; see
 [custody resolution](custody-resolution.md#exchange-withdrawals-that-name-their-txid)):
 a send (`send-onchain`, `offboard`, `onchain-send`) whose `transactionHash`
 names owned watch-only wallets' observed receipts whose owned outputs add up
@@ -649,9 +650,10 @@ to exactly its principal, in one wallet or split across several, and an
 send to or receive from an exchange or a file-imported own wallet naming the
 same txid for exactly the principal books as a
 [recorded counterpart](custody-resolution.md#recorded-counterparts). Only
-rows the Bark sync wrote count (it stamps them with its provenance; a file
-claiming the Bark payload links nothing), never a row the owner set a kind
-or taxability on. Anything less exact holds for review, off-chain
+rows the Bark sync wrote count (it stamps on-chain rows with
+`_kassiber_provenance`; a file claiming the Bark payload links nothing), never
+a row the owner decided about: a kind, a taxability, an Austrian regime or
+category, or an applied commercial document. Anything less exact holds for review, off-chain
 `ark-receive` VTXO hashes stay unscoped, and Ark payments between two of the
 owner's Bark stores are never linked: the sending row names no outpoint,
 txid or payment hash, so there is no exact key.
