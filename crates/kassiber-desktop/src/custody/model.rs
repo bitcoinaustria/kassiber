@@ -68,11 +68,16 @@ pub fn msat_btc(msat: i128) -> String {
 pub fn msat_sats(msat: i128) -> String {
     let neg = msat < 0;
     let a = msat.unsigned_abs();
-    let de = crate::i18n::lang() == crate::i18n::Lang::De;
-    let mut txt = group(&(a / 1000).to_string(), if de { '\u{a0}' } else { ',' });
+    let (sep, dec) = match crate::i18n::lang() {
+        crate::i18n::Lang::En => (',', '.'),
+        crate::i18n::Lang::De => ('\u{a0}', ','),
+        crate::i18n::Lang::DeDe => ('.', ','),
+        crate::i18n::Lang::DeCh => ('’', '.'),
+    };
+    let mut txt = group(&(a / 1000).to_string(), sep);
     let rem = a % 1000;
     if rem != 0 {
-        txt.push(if de { ',' } else { '.' });
+        txt.push(dec);
         txt.push_str(format!("{rem:03}").trim_end_matches('0'));
     }
     format!("{}{txt} sats", if neg { "−" } else { "" })

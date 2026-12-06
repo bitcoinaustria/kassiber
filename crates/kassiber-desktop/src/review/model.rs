@@ -1213,6 +1213,8 @@ pub fn format_exact_decimal(v: &str) -> String {
     let (group, dec) = match crate::i18n::lang() {
         crate::i18n::Lang::En => (',', '.'),
         crate::i18n::Lang::De => ('\u{a0}', ','),
+        crate::i18n::Lang::DeDe => ('.', ','),
+        crate::i18n::Lang::DeCh => ('’', '.'),
     };
     let mut g = String::new();
     for (i, ch) in int.chars().enumerate() {
@@ -1269,8 +1271,8 @@ pub fn price_entry_operations(
 /// The UI language's decimal separator.
 pub fn decimal_separator() -> char {
     match crate::i18n::lang() {
-        crate::i18n::Lang::En => '.',
-        crate::i18n::Lang::De => ',',
+        crate::i18n::Lang::En | crate::i18n::Lang::DeCh => '.',
+        crate::i18n::Lang::De | crate::i18n::Lang::DeDe => ',',
     }
 }
 

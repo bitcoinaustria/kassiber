@@ -86,13 +86,13 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         srow(
             app,
             tk,
-            label,
+            label.clone(),
             desc(tk, auto::setting_text(note)),
             vec![switch(
                 tk,
                 "set-wallet-backend-lookup",
                 on,
-                label,
+                &label,
                 writable,
                 auto::set_enabled,
             )],

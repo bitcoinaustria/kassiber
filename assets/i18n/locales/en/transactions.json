@@ -806,6 +806,144 @@
       "other": "Other",
       "fee": "Fee",
       "readingLabel": "How to read the graph"
+    },
+    "autoSetting": {
+      "heading": "Transaction details",
+      "label": "Fill in transaction details from the wallet's backend",
+      "on": "Opening a transaction asks only the wallet's own backend for missing spent amounts, by transaction id.",
+      "off": "Off: opening a transaction sends nothing. “Look up on-chain” still asks on request.",
+      "fixed": "On. Without a preference file it cannot be changed here.",
+      "failed": "The setting could not be saved."
+    },
+    "route": {
+      "notRecorded": "Not recorded in this book",
+      "notRecordedHelp": "No transaction in this book connects the two, for example a wallet that isn't connected.",
+      "ownerCaveat": "Your link, not chain evidence.",
+      "graphOf": "Graph",
+      "later": "{{duration}} later",
+      "minutes_one": "{{count}} min",
+      "minutes_other": "{{count}} min",
+      "hours_one": "{{count}} hour",
+      "hours_other": "{{count}} hours",
+      "days_one": "{{count}} day",
+      "days_other": "{{count}} days",
+      "months_one": "{{count}} month",
+      "months_other": "{{count}} months",
+      "years_one": "{{count}} year",
+      "years_other": "{{count}} years"
+    },
+    "sources": {
+      "title": "Network & data sources",
+      "row": {
+        "data": "Graph data",
+        "lookup": "On-chain lookup",
+        "explorer": "Explorer links",
+        "inputs": "Spent inputs",
+        "fee": "Fee & size",
+        "confirm": "Confirmation",
+        "exposure": "Public exposure"
+      },
+      "data": {
+        "book": "Stored in this book: the wallet's own sync recorded these inputs and outputs. Reading them sends nothing.",
+        "bookRefs": "Built from transaction references already stored in this book (another row of the same transaction). References do not establish ownership.",
+        "cache": "From public references fetched earlier and kept in this book's cache. Reading them sends nothing.",
+        "public": "From the on-chain lookup you approved for this transaction.",
+        "none": "No inputs or outputs are stored for this row.",
+        "loading": "Reading the local graph…",
+        "error": "The local graph could not be read: {{error}}",
+        "wallet": "Filled in from this wallet's own backend, kept in this book's cache."
+      },
+      "short": {
+        "data": {
+          "book": "Data: this book",
+          "bookRefs": "Data: book references",
+          "cache": "Data: cache",
+          "public": "Data: lookup",
+          "none": "Data: none stored",
+          "loading": "Data: loading",
+          "wallet": "Data: wallet backend"
+        },
+        "lookup": {
+          "notNeeded": "Lookup: not needed",
+          "available": "Lookup: available",
+          "offline": "Lookup: off (offline)",
+          "running": "Lookup: running",
+          "done": "Lookup: done",
+          "failed": "Lookup: failed",
+          "unavailable": "Lookup: not available",
+          "notOffered": "Lookup: not offered"
+        },
+        "explorerHost": "Explorer: {{host}}",
+        "explorerNone": "Explorer: none",
+        "explorerHidden": "Explorer: hidden"
+      },
+      "lookup": {
+        "notOnChain": "Not available: this is not an on-chain Bitcoin or Liquid transaction (Lightning, exchange or manual entry), so there is nothing to look up.",
+        "noTxid": "Not available: the row has no transaction id to look up.",
+        "loading": "Waiting for the local graph.",
+        "notNeeded": "Not needed: every input and output amount is already known locally. Nothing is sent.",
+        "unsupported": "Not offered: this graph shape is not supported, and a lookup would not change it.",
+        "liquidLocal": "Not offered: a Liquid graph stored locally is never replaced, and no backend can reveal confidential amounts.",
+        "offer": "Available on request. It would add {{adds}}",
+        "addsGraph": "the inputs and outputs of this transaction, which are not stored locally.",
+        "addsInputs_one": "the amount of {{count}} spent input, and with it the fee and fee rate.",
+        "addsInputs_other": "the amounts of {{count}} spent inputs, and with them the fee and fee rate.",
+        "sendsTo": "“{{button}}” sends the transaction id {{txid}}, and for missing input amounts the ids of the transactions it spends, to the first of these that answers:",
+        "asks": "“{{button}}” sends the transaction id {{txid}} to {{first}} first{{rest}}. That server sees your IP address; the approval covers this transaction only.",
+        "asksMore_one": ", then if needed {{count}} other configured backend (Network & data sources lists it)",
+        "asksMore_other": ", then if needed {{count}} other configured backends (Network & data sources lists them)",
+        "footnote": "That server sees your IP address and when you asked. The approval covers this transaction only; the next one asks again.",
+        "contactsNone": "No configured {{chain}} backend matches this transaction's network ({{network}}). “{{button}}” would report that without contacting anything.",
+        "offline": "Offline mode is on, so the lookup is switched off and nothing is sent. Turn on “{{online}}” in the title bar's connection panel to use it.",
+        "running": "Looking up: asking the configured backends for this transaction's public references…",
+        "doneGraph": "Lookup done: the graph now shows {{inputs}} inputs and {{outputs}} outputs from public references, kept in this book's cache for next time.",
+        "doneInputs_one": "Lookup done: added the amount of {{count}} spent input. The references stay in this book's cache for next time.",
+        "doneInputs_other": "Lookup done: added the amounts of {{count}} spent inputs. The references stay in this book's cache for next time.",
+        "doneNothing": "Lookup done: the backend returned nothing this graph did not already have.",
+        "failed": "Lookup failed: {{reason}} The graph stored in this book is shown unchanged.",
+        "refusedOffline": "Offline mode refused it before anything was sent.",
+        "filling": "Asking this wallet's own backend for the missing amounts. No other server is asked.",
+        "filled": "Filled in from this wallet's own backend when the transaction opened (Settings → Privacy). The references stay in this book's cache.",
+        "walletOffline": "Offline mode is on, so this wallet's backend was not asked. Nothing was sent.",
+        "walletFailed": "This wallet's backend did not answer: {{reason}} No other server was asked."
+      },
+      "quiet": {
+        "loading": "Loading input amounts…",
+        "offline": "Offline — input amounts not loaded",
+        "failed": "Input amounts unavailable: backend unreachable"
+      },
+      "target": {
+        "wallet": "this wallet's backend",
+        "default": "default"
+      },
+      "explorer": {
+        "configured": "Links open {{host}}, the Explorer API in your backend settings, in the system browser. It sees your IP address and the transaction or address you open.",
+        "public": "Links open the public explorer {{host}} in the system browser. It learns your IP address and the transaction or address you open. Turn this off in Settings → Privacy.",
+        "userOff": "No links: public explorer links are turned off in Settings → Privacy, and no explorer is configured for this layer.",
+        "setupOff": "No links: this book's setup (your own server, offline or regtest) does not use public explorers, and no explorer is configured for this layer.",
+        "notMainnet": "No links: public explorers serve mainnet only, there is none for {{network}}, and no explorer is configured for this layer.",
+        "hidden": "Hidden while amounts and references are hidden (privacy mode).",
+        "notOnChain": "No links: not an on-chain transaction."
+      },
+      "inputs": {
+        "known": "{{known}} of {{count}} spent input amounts known locally.",
+        "confidential": "Liquid amounts are confidential; only the references are known.",
+        "none": "No spent inputs are stored."
+      },
+      "fee": {
+        "known": "{{facts}}, computed from the stored transaction.",
+        "missing": "Unknown until every spent input amount is known.",
+        "none": "Not known locally."
+      },
+      "confirm": {
+        "block": "Confirmed in block {{height}}, as the wallet last synced it.",
+        "noHeight": "Confirmed; the block height is not stored for this row.",
+        "pending": "Unconfirmed when the wallet last synced. Refreshing the book updates it."
+      },
+      "exposure": {
+        "local": "“{{label}}” opens Chain Analysis on this device. Opening it sends nothing; a public acquisition there asks first.",
+        "none": "Not available: it needs a transaction id with its chain and network."
+      }
     }
   },
   "commercial": {
@@ -947,17 +1085,16 @@
     "explainCalculation": "Explain {{label}}",
     "sourceMissing": "Source missing",
     "narrative": {
-      "received": "received",
-      "sent": "sent",
-      "moved": "moved",
-      "theCounterparty": "the counterparty",
       "worthAtTime": "worth {{value}} at the time",
       "noFiatYet": "with no fiat price recorded yet",
       "excludedTreatment": "It is excluded from journal processing",
       "currentTreatment": "It is currently treated as {{treatment}}",
-      "to": "to",
-      "from": "from",
-      "sentence": "You {{action}} {{amount}} {{direction}} {{counterparty}} on {{date}}, {{fiat}}. {{treatment}}."
+      "receivedFrom": "You received {{amount}} from {{counterparty}} on {{date}}, {{fiat}}. {{treatment}}.",
+      "receivedUnknown": "You received {{amount}} on {{date}}, {{fiat}}. {{treatment}}.",
+      "sentTo": "You sent {{amount}} to {{counterparty}} on {{date}}, {{fiat}}. {{treatment}}.",
+      "sentUnknown": "You sent {{amount}} on {{date}}, {{fiat}}. {{treatment}}.",
+      "movedTo": "You moved {{amount}} with {{counterparty}} on {{date}}, {{fiat}}. {{treatment}}.",
+      "movedUnknown": "You moved {{amount}} between your wallets on {{date}}, {{fiat}}. {{treatment}}."
     },
     "kind": "Recorded as",
     "kindHint": "What this transaction is for tax purposes. Income kinds declare earnings at market value; a plain acquisition only records cost basis. Unlike tags, this drives the tax report. Gift, donation, lost and stolen are dispositions but not sales, so they are held for review instead of booked at market value.",
@@ -1279,5 +1416,20 @@
     "exceedsOutbound": "Cannot exceed the outbound total ({{total}})",
     "recordFailed": "Could not record split payout: {{error}}",
     "recorded": "Split payout recorded; reprocessing journals to apply it."
+  },
+  "exportDialog": {
+    "columns_one": "{{count}} column",
+    "columns_other": "{{count}} columns",
+    "showAllColumns": "Show all columns",
+    "showSummary": "Show summary",
+    "value": "Value",
+    "wallet": "Wallet",
+    "direction": "Direction",
+    "reference": "Reference",
+    "summaryTable": "Export preview",
+    "editWallets": "Edit wallets",
+    "timezoneOf": "Timezone: {{zone}}",
+    "invalidRange": "Enter two dates as YYYY-MM-DD, the first not after the second.",
+    "firstRows": "First {{count}} rows"
   }
 }

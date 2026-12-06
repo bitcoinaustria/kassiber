@@ -561,17 +561,16 @@ pub fn format_medium(ts: &str) -> String {
     let day = crate::format::Day::from_epoch_days((secs / 86_400.0).floor() as i64);
     let tod = secs.rem_euclid(86_400.0) as i64;
     let (h, m) = (tod / 3600, (tod % 3600) / 60);
-    match crate::i18n::lang() {
-        crate::i18n::Lang::De => format!("{:02}.{:02}.{}, {:02}:{:02}", day.d, day.m, day.y, h, m),
-        crate::i18n::Lang::En => {
-            let (h12, ap) = match h {
-                0 => (12, "AM"),
-                1..=11 => (h, "AM"),
-                12 => (12, "PM"),
-                _ => (h - 12, "PM"),
-            };
-            format!("{}, {}:{:02} {ap}", day.long(), h12, m)
-        }
+    if crate::i18n::lang().is_german() {
+        format!("{:02}.{:02}.{}, {:02}:{:02}", day.d, day.m, day.y, h, m)
+    } else {
+        let (h12, ap) = match h {
+            0 => (12, "AM"),
+            1..=11 => (h, "AM"),
+            12 => (12, "PM"),
+            _ => (h - 12, "PM"),
+        };
+        format!("{}, {}:{:02} {ap}", day.long(), h12, m)
     }
 }
 

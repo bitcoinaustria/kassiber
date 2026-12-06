@@ -528,7 +528,15 @@
       "tee": "Prompts leave this device for a trusted enclave"
     },
     "favoriteShortcutHint": "Press {{shortcut}} to star or unstar the highlighted model.",
-    "prefixTitle": "Served only by the proxy account with the prefix {{prefix}}"
+    "prefixTitle": "Served only by the proxy account with the prefix {{prefix}}",
+    "where": {
+      "thisMac": "Runs on this Mac",
+      "network": "On your network",
+      "host": "Runs on {{host}}",
+      "vendor": "Sends prompts to {{vendor}}",
+      "openCode": "Sends prompts to the model services OpenCode uses",
+      "checkFailed": "Last check failed"
+    }
   },
   "review": {
     "seedPrompt": "Fix the {{count}} quarantine causes in this book; rows that only wait on a cause clear with it. Page through all cases, gather the available evidence, and put every correction the evidence supports into one server-verified plan with reasons, so I confirm once. Make no unapproved changes. Afterwards, briefly list what still needs evidence or a decision from me.",

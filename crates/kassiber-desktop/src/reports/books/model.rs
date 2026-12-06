@@ -191,10 +191,13 @@ pub enum LongTerm {
 /// The registry entry fields the Books pickers and the book settings dialog need.
 pub struct Country {
     pub code: &'static str,
+    /// Two-letter ISO 3166-1 alpha-2 code for non-generic countries (`None` for `"generic"`).
+    pub iso: Option<&'static str>,
     pub default_method: &'static str,
     pub default_pool_scope: &'static str,
     pub methods: &'static [&'static str],
     pub pool_scopes: &'static [&'static str],
+    pub disposal_orders: &'static [&'static str],
     pub preview: bool,
     pub name_en: &'static str,
     pub name_de: &'static str,
@@ -210,22 +213,26 @@ pub struct Country {
 #[allow(clippy::too_many_arguments)]
 const fn c(
     code: &'static str,
+    iso: Option<&'static str>,
     (name_en, name_de): (&'static str, &'static str),
     preview: bool,
     methods: &'static [&'static str],
     default_method: &'static str,
     pool_scopes: &'static [&'static str],
     default_pool_scope: &'static str,
+    disposal_orders: &'static [&'static str],
     fiat: Option<&'static str>,
     long_term: LongTerm,
     (timezone, tax_year_start, tax_year_editable): (&'static str, &'static str, bool),
 ) -> Country {
     Country {
         code,
+        iso,
         default_method,
         default_pool_scope,
         methods,
         pool_scopes,
+        disposal_orders,
         preview,
         name_en,
         name_de,
@@ -244,18 +251,21 @@ const fn c(
 pub const COUNTRIES: &[Country] = &[
     c(
         "generic",
-        ("Generic", "Allgemein"),
+        None,
+        ("Generic", "Generisch"),
         false,
         &["FIFO", "HIFO", "LIFO", "LOFO", "MOVING_AVERAGE"],
         "FIFO",
         &["global", "wallet"],
         "global",
+        &[],
         None,
         LongTerm::Days,
         ("UTC", "01-01", true),
     ),
     c(
         "at",
+        Some("AT"),
         ("Austria", "Österreich"),
         false,
         &[
@@ -269,138 +279,161 @@ pub const COUNTRIES: &[Country] = &[
         "MOVING_AVERAGE_AT",
         &["global"],
         "global",
+        &["taxable_first", "tax_free_first"],
         Some("EUR"),
         LongTerm::Never,
         ("Europe/Vienna", "01-01", false),
     ),
     c(
         "us",
+        Some("US"),
         ("United States", "Vereinigte Staaten"),
         true,
         &["FIFO", "HIFO", "LIFO", "LOFO"],
         "FIFO",
         &["global", "global_then_wallet", "wallet"],
         "wallet",
+        &[],
         Some("USD"),
         LongTerm::MoreThanOneYear,
         ("UTC", "01-01", false),
     ),
     c(
         "de",
+        Some("DE"),
         ("Germany", "Deutschland"),
         true,
         &["FIFO", "MOVING_AVERAGE_FIFO_PERIOD"],
         "FIFO",
         &["wallet"],
         "wallet",
+        &[],
         Some("EUR"),
         LongTerm::MoreThanOneYear,
         ("Europe/Berlin", "01-01", false),
     ),
     c(
         "ch",
+        Some("CH"),
         ("Switzerland", "Schweiz"),
         true,
         &["FIFO", "MOVING_AVERAGE"],
         "FIFO",
         &["global"],
         "global",
+        &[],
         Some("CHF"),
         LongTerm::Never,
         ("Europe/Zurich", "01-01", false),
     ),
     c(
         "ie",
+        Some("IE"),
         ("Ireland", "Irland"),
         true,
         &["FIFO"],
         "FIFO",
         &["global"],
         "global",
+        &[],
         Some("EUR"),
         LongTerm::Never,
         ("Europe/Dublin", "01-01", false),
     ),
     c(
         "gb",
+        Some("GB"),
         ("United Kingdom", "Vereinigtes Königreich"),
         true,
         &["UK_SHARE_MATCHING"],
         "UK_SHARE_MATCHING",
         &["global"],
         "global",
+        &[],
         Some("GBP"),
         LongTerm::Never,
         ("Europe/London", "04-06", false),
     ),
     c(
         "es",
+        Some("ES"),
         ("Spain", "Spanien"),
         true,
         &["FIFO"],
         "FIFO",
         &["global"],
         "global",
+        &[],
         Some("EUR"),
         LongTerm::Never,
         ("Europe/Madrid", "01-01", false),
     ),
     c(
         "jp",
+        Some("JP"),
         ("Japan", "Japan"),
         true,
         &["JP_MOVING_AVERAGE", "JP_TOTAL_AVERAGE"],
         "JP_TOTAL_AVERAGE",
         &["global"],
         "global",
+        &[],
         Some("JPY"),
         LongTerm::Never,
         ("Asia/Tokyo", "01-01", false),
     ),
     c(
         "au",
+        Some("AU"),
         ("Australia", "Australien"),
         true,
         &["FIFO"],
         "FIFO",
         &["global"],
         "global",
+        &[],
         Some("AUD"),
         LongTerm::MoreThanOneYear,
         ("Australia/Sydney", "07-01", false),
     ),
     c(
         "nz",
+        Some("NZ"),
         ("New Zealand", "Neuseeland"),
         true,
         &["FIFO"],
         "FIFO",
         &["global"],
         "global",
+        &[],
         Some("NZD"),
         LongTerm::Never,
         ("Pacific/Auckland", "04-01", false),
     ),
     c(
         "in",
+        Some("IN"),
         ("India", "Indien"),
         true,
         &["FIFO"],
         "FIFO",
         &["global"],
         "global",
+        &[],
         Some("INR"),
         LongTerm::Never,
         ("Asia/Kolkata", "04-01", false),
     ),
     c(
         "za",
+        Some("ZA"),
         ("South Africa", "Südafrika"),
         true,
         &["FIFO"],
         "FIFO",
         &["global"],
         "global",
+        &[],
         Some("ZAR"),
         LongTerm::Never,
         ("Africa/Johannesburg", "03-01", false),
@@ -464,14 +497,9 @@ pub fn default_method(code: &str) -> String {
         .to_owned()
 }
 
-/// `defaultPoolScope`.
-/// The disposal orders a country offers, its default first (the registry's `disposal_orders`;
-/// only Austria's Alt/Neu split has a choice).
+/// The disposal orders a country offers, its default first (the registry's `disposal_orders`).
 pub fn disposal_orders(code: &str) -> &'static [&'static str] {
-    match code {
-        "at" => &["taxable_first", "tax_free_first"],
-        _ => &[],
-    }
+    country(code).map(|c| c.disposal_orders).unwrap_or(&[])
 }
 
 pub fn default_pool_scope(code: &str) -> String {
@@ -488,7 +516,7 @@ pub fn region_label(code: &str) -> String {
         "at" => t("onboarding:books.region.at"),
         "generic" => t("onboarding:books.region.generic"),
         _ => match country(code) {
-            Some(c) => if lang() == Lang::De {
+            Some(c) => if lang().is_german() {
                 c.name_de
             } else {
                 c.name_en
@@ -544,42 +572,13 @@ pub fn pool_scope_help(scope: &str) -> Option<String> {
     }
 }
 
-pub const MONTHS_LONG_EN: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-pub const MONTHS_LONG_DE: [&str; 12] = [
-    "Jänner",
-    "Februar",
-    "März",
-    "April",
-    "Mai",
-    "Juni",
-    "Juli",
-    "August",
-    "September",
-    "Oktober",
-    "November",
-    "Dezember",
-];
-
 /// A day of the year in words: en `1 July`, de `1. Juli`.
 pub fn day_of_year(m: u32, d: u32) -> String {
-    let i = (m.clamp(1, 12) - 1) as usize;
+    let name = crate::format::long_month_ui(m);
     if lang() == Lang::De {
-        format!("{d}. {}", MONTHS_LONG_DE[i])
+        format!("{d}. {name}")
     } else {
-        format!("{d} {}", MONTHS_LONG_EN[i])
+        format!("{d} {name}")
     }
 }
 
@@ -590,12 +589,7 @@ pub fn long_date(day: crate::format::Day) -> String {
 
 /// The UI language's month name (1-based): en `July`, de `Juli`.
 pub fn month_long(m: u32) -> &'static str {
-    let i = (m.clamp(1, 12) - 1) as usize;
-    if lang() == Lang::De {
-        MONTHS_LONG_DE[i]
-    } else {
-        MONTHS_LONG_EN[i]
-    }
+    crate::format::long_month_ui(m)
 }
 
 /// The fiat currencies a book can report in where its country leaves the choice open: the
@@ -693,7 +687,7 @@ mod tests {
             assert_eq!(unique.len(), picker.len(), "{code}");
         }
         // The notice the screens show is the one the exported reports carry.
-        for l in Lang::ALL {
+        for l in Lang::BASE {
             crate::i18n::set_lang(l);
             assert_eq!(
                 t("common:taxCountry.previewNotice"),

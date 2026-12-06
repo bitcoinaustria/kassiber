@@ -12,39 +12,53 @@ struct Loc {
     prefix_space: bool,
     /// Plain-number grouping (de-AT uses NBSP for plain numbers, `.` inside currency).
     plain_group: char,
-    /// Compact notation: suffixes for 1e6, 1e9 and whether thousands compact (`$71K`).
-    compact_thousands: bool,
+    /// Standard ISO 4217 fraction digits (0 for JPY/KRW/ISK, 2 for EUR/USD/GBP/CHF/…).
+    decimals: usize,
 }
 
 fn loc(cur: &str) -> Loc {
     match cur {
-        "USD" => Loc {
+        "USD" | "GBP" | "CAD" | "AUD" | "NZD" | "SGD" | "HKD" | "MXN" | "INR" | "CNY" => Loc {
             group: ',',
             decimal: '.',
             prefix_space: false,
             plain_group: ',',
-            compact_thousands: true,
+            decimals: 2,
         },
-        "GBP" => Loc {
+        "JPY" | "KRW" => Loc {
             group: ',',
             decimal: '.',
             prefix_space: false,
             plain_group: ',',
-            compact_thousands: true,
+            decimals: 0,
+        },
+        "ZAR" => Loc {
+            group: ',',
+            decimal: '.',
+            prefix_space: true,
+            plain_group: ',',
+            decimals: 2,
         },
         "CHF" => Loc {
             group: '’',
             decimal: '.',
             prefix_space: true,
             plain_group: '’',
-            compact_thousands: false,
+            decimals: 2,
+        },
+        "ISK" => Loc {
+            group: '.',
+            decimal: ',',
+            prefix_space: true,
+            plain_group: NBSP,
+            decimals: 0,
         },
         _ => Loc {
             group: '.',
             decimal: ',',
             prefix_space: true,
             plain_group: NBSP,
-            compact_thousands: false,
+            decimals: 2,
         },
     }
 }
@@ -55,6 +69,17 @@ pub fn symbol(cur: &str) -> String {
         "USD" => "$".into(),
         "GBP" => "£".into(),
         "CHF" => "CHF".into(),
+        "JPY" => "¥".into(),
+        "CNY" => "CN¥".into(),
+        "KRW" => "₩".into(),
+        "CAD" => "CA$".into(),
+        "AUD" => "A$".into(),
+        "NZD" => "NZ$".into(),
+        "SGD" => "S$".into(),
+        "HKD" => "HK$".into(),
+        "MXN" => "MX$".into(),
+        "INR" => "₹".into(),
+        "ZAR" => "R".into(),
         other => other.into(),
     }
 }
@@ -116,12 +141,12 @@ pub fn book_currency(app: &crate::app::App) -> String {
         .unwrap_or_else(|| "EUR".into())
 }
 
-/// `formatFiatAmount`: currency style with the currency's two fraction digits.
+/// `formatFiatAmount`: currency style with the currency's ISO fraction digits (0 for JPY/KRW/ISK, 2 otherwise).
 pub fn fiat(value: f64, cur: &str) -> String {
     if !value.is_finite() {
         return crate::i18n::t("common:state.unpriced");
     }
-    currency_with(value, cur, 2, 0)
+    currency_with(value, cur, loc(cur).decimals, 0)
 }
 
 /// `formatWholeFiatAmount`: no fraction digits.
@@ -133,15 +158,30 @@ pub fn fiat_whole(value: f64, cur: &str) -> String {
 }
 
 /// `formatCompactFiatAmount` / compact currency notation with no fraction digits.
+/// Suffixes (`K`/`M`/`B`/`T` vs `Mio.`/`Mrd.`/`Bio.`) follow the active UI language while
+/// keeping each currency's symbol and grouping conventions.
 pub fn fiat_compact(value: f64, cur: &str) -> String {
+    fiat_compact_in(value, cur, crate::i18n::lang())
+}
+
+/// Compact currency notation in an explicit UI language.
+pub fn fiat_compact_in(value: f64, cur: &str, lang: crate::i18n::Lang) -> String {
     if !value.is_finite() {
-        return crate::i18n::t("common:state.unpriced");
+        return crate::i18n::t_in("common:state.unpriced", lang);
     }
     let l = loc(cur);
     let abs = value.abs();
     let sign = if value < 0.0 { "-" } else { "" };
     let sym = symbol(cur);
-    let (scaled, suffix) = if l.compact_thousands {
+    let german = lang.is_german();
+    let (scaled, suffix) = if german {
+        match abs {
+            a if a >= 1e12 => (a / 1e12, "Bio."),
+            a if a >= 1e9 => (a / 1e9, "Mrd."),
+            a if a >= 1e6 => (a / 1e6, "Mio."),
+            a => (a, ""),
+        }
+    } else {
         match abs {
             a if a >= 1e12 => (a / 1e12, "T"),
             a if a >= 1e9 => (a / 1e9, "B"),
@@ -149,16 +189,10 @@ pub fn fiat_compact(value: f64, cur: &str) -> String {
             a if a >= 1e3 => (a / 1e3, "K"),
             a => (a, ""),
         }
-    } else {
-        match abs {
-            a if a >= 1e9 => (a / 1e9, "Mrd."),
-            a if a >= 1e6 => (a / 1e6, "Mio."),
-            a => (a, ""),
-        }
     };
     let digits = format!("{:.0}", scaled.round());
     if suffix.is_empty() {
-        // de-AT compact keeps grouping off below five digits (`€ 1235`, `€ 71.420`).
+        // German compact keeps grouping off below five digits (`€ 1235`, `€ 71.420`).
         let num = group(&digits, l.group, 5);
         return if l.prefix_space {
             format!("{sign}{sym}{NBSP}{num}")
@@ -166,10 +200,12 @@ pub fn fiat_compact(value: f64, cur: &str) -> String {
             format!("{sign}{sym}{num}")
         };
     }
-    if l.compact_thousands {
-        format!("{sign}{sym}{digits}{suffix}")
-    } else {
+    if german {
         format!("{sign}{digits}{NBSP}{suffix}{NBSP}{sym}")
+    } else if l.prefix_space {
+        format!("{sign}{sym}{NBSP}{digits}{suffix}")
+    } else {
+        format!("{sign}{sym}{digits}{suffix}")
     }
 }
 
@@ -234,12 +270,16 @@ pub fn count(n: usize) -> String {
     count_in(n, crate::i18n::lang())
 }
 
-/// A count in a UI language's grouping (`formatCount`): en `1,234`, de-AT `1\u{a0}234`.
+/// A count in a UI language's grouping (`formatCount`):
+/// en `1,234`, de-AT `1\u{a0}234`, de-DE `1.234`, de-CH `1’234`.
 pub fn count_in(n: usize, lang: crate::i18n::Lang) -> String {
-    match lang {
-        crate::i18n::Lang::En => group(&n.to_string(), ',', 0),
-        crate::i18n::Lang::De => group(&n.to_string(), NBSP, 0),
-    }
+    let sep = match lang {
+        crate::i18n::Lang::En => ',',
+        crate::i18n::Lang::De => NBSP,
+        crate::i18n::Lang::DeDe => '.',
+        crate::i18n::Lang::DeCh => '’',
+    };
+    group(&n.to_string(), sep, 0)
 }
 
 /// `formatBtcAxisFitted` with the tick's `₿ ` shortened to `₿`. Like `formatBtc` without
@@ -283,14 +323,79 @@ const MONTHS: [&str; 12] = [
 const MONTHS_DE: [&str; 12] = [
     "Jän.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sep.", "Okt.", "Nov.", "Dez.",
 ];
+/// de-DE / de-CH short month names (`Jan.`).
+const MONTHS_DE_STANDARD: [&str; 12] = [
+    "Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sep.", "Okt.", "Nov.", "Dez.",
+];
+const MONTHS_LONG: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+const MONTHS_LONG_DE: [&str; 12] = [
+    "Jänner",
+    "Februar",
+    "März",
+    "April",
+    "Mai",
+    "Juni",
+    "Juli",
+    "August",
+    "September",
+    "Oktober",
+    "November",
+    "Dezember",
+];
+const MONTHS_LONG_DE_STANDARD: [&str; 12] = [
+    "Januar",
+    "Februar",
+    "März",
+    "April",
+    "Mai",
+    "Juni",
+    "Juli",
+    "August",
+    "September",
+    "Oktober",
+    "November",
+    "Dezember",
+];
+
+/// All 12 short month names for `lang` (canonical single source across the desktop UI).
+pub fn short_months_in(lang: crate::i18n::Lang) -> &'static [&'static str; 12] {
+    match lang {
+        crate::i18n::Lang::En => &MONTHS,
+        crate::i18n::Lang::De => &MONTHS_DE,
+        crate::i18n::Lang::DeDe | crate::i18n::Lang::DeCh => &MONTHS_DE_STANDARD,
+    }
+}
+
+/// All 12 full month names for `lang` (canonical single source across the desktop UI).
+pub fn long_months_in(lang: crate::i18n::Lang) -> &'static [&'static str; 12] {
+    match lang {
+        crate::i18n::Lang::En => &MONTHS_LONG,
+        crate::i18n::Lang::De => &MONTHS_LONG_DE,
+        crate::i18n::Lang::DeDe | crate::i18n::Lang::DeCh => &MONTHS_LONG_DE_STANDARD,
+    }
+}
 
 /// The UI language's short month name (1-based): en `Jan`, de `Jän.`.
 pub fn short_month_ui(m: u32) -> &'static str {
-    let i = m.clamp(1, 12) as usize - 1;
-    match crate::i18n::lang() {
-        crate::i18n::Lang::En => MONTHS[i],
-        crate::i18n::Lang::De => MONTHS_DE[i],
-    }
+    short_months_in(crate::i18n::lang())[m.clamp(1, 12) as usize - 1]
+}
+
+/// The UI language's full month name (1-based): en `January`, de `Jänner`.
+pub fn long_month_ui(m: u32) -> &'static str {
+    long_months_in(crate::i18n::lang())[m.clamp(1, 12) as usize - 1]
 }
 
 /// A civil UTC date.
@@ -340,6 +445,7 @@ impl Day {
         format!("{:04}-{:02}-{:02}", self.y, self.m, self.d)
     }
     /// `Mar 24` (`month: short, year: 2-digit`).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn month_year(self) -> String {
         format!(
             "{} {:02}",
@@ -361,29 +467,34 @@ impl Day {
 
     /// `{month: "short", year: "2-digit"}`: en `Mar 24`, de `März 24`.
     pub fn month_year_ui(self) -> String {
-        match crate::i18n::lang() {
-            crate::i18n::Lang::En => self.month_year(),
-            crate::i18n::Lang::De => format!(
-                "{} {:02}",
-                MONTHS_DE[self.m as usize - 1],
-                self.y.rem_euclid(100)
-            ),
-        }
+        let lang = crate::i18n::lang();
+        format!(
+            "{} {:02}",
+            short_months_in(lang)[self.m as usize - 1],
+            self.y.rem_euclid(100)
+        )
     }
     /// `{month: "short", day: "numeric"}`: en `Mar 5`, de `5. März`.
     pub fn month_day_ui(self) -> String {
-        match crate::i18n::lang() {
-            crate::i18n::Lang::En => self.month_day(),
-            crate::i18n::Lang::De => format!("{}. {}", self.d, MONTHS_DE[self.m as usize - 1]),
+        let lang = crate::i18n::lang();
+        if lang.is_german() {
+            format!("{}. {}", self.d, short_months_in(lang)[self.m as usize - 1])
+        } else {
+            self.month_day()
         }
     }
     /// `{month: "short", day: "numeric", year: "numeric"}`: en `Mar 5, 2024`, de `5. März 2024`.
     pub fn long_ui(self) -> String {
-        match crate::i18n::lang() {
-            crate::i18n::Lang::En => self.long(),
-            crate::i18n::Lang::De => {
-                format!("{}. {} {}", self.d, MONTHS_DE[self.m as usize - 1], self.y)
-            }
+        let lang = crate::i18n::lang();
+        if lang.is_german() {
+            format!(
+                "{}. {} {}",
+                self.d,
+                short_months_in(lang)[self.m as usize - 1],
+                self.y
+            )
+        } else {
+            self.long()
         }
     }
 }
@@ -512,14 +623,58 @@ mod tests {
     fn matches_intl_de_at() {
         assert_eq!(fiat(71_420.18, "EUR"), "€\u{a0}71.420,18");
         assert_eq!(fiat(-4321.5, "EUR"), "-€\u{a0}4.321,50");
-        assert_eq!(fiat_compact(1_131_296.07, "EUR"), "1\u{a0}Mio.\u{a0}€");
-        assert_eq!(fiat_compact(2_500_000_000.0, "EUR"), "3\u{a0}Mrd.\u{a0}€");
-        assert_eq!(fiat_compact(1234.567, "EUR"), "€\u{a0}1235");
-        assert_eq!(fiat_compact(71_420.18, "EUR"), "€\u{a0}71.420");
-        assert_eq!(fiat_compact(71_420.18, "USD"), "$71K");
+        assert_eq!(
+            fiat_compact_in(1_131_296.07, "EUR", crate::i18n::Lang::De),
+            "1\u{a0}Mio.\u{a0}€"
+        );
+        assert_eq!(
+            fiat_compact_in(2_500_000_000.0, "EUR", crate::i18n::Lang::De),
+            "3\u{a0}Mrd.\u{a0}€"
+        );
+        assert_eq!(
+            fiat_compact_in(1234.567, "EUR", crate::i18n::Lang::De),
+            "€\u{a0}1235"
+        );
+        assert_eq!(
+            fiat_compact_in(71_420.18, "EUR", crate::i18n::Lang::De),
+            "€\u{a0}71.420"
+        );
+        assert_eq!(
+            fiat_compact_in(1_131_296.07, "EUR", crate::i18n::Lang::En),
+            "€\u{a0}1M"
+        );
+        assert_eq!(
+            fiat_compact_in(71_420.18, "USD", crate::i18n::Lang::En),
+            "$71K"
+        );
+        assert_eq!(
+            fiat_compact_in(2_000_000.0, "USD", crate::i18n::Lang::De),
+            "2\u{a0}Mio.\u{a0}$"
+        );
         assert_eq!(fiat_whole(1_131_296.07, "EUR"), "€\u{a0}1.131.296");
         assert_eq!(plain_number(71_420.18, "EUR"), "71\u{a0}420");
         assert_eq!(fiat_price(71_420.18, "EUR"), "71\u{a0}420 EUR");
+    }
+
+    #[test]
+    fn international_currencies_use_iso_decimals_and_symbols() {
+        assert_eq!(fiat(12_345.6, "JPY"), "¥12,346");
+        assert_eq!(fiat(-500.0, "JPY"), "-¥500");
+        assert_eq!(
+            fiat_compact_in(1_500_000.0, "JPY", crate::i18n::Lang::En),
+            "¥2M"
+        );
+        assert_eq!(fiat(1234.5, "AUD"), "A$1,234.50");
+        assert_eq!(fiat(1234.5, "NZD"), "NZ$1,234.50");
+        assert_eq!(fiat(1234.5, "INR"), "₹1,234.50");
+        assert_eq!(fiat(1234.5, "ZAR"), "R\u{a0}1,234.50");
+        assert_eq!(fiat(1234.5, "CAD"), "CA$1,234.50");
+        assert_eq!(fiat(1234.5, "CHF"), "CHF\u{a0}1’234.50");
+        assert_eq!(fiat(1234.5, "ISK"), "ISK\u{a0}1.235");
+        assert_eq!(count_in(1_234, crate::i18n::Lang::En), "1,234");
+        assert_eq!(count_in(1_234, crate::i18n::Lang::De), "1\u{a0}234");
+        assert_eq!(count_in(1_234, crate::i18n::Lang::DeDe), "1.234");
+        assert_eq!(count_in(1_234, crate::i18n::Lang::DeCh), "1’234");
     }
 
     #[test]
@@ -534,6 +689,13 @@ mod tests {
             (d.month_year_ui(), d.month_day_ui(), d.long_ui()),
             ("Jän. 24".into(), "5. Jän.".into(), "5. Jän. 2024".into())
         );
+        crate::i18n::set_lang(crate::i18n::Lang::DeDe);
+        assert_eq!(
+            (d.month_year_ui(), d.month_day_ui(), d.long_ui()),
+            ("Jan. 24".into(), "5. Jan.".into(), "5. Jan. 2024".into())
+        );
+        crate::i18n::set_lang(crate::i18n::Lang::DeCh);
+        assert_eq!(d.long_ui(), "5. Jan. 2024");
         assert_eq!(
             Day {
                 y: 2024,

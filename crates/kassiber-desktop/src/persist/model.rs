@@ -337,11 +337,7 @@ impl UiPrefs {
             }
         }
         UiPrefs {
-            lang: match ui["lang"].as_str() {
-                Some("de") => Lang::De,
-                Some("en") => Lang::En,
-                _ => d.lang,
-            },
+            lang: ui["lang"].as_str().and_then(Lang::parse).unwrap_or(d.lang),
             currency: match ui["currency"].as_str() {
                 Some("eur") => Currency::Fiat,
                 Some("btc") => Currency::Btc,

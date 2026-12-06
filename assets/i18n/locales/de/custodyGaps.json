@@ -1,5 +1,5 @@
 {
-  "description": "Sendungen, die vielleicht über eine nicht verbundene Wallet zu dir zurückgekommen sind. Kassiber schließt keine davon von selbst.",
+  "description": "Ausgänge, die vielleicht über eine nicht verbundene Wallet zu dir zurückgekommen sind. Kassiber schließt keine Lücke von selbst.",
   "coverage": {
     "title": "Scan-Abdeckung",
     "description": "Was Kassiber für jede importierte Wallet gescannt hat. Nur zur Diagnose: Abdeckung verknüpft, klärt oder bucht nichts.",
@@ -12,13 +12,13 @@
     "retired": "Beendete Epoche",
     "started": "Begonnen {{date}}",
     "retiredAt": "Beendet {{date}}",
-    "exclusiveBound": "Exklusive Scan-Grenze: {{index}}",
+    "exclusiveBound": "Obere Scan-Grenze (exkl.): {{index}}",
     "highestUsed": "Höchster verwendeter Index: {{index}}",
     "unused": "Kein verwendeter Index beobachtet",
     "observed": "Beobachtet {{date}}",
     "notObserved": "Für diesen Zweig wurde kein abgeschlossener Scan aufgezeichnet",
     "noBranches": "Es wurde keine Abdeckung eines Ableitungszweigs aufgezeichnet.",
-    "noSources": "Für diese Epoche wurde keine Abdeckung einer Beobachterquelle aufgezeichnet.",
+    "noSources": "Für diese Epoche wurde keine Abdeckung einer Datenquelle aufgezeichnet.",
     "branch": {
       "receive": "Empfangszweig",
       "change": "Wechselgeldzweig"
@@ -26,15 +26,15 @@
   },
   "lineage": {
     "evidence": {
-      "recordedFanout": "Eine Transaktion hat mehrere deiner Wallets bezahlt",
+      "recordedFanout": "Eine Transaktion hat an mehrere deiner Wallets ausgezahlt",
       "multiSourceConsolidation": "Mehrere deiner Wallets haben in eine Transaktion eingezahlt",
       "rowMatched": "Beide Wallets haben dieselbe Transaktion gesehen",
       "nativeTransfer": "Dieselbe Transaktion in beiden Wallets",
       "exchangeTxid": "Börsenauszahlung oder -einzahlung nennt diese Transaktion",
-      "exchangeAmountTime": "Einzige Transaktion mit Betrag und Zeitpunkt einer Börsenauszahlung oder -einzahlung",
+      "exchangeAmountTime": "Nur übereinstimmender Betrag und Zeitpunkt einer Börsenauszahlung oder -einzahlung",
       "exchangeLightning": "Lightning-Zahlung der Börse nennt denselben Payment-Hash",
       "exchangeRecorded": "Börsenauszahlung oder -einzahlung passt zu einem deiner Einträge, den kein Wallet-Backend gesehen hat",
-      "barkTxid": "Bark-Sendung nennt diese Transaktion",
+      "barkTxid": "Bark-Ausgang nennt diese Transaktion",
       "reviewedTransfer": "Von dir verknüpft",
       "reviewedGapBridge": "Du hast einen Weg über eine fehlende Wallet bestätigt",
       "channelLifecycle": "Lightning-Kanal geöffnet oder geschlossen",
@@ -44,23 +44,23 @@
   },
   "reviewQueue": {
     "title": "Vielleicht über eine nicht verbundene Wallet zurückgekommen",
-    "description": "Prüfe die exakten Beträge und bestätige dann den Weg oder lege ihn beiseite. Viel Zeit zwischen Sendung und Rückfluss schwächt den Treffer, blendet ihn aber nicht aus."
+    "description": "Prüfe die exakten Beträge und bestätige dann den Weg oder lege ihn beiseite. Viel Zeit zwischen Ausgang und Rückfluss schwächt den Treffer, blendet ihn aber nicht aus."
   },
   "history": {
     "title": "Geprüfte Verwahrungshistorie",
-    "description": "Entscheidungen bleiben sichtbar. Verwerfungen gelten nur für den geprüften Nachweis-Fingerabdruck."
+    "description": "Entscheidungen bleiben sichtbar. Ablehnungen gelten nur für den geprüften Nachweisstand."
   },
   "reviewHistory": {
     "title": "Unveränderliche Prüfungshistorie",
-    "loading": "Begrenzte Prüfungshistorie wird geladen…",
+    "loading": "Prüfungshistorie wird geladen…",
     "unavailable": "Die Prüfungshistorie ist nicht verfügbar. Ohne verfügbare Vorschau kann keine Korrektur bestätigt werden.",
     "empty": "Für diesen Kandidaten wurde noch keine Prüfentscheidung aufgezeichnet.",
     "revision": "Prüfung {{revision}}",
     "amounts": "Fortgeführt {{retained}} · Rest {{residual}}",
     "residual": "Restentscheidung: {{classification}}",
     "reason": "Prüfnotiz: {{reason}}",
-    "reportImpacts_one": "Diese Entscheidung hat {{count}} Auswirkung auf einen gespeicherten oder eingereichten Bericht aufgezeichnet.",
-    "reportImpacts_other": "Diese Entscheidung hat {{count}} Auswirkungen auf gespeicherte oder eingereichte Berichte aufgezeichnet.",
+    "reportImpacts_one": "Für diese Entscheidung wurde {{count}} Auswirkung auf einen gespeicherten oder eingereichten Bericht protokolliert.",
+    "reportImpacts_other": "Für diese Entscheidung wurden {{count}} Auswirkungen auf gespeicherte oder eingereichte Berichte protokolliert.",
     "events": {
       "review_decision": "Prüfentscheidung",
       "bridge_created": "Geprüfte Brücke erstellt",
@@ -109,15 +109,15 @@
     "correctionPath": "Möchtest du diese Entscheidung korrigieren? Erstelle eine neue unveränderliche Komponentenrevision und aktiviere sie. Kassiber ersetzt die bisherige Brücke, ohne ihre Prüfungshistorie umzuschreiben."
   },
   "actions": {
-    "previewBridge": "Vorschau und bestätigen",
+    "previewBridge": "Prüfen und bestätigen",
     "previewing": "Brücke wird geprüft…",
     "previewReady": "Exakte Brückenvorschau erfolgreich",
-    "previewAmounts": "{{retained}} fortführen; {{residual}} in Verwahrungs-Suspense offenhalten; {{fee}} als bekannte Gebühr erhalten.",
+    "previewAmounts": "{{retained}} fortführen; {{residual}} als Schwebeposten offenhalten; {{fee}} als bekannte Gebühr beibehalten.",
     "reviewWarnings": "Punkte, die weiterhin deine Beurteilung erfordern",
-    "explicitOwnershipConfirmation": "Ich habe diese exakten Beträge und konkurrierenden Erklärungen geprüft. Ich bestätige, dass die fortgeführte Menge unter der Kontrolle des Rechtsträgers dieses Profils blieb. Kassiber leitet dies nicht für mich ab.",
+    "explicitOwnershipConfirmation": "Ich habe diese exakten Beträge und konkurrierenden Erklärungen geprüft. Ich bestätige, dass die fortgeführte Menge unter der Kontrolle der rechtlichen Eigentümerin oder des rechtlichen Eigentümers dieses Buchs blieb. Kassiber leitet dies nicht für mich ab.",
     "confirmBridge": "Geprüfte Brücke erstellen",
     "creating": "Brücke wird erstellt…",
-    "dismiss": "Nicht dasselbe Bitcoin",
+    "dismiss": "Nicht dieselben Bitcoin",
     "dismissConfirm": "Diesen Kandidaten für die aktuellen Nachweise verwerfen? Geänderte Nachweise öffnen ihn erneut.",
     "failed": "Die Aktion für die Verwahrungslücke ist fehlgeschlagen."
   },
@@ -142,7 +142,7 @@
       "previewReady": "Exakte Revisionsvorschau erfolgreich",
       "revision": "Komponentenrevision {{current}} wird in derselben Historie durch Revision {{next}} ersetzt.",
       "amounts": "Die Revision führt {{retained}} fort und lässt {{residual}} für eine getrennte Restentscheidung offen.",
-      "confirmation": "Ich habe diese exakten geänderten Beträge geprüft und bestätige, dass diese Revision die fortgeführte Verwahrung des Rechtsträgers abbildet.",
+      "confirmation": "Ich habe diese exakten geänderten Beträge geprüft und bestätige, dass diese Revision die fortgeführte Eigenverwahrung abbildet.",
       "confirm": "Brückenrevision aktivieren",
       "confirming": "Revision wird aktiviert…"
     }
@@ -155,35 +155,35 @@
     "classificationLabel": "Verwahrungsklassifizierung",
     "reasonLabel": "Prüfnotiz (optional)",
     "reasonPlaceholder": "Dokumentiere die Nachweise oder Beurteilung hinter dieser Restentscheidung.",
-    "taxBoundary": "Dieser Schritt entscheidet nur die Verwahrung. Die länderspezifische steuerliche Behandlung bleibt eine getrennte Prüfung und wird von Kassiber nicht aus diesem Label abgeleitet.",
+    "taxBoundary": "Dieser Schritt klärt nur die Verwahrung. Die länderspezifische steuerliche Behandlung bleibt eine getrennte Prüfung und wird von Kassiber nicht aus dieser Einstufung abgeleitet.",
     "preview": "Exakte Restentscheidung prüfen",
     "previewing": "Restentscheidung wird geprüft…",
     "previewReady": "Exakte Restvorschau erfolgreich",
     "previewAmount": "{{amount}} als {{classification}} klassifizieren.",
     "custodyResultTitle": "Verwahrungsergebnis",
-    "taxMeaningTitle": "Länderspezifische Steuerbedeutung",
+    "taxMeaningTitle": "Steuerliche Bedeutung (je Land)",
     "taxMeaningUnassigned": "Wird durch diese Verwahrungsaktion nicht festgelegt.",
     "giftLossTaxReview": "Schenkungs- und Verlustlabels benötigen vor dem endgültigen Bericht weiterhin eine länderspezifische Steuerprüfung.",
     "confirmation": "Ich habe diese exakte Restmenge geprüft und bestätige das gewählte Verwahrungsergebnis. Mir ist bewusst, dass dadurch keine länderspezifische steuerliche Behandlung festgelegt wird.",
     "confirm": "Exakten Rest klassifizieren",
     "confirming": "Rest wird klassifiziert…",
     "custodyState": {
-      "external_confirmed": "Die geprüfte Menge verlässt die Verwahrung dieses Rechtsträgers.",
-      "internal_reviewed": "Die geprüfte Menge bleibt unter der Verwahrung dieses Rechtsträgers.",
-      "custody_suspense": "Die geprüfte Menge bleibt im Verwahrungs-Suspense und blockiert weiterhin die endgültige Basis."
+      "external_confirmed": "Die geprüfte Menge verlässt deine Eigenverwahrung.",
+      "internal_reviewed": "Die geprüfte Menge bleibt in deiner Eigenverwahrung.",
+      "custody_suspense": "Die geprüfte Menge bleibt als Schwebeposten offen und blockiert weiterhin die endgültigen Anschaffungskosten."
     },
     "options": {
       "external_payment": {
         "label": "Externe Zahlung",
-        "description": "Die Menge verließ die Verwahrung des Rechtsträgers als Zahlung; die steuerliche Bedeutung bleibt getrennt."
+        "description": "Die Menge verließ deine Eigenverwahrung als Zahlung; die steuerliche Bedeutung bleibt getrennt."
       },
       "external_disposal": {
         "label": "Externe Veräußerung",
-        "description": "Die Menge verließ die Verwahrung des Rechtsträgers in einer geprüften Veräußerung; die länderspezifische Behandlung bleibt getrennt."
+        "description": "Die Menge verließ deine Eigenverwahrung in einer geprüften Veräußerung; die länderspezifische Behandlung bleibt getrennt."
       },
       "external_gift": {
         "label": "Externe Schenkung",
-        "description": "Die Menge verließ die Verwahrung des Rechtsträgers als Schenkung; eine länderspezifische Steuerprüfung ist weiterhin erforderlich."
+        "description": "Die Menge verließ deine Eigenverwahrung als Schenkung; eine länderspezifische Steuerprüfung ist weiterhin erforderlich."
       },
       "external_loss": {
         "label": "Externer Verlust",
@@ -191,20 +191,20 @@
       },
       "retained_custody": {
         "label": "Verwahrung fortgeführt",
-        "description": "Die Menge blieb trotz der fehlenden Wallet-Historie unter Kontrolle desselben Rechtsträgers."
+        "description": "Die Menge blieb trotz der fehlenden Wallet-Historie unter deiner Kontrolle."
       },
       "suspense_continuation": {
-        "label": "Im Verwahrungs-Suspense belassen",
+        "label": "Als Schwebeposten belassen",
         "description": "Es gibt noch nicht genug Nachweise; diese exakte Menge bleibt ungeklärt und blockierend."
       }
     }
   },
   "warnings": {
     "manual_review_required": "Diese Brücke beruht auf deiner Prüfung und wird weder durch den Wallet-Scan noch durch die Vorschlagsbewertung bewiesen.",
-    "weak_advisory_evidence": "Betrag und Zeitraum allein sind mehrdeutig. Dieser Hinweis war nicht für eine automatische Hochstufung geeignet.",
+    "weak_advisory_evidence": "Dieser Hinweis stützt sich nur auf schwache Anhaltspunkte und erfüllt nicht die Kriterien für eine automatische Übernahme als Prüfkandidat.",
     "competing_candidates": "Andere plausible Rückflussgruppen konkurrieren mit dieser Erklärung. Prüfe sie, bevor du diese Brücke auswählst.",
-    "unresolved_residual": "Ein Teil des abgeflossenen Hauptbetrags bleibt im Verwahrungs-Suspense und benötigt später eine Entscheidung.",
-    "excess_return_unclassified": "Der Rückfluss übersteigt den abgeflossenen Hauptbetrag. Der Überschuss wird von dieser Brücke nicht fortgeführt und benötigt eine eigene Herkunftsklassifizierung."
+    "unresolved_residual": "Ein Teil des abgegangenen Betrags bleibt als Schwebeposten offen und erfordert später eine Entscheidung.",
+    "excess_return_unclassified": "Der Rückfluss übersteigt den abgegangenen Betrag. Der Überschuss wird von dieser Brücke nicht fortgeführt und benötigt eine eigene Herkunftsklassifizierung."
   },
   "filedImpact": {
     "title": "Gespeicherter oder eingereichter Bericht könnte eine Berichtigung benötigen",
@@ -226,41 +226,41 @@
     "structured_samourai_policy": "Geprüfte Samourai-Rollen- und Bereichsmetadaten stützen den Pfad.",
     "structured_custody_chronology": "Typisierte Wallet-Epochen stützen den Übergang.",
     "structured_custody_topology": "Typisierte Verwahrungstopologie stützt den Übergang.",
-    "promotion_eligible_structured_signal": "Strukturierte Nachweise und der Abstand zum Mitbewerber machen dies zu einem Prüfkandidaten.",
+    "promotion_eligible_structured_signal": "Strukturierte Nachweise und der klare Abstand zu konkurrierenden Erklärungen machen dies zu einem Prüfkandidaten.",
     "search_hint_only": "Betrag und Zeitraum allein ergeben nur einen nicht blockierenden Suchhinweis.",
-    "competitor_margin_insufficient": "Eine konkurrierende Erklärung liegt zu nahe für eine Hochstufung.",
-    "promotion_ineligible_external_origin": "Typisierte Geschäftsnachweise weisen auf eine externe Herkunft hin.",
-    "split_source": "Mehrere ausgehende Transaktionen bilden die vorgeschlagene Quellgrenze.",
-    "split_return": "Mehrere eingehende Transaktionen bilden die vorgeschlagene Rückflussgrenze.",
+    "competitor_margin_insufficient": "Konkurrierende Erklärungen liegen zu nah aneinander für eine automatische Übernahme als Prüfkandidat.",
+    "promotion_ineligible_external_origin": "Strukturierte Geschäftsbelege weisen auf eine externe Herkunft hin.",
+    "split_source": "Mehrere ausgehende Transaktionen bilden die vorgeschlagene Ausgangsseite.",
+    "split_return": "Mehrere eingehende Transaktionen bilden die vorgeschlagene Rückflussseite.",
     "unresolved_residual": "Ein Teil der abgeflossenen Menge bleibt ungeklärt.",
     "return_exceeds_source": "Die vorgeschlagenen Rückflüsse übersteigen die Quellmenge; der Überschuss benötigt eine eigene Klassifizierung."
   },
   "empty": {
     "title": "Keine Rückflüsse über fehlende Wallets gefunden",
-    "body": "Kassiber hat keine Sendung gefunden, die über eine nicht verbundene Wallet zurückgekommen sein könnte."
+    "body": "Kassiber hat keinen Ausgang gefunden, der über eine nicht verbundene Wallet zurückgekommen sein könnte."
   },
   "processing": {
     "title": "Journale müssen neu berechnet werden",
-    "body": "Berechne die Journale neu, bevor du diese Liste als vollständig liest."
+    "body": "Deine Daten haben sich seit der letzten Berechnung geändert. Berechne die Journale neu, bevor du diese Liste als vollständig betrachtest."
   },
   "searchIncomplete": {
     "title": "Die Vorschlagssuche hat eine Kapazitätsgrenze erreicht",
-    "body": "Die sichtbaren Hinweise können unvollständig sein. Dies ist eine Einschränkung der beratenden Suche, kein Nachweis einer Veräußerung und für sich allein kein Steuerberichts-Blocker."
+    "body": "Die sichtbaren Hinweise können unvollständig sein. Dies ist eine Einschränkung der unverbindlichen Suche, kein Nachweis einer Veräußerung und für sich allein kein Steuerberichts-Blocker."
   },
   "blocking": {
     "title": "Ein Verwahrungsbetrag braucht noch eine Entscheidung",
-    "body_one": "{{count}} Verwahrungsfall hält die Steuerbasis zurück, und kein Vorschlag zu fehlenden Wallets erklärt ihn. Prüfe ihn auf der Seite Prüfung oder erfasse eine Komponente.",
-    "body_other": "{{count}} Verwahrungsfälle halten die Steuerbasis zurück, und kein Vorschlag zu fehlenden Wallets erklärt sie. Prüfe sie auf der Seite Prüfung oder erfasse eine Komponente."
+    "body_one": "{{count}} Verwahrungsfall blockiert die Anschaffungskosten, und kein Vorschlag zu fehlenden Wallets erklärt ihn. Prüfe ihn auf der Seite Prüfung oder erfasse eine Komponente.",
+    "body_other": "{{count}} Verwahrungsfälle blockieren die Anschaffungskosten, und kein Vorschlag zu fehlenden Wallets erklärt sie. Prüfe sie auf der Seite Prüfung oder erfasse eine Komponente."
   },
   "unavailable": {
     "title": "Verwahrungslücken nicht verfügbar",
     "body": "Kassiber konnte die Übersicht der Verwahrungslücken nicht laden."
   },
   "verdict": {
-    "needs_one": "{{count}} Sendung ist vielleicht über eine nicht verbundene Wallet zurückgekommen",
-    "needs_other": "{{count}} Sendungen sind vielleicht über eine nicht verbundene Wallet zurückgekommen",
+    "needs_one": "{{count}} Ausgang ist vielleicht über eine nicht verbundene Wallet zurückgekommen",
+    "needs_other": "{{count}} Ausgänge sind vielleicht über eine nicht verbundene Wallet zurückgekommen",
     "needsBody": "Das sind Vorschläge, keine Sperren: Sie blockieren keine Berichte. Prüfe einen, wenn eine nicht verbundene Wallet ihn erklären könnte.",
-    "needsBlockingBody_one": "Bis er geprüft ist, hält {{count}} Verwahrungsfall die Steuerbasis zurück. Kassiber schließt keine Lücke von selbst.",
-    "needsBlockingBody_other": "Bis sie geprüft sind, halten {{count}} Verwahrungsfälle die Steuerbasis zurück. Kassiber schließt keine Lücke von selbst."
+    "needsBlockingBody_one": "Bis er geprüft ist, blockiert {{count}} Verwahrungsfall die Anschaffungskosten. Kassiber schließt keine Lücke von selbst.",
+    "needsBlockingBody_other": "Bis sie geprüft sind, blockieren {{count}} Verwahrungsfälle die Anschaffungskosten. Kassiber schließt keine Lücke von selbst."
   }
 }

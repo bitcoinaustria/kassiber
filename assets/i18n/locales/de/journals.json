@@ -2,19 +2,19 @@
   "processing": {
     "title": "Journale werden aktualisiert",
     "alreadyTitle": "Journalverarbeitung läuft bereits",
-    "alreadyBody": "Kassiber aktualisiert den Journalstatus bereits.",
+    "alreadyBody": "Der Journalstand wird aktualisiert, sobald die Verarbeitung fertig ist.",
     "startedTitle": "Journalverarbeitung gestartet",
-    "startedBody": "Kassiber erstellt den berichtsfertigen Journalstatus neu.",
+    "startedBody": "Der Journalstand wird aktualisiert, sobald die Verarbeitung fertig ist.",
     "successTitle": "Journale verarbeitet",
     "failedTitle": "Journalverarbeitung fehlgeschlagen",
     "failedBody": "Journale konnten nicht verarbeitet werden.",
     "reportHint": "Berichte werden nach Abschluss der Verarbeitung aktualisiert",
     "phase": {
       "writerWait": "Warten auf den Datenbankzugriff",
-      "autoPair": "Eindeutige Übertragungen zwischen eigenen Wallets verknüpfen",
-      "preparing": "Journaleingaben werden vorbereitet",
-      "repairing": "Überschneidende Quellen werden geprüft",
-      "pricing": "Zwischengespeicherte Preise werden angewendet",
+      "autoPair": "Eindeutige Übertragungen zwischen eigenen Wallets werden verknüpft",
+      "preparing": "Journaldaten werden vorbereitet",
+      "repairing": "Überlappende Quellen werden geprüft",
+      "pricing": "Kurse aus dem Cache werden angewendet",
       "building": "Journaleinträge werden erstellt",
       "storing": "Journale werden gespeichert",
       "complete": "Journale gespeichert",
@@ -25,11 +25,11 @@
   "ledger": {
     "tabs": {
       "state": "Status",
-      "reportable": "Hauptbuch-Einträge"
+      "reportable": "Hauptbucheinträge"
     },
     "actions": {
       "processJournals": "Journale verarbeiten",
-      "viewLedgerEntries": "Hauptbuch-Einträge anzeigen",
+      "viewLedgerEntries": "Hauptbucheinträge anzeigen",
       "verifyJournals": "Reproduzierbarkeit prüfen"
     },
     "unavailable": {
@@ -39,12 +39,12 @@
     "metric": {
       "status": "Status",
       "transactions": "Transaktionen",
-      "transactionsSub": "Eingangszeilen",
+      "transactionsSub": "Ausgangsdaten",
       "journalEntries": "Journaleinträge",
       "journalEntriesSub": "verarbeitete Zeilen",
       "quarantine": "Quarantäne",
       "quarantineHeld": "aus Berichten zurückgehalten",
-      "quarantineClear": "sauber"
+      "quarantineClear": "frei"
     },
     "readiness": {
       "blocked": "Blockiert",
@@ -58,22 +58,22 @@
     },
     "entryMix": {
       "title": "Eintragsverteilung",
-      "description": "Aktuelle verarbeitete Journalzusammensetzung.",
+      "description": "Aktuelle Zusammensetzung der verarbeiteten Journaleinträge.",
       "empty": "Noch keine verarbeiteten Journalzeilen.",
       "transferRows": "{{count}} Ein-/Ausgangszeilen",
       "rows": "{{count}} Zeilen"
     },
     "entries": {
       "title": "Journaleinträge",
-      "rowsDescription": "Zeige die neuesten {{rows}} von {{total}} {{label}}.",
+      "rowsDescription": "Die neuesten {{rows}} von {{total}} {{label}} werden angezeigt.",
       "labelProcessedRows": "verarbeiteten Zeilen",
-      "labelTransferRows": "Transfer-Ein-/Ausgangszeilen",
+      "labelTransferRows": "Übertragungszeilen (Ein-/Ausgang)",
       "labelTypedRows": "{{type}}-Zeilen",
       "outgoingSide": "Ausgehende Seite",
       "incomingSide": "Eingehende Seite",
       "openTransactionAria": "Transaktion für {{type}}-Journalzeile öffnen",
-      "emptyFiltered": "Keine aktuellen {{label}} im aktuellen Journal-Snapshot vorhanden.",
-      "empty": "Keine aktuellen Zeilen im aktuellen Journal-Snapshot vorhanden.",
+      "emptyFiltered": "Der aktuelle Journal-Snapshot enthält keine passenden {{label}}.",
+      "empty": "Der aktuelle Journal-Snapshot enthält keine Zeilen.",
       "column": {
         "wallet": "Wallet",
         "quantity": "Menge",
@@ -86,11 +86,11 @@
       "disposal": "Veräußerung",
       "income": "Einkünfte",
       "fee": "Gebühr",
-      "transferFee": "Transfergebühr",
-      "transfer": "Transfer",
-      "transferIn": "Transfer ein",
-      "transferOut": "Transfer aus",
-      "neutralSwap": "Neutraler Tausch"
+      "transferFee": "Übertragungsgebühr",
+      "transfer": "Übertragung",
+      "transferIn": "Übertragung (Eingang)",
+      "transferOut": "Übertragung (Ausgang)",
+      "neutralSwap": "Steuerneutraler Tausch"
     },
     "verify": {
       "title": "Reproduzierbarkeit der Journale prüfen",
@@ -113,21 +113,21 @@
   },
   "reportable": {
     "unavailable": {
-      "title": "Hauptbuch-Einträge nicht verfügbar",
+      "title": "Hauptbucheinträge nicht verfügbar",
       "fallback": "Journaleinträge konnten nicht geladen werden."
     },
-    "description": "Journaleinträge, die durch das Verarbeiten von Transaktionen in Tranchen, Bewertung, Anschaffungskosten, Erlös und Gewinn/Verlust entstehen.",
+    "description": "Journaleinträge aus der Verarbeitung von Transaktionen – mit Tranchen, Bewertung, Anschaffungskosten, Erlös und Gewinn/Verlust.",
     "badge": {
       "stale": "veraltet",
       "entries": "{{count}} Einträge"
     },
-    "tableTitle": "Verarbeitete Hauptbuch-Einträge",
+    "tableTitle": "Verarbeitete Hauptbucheinträge",
     "searchPlaceholder": "Wallet, Eintrag, Asset, Bewertung suchen…",
     "empty": "Noch keine verarbeiteten Journaleinträge. Verarbeite Journale nach dem Import von Transaktionen.",
     "actions": {
       "processJournals": "Journale verarbeiten"
     },
-    "atKennzahl": "AT Kennzahl {{kennzahl}}",
+    "atKennzahl": "AT-Kennzahl {{kennzahl}}",
     "eventTitle": "{{type}} · {{description}}",
     "basis": {
       "amount": "Anschaffungskosten {{value}}",
@@ -139,20 +139,20 @@
       "label": "Bewertung",
       "manual": "Manueller Preis",
       "source": "Quellenpreis",
-      "cached": "Zwischengespeicherter Marktkurs",
-      "providerSample": "Anbieter-Marktstichprobe",
-      "providerPrice": "Anbieter-Marktpreis",
+      "cached": "Marktkurs aus dem Cache",
+      "providerSample": "Provider-Marktkurs (Stichprobe)",
+      "providerPrice": "Provider-Marktpreis",
       "qualified": "{{source}} ({{quality}})"
     },
     "nextAction": {
-      "needsJournals": "Verarbeite Journale, bevor du dich auf diesen Eintrag verlässt",
+      "needsJournals": "Verarbeite die Journale, bevor du dich auf diesen Eintrag verlässt",
       "austrianMapping": "Bereit für österreichische Berichtszuordnung",
       "reports": "Bereit für Berichte"
     },
     "evidence": {
       "austrianMapping": "Österreichische Formularzuordnung {{kennzahl}}",
       "pricedBy": "Bewertet durch {{source}}",
-      "transferMatching": "Übernommen durch Übertragungs-Abgleich",
+      "transferMatching": "Buchwertfortführung durch Übertragungsabgleich",
       "journalProcessing": "Berechnet durch Journalverarbeitung"
     }
   },
@@ -162,41 +162,41 @@
       "fallback": "Die Quarantäne konnte nicht geladen werden."
     },
     "actions": {
-      "fixWithAssistant": "Mit Assistent beheben"
+      "fixWithAssistant": "Mit dem Assistenten beheben"
     },
     "ownerFallback": "Aktives Buch",
     "detail": {
-      "resolveError": "Diese Transaktion konnte nicht aus der Quarantäne-Warteschlange geöffnet werden."
+      "resolveError": "Die Quarantäneliste konnte nicht aktualisiert werden. Lade sie neu und prüfe, ob deine Änderung übernommen wurde."
     },
     "cause": {
       "ownershipSourceMissing": {
         "title": "Historie der sendenden Wallet fehlt",
         "why": "Dieser Eingang gibt Coins aus, die zu {{wallets}} gehören, aber der Ausgang dieser Wallet fehlt im Buch.",
-        "provide": "Synchronisiere {{wallets}} (bei vielen genutzten Adressen das Gap-Limit erhöhen) oder importiere ihre Historie. Danach bucht Kassiber den Vorgang als Transfer zwischen deinen Wallets."
+        "provide": "Synchronisiere {{wallets}} (bei vielen genutzten Adressen das Gap-Limit erhöhen) oder importiere ihre Historie. Danach bucht Kassiber den Vorgang als Übertragung zwischen deinen Wallets."
       },
       "ownershipSourceAmbiguous": {
         "title": "Mehrere eigene Wallets kommen als Absender infrage",
         "why": "Die Inputs gehören zu mehr als einer deiner Wallets oder ihr Netzwerk passt nicht zur Transaktion.",
-        "provide": "Öffne die Abgleich-Werkzeuge und wähle, welche Wallets diesen Transfer finanziert haben."
+        "provide": "Öffne die Abgleich-Tools und wähle, aus welchen Wallets diese Übertragung stammt."
       },
       "ownershipDestinationAmbiguous": {
-        "title": "Mehrere Eingänge passen zu diesem Transfer",
-        "why": "{{wallet}} hat mehr als einen Eingang, der die Gegenseite dieses Transfers sein könnte.",
+        "title": "Mehrere Eingänge passen zu dieser Übertragung",
+        "why": "{{wallet}} hat mehr als einen Eingang, der die Gegenseite dieser Übertragung sein könnte.",
         "provide": "Öffne die Abgleich-Werkzeuge und wähle den passenden Eingang."
       },
       "ownershipDestinationMissingRef": {
         "title": "Ziel-Wallet fehlt in diesem Buch",
         "why": "Laut Blockchain gingen die Coins an eine Adresse einer deiner Wallets, die in diesem Buch aber nicht eingerichtet ist.",
-        "provide": "Verbinde diese Wallet mit dem Buch oder prüfe ihre Einrichtung."
+        "provide": "Verbinde diese Wallet mit dem Buch oder prüfe ihre Konfiguration."
       },
       "ownershipAmountMismatch": {
-        "title": "Gebuchter Betrag passt nicht zur Blockchain",
+        "title": "Erfasster Betrag passt nicht zur Blockchain",
         "why": "Die Outputs an deine eigenen Wallets sind größer als Betrag plus Gebühr dieser Zeile.",
         "provide": "Synchronisiere die sendende Wallet erneut, damit der Betrag aus der Blockchain stammt."
       },
       "ownershipConservation": {
-        "title": "Die Beträge dieses Transfers gehen nicht auf",
-        "why": "Inputs, Outputs und Gebühr dieses Transfers zwischen deinen Wallets lassen sich nicht ausgleichen.",
+        "title": "Die Beträge dieser Übertragung gehen nicht auf",
+        "why": "Inputs, Outputs und Gebühr dieser Übertragung zwischen deinen Wallets lassen sich nicht ausgleichen.",
         "provide": "Synchronisiere die beteiligten Wallets erneut; bleiben die Beträge widersprüchlich, prüfe die importierte Datei."
       },
       "ownershipFeeEvidence": {
@@ -206,7 +206,7 @@
       },
       "ownershipAssetEvidence": {
         "title": "Output-Beträge sind verborgen oder unvollständig",
-        "why": "Ein Output an deine Wallet hat keinen lesbaren Betrag oder Asset (z. B. vertrauliche Liquid-Beträge).",
+        "why": "Ein Output an deine Wallet hat weder einen lesbaren Betrag noch ein lesbares Asset (z. B. vertrauliche Liquid-Beträge).",
         "provide": "Synchronisiere die empfangende Wallet mit ihrem Descriptor, damit Kassiber die Beträge lesen kann."
       },
       "ownershipAmbiguousOutput": {
@@ -220,8 +220,8 @@
         "provide": "Lösche den doppelten Import oder schließe ihn aus und behalte die Zeile aus der Blockchain."
       },
       "liquidGraphIncomplete": {
-        "title": "Liquid-Transfer ist unvollständig",
-        "why": "Kassiber hat nur einen Teil der Eingänge dieses Liquid-Transfers in deinen Wallets gefunden.",
+        "title": "Liquid-Übertragung ist unvollständig",
+        "why": "Kassiber hat nur einen Teil der Eingänge dieser Liquid-Übertragung in deinen Wallets gefunden.",
         "provide": "Synchronisiere alle beteiligten Liquid-Wallets oder verbinde die Wallet, die den Rest erhalten hat."
       },
       "recordedAuthorityConflict": {
@@ -230,29 +230,29 @@
         "provide": "Verknüpfe sie in den Abgleich-Werkzeugen mit dem passenden Eingang. Ist die Seite aus der Datei veraltet, kann ein Sync dieser Wallet sie aus der Blockchain bestätigen."
       },
       "unlinkedAutomaticPair": {
-        "title": "Du hast die Verknüpfung dieser Sendung von {{wallet}} aufgehoben",
-        "why": "Die Coins kamen in einer Wallet an, die dir gehört. Darum kann Kassiber sie nicht als Zahlung buchen, und Steuerberichte warten, bis du sagst, was es war.",
+        "title": "Du hast die Verknüpfung dieses Ausgangs von {{wallet}} aufgehoben",
+        "why": "Du hast die automatische Verknüpfung entfernt. Die Coins kamen in einer Wallet an, die dir gehört. Darum kann Kassiber sie nicht als Zahlung buchen, und Steuerberichte warten, bis du den Vorgang einordnest.",
         "provide": "War es deine eigene Bewegung, verknüpfe sie wieder. Kam sie woanders an, verknüpfe sie mit diesem Eingang."
       },
       "chronologyMismatch": {
-        "title": "Transfer kommt an, bevor er abgeht",
+        "title": "Übertragung kommt an, bevor sie abgeht",
         "why": "Die Empfangsseite ist um mehr als die erlaubte Zeitabweichung früher datiert als die Sendeseite.",
         "provide": "Prüfe die Zeitstempel der importierten Zeilen (Zeitzone) oder verknüpfe die richtigen Transaktionen."
       },
       "networkMismatch": {
-        "title": "Transfer über verschiedene Netzwerke",
+        "title": "Übertragung über verschiedene Netzwerke",
         "why": "Die beiden verknüpften Seiten liegen in verschiedenen Netzwerken oder Einheiten.",
         "provide": "Hebe die Verknüpfung auf oder erfasse den Vorgang in den Abgleich-Werkzeugen als Swap."
       },
       "feeImplausible": {
-        "title": "In diesem Transfer fehlt zu viel",
-        "why": "Mehr als 1 % (mindestens 2.500 Sats) dieses Transfers ist weder durch den Eingang noch durch die Gebühr erklärt.",
+        "title": "Bei dieser Übertragung fehlt zu viel",
+        "why": "Mehr als 1 % (mindestens 2.500 Sats) dieser Übertragung sind weder durch den Eingang noch durch die Gebühr erklärt.",
         "provide": "Ging ein Teil an eine andere Wallet von dir, verbinde sie; sonst verknüpfe den richtigen Eingang oder erfasse die Differenz."
       },
       "privacyHopReceipt": {
         "title": "Gemeinsamer Eingang braucht eine Einordnung",
         "why": "Diese Wallet hat aus der gemeinsamen Transaktion (etwa einem Payjoin) mehr erhalten, als sie eingebracht hat. Wofür die andere Partei bezahlt hat, zeigt die Blockchain nicht.",
-        "provide": "Gehören die anderen Eingänge nicht dir, ordne den Eingang im Steuer-Tab der Transaktion ein (Einkommen, Kauf, …). Gehören sie dir, füge stattdessen diese Wallet hinzu. Ihn auszuschließen würde einen echten Eingang verwerfen."
+        "provide": "Gehören die anderen Inputs nicht dir, ordne den Eingang im Steuer-Tab der Transaktion ein (Einkünfte, Kauf, …). Gehören sie dir, füge stattdessen diese Wallet hinzu. Ihn auszuschließen würde einen echten Eingang verwerfen."
       },
       "privacyHop": {
         "title": "CoinJoin oder gemeinsame Transaktion braucht Nachweise",
@@ -266,7 +266,7 @@
       },
       "channelOpen": {
         "title": "Lightning-Kanalöffnung ist nicht erklärt",
-        "why": "Die On-chain-Finanzierung ist größer als der laut Node in den Kanal eingezahlte Betrag.",
+        "why": "Die On-chain-Einzahlung ist größer als der laut Node in den Kanal eingezahlte Betrag.",
         "provide": "Importiere die Historie des Lightning-Nodes oder verbinde die Wallet, die das Wechselgeld erhalten hat."
       },
       "channelClose": {
@@ -281,8 +281,8 @@
       },
       "nativeTransitionAmountMismatch": {
         "title": "Swap-Beträge gleichen sich nicht aus",
-        "why": "Die nachgewiesene Swap-Route hält die Beträge auf beiden Seiten nicht gleich.",
-        "provide": "Hänge den Beleg des Swap-Anbieters an und prüfe den Swap."
+        "why": "Bei der nachgewiesenen Swap-Route stimmen die Beträge auf beiden Seiten nicht überein.",
+        "provide": "Hänge den Beleg des Swap-Providers an und prüfe den Swap."
       },
       "nativeTransitionFeeTiming": {
         "title": "Swap-Gebühr fällt auf einen anderen Tag",
@@ -296,28 +296,28 @@
       },
       "importDuplicate": {
         "title": "Eine importierte Transaktion ist möglicherweise doppelt gespeichert",
-        "why": "Zeilen aus getrennten Importen dieses Börsen- oder Wallet-Exports sehen gleich aus und sind mehr, als ein einzelner Export enthielt. Ältere Versionen haben Zeilen ohne eigene ID nach ihrer Position in der Datei nummeriert, daher konnte ein späterer, längerer Export dieselbe Transaktion noch einmal speichern. Kassiber hält jede Kopie zurück und wählt keine für dich aus.",
-        "provide": "Vergleiche die Exporte des Anbieters. Schließe jede Zeile aus, die eine andere Transaktion kopiert. Ist jede Zeile eine eigene Transaktion, bestätige das stattdessen mit der Prüfung confirm_distinct_import_rows (kassiber review plan, dann review apply); dabei wird nichts ausgeschlossen."
+        "why": "Zeilen aus getrennten Importen dieses Börsen- oder Wallet-Exports sind identisch, und es sind mehr Zeilen, als ein einzelner Export enthielt. Kassiber zählt sie nicht doppelt und verwirft auch keine Zeile ohne deine Entscheidung.",
+        "provide": "Vergleiche die Exporte des Providers. Schließe jede Zeile aus, die eine andere Transaktion kopiert. Ist jede Zeile eine eigene Transaktion, bestätige das stattdessen mit der Prüfung confirm_distinct_import_rows (kassiber review plan, dann review apply); dabei wird nichts ausgeschlossen."
       },
       "importDuplicateRefill": {
         "title": "Ein neuerer Import wiederholt möglicherweise eine ausgeschlossene Transaktion",
         "why": "Du hast eine frühere Kopie dieser gleich aussehenden Zeilen ausgeschlossen. Ein späterer Export dieser Börse oder Wallet hat danach eine Zeile an der Stelle dieser Kopie hinzugefügt. Kassiber kann nicht erkennen, ob die neue Zeile die ausgeschlossene Transaktion oder eine eigene ist, hält die Zeilen daher zurück und wählt keine für dich aus.",
-        "provide": "Vergleiche die Exporte des Anbieters. Ist die neue Zeile die ausgeschlossene Transaktion, schließe sie ebenfalls aus. Nur wenn jede zurückgehaltene Zeile eine eigene Transaktion ist, bestätige das mit der Prüfung confirm_distinct_import_rows (kassiber review plan, dann review apply). Die Bestätigung zählt die ausgeschlossene Transaktion über die neue Zeile wieder mit."
+        "provide": "Vergleiche die Exporte des Providers. Ist die neue Zeile die ausgeschlossene Transaktion, schließe sie ebenfalls aus. Nur wenn jede zurückgehaltene Zeile eine eigene Transaktion ist, bestätige das mit der Prüfung confirm_distinct_import_rows (kassiber review plan, dann review apply). Die Bestätigung zählt die ausgeschlossene Transaktion über die neue Zeile wieder mit."
       },
       "importDuplicatePreBatch": {
         "title": "Ältere Importe haben eine Transaktion möglicherweise doppelt gespeichert",
         "why": "Diese gleich aussehenden Zeilen wurden alle importiert, bevor Kassiber Importläufe aufgezeichnet hat. Daher ist unklar, ob sie aus einem oder mehreren Exporten stammen. Nur Zeilen, die in derselben Sekunde gespeichert wurden, zählen als ein Export, deshalb wird auch ein Import zurückgehalten, der über eine Sekundengrenze lief. Kassiber hält jede Kopie zurück und wählt keine für dich aus.",
-        "provide": "Vergleiche die Exporte des Anbieters. Schließe jede Zeile aus, die eine andere Transaktion kopiert. Ist jede Zeile eine eigene Transaktion, bestätige das stattdessen mit der Prüfung confirm_distinct_import_rows (kassiber review plan, dann review apply); dabei wird nichts ausgeschlossen."
+        "provide": "Vergleiche die Exporte des Providers. Schließe jede Zeile aus, die eine andere Transaktion kopiert. Ist jede Zeile eine eigene Transaktion, bestätige das stattdessen mit der Prüfung confirm_distinct_import_rows (kassiber review plan, dann review apply); dabei wird nichts ausgeschlossen."
       },
       "legacyPairFee": {
         "title": "Bei einer älteren Verknüpfung muss die Gebühr geprüft werden",
-        "why": "Eine ältere Version hat die Netzwerkgebühr dieser Verknüpfung als übertragenen Betrag gezählt, sie aber nicht in die volle Belastung der sendenden Seite aufgenommen. Die Verknüpfung bleibt gespeichert und wirkt erst, wenn eine korrigierte Revision geprüft ist.",
+        "why": "Eine frühere Kassiber-Version hat diese Gebühr bei der Verknüpfung erfasst, sie aber nicht in den gesamten Abgang der sendenden Seite aufgenommen.",
         "provide": "Prüfe die Verknüpfung. Zeige die korrigierte Revision mit kassiber review an und übernimm sie, aktualisiere sie mit transfers update oder hebe die Verknüpfung auf und verknüpfe die geprüften Seiten neu. Eine Seite auszuschließen löst das nicht."
       },
       "resetDecisionHeld": {
         "title": "Eine beim Zurücksetzen behaltene Entscheidung wartet",
         "why": "„Buchdaten zurücksetzen“ hat eine Entscheidung zu dieser Transaktion behalten (eine Übertragungs-Verknüpfung, eine Kreditmarkierung, eine andere Verknüpfung oder eine Änderung), aber eine andere genannte Transaktion kam mit dem Sync nicht zurück oder mit anderen Beträgen.",
-        "provide": "Synce die Wallet mit der fehlenden Transaktion. Ist sie endgültig weg, löst vorerst nur „Alles löschen“ in den Einstellungen die Sperre."
+        "provide": "Synchronisiere die Wallet mit der fehlenden Transaktion. Ist sie endgültig weg, löst vorerst nur „Alles löschen“ in den Einstellungen die Sperre."
       },
       "gapHold": {
         "title": "Eine Zwischen-Wallet fehlt",
@@ -325,8 +325,8 @@
         "provide": "Verbinde die Wallet, über die die Coins gelaufen sind (ihren xpub oder Descriptor). Hast du sie nicht mehr, bestätige den Weg in der Prüfung der Verwahrungslücken."
       },
       "gapCompile": {
-        "title": "Eine von Kassiber gefundene Verwahrungslücke kann nicht gehalten werden",
-        "why": "Kassiber hat eine Lücke in der Historie dieser Wallet gefunden und vorgeschlagen, ihre Beträge zu halten. Dieser Vorschlag passt aber nicht mehr zu den Transaktionen, daher bleiben sie offen.",
+        "title": "Eine von Kassiber erkannte Verwahrungslücke kann nicht zurückgehalten werden",
+        "why": "Kassiber hat eine Verwahrungslücke gefunden und vorgeschlagen, ihre Beträge vorerst offenzuhalten. Dieser Vorschlag passt aber nicht mehr zu den Transaktionen, daher bleiben sie ungeklärt.",
         "provide": "Synchronisiere oder importiere die fehlende Wallet-Historie, oder prüfe die Lücke in den Werkzeugen für Verwahrungslücken."
       },
       "implicitDelta": {
@@ -360,8 +360,8 @@
         "provide": "Überarbeite die Verwahrungskomponente, sodass ihre Teile zu den erfassten Beträgen passen. Der Hinweis unten nennt, was nicht passt."
       },
       "reviewedSuspense": {
-        "title": "Ein Teil eines geprüften Transfers ist ungeklärt",
-        "why": "Ein geprüfter Transfer hat weniger bewegt, als er abgezogen hat; die Differenz wird offen gehalten, daher sind die Anschaffungskosten ab hier nicht endgültig.",
+        "title": "Ein Teil einer geprüften Übertragung ist ungeklärt",
+        "why": "Eine geprüfte Übertragung hat weniger bewegt, als sie abgezogen hat; die Differenz wird als Schwebeposten offen gehalten, daher sind die Anschaffungskosten ab hier nicht endgültig.",
         "provide": "Verbinde die Wallet, an die die Differenz ging, oder erfasse, was damit passiert ist."
       },
       "quantityOther": {
@@ -375,23 +375,23 @@
         "provide": "Hier ist nichts zu tun. Das löst sich, sobald die frühere Transaktion geklärt ist."
       },
       "pairDependency": {
-        "title": "Teil einer blockierten Transferkette",
-        "why": "Diese Zeile ist über einen Transfer mit einer zurückgehaltenen Transaktion verbunden ({{root}}).",
+        "title": "Teil einer blockierten Übertragungskette",
+        "why": "Diese Zeile ist über eine Übertragung mit einer zurückgehaltenen Transaktion verbunden ({{root}}).",
         "provide": "Kläre die verbundene Transaktion; diese Zeile folgt automatisch."
       },
       "provenanceIncomplete": {
-        "title": "Ein früherer Bestand ist ungeklärt",
-        "why": "Eine frühere {{asset}}-Transaktion ({{since}}) ist nicht gebucht, daher ist unsicher, aus welchen Beständen diese Veräußerung stammt.",
+        "title": "Eine frühere Transaktion bestimmt, welche Tranche verkauft wurde",
+        "why": "Eine frühere {{asset}}-Transaktion ({{since}}) ist nicht gebucht, daher ist unsicher, aus welchen Tranchen diese Veräußerung stammt.",
         "provide": "Kläre die frühere Transaktion; diese Zeile folgt automatisch."
       },
       "groupBlocked": {
-        "title": "Ein anderer Teil dieser Transfergruppe ist zurückgehalten",
-        "why": "Ein anderer Teil dieser Transfergruppe ist zurückgehalten; die Gruppe wird nur vollständig gebucht.",
+        "title": "Ein anderer Teil dieser Übertragungsgruppe ist zurückgehalten",
+        "why": "Ein anderer Teil dieser Übertragungsgruppe ist zurückgehalten; die Gruppe wird nur vollständig gebucht.",
         "provide": "Kläre den anderen Teil; diese Zeile folgt automatisch."
       },
       "carryUnresolved": {
-        "title": "Übernommene Anschaffungskosten fehlen",
-        "why": "Dieser Swap übernimmt die Anschaffungskosten der Gegenseite, die noch nicht gebucht ist.",
+        "title": "Fortgeführte Anschaffungskosten fehlen",
+        "why": "Dieser Tausch führt die Anschaffungskosten der Gegenseite fort, die noch nicht gebucht ist.",
         "provide": "Kläre die Gegenseite des Swaps; diese Zeile folgt automatisch."
       },
       "missingPrice": {
@@ -410,8 +410,8 @@
         "provide": "Gib den Preis in {{bookCurrency}} von deinem Beleg ein."
       },
       "swapPriceRequired": {
-        "title": "Swap-Auszahlung braucht einen Wert",
-        "why": "Die Auszahlung dieses Swaps hat keinen Betrag oder Wert, den die österreichischen Swap-Regeln brauchen.",
+        "title": "Auszahlung des Tauschs braucht einen Wert",
+        "why": "Die Auszahlung dieses Tauschs hat keinen Betrag oder Wert, den die österreichischen Tauschregeln verlangen.",
         "provide": "Gib den Wert der Auszahlung ein."
       },
       "insufficientLots": {
@@ -425,14 +425,14 @@
         "provide": "Gib die Preise der früheren Käufe ein oder importiere deren Historie mit Preisen."
       },
       "unclassifiedIncome": {
-        "title": "Diese Einkommensart wird nicht unterstützt",
-        "why": "Dieser Eingang ist als Einkommensart markiert, die Kassiber keiner Steuerkategorie zuordnen kann.",
-        "provide": "Klassifiziere ihn als Kauf, Einkommen, Mining oder eine andere unterstützte Art."
+        "title": "Diese Art von Einkünften wird nicht unterstützt",
+        "why": "Dieser Eingang ist als eine Art von Einkünften markiert, die Kassiber keiner Steuerkategorie zuordnen kann.",
+        "provide": "Ordne ihn als Kauf, Einkünfte, Mining oder eine andere unterstützte Art ein."
       },
       "nonSaleDisposal": {
         "title": "Schenkung, Spende oder Verlust braucht eine Entscheidung",
-        "why": "Dieser Abgang ist als Schenkung, Spende, Verlust oder Diebstahl markiert. Kassiber rät die steuerliche Behandlung nicht.",
-        "provide": "Entscheide die Behandlung: umklassifizieren, ausschließen oder die Steuerkategorie setzen."
+        "why": "Dieser Abgang ist als Schenkung, Spende, Verlust oder Diebstahl markiert. Kassiber schätzt die steuerliche Behandlung nicht.",
+        "provide": "Lege die Behandlung fest: umklassifizieren, ausschließen oder die Steuerkategorie setzen."
       },
       "valuationUnsupported": {
         "title": "Bewertung von Airdrop oder Hard Fork wird nicht unterstützt",
@@ -447,11 +447,11 @@
       "pendingConfirmation": {
         "title": "Noch nicht bestätigt",
         "why": "Diese Transaktion liegt noch im Mempool.",
-        "provide": "Hier ist nichts zu tun: Sie wird gebucht, sobald sie bestätigt ist und die Wallet synchronisiert."
+        "provide": "Warte auf Bestätigungen und synchronisiere die Wallet neu. Kassiber bucht diese Transaktion, sobald sie bestätigt ist und die Wallet synchronisiert wurde."
       },
       "unscopedTransfer": {
-        "title": "Transfer ohne Blockchain-Bezug",
-        "why": "Zwei Zeilen in verschiedenen Wallets von dir teilen eine Anbieter-ID, haben aber keinen Transaktionsgraphen, daher ist nicht nachweisbar, dass es ein Transfer ist.",
+        "title": "Übertragung ohne Blockchain-Bezug",
+        "why": "Zwei Zeilen in verschiedenen Wallets von dir teilen eine Provider-ID, haben aber keinen Transaktionsgraphen, daher ist nicht nachweisbar, dass es eine Übertragung ist.",
         "provide": "Verknüpfe sie in den Abgleich-Werkzeugen oder synchronisiere die Wallets aus der Blockchain."
       },
       "ownedFanout": {
@@ -461,7 +461,7 @@
       },
       "pairAmbiguous": {
         "title": "Die Verknüpfung ist nicht eindeutig",
-        "why": "Die verknüpften Transaktionen ergeben keinen eindeutigen Transfer.",
+        "why": "Die verknüpften Transaktionen ergeben keine eindeutige Übertragung.",
         "provide": "Öffne die Abgleich-Werkzeuge und korrigiere die Verknüpfung."
       },
       "category": {
@@ -519,7 +519,7 @@
       "bisqTradeHold": {
         "title": "Ein Bisq-Handel wartet auf deine Prüfung",
         "why": "Der Bisq-Import hat Handel {{trade}} zurückgehalten: {{holdReason}}. Kassiber bucht die Transaktionen, die Bisq für diesen Handel nennt, nicht, damit eine Kaution nicht als Veräußerung zählt.",
-        "provide": "Halte fest, was der Handel tatsächlich bewegt hat: Prüfe die Transaktion mit einer Custody-Komponente oder einer Verknüpfung, oder schließe sie aus, wenn sie nicht dir gehört."
+        "provide": "Halte fest, was der Trade tatsächlich bewegt hat: Prüfe die Transaktion mit einer Verwahrungskomponente oder einer Verknüpfung, oder schließe sie aus, wenn sie nicht dir gehört."
       },
       "exchangeLightningHashAmbiguous": {
         "title": "Mehrere Einträge teilen den Payment-Hash dieser Börsenzahlung",
@@ -527,9 +527,9 @@
         "provide": "Verknüpfe sie in den Abgleich-Werkzeugen mit der richtigen Transaktion. Ist ein Eintrag doppelt importiert, schließe ihn aus; passt keiner, verwirf die Vorschläge."
       },
       "feeReadingReimport": {
-        "title": "Die Gebühr dieser Ausgabe zählt womöglich doppelt",
-        "why": "Eine frühere Kassiber-Version hat den Betrag dieser Ausgabe mit der Gebühr obendrauf gespeichert, und das Update konnte die richtige Lesart aus der gespeicherten Exportzeile nicht belegen. Berichte bleiben gesperrt, bis das korrigiert ist.",
-        "provide": "Importiere denselben Export noch einmal, damit Kassiber die Ausgabe richtig markiert. Wenn eine Custody-Prüfung diese Transaktion abdeckt, nimm diese Prüfung zuerst zurück; lässt sich der Export nicht mehr importieren, schließe die Transaktion aus und erfasse sie selbst."
+        "title": "Dieser Ausgang muss neu importiert werden, bevor er gebucht wird",
+        "why": "Diese Datei wurde importiert, bevor Kassiber die Gebührenangabe für Ausgänge erfasst hat; der Ausgangsbetrag könnte die Netzwerkgebühr enthalten oder auslassen.",
+        "provide": "Importiere denselben Export noch einmal, damit Kassiber den Ausgang richtig markiert. Wenn eine Verwahrungsprüfung diese Transaktion abdeckt, nimm diese Prüfung zuerst zurück; lässt sich der Export nicht mehr importieren, schließe die Transaktion aus und erfasse sie selbst."
       },
       "exchangeTransferAmbiguous": {
         "title": "Mehrere deiner Transaktionen passen zu dieser Börsenbewegung",
@@ -564,7 +564,7 @@
       "resolveRoot": "Ursache öffnen",
       "processJournals": "Journale neu berechnen",
       "openTransaction": "Transaktion öffnen",
-      "askAssistant": "Mit Assistent untersuchen",
+      "askAssistant": "Mit dem Assistenten untersuchen",
       "reviewPair": "Verknüpfung prüfen",
       "restorePairing": "Wieder verknüpfen",
       "linkDifferently": "Mit einem anderen Eingang verknüpfen…"
@@ -572,15 +572,15 @@
     "panel": {
       "blocksReports": "Blockiert Berichte",
       "deprecatedWallet": "{{wallet}} ist als veraltet markiert, daher überspringt „Alles aktualisieren“ sie; synchronisiere sie einzeln.",
-      "gapReviewLocked": "Die Prüfung von Verwahrungslücken gehört derzeit zu den Entwickler-Tools. Verbinde die fehlende Wallet oder lass den Assistenten untersuchen.",
+      "gapReviewLocked": "Die Prüfung von Verwahrungslücken gehört derzeit zu den Entwicklerwerkzeugen. Verbinde die fehlende Wallet oder lass den Assistenten untersuchen.",
       "linkedBackTitle": "Wieder verknüpft",
       "linkedBackBody": "Die Journale werden neu berechnet.",
       "linkBackFailedTitle": "Die Verknüpfung konnte nicht wiederhergestellt werden"
     },
     "freshness": {
       "staleTitle": "Diese Liste ist möglicherweise veraltet",
-      "staleBody": "Deine Transaktionen haben sich seit der letzten Berechnung der Journale ({{when}}) geändert. Berechne neu, um diese Liste zu aktualisieren.",
-      "neverBody": "Die Journale wurden noch nicht verarbeitet. Berechne neu, um zu sehen, welche Transaktionen Aufmerksamkeit brauchen.",
+      "staleBody": "Deine Transaktionen haben sich seit der letzten Berechnung der Journale ({{when}}) geändert. Berechne die Journale neu, um diese Liste zu aktualisieren.",
+      "neverBody": "Die Journale wurden noch nicht verarbeitet. Berechne sie neu, um zu sehen, welche Transaktionen Aufmerksamkeit brauchen.",
       "failedTitle": "Die letzte Journal-Aktualisierung ist fehlgeschlagen",
       "failedBody": "{{message}} Die Liste zeigt den Stand vor diesem Versuch."
     },
@@ -590,8 +590,8 @@
       "next": "Weiter"
     },
     "summary": {
-      "needsYou_one": "{{count}} Transaktion braucht dich",
-      "needsYou_other": "{{count}} Transaktionen brauchen dich",
+      "needsYou_one": "{{count}} Transaktion braucht deine Prüfung",
+      "needsYou_other": "{{count}} Transaktionen brauchen deine Prüfung",
       "waiting_one": "{{count}} weitere wartet nur darauf und löst sich von selbst.",
       "waiting_other": "{{count}} weitere warten nur darauf und lösen sich von selbst.",
       "reportsBlocked": "Steuer- und Portfolioberichte bleiben blockiert, bis das geklärt ist.",
@@ -609,7 +609,7 @@
       "showFewerTransactions": "Weniger anzeigen",
       "loadMore": "Mehr laden",
       "loadMoreFailed": "Mehr konnte nicht geladen werden. {{message}}",
-      "pageMore": "Weiteres, das dich braucht, ist noch nicht geladen.",
+      "pageMore": "Weitere Einträge, die deine Prüfung brauchen, sind noch nicht geladen.",
       "waitingShort_one": "{{count}} weitere wartet darauf",
       "waitingShort_other": "{{count}} weitere warten darauf",
       "shownOf": "{{shown}} von {{total}} angezeigt",
@@ -636,7 +636,7 @@
     "compileRule": {
       "component_id_required": "Die Komponente hat keine ID.",
       "component_not_effective": "Die Komponente ist nicht wirksam: Sie ist ein Entwurf, ersetzt oder nicht mehr gültig.",
-      "evidence_drift": "Die Transaktionen, auf die die Komponente aktiviert wurde, haben sich seither geändert.",
+      "evidence_drift": "Die Transaktionen, auf deren Grundlage die Komponente aktiviert wurde, haben sich seither geändert.",
       "explicit_allocations_required": "Die Komponente braucht ausdrückliche Zuordnungen von jeder Quelle zu jedem Ziel.",
       "allocation_endpoints_invalid": "Eine Zuordnung verweist auf einen Teil, der keine Quelle ist oder nicht zur Komponente gehört.",
       "observation_unavailable": "Eine Zuordnung verweist auf eine Transaktion, die nicht mehr im Buch ist.",
@@ -647,7 +647,7 @@
       "sink_role_unsupported": "Die Rolle eines Teils kann keinen Betrag aufnehmen.",
       "fee_not_conserved": "Eine Gebührenzuordnung nimmt einen anderen Betrag, als sie weitergibt.",
       "source_not_observed": "Ein Quellteil ist an keine Transaktion gebunden.",
-      "target_not_observed": "Ein Zielteil ist weder an eine Transaktion noch an eine behaltene Wallet gebunden.",
+      "target_not_observed": "Ein Zielteil ist weder an eine Transaktion noch an eine Wallet in Eigenverwahrung gebunden.",
       "allocation_not_conserved": "Eine Zuordnung sendet und empfängt unterschiedliche Beträge.",
       "source_not_outbound": "Ein Quellteil ist an eine eingehende Transaktion gebunden.",
       "target_not_inbound": "Ein Zielteil ist an eine ausgehende Transaktion gebunden.",
@@ -656,7 +656,7 @@
       "conversion_source_unobserved": "Die Quelle eines Tauschs ist an keine Transaktion gebunden.",
       "route_location_missing": "Ein Teil auf einem Weg über eine nicht erfasste Wallet nennt keine Wallet.",
       "quantity_slice_invalid": "Eine Zuordnung umfasst keinen Betrag ihrer Transaktion.",
-      "retained_custody_invalid": "Ein behaltener Teil nennt zusätzlich eine empfangende Transaktion.",
+      "retained_custody_invalid": "Ein Teil in weitergeführter Eigenverwahrung nennt zusätzlich eine empfangende Transaktion.",
       "gap_hold_invalid": "Die Transaktionen der Lücke passen nicht mehr zum Buch: Beträge, Wallets, Netzwerk oder Richtung weichen ab.",
       "unlisted": "Die Komponente verletzt eine der Buchungsregeln von Kassiber."
     },
@@ -664,7 +664,7 @@
       "title_one": "Die Verknüpfung",
       "title_other": "Die {{count}} Verknüpfungen",
       "sent": "Gesendet",
-      "received": "Empfangen",
+      "received": "Erhalten",
       "unpair": "Verknüpfung aufheben",
       "confirmBody": "Kassiber bucht sie dann einzeln: die Zahlung aus {{outWallet}} als Veräußerung und den Eingang in {{inWallet}} als Kauf zum Marktwert, sofern du sie nicht anders klassifizierst. Die offen gehaltene Differenz entfällt, und die Journale werden neu berechnet, damit die wartenden Transaktionen frei werden.",
       "confirmUndo": "Du kannst sie unter Übertragungen wieder verknüpfen.",
@@ -686,7 +686,7 @@
       "title_other": "Diese {{count}} Verknüpfungen aufheben?",
       "body_one": "Du hast diese Verknüpfung zum Aufheben gewählt. Jede Seite wird dann einzeln gebucht: die Zahlung als Veräußerung, der Eingang als Kauf zum Marktwert, sofern du sie nicht anders klassifizierst.",
       "body_other": "Du hast diese {{count}} Verknüpfungen zum Aufheben gewählt. Jede Seite wird dann einzeln gebucht: Zahlungen als Veräußerung, Eingänge als Kauf zum Marktwert, sofern du sie nicht anders klassifizierst.",
-      "checking": "Prüft, was sich dadurch ändert",
+      "checking": "Auswirkungen werden geprüft…",
       "effectQuarantine": "In Quarantäne: {{before}} → {{after}}",
       "reportsReady": "Berichte: danach bereit",
       "reportsBlocked": "Berichte: danach weiterhin blockiert",
@@ -709,7 +709,7 @@
       "noScope": "Die Quarantäne nennt nicht, zu welchem Buch sie gehört, daher kann hier keine Verknüpfung aufgehoben werden.",
       "bookChanged": "Inzwischen ist ein anderes Buch offen. Es wurde nichts aufgehoben; kehre zum Buch zurück, in dem du die Verknüpfungen gewählt hast.",
       "notACase": "Diese Verknüpfung gehört nicht zu den hier zu prüfenden Verknüpfungen. Hebe sie unter Übertragungen auf.",
-      "sheetChanged": "Diese Verknüpfung liest sich jetzt anders, als das Blatt sie gezeigt hat. Es wurde nichts aufgehoben; sieh sie dir noch einmal an.",
+      "sheetChanged": "Die Daten dieser Verknüpfung haben sich gegenüber dieser Ansicht geändert. Es wurde nichts aufgehoben; sieh sie dir noch einmal an.",
       "reviewLine": "Geprüft als {{kind}}: {{sent}} gesendet, {{received}} erhalten"
     },
     "section": {
@@ -742,8 +742,8 @@
       "inputLabel": "{{unit}} für {{row}}, in {{currency}}",
       "preview_one": "{{count}} Preis prüfen",
       "preview_other": "{{count}} Preise prüfen",
-      "invalid_one": "{{count}} Preis ist keine Zahl über null. Korrigiere oder leere ihn.",
-      "invalid_other": "{{count}} Preise sind keine Zahlen über null. Korrigiere oder leere sie.",
+      "invalid_one": "{{count}} Preis ist keine Zahl über null. Korrigiere den Wert oder leere das Feld.",
+      "invalid_other": "{{count}} Preise sind keine Zahlen über null. Korrigiere die Werte oder leere die Felder.",
       "tooMany": "Höchstens {{count}} Preise auf einmal.",
       "title_one": "{{count}} Preis speichern?",
       "title_other": "{{count}} Preise speichern?",
@@ -809,20 +809,20 @@
     "evidenceHint": {
       "price": "Benötigt Fiat-Preisnachweis",
       "pair": "Benötigt Entscheidung über passende Bewegung",
-      "document": "Benötigt Dokumentanhang",
+      "document": "Benötigt einen Beleg",
       "asset": "Benötigt Quell-/Asset-Zuordnung",
       "fee": "Benötigt steuerliche Einordnung",
       "fallback": "Benötigt Prüfnachweis"
     },
     "nextAction": {
       "noAction": "Keine Aktion erforderlich",
-      "blocked": "Blockiert vertrauenswürdige Berichte",
+      "blocked": "Blockiert verlässliche Berichte",
       "needsReview": "Vor Berichten prüfen",
       "ready": "Bereit für Berichte"
     },
     "pagination": {
       "noRows": "0 Zeilen",
-      "range": "{{from}}-{{to}} von {{total}}",
+      "range": "{{from}}–{{to}} von {{total}}",
       "page": "Seite {{current}} von {{count}}",
       "previous": "Vorherige Seite",
       "next": "Nächste Seite"
@@ -831,30 +831,30 @@
   "explanation": {
     "open": "Erklären",
     "title": "Berechnung des Veräußerungsgewinns",
-    "description": "Exakte Beiträge der Steuer-Engine mit den Quelldaten dieser Journalversion.",
+    "description": "Exakte Teilbeträge aus der Steuerberechnung mit den Quellnachweisen dieser Journalversion.",
     "loading": "Berechnung wird geladen…",
     "unavailable": "Für dieses Journal fehlen Engine-Details. Erstelle die Journale neu, um die Berechnung zu speichern.",
     "mismatch": "Die gespeicherten Berechnungsdetails stimmen nicht überein. Erstelle die Journale neu, bevor du dieses Ergebnis verwendest.",
     "version": "Eingabeversion {{version}}",
     "quarantines": "{{count}} Transaktionen in Quarantäne sind vom Journal ausgeschlossen. Diese Erklärung betrifft nur das angezeigte Ergebnis.",
-    "inheritedBasis": "Übertragene Anschaffungskosten",
-    "inheritedContext": "Die geprüfte Übertragung verknüpft diesen Erwerb mit der vollständigen ausgehenden Berechnung unten, einschließlich ihrer Gebühren. Diese früheren Beiträge sind keine Aufteilung auf den späteren Verkauf.",
-    "inheritedUnavailable": "Die geerbte Quellenberechnung ist in diesem Journal nicht verfügbar. Es wurde keine historische Zuordnung abgeleitet.",
+    "inheritedBasis": "Fortgeführte Anschaffungskosten",
+    "inheritedContext": "Die geprüfte Buchwertfortführung verknüpft diese Anschaffung mit der vollständigen Abgangsberechnung unten, einschließlich ihrer Gebühren. Diese früheren Teilbeträge stellen keine Zuordnung zum späteren Verkauf dar.",
+    "inheritedUnavailable": "Die zugrunde liegende Berechnung der fortgeführten Anschaffungskosten ist in diesem Journal nicht verfügbar. Es wurde keine historische Zuordnung abgeleitet.",
     "inheritedTruncated": "Die begrenzte Rückverfolgung der Anschaffungsquellen endet hier; weitere historische Berechnungsdetails werden nicht angezeigt.",
-    "poolNote": "Diese Berechnung verwendet überschriebene Anschaffungskosten pro Einheit. Bei Durchschnittsmethoden dient der ausgewählte Erwerb als Zuordnungsanker; er ist keine Aufteilung des Pools auf diese Transaktion.",
-    "fragment": "Beitrag {{index}}",
-    "unitBasis": "Stückbasis der Engine",
-    "disposal": "Steuerliches Ereignis",
+    "poolNote": "Diese Berechnung verwendet manuell überschriebene Anschaffungskosten je Einheit. Bei Durchschnittspreisverfahren dient die ausgewählte Anschaffung als Zuordnungsanker; sie ist keine Zuordnung aus dem Pool auf diese Transaktion.",
+    "fragment": "Teilbetrag {{index}}",
+    "unitBasis": "Anschaffungskosten je Einheit",
+    "disposal": "Steuerpflichtiges Ereignis",
     "acquisition": "Erwerbsnachweis",
-    "acquisitionBasis": "Erwerbsbasis der Engine",
+    "acquisitionBasis": "Berechnete Anschaffungskosten",
     "custody": "Zugehörige Verwahrungsentscheidungen",
     "noCustody": "Keine gespeicherten Verwahrungsentscheidungen in diesem Quellzeitraum und Wallet-Kontext gefunden.",
-    "custodyContext": "Eingehende Bewegungen zwischen deinen Wallets vor diesem Ergebnis, zurück bis zur frühesten Quelle. Das ordnet keine physischen Coins steuerlichen Losen zu.",
+    "custodyContext": "Eingehende Bewegungen zwischen deinen Wallets vor diesem Ergebnis, zurück bis zur frühesten Quelle. Das ordnet keine physischen Coins steuerlichen Tranchen zu.",
     "custodyTruncated": "Weitere Verwahrungsentscheidungen sind vorhanden. Öffne den Verwahrungsverlauf für die vollständige Historie.",
     "missingSource": "Quelltransaktion nicht verfügbar",
     "timestamp": "Zeitpunkt",
     "spotPrice": "Referenzkurs der Engine",
-    "fee": "Gebühr der gesamten Quelle",
+    "fee": "Gesamtgebühr der Quelltransaktion",
     "link": "Link zu dieser Berechnung",
     "sourceLink": "Link zu diesem Quellnachweis",
     "priceCurrency": "Kurswährung",
@@ -864,7 +864,7 @@
     "priceQuality": "Kursqualität",
     "priceSource": "Kursquelle",
     "priceTimestamp": "Kurszeitpunkt",
-    "priceProvider": "Kursanbieter",
+    "priceProvider": "Kurs-Provider",
     "pricePair": "Währungspaar",
     "priceFetched": "Abgerufen am",
     "priceGranularity": "Kursintervall",
