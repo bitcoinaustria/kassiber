@@ -604,3 +604,53 @@ fn file_wallets_of_an_exchange_kind_are_api_connections_only_once_attached() {
         assert_eq!(error.code, code, "{wallet}");
     }
 }
+
+/// The Coinos setup's discover reads the whole payment list once, as the
+/// sync maps it, and writes nothing; the main token, no consent or offline
+/// mode make no request (docs/reference/coinos.md#desktop-setup).
+#[test]
+fn coinos_history_reads_the_list_once_and_never_with_the_main_token() {
+    const REGTEST: &str =
+        include_str!("../../../../../../docs/exchanges/samples/coinos/payments.json");
+    let fake = serve("coinos", |_, _, target| match target {
+        "/payments" => (200, REGTEST.into()),
+        _ => (404, "{}".into()),
+    });
+    let read = |backend: &Json, consent: bool, offline: bool| {
+        let conn = book();
+        let before = tables(&conn);
+        let result = desktop::history(
+            &conn,
+            backend,
+            "ui.connections.coinos.discover",
+            &gate(Arc::new(AtomicBool::new(offline))),
+            "test",
+            &mut |route| consent.then(|| Consent::explicit_trigger(route.request())),
+        );
+        assert_eq!(tables(&conn), before);
+        result
+    };
+    let (records, skipped) = read(&backend("coinos", &fake.url), true, false).unwrap();
+    assert_eq!(records.len(), 17);
+    assert_eq!(
+        skipped.map(|s| kassiber_pyjson::dumps(&s, &Default::default()).unwrap()),
+        Some(r#"{"unconfirmed_payments": 0}"#.to_owned())
+    );
+    let refs = crate::coinos_setup::api_refs(&records);
+    let networks: Vec<&str> = refs.iter().map(|r| r.network).collect();
+    assert_eq!(networks.iter().filter(|n| **n == "bitcoin").count(), 2);
+    assert_eq!(networks.iter().filter(|n| **n == "liquid").count(), 2);
+    let seen: Vec<String> = fake.seen.lock().unwrap().iter().map(|r| r.target.clone()).collect();
+    assert_eq!(seen, ["/payments"]);
+    fake.seen.lock().unwrap().clear();
+    let mut main = backend("coinos", &fake.url);
+    main["token"] = json!(loopback::jwt(r#"{"id":"5f0c3a2e-8d1b-4c6e-9a7f-2b4d6e8f0a1c"}"#));
+    assert!(read(&main, true, false).unwrap_err().message.contains("can spend"));
+    assert!(desktop::coinos_read_only(main["token"].as_str().unwrap()).is_err());
+    assert!(desktop::coinos_read_only(&loopback::coinos_token()).is_ok());
+    let refused = read(&backend("coinos", &fake.url), false, false).unwrap_err();
+    assert_eq!(refused.code, "interaction_required");
+    let offline = read(&backend("coinos", &fake.url), true, true).unwrap_err();
+    assert_eq!(offline.code, "network_egress_disabled");
+    assert!(fake.seen.lock().unwrap().is_empty());
+}

@@ -505,6 +505,47 @@ pub(super) fn read(file: &str) -> Result<(Vec<csv::Row>, Skipped), AppError> {
     Ok((rows, skipped))
 }
 
+/// What an export would import, read locally and checked against the book's
+/// network, for the desktop's Coinos setup plan: nothing is written.
+pub struct Plan {
+    /// Rows an import would store, held ones included.
+    pub rows: i64,
+    /// Rows stored excluded for review (`spent-elsewhere`).
+    pub held: i64,
+    /// Rows left out, by reason (the import's `coinosv3_skipped`).
+    pub skipped: Py,
+    pub savings: i64,
+    /// The on-chain rows (board, offboard, exit): txid, direction, time and
+    /// amount in BTC.
+    pub chain: Vec<[String; 4]>,
+}
+
+pub(super) fn plan(conn: &Connection, profile: &str, file: &str) -> Result<Plan, AppError> {
+    let (rows, skipped) = read(file)?;
+    check_networks(markers::book_network(conn, profile)?, &rows)?;
+    let text = |row: &Json, key: &str| row[key].as_str().unwrap_or_default().to_owned();
+    let chain = rows
+        .iter()
+        .filter_map(|row| {
+            let raw: Json = serde_json::from_str(row.data["raw_json"].as_str()?).ok()?;
+            let txid = raw["txid"].as_str()?.to_owned();
+            Some([
+                txid,
+                text(&row.data, "direction"),
+                text(&row.data, "occurred_at"),
+                text(&row.data, "amount"),
+            ])
+        })
+        .collect();
+    Ok(Plan {
+        rows: rows.len() as i64,
+        held: rows.iter().filter(|row| hold(&row.data).is_some()).count() as i64,
+        skipped: skipped.envelope(),
+        savings: skipped.savings,
+        chain,
+    })
+}
+
 /// The hold reason a read row carries.
 pub(super) fn hold(row: &Json) -> Option<&'static str> {
     (row[MARK]["hold"].as_str() == Some(SPENT_ELSEWHERE)).then_some(SPENT_ELSEWHERE)

@@ -3,6 +3,7 @@
 pub mod btcpay;
 pub mod bull_connect;
 pub mod checkpoints;
+pub mod coinos_setup;
 pub mod completeness;
 pub mod config;
 pub mod connections;
