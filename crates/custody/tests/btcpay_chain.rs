@@ -548,9 +548,20 @@ fn btcpay_send_not_exactly_the_owned_outputs_and_fee_is_held() {
 /// does.
 #[test]
 fn btcpay_row_without_sync_provenance_is_not_linked() {
+    // The raw object changed after the loader recorded it (still marked,
+    // amounts still exact).
     let mut book = batch_sweep();
     synced(&mut book, &[SEND]);
-    row(&mut book, SEND)["amount"] = json!((600_000 + FEE) * 1000 - 1000);
+    let r = row(&mut book, SEND);
+    let mut raw: Value = serde_json::from_str(r["raw_json"].as_str().unwrap()).unwrap();
+    raw["Comment"] = json!("edited");
+    r["raw_json"] = json!(raw.to_string());
+    assert_eq!(run(book).moves, vec![]);
+    // The row's quantities changed after the loader recorded them, to a
+    // fee the graph would still prove.
+    let mut book = batch_sweep();
+    synced(&mut book, &[SEND]);
+    row(&mut book, SEND)["fee"] = json!(FEE * 1000);
     assert_eq!(run(book).moves, vec![]);
     let mut book = batch_sweep();
     synced(&mut book, &[SEND]);

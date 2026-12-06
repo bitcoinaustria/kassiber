@@ -26389,5 +26389,15 @@
       "btcpay_batch_sweep_moves_to_both_wallets_with_its_fee"
     ],
     "rule": "A BTCPay proof is bound to its pair id (txid and outputs)."
+  },
+  {
+    "id": "btcpay-chain-synced-graph-hash",
+    "file": "crates/custody/src/interpretation/btcpay_chain.rs",
+    "find": "            != *graph_hash\n",
+    "replace": "            != *graph_hash && false\n",
+    "expect_failing": [
+      "btcpay_row_without_sync_provenance_is_not_linked"
+    ],
+    "rule": "BTCPay sync provenance binds the row's raw object as the loader read it."
   }
 ]
