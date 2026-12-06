@@ -319,7 +319,7 @@ fn only_btcpay_on_chain_wallet_sources_are_held() {
     let mut book = batch_sweep();
     for r in book["transactions"].as_array_mut().unwrap() {
         if r["wallet_id"] == BTCPAY_WALLET {
-            r["wallet_kind"] = json!("phoenix");
+            r["wallet_kind"] = json!("ledgerlive");
         }
     }
     let holds = run(book).holds;
