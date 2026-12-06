@@ -325,7 +325,7 @@ pub(super) fn promote(
     dismissed: &BTreeSet<(String, String)>,
 ) -> Result<(Vec<Value>, Proofs), String> {
     let mut proofs = Proofs::new();
-    let provenance = super::bark::bark_provenance(snapshot);
+    let provenance = super::bark::provenance(snapshot);
     if provenance.is_empty() {
         return Ok((pairs, proofs));
     }

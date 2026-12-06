@@ -908,7 +908,7 @@ fn bark_sync_provenance(conn: &Connection, profile_id: &str) -> Result<Vec<Value
          FROM transactions t JOIN wallets w ON w.id = t.wallet_id \
          WHERE t.profile_id = ? AND t.excluded = 0 \
            AND lower(trim(coalesce(w.kind, ''))) = 'custom' \
-           AND lower(trim(coalesce(t.direction, ''))) = 'outbound' \
+           AND lower(trim(coalesce(t.direction, ''))) IN ('outbound', 'inbound') \
            AND upper(trim(coalesce(t.asset, ''))) = 'BTC' \
            AND coalesce(t.amount_includes_fee, 0) = 0 \
            AND t.external_id_kind IS NULL \
@@ -1026,13 +1026,28 @@ fn bark_sync_provenance(conn: &Connection, profile_id: &str) -> Result<Vec<Value
         };
         let raw_amount = raw.get("amount_msat").and_then(J::as_i64);
         let raw_fee = raw.get("fee_msat").and_then(J::as_i64);
-        let expected_raw_amount = row_amount.checked_add(row_fee).and_then(i64::checked_neg);
+        // A send's principal is `-amount - fee` (its fee on top); an
+        // on-chain receive credits its whole `amount` and carries no fee.
+        let inbound = text(get(&row, "direction"))
+            .trim()
+            .eq_ignore_ascii_case("inbound");
+        let (expected_raw_amount, kind_fits) = if inbound {
+            (
+                (row_fee == 0).then_some(row_amount),
+                kind.as_deref() == Some("onchain-receive"),
+            )
+        } else {
+            (
+                row_amount.checked_add(row_fee).and_then(i64::checked_neg),
+                matches!(
+                    kind.as_deref(),
+                    Some("send-onchain" | "offboard" | "onchain-send")
+                ),
+            )
+        };
         if source.as_deref() != Some("btcpay_bark_wallet")
             || part.as_deref() != Some("principal")
-            || !matches!(
-                kind.as_deref(),
-                Some("send-onchain" | "offboard" | "onchain-send")
-            )
+            || !kind_fits
             || raw_store_id != wallet_store_id
             || bark_row_id.is_empty()
             || !bark_payment_hash_empty
@@ -1048,7 +1063,7 @@ fn bark_sync_provenance(conn: &Connection, profile_id: &str) -> Result<Vec<Value
         let payout_prefix = format!("btcpay:{wallet_store_id}:payout:");
         let identity_ok = if external_id == exact_bark_id {
             true
-        } else if has_btcpay_provenance && external_id.starts_with(&payout_prefix) {
+        } else if !inbound && has_btcpay_provenance && external_id.starts_with(&payout_prefix) {
             conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM btcpay_provenance_records \
                  WHERE profile_id = ?1 AND store_id = ?2 AND stable_key = ?3 \
