@@ -391,6 +391,22 @@ fn page_synonyms(href: &str) -> (&'static str, &'static [&'static str]) {
         ),
         "/logs" => ("Logs", &["log", "logs", "error", "daemon", "download"]),
         "/assistant" => ("Assistant", &["chat", "ai", "tools"]),
+        "/key-exposure" => (
+            "Key exposure",
+            &[
+                "keyhole",
+                "address reuse",
+                "reuse",
+                "public key",
+                "pubkey",
+                "quantum",
+                "q-day",
+                "qday",
+                "taproot",
+                "adresse",
+                "wiederverwendung",
+            ],
+        ),
         "/chain-analysis" => (
             "Chain Analysis",
             &[
@@ -727,7 +743,7 @@ pub fn results(app: &App) -> Vec<Item> {
 /// `chrome:routeMeta.<id>` for the palette's placeholder and label on each route: AppShell's
 /// `ROUTE_META`, the first prefix the path starts with.
 pub(crate) fn route_meta(path: &str) -> Option<&'static str> {
-    const META: [(&str, &str); 22] = [
+    const META: [(&str, &str); 23] = [
         ("/activity", "activity"),
         ("/connections/", "walletDetail"),
         ("/connections", "wallets"),
@@ -741,6 +757,7 @@ pub(crate) fn route_meta(path: &str) -> Option<&'static str> {
         ("/reports", "reports"),
         ("/chain-analysis", "chainAnalysis"),
         ("/privacy-mirror", "privacyMirror"),
+        ("/key-exposure", "keyExposure"),
         ("/exit-tax", "exitTax"),
         ("/source-of-funds", "sourceOfFunds"),
         ("/review", "review"),
@@ -1052,6 +1069,7 @@ fn page_icon(href: &str) -> &'static Icon {
         "/settings" => &I::SETTINGS,
         "/logs" | "/diagnostics" => &I::SQUARE_TERMINAL,
         "/assistant" => &I::MESSAGE_SQUARE_TEXT,
+        "/key-exposure" => &I::KEY_ROUND,
         _ => &I::SEARCH,
     }
 }

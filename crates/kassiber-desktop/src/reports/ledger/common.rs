@@ -623,10 +623,7 @@ pub fn inline_status(tk: &Tk, label: String) -> El {
         .role("status")
         .label(label.clone())
         .live_region(rune::LiveRegion::Polite)
-        .child(
-            ic(&crate::icons::LOADER_CIRCLE, tk.r(0.75), tk.muted_fg)
-                .looping(rune::LoopSpec::rotation(0.9)),
-        )
+        .child(crate::ui::loading(tk.r(0.75), tk.muted_fg))
         .child(
             text(label)
                 .font(tk.txs(400.0))

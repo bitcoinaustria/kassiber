@@ -139,9 +139,18 @@ fn phoenix_record(raw: &Map<String, Value>) -> bool {
         .all(|key| raw.contains_key(*key))
 }
 
+/// Whether `raw` is a Strike CSV record: only that importer adds
+/// `_strike_lightning` to the export's row.
+fn strike_record(raw: &Map<String, Value>) -> bool {
+    raw.get("_strike_lightning").is_some_and(Value::is_boolean)
+        && ["reference", "amount btc"]
+            .iter()
+            .all(|name| text_of(raw, name).is_some())
+}
+
 /// Whether the stored record of a row is the `format` importer's own
-/// (`ledgerlive_csv`, `phoenix_csv`): proof an import of that format stored
-/// it, also for rows from before import runs were recorded.
+/// (`ledgerlive_csv`, `phoenix_csv`, `strike_csv`): proof an import of that
+/// format stored it, also for rows from before import runs were recorded.
 pub fn record_of(raw_json: &str, format: &str) -> bool {
     let Ok(Value::Object(raw)) = serde_json::from_str::<Value>(raw_json) else {
         return false;
@@ -149,6 +158,7 @@ pub fn record_of(raw_json: &str, format: &str) -> bool {
     match format {
         "ledgerlive_csv" => ledger_record(&raw),
         "phoenix_csv" => phoenix_record(&raw),
+        "strike_csv" => strike_record(&raw),
         _ => false,
     }
 }
@@ -211,6 +221,19 @@ pub fn classify(row: &Row<'_>) -> Reading {
                     Source::Phoenix,
                     "its stored record does not reproduce the payment's amount and fees",
                 ),
+            };
+        }
+        // The statement a generic import took from the file for a blank
+        // cell (`_kassiber_amount_includes_fee`): the row's reading as the
+        // user stated it, whatever the cell says.
+        if let Some(Value::Bool(stated)) = raw.get("_kassiber_amount_includes_fee") {
+            return if *stated == row.includes_fee {
+                Reading::Current
+            } else {
+                Reading::Unprovable(
+                    Source::Generic,
+                    "its stored flag differs from the file's statement",
+                )
             };
         }
         if let Some(value) = raw.get("amount_includes_fee") {
@@ -817,5 +840,27 @@ mod tests {
             classify(&unrecorded),
             Reading::Unprovable(Source::LedgerLive, _)
         ));
+    }
+
+    #[test]
+    fn classify_reads_a_stated_file_convention_over_the_blank_cell() {
+        let row = |includes_fee: bool, raw: &'static str| Row {
+            direction: "outbound",
+            asset: "BTC",
+            amount: 200_000,
+            fee: 1_000,
+            includes_fee,
+            raw_json: raw,
+            batch_format: Some("csv"),
+        };
+        // The file said "includes the fee"; the blank cell is not the old default.
+        let stated = r#"{"amount_includes_fee":"","_kassiber_amount_includes_fee":true}"#;
+        assert_eq!(classify(&row(true, stated)), Reading::Current);
+        assert!(matches!(
+            classify(&row(false, stated)),
+            Reading::Unprovable(Source::Generic, _)
+        ));
+        let on_top = r#"{"_kassiber_amount_includes_fee":false}"#;
+        assert_eq!(classify(&row(false, on_top)), Reading::Current);
     }
 }

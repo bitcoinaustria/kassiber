@@ -19,11 +19,12 @@ use crate::executor::{assert_scope, Book, ReadHost, Runtime};
 use crate::ToolError;
 
 /// `_IMPORT_ATTACHMENT_REQUEST_FIELDS`.
-const ATTACHMENT_REQUEST_FIELDS: [&str; 4] = [
+const ATTACHMENT_REQUEST_FIELDS: [&str; 5] = [
     "wallet",
     "new_wallet",
     "column_map",
     "transfers_only_confirmed",
+    "amount_includes_fee",
 ];
 /// `_IMPORT_ATTACHMENT_EXPECTED_FIELDS`.
 const ATTACHMENT_EXPECTED_FIELDS: [&str; 3] = [
@@ -219,7 +220,7 @@ pub fn import_document_for_ai(
     require_document_sessions(state)?;
     let draft = crate::mutate::required_str_arg(arguments, "draft", "Document draft")?;
     let draft = crate::pyval::lossy(&draft);
-    let request = present(arguments, &["wallet", "new_wallet"]);
+    let request = present(arguments, &["wallet", "new_wallet", "amount_includes_fee"]);
     let expected = applying.then(|| {
         expected(
             arguments,

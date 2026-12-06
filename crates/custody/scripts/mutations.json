@@ -26207,5 +26207,65 @@
       "recorded_split_receipts_hold_only_when_they_add_up"
     ],
     "rule": "Dismissed pairings release a same-txid hold."
+  },
+  {
+    "id": "compile-failure-allowlist",
+    "file": "crates/custody/src/quantity/compile_failure.rs",
+    "find": "    let compiler = &details[\"compiler_details\"];\n",
+    "replace": "    let compiler = &details[\"compiler_details\"];\n    if let Some(all) = compiler.as_object() {\n        for (key, value) in all {\n            out.insert(key.clone(), value.clone());\n        }\n    }\n",
+    "expect_failing": [
+      "names_the_rule_ids_and_amounts_and_nothing_unlisted"
+    ],
+    "rule": "A compile failure reaches readers only through its allowlist; an unreviewed compiler detail is dropped."
+  },
+  {
+    "id": "compile-failure-issue-types",
+    "file": "crates/custody/src/quantity/compile_failure.rs",
+    "find": "    if !ISSUE_TYPES.contains(&issue[\"issue_type\"].as_str()?) {\n        return None;\n    }\n",
+    "replace": "",
+    "expect_failing": [
+      "other_issues_and_unsafe_values_are_left_out"
+    ],
+    "rule": "Only compile-failure issues read as compile failures; an event or interpreter error never does."
+  },
+  {
+    "id": "compile-failure-fixed-text",
+    "file": "crates/custody/src/quantity/compile_failure.rs",
+    "find": "    if code != UNLISTED_RULE {\n        // The table's own text, never the stored one.\n        let fixed = RULES.iter().find(|(_, text)| *text == message)?.1;\n        out.insert(\"message\".into(), Value::String(fixed.into()));\n    }\n",
+    "replace": "    out.insert(\"message\".into(), Value::String(message.into()));\n",
+    "expect_failing": [
+      "other_issues_and_unsafe_values_are_left_out"
+    ],
+    "rule": "A compile failure never copies the stored message; an unknown one reads as unlisted without text."
+  },
+  {
+    "id": "compile-failure-stranded-locations",
+    "file": "crates/custody/src/quantity/compile_failure.rs",
+    "find": "                    entry.insert(\"unit\".into(), Value::String(unit));\n",
+    "replace": "                    entry.insert(\"unit\".into(), Value::String(unit));\n                    entry.insert(\"pools\".into(), compiler[\"stranded_msat\"].clone());\n",
+    "expect_failing": [
+      "a_stranded_route_reports_its_total_without_locations"
+    ],
+    "rule": "A stranded route reports its total without the custody locations it is keyed by."
+  },
+  {
+    "id": "compile-failure-asset-per-comparison",
+    "file": "crates/custody/src/quantity/compile_failure.rs",
+    "find": "        if let Some(asset) = compiler[\"transaction_id\"]\n            .as_str()\n            .and_then(asset_of)",
+    "replace": "        if let Some(asset) = issue[\"asset\"]\n            .as_str()\n            .map(str::to_owned)",
+    "expect_failing": [
+      "ids_of_any_length_and_large_amounts_survive_in_their_own_asset"
+    ],
+    "rule": "A compared amount reads in the compared transaction's own asset."
+  },
+  {
+    "id": "compile-failure-stranded-per-asset",
+    "file": "crates/custody/src/quantity/compile_failure.rs",
+    "find": "            *totals.entry((asset.into(), unit.into())).or_default() += amount;",
+    "replace": "            *totals.entry((String::new(), unit.into())).or_default() += amount;",
+    "expect_failing": [
+      "a_stranded_route_reports_its_total_without_locations"
+    ],
+    "rule": "Stranded amounts are never summed across assets."
   }
 ]
