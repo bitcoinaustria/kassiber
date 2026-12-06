@@ -4,7 +4,6 @@ approval_policy = "on-request"
 sandbox_mode = "workspace-write"
 web_search = "live"
 
-persistent_instructions = "Follow AGENTS.md. For non-trivial kassiber changes, inspect evidence first, plan before editing, and run the quality gate before proposing push-ready work."
 
 [features]
 multi_agent = true

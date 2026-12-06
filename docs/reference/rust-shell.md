@@ -2324,7 +2324,7 @@ journals when the reimport had no pricing or metadata update. A withdrawal-only
 reproduction returned `reactivated=1`, `journal_invalidated=false` and an
 unchanged input version. The committed regression was run before the fix and
 failed specifically for the unpriced/excluded case; it lives in
-[`tests/test_twentyonebitcoin_import.py`](../../tests/test_twentyonebitcoin_import.py).
+`tests/test_twentyonebitcoin_import.py` (tag `archive/python-backend`).
 
 Both coordinators now invalidate once when cleanup reactivates a row and the
 ordinary import has not already invalidated. Priced updates still invalidate
@@ -6916,7 +6916,7 @@ extra schema is refused by native process startup and is not counted as
 process parity. Partial statement failures, busy/deferred commits and late
 response-projection failures roll back the entire native batch on both stores.
 
-The [batch reproduction](../../crates/reports/scripts/repro_python_source_funds_batch_projection_commit.py)
+The batch reproduction (`crates/reports/scripts/repro_python_source_funds_batch_projection_commit.py`, tag `archive/python-backend`)
 records Python's post-commit response-projection failure on SQLite and SQLCipher.
 Both links remain reviewed after Python fails to render a corrupt stored amount.
 Native admission deliberately keeps projection before commit and rolls back
@@ -13486,7 +13486,7 @@ all tables, hashes and zero fallbacks. Generated UUIDs are mapped only after
 matching their link endpoints/type/method and proving v4 identities. Process
 fixtures retain the account HOME and use disposable roots under this worktree.
 
-The [Python projection reproduction](../../crates/reports/scripts/repro_python_source_funds_pass_projection.py)
+The Python projection reproduction (`crates/reports/scripts/repro_python_source_funds_pass_projection.py`, tag `archive/python-backend`)
 confirms that outermost suggestion savepoint release or bulk-review commit can
 persist corrupt allocation rows before response projection fails on both
 bindings. Rust keeps the current stage's write and projection atomic, retaining
@@ -17334,7 +17334,7 @@ it checks.
 
 A Developer-ID-signed copy of the Rust app (no provisioning profile, so no
 Keychain entitlements) on a throwaway book:
-[macOS validation](macos-validation.md#b-touch-id-r6-4) records the steps.
+[macOS validation](macos-validation.md#b-notes-touch-id-hardware-run) records the steps.
 The helper accepted the Rust sidecar as its parent and refused an ad-hoc,
 a wrongly identified and an out-of-bundle sidecar; the CLI refused a shell
 parent. Enrollment reached the helper's protected-keychain store and failed

@@ -139,6 +139,28 @@ pub fn encrypt(
     encryption: &Encryption,
     scratch: &Path,
 ) -> Result<Vec<u8>, String> {
+    encrypt_inner(plaintext, encryption, scratch, true)
+}
+
+/// Encrypt a recorded plaintext book for replay: uses the product's
+/// `encrypt_plaintext` and checks `page_size`/`page_count`, skipping the
+/// extra decrypt + double-`dbdump` self-check on every replayed session (the
+/// replayed process opens and validates the book itself, and `encrypt()` keeps
+/// full round-trip verification in unit tests).
+pub fn encrypt_for_replay(
+    plaintext: &[u8],
+    encryption: &Encryption,
+    scratch: &Path,
+) -> Result<Vec<u8>, String> {
+    encrypt_inner(plaintext, encryption, scratch, false)
+}
+
+fn encrypt_inner(
+    plaintext: &[u8],
+    encryption: &Encryption,
+    scratch: &Path,
+    verify_roundtrip: bool,
+) -> Result<Vec<u8>, String> {
     let fail = |what: &str| format!("re-encrypting a recorded book: {what}");
     let root = scratch.join("encrypt-root");
     let _ = fs::remove_dir_all(&root);
@@ -163,25 +185,29 @@ pub fn encrypt(
         )));
     }
     drop(conn);
-    let check = scratch.join("encrypt-check");
-    let (again, _) = decrypt(
-        &encrypted,
-        std::slice::from_ref(&encryption.passphrase),
-        &check,
-    )
-    .ok_or_else(|| fail("it does not decrypt again"))?;
-    let original = scratch.join("encrypt-original.sqlite3");
-    let roundtrip = scratch.join("encrypt-roundtrip.sqlite3");
-    fs::write(&original, plaintext).map_err(|e| fail(&e.to_string()))?;
-    fs::write(&roundtrip, &again).map_err(|e| fail(&e.to_string()))?;
-    let same = crate::dbdump::dump(&original).map_err(|e| fail(&e))?
-        == crate::dbdump::dump(&roundtrip).map_err(|e| fail(&e))?;
-    for path in [&original, &roundtrip] {
-        let _ = fs::remove_file(path);
-    }
-    let _ = fs::remove_dir_all(&root);
-    if !same {
-        return Err(fail("its decrypted contents differ from the recording"));
+    if verify_roundtrip {
+        let check = scratch.join("encrypt-check");
+        let (again, _) = decrypt(
+            &encrypted,
+            std::slice::from_ref(&encryption.passphrase),
+            &check,
+        )
+        .ok_or_else(|| fail("it does not decrypt again"))?;
+        let original = scratch.join("encrypt-original.sqlite3");
+        let roundtrip = scratch.join("encrypt-roundtrip.sqlite3");
+        fs::write(&original, plaintext).map_err(|e| fail(&e.to_string()))?;
+        fs::write(&roundtrip, &again).map_err(|e| fail(&e.to_string()))?;
+        let same = crate::dbdump::dump(&original).map_err(|e| fail(&e))?
+            == crate::dbdump::dump(&roundtrip).map_err(|e| fail(&e))?;
+        for path in [&original, &roundtrip] {
+            let _ = fs::remove_file(path);
+        }
+        let _ = fs::remove_dir_all(&root);
+        if !same {
+            return Err(fail("its decrypted contents differ from the recording"));
+        }
+    } else {
+        let _ = fs::remove_dir_all(&root);
     }
     Ok(encrypted)
 }

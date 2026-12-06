@@ -7,6 +7,7 @@
 
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use kassiber_session_replay::compare::{Canon, Window};
@@ -38,12 +39,15 @@ const VECTORS: &[&str] = &[
 fn figures(text: &str) -> Vec<String> {
     // A figure field and its scalar value, as JSON (also JSON in a string)
     // or as a dumped book row.
-    let pattern = Regex::new(concat!(
-        r#"(?i)\\?"[A-Za-z0-9_]*(?:amount|msat|sats?\b|price|fee|gain|loss|basis|proceeds|tax|cost|value|quantity|balance|total|fiat|eur|usd|income|rate|date|occurred|_at\b|timestamp)[A-Za-z0-9_]*\\?"\s*:\s*"#,
-        r#"(?:-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\\?"(?:[^"\\]|\\.)*?\\?")"#,
-        r#"|\b[A-Za-z0-9_]*(?:amount|msat|price|fee|gain|basis|proceeds|tax|cost|value|quantity|balance|total|date|occurred_at)[A-Za-z0-9_]*=(?:int|real) -?[\d.]+"#,
-    ))
-    .unwrap();
+    static PATTERN: OnceLock<Regex> = OnceLock::new();
+    let pattern = PATTERN.get_or_init(|| {
+        Regex::new(concat!(
+            r#"(?i)\\?"[A-Za-z0-9_]*(?:amount|msat|sats?\b|price|fee|gain|loss|basis|proceeds|tax|cost|value|quantity|balance|total|fiat|eur|usd|income|rate|date|occurred|_at\b|timestamp)[A-Za-z0-9_]*\\?"\s*:\s*"#,
+            r#"(?:-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\\?"(?:[^"\\]|\\.)*?\\?")"#,
+            r#"|\b[A-Za-z0-9_]*(?:amount|msat|price|fee|gain|basis|proceeds|tax|cost|value|quantity|balance|total|date|occurred_at)[A-Za-z0-9_]*=(?:int|real) -?[\d.]+"#,
+        ))
+        .unwrap()
+    });
     let mut found: Vec<String> = pattern
         .find_iter(text)
         .map(|m| m.as_str().to_owned())
@@ -68,10 +72,14 @@ fn now_window() -> Window {
 }
 
 fn assert_figures_survive(name: &str, text: &str, window: Window) {
+    assert_figures_survive_with(name, text, &figures(text), window);
+}
+
+fn assert_figures_survive_with(name: &str, text: &str, before: &[String], window: Window) {
     let pinned = HashSet::new();
     let mut canon = Canon::new(window, &pinned);
     let rewritten = canon.rewrite(text, true);
-    let (before, after) = (figures(text), figures(&rewritten));
+    let after = figures(&rewritten);
     let lost: Vec<&String> = before
         .iter()
         .filter(|f| after.binary_search(f).is_err())
@@ -93,7 +101,8 @@ fn normalizers_leave_tax_journal_and_report_figures_alone() {
         let path = repo.join(vector);
         let text = std::fs::read_to_string(&path)
             .unwrap_or_else(|e| panic!("{vector}: {e} (run scripts/fetch-test-data.sh)"));
-        if figures(&text).is_empty() {
+        let before = figures(&text);
+        if before.is_empty() {
             // Unkeyed vectors (`[[btc, msat], ...]`): nothing may change.
             let pinned = HashSet::new();
             let rewritten = Canon::new(now_window(), &pinned).rewrite(&text, true);
@@ -102,7 +111,7 @@ fn normalizers_leave_tax_journal_and_report_figures_alone() {
                 "{vector}: the replay normalizers rewrote it"
             );
         } else {
-            assert_figures_survive(vector, &text, now_window());
+            assert_figures_survive_with(vector, &text, &before, now_window());
         }
         checked += 1;
     }
