@@ -1834,8 +1834,10 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
     `fiat_value`. The engine's buy entry already takes
     `fiat_in_with_fee = fiat_in_no_fee + fiat_fee`, but the walk passes 0;
     a sale's `fiat_fee` only means its BTC fee units.
-  - Fix options: (a) the projection keeps the stored total, so the fee is
-    deducted in every country (no schema change); (b) store the fiat fee
+  - Fix options: (a) the projection keeps the stored total, split across
+    the row's custody slices by quantity with the rounding remainder on
+    one slice so they sum to the stored total, so the fee is deducted in
+    every country (no schema change); (b) store the fiat fee
     on its own, gross at the stated price, and let each country decide
     (migration, about 20 importers, sale expenses in the engine and
     reports). Choose after the Austrian rule below; both change tax
@@ -1844,7 +1846,11 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
     deductible for Austrian Neuvermögen (§ 27a Abs. 4 Z 2, § 20 Abs. 2 EStG
     suggest not) and for Altvermögen speculation (§ 31)? If Neuvermögen
     excludes them, today's rate-only valuation is accidentally right there
-    and (a) would be wrong; take (b) with a per-country switch.
+    for the five importers above and (a) would be wrong; take (b) with a
+    per-country switch. (b) then also covers the importers that derive the
+    rate from a fee-adjusted total (Bitvavo, River and the rest above):
+    their fee sits inside the rate and must be stored on its own as well,
+    recovered from `raw_json` for existing rows.
   - Independent importer bug: Kraken API buys leave the fee out of the
     cost (`crates/wallets/src/file_import/exchange_api/kraken.rs`, `cost`).
   - Unknown: whether 21bitcoin and Coinbase sale amounts are already net
