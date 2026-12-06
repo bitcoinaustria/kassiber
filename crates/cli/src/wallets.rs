@@ -758,8 +758,12 @@ fn cli_config(
             let method = c
                 .get("payment_method_id")
                 .and_then(Json::as_str)
-                .unwrap_or("BTC-CHAIN");
-            if !["BTC-CHAIN", "LBTC-CHAIN"].contains(&method) {
+                .unwrap_or("BTC-CHAIN")
+                .to_owned();
+            let method = method.as_str();
+            if method == "BTC-ARK" {
+                bark_source(n, &mut c)?;
+            } else if !["BTC-CHAIN", "LBTC-CHAIN"].contains(&method) {
                 let hint = if method.ends_with("-LN") || method.ends_with("-LNURL") {
                     "Lightning payments cannot be imported as wallet history. Keep this method as invoice provenance and add the Lightning node or wallet that receives the payments as its own connection."
                 } else {
@@ -774,6 +778,47 @@ fn cli_config(
         }
     }
     Ok(c)
+}
+
+/// A BTCPay Bark wallet (`BTC-ARK`, plugin 0.10 or later) with the checks
+/// `btcpay setup` makes for its wallet source that need no server: a
+/// `custom` wallet (custody links only those Bark rows), on Bitcoin, on the
+/// network the user names. Setup takes the server's network and refuses one
+/// a shared test prefix leaves open; here nothing is detected, so the
+/// network must be named. The sync then checks that the plugin serves the
+/// wallet and that the store's Ark addresses fit the book's network.
+fn bark_source(n: &Namespace, c: &mut Json) -> Result<(), AppError> {
+    let kind = n
+        .text("kind")
+        .map(|k| kassiber_pytext::strip(k).to_lowercase());
+    if kind.as_deref().is_some_and(|k| k != "custom") {
+        return Err(AppError::new(
+            "validation",
+            "A BTCPay Bark wallet (BTC-ARK) must be a custom wallet",
+        )
+        .with_hint("Create it with --kind custom, or let `btcpay setup` create it."));
+    }
+    if c.get("chain")
+        .and_then(Json::as_str)
+        .is_some_and(|chain| chain != "bitcoin")
+    {
+        return Err(AppError::new(
+            "validation",
+            "A BTCPay Bark wallet (BTC-ARK) holds bitcoin; --chain must be bitcoin",
+        ));
+    }
+    if c.get("network")
+        .and_then(Json::as_str)
+        .is_none_or(|network| network.trim().is_empty())
+    {
+        return Err(AppError::new(
+            "validation",
+            "A BTCPay Bark wallet (BTC-ARK) needs its Bitcoin network",
+        )
+        .with_hint("No Bark field names the network. Pass --network (main, testnet4, signet, regtest), or let `btcpay setup` take the server's."));
+    }
+    c["chain"] = json!("bitcoin");
+    Ok(())
 }
 
 #[cfg(test)]
@@ -870,5 +915,44 @@ mod tests {
         let c = cli_config(&n, false, &mut &b""[..], &mut Vec::new()).unwrap();
         assert_eq!(c["descriptor"], "raw-authored");
         assert_eq!(c["policy_asset"], "authored-asset");
+    }
+    #[test]
+    fn cli_config_creates_a_bark_wallet_source_with_setups_checks() {
+        let bark = |extra: &[(&str, Value)]| {
+            let mut fields = vec![
+                ("store_id", s("shop")),
+                ("payment_method_id", s("btc-ark")),
+                ("kind", s("custom")),
+                ("network", s("regtest")),
+            ];
+            for (key, value) in extra {
+                fields.retain(|(k, _)| k != key);
+                fields.push((key, value.clone()));
+            }
+            cli_config(&inputs(&fields), false, &mut &b""[..], &mut Vec::new())
+        };
+        let c = bark(&[]).unwrap();
+        assert_eq!(c["payment_method_id"], "BTC-ARK");
+        assert_eq!(c["sync_source"], "btcpay");
+        assert_eq!(c["chain"], "bitcoin");
+        assert_eq!(c["network"], "regtest");
+        for refused in [
+            bark(&[("kind", s("descriptor"))]),
+            bark(&[("chain", s("liquid"))]),
+            bark(&[("network", s(""))]),
+        ] {
+            assert_eq!(refused.unwrap_err().code, "validation");
+        }
+        let n = inputs(&[
+            ("store_id", s("shop")),
+            ("payment_method_id", s("btc-ark")),
+            ("kind", s("custom")),
+        ]);
+        assert_eq!(
+            cli_config(&n, false, &mut &b""[..], &mut Vec::new())
+                .unwrap_err()
+                .code,
+            "validation"
+        );
     }
 }

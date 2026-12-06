@@ -1351,5 +1351,25 @@
       "json_error_bodies_withhold_what_the_decoded_strings_drop"
     ],
     "rule": "The text-level pass over a JSON error body skips credential forms under four characters, so a numeric error code survives a short credential."
+  },
+  {
+    "id": "btcpay-bark-pending-send-hash",
+    "file": "crates/chain/src/btcpay/bark.rs",
+    "find": "        hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())",
+    "replace": "        !hash.is_empty()",
+    "expect_failing": [
+      "bark_on_chain_sends_wait_for_their_transaction_hash"
+    ],
+    "rule": "A Bark on-chain send is booked only once it names a valid transaction hash."
+  },
+  {
+    "id": "btcpay-bark-network-test-prefix",
+    "file": "crates/chain/src/btcpay/discovery.rs",
+    "find": "    if network == &s(\"test\") {\n        return;\n    }\n",
+    "replace": "",
+    "expect_failing": [
+      "bark_method_network_comes_only_from_certain_store_peers"
+    ],
+    "rule": "A tb1 test prefix never gives a Bark method a network."
   }
 ]

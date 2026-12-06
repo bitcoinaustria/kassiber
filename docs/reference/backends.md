@@ -651,11 +651,17 @@ or taxability on. Anything less exact holds for review, off-chain
 owner's Bark stores are never linked: the sending row names no outpoint,
 txid or payment hash, so there is no exact key.
 
+Pending on-chain sends. The plugin lists an offboard (or another on-chain
+send) before its transaction exists, without a `transactionHash`. Such a row
+is not booked until a later sync reads it with the hash (2026-12-05): booked
+earlier it could not link to the receipt and would read as a payment out.
+
 Switching from a ledger. When the plugin of a store booked as a `BTC-ARK`
 payment ledger starts serving wallet history, the next sync switches that
 wallet to the Bark import. Every active row the ledger booked must match
 exactly one Bark row of the same direction and amount; it is kept with its id,
-notes, tags and reviews, and takes Bark's fee. If any cannot be matched, the
+notes, tags and reviews, and takes Bark's fee, and an on-chain row takes the
+provenance a synced one carries, so it links like one (2026-12-05). If any cannot be matched, the
 sync stops with `bark_migration_conflict` (reason `unmatched_ledger_rows`,
 listing each payment) and the book stays unchanged; excluding a payment that
 was booked by mistake lets the switch go ahead. A row whose fee would change
@@ -672,8 +678,12 @@ from the start. Another wallet booking the same payment in the same direction
 `bark_migration_conflict` (`booked_by_other_wallet`) until one copy is
 excluded.
 
-Network. No Bark field names the network; setup takes the server's on-chain
-network for the wallet, as for ledgers, and every sync checks the Ark
+Network. No Bark field names the network; `btcpay inspect` shows a store's
+`BTC-ARK` method with the network its own on-chain Bitcoin methods' addresses
+prove when they name exactly one that a prefix fixes (`main` or `regtest`;
+2026-12-05), and none otherwise. Setup takes the server's on-chain
+network for the wallet, as for ledgers; `wallets create --kind custom
+--payment-method-id BTC-ARK` needs `--network`. Every sync checks the Ark
 addresses the store's Bark payments went to (`ark1…` mainnet, `tark1…` any
 test network). A book bound to another network refuses the import with
 `book_network_mismatch` before anything is booked. A server whose on-chain

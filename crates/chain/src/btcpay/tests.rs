@@ -201,6 +201,75 @@ fn bark_pages_match_python() {
     }
 }
 
+/// A pending offboard (no `transactionHash` yet) is not booked until it has
+/// one; every other kind, and a settled on-chain send, is.
+#[test]
+fn bark_on_chain_sends_wait_for_their_transaction_hash() {
+    let row = |kind: &str, hash: Value| {
+        dict([
+            ("id", s("15-1")),
+            ("kind", s(kind)),
+            ("status", s("Confirmed")),
+            ("confirmations", Value::Int(1.into())),
+            ("transactionHash", hash),
+        ])
+    };
+    let txid = "ab".repeat(32);
+    for kind in ["offboard", "send-onchain", "onchain-send", " Offboard "] {
+        assert!(!super::bark::settled(&row(kind, Value::Null)), "{kind}");
+        assert!(!super::bark::settled(&row(kind, s(""))), "{kind}");
+        assert!(!super::bark::settled(&row(kind, s("not-a-hash"))), "{kind}");
+        assert!(super::bark::settled(&row(kind, s(txid.as_str()))), "{kind}");
+    }
+    for kind in ["ark-send", "lightning-send", "onchain-receive", "refresh"] {
+        assert!(super::bark::settled(&row(kind, Value::Null)), "{kind}");
+    }
+}
+
+/// A store's `BTC-ARK` method takes its on-chain peers' network only when
+/// they prove exactly one that a prefix fixes; otherwise it stays unknown.
+#[test]
+fn bark_method_network_comes_only_from_certain_store_peers() {
+    let method = |id: &str, chain: &str, network: Value| {
+        dict([
+            ("payment_method_id", s(id)),
+            ("chain", s(chain)),
+            ("network", network),
+        ])
+    };
+    let bark = |peers: &[(&str, &str, Value)]| {
+        let mut list: Vec<Value> = peers
+            .iter()
+            .map(|(id, chain, network)| method(id, chain, network.clone()))
+            .collect();
+        list.push(method("BTC-ARK", "bitcoin", Value::Null));
+        super::discovery::bark_network(&mut list);
+        field(list.last().unwrap(), "network").clone()
+    };
+    assert_eq!(bark(&[("BTC-CHAIN", "bitcoin", s("main"))]), s("main"));
+    assert_eq!(
+        bark(&[("BTC-CHAIN", "bitcoin", s("regtest"))]),
+        s("regtest")
+    );
+    // A tb1 prefix: testnet3, testnet4 and signet look alike.
+    assert_eq!(bark(&[("BTC-CHAIN", "bitcoin", s("test"))]), Value::Null);
+    // No peer, a peer without a preview, or peers that disagree.
+    assert_eq!(bark(&[]), Value::Null);
+    assert_eq!(bark(&[("BTC-CHAIN", "bitcoin", Value::Null)]), Value::Null);
+    assert_eq!(
+        bark(&[
+            ("BTC-CHAIN", "bitcoin", s("main")),
+            ("XYZ-CHAIN", "bitcoin", s("regtest"))
+        ]),
+        Value::Null
+    );
+    // A Liquid method proves nothing about Bitcoin.
+    assert_eq!(
+        bark(&[("LBTC-CHAIN", "liquid", s("liquidv1"))]),
+        Value::Null
+    );
+}
+
 #[test]
 fn key_grants_match_python() {
     for case in section("grants") {
