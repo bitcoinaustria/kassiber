@@ -490,6 +490,18 @@ BTCPay-synced wallet that no file import created, so a stored link may now
 fall back to a disposal and acquisition where the other side's hash is
 self-reported too.
 
+A Bark Lightning row counts only with the `_kassiber_bark_sync: true` stamp
+the Bark sync now writes on each Lightning send and receipt (file imports
+strip the key). Stored rows are never rewritten on upgrade: the store cannot
+tell a sync's row from one a file import wrote before import batches
+existed. Instead the next Bark sync of a wallet holding unstamped Lightning
+rows outside every import batch reads its whole history once (the freshness
+checkpoint then records `bark_row_provenance`) and stamps the rows it reads
+again in place; until then their hashes are self-reported. A row a custody
+review already anchors keeps its stored evidence, so it stays unstamped. The stamp is a separate key, not `_kassiber_provenance`,
+because that marker's `import_source` names the canonical event of a row
+without a txid. Older builds keep the key in the raw object and ignore it.
+
 Opening a processed book runs the one-time `own-lightning-hash-v1`
 invalidation (`crates/store/src/semantics.rs`, via `Book::open_migrating`,
 after `exchange-lightning-hash-v1`) when it holds active BTC rows of two

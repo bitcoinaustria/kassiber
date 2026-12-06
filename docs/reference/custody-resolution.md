@@ -558,8 +558,14 @@ its own stable key, and the stored BTCPay provenance record of that key
 payment hash; a Bark Lightning row only when its wallet is the store's
 `BTC-ARK` wallet and its raw payload is the Bark sync's principal row of
 that store, a `lightning-send` or `lightning-receive` naming the same hash,
-under the sync's identity for that Bark row (or a stored BTCPay record's
-key a migrated row kept). An `importer` hash is an adapter's only when
+carrying the sync's `_kassiber_bark_sync` stamp (which only the Bark sync
+writes and every file import strips), under the sync's identity for that
+Bark row (or a stored BTCPay record's key a migrated row kept). The shape
+and identity alone prove nothing: a file import may copy both. A Bark
+Lightning row stored before the sync stamped these rows has no stamp and
+counts as self-reported until the next Bark sync of its wallet stamps it
+(that sync reads the wallet's whole history once, see
+[imports](imports.md)). An `importer` hash is an adapter's only when
 every import of its row was Strike's, River's, Phoenix's or the Bull
 Bitcoin wallet's own CSV format; an LND or Core Lightning record by the
 provenance its adapter stamps (which file imports strip). Every other hash,
