@@ -10,28 +10,22 @@
 //! difference as a plain `fee` leg on the close cannot match the observed fee
 //! (0), so it fails to compile. See docs/reference/custody-resolution.md.
 
-use kassiber_store::rusqlite::{params, Connection};
+#![cfg(feature = "test-harness")]
+
+mod support;
+
+use kassiber_store::rusqlite::params;
 use serde_json::{json, Value};
-use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
+use support::Desk;
 
 const SPARROW_TXID: &str = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
 const FEE_RULE: &str = "component fee allocation does not match the observed fee";
 
-fn run(root: &Path, args: &[&str]) -> (bool, Value) {
-    let output = Command::new(env!("CARGO_BIN_EXE_kassiber"))
-        .arg("--data-root")
-        .arg(root.join("data"))
-        .arg("--machine")
-        .args(args)
-        .env("KASSIBER_NO_EGRESS", "1")
-        .env_remove("KASSIBER_RUST_TEST_FAKE_STORE")
-        .env("XDG_DATA_HOME", root.join("xdg-data"))
-        .env("XDG_CONFIG_HOME", root.join("xdg-config"))
-        .env(
-            "KASSIBER_OFFLINE_PREFERENCE_FILE",
-            root.join("offline.json"),
-        )
+/// One CLI run on the test's disposable book (the shared harness environment).
+fn run(root: &Desk, args: &[&str]) -> (bool, Value) {
+    let output = root
+        .command(args)
         .stdin(Stdio::null())
         .output()
         .expect("the binary runs");
@@ -45,7 +39,7 @@ fn run(root: &Path, args: &[&str]) -> (bool, Value) {
     (output.status.success(), parsed)
 }
 
-fn cli(root: &Path, args: &[&str]) -> Value {
+fn cli(root: &Desk, args: &[&str]) -> Value {
     let (ok, value) = run(root, args);
     assert!(ok, "{args:?}: {value}");
     value
@@ -59,8 +53,12 @@ fn version(plan: &Value) -> String {
 }
 
 /// A book with the channel close and its on-chain receipt.
-fn book(root: &Path) {
-    cli(root, &["init"]);
+/// A disposable book (the harness's environment, no egress).
+fn desk() -> Desk {
+    Desk::with_seed("component_compile_reason", None)
+}
+
+fn book(root: &Desk) {
     cli(root, &["workspaces", "create", "main"]);
     let profile = cli(
         root,
@@ -80,7 +78,7 @@ fn book(root: &Path) {
     );
     let workspace = profile["data"]["workspace_id"].as_str().unwrap().to_owned();
     let book = profile["data"]["id"].as_str().unwrap().to_owned();
-    let db = Connection::open(root.join("data/kassiber.sqlite3")).unwrap();
+    let db = root.connection();
     for (wallet, label) in [("breez", "Breez"), ("sparrow", "Sparrow")] {
         db.execute(
             "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at)
@@ -129,12 +127,12 @@ fn book(root: &Path) {
     }
 }
 
-fn component(root: &Path, fee_notes: Option<&str>) -> String {
+fn component(root: &Desk, fee_notes: Option<&str>) -> String {
     let mut fee = json!({"role": "fee", "transaction": "close", "amount_msat": 359_000});
     if let Some(notes) = fee_notes {
         fee["notes"] = json!(notes);
     }
-    let spec = root.join("component.json");
+    let spec = root.base_path().join("component.json");
     std::fs::write(
         &spec,
         json!([{"component_type": "manual_bridge", "evidence_kind": "manual_claim",
@@ -185,8 +183,7 @@ fn assert_fee_failure(failure: &Value, context: &Value) {
 
 #[test]
 fn an_unmatched_fee_leg_names_the_rule_and_amounts_on_the_plan_and_held_rows() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = desk();
     book(&root);
     let spec = component(&root, None);
 
@@ -256,8 +253,7 @@ fn an_unmatched_fee_leg_names_the_rule_and_amounts_on_the_plan_and_held_rows() {
 
 #[test]
 fn a_residual_network_fee_leg_plans_without_a_compile_failure() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = desk();
     book(&root);
     let spec = component(&root, Some("reviewed_residual:network_fee"));
     let plan = cli(
@@ -297,10 +293,9 @@ fn a_residual_network_fee_leg_plans_without_a_compile_failure() {
 #[test]
 fn every_refused_component_of_a_batch_is_named_and_grouped_alone() {
     const N: i64 = 21;
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = desk();
     book(&root);
-    let db = Connection::open(root.join("data/kassiber.sqlite3")).unwrap();
+    let db = root.connection();
     let (workspace, profile): (String, String) = db
         .query_row("SELECT workspace_id, id FROM profiles", [], |row| {
             Ok((row.get(0)?, row.get(1)?))
@@ -342,7 +337,7 @@ fn every_refused_component_of_a_batch_is_named_and_grouped_alone() {
             ]}));
     }
     drop(db);
-    let spec = root.join("batch.json");
+    let spec = root.base_path().join("batch.json");
     std::fs::write(&spec, Value::Array(components).to_string()).unwrap();
     let spec = spec.to_str().unwrap();
     let plan = cli(
@@ -403,61 +398,27 @@ fn every_refused_component_of_a_batch_is_named_and_grouped_alone() {
     assert_ne!(group("close-0"), group("close-1"), "{snapshot}");
 }
 
-/// One request to the binary's daemon, its response.
-fn daemon(root: &Path, request: Value) -> Value {
-    use std::io::{BufRead, BufReader, Write};
-    let mut child = Command::new(env!("CARGO_BIN_EXE_kassiber"))
-        .arg("--data-root")
-        .arg(root.join("data"))
-        .arg("daemon")
-        .env("HOME", root)
-        .env("KASSIBER_NO_EGRESS", "1")
-        .env_remove("KASSIBER_RUST_TEST_FAKE_STORE")
-        .env("XDG_DATA_HOME", root.join("xdg-data"))
-        .env("XDG_CONFIG_HOME", root.join("xdg-config"))
-        .env(
-            "KASSIBER_OFFLINE_PREFERENCE_FILE",
-            root.join("offline.json"),
-        )
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("the daemon starts");
-    let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
-    let mut line = String::new();
-    stdout.read_line(&mut line).unwrap();
-    assert!(line.contains("\"daemon.ready\""), "{line}");
-    writeln!(stdin, "{request}").unwrap();
-    let response = loop {
-        line.clear();
-        stdout.read_line(&mut line).unwrap();
-        let record: Value = serde_json::from_str(&line).unwrap();
-        if record["request_id"] == request["request_id"] {
-            break record;
-        }
-    };
-    writeln!(
-        stdin,
-        "{}",
-        json!({"request_id": "stop", "kind": "daemon.shutdown"})
+/// One request to the binary's daemon (through the shared harness), its
+/// terminal response.
+fn daemon(root: &Desk, request: Value) -> Value {
+    let response = root.ask(
+        request["kind"].as_str().unwrap(),
+        &request["args"].to_string(),
+    );
+    serde_json::from_str(
+        &kassiber_pyjson::dumps(&response, &kassiber_pyjson::Options::new()).unwrap(),
     )
-    .unwrap();
-    drop(stdin);
-    child.wait().unwrap();
-    response
+    .unwrap()
 }
 
 /// A component id of any length the store accepts stays matchable: its plan
 /// names the failure, and its held rows read as that component's.
 #[test]
 fn a_long_authored_component_id_is_still_named() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = desk();
     book(&root);
     let id = format!("breez-close-{}", "x".repeat(300));
-    let spec = root.join("long.json");
+    let spec = root.base_path().join("long.json");
     std::fs::write(
         &spec,
         json!([{"component_id": id, "component_type": "manual_bridge",

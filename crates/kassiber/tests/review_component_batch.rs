@@ -9,33 +9,17 @@
 
 #![cfg(feature = "test-harness")]
 
+mod support;
+
 use kassiber_store::rusqlite::{params, Connection};
 use serde_json::{json, Value};
-use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
+use support::Desk;
 
-fn command(root: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_kassiber"));
-    command
-        .arg("--data-root")
-        .arg(root.join("data"))
-        .arg("--machine")
-        .env("HOME", root)
-        .env("KASSIBER_NO_EGRESS", "1")
-        .env_remove("KASSIBER_RUST_TEST_FAKE_STORE")
-        .env("XDG_DATA_HOME", root.join("xdg-data"))
-        .env("XDG_CONFIG_HOME", root.join("xdg-config"))
-        .env(
-            "KASSIBER_OFFLINE_PREFERENCE_FILE",
-            root.join("offline.json"),
-        );
-    command
-}
-
-fn cli(root: &Path, args: &[&str]) -> Value {
-    let output = command(root)
-        .args(args)
+/// One CLI run on the test's disposable book (the shared harness environment).
+fn cli(root: &Desk, args: &[&str]) -> Value {
+    let output = root
+        .command(args)
         .stdin(Stdio::null())
         .output()
         .expect("the binary runs");
@@ -55,8 +39,7 @@ const RECEIVED_MSAT: i64 = 63_608_000;
 const FEE_MSAT: i64 = CLOSE_MSAT - RECEIVED_MSAT;
 
 struct Book {
-    _dir: tempfile::TempDir,
-    root: PathBuf,
+    desk: Desk,
     workspace: String,
     profile: String,
     /// The active component the batch supersedes.
@@ -93,9 +76,7 @@ impl Book {
     /// manual bridge between them whose legs are `source`, `destination`
     /// and `fee`.
     fn new() -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path().canonicalize().unwrap();
-        cli(&root, &["init"]);
+        let root = Desk::with_seed("review_component_batch", None);
         cli(&root, &["workspaces", "create", "main"]);
         let profile = cli(
             &root,
@@ -123,7 +104,7 @@ impl Book {
         );
         let workspace = profile["data"]["workspace_id"].as_str().unwrap().to_owned();
         let profile = profile["data"]["id"].as_str().unwrap().to_owned();
-        let db = Connection::open(root.join("data/kassiber.sqlite3")).unwrap();
+        let db = root.connection();
         for (id, wallet, external, at, direction, amount, kind) in [
             (
                 "breez-buy",
@@ -160,22 +141,22 @@ impl Book {
             )
             .unwrap();
         }
+        drop(db);
         let mut book = Self {
-            _dir: dir,
-            root,
+            desk: root,
             workspace,
             profile,
             component: String::new(),
         };
-        let operations = book.root.join("old.json");
+        let operations = book.desk.base_path().join("old.json");
         std::fs::write(
             &operations,
             json!([create(component(["source", "destination", "fee"], false))]).to_string(),
         )
         .unwrap();
-        let artifact = book.root.join("old-plan.json");
+        let artifact = book.desk.base_path().join("old-plan.json");
         cli(
-            &book.root,
+            &book.desk,
             &[
                 "--output",
                 artifact.to_str().unwrap(),
@@ -188,7 +169,7 @@ impl Book {
             ],
         );
         cli(
-            &book.root,
+            &book.desk,
             &[
                 "review",
                 "apply",
@@ -210,7 +191,7 @@ impl Book {
     }
 
     fn db(&self) -> Connection {
-        Connection::open(self.root.join("data/kassiber.sqlite3")).unwrap()
+        self.desk.connection()
     }
 
     fn input_version(&self) -> i64 {
@@ -238,33 +219,12 @@ impl Book {
         let state = json!({"provider_kind": "local", "provider_on_device": true,
             "scope_workspace_id": self.workspace, "scope_profile_id": self.profile,
             "consented_call_ids": ["call_plan"]});
-        let request = json!({"request_id": "plan", "kind": "test.ai_tool", "args": {
+        let args = json!({
             "name": "ui_review_plan", "call_id": "call_plan", "state": state,
             "arguments": {"operations": operations,
-                "expected_input_version": self.input_version()}}});
-        let mut child = command(&self.root)
-            .arg("daemon")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("the daemon starts");
-        let mut stdin = child.stdin.take().unwrap();
-        let mut stdout = BufReader::new(child.stdout.take().unwrap());
-        let mut line = String::new();
-        stdout.read_line(&mut line).unwrap();
-        assert!(line.contains("\"daemon.ready\""), "{line}");
-        writeln!(stdin, "{request}").unwrap();
-        line.clear();
-        stdout.read_line(&mut line).unwrap();
-        writeln!(
-            stdin,
-            "{}",
-            json!({"request_id": "stop", "kind": "daemon.shutdown"})
-        )
-        .unwrap();
-        drop(stdin);
-        child.wait().unwrap();
+                "expected_input_version": self.input_version()}});
+        let record = self.desk.ask("test.ai_tool", &args.to_string());
+        let line = kassiber_pyjson::dumps(&record, &kassiber_pyjson::Options::new()).unwrap();
         let record: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(record["kind"], "test.ai_tool", "{record}");
         serde_json::from_str(record["data"]["output"].as_str().unwrap()).unwrap()
@@ -337,14 +297,15 @@ fn an_unanticipated_review_failure_reaches_the_assistant_coded() {
         "{result}"
     );
 
-    let operations = book.root.join("refused.json");
+    let operations = book.desk.base_path().join("refused.json");
     std::fs::write(
         &operations,
         json!([create(component(["close", "receipt", "close-fee"], true))]).to_string(),
     )
     .unwrap();
-    let output = command(&book.root)
-        .args([
+    let output = book
+        .desk
+        .command(&[
             "review",
             "plan",
             "--operations-file",
