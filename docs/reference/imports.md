@@ -1561,6 +1561,12 @@ Bark's own booking rules: receive fees and refresh/board fees become fee rows,
 send fees are split out, and a `BTC-ARK` ledger switches to it on the next sync
 without booking a payment twice; see [Bark wallets](backends.md#bark-wallets-btc-ark).
 
+BTCPay's wallet history states only the net amount that left the wallet. A
+send no payout explains keeps its fee inside the amount (fee 0). When
+another wallet of the book names a send's transaction (an own wallet's
+receipt, an exchange deposit), journals hold it as `btcpay_send_unproven` rather than
+book a disposal ([BTCPay on-chain wallet history](custody-resolution.md#btcpay-on-chain-wallet-history)).
+
 Merchant provenance is a separate path so invoice/payment facts do not duplicate
 wallet balances:
 

@@ -320,12 +320,19 @@ impl BookSnapshot {
                     "chain_instance_id",
                     "samourai",
                     crate::interpretation::platforms::BINDING,
+                    crate::interpretation::btcpay_chain::WALLET_SOURCE,
                 ]
                 .contains(&k.as_str())
             }) {
                 return Err(
                     "custody configuration contains fields outside normalized facts".into(),
                 );
+            }
+            // The BTCPay wallet-source fact crosses only as `true`.
+            if v.get(crate::interpretation::btcpay_chain::WALLET_SOURCE)
+                .is_some_and(|b| *b != Value::Bool(true))
+            {
+                return Err("custody BTCPay wallet-source fact is not true".into());
             }
             // A binding crosses only in its canonical form.
             if v.get(crate::interpretation::platforms::BINDING)
