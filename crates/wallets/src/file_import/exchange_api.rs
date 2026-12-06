@@ -235,16 +235,8 @@ pub fn execute_recording(
         }
         None => Ok(None),
     });
-    let merged = match merged {
-        Ok(merged) => merged,
-        Err(error) => {
-            conn.execute_batch("ROLLBACK TO exchange_api_import;RELEASE exchange_api_import")
-                .map_err(database_error)?;
-            return Err(error);
-        }
-    };
     let requested = wallet.id.clone();
-    let (wallet, request) = match &merged {
+    let (wallet, request) = match merged.as_ref().ok().and_then(Option::as_ref) {
         Some(merge) => (
             merge.wallet.clone(),
             Request {
@@ -260,10 +252,12 @@ pub fn execute_recording(
     // stored-id errors leave scrubbed.
     // A redirected sync also refuses while the named wallet still books a row
     // the exchange cancelled.
-    let result = guard_voided(conn, &wallet.id, &voided)
+    // A refused redirect writes nothing either.
+    let result = (merged.as_ref().map_err(Clone::clone))
+        .and_then(|_| guard_voided(conn, &wallet.id, &voided))
         .and_then(|()| match &merged {
-            Some(_) => guard_voided(conn, &requested, &voided),
-            None => Ok(()),
+            Ok(Some(_)) => guard_voided(conn, &requested, &voided),
+            _ => Ok(()),
         })
         .and_then(|()| stored_ids(exchange, conn, &wallet.id, &mut rows, &mut normalized))
         .and_then(|()| match exchange.stored_ids {
@@ -339,7 +333,7 @@ pub fn execute_recording(
     }
     .map_err(database_error)?;
     let mut result = result?;
-    if let Some(merge) = &merged {
+    if let Ok(Some(merge)) = &merged {
         // The sync's outcome belongs to the wallet holding the key, so its card
         // shows it; a failed run rolled the key move back and stays on the named wallet.
         if merge.key_moved == Some(true) {

@@ -596,6 +596,28 @@ fn bitstamp_sends_the_same_account_to_the_wallet_that_holds_it() {
     }
 }
 
+/// A sync whose rows another wallet of a different asset scope holds is
+/// refused before it writes anything: no row, and the key stays off that
+/// wallet; once the scopes
+/// match it goes there.
+#[test]
+fn bitstamp_sync_refused_for_another_scope_writes_nothing() {
+    let (conn, fake) = (book(), serve_script(Script::new()).0);
+    conn.execute_batch("INSERT INTO wallets(id,workspace_id,profile_id,account_id,label,kind,config_json,created_at) VALUES('w2','ws','p','treasury','Bitstamp 2023','bitstamp','{}','fixed');").unwrap();
+    import_into(&conn, CSV, crate::file_import::Format::Bitstamp, "Bitstamp 2023").unwrap();
+    conn.execute("UPDATE wallets SET config_json=json_set(config_json,'$.asset_scope','crypto') WHERE id='w2'", []).unwrap();
+    let before = (rows(&conn), count(&conn, "SELECT count(*) FROM wallets WHERE id='w2' AND json_extract(config_json,'$.backend') IS NOT NULL"));
+    let gate = Gate::new(|| kassiber_net::Offline::Online, kassiber_net::Ledger::default());
+    let consent = &mut |route: &Route| Some(Consent::explicit_trigger(route.request()));
+    let error = execute(&conn, "p", "", &backend("bitstamp", &fake.url), "bitstamp", &gate, "test", consent, None).unwrap_err();
+    assert_eq!(error.code, "conflict", "{error:?}");
+    assert_eq!((rows(&conn), count(&conn, "SELECT count(*) FROM wallets WHERE id='w2' AND json_extract(config_json,'$.backend') IS NOT NULL")), before);
+    conn.execute("UPDATE wallets SET config_json=json_remove(config_json,'$.asset_scope') WHERE id='w2'", []).unwrap();
+    let result = sync_into(&conn, &fake);
+    assert_eq!(at(at(&result, "merged_into"), "wallet"), &Py::from("Bitstamp 2023"));
+    assert_eq!(rows(&conn), expected());
+}
+
 /// A row under the same id in a wallet of another kind that does not name
 /// the exchange (a receiving wallet holding a withdrawal's txid) is not one
 /// of the account's rows: the import goes ahead.
