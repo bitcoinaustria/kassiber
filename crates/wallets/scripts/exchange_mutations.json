@@ -3797,12 +3797,22 @@
   {
     "id": "coinos-sync-fills-wallet-network",
     "file": "crates/wallets/src/file_import/exchange_api.rs",
-    "find": "            if crate::network::fill_scope(conn, profile, &wallet.id, &kind)? {\n",
+    "find": "            if kind == \"coinos\" && crate::network::fill_scope(conn, profile, &wallet.id, &kind)? {\n",
     "replace": "            if false && crate::network::fill_scope(conn, profile, &wallet.id, &kind)? {\n",
     "expect_failing": [
       "the_coinos_wallet_takes_the_books_network"
     ],
     "rule": "A sync gives a wallet an earlier build created without the book's network that network."
+  },
+  {
+    "id": "coinos-sync-refuses-unreadable-config",
+    "file": "crates/wallets/src/network.rs",
+    "find": "    let config: Value = serde_json::from_str(&stored)\n        .ok()\n",
+    "replace": "    let config: Value = serde_json::from_str(&stored)\n        .or_else(|_| serde_json::from_str(\"{}\"))\n        .ok()\n",
+    "expect_failing": [
+      "the_coinos_wallet_takes_the_books_network"
+    ],
+    "rule": "The network fill refuses a wallet configuration it cannot read instead of replacing it."
   },
   {
     "id": "coinos-ref-must-be-a-preimage",

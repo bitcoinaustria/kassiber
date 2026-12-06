@@ -1107,7 +1107,8 @@ fn the_sync_marks_the_hashes_it_wrote_and_no_file_can() {
 /// The wallet a sync creates takes the book's chain and network, as a new
 /// Phoenix wallet does; a wallet an earlier build created with its backend
 /// alone takes them on the next sync, and a stored value is never
-/// overwritten. A book without a network binding adds nothing.
+/// overwritten, and an unreadable one is refused. A book without a network
+/// binding adds nothing.
 #[test]
 fn the_coinos_wallet_takes_the_books_network() {
     let config = |conn: &Connection| -> J {
@@ -1158,6 +1159,34 @@ fn the_coinos_wallet_takes_the_books_network() {
             filled["note"],
             stored.get("note").cloned().unwrap_or(J::Null)
         );
+    }
+    // An unreadable configuration refuses the sync and is kept as stored.
+    for stored in ["not json", "[1]"] {
+        synced
+            .conn
+            .execute(
+                "UPDATE wallets SET config_json=? WHERE label='Coinos'",
+                [stored],
+            )
+            .unwrap();
+        loopback::sync(
+            &synced.conn,
+            &backend("coinos", &server.url),
+            "coinos",
+            "",
+            true,
+            online(),
+        )
+        .unwrap_err();
+        let kept: String = synced
+            .conn
+            .query_row(
+                "SELECT config_json FROM wallets WHERE label='Coinos'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(kept, stored);
     }
     let unbound = {
         let server = fake(

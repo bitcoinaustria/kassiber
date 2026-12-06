@@ -220,8 +220,9 @@ pub fn execute_recording(
     let result = guard_voided(conn, &wallet.id, &voided)
         .and_then(|()| guard_networks(conn, profile, label, &networks))
         .and_then(|()| {
-            // A wallet an earlier build created without the book's network.
-            if crate::network::fill_scope(conn, profile, &wallet.id, &kind)? {
+            // A Coinos wallet an earlier build created without the book's
+            // network; no other exchange kind's configuration changes.
+            if kind == "coinos" && crate::network::fill_scope(conn, profile, &wallet.id, &kind)? {
                 invalidate_journals(conn, profile)?;
             }
             Ok(())

@@ -256,9 +256,9 @@ pub(super) fn require_platform(
 }
 
 /// Wallet kinds only their exchange's API sync writes: no file format
-/// imports into them, so every row without an import run is the sync's
-/// (custody's `coinos_api` hash provenance relies on it,
-/// docs/reference/coinos.md#lightning-payment-hashes).
+/// imports into them. A document import still can, but its rows never
+/// carry a payment hash, and custody's `coinos_api` hash provenance also
+/// needs the sync's mark (docs/reference/coinos.md#lightning-payment-hashes).
 const API_ONLY_KINDS: [&str; 1] = ["coinos"];
 
 /// Refuses any file import into an [`API_ONLY_KINDS`] wallet.

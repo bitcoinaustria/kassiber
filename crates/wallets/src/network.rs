@@ -106,7 +106,11 @@ pub fn fill_scope(
             |r| r.get(0),
         )
         .map_err(database_error)?;
-    let config: Value = serde_json::from_str(&stored).unwrap_or_else(|_| json!({}));
+    // An unreadable configuration is refused, never replaced by the scope.
+    let config: Value = serde_json::from_str(&stored)
+        .ok()
+        .filter(Value::is_object)
+        .ok_or_else(|| error("This wallet's stored configuration is not readable", None))?;
     let filled = new_config(conn, profile, kind, config.clone())?;
     if filled == config {
         return Ok(false);

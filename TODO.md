@@ -925,6 +925,9 @@ projections stay Python. Progress and remaining work for this slice:
   and keysend sends from their preimage), the sync's rows trusted as
   `coinos_api` provenance. See [Coinos](docs/reference/coinos.md#lightning-payment-hashes).
 - [ ] Coinos follow-ups:
+  - `completeness.rs` lists `coinos` in `CUSTODIAL_EXPORT_KINDS`, so a
+    Coinos wallet without a backend reads as covered by an exchange export,
+    though no file imports into it; show it as needing its API sync.
   - Two platforms' Lightning rows naming one payment hash (a Strike
     withdrawal paying a Coinos invoice) are only a `transfers suggest`
     candidate; decide whether platform-to-platform payments should link
