@@ -16,6 +16,7 @@ use crate::views::{
     unknown, Row,
 };
 
+pub mod explain;
 pub mod groups;
 
 const KIND: &str = "ui.journals.quarantine";
@@ -144,6 +145,13 @@ fn reason(reason: &str) -> Info {
         // network fee inside the amount: a re-sync corrects it, or the
         // owner excludes it.
         "coinbase_movement_repair_required" => info("needs_decision", &["sync_wallet"]),
+        // A BTCPay wallet-source send naming a transaction another wallet
+        // names: syncing the receiving wallet may prove the move; pairing,
+        // or classifying a payment, resolves it.
+        "btcpay_send_unproven" => info(
+            "needs_decision",
+            &["sync_wallet", "pair_transfer", "classify"],
+        ),
         // A Bisq trade the importer could not shape; a custody review of
         // each named transaction resolves it.
         "bisq_trade_review_required" => info("needs_decision", &["pair_transfer"]),
@@ -1414,6 +1422,15 @@ struct Item {
 /// The review summary fields and the listed page.
 type Page = (Vec<(Key, Py)>, Vec<Py>);
 
+/// Whether a held row's detail names `root` among the rows it waits on
+/// (`root_transaction_ids`, `blocked_by_transaction_ids`); the waiting map
+/// keeps only the earliest of several.
+pub(super) fn names_root(detail: &Py, root: &str) -> bool {
+    ["root_transaction_ids", "blocked_by_transaction_ids"]
+        .iter()
+        .any(|key| matches!(get(detail, key), Some(Py::List(ids)) if ids.iter().any(|id| matches!(id, Py::Str(text) if text.as_str() == Some(root)))))
+}
+
 /// `review_quarantine` for one page.
 fn review(
     conn: &Connection,
@@ -1421,6 +1438,36 @@ fn review(
     limit: i64,
     offset: &BigInt,
     scope: &str,
+) -> Result<Page, AppError> {
+    review_scoped(conn, profile, limit, offset, scope, None)
+}
+
+/// The explained items of one held row and of the rows waiting on it, for
+/// `explain`: the rest of the book's held rows are not explained (their pair
+/// guidance would reload the book once per paired row).
+pub(super) fn review_focus(
+    conn: &Connection,
+    profile: &Row,
+    transaction_id: &str,
+) -> Result<Vec<Py>, AppError> {
+    let (_, page) = review_scoped(
+        conn,
+        profile,
+        i64::MAX,
+        &BigInt::from(0),
+        "all",
+        Some(transaction_id),
+    )?;
+    Ok(page)
+}
+
+fn review_scoped(
+    conn: &Connection,
+    profile: &Row,
+    limit: i64,
+    offset: &BigInt,
+    scope: &str,
+    only: Option<&str>,
 ) -> Result<Page, AppError> {
     let profile_id = py_str(&py(profile.get("id")));
     let id_param = Sql::Text(profile_id.clone());
@@ -1471,6 +1518,13 @@ fn review(
     let mut items = Vec::new();
     for row in &rows {
         let transaction_id = py_str(&py(row.get("transaction_id")));
+        if only.is_some_and(|only| {
+            transaction_id != only
+                && roots.get(&transaction_id).map(String::as_str) != Some(only)
+                && !names_root(&details[&transaction_id], only)
+        }) {
+            continue;
+        }
         let reason_name = py_str(&py(row.get("reason")));
         let detail = details[&transaction_id].clone();
         let info = reason_info(&reason_name, &detail);

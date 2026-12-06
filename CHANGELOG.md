@@ -1,5 +1,45 @@
 # Changelog
 
+## 1.0.0-alpha.1
+
+The second 1.0 pre-release. Expect breaking changes and verify accounting and
+tax output.
+
+### Added
+
+- Add testnet4 as its own Bitcoin network ([#932](https://github.com/bitcoinaustria/kassiber/pull/932)).
+- Speed up wallet sync, set how many wallets sync at once per backend, and tidy the backend settings ([#870](https://github.com/bitcoinaustria/kassiber/pull/870)).
+- Offer public Electrum servers per book network and check the server's chain ([#930](https://github.com/bitcoinaustria/kassiber/pull/930)).
+- Trust a new backend's self-signed certificate before saving it ([#931](https://github.com/bitcoinaustria/kassiber/pull/931)).
+- Add a key exposure report for address reuse and public keys on chain, with its own desktop page ([#927](https://github.com/bitcoinaustria/kassiber/pull/927), [#928](https://github.com/bitcoinaustria/kassiber/pull/928)).
+- Give the lock, unlock, setup and start screens the dawn light, use one assistant setup everywhere, and adopt the website's app icon ([#910](https://github.com/bitcoinaustria/kassiber/pull/910), [#914](https://github.com/bitcoinaustria/kassiber/pull/914)).
+- Offer the demo book on Welcome and the lock screen without developer tools, with sample connections in its network dropdown ([#913](https://github.com/bitcoinaustria/kassiber/pull/913), [#929](https://github.com/bitcoinaustria/kassiber/pull/929)).
+- Make buttons soft pills and move every screen onto the shared buttons ([#944](https://github.com/bitcoinaustria/kassiber/pull/944), [#945](https://github.com/bitcoinaustria/kassiber/pull/945), [#946](https://github.com/bitcoinaustria/kassiber/pull/946), [#947](https://github.com/bitcoinaustria/kassiber/pull/947), [#948](https://github.com/bitcoinaustria/kassiber/pull/948), [#949](https://github.com/bitcoinaustria/kassiber/pull/949), [#950](https://github.com/bitcoinaustria/kassiber/pull/950), [#951](https://github.com/bitcoinaustria/kassiber/pull/951)).
+- Book a pair's or gap's shortfall, such as a Lightning channel close swept on chain, as an owner-attested network fee, with a `channel_close` review intent that pairs the close and books its fee in one step ([#937](https://github.com/bitcoinaustria/kassiber/pull/937), [#941](https://github.com/bitcoinaustria/kassiber/pull/941)).
+- Record the assistant's failed tool calls in the RAM log with a trace id, and let it read them back ([#938](https://github.com/bitcoinaustria/kassiber/pull/938), [#939](https://github.com/bitcoinaustria/kassiber/pull/939)).
+- Explain one quarantined row and trace a wallet's computed balance, for the assistant and the CLI ([#940](https://github.com/bitcoinaustria/kassiber/pull/940), [#942](https://github.com/bitcoinaustria/kassiber/pull/942)).
+- Lay the Imports page out as a grid of source tiles ([#952](https://github.com/bitcoinaustria/kassiber/pull/952)).
+- Draw progress as square cells and give the refresh card the same look ([`d76e1b42`](https://github.com/bitcoinaustria/kassiber/commit/d76e1b423a311f6d692799f7d0670ae98275f3ca)).
+- Show every loading state with the assistant's reading dots and drop the running job's name from the title bar ([`f36517eb`](https://github.com/bitcoinaustria/kassiber/commit/f36517eb58976a0e7e85916d7518956564561e98)).
+
+### Fixed
+
+- Say why a reviewed custody component does not compile, and name the failure when a review supersedes one component and creates another ([#943](https://github.com/bitcoinaustria/kassiber/pull/943)).
+- Make generic CSV, JSON, ledger and document imports state whether a send's amount includes its fee instead of guessing ([#953](https://github.com/bitcoinaustria/kassiber/pull/953)).
+- Hold BTCPay wallet sends that another of your wallets names instead of treating them as disposals, and link them to that wallet when the chain proves it ([#962](https://github.com/bitcoinaustria/kassiber/pull/962), [#963](https://github.com/bitcoinaustria/kassiber/pull/963), [#966](https://github.com/bitcoinaustria/kassiber/pull/966)).
+- Read Strike's current activity export: month-first dates, target orders and fees inside the BTC amount ([#935](https://github.com/bitcoinaustria/kassiber/pull/935)).
+- Keep each book's assistant model its own, offer removed apps again and center confirmations ([#915](https://github.com/bitcoinaustria/kassiber/pull/915)).
+- Fix the assistant's cash-flow chart and largest-transactions list, and keep its labels whole in narrow charts ([#916](https://github.com/bitcoinaustria/kassiber/pull/916), [#917](https://github.com/bitcoinaustria/kassiber/pull/917)).
+- Stop a finished assistant answer from keeping the progress line on ([#936](https://github.com/bitcoinaustria/kassiber/pull/936)).
+- Find Poppler from the Finder-started app ([#918](https://github.com/bitcoinaustria/kassiber/pull/918)).
+- Cut long text instead of overflowing across the desktop ([#919](https://github.com/bitcoinaustria/kassiber/pull/919), [#920](https://github.com/bitcoinaustria/kassiber/pull/920), [#922](https://github.com/bitcoinaustria/kassiber/pull/922), [#923](https://github.com/bitcoinaustria/kassiber/pull/923), [#924](https://github.com/bitcoinaustria/kassiber/pull/924)).
+- Keep overview rows at least 1 pt tall behind the maximized side panel ([#921](https://github.com/bitcoinaustria/kassiber/pull/921)).
+- Fit dropdown and menu lists to their labels ([#933](https://github.com/bitcoinaustria/kassiber/pull/933)).
+- Keep the chart's hover card off the date pill and land navigator track clicks under the pointer ([`5a59f0be`](https://github.com/bitcoinaustria/kassiber/commit/5a59f0beaba70cc65cef3f6ef2bdafa3e454112a)).
+- Mark bound custom wallets' rows and reclaim Binance legacy ids after a reset ([#904](https://github.com/bitcoinaustria/kassiber/pull/904)).
+- Keep the platform values custody compares in replay bundles ([#905](https://github.com/bitcoinaustria/kassiber/pull/905)).
+- Keep the WiX debug database out of release assets ([#912](https://github.com/bitcoinaustria/kassiber/pull/912)).
+
 ## 1.0.0-alpha.0
 
 The first 1.0 pre-release, and the release where Kassiber becomes fully Rust.

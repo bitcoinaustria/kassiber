@@ -30,9 +30,10 @@ pub(super) fn pair_id(txid: &str, vout: &str) -> String {
     format!("bark-txid:{txid}:{vout}")
 }
 
-/// Row-bound Bark sync provenance loaded from SQLite
+/// Row-bound BTCPay sync provenance loaded from SQLite (Bark sends and
+/// on-chain wallet-history rows; each rule checks its own row shape)
 /// (`transaction_id -> (observed_hash, graph_hash)`).
-fn bark_provenance(snapshot: &Snapshot) -> BTreeMap<String, (String, String)> {
+pub(super) fn bark_provenance(snapshot: &Snapshot) -> BTreeMap<String, (String, String)> {
     snapshot
         .bark_sync_provenance
         .iter()

@@ -78,6 +78,11 @@ pub enum Action {
         policy: Option<String>,
         out_amount: Option<String>,
         notes: Option<String>,
+        /// `residual` `network_fee`: the shortfall booked as network fees the owner attests.
+        residual: bool,
+        /// `expected_network_fee_msat`: the exact fee the assistant says the owner attests;
+        /// Kassiber refuses the pair if the shortfall is different when it runs.
+        expected_fee: Option<u64>,
     },
     Dismiss {
         out: String,
@@ -192,9 +197,27 @@ pub fn parse(name: &str, args: &Value) -> Option<Action> {
     let only = |keys: &[&str]| o.keys().all(|k| keys.contains(&k.as_str()));
     match name {
         "ui.transfers.pair" => {
-            if !only(&["tx_out", "tx_in", "kind", "policy", "notes", "out_amount"]) {
+            if !only(&[
+                "tx_out",
+                "tx_in",
+                "kind",
+                "policy",
+                "notes",
+                "out_amount",
+                "residual",
+                "expected_network_fee_msat",
+            ]) {
                 return None;
             }
+            let residual = match &args["residual"] {
+                Value::Null => false,
+                v if v.as_str() == Some("network_fee") => true,
+                _ => return None,
+            };
+            let expected_fee = match &args["expected_network_fee_msat"] {
+                Value::Null => None,
+                v => Some(v.as_u64().filter(|n| *n > 0)?),
+            };
             let kind = opt_str(&args["kind"])?;
             let policy = opt_str(&args["policy"])?;
             let out_amount = opt_str(&args["out_amount"])?;
@@ -211,6 +234,8 @@ pub fn parse(name: &str, args: &Value) -> Option<Action> {
                 policy,
                 out_amount,
                 notes: opt_str(&args["notes"])?.filter(|n| !n.trim().is_empty()),
+                residual,
+                expected_fee,
             })
         }
         "ui.transfers.dismiss" => {
@@ -353,6 +378,47 @@ pub struct State {
     pub gaps: HashMap<String, Leg>,
     /// Gap reads in flight: request id → gap id.
     pub gap_ids: Vec<(String, String)>,
+    /// What a pair with `residual` would attest (`ui.transfers.pair_options`), by
+    /// [`fee_key`]; `tx` holds the read.
+    pub fees: HashMap<String, Leg>,
+    /// Fee reads in flight: request id → fee key.
+    pub fee_ids: Vec<(String, String)>,
+}
+
+/// Whether a consent may be approved as far as an attested fee goes. A pair or pair edit
+/// with `residual` must state the exact fee (`expected_network_fee_msat`, which Kassiber
+/// holds the write to); a pair's card also waits until it has read that fee and approves
+/// only when the two agree, so the owner never attests an amount they were not shown. A
+/// call the card cannot parse shows its raw arguments, the stated fee among them. Every
+/// other call is unaffected.
+pub fn attested_fee_ready(app: &App, name: &str, args: &Value) -> bool {
+    if !matches!(name, "ui.transfers.pair" | "ui.transfers.update")
+        || args["residual"].as_str() != Some("network_fee")
+    {
+        return true;
+    }
+    let Some(stated) = args["expected_network_fee_msat"]
+        .as_u64()
+        .filter(|n| *n > 0)
+    else {
+        return false;
+    };
+    match parse(name, args) {
+        Some(Action::Pair { out, inn, .. }) => app
+            .assistant
+            .thread
+            .actions
+            .fees
+            .get(&fee_key(&out, &inn))
+            .and_then(|r| r.tx.as_ref())
+            .is_some_and(|d| d["attestable_network_fee_msat"].as_u64() == Some(stated)),
+        _ => true,
+    }
+}
+
+/// The key of a pair's attestable-fee read.
+fn fee_key(out: &str, inn: &str) -> String {
+    format!("{out}\u{1f}{inn}")
 }
 
 /// The key of a card's Undo state: the owning message and the call.
@@ -414,6 +480,8 @@ pub fn invalidate_legs(app: &mut App) {
     st.leg_ids.clear();
     st.gaps.clear();
     st.gap_ids.clear();
+    st.fees.clear();
+    st.fee_ids.clear();
 }
 
 /// The one of `list` whose request is no longer pending: the reply being handled now.
@@ -458,6 +526,21 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                 },
             );
         }
+        "assistant.action.fee" => {
+            let mut list = std::mem::take(&mut app.assistant.thread.actions.fee_ids);
+            let key = finished(app, &mut list);
+            app.assistant.thread.actions.fee_ids = list;
+            let Some(key) = key else { return };
+            let read = r.data.is_object().then(|| r.data.clone());
+            app.assistant.thread.actions.fees.insert(
+                key,
+                Leg {
+                    loading: false,
+                    failed: r.error.is_some() || read.is_none(),
+                    tx: read,
+                },
+            );
+        }
         "assistant.action.gap" => {
             let mut list = std::mem::take(&mut app.assistant.thread.actions.gap_ids);
             let id = finished(app, &mut list);
@@ -493,6 +576,8 @@ pub fn poll(app: &mut App) -> bool {
         st.leg_ids.clear();
         st.gaps.clear();
         st.gap_ids.clear();
+        st.fees.clear();
+        st.fee_ids.clear();
         st.legs_book = book.clone();
         changed = true;
     }
@@ -501,6 +586,7 @@ pub fn poll(app: &mut App) -> bool {
     }
     let mut want: Vec<String> = vec![];
     let mut want_gaps: Vec<String> = vec![];
+    let mut want_fees: Vec<(String, String)> = vec![];
     let consents = app
         .assistant
         .pending_consents
@@ -519,6 +605,22 @@ pub fn poll(app: &mut App) -> bool {
             {
                 want.push(id.to_owned());
             }
+        }
+        if let Action::Pair {
+            out,
+            inn,
+            residual: true,
+            ..
+        } = &a
+            && !app
+                .assistant
+                .thread
+                .actions
+                .fees
+                .contains_key(&fee_key(out, inn))
+            && !want_fees.iter().any(|(o, i)| o == out && i == inn)
+        {
+            want_fees.push((out.clone(), inn.clone()));
         }
         if let Some(id) = a.gap_id()
             && !app.assistant.thread.actions.gaps.contains_key(id)
@@ -544,6 +646,27 @@ pub fn poll(app: &mut App) -> bool {
             )
         {
             app.assistant.thread.actions.leg_ids.push((req, id));
+        }
+    }
+    for (out, inn) in want_fees {
+        changed = true;
+        let key = fee_key(&out, &inn);
+        app.assistant.thread.actions.fees.insert(
+            key.clone(),
+            Leg {
+                loading: !synthetic,
+                ..Leg::default()
+            },
+        );
+        // A local read of what the pair would book; it writes nothing.
+        if !synthetic
+            && let Some(req) = app.send(
+                "ui.transfers.pair_options",
+                json!({"tx_out": out, "tx_in": inn}),
+                "assistant.action.fee",
+            )
+        {
+            app.assistant.thread.actions.fee_ids.push((req, key));
         }
     }
     for id in want_gaps {
@@ -764,6 +887,8 @@ pub fn body(app: &App, tk: &Tk, a: &Action, pending: bool) -> El {
             policy,
             out_amount,
             notes,
+            residual,
+            expected_fee,
         } => {
             c = c
                 .child(leg_view(
@@ -807,6 +932,41 @@ pub fn body(app: &App, tk: &Tk, a: &Action, pending: bool) -> El {
                         hide,
                     ),
                 ));
+            }
+            if *residual {
+                // The exact amount Kassiber will book, read before consent.
+                let read = app.assistant.thread.actions.fees.get(&fee_key(out, inn));
+                let fee = read
+                    .and_then(|r| r.tx.as_ref())
+                    .filter(|d| !d["attestable_network_fee_msat"].is_null());
+                let shown = match (read, fee) {
+                    // The assistant must state the fee it read; another amount (or none)
+                    // is refused, so it is not shown as the one being attested.
+                    (_, Some(d))
+                        if pending
+                            && d["attestable_network_fee_msat"].as_u64() != *expected_fee =>
+                    {
+                        value_text(tk, t("assistant:action.pair.residualMismatch"))
+                    }
+                    (_, Some(d)) => crate::ui::sensitive(
+                        super::approval::custody_msat(
+                            &d["attestable_network_fee_msat"],
+                            d["asset"].as_str().unwrap_or("BTC"),
+                        ),
+                        tk.tsm(500.0).features("'tnum' 1"),
+                        tk.fg,
+                        hide,
+                    ),
+                    (Some(r), None) if r.loading => {
+                        value_text(tk, t("assistant:action.pair.residualLoading"))
+                    }
+                    (Some(r), None) if r.failed || r.tx.is_none() => {
+                        value_text(tk, t("assistant:action.pair.residualFailed"))
+                    }
+                    (None, None) => value_text(tk, t("assistant:action.pair.residualLoading")),
+                    _ => value_text(tk, t("assistant:action.pair.residualNone")),
+                };
+                c = c.child(fact(tk, t("assistant:action.pair.residual"), shown));
             }
             if let Some(n) = notes {
                 c = c.child(fact(
@@ -1081,6 +1241,87 @@ mod tests {
                 elapsed: Default::default(),
             },
         );
+    }
+
+    #[test]
+    fn an_attested_fee_is_approved_only_at_the_amount_the_owner_is_shown() {
+        let mut app = quiet_app();
+        let pair = |stated: Value| {
+            json!({"tx_out": "close", "tx_in": "sweep", "policy": "carrying-value",
+                   "residual": "network_fee", "notes": "Channel close fees",
+                   "expected_network_fee_msat": stated})
+        };
+        // No stated fee: Kassiber would refuse it, and nothing binds the card's amount.
+        assert!(!attested_fee_ready(
+            &app,
+            "ui.transfers.pair",
+            &pair(Value::Null)
+        ));
+        assert!(!attested_fee_ready(
+            &app,
+            "ui.transfers.update",
+            &json!({"pair_id": "p1", "residual": "network_fee", "notes": "fees"})
+        ));
+        // Stated but not read yet.
+        assert!(!attested_fee_ready(
+            &app,
+            "ui.transfers.pair",
+            &pair(json!(359_000))
+        ));
+        app.assistant.thread.actions.fees.insert(
+            fee_key("close", "sweep"),
+            Leg {
+                tx: Some(json!({"attestable_network_fee_msat": 359_000, "asset": "BTC"})),
+                ..Leg::default()
+            },
+        );
+        assert!(attested_fee_ready(
+            &app,
+            "ui.transfers.pair",
+            &pair(json!(359_000))
+        ));
+        // The read shortfall is not what the assistant stated.
+        assert!(!attested_fee_ready(
+            &app,
+            "ui.transfers.pair",
+            &pair(json!(360_000))
+        ));
+        // A pair edit has no read; its raw card shows the stated fee Kassiber holds it to.
+        assert!(attested_fee_ready(
+            &app,
+            "ui.transfers.update",
+            &json!({"pair_id": "p1", "residual": "network_fee", "notes": "fees",
+                    "expected_network_fee_msat": 359_000})
+        ));
+        assert!(attested_fee_ready(
+            &app,
+            "ui.transfers.pair",
+            &json!({"tx_out": "a", "tx_in": "b"})
+        ));
+    }
+
+    #[test]
+    fn a_pair_attesting_its_shortfall_keeps_its_native_card() {
+        let a = parse(
+            "ui.transfers.pair",
+            &json!({"tx_out": "close", "tx_in": "sweep", "policy": "carrying-value", "residual": "network_fee", "notes": "Channel close fees"}),
+        )
+        .expect("a pair with an attested network fee");
+        assert!(matches!(a, Action::Pair { residual: true, .. }));
+        assert!(
+            parse(
+                "ui.transfers.pair",
+                &json!({"tx_out": "close", "tx_in": "sweep", "residual": "retained_custody"}),
+            )
+            .is_none()
+        );
+        let gap = crate::assistant::thread::decision::parse_custody(
+            json!({"action": "classify_residual", "gap_id": "cg_1", "classification": "network_fee", "reason": "fees", "expected_input_version": 3})
+                .as_object()
+                .unwrap(),
+        )
+        .expect("a gap residual booked as network fee");
+        assert_eq!(gap.classification, Some("network_fee"));
     }
 
     #[test]
