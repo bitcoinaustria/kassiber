@@ -400,3 +400,217 @@ fn the_loader_proves_only_rows_the_btcpay_sync_stamped() {
         assert_eq!(proven(&conn), Vec::<String>::new(), "{config}");
     }
 }
+
+/// (entry type, transaction, msat) of the moves and anything else booked
+/// for the BTCPay rows and their counterparts.
+fn booked(conn: &Connection) -> Vec<(String, String, i64)> {
+    entries(conn)
+}
+
+/// A sweep the sync stamped, to one own wallet: 0.5 BTC to A, change back
+/// to BTCPay, a third party paid `foreign` sat, its fee stated or not.
+fn single_sweep(conn: &Connection, fee_stated: bool, foreign: i64) {
+    seed_wallets(conn);
+    let mut outputs = vec![
+        (script(ADDRESS_A), 50_000_000),
+        (BTCPAY_CHANGE.to_owned(), 4_000_000),
+    ];
+    if foreign > 0 {
+        outputs.push((FOREIGN_SCRIPT.to_owned(), foreign));
+    }
+    let refs: Vec<(&str, i64)> = outputs.iter().map(|(s, v)| (s.as_str(), *v)).collect();
+    let graph = sweep_graph(54_000_000 + foreign + FEE, &refs);
+    let fee = if fee_stated { FEE * 1000 } else { 0 };
+    btcpay_send(conn, (50_000_000 + foreign + FEE) * 1000, fee, true);
+    receipt(conn, "in-a", "w-a", 50_000_000, &graph);
+}
+
+/// The owner's manual batch sweep: the sync's stamp proves the row, the
+/// receipts' graph the fee; it books as a move split across A and B and
+/// the miner fee once, never a disposal.
+#[test]
+fn a_synced_batch_sweep_moves_to_both_wallets_with_its_fee() {
+    let conn = open_book();
+    batch_sweep(&conn, true);
+    run_journals(&conn);
+    assert_eq!(held(&conn), Vec::<(String, String)>::new());
+    let booked = booked(&conn);
+    assert!(
+        booked
+            .iter()
+            .all(|e| e.0 != "disposal" && e.0 != "acquisition"),
+        "{booked:?}"
+    );
+    let get = |kind: &str| -> Vec<(String, i64)> {
+        booked
+            .iter()
+            .filter(|e| e.0 == kind)
+            .map(|e| (e.1.clone(), e.2))
+            .collect()
+    };
+    assert_eq!(
+        get("transfer_in"),
+        vec![("in-a".to_owned(), BTC / 2), ("in-b".to_owned(), BTC / 4)]
+    );
+    assert_eq!(get("transfer_fee"), vec![("send".to_owned(), FEE * 1000)]);
+}
+
+/// A manual sweep to one own wallet, and a payout whose fee BTCPay knew:
+/// each books as one move with the 418 sat fee.
+#[test]
+fn a_synced_sweep_or_payout_to_one_wallet_moves_with_its_fee() {
+    for fee_stated in [false, true] {
+        let conn = open_book();
+        single_sweep(&conn, fee_stated, 0);
+        run_journals(&conn);
+        assert_eq!(held(&conn), Vec::<(String, String)>::new(), "{fee_stated}");
+        let booked = booked(&conn);
+        assert!(
+            booked.contains(&("transfer_in".to_owned(), "in-a".to_owned(), BTC / 2))
+                && booked.contains(&("transfer_fee".to_owned(), "send".to_owned(), FEE * 1000))
+                && booked
+                    .iter()
+                    .all(|e| e.0 != "disposal" && e.0 != "acquisition"),
+            "{fee_stated}: {booked:?}"
+        );
+    }
+}
+
+/// A sweep that also paid a third party is not exactly the owned outputs
+/// and the fee: held, never a move or a disposal.
+#[test]
+fn a_synced_sweep_paying_someone_else_too_is_held() {
+    let conn = open_book();
+    single_sweep(&conn, false, 10_000_000);
+    run_journals(&conn);
+    assert_eq!(
+        held(&conn),
+        vec![(
+            "send".to_owned(),
+            "recorded_transfer_authority_conflict".to_owned()
+        )]
+    );
+    assert!(booked(&conn).iter().all(|e| e.0 != "disposal"));
+}
+
+/// A row a file import wrote, even one carrying the sync's marker, has no
+/// sync provenance: never linked, still held.
+#[test]
+fn a_file_imported_row_claiming_btcpay_is_not_linked() {
+    let conn = open_book();
+    batch_sweep(&conn, true);
+    conn.execute_batch(
+        "INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,imported_at)
+           VALUES('b','w','p','w-pay','btcpay_json','2026-11-01T00:00:00Z');
+         INSERT INTO import_batch_transactions(batch_id,transaction_id) VALUES('b','send');",
+    )
+    .unwrap();
+    run_journals(&conn);
+    assert_eq!(
+        held(&conn),
+        vec![
+            (
+                "in-a".to_owned(),
+                "transfer_pair_dependency_blocked".to_owned()
+            ),
+            (
+                "in-b".to_owned(),
+                "transfer_pair_dependency_blocked".to_owned()
+            ),
+            ("send".to_owned(), "btcpay_send_unproven".to_owned()),
+        ]
+    );
+}
+
+/// Funding BTCPay from own wallet A: A's observed send moved everything it
+/// sent out of the book into BTCPay's receipt, which books as a move with
+/// A's fee.
+#[test]
+fn a_synced_receipt_from_an_owned_send_moves() {
+    let conn = open_book();
+    seed_wallets(&conn);
+    let script_a = script(ADDRESS_A);
+    let funding = json!({
+        "txid": "33".repeat(32),
+        "status": {"confirmed": true, "block_height": 830000},
+        "vin": [{"txid": "bb".repeat(32), "vout": 0,
+                 "prevout": {"scriptpubkey": INPUT_SCRIPT, "value": 60_010_000}}],
+        "vout": [{"scriptpubkey": script_a, "value": 60_000_000}],
+    })
+    .to_string();
+    let txid_funding = "33".repeat(32);
+    insert_tx(
+        &conn,
+        "a-funding",
+        "w-a",
+        &txid_funding,
+        true,
+        "2026-01-03T10:00:00Z",
+        "inbound",
+        60_000_000_000,
+        0,
+        "deposit",
+        &funding,
+    );
+    stamp(
+        &conn,
+        "a-funding",
+        "w-a",
+        &txid_funding,
+        60_000_000_000,
+        &funding,
+    );
+    let send = json!({
+        "txid": TXID_SWEEP,
+        "status": {"confirmed": true, "block_height": 840000},
+        "vin": [{"txid": txid_funding, "vout": 0,
+                 "prevout": {"scriptpubkey": script_a, "value": 60_000_000}}],
+        "vout": [{"scriptpubkey": BTCPAY_CHANGE, "value": 50_000_000},
+                 {"scriptpubkey": script_a, "value": 10_000_000 - FEE}],
+    })
+    .to_string();
+    insert_tx(
+        &conn,
+        "a-send",
+        "w-a",
+        TXID_SWEEP,
+        true,
+        "2026-02-01T10:00:00Z",
+        "outbound",
+        BTC / 2,
+        FEE * 1000,
+        "withdrawal",
+        &send,
+    );
+    stamp_observed(
+        &conn,
+        "a-send",
+        "w-a",
+        TXID_SWEEP,
+        "outbound",
+        BTC / 2,
+        FEE * 1000,
+        &send,
+    );
+    insert_tx(
+        &conn,
+        "pay-in",
+        "w-pay",
+        TXID_SWEEP,
+        true,
+        "2026-02-01T10:30:00Z",
+        "inbound",
+        BTC / 2,
+        0,
+        "deposit",
+        &btcpay_raw(TXID_SWEEP, "0.5", "2026-02-01T10:30:00Z", true),
+    );
+    run_journals(&conn);
+    assert_eq!(held(&conn), Vec::<(String, String)>::new());
+    let booked = booked(&conn);
+    assert!(
+        booked.contains(&("transfer_in".to_owned(), "pay-in".to_owned(), BTC / 2))
+            && booked.contains(&("transfer_fee".to_owned(), "a-send".to_owned(), FEE * 1000)),
+        "{booked:?}"
+    );
+}

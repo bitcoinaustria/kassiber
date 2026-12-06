@@ -50,13 +50,18 @@ fn remove(book: &mut Value, id: &str) {
 
 /// `TXID` spending one BTCPay input of `input` sat into `outputs`.
 fn graph(input: i64, outputs: &[(&str, i64)]) -> String {
+    graph_spending(FOREIGN, input, outputs)
+}
+
+/// `TXID` spending one input of `input` sat paid to `script`.
+fn graph_spending(script: &str, input: i64, outputs: &[(&str, i64)]) -> String {
     let vout: Vec<Value> = outputs
         .iter()
         .enumerate()
         .map(|(n, (script, sats))| json!({"n": n, "scriptpubkey": script, "value": sats}))
         .collect();
     json!({"chain": "bitcoin", "network": "main", "observer": "bitcoinrpc", "txid": TXID,
-           "vin": [{"prevout": {"scriptpubkey": FOREIGN, "value": input},
+           "vin": [{"prevout": {"scriptpubkey": script, "value": input},
                     "txid": "aa".repeat(32), "vout": 0}],
            "vout": vout})
     .to_string()
@@ -393,5 +398,231 @@ fn btcpay_sweep_to_an_exchange_deposit_is_held() {
     assert_eq!(
         outcome.holds,
         held(&[(UNPROVEN, SEND), (DEPENDENT, "deposit")])
+    );
+}
+
+/// The BTCPay sync's marker on each row's raw object, and the journal
+/// loader's row-bound record of each row as it now reads (call last).
+fn synced(book: &mut Value, ids: &[&str]) {
+    let mut records = Vec::new();
+    for id in ids {
+        let r = row(book, id);
+        let mut raw: Value = serde_json::from_str(r["raw_json"].as_str().unwrap()).unwrap();
+        raw["_kassiber_provenance"] = json!({"import_source": "btcpay"});
+        r["raw_json"] = json!(raw.to_string());
+        records.push(json!({
+            "transaction_id": id,
+            "observed_hash": evidence::observed_hash(r).unwrap().0,
+            "graph_hash": evidence::graph_hash(&r["raw_json"]).unwrap().0,
+        }));
+    }
+    book["bark_sync_provenance"] = json!(records);
+}
+
+const MOVE: &str = "btcpay_txid_exact";
+
+fn moved(rows: &[(&str, &str, i64, i64)]) -> Vec<(String, String, String, i64, i64)> {
+    let mut moved: Vec<_> = rows
+        .iter()
+        .map(|(out, incoming, amount, fee)| {
+            (
+                MOVE.to_owned(),
+                (*out).to_owned(),
+                (*incoming).to_owned(),
+                *amount,
+                *fee,
+            )
+        })
+        .collect();
+    moved.sort();
+    moved
+}
+
+/// One receipt in Cold for the whole sweep.
+fn single_sweep(outputs: &[(&str, i64)], gross: i64) -> Value {
+    let mut book = base();
+    btcpay(&mut book, chain_config(), gross, 0);
+    remove(&mut book, "receipt-Savings");
+    let input: i64 = outputs.iter().map(|(_, sats)| sats).sum::<i64>() + FEE;
+    let r = row(&mut book, "receipt-Cold");
+    r["amount"] = json!(600_000_000);
+    r["raw_json"] = json!(graph(input, outputs));
+    book
+}
+
+/// A batch sweep to Cold and Savings moves to both, splitting the move
+/// across the wallets; the miner fee its graph proves books once.
+#[test]
+fn btcpay_batch_sweep_moves_to_both_wallets_with_its_fee() {
+    let mut book = batch_sweep();
+    synced(&mut book, &[SEND]);
+    let outcome = run(book);
+    assert_eq!(outcome.holds, vec![]);
+    assert_eq!(
+        outcome.moves,
+        moved(&[
+            (SEND, "receipt-Cold", 300_000_000, FEE * 1000),
+            (SEND, "receipt-Savings", 300_000_000, 0),
+        ])
+    );
+}
+
+/// A manual sweep to one own wallet, its fee unknown to BTCPay.
+#[test]
+fn btcpay_sweep_to_one_wallet_moves_with_its_fee() {
+    let mut book = single_sweep(&[(COLD, 600_000), (CHANGE, 50_000)], (600_000 + FEE) * 1000);
+    synced(&mut book, &[SEND]);
+    let outcome = run(book);
+    assert_eq!(outcome.holds, vec![]);
+    assert_eq!(
+        outcome.moves,
+        moved(&[(SEND, "receipt-Cold", 600_000_000, FEE * 1000)])
+    );
+}
+
+/// A payout whose fee BTCPay's payouts told it moves the same way when the
+/// graph's miner fee is that fee.
+#[test]
+fn btcpay_payout_with_a_known_fee_moves() {
+    let mut book = single_sweep(&[(COLD, 600_000), (CHANGE, 50_000)], (600_000 + FEE) * 1000);
+    row(&mut book, SEND)["fee"] = json!(FEE * 1000);
+    synced(&mut book, &[SEND]);
+    let outcome = run(book);
+    assert_eq!(outcome.holds, vec![]);
+    assert_eq!(
+        outcome.moves,
+        moved(&[(SEND, "receipt-Cold", 600_000_000, FEE * 1000)])
+    );
+    // A stated fee the graph does not prove keeps the hold.
+    let mut book = single_sweep(&[(COLD, 600_000), (CHANGE, 50_000)], (600_000 + FEE) * 1000);
+    row(&mut book, SEND)["fee"] = json!((FEE + 1) * 1000);
+    synced(&mut book, &[SEND]);
+    let outcome = run(book);
+    assert_eq!(outcome.moves, vec![]);
+    assert_eq!(
+        outcome.holds,
+        held(&[("recorded_transfer_authority_conflict", SEND)])
+    );
+}
+
+/// A send that also paid someone else, or whose gross is a sat off what
+/// the graph proves, is not exact: held, never a move or a disposal.
+#[test]
+fn btcpay_send_not_exactly_the_owned_outputs_and_fee_is_held() {
+    // 100,000 sat to a third party inside BTCPay's gross.
+    let mut book = single_sweep(
+        &[(COLD, 600_000), (CHANGE, 50_000), (FOREIGN, 100_000)],
+        (700_000 + FEE) * 1000,
+    );
+    synced(&mut book, &[SEND]);
+    let outcome = run(book);
+    assert_eq!(outcome.moves, vec![]);
+    assert_eq!(
+        outcome.holds,
+        held(&[("recorded_transfer_authority_conflict", SEND)])
+    );
+    let mut book = single_sweep(
+        &[(COLD, 600_000), (CHANGE, 50_000)],
+        (600_000 + FEE) * 1000 + 1000,
+    );
+    synced(&mut book, &[SEND]);
+    assert_eq!(run(book).moves, vec![]);
+    // In a batch the same send is held by its own rule.
+    let mut book = batch_sweep();
+    row(&mut book, SEND)["amount"] = json!((600_000 + FEE) * 1000 + 1000);
+    synced(&mut book, &[SEND]);
+    let outcome = run(book);
+    assert_eq!(outcome.moves, vec![]);
+    assert_eq!(
+        outcome.holds,
+        held(&[
+            (UNPROVEN, SEND),
+            (DEPENDENT, "receipt-Cold"),
+            (DEPENDENT, "receipt-Savings"),
+        ])
+    );
+}
+
+/// Only the sync's row-bound provenance links: a record whose hashes no
+/// longer match the row, or a raw object without the sync's marker, never
+/// does.
+#[test]
+fn btcpay_row_without_sync_provenance_is_not_linked() {
+    // The raw object changed after the loader recorded it (still marked,
+    // amounts still exact).
+    let mut book = batch_sweep();
+    synced(&mut book, &[SEND]);
+    let r = row(&mut book, SEND);
+    let mut raw: Value = serde_json::from_str(r["raw_json"].as_str().unwrap()).unwrap();
+    raw["Comment"] = json!("edited");
+    r["raw_json"] = json!(raw.to_string());
+    assert_eq!(run(book).moves, vec![]);
+    // The row's quantities changed after the loader recorded them, to a
+    // fee the graph would still prove.
+    let mut book = batch_sweep();
+    synced(&mut book, &[SEND]);
+    row(&mut book, SEND)["fee"] = json!(FEE * 1000);
+    assert_eq!(run(book).moves, vec![]);
+    let mut book = batch_sweep();
+    synced(&mut book, &[SEND]);
+    let raw = json!({"Amount": "-0.00600418", "TransactionId": TXID}).to_string();
+    let record = &mut book["bark_sync_provenance"][0];
+    let r = json!({"raw_json": raw});
+    record["graph_hash"] = json!(evidence::graph_hash(&r["raw_json"]).unwrap().0);
+    row(&mut book, SEND)["raw_json"] = json!(raw);
+    assert_eq!(run(book).moves, vec![]);
+}
+
+/// Dismissing one leg undoes the whole move: the send is held again.
+#[test]
+fn btcpay_dismissed_leg_undoes_the_move() {
+    let mut book = batch_sweep();
+    synced(&mut book, &[SEND]);
+    let workspace = row(&mut book, SEND)["workspace_id"].clone();
+    book["pair_dismissals"] = json!([{
+        "created_at": "2026-11-05T00:00:00Z", "expires_at": "2036-11-03T00:00:00Z",
+        "id": "undo", "in_transaction_id": "receipt-Savings", "out_transaction_id": SEND,
+        "profile_id": book["profile"]["id"].clone(), "workspace_id": workspace,
+        "reason": "Automatic pairing undone from custody lineage",
+    }]);
+    let outcome = run(book);
+    assert_eq!(outcome.moves, vec![]);
+    assert!(
+        outcome
+            .holds
+            .contains(&(UNPROVEN.to_owned(), SEND.to_owned())),
+        "{:?}",
+        outcome.holds
+    );
+}
+
+/// An owned wallet's observed send to BTCPay moves to the BTCPay receipt
+/// when everything it moved out of the book is BTCPay's receipt.
+#[test]
+fn btcpay_receipt_from_an_owned_send_moves() {
+    let mut book = base();
+    btcpay(&mut book, chain_config(), 600_000_000, 0);
+    remove(&mut book, "receipt-Savings");
+    let r = row(&mut book, SEND);
+    r["direction"] = json!("inbound");
+    r["amount_includes_fee"] = json!(0);
+    r["kind"] = json!("deposit");
+    r["occurred_at"] = json!("2024-02-01T11:00:00Z");
+    let r = row(&mut book, "receipt-Cold");
+    r["direction"] = json!("outbound");
+    r["amount"] = json!(600_000_000);
+    r["fee"] = json!(FEE * 1000);
+    r["raw_json"] = json!(graph_spending(
+        COLD,
+        1_000_000,
+        &[(CHANGE, 600_000), (COLD, 400_000 - FEE)]
+    ));
+    synced(&mut book, &[SEND]);
+    let outcome = run(book);
+    assert_eq!(
+        outcome.moves,
+        moved(&[("receipt-Cold", SEND, 600_000_000, FEE * 1000)]),
+        "{:?}",
+        outcome.holds
     );
 }

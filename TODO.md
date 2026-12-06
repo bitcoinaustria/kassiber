@@ -1847,8 +1847,11 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
   or quarantine exclusion is not a fix.
 - [ ] Resolve the remaining BTCPay folded-in-fee disposal cases. Sends that
   completed BTCPay payouts explain now book their fee separately, and a
-  wallet-source send whose transaction another wallet names is held as
-  `btcpay_send_unproven` (2026-12-05). A payment to someone else BTCPay did
+  wallet-source send whose transaction another wallet names books as a move
+  when the observed graph proves it (`btcpay_txid_exact`) and is held as
+  `btcpay_send_unproven` otherwise (2026-12-05). Still held: a sweep to an
+  exchange deposit (no observed graph proves the fee; a mixed batch with an
+  owned receipt could prove it) and a send that also paid a third party. A payment to someone else BTCPay did
   not create as a payout (for example from its wallet send page) still
   carries the fee inside the amount and can overstate proceeds. Recover fee
   evidence from an authoritative source; correct net holdings alone do not
