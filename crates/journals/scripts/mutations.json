@@ -5596,7 +5596,7 @@
     "replace": "\n",
     "expect_failing": [
       "inexact_or_self_reported_hashes_stay_a_disposal",
-      "inexact_own_payments_stay_apart"
+      "inexact_or_unproven_own_payments_stay_apart"
     ],
     "rule": "A payment-hash link needs exactly equal principals."
   },
@@ -5617,7 +5617,7 @@
     "replace": "\n",
     "expect_failing": [
       "inexact_or_self_reported_hashes_stay_a_disposal",
-      "inexact_own_payments_stay_apart"
+      "inexact_or_unproven_own_payments_stay_apart"
     ],
     "rule": "A receipt with a fee of its own (a platform deposit, an own wallet paid by another) never links by payment hash."
   },
@@ -5628,7 +5628,7 @@
     "replace": "\n",
     "expect_failing": [
       "inexact_or_self_reported_hashes_stay_a_disposal",
-      "inexact_own_payments_stay_apart"
+      "inexact_or_unproven_own_payments_stay_apart"
     ],
     "rule": "Two hashes generic imports report for themselves never link."
   },
@@ -5750,7 +5750,7 @@
     "find": "        && out[\"wallet_id\"] != incoming[\"wallet_id\"]\n",
     "replace": "\n",
     "expect_failing": [
-      "inexact_own_payments_stay_apart"
+      "inexact_or_unproven_own_payments_stay_apart"
     ],
     "rule": "Both legs in one wallet never link by payment hash."
   },
@@ -5763,6 +5763,46 @@
       "bark_and_own_core_lightning_pay_each_other_as_transfers"
     ],
     "rule": "The pair compiler rechecks the pair id naming the payer and the recipient."
+  },
+  {
+    "id": "btcpay-sync-hash-record",
+    "file": "crates/wallets/src/btcpay/synced.rs",
+    "find": "    let Some((kind, stored_hash)) = found else {\n        return Ok(false);\n    };\n",
+    "replace": "    let Some((kind, stored_hash)) = found else {\n        return Ok(true);\n    };\n",
+    "expect_failing": [
+      "inexact_or_unproven_own_payments_stay_apart"
+    ],
+    "rule": "A BTCPay ledger hash counts as the sync's only with the sync's stored provenance record."
+  },
+  {
+    "id": "btcpay-sync-hash-record-hash",
+    "file": "crates/wallets/src/btcpay/synced.rs",
+    "find": "                Some((record_type, hash)),\n",
+    "replace": "                None,\n",
+    "expect_failing": [
+      "inexact_or_unproven_own_payments_stay_apart"
+    ],
+    "rule": "A BTCPay ledger row's stored provenance record must name the same payment hash."
+  },
+  {
+    "id": "btcpay-sync-bark-hash",
+    "file": "crates/wallets/src/btcpay/synced.rs",
+    "find": "                || !trimmed(raw.get(\"bark_payment_hash\")).eq_ignore_ascii_case(hash)\n",
+    "replace": "",
+    "expect_failing": [
+      "inexact_or_unproven_own_payments_stay_apart"
+    ],
+    "rule": "A Bark Lightning row counts as the sync's only when its Bark payload names the same payment hash."
+  },
+  {
+    "id": "btcpay-sync-hash-row-bound",
+    "file": "crates/journals/src/loader/direct.rs",
+    "find": "                if synced {\n                    vec![\"btcpay_sync\".to_owned()]",
+    "replace": "                if synced || config.get(\"sync_source\").is_some() {\n                    vec![\"btcpay_sync\".to_owned()]",
+    "expect_failing": [
+      "inexact_or_unproven_own_payments_stay_apart"
+    ],
+    "rule": "A BTCPay-synced wallet's configuration alone never makes a hash the sync's."
   },
   {
     "id": "own-lightning-upgrade",
@@ -6538,5 +6578,15 @@
       "a_loan_leg_keeps_its_rule"
     ],
     "rule": "Only the recorded node rule's stamped records can make a leftover row a rival; loan, channel and Samourai legs never do."
+  },
+  {
+    "id": "btcpay-sync-bark-stamp",
+    "file": "crates/wallets/src/btcpay/synced.rs",
+    "find": "                || !bark::sync_stamped(&raw)\n",
+    "replace": "",
+    "expect_failing": [
+      "inexact_or_unproven_own_payments_stay_apart"
+    ],
+    "rule": "A Bark Lightning row counts as the sync's only with the stamp only the Bark sync writes, not by shape and identity."
   }
 ]

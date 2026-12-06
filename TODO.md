@@ -2547,9 +2547,9 @@ See [tax countries](docs/reference/tax-countries.md) and
   once its importer stores the net amount (#894; add a real-format Phoenix
   send integration test, one transfer plus one payer fee, once both are
   stacked); a hash a generic file import of an earlier build filled onto
-  an adapter's row, or a `btcpay`-labelled row a pre-batch file import wrote
-  into a BTCPay-synced wallet, still reads as the adapter's (no stored
-  provenance says otherwise; R2-SPEC-01/R2-SPEC-02 residue); a BTCPay
+  an adapter's row still reads as the adapter's (no stored provenance says
+  otherwise; R2-SPEC-01 residue; BTCPay ledger and Bark hashes are
+  row-bound since 2026-12-05); a BTCPay
   CSV/JSON-imported row the sync later fills reads as self-reported
   (R2-BUG-01, fails closed); Kraken and Binance importers write no payment
   hash (their Lightning rows carry only `normalized_network`), and 21bitcoin
@@ -2577,7 +2577,17 @@ See [tax countries](docs/reference/tax-countries.md) and
   re-record (R1-STD-07). Round 2: group own-wallet rows by their resolved
   network (row, else the bound book's) so an explicit-signet wallet and a
   networkless one in a signet-bound book link (R1-SPEC-03/R2-STD-01); share
-  one predicate between the edge and rival scans (R2-STD-03).
+  one predicate between the edge and rival scans (R2-STD-03). Codex on
+  #964 (P2): a stamped LND or Core Lightning row a loan leg reserves still
+  counts as a rival, so a matching receipt elsewhere is held as
+  `exchange_lightning_hash_ambiguous` (fails closed, blocks reports); track
+  the recorded node rule's own pairs separately from `taken`.
+  Codex on #965 (P2): a BTCPay provenance refresh
+  (`btcpay::provenance::sync`, `btcpay_records::upsert_record`) that
+  changes or drops an already-booked payout's payment hash flips
+  `owns_payment_hash` without touching the transaction, so processed
+  journals stay current; mark the profile stale when a provenance write
+  changes that predicate, with a refresh-after-processing regression.
 
 - [ ] Follow-ups to the [transfer markers](docs/reference/imports.md#transfer-markers)
   (2026-12-01): pass Bitvavo's CSV `Address` and Bitfinex's `DESCRIPTION`
