@@ -22,6 +22,7 @@ tax output.
 ### Fixed
 
 - Say why a reviewed custody component does not compile, and name the failure when a review supersedes one component and creates another ([#943](https://github.com/bitcoinaustria/kassiber/pull/943)).
+- Make generic CSV, JSON, ledger and document imports state whether a send's amount includes its fee instead of guessing ([#953](https://github.com/bitcoinaustria/kassiber/pull/953)).
 - Read Strike's current activity export: month-first dates, target orders and fees inside the BTC amount ([#935](https://github.com/bitcoinaustria/kassiber/pull/935)).
 - Keep each book's assistant model its own, offer removed apps again and center confirmations ([#915](https://github.com/bitcoinaustria/kassiber/pull/915)).
 - Fix the assistant's cash-flow chart and largest-transactions list, and keep its labels whole in narrow charts ([#916](https://github.com/bitcoinaustria/kassiber/pull/916), [#917](https://github.com/bitcoinaustria/kassiber/pull/917)).
