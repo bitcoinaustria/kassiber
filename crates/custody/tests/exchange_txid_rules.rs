@@ -870,6 +870,81 @@ fn a_float_value_that_is_not_the_exact_integer_keeps_the_hold() {
     assert_eq!(outcome.holds, conflict(PLATFORM));
 }
 
+/// A Lightning row of a platform export names its payment hash in a
+/// txid-shaped column (Strike's `Transaction Hash`, River's `Transaction ID`,
+/// which River also stores as the row's external id), and an importer's
+/// `normalized_network` marker may name an off-chain rail. None of them is
+/// ever on chain: neither the physical scope nor the event key takes one.
+#[test]
+fn off_chain_platform_rows_take_no_chain_identity() {
+    // The worst case: the row's own external id is the txid-shaped value.
+    let keyed = |kind: &str, raw: Value, payment_hash: &str| {
+        json!({"wallet_kind": kind, "wallet_id": format!("wallet-{kind}"), "asset": "BTC",
+            "external_id": TXID, "external_id_kind": "txid", "payment_hash": payment_hash,
+            "raw_json": raw.to_string()})
+    };
+    let scoped = |row: &Value| kassiber_custody::journal_support::onchain_scope(row).is_some();
+    let chain_key = |row: &Value| {
+        kassiber_custody::evidence::event_key(row)
+            .unwrap()
+            .native_namespace
+            == "chain"
+    };
+    let off_chain = |row: Value| {
+        assert!(!scoped(&row), "scoped: {row}");
+        assert!(!chain_key(&row), "chain key: {row}");
+    };
+    let on_chain = |row: Value| {
+        assert!(scoped(&row), "unscoped: {row}");
+        assert!(chain_key(&row), "no chain key: {row}");
+    };
+    let strike = |lightning: bool| {
+        keyed(
+            "strike",
+            json!({"Transaction Hash": TXID, "_strike_lightning": lightning}),
+            "",
+        )
+    };
+    let river = |method: &str, payment_hash: &str| {
+        keyed(
+            "river",
+            json!({"Method": method, "Transaction ID": TXID}),
+            payment_hash,
+        )
+    };
+    // A generic wallet the owner bound to River reads like River.
+    let bound_river = |column: &str, method: &str| {
+        let mut row = keyed(
+            "custom",
+            json!({column: method, "Transaction ID": TXID}),
+            "",
+        );
+        row["config_json"] = json!({"exchange_platform_binding": "river"})
+            .to_string()
+            .into();
+        row
+    };
+    let marked = |rail: &str| keyed("kraken", json!({"normalized_network": rail}), "");
+    off_chain(strike(true));
+    off_chain(river(" lightning ", ""));
+    off_chain(river("Bitcoin", TXID));
+    off_chain(bound_river(" METHOD ", "Lightning"));
+    off_chain(marked("Lightning"));
+    off_chain(marked("internal"));
+    // The same columns on an on-chain row keep naming its transaction.
+    on_chain(strike(false));
+    on_chain(river("Bitcoin", ""));
+    on_chain(bound_river("Method", "Bitcoin"));
+    on_chain(marked("bitcoin"));
+    // A typed txid on a row marked off chain contradicts the marker: the row
+    // keeps naming the transaction, so a receipt it names stays in conflict.
+    on_chain(keyed(
+        "kraken",
+        json!({"txid": TXID, "normalized_network": "lightning"}),
+        "",
+    ));
+}
+
 /// Coinbase's `network` object is settlement data: a BTC row naming the
 /// `bitcoin` network books on mainnet, and one that did not stay inside
 /// Coinbase takes its `network.hash` as its chain transaction, keyed by

@@ -25889,8 +25889,8 @@
   {
     "id": "graph-coinbase-internal-transfer",
     "file": "crates/custody/src/graph.rs",
-    "find": "        || evidence::coinbase_internal(&kind, &raw)\n    {",
-    "replace": "    {",
+    "find": "        || evidence::coinbase_internal(&kind, &raw)\n",
+    "replace": "",
     "expect_failing": [
       "coinbase_network_objects_scope_and_name_their_chain_transaction"
     ],
@@ -25899,12 +25899,82 @@
   {
     "id": "evidence-coinbase-internal-event-key",
     "file": "crates/custody/src/evidence.rs",
-    "find": "        || coinbase_internal(&wallet_kind, raw())\n    {",
-    "replace": "    {",
+    "find": "        || coinbase_internal(&wallet_kind, raw())\n",
+    "replace": "",
     "expect_failing": [
       "coinbase_network_objects_scope_and_name_their_chain_transaction"
     ],
     "rule": "A Coinbase move inside Coinbase takes no chain event key from a txid-shaped id."
+  },
+  {
+    "id": "graph-strike-lightning-unscoped",
+    "file": "crates/custody/src/graph.rs",
+    "find": "        || evidence::strike_lightning(&raw)\n",
+    "replace": "",
+    "expect_failing": [
+      "off_chain_platform_rows_take_no_chain_identity"
+    ],
+    "rule": "A Strike Lightning row's Transaction Hash (a payment hash) gives it no physical scope."
+  },
+  {
+    "id": "evidence-strike-lightning-event-key",
+    "file": "crates/custody/src/evidence.rs",
+    "find": "        || strike_lightning(raw())\n",
+    "replace": "",
+    "expect_failing": [
+      "off_chain_platform_rows_take_no_chain_identity"
+    ],
+    "rule": "A Strike Lightning row's Transaction Hash (a payment hash) gives it no chain event key."
+  },
+  {
+    "id": "graph-off-chain-rail-unscoped",
+    "file": "crates/custody/src/graph.rs",
+    "find": "        || evidence::off_chain_rail(&raw)\n",
+    "replace": "",
+    "expect_failing": [
+      "off_chain_platform_rows_take_no_chain_identity"
+    ],
+    "rule": "A row an importer marks with an off-chain normalized_network takes no physical scope."
+  },
+  {
+    "id": "evidence-off-chain-rail-event-key",
+    "file": "crates/custody/src/evidence.rs",
+    "find": "        || off_chain_rail(raw())\n",
+    "replace": "",
+    "expect_failing": [
+      "off_chain_platform_rows_take_no_chain_identity"
+    ],
+    "rule": "A row an importer marks with an off-chain normalized_network takes no chain event key."
+  },
+  {
+    "id": "evidence-off-chain-rail-typed-txid",
+    "file": "crates/custody/src/evidence.rs",
+    "find": "    strip(&text(&raw.field(\"txid\"))).is_empty()\n        && matches!(",
+    "replace": "    true && matches!(",
+    "expect_failing": [
+      "off_chain_platform_rows_take_no_chain_identity"
+    ],
+    "rule": "A typed txid keeps naming its transaction on a row marked off chain, so a contradicting row stays in conflict."
+  },
+  {
+    "id": "graph-river-lightning-unscoped",
+    "file": "crates/custody/src/graph.rs",
+    "find": "        || evidence::river_lightning(row, &raw)\n",
+    "replace": "",
+    "expect_failing": [
+      "off_chain_platform_rows_take_no_chain_identity"
+    ],
+    "rule": "A River Lightning row's Transaction ID gives it no physical scope."
+  },
+  {
+    "id": "evidence-river-lightning-event-key",
+    "file": "crates/custody/src/evidence.rs",
+    "find": "        || river_lightning(row, raw())\n",
+    "replace": "",
+    "expect_failing": [
+      "off_chain_platform_rows_take_no_chain_identity"
+    ],
+    "rule": "A River Lightning row's Transaction ID gives it no chain event key."
   },
   {
     "id": "evidence-coinbase-object-unscoped",

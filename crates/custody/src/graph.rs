@@ -268,7 +268,7 @@ pub(crate) fn transfer_object_ref(value: &Value) -> TransferValue<'_> {
 
 pub(crate) type Scope = Option<(String, String, String, String)>;
 /// The row fields a scope reads.
-const SCOPE_FIELDS: [&str; 8] = [
+const SCOPE_FIELDS: [&str; 9] = [
     "id",
     "raw_json",
     "config_json",
@@ -277,8 +277,9 @@ const SCOPE_FIELDS: [&str; 8] = [
     "external_id_kind",
     "wallet_kind",
     "asset",
+    "payment_hash",
 ];
-type ScopeFields = [Value; 8];
+type ScopeFields = [Value; 9];
 thread_local! {
     static SCOPES: std::cell::RefCell<crate::fxhash::HashMap<String, Scope>> =
         std::cell::RefCell::new(Default::default());
@@ -423,6 +424,7 @@ fn scope_key(row: &Value) -> String {
         &row["external_id_kind"],
         &row["wallet_kind"],
         &row["asset"],
+        &row["payment_hash"],
     ])
     .expect("JSON values")
 }
@@ -613,6 +615,9 @@ fn physical_scope<R: crate::fields::Fields + ?Sized>(row: &R) -> Scope {
     if evidence::binance_internal(&kind, &raw)
         || kind == "binance" && !evidence::binance_chain_rail(&raw.field("network"))
         || evidence::coinbase_internal(&kind, &raw)
+        || evidence::strike_lightning(&raw)
+        || evidence::off_chain_rail(&raw)
+        || evidence::river_lightning(row, &raw)
     {
         return None;
     }

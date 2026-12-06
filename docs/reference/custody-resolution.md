@@ -562,6 +562,18 @@ transition. The pair compiler rechecks both rows, their hash provenance,
 the shared hash, the principals, the network and the pair id. Dismissing
 the pair undoes it, like an amount-and-time link.
 
+Such a platform row never takes a chain identity, so its txid-shaped
+column (Strike's `Transaction Hash`, River's `Transaction ID`, which River
+also stores as the row's id) cannot pose as an on-chain txid: neither the
+physical scope nor the event key reads a Strike row marked
+`_strike_lightning`, a River row (also of a wallet bound to River) whose
+`Method` is Lightning or that names a payment hash, or a row whose
+`normalized_network` is `lightning` or `internal` and that has no typed
+`txid` (a typed txid keeps naming its transaction, so a row marked off chain
+that names an owned receipt stays in conflict). Strike's importer marks a
+send to a Lightning address or LNURL that names a `Transaction Hash` as
+Lightning, keeping the hash as its payment hash.
+
 When the hash names more rows (one payout recorded by two of the owner's
 wallets, a duplicate platform row, or any third row naming the hash),
 every platform row with a candidate is held as
