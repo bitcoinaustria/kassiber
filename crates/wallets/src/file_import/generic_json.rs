@@ -127,6 +127,9 @@ pub(super) const REVERSED_BY: &str = "_kassiber_reversed_by";
 /// `_kassiber_provenance`, whose `import_source` names the canonical event of
 /// a row without a txid (`kassiber_custody::evidence`).
 pub(crate) const BARK_SYNC: &str = "_kassiber_bark_sync";
+/// The `_kassiber_provenance.import_source` of a BTCPay on-chain
+/// wallet-history row the sync wrote.
+pub(crate) const BTCPAY_SYNC: &str = "btcpay";
 
 /// `normalize_import_record`'s reserved marker: only the native node
 /// adapters, whose source labels Kassiber's sync code fixes, stamp
@@ -162,6 +165,23 @@ pub(super) fn stamp_provenance(
         items.push((
             Key::from("_kassiber_provenance"),
             kassiber_envelope::dict([("import_source", Py::Str("btcpay-bark".into()))]),
+        ));
+        let parsed = Py::Dict(items);
+        return Ok((dump(&parsed)?, projection(&parsed)));
+    }
+    // A BTCPay on-chain wallet-history row (`sync::btcpay::sync_wallet`'s
+    // `btcpay:<backend>:<store>` label): custody links it only with this
+    // row-bound marker (`kassiber_custody` `btcpay_chain`).
+    if label.starts_with("btcpay:") {
+        if raw.get("TransactionId").is_none() {
+            return Ok((raw_json, raw));
+        }
+        let Ok(Py::Dict(mut items)) = kassiber_pytext::loads(&raw_json) else {
+            return Ok((raw_json, raw));
+        };
+        items.push((
+            Key::from("_kassiber_provenance"),
+            kassiber_envelope::dict([("import_source", Py::Str(BTCPAY_SYNC.into()))]),
         ));
         let parsed = Py::Dict(items);
         return Ok((dump(&parsed)?, projection(&parsed)));

@@ -1,4 +1,5 @@
 //! Stored review facts are distinct from observation, matching and journal authority.
+mod channel_close;
 mod component_reads;
 mod component_review;
 mod component_rows;
@@ -14,7 +15,7 @@ mod history;
 pub mod legacy_migration;
 pub mod legacy_refresh;
 mod pair_authoring;
-pub use pair_authoring::{create_evidenced, Evidenced};
+pub use pair_authoring::{create_evidenced, Evidenced, RESIDUALS as PAIR_RESIDUALS};
 pub mod pair_guidance;
 mod pair_spec;
 pub mod pairing;
@@ -111,6 +112,10 @@ pub fn execute_with_sources(
         }
         "transfers.pair" | "transfers.unpair" | "transfers.update" => {
             pair_authoring::execute(conn, scope, operation, args, sources)
+        }
+        // A review intent's composition, reached only through review plan/apply.
+        "transfers.channel_close" => {
+            sql::atomic(conn, || channel_close::execute(conn, scope, args, sources))
         }
         "transfers.payouts.create" => payout_create::execute(conn, scope, args, sources),
         "transfers.gaps.plan" | "transfers.gaps.apply" => {

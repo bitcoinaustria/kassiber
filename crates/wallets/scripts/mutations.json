@@ -10341,6 +10341,16 @@
     "rule": "A platform binding never changes the wallet's sync identity."
   },
   {
+    "id": "W-checkpoint-unknown-time",
+    "file": "crates/wallets/src/checkpoints.rs",
+    "find": "            let Some(at) = at\n                .as_deref()\n                .filter(|at| !kassiber_envelope::occurred_at::is_unknown(at))\n",
+    "replace": "            let Some(at) = at\n                .as_deref()\n",
+    "expect_failing": [
+      "an_unknown_time_posting_is_undated_not_1970"
+    ],
+    "rule": "A posting dated with the unknown-time placeholder makes a checkpoint comparison undated, not a 1970 posting."
+  },
+  {
     "id": "W-fee-convention-unstated",
     "file": "crates/wallets/src/file_import/fee_convention.rs",
     "find": "            !r.fee_stated\n                && string(&r.fields, \"direction\") == \"outbound\"",

@@ -189,7 +189,8 @@ date,txid,direction,asset,amount,fee,fiat_rate,description
 2026-02-01T10:00:00Z,packaged-at-sell,outbound,BTC,0.05000000,0.0001,82000,Packaged smoke disposal
 CSV
 kassiber --data-root "$at_root" --machine wallets import-csv --workspace Smoke \
-  --profile Austrian --wallet AustrianSmoke --file "$at_csv" >/dev/null
+  --profile Austrian --wallet AustrianSmoke --file "$at_csv" \
+  --amount-includes-fee false >/dev/null
 kassiber --data-root "$at_root" --machine journals process --workspace Smoke \
   --profile Austrian >/dev/null
 xlsx_file="$scratch/at.xlsx"

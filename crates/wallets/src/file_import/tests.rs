@@ -7684,6 +7684,79 @@ fn only_the_bark_sync_stamps_a_lightning_row_it_owns() {
     assert!(owned(&conn));
 }
 
+/// The BTCPay on-chain wallet sync (`btcpay:` label) stamps its rows with
+/// `_kassiber_provenance: {"import_source": "btcpay"}` and stamps a row it
+/// stored before in place; a file import neither forges nor keeps one.
+#[test]
+fn btcpay_wallet_sync_stamps_and_upgrades_provenance_while_file_import_cannot() {
+    let conn = fixture();
+    let txid = "c".repeat(64);
+    let row = |txid: &str| {
+        kassiber_pytext::loads(
+            &json!({"TransactionId": txid, "Timestamp": "2026-11-11T10:00:00Z",
+                    "confirmed_at": "2026-11-11T10:00:00Z", "Currency": "BTC",
+                    "Amount": "-0.5", "Comment": "", "Labels": []})
+            .to_string(),
+        )
+        .unwrap()
+    };
+    let sync = |rows: Vec<Py>, label: &str| {
+        import_records(
+            &conn,
+            &RecordImport {
+                profile_id: "p",
+                wallet_id: "wallet",
+                label,
+                match_existing_only: false,
+                report_updates: false,
+                btcpay: true,
+                settlement_ids: &[],
+            },
+            &crate::file_import::btcpay_rows(rows).unwrap(),
+        )
+        .unwrap()
+    };
+    let stored = |txid: &str| -> Json {
+        let raw: String = conn
+            .query_row(
+                "SELECT raw_json FROM transactions WHERE external_id=?",
+                [txid],
+                |r| r.get(0),
+            )
+            .unwrap();
+        serde_json::from_str(&raw).unwrap()
+    };
+    sync(vec![row(&txid)], "btcpay:Store:shop");
+    assert_eq!(
+        stored(&txid)["_kassiber_provenance"],
+        json!({"import_source": "btcpay"})
+    );
+    // Another route's label (the payment ledger's, a file's) stamps nothing.
+    let other = "d".repeat(64);
+    sync(vec![row(&other)], "btcpay-ledger:Store:shop");
+    assert_eq!(stored(&other).get("_kassiber_provenance"), None);
+    // A row stored before the sync stamped its rows takes the stamp when
+    // the sync reads it again.
+    let old = "e".repeat(64);
+    sync(vec![row(&old)], "");
+    assert_eq!(stored(&old).get("_kassiber_provenance"), None);
+    sync(vec![row(&old)], "btcpay:Store:shop");
+    assert_eq!(
+        stored(&old)["_kassiber_provenance"],
+        json!({"import_source": "btcpay"})
+    );
+    // A generic file import's own marker is stripped.
+    let forged = "f".repeat(64);
+    let file = json!([{
+        "txid": forged, "occurred_at": "2026-11-11T10:00:00Z", "direction": "outbound",
+        "asset": "BTC", "amount": "0.5", "fee": "0", "kind": "withdrawal",
+        "raw_json": {"TransactionId": forged, "Amount": "-0.5",
+                     "_kassiber_provenance": {"import_source": "btcpay"}}
+    }]);
+    import_kind(&conn, &file.to_string(), Format::Json).unwrap();
+    assert_eq!(stored(&forged).get("_kassiber_provenance"), None);
+}
+
 #[rustfmt::skip]
 mod bitcoinde_csv;
 mod transfer_markers;
