@@ -1569,6 +1569,8 @@ impl Book for RealBook {
                     .strip_prefix("ui.wallets.checkpoints.")
                     .map(|leaf| (leaf, false))
             })
+            // The assistant's balance trace (balance_trace.rs).
+            .or_else(|| (operation == "ui.wallets.balance_trace").then_some(("trace", false)))
             .filter(|(leaf, _)| kassiber_workspace::balance_checks::OPERATIONS.contains(leaf))
         {
             let conn = self.conn()?;

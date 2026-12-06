@@ -8700,6 +8700,51 @@
    "summary_template": "Explain a quarantined transaction",
    "egresses": false,
    "reversible": false
+  },
+  {
+   "name": "ui.wallets.balance_trace",
+   "wire_name": "ui_wallets_balance_trace",
+   "description": "Walk one wallet's computed book balance (the sum of its journal postings, the figure balance checkpoints are compared with) over an optional window: every row with its signed msat effect, what the book actually posted for it to this wallet and its status (booked, quarantined, excluded, not_booked, posted_via_other_wallet_row; a quarantined row may or may not keep its quantity, an unprocessed one posts nothing), every transfer pair on it, and the balance after it; opening and closing balances with the effect of the rows left out; and the wallet's checkpoints in the window with their difference and the left-out effect up to each one. Use it when a wallet's balance looks wrong, e.g. an outflow that still seems to be in the wallet. Local read; never contacts a source. Returns journals.input_version.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "wallet"
+    ],
+    "properties": {
+     "wallet": {
+      "type": "string",
+      "description": "Wallet id or label."
+     },
+     "asset": {
+      "type": "string",
+      "enum": [
+       "BTC",
+       "LBTC"
+      ],
+      "description": "BTC (default) or LBTC."
+     },
+     "start": {
+      "type": "string",
+      "description": "Window start: a date (from its UTC midnight) or an ISO date-time with an offset."
+     },
+     "end": {
+      "type": "string",
+      "description": "Window end: a date (through the end of that UTC day) or an ISO date-time with an offset."
+     },
+     "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 500,
+      "description": "Rows to list (default 100); totals cover every row in the window."
+     }
+    }
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.wallets.balance_trace",
+   "summary_template": "Trace a wallet's balance",
+   "egresses": false,
+   "reversible": false
   }
  ],
  "aliases": {

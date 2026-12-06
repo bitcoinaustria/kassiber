@@ -10,7 +10,7 @@ use kassiber_wallets::checkpoints;
 use crate::Result;
 
 /// Operations, by their CLI leaf name.
-pub const OPERATIONS: [&str; 5] = ["list", "add", "remove", "import", "export"];
+pub const OPERATIONS: [&str; 6] = ["list", "add", "remove", "import", "export", "trace"];
 /// The most CSV text one import accepts.
 const MAX_CSV_BYTES: usize = 8 * 1024 * 1024;
 
@@ -178,6 +178,15 @@ pub fn execute(
     let allow =
         |own: &[&'static str]| -> Vec<&'static str> { own.iter().chain(scope).copied().collect() };
     match operation {
+        // The computed balance walk beside the checkpoints (balance_trace.rs).
+        "trace" => {
+            check_fields(
+                operation,
+                args,
+                &allow(&["wallet", "asset", "start", "end", "limit"]),
+            )?;
+            crate::balance_trace::trace(conn, profile, args)
+        }
         "list" => {
             check_fields(operation, args, &allow(&["wallet", "history"]))?;
             let wallet = text_arg(args, "wallet")?;

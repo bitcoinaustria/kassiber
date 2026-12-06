@@ -92,10 +92,11 @@ const RUST_ONLY_TOOLS: &[&str] = &[
     "ui.wallets.checkpoints.remove",
     "ui.diagnostics.recent_failures",
     "ui.journals.quarantine_explain",
+    "ui.wallets.balance_trace",
 ];
 
 /// Rust-only tools and their capabilities, checked here since Python's vectors lack them.
-const RUST_ONLY: [(&str, &[&str]); 8] = [
+const RUST_ONLY: [(&str, &[&str]); 9] = [
     ("ui.sources.coverage", &["operations", "wallets"]),
     ("ui.sources.attest_coverage", &["operations", "wallets"]),
     ("ui.reports.wealth_preview", &["reports"]),
@@ -108,6 +109,11 @@ const RUST_ONLY: [(&str, &[&str]); 8] = [
     (
         "ui.journals.quarantine_explain",
         &["reports", "review", "transactions", "transfers"],
+    ),
+    // Balance questions: wallets, reports and the review pack.
+    (
+        "ui.wallets.balance_trace",
+        &["operations", "reports", "review", "wallets"],
     ),
 ];
 

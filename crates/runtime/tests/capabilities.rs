@@ -98,6 +98,8 @@ fn tables_match_python() {
         ("wallets.checkpoints.remove", "attachments.remove"),
         ("wallets.checkpoints.import", "attachments.add"),
         ("wallets.checkpoints.export", "transactions.export"),
+        // The balance walk beside the checkpoints, a read like their list.
+        ("wallets.checkpoints.trace", "wallets.list"),
     ];
     for (leaf, sibling) in rust_only {
         assert_eq!(cli_capability(leaf), cli_capability(sibling), "{leaf}");

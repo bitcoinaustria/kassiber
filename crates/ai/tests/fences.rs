@@ -584,7 +584,10 @@ fn no_shell_filesystem_secret_or_configuration_tool_exists() {
                         // source's configuration (docs/reference/ai.md#balance-checkpoints).
                         "ui.wallets.checkpoints.list",
                         "ui.wallets.checkpoints.add",
-                        "ui.wallets.checkpoints.remove"
+                        "ui.wallets.checkpoints.remove",
+                        // The balance walk: counted and left-out msat per
+                        // row, never a source's configuration.
+                        "ui.wallets.balance_trace"
                     ]
                     .contains(&kind),
                     "{kind} configures sources"
