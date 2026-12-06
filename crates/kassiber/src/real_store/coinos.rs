@@ -261,7 +261,7 @@ impl RealBook {
             file_import::coinosv3_plan(self.conn()?, &profile, file)?;
         }
         let savings = text(args, "savings_key")?
-            .map(|key| setup::savings_config(&key))
+            .map(|key| setup::savings_config(self.conn()?, &profile, &key))
             .transpose()?;
         let sync = match get(args, "sync") {
             None | Some(Value::Null) => false,
@@ -341,20 +341,26 @@ impl RealBook {
                     })
                 }
             };
-            match made {
-                Ok(wallet) => {
-                    let id = kassiber_envelope::py_str(get(&wallet, "id").unwrap_or(&Value::Null));
-                    if *role == "coinos" {
-                        account_wallet = Some(id.clone());
-                    }
-                    created.push((id, *role, label.clone(), *kind));
+            let made = made.and_then(|wallet| {
+                let id = kassiber_envelope::py_str(get(&wallet, "id").unwrap_or(&Value::Null));
+                if *role == "coinos" {
+                    account_wallet = Some(id.clone());
                 }
-                Err(error) => {
-                    // Leave no part of a setup that did not complete.
-                    self.coinos_undo(&created)?;
-                    self.backends = backends;
-                    return Err(error);
-                }
+                created.push((id, *role, label.clone(), *kind));
+                injected_failure(role)
+            });
+            if let Err(error) = made {
+                // Leave no part of a setup that did not complete, and answer with
+                // the step's own error even when the undo fails too.
+                let undone = self.coinos_undo(&created);
+                self.backends = backends;
+                return Err(match undone {
+                    Ok(()) => error,
+                    Err(undo) => error.with_hint(format!(
+                        "Kassiber could not remove the wallets this setup created ({}); delete them in Connections.",
+                        undo.message
+                    )),
+                });
             }
         }
         let wallets = created
@@ -419,6 +425,24 @@ impl RealBook {
         }
         Ok(())
     }
+}
+
+/// Test-harness only: fail the setup right after `role`'s wallet is written
+/// (`KASSIBER_RUST_TEST_COINOS_FAIL_AFTER`), so a test can run the undo.
+#[cfg(feature = "test-harness")]
+fn injected_failure(role: &str) -> Result<(), AppError> {
+    match std::env::var("KASSIBER_RUST_TEST_COINOS_FAIL_AFTER") {
+        Ok(after) if after == role => Err(AppError::new(
+            "internal_error",
+            format!("injected failure after the {role} wallet"),
+        )),
+        _ => Ok(()),
+    }
+}
+
+#[cfg(not(feature = "test-harness"))]
+fn injected_failure(_role: &str) -> Result<(), AppError> {
+    Ok(())
 }
 
 fn label_taken(conn: &Connection, profile: &str, label: &str) -> Result<bool, AppError> {

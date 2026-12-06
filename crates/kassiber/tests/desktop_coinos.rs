@@ -258,3 +258,87 @@ fn create_makes_the_spending_and_savings_wallets() {
         0
     );
 }
+
+const VPUB: &str = "vpub5Y6cjg78GGuNLsaPhmYsiw4gYX3HoQiRBiSwDaBXKUafCt9bNwWQiitDk5VZ5BVxYnQdwoTyXSs2JHRPAgjAvtbBrf8ZhDYe2jWAqvZVnsc";
+
+fn treasury(desk: &Desk) {
+    desk.change("INSERT INTO accounts(id,workspace_id,profile_id,code,label,account_type,asset,created_at) VALUES('treasury','w','p','treasury','Treasury','asset','BTC','2025');");
+}
+
+fn backends(desk: &Desk) -> i64 {
+    desk.connection()
+        .query_row("SELECT count(*) FROM backends", [], |r| r.get(0))
+        .unwrap()
+}
+
+/// A Savings key of another network family than the book's is refused
+/// before any wallet is written; a key of the book's family gets the book's
+/// own network (Codex review B1).
+#[test]
+fn a_savings_key_of_another_network_writes_nothing() {
+    let desk = Desk::new("desktop_coinos_unrecorded");
+    treasury(&desk);
+    desk.change("INSERT INTO book_network_bindings(profile_id,environment_id,environment,domains_json,acknowledgements_json,inventory_digest,created_at) VALUES('p','env','regtest','[]','[]','','2025-01-01');");
+    // An export naming no address or invoice, so the regtest book takes it.
+    let file = desk.base_path().join("coinos-history-regtest.csv");
+    std::fs::write(
+        &file,
+        format!("Date (UTC),Account,Type,Rail,Amount (sats),Fee (sats),Net (sats),Net (EUR at the time),Status,Transaction / payment hash,To,Invoice,Note\r\n2026-01-06 10:20:00,Spending,board,onchain,99500,0,99500,89.55,complete,{BOARD},,,\r\n"),
+    )
+    .unwrap();
+    let file = file.to_string_lossy().into_owned();
+    let before = wallets(&desk);
+    let refused = desk.ask(
+        "ui.connections.coinos.create",
+        &format!(r#"{{"file": "{file}", "savings_key": "{ZPUB}"}}"#),
+    );
+    assert_eq!(error_code(&refused), "validation");
+    assert!(format!("{refused:?}").contains("regtest"), "{refused:?}");
+    assert_eq!(wallets(&desk), before);
+    assert_eq!(backends(&desk), 0);
+    let created = desk.ask(
+        "ui.connections.coinos.create",
+        &format!(r#"{{"file": "{file}", "savings_key": "{VPUB}"}}"#),
+    );
+    assert_eq!(list(data(&created), "wallets").len(), 2);
+    let after = wallets(&desk);
+    let (_, _, config) = after
+        .iter()
+        .find(|(l, _, _)| l == "coinos Savings")
+        .unwrap();
+    let config: serde_json::Value = serde_json::from_str(config).unwrap();
+    assert_eq!(config["network"], "regtest");
+}
+
+/// A step that fails after earlier wallets were written undoes them all,
+/// the account's key included, and answers with that step's own error.
+#[test]
+fn a_failure_after_a_write_leaves_nothing_behind() {
+    let mut desk = Desk::new("desktop_coinos_unrecorded");
+    treasury(&desk);
+    let file = export(&desk);
+    let token = jwt(r#"{"id":"0wner-ro"}"#);
+    let before = wallets(&desk);
+    for after in ["coinosv3", "savings"] {
+        desk.env
+            .insert("KASSIBER_RUST_TEST_COINOS_FAIL_AFTER".into(), after.into());
+        let failed = desk.ask(
+            "ui.connections.coinos.create",
+            &format!(r#"{{"token": "{token}", "file": "{file}", "savings_key": "{ZPUB}"}}"#),
+        );
+        assert_eq!(error_code(&failed), "internal_error", "{after}");
+        assert!(
+            format!("{failed:?}").contains(&format!("after the {after} wallet")),
+            "{failed:?}"
+        );
+        assert_eq!(wallets(&desk), before, "{after}");
+        assert_eq!(backends(&desk), 0, "{after}");
+    }
+    desk.env.remove("KASSIBER_RUST_TEST_COINOS_FAIL_AFTER");
+    let created = desk.ask(
+        "ui.connections.coinos.create",
+        &format!(r#"{{"token": "{token}", "file": "{file}", "savings_key": "{ZPUB}"}}"#),
+    );
+    assert_eq!(list(data(&created), "wallets").len(), 3);
+    assert_eq!(backends(&desk), 1);
+}

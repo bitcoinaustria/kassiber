@@ -5,7 +5,7 @@ use crate::database_error;
 use crate::file_import::CoinosV3Plan;
 use kassiber_envelope::{dict, s, AppError};
 use kassiber_pyjson::Value as Py;
-use kassiber_store::rusqlite::{Connection, OptionalExtension};
+use kassiber_store::rusqlite::Connection;
 use serde_json::{json, Value as Json};
 
 /// The coinos.io page that shows the read-only token for the server at
@@ -122,22 +122,34 @@ pub fn unexplained(
     profile: &str,
     refs: Vec<ChainRef>,
 ) -> Result<Vec<ChainRef>, AppError> {
-    let mut statement = conn
-        .prepare(
-            "SELECT 1 FROM transactions t JOIN wallets w ON w.id=t.wallet_id
-             WHERE t.profile_id=? AND lower(t.external_id)=?
-             AND lower(trim(w.kind)) NOT IN ('coinos','coinosv3') LIMIT 1",
-        )
-        .map_err(database_error)?;
-    let mut kept = Vec::new();
+    let mut wanted: Vec<String> = refs.iter().map(|r| r.txid.to_ascii_lowercase()).collect();
+    wanted.sort();
+    wanted.dedup();
+    let mut owned = std::collections::BTreeSet::new();
+    // One query per few hundred txids, each an indexable equality.
+    for chunk in wanted.chunks(500) {
+        let marks = vec!["?"; chunk.len()].join(",");
+        let mut statement = conn
+            .prepare(&format!(
+                "SELECT DISTINCT t.external_id FROM transactions t JOIN wallets w ON w.id=t.wallet_id
+                 WHERE t.profile_id=? AND t.external_id IN ({marks})
+                 AND lower(trim(w.kind)) NOT IN ('coinos','coinosv3')"
+            ))
+            .map_err(database_error)?;
+        let params = std::iter::once(profile).chain(chunk.iter().map(String::as_str));
+        let found = statement
+            .query_map(kassiber_store::rusqlite::params_from_iter(params), |r| {
+                r.get::<_, String>(0)
+            })
+            .map_err(database_error)?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(database_error)?;
+        owned.extend(found);
+    }
+    let mut kept: Vec<ChainRef> = Vec::new();
     for item in refs {
         let txid = item.txid.to_ascii_lowercase();
-        let owned = statement
-            .query_row([profile, txid.as_str()], |_| Ok(()))
-            .optional()
-            .map_err(database_error)?
-            .is_some();
-        if !owned && !kept.iter().any(|k: &ChainRef| k.txid == item.txid) {
+        if !owned.contains(&txid) && !kept.iter().any(|k| k.txid.eq_ignore_ascii_case(&txid)) {
             kept.push(item);
         }
     }
@@ -162,10 +174,18 @@ pub fn counterparts(refs: &[ChainRef]) -> Py {
     )
 }
 
-/// The descriptor wallet config for a Savings key: a zpub/vpub (BIP84 by
-/// its prefix), or an xpub/tpub read as BIP84 because Coinos Savings is
-/// `m/84'/0'/0'`. Anything else is refused.
-pub fn savings_config(key: &str) -> Result<Json, AppError> {
+/// The descriptor wallet config for a Savings key in `profile`'s book: a
+/// zpub/vpub (BIP84 by its prefix), or an xpub/tpub read as BIP84 because
+/// Coinos Savings is `m/84'/0'/0'`. Anything else is refused, and so is a key
+/// of another network family than the book's (a mainnet key in a regtest
+/// book): checked here, before any wallet is written. The wallet takes the
+/// book's network, as the plain descriptor path does.
+pub fn savings_config(conn: &Connection, profile: &str, key: &str) -> Result<Json, AppError> {
+    let book = crate::network::binding(conn, profile)?.map(|(environment, _)| environment);
+    savings_for(key, book.as_deref())
+}
+
+fn savings_for(key: &str, book: Option<&str>) -> Result<Json, AppError> {
     let key = key.trim();
     let prefix = key.get(..4).unwrap_or_default();
     let options = match prefix {
@@ -181,8 +201,27 @@ pub fn savings_config(key: &str) -> Result<Json, AppError> {
     };
     let material =
         crate::material::normalize(key, &options).map_err(crate::descriptors::Error::into_app)?;
-    let mut config = json!({"chain": "bitcoin"});
-    for field in ["descriptor", "change_descriptor", "network"] {
+    let key_family = material["network"].as_str().unwrap_or("main");
+    let network = match book {
+        None => key_family.to_owned(),
+        Some(book) => {
+            let family = if book == "main" { "main" } else { "test" };
+            if family != key_family {
+                return Err(AppError::new(
+                    "validation",
+                    format!("The Savings key is a {key_family}net key, but this book is {book}"),
+                )
+                .with_hint("Paste the Savings key of the wallet on this book's network (a zpub on mainnet, a vpub on test networks).")
+                .with_details(dict([
+                    ("configured_network", s(book)),
+                    ("key_network", s(key_family)),
+                ])));
+            }
+            book.to_owned()
+        }
+    };
+    let mut config = json!({"chain": "bitcoin", "network": network});
+    for field in ["descriptor", "change_descriptor"] {
         if let Some(value) = material.get(field) {
             config[field] = value.clone();
         }
@@ -196,6 +235,8 @@ mod tests {
 
     /// BIP84's test vector (the "abandon … about" seed), account 0.
     const ZPUB: &str = "zpub6rFR7y4Q2AijBEqTUquhVz398htDFrtymD9xYYfG1m4wAcvPhXNfE3EfH1r1ADqtfSdVCToUG868RvUUkgDKf31mGDtKsAYz2oz2AGutZYs";
+    /// The same seed's testnet account 0 (`m/84'/1'/0'`).
+    const VPUB: &str = "vpub5Y6cjg78GGuNLsaPhmYsiw4gYX3HoQiRBiSwDaBXKUafCt9bNwWQiitDk5VZ5BVxYnQdwoTyXSs2JHRPAgjAvtbBrf8ZhDYe2jWAqvZVnsc";
     const XPUB: &str = "xpub6CatWdiZiodmUeTDp8LT5or8nmbKNcuyvz7WyksVFkKB4RHwCD3XyuvPEbvqAQY3rAPshWcMLoP2fMFMKHPJ4ZeZXYVUhLv1VMrjPC7PW6V";
 
     #[test]
@@ -226,16 +267,48 @@ mod tests {
     /// account's xpub give the same wallet, anything else is refused.
     #[test]
     fn a_savings_key_is_a_bip84_descriptor_wallet() {
-        let config = savings_config(ZPUB).unwrap();
+        let config = savings_for(ZPUB, None).unwrap();
         assert_eq!(config["descriptor"], format!("wpkh({XPUB}/0/*)"));
         assert_eq!(config["change_descriptor"], format!("wpkh({XPUB}/1/*)"));
         assert_eq!(config["chain"], "bitcoin");
         assert_eq!(config["network"], "main");
-        let from_xpub = savings_config(XPUB).unwrap();
+        let from_xpub = savings_for(XPUB, Some("main")).unwrap();
         assert_eq!(from_xpub["descriptor"], config["descriptor"]);
         for bad in ["", "ypub6Ww3ibxVfGzLrAH1PNcjyAWenMTbbAosGNB6VvmSEgytSER9azLDWCxoJwW7Ke7icmizBMXrzBx9979FfaHxHcrArf3zbeJJJUZPf663zsP", "wpkh(xpub/0/*)", "hello"] {
-            assert_eq!(savings_config(bad).unwrap_err().code, "validation", "{bad}");
+            assert_eq!(savings_for(bad, None).unwrap_err().code, "validation", "{bad}");
         }
+    }
+
+    /// The key's network family must be the book's, and the wallet takes the
+    /// book's own network (regtest, signet, ...), never the key's family name.
+    #[test]
+    fn a_savings_key_must_match_the_books_network() {
+        for book in ["regtest", "signet", "test", "testnet4"] {
+            let error = savings_for(ZPUB, Some(book)).unwrap_err();
+            assert_eq!(error.code, "validation", "{book}");
+            assert!(error.message.contains(book), "{}", error.message);
+            assert_eq!(savings_for(VPUB, Some(book)).unwrap()["network"], book);
+        }
+        assert_eq!(
+            savings_for(VPUB, Some("main")).unwrap_err().code,
+            "validation"
+        );
+        assert_eq!(savings_for(VPUB, None).unwrap()["network"], "test");
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE book_network_bindings(profile_id,environment,chain_instance_id);
+             INSERT INTO book_network_bindings VALUES('p','regtest',NULL);",
+        )
+        .unwrap();
+        assert_eq!(
+            savings_config(&conn, "p", VPUB).unwrap()["network"],
+            "regtest"
+        );
+        assert_eq!(
+            savings_config(&conn, "p", ZPUB).unwrap_err().code,
+            "validation"
+        );
+        assert_eq!(savings_config(&conn, "q", ZPUB).unwrap()["network"], "main");
     }
 
     /// Only a wallet that is not a Coinos import explains a txid, and each
