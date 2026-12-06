@@ -16,7 +16,7 @@ use serde_json::Value;
 use super::{is_open, toggle};
 use crate::app::App;
 use crate::assistant::model::{ToolCall, ToolStatus};
-use crate::i18n::{Lang, lang, t, tc, tr};
+use crate::i18n::{lang, t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::button::{self, Size, Variant};
@@ -247,7 +247,7 @@ fn source_route(s: &str) -> &'static str {
 // ---- Formatting (visuals/format.ts) ------------------------------------------------------------
 
 fn de() -> bool {
-    lang() == Lang::De
+    lang().is_german()
 }
 
 /// Groups and localises a fixed-point number: `1,234.5` / `1.234,5`.
@@ -258,7 +258,11 @@ pub fn number(v: f64, max_digits: usize, min_digits: usize) -> String {
     while frac.len() > min_digits && frac.ends_with('0') {
         frac.pop();
     }
-    let (g, d) = if de() { ('.', ',') } else { (',', '.') };
+    let (g, d) = match lang() {
+        crate::i18n::Lang::En => (',', '.'),
+        crate::i18n::Lang::DeCh => ('’', '.'),
+        crate::i18n::Lang::De | crate::i18n::Lang::DeDe => ('.', ','),
+    };
     let mut grouped = String::new();
     for (i, ch) in int.chars().enumerate() {
         if i > 0 && (int.len() - i) % 3 == 0 {
@@ -327,13 +331,6 @@ fn percent(v: f64) -> String {
     )
 }
 
-const MONTHS_EN: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
-const MONTHS_DE: [&str; 12] = [
-    "Jän.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sep.", "Okt.", "Nov.", "Dez.",
-];
-
 /// `fmt.date(iso, style)` in UTC: `short` (`Jan 5, 2024`), `month`, `day`, `quarter`, `year`.
 pub fn date(iso: &str, style: &str) -> String {
     if iso.len() == 4 && iso.chars().all(|c| c.is_ascii_digit()) {
@@ -342,11 +339,7 @@ pub fn date(iso: &str, style: &str) -> String {
     let Some(d) = crate::format::Day::parse(iso) else {
         return iso.to_owned();
     };
-    let m = if de() {
-        MONTHS_DE[(d.m as usize).clamp(1, 12) - 1]
-    } else {
-        MONTHS_EN[(d.m as usize).clamp(1, 12) - 1]
-    };
+    let m = crate::format::short_month_ui(d.m);
     match style {
         "year" => d.y.to_string(),
         "quarter" => format!("Q{} {}", (d.m - 1) / 3 + 1, d.y),
@@ -4130,6 +4123,7 @@ mod tests {
 
     #[test]
     fn numbers_and_dates_follow_the_language() {
+        use crate::i18n::Lang;
         crate::i18n::set_lang(Lang::En);
         assert_eq!(number(1234567.5, 2, 0), "1,234,567.5");
         assert_eq!(btc(0.5), "₿ 0.5");
@@ -4138,6 +4132,9 @@ mod tests {
         assert_eq!(date("2025-08-05", "quarter"), "Q3 2025");
         crate::i18n::set_lang(Lang::De);
         assert_eq!(number(1234567.5, 2, 0), "1.234.567,5");
+        assert_eq!(date("2025-03-05", "short"), "5. März 2025");
+        crate::i18n::set_lang(Lang::DeCh);
+        assert_eq!(number(1234567.5, 2, 0), "1’234’567.5");
         assert_eq!(date("2025-03-05", "short"), "5. März 2025");
         crate::i18n::set_lang(Lang::En);
     }

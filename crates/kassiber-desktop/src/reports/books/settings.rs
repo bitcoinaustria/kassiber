@@ -1322,14 +1322,19 @@ fn cost_basis_section(
 const TAX_FREE_FIRST: &str = "tax_free_first";
 const TAXABLE_FIRST: &str = "taxable_first";
 
-/// The disposal-order switch's name and explanation: each country names its tax-free holdings
-/// its own way (Austria's Altbestand), with a neutral wording for any other.
+/// The disposal-order switch's name and explanation: each country with its own wording in
+/// `onboarding:books.settings.order.<country>.*` uses it, falling back to neutral wording.
 fn order_strings(country: &str) -> (String, String) {
-    let k = if country == "at" { "at" } else { "generic" };
-    (
-        t(&format!("onboarding:books.settings.order.{k}.label")),
-        t(&format!("onboarding:books.settings.order.{k}.description")),
-    )
+    let label_key = format!("onboarding:books.settings.order.{country}.label");
+    let desc_key = format!("onboarding:books.settings.order.{country}.description");
+    if crate::i18n::has(&label_key) && crate::i18n::has(&desc_key) {
+        (t(&label_key), t(&desc_key))
+    } else {
+        (
+            t("onboarding:books.settings.order.generic.label"),
+            t("onboarding:books.settings.order.generic.description"),
+        )
+    }
 }
 
 fn flip_order(a: &mut App) {

@@ -9,62 +9,46 @@ use super::grid::frame::{self, Slot};
 use super::stats::mask;
 use crate::app::{App, Currency};
 use crate::format;
-use crate::i18n::{Lang, lang};
+use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::model::{Rail, Snapshot};
 use crate::theme::Tk;
 use crate::ui::{hairline, ic, sensitive};
 
-/// The card's own copy. The web has no keys for it yet, so English and German live here; the
-/// keys to add under `overview:holdingsByAsset.*` are named in the comments.
-fn l(en: &'static str, de: &'static str) -> String {
-    match lang() {
-        Lang::De => de.to_owned(),
-        Lang::En => en.to_owned(),
-    }
-}
-
 fn title() -> String {
-    l("Holdings by Asset", "Bestände nach Asset") // title
+    t("overview:holdingsByAsset.title")
 }
 fn aria() -> String {
-    l("Holdings by asset", "Bestände nach Asset") // aria
+    t("overview:holdingsByAsset.aria")
 }
 fn empty() -> String {
-    l(
-        "No wallet holds an asset yet.",
-        "Noch keine Wallet hält ein Asset.",
-    ) // empty
+    t("overview:holdingsByAsset.empty")
 }
 fn no_price() -> String {
-    l("No price", "Kein Preis") // noPrice
+    t("overview:holdingsByAsset.noPrice")
 }
 fn no_price_hint() -> String {
-    // noPriceHint
-    l(
-        "No market price for this asset, so Kassiber shows no value rather than a guess.",
-        "Für dieses Asset gibt es keinen Marktpreis, daher zeigt Kassiber keinen Wert statt einer Schätzung.",
-    )
+    t("overview:holdingsByAsset.noPriceHint")
 }
 fn synthetic_badge() -> String {
-    l("Synthetic sample", "Synthetisches Beispiel") // synthetic
+    t("overview:holdingsByAsset.synthetic")
 }
 
 fn group_label(d: &Denomination) -> String {
     match d {
-        Denomination::Btc => l("Bitcoin", "Bitcoin"), // group.bitcoin
-        Denomination::Fiat(code) => format!("{} · {code}", l("Fiat", "Fiat")), // group.fiat
-        Denomination::Mixed => l("Other assets", "Sonstige Assets"), // group.other
+        Denomination::Btc => t("overview:holdingsByAsset.group.bitcoin"),
+        Denomination::Fiat(code) => tr("overview:holdingsByAsset.group.fiat", &[("code", code)]),
+        Denomination::Mixed => t("overview:holdingsByAsset.group.other"),
     }
 }
 
 /// Known rows by symbol in the UI language; anything else keeps its own name.
 fn row_name(r: &AssetRow) -> String {
     match (r.kind, r.symbol.as_str()) {
-        (UnitKind::NativeCoin, "BTC") => l("On-chain", "On-Chain"),
-        (UnitKind::NativeCoin, "LN-BTC") => l("Lightning", "Lightning"),
-        (UnitKind::Pegged, "L-BTC") => l("Liquid", "Liquid"),
-        (UnitKind::Fiat, _) => l("Cash", "Bargeld"),
+        (UnitKind::NativeCoin, "BTC") => t("overview:holdingsByAsset.row.onchain"),
+        (UnitKind::NativeCoin, "LN-BTC") => t("overview:holdingsByAsset.row.lightning"),
+        (UnitKind::Pegged, "L-BTC") => t("overview:holdingsByAsset.row.liquid"),
+        (UnitKind::Fiat, _) => t("overview:holdingsByAsset.row.cash"),
         _ => r.name.clone(),
     }
 }

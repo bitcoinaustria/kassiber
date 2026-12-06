@@ -150,8 +150,8 @@ pub fn format_btc8(v: f64) -> String {
 fn decimal(v: f64, places: usize) -> String {
     let s = format!("{v:.places$}");
     match crate::i18n::lang() {
-        crate::i18n::Lang::En => s,
-        crate::i18n::Lang::De => s.replace('.', ","),
+        crate::i18n::Lang::En | crate::i18n::Lang::DeCh => s,
+        crate::i18n::Lang::De | crate::i18n::Lang::DeDe => s.replace('.', ","),
     }
 }
 

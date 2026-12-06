@@ -40,17 +40,17 @@ re-inventing. Companion to [i18n.md](i18n.md).
   Transaktion, Einstellungen).
 - Noun labels capitalised normally; sentence-style status / empty-state text
   uses sentence case („Wird geladen…", „Etwas ist schiefgelaufen").
-- Keep the **ellipsis „…"** in progress states, and use the **passive idiom**
-  („Wird geladen…", „Wird synchronisiert…"), not „Lädt…".
+- Keep the **ellipsis „…"** (no leading space) in progress states, and use the **passive idiom**
+  („Wird geladen…", „Wird gespeichert…"), not „Lädt…". (For sync progress, use „Sync läuft…".)
 
 ### Bitcoin / crypto loanwords — KEEP ENGLISH
-Keep as-is with a German article: **die Wallet, die Blockchain, der Node, der
-Mempool, der Hash, der/das UTXO, der xpub/ypub/zpub, der Descriptor, der Seed,
-der Peg-in, der Peg-out, der Swap, der Submarine Swap, das Lightning (Network),
+Keep as-is with a German article: **die Wallet, die Blockchain, der Node** (always masculine, never *die Node*), **der
+Mempool, das Mainnet / Testnet / Signet / Regtest, der Hash, der/das UTXO, der Input, der Output, der xpub/ypub/zpub, der Descriptor** (Pl. *Descriptors*, never *Deskriptor*), **der Seed,
+der Peg-in, der Peg-out, der Swap, der Submarine Swap, der CoinJoin, das Lightning (Network), der Channel, die LN-Invoice, der Payment-Hash, die Locktime, der Layer, der Hop, der Taint,
 Liquid** (proper name), **der Explorer, der Coin, der Satoshi / die Sats, BTC**.
-`on-chain` / `off-chain` stay lowercase, hyphenated, adjectival. Hybrids:
-**Blockhöhe**, „Wallet-Adresse", „Lightning-Zahlung", „Transaktionsgebühr".
-**Never** translate to Geldbörse / Knoten / Saat / Deskriptor.
+`on-chain` / `off-chain` stay lowercase, hyphenated, adjectival (`On-chain-…` / `Off-chain-…` at the start of compound nouns). Hybrids:
+**Blockhöhe**, „Wallet-Adresse", „Lightning-Zahlung", „Transaktionsgebühr", „Wechselgeld" / „Wechselgeldadresse" (never bare „Wechsel" or „Änderung"), „Locking-Skript" (never „Sperrskript").
+**Never** translate to Geldbörse / Knoten (except graph-theory nodes) / Saat / Deskriptor / Kettenanalyse / LN-Rechnung / Hauptnetz / Testnetz / Sperrzeit / Belastung der Mittel.
 
 Ordinary words **DO translate**: transaction→Transaktion, fee→Gebühr,
 address→Adresse, balance→Guthaben (verfügbar) / Saldo (buchhalterisch),
@@ -71,12 +71,18 @@ decision), used consistently:
   it is **„Adress-Abgleich"** (not a bare „Abgleich"): the side-nav label alone
   should tell the user the screen matches addresses/txids to their wallets.
   (Contextual „Abgleichlücken" elsewhere is fine.)
-- **Sync** — `der Sync` (noun/label/button), progress „Sync läuft…", status
-  „Synced" / „Nicht synced", inline adjective „gesyncte …"; compounds
-  `Sync-Backend`, `Lightning-Node-Sync`. **not** „Synchronisieren/-ung". The
-  verb may still read „… per Sync …" where natural.
+- **Sync** — `der Sync` for nouns, labels, buttons, progress, and compounds (`Sync`,
+  `Sync starten`, `Sync läuft…`, `Sync-Backend`, `Wallet-Sync`, `Lightning-Node-Sync`;
+  **not** „Synchronisierung"). In German prose verbs and status participles, use natural
+  German `synchronisieren` / `synchronisiert` („Zuletzt synchronisiert", „Nicht synchronisiert",
+  „Synchronisiere die Wallet") — avoid Denglisch „Synce" or „Nicht synced".
 - **Setup** — `das Setup` (the noun: `Verbindungs-Setup`, „das Wallet-Setup",
   „nach dem Setup"); **not** „Einrichtung". The verb „einrichten" stays German.
+- **Remote** — keep English `Remote` (`Remote-Provider`, `Remote-Server`, `Remote-AI`,
+  `Remote-Guthaben`). **Never** translate to „entfernt" (which reads as *deleted/removed*).
+- **Logs / Tools** — keep `Logs` (not „Protokoll") for app logs and `Tools` (not „Werkzeuge")
+  for AI and chain-analysis tools (`Alle Tools`, `Kern-Tools`, `Chain-Analyse-Tools`). Keep
+  `Entwicklerwerkzeuge` for Developer tools.
 
 Other kept-English space terms already in use: **Backend, Backup, Cache,
 Label** (BIP329), **Token, Indexer, Explorer, Watch-only, Settlement, Private
@@ -87,9 +93,13 @@ Key, Dashboard, Passphrase, on-chain/off-chain**.
   itself is **die Blockchain**, never „Hauptbuch".
 - **Swap (Bitcoin/Liquid jargon) = der Swap** (English) vs **the tax
   crypto-to-crypto exchange = der Tausch** (German). Do not conflate.
-- **Cost basis / acquisition cost / „basis" = Anschaffungskosten** (all collapse
-  to one AT term).
-- **Sync = synchronisieren** vs **Refresh = Aktualisieren** — keep distinct.
+- **Cost basis / acquisition cost / „basis" / tax basis = Anschaffungskosten** (all collapse
+  to one AT term; never „Kostenbasis", „Steuerbasis", or bare „Basis").
+- **Sync = Sync / synchronisieren** vs **Refresh = Aktualisieren** — keep distinct.
+- **Evidence (accounting) = Beleg / Belege** vs **Evidence (chain/UTXO/privacy) = Nachweis / Nachweise**
+  — never „Evidenz" (AT false friend).
+- **Redacted = geschwärzt** — never „redigiert" (false friend meaning *copy-edited*).
+- **Dates (calendar) = Datumsangaben / Zeiträume** — never bare „Daten" (which reads as *data*).
 - **Delete = Löschen** (destructive) vs **Remove = Entfernen** (detach).
 - **Continue = Next = Weiter** (paired with **Back = Zurück**).
 - **Pending = Ausstehend** (generic) vs **unconfirmed on-chain = Unbestätigt**.
@@ -164,6 +174,19 @@ FIFO, KESt, ESt, Kz./KZ, **Formular E 1**, **Beilage E 1kv**, § 27 / § 27a /
 | Lot | Tranche | a.k.a. Posten. Rarely surfaces under moving-average default. |
 | Region (tax country of a book) | Region | The book's tax jurisdiction toggle (Austria vs Generic). Not „Land". |
 | Generic (region, no country rules) | Generisch | The non-country tax region (FIFO/LIFO/…). Austria = „Österreich". |
+| Accounting / valuation method | Bewertungsmethode | FIFO / LIFO / gleitender Durchschnittspreis; never „Buchhaltungsmethode". |
+| Indicative tax | Voraussichtliche Steuer | Avoid Anglizismus „Indikative Steuer". |
+| Exit calculator | Wegzugsrechner | Austria-specific § 27 Abs 6 EStG tool. |
+| Custody suspense | Schwebeposten | Accounting suspense for unexplained custody remainder; avoid „Verwahrungs-Suspense". |
+| Allocation (custody/SoF) | Zuordnung | Avoid „Allokation" / „Zuteilung" split. |
+| Component lineage | Revisionsreihe | Never biological „Abstammung". |
+| Review queue | Prüfliste | Prefer over clunky „Prüfwarteschlange". |
+| Book balance | Buchsaldo | Ledger/book net balance (never „Buchguthaben" / „Buchsicht" → „Buchhaltungsansicht"). |
+| Balance sheet (assistant) | Saldenübersicht | Kassiber is not a double-entry UGB „Bilanz". |
+| Sourced attribution | Quellen-Zuordnung | Never „Belegte Zuordnung" (external claims are not proven). |
+| Secrets (credentials) | Zugangsdaten | Never „Geheimnisse" for API/backend credentials. |
+| Gift (tax) | Schenkung | Austrian ABGB/EStG term (not colloquial „Geschenk"). |
+| Wages (tax) | Arbeitslohn | Covers both Lohn and Gehalt. |
 
 ## Finance / accounting terms
 
@@ -226,7 +249,7 @@ Buttons are infinitive; the du-imperative (in parentheses) is for prose.
 | Add / Edit / Create | Hinzufügen / Bearbeiten / Erstellen | |
 | Open / Import / Export | Öffnen / Importieren / Exportieren | |
 | Search / Filter / Sort | Suchen / Filtern / Sortieren | placeholder „Suchen…". |
-| Refresh / Sync | Aktualisieren / Synchronisieren | keep distinct. „Wird synchronisiert…". |
+| Refresh / Sync | Aktualisieren / Sync | keep distinct. Nouns/buttons/progress: „Sync", „Sync läuft…"; verbs/status: „synchronisieren", „synchronisiert". |
 | Retry / Reset | Erneut versuchen / Zurücksetzen | |
 | Continue / Back / Next / Done | Weiter / Zurück / Weiter / Fertig | |
 | Copy | Kopieren | |

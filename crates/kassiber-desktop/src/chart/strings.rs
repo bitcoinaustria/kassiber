@@ -1,79 +1,54 @@
-//! NEW STRINGS — not in the web i18n bundles.
-//!
-//! The zoom, crosshair, measure and percent-scale features have no counterpart in the Tauri
-//! app, so `assets/i18n/locales/*/overview.json` has no keys for them. Their English and
-//! German copy lives here until the bundles gain keys; everything else in the chart goes
-//! through `t("ns:key")`.
+//! Chart tool strings, backed by `overview:chartTools.*`.
 
-use crate::i18n::{Lang, lang};
-
-fn pick(en: &'static str, de: &'static str) -> String {
-    match lang() {
-        Lang::De => de.to_owned(),
-        _ => en.to_owned(),
-    }
-}
+use crate::i18n::{t, tr};
 
 pub fn reset_zoom() -> String {
-    pick("Reset zoom", "Zoom zurücksetzen")
+    t("overview:chartTools.resetZoom")
 }
 pub fn tools_group() -> String {
-    pick("Zoom and tools", "Zoom und Werkzeuge")
+    t("overview:chartTools.toolsGroup")
 }
 pub fn crosshair() -> String {
-    pick("Crosshair", "Fadenkreuz")
+    t("overview:chartTools.crosshair")
 }
 pub fn measure() -> String {
-    pick("Measure", "Messen")
+    t("overview:chartTools.measure")
 }
 pub fn measure_shortcut() -> String {
-    pick("⇧ drag", "⇧ ziehen")
+    t("overview:chartTools.measureShortcut")
 }
 pub fn percent_chip() -> String {
     "%".to_owned()
 }
 pub fn percent_title() -> String {
-    pick(
-        "Percent change from the start of the visible range",
-        "Prozentuale Veränderung seit Beginn des sichtbaren Bereichs",
-    )
+    t("overview:chartTools.percentTitle")
 }
 pub fn plot_label() -> String {
-    pick("Chart area", "Diagrammfläche")
+    t("overview:chartTools.plotLabel")
 }
 pub fn plot_keys() -> String {
-    pick(
-        "Drag to zoom into a time range, Shift-drag to measure, Option-drag or the arrow keys to pan. Plus and minus zoom, 0 resets the zoom, Escape cancels.",
-        "Ziehen zoomt in einen Zeitraum, Umschalt-Ziehen misst, Wahltaste-Ziehen oder die Pfeiltasten verschieben. Plus und Minus zoomen, 0 setzt den Zoom zurück, Escape bricht ab.",
-    )
+    t("overview:chartTools.plotKeys")
 }
 pub fn days(n: i64) -> String {
-    match (lang(), n) {
-        (Lang::De, 1) => "1 Tag".to_owned(),
-        (Lang::De, n) => format!("{n} Tage"),
-        (_, 1) => "1 day".to_owned(),
-        (_, n) => format!("{n} days"),
-    }
+    let count = n.to_string();
+    tr("overview:chartTools.days", &[("count", &count)])
 }
 pub fn measure_balance() -> String {
-    pick("Balance", "Bestand")
+    t("overview:chartTools.measureBalance")
 }
 pub fn measure_value() -> String {
-    pick("Value", "Wert")
+    t("overview:chartTools.measureValue")
 }
 pub fn measure_hint() -> String {
-    pick(
-        "Drag across the chart to measure",
-        "Zum Messen über das Diagramm ziehen",
-    )
+    t("overview:chartTools.measureHint")
 }
 /// The brush handles' accessible names (Recharts names them "Min value: undefined, …").
 pub fn brush_start() -> String {
-    pick("Timeline start", "Beginn des Zeitfensters")
+    t("overview:chartTools.brushStart")
 }
 pub fn brush_end() -> String {
-    pick("Timeline end", "Ende des Zeitfensters")
+    t("overview:chartTools.brushEnd")
 }
 pub fn brush_window() -> String {
-    pick("Timeline window", "Zeitfenster")
+    t("overview:chartTools.brushWindow")
 }

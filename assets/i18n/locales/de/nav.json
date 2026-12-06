@@ -14,7 +14,7 @@
     "custodyGaps": "Fehlende Wallets",
     "swaps": "Übertragungen",
     "activity": "Aktivität",
-    "logs": "Protokoll",
+    "logs": "Logs",
     "exitTax": "Wegzugsbesteuerung",
     "settings": "Einstellungen",
     "chainAnalysis": "Chain-Analyse",
@@ -25,7 +25,7 @@
   },
   "badge": {
     "journals": "Journale müssen verarbeitet werden",
-    "review": "{{count}} offen zu prüfen"
+    "review": "{{count}} noch zu prüfen"
   },
   "openBook": {
     "title": "Aktives Buch geändert",
@@ -33,5 +33,5 @@
     "fallbackBook": "Ausgewähltes Buch",
     "fallbackPage": "Seite"
   },
-  "devLocked": "Funktion im Aufbau. Schalte sie in Einstellungen → Desktop → Entwicklerwerkzeuge ein."
+  "devLocked": "Funktion im Aufbau. Schalte sie unter Einstellungen → Desktop → Entwicklerwerkzeuge ein."
 }

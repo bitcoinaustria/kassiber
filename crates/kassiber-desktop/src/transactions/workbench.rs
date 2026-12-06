@@ -444,26 +444,18 @@ fn seg_color(tk: &Tk, s: Segment) -> Color {
     }
 }
 
-const MONTHS: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-];
-const MONATE: [&str; 12] = [
-    "Jän.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sep.", "Okt.", "Nov.", "Dez.",
-];
-
 /// Chart bucket labels: month `MMM yy` (UI language), quarter `Q{n} {yy}`, day the key, year.
 fn bucket_label(key: &str) -> String {
     if key.len() == 7 && !key.contains('Q') {
-        let (y, m): (i32, usize) = (
+        let (y, m): (i32, u32) = (
             key[0..4].parse().unwrap_or(0),
             key[5..7].parse().unwrap_or(1),
         );
-        let names = if crate::i18n::lang() == crate::i18n::Lang::De {
-            MONATE
-        } else {
-            MONTHS
-        };
-        return format!("{} {:02}", names[m.clamp(1, 12) - 1], y.rem_euclid(100));
+        return format!(
+            "{} {:02}",
+            crate::format::short_month_ui(m),
+            y.rem_euclid(100)
+        );
     }
     if let Some((y, q)) = key.split_once("-Q") {
         return format!("Q{q} {}", &y[y.len().saturating_sub(2)..]);

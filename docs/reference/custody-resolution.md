@@ -259,7 +259,9 @@ fallback identity `btcpay-bark:<store>:<row>`), and the send must pay it
 exactly as above. Rows a Bark sync stored before carry no provenance on the
 receive and stay held (`recorded_transfer_authority_conflict` on the Bark
 row, `transfer_pair_dependency_blocked` on the send) until the next Bark
-sync adds it in place.
+sync adds it in place: that sync reads the wallet's whole history once
+when an on-chain row lacks the stamp (its outcome reports
+`provenance_reread: true`).
 
 The send's network fee books as the transfer fee. A send that also paid
 someone else, a deposit credited short (a platform deposit charge), a send

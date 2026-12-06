@@ -20,7 +20,7 @@ use super::holdings_model as hm;
 use super::stats::mask;
 use crate::app::App;
 use crate::format::{self, Day};
-use crate::i18n::{Lang, lang, t};
+use crate::i18n::t;
 use crate::model::Snapshot;
 use crate::theme::Tk;
 use crate::ui::sensitive;
@@ -169,39 +169,29 @@ pub fn rule_for(country: &str, long_term_days: Option<u64>) -> Rule {
     }
 }
 
-fn l(en: &str, de: &str) -> String {
-    match lang() {
-        Lang::De => de.to_owned(),
-        Lang::En => en.to_owned(),
-    }
-}
-
 pub fn title() -> String {
-    l("Coins by holding age", "Bestand nach Haltedauer")
+    crate::i18n::t("overview:widgets.age.title")
 }
 
 pub fn description() -> String {
-    l(
-        "How long the stack has been held, in four age bands.",
-        "Wie lange der Bestand gehalten wird, in vier Altersstufen.",
-    )
+    crate::i18n::t("overview:widgets.age.description")
 }
 
 pub fn band_label(i: usize) -> String {
-    match i {
-        0 => l("Under 1 year", "Unter 1 Jahr"),
-        1 => l("1–2 years", "1–2 Jahre"),
-        2 => l("2–4 years", "2–4 Jahre"),
-        _ => l("4 years and more", "4 Jahre und mehr"),
-    }
+    crate::i18n::t(match i {
+        0 => "overview:widgets.age.band0",
+        1 => "overview:widgets.age.band1",
+        2 => "overview:widgets.age.band2",
+        _ => "overview:widgets.age.band3",
+    })
 }
 
 fn older_than_year() -> String {
-    l("held 1 year or longer", "1 Jahr oder länger gehalten")
+    crate::i18n::t("overview:widgets.age.olderThanYear")
 }
 
 fn none_held() -> String {
-    l("No bitcoin held yet.", "Noch keine Bitcoin im Bestand.")
+    crate::i18n::t("overview:widgets.age.noneHeld")
 }
 
 /// The rule line under the bands (Medium).
@@ -210,18 +200,10 @@ fn rule_line(rule: &Rule) -> Option<String> {
         // A book set to 0 days states no holding period here (the line never claims a count
         // the book does not hold).
         Rule::None | Rule::Austria | Rule::Days(0) => return None,
-        Rule::Days(d) => match lang() {
-            Lang::De => {
-                format!("Langfristig nach {d} Tagen laut Buchregel · je Los im Gewinnbericht")
-            }
-            Lang::En => format!(
-                "Long-term after {d} days under the book's rule · per lot in the gains report"
-            ),
-        },
-        Rule::OverOneYear => l(
-            "Long-term after more than 1 year under the book's rule · per lot in the gains report",
-            "Langfristig nach mehr als 1 Jahr laut Buchregel · je Los im Gewinnbericht",
-        ),
+        Rule::Days(d) => {
+            crate::i18n::tr("overview:widgets.age.ruleDays", &[("days", &d.to_string())])
+        }
+        Rule::OverOneYear => crate::i18n::t("overview:widgets.age.ruleOverOneYear"),
     })
 }
 
