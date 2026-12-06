@@ -54,6 +54,39 @@ fn nested_agents_files_have_a_claude_adapter() {
     }
 }
 
+#[test]
+fn claude_hook_matchers_name_tools() {
+    // A hook matcher is a tool-name pattern. Permission-rule syntax such as
+    // `Bash(git push*)` never matches a tool, so the hook silently never runs;
+    // filter on the command inside the hook instead.
+    let settings: serde_json::Value = serde_json::from_str(
+        &fs::read_to_string(root().join(".claude/settings.json")).expect("settings"),
+    )
+    .expect("settings JSON");
+    for (event, entries) in settings["hooks"].as_object().into_iter().flatten() {
+        for entry in entries.as_array().expect("hook entries") {
+            let matcher = entry["matcher"].as_str().unwrap_or("");
+            assert!(
+                matcher
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || "_|*.^$-".contains(ch)),
+                "{event} hook matcher {matcher:?} is not a tool-name pattern, so the hook never fires"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_matcher_check_refuses_permission_syntax() {
+    let ok = |matcher: &str| {
+        matcher
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || "_|*.^$-".contains(ch))
+    };
+    assert!(ok("Bash") && ok("Edit|Write") && ok("mcp__.*"));
+    assert!(!ok("Bash(git push*)"));
+}
+
 /// Top-level directories a backticked repository path starts with, plus the
 /// crate- and skill-relative `src/` and `references/`.
 const PATH_PREFIXES: [&str; 13] = [

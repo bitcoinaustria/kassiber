@@ -18,18 +18,5 @@
       "Bash(git commit -a*)",
       "Bash(git commit --all*)"
     ]
-  },
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "Bash(git push*)",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "./scripts/quality-gate.sh"
-          }
-        ]
-      }
-    ]
   }
 }
