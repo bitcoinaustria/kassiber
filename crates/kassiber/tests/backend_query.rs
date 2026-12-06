@@ -160,4 +160,3 @@ fn only_the_chosen_backend_is_asked() {
     let shown = format!("{fees:?}{status:?}");
     assert!(!shown.contains("127.0.0.1"), "{shown}");
 }
-

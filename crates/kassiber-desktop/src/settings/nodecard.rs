@@ -160,7 +160,7 @@ pub fn card(app: &App, tk: &Tk, b: &Backend) -> Option<El> {
         buttons = buttons.child(
             button(
                 tk,
-                &format!("set-be-ask-{q}"),
+                format!("set-be-ask-{q}"),
                 Variant::Outline,
                 Size::Xs,
                 None,
