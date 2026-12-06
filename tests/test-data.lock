@@ -2,7 +2,7 @@
 # scripts/fetch-test-data.sh; never edit by hand (see
 # docs/reference/testing.md#generated-test-data). <git blob id> <path>
 branch t3code/test-data
-commit d2b5d6add1a646d8215f3b30b9f93e6721147ba8
+commit 1558e1320a1a1a8faf94c8d12748263fd828b005
 ab2bfbb90cc8996dcee6933efaf1a0fd9ea88f89 crates/ai/tests/data/vectors.json
 b02df587ab3b14801a923c1049f1ce4062b1188e crates/chain/fixtures/python_btcpay.json
 76906734c1ea7bd4f09690ad90894cfcadf9f333 crates/chain/fixtures/python_cln.json
@@ -182,12 +182,6 @@ c3c14e550f251aae34a87b5b7479a7ad47c63919 crates/setup/fixtures/python_backends.j
 10f4b4262109f40866723bc7058e92704f280c91 crates/setup/fixtures/python_desktop.json
 55f91390a10ad4d7e53cdb8d6b1b6687644ded38 crates/setup/fixtures/python_networks.json
 ac5c1f1af935c69bf7008875f39f21f89c92ab3e crates/setup/fixtures/python_setup.json
-0bf6821baab5f242020a0b5cda34385cd74e5f55 crates/store/fixtures/compat.json
-62f1eaf023a082383f018ec74df1f9a8b734990a crates/store/fixtures/creation.json
-749a6f44b27e00f0e2d9b7630567c8662621a551 crates/store/fixtures/current-schema.json
-b863564fc7005d91d0461e9b4e04b7cb697ad88b crates/store/fixtures/legacy-ledger-triggers.json
-5a8b9a97e0efc14bdfd5c76ae7dc363b6847ac2f crates/store/fixtures/retired.json
-a294f0797f041762cc2e190ea61f913b6900abc7 crates/store/fixtures/semantics.json
 64b20fd894f86884531cdcde6f36e8ff6013e275 crates/transactions/tests/data/desktop-vectors.json
 988a7371689bf11e2fd84c2ddfb1e8169e780a1a crates/transactions/tests/data/lookup-vectors.json
 7bbc34570715187c9cf0cdae48e66ff104230ab4 crates/transactions/tests/data/metadata-vectors.json
@@ -584,5 +578,3 @@ ceaa4b4f297fd400f185af56d871d2721bc9a180 tests/fixtures/secret_redaction/fourth-
 02879c2efa8097e18cd6c213f5573259908e7169 tests/fixtures/secret_redaction/sixth-2-20000.jsonl.gz
 1a7633a01202817b50d769aabadf90a1caca4bc8 tests/fixtures/secret_redaction/sixth-3-20000.jsonl.gz
 09e8bd9f7ac0f9e946fbef0af79df1c23e67b74c tests/fixtures/secret_redaction/third-17-100000.jsonl.gz
-17b31b90f23db9829198cf13a368d9ef3de23217 tests/fixtures/secret_redaction_5e_cases.json
-f7f401756bf58eb95ed115da49f399ef39ec4635 tests/fixtures/secret_redaction_cases.json
