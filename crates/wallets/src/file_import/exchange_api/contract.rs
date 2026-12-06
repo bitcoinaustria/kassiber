@@ -12,6 +12,7 @@
 //! Kassiber does not map in another coin never stops a Bitcoin wallet.
 use super::*;
 use assets::{Class, Scope, Tally};
+use kassiber_transactions::merchant_evidence;
 
 pub(super) mod registry;
 #[cfg(test)]
@@ -171,6 +172,9 @@ pub(super) struct Mapped {
     /// The record id and invoice network of every payment hash read from an
     /// invoice, which the sync checks against the book's network.
     pub networks: Vec<(PyStr, &'static str)>,
+    /// The merchant evidence the sync read (Coinos invoices), stored with
+    /// the rows; `None` where the exchange reads none.
+    pub merchant: Option<Vec<merchant_evidence::Record>>,
 }
 
 /// Turns one exchange's events into records under one wallet's asset scope.
@@ -199,6 +203,7 @@ pub(super) struct Mapper {
     enriches: bool,
     voided: Vec<PyStr>,
     networks: Vec<(PyStr, &'static str)>,
+    merchant: Option<Vec<merchant_evidence::Record>>,
 }
 
 impl Mapper {
@@ -228,6 +233,7 @@ impl Mapper {
             enriches: true,
             voided: vec![],
             networks: vec![],
+            merchant: None,
         }
     }
 
@@ -433,6 +439,12 @@ impl Mapper {
         self.voided.push(external_id);
     }
 
+    /// Merchant evidence the fetch read, stored with the rows in the same
+    /// write ([`merchant_evidence::store`]); evidence only, never a row.
+    pub fn merchant(&mut self, records: Vec<merchant_evidence::Record>) {
+        self.merchant.get_or_insert_with(Vec::new).extend(records);
+    }
+
     pub fn finish(mut self) -> Mapped {
         self.tally.unread(self.exchange.provider, &self.unread);
         let counts = [self.fiat_only, self.other, self.internal];
@@ -450,6 +462,7 @@ impl Mapper {
             skipped,
             voided: self.voided,
             networks: self.networks,
+            merchant: self.merchant,
         }
     }
 }

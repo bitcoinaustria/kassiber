@@ -13,6 +13,7 @@ use kassiber_chain::{Backend, HttpClient};
 use kassiber_envelope::{get, truthy};
 use kassiber_net::{Consent, Gate, HttpRequest};
 use kassiber_pyjson::{Key, PyStr};
+use kassiber_transactions::merchant_evidence;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod binance;
@@ -188,6 +189,7 @@ pub fn execute_recording(
         skipped,
         voided,
         networks,
+        merchant,
     } = mapper.finish();
     if client.http.echoed() {
         return Err(echo_refusal(label));
@@ -265,6 +267,23 @@ pub fn execute_recording(
             }
             if let Some(after_insert) = exchange.after_insert {
                 after_insert(conn, profile, &wallet.id, &rows, &mut ids)?;
+            }
+            Ok(result)
+        })
+        // Merchant evidence (Coinos invoices) in the same write: evidence
+        // only, it changes no row (docs/reference/coinos.md#merchant-invoices).
+        .and_then(|mut result| {
+            if let Some(records) = &merchant {
+                let now = ids.time(conn)?;
+                let stored = merchant_evidence::store(
+                    conn,
+                    profile,
+                    &wallet.id,
+                    records,
+                    &mut || ids.next(conn),
+                    &now,
+                )?;
+                kassiber_envelope::set(&mut result, "merchant_evidence", stored.envelope());
             }
             Ok(result)
         })

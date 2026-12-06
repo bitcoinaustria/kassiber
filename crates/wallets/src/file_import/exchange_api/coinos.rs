@@ -14,6 +14,8 @@ use crate::file_import::markers;
 use contract::PaymentHash;
 use std::collections::BTreeSet;
 
+mod invoices;
+
 /// A token the server refuses (401) or a route it does not grant.
 const REFUSED: &[u16] = &[401, 403];
 const TOKEN_HINT: &str = "Sign in at coinos.io, open coinos.io/docs and copy the read-only token (its id ends in -ro); never paste the main token, which can spend.";
@@ -70,6 +72,7 @@ fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, Ap
         }
     }
     let (mut seen, mut unconfirmed) = (BTreeSet::new(), 0i64);
+    let mut paid = invoices::Paid::new();
     // Coinos lists the newest first; records are stored oldest first.
     for row in rows.iter().rev() {
         if identifier(at(row, "id")).is_some_and(|id| !seen.insert(id)) {
@@ -78,12 +81,22 @@ fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, Ap
         match payment(row)? {
             None => unconfirmed += 1,
             Some(event) => {
+                if let Some(invoice) = identifier(at(row, "iid")) {
+                    paid.entry(invoice)
+                        .or_default()
+                        .insert(lossy(&event.external_id));
+                }
                 mapper.admit(&["BTC"]);
                 mapper.push(event)?;
             }
         }
     }
     mapper.counted(dict([("unconfirmed_payments", Py::from(unconfirmed))]));
+    // The invoices are evidence the sync adds; the desktop's setup preview
+    // reads the payments only.
+    if mapper.enriches() {
+        mapper.merchant(invoices::read_all(client, &paid)?);
+    }
     Ok(None)
 }
 
@@ -192,8 +205,16 @@ fn headers(bearer: &str) -> [(&'static str, &str); 2] {
     [("Accept", "application/json"), ("Authorization", bearer)]
 }
 
-/// One authenticated GET of `path` (with its query), as JSON.
+/// One authenticated GET of `path` (with its query), as a JSON object.
 fn read(client: &Client<'_>, path: &str) -> Result<Py, AppError> {
+    match read_json(client, path)? {
+        payload @ Py::Dict(_) => Ok(payload),
+        _ => Err(protocol("Coinos response was not a JSON object")),
+    }
+}
+
+/// One authenticated GET of `path` (with its query), as JSON.
+fn read_json(client: &Client<'_>, path: &str) -> Result<Py, AppError> {
     let bearer = format!("Bearer {}", client.key);
     let url = format!("{}{path}", client.base);
     let response = client.response(&url, &headers(&bearer), REFUSED)?;
@@ -212,8 +233,7 @@ fn read(client: &Client<'_>, path: &str) -> Result<Py, AppError> {
     std::str::from_utf8(&response.body)
         .ok()
         .and_then(|text| kassiber_pytext::loads(text).ok())
-        .filter(|payload| matches!(payload, Py::Dict(_)))
-        .ok_or_else(|| protocol("Coinos response was not a JSON object"))
+        .ok_or_else(|| protocol("Coinos response was not JSON"))
 }
 
 /// A JSON integer, exactly.

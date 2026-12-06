@@ -688,6 +688,7 @@ mod bitcoinde_api;
 mod bitpanda_api;
 mod coinbase_api;
 mod coinos_api;
+mod coinos_invoices;
 #[rustfmt::skip]
 mod bitstamp_api;
 #[rustfmt::skip]

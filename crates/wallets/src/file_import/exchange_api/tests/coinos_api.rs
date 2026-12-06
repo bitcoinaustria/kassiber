@@ -46,12 +46,12 @@ fn secrets() -> Vec<String> {
 /// The owner's Coinos user id, kept apart from the account id `aid`.
 const OWNER: &str = "0wner-uid-5entinel";
 
-fn id(n: u32) -> String {
+pub(super) fn id(n: u32) -> String {
     format!("00000000-0000-4000-8000-{n:012}")
 }
 
 /// A record as the server stores it, with `extra` fields.
-fn record(n: u32, kind: &str, amount: i64, created: i64, extra: J) -> J {
+pub(super) fn record(n: u32, kind: &str, amount: i64, created: i64, extra: J) -> J {
     let mut row = json!({
         "id": id(n), "aid": AID, "uid": OWNER, "type": kind, "amount": amount,
         "confirmed": true, "created": created, "rate": 95000.5, "currency": "EUR",
@@ -64,7 +64,7 @@ fn record(n: u32, kind: &str, amount: i64, created: i64, extra: J) -> J {
 
 /// One record of every type and direction, newest first as Coinos lists
 /// them, plus two unconfirmed ones.
-fn payments() -> Vec<J> {
+pub(super) fn payments() -> Vec<J> {
     let t = |minutes: i64| 1_733_400_000_000 + minutes * 60_000;
     let mut rows = vec![
         // A Lightning receipt with a tip: credit() stores amount - tip.
@@ -184,11 +184,18 @@ fn body(payments: &[J]) -> String {
         .to_string()
 }
 
-/// A fake answering `/payments` with `payments` and `/me` with `me`.
+/// A fake answering `/payments` with `payments`, `/invoices` with none and
+/// `/me` with `me`.
 fn fake(payments: Vec<J>, me: u16) -> loopback::Fake {
+    fake_with(payments, vec![], me)
+}
+
+/// [`fake`] answering `/invoices` with `invoices`.
+pub(super) fn fake_with(payments: Vec<J>, invoices: Vec<J>, me: u16) -> loopback::Fake {
     serve("coinos", move |_, _, target| {
         match target.split('?').next().unwrap() {
             "/payments" => (200, body(&payments)),
+            "/invoices" => (200, J::Array(invoices.clone()).to_string()),
             "/me" if me == 200 => (200, r#"{"id":"x","username":"me"}"#.into()),
             "/me" => (me, "Unauthorized".into()),
             _ => (404, "{}".into()),
@@ -196,7 +203,7 @@ fn fake(payments: Vec<J>, me: u16) -> loopback::Fake {
     })
 }
 
-fn targets(fake: &loopback::Fake) -> Vec<String> {
+pub(super) fn targets(fake: &loopback::Fake) -> Vec<String> {
     fake.seen
         .lock()
         .unwrap()
@@ -225,7 +232,7 @@ fn sync_with(payments: Vec<J>) -> (loopback::Fake, loopback::Run) {
 }
 
 /// A stored cell as text (a `Text` or `Blob` cell's bytes, not their debug list).
-fn shown(cell: kassiber_store::rusqlite::types::ValueRef<'_>) -> String {
+pub(super) fn shown(cell: kassiber_store::rusqlite::types::ValueRef<'_>) -> String {
     use kassiber_store::rusqlite::types::ValueRef;
     match cell {
         ValueRef::Text(bytes) | ValueRef::Blob(bytes) => {
@@ -280,8 +287,9 @@ fn coinos_reads_its_payments_and_maps_every_type() {
     );
     // The read-only token cannot read a balance.
     assert_eq!(get(&result, "provider_balance"), None);
-    // One read, carrying the token as a bearer token.
-    assert_eq!(targets(&fake), ["/payments"]);
+    // The payments, then the invoices, each carrying the token as a bearer
+    // token.
+    assert_eq!(targets(&fake), ["/payments", "/invoices"]);
     assert!(fake.seen.lock().unwrap().iter().all(|r| r.signed));
     let at = |minutes: i64| {
         let seconds = 1_733_400_000 + minutes * 60;
@@ -643,12 +651,13 @@ fn base64url_reads_only_the_url_alphabet_without_leftover_bits() {
 /// `GET /payments` with the read-only token on the regtest stack (official
 /// coinos-server d1db874a, 2026-12-05; docs/exchanges/samples/coinos): one
 /// account's whole history, every type but ecash and funds.
-const REGTEST: &str = include_str!("../../../../../../docs/exchanges/samples/coinos/payments.json");
+pub(super) const REGTEST: &str =
+    include_str!("../../../../../../docs/exchanges/samples/coinos/payments.json");
 /// The same account while a Lightning payment was still in flight.
 const REGTEST_IN_FLIGHT: &str =
     include_str!("../../../../../../docs/exchanges/samples/coinos/payments-inflight.json");
 
-fn sample(text: &str) -> Vec<J> {
+pub(super) fn sample(text: &str) -> Vec<J> {
     serde_json::from_str::<J>(text).unwrap()["payments"]
         .as_array()
         .unwrap()
