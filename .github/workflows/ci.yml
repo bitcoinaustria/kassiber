@@ -1,8 +1,8 @@
 name: ci
 
 on:
-  # Pull requests run only on request: adding the `ci` label (see the note in
-  # ci.yml and docs/reference/testing.md#pull-request-ci).
+  # Pull requests run only on request: adding the `ci` or `ci-full` label (see
+  # the note below and docs/reference/testing.md#pull-request-ci).
   pull_request:
     types: [labeled]
   push:
@@ -24,54 +24,59 @@ on:
 
 concurrency:
   # Manual desktop runs get their own group so they never cancel main's CI, and
-  # so does a pull request's other (non-`ci`) label, whose run does nothing.
-  group: ci-${{ github.event_name == 'workflow_dispatch' && format('dispatch-{0}-{1}', inputs.desktop_os, github.ref) || (github.event_name == 'pull_request' && github.event.label.name != 'ci' && format('other-label-{0}', github.run_id)) || github.event.pull_request.number || github.ref }}
+  # so does a pull request's other (not `ci`/`ci-full`) label, whose run does nothing.
+  group: ci-${{ github.event_name == 'workflow_dispatch' && format('dispatch-{0}-{1}', inputs.desktop_os, github.ref) || (github.event_name == 'pull_request' && !contains(fromJSON('["ci","ci-full"]'), github.event.label.name) && format('other-label-{0}', github.run_id)) || github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
-# Pushes to main run every job. A pull request runs only when someone adds the
-# `ci` label: one run per label, on the head at that moment. The `ci-label` job
+# Pushes to main run every job. A pull request runs only when someone adds a
+# CI label: one run per label, on the head at that moment. The `ci-label` job
 # takes the label off again, so adding it once more requests the next run (for
 # example after new commits). Any other label starts a run whose jobs skip and
 # whose `required` fails ("not requested"): a skipped required job would count
 # as passing.
 #
-# A requested run on a pull request into another pull request's branch (a
-# stacked layer) is the fast lane: Rust crates, tooling and the Linux desktop
-# build. The recorded-session replay (32 runners), the chain-observer
-# harness and the macOS/Windows desktop builds run on pull requests into main
-# and on main itself. The conditions are spelled out per job because job-level
+# `ci` is the fast lane: Rust crates, tooling and the Linux desktop build.
+# `ci-full` adds the full lane: the recorded-session replay (32 runners), the
+# chain-observer harness and the macOS/Windows desktop builds. Use `ci-full`
+# when a change reaches what the replayed sessions record (CLI or daemon
+# output, stored data, the AI catalog, prompts or skill references); main runs
+# the full lane after every merge either way. Even under `ci-full` the replay
+# is skipped when a pull request changes only the desktop app (its own
+# workspace, not in the replayed binaries), docs/ or top-level Markdown (the
+# `changes` job). The conditions are spelled out per job because job-level
 # `if:` cannot read workflow `env`:
-#   every job:       github.event_name == 'push' || github.event.label.name == 'ci'
-#   full lane only:  on pull requests also github.base_ref == 'main'
+#   fast lane:  github.event_name == 'push' || label is `ci` or `ci-full`
+#   full lane:  github.event_name == 'push' || label is `ci-full`
 # A manual run (workflow_dispatch) runs only the desktop job, on the chosen OS.
 
 jobs:
   ci-label:
-    name: Take the ci label off
-    if: github.event.label.name == 'ci'
+    name: Take the CI label off
+    if: contains(fromJSON('["ci","ci-full"]'), github.event.label.name)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       issues: write
       pull-requests: write
     steps:
-      - name: Remove the ci label so the next request can add it again
+      - name: Remove the CI label so the next request can add it again
         # A fork's token cannot edit labels; the requested run goes ahead.
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
+          LABEL: ${{ github.event.label.name }}
         # The labels API sometimes answers with an empty body; try three times.
         run: |
           for attempt in 1 2 3; do
-            gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$PR/labels/ci" >/dev/null && exit 0
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$PR/labels/$LABEL" >/dev/null && exit 0
             sleep $((attempt * 5))
           done
           exit 1
 
   tax-engine:
     name: Rust crates
-    if: github.event_name == 'push' || github.event.label.name == 'ci'
+    if: github.event_name == 'push' || contains(fromJSON('["ci","ci-full"]'), github.event.label.name)
     runs-on: ubuntu-latest
     # With every backend crate the workspace's test binaries alone run about
     # 18 minutes on the build machine (4 test threads), before this job's
@@ -154,7 +159,7 @@ jobs:
 
   tooling:
     name: Tooling scripts
-    if: github.event_name == 'push' || github.event.label.name == 'ci'
+    if: github.event_name == 'push' || contains(fromJSON('["ci","ci-full"]'), github.event.label.name)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -168,9 +173,46 @@ jobs:
           python3 -I -m unittest discover -s tests/tooling -t . -v
           python3 -I -m unittest discover -s tests/integration -t . -p test_product_free.py -v
 
+  changes:
+    name: Detect replay-relevant changes
+    if: github.event_name == 'push' || github.event.label.name == 'ci-full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      replay: ${{ steps.paths.outputs.replay }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          fetch-depth: 0
+
+      # Main always replays. A pull request skips it when every changed path is
+      # the desktop app, docs/ or top-level Markdown. Skill references are
+      # Markdown under crates/ai and compiled into the binary, so they replay.
+      - name: Decide whether the recorded sessions replay
+        id: paths
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != pull_request || -z "$BASE_SHA" ]]; then
+            echo "replay=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Read the whole list first: `grep -q` stopping early would make a
+          # large diff's `git diff` fail under pipefail and skip the replay.
+          changed="$(git diff --name-only "$BASE_SHA"...HEAD)"
+          relevant="$(grep -vE '^(crates/kassiber-desktop/|docs/|[^/]+\.md$)' <<< "$changed" || true)"
+          if [[ -z "$changed" || -n "$relevant" ]]; then
+            echo "replay=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "replay=false" >> "$GITHUB_OUTPUT"
+            echo "Only the desktop app, docs or top-level Markdown changed; the recorded sessions do not replay." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   session-replay-build:
     name: Recorded sessions (build)
-    if: github.event_name == 'push' || (github.event.label.name == 'ci' && github.base_ref == 'main')
+    needs: changes
+    if: needs.changes.outputs.replay == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -207,7 +249,7 @@ jobs:
   session-replay:
     name: Recorded sessions (${{ matrix.part }})
     needs: session-replay-build
-    if: github.event_name == 'push' || (github.event.label.name == 'ci' && github.base_ref == 'main')
+    if: github.event_name == 'push' || github.event.label.name == 'ci-full'
     runs-on: ubuntu-latest
     # About 24,000 sessions take hours on one 4-core runner. Each part
     # replays every 32nd session (session-replay --part K/N): about 760
@@ -285,7 +327,7 @@ jobs:
 
   chain-observers:
     name: Chain observers (Linux Docker)
-    if: github.event_name == 'push' || (github.event.label.name == 'ci' && github.base_ref == 'main')
+    if: github.event_name == 'push' || github.event.label.name == 'ci-full'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -353,14 +395,14 @@ jobs:
 
   desktop:
     name: Desktop app (${{ matrix.os }})
-    if: github.event_name != 'pull_request' || github.event.label.name == 'ci'
+    if: github.event_name != 'pull_request' || contains(fromJSON('["ci","ci-full"]'), github.event.label.name)
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        # Stacked layers build Linux only; see the lane note at the top.
-        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.desktop_os) || ((github.event_name == 'push' || github.base_ref == 'main') && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest"]')) }}
+        # The fast lane builds Linux only; see the lane note at the top.
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && format('["{0}"]', inputs.desktop_os) || ((github.event_name == 'push' || github.event.label.name == 'ci-full') && '["ubuntu-latest", "macos-latest", "windows-latest"]' || '["ubuntu-latest"]')) }}
     env:
       # As in the Rust crates job: no debug info keeps the test build within
       # the runner's disk. Panic messages keep their file and line.
@@ -410,12 +452,14 @@ jobs:
 
   required:
     name: required
-    # Runs for every label, not only `ci`: a skipped required job would count as
-    # a passing check, so another label's run must fail it instead. A head that
-    # shows a failed `required` from such a run is untested; add `ci` for it.
+    # Runs for every label, not only the CI labels: a skipped required job would
+    # count as a passing check, so another label's run must fail it instead. A
+    # head that shows a failed `required` from such a run is untested; add `ci`
+    # or `ci-full` for it.
     if: always() && github.event_name != 'workflow_dispatch'
     needs:
       - tax-engine
+      - changes
       - session-replay
       - tooling
       - chain-observers
@@ -424,9 +468,9 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Refuse a run nobody requested
-        if: github.event_name == 'pull_request' && github.event.label.name != 'ci'
+        if: github.event_name == 'pull_request' && !contains(fromJSON('["ci","ci-full"]'), github.event.label.name)
         run: |
-          echo "::error::CI was not requested for this head; add the ci label to run it."
+          echo "::error::CI was not requested for this head; add the ci or ci-full label to run it."
           exit 1
 
 
@@ -439,23 +483,37 @@ jobs:
           echo "- Chain observers: ${{ needs.chain-observers.result }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- Desktop app: ${{ needs.desktop.result }}" >> "$GITHUB_STEP_SUMMARY"
 
-      # The full-lane jobs are skipped, not failed, on stacked layers; there a
-      # skip counts as passing. Into main and on main every job must succeed.
+      # The full-lane jobs are skipped, not failed, under `ci`; there a skip
+      # counts as passing. Under `ci-full` and on main every job must succeed,
+      # except a replay the `changes` job skipped for a desktop- or docs-only
+      # pull request.
       - name: Enforce required checks
         env:
-          FULL_LANE: ${{ github.event_name == 'push' || github.base_ref == 'main' }}
+          FULL_LANE: ${{ github.event_name == 'push' || github.event.label.name == 'ci-full' }}
+          REPLAY: ${{ needs.changes.outputs.replay }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
           RESULTS: >-
             ${{ needs.tax-engine.result }}
             ${{ needs.tooling.result }} ${{ needs.desktop.result }}
-          FULL_LANE_RESULTS: >-
-            ${{ needs.session-replay.result }} ${{ needs.chain-observers.result }}
+          REPLAY_RESULT: ${{ needs.session-replay.result }}
+          OBSERVERS_RESULT: ${{ needs.chain-observers.result }}
         shell: bash
         run: |
           for result in $RESULTS; do
             [ "$result" = success ] || exit 1
           done
-          for result in $FULL_LANE_RESULTS; do
-            if [ "$result" = success ]; then continue; fi
-            if [ "$FULL_LANE" != true ] && [ "$result" = skipped ]; then continue; fi
-            exit 1
-          done
+          if [ "$FULL_LANE" != true ]; then
+            # The fast lane skips the full-lane jobs; a skip counts as passing.
+            for result in "$REPLAY_RESULT" "$OBSERVERS_RESULT"; do
+              [ "$result" = success ] || [ "$result" = skipped ] || exit 1
+            done
+            exit 0
+          fi
+          [ "$OBSERVERS_RESULT" = success ] || exit 1
+          # A replay may be skipped only on a change detection that succeeded.
+          [ "$CHANGES_RESULT" = success ] || exit 1
+          if [ "$REPLAY" = true ]; then
+            [ "$REPLAY_RESULT" = success ] || exit 1
+          else
+            [ "$REPLAY_RESULT" = skipped ] || exit 1
+          fi

@@ -197,7 +197,7 @@ deletes the dismissal (`ui.transfers.dismissals.delete`) and recalculates.
 
 | Source | Withdrawal txid | Amount and fee convention |
 | --- | --- | --- |
-| Strike CSV | `Transaction Hash` | `Amount BTC` is what leaves on chain; `Fee BTC` is Strike's charge on top. |
+| Strike CSV | `Transaction Hash` | `Amount BTC` is the whole debit with `Fee BTC` in it (stored fee-inclusive since 2026-12-05); its principal, `Amount BTC` less `Fee BTC`, is what leaves on chain ([Strike](imports.md#strike)). |
 | River CSV | `Transaction ID` (Account Activity) | `Sent Amount` is what leaves on chain; `Fee Amount` is River's charge, and `Total Amount` is their sum. |
 | Bitfinex API and Reports CSV | movement `TRANSACTION ID`, lowercased into `raw_json.txid` | `AMOUNT` is what leaves on chain; `FEES` is Bitfinex's charge apart, cross-checked against the ledger's withdrawal and fee entries ([Bitfinex](bitfinex.md#mapping)). Deposit fees are refused at import. |
 | Bitcoin.de API and statement CSV | 64-hex payout or deposit reference, lowercased into `raw_json.txid` | The payout booking is what leaves on chain; the network-fee booking next to it becomes the fee ([Bitcoin.de](bitcoinde.md#mapping)). |
@@ -745,6 +745,53 @@ name the transactions that set their pool's barrier in
 at all is listed as such a downstream row instead of disappearing.
 `custody_quantity_unresolved` keeps a deterministic primary `blocker_code` and,
 when several issues apply, every `blocker_codes`/`issue_ids` plus `gap_ids`.
+A component the quantity compiler refuses (`blocker_code`
+`custody_component_claim_compile`, a gap hold's `custody_gap_hold_compile`,
+or evidence drift) holds every outbound anchor it names as custody suspense.
+The stored quarantine names only the issue; the quarantine reader indexes the
+compile-failure issues of the last processing once per read and adds
+`evidence.compile_failure` to each row whose issue is one of them:
+
+- `rule`: a stable code for the compiler's rule (for example `fee_mismatch`,
+  `source_principal_exceeded`, `route_unterminated`, `gap_hold_invalid`), and
+  `message`, the compiler's fixed text for that code. A message the rule table
+  does not know reads as `rule: "unlisted"` without text;
+- `code` (the issue reason), and `component_id` for an authored component or
+  `gap_id` for a gap hold Kassiber proposed, carried as stored at any length;
+- the ids the rule names (`transaction_id`, `allocation_id`,
+  `source_leg_id`, `sink_leg_id`, `leg_id`, `payout_id`) and checked
+  enumerations (`role`, `drift_kind`, `effective_state`, `evidence_status`);
+- the exact integer amounts it compared (`claimed_msat`/`principal_msat`,
+  `claimed_fee_msat`/`observed_fee_msat`, of any size) with `asset`, the
+  compared transaction's own asset (the receiving leg's, in a conversion; a
+  ticker or a Liquid asset id). Without a known transaction asset no `asset`
+  is named rather than guessed;
+- for a stranded route, `stranded`: one exact total per asset and unit
+  (`asset`, `unit`, `amount`), never summed across assets and without the
+  custody locations the compiler keys them by.
+
+It is an allowlist (`kassiber_custody::quantity::compile_failure`): a detail
+a later compiler rule adds reaches no reader until it is reviewed there, and it
+never carries descriptors, xpubs or wallet configuration (see
+[privacy](privacy-and-security.md#ai-provider-configuration)). Each refused
+component is its own cause group, so two components that fail differently
+never share one explanation.
+
+The desktop's Review card reads **A reviewed custody route does not add up**
+for an authored component and names the rule in the UI language from its
+code, with exact amounts (sats and msat for Bitcoin, the asset's unit
+otherwise, base units when no asset is named; large figures arrive from the
+daemon as decimal strings and stay exact) that Hide amounts masks. A gap hold
+Kassiber proposed (issue code `custody_gap_hold_compile`) reads as a custody
+gap it found and cannot hold, never as a route the owner reviewed.
+For example, a fee leg of 359,000 msat on a Lightning channel close whose CSV
+row records no fee: a plain `fee` leg must equal the source row's recorded
+fee, and a difference the row does not record is a reviewed residual fee leg
+with `notes: "reviewed_residual:network_fee"` once the owner confirms it was a
+network fee. Review cases and review-plan effects do not repeat
+`compile_failure` yet: their outputs are pinned by frozen Python goldens (see
+TODO.md).
+
 Rows behind an invalid-price basis barrier retain their own missing-price or
 price-review cause as the primary reason, with the barrier as an additional
 reason. They remain excluded from booking until the relevant causes clear.
@@ -910,9 +957,41 @@ Supported operations:
 | `confirm_distinct_import_rows` | `transaction_id`, `expected_fingerprint`, `reason` | held ID-less import rows confirmed as distinct trades, see [identity compatibility](database-compatibility.md#id-less-csv-identity-compatibility) |
 
 When a component's interpretation was wrong, supersede it and create the
-corrected component on the same anchors in one batch, or revise it. A
-permanent dismissal is not available in a batch; it stays an explicit
-`transfers dismiss --expires-in-days 0`.
+corrected component on the same anchors in one batch, or revise it. Leg and
+allocation ids are unique across the book and stay with the superseded
+revision, so the new component needs fresh ids (or none: Kassiber derives
+them); reusing one is refused while planning with `conflict` and a hint
+naming the id. A permanent dismissal is not available in a batch; it stays an
+explicit `transfers dismiss --expires-in-days 0`.
+
+An activating `transfers components plan` (`ui.transfers.components.plan`:
+`create` with activation, `revise` with `activate`, or `activate`) also
+applies the plan to a private in-memory copy of the book, builds the journal
+state there and lists every planned component the compiler would refuse as
+`compile_failures`, in the `compile_failure` shape above. A batch holds at
+most 50 components, and the list is never cut. When the check itself cannot
+run, the plan says so with `compile_check_incomplete` (the error's own `code`,
+for example `review_transaction_active` while another write is open, a typed
+journal-build code, or `journal_build_failed`, and a hint) instead of looking
+clean. Both keys are absent when every planned
+component compiles. Drafts are not compiled and not checked, and `undo` only
+restores a draft (`--activate` is refused); activate the restored revision in
+a second step, which is checked. The desktop shows the findings beside each
+planned component in the guided preview and in the activation confirmation,
+headed differently for a refusal and for a check that could not run. The copy
+is dropped. Confirming re-checks the input version and the structural plan
+(conservation, anchors, membership, ids), not the compile: an applied
+component the compiler refuses still activates and holds its rows as
+`custody_quantity_unresolved` at the next journal processing, where
+`evidence.compile_failure` names why. The check runs on the daemon's request
+loop and costs one journal build of the copy (see TODO.md).
+
+A review or custody plan/apply failure the domain did not code (a database
+constraint its checks did not anticipate, an engine or journal-build error)
+is returned as `review_operation_failed` with its message and a hint to plan
+each operation on its own, never as `internal_error`, which the assistant
+would only see as a bare `tool_error`. A busy or locked database keeps its
+code.
 
 The AI may batch every type except `repair_legacy_pair` and
 `confirm_distinct_import_rows`, which stay local CLI reviews and are refused

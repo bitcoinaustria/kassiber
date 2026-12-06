@@ -86,7 +86,7 @@ pub fn emerald_icon(tk: &Tk) -> Color {
 /// `Loader2 animate-spin`.
 pub fn spinner(tk: &Tk, size: f32, color: Color) -> El {
     let _ = tk;
-    ic(&I::LOADER_CIRCLE, size, color).looping(rune::LoopSpec::rotation(0.9))
+    crate::ui::loading(size, color)
 }
 
 /// `Skeleton`: `bg-accent rounded-md`.
