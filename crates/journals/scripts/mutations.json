@@ -6338,5 +6338,25 @@
       "an_incomplete_check_keeps_the_refusal_s_code"
     ],
     "rule": "An incomplete compile check keeps the refusal's own code."
+  },
+  {
+    "id": "own-lightning-book-network",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "recorded::network_domain(row).or_else(|| imports.book.clone());",
+    "replace": "recorded::network_domain(row);",
+    "expect_failing": [
+      "own_payments_need_one_known_network"
+    ],
+    "rule": "A wallet that names no network takes the network the book is bound to."
+  },
+  {
+    "id": "own-lightning-recorded-competitor-held",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "            if partners.is_empty() {\n",
+    "replace": "            if true {\n",
+    "expect_failing": [
+      "a_receipt_competing_with_a_recorded_node_pair_is_held"
+    ],
+    "rule": "A row as exact against a pair another rule made is held as a second candidate, never booked apart."
   }
 ]

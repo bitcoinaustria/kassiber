@@ -62,17 +62,31 @@ enum Origin {
     SelfReported,
 }
 
-/// Where each row naming a payment hash came from (the loader's
-/// `payment_hash_provenance`): the formats of the file imports that created
-/// it, or `btcpay_sync` for a row the loader bound to the BTCPay sync, by
-/// row id.
-pub(super) type Imports = BTreeMap<String, BTreeSet<String>>;
+/// What the rule reads besides the rows: where each row naming a payment
+/// hash came from (the loader's `payment_hash_provenance`: the formats of
+/// the file imports that created it, or `btcpay_sync` for a row the loader
+/// bound to the BTCPay sync, by row id), and the network the book is bound
+/// to, if any.
+#[derive(Default)]
+pub(super) struct Imports {
+    sources: BTreeMap<String, BTreeSet<String>>,
+    book: Option<String>,
+}
 
 pub(super) fn imports(snapshot: &Snapshot) -> Imports {
-    let mut imports = Imports::new();
+    let mut imports = Imports {
+        book: snapshot
+            .book_network
+            .as_ref()
+            .and_then(|facts| facts["binding"]["environment"].as_str())
+            .filter(|environment| !environment.is_empty())
+            .map(|environment| recorded::domain_name(environment).to_owned()),
+        ..Imports::default()
+    };
     for record in snapshot.payment_hash_provenance.iter().flatten() {
         if let (Some(id), Some(source)) = (record.get("transaction_id"), record.get("source")) {
             imports
+                .sources
                 .entry(text(id))
                 .or_default()
                 .insert(text(source).py_strip().py_lower());
@@ -95,7 +109,7 @@ fn origin<R: Row + ?Sized>(row: &R, imports: &Imports) -> Origin {
     if recorded::lightning_row(row) {
         return Origin::Adapter;
     }
-    let sources = imports.get(&anchor(row));
+    let sources = imports.sources.get(&anchor(row));
     let only = |allowed: &[&str]| {
         sources.is_some_and(|sources| {
             sources
@@ -129,11 +143,20 @@ fn platform<R: Row + ?Sized>(row: &R, imports: &Imports) -> Option<Origin> {
         .then(|| origin(row, imports))
 }
 
+/// Whether the row records a chain movement rather than a Lightning payment:
+/// a chain kind (a node's `chain_receipt`) or a hash a chain source wrote
+/// (`chain_script_unique_outpoint`). Its hash is no payment hash, whatever
+/// wallet holds it.
+fn chain_record<R: Row + ?Sized>(row: &R) -> bool {
+    let kind = text(row.at("kind")).py_strip().py_lower();
+    kind.contains("chain") || hash_source(row).contains("chain")
+}
+
 /// A row of one of the owner's Lightning wallets naming a payment hash: a
 /// row of a Lightning wallet kind, or a row the BTCPay sync or a node
-/// adapter provably wrote.
+/// adapter provably wrote; never a chain record.
 fn wallet<R: Row + ?Sized>(row: &R, imports: &Imports) -> Option<Origin> {
-    if platforms::is_platform_row(row) || !linkable(row) {
+    if platforms::is_platform_row(row) || !linkable(row) || chain_record(row) {
         return None;
     }
     let origin = origin(row, imports);
@@ -203,6 +226,24 @@ fn eligible(out: (Role, Origin), incoming: (Role, Origin)) -> bool {
         && (out.1, incoming.1) != (Origin::SelfReported, Origin::SelfReported)
 }
 
+/// Whether two of the owner's own Lightning wallets name one network: each
+/// row resolves it (its scope, raw object or wallet config, as the recorded
+/// node rule reads it, else the network the book is bound to) and both are
+/// the same. An unknown network never matches a default. A platform row
+/// keeps its platform's network.
+fn networks_agree<R: Row + ?Sized>(
+    out: &R,
+    incoming: &R,
+    roles: (Role, Role),
+    imports: &Imports,
+) -> bool {
+    if roles.0 == Role::Platform || roles.1 == Role::Platform {
+        return true;
+    }
+    let resolved = |row: &R| recorded::network_domain(row).or_else(|| imports.book.clone());
+    matches!((resolved(out), resolved(incoming)), (Some(a), Some(b)) if a == b)
+}
+
 /// The pair id: the two rows, the platform row first, else the payer's,
 /// never the payment hash, which journals, lineage and AI projections would
 /// otherwise carry.
@@ -226,6 +267,7 @@ pub(super) fn exact(pair: &Value, source: &Value, target: &Value, imports: &Impo
     hash.is_some()
         && hash == recorded::canonical_hash(incoming.at("payment_hash"))
         && eligible(a, b)
+        && networks_agree(out, incoming, (a.0, b.0), imports)
         && pair["pair_id"] == pair_id(&anchor(out), &anchor(incoming), b.0)
         && matched(source, target, a.0 == Role::Platform)
 }
@@ -291,6 +333,7 @@ pub(super) fn link(
                 let (o_id, r_id) = (anchor(&rows[*o]), anchor(&rows[*r]));
                 let (o_obs, r_obs) = (&context.observations[&o_id], &context.observations[&r_id]);
                 if eligible(*a, *b)
+                    && networks_agree(&rows[*o], &rows[*r], (a.0, b.0), &imports)
                     && !dismissed.contains(&(o_id.clone(), r_id.clone()))
                     && matched(o_obs, r_obs, a.0 == Role::Platform)
                 {
@@ -365,6 +408,54 @@ pub(super) fn link(
                     linked.held.insert(id);
                 }
             }
+        }
+        // A row another rule already paired (the recorded node rule) still
+        // names this payment: a counterpart left here that is equally exact
+        // against it is a second candidate, held for the owner's pick rather
+        // than booked as a separate disposal or acquisition.
+        let reserved: Vec<(usize, (Role, Origin))> = members
+            .iter()
+            .filter(|i| taken.contains(&anchor(&rows[**i])))
+            .filter_map(|i| Some((*i, side(&rows[*i], &imports)?)))
+            .collect();
+        for (u, a) in &sides {
+            let u_id = anchor(&rows[*u]);
+            if linked.held.contains(&u_id) || linked.linked.contains(&u_id) {
+                continue;
+            }
+            let one_payment = |(o, oa): (usize, (Role, Origin)),
+                               (r, rb): (usize, (Role, Origin))| {
+                let (o_id, r_id) = (anchor(&rows[o]), anchor(&rows[r]));
+                eligible(oa, rb)
+                    && networks_agree(&rows[o], &rows[r], (oa.0, rb.0), &imports)
+                    && !dismissed.contains(&(o_id.clone(), r_id.clone()))
+                    && matched(
+                        &context.observations[&o_id],
+                        &context.observations[&r_id],
+                        oa.0 == Role::Platform,
+                    )
+            };
+            let partners: BTreeSet<String> = reserved
+                .iter()
+                .filter(|(t, b)| one_payment((*u, *a), (*t, *b)) || one_payment((*t, *b), (*u, *a)))
+                .map(|(t, _)| anchor(&rows[*t]))
+                .collect();
+            if partners.is_empty() {
+                continue;
+            }
+            let withdrawal = context.observations[&u_id]["direction"] == "outbound";
+            linked.quarantines.push(pairs::quarantine(
+                &rows[*u].json(),
+                &u_id,
+                AMBIGUOUS_HASH,
+                &json!({
+                    "direction": if withdrawal { "withdrawal" } else { "deposit" },
+                    "matched_by": "payment_hash",
+                    "candidate_transaction_ids": partners,
+                    "required_for": "complete_transfer_component",
+                }),
+            )?);
+            linked.held.insert(u_id);
         }
     }
     Ok(linked)

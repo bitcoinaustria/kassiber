@@ -523,7 +523,14 @@ evidence reason). A pair links when all of these hold:
   owner's Lightning wallet naming a payment hash: a row of a Lightning
   wallet kind (`phoenix`, `nwc`, `lnd`, `coreln`), a stamped LND or Core
   Lightning record, or a BTCPay Lightning ledger row or Bark Lightning send
-  or receipt the BTCPay sync wrote; two platform rows never link here;
+  or receipt the BTCPay sync wrote, never a chain record (a chain kind such
+  as a node's `chain_receipt`, or a hash a chain source wrote such as
+  `chain_script_unique_outpoint`); two platform rows never link here;
+- between two of the owner's own wallets, each row resolves its network
+  (its scope, raw object or wallet config, else the network the book is
+  bound to) and both are the same: an unknown network never matches a
+  default, so in an unbound book two wallets that name no network stay as
+  before;
 - both name the same canonical hash on the same network, in opposite
   directions, in different wallets, with no on-chain scope, without the
   owner's own decision on either row (the overrides of the amount-and-time
@@ -584,7 +591,11 @@ This rule runs before native HTLC production and amount-and-time links,
 in every book naming a payment hash (with or without a platform wallet);
 rows another rule already pairs or holds (the recorded LND/Core Lightning
 hash rule, same-txid moves, Samourai, channel and loan rows) or a custody
-review covers are not candidates.
+review covers are not candidates. A candidate left here that is exactly
+one payment with a row the recorded node rule already paired (the hash's
+third row) is held as `exchange_lightning_hash_ambiguous` with that pair's
+rows as its candidates, never booked as a separate disposal or
+acquisition; the recorded pair stays.
 
 ## CoinJoin, Payjoin and intermediate wallets
 
