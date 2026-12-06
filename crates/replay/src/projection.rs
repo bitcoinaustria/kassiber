@@ -1348,8 +1348,9 @@ const OWNED_MATCH: Schema = &[
 ];
 
 /// The payment hash provenance custody reads: the file import formats
-/// (`kassiber_wallets::file_import::Format`) and the BTCPay sync. Any other
-/// format reads as a generic import, so it projects as a label.
+/// (`kassiber_wallets::file_import::Format`), the BTCPay sync and the Coinos
+/// API sync. Any other format reads as a generic import, so it projects as a
+/// label.
 const HASH_PROVENANCE_SOURCES: &[&str] = &[
     "bullbitcoin_wallet_csv",
     "coinosv3_csv",
@@ -1357,6 +1358,7 @@ const HASH_PROVENANCE_SOURCES: &[&str] = &[
     "river_csv",
     "strike_csv",
     "btcpay_sync",
+    "coinos_api",
     "generic_ledger",
     "csv",
     "json",
@@ -1469,7 +1471,7 @@ pub const ENGINE_CONSTANTS: &[(&str, &[&str], &[&str], &str)] = &[
         "custody/src/interpretation/matcher.rs"),
     ("transactions", &["payment_hash_source"], &["importer", "btcpay", "btcpay_bark"],
         "custody/src/interpretation/exchange_lightning.rs"),
-    ("payment_hash_provenance", &["source"], &["bullbitcoin_wallet_csv", "coinosv3_csv", "phoenix_csv", "river_csv", "strike_csv", "btcpay_sync"],
+    ("payment_hash_provenance", &["source"], &["bullbitcoin_wallet_csv", "coinosv3_csv", "phoenix_csv", "river_csv", "strike_csv", "btcpay_sync", "coinos_api"],
         "custody/src/interpretation/exchange_lightning.rs"),
     ("transactions", &["wallet_kind"], &["21bitcoin", "binance", "bitcoinde", "bitfinex", "bitpanda", "bitstamp", "bitvavo", "bullbitcoin", "coinbase", "coinfinity", "coinos", "kraken", "pocketbitcoin", "river", "strike"],
         "custody/src/interpretation/platforms.rs"),

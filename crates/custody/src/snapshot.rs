@@ -89,8 +89,9 @@ pub struct StageSnapshot {
     pub bark_sync_provenance: Option<Vec<Record>>,
     /// Where active rows naming a payment hash came from
     /// (`{"transaction_id", "source"}`): one record per file import format
-    /// that created the row, or `btcpay_sync` for a BTCPay-synced wallet's
-    /// row no file import created; present only while there is one. A
+    /// that created the row, or `btcpay_sync` (a BTCPay-synced wallet's) or
+    /// `coinos_api` (a `coinos` wallet's) for a row no file import created;
+    /// present only while there is one. A
     /// hashed row without a record has no provable writer, and custody
     /// reads its hash as self-reported.
     #[serde(default, skip_serializing_if = "Option::is_none")]
