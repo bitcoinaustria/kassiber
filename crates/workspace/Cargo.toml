@@ -10,6 +10,8 @@ publish.workspace = true
 
 [dependencies]
 kassiber-tax-countries = { path = "../tax-countries" }
+# The shared boundary arithmetic (`components::review::boundary_amounts`).
+kassiber-custody = { path = "../custody" }
 kassiber-envelope = { path = "../envelope" }
 kassiber-pydecimal = { path = "../pydecimal" }
 kassiber-pyjson = { path = "../pyjson" }
@@ -21,6 +23,8 @@ kassiber-store = { path = "../store" }
 kassiber-transactions = { path = "../transactions" }
 kassiber-transfers = { path = "../transfers" }
 kassiber-wallets = { path = "../wallets" }
+# `boundary_amounts` takes and returns JSON values.
+serde_json = "1"
 
 [dev-dependencies]
 tempfile = "3"

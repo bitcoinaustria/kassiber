@@ -86,12 +86,57 @@ pub fn run_tool(
         crate::output::Output::new(Box::new(std::io::sink())),
     );
     daemon.book = Some(book);
-    let result = run(&mut daemon, &data_root, request);
+    let mut ran = Ran::default();
+    let result = run(&mut daemon, &data_root, request, &mut ran);
+    // A refusal before the executor ran (an unknown tool, the grant, a pin,
+    // a stale analysis index) is a failed call too; the executors record
+    // their own (docs/reference/logging.md#ai-tool-failures).
+    let result = match result {
+        Err(error) if !ran.executed => {
+            let entry = kassiber_mcp::tools::entry_for(request.name).map(|tool| tool.entry);
+            let (workspace, profile) = ran.scope.unwrap_or_default();
+            let state = dict([
+                ("provider_kind", s("mcp")),
+                ("scope_workspace_id", s(workspace)),
+                ("scope_profile_id", s(profile)),
+            ]);
+            let trace = kassiber_ai::failures::record(
+                entry,
+                request.arguments,
+                &data_root,
+                &state,
+                kassiber_ai::failures::Surface::Mcp,
+                kassiber_ai::failures::Outcome::Error(&ToolError::App(error.clone())),
+            );
+            Err(with_trace(error, trace))
+        }
+        other => other,
+    };
     let book = daemon
         .book
         .take()
         .expect("the book stays open for the call");
     (book, result)
+}
+
+/// What one call reached: whether an executor ran (and recorded any
+/// failure itself), and the book scope once resolved.
+#[derive(Default)]
+struct Ran {
+    executed: bool,
+    scope: Option<(String, String)>,
+}
+
+/// The failure's trace id in the error's details, so the agent can look the
+/// record up with `diagnostics_recent_failures`.
+fn with_trace(error: AppError, trace: Option<String>) -> AppError {
+    let Some(trace) = trace else { return error };
+    let mut details = match &error.details {
+        Some(details @ Value::Dict(_)) => details.clone(),
+        _ => dict::<&str>([]),
+    };
+    kassiber_envelope::set(&mut details, "trace_id", s(trace));
+    error.with_details(details)
 }
 
 /// `_ANALYSIS_INDEX_READ_KINDS`: reads served from the local chain-analysis
@@ -188,7 +233,12 @@ fn sync_analysis_index(
     }
 }
 
-fn run(daemon: &mut Daemon, data_root: &str, request: &ToolRequest<'_>) -> Result<Value, AppError> {
+fn run(
+    daemon: &mut Daemon,
+    data_root: &str,
+    request: &ToolRequest<'_>,
+    ran: &mut Ran,
+) -> Result<Value, AppError> {
     use kassiber_mcp::tools::{available_tools, entry_for, refusal_for};
     let Some(tool) = entry_for(request.name) else {
         return Err(unknown_tool(request.name));
@@ -244,6 +294,7 @@ fn run(daemon: &mut Daemon, data_root: &str, request: &ToolRequest<'_>) -> Resul
         ("scope_profile_id", s(profile_id.as_str())),
     ]);
     let scope = (workspace_id.as_str(), profile_id.as_str());
+    ran.scope = Some((workspace_id.clone(), profile_id.clone()));
     // The resolved rows' labels, before the tool runs (a write may rename).
     let context = pinned(daemon, scope, false, &mut |daemon| {
         daemon.book_mut()?.context()
@@ -265,6 +316,7 @@ fn run(daemon: &mut Daemon, data_root: &str, request: &ToolRequest<'_>) -> Resul
             consent_requested_at: approved_at.clone(),
             consent_decided_at: approved_at,
         };
+        ran.executed = true;
         let outcome = pinned(daemon, scope, true, &mut |daemon| {
             Ok(kassiber_ai::mutate::execute_mutating(
                 &call,
@@ -318,6 +370,7 @@ fn run(daemon: &mut Daemon, data_root: &str, request: &ToolRequest<'_>) -> Resul
             sync_analysis_index(daemon, scope, refresh)?;
         }
         // SQLite enforces the read-only contract for the read itself.
+        ran.executed = true;
         pinned(daemon, scope, false, &mut |daemon| {
             Ok(execute_read_only(
                 &call,
@@ -354,7 +407,9 @@ fn run(daemon: &mut Daemon, data_root: &str, request: &ToolRequest<'_>) -> Resul
         if let Some(details @ Value::Dict(_)) = get(&outcome, "details") {
             error = error.with_details(details.clone());
         }
-        return Err(error.retryable(retryable));
+        let trace = kassiber_ai::executor::take_failure_trace(&mut state)
+            .map(|trace| kassiber_envelope::py_str(&Value::Str(trace)));
+        return Err(with_trace(error, trace).retryable(retryable));
     }
     let Some(envelope @ Value::Dict(_)) = get(&outcome, "envelope") else {
         return Err(AppError::new(
@@ -373,6 +428,38 @@ fn run(daemon: &mut Daemon, data_root: &str, request: &ToolRequest<'_>) -> Resul
         ("book", book),
         ("kind", field("kind")),
         ("schema_version", field("schema_version")),
-        ("data", field("data")),
+        ("data", mcp_next_steps(field("data"), request)),
     ]))
+}
+
+/// A result's `next_steps` as this agent can follow them: each tool under
+/// its MCP name, and only the tools its grant and access list (a desktop
+/// handoff such as `review_request_input` is not one).
+fn mcp_next_steps(data: Value, request: &ToolRequest<'_>) -> Value {
+    let explains = kassiber_mcp::tools::entry_for(request.name)
+        .is_some_and(|tool| tool.entry.name == "ui.journals.quarantine_explain");
+    let Some(Value::List(steps)) = get(&data, "next_steps").cloned().filter(|_| explains) else {
+        return data;
+    };
+    let available: Vec<_> =
+        kassiber_mcp::tools::available_tools(request.grant, request.agent_access).collect();
+    let steps: Vec<Value> = steps
+        .into_iter()
+        .filter_map(|step| {
+            let name = match get(&step, "tool") {
+                Some(Value::Str(name)) => kassiber_envelope::py_str(&Value::Str(name.clone())),
+                _ => return None,
+            };
+            let entry = kassiber_ai::get_tool(&name)?;
+            let tool = available
+                .iter()
+                .find(|tool| std::ptr::eq(tool.entry, entry))?;
+            let mut step = step;
+            kassiber_envelope::set(&mut step, "tool", s(tool.name.as_str()));
+            Some(step)
+        })
+        .collect();
+    let mut data = data;
+    kassiber_envelope::set(&mut data, "next_steps", Value::List(steps));
+    data
 }

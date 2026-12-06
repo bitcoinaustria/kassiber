@@ -2258,6 +2258,166 @@
     "rule": "Another asset's cost basis that does not cover its whole quantity reaches the assistant only as partialCostBasis, never as costBasis."
   },
   {
+    "id": "A-failures-book-scope",
+    "file": "crates/ai/src/failures.rs",
+    "find": "            && self.profile_id == profile_id\n",
+    "replace": "\n",
+    "expect_failing": [
+      "readers_see_only_their_book_and_their_session"
+    ],
+    "rule": "A failure record is shown only to readers of its own book."
+  },
+  {
+    "id": "A-failures-session-scope",
+    "file": "crates/ai/src/failures.rs",
+    "find": "                    && ((session.is_some() && record.session == *session)",
+    "replace": "                    && ((session.is_some())",
+    "expect_failing": [
+      "readers_see_only_their_book_and_their_session"
+    ],
+    "rule": "A chat reads only its own session's failure records."
+  },
+  {
+    "id": "A-failures-surface-scope",
+    "file": "crates/ai/src/failures.rs",
+    "find": "            Viewer::Mcp => record.surface == Surface::Mcp,",
+    "replace": "            Viewer::Mcp => true,",
+    "expect_failing": [
+      "readers_see_only_their_book_and_their_session"
+    ],
+    "rule": "An MCP server reads only MCP failure records, never a chat's."
+  },
+  {
+    "id": "A-failures-argument-values",
+    "file": "crates/ai/src/failures.rs",
+    "find": "        key\n    } else {\n        \"[key]\".into()",
+    "replace": "        key\n    } else {\n        key",
+    "expect_failing": [
+      "argument_keys_never_carry_values"
+    ],
+    "rule": "Argument keys that are not identifier-shaped are withheld from failure records."
+  },
+  {
+    "id": "A-failures-details-floor",
+    "file": "crates/ai/src/failures.rs",
+    "find": "    let safe = redact_secret_value(&redact_ai_tool_result(&kept));",
+    "replace": "    let safe = kept.clone();",
+    "expect_failing": [
+      "details_pass_the_secret_floor_and_the_bound"
+    ],
+    "rule": "Failure details pass the secret floor before they are stored."
+  },
+  {
+    "id": "A-failures-plan-targets",
+    "file": "crates/ai/src/failures.rs",
+    "find": "    if still.is_empty() && new.is_empty() {",
+    "replace": "    if new.is_empty() {",
+    "expect_failing": [
+      "a_plan_that_leaves_its_target_quarantined_is_a_failure"
+    ],
+    "rule": "A review plan that leaves a named transaction quarantined is recorded as a failed plan preview."
+  },
+  {
+    "id": "A-failures-key-floor",
+    "file": "crates/ai/src/failures.rs",
+    "find": "    if identifier(&key, 64, b\"\") && redact_secret_text(&key) == key {",
+    "replace": "    if identifier(&key, 64, b\"\") {",
+    "expect_failing": [
+      "credential_shaped_and_free_text_keys_are_withheld"
+    ],
+    "rule": "An argument key the secret floor would mask is withheld from failure records."
+  },
+  {
+    "id": "A-failures-detail-allowlist",
+    "file": "crates/ai/src/failures.rs",
+    "find": "                    if !DETAIL_KEYS.contains(&name.as_str()) {\n                        return None;\n                    }",
+    "replace": "",
+    "expect_failing": [
+      "details_keep_only_id_level_fields"
+    ],
+    "rule": "Failure records keep only id-level detail fields; echoed values, labels and other books' ids are dropped."
+  },
+  {
+    "id": "A-failures-turn-identity",
+    "file": "crates/ai/src/failures.rs",
+    "find": "                        || (turn.is_some() && record.turn == *turn))",
+    "replace": "                        || (turn.is_some() && record.turn == *turn)\n                        || record.request.as_deref() == Some(\"reused-request\"))",
+    "expect_failing": [
+      "readers_see_only_their_book_and_their_session"
+    ],
+    "rule": "A chat's failure records are matched by its internal turn identity, never by a caller-chosen request id."
+  },
+  {
+    "id": "A-failures-cut-effects",
+    "file": "crates/ai/src/failures.rs",
+    "find": "    let new: Vec<&(String, String)> = if before_whole {",
+    "replace": "    let new: Vec<&(String, String)> = if true {",
+    "expect_failing": [
+      "a_cut_effects_list_names_no_new_rows"
+    ],
+    "rule": "A plan whose effects list was cut names no new rows."
+  },
+  {
+    "id": "A-failures-readback-withheld",
+    "file": "crates/ai/src/failures.rs",
+    "find": "    } else if record.details_shown {\n",
+    "replace": "    } else if true {\n",
+    "expect_failing": [
+      "readback_shows_details_only_where_the_result_did"
+    ],
+    "rule": "Recent-failure readback shows details only where the failed result itself showed them."
+  },
+  {
+    "id": "A-failures-core-profile",
+    "file": "crates/ai/src/select.rs",
+    "find": "            .chain(RUST_CORE_TOOL_NAMES.iter())\n",
+    "replace": "",
+    "expect_failing": [
+      "a_tool_filter_accepts_every_public_spelling"
+    ],
+    "rule": "The core tool profile allows the recent-failures read."
+  },
+  {
+    "id": "A-failures-no-echoes",
+    "file": "crates/ai/src/failures.rs",
+    "find": "(identifier(&text, 96, b\".:\") && !echoes.contains(&text))",
+    "replace": "(identifier(&text, 96, b\".:\"))",
+    "expect_failing": [
+      "details_never_repeat_what_the_caller_sent"
+    ],
+    "rule": "Failure details never repeat a string the caller sent."
+  },
+  {
+    "id": "A-failures-new-target",
+    "file": "crates/ai/src/failures.rs",
+    "find": ".filter(|(id, _)| named.contains(id) && (held_before(id) || !before_whole))",
+    "replace": ".filter(|(id, _)| named.contains(id))",
+    "expect_failing": [
+      "a_component_leg_target_and_a_new_target_hold_are_told_apart"
+    ],
+    "rule": "A target only the plan would hold is a new row, not a still-held one."
+  },
+  {
+    "id": "A-failures-request-floor",
+    "file": "crates/ai/src/failures.rs",
+    "find": "request: scope.request.map(|request| bounded(&request, 128)),",
+    "replace": "request: scope.request,",
+    "expect_failing": [
+      "a_caller_request_id_passes_the_secret_floor"
+    ],
+    "rule": "A caller's request id passes the secret floor before a failure record keeps it."
+  },
+  {
+    "id": "A-failures-readback-access",
+    "file": "crates/ai/src/failures.rs",
+    "find": "    let restricted = record.full_access_only && !full_access;\n",
+    "replace": "    let restricted = false;\n",
+    "expect_failing": [
+      "readback_shows_details_only_where_the_result_did"
+    ],
+    "rule": "A restricted reader never sees the code, hint or details of a full-access-only tool's failure."
+  },
+  {
     "id": "review-leg-id-reuse",
     "file": "crates/transfers/src/component_review.rs",
     "find": "        reserve_row_ids(c, index, &check.legs, &check.allocations, &mut reserved)?;\n",

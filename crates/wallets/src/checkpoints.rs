@@ -21,6 +21,9 @@ pub const ORIGINS: [&str; 5] = ["api", "file", "chain", "node", "manual"];
 /// The origins stored in `balance_checkpoints`; `chain` and `node` are derived.
 pub const STORED_ORIGINS: [&str; 3] = ["api", "file", "manual"];
 pub const ASSETS: [&str; 2] = ["BTC", "LBTC"];
+/// Checkpoint fields a read for the assistant or a trace leaves out: an
+/// imported file or backend name, and an attachment.
+pub const PRIVATE_FIELDS: [&str; 2] = ["origin_ref", "attachment_id"];
 const MSAT_PER_BTC: i128 = 100_000_000_000;
 /// BTC amounts are whole msat: at most 11 fractional digits.
 const BTC_DECIMALS: usize = 11;
@@ -415,7 +418,12 @@ pub fn compare(
             .map_err(database_error)?;
         while let Some(row) = rows.next().map_err(database_error)? {
             let at: Option<String> = row.get(0).map_err(database_error)?;
-            if let Some(at) = at.as_deref().and_then(time::parse) {
+            // The unknown-time placeholder is no time (it parses as 1970).
+            if let Some(at) = at
+                .as_deref()
+                .filter(|at| !kassiber_envelope::occurred_at::is_unknown(at))
+                .and_then(time::parse)
+            {
                 first = Some(first.map_or(at, |f| f.min(at)));
             }
         }
@@ -451,7 +459,11 @@ pub fn compare(
         while let Some(row) = rows.next().map_err(database_error)? {
             let at: Option<String> = row.get(0).map_err(database_error)?;
             let amount: i64 = row.get(1).map_err(database_error)?;
-            let Some(at) = at.as_deref().and_then(time::parse) else {
+            let Some(at) = at
+                .as_deref()
+                .filter(|at| !kassiber_envelope::occurred_at::is_unknown(at))
+                .and_then(time::parse)
+            else {
                 return Ok(unknown(
                     "undated_postings",
                     "Some of the wallet's journal postings have no date, so its balance at this time is unknown.".into(),
@@ -534,7 +546,7 @@ pub fn compare(
     );
     if quarantined > 0 {
         message.push_str(&format!(
-            " {quarantined} quarantined transaction(s) of this wallet are not in the book balance."
+            " {quarantined} quarantined transaction(s) of this wallet may be missing from the book balance (a quarantined row may or may not keep its quantity)."
         ));
     }
     if excluded > 0 {

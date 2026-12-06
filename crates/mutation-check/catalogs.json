@@ -1,6 +1,17 @@
 {
  "suites": [
   {
+   "name": "workspace",
+   "catalogs": [
+    "crates/workspace/scripts/mutations.json"
+   ],
+   "cargo": [
+    "-p",
+    "kassiber-workspace",
+    "--lib"
+   ]
+  },
+  {
    "name": "ai",
    "catalogs": [
     "crates/ai/scripts/mutations.json"
