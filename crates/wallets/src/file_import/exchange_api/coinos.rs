@@ -11,6 +11,7 @@
 //! raw_json keeps only [`raw`]'s allowlist. docs/reference/coinos.md.
 use super::*;
 use crate::file_import::markers;
+use contract::PaymentHash;
 use std::collections::BTreeSet;
 
 /// A token the server refuses (401) or a route it does not grant.
@@ -314,12 +315,19 @@ fn payment(row: &Py) -> Result<Option<Event>, AppError> {
     };
     let raw =
         raw(row, &kind, rail, inbound).ok_or_else(|| bad("no transaction id Kassiber can read"))?;
+    let payment_hash = match kind.as_str() {
+        "lightning" | "bolt12" => lightning_hash(row, &kind, &id)?,
+        // An internal transfer stays inside Coinos, also when it carries the
+        // bolt11 Coinos minted for it: no other wallet saw that payment.
+        _ => None,
+    };
     let direction = if inbound { "deposit" } else { "withdrawal" };
     Ok(Some(Event {
         occurred_at,
         fee,
         description: Some(format!("Coinos {noun} {direction}").into()),
         raw,
+        payment_hash,
         ..Event::one(
             format!("coinos:{id}").into(),
             Kind::Movement(direction),
@@ -327,6 +335,60 @@ fn payment(row: &Py) -> Result<Option<Event>, AppError> {
             "BTC".into(),
             principal,
         )
+    }))
+}
+
+/// A settled Lightning payment's hash, from every place the record names it,
+/// which must agree: a receipt's `payment_hash`, the bolt11 in a `lightning`
+/// row's `hash` (a send's paid invoice, a receipt's own; its network is
+/// checked against the book's) and the SHA-256 of the preimage in `ref`.
+/// The preimage proves the hash where Kassiber decodes no invoice: a BOLT12
+/// invoice (`lni1…`; Coinos books a BOLT12 send as `lightning`, a receipt
+/// as `bolt12`) or a keysend (`hash` is its 64-hex label). Any other
+/// `hash` on a `lightning` row must decode as a bolt11, or the payment is
+/// refused. The invoice and the preimage are never kept.
+fn lightning_hash(row: &Py, kind: &str, id: &str) -> Result<Option<PaymentHash>, AppError> {
+    let bad = |what: &str| malformed("Coinos", id, what);
+    let stated = match str_or_none(at(row, "payment_hash")) {
+        None => None,
+        Some(text) => Some(
+            hex64(&lossy(&text)).ok_or_else(|| bad("a payment hash that is not 64 hex digits"))?,
+        ),
+    };
+    let invoice = lossy(&text(at(row, "hash")));
+    let invoice = kassiber_pytext::strip(&invoice);
+    let folded = invoice.to_ascii_lowercase();
+    let decoded = if kind != "lightning"
+        || invoice.is_empty()
+        || folded.starts_with("lni1")
+        || hex64(invoice).is_some()
+    {
+        None
+    } else {
+        Some(
+            crate::identify::decode_invoice(invoice)
+                .ok_or_else(|| bad("a Lightning invoice Kassiber cannot read"))?,
+        )
+    };
+    let proven = str_or_none(at(row, "ref"))
+        .and_then(|preimage| hex64(&lossy(&preimage)))
+        .and_then(|preimage| <[u8; 32] as bitcoin::hex::FromHex>::from_hex(&preimage).ok())
+        .map(|preimage| sha256::Hash::hash(&preimage).to_string());
+    let named = [
+        stated,
+        decoded.as_ref().map(|invoice| invoice.payment_hash.clone()),
+        proven,
+    ];
+    let mut hashes = named.into_iter().flatten();
+    let Some(hash) = hashes.next() else {
+        return Ok(None);
+    };
+    if hashes.any(|other| other != hash) {
+        return Err(bad("a payment hash its invoice or preimage does not name"));
+    }
+    Ok(Some(PaymentHash {
+        hash,
+        network: decoded.map(|invoice| invoice.network),
     }))
 }
 

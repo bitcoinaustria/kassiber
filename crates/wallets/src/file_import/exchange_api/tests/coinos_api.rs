@@ -9,18 +9,39 @@ const TX_IN: &str = "11111111111111111111111111111111111111111111111111111111111
 const TX_OUT: &str = "2222222222222222222222222222222222222222222222222222222222222222";
 const LIQUID_IN: &str = "3333333333333333333333333333333333333333333333333333333333333333";
 const LIQUID_OUT: &str = "4444444444444444444444444444444444444444444444444444444444444444";
-const PAYMENT_HASH: &str = "5555555555555555555555555555555555555555555555555555555555555555";
-const OFFER_HASH: &str = "6666666666666666666666666666666666666666666666666666666666666666";
-/// Secrets and other people's data a record carries, none of which may be
-/// stored: preimages, invoices, the counterparty, memos.
-const PREIMAGE: &str = "9e1f00000000000000000000000000000000000000000000000000000000c0de";
-const SEND_PREIMAGE: &str = "8d2e00000000000000000000000000000000000000000000000000000000beef";
-const INVOICE: &str = "lnbcrt21u1pnreceivedinvoicexyz";
+/// Settled Lightning payments of the regtest history (below): their
+/// invoices and preimages name the payment hashes they settled.
+const RECEIPT: &str = "c7efc6de-9d6e-47fc-aaea-731349af8a9a";
+const RECEIPT_HASH: &str = "f694e24d3dc7459c3bb67f74d1b4143ba03863704ceacf7bea8390e0b88291e1";
+const SEND: &str = "39ce3ecf-999e-427a-8780-5b8724ee773d";
+const SEND_HASH: &str = "b6abea7e3cab7821adca329c15898da1e00ae1496c30460c78735189214d7977";
+const OFFER: &str = "51191893-801d-4c9c-a7fd-5526471e1490";
+const OFFER_HASH: &str = "6c56f01714a5233244d8194c7562ef38a5e9ce6efd0ff39f7232bfd62e7f0f47";
+/// An in-flight payment's invoice, never read.
 const PAID_INVOICE: &str = "lnbcrt15u1pnpaidinvoiceabc";
 const COUNTERPARTY: &str = "a1b2c3d4-0000-4000-8000-00000000c0c0";
 const ADDRESS: &str = "bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080";
 const LIQUID_ADDRESS: &str = "el1qqfakeliquidaddress0000000000000000000000";
 const AID: &str = "5f0c3a2e-8d1b-4c6e-9a7f-2b4d6e8f0a1c";
+
+/// A field of the regtest history's payment `id`.
+fn recorded(id: &str, key: &str) -> J {
+    sample(REGTEST)
+        .into_iter()
+        .find(|row| row["id"] == id)
+        .unwrap()[key]
+        .clone()
+}
+
+/// Secrets a record carries, none of which may be stored: the preimages and
+/// invoices of the three settled Lightning payments.
+fn secrets() -> Vec<String> {
+    [RECEIPT, SEND, OFFER]
+        .iter()
+        .flat_map(|id| [recorded(id, "ref"), recorded(id, "hash")])
+        .map(|value| value.as_str().unwrap().to_owned())
+        .collect()
+}
 
 /// The owner's Coinos user id, kept apart from the account id `aid`.
 const OWNER: &str = "0wner-uid-5entinel";
@@ -53,7 +74,7 @@ fn payments() -> Vec<J> {
             2000,
             t(1),
             json!({"iid": id(91), "tip": 100,
-            "hash": INVOICE, "payment_hash": PAYMENT_HASH, "ref": PREIMAGE,
+            "hash": recorded(RECEIPT, "hash"), "payment_hash": RECEIPT_HASH, "ref": recorded(RECEIPT, "ref"),
             "memo": "{\"kind\":9734,\"pubkey\":\"zapper\"}", "path": "/pay", "items": [{"name": "coffee"}]}),
         ),
         // A Lightning payment, finalized: ref is the preimage, hash the invoice.
@@ -63,7 +84,7 @@ fn payments() -> Vec<J> {
             -1500,
             t(2),
             json!({"fee": 3, "ourfee": 2,
-            "hash": PAID_INVOICE, "ref": SEND_PREIMAGE, "memo": "thanks"}),
+            "hash": recorded(SEND, "hash"), "ref": recorded(SEND, "ref"), "memo": "thanks"}),
         ),
         // An on-chain deposit: ref `…:txid:vout`, hash the address paid.
         record(
@@ -119,7 +140,7 @@ fn payments() -> Vec<J> {
             "bolt12",
             3000,
             t(9),
-            json!({"payment_hash": OFFER_HASH, "ref": PREIMAGE, "hash": "lno1offer"}),
+            json!({"payment_hash": OFFER_HASH, "ref": recorded(OFFER, "ref"), "hash": recorded(OFFER, "hash")}),
         ),
         record(
             10,
@@ -184,9 +205,22 @@ fn targets(fake: &loopback::Fake) -> Vec<String> {
         .collect()
 }
 
+/// Binds the book to `environment`, as the regtest invoices need.
+fn bind(conn: &Connection, environment: &str) {
+    conn.execute("INSERT INTO book_network_bindings(profile_id,environment_id,environment,domains_json,acknowledgements_json,inventory_digest,created_at) VALUES('p','env',?,'[]','[]','','2025-01-01')", [environment]).unwrap();
+}
+
+/// A sync into a fresh regtest book.
 fn sync_with(payments: Vec<J>) -> (loopback::Fake, loopback::Run) {
     let fake = fake(payments, 401);
-    let run = run(&backend("coinos", &fake.url), "coinos", "", true, online());
+    let run = loopback::run_prepared(
+        &backend("coinos", &fake.url),
+        "coinos",
+        "",
+        true,
+        online(),
+        &|conn| bind(conn, "regtest"),
+    );
     (fake, run)
 }
 
@@ -317,7 +351,7 @@ fn coinos_reads_its_payments_and_maps_every_type() {
     assert_eq!(liquid["liquid_address"], json!(LIQUID_ADDRESS));
     assert_eq!(liquid.get("txid"), None);
     assert_eq!(raw_of(&run.conn, 6)["liquid_txid"], json!(LIQUID_OUT));
-    assert_eq!(raw_of(&run.conn, 1)["payment_hash"], json!(PAYMENT_HASH));
+    assert_eq!(raw_of(&run.conn, 1)["payment_hash"], json!(RECEIPT_HASH));
     assert_eq!(raw_of(&run.conn, 9)["payment_hash"], json!(OFFER_HASH));
     // No row is priced: Coinos's rate is a display rate.
     assert_eq!(
@@ -359,13 +393,9 @@ fn coinos_never_stores_a_preimage_invoice_or_counterparty() {
     assert_eq!(stored.len(), 12);
     let stored = stored.join("\n");
     // The dump holds the stored text: the kept txid and payment hash are in it.
-    assert!(stored.contains(TX_OUT) && stored.contains(PAYMENT_HASH));
-    for secret in [
-        PREIMAGE,
-        SEND_PREIMAGE,
-        INVOICE,
+    assert!(stored.contains(TX_OUT) && stored.contains(RECEIPT_HASH));
+    for secret in secrets().iter().map(String::as_str).chain([
         PAID_INVOICE,
-        "lno1offer",
         COUNTERPARTY,
         "alice",
         "zapper",
@@ -375,7 +405,7 @@ fn coinos_never_stores_a_preimage_invoice_or_counterparty() {
         "coffee",
         "/pay",
         OWNER,
-    ] {
+    ]) {
         assert!(!stored.contains(secret), "{secret} was stored");
     }
     for n in 1..=12 {
@@ -388,8 +418,7 @@ fn coinos_never_stores_a_preimage_invoice_or_counterparty() {
 
 #[test]
 fn a_second_sync_stores_nothing_twice_and_takes_newly_confirmed_payments() {
-    let fake = fake(payments(), 401);
-    let first = run(&backend("coinos", &fake.url), "coinos", "", true, online());
+    let (_, first) = sync_with(payments());
     first.result.unwrap();
     // The pending deposit confirmed; the in-flight payment failed and
     // Coinos removed it.
@@ -688,6 +717,37 @@ fn the_regtest_history_imports_to_the_accounts_balance() {
     );
     assert_eq!(liquid["normalized_network"], json!("liquid"));
     assert_eq!(liquid.get("txid"), None);
+    // Every settled Lightning and BOLT12 payment names its hash (a send's
+    // from its bolt11, matching its preimage); an internal payment never
+    // does, although Coinos minted a bolt11 for it.
+    let hashed: std::collections::BTreeMap<String, Option<String>> = hashes(&run.conn)
+        .into_iter()
+        .map(|(id, hash, _)| (id, hash))
+        .collect();
+    for record in &recorded {
+        let id = format!("coinos:{}", record["id"].as_str().unwrap());
+        let expected = match record["type"].as_str().unwrap() {
+            "lightning" | "bolt12" => Some(record["payment_hash"].as_str().map_or_else(
+                || {
+                    [
+                        (SEND, SEND_HASH),
+                        (
+                            "3fbb399f-a494-4e93-bf0a-c3f0cbffe416",
+                            "48adcd6ccfce3136388950977850cc035273f5aa581abe2e42a9cb496650a039",
+                        ),
+                    ]
+                    .iter()
+                    .find(|(send, _)| id.ends_with(send))
+                    .unwrap()
+                    .1
+                    .to_owned()
+                },
+                str::to_owned,
+            )),
+            _ => None,
+        };
+        assert_eq!(hashed[&id], expected, "{id}");
+    }
     assert_eq!(
         raw("46be916b-0f76-4d15-91cf-dcac636c1dc8")["liquid_address"],
         json!("ert1qja7sgyyaek8c6pg4v5eaxvaexv6mv2pkpq0wdt")
@@ -772,5 +832,189 @@ fn the_regtest_in_flight_payment_is_left_out() {
     assert_eq!(
         count(&run.conn, "SELECT count(*) FROM transactions WHERE external_id='coinos:b11bb381-2783-444b-968e-75a541dd6820'"),
         0
+    );
+}
+
+/// Each row's typed `payment_hash` and `payment_hash_source`, by payment.
+fn hashes(conn: &Connection) -> Vec<(String, Option<String>, Option<String>)> {
+    let mut statement = conn
+        .prepare("SELECT external_id, payment_hash, payment_hash_source FROM transactions ORDER BY occurred_at")
+        .unwrap();
+    statement
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap()
+}
+
+/// A Lightning receipt keeps its stated payment hash, a Lightning send the
+/// one its bolt11 names, a BOLT12 receipt its own: each in the typed column
+/// with Strike's `importer` source, so custody links it to the other
+/// side's Lightning row. No other row has one.
+#[test]
+fn lightning_payments_store_their_payment_hash() {
+    let (_, run) = sync_with(payments());
+    run.result.unwrap();
+    let hashed: Vec<_> = hashes(&run.conn)
+        .into_iter()
+        .filter(|row| row.1.is_some())
+        .collect();
+    let row = |n: u32, hash: &str| {
+        (
+            format!("coinos:{}", id(n)),
+            Some(hash.to_owned()),
+            Some("importer".to_owned()),
+        )
+    };
+    assert_eq!(
+        hashed,
+        vec![row(1, RECEIPT_HASH), row(2, SEND_HASH), row(9, OFFER_HASH)]
+    );
+}
+
+/// Coinos books a BOLT12 send as `lightning` with the BOLT12 invoice in
+/// `hash`, and a keysend with its 64-hex label there: Kassiber decodes
+/// neither, so the hash is the one the preimage proves, with no invoice
+/// network to check (also in a mainnet book). Without a preimage there is
+/// no hash.
+#[test]
+fn bolt12_and_keysend_sends_take_the_hash_their_preimage_proves() {
+    let send = |n: u32, hash: J, preimage: J| {
+        record(
+            n,
+            "lightning",
+            -1000,
+            1_733_400_000_000 + i64::from(n) * 60_000,
+            json!({"fee": 0, "ourfee": 1, "hash": hash, "ref": preimage}),
+        )
+    };
+    let rows = vec![
+        send(3, recorded(OFFER, "hash"), J::Null),
+        send(2, json!(TX_IN), recorded(SEND, "ref")),
+        send(1, recorded(OFFER, "hash"), recorded(OFFER, "ref")),
+    ];
+    let fake = fake(rows, 401);
+    let run = run(&backend("coinos", &fake.url), "coinos", "", true, online());
+    run.result.unwrap();
+    let paid = |n: u32, hash: Option<&str>| {
+        (
+            format!("coinos:{}", id(n)),
+            hash.map(str::to_owned),
+            hash.map(|_| "importer".to_owned()),
+        )
+    };
+    assert_eq!(
+        hashes(&run.conn),
+        vec![
+            paid(1, Some(OFFER_HASH)),
+            paid(2, Some(SEND_HASH)),
+            paid(3, None)
+        ]
+    );
+}
+
+/// A bolt11 Kassiber cannot read, hashes that disagree, or an invoice of
+/// another network than the book's refuse the whole sync, naming the
+/// payment; nothing is stored.
+#[test]
+fn unreadable_or_contradicting_lightning_payments_refuse_the_sync() {
+    let with = |n: u32, key: &str, value: J| {
+        let mut rows = payments();
+        for row in &mut rows {
+            if row["id"] == json!(id(n)) {
+                row[key] = value.clone();
+            }
+        }
+        rows
+    };
+    let cases = [
+        (
+            with(2, "hash", json!("lnbcrt15u1pnnotaninvoice")),
+            "a Lightning invoice Kassiber cannot read",
+        ),
+        (
+            with(2, "ref", recorded(RECEIPT, "ref")),
+            "a payment hash its invoice or preimage does not name",
+        ),
+        (
+            with(1, "payment_hash", json!(SEND_HASH)),
+            "a payment hash its invoice or preimage does not name",
+        ),
+        (
+            with(1, "payment_hash", json!("f694")),
+            "a payment hash that is not 64 hex digits",
+        ),
+    ];
+    for (rows, said) in cases {
+        let (_, run) = sync_with(rows);
+        let error = run.result.unwrap_err();
+        assert_eq!(error.code, "validation", "{said}: {}", error.message);
+        assert!(
+            error
+                .message
+                .starts_with("Coinos transaction '00000000-0000-4000-8000-"),
+            "{}",
+            error.message
+        );
+        assert!(error.message.contains(said), "{said}: {}", error.message);
+        assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 0);
+    }
+    // The regtest invoices in a mainnet book, and in a testnet book.
+    for environment in [None, Some("test")] {
+        let fake = fake(payments(), 401);
+        let run = loopback::run_prepared(
+            &backend("coinos", &fake.url),
+            "coinos",
+            "",
+            true,
+            online(),
+            &|conn| {
+                if let Some(environment) = environment {
+                    bind(conn, environment);
+                }
+            },
+        );
+        let error = run.result.unwrap_err();
+        let book = environment.unwrap_or("main");
+        assert_eq!(error.code, "book_network_mismatch");
+        assert_eq!(
+            error.message,
+            format!(
+                "Coinos payment 'coinos:{}' pays a regtest Lightning invoice, but the book is {book}",
+                id(1)
+            )
+        );
+        assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 0);
+    }
+}
+
+/// Rows an earlier build stored without a payment hash take it on the next
+/// sync.
+#[test]
+fn a_sync_fills_the_payment_hash_an_earlier_build_left_out() {
+    let (fake, first) = sync_with(payments());
+    first.result.unwrap();
+    first
+        .conn
+        .execute(
+            "UPDATE transactions SET payment_hash = NULL, payment_hash_source = NULL",
+            [],
+        )
+        .unwrap();
+    loopback::sync(
+        &first.conn,
+        &backend("coinos", &fake.url),
+        "coinos",
+        "",
+        true,
+        online(),
+    )
+    .unwrap();
+    assert_eq!(
+        count(
+            &first.conn,
+            "SELECT count(*) FROM transactions WHERE payment_hash_source = 'importer'"
+        ),
+        3
     );
 }

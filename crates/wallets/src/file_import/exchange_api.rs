@@ -187,6 +187,7 @@ pub fn execute_recording(
         tally,
         skipped,
         voided,
+        networks,
     } = mapper.finish();
     if client.http.echoed() {
         return Err(echo_refusal(label));
@@ -217,6 +218,7 @@ pub fn execute_recording(
     // ids it reads, or stores a voided row, before the records publish; the
     // stored-id errors leave scrubbed.
     let result = guard_voided(conn, &wallet.id, &voided)
+        .and_then(|()| guard_networks(conn, profile, label, &networks))
         .and_then(|()| stored_ids(exchange, conn, &wallet.id, &mut rows, &mut normalized))
         .and_then(|()| match exchange.stored_ids {
             Some(settle) => {
@@ -390,6 +392,14 @@ pub(super) fn load_file(
     let mut mapper = Mapper::reading(exchange, export.reads, scope, wallet);
     (export.load)(file, &mut mapper)?;
     let mapped = mapper.finish();
+    // Only the API sync checks an invoice's network against the book's
+    // (`guard_networks`); an export that reads invoices must add that first.
+    if !mapped.networks.is_empty() {
+        return Err(AppError::new(
+            "internal_error",
+            "An exchange export read a Lightning invoice whose network is not checked",
+        ));
+    }
     let rows = mapped
         .records
         .into_iter()
@@ -554,6 +564,50 @@ pub(super) fn guard_voided(
         "transaction_ids",
         Py::List(held.iter().map(|id| s(id.as_str())).collect()),
     )])))
+}
+
+/// Refuses a sync whose payment hash was read from an invoice of another
+/// network than the book's (mainnet in a book without a network binding),
+/// naming the payment. Callers hold the writer, so the binding cannot change
+/// before the records are stored.
+fn guard_networks(
+    conn: &Connection,
+    profile: &str,
+    provider: &str,
+    networks: &[(PyStr, &'static str)],
+) -> Result<(), AppError> {
+    if networks.is_empty() {
+        return Ok(());
+    }
+    let environment: Option<String> = conn
+        .query_row(
+            "SELECT environment FROM book_network_bindings WHERE profile_id=?",
+            [profile],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(database_error)?;
+    // The invoice prefixes `decode_invoice` reads: testnet3 and testnet4
+    // share `lntb`.
+    let book = match environment.as_deref() {
+        Some("test" | "testnet4") => "test",
+        Some("signet") => "signet",
+        Some("regtest") => "regtest",
+        _ => "main",
+    };
+    match networks.iter().find(|(_, network)| *network != book) {
+        None => Ok(()),
+        Some((id, network)) => Err(AppError::new(
+            "book_network_mismatch",
+            format!(
+                "{provider} payment '{}' pays a {network} Lightning invoice, but the book is {book}",
+                lossy(id)
+            ),
+        )
+        .with_hint(format!(
+            "Sync this {provider} account into a book of the network it runs on. Existing history cannot be relabeled."
+        ))),
+    }
 }
 
 /// Refuses an API sync into a wallet that holds an exchange file export's
