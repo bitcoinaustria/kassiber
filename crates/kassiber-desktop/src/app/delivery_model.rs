@@ -1,3 +1,24 @@
+//! Bounded model check of daemon-answer delivery: every answer reaches only
+//! the screen that still wants it, at most once, in the order its requests
+//! were sent. It drives the real `App`, not a copy of its rules, through every
+//! sequence of up to `DEPTH` steps over `REQUESTS` requests, two tags and one
+//! book reset, and reports the shortest sequence that breaks the promise.
+//!
+//! Read a failure as a story. `Send(tag)` sends the next request (numbered
+//! from 0) under a book-scoped tag (`BOOK_TAG`, which a reset orphans) or a
+//! tag `kept_tag` keeps (`KEPT_TAG`); `Drop(i)` is the screen dropping request
+//! i's ticket; `Answer(i)` is the daemon answering request i; `Reset` is a
+//! book switch through `reset_book_state`. To tell a product bug from a
+//! modeling error, replay the trace in `app.rs`'s tests with `quiet_app`,
+//! `inject_ticket`, `reset_book_state`, `answer` and `pump`. Fix `app.rs`
+//! unless the change in behavior is intended; only then change the model, and
+//! say so in the pull request.
+//!
+//! Not covered: `stale_context` rereads, daemon restarts, the locked-book
+//! path, error answers, streams and unsolicited events, and screens that still
+//! use plain `App::send`. After adding a rule, break it in `app.rs` on purpose
+//! and confirm this test fails with a readable trace.
+
 use std::collections::{BTreeSet, HashMap};
 
 use super::tests::{answer, inject_ticket, quiet_app};

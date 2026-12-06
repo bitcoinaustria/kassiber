@@ -131,13 +131,15 @@ The parity modules' Rust processes were recorded once, where Rust and Python
 agreed ([plan 22](../plan/22-python-removal.md#session-replay)): about
 24,000 sessions in nine archives under `tests/data/sessions/`, locked test
 data. `scripts/replay-sessions.sh` builds the binary, the examples, the
-replay tool and the session clock, extracts the archives and replays every
-session against this checkout; any difference fails it, and
-`target/session-replay-report.tsv` names each session's result. Pass
+replay tool and the session clock in release mode by default
+(`KASSIBER_REPLAY_PROFILE=debug` opts back into debug builds), extracts the
+archives and replays every session against this checkout; any difference fails
+it, and `target/session-replay-report.tsv` names each session's result. Pass
 `--only TEXT` to replay the sessions whose test id or name contains TEXT.
 Replays run in a user and mount namespace at the recorded paths, so the
-host must allow unprivileged user namespaces (CI's `Recorded sessions` job
-lifts Ubuntu's AppArmor restriction for its own runner).
+host must allow unprivileged user namespaces (`.github/workflows/integration.yml`'s
+nightly and on-demand `Recorded sessions` jobs lift Ubuntu's AppArmor
+restriction for their runners).
 
 A session holds the argv, the kept environment, stdin with its timing, the
 descriptors it was handed, stdout, stderr, the exit, the network tape, and the
@@ -198,7 +200,7 @@ sessions it changes, with the same argv, environment and starting state:
 
 ```bash
 scripts/replay-sessions.sh --only TEXT --update
-target/debug/session-replay archive target/session-replay-data tests/data/sessions
+target/release/session-replay archive target/session-replay-data tests/data/sessions
 scripts/fetch-test-data.sh --publish tests/data/sessions/*
 ```
 
@@ -427,14 +429,10 @@ labels on the pull request's head at that moment:
 
 - `ci` is the fast lane: `ci.yml`'s Rust crates, tooling and Linux desktop
   jobs.
-- `ci-full` adds the full lane: the recorded-session replay, the
-  chain-observer harness, the macOS and Windows desktop builds, and
-  `credential-platforms.yml`, `linux-packaging.yml` and
-  `prerelease-binaries.yml` (each within its path filter). Use it when a
-  change reaches what the replayed sessions record: CLI or daemon output,
-  stored data, the AI catalog, prompts or skill references. Even then the
-  replay is skipped when a pull request changes only the desktop app, `docs/`
-  or top-level Markdown.
+- `ci-full` adds the full lane: the chain-observer harness, the macOS and
+  Windows desktop builds, and `credential-platforms.yml`,
+  `linux-packaging.yml` and `prerelease-binaries.yml` (each within its path
+  filter).
 
 The run takes the label off again, so adding it once more requests the next
 run, for example after new commits: `gh pr edit <number> --add-label ci` (or
@@ -442,54 +440,56 @@ run, for example after new commits: `gh pr edit <number> --add-label ci` (or
 no checks for its head. Another label starts a run whose jobs skip and whose
 `required` fails with "CI was not requested for this head" (a skipped
 `required` would read as passing), even on a head an earlier requested run
-passed; add a CI label again then. Pushes to `main` run every workflow and
-the full lane, so a change merged after only `ci` still gets its replay on
-`main`.
+passed; add a CI label again then. Pushes to `main` run the full lane of
+`ci.yml`, and `.github/workflows/integration.yml` runs the recorded-session
+replay nightly on `main` (or on demand for any branch with
+`gh workflow run integration.yml --ref <branch> -f lane=session-replay`).
 
 The required PR workflow (`.github/workflows/ci.yml`) runs independent jobs
-that each fetch the locked test data first:
+that each fetch only the locked test data they read (`--only` / `--exclude`):
 
-1. `Rust crates` checks formatting (`cargo fmt --all --check`) and clippy
-   lints (warnings fail), runs the workspace tests with
-   `kassiber-journals/test-harness`, runs `scripts/check-ledger-features.sh`
-   and `scripts/check-cli-archive.sh` (both archive formats land in a relative
-   `--output-dir`, as release CI packages them),
-   validates the mutation catalogs with `kassiber-mutation-check -- check`,
-   checks that a product build of the binary carries no test tape
-   (`scripts/check-no-test-tape.sh`), runs the `kassiber-net` egress observer
-   tests, and lints and tests the `kassiber` binary's `test-harness` build,
-   which the [Rust shell](rust-shell.md#tests) supervisor-protocol tests need.
+1. `Rust crates` fetches locked data excluding `tests/data/sessions`, checks
+   formatting (`cargo fmt --all --check`) and clippy lints (warnings fail),
+   runs fast structural checks first (`kassiber-mutation-check -- check`,
+   `scripts/check-cli-archive.sh`, `scripts/check-ledger-features.sh`), runs
+   the workspace tests with `kassiber-journals/test-harness`, checks that a
+   product build of the binary carries no test tape
+   (`scripts/check-no-test-tape.sh`), runs the `test-observer`-gated
+   `kassiber-net` targets (`--lib --test startup`), and lints and tests the
+   `kassiber` binary's `test-harness` build, which the
+   [Rust shell](rust-shell.md#tests) supervisor-protocol tests need.
    The repository contracts (workflow pins, the test-data lock, versions) are
    the `kassiber-repo-checks` tests inside the workspace run.
-2. `Recorded sessions` replays the recordings (see
-   [above](#replaying-the-recorded-sessions)): one job builds the binaries
-   (`scripts/replay-sessions.sh build`, then `pack`) and 32 parts each unpack
-   them and replay every 32nd session (`--part K/N`), uploading their
-   `target/session-replay-report.tsv` even after failure. The Rust crates
-   job and the replay parts install
-   Poppler (`poppler-utils`), so the PDF import and chat paths run instead of
-   skipping.
-3. `Desktop app` runs the desktop crate's format, clippy and unit-test checks
+2. `Desktop app` fetches only `crates/envelope/tests/data` and runs the desktop
+   crate's format, clippy and unit-test checks
    (`crates/kassiber-desktop/packaging/ci/rune-checks.sh --skip-scenes`) on
    macOS, Linux and Windows.
-4. `Tooling scripts` runs the standard-library tests of the packaging,
+3. `Tooling scripts` runs the standard-library tests of the packaging,
    publishing and harness scripts (`tests/tooling/`, `python3 -I`) and the
    product-free check that keeps every Python module in the tree off the
    removed Python product. `linux-packaging.yml` runs the Debian, RPM and
    channel-renderer suites (`tests/test_linux_*.py`, `tests/test_rpm_packaging.py`)
    in their package-tool environments.
-5. `Chain observers (Linux Docker)` runs the
+4. `Chain observers (Linux Docker)` detects observer-sensitive changes first
+   and, when needed, fetches non-session test data and runs the
    [chain-observer](#dependency-chain-observer-oracle) and
-   [chain-analysis](#local-chain-analysis-oracle) regtest lanes when
-   observer-sensitive paths change.
-6. The stable `required` aggregate succeeds only when every required job
+   [chain-analysis](#local-chain-analysis-oracle) regtest lanes.
+5. The stable `required` aggregate succeeds only when every required job
    passes. Platform credential jobs keep their separate credential/packaging
    path filter. `prerelease-binaries.yml` builds the CLI and desktop packages
    (unpublished, `dev` channel) on pull requests that touch Rust, packaging or
    release paths.
 
+The [recorded-session replay](#replaying-the-recorded-sessions) runs in
+`.github/workflows/integration.yml` (nightly on `main` and via
+`workflow_dispatch` with `lane=session-replay` or `lane=all`): one job builds
+and packs the release binaries (`scripts/replay-sessions.sh build`, then
+`pack`) and 8 shards each fetch only `tests/data/sessions`, unpack the
+prebuilt release binaries (needing no Rust toolchain or crate fetch), install
+Poppler, replay `--part K/8`, and upload `target/session-replay-report.tsv`.
+
 A requested run on a pull request whose base is another pull request's branch
-(a stacked layer) is a fast lane: `Recorded sessions`, `Chain observers` and the macOS and
+(a stacked layer) is a fast lane: `Chain observers` and the macOS and
 Windows desktop builds are skipped, and `required` accepts those skips. Pull
 requests into `main` and pushes to `main` run every job. A stack pays the full
 lane on the layer that targets `main`, and each later layer pays it once it is
@@ -512,10 +512,12 @@ superseded CI; test failures are never broadly retried.
 
 The local `./scripts/quality-gate.sh` runs the same checks serially: fmt,
 clippy, the workspace tests, the mutation catalog `check`, the ledger-features
-check, the net observer and `kassiber` harness tests, the no-test-tape check,
-the desktop app's checks, then `scripts/replay-sessions.sh`. It replays
-the [custody recordings](#custody-recordings) too when
-`KASSIBER_CUSTODY_REPLAY_DIR` names them. Slow tests and timings are in
+and CLI-archive checks, the tooling tests, the `test-observer`-gated
+`kassiber-net` targets and `kassiber` harness tests, the no-test-tape check,
+and the desktop app's checks. Pass `KASSIBER_QUALITY_GATE_SESSION_REPLAY=1`
+to also run `scripts/replay-sessions.sh` locally, and set
+`KASSIBER_CUSTODY_REPLAY_DIR` to also replay the
+[custody recordings](#custody-recordings). Slow tests and timings are in
 [test speed](test-speed.md).
 
 ## Dependency chain-observer oracle
@@ -1494,9 +1496,11 @@ tests.
 
 - `scripts/fetch-test-data.sh` fetches the pinned commit from the same
   repository with git, writes each locked file at its path (the `.gitignore`
-  block lists them all), and verifies every hash. In a shallow clone (CI's
-  checkout) it fetches only the pinned commit, not the data branch's history.
-  CI runs it before any test;
+  block lists them all) via `git archive`, and verifies every hash. Pass
+  `--only PREFIX` or `--exclude PREFIX` (repeatable) to fetch or check a subset
+  such as `--only crates/envelope/tests/data` or `--exclude tests/data/sessions`.
+  In a shallow clone (CI's checkout) it fetches only the pinned commit, not the
+  data branch's history. CI runs it before any test;
   `scripts/quality-gate.sh` refuses to start without it.
 - Without the data, a Rust test build names the missing file; nothing is
   skipped silently. `scripts/fetch-test-data.sh --check` verifies without
