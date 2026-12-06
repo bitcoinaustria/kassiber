@@ -9,7 +9,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PROJECT="${KASSIBER_REGTEST_COMPOSE_PROJECT:-}"
 if [ -z "$PROJECT" ]; then
-  PROJECT="$(python3 -c 'import hashlib, os; print("kassiber-regtest-" + hashlib.sha256(os.getcwd().encode()).hexdigest()[:12])' 2>/dev/null || true)"
+  PROJECT="$(python3 -I -c 'import hashlib, os; print("kassiber-regtest-" + hashlib.sha256(os.getcwd().encode()).hexdigest()[:12])' 2>/dev/null || true)"
 fi
 PROJECT="${PROJECT:-kassiber-regtest}"
 
