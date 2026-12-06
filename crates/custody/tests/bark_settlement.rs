@@ -1274,6 +1274,61 @@ fn bark_send_split_across_two_owned_wallets_books_two_moves() {
     assert_eq!(moves, 2, "{q}");
 }
 
+/// A split send whose receipt the owner decided about (a kind of their own,
+/// a taxability) links neither leg automatically.
+#[test]
+fn a_split_bark_send_with_a_decided_receipt_links_no_leg() {
+    for (key, value) in [
+        ("kind_override", json!("income")),
+        ("taxability_override", json!(1)),
+    ] {
+        let mut split = Case::exact("send-onchain", 30_000_000, 2_802_000);
+        split.wallets.push(multisig_wallet("w-multi-2", "main"));
+        let raw = receipt_raw(
+            TXID,
+            default_inputs(INPUT_SCRIPT),
+            json!([
+                {"scriptpubkey": OWNED_SCRIPT, "value": 10_000},
+                {"scriptpubkey": FOREIGN_SCRIPT, "value": 60_000},
+                {"scriptpubkey": SECOND_OWNED_SCRIPT, "value": 20_000}
+            ]),
+        );
+        split.transactions[1] = multisig_receipt_row(
+            "in-multi",
+            "w-multi",
+            "main",
+            TXID,
+            10_000_000,
+            raw.clone(),
+            true,
+        );
+        let mut second = multisig_receipt_row(
+            "in-multi-2",
+            "w-multi-2",
+            "main",
+            TXID,
+            20_000_000,
+            raw,
+            true,
+        );
+        second[key] = value;
+        split.transactions.push(second);
+        split.owned_index = owned_index(
+            "main",
+            &[
+                (OWNED_SCRIPT, "w-multi"),
+                (SECOND_OWNED_SCRIPT, "w-multi-2"),
+            ],
+        );
+        let (q, _p) = split.run();
+        let moves = decisions(&q)
+            .iter()
+            .filter(|d| d["reason"] == "bark_txid_exact")
+            .count();
+        assert_eq!(moves, 0, "{key}: {q}");
+    }
+}
+
 #[test]
 fn bark_rows_the_owner_decided_about_never_link_automatically() {
     for (key, value) in [
