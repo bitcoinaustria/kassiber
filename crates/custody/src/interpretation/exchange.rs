@@ -78,7 +78,7 @@ fn same_event(source: &Value, target: &Value) -> bool {
 
 /// A platform's graphless withdrawal row and one observed owned receipt;
 /// in a split payout the receipt is only part of the row.
-fn withdrawal_shape(source: &Value, target: &Value) -> bool {
+pub(super) fn withdrawal_shape(source: &Value, target: &Value) -> bool {
     !truth(&source["authoritative_chain_observation"])
         && same_event(source, target)
         && principal(source) > 0
@@ -93,7 +93,7 @@ pub(super) fn shape(source: &Value, target: &Value) -> bool {
 
 /// An observed owned send and the platform's graphless deposit row crediting
 /// all of it, without a fee of its own.
-fn deposit_shape(source: &Value, target: &Value) -> bool {
+pub(super) fn deposit_shape(source: &Value, target: &Value) -> bool {
     truth(&source["authoritative_chain_observation"])
         && same_event(source, target)
         && principal(source) > 0
@@ -112,6 +112,9 @@ pub(super) enum ProofSource {
     /// A platform row and a recorded counterpart: a file-imported own-wallet
     /// row or another platform's row (`counterpart`). It has no outputs.
     Recorded,
+    /// A BTCPay on-chain wallet source's row and an owned observed row of
+    /// the same transaction (`btcpay_chain`).
+    BtcpayChain,
 }
 
 /// Which way the platform's coins moved.
@@ -188,6 +191,28 @@ impl ExchangeTxidProof {
             fee_msat,
         }
     }
+    /// A BTCPay wallet-source row bound to the owned outputs one leg moved
+    /// (a send's receipt, or an owned send's outputs to BTCPay) and the
+    /// miner fee a send of unknown fee left of its gross.
+    pub(super) fn btcpay(
+        direction: Direction,
+        source: &Value,
+        target: &Value,
+        txid: String,
+        outputs: Vec<Output>,
+        fee_msat: i128,
+    ) -> Self {
+        Self {
+            source: ProofSource::BtcpayChain,
+            direction,
+            source_quantity_hash: codec::text(&source["quantity_hash"]),
+            target_quantity_hash: codec::text(&target["quantity_hash"]),
+            txid,
+            outputs,
+            total_msat: principal(source),
+            fee_msat,
+        }
+    }
     /// A platform row and its recorded counterpart (`counterpart`), bound
     /// to both quantities and the txid they share or the counterpart names
     /// (empty for two platform rows naming none).
@@ -251,6 +276,7 @@ impl ExchangeTxidProof {
                 super::bark::pair_id(&self.txid, &self.outputs[0].vout)
             }
             ProofSource::Recorded => return false,
+            ProofSource::BtcpayChain => super::btcpay_chain::pair_id(&self.txid, &self.outputs),
             ProofSource::AmountTime => {
                 let platform = match self.direction {
                     Direction::Withdrawal => &pair["out"],
@@ -261,6 +287,31 @@ impl ExchangeTxidProof {
         };
         let paid: i128 = self.outputs.iter().map(|o| o.amount_msat).sum();
         let shaped = match self.direction {
+            // A send of unknown fee books the miner fee its graph proves on
+            // the one leg that claims it (`out_amount_msat`).
+            Direction::Withdrawal if self.source == ProofSource::BtcpayChain => {
+                withdrawal_shape(source, target)
+                    && principal(target) == paid
+                    && principal(source) == self.total_msat
+                    && self.fee_msat >= 0
+                    && paid + self.fee_msat <= self.total_msat
+                    && (self.fee_msat == 0
+                        || (source["amount_includes_fee"] == true
+                            && source["fee_msat"].as_i64() == Some(0)))
+                    && match &pair["out_amount_msat"] {
+                        Value::Null => true,
+                        claimed => {
+                            self.fee_msat > 0
+                                && claimed.as_i64().map(i128::from) == Some(paid + self.fee_msat)
+                        }
+                    }
+            }
+            Direction::Deposit if self.source == ProofSource::BtcpayChain => {
+                self.fee_msat == 0
+                    && deposit_shape(source, target)
+                    && principal(source) == paid
+                    && paid == self.total_msat
+            }
             _ if self.source == ProofSource::AmountTime => {
                 super::amount_time::shape(pair, source, target, self.direction, self.fee_msat)
                     && match self.direction {
@@ -412,6 +463,8 @@ struct Legs {
     /// Each output (`None` without an integer index) and the book wallets
     /// owning it.
     outputs: Vec<(Option<Output>, BTreeSet<String>)>,
+    /// The miner fee in msat: the inputs' value less the outputs'.
+    fee_msat: Option<i128>,
 }
 
 /// The row's graph, or `None` when it is not complete and fully valued:
@@ -459,6 +512,16 @@ fn legs(row: &Value, scope: &TransferScope, index: Index<'_>) -> Result<Option<L
     {
         return Ok(None);
     }
+    let sats = |entry: &Py| match py::get(entry, "value_sats") {
+        Py::Int(value) => value.to_string().parse::<i128>().ok(),
+        _ => None,
+    };
+    let fee_msat = inputs
+        .iter()
+        .map(sats)
+        .sum::<Option<i128>>()
+        .zip(outputs.iter().map(sats).sum::<Option<i128>>())
+        .and_then(|(paid_in, paid_out)| (paid_in >= paid_out).then(|| (paid_in - paid_out) * 1000));
     let physical: PhysicalScope = (scope.0.clone(), scope.1.clone());
     let mut owned_inputs = Vec::with_capacity(inputs.len());
     let mut spent = Vec::with_capacity(inputs.len());
@@ -493,7 +556,19 @@ fn legs(row: &Value, scope: &TransferScope, index: Index<'_>) -> Result<Option<L
         inputs: owned_inputs,
         spent,
         outputs: legs,
+        fee_msat,
     }))
+}
+
+/// The miner fee of the row's complete, fully valued graph in msat (the
+/// inputs' value less the outputs'), or `None` when the graph is not
+/// exact.
+pub(super) fn graph_fee(
+    row: &Value,
+    scope: &TransferScope,
+    index: Index<'_>,
+) -> Result<Option<i128>, String> {
+    Ok(legs(row, scope, index)?.and_then(|legs| legs.fee_msat))
 }
 
 /// A platform payout's owned outputs and their one owner each, or `None`

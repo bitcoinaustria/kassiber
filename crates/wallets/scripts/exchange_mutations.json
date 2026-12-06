@@ -992,8 +992,8 @@
   {
     "id": "bisq-stated-fee-pair-fixed",
     "file": "crates/transfers/src/pair_authoring.rs",
-    "find": "    if spec::stated_fee(old).is_some() {\n        return Err(stated_fee_fixed(&id));",
-    "replace": "    if false {\n        return Err(stated_fee_fixed(&id));",
+    "find": "    if spec::fixed_fee(old) {\n        return Err(fixed_fee_error(old));",
+    "replace": "    if false {\n        return Err(fixed_fee_error(old));",
     "rule": "A pair with a provider-stated miner fee cannot be revised.",
     "expect_failing": [
       "file_import::tests::bisq_pairs_legs_by_txid_with_the_stated_miner_fee_and_respects_the_owner"

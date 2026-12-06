@@ -1416,6 +1416,13 @@ normal terminal `ai.chat` envelope. The provider's output is replayed between
 tool rounds so its reasoning is kept where the endpoint allows (see
 [Stateless requests](#stateless-requests)).
 
+A failed call also gets a `trace_id`, on its `ai.chat.tool_result` record and
+in the model's copy of the result. Planned auto-reads get one too. The same id
+names the call's structured record in the daemon's log ring, next to the
+turn's `request_id` (see [AI tool failures](logging.md#ai-tool-failures)). The
+record keeps the tool, its argument key paths, the error code, the hint and
+redacted details. It never keeps the prompt or an argument value.
+
 Before the provider is called, Kassiber also runs a small deterministic
 read-only router for Kassiber questions. It looks for common accounting intents
 such as pending work, sync readiness, totals, inflow/outflow, balances, tax
@@ -2272,6 +2279,137 @@ Python parity tests and the MCP registry test list them as Rust only.
 
 MCP lists the read at every grant and the writes from `operator` up, with
 removal marked destructive.
+
+### Diagnosing failed tool calls
+
+`ui_diagnostics_recent_failures` (read, local, Rust only, appended to the
+catalog) lists the failed calls recorded for this chat
+([AI tool failures](logging.md#ai-tool-failures)), newest first. The
+list includes `ui_review_plan` previews that leave a target quarantined. Each
+record has:
+
+- the `trace_id` the failed result carried;
+- the tool;
+- its argument key paths (never values);
+- the error code and hint;
+- `plan_preview`;
+- the record's id-level details (such as a custody compiler rule and msat
+  amounts), shown only where the failed result itself showed details to the
+  model:
+  - for the allowlisted id-level codes (see `ERROR_DETAIL_CODES` above);
+  - for plan previews.
+
+  The size bound applies too: details the result cut to `details_truncated`
+  stay withheld. Otherwise the record says `details_withheld`. The log ring
+  keeps the id-level details for support.
+
+A record of a tool only full-access providers are offered (custody lineage
+and gap tools, the on-device chain-analysis tools) shows a restricted reader
+only its trace and tool, with `code: "[withheld]"` and `access_withheld`.
+This also holds when a saved chat is resumed with another provider.
+
+It takes an optional `limit` (1–50, default 10), `tool` and `trace_id`. A
+given filter filters even when it is empty (an empty one matches nothing).
+The `tool` filter accepts the dotted name, the wire name and MCP's name
+(`journals_quarantine`); MCP names its tools with the same function. Over MCP, a failed call's error carries the same
+`details.trace_id`.
+
+The executor answers the call itself, from RAM; the call never reaches a book
+service. The scope comes from the turn and never from the arguments:
+
+- The open book must still be the turn's frozen book.
+- Only that book's records are shown.
+- For a chat, only records of the same saved session are shown, or of the
+  current turn while a new chat has no id yet. A turn is identified by an
+  internal identity the process issues per turn, never by the caller's
+  request id.
+- Over MCP, only the server's own records are shown.
+
+Another book's or chat's failures never reach it. Records are per process.
+An MCP connection that the operator broker serves through child processes
+(paired desktop calls, `mcp serve --desktop`) keeps no records from one call
+to the next (see TODO.md).
+
+The tool is in the always-offered `core` pack. The `core` tool profile also
+allows it, through the Rust-only `RUST_CORE_TOOL_NAMES`; Python's frozen
+`CORE_TOOL_NAMES` is unchanged. Its description tells the model to read it
+before retrying a failed call or plan. MCP lists it at every grant,
+classified like `ui.logs.snapshot`. It has no CLI leaf because a CLI process
+holds no earlier failures.
+
+### Explaining a quarantined row
+
+`ui_journals_quarantine_explain` (read, local, Rust only) answers for one
+quarantined transaction what `journals quarantine explain` answers (see
+[explaining one quarantined row](custody-resolution.md#explaining-one-quarantined-row)):
+
+- the reason and its evidence;
+- the row's msat effect, what the book posted for it and what its wallet's
+  book balance lacks;
+- the effective transfer pairs and the authored components with their legs
+  and allocations;
+- the unresolved msat and any component compile failure with its compiler
+  rule;
+- every held row it waits on and the rows waiting on it;
+- `next_steps`, each naming an existing tool, the known arguments and the
+  required fields;
+- `journals.input_version`, to use as `expected_input_version` in a later
+  plan.
+
+The tool is in the review pack, so a quarantine question offers it next to
+`ui_review_cases` and `ui_review_plan`. It is also in the transactions,
+reports and transfers packs.
+
+A `ui_review_plan` preview that leaves a target quarantined is recorded as a
+failure, and its hint points here. Before retrying such a plan, read
+`ui_diagnostics_recent_failures` and this tool for the target. Then change
+what still blocks it.
+
+MCP lists the tool at every grant, classified like `ui.journals.quarantine`.
+Its results pass the usual result redaction. Over MCP, `next_steps` use MCP
+tool names and list only the tools the agent's grant offers. A restricted
+provider gets custody-gap issues without their details or the transactions
+they connect (`transaction_ids: null`). For a book whose
+journals were never processed, the assistant gets the `unavailable` marker
+and only the processing step. It reads the stored journals
+without refreshing them. Stale journals are reported in `journals.freshness`,
+in the quarantine reads' `projection` marker and as a first
+`ui_journals_process` step. The `core` tool profile also allows the tool
+(`RUST_CORE_TOOL_NAMES`), so the plan-failure hint names a tool every
+profile can call.
+
+### Tracing a wallet balance
+
+`ui_wallets_balance_trace` (read, local, Rust only) answers for one wallet
+what `wallets checkpoints trace` answers (see
+[balance trace](balance-checkpoints.md#balance-trace)). It is a walk of the
+book balance, the figure checkpoints are compared with:
+
+- each row's msat effect next to what the book actually posted for it, with
+  a status of `booked`, `quarantined`, `excluded`, `not_booked` or
+  `posted_via_other_wallet_row` (a channel close's leg anchored on the
+  receipt);
+- every current transfer pair on it;
+- the balance after each row;
+- the opening and closing balances, and the effect of the rows left out;
+- the wallet's checkpoints in the window, each with its difference and the
+  left-out effect up to its time.
+
+It answers "why does this wallet still show this balance": a quarantined
+outflow may post nothing until it is resolved, and the trace shows whether
+it did. Its explanation then comes from
+`ui_journals_quarantine_explain`.
+
+The tool is in the wallets, operations, reports and review packs, and the
+`core` tool profile allows it. MCP lists
+it at every grant, classified like `ui.wallets.checkpoints.list`.
+Checkpoint import references and attachment ids are left out, and
+descriptors, xpubs and wallet configuration are never part of the payload.
+
+The bundled skill references do not mention `ui_diagnostics_recent_failures`,
+`ui_journals_quarantine_explain` or `ui_wallets_balance_trace` yet. Recorded sessions read those
+references verbatim, so new text there waits for a reviewed re-record. Until
+then the tools' descriptions and the plan-failure hint carry the guidance.
 
 ### Backend certificate errors
 

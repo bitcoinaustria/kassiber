@@ -1189,6 +1189,15 @@ memory. Kassiber sends no app attribution headers, such as OpenRouter's
   workspace health, next-action guidance, capital-gains reports, and allowlisted
   skill references. If the selected provider is remote or TEE, those tool
   results are sent to that provider as chat context.
+- **Failed tool calls can be read back by the same chat.**
+  `ui_diagnostics_recent_failures` sends the selected provider, or an MCP
+  agent, this chat's (or this MCP server's) recorded failures for the open
+  book. A record holds the tool, its argument key names (never values), the
+  error code and hint, and id-level details only where the failed result had
+  them. A restricted provider sees a full-access-only tool's record without
+  its code, hint or details. The records are in RAM, per process, and other books' and chats'
+  records are never sent
+  ([AI tool failures](logging.md#ai-tool-failures)).
 - **AI read tools use redacted daemon surfaces.** They must not expose secrets,
   descriptors, xpub material, API keys, tokens, cookies, auth headers, exact
   backend URLs, wallet config JSON, or raw wallet files. Wallet and backend

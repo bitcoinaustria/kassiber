@@ -724,3 +724,133 @@ fn test_pinned_custody_gap_is_read_for_the_model() {
     assert!(!bodies[2].contains("990000000000"));
     assert!(!bodies[2].contains("cg_000000000000000000000000"));
 }
+
+/// A failed tool call carries one trace id in its chat record, in the
+/// model's copy of the result and in the daemon's log record, which names
+/// the turn's request, the tool, the argument keys and the error code but
+/// never an argument value (docs/reference/logging.md#ai-tool-failures). The
+/// turn reads it back with ui_diagnostics_recent_failures; another chat cannot.
+#[test]
+fn test_failed_tool_call_is_traced_and_read_back_by_its_chat() {
+    let mut sandbox = crate::desktop::book_with(PINNED_BOOK);
+    sandbox
+        .set("KASSIBER_RUST_TEST_AI_TIME", TIME)
+        .set("KASSIBER_RUST_TEST_AI_CHECKED_AT", CHECKED_AT);
+    let provider = ScriptedProvider::new().unwrap();
+    provider.queue(
+        "POST",
+        "responses",
+        vec![
+            responses(
+                vec![function_call(
+                    "call_bad",
+                    "ui_journals_quarantine",
+                    r#"{"limit": 5, "bogus_field": "synthetic-value-73"}"#,
+                )],
+                None,
+            ),
+            responses(
+                vec![function_call(
+                    "call_recent",
+                    "ui_diagnostics_recent_failures",
+                    "{}",
+                )],
+                None,
+            ),
+            // A given but empty filter matches nothing.
+            responses(
+                vec![function_call(
+                    "call_empty",
+                    "ui_diagnostics_recent_failures",
+                    r#"{"tool": ""}"#,
+                )],
+                None,
+            ),
+            answer("Done."),
+            // A second chat: another turn and no saved session.
+            responses(
+                vec![function_call(
+                    "call_other",
+                    "ui_diagnostics_recent_failures",
+                    "{}",
+                )],
+                None,
+            ),
+            answer("Nothing."),
+        ],
+    );
+    // The records are asserted below; this scenario keeps no golden.
+    let mut t = Transcript::new("ai_chat/failed_tool_traced");
+    let records = session(
+        &mut t,
+        &sandbox,
+        vec![
+            step(
+                json!({"kind": "ai.providers.create", "args": {"name": "tool-local",
+                "base_url": provider.base_url(), "kind": "local", "default_model": "test-model"}}),
+            ),
+            step(json!({"kind": "ai.providers.set_default", "args": {"name": "tool-local"}})),
+            step(chat(json!({"model": "test-model", "tools_enabled": true,
+                "tool_profile": "full", "system_prompt_kind": "kassiber",
+                "messages": [{"role": "user", "content": "Show the quarantine."}]}))),
+            step(json!({"kind": "ui.logs.snapshot"})),
+            step(chat(json!({"model": "test-model", "tools_enabled": true,
+                "tool_profile": "full", "system_prompt_kind": "kassiber",
+                "messages": [{"role": "user", "content": "Anything failing?"}]}))),
+        ],
+    );
+    let result = records["r2"]
+        .iter()
+        .find(|r| r["kind"] == "ai.chat.tool_result" && r["data"]["call_id"] == "call_bad")
+        .unwrap();
+    assert_eq!(result["data"]["ok"], false, "{result}");
+    let trace = result["data"]["trace_id"].as_str().unwrap().to_owned();
+    assert!(trace.starts_with("tr-"), "{trace}");
+    let bodies: Vec<String> = provider
+        .requests()
+        .iter()
+        .map(|request| String::from_utf8_lossy(&request.body).into_owned())
+        .collect();
+    assert!(bodies[1].contains(&trace), "the model sees the trace id");
+    let snapshot = &records["r3"][0]["data"]["records"];
+    let failure = snapshot
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["module"] == "kassiber.ai.failure")
+        .unwrap_or_else(|| panic!("{snapshot}"));
+    let fields = &failure["fields"];
+    assert_eq!(fields["trace_id"]["value"], trace.as_str());
+    assert_eq!(fields["request_id"]["value"], "r2");
+    assert_eq!(fields["tool"]["value"], "ui.journals.quarantine");
+    assert_eq!(fields["surface"]["value"], "chat");
+    assert_eq!(fields["error_code"]["value"], "validation");
+    assert_eq!(fields["arg_names"]["value"], "limit,bogus_field");
+    let text = snapshot.to_string();
+    assert!(!text.contains("synthetic-value-73"), "{text}");
+    assert!(!text.contains("Show the quarantine"), "{text}");
+    // The same turn reads its failure back by trace id, keys only.
+    let recent = |rid: &str, call: &str| {
+        records[rid]
+            .iter()
+            .find(|r| r["kind"] == "ai.chat.tool_result" && r["data"]["call_id"] == call)
+            .unwrap()["data"]
+            .clone()
+    };
+    let own = recent("r2", "call_recent");
+    assert_eq!(own["ok"], true, "{own}");
+    let data = &own["envelope"]["data"];
+    assert_eq!(data["scope"], "chat_turn", "{data}");
+    let listed = data["failures"].as_array().unwrap();
+    assert_eq!(listed.len(), 1, "{data}");
+    assert_eq!(listed[0]["trace_id"], trace.as_str());
+    assert_eq!(listed[0]["tool"], "ui_journals_quarantine");
+    assert_eq!(listed[0]["code"], "validation");
+    assert_eq!(listed[0]["argument_keys"], json!(["limit", "bogus_field"]));
+    assert!(!data.to_string().contains("synthetic-value-73"));
+    let empty = recent("r2", "call_empty");
+    assert_eq!(empty["envelope"]["data"]["failures"], json!([]), "{empty}");
+    // Another chat in the same book and daemon sees none of it.
+    let other = recent("r4", "call_other");
+    assert_eq!(other["envelope"]["data"]["failures"], json!([]), "{other}");
+}
