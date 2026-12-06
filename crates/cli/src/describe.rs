@@ -52,6 +52,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "journals.events.get",
     "journals.quarantined",
     "journals.quarantine.show",
+    "journals.quarantine.explain",
     "journals.quarantine.clear",
     "journals.quarantine.resolve.price-override",
     "journals.quarantine.resolve.exclude",

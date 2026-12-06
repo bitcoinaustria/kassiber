@@ -49,6 +49,7 @@ const CLI_READ_PATHS: &str = "
     imports.list
     review.cases review.plan review.receipt
     journals.list journals.quarantined journals.transfers.list journals.verify
+    journals.quarantine.explain
     diagnostics.replay-bundle.verify
     journals.events.list journals.events.get journals.quarantine.show journals.quarantine.groups loans.list
     transfers.list transfers.gaps.list transfers.gaps.history transfers.gaps.plan

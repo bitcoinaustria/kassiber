@@ -114,6 +114,7 @@ pub const RUST_ONLY_LEAVES: &[&str] = &[
     "wallets.coverage",
     "wallets.attest-coverage",
     "journals.verify",
+    "journals.quarantine.explain",
     "backends.trust-certificate",
     "projects.demo",
     "profiles.settings",

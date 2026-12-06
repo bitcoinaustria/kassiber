@@ -8677,6 +8677,29 @@
    "summary_template": "Read recent failed tool calls",
    "egresses": false,
    "reversible": false
+  },
+  {
+   "name": "ui.journals.quarantine_explain",
+   "wire_name": "ui_journals_quarantine_explain",
+   "description": "Explain why one quarantined transaction is held, before planning a fix or retrying a failed plan: the quarantine reason and evidence; the row's signed msat movement, what the book actually posted for it to its wallet and what that wallet's book balance therefore lacks (a custody hold posts nothing, a price hold may keep the quantity); every effective transfer pair and the authored custody components on the row, with their legs, authored allocations and whether each is effective; the unresolved msat (custody issues with no accepted claim) and the component compile failure with its compiler rule, if any; every held row it waits on and the rows that wait on it; and next_steps, each naming an existing tool, the arguments already known and the fields still required. Returns journals.input_version for a later plan. Local read of the stored journals; it applies nothing.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "transaction"
+    ],
+    "properties": {
+     "transaction": {
+      "type": "string",
+      "description": "The quarantined transaction: a Kassiber id or an external id (txid) that names one row."
+     }
+    }
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.journals.quarantine_explain",
+   "summary_template": "Explain a quarantined transaction",
+   "egresses": false,
+   "reversible": false
   }
  ],
  "aliases": {

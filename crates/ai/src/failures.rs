@@ -541,7 +541,7 @@ pub fn plan_failure(entry: &ToolEntry, result: &Value) -> Option<Value> {
             s(if still.is_empty() {
                 "The plan itself would quarantine these rows (see its after-effects); they are not held now. Change the operations rather than resolving the rows."
             } else {
-                "The reason after the plan is what still blocks the row; read it before planning again."
+                "The reason after the plan is what still blocks the row. Read ui_journals_quarantine_explain for a target before planning again."
             }),
         ),
         (

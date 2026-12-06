@@ -86,6 +86,8 @@ fn registry_aliases(name: &str) -> Option<&'static [&'static str]> {
     Some(match name {
         "read_skill_reference" => &["read"],
         "ui.journals.quarantine.groups" => &["daemon:ui.journals.quarantine"],
+        // Rust only: one quarantined row's causes, from the same journals.
+        "ui.journals.quarantine_explain" => &["daemon:ui.journals.quarantine"],
         "ui.transactions.verify" => &["cli:transactions.verify"],
         // Rust only: the server's own failed calls for its book, read from
         // RAM like the desktop's log snapshot.
