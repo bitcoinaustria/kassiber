@@ -61,6 +61,9 @@ pub struct State {
     pub groups: Option<Value>,
     /// The book refresh cycle the groups read follows.
     pub groups_generation: Option<u64>,
+    /// The pending groups read (`App::send_ticket`): a read a newer cycle re-sent, or one sent
+    /// before a book reset, answers nobody.
+    pub groups_ticket: Option<crate::app::Ticket>,
     /// Store groups the user folded (`Group::key`).
     pub collapsed: std::collections::BTreeSet<String>,
 }
@@ -86,6 +89,7 @@ impl Default for State {
             period_generation: 0,
             groups: None,
             groups_generation: None,
+            groups_ticket: None,
             collapsed: Default::default(),
         }
     }
@@ -1969,7 +1973,8 @@ pub fn poll(app: &mut App, _tx: &mut Tx) -> bool {
     let mut sent = false;
     if app.wallets.list.groups_generation != Some(app.book_generation) {
         app.wallets.list.groups_generation = Some(app.book_generation);
-        app.send("ui.sources.groups", Value::Null, "wallets.list.groups");
+        let ticket = app.send_ticket("ui.sources.groups", Value::Null, "wallets.list.groups");
+        app.wallets.list.groups_ticket = Some(ticket);
         sent = true;
     }
     let Some(period) = search(app).period else {
@@ -2003,6 +2008,11 @@ pub fn poll(app: &mut App, _tx: &mut Tx) -> bool {
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     if tag == "wallets.list.groups" {
+        let current = (app.wallets.list.groups_ticket.as_ref()).is_some_and(|t| t.answers(app));
+        if !current {
+            return;
+        }
+        app.wallets.list.groups_ticket = None;
         // A failed read keeps the last groups (or the flat list): grouping is display only.
         if r.error.is_none() {
             app.wallets.list.groups = Some(r.data.clone());
@@ -2284,6 +2294,25 @@ fn scene_long_backend(app: &mut App) {
 
 #[cfg(test)]
 mod tests {
+    /// Only the newest groups read answers the list: one a later book refresh cycle re-sent
+    /// is dropped, whichever order the answers come in.
+    #[test]
+    fn a_superseded_groups_read_answers_nobody() {
+        let mut app = crate::app::tests::quiet_app();
+        let (old, _superseded) =
+            crate::app::tests::inject_ticket(&mut app, "ui.sources.groups", "wallets.list.groups");
+        let (new, ticket) =
+            crate::app::tests::inject_ticket(&mut app, "ui.sources.groups", "wallets.list.groups");
+        app.wallets.list.groups_ticket = Some(ticket);
+        let read = |stores: u64| serde_json::json!({"summary": {"groups": stores}, "groups": []});
+        crate::app::tests::answer(&mut app, &new, "ui.sources.groups", read(2));
+        app.pump();
+        crate::app::tests::answer(&mut app, &old, "ui.sources.groups", read(1));
+        app.pump();
+        assert_eq!(app.wallets.list.groups, Some(read(2)));
+        assert!(app.wallets.list.groups_ticket.is_none());
+    }
+
     use super::*;
 
     fn conn(label: &str, kind: &str, chain: &str) -> Conn {
