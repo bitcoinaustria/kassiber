@@ -198,7 +198,7 @@ pub(super) fn options(c: &Connection, scope: &Scope<'_>, args: &Value) -> Result
     ]))
 }
 pub(super) fn active_refs(c: &Connection, scope: &Scope<'_>) -> Result<Vec<Value>> {
-    let mut refs=rows(c,"SELECT term.legacy_source_id AS id,term.component_id,term.term_kind,COALESCE(source.anchor_transaction_id,source.transaction_id) AS out_transaction_id,CASE WHEN term.term_kind='transaction_pair' THEN COALESCE(target.anchor_transaction_id,target.transaction_id) ELSE NULL END AS in_transaction_id,term.review_kind AS kind,term.tax_policy AS policy FROM custody_component_economic_terms term JOIN custody_component_legs source ON source.id=term.source_leg_id JOIN custody_component_legs target ON target.id=term.target_leg_id WHERE term.profile_id=? AND term.component_id IN (SELECT DISTINCT component_id FROM custody_component_transaction_memberships WHERE profile_id=?) ORDER BY term.created_at,term.component_id,term.ordinal",[scope.profile_id,scope.profile_id])?;
+    let mut refs=rows(c,"SELECT term.legacy_source_id AS id,term.component_id,term.term_kind,COALESCE(source.anchor_transaction_id,source.transaction_id) AS out_transaction_id,CASE WHEN term.term_kind='transaction_pair' THEN COALESCE(target.anchor_transaction_id,target.transaction_id) ELSE NULL END AS in_transaction_id,term.review_kind AS kind,term.tax_policy AS policy,term.review_source AS pair_source FROM custody_component_economic_terms term JOIN custody_component_legs source ON source.id=term.source_leg_id JOIN custody_component_legs target ON target.id=term.target_leg_id WHERE term.profile_id=? AND term.component_id IN (SELECT DISTINCT component_id FROM custody_component_transaction_memberships WHERE profile_id=?) ORDER BY term.created_at,term.component_id,term.ordinal",[scope.profile_id,scope.profile_id])?;
     let claimed: BTreeSet<_> = refs
         .iter()
         .flat_map(|r| [text(r, "out_transaction_id"), text(r, "in_transaction_id")])
@@ -230,7 +230,12 @@ pub(super) fn reusable(r: &Value) -> bool {
     kassiber_pytext::upper(&text(r, "out_asset")) == kassiber_pytext::upper(&text(r, "in_asset"))
         && text(r, "policy") == "carrying-value"
         && ["manual", "coinjoin", "whirlpool"].contains(&text(r, "kind").as_str())
+        // A channel close takes both of its rows whole, with or without a fee.
+        && text(r, "pair_source") != CLOSE_SOURCE
 }
+
+/// The `pair_source` of a pair the `channel_close` intent authored.
+pub(super) const CLOSE_SOURCE: &str = "channel_close";
 fn reuse(refs: &[Value], row: &Value, exclude: Option<&str>) -> Result<()> {
     for r in refs {
         if text(r, "term_kind") != "transaction_pair"
@@ -309,7 +314,7 @@ pub(super) fn execute(
     sources: &dyn Sources,
 ) -> Result<Value> {
     atomic(c, || match operation {
-        "transfers.pair" => create(c, scope, args, sources, false),
+        "transfers.pair" => create(c, scope, args, sources, false, false),
         "transfers.update" => update(c, scope, args, sources),
         _ => delete(c, scope, args, sources),
     })
@@ -323,7 +328,19 @@ pub(super) fn create_provider_swap(
     args: &Value,
     sources: &dyn Sources,
 ) -> Result<Value> {
-    atomic(c, || create(c, scope, args, sources, true))
+    atomic(c, || create(c, scope, args, sources, true, false))
+}
+
+/// Authors the pair of a `channel_close` intent (`pair_source`
+/// `channel_close`, which no caller of `transfers.pair` may set): a pair that
+/// shares no leg with another, ever.
+pub(super) fn create_channel_close(
+    c: &Connection,
+    scope: &Scope<'_>,
+    args: &Value,
+    sources: &dyn Sources,
+) -> Result<Value> {
+    atomic(c, || create(c, scope, args, sources, false, true))
 }
 
 fn create(
@@ -332,6 +349,7 @@ fn create(
     args: &Value,
     sources: &dyn Sources,
     provider_swap: bool,
+    channel_close: bool,
 ) -> Result<Value> {
     let out = resolve(c, scope, &value(args, "tx_out"), "outbound")?;
     let inbound = resolve(c, scope, &value(args, "tx_in"), "inbound")?;
@@ -351,7 +369,8 @@ fn create(
     // `provider` is set only by an import pairing the two legs of a swap the
     // provider reported as one trade (docs/plan/24-crypto-assets.md), through
     // `pair_provider_swap`; it is not a user choice.
-    if !(provider_swap && source == s("provider")) {
+    if !(provider_swap && source == s("provider")) && !(channel_close && source == s(CLOSE_SOURCE))
+    {
         validate_choice(
             &source,
             "pair_source",

@@ -598,6 +598,7 @@ pub(super) fn priced_pairs(conn: &Connection, scope: &Scope<'_>) -> Result<Value
                 ("in_asset", value(&value(row, "in"), "asset")),
                 ("policy", value(row, "policy")),
                 ("kind", value(row, "kind")),
+                ("pair_source", value(row, "pair_source")),
             ]));
         let (_, fee) = priced(&out, &value(row, "swap_fee_msat"));
         let Value::Dict(fields) = row else { continue };

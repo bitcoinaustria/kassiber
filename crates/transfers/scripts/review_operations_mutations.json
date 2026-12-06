@@ -72,6 +72,54 @@
     "rule": "A gap residual booked as a network fee belongs to the rail of the source that paid it."
   },
   {
+    "id": "channel-close-direction",
+    "file": "crates/transfers/src/channel_close.rs",
+    "find": "    if text(&out, \"direction\") != \"outbound\" || text(&inbound, \"direction\") != \"inbound\" {",
+    "replace": "    if false {",
+    "expect_failing": ["a_channel_close_intent_refuses_rows_that_do_not_fit"],
+    "rule": "A channel close pairs the Lightning wallet's outbound row with an inbound receipt."
+  },
+  {
+    "id": "channel-close-asset",
+    "file": "crates/transfers/src/channel_close.rs",
+    "find": "    if spec::asset(&value(&out, \"asset\")) != \"BTC\"\n        || spec::asset(&value(&inbound, \"asset\")) != \"BTC\"\n    {",
+    "replace": "    if false {",
+    "expect_failing": ["a_channel_close_intent_refuses_rows_that_do_not_fit"],
+    "rule": "A channel close moves one asset."
+  },
+  {
+    "id": "channel-close-rail",
+    "file": "crates/transfers/src/channel_close.rs",
+    "find": "    if out_rail != \"lightning\" || !on_chain {",
+    "replace": "    if out_rail != \"lightning\" {",
+    "expect_failing": ["a_channel_close_intent_refuses_rows_that_do_not_fit"],
+    "rule": "A channel close moves value from a Lightning wallet to an on-chain Bitcoin wallet."
+  },
+  {
+    "id": "channel-close-chronology",
+    "file": "crates/transfers/src/channel_close.rs",
+    "find": "        (Some(closed), Some(swept)) if swept >= closed => {}",
+    "replace": "        (Some(_), Some(_)) => {}",
+    "expect_failing": ["a_channel_close_intent_refuses_rows_that_do_not_fit"],
+    "rule": "A sweep's receipt never predates the channel close it pays."
+  },
+  {
+    "id": "channel-close-receipt-exceeds",
+    "file": "crates/transfers/src/channel_close.rs",
+    "find": "    if received > principal {",
+    "replace": "    if false {",
+    "expect_failing": ["a_channel_close_intent_refuses_rows_that_do_not_fit"],
+    "rule": "A channel close never pays out more than it debits."
+  },
+  {
+    "id": "channel-close-stated-fee",
+    "file": "crates/transfers/src/channel_close.rs",
+    "find": "        if stated != &Value::Int(difference.clone()) {",
+    "replace": "        if false {",
+    "expect_failing": ["a_channel_close_intent_refuses_rows_that_do_not_fit"],
+    "rule": "A stated close fee must be exactly the difference between the debit and the receipt."
+  },
+  {
     "id": "review-effects-attested-fees",
     "file": "crates/journals/src/review_effects.rs",
     "find": "    if !attested.is_empty() {",
@@ -80,11 +128,75 @@
     "rule": "A review preview names each exact network fee the owner attests before consent."
   },
   {
+    "id": "channel-close-platform-credit",
+    "file": "crates/transfers/src/channel_close.rs",
+    "find": "        && !review::is_platform_row(&codec::to_json(&inbound))\n",
+    "replace": "\n",
+    "expect_failing": ["a_channel_close_intent_refuses_rows_that_do_not_fit"],
+    "rule": "An exchange or platform credit is never a channel close's on-chain sweep."
+  },
+  {
+    "id": "channel-close-txid-evidence",
+    "file": "crates/transfers/src/channel_close.rs",
+    "find": "        && review::matching_scope(&codec::to_json(&inbound)).is_some()",
+    "replace": "        && true",
+    "expect_failing": ["a_channel_close_intent_refuses_rows_that_do_not_fit"],
+    "rule": "A sweep needs a txid identity: a credit whose chain is merely unstated proves nothing."
+  },
+  {
+    "id": "channel-close-undated",
+    "file": "crates/transfers/src/channel_close.rs",
+    "find": "        if kassiber_pytext::strip(&at).starts_with(\"1970-01-01T00:00:00\") {",
+    "replace": "        if false {",
+    "expect_failing": ["a_channel_close_intent_refuses_rows_that_do_not_fit"],
+    "rule": "An undated close (the epoch placeholder) cannot order its sweep."
+  },
+  {
+    "id": "channel-close-shared-leg",
+    "file": "crates/transfers/src/channel_close.rs",
+    "find": "    if let Some(other) = taken.first() {",
+    "replace": "    if let Some(other) = None::<&Value> {",
+    "expect_failing": ["a_channel_close_intent_refuses_rows_that_do_not_fit"],
+    "rule": "A channel close takes both rows whole and never re-slices another review."
+  },
+  {
     "id": "review-effects-gap-fee",
     "file": "crates/journals/src/review_effects.rs",
     "find": "                || (kind.is(\"custody_gap\") && get(op, \"classification\") == Some(&s(\"network_fee\")))",
     "replace": "                || false",
     "expect_failing": ["a_gap_residual_classifies_as_an_attested_network_fee"],
     "rule": "A batch preview names a gap residual's attested network fee too."
+  },
+  {
+    "id": "channel-close-btc-only",
+    "file": "crates/transfers/src/channel_close.rs",
+    "find": "    if spec::asset(&value(&out, \"asset\")) != \"BTC\"\n        || spec::asset(&value(&inbound, \"asset\")) != \"BTC\"\n",
+    "replace": "    if spec::asset(&value(&out, \"asset\")) != spec::asset(&value(&inbound, \"asset\"))\n",
+    "expect_failing": ["a_channel_close_intent_refuses_rows_that_do_not_fit"],
+    "rule": "Only bitcoin closes a Lightning channel."
+  },
+  {
+    "id": "channel-close-payment",
+    "file": "crates/transfers/src/channel_close.rs",
+    "find": "        || PAYMENT_KINDS.contains(&kind.as_str())",
+    "replace": "        || false",
+    "expect_failing": ["a_channel_close_intent_refuses_rows_that_do_not_fit"],
+    "rule": "A settled Lightning payment is never a channel close."
+  },
+  {
+    "id": "channel-close-self-custody",
+    "file": "crates/transfers/src/channel_close.rs",
+    "find": "            || chain_observed(c, scope, &text(&inbound, \"id\"))?);",
+    "replace": "            || true);",
+    "expect_failing": ["a_channel_close_intent_refuses_rows_that_do_not_fit"],
+    "rule": "A generic or tax-import container's credit proves no owned sweep without the owner's own chain observation."
+  },
+  {
+    "id": "channel-close-never-shares",
+    "file": "crates/transfers/src/pair_authoring.rs",
+    "find": "        && text(r, \"pair_source\") != CLOSE_SOURCE",
+    "replace": "        && true",
+    "expect_failing": ["a_later_pair_cannot_split_an_exact_close"],
+    "rule": "A channel close never shares a leg with a later pair."
   }
 ]

@@ -674,6 +674,35 @@ pub(crate) fn apply(
                     ),
                 ])
             }
+            "channel_close" => {
+                let mut request = dict([
+                    ("tx_out", value(operation, "out_transaction_id")),
+                    ("tx_in", value(operation, "in_transaction_id")),
+                    ("notes", value(operation, "reason")),
+                    ("authored_source", s(source)),
+                ]);
+                if let Some(fee) = get(operation, "close_fee_msat") {
+                    set(&mut request, "close_fee_msat", fee.clone());
+                }
+                let pair = kassiber_transfers::execute_with_sources(
+                    conn,
+                    scope,
+                    "transfers.channel_close",
+                    &request,
+                    sources,
+                )?;
+                dict([
+                    ("pair_id", value(&pair, "id")),
+                    (
+                        "transaction_ids",
+                        Value::List(vec![
+                            value(&pair, "out_transaction_id"),
+                            value(&pair, "in_transaction_id"),
+                        ]),
+                    ),
+                    ("network_fee_msat", value(&pair, "network_fee_msat")),
+                ])
+            }
             "classify_pair_residual" => {
                 let id = exact_text(operation, "pair_id");
                 let Some(pair) = review_cases::current_pairs(conn, scope)?
