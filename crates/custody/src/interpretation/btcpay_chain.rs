@@ -305,7 +305,7 @@ fn receipt_leg<'a>(
     Ok(
         exchange::deposit_outputs(&row.json(), source, scope, index)?.map(|(outputs, _)| Leg {
             id: id.clone(),
-            row: *row,
+            row,
             outputs,
         }),
     )
