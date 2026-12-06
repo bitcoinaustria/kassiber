@@ -88,10 +88,18 @@ on the other side (another of their own wallets, or a payee's, which they
 then leave out). The list is display-only and local: it never creates a
 wallet, grants ownership or links a transfer.
 
-The two minimal entries the importers first added to the catalog (a Coinos
-API key card under Exchanges and a coinos v3 file card under Wallets) are
-gone; an existing `coinos` wallet keeps its exchange sync card, an existing
-`coinosv3` wallet its file refresh.
+The Coinos API key card under Exchanges is gone; an existing `coinos`
+wallet keeps its exchange sync card. The coinos v3 file card is shown only
+when importing history into a wallet (Review's or a wallet's **Import
+history**, `meta::history_only`): an existing `coinosv3` wallet imports a
+newer export there and keeps its refresh hint, while new coinos v3 wallets
+come from the Coinos setup.
+
+A Savings key is checked against the book's network before any wallet is
+written: a mainnet key (zpub, xpub) needs a mainnet book, a test key (vpub,
+tpub) a test, testnet4, signet or regtest one, and the Savings wallet takes
+the book's own network. Another family is refused (`validation`, naming
+both).
 
 ## Requests
 
@@ -321,7 +329,11 @@ A token echoed in a response refuses the sync (`credential_echo`).
 
 `crates/kassiber/tests/desktop_coinos.rs` (the desktop setup through the
 daemon: recognition, the main token refused without a request, the plan and
-its counterparts, the wallets `create` makes),
+its counterparts, the wallets `create` makes, a Savings key of another
+network refused before any write, the undo after a failed step through the
+test-harness hook `KASSIBER_RUST_TEST_COINOS_FAIL_AFTER`), the desktop's
+`a_coinos_v3_wallet_keeps_its_file_source` and
+`the_coinos_v3_file_source_shows_only_in_history_mode`,
 `crates/wallets/src/coinos_setup.rs` (counterparts, the Savings key, the
 docs page), `desktop_api.rs`
 (`coinos_history_reads_the_list_once_and_never_with_the_main_token`),
