@@ -979,9 +979,7 @@ pub fn automatic_link_kind(evidence: Option<&str>) -> &'static str {
 pub fn fixed_link_kind(evidence: Option<&str>) -> &'static str {
     match automatic_link_kind(evidence) {
         "exchange" | "exchangeAmountTime" | "exchangeLightning" | "exchangeRecorded" | "bark"
-        | "btcpay" => {
-            "chain"
-        }
+        | "btcpay" => "chain",
         k => k,
     }
 }
