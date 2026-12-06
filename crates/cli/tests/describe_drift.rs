@@ -114,6 +114,25 @@ fn python_catalog() -> Value {
         };
         arguments.push(flag.clone());
     }
+    // So is `--amount-includes-fee`, after it on the generic imports
+    // (docs/reference/imports.md#fees-on-sends).
+    let fee_flag = kassiber_pytext::loads(&format!(
+        r#"{{"name":"amount_includes_fee","flags":["--amount-includes-fee"],"positional":false,"required":false,"repeatable":false,"choices":["true","false"],"secret_input":false,"help":{}}}"#,
+        dumps(&Value::Str(kassiber_cli::spec::AMOUNT_INCLUDES_FEE_HELP.into()), &Options::new()).unwrap()
+    ))
+    .unwrap();
+    for command in commands.iter_mut() {
+        let Some(Value::Str(kind)) = get(command, "kind").cloned() else {
+            continue;
+        };
+        if !kassiber_cli::spec::AMOUNT_INCLUDES_FEE_LEAVES.contains(&kind.as_str().unwrap()) {
+            continue;
+        }
+        let Value::List(arguments) = field(command, "arguments") else {
+            panic!("arguments")
+        };
+        arguments.push(fee_flag.clone());
+    }
     for command in commands.iter_mut() {
         if matches!(get(command, "kind"), Some(Value::Str(kind)) if matches!(kind.as_str(), Some("profiles.create" | "profiles.set")))
         {
@@ -138,6 +157,44 @@ fn python_catalog() -> Value {
                 ))
                 .unwrap(),
             );
+        }
+    }
+    // `transfers pair|update --residual` (last argument) and the
+    // `network_fee` classification of `transfers gaps plan|apply`, sorted
+    // among Python's (docs/reference/custody-components.md#a-channel-close-to-your-own-wallet).
+    let residual = kassiber_pytext::loads(&format!(
+        r#"{{"name":"residual","flags":["--residual"],"positional":false,"required":false,"repeatable":false,"choices":["network_fee"],"secret_input":false,"help":{}}}"#,
+        dumps(&Value::Str(kassiber_cli::spec::PAIR_RESIDUAL_HELP.into()), &Options::new()).unwrap()
+    ))
+    .unwrap();
+    for command in commands.iter_mut() {
+        let Some(Value::Str(kind)) = get(command, "kind").cloned() else {
+            continue;
+        };
+        let kind = kind.as_str().unwrap().to_owned();
+        if matches!(kind.as_str(), "transfers.pair" | "transfers.update") {
+            let Value::List(arguments) = field(command, "arguments") else {
+                panic!("arguments")
+            };
+            arguments.push(residual.clone());
+        }
+        if matches!(
+            kind.as_str(),
+            "transfers.gaps.plan" | "transfers.gaps.apply"
+        ) {
+            let Value::List(arguments) = field(command, "arguments") else {
+                panic!("arguments")
+            };
+            for argument in arguments.iter_mut() {
+                if get(argument, "name") != Some(&Value::Str("classification".into())) {
+                    continue;
+                }
+                let Value::List(choices) = field(argument, "choices") else {
+                    panic!("classification choices")
+                };
+                choices.push(Value::Str("network_fee".into()));
+                choices.sort_by_key(compact);
+            }
         }
     }
     // The Rust-only backend kinds are extra, sorted `--kind` choices.

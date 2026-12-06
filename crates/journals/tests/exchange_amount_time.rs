@@ -1828,6 +1828,7 @@ fn a_bound_wallet_s_date_only_row_links_like_the_platform_s() {
                 companion: None,
                 timezone: None,
                 changed_rows: None,
+                amount_includes_fee: None,
             },
             None,
         )
@@ -1863,6 +1864,7 @@ fn a_bound_wallet_s_date_only_row_links_like_the_platform_s() {
                 companion: None,
                 timezone: None,
                 changed_rows: None,
+                amount_includes_fee: None,
             },
             None,
         )

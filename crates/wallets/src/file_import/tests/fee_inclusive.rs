@@ -115,7 +115,7 @@ fn ledgerlive_reimport_leaves_a_send_another_format_stored() {
     // The same send, typed in through the generic CSV with its fee on top.
     import(
         &conn,
-        "date,txid,direction,asset,amount,fee\n2025-01-02T00:02:03Z,ledger-out,outbound,BTC,0.002,0.00001\n",
+        "date,txid,direction,asset,amount,fee,amount_includes_fee\n2025-01-02T00:02:03Z,ledger-out,outbound,BTC,0.002,0.00001,false\n",
     )
     .unwrap();
     let result = import_kind(
@@ -213,9 +213,12 @@ fn phoenix_reimport_repairs_payments_out_stored_with_the_fee_on_top() {
 
 #[test]
 fn amount_includes_fee_is_an_explicit_true_or_false_in_csv_and_json() {
+    // `Some(UNSTATED)`: a blank says nothing, so the fee-bearing send is
+    // refused rather than read with its fee on top.
+    const UNSTATED: i64 = -1;
     for (value, expected) in [
-        ("", Some(0)),
-        (" ", Some(0)),
+        ("", Some(UNSTATED)),
+        (" ", Some(UNSTATED)),
         ("false", Some(0)),
         ("FALSE", Some(0)),
         ("0", Some(0)),
@@ -238,6 +241,14 @@ fn amount_includes_fee_is_an_explicit_true_or_false_in_csv_and_json() {
             let conn = fixture();
             let result = import_kind(&conn, &content, format);
             match expected {
+                Some(UNSTATED) => {
+                    assert_eq!(
+                        result.unwrap_err().code,
+                        "fee_convention_unstated",
+                        "{value:?} {format:?}"
+                    );
+                    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 0);
+                }
                 Some(expected) => {
                     result.unwrap_or_else(|e| panic!("{value:?} {format:?}: {}", e.message));
                     assert_eq!(flag(&conn, "send"), expected, "{value:?} {format:?}");
@@ -263,7 +274,7 @@ fn amount_includes_fee_is_an_explicit_true_or_false_in_csv_and_json() {
         (json!(false), Some(0)),
         (json!(1), Some(1)),
         (json!(0), Some(0)),
-        (Json::Null, Some(0)),
+        (Json::Null, Some(UNSTATED)),
         (json!(1.0), None),
         (json!([1]), None),
         (json!({}), None),
@@ -274,6 +285,13 @@ fn amount_includes_fee_is_an_explicit_true_or_false_in_csv_and_json() {
         .to_string();
         let result = import_kind(&conn, &json, Format::Json);
         match expected {
+            Some(UNSTATED) => {
+                assert_eq!(
+                    result.unwrap_err().code,
+                    "fee_convention_unstated",
+                    "{value}"
+                )
+            }
             Some(expected) => {
                 result.unwrap();
                 assert_eq!(flag(&conn, "send"), expected, "{value}");

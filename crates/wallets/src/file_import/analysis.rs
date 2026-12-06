@@ -234,6 +234,7 @@ fn next_step(
     preview: &Py,
     kinds_from_sign: bool,
     units_unconfirmed: bool,
+    fee_convention_needed: bool,
 ) -> Py {
     if truthy(field(preview, "header_is_preamble")) {
         return step("strip_preamble", "The first row of this file is a preamble (account holder, IBAN, date range), not a header — it is narrower than the rows below it. Kassiber read it as the column names, so no mapping can work. Delete the lines above the real header row, or re-export without them.");
@@ -252,6 +253,9 @@ fn next_step(
     }
     if kinds_from_sign {
         return step("map_row_kinds", "No Type or direction column was recognized, so every row would import as a plain transfer (Deposit/Withdrawal) chosen by the amount's sign — a sale would book as a deposit. Map the file's own Type column with column_map.type (plus type_map for its vocabulary), or confirm the file really is transfers only.");
+    }
+    if fee_convention_needed {
+        return step("state_fee_convention", "Some sends carry a fee, and nothing in this file says whether their amounts already include it. Both readings fit the numbers, and the wrong one counts every fee twice or not at all. Ask the user (most wallet exports write a send as the whole debit, fee included), then pass amount_includes_fee true or false with the import.");
     }
     if truthy(field(preview, "errors")) {
         return step("review_problems", "Some rows would be rejected. Import the rest, or correct the mapping and preview again.");
@@ -354,12 +358,21 @@ pub fn analyze(
             .iter()
             .any(|key| truthy(field(&effective, key)))
         && implausible_as_btc(field(&preview, "amount_max"));
+    let sends_with_fee = match get(&preview, "sends_with_fee") {
+        Some(Py::Int(count)) => count.to_string().parse::<i64>().unwrap_or(0),
+        _ => 0,
+    };
+    // An explicit plan that leaves out the fee column the header shows drops
+    // every fee before anything can ask about it.
+    let fee_column_unmapped =
+        plan.as_ref().is_some_and(truthy) && !truthy(field(&effective, "fee")) && named("fee");
     let step = next_step(
         native,
         confident,
         &preview,
         kinds_from_sign,
         units_unconfirmed,
+        sends_with_fee > 0,
     );
     let count = |key: &str| get(&preview, key).cloned().unwrap_or(Py::from(0));
     Ok(dict([
@@ -391,6 +404,9 @@ pub fn analyze(
         ("truncated", Py::Bool(truthy(field(&preview, "truncated")))),
         ("row_kinds_from_amount_sign", Py::Bool(kinds_from_sign)),
         ("amount_units_unconfirmed", Py::Bool(units_unconfirmed)),
+        ("sends_with_fee", Py::from(sends_with_fee)),
+        ("fee_convention_needed", Py::Bool(sends_with_fee > 0)),
+        ("fee_column_unmapped", Py::Bool(fee_column_unmapped)),
         (
             "header_is_preamble",
             Py::Bool(truthy(field(&preview, "header_is_preamble"))),

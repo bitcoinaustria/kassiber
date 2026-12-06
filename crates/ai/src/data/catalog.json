@@ -427,6 +427,10 @@
      "transfers_only_confirmed": {
       "type": "boolean",
       "description": "Only after the user confirmed a file with no Type column is transfers only."
+     },
+     "amount_includes_fee": {
+      "type": "boolean",
+      "description": "The user's answer whether the file's send amounts already include their fee: true (whole debit, fee included) or false (fee paid on top). Ask when the plan blocks with fee_convention_unconfirmed; never guess."
      }
     }
    },
@@ -486,6 +490,10 @@
      "transfers_only_confirmed": {
       "type": "boolean",
       "description": "Only after the user confirmed a file with no Type column is transfers only."
+     },
+     "amount_includes_fee": {
+      "type": "boolean",
+      "description": "The user's answer whether the file's send amounts already include their fee: true (whole debit, fee included) or false (fee paid on top). Ask when the plan blocks with fee_convention_unconfirmed; never guess."
      },
      "plan_digest": {
       "type": "string",
@@ -2335,6 +2343,7 @@
        "external_disposal",
        "external_gift",
        "external_loss",
+       "network_fee",
        "retained_custody",
        "suspense_continuation"
       ]
@@ -2385,6 +2394,7 @@
        "external_disposal",
        "external_gift",
        "external_loss",
+       "network_fee",
        "retained_custody",
        "suspense_continuation"
       ]
@@ -3112,6 +3122,18 @@
        "string",
        "null"
       ]
+     },
+     "residual": {
+      "type": "string",
+      "enum": [
+       "network_fee"
+      ],
+      "description": "Book this single pair's shortfall as network fees the user attests (same-asset carrying-value transfer only); requires notes stating the reason and expected_network_fee_msat. The pair then keeps that shape: unpair it to change it."
+     },
+     "expected_network_fee_msat": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Required with residual: the exact fee the user approves, the attestable_network_fee_msat ui.transfers.pair_options reads for the pair's legs; refused (pair_residual_changed) if the shortfall is different."
      }
     }
    },
@@ -3205,6 +3227,18 @@
      "out_amount": {
       "type": "string",
       "description": "Optional partial amount of the outbound consumed by this pair; the remainder can resolve as a same-asset self-transfer. UNIT WARNING: this is a decimal BTC string (e.g. '0.05'), the only non-msat amount in this surface. Every amount you read from a candidate is integer millisatoshi \u2014 divide by 100,000,000,000 before putting it here. Omit it to consume the whole outbound."
+     },
+     "residual": {
+      "type": "string",
+      "enum": [
+       "network_fee"
+      ],
+      "description": "Same-asset carrying-value transfer only (kind manual, coinjoin or whirlpool): book the shortfall (the outbound debit beyond the receipt and its observed fee) as network fees the user attests, e.g. a Lightning channel close and sweep the source row does not state. Requires notes stating the reason and expected_network_fee_msat; refused when there is no shortfall. Omit to keep the shortfall a reviewed suspense."
+     },
+     "expected_network_fee_msat": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Required with residual: the exact fee the user approves, the attestable_network_fee_msat ui.transfers.pair_options reads for these legs (an undo restores the one attested before); the pair is refused (pair_residual_changed) if the shortfall is now different."
      }
     }
    },
@@ -4177,6 +4211,10 @@
         "minLength": 1
        }
       }
+     },
+     "amount_includes_fee": {
+      "type": "boolean",
+      "description": "The user's answer whether the document's send amounts already include their fee: true (whole debit, fee included) or false (fee paid on top). Ask when the plan blocks with fee_convention_unstated; never guess."
      }
     }
    },
@@ -4228,6 +4266,10 @@
         "minLength": 1
        }
       }
+     },
+     "amount_includes_fee": {
+      "type": "boolean",
+      "description": "The user's answer whether the document's send amounts already include their fee: true (whole debit, fee included) or false (fee paid on top). Ask when the plan blocks with fee_convention_unstated; never guess."
      },
      "plan_digest": {
       "type": "string",
@@ -5270,7 +5312,9 @@
           "undismiss_pair",
           "custody_gap",
           "kind_override",
-          "accept_coarse_prices"
+          "accept_coarse_prices",
+          "classify_pair_residual",
+          "channel_close"
          ]
         },
         "transaction_id": {
@@ -5332,6 +5376,18 @@
          "minimum": 1,
          "description": "pair, cross-asset only: swapped part of the outbound, msat."
         },
+        "residual": {
+         "type": "string",
+         "enum": [
+          "network_fee"
+         ],
+         "description": "pair (same-asset carrying-value transfer) or classify_pair_residual: book the shortfall, the debit beyond the receipt and its observed fee, as network fees the user attests, exactly that amount and booked like an observed transfer fee. Use it when the user says the difference was fees, e.g. a Lightning channel close or sweep to their own wallet that the source row does not state; prefer it to a hand-authored manual_bridge. For a Lightning channel closed to the user's own on-chain wallet, prefer channel_close (out_transaction_id = the Lightning wallet's closing row, in_transaction_id = the on-chain receipt of the sweep, optional close_fee_msat, reason): one operation pairs them at carrying value and books the shortfall, refusing rows that do not fit with channel_close_direction, _asset (BTC only), _payment (a settled Lightning payment is no close), _rail (the receipt must be an owned on-chain receipt with its txid in a self-custody or chain-observed wallet), _chronology, _shared_leg or _conservation. On pair it applies at pair time; classify_pair_residual changes a held pair afterwards and takes the case's pair.pair_id and pair.pair_fingerprint (as expected_fingerprint), like unpair. Never to clear a hold the user did not explain."
+        },
+        "close_fee_msat": {
+         "type": "integer",
+         "minimum": 0,
+         "description": "channel_close only, optional: the fee the user read for the close, msat: the whole difference between the closing debit and the receipt. Kassiber refuses the close when it differs (channel_close_conservation)."
+        },
         "expires_in_days": {
          "type": "integer",
          "minimum": 1,
@@ -5360,6 +5416,7 @@
           "external_disposal",
           "external_gift",
           "external_loss",
+          "network_fee",
           "retained_custody",
           "suspense_continuation"
          ],
@@ -5731,6 +5788,14 @@
          },
          "accounting_totals": {
           "type": "array"
+         },
+         "attested_fees": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+           "type": "object"
+          },
+          "description": "Network fees the owner attests in this batch, as the plan computed them; pass them back unchanged."
          }
         }
        },
@@ -5817,6 +5882,14 @@
          },
          "accounting_totals": {
           "type": "array"
+         },
+         "attested_fees": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+           "type": "object"
+          },
+          "description": "Network fees the owner attests in this batch, as the plan computed them; pass them back unchanged."
          }
         }
        },
@@ -8572,6 +8645,104 @@
    "kind_class": "mutating",
    "daemon_kind": "ui.wallets.checkpoints.remove",
    "summary_template": "Delete a balance checkpoint",
+   "egresses": false,
+   "reversible": false
+  },
+  {
+   "name": "ui.diagnostics.recent_failures",
+   "wire_name": "ui_diagnostics_recent_failures",
+   "description": "Read the tool calls that failed earlier in this chat (or, over MCP, this server) for the open book, newest first: the tool, its argument names (never values), the error code, the hint, redacted details such as a custody compiler rule and msat amounts, and the trace_id a failed result carried. A ui_review_plan preview that left a target quarantined is listed too (plan_preview true). Call it before retrying a failed call or plan, so the next attempt changes what failed instead of repeating it. Local read of in-memory records only; other books and chats are never shown, and the records end with the app.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+     "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 50,
+      "description": "Most recent records to return (default 10)."
+     },
+     "tool": {
+      "type": "string",
+      "description": "Only this tool's failures (wire or dotted name)."
+     },
+     "trace_id": {
+      "type": "string",
+      "description": "Only the record with this trace_id from a failed result."
+     }
+    }
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.diagnostics.recent_failures",
+   "summary_template": "Read recent failed tool calls",
+   "egresses": false,
+   "reversible": false
+  },
+  {
+   "name": "ui.journals.quarantine_explain",
+   "wire_name": "ui_journals_quarantine_explain",
+   "description": "Explain why one quarantined transaction is held, before planning a fix or retrying a failed plan: the quarantine reason and evidence; the row's signed msat movement, what the book actually posted for it to its wallet and what that wallet's book balance therefore lacks (a custody hold posts nothing, a price hold may keep the quantity); every effective transfer pair and the authored custody components on the row, with their legs, authored allocations and whether each is effective; the unresolved msat (custody issues with no accepted claim) and the component compile failure with its compiler rule, if any; every held row it waits on and the rows that wait on it; and next_steps, each naming an existing tool, the arguments already known and the fields still required. Returns journals.input_version for a later plan. Local read of the stored journals; it applies nothing.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "transaction"
+    ],
+    "properties": {
+     "transaction": {
+      "type": "string",
+      "description": "The quarantined transaction: a Kassiber id or an external id (txid) that names one row."
+     }
+    }
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.journals.quarantine_explain",
+   "summary_template": "Explain a quarantined transaction",
+   "egresses": false,
+   "reversible": false
+  },
+  {
+   "name": "ui.wallets.balance_trace",
+   "wire_name": "ui_wallets_balance_trace",
+   "description": "Walk one wallet's computed book balance (the sum of its journal postings, the figure balance checkpoints are compared with) over an optional window: every row with its signed msat effect, what the book actually posted for it to this wallet and its status (booked, quarantined, excluded, not_booked, posted_via_other_wallet_row; a quarantined row may or may not keep its quantity, an unprocessed one posts nothing), every transfer pair on it, and the balance after it; opening and closing balances with the effect of the rows left out; and the wallet's checkpoints in the window with their difference and the left-out effect up to each one. Use it when a wallet's balance looks wrong, e.g. an outflow that still seems to be in the wallet. Local read; never contacts a source. Returns journals.input_version.",
+   "parameters": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+     "wallet"
+    ],
+    "properties": {
+     "wallet": {
+      "type": "string",
+      "description": "Wallet id or label."
+     },
+     "asset": {
+      "type": "string",
+      "enum": [
+       "BTC",
+       "LBTC"
+      ],
+      "description": "BTC (default) or LBTC."
+     },
+     "start": {
+      "type": "string",
+      "description": "Window start: a date (from its UTC midnight) or an ISO date-time with an offset."
+     },
+     "end": {
+      "type": "string",
+      "description": "Window end: a date (through the end of that UTC day) or an ISO date-time with an offset."
+     },
+     "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 500,
+      "description": "Rows to list (default 100); totals cover every row in the window."
+     }
+    }
+   },
+   "kind_class": "read_only",
+   "daemon_kind": "ui.wallets.balance_trace",
+   "summary_template": "Trace a wallet's balance",
    "egresses": false,
    "reversible": false
   }
