@@ -154,3 +154,5 @@ crates/test-support/src/lib.rs|write_executable|let mut writer = Command::new("/
 crates/test-support/tests/write_executable.rs|a_written_script_runs_while_other_threads_fork|Command::new("/bin/sh").arg("-c").arg(":").status().unwrap();
 crates/test-support/tests/write_executable.rs|a_written_script_runs_while_other_threads_fork|Command::new(&script).output()
 crates/test-support/tests/write_executable.rs|rewriting_a_script_replaces_it_with_owner_only_permissions|let output = Command::new(&script).output().unwrap();
+crates/repo-checks/src/lib.rs|tracked_files|let output = Command::new("git")
+crates/repo-checks/tests/dependency_rules.rs|metadata|let output = Command::new(env!("CARGO"))
