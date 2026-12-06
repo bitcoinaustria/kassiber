@@ -129,6 +129,7 @@ fn main() {
             confidence_threshold: field(&request, "threshold"),
             attach_evidence: field(&request, "attach") != &Value::Bool(false),
             check_evidence_budget: false,
+            amount_includes_fee: None,
         },
         Some(&identity),
     );

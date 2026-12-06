@@ -652,6 +652,7 @@ impl Daemon {
                 source_sha256: &digest,
                 include_quarantined: false,
                 confidence_threshold: &threshold,
+                amount_includes_fee: crate::onboarding::amount_includes_fee(args)?,
             })
             .map_err(|error| source_error(error, &session.source_file))?;
         self.document_sessions.consume(&token);

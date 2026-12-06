@@ -318,6 +318,7 @@ fn import_file(daemon: &mut Daemon, args: &Value) -> Result<DesktopImport, AppEr
                 companion: None,
                 timezone: None,
                 changed_rows: changed_rows(args)?,
+                amount_includes_fee: None,
             },
             payload: bundle.clone(),
         });
@@ -388,9 +389,24 @@ fn import_file(daemon: &mut Daemon, args: &Value) -> Result<DesktopImport, AppEr
             companion: crate::wallets::companion_file(args)?,
             timezone: crate::imports::optional_string(args, "timezone")?,
             changed_rows: changed_rows(args)?,
+            amount_includes_fee: amount_includes_fee(args)?,
         },
         column_map,
     })
+}
+
+/// `amount_includes_fee`: the user's statement of whether the file's send
+/// amounts include their fee; `true`, `false`, or absent/null.
+pub(crate) fn amount_includes_fee(args: &Value) -> Result<Option<bool>, AppError> {
+    match get(args, "amount_includes_fee") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(stated)) => Ok(Some(*stated)),
+        Some(_) => Err(AppError::new(
+            "validation",
+            "amount_includes_fee must be true, false or null",
+        )
+        .with_hint("Say whether the file's send amounts already include their fee.")),
+    }
 }
 
 /// `changed_rows`: the user's answer to rows that look like a stored row

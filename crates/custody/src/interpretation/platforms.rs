@@ -155,7 +155,7 @@ pub(super) fn effective_kind<R: Fields + ?Sized>(row: &R) -> String {
 
 /// Whether the row is a custodial platform's: its wallet is of a platform
 /// kind, or the owner bound the wallet to one.
-pub(super) fn is_platform_row<R: Fields + ?Sized>(row: &R) -> bool {
+pub(crate) fn is_platform_row<R: Fields + ?Sized>(row: &R) -> bool {
     platform(row.at("wallet_kind")) || bound(row).is_some()
 }
 

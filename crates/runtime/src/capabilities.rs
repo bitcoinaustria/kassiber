@@ -41,7 +41,7 @@ const CLI_READ_PATHS: &str = "
     backends.list backends.kinds backends.get context.show context.current
     workspaces.list profiles.list profiles.get profiles.settings accounts.list wallets.list
     wallets.kinds wallets.get wallets.preview-document wallets.identify
-    wallets.analyze-file wallets.coverage wallets.checkpoints.list
+    wallets.analyze-file wallets.coverage wallets.checkpoints.list wallets.checkpoints.trace
     transactions.list transactions.verify transfers.dismissals.list attachments.list attachments.verify metadata.tags.list
     metadata.bip329.preview metadata.bip329.list metadata.records.list
     metadata.records.get metadata.records.history.list
@@ -49,6 +49,7 @@ const CLI_READ_PATHS: &str = "
     imports.list
     review.cases review.plan review.receipt
     journals.list journals.quarantined journals.transfers.list journals.verify
+    journals.quarantine.explain
     diagnostics.replay-bundle.verify
     journals.events.list journals.events.get journals.quarantine.show journals.quarantine.groups loans.list
     transfers.list transfers.gaps.list transfers.gaps.history transfers.gaps.plan

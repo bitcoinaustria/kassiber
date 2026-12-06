@@ -28,7 +28,8 @@ use crate::catalog::{get_tool_py, KindClass};
 use crate::consent::CONSENT_TIMEOUT;
 use crate::executor::{
     denial_for, execute_read_only, is_advertised, model_output, parse_tool_call,
-    run_auto_reads_pinned, tool_result_denied, tool_result_record, ParsedCall, ReadHost, Runtime,
+    run_auto_reads_pinned, take_failure_trace, tool_result_denied, tool_result_record, ParsedCall,
+    ReadHost, Runtime,
 };
 use crate::mutate::{execute_mutating, record_nonexecuted_custody_call, CustodyAudit};
 use crate::planner::{
@@ -483,7 +484,29 @@ pub struct Worker {
 }
 
 impl Worker {
-    pub fn new(turn: Turn) -> Self {
+    pub fn new(mut turn: Turn) -> Self {
+        // Failures this turn records name its internal turn identity, its
+        // request (for the log record) and saved session
+        // (`crate::failures`); internal state, never shown to the model.
+        set(
+            &mut turn.state,
+            crate::failures::STATE_CHAT_TURN,
+            s(crate::failures::next_turn()),
+        );
+        if let Some(key) = &turn.key {
+            set(
+                &mut turn.state,
+                crate::failures::STATE_CHAT_REQUEST,
+                s(key.as_str()),
+            );
+        }
+        if let Some(session) = turn.validated.session_id.clone() {
+            set(
+                &mut turn.state,
+                crate::failures::STATE_CHAT_SESSION,
+                Value::Str(session),
+            );
+        }
         Worker {
             turn,
             receipt: Receipt::default(),
@@ -1038,7 +1061,7 @@ impl Worker {
                     finish_reason = Some("cancelled".into());
                     break;
                 }
-                let result = if duplicate {
+                let mut result = if duplicate {
                     tool_result_denied("duplicate_tool_call_id", None)
                 } else if entry.is_some() && !advertised {
                     tool_result_denied("tool_not_advertised", None)
@@ -1164,6 +1187,7 @@ impl Worker {
                 } else {
                     self.read(&call, host)
                 };
+                self.trace_failure(&call, entry, &mut result);
                 record_tool_usage(&mut self.turn.state, &display_name, &result);
                 let safe = redact_ai_tool_result(&result);
                 update_review_checkpoint(&mut checkpoint, &lossy(&display_name), &safe);
@@ -1260,6 +1284,35 @@ impl Worker {
             record_nonexecuted_custody_call(call, &mut runtime, host.reads(), &audit, status, code);
     }
 
+    /// Stamps a failed call's result with its trace id, recording failures
+    /// the turn's own gates refused (the executors record theirs), so the
+    /// chat record, the model's copy and the daemon's log record carry the
+    /// same id (docs/reference/logging.md#ai-tool-failures).
+    fn trace_failure(
+        &mut self,
+        call: &ParsedCall,
+        entry: Option<&'static crate::catalog::ToolEntry>,
+        result: &mut Value,
+    ) {
+        let trace = take_failure_trace(&mut self.turn.state).or_else(|| {
+            if get(result, "ok") == Some(&Value::Bool(true)) {
+                return None;
+            }
+            crate::failures::record(
+                entry,
+                &call.arguments,
+                &self.turn.data_root,
+                &self.turn.state,
+                crate::failures::Surface::Chat,
+                crate::failures::Outcome::Denied(result),
+            )
+            .map(PyStr::from)
+        });
+        if let Some(trace) = trace {
+            set(result, "trace_id", Value::Str(trace));
+        }
+    }
+
     /// Records the consent the user gave this call: the executors run
     /// nothing that needs consent without it.
     fn bind_consent(&mut self, call_id: &PyStr) {
@@ -1311,6 +1364,13 @@ impl Worker {
             &host.now(),
         );
         let session_id = self.persist(host, finish_reason.as_deref(), content, &provenance);
+        // A new chat's id arrives now: this turn's failures join its session.
+        if let (Some(Value::Str(turn)), Some(session)) = (
+            get(&self.turn.state, crate::failures::STATE_CHAT_TURN),
+            session_id.as_ref(),
+        ) {
+            crate::failures::bind_session(&lossy(turn), &lossy(session));
+        }
         // A new chat gets its id only now; its allows carry to the next turn.
         self.turn.registry.remember_session_allows(
             session_id.as_ref().map(lossy).as_deref(),
