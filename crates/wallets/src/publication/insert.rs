@@ -438,7 +438,7 @@ pub(crate) fn normalize(record: &Value, source_label: &str) -> Result<Value> {
     let mut raw_json = Value::Str(raw_text.clone());
     let raw_payload = match kassiber_pytext::loads(&py_str(&raw_json)) {
         Ok(Value::Dict(mut payload)) => {
-            payload.retain(|(key, _)| !matches!(key, Key::Str(name) if name.as_str() == Some("_kassiber_provenance")));
+            payload.retain(|(key, _)| !matches!(key, Key::Str(name) if name.as_str() == Some("_kassiber_provenance") || name.as_str() == Some(crate::file_import::BARK_SYNC)));
             let label =
                 kassiber_pytext::lower(kassiber_pytext::strip(source_label)).replace('_', "-");
             if matches!(label.as_str(), "lnd" | "core-lightning") {

@@ -22,6 +22,7 @@ pub use fee_reading::{
 };
 pub mod exchange_api;
 mod generic_json;
+pub(crate) use generic_json::BARK_SYNC;
 pub mod ledger;
 mod ledgerlive;
 mod markers;
@@ -1737,11 +1738,14 @@ fn merge(
             .and_then(Json::as_str)
             .is_some_and(|s| s.trim().eq_ignore_ascii_case("btcpay_bark_wallet"))
     };
+    // The Bark sync's stamps: an on-chain send's provenance or a Lightning
+    // row's `BARK_SYNC`; a row stored before takes it on a re-sync.
     let has_bark_provenance = |v: &Json| {
         v.get("_kassiber_provenance")
             .and_then(|p| p.get("import_source"))
             .and_then(Json::as_str)
             .is_some_and(|s| s.trim().eq_ignore_ascii_case("btcpay-bark"))
+            || v.get(BARK_SYNC) == Some(&Json::Bool(true))
     };
     let bark_provenance_upgrade =
         r.bark_sync && !has_bark_provenance(&raw) && has_bark_provenance(&raw_incoming);
