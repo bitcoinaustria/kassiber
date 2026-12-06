@@ -653,42 +653,44 @@ fn unsafe_stored_output_cells_refuse_the_export_without_values() {
 /// one `journals process` runs) and verifies identical.
 #[test]
 fn every_registered_country_default_exports_and_reproduces() {
-    for country in kassiber_tax_countries::COUNTRIES {
-        let fiat = match country.fiat {
-            kassiber_tax_countries::Fiat::Fixed(code) => code,
-            kassiber_tax_countries::Fiat::Profile => "EUR",
-        };
-        let seed = format!(
-            "UPDATE profiles SET tax_country='{}', gains_algorithm='{}', cost_basis_pool_scope='{}', fiat_currency='{fiat}';",
-            country.code, country.default_method, country.default_pool_scope
-        );
-        let (root, book) = book("paired-fee-processed", &seed);
-        let exported = kassiber_replay::export(
-            book.connection(),
-            None,
-            None,
-            PASSPHRASE,
-            "2026-11-14T00:00:00+00:00",
-            "0.0.0-test",
-            &kassiber_transfers::SystemSources,
-        )
-        .unwrap_or_else(|error| panic!("{}: {error:?}", country.code));
-        let manifest = &exported.manifest;
-        assert_eq!(manifest["tax"]["country"], country.code, "{manifest}");
-        assert_eq!(
-            manifest["tax"]["gains_algorithm"], country.default_method,
-            "{manifest}"
-        );
-        assert_eq!(
-            manifest["stored_check"]["status"], "identical",
-            "{}: the bundle's recomputation is not the book's: {manifest}",
-            country.code
-        );
-        let report = kassiber_replay::verify(&exported.sealed, PASSPHRASE, 5).unwrap();
-        assert_eq!(report["status"], "identical", "{}: {report}", country.code);
-        drop(book);
-        std::fs::remove_dir_all(root).unwrap();
-    }
+    kassiber_backup::with_test_work_factor(10, || {
+        for country in kassiber_tax_countries::COUNTRIES {
+            let fiat = match country.fiat {
+                kassiber_tax_countries::Fiat::Fixed(code) => code,
+                kassiber_tax_countries::Fiat::Profile => "EUR",
+            };
+            let seed = format!(
+                "UPDATE profiles SET tax_country='{}', gains_algorithm='{}', cost_basis_pool_scope='{}', fiat_currency='{fiat}';",
+                country.code, country.default_method, country.default_pool_scope
+            );
+            let (root, book) = book("paired-fee-processed", &seed);
+            let exported = kassiber_replay::export(
+                book.connection(),
+                None,
+                None,
+                PASSPHRASE,
+                "2026-11-14T00:00:00+00:00",
+                "0.0.0-test",
+                &kassiber_transfers::SystemSources,
+            )
+            .unwrap_or_else(|error| panic!("{}: {error:?}", country.code));
+            let manifest = &exported.manifest;
+            assert_eq!(manifest["tax"]["country"], country.code, "{manifest}");
+            assert_eq!(
+                manifest["tax"]["gains_algorithm"], country.default_method,
+                "{manifest}"
+            );
+            assert_eq!(
+                manifest["stored_check"]["status"], "identical",
+                "{}: the bundle's recomputation is not the book's: {manifest}",
+                country.code
+            );
+            let report = kassiber_replay::verify(&exported.sealed, PASSPHRASE, 5).unwrap();
+            assert_eq!(report["status"], "identical", "{}: {report}", country.code);
+            drop(book);
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    });
 }
 
 /// Fifth review: a `status` held in `raw_json` text keeps both shapes. An
@@ -1272,42 +1274,44 @@ fn platform_rails_and_columns_decide_alike_in_the_bundle() {
         ("river", serde_json::json!({"DESTINATION": other}), false),
         ("river", serde_json::json!({"destination": ADDRESS}), true),
     ];
-    for (kind, platform, links) in cases {
-        let case = format!("{kind} {platform}");
-        let (root, book) = book("plain-unchanged", &platform_rows(kind, &platform));
-        let linked: i64 = book
-            .connection()
-            .query_row(
-                "SELECT COUNT(*) FROM journal_custody_decisions WHERE source_transaction_id = 'x-out' AND reason IN ('exchange_amount_time_unique', 'exchange_txid_exact')",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(
-            linked == 1,
-            links,
-            "{case}: {:?}",
-            quarantine_reasons(book.connection())
-        );
-        let exported = export(book.connection());
-        let manifest = &exported.manifest;
-        assert_eq!(
-            manifest["pseudonymization"]["faithful"], true,
-            "{case}: {manifest:#}"
-        );
-        assert_eq!(manifest["stored_check"]["status"], "identical", "{case}");
-        assert_eq!(
-            kassiber_replay::verify(&exported.sealed, PASSPHRASE, 3).unwrap()["status"],
-            "identical",
-            "{case}"
-        );
-        let document = open(&exported.sealed);
-        let inputs = document["parts"]["inputs"].as_str().unwrap();
-        assert!(
-            !inputs.contains(ADDRESS) && !inputs.contains(other),
-            "{case}"
-        );
-        drop(book);
-        std::fs::remove_dir_all(root).unwrap();
-    }
+    kassiber_backup::with_test_work_factor(10, || {
+        for (kind, platform, links) in cases {
+            let case = format!("{kind} {platform}");
+            let (root, book) = book("plain-unchanged", &platform_rows(kind, &platform));
+            let linked: i64 = book
+                .connection()
+                .query_row(
+                    "SELECT COUNT(*) FROM journal_custody_decisions WHERE source_transaction_id = 'x-out' AND reason IN ('exchange_amount_time_unique', 'exchange_txid_exact')",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(
+                linked == 1,
+                links,
+                "{case}: {:?}",
+                quarantine_reasons(book.connection())
+            );
+            let exported = export(book.connection());
+            let manifest = &exported.manifest;
+            assert_eq!(
+                manifest["pseudonymization"]["faithful"], true,
+                "{case}: {manifest:#}"
+            );
+            assert_eq!(manifest["stored_check"]["status"], "identical", "{case}");
+            assert_eq!(
+                kassiber_replay::verify(&exported.sealed, PASSPHRASE, 3).unwrap()["status"],
+                "identical",
+                "{case}"
+            );
+            let document = open(&exported.sealed);
+            let inputs = document["parts"]["inputs"].as_str().unwrap();
+            assert!(
+                !inputs.contains(ADDRESS) && !inputs.contains(other),
+                "{case}"
+            );
+            drop(book);
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    });
 }

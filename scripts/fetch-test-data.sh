@@ -8,7 +8,8 @@
 # checks every file against the hash the lock records. Tests read the data
 # only from there. See docs/reference/testing.md#generated-test-data.
 #
-#   scripts/fetch-test-data.sh            fetch and verify (the default)
+#   scripts/fetch-test-data.sh [--only PREFIX]... [--exclude PREFIX]...
+#       fetch and verify (the default; optional prefix filters select a subset)
 #   scripts/fetch-test-data.sh --check    verify only; fail if anything is off
 #   scripts/fetch-test-data.sh --publish [new-path...]
 #       commit the locked files as they are now (plus any new paths) to the
@@ -24,20 +25,72 @@ lock=tests/test-data.lock
 stamp_dir=.test-data
 remote=${KASSIBER_TEST_DATA_REMOTE:-origin}
 mode=fetch
-case "${1:-}" in
-  --check) mode=check ;;
-  --publish) mode=publish; shift ;;
-  --ignore) mode=ignore ;;
-  -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
-  "") ;;
-  *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
-esac
+only_prefixes=()
+exclude_prefixes=()
+only_count=0
+exclude_count=0
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --check) mode=check; shift ;;
+    --publish) mode=publish; shift; break ;;
+    --ignore) mode=ignore; shift ;;
+    --only)
+      [ "$#" -ge 2 ] || { echo "--only requires a prefix" >&2; exit 2; }
+      only_prefixes+=("${2%/}")
+      only_count=$((only_count + 1))
+      shift 2
+      ;;
+    --exclude)
+      [ "$#" -ge 2 ] || { echo "--exclude requires a prefix" >&2; exit 2; }
+      exclude_prefixes+=("${2%/}")
+      exclude_count=$((exclude_count + 1))
+      shift 2
+      ;;
+    -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
+    *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
+  esac
+done
 
 [ -f "$lock" ] || { echo "$lock is missing" >&2; exit 1; }
 branch=$(sed -n 's/^branch //p' "$lock")
 commit=$(sed -n 's/^commit //p' "$lock")
 [ -n "$branch" ] && [ -n "$commit" ] || { echo "$lock names no branch or commit" >&2; exit 1; }
-entries=$(grep -E '^[0-9a-f]{40} ' "$lock" || true)
+all_entries=$(grep -E '^[0-9a-f]{40} ' "$lock" || true)
+
+filter_entries() {
+  local line path keep prefix
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    path=${line#* }
+    if [ "$only_count" -gt 0 ]; then
+      keep=0
+      for prefix in "${only_prefixes[@]}"; do
+        case "$path" in
+          "$prefix"|"$prefix"/*) keep=1; break ;;
+        esac
+      done
+      [ "$keep" -eq 1 ] || continue
+    fi
+    if [ "$exclude_count" -gt 0 ]; then
+      keep=1
+      for prefix in "${exclude_prefixes[@]}"; do
+        case "$path" in
+          "$prefix"|"$prefix"/*) keep=0; break ;;
+        esac
+      done
+      [ "$keep" -eq 1 ] || continue
+    fi
+    printf '%s\n' "$line"
+  done <<< "$all_entries"
+}
+
+filtered=0
+if [ "$only_count" -gt 0 ] || [ "$exclude_count" -gt 0 ]; then
+  filtered=1
+  entries=$(filter_entries)
+else
+  entries="$all_entries"
+fi
 
 stale() {
   # Print every locked path that is missing or differs from its recorded hash.
@@ -71,6 +124,7 @@ write_stamp() {
 }
 
 if [ "$mode" = ignore ]; then
+  [ "$filtered" -eq 0 ] || { echo "--only/--exclude cannot be combined with --ignore" >&2; exit 2; }
   write_ignore
   exit 0
 fi
@@ -83,12 +137,15 @@ if [ "$mode" = check ]; then
     echo "Run scripts/fetch-test-data.sh" >&2
     exit 1
   fi
-  write_stamp
+  if [ "$filtered" -eq 0 ]; then
+    write_stamp
+  fi
   echo "Test data matches $lock ($commit)"
   exit 0
 fi
 
 if [ "$mode" = publish ]; then
+  [ "$filtered" -eq 0 ] || { echo "--only/--exclude cannot be combined with --publish" >&2; exit 2; }
   parent=$(git rev-parse -q --verify "refs/heads/$branch^{commit}" || git rev-parse -q --verify "$commit^{commit}" || true)
   index=$(mktemp)
   trap 'rm -f "$index"' EXIT
@@ -133,18 +190,35 @@ git cat-file -e "$commit^{commit}" 2>/dev/null ||
 
 missing=$(stale)
 if [ -n "$missing" ]; then
-  # No associative arrays here: macOS runners still ship bash 3.2.
+  # Verify every missing path's blob hash in the pinned commit once, then
+  # unpack all of them via `git archive` instead of spawning git per file.
+  tree_index=$(git ls-tree -r --full-tree "$commit" | awk '{print $3 " " $4}')
+  mismatch=$(awk '
+    NR==FNR { tree[$2] = $1; next }
+    { want = $1; path = $2; if (tree[path] != want) print path " (want " want ", tree " (tree[path] ? tree[path] : "missing") ")" }
+  ' <(printf '%s\n' "$tree_index") <(printf '%s\n' "$entries"))
+  if [ -n "$mismatch" ]; then
+    printf 'Lock mismatch against %s:\n%s\n' "$commit" "$mismatch" >&2
+    exit 1
+  fi
+  paths=()
+  total=0
   while IFS= read -r path; do
-    want=$(printf '%s\n' "$entries" | awk -v p="$path" '{blob=$1; $1=""; sub(/^ /, ""); if ($0 == p) print blob}')
-    held=$(git rev-parse -q --verify "$commit:$path" 2>/dev/null || true)
-    [ "$held" = "$want" ] ||
-      { echo "$lock pins $path at $want, but $commit holds ${held:-nothing}" >&2; exit 1; }
-    mkdir -p "$(dirname "$path")"
-    git cat-file blob "$want" > "$path.fetch-tmp"
-    mv "$path.fetch-tmp" "$path"
+    if [ -n "$path" ]; then
+      paths+=("$path")
+      total=$((total + 1))
+    fi
   done <<< "$missing"
+  # Chunk pathspec arguments so Windows MSYS2 command-line limits stay safe.
+  i=0
+  while [ "$i" -lt "$total" ]; do
+    git -c core.autocrlf=false archive --format=tar "$commit" -- "${paths[@]:i:100}" | tar -xf -
+    i=$((i + 100))
+  done
 fi
 bad=$(stale)
 [ -z "$bad" ] || { printf 'Test data still differs after fetching:\n%s\n' "$bad" >&2; exit 1; }
-write_stamp
+if [ "$filtered" -eq 0 ]; then
+  write_stamp
+fi
 echo "Test data at $commit ($(printf '%s\n' "$entries" | grep -c . || true) files)"

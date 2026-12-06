@@ -536,6 +536,8 @@ fn archive(args: &[String]) -> ExitCode {
 }
 
 /// `extract OUT DIR`: the archives `archive` wrote, as a recording directory.
+/// Archives are independent (`sessions.tar.gz` and `blobs-XX.tar.gz` hold
+/// disjoint entries), so extracting them in parallel saturates multi-core runners.
 fn extract(args: &[String]) -> ExitCode {
     let (Some(src), Some(dst)) = (args.first(), args.get(1)) else {
         eprintln!("usage: session-replay extract ARCHIVES DIR");
@@ -558,54 +560,79 @@ fn extract(args: &[String]) -> ExitCode {
     if fs::create_dir_all(dst.join("sessions")).is_err() {
         return ExitCode::from(2);
     }
-    for name in names {
-        let Ok(file) = fs::File::open(&name) else {
+    // Pre-create all 256 hex shard directories once so parallel archive workers
+    // don't contend on `create_dir_all` for every extracted blob.
+    for prefix in 0u16..256 {
+        if fs::create_dir_all(dst.join("blobs").join(format!("{prefix:02x}"))).is_err() {
             return ExitCode::from(2);
-        };
-        let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
-        let Ok(entries) = archive.entries() else {
-            eprintln!("cannot read {}", name.display());
-            return ExitCode::from(2);
-        };
-        for entry in entries {
-            let Ok(mut entry) = entry else {
-                eprintln!("cannot read {}", name.display());
-                return ExitCode::from(2);
-            };
-            let Ok(path) = entry.path().map(|p| p.to_string_lossy().into_owned()) else {
-                return ExitCode::from(2);
-            };
-            let mut bytes = Vec::new();
-            if std::io::Read::read_to_end(&mut entry, &mut bytes).is_err() {
-                return ExitCode::from(2);
-            }
-            // Only the two kinds of names `archive` writes; nothing else,
-            // and no path that could leave DIR.
-            let written = match path.split_once('/') {
-                Some(("sessions", file))
-                    if !file.contains('/') && !file.starts_with('.') && file.ends_with(".json") =>
-                {
-                    fs::write(dst.join("sessions").join(file), &bytes).map_err(|e| e.to_string())
-                }
-                Some(("blobs", part))
-                    if !part.contains('/')
-                        && part.trim_end_matches(".pages").len() == 64
-                        && part
-                            .trim_end_matches(".pages")
-                            .bytes()
-                            .all(|b| b.is_ascii_hexdigit()) =>
-                {
-                    blobs.put_part(part, &bytes).map_err(|e| e.to_string())
-                }
-                _ => Err(format!("unexpected entry {path}")),
-            };
-            if let Err(error) = written {
-                eprintln!("{}: {error}", name.display());
-                return ExitCode::from(2);
-            }
         }
     }
+    let error: Mutex<Option<String>> = Mutex::new(None);
+    let next = AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get().min(names.len()).max(1))
+        .unwrap_or(4);
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                if error.lock().unwrap().is_some() {
+                    break;
+                }
+                let idx = next.fetch_add(1, Ordering::Relaxed);
+                let Some(name) = names.get(idx) else { break };
+                let result = extract_one(name, &dst, &blobs);
+                if let Err(err) = result {
+                    let mut slot = error.lock().unwrap();
+                    if slot.is_none() {
+                        *slot = Some(format!("{}: {err}", name.display()));
+                    }
+                    break;
+                }
+            });
+        }
+    });
+    if let Some(err) = error.into_inner().unwrap() {
+        eprintln!("{err}");
+        return ExitCode::from(2);
+    }
     ExitCode::SUCCESS
+}
+
+fn extract_one(name: &Path, dst: &Path, blobs: &Blobs) -> Result<(), String> {
+    let file = fs::File::open(name).map_err(|e| e.to_string())?;
+    let mut archive = tar::Archive::new(flate2::read::GzDecoder::new(file));
+    let entries = archive.entries().map_err(|e| e.to_string())?;
+    for entry in entries {
+        let mut entry = entry.map_err(|e| e.to_string())?;
+        let path = entry
+            .path()
+            .map_err(|e| e.to_string())?
+            .to_string_lossy()
+            .into_owned();
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut entry, &mut bytes).map_err(|e| e.to_string())?;
+        // Only the two kinds of names `archive` writes; nothing else,
+        // and no path that could leave DIR.
+        match path.split_once('/') {
+            Some(("sessions", file))
+                if !file.contains('/') && !file.starts_with('.') && file.ends_with(".json") =>
+            {
+                fs::write(dst.join("sessions").join(file), &bytes).map_err(|e| e.to_string())?;
+            }
+            Some(("blobs", part))
+                if !part.contains('/')
+                    && part.trim_end_matches(".pages").len() == 64
+                    && part
+                        .trim_end_matches(".pages")
+                        .bytes()
+                        .all(|b| b.is_ascii_hexdigit()) =>
+            {
+                blobs.put_part(part, &bytes).map_err(|e| e.to_string())?;
+            }
+            _ => return Err(format!("unexpected entry {path}")),
+        }
+    }
+    Ok(())
 }
 
 fn main() -> ExitCode {

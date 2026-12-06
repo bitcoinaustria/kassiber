@@ -91,7 +91,7 @@ jobs:
       matrix:
         include:
           - label: macOS arm64
-            os: blacksmith-6vcpu-macos-26
+            os: macos-latest
             target: macos-arm64
             triple: aarch64-apple-darwin
             exe_ext: ""
@@ -99,13 +99,13 @@ jobs:
           # Ubuntu 22.04 is the glibc 2.35 floor the AppImage, deb and rpm
           # declare; scripts/build-rust-cli.sh refuses a binary above it.
           - label: Linux x86_64
-            os: blacksmith-4vcpu-ubuntu-2404
+            os: ubuntu-22.04
             target: linux-x64
             triple: x86_64-unknown-linux-gnu
             exe_ext: ""
             archive: tar
           - label: Windows x86_64
-            os: blacksmith-4vcpu-windows-2025
+            os: windows-latest
             target: windows-x64
             triple: x86_64-pc-windows-msvc
             exe_ext: ".exe"
@@ -307,21 +307,21 @@ jobs:
       matrix:
         include:
           - label: macOS arm64
-            os: blacksmith-6vcpu-macos-26
+            os: macos-latest
             target: macos-arm64
             triple: aarch64-apple-darwin
             exe_ext: ""
           # Ubuntu 22.04 is the glibc 2.35 floor the deb, rpm and AppImage
           # declare; build-packages.sh checks both binaries against it.
           - label: Linux
-            os: blacksmith-4vcpu-ubuntu-2404
+            os: ubuntu-22.04
             target: linux-x64
             triple: x86_64-unknown-linux-gnu
             exe_ext: ""
           # windows-2025 (windows-latest) has WiX v3 but no NSIS; the 2022
           # image has both.
           - label: Windows
-            os: blacksmith-4vcpu-windows-2025
+            os: windows-2022
             target: windows-x64
             triple: x86_64-pc-windows-msvc
             exe_ext: ".exe"
@@ -531,7 +531,7 @@ jobs:
     needs:
       - build-cli
       - build-desktop
-    runs-on: blacksmith-4vcpu-ubuntu-2604
+    runs-on: ubuntu-latest
     timeout-minutes: 25
     if: >-
       github.event_name == 'push' ||
@@ -541,7 +541,7 @@ jobs:
 
     steps:
       - name: Check out Kassiber source
-        uses: useblacksmith/checkout@v1
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -667,7 +667,7 @@ jobs:
 
       - name: Check out Homebrew tap
         if: steps.homebrew-tap.outputs.enabled == 'true'
-        uses: useblacksmith/checkout@v1
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           repository: ${{ env.HOMEBREW_TAP_REPOSITORY }}
           ref: ${{ env.HOMEBREW_TAP_BRANCH }}

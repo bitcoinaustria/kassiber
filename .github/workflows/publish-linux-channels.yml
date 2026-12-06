@@ -41,14 +41,14 @@ concurrency:
 jobs:
   prepare:
     name: Verify release and render channel definitions
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     outputs:
       release_commit: ${{ steps.release-ref.outputs.commit }}
     steps:
       - name: Require the trusted main workflow ref
         run: test "$GITHUB_REF" = "refs/heads/main"
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -238,10 +238,10 @@ jobs:
     if: inputs.publish_repositories == true
     needs: prepare
     environment: linux-packaging-production
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           ref: ${{ needs.prepare.outputs.release_commit }}
           persist-credentials: false
@@ -458,7 +458,7 @@ jobs:
     if: inputs.publish_aur == true
     needs: prepare
     environment: linux-packaging-production
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
@@ -526,10 +526,10 @@ jobs:
     if: inputs.publish_nix == true
     needs: prepare
     environment: linux-packaging-production
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: useblacksmith/checkout@v1
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           ref: ${{ needs.prepare.outputs.release_commit }}
           persist-credentials: false
@@ -538,7 +538,7 @@ jobs:
           name: linux-channel-definitions-${{ inputs.tag_name }}
           path: channels
       - name: Check out project-owned Nix channel
-        uses: useblacksmith/checkout@v1
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
           repository: ${{ vars.NIX_CHANNEL_REPOSITORY }}
           ref: ${{ vars.NIX_CHANNEL_BRANCH || 'main' }}

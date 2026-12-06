@@ -135,14 +135,14 @@ def run_exchange_api_case(
         **(times or {}),
     }
     transactions = [
-        {"id": "fixture-buy", "type": "buy", "created_at": timestamps["buy_time"],
+        {"id": "fixture-buy", "type": "buy", "status": "completed", "created_at": timestamps["buy_time"],
          "amount": {"amount": "0.01", "currency": "BTC"},
          "native_amount": {"amount": "1000", "currency": "EUR"}, "buy": {"commission": "1"}},
-        {"id": "fixture-withdrawal", "type": "send", "created_at": timestamps["withdrawal_time"],
+        {"id": "fixture-withdrawal", "type": "send", "status": "completed", "created_at": timestamps["withdrawal_time"],
          "amount": {"amount": str(-withdrawal), "currency": "BTC"}, "network": {"hash": withdrawal_txid}},
-        {"id": "fixture-deposit", "type": "exchange_deposit", "created_at": timestamps["deposit_time"],
+        {"id": "fixture-deposit", "type": "exchange_deposit", "status": "completed", "created_at": timestamps["deposit_time"],
          "amount": {"amount": str(deposit), "currency": "BTC"}, "network": {"hash": deposit_txid}},
-        {"id": "fixture-sell", "type": "sell", "created_at": timestamps["sell_time"],
+        {"id": "fixture-sell", "type": "sell", "status": "completed", "created_at": timestamps["sell_time"],
          "amount": {"amount": "-0.001", "currency": "BTC"},
          "native_amount": {"amount": "149", "currency": "EUR"}},
     ]
