@@ -527,7 +527,7 @@ const REFERENCE_TABLES: &[&str] = &[
     "wallet_policy_epochs",
     "wallet_utxos",
 ];
-const ENVIRONMENTS: &[&str] = &["main", "test", "signet", "regtest"];
+const ENVIRONMENTS: &[&str] = &["main", "test", "testnet4", "signet", "regtest"];
 /// A term's `review_kind`: the pair kind it was reviewed as
 /// (`transfers/src/pair_authoring.rs` KINDS), read for its transfer kind.
 const REVIEW_KINDS: &[&str] = &[

@@ -1,13 +1,13 @@
 //! Local building blocks of the wallet detail: shadcn Input/Textarea/Checkbox/Select, the
 //! Dialog frame, Card variants, Badge, CopyButton, DetailRow and the Tailwind tint helpers.
 
-use rune::{Color, El, Icon, Shadow, TextEdit, TextStyle, col, el, row, text, text_input};
+use rune::{Color, El, Shadow, TextEdit, TextStyle, col, el, row, text, text_input};
 
 use crate::app::App;
 use crate::i18n::t;
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant, button, icon_button};
+use crate::txdetail::widgets::{Variant, icon_button};
 use crate::ui::ic;
 use crate::ui::oneline::{Cut, revealed};
 
@@ -403,8 +403,9 @@ pub fn detail_row(tk: &Tk, label: &str, value: &str, kind: Val, trailing: Option
     r
 }
 
-/// `CopyButton` (`outline icon-xs`, or `ghost size-5`): `crate::ui::copy_button` keeping its
-/// check in `wallets.detail.copied`. `copied` says whether this button's check is showing.
+/// `CopyButton` (1.75 rem, `Outline`, or `Ghost` inside table rows): `crate::ui::copy_button`
+/// keeping its check in `wallets.detail.copied`. `copied` says whether this button's check is
+/// showing.
 pub fn copy_button(
     tk: &Tk,
     key: &str,
@@ -413,17 +414,17 @@ pub fn copy_button(
     ghost: bool,
     copied: bool,
 ) -> El {
-    let (variant, side) = if ghost {
-        (Variant::Ghost, tk.r(1.25))
+    let variant = if ghost {
+        Variant::Ghost
     } else {
-        (Variant::Outline, tk.r(1.75))
+        Variant::Outline
     };
     let k = key.to_owned();
     crate::ui::copy_button(
         tk,
         key,
         variant,
-        side,
+        tk.r(1.75),
         aria.unwrap_or_else(|| t("chrome:copyButton.copy")),
         copied,
         value.to_owned(),
@@ -573,32 +574,6 @@ pub fn dialog_header(tk: &Tk, title: &str, desc: &str) -> El {
 /// `DialogFooter` (`flex-col-reverse gap-2 sm:flex-row sm:justify-end`).
 pub fn dialog_footer(tk: &Tk, items: Vec<El>) -> El {
     row().w_full().justify_end().gap(tk.r(0.5)).children(items)
-}
-
-/// shadcn `Button variant="destructive"` (`bg-destructive text-white`, dark `bg-destructive/60`).
-pub fn destructive_button(tk: &Tk, key: &str, label: &str, enabled: bool) -> El {
-    crate::ui::button::button(
-        tk,
-        key,
-        crate::ui::button::Variant::Destructive,
-        crate::ui::button::Size::Default,
-        None,
-        label,
-        enabled,
-    )
-}
-
-/// A pending-safe button: default/outline from txdetail's widgets.
-pub fn btn(
-    tk: &Tk,
-    key: &str,
-    variant: Variant,
-    size: Size,
-    glyph: Option<&'static Icon>,
-    label: &str,
-    enabled: bool,
-) -> El {
-    button(tk, key.to_owned(), variant, size, glyph, label, enabled)
 }
 
 /// `Skeleton` (`bg-accent animate-pulse rounded-md`).

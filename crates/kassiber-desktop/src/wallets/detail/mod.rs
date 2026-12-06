@@ -215,6 +215,8 @@ pub static CERT_HOST: crate::settings::certtrust::Host = crate::settings::certtr
             "wallets.detail.backends",
         );
     },
+    // A wallet's backend is always a saved one.
+    candidate: |_| None,
 };
 
 #[derive(Default)]

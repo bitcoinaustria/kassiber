@@ -255,6 +255,11 @@
     "--features",
     "test-harness"
    ],
+   "package_features": {
+    "kassiber": [
+     "test-harness"
+    ]
+   },
    "resolve_target": {
     "tests_dir": "crates/journals/tests",
     "extra": {

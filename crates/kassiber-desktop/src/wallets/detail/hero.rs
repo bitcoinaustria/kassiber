@@ -10,10 +10,10 @@ use crate::app::{App, Currency};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Variant, button_surface};
+use crate::ui::button::{Size, Variant, button_busy, icon_button};
 use crate::ui::oneline::{Cut, revealed};
 use crate::ui::popup::TriggerExt;
-use crate::ui::{ic, sensitive};
+use crate::ui::sensitive;
 use crate::wallets::conn::{Conn, kind_label};
 
 pub fn header(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn) -> El {
@@ -58,17 +58,17 @@ pub fn header(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Con
                 ),
         );
     }
-    let back = button_surface(
+    let back = icon_button(
         tk,
-        row().key("wd-back").size(tk.r(2.0), tk.r(2.0)).center(),
-        Variant::Outline,
+        "wd-back",
+        Variant::Ghost,
         tk.r(2.0),
+        &I::ARROW_LEFT,
+        tk.r(1.0),
+        t("connections:detail.backToWallets"),
     )
     .role("link")
-    .label(t("connections:detail.backToWallets"))
-    .focusable(true)
-    .on_press(|a: &mut App| a.navigate("/connections"))
-    .child(ic(&I::ARROW_LEFT, tk.r(1.0), tk.fg));
+    .on_press(|a: &mut App| a.navigate("/connections"));
     let left = row()
         .min_w(0.0)
         .grow(1.0)
@@ -104,49 +104,32 @@ pub fn header(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Con
             ("label", &c.label),
         ],
     );
-    let mut glyph = ic(&I::REFRESH_CW, tk.r(1.0), tk.fg);
-    if running {
-        glyph = glyph.looping(rune::LoopSpec::rotation(1.0));
-    }
-    let mut refresh = button_surface(
+    let mut refresh = button_busy(
         tk,
-        row()
-            .key("wd-refresh")
-            .h(tk.r(2.0))
-            .px(tk.r(0.625))
-            .gap(tk.r(0.5))
-            .center(),
+        "wd-refresh",
         Variant::Outline,
-        tk.r(2.0),
+        Size::Sm,
+        running,
+        Some(&I::REFRESH_CW),
+        &t("connections:detail.refresh"),
+        !running,
     )
-    .role("button")
-    .label(refresh_label)
-    .busy(running)
-    .disabled(running)
-    .focusable(!running)
-    .opacity(if running { 0.5 } else { 1.0 })
-    .child(glyph)
-    .child(
-        text(t("connections:detail.refresh"))
-            .font(tk.tsm(500.0))
-            .color(tk.fg),
-    );
+    .label(refresh_label);
     if !running {
         refresh = refresh.on_press(|a: &mut App| super::actions::sync(a, false));
     }
-    let more = button_surface(
+    let more = icon_button(
         tk,
-        row().key("wd-more").size(tk.r(2.0), tk.r(2.0)).center(),
-        Variant::Outline,
+        "wd-more",
+        Variant::Ghost,
         tk.r(2.0),
+        &I::ELLIPSIS,
+        tk.r(1.0),
+        t("connections:detail.moreActions"),
     )
-    .role("button")
-    .label(t("connections:detail.moreActions"))
-    .focusable(true)
     .menu_trigger(app.wallets.detail.menu, |a: &mut App| {
         a.wallets.detail.menu = !a.wallets.detail.menu
-    })
-    .child(ic(&I::ELLIPSIS, tk.r(1.0), tk.fg));
+    });
     if app.wallets.detail.menu {
         super::dialogs::menu(app, tk, layer, c);
     }

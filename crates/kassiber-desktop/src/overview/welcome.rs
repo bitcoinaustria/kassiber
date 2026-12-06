@@ -55,10 +55,11 @@ pub fn view(app: &App, tk: &Tk, s: &Snapshot, width: f32) -> El {
         } else {
             r_title.clone()
         };
-        let mut glyph_el = ic(glyph, tk.r(0.875), tone.text);
-        if busy {
-            glyph_el = glyph_el.looping(rune::LoopSpec::rotation(1.0));
-        }
+        let glyph_el = if busy {
+            crate::ui::loading(tk.r(0.875), tone.text)
+        } else {
+            ic(glyph, tk.r(0.875), tone.text)
+        };
         let mut p = row()
             .key("readiness")
             .gap(tk.r(0.375))

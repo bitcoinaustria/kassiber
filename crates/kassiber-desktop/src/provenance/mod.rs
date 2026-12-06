@@ -1,10 +1,12 @@
-//! Source of funds (`/source-of-funds`), Privacy mirror (`/privacy-mirror`) and Chain analysis (`/chain-analysis`).
+//! Source of funds (`/source-of-funds`), Privacy mirror (`/privacy-mirror`), Key exposure
+//! (`/key-exposure`) and Chain analysis (`/chain-analysis`).
 //!
 //! Registered in `main.rs` (view, poll, keys, scenes) and `app.rs` (state, replies) through the
 //! functions below; everything else for this area lives under `src/provenance/`.
 #![allow(unused_variables)]
 
 pub mod chain;
+pub mod key_exposure;
 pub mod mirror;
 
 use rune::{Cx, El, KeyEvent, Tx};
@@ -18,6 +20,7 @@ pub mod sof;
 #[derive(Default)]
 pub struct Ui {
     pub chain: chain::State,
+    pub key_exposure: key_exposure::State,
     pub mirror: mirror::State,
     /// Source of funds (`/source-of-funds`).
     pub sof: sof::Sof,
@@ -27,7 +30,7 @@ pub struct Ui {
 pub fn owns(path: &str) -> bool {
     matches!(
         path,
-        "/source-of-funds" | "/privacy-mirror" | "/chain-analysis"
+        "/source-of-funds" | "/privacy-mirror" | "/key-exposure" | "/chain-analysis"
     )
 }
 
@@ -36,6 +39,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
     match app.route.path() {
         "/chain-analysis" => chain::page::view(app, cx, tk, layer),
         mirror::ROUTE => mirror::view(app, cx, tk, layer),
+        key_exposure::ROUTE => key_exposure::view(app, cx, tk, layer),
         p if p == sof::ROUTE => sof::page::view(app, cx, tk, layer),
         _ => crate::ui::not_found_page(app, tk),
     }
@@ -46,6 +50,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
 pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     let mut changed = chain::poll(app, tx);
     changed |= mirror::poll(app, tx);
+    changed |= key_exposure::poll(app, tx);
     changed |= sof::poll(app, tx);
     changed
 }
@@ -54,12 +59,16 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     chain::on_reply(app, tag, r);
     mirror::on_reply(app, tag, r);
+    key_exposure::on_reply(app, tag, r);
     sof::on_reply(app, tag, r);
 }
 
 /// Key presses before the shell sees them; true when handled.
 pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    chain::on_key(app, ev, tx) || mirror::on_key(app, ev, tx) || sof::on_key(app, ev, tx)
+    chain::on_key(app, ev, tx)
+        || mirror::on_key(app, ev, tx)
+        || key_exposure::on_key(app, ev, tx)
+        || sof::on_key(app, ev, tx)
 }
 
 /// Headless runs: load what the current route needs before the first frame (block on the
@@ -68,13 +77,14 @@ pub fn prime(app: &mut App) {
     match app.route.path() {
         "/chain-analysis" => chain::prime(app),
         mirror::ROUTE => mirror::prime(app),
+        key_exposure::ROUTE => key_exposure::prime(app),
         p if p == sof::ROUTE => sof::prime(app),
         _ => {}
     }
 }
 
 /// Named states for `--scene` (headless snapshots and the parity harness); prefix names with
-/// `provenance-`.
+/// `provenance-` (Key exposure's keep the page's own name, `key-exposure-`).
 pub const SCENES: &[crate::app::Scene] = &[
     ("provenance-chain-default", |a| {
         chain::scenes::open(a, "/chain-analysis")
@@ -158,6 +168,24 @@ pub const SCENES: &[crate::app::Scene] = &[
     ("provenance-mirror-empty", mirror::scenes::empty),
     ("provenance-mirror-nothing", mirror::scenes::nothing_found),
     ("provenance-mirror-drill", mirror::scenes::drill),
+    // Key exposure (src/provenance/key_exposure/scenes.rs).
+    ("key-exposure-default", key_exposure::scenes::with_rows),
+    ("key-exposure-light", key_exposure::scenes::light),
+    ("key-exposure-de", key_exposure::scenes::german),
+    ("key-exposure-narrow", key_exposure::scenes::with_rows),
+    ("key-exposure-loading", key_exposure::scenes::loading),
+    ("key-exposure-error", key_exposure::scenes::error),
+    ("key-exposure-empty", key_exposure::scenes::empty),
+    ("key-exposure-filtered", key_exposure::scenes::filtered),
+    ("key-exposure-expanded", key_exposure::scenes::expanded),
+    ("key-exposure-why", key_exposure::scenes::why),
+    ("key-exposure-picked", key_exposure::scenes::picked),
+    (
+        "key-exposure-taproot-hidden",
+        key_exposure::scenes::taproot_hidden,
+    ),
+    ("key-exposure-with-empty", key_exposure::scenes::with_empty),
+    ("key-exposure-many", key_exposure::scenes::many),
 ];
 
 /// Source of funds' scenes (registered beside `SCENES` in main.rs).

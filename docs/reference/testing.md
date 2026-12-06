@@ -176,7 +176,10 @@ race on replay. Those sessions get the hold back from the tape
 `crates/session-replay/src/replay.rs`): the first history request waits, the
 test's input goes in once it is held, and the request finishes when the test
 let it. For `test_live_freshness_controls_remain_available_during_fetch` that
-is after the control has answered. For
+is after the control has answered. In
+`test_live_freshness_refuses_replay_and_foreign_request_cancellation`
+the first duplicate execute must receive its rejection before the history
+request can finish. For
 `test_live_freshness_eof_joins_the_request_before_exit` (the input is EOF) and
 `test_live_freshness_encrypted_request_connection_and_lock_cleanup` (a lock)
 the daemon stops and joins the request before it answers or exits: the hold
@@ -233,6 +236,9 @@ seed, test clock and reported-version hooks.
 - `KASSIBER_TEST_NET_TAPE=record:<file>`, `replay:<file>` or
   `replay-strict:<file>` records a process's connections as a plaintext tape
   or serves them from one without opening a socket (`crates/net/src/tape.rs`).
+  New recordings carry a wire-version header. Recording and replay both use
+  separate HTTP connections and serial wallet waves so the recorded request
+  order is reproducible. Unversioned tapes retain their historical wire format.
   A strict replay notes every request the recording never answered in
   `<file>.misses`.
 - `KASSIBER_TEST_SQLITE_SEED` seeds SQLite's id generator, so random row ids
@@ -416,17 +422,29 @@ sign-off.
 
 ## Pull-request CI
 
-Pull requests run CI only on request, not on every push: adding the `ci`
-label starts one run of `ci.yml`, `credential-platforms.yml`,
-`linux-packaging.yml` and `prerelease-binaries.yml` (each within its path
-filter) on the pull request's head at that moment. The run takes the label
-off again, so adding it once more requests the next run, for example after
-new commits: `gh pr edit <number> --add-label ci`. Request a run before
-merging; a pull request nobody labeled has no checks for its head. Another
-label starts a run whose jobs skip and whose `required` fails with "CI was
-not requested for this head" (a skipped `required` would read as passing),
-even on a head an earlier requested run passed; add `ci` again then. Pushes
-to `main` still run every workflow.
+Pull requests run CI only on request, not on every push, through one of two
+labels on the pull request's head at that moment:
+
+- `ci` is the fast lane: `ci.yml`'s Rust crates, tooling and Linux desktop
+  jobs.
+- `ci-full` adds the full lane: the recorded-session replay, the
+  chain-observer harness, the macOS and Windows desktop builds, and
+  `credential-platforms.yml`, `linux-packaging.yml` and
+  `prerelease-binaries.yml` (each within its path filter). Use it when a
+  change reaches what the replayed sessions record: CLI or daemon output,
+  stored data, the AI catalog, prompts or skill references. Even then the
+  replay is skipped when a pull request changes only the desktop app, `docs/`
+  or top-level Markdown.
+
+The run takes the label off again, so adding it once more requests the next
+run, for example after new commits: `gh pr edit <number> --add-label ci` (or
+`ci-full`). Request a run before merging; a pull request nobody labeled has
+no checks for its head. Another label starts a run whose jobs skip and whose
+`required` fails with "CI was not requested for this head" (a skipped
+`required` would read as passing), even on a head an earlier requested run
+passed; add a CI label again then. Pushes to `main` run every workflow and
+the full lane, so a change merged after only `ci` still gets its replay on
+`main`.
 
 The required PR workflow (`.github/workflows/ci.yml`) runs independent jobs
 that each fetch the locked test data first:

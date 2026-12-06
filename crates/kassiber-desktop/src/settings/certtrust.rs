@@ -1,4 +1,4 @@
-//! Confirmed trust for a saved backend's TLS certificate (lib/certificateTrust.ts,
+//! Confirmed trust for a backend's TLS certificate (lib/certificateTrust.ts,
 //! components/kb/settings/TrustCertificateDialog.tsx and CertificateTrustOffer.tsx;
 //! docs/reference/backends.md#self-signed-certificates).
 //!
@@ -12,11 +12,14 @@
 //!
 //! Two hosts use it: the backend page in Settings (`backend::CERT_HOST`) and the wallet page's
 //! sync error (`wallets::detail::CERT_HOST`). Each keeps its own [`Trust`] state and reply tags.
+//! The backend page also offers it for a new backend before it is saved: the dialog then names
+//! the form's [`Candidate`] (kind, URL, proxy) instead of a saved backend, and a confirmed trust
+//! hands the pin's path back to the form instead of changing a saved row.
 
 use rune::{Color, El, Shadow, col, row, text};
 use serde_json::{Value, json};
 
-use crate::app::{App, Reply};
+use crate::app::{App, Reply, Ticket};
 use crate::format::{Day, parse_ts};
 use crate::i18n::{Lang, lang, t, tr};
 use crate::icons as I;
@@ -72,12 +75,24 @@ pub fn problem_from_text(text: Option<&str>) -> Option<Problem> {
     }
 }
 
+/// `certificateExpiredFromText`: a connection test that reached a server whose certificate is
+/// past its end date (the daemon's fixed text for `tls_certificate_expired`). Trust cannot help:
+/// an expired certificate is never accepted, pinned or not.
+pub fn expired_from_text(text: Option<&str>) -> bool {
+    text.is_some_and(|s| {
+        s.to_lowercase()
+            .contains("the server's tls certificate has expired")
+    })
+}
+
 /// `CERTIFICATE_ERROR_KEYS`: refusals and failures the dialog explains in its own words (the
 /// translation test walks them; the view maps each refusal itself).
 #[cfg(test)]
 const ERROR_KEYS: &[&str] = &[
     "alreadyTrusted",
     "unpinnable",
+    "expired",
+    "notYetValid",
     "plaintext",
     "unsupported",
     "mismatch",
@@ -110,6 +125,38 @@ pub fn error_key(code: Option<&str>) -> &'static str {
     }
 }
 
+/// A refusal's key, refined by the reason an unpinnable certificate carries: an expired or
+/// not-yet-valid certificate gets its own message (with its date) instead of the catch-all.
+pub fn refusal_key(code: Option<&str>, details: &Value) -> &'static str {
+    match (
+        error_key(code),
+        details.get("reason").and_then(Value::as_str),
+    ) {
+        ("unpinnable", Some("expired")) => "expired",
+        ("unpinnable", Some("not_yet_valid")) => "notYetValid",
+        (key, _) => key,
+    }
+}
+
+/// An unsaved backend the Add backend form describes: what the daemon fetches the certificate of
+/// and binds the trust's `revision` to. Never credentials or a certificate setting.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Candidate {
+    pub kind: String,
+    pub url: String,
+    pub proxy: Option<String>,
+}
+
+impl Candidate {
+    fn args(&self) -> Value {
+        let mut args = json!({"kind": self.kind, "url": self.url});
+        if let Some(p) = &self.proxy {
+            args["proxy"] = json!(p);
+        }
+        args
+    }
+}
+
 /// `ui.backends.certificate.fetch` data (and, with `certificate`, `.trust` data).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Presented {
@@ -122,6 +169,8 @@ pub struct Presented {
     pub not_before: Option<String>,
     pub not_after: Option<String>,
     pub self_signed: bool,
+    /// The DNS and IP names the certificate lists.
+    pub names: Vec<String>,
     pub replaces: Option<String>,
     pub clears_insecure: bool,
     /// The backend setup this certificate was fetched for; trust sends it back.
@@ -162,6 +211,14 @@ impl Presented {
                 .get("self_signed")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+            names: v
+                .get("names")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
             replaces: opt_str(v, "replaces_fingerprint_sha256"),
             clears_insecure: v
                 .get("clears_insecure")
@@ -189,8 +246,10 @@ pub enum Phase {
 #[derive(Default)]
 pub struct Trust {
     pub open: bool,
-    /// The saved backend's name, as the daemon knows it.
+    /// The saved backend's name, as the daemon knows it (empty for a candidate).
     pub backend: String,
+    /// The new backend the dialog was opened for, as it was when fetched (`None`: a saved one).
+    pub candidate: Option<Candidate>,
     /// What to call it on screen.
     pub label: String,
     pub problem: Option<Problem>,
@@ -198,6 +257,11 @@ pub struct Trust {
     /// The certificate the daemon returned (shown, and bound into Trust).
     pub presented: Option<Presented>,
     pub error: Option<&'static str>,
+    /// The date an expired or not-yet-valid certificate's error names.
+    pub error_date: Option<String>,
+    /// The claim on the running fetch or trust's answer ([`App::send_ticket`]): dropped with this
+    /// state (the dialog or its page closing, a book reset), so a late answer reaches nobody.
+    pub ticket: Option<Ticket>,
     /// The fingerprint copy button shows its check until then.
     pub copied_until: f64,
 }
@@ -218,6 +282,9 @@ pub struct Host {
     /// Focus returns here when the dialog closes.
     pub trigger: &'static str,
     pub on_trusted: fn(&mut App, &Presented),
+    /// The new backend the host's form describes now, if it can have its certificate trusted
+    /// before it is saved (hosts of saved backends only: `|_| None`).
+    pub candidate: fn(&App) -> Option<Candidate>,
 }
 
 /// Opens the dialog on its intro (contacts nothing).
@@ -226,6 +293,21 @@ pub fn open(app: &mut App, host: &Host, backend: &str, label: &str, problem: Opt
         open: true,
         backend: backend.to_owned(),
         label: label.to_owned(),
+        problem,
+        ..Trust::default()
+    };
+}
+
+/// Opens the dialog for the host form's new backend (contacts nothing). Without a candidate
+/// there is nothing to check, and it stays closed.
+pub fn open_candidate(app: &mut App, host: &Host, label: &str, problem: Option<Problem>) {
+    let Some(candidate) = (host.candidate)(app) else {
+        return;
+    };
+    *(host.get_mut)(app) = Trust {
+        open: true,
+        label: label.to_owned(),
+        candidate: Some(candidate),
         problem,
         ..Trust::default()
     };
@@ -242,26 +324,36 @@ pub fn close(app: &mut App, host: &Host) {
 
 /// Fetch certificate / Retry: the user's press is the only thing that reaches the server.
 pub fn fetch(app: &mut App, host: &Host) {
+    let current = (host.candidate)(app);
     let st = (host.get_mut)(app);
-    if !st.open || st.busy() || st.backend.is_empty() {
+    if !st.open || st.busy() || (st.backend.is_empty() && st.candidate.is_none()) {
         return;
     }
     st.phase = Phase::Fetching;
     st.presented = None;
     st.error = None;
-    let args = json!({"name": st.backend});
-    if app
-        .send("ui.backends.certificate.fetch", args, host.fetch_tag)
-        .is_none()
-    {
-        let st = (host.get_mut)(app);
-        st.phase = Phase::Error;
-        st.error = Some("unknown");
-    }
+    st.error_date = None;
+    let args = if st.candidate.is_some() {
+        // The form as it is now: the review binds to this endpoint and proxy.
+        let Some(current) = current else {
+            st.phase = Phase::Error;
+            st.error = Some("changedSinceReview");
+            return;
+        };
+        st.candidate = Some(current.clone());
+        current.args()
+    } else {
+        json!({"name": st.backend})
+    };
+    let ticket = app.send_ticket("ui.backends.certificate.fetch", args, host.fetch_tag);
+    (host.get_mut)(app).ticket = Some(ticket);
 }
 
 /// Trust this server: sends exactly the fingerprint and revision the user reviewed.
+/// For a new backend it sends the form's endpoint as it is now: the daemon refuses one that no
+/// longer matches the reviewed `revision` before connecting.
 pub fn trust(app: &mut App, host: &Host) {
+    let current = (host.candidate)(app);
     let st = (host.get_mut)(app);
     if st.phase != Phase::Review {
         return;
@@ -269,34 +361,46 @@ pub fn trust(app: &mut App, host: &Host) {
     let Some(p) = st.presented.as_ref() else {
         return;
     };
-    let args = json!({"name": st.backend, "fingerprint": p.fingerprint, "revision": p.revision});
+    let mut args = if st.candidate.is_some() {
+        let Some(current) = current else {
+            st.phase = Phase::Error;
+            st.error = Some("changedSinceReview");
+            st.presented = None;
+            return;
+        };
+        current.args()
+    } else {
+        json!({"name": st.backend})
+    };
+    args["fingerprint"] = json!(p.fingerprint);
+    args["revision"] = json!(p.revision);
     st.phase = Phase::Trusting;
-    if app
-        .send("ui.backends.certificate.trust", args, host.trust_tag)
-        .is_none()
-    {
-        let st = (host.get_mut)(app);
-        st.phase = Phase::Error;
-        st.error = Some("unknown");
-    }
+    let ticket = app.send_ticket("ui.backends.certificate.trust", args, host.trust_tag);
+    (host.get_mut)(app).ticket = Some(ticket);
 }
 
 /// The host's `on_reply` hands its two tags here. A reply that no longer matches what the
-/// dialog waits for (closed, reopened for another backend) is dropped.
+/// dialog waits for (closed, reopened for another backend) is dropped: only the answer to the
+/// request this state still holds the ticket for counts.
 pub fn on_reply(app: &mut App, host: &Host, tag: &str, r: &Reply) -> bool {
     let fetching = tag == host.fetch_tag;
     if !fetching && tag != host.trust_tag {
         return false;
     }
+    let ours = (host.get)(app)
+        .ticket
+        .as_ref()
+        .is_some_and(|ticket| ticket.answers(app));
     let st = (host.get_mut)(app);
     let waiting = if fetching {
         Phase::Fetching
     } else {
         Phase::Trusting
     };
-    if !st.open || st.phase != waiting {
+    if !ours || !st.open || st.phase != waiting {
         return true;
     }
+    st.ticket = None;
     let fail = |st: &mut Trust, key: &'static str| {
         st.phase = Phase::Error;
         st.error = Some(key);
@@ -304,7 +408,14 @@ pub fn on_reply(app: &mut App, host: &Host, tag: &str, r: &Reply) -> bool {
     };
     if r.error.is_some() {
         let code = r.error_detail.get("code").and_then(Value::as_str);
-        fail(st, error_key(code));
+        let details = r.error_detail.get("details").unwrap_or(&Value::Null);
+        let key = refusal_key(code, details);
+        fail(st, key);
+        st.error_date = match key {
+            "expired" => opt_str(details, "not_after"),
+            "notYetValid" => opt_str(details, "not_before"),
+            _ => None,
+        };
         return true;
     }
     let parsed = if fetching {
@@ -454,7 +565,7 @@ fn copy_button(app: &App, tk: &Tk, host: &'static Host, value: String) -> El {
         tk,
         format!("{}-copy", host.key),
         Variant::Outline,
-        tk.r(1.5),
+        tk.r(1.75),
         t("settings:certificateTrust.copyFingerprint"),
         (host.get)(app).copied_until > app.clock,
         value,
@@ -572,6 +683,16 @@ fn content(app: &App, tk: &Tk, host: &'static Host) -> El {
                 None,
             ));
         }
+        if !p.names.is_empty() {
+            dl = dl.child(field(
+                tk,
+                &format!("{k}-names"),
+                t("settings:certificateTrust.names"),
+                p.names.join(", "),
+                false,
+                None,
+            ));
+        }
         body = body.child(dl);
         if !done {
             body = body.child(
@@ -622,8 +743,13 @@ fn content(app: &App, tk: &Tk, host: &'static Host) -> El {
     if phase == Phase::Error
         && let Some(e) = st.error
     {
+        let key = format!("settings:certificateTrust.errors.{e}");
+        let message = match &st.error_date {
+            Some(date) => tr(&key, &[("date", &date_time(date, lang(), local_offset))]),
+            None => t(&key),
+        };
         body = body.child(
-            text(t(&format!("settings:certificateTrust.errors.{e}")))
+            text(message)
                 .font(tk.tsm(400.0))
                 .color(red_ink(tk))
                 .wrap()
@@ -638,7 +764,7 @@ fn content(app: &App, tk: &Tk, host: &'static Host) -> El {
                 tk,
                 format!("{k}-done"),
                 Variant::Default,
-                Size::Default,
+                Size::Sm,
                 None,
                 &t("common:actions.done"),
                 true,
@@ -651,7 +777,7 @@ fn content(app: &App, tk: &Tk, host: &'static Host) -> El {
             tk,
             format!("{k}-cancel"),
             Variant::Outline,
-            Size::Default,
+            Size::Sm,
             None,
             &t("common:actions.cancel"),
             !busy,
@@ -670,15 +796,7 @@ fn content(app: &App, tk: &Tk, host: &'static Host) -> El {
         } else {
             format!("{k}-fetch")
         };
-        let mut primary = button(
-            tk,
-            key,
-            Variant::Default,
-            Size::Default,
-            None,
-            &label,
-            !busy,
-        );
+        let mut primary = button(tk, key, Variant::Default, Size::Sm, None, &label, !busy);
         if !busy {
             primary = if review {
                 primary.on_press(move |a: &mut App| trust(a, host))
@@ -941,9 +1059,10 @@ mod tests {
 
     #[test]
     fn a_reply_without_fingerprint_or_revision_is_not_trustable() {
-        let full = json!({"backend": "home", "host": "node.local", "port": 50002, "fingerprint_sha256": "81:4C", "revision": "5f", "self_signed": true, "replaces_fingerprint_sha256": null});
+        let full = json!({"backend": "home", "host": "node.local", "port": 50002, "fingerprint_sha256": "81:4C", "revision": "5f", "self_signed": true, "names": ["node.local", "10.0.0.5"], "replaces_fingerprint_sha256": null});
         let p = Presented::parse(&full).unwrap();
         assert_eq!(p.fingerprint, "81:4C");
+        assert_eq!(p.names, ["node.local", "10.0.0.5"]);
         assert_eq!(p.replaces, None);
         assert!(Presented::parse(&json!({"fingerprint_sha256": "81:4C"})).is_none());
         assert!(Presented::parse(&json!({"revision": "5f"})).is_none());
@@ -957,6 +1076,70 @@ mod tests {
                 .as_deref(),
             Some("/d/certificates/814c.pem")
         );
+    }
+
+    #[test]
+    fn an_expired_or_not_yet_valid_refusal_names_its_date() {
+        let expired = json!({"reason": "expired", "not_after": "2021-01-01T00:00:00Z"});
+        assert_eq!(
+            refusal_key(Some("backend_certificate_unpinnable"), &expired),
+            "expired"
+        );
+        assert_eq!(
+            refusal_key(
+                Some("backend_certificate_unpinnable"),
+                &json!({"reason": "not_yet_valid"})
+            ),
+            "notYetValid"
+        );
+        assert_eq!(
+            refusal_key(
+                Some("backend_certificate_unpinnable"),
+                &json!({"reason": "unsupported"})
+            ),
+            "unpinnable"
+        );
+        assert_eq!(
+            refusal_key(Some("backend_certificate_mismatch"), &expired),
+            "mismatch"
+        );
+        assert!(expired_from_text(Some(
+            "Connection failed: The server's TLS certificate has expired"
+        )));
+        assert!(!expired_from_text(Some(
+            "Connection failed: network I/O failed"
+        )));
+        // The dialog keeps the date its message names.
+        let mut app = crate::app::tests::quiet_app();
+        let host = &crate::settings::backend::CERT_HOST;
+        open(&mut app, host, "home", "Home", None);
+        fetch(&mut app, host);
+        // The test app has no daemon: answer a request registered in its place.
+        let (id, ticket) = crate::app::tests::inject_ticket(
+            &mut app,
+            "ui.backends.certificate.fetch",
+            host.fetch_tag,
+        );
+        (host.get_mut)(&mut app).ticket = Some(ticket);
+        crate::app::tests::answer_error(
+            &mut app,
+            &id,
+            json!({"code": "backend_certificate_unpinnable", "message": "This server's certificate has expired", "details": expired}),
+        );
+        app.pump();
+        let st = (host.get)(&app);
+        assert_eq!(st.phase, Phase::Error);
+        assert_eq!(st.error, Some("expired"));
+        assert_eq!(st.error_date.as_deref(), Some("2021-01-01T00:00:00Z"));
+        for l in [Lang::En, Lang::De] {
+            crate::i18n::set_lang(l);
+            let text = tr(
+                "settings:certificateTrust.errors.expired",
+                &[("date", &date_time("2021-01-01T00:00:00Z", l, |_| 0))],
+            );
+            assert!(text.contains("2021"), "{l:?} {text}");
+        }
+        crate::i18n::set_lang(Lang::En);
     }
 
     #[test]

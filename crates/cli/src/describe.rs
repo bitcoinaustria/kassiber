@@ -285,6 +285,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "reports.export-year-handoff",
     "reports.privacy-hygiene",
     "reports.privacy-mirror",
+    "reports.key-exposure",
     "source-funds.sources.list",
     "reports.source-funds",
     "source-funds.links.list",

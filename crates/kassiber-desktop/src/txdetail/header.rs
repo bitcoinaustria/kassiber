@@ -244,7 +244,7 @@ pub fn record_actions(app: &App, tk: &Tk, r: &Value, in_bar: bool) -> Vec<El> {
         let (variant, size, glyph) = if in_bar {
             (super::widgets::Variant::Ghost, tk.r(1.75), tk.r(0.875))
         } else {
-            (super::widgets::Variant::Outline, tk.r(2.25), tk.r(1.0))
+            (super::widgets::Variant::Ghost, tk.r(2.0), tk.r(1.0))
         };
         out.push(
             super::widgets::icon_button(
@@ -303,32 +303,26 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
     let mut top = row().w_full().gap(tk.r(0.375)).center_y().flex_wrap();
     if let Some(prev) = o.trail.last() {
         let label = draft::short_txid(prev);
+        // A Ghost `Xs` button with the previous transaction's short id after its label.
         top = top.child(
-            row()
-                .key("txd-back")
-                .h(tk.r(1.75))
-                .px(tk.r(0.5))
-                .gap(tk.r(0.375))
-                .center_y()
-                .radius(tk.r(0.375))
-                .hover(tk.accent)
-                .role("button")
-                .label(format!("{} {label}", t("transactions:detailHeader.back")))
-                .focusable(true)
-                .on_press(super::back)
-                .child(ic(&I::ARROW_LEFT, tk.r(0.875), tk.fg))
-                .child(
-                    text(t("transactions:detailHeader.back"))
-                        .font(tk.txs(500.0))
-                        .color(tk.fg),
-                )
-                .child(super::widgets::sens(
-                    tk,
-                    label,
-                    tk.txs(500.0).mono(),
-                    tk.muted_fg,
-                    hide,
-                )),
+            super::widgets::button(
+                tk,
+                "txd-back",
+                super::widgets::Variant::Ghost,
+                super::widgets::Size::Xs,
+                Some(&I::ARROW_LEFT),
+                &t("transactions:detailHeader.back"),
+                true,
+            )
+            .label(format!("{} {label}", t("transactions:detailHeader.back")))
+            .on_press(super::back)
+            .child(super::widgets::sens(
+                tk,
+                label,
+                tk.txs(500.0).mono(),
+                tk.muted_fg,
+                hide,
+            )),
         );
     }
     let (ffg, fbg, fbd) = flow_tone(tk, fl);
@@ -369,12 +363,14 @@ pub fn header(app: &App, tk: &Tk, o: &Open, r: &Value, sheet: bool) -> El {
     }
     if sheet {
         actions = actions.child(
-            super::widgets::icon_btn(
+            super::widgets::icon_button(
                 tk,
                 "txd-close",
-                &I::X,
-                t("transactions:detailHeader.close"),
+                super::widgets::Variant::Ghost,
                 tk.r(2.0),
+                &I::X,
+                tk.r(1.0),
+                t("transactions:detailHeader.close"),
             )
             .on_press(super::close),
         );
@@ -883,41 +879,37 @@ fn trail_bar(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
         );
     for (i, item) in items.into_iter().enumerate() {
         let h = |x: &str| rune::color::hex(x).unwrap();
-        // done `border-emerald-500/30 text-foreground`; warn `border-amber-500/40
-        // text-amber-700 dark:text-amber-300`; else `border-dashed text-muted-foreground`.
-        let (fg, border) = if item.done {
-            (tk.fg, h("#10b981").alpha(0.3))
+        // Each item is a secondary `Xs` button that opens its tab; its state is in the ink, not
+        // the fill: done items lead with an emerald check, warnings read amber, open ones muted.
+        let fg = if item.done {
+            tk.fg
         } else if item.warn {
-            (
-                if tk.dark { h("#fcd34d") } else { h("#b45309") },
-                h("#f59e0b").alpha(0.4),
-            )
+            if tk.dark { h("#fcd34d") } else { h("#b45309") }
         } else {
-            (tk.muted_fg, tk.border)
+            tk.muted_fg
         };
         let check_ink = if tk.dark { h("#34d399") } else { h("#059669") };
         let tab = item.tab;
-        let mut pill = row()
-            .key(format!("txd-check-{i}"))
-            .px(tk.r(0.5))
-            .py(tk.r(0.125))
-            .gap(tk.r(0.25))
-            .center_y()
-            .radius(tk.r(0.75))
-            .fill(tk.background.alpha(0.6))
-            .border(1.0, border)
-            .hover(tk.muted)
-            .role("button")
-            .label(item.label.clone())
-            .focusable(true)
-            .on_press(move |a: &mut App| {
-                if let Some(o) = a.detail.open.as_mut() {
-                    o.tab = tab;
-                }
-            });
-        if !item.done && !item.warn {
-            pill = pill.border_dash(3.0, 2.0);
-        }
+        let bh = tk.r(1.75);
+        let mut pill = crate::ui::button::sized_surface(
+            tk,
+            row()
+                .key(format!("txd-check-{i}"))
+                .h(bh)
+                .px(tk.r(0.5))
+                .gap(tk.r(0.25))
+                .center_y(),
+            super::widgets::Variant::Outline,
+            bh,
+        )
+        .role("button")
+        .label(item.label.clone())
+        .focusable(true)
+        .on_press(move |a: &mut App| {
+            if let Some(o) = a.detail.open.as_mut() {
+                o.tab = tab;
+            }
+        });
         if item.done {
             pill = pill.child(ic(&I::CHECK, tk.r(0.75), check_ink));
         }
@@ -1034,17 +1026,16 @@ pub fn banner(app: &App, tk: &Tk, o: &Open, r: &Value) -> Option<El> {
     let show_primary = !(q.is_some() && o.tab == target);
     if show_primary {
         buttons = buttons.child(
-            super::widgets::button(
+            crate::ui::button::button_trailing(
                 tk,
                 "txd-banner-go",
                 super::widgets::Variant::Outline,
                 super::widgets::Size::Sm,
                 None,
                 &button,
+                &I::ARROW_RIGHT,
                 true,
             )
-            .gap(tk.r(0.375))
-            .child(ic(&I::ARROW_RIGHT, tk.r(0.875), tk.fg))
             .on_press(move |a: &mut App| {
                 if let Some(o) = a.detail.open.as_mut() {
                     o.tab = target;

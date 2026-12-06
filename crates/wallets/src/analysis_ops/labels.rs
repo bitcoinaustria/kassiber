@@ -50,6 +50,7 @@ fn subject(value: &str, chain: &str, network: &str) -> Result<String> {
             "main" => bitcoin::Network::Bitcoin,
             "regtest" => bitcoin::Network::Regtest,
             "signet" => bitcoin::Network::Signet,
+            "testnet4" => bitcoin::Network::Testnet4,
             _ => bitcoin::Network::Testnet,
         };
         address

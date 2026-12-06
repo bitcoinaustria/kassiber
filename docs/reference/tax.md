@@ -427,7 +427,7 @@ forcing independent pairs.
 
 Every carrying-value pair is also checked at the write boundary and again when
 journals are rebuilt. If both legs have known Bitcoin network domains, they must
-agree: mainnet, testnet, signet, and regtest basis can never be carried into one
+agree: mainnet, testnet3, testnet4, signet, and regtest basis can never be carried into one
 another. This physical guard is country-neutral and also protects historical or
 legacy pair rows created before the current command validation.
 
