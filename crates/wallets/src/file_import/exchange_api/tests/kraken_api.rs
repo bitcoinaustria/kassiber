@@ -1465,6 +1465,50 @@ fn kraken_withdrawal_a_later_sync_finds_reversed_is_excluded() {
     }
 }
 
+/// A later sync naming another wallet goes to the wallet holding the account
+/// (`exchange_api::account_wallet`): the reversal it finds excludes and tags
+/// the row stored there, and the reversal is stored there too, never twice.
+#[test]
+fn kraken_reversal_found_by_a_sync_naming_another_wallet_excludes_the_held_row() {
+    let first = funded_kraken_with(reversed_pair()[..1].to_vec(), Some(answered()));
+    let run = sync(&first, "bitcoin");
+    run.result.unwrap();
+    run.conn
+        .execute_batch("INSERT INTO wallets(id,workspace_id,profile_id,account_id,label,kind,config_json,created_at) VALUES('w2','ws','p','treasury','Kraken 2023','kraken','{}','fixed');")
+        .unwrap();
+    let second = funded_kraken_with(reversed_pair(), Some(answered()));
+    let again = loopback::sync(
+        &run.conn,
+        &backend("kraken", &second.url),
+        "kraken",
+        "Kraken 2023",
+        true,
+        online(),
+    )
+    .unwrap();
+    assert_eq!(
+        at(at(&again, "merged_into"), "wallet"),
+        &Py::from("Kraken"),
+        "{again:?}"
+    );
+    assert_eq!(at(&again, "imported"), &Py::from(1), "{again:?}");
+    for id in ["kraken:LWX", "kraken:LWR"] {
+        assert!(excluded(&run.conn, id), "{id}");
+        assert!(tagged_reversed(&run.conn, id), "{id}");
+        let held: Vec<String> = run
+            .conn
+            .prepare("SELECT w.label FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE t.external_id=?")
+            .unwrap()
+            .query_map([id], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(held, ["Kraken"], "{id}");
+    }
+    let changed = dumped(at(&again, "updated_records"));
+    assert!(changed.contains(r#""wallet": "Kraken""#), "{changed}");
+}
+
 /// Kraken answering `WithdrawStatus` with `pages` (by cursor: `true` first,
 /// then `w2`, `w3`), `DepositStatus` with no entries, and `funded_ledger`.
 fn paged_withdrawals(pages: Vec<(u16, J)>) -> loopback::Fake {

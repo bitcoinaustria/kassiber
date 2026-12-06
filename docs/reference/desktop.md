@@ -1201,7 +1201,11 @@ the same exchange already exists, adding a key offers to attach it to that
 wallet (`ui.connections.exchange.create` with `wallet`), which makes it a
 hybrid source. Rows deduplicate within one wallet by external ID and
 fingerprint, so CSV and API rows match only where both carry the same
-transaction ID scheme.
+transaction ID scheme; an import or sync fills in the rows another wallet of
+the same exchange account already holds there, new rows go to the wallet
+holding most of the account, and the import summary and the sync notification
+say so
+([imports](imports.md#import-runs-and-rolling-one-back)).
 
 ### Refresh all and reports
 

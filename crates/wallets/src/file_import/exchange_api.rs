@@ -28,6 +28,9 @@ pub mod desktop;
 mod kraken;
 use contract::Mapper;
 use contract::{Balance, Descriptor, Event, Kind};
+/// The registry exchange an import's rows come from ([`account`]).
+#[derive(Clone, Copy)]
+pub(super) struct Exchange(&'static Descriptor);
 #[cfg(test)]
 mod tests;
 
@@ -210,11 +213,58 @@ pub fn execute_recording(
         amount_includes_fee: None,
     };
     kassiber_store::begin_write_savepoint(conn, "exchange_api_import").map_err(database_error)?;
+    let source = format!("{kind}:api:{}", lossy(&name));
+    // The account's rows already in another wallet: the sync goes there.
+    let merged = account_wallet(
+        Format::Json,
+        Some(&source),
+        conn,
+        profile,
+        &wallet,
+        &normalized,
+        Some(scope),
+    )
+    .and_then(|merge| match merge {
+        Some(merge) => {
+            guard_api_wallet(conn, exchange, &merge.wallet.id)?;
+            let moved = move_backend(conn, exchange, &wallet.id, &merge.wallet.id, &lossy(&name))?;
+            Ok(Some(Merge {
+                key_moved: Some(moved),
+                ..merge
+            }))
+        }
+        None => Ok(None),
+    });
+    let merged = match merged {
+        Ok(merged) => merged,
+        Err(error) => {
+            conn.execute_batch("ROLLBACK TO exchange_api_import;RELEASE exchange_api_import")
+                .map_err(database_error)?;
+            return Err(error);
+        }
+    };
+    let requested = wallet.id.clone();
+    let (wallet, request) = match &merged {
+        Some(merge) => (
+            merge.wallet.clone(),
+            Request {
+                wallet: merge.wallet.id.clone(),
+                ..request
+            },
+        ),
+        None => (wallet, request),
+    };
     let mut selected = vec![];
     // Inside the write reservation, so no other writer changes the stored
     // ids it reads, or stores a voided row, before the records publish; the
     // stored-id errors leave scrubbed.
+    // A redirected sync also refuses while the named wallet still books a row
+    // the exchange cancelled.
     let result = guard_voided(conn, &wallet.id, &voided)
+        .and_then(|()| match &merged {
+            Some(_) => guard_voided(conn, &requested, &voided),
+            None => Ok(()),
+        })
         .and_then(|()| stored_ids(exchange, conn, &wallet.id, &mut rows, &mut normalized))
         .and_then(|()| match exchange.stored_ids {
             Some(settle) => {
@@ -227,11 +277,12 @@ pub fn execute_recording(
                 conn,
                 &request,
                 &wallet,
+                None,
                 &rows,
                 &normalized,
                 &mut ids,
                 None,
-                Some(&format!("{kind}:api:{}", lossy(&name))),
+                Some(&source),
                 None,
                 &mut selected,
             )?;
@@ -273,10 +324,9 @@ pub fn execute_recording(
         // balance checkpoint in the same write, so a refused publication
         // stores neither.
         .map(|mut result| {
-            let source = format!("{kind}:api:{}", lossy(&name));
-            let stored = balance
-                .as_ref()
-                .and_then(|balance| balance_checkpoint(conn, profile, &wallet.id, balance, source));
+            let stored = balance.as_ref().and_then(|balance| {
+                balance_checkpoint(conn, profile, &wallet.id, balance, source.clone())
+            });
             if let Some(id) = stored {
                 kassiber_envelope::set(&mut result, "balance_checkpoint_id", s(id));
             }
@@ -289,6 +339,14 @@ pub fn execute_recording(
     }
     .map_err(database_error)?;
     let mut result = result?;
+    if let Some(merge) = &merged {
+        // The sync's outcome belongs to the wallet holding the key, so its card
+        // shows it; a failed run rolled the key move back and stays on the named wallet.
+        if merge.key_moved == Some(true) {
+            *resolved_wallet = Some(merge.wallet.id.clone());
+        }
+        kassiber_envelope::set(&mut result, "merged_into", merge.envelope());
+    }
     let url = kassiber_setup::backends::redact_backend_url(at(&backend, "url"))?;
     for (key, item) in [
         ("backend", Py::Str(name)),
@@ -452,6 +510,292 @@ pub(super) fn guard_sources(
             None => Ok(()),
         },
     }
+}
+
+/// Where an exchange import or sync goes when another wallet of the book
+/// already holds the account's rows: that wallet. Deduplication and
+/// enrichment work inside one wallet (the fingerprint names it), so the same
+/// account in two wallets, its API sync in one and its export in another, or
+/// one export imported twice, would book every buy, sale and withdrawal
+/// twice. Sent to the wallet that holds the account, a row it already has
+/// enriches the stored copy (what the other source lacks, such as a price,
+/// a fee or a txid) and a new row joins it.
+///
+/// A row is the account's when another wallet holds it under the same id,
+/// direction and asset, and that wallet is of the exchange's kind or the row
+/// names it as counterparty: a withdrawal's txid in the receiving wallet, or a
+/// move between two accounts of one exchange, is not the same row. Excluded
+/// rows do not count. None when the named wallet holds at least as many of
+/// the rows as any other. Two wallets with different asset scopes cannot be
+/// merged this way: the rows were read for the named wallet's scope.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn account_wallet(
+    format: Format,
+    api_source: Option<&str>,
+    conn: &Connection,
+    profile: &str,
+    wallet: &crate::Wallet,
+    records: &[Record],
+    // The scope the rows were read for; None reads the named wallet's.
+    scope: Option<assets::Scope>,
+) -> Result<Option<Merge>, AppError> {
+    let Some(account) = account(format, api_source) else {
+        return Ok(None);
+    };
+    let exchange = account.0;
+    // Rows per wallet holding them, and rows the named wallet holds as well.
+    let mut held: BTreeMap<String, i64> = BTreeMap::new();
+    let mut shared: BTreeMap<String, i64> = BTreeMap::new();
+    for record in records {
+        let wallets = holding(conn, profile, account, &wallet.id, record)?;
+        let here = wallets.contains(&wallet.id);
+        for id in wallets {
+            if here && id != wallet.id {
+                *shared.entry(id.clone()).or_default() += 1;
+            }
+            *held.entry(id).or_default() += 1;
+        }
+    }
+    let own = held.get(&wallet.id).copied().unwrap_or(0);
+    // The wallet holding most of them, then by id, so the answer is stable.
+    let Some((home, count)) = held
+        .into_iter()
+        .filter(|(id, _)| *id != wallet.id)
+        .max_by(|(a, x), (b, y)| x.cmp(y).then_with(|| b.cmp(a)))
+    else {
+        return Ok(None);
+    };
+    if count <= own {
+        return Ok(None);
+    }
+    let target = crate::resolve(conn, profile, &home)?;
+    let read_for = match scope {
+        Some(scope) => scope,
+        None => assets::Scope::of_wallet(conn, &wallet.id)?,
+    };
+    if assets::Scope::of_wallet(conn, &home)? != read_for {
+        return Err(AppError::new(
+            "conflict",
+            format!(
+                "{count} of these {} transactions are already in the wallet '{}', which tracks other assets than '{}'",
+                exchange.provider, target.label, wallet.label
+            ),
+        )
+        .with_hint(format!(
+            "One {} account belongs in one wallet: give both wallets the same asset scope, then import again.",
+            exchange.provider
+        ))
+        .with_details(dict([
+            ("wallet_id", s(target.id.as_str())),
+            ("wallet", s(target.label.as_str())),
+            ("duplicates", Py::from(count)),
+        ])));
+    }
+    Ok(Some(Merge {
+        left_behind: shared.get(&home).copied().unwrap_or(0),
+        from: wallet.label.clone(),
+        wallet: target,
+        key_moved: None,
+    }))
+}
+
+/// The registry exchange an import's rows come from: the API sync's kind, or
+/// the file format's exchange, when its ids identify one account's rows.
+pub(super) fn account(format: Format, api_source: Option<&str>) -> Option<Exchange> {
+    let exchange = match api_source {
+        Some(source) => source
+            .split_once(':')
+            .and_then(|(kind, _)| contract::registry::by_kind(kind)),
+        None => contract::registry::by_format(format)
+            .map(|(exchange, _)| exchange)
+            .or_else(|| {
+                (format == Format::Binance)
+                    .then(|| contract::registry::by_kind("binance"))
+                    .flatten()
+            }),
+    };
+    // An exchange whose sources do not share one id scheme (Binance: its
+    // history CSV, supplemental CSV hashes and API fallbacks build ids from
+    // row content) cannot tell one account's row from another's.
+    exchange
+        .filter(|exchange| exchange.shared_ids)
+        .map(Exchange)
+}
+
+/// A chain transaction hash (bitcoin, or `0x`-prefixed EVM). Some exchanges
+/// store a deposit's or withdrawal's hash as its id; one batched transaction
+/// can pay several accounts, so a hash never identifies the account.
+fn chain_hash(id: &str) -> bool {
+    let hex = id.strip_prefix("0x").unwrap_or(id);
+    hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+/// An id Kassiber built from the row's content (its time, pair, amount or
+/// balances) where the export has none: the Coinbase API fallback (also
+/// without a time) and Bitcoin.de's statement rows. Two accounts can produce
+/// the same one, so it never identifies the account either. (Binance, whose
+/// ids are mostly built this way, takes no part at all: [`account`].)
+fn derived_id(id: &str) -> bool {
+    let digits = |b: &[u8]| b.iter().all(u8::is_ascii_digit);
+    // `2024-01-04T…`, `2024-01-04 …`, or compact `:20240104T123045`.
+    let iso = |b: &[u8]| {
+        b.len() >= 11
+            && digits(&b[..4])
+            && b[4] == b'-'
+            && digits(&b[5..7])
+            && b[7] == b'-'
+            && digits(&b[8..10])
+            && matches!(b[10], b'T' | b' ')
+    };
+    let compact = |b: &[u8]| b.len() >= 15 && digits(&b[..8]) && b[8] == b'T' && digits(&b[9..15]);
+    let b = id.as_bytes();
+    id.starts_with("binance:csv:")
+        || id.contains(":economic:")
+        || id.split(':').any(|part| part == "None")
+        || (0..b.len()).any(|i| iso(&b[i..]) || (b[i] == b':' && compact(&b[i + 1..])))
+}
+
+/// The wallets holding `record` as one of the exchange account's rows: the
+/// same provider id, direction and asset, in `wallet`, in a wallet of the
+/// exchange's kind, or on a row naming the exchange. Excluded rows, chain
+/// hashes and ids built from the row's content do not count. Ordered by
+/// wallet id.
+pub(super) fn holding(
+    conn: &Connection,
+    profile: &str,
+    Exchange(exchange): Exchange,
+    wallet: &str,
+    record: &Record,
+) -> Result<Vec<String>, AppError> {
+    let external = string(&record.fields, "external_id");
+    if external.is_empty() || chain_hash(&external) || derived_id(&external) {
+        return Ok(vec![]);
+    }
+    let mut holders = conn
+        .prepare_cached(
+            "SELECT DISTINCT t.wallet_id FROM transactions t JOIN wallets w ON w.id=t.wallet_id \
+             WHERE t.profile_id=?1 AND t.external_id=?2 AND t.direction=?3 AND t.asset=?4 \
+             AND COALESCE(t.excluded,0)=0 \
+             AND (t.wallet_id=?5 OR lower(trim(w.kind))=?6 OR t.counterparty=?7) \
+             ORDER BY t.wallet_id",
+        )
+        .map_err(database_error)?;
+    let wallets = holders
+        .query_map(
+            kassiber_store::rusqlite::params![
+                profile,
+                external,
+                string(&record.fields, "direction"),
+                string(&record.fields, "asset"),
+                wallet,
+                exchange.kind,
+                exchange.provider
+            ],
+            |r| r.get::<_, String>(0),
+        )
+        .map_err(database_error)?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(database_error);
+    wallets
+}
+
+/// An import sent to the wallet that holds the account ([`account_wallet`]).
+pub(super) struct Merge {
+    pub wallet: crate::Wallet,
+    /// The wallet the import named.
+    pub from: String,
+    /// Rows both wallets already held before this import: the named wallet
+    /// keeps its copies, for the owner to exclude or remove.
+    pub left_behind: i64,
+    /// An API sync: whether the wallet now syncs with the sync's key. None
+    /// for a file import.
+    pub key_moved: Option<bool>,
+}
+
+impl Merge {
+    /// The result's `merged_into`.
+    pub fn envelope(&self) -> Py {
+        dict(
+            [
+                ("wallet_id", s(self.wallet.id.as_str())),
+                ("wallet", s(self.wallet.label.as_str())),
+                ("requested_wallet", s(self.from.as_str())),
+                (
+                    "duplicates_left_in_requested_wallet",
+                    Py::from(self.left_behind),
+                ),
+            ]
+            .into_iter()
+            .chain(self.key_moved.map(|moved| ("key_moved", Py::from(moved))))
+            .collect::<Vec<_>>(),
+        )
+    }
+}
+
+/// A sync sent to the wallet holding the account also gives that wallet the
+/// key when it has none (as attaching a key to an exchange's file wallet
+/// does), so it shows as a live, hybrid source; the named wallet keeps the
+/// key only while it still holds transactions of its own. Only a wallet of
+/// the exchange's kind can sync with the key: another wallet holding the
+/// account's rows (a generic file wallet) gets the rows but not the key.
+/// True when the destination syncs with this key afterwards.
+fn move_backend(
+    conn: &Connection,
+    exchange: &Descriptor,
+    from: &str,
+    to: &str,
+    backend: &str,
+) -> Result<bool, AppError> {
+    let kind: String = conn
+        .query_row("SELECT kind FROM wallets WHERE id=?", [to], |r| r.get(0))
+        .map_err(database_error)?;
+    if !kind.trim().eq_ignore_ascii_case(exchange.kind) {
+        return Ok(false);
+    }
+    let config = |id: &str| -> Result<Json, AppError> {
+        let raw: Option<String> = conn
+            .query_row("SELECT config_json FROM wallets WHERE id=?", [id], |r| {
+                r.get(0)
+            })
+            .map_err(database_error)?;
+        Ok(raw
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .filter(Json::is_object)
+            .unwrap_or_else(|| json!({})))
+    };
+    let mut home = config(to)?;
+    let attached = home.get("backend").and_then(Json::as_str).map(str::trim);
+    if let Some(name) = attached.filter(|name| !name.is_empty()) {
+        // Its own key: this sync's key stays where it is, unless it is the same one.
+        return Ok(name == backend.trim());
+    }
+    home["backend"] = Json::from(backend);
+    conn.execute(
+        "UPDATE wallets SET config_json=? WHERE id=?",
+        kassiber_store::rusqlite::params![config::stored_json(&home), to],
+    )
+    .map_err(database_error)?;
+    let left: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM transactions WHERE wallet_id=?",
+            [from],
+            |r| r.get(0),
+        )
+        .map_err(database_error)?;
+    let mut named = config(from)?;
+    // The named wallet's own backend, not another one a CLI run named.
+    let same = named.get("backend").and_then(Json::as_str).map(str::trim) == Some(backend.trim());
+    if left == 0 && same {
+        if let Some(map) = named.as_object_mut() {
+            map.remove("backend");
+        }
+        conn.execute(
+            "UPDATE wallets SET config_json=? WHERE id=?",
+            kassiber_store::rusqlite::params![config::stored_json(&named), from],
+        )
+        .map_err(database_error)?;
+    }
+    Ok(true)
 }
 
 /// Refuses a Binance supplemental CSV into a wallet that holds rows of
