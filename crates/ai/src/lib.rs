@@ -23,6 +23,7 @@ pub mod clock;
 pub mod consent;
 pub mod discovery;
 pub mod executor;
+pub mod failures;
 pub mod file_analysis;
 pub mod import_runs;
 pub mod mutate;

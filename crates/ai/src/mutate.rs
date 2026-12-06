@@ -90,6 +90,19 @@ pub fn execute_mutating(
     host: &mut dyn ReadHost,
     custody_audit: Option<&CustodyAudit>,
 ) -> Value {
+    let mut failed = None;
+    let result = execute_mutating_inner(call, runtime, host, custody_audit, &mut failed);
+    crate::executor::observe(call, runtime, false, &result, failed.as_ref());
+    result
+}
+
+fn execute_mutating_inner(
+    call: &crate::executor::ParsedCall,
+    runtime: &mut Runtime<'_>,
+    host: &mut dyn ReadHost,
+    custody_audit: Option<&CustodyAudit>,
+    failed: &mut Option<ToolError>,
+) -> Value {
     if let Some(error) = call.argument_error {
         return tool_result_denied(error, None);
     }
@@ -117,14 +130,19 @@ pub fn execute_mutating(
     match mutate(entry, call, runtime, host, custody_audit) {
         Ok(result) => with_undo(entry, call, result),
         Err(ToolError::App(error)) => {
-            crate::executor::tool_result_from_app_error(&error, Some(&entry.name))
+            let denial = crate::executor::tool_result_from_app_error(&error, Some(&entry.name));
+            *failed = Some(ToolError::App(error));
+            denial
         }
         // The mutating executor has no lock-contention branch: Python's
         // `except Exception` answers every other failure the same way.
-        Err(ToolError::Busy | ToolError::Unexpected) => tool_result_denied(
-            "tool_error",
-            Some(&PyStr::from("AI tool execution failed unexpectedly")),
-        ),
+        Err(error @ (ToolError::Busy | ToolError::Unexpected)) => {
+            *failed = Some(error);
+            tool_result_denied(
+                "tool_error",
+                Some(&PyStr::from("AI tool execution failed unexpectedly")),
+            )
+        }
     }
 }
 
