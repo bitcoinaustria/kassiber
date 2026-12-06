@@ -159,6 +159,44 @@ fn python_catalog() -> Value {
             );
         }
     }
+    // `transfers pair|update --residual` (last argument) and the
+    // `network_fee` classification of `transfers gaps plan|apply`, sorted
+    // among Python's (docs/reference/custody-components.md#a-channel-close-to-your-own-wallet).
+    let residual = kassiber_pytext::loads(&format!(
+        r#"{{"name":"residual","flags":["--residual"],"positional":false,"required":false,"repeatable":false,"choices":["network_fee"],"secret_input":false,"help":{}}}"#,
+        dumps(&Value::Str(kassiber_cli::spec::PAIR_RESIDUAL_HELP.into()), &Options::new()).unwrap()
+    ))
+    .unwrap();
+    for command in commands.iter_mut() {
+        let Some(Value::Str(kind)) = get(command, "kind").cloned() else {
+            continue;
+        };
+        let kind = kind.as_str().unwrap().to_owned();
+        if matches!(kind.as_str(), "transfers.pair" | "transfers.update") {
+            let Value::List(arguments) = field(command, "arguments") else {
+                panic!("arguments")
+            };
+            arguments.push(residual.clone());
+        }
+        if matches!(
+            kind.as_str(),
+            "transfers.gaps.plan" | "transfers.gaps.apply"
+        ) {
+            let Value::List(arguments) = field(command, "arguments") else {
+                panic!("arguments")
+            };
+            for argument in arguments.iter_mut() {
+                if get(argument, "name") != Some(&Value::Str("classification".into())) {
+                    continue;
+                }
+                let Value::List(choices) = field(argument, "choices") else {
+                    panic!("classification choices")
+                };
+                choices.push(Value::Str("network_fee".into()));
+                choices.sort_by_key(compact);
+            }
+        }
+    }
     // The Rust-only backend kinds are extra, sorted `--kind` choices.
     for command in commands.iter_mut() {
         let Some(Value::List(arguments)) = get(command, "arguments").cloned() else {

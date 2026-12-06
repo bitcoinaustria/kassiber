@@ -406,6 +406,7 @@ fn term_operation(
                     ("policy", value(operation, "policy")),
                     ("notes", value(operation, "reason")),
                     ("out_amount", amount),
+                    ("residual", value(operation, "residual")),
                     ("authored_source", s(source)),
                 ]),
                 sources,
@@ -670,6 +671,76 @@ pub(crate) fn apply(
                     (
                         "transaction_ids",
                         Value::List(confirmation.transaction_ids.into_iter().map(s).collect()),
+                    ),
+                ])
+            }
+            "classify_pair_residual" => {
+                let id = exact_text(operation, "pair_id");
+                let Some(pair) = review_cases::current_pairs(conn, scope)?
+                    .into_iter()
+                    .find(|pair| exact_text(pair, "id") == id)
+                else {
+                    return Err(AppError::new("not_found", "Review pair was not found").into());
+                };
+                if review_cases::pair_fingerprint(conn, &pair)?
+                    != text(operation, "expected_fingerprint")
+                {
+                    return Err(AppError::new(
+                        "review_case_changed",
+                        "Review pair changed since it was confirmed; inspect it again",
+                    )
+                    .into());
+                }
+                // Only a pair that still leaves its own suspense, after the
+                // batch's earlier operations: its residual is what the
+                // owner classifies.
+                let state = if changed {
+                    &*rebuilt.insert(rebuild(conn)?)
+                } else {
+                    match &rebuilt {
+                        Some(cases) => cases,
+                        None => before.get()?,
+                    }
+                };
+                if !state.holds_suspense(&pair) {
+                    return Err(AppError::new(
+                        "review_case_changed",
+                        "Review pair no longer holds a suspense case; inspect it again",
+                    )
+                    .into());
+                }
+                let prior = value(&pair, "notes");
+                let notes = format!(
+                    "{}\nNetwork fee review: {}",
+                    if kassiber_envelope::truthy(&prior) {
+                        kassiber_envelope::py_str(&prior)
+                    } else {
+                        String::new()
+                    },
+                    text(operation, "reason")
+                );
+                let revised = kassiber_transfers::execute_with_sources(
+                    conn,
+                    scope,
+                    "transfers.update",
+                    &dict([
+                        ("pair_id", Value::Str(id.clone())),
+                        ("notes", s(kassiber_pytext::strip(&notes))),
+                        ("residual", value(operation, "residual")),
+                        ("authored_source", s(source)),
+                    ]),
+                    sources,
+                )?;
+                dict([
+                    ("pair_id", s(id)),
+                    ("residual", value(operation, "residual")),
+                    ("swap_fee_msat", value(&revised, "swap_fee_msat")),
+                    (
+                        "transaction_ids",
+                        Value::List(vec![
+                            s(text(&pair, "out_transaction_id")),
+                            s(text(&pair, "in_transaction_id")),
+                        ]),
                     ),
                 ])
             }

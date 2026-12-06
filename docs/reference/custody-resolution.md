@@ -797,7 +797,10 @@ Either signal is a hint, not proof: a hop through a wallet the book does not
 track also has two txids, and unpairing it books a disposal plus a
 market-value acquisition. Only the owner decides, pair by pair. Unpairing
 removes the suspense on the next journal run, and journal auto-pairing never
-recreates a pair the owner removed.
+recreates a pair the owner removed. When the pair is one movement and the
+owner knows the shortfall was fees (a Lightning channel close swept to an
+own wallet), `classify_pair_residual` books it as an attested network fee
+instead; see [a channel close to your own wallet](custody-components.md#a-channel-close-to-your-own-wallet).
 
 A `recorded_transfer_authority_conflict` hold (a platform or Bark statement
 and an owned wallet's chain observation of one transaction) is a
@@ -914,11 +917,12 @@ Supported operations:
 | --- | --- | --- |
 | `price_override`, `exclude` | `transaction_id`, a price (exactly one of `fiat_rate`/`fiat_value`, in the book's fiat currency, which `review cases` reports as `fiat_currency`) for the former, `reason` | quarantine resolution, current cases only |
 | `unpair` | `pair_id`, `expected_fingerprint`, `reason` | pair-review removal (below) |
-| `pair` | `out_transaction_id`, `in_transaction_id`, optional `pair_kind`, `policy`, `out_amount_msat`, `reason` (stored as the pair's note) | `transfers pair` |
+| `pair` | `out_transaction_id`, `in_transaction_id`, optional `pair_kind`, `policy`, `out_amount_msat`, `residual` (`network_fee`), `reason` (stored as the pair's note) | `transfers pair` |
+| `classify_pair_residual` | `pair_id`, `expected_fingerprint`, `residual` (`network_fee`), `reason` | `transfers update --residual`, for a pair that still holds its suspense |
 | `dismiss_pair` | both legs, `reason`, `expires_in_days` 1 to 3650 (default 90) | `transfers dismiss`; journals are invalidated because dismissals also stop native transitions |
 | `undismiss_pair` | both legs, `reason` | `transfers dismissals delete`; removes that dismissal and invalidates journals; a missing dismissal fails with `not_found` |
 | `custody_component` | `request` with `action` `create`, `revise`, `undo`, `activate` or `supersede` | `transfers components plan/apply` |
-| `custody_gap` | `action` (`create`, `dismiss`, `revise`, `reopen`, `classify_residual` with `classification`), `gap_id`, `reason` | `custody review` |
+| `custody_gap` | `action` (`create`, `dismiss`, `revise`, `reopen`, `classify_residual` with `classification`, `network_fee` included), `gap_id`, `reason` | `custody review` |
 | `kind_override` | `transaction_id`, `kind` (inbound kind or null), optional `valuation_mode`, `reason` | acquisition review (below) |
 | `accept_coarse_prices` | `reason`, optional `transaction_ids` (1 to 5000) | coarse-price acceptance (below) |
 | `repair_legacy_pair` | `pair_id`, `expected_fingerprint`, `reason` | legacy fee-pair revision (below) |
@@ -1079,6 +1083,13 @@ proof: a hop through an untracked wallet has two, so an unpair needs the
 owner's explicit choice for that pair, and its reason records that choice.
 The Review screen uses it for the pairs the owner picked, one or several,
 so the recalculated journals are stored in the same transaction.
+
+A `classify_pair_residual` operation is checked like an unpair: the pair
+must still have the confirmed fingerprint and still leave its own
+`reviewed_residual_suspense` after the batch's earlier operations, or plan
+and apply refuse it with `review_case_changed`. Cases do not list it among
+`supported_operations` (the frozen case shape); a case whose suspense came
+from a pair accepts it.
 
 For a simple legacy pair blocked by
 `legacy_pair_fee_allocation_review_required`, cases offer `repair_legacy_pair`

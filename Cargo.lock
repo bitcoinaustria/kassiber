@@ -3131,6 +3131,7 @@ version = "0.1.0"
 dependencies = [
  "bitcoin_hashes 0.14.101",
  "flate2",
+ "kassiber-ai",
  "kassiber-custody",
  "kassiber-envelope",
  "kassiber-journals",

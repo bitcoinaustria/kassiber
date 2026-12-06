@@ -612,7 +612,17 @@ pub fn build_linked_moves(
             listed.source = Source::Reviewed;
             listed.pair_id = Some(p.id.clone());
             listed.pair_kind = Some(p.kind.clone());
-            if p.swap_fee_msat.is_some_and(|f| f != 0) {
+            let attested = p.raw["swap_fee_kind"].as_str() == Some("owner_attested_network_fee");
+            let observed = listed.fee_msat.filter(|f| *f != 0);
+            if attested && observed.is_some() {
+                // The term keeps only the shortfall the owner attested; the move also paid the
+                // fee its send states.
+                listed.fee_msat = observed.zip(p.swap_fee_msat).map(|(o, a)| o + a);
+                listed.fee_fiat = listed
+                    .fee_fiat
+                    .zip(p.swap_fee_fiat_value)
+                    .map(|(o, a)| o + a);
+            } else if p.swap_fee_msat.is_some_and(|f| f != 0) {
                 listed.fee_msat = p.swap_fee_msat;
                 listed.fee_fiat = p.swap_fee_fiat_value;
             }
@@ -1061,6 +1071,18 @@ mod tests {
         assert_eq!(moves.len(), 1);
         assert_eq!(moves[0].source, Source::Reviewed);
         assert_eq!(moves[0].pair_id.as_deref(), Some("p"));
+    }
+
+    #[test]
+    fn an_attested_fee_adds_to_the_observed_fee() {
+        let lin = Lineage::parse(
+            &json!({"out_transaction_id":"a","in_transaction_id":"b","occurred_at":"2024-01-01T00:00:00Z","asset":"BTC","amount_msat":"1000","custody_state":"internal_reviewed","evidence_reason":"reviewed_custody_component","rail":"bitcoin","basis_state":"eligible","from_wallet_label":"A","to_wallet_label":"B","fee_msat":"100000"}),
+        );
+        let pair = Pair::parse(
+            &json!({"id":"p","out_transaction_id":"a","in_transaction_id":"b","kind":"manual","policy":"carrying-value","swap_fee_msat":359000,"swap_fee_kind":"owner_attested_network_fee","out":{"transaction_id":"a","wallet":"A","asset":"BTC","occurred_at":"2024-01-01T00:00:00Z","amount_msat":1000},"in":{"transaction_id":"b","wallet":"B","asset":"BTC","occurred_at":"2024-01-01T00:00:00Z","amount_msat":1000}}),
+        );
+        let moves = build_linked_moves(&[lin], &[pair], &[]);
+        assert_eq!(moves[0].fee_msat, Some(459_000));
     }
 
     #[test]

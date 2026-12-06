@@ -157,7 +157,9 @@ Pair authoring uses that same debit when allocating a reviewed residual: a
 1,000 msat principal, separate 10 msat fee, and 998 msat receipt produce a
 1,010 msat source, 998 msat destination, 2 msat suspense, and 10 msat fee.
 For a reviewed swap refund, the remaining principal shortfall can instead be
-an additional reviewed fee. The Bisq import allocates the miner fees Bisq states for a
+an additional reviewed fee, and so can any same-asset pair's shortfall the
+owner attests as network fees (see
+[a channel close to your own wallet](#a-channel-close-to-your-own-wallet)). The Bisq import allocates the miner fees Bisq states for a
 native deposit debit (recorded as one amount with no fee) the same way, with
 authored source `import`. It consumes principal separately from the observed
 miner fee; both fee allocations must retain their distinct meanings.
@@ -221,6 +223,73 @@ only finalized component edges; suspense never becomes a tax-engine sale,
 purchase, fee, or fallback external row. Report readiness separately discloses affected
 unresolved quantity. Reclassifying the residual or attaching recovered evidence
 requires a new immutable component revision.
+
+## A channel close to your own wallet
+
+A Lightning wallet's export often states a channel close as one outbound row
+with no txid and no fee, and the sweep arrives days later in an owned
+on-chain wallet, short by the close and sweep fees. Pairing the two rows
+leaves that shortfall as reviewed suspense (above), which holds the move.
+When the owner knows the difference was fees, they attest it:
+
+```bash
+kassiber transfers pair --tx-out <close-row> --tx-in <sweep-receipt> \
+  --policy carrying-value --residual network_fee --note "Channel close and sweep fees"
+# or, for a pair already held with reviewed_residual_suspense:
+kassiber transfers update --pair-id <pair-id> --residual network_fee \
+  --note "Channel close and sweep fees"
+```
+
+The pair's term records the shortfall as `swap_fee_msat` with
+`swap_fee_kind` `owner_attested_network_fee`, and its component books it as
+a `fee` leg with notes `reviewed_residual:network_fee`: the source's own
+asset, rail and network, allocated from the source debit beside any observed
+fee. For a close row of 63,967 sat with no fee and a sweep of 63,608 sat:
+
+```text
+63,967,000 msat Lightning source debit
+  = 63,608,000 msat on-chain destination
+  +    359,000 msat attested network fee
+```
+
+The tax projection books that fee exactly as an observed transfer fee of the
+self-transfer (`transfer_fee`), and the destination carries the source's
+basis. Kassiber books exactly the shortfall, never more, and refuses a pair
+of two assets, a taxable pair, a swap kind (it books its own fee), a pair
+that shares a leg with another pair, a pair that carries only part of its
+receipt (`pair_residual_partial_receipt`), a pair with no shortfall, an
+attestation without a reason, and one from an import
+(`pair_residual_owner_only`). The attested pair keeps that shape: unpair it
+to change it. Undo right after unpairing restores it with its residual,
+bound to the same fee (`expected_network_fee_msat`; a changed shortfall is
+refused with `pair_residual_changed`); Link again never carries the
+attestation, so the owner attests the shortfall anew. The authored source
+is the person or tool that confirmed it (`cli`, `gui`, `ai_tool` or `user`),
+never an import or a migration. A review plan's `before`/`after` effects
+list each attested fee under `attested_fees` (operation index, the pair's
+legs or the gap, asset, `network_fee_msat`), so the consent preview shows
+the exact amount; the transfer list counts it as linked, the transfer audit
+(`journals transfers list`) reports a pair's attested fee in the move's fee
+beside the observed one, and the desktop's linked move shows both together.
+
+The same choice is a review operation: `pair` with `residual`
+`network_fee`, or `classify_pair_residual` (`pair_id`,
+`expected_fingerprint`, `residual`, `reason`) for a held pair, bound to its
+fingerprint like `unpair` (see [custody resolution](custody-resolution.md#resolve-with-the-cli-or-chat)).
+A reviewed bridge's suspense classifies the same way through guided gap
+review: `classify_residual` with classification `network_fee` turns the
+suspense leg into a fee leg on the rail of the source that fed it. The
+assistant uses these instead of a hand-authored `manual_bridge` component,
+under the usual plan and consent.
+
+An attested fee is an amount the owner signs off on, so the assistant's
+direct `ui.transfers.pair` or `ui.transfers.update` call with `residual`
+states it: `expected_network_fee_msat`, the `attestable_network_fee_msat`
+that `ui.transfers.pair_options` reads for the legs. Without it the call is
+refused (`pair_residual_fee_unstated`); with it the write is refused if the
+shortfall has changed since (`pair_residual_changed`). The desktop's consent
+card for a pair shows the fee it read itself and approves only when the two
+agree; a pair edit's card shows the stated fee among its arguments.
 
 ## Missing historical wallets
 

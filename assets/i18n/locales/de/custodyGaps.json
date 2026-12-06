@@ -189,6 +189,10 @@
         "label": "Externer Verlust",
         "description": "Die Kontrolle über die Menge ging verloren; eine länderspezifische Steuerprüfung ist weiterhin erforderlich."
       },
+      "network_fee": {
+        "label": "Netzwerkgebühr",
+        "description": "Du bestätigst, dass die Menge Netzwerkgebühren bezahlt hat (eine Kanalschließung oder ein Sweep, den die Quelltransaktion nicht ausweist); sie wird wie eine beobachtete Transfergebühr verbucht."
+      },
       "retained_custody": {
         "label": "Verwahrung fortgeführt",
         "description": "Die Menge blieb trotz der fehlenden Wallet-Historie unter Kontrolle desselben Rechtsträgers."
