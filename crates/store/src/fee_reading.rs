@@ -139,9 +139,18 @@ fn phoenix_record(raw: &Map<String, Value>) -> bool {
         .all(|key| raw.contains_key(*key))
 }
 
+/// Whether `raw` is a Strike CSV record: only that importer adds
+/// `_strike_lightning` to the export's row.
+fn strike_record(raw: &Map<String, Value>) -> bool {
+    raw.get("_strike_lightning").is_some_and(Value::is_boolean)
+        && ["reference", "amount btc"]
+            .iter()
+            .all(|name| text_of(raw, name).is_some())
+}
+
 /// Whether the stored record of a row is the `format` importer's own
-/// (`ledgerlive_csv`, `phoenix_csv`): proof an import of that format stored
-/// it, also for rows from before import runs were recorded.
+/// (`ledgerlive_csv`, `phoenix_csv`, `strike_csv`): proof an import of that
+/// format stored it, also for rows from before import runs were recorded.
 pub fn record_of(raw_json: &str, format: &str) -> bool {
     let Ok(Value::Object(raw)) = serde_json::from_str::<Value>(raw_json) else {
         return false;
@@ -149,6 +158,7 @@ pub fn record_of(raw_json: &str, format: &str) -> bool {
     match format {
         "ledgerlive_csv" => ledger_record(&raw),
         "phoenix_csv" => phoenix_record(&raw),
+        "strike_csv" => strike_record(&raw),
         _ => false,
     }
 }

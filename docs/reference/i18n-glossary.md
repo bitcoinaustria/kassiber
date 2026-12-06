@@ -176,6 +176,11 @@ FIFO, KESt, ESt, Kz./KZ, **Formular E 1**, **Beilage E 1kv**, § 27 / § 27a /
 | Journal entry | Journaleintrag | a.k.a. Buchung. |
 | Quarantine | Quarantäne | data held back from a report for missing pricing. Verb „in Quarantäne stellen". |
 | address | Adresse | „Wallet-Adresse", „Empfangsadresse". |
+| address reuse | Adress-Wiederverwendung | „wiederverwendet" for the status. |
+| public key | Public Key | kept English, like Private Key; „x-only", „komprimiert". |
+| Key Exposure (page) | Key Exposure | page name kept English, like Privacy Mirror. |
+| Q-day | Q-Day | kept English (der Q-Day); the day a quantum computer might break public keys. Key Exposure is optional Q-Day preparation, never worded as urgent. |
+| key exposed (status) | Key offengelegt | the `in_danger` status; not „gefährdet". |
 | transaction | Transaktion | txid stays as-is. |
 | fee | Gebühr | „Transaktionsgebühr"/„Netzwerkgebühr". |
 | transfer (between own wallets) | Übertragung | the Transfers screen is „Übertragungen"; one move is „Bewegung". |
