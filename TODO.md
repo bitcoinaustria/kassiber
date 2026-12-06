@@ -950,8 +950,9 @@ projections stay Python. Progress and remaining work for this slice:
     data); let a network partition carry them instead of refusing; show
     `merchant_evidence.warnings` (skipped invoices, ambiguous links, an
     unreadable invoice list) on the desktop's exchange sync card.
-  - D: a BTCPay-style Coinos onboarding in the desktop replacing the plain
-    token dialog.
+  - [x] D: one BTCPay-style Coinos setup in the desktop (token, v3 export,
+    Savings key, counterparts; `ui.connections.coinos.*`) replacing the two
+    minimal catalog entries ([desktop setup](docs/reference/coinos.md#desktop-setup)).
   - Confirm ecash, fund, reconcile and BOLT12 payments with real records
     (regtest covered every other type); decide whether an on-chain send
     Coinos lists before it confirms needs a later check for replacement.

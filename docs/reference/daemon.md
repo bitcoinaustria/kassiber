@@ -836,6 +836,20 @@ with `details.missing_permission`, `not_found`, `network_error`) the sync path
 uses. `ui.backends.btcpay.test` stays a one-request store-list probe for
 connection health. Nothing is persisted.
 
+`ui.connections.coinos.key_guide`, `.test`, `.discover` and `.create` are the
+desktop's one Coinos setup (Rust only, never AI tools;
+[Coinos desktop setup](coinos.md#desktop-setup)). The daemon recognizes what
+the user gave: a read-only token is the coinos.io account sync, a coinos v3
+history export the Spending import, a Savings key a descriptor wallet; the
+main token is refused locally before any request. `key_guide` and a file
+`discover` are local. `test`, a token `discover` (the key check, then one read
+of the payment list) and `create` with `sync: true` (the account's first
+sync) contact Coinos, each under a consent for that request. `discover`
+returns the plan (wallets with free labels, counts, held and Savings rows,
+the on-chain and Liquid counterparts no owned wallet observes, prompts) and
+writes nothing; `create` checks every input and label before its first write
+and removes what it created when a later step fails.
+
 `ui.connections.bullbitcoin_wallet.create` configures Bull's unified mobile
 wallet CSV in one of two modes. The default `wallet_sources` mode accepts
 `label`, `source_file`, and optional `networks` (`bitcoin`, `liquid`,

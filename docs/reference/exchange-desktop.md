@@ -7,12 +7,17 @@ the [exchange API framework](rust-exchange-sync.md) the CLI's
 `wallets sync-<kind>` commands use ([Bitpanda](bitpanda.md),
 [Bitvavo](bitvavo.md), [Bitstamp](bitstamp.md), [Bitfinex](bitfinex.md),
 [Bitcoin.de](bitcoinde.md) and [Coinos](coinos.md) have their own pages).
+Coinos is not picked here: its one setup ([desktop setup](coinos.md#desktop-setup))
+recognizes the token, a coinos v3 export and the Savings key, and creates the
+account wallet through `ui.connections.exchange.create` and syncs it through
+`ui.connections.exchange.sync`; a `coinos` wallet's page is the exchange card
+below, and the token check below is the one `ui.connections.coinos.test` runs.
 
 ## Flow
 
 1. **Pick the exchange.** The Add connection dialog lists Kraken, Coinbase,
-   Bitpanda, Bitvavo, Bitstamp API, Bitfinex, Bitcoin.de, Coinos and Binance API under
-   Exchanges (setup kind `exchange-api`). The Binance supplemental CSV,
+   Bitpanda, Bitvavo, Bitstamp API, Bitfinex, Bitcoin.de and Binance API under
+   Exchanges (setup kind `exchange-api`); Coinos is its own entry under Merchant. The Binance supplemental CSV,
    Bitvavo CSV, Bitstamp CSV, Bitfinex CSV and Bitcoin.de CSV imports stay
    separate cards.
 2. **Create a read-only key.** The setup shows where to create the key and

@@ -12,7 +12,7 @@ Coinos keeps one sats balance per account. Kassiber books every payment in
 and out of it as a BTC deposit or withdrawal; it never books a trade, income
 or price. Coinos Savings (v2 and v3) is a plain BIP84 on-chain wallet: add it
 as a descriptor wallet. The self-custodial Coinos v3 spending account (Ark)
-has no API; its history CSV is a follow-up.
+has no API; its history CSV is [coinos v3](coinosv3.md).
 
 ## Token setup
 
@@ -28,6 +28,70 @@ kassiber wallets sync-coinos --backend coinos
 ```
 
 A self-hosted Coinos server keeps its own URL (`--url https://host/api`).
+
+## Desktop setup
+
+The desktop has one **Coinos** entry in Add connection (Merchant) for both
+products, set up like BTCPay: guide, check, plan, create. The user pastes the
+coinos.io read-only token, picks a coinos v3 history export, or both (an
+account that moved from coinos.io to v3), and may add the Savings key. The
+daemon decides what each input is, deterministically:
+
+| Input | Recognized as | Wallet |
+| --- | --- | --- |
+| a JWT whose payload `id` ends in `-ro` | the coinos.io account sync | `coinos`, with its backend, as [exchange connections](exchange-desktop.md) make it |
+| any other JWT, or no JWT at all | refused locally (`auth_error`, hint: the docs page), before any request; the main token can spend | none |
+| a file with the [coinos v3 history header](coinosv3.md#mapping) | the Spending import | `coinosv3` on that file |
+| any other file | refused (`validation`, naming the expected header) | none |
+| a zpub or vpub, or an xpub or tpub (read as BIP84) | Savings | `descriptor`: `wpkh(xpub/0/*)` and `wpkh(xpub/1/*)`, the addresses of `wpkh([fp/84'/0'/0']xpub/<0;1>/*)`; a public key carries no master fingerprint, so the origin is left out |
+
+coinos v3 shows the Savings zpub under Savings → Show public key. coinos.io
+never shows its Savings key: it derives `m/84'/0'/0'` from the Savings seed
+words with the account password as the BIP39 passphrase (`account/pass` in
+the coinos.io app), so the user restores both in a wallet app that shows the
+account xpub and copies it; Kassiber never takes seed words. Savings is
+optional: skipped, the export's Savings rows stay unbooked with the import's
+`next_step`.
+
+Daemon kinds (Rust only, never AI tools; desktop allowlist only):
+
+- `ui.connections.coinos.key_guide` (`url?`): the steps above and the
+  server's docs page (`<base>/docs` of the API URL). No I/O.
+- `ui.connections.coinos.test` (`token`, `url?`): the local token check, then
+  the exchange key check (`GET /payments?limit=1`, `GET /me` must be
+  refused). Nothing is written.
+- `ui.connections.coinos.discover` (`token?`, `url?`, `file?`): the plan. The
+  file is read locally as the import reads it, checked against the book's
+  network. A token is checked locally, then by the key check, then the whole
+  payment list is read once (`GET /payments`, the sync's read and mapping);
+  each under a consent minted for this press. It answers `account` (`rows`,
+  `skipped.unconfirmed_payments`) or null, `file` (`rows`, `held`,
+  `savings_rows`, `skipped`) or null, `wallets` (role, kind and a free label
+  each; Savings `optional`), `counterparts` and `prompts` (`savings_key`,
+  `held_rows`, `counterparts`, each with an English `message`). Nothing is
+  written.
+- `ui.connections.coinos.create` (`token?`, `url?`, `file?`, `savings_key?`,
+  `labels?` by role, `sync?`): checks every input and label first (`conflict`
+  for a taken label), then creates the wallets (the account through
+  `ui.connections.exchange.create`, the others through the wallet lifecycle).
+  A failure removes the wallets and backend it created. `sync: true` runs the
+  account's first sync (`ui.connections.exchange.sync`, its one request
+  besides the user's checks) and answers `sync` or `sync_error`; `refresh`
+  names the file and Savings wallets, which the desktop refreshes when
+  "Import the history right after adding" is ticked.
+
+**Counterparts** are the on-chain (`txid`) and Liquid (`liquid_txid`)
+transactions of the planned rows that no wallet of the book observes: no
+transaction of a wallet other than a `coinos` or `coinosv3` one has the txid
+as its identity. The desktop lists them and asks the user to add the wallet
+on the other side (another of their own wallets, or a payee's, which they
+then leave out). The list is display-only and local: it never creates a
+wallet, grants ownership or links a transfer.
+
+The two minimal entries the importers first added to the catalog (a Coinos
+API key card under Exchanges and a coinos v3 file card under Wallets) are
+gone; an existing `coinos` wallet keeps its exchange sync card, an existing
+`coinosv3` wallet its file refresh.
 
 ## Requests
 
@@ -255,6 +319,12 @@ A token echoed in a response refuses the sync (`credential_echo`).
 
 ## Verification
 
+`crates/kassiber/tests/desktop_coinos.rs` (the desktop setup through the
+daemon: recognition, the main token refused without a request, the plan and
+its counterparts, the wallets `create` makes),
+`crates/wallets/src/coinos_setup.rs` (counterparts, the Savings key, the
+docs page), `desktop_api.rs`
+(`coinos_history_reads_the_list_once_and_never_with_the_main_token`),
 `crates/wallets/src/file_import/exchange_api/tests/coinos_api.rs` (the
 regtest recording, synthetic records of every type, every refusal, the
 token checks with zero requests), `coinos_invoices.rs` (the regtest

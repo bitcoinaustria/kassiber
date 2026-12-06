@@ -16,6 +16,11 @@ git.coinos.io (`coinos/v3` `8249966`, `src/app.js` `historyCsv`,
 
 ## Setting it up
 
+In the desktop, Add connection → **Coinos** sets up both balances at once:
+pick the export, paste the Savings zpub, and the setup creates the two
+wallets below ([desktop setup](coinos.md#desktop-setup)). On the command
+line:
+
 1. **Savings.** In the app open Savings → Show public key and copy the zpub.
    Add it as a descriptor wallet. The desktop reads a pasted zpub directly
    (Add connection → Wallet export; SLIP-132: it becomes `wpkh(xpub…/0/*)`
