@@ -143,6 +143,9 @@ pub struct RelinkTerms {
     pub receipt_amount_msat: Option<serde_json::Value>,
 }
 
+/// The `swap_fee_kind` of a shortfall the owner attested as network fees.
+pub const ATTESTED_FEE_KIND: &str = "owner_attested_network_fee";
+
 fn non_null(v: &serde_json::Value) -> Option<serde_json::Value> {
     (!v.is_null()).then(|| v.clone())
 }

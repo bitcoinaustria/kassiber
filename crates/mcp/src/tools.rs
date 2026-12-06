@@ -86,7 +86,14 @@ fn registry_aliases(name: &str) -> Option<&'static [&'static str]> {
     Some(match name {
         "read_skill_reference" => &["read"],
         "ui.journals.quarantine.groups" => &["daemon:ui.journals.quarantine"],
+        // Rust only: one quarantined row's causes, from the same journals.
+        "ui.journals.quarantine_explain" => &["daemon:ui.journals.quarantine"],
+        // Rust only: a wallet's balance walk beside its checkpoints.
+        "ui.wallets.balance_trace" => &["daemon:ui.wallets.checkpoints.list"],
         "ui.transactions.verify" => &["cli:transactions.verify"],
+        // Rust only: the server's own failed calls for its book, read from
+        // RAM like the desktop's log snapshot.
+        "ui.diagnostics.recent_failures" => &["daemon:ui.logs.snapshot"],
         "ui.reports.export" => &REPORT_EXPORT_KINDS,
         "ui.source_funds.export" => &[
             "daemon:ui.source_funds.export_pdf",
@@ -274,11 +281,8 @@ impl McpTool {
 /// `mcp_tool_name(entry)`: the catalog's wire name with `.` as `_` and
 /// without the internal `ui_` prefix.
 pub fn mcp_tool_name(entry: &ToolEntry) -> String {
-    let name = entry.provider_name().replace('.', "_");
-    match name.strip_prefix("ui_") {
-        Some(rest) => rest.to_owned(),
-        None => name,
-    }
+    // One spelling rule with the failure read's `tool` filter.
+    kassiber_ai::failures::public_tool_name(entry.provider_name())
 }
 
 /// `_catalog()`: every tool an agent could reach at some grant, in catalog

@@ -2080,8 +2080,86 @@ See [tax countries](docs/reference/tax-countries.md) and
   shared-design reports do, and a notice row would break those files'
   parsers.
 
+## AI tool failure follow-ups
+
+- [ ] Carry MCP tool-failure records from operator-broker child processes
+  (paired desktop calls, `mcp serve --desktop`) to the desktop's log ring and
+  to later calls on the same connection. Records are per-process RAM today
+  (docs/reference/logging.md#ai-tool-failures). This needs an owner decision
+  on a broker-to-desktop channel; logs must stay RAM-only.
+- [ ] Mention `ui_diagnostics_recent_failures` (and the later read tools) in the
+  bundled skill references (`journal-processing.md`, `troubleshooting.md`)
+  once a reviewed session re-record can follow. Recorded sessions read those
+  references verbatim, so new text needs owner sign-off.
+- [ ] Deferred (edge case): a plan preview whose target is past the
+  100-row effects cut produces no failure record; detecting it needs the
+  full after-state from the planner.
+- [ ] Deferred (edge case): MCP refusals the stdio server or the protocol
+  answer before the daemon (a known tool above the grant, an unknown name)
+  are not recorded and carry no trace; the refusal text names the cause.
+- [ ] Deferred (off-topic): the daemon ring's ordinary request records
+  (`request started`/`finished`) carry the caller's request id unfloored;
+  failure records already pass it through the secret floor.
+
+- [ ] Deferred (edge case): `ui_journals_quarantine_explain` selects the
+  active profile after the turn's book check, like the other journal reads;
+  a broker switching books in between could explain the other book's row.
+  Passing the frozen scope into journal reads would cover all of them.
+- [ ] Deferred (edge case): the explanation bounds its top-level lists but
+  not nested compiler details or missing-wallet evidence; no realistic book
+  has produced an oversized one.
+- [ ] Deferred (performance, unmeasured): explaining a root still computes
+  pair guidance for every paired dependent, including those past the
+  25-row display limit.
+
+- [ ] Deferred (edge case): the balance trace dates a row by its first
+  posting; several postings on one anchor at different times move the
+  balance together at the first.
+- [ ] Deferred (heuristic): the assistant's checkpoint projection keeps its
+  own copy of `checkpoints::PRIVATE_FIELDS` (kassiber-ai does not depend on
+  kassiber-wallets); both list the same two fields.
+- [ ] Deferred (performance, unmeasured): a narrow balance trace still
+  reads the profile's pair contexts, the wallet's checkpoint history and
+  chain checkpoints for every wallet.
+
 ## Quarantine follow-ups
 
+- [ ] Teach the assistant the owner-attested network-fee residual
+  (`pair` with `residual`, `classify_pair_residual`, guided gap
+  `classify_residual` with `network_fee`, and the `channel_close` intent;
+  [a channel close to your own wallet](docs/reference/custody-components.md#a-channel-close-to-your-own-wallet)).
+  The catalog schemas describe them, but
+  `crates/ai/skill_references/journal-processing.md` still lacks them: an
+  edit changes the verbatim read-tools output, so it waits for a reviewed
+  re-record of the affected sessions and a test-data lock bump. The text
+  should prefer these, and `channel_close` for a Lightning channel closed
+  to an own wallet, to a hand-authored `manual_bridge`.
+- [ ] List `classify_pair_residual` among a pair suspense case's
+  `supported_operations`. The frozen review-case vectors pin the list, so
+  it needs the reviewed regeneration flow and owner sign-off; until then
+  the docs say such a case accepts it.
+- [ ] Accept a Bull Bitcoin self-custodial wallet's on-chain receipt as a
+  `channel_close` sweep. Deferred (edge case): the `bullbitcoin` kind is a
+  platform for every row, and telling its wallet export from its exchange
+  ledger needs the import's own route evidence.
+- [ ] Reuse one active-reference read for a `channel_close`'s shared-leg
+  check and its pair authoring. Deferred (off-topic): a performance change
+  without a measured problem.
+- [ ] Include a gap's attested network fee in the transfer audit
+  (`journals transfers list`). A gap's `classify_residual` with
+  `network_fee` books a component fee leg, not a pair term with
+  `owner_attested_network_fee`, so the audit's fee and `sent_msat` leave it
+  out while journal processing books it. Read the reviewed fee allocations
+  of gap components there too (Codex review on #937).
+- [ ] Give a pair edit's consent card (`ui.transfers.update` with
+  `residual`) its own read of the pair's fee, as the pair card has; today
+  it shows the stated `expected_network_fee_msat` among the raw arguments,
+  which Kassiber holds the write to.
+- [ ] Send the assistant consent card's attestable-fee read
+  (`ui.transfers.pair_options`) with `App::send_ticket`. Deferred (edge
+  case): a book reset clears the read and its id, and no wrong amount
+  reaching a card was shown; the card already blocks approval until the
+  exact fee is read.
 - [ ] Name a refused component compilation in review cases and review-plan
   effects. Held rows (`evidence.compile_failure`) and activating component
   plans (`compile_failures`) already do
