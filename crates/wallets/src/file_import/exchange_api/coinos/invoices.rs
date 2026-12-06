@@ -8,11 +8,12 @@
 //! sats it converted to and the rate, so the fiat price is derived
 //! (amount × rate) and marked so. An invoice keeps an allowlist: never its
 //! webhook `secret` or URL, `preimage`, invoice strings (`hash`, `text`),
-//! `paymentHash`, `request_id`, owner, or a memo that is not plain text
-//! (a Nostr zap request is JSON naming pubkeys). docs/reference/coinos.md.
+//! `paymentHash`, `request_id`, owner (also not as the main account's id,
+//! which is the owner's user id), or a memo that is not plain text (a Nostr
+//! zap request is JSON naming pubkeys). docs/reference/coinos.md.
 use super::*;
 use kassiber_pydecimal::{Context, Decimal, Rounding};
-use kassiber_transactions::merchant_evidence::{Basis, Item, Record, Status};
+use kassiber_transactions::merchant_evidence::{Basis, Batch, Item, Record, Status};
 use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 
@@ -20,38 +21,59 @@ use std::str::FromStr;
 pub(super) type Paid = BTreeMap<String, BTreeSet<String>>;
 
 /// Every invoice of the account, each with the stored payments that paid
-/// it. One invoice listed twice (older accounts list some repeatedly) is
-/// kept once; two different records under one id refuse the sync.
-pub(super) fn read_all(client: &Client<'_>, paid: &Paid) -> Result<Vec<Record>, AppError> {
+/// it. An invoice Kassiber cannot read is skipped, counted and named in a
+/// warning; it never stops the payments. One invoice listed twice (older
+/// accounts list some repeatedly) is kept once; two different records under
+/// one id are both skipped. Only an answer that is not a list refuses.
+pub(super) fn read_all(client: &Client<'_>, paid: &Paid) -> Result<Batch, AppError> {
     let Py::List(rows) = read_json(client, "/invoices")? else {
         return Err(protocol("Coinos invoices were not a JSON array"));
     };
     if rows.len() > MAX_ROWS {
         return Err(limit());
     }
+    let mut batch = Batch::default();
     let mut kept: Vec<Record> = Vec::with_capacity(rows.len());
-    let mut seen = BTreeMap::new();
+    let mut seen: BTreeMap<String, Option<usize>> = BTreeMap::new();
     for row in &rows {
-        let record = invoice(row, paid)?;
-        match seen.get(&record.external_id) {
-            Some(&at) if kept[at] == record => {}
-            Some(_) => {
-                return Err(protocol(
-                    "Coinos listed two different invoices under one id",
-                ))
+        let record = match invoice(row, paid) {
+            Ok(record) => record,
+            Err(error) => {
+                batch.skipped += 1;
+                batch
+                    .warnings
+                    .push(format!("{}; its evidence was skipped", error.message));
+                continue;
             }
+        };
+        match seen.get(&record.external_id).copied() {
             None => {
-                seen.insert(record.external_id.clone(), kept.len());
+                seen.insert(record.external_id.clone(), Some(kept.len()));
                 kept.push(record);
             }
+            Some(Some(at)) if kept[at] == record => {}
+            Some(Some(_)) => {
+                seen.insert(record.external_id.clone(), None);
+                batch.warnings.push(format!(
+                    "Coinos listed two different invoices under the id '{}'; the evidence of both was skipped",
+                    record.external_id
+                ));
+            }
+            Some(None) => {}
         }
     }
-    Ok(kept)
+    for record in kept {
+        if seen.get(&record.external_id) == Some(&None) {
+            batch.skipped += 1;
+        } else {
+            batch.records.push(record);
+        }
+    }
+    Ok(batch)
 }
 
 fn bad(id: &str, what: &str) -> AppError {
     AppError::new("validation", format!("Coinos invoice '{id}' has {what}"))
-        .with_hint("Coinos returned an invoice Kassiber cannot read exactly; nothing was imported.")
 }
 
 /// The rail an invoice is paid on, as Coinos names it.
@@ -130,6 +152,10 @@ fn invoice(row: &Py, paid: &Paid) -> Result<Record, AppError> {
     let Some(id) = identifier(at(row, "id")) else {
         return Err(protocol("Coinos listed an invoice without a readable id"));
     };
+    // The main account's id is the owner's user id: only another account's
+    // id is kept.
+    let account_ref = identifier(at(row, "aid"))
+        .filter(|aid| identifier(at(row, "uid")).is_some_and(|uid| uid != *aid));
     let kind = lossy(&text(at(row, "type")));
     let Some(rail) = rail(&kind) else {
         // Only a type-shaped value is quoted; anything else could be an echo.
@@ -137,8 +163,10 @@ fn invoice(row: &Py, paid: &Paid) -> Result<Record, AppError> {
             true => kind.as_str(),
             false => "unknown",
         };
-        return Err(bad(&id, &format!("the type '{shown}', which Kassiber does not read"))
-            .with_hint("Kassiber reads Coinos Lightning, BOLT12, on-chain, Liquid, internal and ecash invoices."));
+        return Err(bad(
+            &id,
+            &format!("the type '{shown}', which Kassiber does not read"),
+        ));
     };
     let sats = |key: &str| integer(at(row, key)).and_then(msat);
     let tip = match at(row, "tip") {
@@ -214,7 +242,7 @@ fn invoice(row: &Py, paid: &Paid) -> Result<Record, AppError> {
     Ok(Record {
         source: "coinos",
         record_type: "invoice",
-        account_ref: identifier(at(row, "aid")),
+        account_ref,
         rail: Some(rail),
         status,
         occurred_at,

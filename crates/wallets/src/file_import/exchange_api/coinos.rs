@@ -217,7 +217,9 @@ fn read(client: &Client<'_>, path: &str) -> Result<Py, AppError> {
 fn read_json(client: &Client<'_>, path: &str) -> Result<Py, AppError> {
     let bearer = format!("Bearer {}", client.key);
     let url = format!("{}{path}", client.base);
-    let response = client.response(&url, &headers(&bearer), REFUSED)?;
+    // Every status comes back here, so no part of an error body (which could
+    // name a webhook or other payment data) reaches an error: only the status.
+    let response = client.response(&url, &headers(&bearer), &ANY_STATUS)?;
     if REFUSED.contains(&response.status) {
         // Coinos answers a refused token with its own text: never shown.
         return Err(AppError::new(
@@ -230,11 +232,34 @@ fn read_json(client: &Client<'_>, path: &str) -> Result<Py, AppError> {
             Py::from(i64::from(response.status)),
         )])));
     }
+    if !(200..300).contains(&response.status) {
+        let route = path.split('?').next().unwrap_or(path);
+        return Err(AppError::new(
+            "app_error",
+            format!("Coinos answered HTTP {} for {route}", response.status),
+        )
+        .with_details(dict([(
+            "http_status",
+            Py::from(i64::from(response.status)),
+        )])));
+    }
     std::str::from_utf8(&response.body)
         .ok()
         .and_then(|text| kassiber_pytext::loads(text).ok())
         .ok_or_else(|| protocol("Coinos response was not JSON"))
 }
+
+/// Every HTTP status, so the transport returns each to [`read_json`]
+/// instead of quoting the body (429 and 503 are still retried there).
+static ANY_STATUS: [u16; 500] = {
+    let mut statuses = [0u16; 500];
+    let mut at = 0;
+    while at < 500 {
+        statuses[at] = 100 + at as u16;
+        at += 1;
+    }
+    statuses
+};
 
 /// A JSON integer, exactly.
 fn integer(value: &Py) -> Option<i64> {
@@ -430,7 +455,8 @@ fn lightning_hash(
     }))
 }
 
-/// The payment's evidence, by allowlist: its own ids, amounts, flags, time
+/// The payment's evidence, by allowlist: its own ids (the account's only
+/// when it is not the owner's user id), amounts, flags, time
 /// and display rate, the rail, and what links it to a chain: an on-chain
 /// row's txid (and a receipt's output and address), a Liquid row's txid as
 /// `liquid_txid` (never `txid`, which custody reads as a Bitcoin
@@ -440,8 +466,17 @@ fn lightning_hash(
 /// names no txid.
 fn raw(row: &Py, kind: &str, rail: Option<&'static str>, inbound: bool) -> Option<Py> {
     let mut items: Vec<(&str, Py)> = vec![];
+    // The main account's id is the owner's user id: only another
+    // account's id is kept.
+    let owner = str_or_none(at(row, "uid")).map(|uid| lossy(&uid).to_ascii_lowercase());
     for key in ["id", "aid", "iid", "currency"] {
         if let Py::Str(value) = at(row, key) {
+            let own_id = owner
+                .as_deref()
+                .is_none_or(|uid| lossy(value).trim().to_ascii_lowercase() == uid);
+            if key == "aid" && own_id {
+                continue;
+            }
             items.push((key, Py::Str(value.clone())));
         }
     }

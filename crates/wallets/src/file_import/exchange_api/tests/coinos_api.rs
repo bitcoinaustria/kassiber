@@ -45,6 +45,8 @@ fn secrets() -> Vec<String> {
 
 /// The owner's Coinos user id, kept apart from the account id `aid`.
 const OWNER: &str = "0wner-uid-5entinel";
+/// An owner whose main account id is their user id, as Coinos stores it.
+const MAIN: &str = "0e000000-0000-4000-8000-00000000beef";
 
 pub(super) fn id(n: u32) -> String {
     format!("00000000-0000-4000-8000-{n:012}")
@@ -360,6 +362,8 @@ fn coinos_reads_its_payments_and_maps_every_type() {
     assert_eq!(liquid.get("txid"), None);
     assert_eq!(raw_of(&run.conn, 6)["liquid_txid"], json!(LIQUID_OUT));
     assert_eq!(raw_of(&run.conn, 1)["payment_hash"], json!(RECEIPT_HASH));
+    // Another account than the owner's main one keeps its id.
+    assert_eq!(raw_of(&run.conn, 1)["aid"], json!(AID));
     assert_eq!(raw_of(&run.conn, 9)["payment_hash"], json!(OFFER_HASH));
     // No row is priced: Coinos's rate is a display rate.
     assert_eq!(
@@ -384,7 +388,13 @@ fn coinos_reads_its_payments_and_maps_every_type() {
 /// never reach a stored row, in any column.
 #[test]
 fn coinos_never_stores_a_preimage_invoice_or_counterparty() {
-    let (_, run) = sync_with(payments());
+    // The main account's id is the owner's user id (Coinos stores it so).
+    let mut rows = payments();
+    for row in &mut rows {
+        row["uid"] = json!(MAIN);
+        row["aid"] = json!(MAIN);
+    }
+    let (_, run) = sync_with(rows);
     run.result.unwrap();
     let mut statement = run.conn.prepare("SELECT * FROM transactions").unwrap();
     let width = statement.column_count();
@@ -412,13 +422,13 @@ fn coinos_never_stores_a_preimage_invoice_or_counterparty() {
         "fund-id",
         "coffee",
         "/pay",
-        OWNER,
+        MAIN,
     ]) {
         assert!(!stored.contains(secret), "{secret} was stored");
     }
     for n in 1..=12 {
         let raw = raw_of(&run.conn, n);
-        for key in ["ref", "hash", "with", "memo", "path", "items", "uid"] {
+        for key in ["ref", "hash", "with", "memo", "path", "items", "uid", "aid"] {
             assert_eq!(raw.get(key), None, "payment {n} kept {key}");
         }
     }
@@ -777,8 +787,10 @@ fn the_regtest_history_imports_to_the_accounts_balance() {
         .collect::<Result<Vec<String>, _>>()
         .unwrap()
         .join("\n");
-    // The dump holds the stored text: a kept txid is in it.
+    // The dump holds the stored text: a kept txid is in it. The owner's user
+    // id, which is also the main account's `aid` on every send, is not.
     assert!(stored.contains("4ebf1cfe04873ee1417e9ee2dd2a5304f3a2e7280069563f39edfac250dacf4b"));
+    assert!(!stored.contains("a4c858da-0535-4381-ba2d-91301c4fde24"));
     let evidence: String = run
         .conn
         .prepare("SELECT raw_json FROM transactions")

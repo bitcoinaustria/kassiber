@@ -96,12 +96,26 @@ pub struct Record {
     pub transactions: BTreeSet<String>,
 }
 
-/// What a store did, by record.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// What one sync read: the records it could read, and the source records
+/// it skipped because they were malformed or unknown, each with a warning
+/// naming it. A skipped record never stops the sync's rows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Batch {
+    pub records: Vec<Record>,
+    pub skipped: i64,
+    pub warnings: Vec<String>,
+}
+
+/// What a store did, by record, plus the links it left out because more
+/// than one included row of the wallet has the named external id.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stored {
     pub inserted: i64,
     pub updated: i64,
     pub unchanged: i64,
+    pub skipped: i64,
+    pub ambiguous_links: i64,
+    pub warnings: Vec<String>,
 }
 
 impl Stored {
@@ -110,9 +124,21 @@ impl Stored {
             ("inserted", Value::Int(self.inserted.into())),
             ("updated", Value::Int(self.updated.into())),
             ("unchanged", Value::Int(self.unchanged.into())),
+            ("skipped", Value::Int(self.skipped.into())),
+            ("ambiguous_links", Value::Int(self.ambiguous_links.into())),
+            (
+                "warnings",
+                Value::List(self.warnings.iter().map(|w| s(w.as_str())).collect()),
+            ),
         ])
     }
 }
+
+/// The included rows (not excluded) of `wallet` with `external_id`. A link
+/// names a row only while exactly one matches: `--changed-rows import` can
+/// store two rows under one id, and the evidence then names neither.
+const MATCHES: &str =
+    "SELECT COUNT(*) FROM transactions WHERE wallet_id=? AND external_id=? AND excluded=0";
 
 /// The columns a later read may change, in table order.
 const COLUMNS: [&str; 14] = [
@@ -174,26 +200,48 @@ fn columns(record: &Record) -> Result<Vec<Sql>> {
     ])
 }
 
-/// Stores a sync's `records` for `wallet`, inside the caller's write
-/// transaction: new records are inserted, changed ones updated (with the
-/// rows they name replaced), the rest left as they are. Records the source
-/// no longer lists stay. Creates the opt-in tables on first use only.
+/// Stores a sync's `batch` for `wallet`, inside the caller's write
+/// transaction, after the sync's rows: new records are inserted, changed
+/// ones updated (with the rows they name replaced), the rest left as they
+/// are. A record names a row only when exactly one included row of the
+/// wallet has its external id; an ambiguous link is left out, counted and
+/// warned about. Records the source no longer lists stay. Creates the
+/// opt-in tables on first use only.
 pub fn store(
     conn: &Connection,
     profile: &str,
     wallet: &str,
-    records: &[Record],
+    batch: &Batch,
     next_id: &mut dyn FnMut() -> Result<String>,
     now: &str,
 ) -> Result<Stored> {
-    let mut stored = Stored::default();
-    if records.is_empty() {
+    let mut stored = Stored {
+        skipped: batch.skipped,
+        warnings: batch.warnings.clone(),
+        ..Stored::default()
+    };
+    if batch.records.is_empty() {
         return Ok(stored);
     }
     optional::ensure(conn, MERCHANT_EVIDENCE).map_err(|e| AppError::new(e.code, e.message))?;
     let names = COLUMNS.join(",");
-    for record in records {
+    for record in &batch.records {
         let values = columns(record)?;
+        let mut links = BTreeSet::new();
+        for external_id in &record.transactions {
+            let matches: i64 = conn
+                .query_row(MATCHES, params![wallet, external_id], |r| r.get(0))
+                .map_err(error)?;
+            if matches > 1 {
+                stored.ambiguous_links += 1;
+                stored.warnings.push(format!(
+                    "{} {} '{}' names '{}', which {matches} rows of the wallet share; it is not linked",
+                    record.source, record.record_type, record.external_id, external_id
+                ));
+            } else {
+                links.insert(external_id.clone());
+            }
+        }
         let existing = conn
             .query_row(
                 &format!("SELECT id,{names} FROM merchant_evidence_records WHERE wallet_id=? AND source=? AND record_type=? AND external_id=?"),
@@ -242,8 +290,7 @@ pub fn store(
                 id
             }
             Some((id, current)) => {
-                let links = linked(conn, &id)?;
-                if current == values && links == record.transactions {
+                if current == values && linked(conn, &id)? == links {
                     stored.unchanged += 1;
                     continue;
                 }
@@ -264,7 +311,7 @@ pub fn store(
                 id
             }
         };
-        for external_id in &record.transactions {
+        for external_id in &links {
             conn.execute(
                 "INSERT INTO merchant_evidence_links(record_id,transaction_external_id) VALUES(?,?)",
                 [&id, external_id],
@@ -299,8 +346,10 @@ pub struct Filter<'a> {
 }
 
 /// The profile's merchant records, newest first, each with the rows it
-/// names (`transaction_id` is null while that row is not stored). A book
-/// that never stored any has none.
+/// names: `transaction_id` is the one included row with that external id,
+/// null while none is stored or, `ambiguous`, while several share it (as
+/// after a reset re-imported a row twice). A book that never stored any
+/// has none.
 pub fn list(conn: &Connection, profile: &str, filter: Filter<'_>) -> Result<Value> {
     if !optional::present(conn, MERCHANT_EVIDENCE).map_err(|e| AppError::new(e.code, e.message))? {
         return Ok(Value::List(vec![]));
@@ -315,8 +364,9 @@ pub fn list(conn: &Connection, profile: &str, filter: Filter<'_>) -> Result<Valu
         "SELECT r.*, w.label AS wallet_label FROM merchant_evidence_records r JOIN wallets w ON w.id=r.wallet_id \
          WHERE r.profile_id=?1 AND (?2 IS NULL OR r.wallet_id=?2) \
            AND (?3 IS NULL OR EXISTS (SELECT 1 FROM merchant_evidence_links l JOIN transactions t \
-                ON t.wallet_id=r.wallet_id AND t.external_id=l.transaction_external_id \
-                WHERE l.record_id=r.id AND t.id=?3)) \
+                ON t.wallet_id=r.wallet_id AND t.external_id=l.transaction_external_id AND t.excluded=0 \
+                WHERE l.record_id=r.id AND t.id=?3 AND (SELECT COUNT(*) FROM transactions o \
+                  WHERE o.wallet_id=r.wallet_id AND o.external_id=l.transaction_external_id AND o.excluded=0)=1)) \
          ORDER BY r.occurred_at DESC, r.id DESC LIMIT ?4",
         params![profile, filter.wallet_id, filter.transaction_id, limit],
     )?;
@@ -330,10 +380,12 @@ pub fn list(conn: &Connection, profile: &str, filter: Filter<'_>) -> Result<Valu
         let id = kassiber_envelope::py_str(&field("id"));
         let names = rows(
             conn,
-            "SELECT l.transaction_external_id AS external_id, \
-                    (SELECT t.id FROM transactions t WHERE t.wallet_id=r.wallet_id AND t.external_id=l.transaction_external_id ORDER BY t.id LIMIT 1) AS transaction_id \
-             FROM merchant_evidence_links l JOIN merchant_evidence_records r ON r.id=l.record_id \
-             WHERE l.record_id=? ORDER BY l.transaction_external_id",
+            "SELECT external_id, CASE WHEN matches=1 THEN only_id END AS transaction_id, matches>1 AS ambiguous FROM ( \
+               SELECT l.transaction_external_id AS external_id, \
+                 (SELECT COUNT(*) FROM transactions t WHERE t.wallet_id=r.wallet_id AND t.external_id=l.transaction_external_id AND t.excluded=0) AS matches, \
+                 (SELECT MIN(t.id) FROM transactions t WHERE t.wallet_id=r.wallet_id AND t.external_id=l.transaction_external_id AND t.excluded=0) AS only_id \
+               FROM merchant_evidence_links l JOIN merchant_evidence_records r ON r.id=l.record_id \
+               WHERE l.record_id=?) ORDER BY external_id",
             [&id],
         )?;
         let items = match field("items_json") {
@@ -367,7 +419,29 @@ pub fn list(conn: &Connection, profile: &str, filter: Filter<'_>) -> Result<Valu
             ),
             ("memo", field("memo")),
             ("items", items),
-            ("transactions", Value::List(names)),
+            (
+                "transactions",
+                Value::List(
+                    names
+                        .into_iter()
+                        .map(|link| {
+                            let get = |key: &str| {
+                                kassiber_envelope::get(&link, key)
+                                    .cloned()
+                                    .unwrap_or(Value::Null)
+                            };
+                            dict([
+                                ("external_id", get("external_id")),
+                                ("transaction_id", get("transaction_id")),
+                                (
+                                    "ambiguous",
+                                    Value::Bool(get("ambiguous") == Value::Int(1.into())),
+                                ),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
             ("updated_at", field("updated_at")),
         ]));
     }

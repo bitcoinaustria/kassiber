@@ -273,13 +273,13 @@ pub fn execute_recording(
         // Merchant evidence (Coinos invoices) in the same write: evidence
         // only, it changes no row (docs/reference/coinos.md#merchant-invoices).
         .and_then(|mut result| {
-            if let Some(records) = &merchant {
+            if let Some(batch) = &merchant {
                 let now = ids.time(conn)?;
                 let stored = merchant_evidence::store(
                     conn,
                     profile,
                     &wallet.id,
-                    records,
+                    batch,
                     &mut || ids.next(conn),
                     &now,
                 )?;

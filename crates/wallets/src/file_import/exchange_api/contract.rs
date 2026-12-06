@@ -174,7 +174,7 @@ pub(super) struct Mapped {
     pub networks: Vec<(PyStr, &'static str)>,
     /// The merchant evidence the sync read (Coinos invoices), stored with
     /// the rows; `None` where the exchange reads none.
-    pub merchant: Option<Vec<merchant_evidence::Record>>,
+    pub merchant: Option<merchant_evidence::Batch>,
 }
 
 /// Turns one exchange's events into records under one wallet's asset scope.
@@ -203,7 +203,7 @@ pub(super) struct Mapper {
     enriches: bool,
     voided: Vec<PyStr>,
     networks: Vec<(PyStr, &'static str)>,
-    merchant: Option<Vec<merchant_evidence::Record>>,
+    merchant: Option<merchant_evidence::Batch>,
 }
 
 impl Mapper {
@@ -441,8 +441,11 @@ impl Mapper {
 
     /// Merchant evidence the fetch read, stored with the rows in the same
     /// write ([`merchant_evidence::store`]); evidence only, never a row.
-    pub fn merchant(&mut self, records: Vec<merchant_evidence::Record>) {
-        self.merchant.get_or_insert_with(Vec::new).extend(records);
+    pub fn merchant(&mut self, batch: merchant_evidence::Batch) {
+        let kept = self.merchant.get_or_insert_with(Default::default);
+        kept.records.extend(batch.records);
+        kept.skipped += batch.skipped;
+        kept.warnings.extend(batch.warnings);
     }
 
     pub fn finish(mut self) -> Mapped {

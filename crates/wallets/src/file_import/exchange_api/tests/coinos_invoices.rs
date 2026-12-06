@@ -16,13 +16,15 @@ const PREIMAGE: &str = "7a110000000000000000000000000000000000000000000000000000
 const BOLT11: &str = "lnbcrt21u1pninvoicesentinel";
 const INVOICE_HASH: &str = "7b2200000000000000000000000000000000000000000000000000000000cafe";
 const REQUEST: &str = "request-sentinel-0002";
-const OWNER: &str = "0wner-uid-5entinel";
+/// The owner's user id, which Coinos also uses as the main account's id.
+const OWNER: &str = "0e000000-0000-4000-8000-00000000beef";
 const AID: &str = "5f0c3a2e-8d1b-4c6e-9a7f-2b4d6e8f0a1c";
 
-/// An invoice as `/invoices` lists it, with `extra` fields.
+/// An invoice of the main account (its `aid` is the owner's user id) as
+/// `/invoices` lists it, with `extra` fields.
 fn invoice(n: u32, kind: &str, amount: i64, received: i64, extra: J) -> J {
     let mut row = json!({
-        "id": id(n), "aid": AID, "uid": OWNER, "type": kind, "amount": amount,
+        "id": id(n), "aid": OWNER, "uid": OWNER, "type": kind, "amount": amount,
         "tip": null, "received": received, "pending": 0, "items": [],
         "created": 1_733_300_000_000_i64 + i64::from(n), "rate": 95000.5, "currency": "EUR",
         "secret": SECRET, "webhook": WEBHOOK, "request_id": REQUEST,
@@ -35,7 +37,8 @@ fn invoice(n: u32, kind: &str, amount: i64, received: i64, extra: J) -> J {
     row
 }
 
-/// Invoices of every status; 91 and 93 were paid by payments 1 and 3.
+/// Invoices of every status; 91 (of a second account) and 93 were paid by
+/// payments 1 and 3.
 fn invoices() -> Vec<J> {
     vec![
         invoice(
@@ -43,7 +46,7 @@ fn invoices() -> Vec<J> {
             "lightning",
             2000,
             2100,
-            json!({"tip": 100, "preimage": PREIMAGE, "memo": "Table 7",
+            json!({"tip": 100, "aid": AID, "preimage": PREIMAGE, "memo": "Table 7",
                 "items": [{"id": "latte", "name": "Latte", "price": 3.5, "quantity": 2, "image": "latte.png"}]}),
         ),
         invoice(
@@ -107,7 +110,7 @@ fn coinos_stores_its_invoices_as_evidence_linked_to_their_payments() {
     assert_eq!(targets(&fake), ["/payments", "/invoices"]);
     assert_eq!(
         dump(at(&result, "merchant_evidence")),
-        r#"{"inserted": 5, "updated": 0, "unchanged": 0}"#
+        r#"{"inserted": 5, "updated": 0, "unchanged": 0, "skipped": 0, "ambiguous_links": 0, "warnings": []}"#
     );
     // Evidence changes no row: the same 12 payments, unpriced.
     assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 12);
@@ -135,7 +138,7 @@ fn coinos_stores_its_invoices_as_evidence_linked_to_their_payments() {
                 "received_msat": 2100000, "pending_msat": 0,
                 "fiat": {{"currency": "EUR", "amount": "1.90001", "basis": "derived", "rate": "95000.5"}},
                 "memo": "Table 7", "items": [{{"name": "Latte", "price": "3.5", "quantity": 2}}],
-                "transactions": [{{"external_id": "coinos:{payment}", "transaction_id": "{payment_1}"}}],
+                "transactions": [{{"external_id": "coinos:{payment}", "transaction_id": "{payment_1}", "ambiguous": false}}],
                 "updated_at": {updated}}}"#,
             record_id = dump(at(&tipped, "id")),
             invoice = id(91),
@@ -150,6 +153,8 @@ fn coinos_stores_its_invoices_as_evidence_linked_to_their_payments() {
     let onchain = by_id(&records, &id(93));
     assert_eq!(at(&onchain, "memo"), &Py::Null);
     assert_eq!(at(&onchain, "rail"), &s("bitcoin"));
+    // The main account's id is the owner's user id: not kept.
+    assert_eq!(at(&onchain, "account_ref"), &Py::Null);
     let open = by_id(&records, &id(95));
     assert_eq!(at(&open, "status"), &s("open"));
     assert_eq!(at(&open, "amount_msat"), &Py::Null);
@@ -245,7 +250,7 @@ fn a_second_sync_keeps_unchanged_invoices_and_updates_changed_ones() {
     .unwrap();
     assert_eq!(
         dump(at(&again, "merchant_evidence")),
-        r#"{"inserted": 0, "updated": 0, "unchanged": 5}"#
+        r#"{"inserted": 0, "updated": 0, "unchanged": 5, "skipped": 0, "ambiguous_links": 0, "warnings": []}"#
     );
     // The partial invoice was paid in full, by a payment not yet confirmed.
     let mut later = invoices();
@@ -262,7 +267,7 @@ fn a_second_sync_keeps_unchanged_invoices_and_updates_changed_ones() {
     .unwrap();
     assert_eq!(
         dump(at(&third, "merchant_evidence")),
-        r#"{"inserted": 0, "updated": 1, "unchanged": 4}"#
+        r#"{"inserted": 0, "updated": 1, "unchanged": 4, "skipped": 0, "ambiguous_links": 0, "warnings": []}"#
     );
     let records = list(&first.conn, Filter::default());
     assert_eq!(at(&by_id(&records, &id(96)), "status"), &s("paid"));
@@ -321,6 +326,10 @@ fn the_regtest_invoices_link_to_their_payments() {
         (at(&tipped, "tip_msat"), at(&tipped, "received_msat")),
         (&Py::from(2_000_000), &Py::from(22_000_000))
     );
+    // Every recorded invoice is the main account's (aid = uid): no account id.
+    for record in &records {
+        assert_eq!(at(record, "account_ref"), &Py::Null);
+    }
     // No preimage, invoice string or payment hash the recording holds.
     let stored: String = run
         .conn
@@ -330,6 +339,7 @@ fn the_regtest_invoices_link_to_their_payments() {
             |r| r.get(0),
         )
         .unwrap();
+    assert!(!stored.contains("a4c858da-0535-4381-ba2d-91301c4fde24"));
     for invoice in &recorded {
         for key in ["preimage", "text", "hash", "paymentHash"] {
             if let Some(value) = invoice[key].as_str() {
@@ -339,11 +349,10 @@ fn the_regtest_invoices_link_to_their_payments() {
     }
 }
 
-/// A malformed or unknown invoice refuses the whole sync, naming it; no
-/// row and no merchant table is written. Refused consent or an offline
-/// gate make no request at all.
+/// A malformed or unknown invoice is skipped, counted and named in a
+/// warning; the payments and the other invoices are stored as usual.
 #[test]
-fn malformed_invoices_refuse_the_sync_and_store_nothing() {
+fn malformed_invoices_are_skipped_and_the_payments_stored() {
     let cases: Vec<(J, &str)> = vec![
         (invoice(98, "zap", 1000, 0, json!({})), "type 'zap'"),
         (
@@ -356,6 +365,10 @@ fn malformed_invoices_refuse_the_sync_and_store_nothing() {
         ),
         (
             invoice(98, "lightning", 1000, 0, json!({"received": null})),
+            "whole sats",
+        ),
+        (
+            invoice(98, "lightning", 1000, 0, json!({"pending": null})),
             "whole sats",
         ),
         (
@@ -403,23 +416,53 @@ fn malformed_invoices_refuse_the_sync_and_store_nothing() {
         let mut listed = invoices();
         listed.push(bad);
         let (_, outcome) = sync(payments(), listed);
-        let error = outcome.result.unwrap_err();
-        assert_eq!(error.code, "validation", "{said}");
-        assert!(error.message.contains(&id(98)), "{said}: {}", error.message);
-        assert!(error.message.contains(said), "{said}: {}", error.message);
-        assert_eq!(count(&outcome.conn, "SELECT count(*) FROM transactions"), 0);
-        assert!(!tables_present(&outcome.conn));
+        let result = outcome.result.unwrap();
+        let evidence = at(&result, "merchant_evidence");
+        assert_eq!(at(evidence, "inserted"), &Py::from(5), "{said}");
+        assert_eq!(at(evidence, "skipped"), &Py::from(1), "{said}");
+        let warning = dump(at(evidence, "warnings"));
+        assert!(warning.contains(&id(98)), "{said}: {warning}");
+        assert!(warning.contains(said), "{said}: {warning}");
+        assert_eq!(
+            count(&outcome.conn, "SELECT count(*) FROM transactions"),
+            12
+        );
+        assert_eq!(
+            count(
+                &outcome.conn,
+                &format!(
+                    "SELECT count(*) FROM merchant_evidence_records WHERE external_id='{}'",
+                    id(98)
+                )
+            ),
+            0
+        );
     }
-    // Answers that are not an invoice list.
+    // An invoice without a readable id is skipped and counted.
+    let mut listed = invoices();
+    listed.push(json!({"id": "not a uuid!"}));
+    listed.push(json!(7));
+    let (_, outcome) = sync(payments(), listed);
+    let result = outcome.result.unwrap();
+    let evidence = at(&result, "merchant_evidence");
+    assert_eq!(at(evidence, "skipped"), &Py::from(2));
+    assert!(dump(at(evidence, "warnings")).contains("without a readable id"));
+    // Two different records under one id: both skipped, payments stored.
     let mut twice = invoices();
     let mut changed = twice[0].clone();
     changed["received"] = json!(0);
     twice.push(changed);
-    for listed in [vec![json!({"id": "not a uuid!"})], twice] {
-        let (_, outcome) = sync(payments(), listed);
-        assert_eq!(outcome.result.unwrap_err().code, "protocol_error");
-        assert!(!tables_present(&outcome.conn));
-    }
+    let (_, outcome) = sync(payments(), twice);
+    let result = outcome.result.unwrap();
+    let evidence = at(&result, "merchant_evidence");
+    assert_eq!(at(evidence, "inserted"), &Py::from(4));
+    assert_eq!(at(evidence, "skipped"), &Py::from(1));
+    assert!(dump(at(evidence, "warnings"))
+        .contains(&format!("two different invoices under the id '{}'", id(91))));
+    assert_eq!(
+        count(&outcome.conn, "SELECT count(*) FROM transactions"),
+        12
+    );
     // The same invoice listed twice is one invoice.
     let mut repeated = invoices();
     repeated.push(repeated[0].clone());
@@ -432,7 +475,23 @@ fn malformed_invoices_refuse_the_sync_and_store_nothing() {
         ),
         5
     );
-    // No consent, or offline: no request, no table.
+}
+
+/// An answer that is not an invoice list refuses the sync; no consent, or
+/// offline, sends no request; nothing is stored either way.
+#[test]
+fn a_broken_invoice_list_refuses_and_no_consent_reads_nothing() {
+    let fake = serve("coinos", |_, _, target| match target {
+        "/payments" => (
+            200,
+            json!({"payments": payments(), "count": 14}).to_string(),
+        ),
+        _ => (200, json!({"invoices": []}).to_string()),
+    });
+    let outcome = run(&backend("coinos", &fake.url), "coinos", "", true, online());
+    assert_eq!(outcome.result.unwrap_err().code, "protocol_error");
+    assert_eq!(count(&outcome.conn, "SELECT count(*) FROM transactions"), 0);
+    assert!(!tables_present(&outcome.conn));
     let fake = fake_with(payments(), invoices(), 401);
     let refused = run(&backend("coinos", &fake.url), "coinos", "", false, online());
     assert_eq!(refused.result.unwrap_err().code, "interaction_required");
@@ -441,6 +500,183 @@ fn malformed_invoices_refuse_the_sync_and_store_nothing() {
     assert_eq!(blocked.result.unwrap_err().code, "network_egress_disabled");
     assert!(fake.seen.lock().unwrap().is_empty());
     assert!(!tables_present(&refused.conn) && !tables_present(&blocked.conn));
+}
+
+/// A Coinos error answer is reported by its status alone: no part of its
+/// body (which could name a webhook) reaches the error.
+#[test]
+fn coinos_errors_quote_no_part_of_the_body() {
+    const SENTINEL: &str = "https://hooks.example/webhook-in-an-error-body";
+    for failing in ["/payments", "/invoices"] {
+        let fake = serve("coinos", move |_, _, target| {
+            if target == failing {
+                (500, format!("{{\"error\": \"broken at {SENTINEL}\"}}"))
+            } else {
+                (200, json!({"payments": [], "count": 0}).to_string())
+            }
+        });
+        let outcome = run(&backend("coinos", &fake.url), "coinos", "", true, online());
+        let error = outcome.result.unwrap_err();
+        let shown = dump(&error.envelope(None));
+        assert!(!shown.contains("hooks.example"), "{shown}");
+        assert!(error.message.contains("HTTP 500"), "{}", error.message);
+        assert!(error.message.contains(failing), "{}", error.message);
+        assert_eq!(
+            at(error.details.as_ref().unwrap(), "http_status"),
+            &Py::from(500)
+        );
+    }
+}
+
+fn link_of(conn: &Connection, invoice: &str) -> Py {
+    match at(
+        &by_id(&list(conn, Filter::default()), invoice),
+        "transactions",
+    ) {
+        Py::List(links) => Py::List(links.clone()),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A row stored twice under one external id (`--changed-rows import`) is
+/// named by no link: a re-sync leaves the link out, counts and warns, and
+/// the reader (as after a reset re-imported the row twice) resolves none.
+#[test]
+fn an_external_id_two_rows_share_is_never_linked() {
+    let fake = fake_with(payments(), invoices(), 401);
+    let first = run(&backend("coinos", &fake.url), "coinos", "", true, online());
+    first.result.unwrap();
+    let payment = format!("coinos:{}", id(1));
+    let duplicate = |conn: &Connection| {
+        conn.execute_batch(&format!(
+            "CREATE TEMP TABLE copy AS SELECT * FROM transactions WHERE external_id='{payment}';
+             UPDATE copy SET id='dup-of-payment-1', fingerprint='dup-of-payment-1';
+             INSERT INTO transactions SELECT * FROM copy; DROP TABLE copy;"
+        ))
+        .unwrap();
+    };
+    duplicate(&first.conn);
+    // The stored link no longer resolves; the invoice is not found by either row.
+    let links = link_of(&first.conn, &id(91));
+    assert_eq!(
+        dump(&links),
+        format!(r#"[{{"external_id": "{payment}", "transaction_id": null, "ambiguous": true}}]"#)
+    );
+    let named = list(
+        &first.conn,
+        Filter {
+            transaction_id: Some("dup-of-payment-1"),
+            ..Filter::default()
+        },
+    );
+    assert!(named.is_empty());
+    // A re-sync drops the link, counts it and warns.
+    let again = loopback::sync(
+        &first.conn,
+        &backend("coinos", &fake.url),
+        "coinos",
+        "",
+        true,
+        online(),
+    )
+    .unwrap();
+    let evidence = at(&again, "merchant_evidence");
+    assert_eq!(at(evidence, "ambiguous_links"), &Py::from(1));
+    assert_eq!(at(evidence, "updated"), &Py::from(1));
+    let warning = dump(at(evidence, "warnings"));
+    assert!(
+        warning.contains(&id(91)) && warning.contains(&payment),
+        "{warning}"
+    );
+    assert_eq!(link_of(&first.conn, &id(91)), Py::List(vec![]));
+    // Excluding one copy leaves one included row: the next sync links it.
+    first
+        .conn
+        .execute(
+            "UPDATE transactions SET excluded=1 WHERE id='dup-of-payment-1'",
+            [],
+        )
+        .unwrap();
+    let third = loopback::sync(
+        &first.conn,
+        &backend("coinos", &fake.url),
+        "coinos",
+        "",
+        true,
+        online(),
+    )
+    .unwrap();
+    assert_eq!(
+        at(at(&third, "merchant_evidence"), "ambiguous_links"),
+        &Py::from(0)
+    );
+    let links = link_of(&first.conn, &id(91));
+    assert_ne!(
+        at(
+            &match &links {
+                Py::List(l) => l[0].clone(),
+                _ => unreachable!(),
+            },
+            "transaction_id"
+        ),
+        &Py::Null
+    );
+}
+
+/// An on-chain invoice waiting for its deposit, then paid: the payment is
+/// unconfirmed (not stored, not linked) on the first sync, confirmed and
+/// linked on the next, and the invoice turns from pending to paid.
+#[test]
+fn a_pending_invoice_is_linked_once_its_payment_confirms() {
+    let mut pending = payments();
+    for row in &mut pending {
+        if row["id"] == json!(id(13)) {
+            row["iid"] = json!(id(97));
+        }
+    }
+    let mut waiting = invoices();
+    waiting[4] = invoice(97, "bitcoin", 20_000, 0, json!({"pending": 20_000}));
+    let fake = fake_with(pending.clone(), waiting.clone(), 401);
+    let first = run(&backend("coinos", &fake.url), "coinos", "", true, online());
+    first.result.unwrap();
+    let record = by_id(&list(&first.conn, Filter::default()), &id(97));
+    assert_eq!(at(&record, "status"), &s("pending"));
+    assert_eq!(at(&record, "transactions"), &Py::List(vec![]));
+    for row in &mut pending {
+        if row["id"] == json!(id(13)) {
+            row["confirmed"] = json!(true);
+        }
+    }
+    waiting[4]["received"] = json!(20_000);
+    waiting[4]["pending"] = json!(0);
+    let fake = fake_with(pending, waiting, 401);
+    let again = loopback::sync(
+        &first.conn,
+        &backend("coinos", &fake.url),
+        "coinos",
+        "",
+        true,
+        online(),
+    )
+    .unwrap();
+    assert_eq!(at(at(&again, "merchant_evidence"), "updated"), &Py::from(1));
+    let record = by_id(&list(&first.conn, Filter::default()), &id(97));
+    assert_eq!(at(&record, "status"), &s("paid"));
+    let deposit: String = first
+        .conn
+        .query_row(
+            "SELECT id FROM transactions WHERE external_id=?",
+            [format!("coinos:{}", id(13))],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        dump(at(&record, "transactions")),
+        format!(
+            r#"[{{"external_id": "coinos:{}", "transaction_id": "{deposit}", "ambiguous": false}}]"#,
+            id(13)
+        )
+    );
 }
 
 /// A sync with no invoice creates no merchant table.
@@ -453,7 +689,7 @@ fn an_account_without_invoices_gets_no_merchant_table() {
     let result = run.result.unwrap();
     assert_eq!(
         dump(at(&result, "merchant_evidence")),
-        r#"{"inserted": 0, "updated": 0, "unchanged": 0}"#
+        r#"{"inserted": 0, "updated": 0, "unchanged": 0, "skipped": 0, "ambiguous_links": 0, "warnings": []}"#
     );
     assert!(!tables_present(&run.conn));
     assert_eq!(list(&run.conn, Filter::default()), Vec::<Py>::new());

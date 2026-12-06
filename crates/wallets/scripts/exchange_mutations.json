@@ -3862,9 +3862,9 @@
     "find": "        \"ecash\" => \"ecash\",\n        _ => return None,",
     "replace": "        \"ecash\" => \"ecash\",\n        _ => \"lightning\",",
     "expect_failing": [
-      "malformed_invoices_refuse_the_sync_and_store_nothing"
+      "malformed_invoices_are_skipped_and_the_payments_stored"
     ],
-    "rule": "A Coinos invoice of a type Kassiber does not read refuses the sync, naming the invoice."
+    "rule": "A Coinos invoice of a type Kassiber does not read is skipped and named in a warning, never stored."
   },
   {
     "id": "coinos-invoice-links-its-payments",
@@ -3880,7 +3880,7 @@
   {
     "id": "merchant-evidence-unchanged-kept",
     "file": "crates/transactions/src/merchant_evidence.rs",
-    "find": "                if current == values && links == record.transactions {",
+    "find": "                if current == values && linked(conn, &id)? == links {",
     "replace": "                if false {",
     "expect_failing": [
       "a_second_sync_keeps_unchanged_invoices_and_updates_changed_ones"
@@ -3890,11 +3890,84 @@
   {
     "id": "merchant-evidence-tables-opt-in",
     "file": "crates/transactions/src/merchant_evidence.rs",
-    "find": "    if records.is_empty() {\n        return Ok(stored);\n    }",
+    "find": "    if batch.records.is_empty() {\n        return Ok(stored);\n    }",
     "replace": "",
     "expect_failing": [
       "an_account_without_invoices_gets_no_merchant_table"
     ],
     "rule": "A sync with no merchant record creates no merchant tables."
+  },
+  {
+    "id": "coinos-invoice-main-account-id-dropped",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos/invoices.rs",
+    "find": "        .filter(|aid| identifier(at(row, \"uid\")).is_some_and(|uid| uid != *aid));",
+    "replace": ";",
+    "expect_failing": [
+      "coinos_never_stores_an_invoice_secret_webhook_preimage_or_invoice_string",
+      "coinos_stores_its_invoices_as_evidence_linked_to_their_payments",
+      "the_regtest_invoices_link_to_their_payments"
+    ],
+    "rule": "A Coinos invoice keeps its account id only when it is not the owner's user id (the main account's id)."
+  },
+  {
+    "id": "coinos-payment-main-account-id-dropped",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "            if key == \"aid\" && own_id {",
+    "replace": "            if key == \"aid\" && own_id && false {",
+    "expect_failing": [
+      "coinos_never_stores_a_preimage_invoice_or_counterparty",
+      "the_regtest_history_imports_to_the_accounts_balance"
+    ],
+    "rule": "A Coinos payment's raw_json keeps its account id only when it is not the owner's user id."
+  },
+  {
+    "id": "coinos-errors-status-only",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "    let response = client.response(&url, &headers(&bearer), &ANY_STATUS)?;",
+    "replace": "    let response = client.response(&url, &headers(&bearer), REFUSED)?;",
+    "expect_failing": [
+      "coinos_errors_quote_no_part_of_the_body"
+    ],
+    "rule": "A Coinos error answer on /payments or /invoices is reported by its status only, never by its body."
+  },
+  {
+    "id": "coinos-malformed-invoice-skipped",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos/invoices.rs",
+    "find": "            Err(error) => {\n                batch.skipped += 1;",
+    "replace": "            Err(error) if error.code.is_empty() => return Err(error),\n            Err(error) => {\n                return Err(error);\n            }\n            #[allow(unreachable_patterns)]\n            Err(error) => {\n                batch.skipped += 1;",
+    "expect_failing": [
+      "malformed_invoices_are_skipped_and_the_payments_stored"
+    ],
+    "rule": "A malformed Coinos invoice is skipped, counted and warned about; it never stops the payments."
+  },
+  {
+    "id": "coinos-conflicting-invoices-both-skipped",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos/invoices.rs",
+    "find": "            Some(Some(at)) if kept[at] == record => {}",
+    "replace": "            Some(Some(_)) => {}",
+    "expect_failing": [
+      "malformed_invoices_are_skipped_and_the_payments_stored"
+    ],
+    "rule": "Two different Coinos records under one invoice id are both skipped and warned about."
+  },
+  {
+    "id": "merchant-evidence-ambiguous-link-left-out",
+    "file": "crates/transactions/src/merchant_evidence.rs",
+    "find": "            if matches > 1 {",
+    "replace": "            if matches > 99 {",
+    "expect_failing": [
+      "an_external_id_two_rows_share_is_never_linked"
+    ],
+    "rule": "A merchant record links a row only when exactly one included row of the wallet has its external id."
+  },
+  {
+    "id": "merchant-evidence-ambiguous-link-unresolved",
+    "file": "crates/transactions/src/merchant_evidence.rs",
+    "find": "CASE WHEN matches=1 THEN only_id END AS transaction_id",
+    "replace": "only_id AS transaction_id",
+    "expect_failing": [
+      "an_external_id_two_rows_share_is_never_linked"
+    ],
+    "rule": "The merchant reader resolves a link only to the one included row with its external id, never one of several."
   }
 ]
