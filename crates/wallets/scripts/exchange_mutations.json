@@ -3993,8 +3993,8 @@
   {
     "id": "coinos-setup-owned-txid-explains",
     "file": "crates/wallets/src/coinos_setup.rs",
-    "find": "        if !owned && !kept.iter()",
-    "replace": "        if !kept.iter()",
+    "find": "        if !owned.contains(&txid) && !kept",
+    "replace": "        if !kept",
     "expect_failing": [
       "counterparts_are_the_txids_no_owned_wallet_observes"
     ],
@@ -4049,5 +4049,25 @@
       "coinosv3_plan_counts_the_import_and_names_its_onchain_rows"
     ],
     "rule": "The Coinos setup plan counts the rows an import would hold for review."
+  },
+  {
+    "id": "coinos-setup-savings-network-family",
+    "file": "crates/wallets/src/coinos_setup.rs",
+    "find": "            if family != key_family {\n",
+    "replace": "            if false {\n",
+    "expect_failing": [
+      "a_savings_key_must_match_the_books_network"
+    ],
+    "rule": "A Savings key of another network family than the book's is refused before any wallet is written."
+  },
+  {
+    "id": "coinos-setup-savings-book-network",
+    "file": "crates/wallets/src/coinos_setup.rs",
+    "find": "            book.to_owned()\n",
+    "replace": "            key_family.to_owned()\n",
+    "expect_failing": [
+      "a_savings_key_must_match_the_books_network"
+    ],
+    "rule": "The Savings wallet takes the book's own network (regtest, signet, ...), not the key's family."
   }
 ]
