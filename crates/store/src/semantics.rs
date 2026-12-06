@@ -232,6 +232,28 @@ const EXCHANGE_LIGHTNING_HASH_ROW_SQL: &str = concat!(
           AND o.wallet_id != t.wallet_id \
           AND lower(trim(coalesce(o.payment_hash, ''))) = lower(trim(t.payment_hash))))"
 );
+const PLATFORM_LIGHTNING_OFF_CHAIN: &str = "platform-lightning-off-chain-v1";
+/// Profile `?1` holds an active BTC row of a custodial platform (or a
+/// `custom` wallet, which an exchange binding can make River) whose raw
+/// object mentions Lightning or an internal move, or that names a payment
+/// hash: since 2026-12-06 custody keeps Strike and River Lightning rows and
+/// platform rows on a `lightning` or `internal` network without a typed
+/// txid off chain (`kassiber_custody` `evidence::off_chain_rail`), where
+/// earlier builds gave them a chain identity from their hash column. Wider
+/// than the rule (any direction, amount or hash), never narrower.
+const PLATFORM_LIGHTNING_OFF_CHAIN_ROW_SQL: &str = concat!(
+    "EXISTS (SELECT 1 FROM transactions t \
+    JOIN wallets w ON w.id = t.wallet_id \
+    WHERE t.profile_id = ?1 \
+      AND t.excluded = 0 \
+      AND upper(trim(coalesce(t.asset, ''))) = 'BTC' \
+      AND (lower(trim(coalesce(w.kind, ''))) = 'custom' \
+        OR lower(trim(coalesce(w.kind, ''))) IN ",
+    platform_kinds!(),
+    ") AND (instr(lower(coalesce(t.raw_json, '')), 'lightning') > 0 \
+        OR instr(lower(coalesce(t.raw_json, '')), 'internal') > 0 \
+        OR length(trim(coalesce(t.payment_hash, ''))) > 0))"
+);
 const BTCPAY_CHAIN_LINKS: &str = "btcpay-chain-links-v1";
 /// Profile `?1` holds an active row of a BTCPay on-chain wallet source (a
 /// `custom` wallet whose config names `sync_source = btcpay`, not the Bark
@@ -342,6 +364,7 @@ pub(crate) fn migrate_with_observer(
     coinbase_network_scope(conn, observer)?;
     exchange_lightning_hash(conn, observer)?;
     btcpay_chain_links(conn, observer)?;
+    platform_lightning_off_chain(conn, observer)?;
     crate::stored_errors::migrate(conn, observer)
 }
 
@@ -882,6 +905,14 @@ const BTCPAY_CHAIN: OneTime = OneTime {
     current_explanation: "Recorded after rebuilding journals with the BTCPay on-chain wallet-source rule.",
 };
 
+const PLATFORM_LIGHTNING: OneTime = OneTime {
+    name: PLATFORM_LIGHTNING_OFF_CHAIN,
+    requires: None,
+    row_sql: PLATFORM_LIGHTNING_OFF_CHAIN_ROW_SQL,
+    explanation: "Marks previously processed books with an active platform BTC row that mentions Lightning or an internal move, or names a payment hash, stale so journals rebuild with Strike and River Lightning rows and off-chain platform rows kept off chain: their hash column is a payment hash, never a transaction id, so they no longer match or contradict an on-chain transaction.",
+    current_explanation: "Recorded after rebuilding journals with platform Lightning rows kept off chain.",
+};
+
 const COINBASE_NETWORK: OneTime = OneTime {
     name: COINBASE_NETWORK_SCOPE,
     requires: None,
@@ -977,6 +1008,28 @@ pub(crate) fn btcpay_chain_links(
 /// a profile it selects, like `mark_binance_onchain_scope_current`.
 pub fn mark_btcpay_chain_links_current(conn: &Connection, profile_id: &str) -> Result<bool> {
     mark_current(conn, profile_id, &BTCPAY_CHAIN)
+}
+
+/// One-time invalidation for previously processed books holding an active
+/// platform BTC row on a Lightning or internal rail or naming a payment hash
+/// (`PLATFORM_LIGHTNING_OFF_CHAIN_ROW_SQL`), under its own name so a book
+/// `exchange-lightning-hash-v1` already rebuilt rebuilds again. Earlier
+/// builds gave such a row a chain identity from its hash column; this build
+/// keeps it off chain. Like `binance_onchain_scope`.
+pub(crate) fn platform_lightning_off_chain(
+    conn: &mut Connection,
+    observer: &mut impl FnMut(&str) -> Result<()>,
+) -> Result<()> {
+    invalidate_once(conn, observer, &PLATFORM_LIGHTNING)
+}
+
+/// Record `platform-lightning-off-chain-v1` when a current build finishes
+/// processing a profile it selects, like `mark_binance_onchain_scope_current`.
+pub fn mark_platform_lightning_off_chain_current(
+    conn: &Connection,
+    profile_id: &str,
+) -> Result<bool> {
+    mark_current(conn, profile_id, &PLATFORM_LIGHTNING)
 }
 
 fn invalidate_once(
@@ -1970,6 +2023,65 @@ mod tests {
         assert_eq!(stale, ["affected", "raw"]);
         crate::schema::verify(&book.connection).unwrap();
         assert!(!mark_btcpay_chain_links_current(&book.connection, "affected").unwrap());
+    }
+
+    /// `platform-lightning-off-chain-v1` selects, once, a processed book
+    /// holding an active platform (or custom) BTC row that mentions
+    /// Lightning or an internal move or names a payment hash, also when the
+    /// book already carries the `exchange-lightning-hash-v1` audit the
+    /// released build wrote; not an address wallet's, an excluded, a non-BTC
+    /// or a plain platform row's book.
+    #[test]
+    fn platform_lightning_off_chain_invalidates_books_with_lightning_platform_rows_once() {
+        let current = JOURNAL_CALCULATION_SEMANTICS_VERSION;
+        let hash = "d".repeat(64);
+        let strike = r#"{"_strike_lightning": true}"#;
+        let internal = r#"{"normalized_network": "Internal"}"#;
+        let (_root, mut book) = book();
+        let mut sql = String::from(
+            "INSERT INTO workspaces VALUES('ws','synthetic','fixed');
+             INSERT INTO schema_migration_audits(id,migration_name,schema_version,impact_json,created_at) VALUES('exchange-lightning-hash-v1','exchange-lightning-hash-v1',1,'{}','fixed');",
+        );
+        // (profile, wallet kind, raw json, payment hash, excluded, asset).
+        for (profile, kind, raw, payment_hash, excluded, asset) in [
+            ("strike", "strike", strike, "", 0, "BTC"),
+            ("internal", "kraken", internal, "", 0, "BTC"),
+            ("hash", "river", "{}", &*hash, 0, "BTC"),
+            (
+                "bound",
+                "custom",
+                r#"{"Method": "Lightning"}"#,
+                "",
+                0,
+                "BTC",
+            ),
+            ("address", "address", strike, &*hash, 0, "BTC"),
+            ("excluded", "strike", strike, "", 1, "BTC"),
+            ("asset", "kraken", internal, "", 0, "ETH"),
+            ("plain", "kraken", "{}", "", 0, "BTC"),
+        ] {
+            sql.push_str(&format!(
+                "INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,gains_algorithm,last_processed_at,last_processed_tx_count,journal_semantics_version,required_journal_semantics_version,created_at) VALUES('{profile}','ws','{profile}','EUR','generic','FIFO','fixed',1,{current},{current},'fixed');
+                 INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('w-{profile}','ws','{profile}','W','{kind}','fixed');
+                 INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,fingerprint,occurred_at,direction,asset,amount,payment_hash,raw_json,excluded,created_at) VALUES('t-{profile}','ws','{profile}','w-{profile}','x','fp-{profile}','fixed','outbound','{asset}',1,'{payment_hash}','{raw}',{excluded},'fixed');"
+            ));
+        }
+        book.connection.execute_batch(&sql).unwrap();
+        platform_lightning_off_chain(&mut book.connection, &mut |_| Ok(())).unwrap();
+        let after_first = book.connection.total_changes();
+        platform_lightning_off_chain(&mut book.connection, &mut |_| Ok(())).unwrap();
+        assert_eq!(book.connection.total_changes(), after_first);
+        let stale: Vec<String> = book
+            .connection
+            .prepare("SELECT id FROM profiles WHERE last_processed_at IS NULL ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert_eq!(stale, ["bound", "hash", "internal", "strike"]);
+        crate::schema::verify(&book.connection).unwrap();
+        assert!(!mark_platform_lightning_off_chain_current(&book.connection, "strike").unwrap());
     }
 
     /// `exchange-link-hardening-v1` invalidates, once, every processed book

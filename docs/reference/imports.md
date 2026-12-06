@@ -2332,8 +2332,11 @@ Behavior:
   until it is excluded by hand
 - buy and sell rows preserve exact exchange execution pricing when the export
   includes `BTC Price` or fiat amount columns
-- Lightning invoice rows use a provider-scoped id (`strike:<Reference>`) and
-  preserve the exported 64-character hash as `payment_hash` when present
+- Lightning rows (a Lightning type or invoice `Destination`, or a payment to a
+  Lightning address or LNURL that names a `Transaction Hash`) use a
+  provider-scoped id (`strike:<Reference>`) and preserve the exported
+  64-character hash as `payment_hash` when present; that hash is never read
+  as an on-chain transaction id
 - a Lightning withdrawal or deposit links to the owner's Lightning wallet
   row naming the same hash for exactly its principal, Strike's fee apart
   ([exchange Lightning payments](custody-resolution.md#exchange-lightning-payments))
