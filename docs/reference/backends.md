@@ -828,6 +828,64 @@ Use this when you run your own node.
   certificate (see [self-signed certificates](#self-signed-certificates)),
   while `INSECURE=1` disables verification for that backend only
 
+## Asking a backend
+
+`ui.backends.query` asks one Bitcoin backend (the named one, else the book's
+default) one fixed question about the Bitcoin network. The assistant offers
+it as `ui_backends_query`, MCP agents as `backends_query` from the
+`operator` grant, and the CLI as `kassiber backends query QUESTION
+[--backend NAME] [--height N | --hash HASH] [--txid TXID]`. It is not a passthrough: each question maps to the reads
+below, and each answer is rebuilt field by field. A question the backend kind
+cannot answer comes back as `supported: false` with a reason, and nothing is
+contacted. Kassiber never falls back to another backend.
+
+| Question | Bitcoin Core RPC | Esplora / mempool | Electrum |
+| --- | --- | --- | --- |
+| `tip` | `getblockchaininfo`, `getblockheader` | `blocks/tip/height`, `blocks/tip/hash`, `block/<hash>` | `blockchain.headers.subscribe` |
+| `sync_status` | `getblockchaininfo` | unsupported | unsupported |
+| `fees` (1, 3, 6, 12, 24, 144 blocks) | `estimatesmartfee` per target, `getmempoolinfo` | `fee-estimates` | `blockchain.estimatefee` per target |
+| `mempool` | `getmempoolinfo` | `mempool` | `mempool.get_fee_histogram` |
+| `block` (`height` or `hash`) | `getblockhash`, `getblockheader`, `getblock` (verbosity 1, optional) | `block-height/<h>`, `block/<hash>`, `block/<hash>/status`, tip height | by height only: tip, `blockchain.block.header` |
+| `tx_status` (`txid`) | `getrawtransaction`, then `getblockheader` or `getmempoolentry` | `tx/<txid>`, tip height | `blockchain.transaction.get`, the history of up to three of its output scripts, tip and block header |
+| `fee_bump` (`txid`) | `tx_status`'s reads, then `fees`' reads when it is unconfirmed | as for `tx_status`, then `fees` | as for `tx_status`, then `fees` |
+| `mining` | `getmininginfo` | unsupported | unsupported |
+| `node_info` | `getnetworkinfo` | unsupported | `server.features` |
+
+Every answer carries the question, the backend's name, kind and network
+(never its URL or credentials), and a note that network data is not
+accounting evidence. Kassiber never treats it as ownership, cost basis or a
+tax fact. Dropped on purpose: `getnetworkinfo`'s `localaddresses` (the
+node's own public addresses) and each network's `proxy`, Electrum's `hosts`
+and donation address, and block transaction lists. Core finds a confirmed
+transaction that is not in the mempool only with `txindex`; without it,
+`tx_status` says `found: false` with that hint. Electrum looks a transaction's
+height up through its output scripts, so `confirmed` is unknown when none of
+the searched scripts lists it. `tx_status` also says whether the transaction
+signals replaceability (`signals_rbf`: an input sequence below 0xfffffffe).
+
+`fee_bump` is advice for a stuck transaction. For an unconfirmed transaction
+whose fee and size the backend reports (Core from the mempool, Esplora
+always, Electrum only for mempool entries its history lists), it gives the
+fee rate, whether it is below the node's mempool minimum (Core only), and for
+each fee target: whether the rate already suffices, what a replacement would
+pay (`rbf_fee_sat`: the target rate times its size, at least the old fee plus
+1 sat/vB, and `rbf_extra_sat`), and what a child spending one of its outputs
+would pay (`cpfp_child_fee_sat`, assuming a 110 vB child). A confirmed or
+unknown transaction, or one without a known fee, gets a `reason` instead.
+Kassiber is watch-only: it builds, signs and broadcasts nothing, so the user
+bumps the transaction in their own wallet.
+
+In the desktop, a saved Bitcoin Core, Esplora or Electrum backend's settings
+page has an **Ask this backend** card: buttons for the latest block, fee
+estimates, the mempool and (Core only) sync progress. Each press sends one
+`ui.backends.query`; opening the page asks nothing.
+
+Asking is an explicit action. The assistant always asks before calling it,
+offline mode and `KASSIBER_NO_EGRESS` refuse it before any connection, and
+each request is capped at 10 seconds within a 30-second budget. Asking about a
+txid tells that server you are interested in it; ask your own node when that
+matters. See [privacy and security](privacy-and-security.md#external-requests-complete-list).
+
 ## Self-signed certificates
 
 A node you run yourself often serves TLS with a self-signed certificate.

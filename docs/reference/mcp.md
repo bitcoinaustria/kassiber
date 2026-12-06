@@ -77,7 +77,8 @@ executors, and result redaction, within the access the user grants.
   `tools/list`, and every tool not annotated `openWorldHint: true` are local
   at every grant; reads never run the opt-in freshness sync, even when the
   book enables it. The annotated tools (the syncs, rates, maintenance runs,
-  the node and Lightning reads, and chain-analysis acquisition) need at least
+  the node and Lightning reads, `backends_query`'s network questions, and
+  chain-analysis acquisition) need at least
   `operator` and contact only the destinations their CLI equivalents use.
   Two of them grant later egress instead: maintenance settings can turn on
   the book's background refresh and report-read sync for the desktop, and a

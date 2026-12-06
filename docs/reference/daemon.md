@@ -230,6 +230,17 @@ output inventory only; it accepts an optional `wallet` (id or label) and
 on-chain public keys for the owner; it is not an assistant tool yet (that
 needs a redacted projection). See [key exposure](key-exposure.md).
 
+`ui.backends.query` (operator, Rust only and listed in
+`kassiber_daemon::RUST_ONLY_KINDS`) asks one Bitcoin backend one fixed
+network question. It accepts `question`, an optional `backend` name, and
+`height`, `hash` or `txid` where the question takes one, and refuses every
+other key. Each request is a user action that contacts that backend: offline
+mode and `KASSIBER_NO_EGRESS` refuse it, and an unsupported question answers
+`supported: false` without contacting anything. It is an assistant and MCP
+tool, and the desktop sends it from the **Ask this backend** card of a saved
+Bitcoin backend's settings page, one request per press. See
+[asking a backend](backends.md#asking-a-backend).
+
 `ui.transactions.resolve` is the narrow local lookup used by deep links and
 global search: it accepts a Kassiber transaction id or external transaction id
 scoped to the active profile and returns at most one safe transaction display

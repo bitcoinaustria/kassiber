@@ -2919,6 +2919,25 @@ on the CLI, daemon and desktop.
   output or a structured `pdf_unrepresentable` error listing codepoints.
   Update `test_pdf_report_substitutes_non_latin1_glyphs`; silent `?` substitution
   is not an acceptable final state.
+- [x] Let the assistant and MCP agents ask a Bitcoin backend (Core RPC,
+  Esplora, Electrum) fixed network questions: `ui.backends.query`
+  ([asking a backend](docs/reference/backends.md#asking-a-backend)).
+- [x] `kassiber backends query QUESTION [--backend B] [--height N|--hash H]
+  [--txid T]`: the same questions from the CLI.
+- [x] Stuck transactions for the assistant: the `fee_bump` question (advice
+  only).
+- [x] Desktop: an **Ask this backend** card on a saved Bitcoin backend's
+  settings page (tip, fees, mempool, Core sync progress).
+- [ ] Teach the `wallets-backends` skill reference about `ui_backends_query`
+  once recorded sessions are re-recorded.
+- [ ] Opt-in network watches ("tell me when this transaction confirms", "when
+  fees drop below N") need an owner decision first: they are background
+  requests, so each needs its own narrowly scoped switch under the egress
+  rules, and a scheduler the daemon does not have yet.
+- [ ] A block-anchored year-end: check a wallet's balance at a past cutoff
+  against a backend (Electrum/Esplora history up to the last block before the
+  cutoff) and show the stored checks on the wealth statement and year
+  handoff.
 
 ## Privacy and security follow-ups
 

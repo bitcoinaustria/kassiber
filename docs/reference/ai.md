@@ -2411,6 +2411,22 @@ The bundled skill references do not mention `ui_diagnostics_recent_failures`,
 references verbatim, so new text there waits for a reviewed re-record. Until
 then the tools' descriptions and the plan-failure hint carry the guidance.
 
+### Network questions
+
+`ui_backends_query` asks one of the user's Bitcoin backends (Bitcoin Core RPC,
+Esplora or Electrum; the book's default unless the call names another) one
+fixed question: `tip`, `sync_status`, `fees`, `mempool`, `block` (by `height`
+or `hash`), `tx_status` (by `txid`), `mining` or `node_info`. It contacts that
+backend, so it always asks first (only **Full access** skips the card), and it
+is never an automatic context read. A question the backend kind cannot
+answer comes back as `supported: false` with a reason, contacting nothing,
+and the model is told to say so rather than guess. Answers name the backend
+and its kind, never its URL, and say they are network observations, not
+accounting evidence. Which question each kind answers, the reads behind
+them, and what is dropped are in [asking a backend](backends.md#asking-a-backend).
+Questions about the mempool, fee rates, block heights, difficulty or
+hashrate offer the wallets area, as questions naming a node already did.
+
 ### Backend certificate errors
 
 A sync or connection failure `tls_certificate_untrusted` means the user's own
