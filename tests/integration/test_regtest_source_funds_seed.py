@@ -57,6 +57,7 @@ demo_refresh_live_rate() { :; }
 demo_seed_btcpay() { :; }
 demo_seed_lightning() { :; }
 demo_seed_source_funds() { test ! -e "$DEMO_HOME/source-funds-seed.json"; }
+demo_seed_expense_documents() { :; }
 demo_write_manifest() { :; }
 set -e
 demo_build_book

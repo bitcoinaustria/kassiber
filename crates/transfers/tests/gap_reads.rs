@@ -98,25 +98,30 @@ fn restore(template: &Book, scenario: &Value) -> Connection {
     c
 }
 
+fn is_focused_scenario(name: &str) -> bool {
+    name.starts_with("lifecycle-")
+        || name.starts_with("conflicting-history-")
+        || name.starts_with("evidence-changed-")
+        || name.starts_with("current-inputs-")
+        || name.starts_with("date-overflow-")
+        || name.starts_with("dismiss-")
+}
+
+fn fixture() -> &'static Value {
+    static FIXTURE: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    FIXTURE.get_or_init(|| kassiber_pytext::loads(include_str!("gap_reads.json")).unwrap())
+}
+
 fn assert_reads(focused: bool) {
-    let fixture = kassiber_pytext::loads(include_str!("gap_reads.json")).unwrap();
-    let all = list(field(&fixture, "scenarios"));
+    let fixture = fixture();
+    let all = list(field(fixture, "scenarios"));
     assert!(all.len() >= 50);
-    let scenarios: Vec<_> = if focused {
-        all.iter()
-            .filter(|s| {
-                let name = py_str(field(s, "name"));
-                name.starts_with("lifecycle-")
-                    || name.starts_with("conflicting-history-")
-                    || name.starts_with("evidence-changed-")
-                    || name.starts_with("current-inputs-")
-                    || name.starts_with("date-overflow-")
-                    || name.starts_with("dismiss-")
-            })
-            .collect()
-    } else {
-        all.iter().collect()
-    };
+    // Partition cleanly between the two tests so the focused mutation-catalog
+    // scenarios are not executed twice in every workspace test run.
+    let scenarios: Vec<_> = all
+        .iter()
+        .filter(|s| is_focused_scenario(&py_str(field(s, "name"))) == focused)
+        .collect();
     let dir = tempfile::tempdir().unwrap();
     let template = Book::create(dir.path(), None).unwrap();
     let mut successes = 0;
@@ -125,6 +130,7 @@ fn assert_reads(focused: bool) {
         let name = py_str(field(scenario, "name"));
         let c = restore(&template, scenario);
         let before = bytes(&dump(&c));
+        let before_changes = c.total_changes();
         for case in list(field(scenario, "cases")) {
             let operation = py_str(field(case, "operation"));
             let profile = py_str(field(case, "profile"));
@@ -162,13 +168,11 @@ fn assert_reads(focused: bool) {
                 );
                 refusals += 1;
             }
-            if !name.starts_with("large-") && !name.starts_with("large-untyped-") {
-                assert_eq!(
-                    bytes(&dump(&c)),
-                    before,
-                    "{name} {operation}: read changed database"
-                );
-            }
+            assert_eq!(
+                c.total_changes(),
+                before_changes,
+                "{name} {operation}: read changed database"
+            );
         }
         assert_eq!(
             bytes(&dump(&c)),
@@ -176,6 +180,6 @@ fn assert_reads(focused: bool) {
             "{name}: read sequence changed database"
         );
     }
-    assert!(successes >= if focused { 60 } else { 300 });
-    assert!(refusals >= if focused { 30 } else { 100 });
+    assert!(successes >= if focused { 60 } else { 200 });
+    assert!(refusals >= if focused { 30 } else { 60 });
 }

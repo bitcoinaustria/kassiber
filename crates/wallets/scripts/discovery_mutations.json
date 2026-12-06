@@ -137,7 +137,17 @@
     "expect_failing": [
       "script_hash_and_python_checkpoint_integer_coercions_are_exact"
     ],
-    "rule": "Script hashes reverse SHA-256 bytes."
+    "rule": "Electrum script hashes reverse SHA-256 bytes."
+  },
+  {
+    "id": "discovery-esplora-script-hash",
+    "file": "crates/wallets/src/scan.rs",
+    "find": "Ok(digest_hex(&Sha256::digest(decode_script(script)?)))",
+    "replace": "script_hash(script)",
+    "expect_failing": [
+      "esplora_and_electrum_encode_the_issue_811_script_in_protocol_order"
+    ],
+    "rule": "Esplora script hashes keep SHA-256 digest order outside frozen legacy tapes."
   },
   {
     "id": "discovery-scope-binding",

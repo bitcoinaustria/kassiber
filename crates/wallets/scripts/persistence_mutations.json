@@ -1359,5 +1359,45 @@
       "fetch::tests::address_lists_prepare_their_targets_without_a_request"
     ],
     "rule": "An address list's backend must serve its chain and network."
+  },
+  {
+    "id": "btcpay-chain-sync-stamp",
+    "file": "crates/wallets/src/file_import/generic_json.rs",
+    "find": "    if label.starts_with(\"btcpay:\") {\n",
+    "replace": "    if false {\n",
+    "expect_failing": [
+      "btcpay_wallet_sync_stamps_and_upgrades_provenance_while_file_import_cannot"
+    ],
+    "rule": "The BTCPay on-chain wallet sync stamps its rows with its provenance marker."
+  },
+  {
+    "id": "btcpay-chain-sync-stamp-upgrade",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "        || btcpay_provenance_upgrade\n",
+    "replace": "",
+    "expect_failing": [
+      "btcpay_wallet_sync_stamps_and_upgrades_provenance_while_file_import_cannot"
+    ],
+    "rule": "A BTCPay wallet-history row stored before the stamp takes it when the sync reads it again."
+  },
+  {
+    "id": "btcpay-chain-sync-full-read",
+    "file": "crates/wallets/src/sync/btcpay.rs",
+    "find": "            [scope.profile_id, scope.wallet_id().as_str()],\n            |row| row.get(0),\n        )\n        .map_err(crate::database_error)?;\n    if !unstamped {\n",
+    "replace": "            [scope.profile_id, scope.wallet_id().as_str()],\n            |row| row.get(0),\n        )\n        .map_err(crate::database_error)?;\n    if true {\n",
+    "expect_failing": [
+      "unstamped_history_rows_make_one_full_read"
+    ],
+    "rule": "Unstamped BTCPay wallet-history rows make the next sync read the whole history once."
+  },
+  {
+    "id": "btcpay-chain-sync-full-read-once",
+    "file": "crates/wallets/src/sync/btcpay.rs",
+    "find": "    if truthy(&page_field(checkpoint, ROW_PROVENANCE)) {\n",
+    "replace": "    if false {\n",
+    "expect_failing": [
+      "unstamped_history_rows_make_one_full_read"
+    ],
+    "rule": "The full BTCPay wallet-history read happens once per wallet."
   }
 ]

@@ -902,6 +902,16 @@ projections stay Python. Progress and remaining work for this slice:
   `fee_reading_needs_reimport`. Cancelled target orders an earlier build
   stored as a sale and a receive, and open ones it stored as a sale, stay
   until the owner excludes them; detect and hold them in the same pass.
+- [ ] Strike Lightning identity repair: a payment to a Lightning address or
+  LNURL with a `Transaction Hash` is read as a Lightning payment since #960
+  (identity `strike:<Reference>`, the hash as its payment hash). A row an
+  earlier build stored under the hash as a chain txid no longer matches by
+  fingerprint or id, so re-importing the export refuses it as re-identified
+  and asks to skip (keeping the old chain identity) or import a second row.
+  Add an importer-authored identity repair like `fee_inclusive_repair`
+  (same Reference, the stored txid equal to the new payment hash) that
+  moves the stored row to the corrected identity, with an upgrade re-import
+  regression (Codex on #960).
 - [ ] Strike balance check: `GET /v1/balances` (`partner.balances.read`) as
   an `api` balance checkpoint against the CSV-imported wallet (BTC `total`
   plus `stacks`), user-triggered only. The API cannot replace the export (no
@@ -1811,12 +1821,40 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
   exchange row whose stored fiat is not the rate times the quantity (a
   fiat fee on top or taken off) is taxed at the rate: a Strike sale of
   0.001 BTC at `BTC Price` 100000 that credited 99 after a fee of 1 is
-  booked with proceeds 100, and a buy that cost 1001 with basis 1000.
-  Every importer that stores a price beside a fee-adjusted fiat value
-  does this, before and after the 2026-12-05 Strike changes (PR #935
-  review R1-BUG-1). Decide whether the projection carries the stored fiat
-  per slice or importers store the effective rate; either changes tax
-  amounts and needs owner sign-off and a golden rewrite.
+  booked with proceeds 100, and a buy that cost 1001 with basis 1000
+  (PR #935 review R1-BUG-1).
+  - Affected: importers that store a stated price beside a fee-adjusted
+    total, namely Strike, Coinfinity, Pocket, the Kraken API trades and the
+    Binance API fiat payments. Importers that derive the rate from the total
+    (River, Bitstamp, Bitvavo, Bitfinex, the Binance CSV, CoinTracking,
+    Blockpit, the generic ledger) are unaffected. A fee hidden in the spread
+    is part of the exchange's price, which pricing never replaces
+    (`journals/src/prebuild/pricing.rs`), and is not separable; leave it.
+  - No fiat-fee column exists: importers fold an explicit fiat fee into
+    `fiat_value`. The engine's buy entry already takes
+    `fiat_in_with_fee = fiat_in_no_fee + fiat_fee`, but the walk passes 0;
+    a sale's `fiat_fee` only means its BTC fee units.
+  - Fix options: (a) the projection keeps the stored total, split across
+    the row's custody slices by quantity with the rounding remainder on
+    one slice so they sum to the stored total, so the fee is deducted in
+    every country (no schema change); (b) store the fiat fee
+    on its own, gross at the stated price, and let each country decide
+    (migration, about 20 importers, sale expenses in the engine and
+    reports). Choose after the Austrian rule below; both change tax
+    amounts and need owner sign-off and the reviewed golden rewrite.
+  - Owner or adviser question: are explicit purchase and sale fees
+    deductible for Austrian Neuvermögen (§ 27a Abs. 4 Z 2, § 20 Abs. 2 EStG
+    suggest not) and for Altvermögen speculation (§ 31)? If Neuvermögen
+    excludes them, today's rate-only valuation is accidentally right there
+    for the five importers above and (a) would be wrong; take (b) with a
+    per-country switch. (b) then also covers the importers that derive the
+    rate from a fee-adjusted total (Bitvavo, River and the rest above):
+    their fee sits inside the rate and must be stored on its own as well,
+    recovered from `raw_json` for existing rows.
+  - Independent importer bug: Kraken API buys leave the fee out of the
+    cost (`crates/wallets/src/file_import/exchange_api/kraken.rs`, `cost`).
+  - Unknown: whether 21bitcoin and Coinbase sale amounts are already net
+    of the fee.
 - [x] Python reference (wrong numbers): FIFO lot order among acquisitions
   sharing `occurred_at` and `created_at` fell back to the random row id, so
   books built from the same import booked different gains. Composition, the
@@ -1846,13 +1884,18 @@ operator leaves, brokered routing and `ui.agent_access.*` kinds and R6-8's
   in-transit custody, and cross-period balances/basis/reports. Looser matching
   or quarantine exclusion is not a fix.
 - [ ] Resolve the remaining BTCPay folded-in-fee disposal cases. Sends that
-  completed BTCPay payouts explain now book their fee separately; a send BTCPay
-  did not create as a payout (for example from its wallet send page) still
-  carries the fee inside the amount and can overstate proceeds, and an
-  owned-plus-external batched payment can absorb the external outflow into
-  transfer fees. Recover fee evidence from an authoritative source or expose
-  an explicit fee-unknown state; correct net holdings alone do not prove
-  correct tax treatment.
+  completed BTCPay payouts explain now book their fee separately, and a
+  wallet-source send whose transaction another wallet names books as a move
+  when the observed graph proves it (`btcpay_txid_exact`) and is held as
+  `btcpay_send_unproven` otherwise (2026-12-05). Still held: a sweep to an
+  exchange deposit (no observed graph proves the fee; a mixed batch with an
+  owned receipt could prove it) and a send that also paid a third party. A payment to someone else BTCPay did
+  not create as a payout (for example from its wallet send page) still
+  carries the fee inside the amount and can overstate proceeds. Recover fee
+  evidence from an authoritative source; correct net holdings alone do not
+  prove correct tax treatment. The same unknown-fee hold could cover other
+  graphless fee-inclusive sends (generic imports) naming an own wallet's
+  transaction.
 - [ ] Resolve the deferred unknown-change-script case: a self-transfer's change
   outside the ownership index can appear as an external disposal. Archived
   policies, historical derivation floors, and bounded deeper scans mitigate
@@ -2078,8 +2121,86 @@ See [tax countries](docs/reference/tax-countries.md) and
   shared-design reports do, and a notice row would break those files'
   parsers.
 
+## AI tool failure follow-ups
+
+- [ ] Carry MCP tool-failure records from operator-broker child processes
+  (paired desktop calls, `mcp serve --desktop`) to the desktop's log ring and
+  to later calls on the same connection. Records are per-process RAM today
+  (docs/reference/logging.md#ai-tool-failures). This needs an owner decision
+  on a broker-to-desktop channel; logs must stay RAM-only.
+- [ ] Mention `ui_diagnostics_recent_failures` (and the later read tools) in the
+  bundled skill references (`journal-processing.md`, `troubleshooting.md`)
+  once a reviewed session re-record can follow. Recorded sessions read those
+  references verbatim, so new text needs owner sign-off.
+- [ ] Deferred (edge case): a plan preview whose target is past the
+  100-row effects cut produces no failure record; detecting it needs the
+  full after-state from the planner.
+- [ ] Deferred (edge case): MCP refusals the stdio server or the protocol
+  answer before the daemon (a known tool above the grant, an unknown name)
+  are not recorded and carry no trace; the refusal text names the cause.
+- [ ] Deferred (off-topic): the daemon ring's ordinary request records
+  (`request started`/`finished`) carry the caller's request id unfloored;
+  failure records already pass it through the secret floor.
+
+- [ ] Deferred (edge case): `ui_journals_quarantine_explain` selects the
+  active profile after the turn's book check, like the other journal reads;
+  a broker switching books in between could explain the other book's row.
+  Passing the frozen scope into journal reads would cover all of them.
+- [ ] Deferred (edge case): the explanation bounds its top-level lists but
+  not nested compiler details or missing-wallet evidence; no realistic book
+  has produced an oversized one.
+- [ ] Deferred (performance, unmeasured): explaining a root still computes
+  pair guidance for every paired dependent, including those past the
+  25-row display limit.
+
+- [ ] Deferred (edge case): the balance trace dates a row by its first
+  posting; several postings on one anchor at different times move the
+  balance together at the first.
+- [ ] Deferred (heuristic): the assistant's checkpoint projection keeps its
+  own copy of `checkpoints::PRIVATE_FIELDS` (kassiber-ai does not depend on
+  kassiber-wallets); both list the same two fields.
+- [ ] Deferred (performance, unmeasured): a narrow balance trace still
+  reads the profile's pair contexts, the wallet's checkpoint history and
+  chain checkpoints for every wallet.
+
 ## Quarantine follow-ups
 
+- [ ] Teach the assistant the owner-attested network-fee residual
+  (`pair` with `residual`, `classify_pair_residual`, guided gap
+  `classify_residual` with `network_fee`, and the `channel_close` intent;
+  [a channel close to your own wallet](docs/reference/custody-components.md#a-channel-close-to-your-own-wallet)).
+  The catalog schemas describe them, but
+  `crates/ai/skill_references/journal-processing.md` still lacks them: an
+  edit changes the verbatim read-tools output, so it waits for a reviewed
+  re-record of the affected sessions and a test-data lock bump. The text
+  should prefer these, and `channel_close` for a Lightning channel closed
+  to an own wallet, to a hand-authored `manual_bridge`.
+- [ ] List `classify_pair_residual` among a pair suspense case's
+  `supported_operations`. The frozen review-case vectors pin the list, so
+  it needs the reviewed regeneration flow and owner sign-off; until then
+  the docs say such a case accepts it.
+- [ ] Accept a Bull Bitcoin self-custodial wallet's on-chain receipt as a
+  `channel_close` sweep. Deferred (edge case): the `bullbitcoin` kind is a
+  platform for every row, and telling its wallet export from its exchange
+  ledger needs the import's own route evidence.
+- [ ] Reuse one active-reference read for a `channel_close`'s shared-leg
+  check and its pair authoring. Deferred (off-topic): a performance change
+  without a measured problem.
+- [ ] Include a gap's attested network fee in the transfer audit
+  (`journals transfers list`). A gap's `classify_residual` with
+  `network_fee` books a component fee leg, not a pair term with
+  `owner_attested_network_fee`, so the audit's fee and `sent_msat` leave it
+  out while journal processing books it. Read the reviewed fee allocations
+  of gap components there too (Codex review on #937).
+- [ ] Give a pair edit's consent card (`ui.transfers.update` with
+  `residual`) its own read of the pair's fee, as the pair card has; today
+  it shows the stated `expected_network_fee_msat` among the raw arguments,
+  which Kassiber holds the write to.
+- [ ] Send the assistant consent card's attestable-fee read
+  (`ui.transfers.pair_options`) with `App::send_ticket`. Deferred (edge
+  case): a book reset clears the read and its id, and no wrong amount
+  reaching a card was shown; the card already blocks approval until the
+  exact fee is read.
 - [ ] Name a refused component compilation in review cases and review-plan
   effects. Held rows (`evidence.compile_failure`) and activating component
   plans (`compile_failures`) already do
@@ -2454,9 +2575,9 @@ See [tax countries](docs/reference/tax-countries.md) and
   once its importer stores the net amount (#894; add a real-format Phoenix
   send integration test, one transfer plus one payer fee, once both are
   stacked); a hash a generic file import of an earlier build filled onto
-  an adapter's row, or a `btcpay`-labelled row a pre-batch file import wrote
-  into a BTCPay-synced wallet, still reads as the adapter's (no stored
-  provenance says otherwise; R2-SPEC-01/R2-SPEC-02 residue); a BTCPay
+  an adapter's row still reads as the adapter's (no stored provenance says
+  otherwise; R2-SPEC-01 residue; BTCPay ledger and Bark hashes are
+  row-bound since 2026-12-05); a BTCPay
   CSV/JSON-imported row the sync later fills reads as self-reported
   (R2-BUG-01, fails closed); Kraken and Binance importers write no payment
   hash (their Lightning rows carry only `normalized_network`), and 21bitcoin
@@ -2466,7 +2587,35 @@ See [tax countries](docs/reference/tax-countries.md) and
   amount-and-time and payment-hash rules (PR #888 R1-STD-05); the
   `exchange-lightning-hash-v1` selection compares `lower(trim(...))` hashes,
   which the raw `payment_hash` index cannot serve, and a book it does not
-  select runs it again on every open (R1-BUG-01).
+  select runs it again on every open (R1-BUG-01; `own-lightning-hash-v1`
+  groups its read but also reruns in an unselected book). Own-wallet links
+  (2026-12-05): the evidence reason stays `exchange_lightning_hash` for
+  stored decisions; the bark on-chain provenance loader
+  (`bark_sync_provenance` in `crates/journals/src/loader/direct.rs`) still
+  skips `source_mode == "payment_ledger"` while BTCPay stores `"payments"`
+  (left to the Bark worker).
+  Own-wallet payment-hash follow-ups from the #964 review (2026-12-06):
+  admit a Lightning file receipt in a `custom` wallet (R1-SPEC-05); a
+  regression for a native HTLC claim plus a competing Lightning receipt
+  (R1-BUG-02); a hashless node refresh re-stamping a file row that keeps
+  the file's hash (R1-SPEC-02); strip tabs and NBSP like custody in the
+  `own-lightning-hash-v1` selection SQL (R1-STD-03); avoid the quadratic
+  edge scan for one hash on many rows (R1-STD-04); the AI journal-processing
+  reference's dismissal guidance for own-wallet links, with a session
+  re-record (R1-STD-07). Round 2: group own-wallet rows by their resolved
+  network (row, else the bound book's) so an explicit-signet wallet and a
+  networkless one in a signet-bound book link (R1-SPEC-03/R2-STD-01); share
+  one predicate between the edge and rival scans (R2-STD-03). Codex on
+  #964 (P2): a stamped LND or Core Lightning row a loan leg reserves still
+  counts as a rival, so a matching receipt elsewhere is held as
+  `exchange_lightning_hash_ambiguous` (fails closed, blocks reports); track
+  the recorded node rule's own pairs separately from `taken`.
+  Codex on #965 (P2): a BTCPay provenance refresh
+  (`btcpay::provenance::sync`, `btcpay_records::upsert_record`) that
+  changes or drops an already-booked payout's payment hash flips
+  `owns_payment_hash` without touching the transaction, so processed
+  journals stay current; mark the profile stale when a provenance write
+  changes that predicate, with a refresh-after-processing regression.
 
 - [ ] Follow-ups to the [transfer markers](docs/reference/imports.md#transfer-markers)
   (2026-12-01): pass Bitvavo's CSV `Address` and Bitfinex's `DESCRIPTION`

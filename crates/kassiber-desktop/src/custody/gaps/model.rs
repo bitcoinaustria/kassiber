@@ -143,11 +143,12 @@ pub fn can_show_clear(summary: &Value, review_count: usize) -> bool {
         && summary["canonical_issue_count"].as_i64().unwrap_or(0) == 0
 }
 
-pub const RESIDUAL_CLASSIFICATIONS: [&str; 6] = [
+pub const RESIDUAL_CLASSIFICATIONS: [&str; 7] = [
     "external_payment",
     "external_disposal",
     "external_gift",
     "external_loss",
+    "network_fee",
     "retained_custody",
     "suspense_continuation",
 ];

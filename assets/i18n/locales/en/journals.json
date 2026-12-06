@@ -522,8 +522,8 @@
         "provide": "Record what the trade actually moved: review this transaction with a custody component or link, or exclude it if it is not yours."
       },
       "exchangeLightningHashAmbiguous": {
-        "title": "Several rows share this exchange payment's hash",
-        "why": "The exchange's Lightning payment names a payment hash that more than one other row in your book also names. One payment links exactly two rows, so Kassiber does not guess which one it was; tax reports wait until you choose.",
+        "title": "Several rows share this Lightning payment's hash",
+        "why": "This Lightning payment names a payment hash that more than one other row in your book also names. One payment links exactly two rows, so Kassiber does not guess which one it was; tax reports wait until you choose.",
         "provide": "Link it to the right transaction in the matching tools. If a row is a duplicate import, exclude it; if none of them is it, dismiss the suggestions."
       },
       "feeReadingReimport": {
@@ -540,6 +540,11 @@
         "title": "This Coinbase transfer was stored wrongly by an earlier version",
         "why": "An earlier Kassiber version stored this Coinbase deposit or withdrawal before Coinbase had completed it, or stored a send with its network fee still inside the amount. Kassiber does not book it, so tax reports wait until it is corrected.",
         "provide": "Sync the Coinbase wallet again to correct it. If Coinbase never completed it, exclude this transaction."
+      },
+      "btcpaySendUnproven": {
+        "title": "BTCPay does not say where this send went",
+        "why": "BTCPay's wallet history gives only the total that left the wallet, not the outputs and often not the network fee. Another of your wallets names the same transaction, so this may be a move between your own wallets rather than a payment. Kassiber books neither until it can tell; tax reports wait.",
+        "provide": "Sync the wallet that received it so its chain data can prove the move, or link it to the matching receipt in the matching tools. If it paid someone else, set its kind on the transaction."
       }
     },
     "category": {

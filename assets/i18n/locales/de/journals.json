@@ -522,8 +522,8 @@
         "provide": "Halte fest, was der Trade tatsächlich bewegt hat: Prüfe die Transaktion mit einer Verwahrungskomponente oder einer Verknüpfung, oder schließe sie aus, wenn sie nicht dir gehört."
       },
       "exchangeLightningHashAmbiguous": {
-        "title": "Mehrere Einträge teilen den Payment-Hash dieser Börsenzahlung",
-        "why": "Die Lightning-Zahlung der Börse nennt einen Payment-Hash, den mehr als ein anderer Eintrag in deinem Buch ebenfalls nennt. Eine Zahlung verknüpft genau zwei Einträge, also rät Kassiber nicht, welcher es war; Steuerberichte warten, bis du wählst.",
+        "title": "Mehrere Einträge teilen den Payment-Hash dieser Lightning-Zahlung",
+        "why": "Diese Lightning-Zahlung nennt einen Payment-Hash, den mehr als ein anderer Eintrag in deinem Buch ebenfalls nennt. Eine Zahlung verknüpft genau zwei Einträge, also rät Kassiber nicht, welcher es war; Steuerberichte warten, bis du wählst.",
         "provide": "Verknüpfe sie in den Abgleich-Werkzeugen mit der richtigen Transaktion. Ist ein Eintrag doppelt importiert, schließe ihn aus; passt keiner, verwirf die Vorschläge."
       },
       "feeReadingReimport": {
@@ -540,6 +540,11 @@
         "title": "Diese Coinbase-Bewegung hat eine frühere Version falsch gespeichert",
         "why": "Eine frühere Kassiber-Version hat diese Coinbase-Einzahlung oder -Auszahlung gespeichert, bevor Coinbase sie abgeschlossen hatte, oder eine Auszahlung mit der Netzwerkgebühr im Betrag. Kassiber bucht sie nicht; Steuerberichte warten, bis sie korrigiert ist.",
         "provide": "Synchronisiere die Coinbase-Wallet erneut, um sie zu korrigieren. Hat Coinbase sie nie abgeschlossen, schließe diese Transaktion aus."
+      },
+      "btcpaySendUnproven": {
+        "title": "BTCPay sagt nicht, wohin diese Zahlung ging",
+        "why": "Der Wallet-Verlauf von BTCPay nennt nur den Gesamtbetrag, der die Wallet verlassen hat, nicht die Ausgänge und oft nicht die Netzwerkgebühr. Eine andere deiner Wallets nennt dieselbe Transaktion, das kann also eine Bewegung zwischen deinen eigenen Wallets sein statt einer Zahlung. Kassiber bucht keines von beiden, solange es das nicht unterscheiden kann; Steuerberichte warten.",
+        "provide": "Synchronisiere die empfangende Wallet, damit ihre Chain-Daten die Bewegung belegen können, oder verknüpfe sie in den Abgleich-Werkzeugen mit dem passenden Eingang. Hat sie jemand anderen bezahlt, setze die Art der Transaktion."
       }
     },
     "category": {

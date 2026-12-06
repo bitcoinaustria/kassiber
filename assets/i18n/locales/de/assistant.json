@@ -590,7 +590,11 @@
       "accept_coarse_prices": "Ungefähre Kurse übernehmen",
       "transactions_one": "{{count}} Transaktion",
       "transactions_other": "{{count}} Transaktionen",
-      "allCoarse": "jede Transaktion, die auf ihren ungefähren Kurs wartet"
+      "allCoarse": "jede Transaktion, die auf ihren ungefähren Kurs wartet",
+      "classify_pair_residual": "Differenz als Netzwerkgebühr verbuchen",
+      "residualNetworkFee": "Von dir bestätigte Netzwerkgebühr",
+      "channel_close": "Kanalschließung ins eigene Wallet verbuchen",
+      "closeFee": "Von dir angegebene Schließungsgebühr"
     },
     "tax": {
       "title": "Steuerliche Änderung je Jahr",
@@ -1168,7 +1172,12 @@
       "policy": "Steuerliche Behandlung",
       "policyDefault": "Kassibers Standard für diese Art",
       "partial": "Verknüpfter Betrag",
-      "notes": "Notiz"
+      "notes": "Notiz",
+      "residual": "Von dir bestätigte Netzwerkgebühr",
+      "residualLoading": "Exakter Betrag wird gelesen …",
+      "residualNone": "Keine Differenz zu verbuchen: Kassiber lehnt das ab",
+      "residualFailed": "Der exakte Betrag ließ sich nicht lesen; bestätige, sobald er angezeigt wird",
+      "residualMismatch": "Der Assistent hat nicht genau diese Gebühr angegeben: Kassiber lehnt das ab, lass ihn das Paar neu lesen"
     },
     "dismiss": {
       "title": "Diese zwei nicht mehr als Übertragung vorschlagen",

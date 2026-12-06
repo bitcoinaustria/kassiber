@@ -104,7 +104,8 @@ macro_rules! book {
     (@required provider_hold_quarantines, $value:ident) => { $value.unwrap_or_else(Unported::empty) };
     // Present only while an excluded row shares a possible collaborative receipt's transaction.
     (@required excluded_txids, $value:ident) => { $value.unwrap_or_else(Unported::empty) };
-    // Present only while the book holds synced BTCPay Bark on-chain sends.
+    // Present only while the book holds rows the BTCPay sync wrote (Bark
+    // on-chain sends, on-chain wallet-history rows).
     (@required bark_sync_provenance, $value:ident) => { $value.unwrap_or_else(Unported::empty) };
     // Present only while a hashed row has a file import or BTCPay sync record.
     (@required payment_hash_provenance, $value:ident) => { $value.unwrap_or_else(Unported::empty) };
@@ -320,12 +321,19 @@ impl BookSnapshot {
                     "chain_instance_id",
                     "samourai",
                     crate::interpretation::platforms::BINDING,
+                    crate::interpretation::btcpay_chain::WALLET_SOURCE,
                 ]
                 .contains(&k.as_str())
             }) {
                 return Err(
                     "custody configuration contains fields outside normalized facts".into(),
                 );
+            }
+            // The BTCPay wallet-source fact crosses only as `true`.
+            if v.get(crate::interpretation::btcpay_chain::WALLET_SOURCE)
+                .is_some_and(|b| *b != Value::Bool(true))
+            {
+                return Err("custody BTCPay wallet-source fact is not true".into());
             }
             // A binding crosses only in its canonical form.
             if v.get(crate::interpretation::platforms::BINDING)

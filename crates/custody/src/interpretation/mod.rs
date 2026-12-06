@@ -2,6 +2,7 @@
 //! Python remains authoritative; these results are comparison-only.
 mod amount_time;
 mod bark;
+pub mod btcpay_chain;
 pub(crate) mod channels;
 mod chronology;
 mod claims;
@@ -540,6 +541,45 @@ mod stage_tests {
         ))
         .unwrap();
         assert_eq!(inputs.len(), expected.len());
+        // `KASSIBER_GOLDEN_WRITE=1` (refused under `CI`) rewrites the
+        // `expected` of every case after a reviewed custody change, keeping
+        // the stored key order (docs/plan/22-python-removal.md).
+        if std::env::var_os("KASSIBER_GOLDEN_WRITE").is_some_and(|v| v == "1") {
+            assert!(std::env::var_os("CI").is_none(), "refused in CI");
+            let path = concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../tests/fixtures/custody_interpretation_stages.json"
+            );
+            let original = std::fs::read_to_string(path).unwrap();
+            let options = kassiber_pyjson::Options::new().compact();
+            let mut stored = codec::loads(&original).unwrap();
+            let text = |v: &Py| kassiber_pyjson::dumps(v, &options).unwrap() + "\n";
+            assert_eq!(text(&stored), original, "the golden does not round-trip");
+            let Py::List(cases) = &mut stored else {
+                panic!("a list of cases")
+            };
+            for ((case, input), expected) in cases.iter_mut().zip(&inputs).zip(&expected) {
+                let Py::Dict(items) = case else {
+                    panic!("a case")
+                };
+                let Ok(actual) = run(&input["input"]) else {
+                    continue;
+                };
+                if expected.get("error").is_some()
+                    || actual == codec::from_json(&expected["expected"]).unwrap()
+                {
+                    continue;
+                }
+                for (key, value) in items.iter_mut() {
+                    if matches!(key, kassiber_pyjson::Key::Str(s) if s.as_str() == Some("expected"))
+                    {
+                        *value = actual.clone();
+                    }
+                }
+            }
+            std::fs::write(path, text(&stored)).unwrap();
+            return;
+        }
         for (input, expected) in inputs.iter().zip(expected) {
             assert_eq!(input["case"], expected["case"]);
             let actual = run(&input["input"]);

@@ -1252,9 +1252,10 @@
         "channel": "Lightning-Kanal",
         "exchange": "Börsen-Txid",
         "exchangeAmountTime": "Börse: Betrag und Zeit",
-        "exchangeLightning": "Börse: Lightning-Hash",
+        "exchangeLightning": "Lightning-Payment-Hash",
         "exchangeRecorded": "Börse: Eintrag",
         "bark": "Bark-Txid",
+        "btcpay": "BTCPay-Txid",
         "chain": "Automatisch"
       },
       "fixed": {
