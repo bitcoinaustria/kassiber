@@ -205,6 +205,15 @@ pub(super) fn promote(
             _ => Ok(false),
         },
     )? {
+        // A receipt the owner decided about keeps the whole split unlinked,
+        // like the one-to-one path: an automatic link never overrides it.
+        if split
+            .legs
+            .iter()
+            .any(|(_, row, _)| amount_time::decided(row))
+        {
+            continue;
+        }
         let source = &context.observations[&split.out_id];
         for (in_id, row, outputs) in split.legs {
             let target = &context.observations[&in_id];

@@ -26599,5 +26599,15 @@
       "bark_send_to_a_platform_deposit_of_its_txid_is_a_recorded_counterpart"
     ],
     "rule": "Only a Bark row the Bark sync wrote counts as a recorded counterpart."
+  },
+  {
+    "id": "bark-split-decided-receipt",
+    "file": "crates/custody/src/interpretation/bark.rs",
+    "find": "            .any(|(_, row, _)| amount_time::decided(row))\n",
+    "replace": "            .any(|_| false)\n",
+    "expect_failing": [
+      "a_split_bark_send_with_a_decided_receipt_links_no_leg"
+    ],
+    "rule": "A split Bark send whose receipt the owner decided about links no leg automatically."
   }
 ]
