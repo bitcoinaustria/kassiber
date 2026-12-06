@@ -114,6 +114,7 @@ pub const RUST_ONLY_LEAVES: &[&str] = &[
     "wallets.coverage",
     "wallets.attest-coverage",
     "journals.verify",
+    "journals.quarantine.explain",
     "backends.trust-certificate",
     "projects.demo",
     "profiles.settings",
@@ -179,6 +180,16 @@ pub const CHANGED_ROWS_LEAVES: &[&str] = &[
     "wallets.sync-bitcoinde",
     "wallets.import-ledger",
 ];
+/// `--amount-includes-fee`, a flag only the Rust backend accepts, on the
+/// generic imports (docs/reference/imports.md#fees-on-sends).
+pub const AMOUNT_INCLUDES_FEE_LEAVES: &[&str] = &[
+    "wallets.import-json",
+    "wallets.import-csv",
+    "wallets.import-ledger",
+    "wallets.import-document",
+];
+/// The `--amount-includes-fee` help.
+pub const AMOUNT_INCLUDES_FEE_HELP: &str = "Whether a send's amount already includes its fee: true when the amount is the whole debit with the fee in it (as most wallet exports write sends), false when the fee was paid on top. Required when the file has sends with a fee and no amount_includes_fee column; a row's own value wins.";
 /// The `--changed-rows` help.
 pub const CHANGED_ROWS_HELP: &str = "For rows that look like a stored row under another id, or under its id with another amount or fee: skip keeps the book's rows, import adds them as new transactions. Without it such an import refuses.";
 /// The Rust-only `--parallel-wallets` help of `backends create` and
@@ -187,6 +198,10 @@ pub const PARALLEL_WALLETS_HELP: &str = "Wallets one sync fetches from this back
 /// The `--desktop` help on `mcp serve`, a flag only the Rust backend accepts
 /// (docs/reference/mcp.md#books-and-encrypted-databases).
 pub const MCP_SERVE_DESKTOP_HELP: &str = "Forward MCP calls through the running Kassiber desktop app's active agent session (cannot be combined with --data-root, --project, --env-file, --workspace, or --profile)";
+/// The `--residual` help on `transfers pair` and `transfers update`, a flag
+/// only the Rust backend accepts
+/// (docs/reference/custody-components.md#a-channel-close-to-your-own-wallet).
+pub const PAIR_RESIDUAL_HELP: &str = "Book the pair's shortfall (the debit beyond the receipt and its observed fee) as network fees you attest, instead of a reviewed suspense; needs --note. Same-asset carrying-value transfer pairs only";
 /// Backend kinds only the Rust backend accepts, extra `--kind` choices of
 /// `backends create` and `backends update`.
 pub const RUST_ONLY_BACKEND_KINDS: &[&str] =

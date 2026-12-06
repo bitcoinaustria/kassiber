@@ -720,13 +720,14 @@ pub(super) fn cli_command(
 ) -> Option<Result<Value, kassiber_envelope::AppError>> {
     use kassiber_envelope::{dict, get, s, AppError};
     use kassiber_journals::cli;
-    const KINDS: [&str; 9] = [
+    const KINDS: [&str; 10] = [
         "journals.list",
         "journals.transfers.list",
         "journals.events.list",
         "journals.events.get",
         "journals.quarantined",
         "journals.quarantine.show",
+        "journals.quarantine.explain",
         "journals.quarantine.clear",
         "journals.quarantine.resolve.price-override",
         "journals.quarantine.resolve.exclude",
@@ -792,6 +793,9 @@ pub(super) fn cli_command(
             "journals.events.get" => cli::event(conn, ids, &text("event_id").unwrap_or_default()),
             "journals.quarantined" => cli::quarantines(conn, ids),
             "journals.quarantine.show" => cli::quarantine_show(conn, ids, &transaction),
+            "journals.quarantine.explain" => {
+                kassiber_journals::quarantine::explain::explain(conn, &profile_id, &transaction)
+            }
             "journals.quarantine.clear" => cli::quarantine_clear(conn, ids, &transaction),
             _ => {
                 let action = if kind.ends_with(".exclude") {

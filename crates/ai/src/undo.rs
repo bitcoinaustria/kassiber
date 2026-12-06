@@ -150,6 +150,31 @@ pub fn undo_hint(tool: &str, arguments: &Value, data: &Value, now_us: i64) -> Op
             let pair = mapping(get(data, "pair"))?;
             let out_id = text(get(pair, "out_transaction_id"))?;
             let in_id = text(get(pair, "in_transaction_id"))?;
+            // A pair whose shortfall the owner attested as network fees is
+            // a same-asset pair: it is restored with that residual, never
+            // with a cross-asset `out_amount`.
+            if text(get(pair, "swap_fee_kind")).as_ref() == Some(&s("owner_attested_network_fee")) {
+                return hint(
+                    "ui_transfers_pair",
+                    vec![
+                        ("tx_out", Some(out_id)),
+                        ("tx_in", Some(in_id)),
+                        ("kind", text(get(pair, "kind"))),
+                        ("policy", text(get(pair, "policy"))),
+                        ("notes", text(get(pair, "notes"))),
+                        ("residual", Some(s("network_fee"))),
+                        // Bound to the fee the owner attested: a corrected
+                        // observation since then is refused, not re-attested.
+                        (
+                            "expected_network_fee_msat",
+                            match get(pair, "swap_fee_msat") {
+                                Some(fee @ Value::Int(_)) => Some(fee.clone()),
+                                _ => None,
+                            },
+                        ),
+                    ],
+                );
+            }
             hint(
                 "ui_transfers_pair",
                 vec![
@@ -325,5 +350,36 @@ fn components(arguments: &Value, data: &Value) -> Option<Value> {
             ],
         ),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod attested_residual_tests {
+    use super::*;
+    use crate::pyval::s;
+
+    #[test]
+    fn undoing_an_unpair_restores_an_attested_network_fee() {
+        let data = dict([(
+            "pair",
+            dict([
+                ("out_transaction_id", s("close")),
+                ("in_transaction_id", s("sweep")),
+                ("kind", s("manual")),
+                ("policy", s("carrying-value")),
+                ("notes", s("Channel close and sweep fees")),
+                ("swap_fee_msat", Value::Int(359_000.into())),
+                ("swap_fee_kind", s("owner_attested_network_fee")),
+                ("out_amount", Value::Int(63_608_000.into())),
+            ]),
+        )]);
+        let hint = undo_hint("ui.transfers.unpair", &Value::Dict(Vec::new()), &data, 0).unwrap();
+        let arguments = get(&hint, "arguments").unwrap();
+        assert_eq!(get(arguments, "residual"), Some(&s("network_fee")));
+        assert_eq!(
+            get(arguments, "expected_network_fee_msat"),
+            Some(&Value::Int(359_000.into()))
+        );
+        assert_eq!(get(arguments, "out_amount"), None);
     }
 }

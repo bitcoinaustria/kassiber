@@ -207,6 +207,19 @@ fn quarantined_rows_are_named_in_a_difference() {
 }
 
 #[test]
+fn an_unknown_time_posting_is_undated_not_1970() {
+    let conn = book();
+    movement(&conn, "a", "2025-01-01T00:00:00Z", 100);
+    movement(&conn, "u", kassiber_envelope::occurred_at::UNKNOWN, 50);
+    processed(&conn);
+    let result = compared(&conn, "2025-01-03T00:00:00Z", 100);
+    assert_eq!(
+        (result.status, result.reason),
+        ("unknown", "undated_postings")
+    );
+}
+
+#[test]
 fn records_deduplicate_validate_and_stay_in_their_profile() {
     let conn = book();
     let new = New {

@@ -6195,6 +6195,76 @@
     "rule": "A bound row's address columns are read as the bound platform's."
   },
   {
+    "id": "JR-explain-issue-scope",
+    "file": "crates/journals/src/quarantine/explain.rs",
+    "find": "         FROM journal_quantity_issues WHERE profile_id = ?\n",
+    "replace": "         FROM journal_quantity_issues WHERE profile_id = ? OR 1\n",
+    "expect_failing": [
+      "a_compile_failure_names_its_rule_slices_dependents_and_next_steps"
+    ],
+    "rule": "A quarantine explanation reads only its own book's custody issues."
+  },
+  {
+    "id": "JR-explain-root-first",
+    "file": "crates/journals/src/quarantine/explain.rs",
+    "find": "        return steps;\n",
+    "replace": "\n",
+    "expect_failing": [
+      "a_waiting_row_points_at_its_root_and_unknown_rows_refuse"
+    ],
+    "rule": "A row waiting on a root is resolved through its root, not its own operations."
+  },
+  {
+    "id": "JR-explain-posted",
+    "file": "crates/journals/src/quarantine/explain.rs",
+    "find": "    let counted = posted != BigInt::from(0);\n",
+    "replace": "    let counted = false;\n",
+    "expect_failing": [
+      "a_price_hold_reports_its_posting_and_the_shared_principal"
+    ],
+    "rule": "A quarantine explanation reports the wallet posting the book actually made for the row."
+  },
+  {
+    "id": "JR-explain-candidate-uncounted",
+    "file": "crates/journals/src/quarantine/explain.rs",
+    "find": "const UNRESOLVED_STATES: [&str; 2] = [\"custody_suspense\", \"conflicting\"];",
+    "replace": "const UNRESOLVED_STATES: [&str; 3] = [\"custody_suspense\", \"conflicting\", \"custody_candidate\"];",
+    "expect_failing": [
+      "a_compile_failure_names_its_rule_slices_dependents_and_next_steps"
+    ],
+    "rule": "Legacy custody_candidate issues are listed but not counted as unresolved quantity."
+  },
+  {
+    "id": "JR-explain-all-roots",
+    "file": "crates/journals/src/quarantine/explain.rs",
+    "find": "if id != txid && held.contains(&id) && !roots.contains(&id) {",
+    "replace": "if false && id != txid && held.contains(&id) && !roots.contains(&id) {",
+    "expect_failing": [
+      "every_root_is_named_and_invalid_amounts_stay_unknown"
+    ],
+    "rule": "A waiting row names every held row it waits on, not only the earliest root."
+  },
+  {
+    "id": "JR-explain-wallet-scope",
+    "file": "crates/journals/src/quarantine/explain.rs",
+    "find": "           AND p.location_id = t.wallet_id AND p.asset = t.asset\",",
+    "replace": "           AND 1\",",
+    "expect_failing": [
+      "every_root_is_named_and_invalid_amounts_stay_unknown"
+    ],
+    "rule": "A quarantine explanation counts only postings to the row's own wallet and asset."
+  },
+  {
+    "id": "JR-explain-invalid-amounts",
+    "file": "crates/journals/src/quarantine/explain.rs",
+    "find": "    if principal < BigInt::from(0) {",
+    "replace": "    if false {",
+    "expect_failing": [
+      "every_root_is_named_and_invalid_amounts_stay_unknown"
+    ],
+    "rule": "An invalid leg (included fee above the amount) leaves the explanation's amounts unknown."
+  },
+  {
     "id": "compile-failure-quarantine-evidence",
     "file": "crates/journals/src/quarantine.rs",
     "find": "            evidence.push((Key::from(\"compile_failure\"), failure));",

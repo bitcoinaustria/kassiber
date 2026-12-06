@@ -16,6 +16,9 @@ pub struct ImportDraft<'a> {
     /// Refuse what attaching would refuse (the evidence budget) without
     /// copying the document: a chat plan simulates the apply's import.
     pub check_evidence_budget: bool,
+    /// Whether the statement's send amounts include their fee, for rows the
+    /// draft gives a fee (`fee_convention`).
+    pub amount_includes_fee: Option<bool>,
 }
 
 /// Rebuild every record from the visible reviewed fields. A hidden import_record
@@ -154,7 +157,10 @@ pub fn import_draft(
             original: Some(record.clone()),
         })
         .collect::<Vec<_>>();
-    let records = rows.iter().map(normalize).collect::<Result<Vec<_>, _>>()?;
+    let mut rows = rows;
+    fee_convention::apply(Format::Document, request.amount_includes_fee, &mut rows)?;
+    let mut records = rows.iter().map(normalize).collect::<Result<Vec<_>, _>>()?;
+    fee_convention::settle(Format::Document, &mut records)?;
     let wallet = resolve(conn, request.profile_id, request.wallet)?;
     let mut ids = Ids { identity, at: 0 };
     let import_request = Request {
@@ -166,6 +172,7 @@ pub fn import_draft(
         companion: None,
         timezone: None,
         changed_rows: None,
+        amount_includes_fee: request.amount_includes_fee,
     };
     let paths =
         kassiber_paths::Context::from_env().map_err(|e| AppError::new(e.code, e.message))?;
