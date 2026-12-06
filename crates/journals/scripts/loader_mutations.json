@@ -3158,5 +3158,15 @@
       "own_wallet_funding_the_bark_onchain_receive_books_one_transfer"
     ],
     "rule": "A synced Bark onchain-receive carries row-bound Bark sync provenance."
+  },
+  {
+    "id": "JL-bark-ledger-source-mode",
+    "file": "crates/journals/src/loader/direct.rs",
+    "find": "        if matches!(source_mode.as_deref(), Some(\"payments\" | \"payment_ledger\")) {",
+    "replace": "        if source_mode.as_deref() == Some(\"payment_ledger\") {",
+    "expect_failing": [
+      "a_payment_ledger_wallet_grants_no_bark_sync_provenance"
+    ],
+    "rule": "A payment ledger (source_mode payments) grants no Bark sync provenance."
   }
 ]
