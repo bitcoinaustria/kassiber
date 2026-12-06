@@ -2893,6 +2893,7 @@ impl Book for RealBook {
                 confidence_threshold: request.confidence_threshold,
                 attach_evidence: true,
                 check_evidence_budget: false,
+                amount_includes_fee: request.amount_includes_fee,
             },
             identity.as_ref(),
         )

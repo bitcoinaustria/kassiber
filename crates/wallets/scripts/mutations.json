@@ -916,9 +916,9 @@
   },
   {
     "id": "W-fee-flag-explicit",
-    "file": "crates/wallets/src/file_import.rs",
-    "find": "\"\" | \"false\" | \"0\" | \"no\" => Ok(false),",
-    "replace": "\"\" => Ok(false),\n        _ if !value.trim().is_empty() => Ok(true),",
+    "file": "crates/wallets/src/file_import/fee_convention.rs",
+    "find": "\"false\" | \"0\" | \"no\" => Ok(Some(false)),",
+    "replace": "\"false\" | \"0\" | \"no\" => Ok(Some(false)),\n        _ if !value.trim().is_empty() => Ok(Some(true)),",
     "expect_failing": [
       "amount_includes_fee_is_an_explicit_true_or_false_in_csv_and_json"
     ],
@@ -1230,8 +1230,8 @@
   {
     "id": "W-json-finite-derived",
     "file": "crates/wallets/src/file_import.rs",
-    "find": "r.multiply(&amount)?.finite(\"fiat_value\")",
-    "replace": "r.multiply(&amount)",
+    "find": "r.multiply(&priced_amount)?.finite(\"fiat_value\")",
+    "replace": "r.multiply(&priced_amount)",
     "expect_failing": [
       "python_file_import_vectors"
     ],
@@ -10349,5 +10349,167 @@
       "an_unknown_time_posting_is_undated_not_1970"
     ],
     "rule": "A posting dated with the unknown-time placeholder makes a checkpoint comparison undated, not a 1970 posting."
+  },
+  {
+    "id": "W-fee-convention-unstated",
+    "file": "crates/wallets/src/file_import/fee_convention.rs",
+    "find": "            !r.fee_stated\n                && string(&r.fields, \"direction\") == \"outbound\"",
+    "replace": "            false\n                && string(&r.fields, \"direction\") == \"outbound\"",
+    "expect_failing": [
+      "a_fee_bearing_send_without_a_statement_is_refused_and_nothing_is_stored",
+      "a_template_or_mapped_ledger_must_state_it_too",
+      "amount_includes_fee_is_an_explicit_true_or_false_in_csv_and_json"
+    ],
+    "rule": "A generic file's fee-bearing send without a statement of its fee reading is refused, never read with the fee on top."
+  },
+  {
+    "id": "W-fee-convention-fee-only",
+    "file": "crates/wallets/src/file_import/fee_convention.rs",
+    "find": "                && integer_or_zero(r.fields.get(\"amount\")) > 0\n",
+    "replace": "",
+    "expect_failing": [
+      "a_fee_bearing_send_without_a_statement_is_refused_and_nothing_is_stored"
+    ],
+    "rule": "A fee-only row reads the same either way and needs no statement."
+  },
+  {
+    "id": "W-fee-convention-row-wins",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "        Ok(own) => own.or(file_statement),",
+    "replace": "        Ok(own) => file_statement.or(*own),",
+    "expect_failing": [
+      "the_file_statement_fills_blank_cells_and_a_rows_own_value_wins"
+    ],
+    "rule": "A row's own amount_includes_fee wins over the file-wide statement."
+  },
+  {
+    "id": "W-fee-convention-sends-only",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "direction == \"outbound\" && !amount.is_zero())",
+    "replace": "!amount.is_zero())",
+    "expect_failing": [
+      "the_file_statement_fills_blank_cells_and_a_rows_own_value_wins"
+    ],
+    "rule": "The file-wide statement is about sends; a receipt keeps its own reading."
+  },
+  {
+    "id": "W-fee-convention-priced-principal",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "                r.multiply(&priced_amount)?.finite(\"fiat_value\")",
+    "replace": "                r.multiply(&amount)?.finite(\"fiat_value\")",
+    "expect_failing": [
+      "the_file_statement_fills_blank_cells_and_a_rows_own_value_wins"
+    ],
+    "rule": "A fee-inclusive send's derived value prices what it moved, the amount less the fee."
+  },
+  {
+    "id": "W-fee-convention-stamp",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "        (Ok(None), Some(stated)) => fee_convention::stamp(raw_json, raw, stated)?,",
+    "replace": "        (Ok(None), Some(_)) => (raw_json, raw),",
+    "expect_failing": [
+      "the_file_statement_fills_blank_cells_and_a_rows_own_value_wins"
+    ],
+    "rule": "A row that took the file-wide statement keeps it in its stored raw record."
+  },
+  {
+    "id": "W-fee-convention-fee-exceeds",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "    if includes_fee == Some(true) && direction == \"outbound\" && fee > amount {",
+    "replace": "    if false {",
+    "expect_failing": [
+      "an_inclusive_fee_larger_than_its_amount_is_refused_and_other_formats_refuse_the_option"
+    ],
+    "rule": "A fee-inclusive send's fee may not exceed its amount."
+  },
+  {
+    "id": "W-fee-convention-dedicated-refuse",
+    "file": "crates/wallets/src/file_import/fee_convention.rs",
+    "find": "    if !required(format) {\n        return Err(",
+    "replace": "    if false {\n        return Err(",
+    "expect_failing": [
+      "an_inclusive_fee_larger_than_its_amount_is_refused_and_other_formats_refuse_the_option"
+    ],
+    "rule": "A dedicated importer reads its own export's fees and refuses the file-wide statement."
+  },
+  {
+    "id": "W-fee-convention-stated-on-top",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "        && !fee_convention::stated_on_top(&string(existing, \"raw_json\"))\n",
+    "replace": "",
+    "expect_failing": [
+      "a_stated_true_repairs_the_old_default_but_never_a_stated_reading"
+    ],
+    "rule": "A re-import never flips a send whose stored record stated the fee on top."
+  },
+  {
+    "id": "W-fee-convention-repair",
+    "file": "crates/wallets/src/file_import/fee_convention.rs",
+    "find": "                record.fee_inclusive_repair = true;",
+    "replace": "",
+    "expect_failing": [
+      "a_stated_true_repairs_the_old_default_but_never_a_stated_reading"
+    ],
+    "rule": "A generic re-import stating true repairs the copy an earlier run stored with the old default."
+  },
+  {
+    "id": "W-fee-convention-saved-format",
+    "file": "crates/wallets/src/file_import/fee_convention.rs",
+    "find": "    if config.get(\"source_format\").and_then(Json::as_str) != Some(format.name()) {",
+    "replace": "    if false {",
+    "expect_failing": [
+      "a_file_wallet_keeps_the_answer_for_its_own_format_only"
+    ],
+    "rule": "A file wallet's saved fee reading applies to its own source format only."
+  },
+  {
+    "id": "W-fee-convention-mapped-rate",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "if row.get(\"ledger_rate_given\").and_then(Json::as_bool) == Some(true) {",
+    "replace": "if false {",
+    "expect_failing": [
+      "a_mapped_unit_rate_stays_and_reprices_the_principal"
+    ],
+    "rule": "A mapped unit rate stays the stated price of a fee-inclusive send; its total reprices the principal."
+  },
+  {
+    "id": "W-fee-convention-ledger-rate",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "            if text(row, \"pricing_method\") == \"generic_ledger\"\n",
+    "replace": "            if false\n",
+    "expect_failing": [
+      "a_fee_inclusive_ledger_sale_prices_its_principal"
+    ],
+    "rule": "A fee-inclusive generic-ledger send stores the rate of the principal it moved."
+  },
+  {
+    "id": "W-fee-convention-kept-reading",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "        && !convention_kept\n",
+    "replace": "",
+    "expect_failing": [
+      "a_stated_true_repairs_the_old_default_but_never_a_stated_reading"
+    ],
+    "rule": "A re-import whose fee reading the stored row keeps does not take the price derived from the other reading."
+  },
+  {
+    "id": "W-fee-convention-fee-only-file",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "direction == \"outbound\" && !amount.is_zero())",
+    "replace": "direction == \"outbound\")",
+    "expect_failing": [
+      "a_file_statement_leaves_fee_only_rows_alone"
+    ],
+    "rule": "The file-wide fee statement does not apply to fee-only rows."
+  },
+  {
+    "id": "W-fee-convention-saved",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "        (None, Some(wallet)) => fee_convention::saved(conn, &wallet.id, request.format)?,",
+    "replace": "        (None, Some(_)) => None,",
+    "expect_failing": [
+      "a_file_wallet_keeps_the_answer_for_its_own_format_only"
+    ],
+    "rule": "A file wallet's saved fee reading applies to every import of its own source format."
   }
 ]

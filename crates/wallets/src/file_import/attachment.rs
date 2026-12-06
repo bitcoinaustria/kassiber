@@ -36,8 +36,9 @@ const SAVEPOINT: &str = "attachment_import_plan";
 const PLAN_TOOL: &str = "ui_wallets_import_attachment_plan";
 const UNKNOWN_OCCURRED_AT: &str = kassiber_envelope::occurred_at::UNKNOWN;
 /// Blockers that leave nothing to simulate.
-const NO_SIMULATION: [&str; 6] = [
+const NO_SIMULATION: [&str; 7] = [
     "attachment_not_tabular",
+    "fee_convention_unconfirmed",
     "header_is_preamble",
     "columns_not_recognized",
     "rows_rejected",
@@ -174,7 +175,11 @@ pub fn normalize_target(request: &Py) -> Result<Target, AppError> {
 }
 
 /// `_analysis_blockers(analysis, transfers_only_confirmed=...)`.
-fn analysis_blockers(analysis: &Py, transfers_only_confirmed: bool) -> (Vec<Py>, Vec<Py>) {
+fn analysis_blockers(
+    analysis: &Py,
+    transfers_only_confirmed: bool,
+    fee_stated: bool,
+) -> (Vec<Py>, Vec<Py>) {
     let mut blockers = Vec::new();
     let mut warnings = Vec::new();
     let flag = |key: &str| get(analysis, key).is_some_and(truthy);
@@ -229,6 +234,26 @@ fn analysis_blockers(analysis: &Py, transfers_only_confirmed: bool) -> (Vec<Py>,
             vec![
                 ("action", s("confirm_amount_units")),
                 ("desktop_only", Py::Bool(true)),
+            ],
+        ));
+    }
+    if flag("fee_column_unmapped") {
+        blockers.push(blocker(
+            "fee_column_unmapped",
+            "The column plan leaves out the file's fee column, so every fee would be dropped. Map it as fee.",
+            vec![
+                ("action", s("fix_mapping")),
+                ("tool", s("ui_wallets_analyze_file")),
+            ],
+        ));
+    }
+    if flag("fee_convention_needed") && !fee_stated {
+        blockers.push(blocker(
+            "fee_convention_unconfirmed",
+            "Some sends carry a fee and the file does not say whether their amounts include it. Ask the user, then set amount_includes_fee to true (the amount is the whole debit, fee included) or false (the fee was paid on top).",
+            vec![
+                ("action", s("confirm_fee_convention")),
+                ("field", s("amount_includes_fee")),
             ],
         ));
     }
@@ -660,6 +685,16 @@ pub fn plan_or_apply(
     };
     let transfers_only_confirmed =
         get(request, "transfers_only_confirmed") == Some(&Py::Bool(true));
+    // The user's answer to whether the file's send amounts include their fee.
+    let amount_includes_fee = match get(request, "amount_includes_fee") {
+        None | Some(Py::Null) => None,
+        Some(Py::Bool(stated)) => Some(*stated),
+        Some(_) => {
+            return Err(validation(
+                "amount_includes_fee must be true, false or null",
+            ))
+        }
+    };
     let version = input_version(conn, profile_id)?;
     let file = snapshot(source_file)?;
     if let Some(expected) = expected {
@@ -684,7 +719,11 @@ pub fn plan_or_apply(
         .transpose()?;
     let shown = file.path.to_string_lossy().into_owned();
     let analysis = analysis::analyze(&shown, mapping.as_ref(), 0)?;
-    let (mut blockers, mut warnings) = analysis_blockers(&analysis, transfers_only_confirmed);
+    let (mut blockers, mut warnings) = analysis_blockers(
+        &analysis,
+        transfers_only_confirmed,
+        amount_includes_fee.is_some(),
+    );
     let (described, target_blockers, existing) =
         resolve_target(conn, profile_id, &target, PLAN_TOOL, SOURCE_FORMAT)?;
     blockers.extend(target_blockers);
@@ -716,6 +755,14 @@ pub fn plan_or_apply(
     kassiber_store::begin_write_savepoint(conn, SAVEPOINT).map_err(database_error)?;
     let mut apply_now = false;
     let planned = (|| -> Result<(Py, String, Py, Option<WalletRef>), AppError> {
+        // Checked again under the write reservation: another writer may have
+        // changed the book since the check above.
+        if let Some(expected) = expected {
+            let now = input_version(conn, profile_id)?;
+            if now != version {
+                return Err(book_changed(expected, now, PLAN_TOOL));
+            }
+        }
         let mut outcome = Py::Null;
         let mut wallet = existing.clone();
         if simulate {
@@ -741,6 +788,7 @@ pub fn plan_or_apply(
                         companion: None,
                         timezone: None,
                         changed_rows: None,
+                        amount_includes_fee,
                     },
                     mapping.as_ref(),
                     identities.import,
@@ -847,6 +895,10 @@ pub fn plan_or_apply(
             (
                 "transfers_only_confirmed",
                 Py::Bool(transfers_only_confirmed),
+            ),
+            (
+                "amount_includes_fee",
+                amount_includes_fee.map_or(Py::Null, Py::Bool),
             ),
             ("target", described.clone()),
             ("rows", dict(rows.clone())),
