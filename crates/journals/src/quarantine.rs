@@ -16,6 +16,7 @@ use crate::views::{
     unknown, Row,
 };
 
+pub mod explain;
 pub mod groups;
 
 const KIND: &str = "ui.journals.quarantine";
@@ -817,6 +818,88 @@ fn evidence(
     Ok(evidence)
 }
 
+/// The refused compilations among the quantity issues of the last
+/// processing, indexed once per read. A quarantine names its issue; the
+/// reader adds why it failed (see `kassiber_custody::quantity::compile_failure`).
+fn compile_failures(
+    conn: &Connection,
+    profile_id: &Sql,
+) -> Result<kassiber_custody::quantity::compile_failure::Index, AppError> {
+    use kassiber_custody::quantity::compile_failure::{Index, ISSUE_TYPES};
+    let rows = query(
+        conn,
+        &format!(
+            "SELECT issue_id, issue_type, asset, reason, detail_json FROM journal_quantity_issues
+             WHERE profile_id = ? AND issue_type IN ({}) ORDER BY issue_id",
+            ISSUE_TYPES.map(|t| format!("'{t}'")).join(",")
+        ),
+        std::slice::from_ref(profile_id),
+    )?;
+    let text = |row: &Row, key: &str| match row.get(key) {
+        Sql::Text(text) => serde_json::Value::String(text.clone()),
+        _ => serde_json::Value::Null,
+    };
+    let issues: Vec<serde_json::Value> = rows
+        .iter()
+        .filter_map(|row| {
+            let Sql::Text(details) = row.get("detail_json") else {
+                return None;
+            };
+            Some(serde_json::json!({
+                "issue_id": text(row, "issue_id"),
+                "issue_type": text(row, "issue_type"),
+                "asset": text(row, "asset"),
+                "reason": text(row, "reason"),
+                "details": serde_json::from_str::<serde_json::Value>(details).ok()?,
+            }))
+        })
+        .collect();
+    let profile = py_str(&py(profile_id));
+    let ids = kassiber_custody::quantity::compile_failure::transaction_ids(&issues);
+    let assets = transaction_assets(conn, &profile, &ids)?;
+    Ok(Index::new(&issues, &|id| assets.get(id).cloned()))
+}
+
+/// The assets of the named transactions of a profile, for the comparisons a
+/// refused compilation names.
+pub(crate) fn transaction_assets(
+    conn: &Connection,
+    profile_id: &str,
+    ids: &[String],
+) -> Result<HashMap<String, String>, AppError> {
+    let mut assets = HashMap::new();
+    for chunk in ids.chunks(500) {
+        let mut params = vec![Sql::Text(profile_id.to_owned())];
+        params.extend(chunk.iter().map(|id| Sql::Text(id.clone())));
+        let rows = query(
+            conn,
+            &format!(
+                "SELECT id, asset FROM transactions WHERE profile_id = ? AND id IN ({})",
+                vec!["?"; chunk.len()].join(",")
+            ),
+            &params,
+        )?;
+        for row in rows {
+            if let (Sql::Text(id), Sql::Text(asset)) = (row.get("id"), row.get("asset")) {
+                assets.insert(id.clone(), asset.clone());
+            }
+        }
+    }
+    Ok(assets)
+}
+
+/// Why the compilation behind a held row failed, for its evidence.
+fn compile_failure(
+    detail: &Py,
+    failures: &kassiber_custody::quantity::compile_failure::Index,
+) -> Option<Py> {
+    if failures.is_empty() {
+        return None;
+    }
+    let summary = failures.for_quarantine(&kassiber_custody::codec::to_json(detail))?;
+    kassiber_custody::codec::from_json(summary).ok()
+}
+
 fn ev<'a>(evidence: &'a [(Key, Py)], key: &str) -> Option<&'a Py> {
     evidence
         .iter()
@@ -1276,12 +1359,20 @@ fn group_key(item: &Item) -> String {
     let evidence = &item.evidence;
     let text = |key: &str| ev(evidence, key).map(py_str).unwrap_or_default();
     match item.reason.as_str() {
-        "custody_quantity_unresolved" => format!(
-            "{}:{}:{}",
-            item.reason,
-            text("blocker_code"),
-            text("gap_id")
-        ),
+        "custody_quantity_unresolved" => {
+            let key = format!(
+                "{}:{}:{}",
+                item.reason,
+                text("blocker_code"),
+                text("gap_id")
+            );
+            // Each refused component is its own cause: two components that
+            // fail differently must not share one explanation.
+            match ev(evidence, "compile_failure").and_then(|f| get(f, "component_id")) {
+                Some(component) => format!("{key}:component:{}", py_str(component)),
+                None => key,
+            }
+        }
         "ownership_transfer_source_missing" => {
             let mut ids: Vec<String> = match ev(evidence, "missing_source_wallets") {
                 Some(Py::List(items)) => items
@@ -1324,6 +1415,15 @@ struct Item {
 /// The review summary fields and the listed page.
 type Page = (Vec<(Key, Py)>, Vec<Py>);
 
+/// Whether a held row's detail names `root` among the rows it waits on
+/// (`root_transaction_ids`, `blocked_by_transaction_ids`); the waiting map
+/// keeps only the earliest of several.
+pub(super) fn names_root(detail: &Py, root: &str) -> bool {
+    ["root_transaction_ids", "blocked_by_transaction_ids"]
+        .iter()
+        .any(|key| matches!(get(detail, key), Some(Py::List(ids)) if ids.iter().any(|id| matches!(id, Py::Str(text) if text.as_str() == Some(root)))))
+}
+
 /// `review_quarantine` for one page.
 fn review(
     conn: &Connection,
@@ -1332,11 +1432,42 @@ fn review(
     offset: &BigInt,
     scope: &str,
 ) -> Result<Page, AppError> {
+    review_scoped(conn, profile, limit, offset, scope, None)
+}
+
+/// The explained items of one held row and of the rows waiting on it, for
+/// `explain`: the rest of the book's held rows are not explained (their pair
+/// guidance would reload the book once per paired row).
+pub(super) fn review_focus(
+    conn: &Connection,
+    profile: &Row,
+    transaction_id: &str,
+) -> Result<Vec<Py>, AppError> {
+    let (_, page) = review_scoped(
+        conn,
+        profile,
+        i64::MAX,
+        &BigInt::from(0),
+        "all",
+        Some(transaction_id),
+    )?;
+    Ok(page)
+}
+
+fn review_scoped(
+    conn: &Connection,
+    profile: &Row,
+    limit: i64,
+    offset: &BigInt,
+    scope: &str,
+    only: Option<&str>,
+) -> Result<Page, AppError> {
     let profile_id = py_str(&py(profile.get("id")));
     let id_param = Sql::Text(profile_id.clone());
     let wallets = wallets(conn, &id_param)?;
     let blocking = blocking_ids(conn, &id_param)?;
     let dismissals = active_dismissals(conn, &id_param)?;
+    let failures = compile_failures(conn, &id_param)?;
     let workspace = py_str(&py(profile.get("workspace_id")));
     let mut pairs: HashMap<String, Py> = HashMap::new();
     for record in kassiber_transfers::pair_review_records(conn, &workspace, &profile_id)? {
@@ -1380,6 +1511,13 @@ fn review(
     let mut items = Vec::new();
     for row in &rows {
         let transaction_id = py_str(&py(row.get("transaction_id")));
+        if only.is_some_and(|only| {
+            transaction_id != only
+                && roots.get(&transaction_id).map(String::as_str) != Some(only)
+                && !names_root(&details[&transaction_id], only)
+        }) {
+            continue;
+        }
         let reason_name = py_str(&py(row.get("reason")));
         let detail = details[&transaction_id].clone();
         let info = reason_info(&reason_name, &detail);
@@ -1400,6 +1538,9 @@ fn review(
             None => Py::Null,
         };
         let mut evidence = evidence(&detail, row, &wallets)?;
+        if let Some(failure) = compile_failure(&detail, &failures) {
+            evidence.push((Key::from("compile_failure"), failure));
+        }
         if ev(&evidence, "blocker_code")
             .is_some_and(|code| py_str(code) == "reviewed_residual_suspense")
         {

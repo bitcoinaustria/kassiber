@@ -205,6 +205,14 @@ fn bisq_args(f: &super::Form, fmt: &str, args: &mut Value) {
         args["companion_file"] = json!(txt(&f.companion_file));
         args["timezone"] = json!(txt(&f.source_timezone));
     }
+    // A generic file's answer to whether its send amounts include their fee: the wallet keeps
+    // it for every sync of the file.
+    if let Some(stated) = f
+        .amount_includes_fee
+        .filter(|_| super::setup::GENERIC_FORMATS.contains(&fmt))
+    {
+        args["amount_includes_fee"] = json!(stated);
+    }
 }
 
 // ---- Backends ------------------------------------------------------------------------------

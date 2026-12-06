@@ -218,7 +218,8 @@ fn the_cli_records_compares_exports_imports_and_removes() {
         &sandbox,
         &["commands", "describe", "wallets", "checkpoints"],
     );
-    assert_eq!(catalog["count"], 5);
+    // list, add, remove, import, export and the balance trace.
+    assert_eq!(catalog["count"], 6);
 }
 
 #[test]

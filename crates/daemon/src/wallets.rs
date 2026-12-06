@@ -299,6 +299,11 @@ fn build_config(args: &Value, update: bool) -> Result<Json, AppError> {
     if let Some(zone) = crate::imports::optional_string(args, "timezone")? {
         c["source_timezone"] = json!(zone);
     }
+    // The user's statement of whether the file's send amounts include their
+    // fee, which every sync of the file wallet imports with.
+    if let Some(stated) = crate::onboarding::amount_includes_fee(args)? {
+        c["source_amount_includes_fee"] = json!(stated);
+    }
     if let Some(gap) = get(args, "gap_limit").filter(|v| **v != Value::Null && **v != s("")) {
         if !matches!(gap, Value::Bool(_) | Value::Int(_)) {
             return Err(AppError::new("validation", "gap_limit must be an integer")

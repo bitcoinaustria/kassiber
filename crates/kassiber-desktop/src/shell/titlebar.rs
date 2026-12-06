@@ -208,34 +208,31 @@ fn freshness_dot(app: &App, tk: &Tk, color: Color, pulse: bool) -> El {
         .a11y_hidden()
 }
 
-/// The title bar's book status, only when it's not OK (owner feedback: no standing "Up to date"):
-/// syncing (with the running step), processing, a failed refresh or source, journals waiting.
-/// Up to date draws nothing; the refresh button's tooltip and the refresh menu's header still say
-/// so, and a zero-size live region keeps announcing it to assistive technology. In a narrow
-/// window only the dot shows (the words stay in its help and spoken label), so the right cluster
-/// leaves the breadcrumbs room.
+/// The title bar's book status, only when it needs the user (owner feedback: no standing "Up to
+/// date", and a running job is the notifications' to show): a failed refresh or source, or
+/// journals waiting. Up to date and a running sync or journal run draw nothing here; the
+/// refresh button, the seam, the refresh card and the notifications show the work, the refresh
+/// button's tooltip and the refresh menu's header still name the state, and a zero-size live
+/// region keeps announcing it to assistive technology. In a narrow window only the dot shows
+/// (the words stay in its help and spoken label), so the right cluster leaves the breadcrumbs
+/// room.
 fn freshness(app: &App, tk: &Tk, narrow: bool) -> El {
     let f = freshness_state(app);
-    let (color, label, pulse) = freshness_look(tk, f);
+    let (color, label, _) = freshness_look(tk, f);
     // The open refresh card shows (and announces) the running step; the title bar gives way.
     if f == Freshness::Syncing && super::progress::card_open(app) {
         return el().key("sh-freshness").size(0.0, 0.0);
     }
-    if f == Freshness::Current {
+    if matches!(
+        f,
+        Freshness::Current | Freshness::Syncing | Freshness::Processing
+    ) {
         return el()
             .key("sh-freshness")
             .size(0.0, 0.0)
             .role("status")
             .label(label);
     }
-    let detail = match (f, &app.busy.progress) {
-        (Freshness::Syncing, Some(p)) => Some(p.clone()),
-        _ => None,
-    };
-    let spoken = match &detail {
-        Some(d) => format!("{label} · {d}"),
-        None => label.clone(),
-    };
     let mut r = row()
         .key("sh-freshness")
         .shrink()
@@ -243,28 +240,18 @@ fn freshness(app: &App, tk: &Tk, narrow: bool) -> El {
         .gap(tk.r(0.375))
         .center_y()
         .role("status")
-        .label(spoken.clone())
-        .help(format!("{} · {spoken}", t("chrome:shell.freshness.label")))
-        .child(freshness_dot(app, tk, color, pulse));
+        .label(label.clone())
+        .help(format!("{} · {label}", t("chrome:shell.freshness.label")))
+        .child(freshness_dot(app, tk, color, false));
     if narrow {
         return r;
     }
-    // The running step gives way first; with none the status words themselves are cut.
-    let words = text(label).font(tk.txs(400.0)).color(tk.muted_fg);
-    r = r.child(if detail.is_some() {
-        words
-    } else {
-        words.truncate()
-    });
-    if let Some(d) = detail {
-        r = r.child(
-            text(format!("· {d}"))
-                .font(tk.txs(400.0))
-                .color(tk.muted_fg.alpha(0.8))
-                .max_w(tk.r(16.0))
-                .truncate(),
-        );
-    }
+    r = r.child(
+        text(label)
+            .font(tk.txs(400.0))
+            .color(tk.muted_fg)
+            .truncate(),
+    );
     r
 }
 
@@ -273,12 +260,13 @@ fn freshness(app: &App, tk: &Tk, narrow: bool) -> El {
 fn refresh_split(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
     let open = app.shell.popup == Some(Popup::RefreshMenu);
     let h = tk.r(2.0);
-    let mut spin = ic(&I::REFRESH_CW, tk.r(1.0), tk.muted_fg);
-    if app.busy.syncing {
-        // Eighth turns on the progress cells' step: it turns while a refresh runs and costs a
-        // frame only when it moves.
-        spin = spin.rotate((super::progress::step(app) % 8) as f32 * std::f32::consts::FRAC_PI_4);
-    }
+    // Busy while either job runs: a refresh waits for both (`refresh_book_with`).
+    let working = app.busy.syncing || app.busy.processing;
+    let spin = if working {
+        crate::ui::loading(tk.r(1.0), tk.muted_fg)
+    } else {
+        ic(&I::REFRESH_CW, tk.r(1.0), tk.muted_fg)
+    };
     let left = button::surface(
         tk,
         row().key("sh-refresh").size(h, h).center(),
@@ -297,7 +285,7 @@ fn refresh_split(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         )
     ))
     .focusable(true)
-    .busy(app.busy.syncing)
+    .busy(working)
     .on_press(|s: &mut App| s.refresh_book_from_title_bar(false))
     .child(spin);
     let mut caret = button::surface(

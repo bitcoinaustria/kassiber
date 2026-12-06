@@ -73,6 +73,9 @@ exit 0
     "truncated": false,
     "row_kinds_from_amount_sign": false,
     "amount_units_unconfirmed": false,
+    "sends_with_fee": 0,
+    "fee_convention_needed": false,
+    "fee_column_unmapped": false,
     "header_is_preamble": false,
     "next_step": {
       "action": "supply_column_map",
@@ -155,6 +158,9 @@ exit 0
     "truncated": false,
     "row_kinds_from_amount_sign": false,
     "amount_units_unconfirmed": false,
+    "sends_with_fee": 0,
+    "fee_convention_needed": false,
+    "fee_column_unmapped": false,
     "header_is_preamble": false,
     "next_step": {
       "action": "supply_column_map",
@@ -237,6 +243,9 @@ exit 0
     "truncated": false,
     "row_kinds_from_amount_sign": false,
     "amount_units_unconfirmed": false,
+    "sends_with_fee": 0,
+    "fee_convention_needed": false,
+    "fee_column_unmapped": false,
     "header_is_preamble": false,
     "next_step": {
       "action": "supply_column_map",
@@ -319,6 +328,9 @@ exit 0
     "truncated": false,
     "row_kinds_from_amount_sign": false,
     "amount_units_unconfirmed": false,
+    "sends_with_fee": 0,
+    "fee_convention_needed": false,
+    "fee_column_unmapped": false,
     "header_is_preamble": false,
     "next_step": {
       "action": "supply_column_map",
@@ -341,7 +353,7 @@ exit 0
       "delimiter": ","
     },
     "route": "generic_ledger",
-… [2741 bytes, 123 lines fnv128 5364abbd98e7c9ae015f68480f9fabeb]
+… [2836 bytes, 126 lines fnv128 cadb8cdfb880651b035005e7859c66ca]
 $ --machine --data-root <SANDBOX>/analyze-root wallets analyze-file --file export.csv --file ledger.csv --sample-rows 2
 exit 0
 --- stdout
@@ -357,7 +369,7 @@ exit 0
       "delimiter": ","
     },
     "route": "generic_ledger",
-… [3326 bytes, 146 lines fnv128 020d14c74ac4118b1f258cf8a4a8f6f7]
+… [3421 bytes, 149 lines fnv128 5502e25b7eb026e24c50054702841cc6]
 $ --machine --data-root <SANDBOX>/analyze-root wallets analyze-file --file export.csv --column-map {"date":"Datum","type":"Richtung","amount":"Stueck"}
 exit 0
 --- stdout
@@ -373,7 +385,7 @@ exit 0
       "delimiter": ";"
     },
     "route": "generic_ledger",
-… [2597 bytes, 110 lines fnv128 f8af076b6107264af3200a363d91c4e7]
+… [2692 bytes, 113 lines fnv128 e918e31de91ef7d918ff12dad44b8772]
 $ --machine --data-root <SANDBOX>/analyze-root wallets analyze-file --file export.csv --column-map @map.json
 exit 1
 --- stdout
@@ -513,6 +525,9 @@ exit 0
     "truncated": false,
     "row_kinds_from_amount_sign": false,
     "amount_units_unconfirmed": false,
+    "sends_with_fee": 0,
+    "fee_convention_needed": false,
+    "fee_column_unmapped": false,
     "header_is_preamble": false,
     "next_step": {
       "action": "supply_column_map",

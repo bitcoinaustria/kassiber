@@ -1,6 +1,17 @@
 {
  "suites": [
   {
+   "name": "workspace",
+   "catalogs": [
+    "crates/workspace/scripts/mutations.json"
+   ],
+   "cargo": [
+    "-p",
+    "kassiber-workspace",
+    "--lib"
+   ]
+  },
+  {
    "name": "ai",
    "catalogs": [
     "crates/ai/scripts/mutations.json"
@@ -244,6 +255,11 @@
     "--features",
     "test-harness"
    ],
+   "package_features": {
+    "kassiber": [
+     "test-harness"
+    ]
+   },
    "resolve_target": {
     "tests_dir": "crates/journals/tests",
     "extra": {
