@@ -361,10 +361,7 @@ fn popover(app: &App, tk: &Tk) -> El {
                     ),
             );
         if pending {
-            r = r.child(
-                ic(&I::LOADER_CIRCLE, tk.r(1.0), tk.muted_fg)
-                    .looping(rune::LoopSpec::rotation(1.0)),
-            );
+            r = r.child(crate::ui::loading(tk.r(1.0), tk.muted_fg));
         } else if active {
             r = r.child(ic(&I::CHECK, tk.r(1.0), tk.fg));
         }

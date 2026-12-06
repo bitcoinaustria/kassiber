@@ -287,30 +287,18 @@ pub fn card_open(app: &App, tk: &Tk, msg_id: &str, call: &ToolCall, open: bool) 
     }
     if let Some(tx_id) = local_reference(call) {
         c = c.child(
-            row()
-                .key(format!("{key}-ref"))
-                .mx(tk.r(0.25))
-                .mb(tk.r(0.25))
-                .h(tk.r(1.75))
-                .px(tk.r(0.5))
-                .gap(tk.r(0.375))
-                .center_y()
-                .radius(tk.r(0.375))
-                .hover(if tk.dark {
-                    tk.accent.alpha(0.5)
-                } else {
-                    tk.accent
-                })
-                .role("button")
-                .label(t("assistant:tool.openReference"))
-                .focusable(true)
-                .on_press(move |a: &mut App| super::open_transaction(a, &tx_id))
-                .child(ic(&I::ARROW_UP_RIGHT, tk.r(0.875), tk.fg).a11y_hidden())
-                .child(
-                    text(t("assistant:tool.openReference"))
-                        .font(tk.txs(500.0))
-                        .color(tk.fg),
-                ),
+            crate::ui::button::button(
+                tk,
+                format!("{key}-ref"),
+                crate::ui::button::Variant::Ghost,
+                crate::ui::button::Size::Xs,
+                Some(&I::ARROW_UP_RIGHT),
+                &t("assistant:tool.openReference"),
+                true,
+            )
+            .mx(tk.r(0.25))
+            .mb(tk.r(0.25))
+            .on_press(move |a: &mut App| super::open_transaction(a, &tx_id)),
         );
     }
     if open {

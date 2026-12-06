@@ -390,21 +390,20 @@ pub fn render(
 
     if clearable && has_value && enabled {
         frame = frame.child(
-            row()
-                .key(format!("{key}-clear"))
-                .size(tk.r(1.625), tk.r(1.625))
-                .mr(tk.r(0.25))
-                .center()
-                .radius(tk.r(0.25))
-                .hover(tk.accent)
-                .role("button")
-                .label(t("common:datePicker.clearDate"))
-                .focusable(true)
-                .on_press(move |a: &mut App| {
-                    *(access.get_mut)(a) = None;
-                    on_select(a, String::new());
-                })
-                .child(ic(&I::X, tk.r(0.875), tk.muted_fg).a11y_hidden()),
+            button::icon_button(
+                tk,
+                format!("{key}-clear"),
+                button::Variant::Ghost,
+                tk.r(1.75),
+                &I::X,
+                tk.r(0.875),
+                t("common:datePicker.clearDate"),
+            )
+            .mr(tk.r(0.25))
+            .on_press(move |a: &mut App| {
+                *(access.get_mut)(a) = None;
+                on_select(a, String::new());
+            }),
         );
     }
 
@@ -473,27 +472,25 @@ fn popover(
     };
 
     let pill_btn = |suffix: &str, shown: String, aria: String, next_view: View| {
-        row()
-            .key(format!("{key}-{suffix}"))
-            .h(tk.r(1.75))
-            .px(tk.r(0.45))
-            .gap(tk.r(0.2))
-            .center_y()
-            .radius(tk.r(0.375))
-            .hover(tk.accent)
-            .role("button")
-            .label(aria)
-            .focusable(true)
-            .on_press(move |a: &mut App| {
-                if let Some(p) = (access.get_mut)(a).as_mut() {
-                    if next_view == View::Years {
-                        p.year_page_start = year_page_start(p.year, today_utc().0);
-                    }
-                    p.view = next_view;
+        button::button_trailing(
+            tk,
+            format!("{key}-{suffix}"),
+            button::Variant::Ghost,
+            button::Size::Xs,
+            None,
+            &shown,
+            &I::CHEVRON_DOWN,
+            true,
+        )
+        .label(aria)
+        .on_press(move |a: &mut App| {
+            if let Some(p) = (access.get_mut)(a).as_mut() {
+                if next_view == View::Years {
+                    p.year_page_start = year_page_start(p.year, today_utc().0);
                 }
-            })
-            .child(text(shown).font(tnum(tk.tsm(500.0))).color(tk.fg))
-            .child(ic(&I::CHEVRON_DOWN, tk.r(0.75), tk.muted_fg).a11y_hidden())
+                p.view = next_view;
+            }
+        })
     };
 
     let center = match state.view {
@@ -584,48 +581,36 @@ fn popover(
         .border_sides([1.0, 0.0, 0.0, 0.0], tk.border.alpha(tk.border.a * 0.7))
         .border_layout()
         .child(
-            row()
-                .key(format!("{key}-today"))
-                .h(tk.r(1.75))
-                .px(tk.r(0.5))
-                .center()
-                .radius(tk.r(0.375))
-                .hover(tk.accent)
-                .role("button")
-                .label(t("common:datePicker.today"))
-                .focusable(true)
-                .on_press(move |a: &mut App| {
-                    let (ty, tm, td) = today_utc();
-                    *(access.get_mut)(a) = None;
-                    on_select(a, format_iso(ty, tm, td));
-                })
-                .child(
-                    text(t("common:datePicker.today"))
-                        .font(tk.txs(500.0))
-                        .color(tk.fg),
-                ),
+            button::button(
+                tk,
+                format!("{key}-today"),
+                button::Variant::Ghost,
+                button::Size::Xs,
+                None,
+                &t("common:datePicker.today"),
+                true,
+            )
+            .on_press(move |a: &mut App| {
+                let (ty, tm, td) = today_utc();
+                *(access.get_mut)(a) = None;
+                on_select(a, format_iso(ty, tm, td));
+            }),
         );
     if clearable && !current.is_empty() {
         footer = footer.child(
-            row()
-                .key(format!("{key}-pop-clear"))
-                .h(tk.r(1.75))
-                .px(tk.r(0.5))
-                .center()
-                .radius(tk.r(0.375))
-                .hover(tk.accent)
-                .role("button")
-                .label(t("common:datePicker.clearDate"))
-                .focusable(true)
-                .on_press(move |a: &mut App| {
-                    *(access.get_mut)(a) = None;
-                    on_select(a, String::new());
-                })
-                .child(
-                    text(t("common:datePicker.clearDate"))
-                        .font(tk.txs(500.0))
-                        .color(tk.muted_fg),
-                ),
+            button::button(
+                tk,
+                format!("{key}-pop-clear"),
+                button::Variant::Ghost,
+                button::Size::Xs,
+                None,
+                &t("common:datePicker.clearDate"),
+                true,
+            )
+            .on_press(move |a: &mut App| {
+                *(access.get_mut)(a) = None;
+                on_select(a, String::new());
+            }),
         );
     }
 

@@ -141,7 +141,15 @@ pub(crate) mod probe {
 
     fn view(s: &Probe, _: &mut Cx<Probe>) -> El {
         let inner = s.build.as_ref().map_or_else(rune::el, |b| b());
-        col().child(col().w(s.width).min_w(0.0).child(inner))
+        // The column stands in for the window: a popup mounted inside it caps its width at
+        // the column, as it caps at `kit-root` in the app.
+        col().child(
+            col()
+                .key(crate::ui::popup::WINDOW_KEY)
+                .w(s.width)
+                .min_w(0.0)
+                .child(inner),
+        )
     }
 
     /// The laid-out elements of `build`'s element in a column `width` points wide.

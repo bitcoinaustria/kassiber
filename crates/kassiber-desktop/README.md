@@ -132,4 +132,4 @@ local data only. See [Rust packaging](../../docs/reference/rust-packaging.md) an
 | `src/native/`, `src/secrets/`, `src/osleaks/` | OS integration: deep links, notifications, CLI forwarding, updates, credential store, backup exclusion |
 | `src/checks.rs` | the scene accessibility and translation check |
 | `tools/` | developer tools: the icon generator, logo bounds, click-through and glass checks (stdlib `python3 -I` or Node; not part of the gate) |
-| `docs/` | parity results; `docs/history/` keeps the November 2026 evaluation records |
+| `docs/` | the button rules and inventory (`buttons.md`), parity results; `docs/history/` keeps the November 2026 evaluation records |

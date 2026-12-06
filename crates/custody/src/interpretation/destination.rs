@@ -36,9 +36,12 @@ const PROVIDER_FIELDS: [(&str, &[&str], &[&str]); 4] = [
 ];
 
 /// The book networks an address can belong to, by `event_key.network`.
-const NETWORKS: [(&str, Network); 4] = [
+/// Testnet3, testnet4 and signet share their address prefixes, so a test
+/// address is valid for all three; its book network decides.
+const NETWORKS: [(&str, Network); 5] = [
     ("main", Network::Bitcoin),
     ("test", Network::Testnet),
+    ("testnet4", Network::Testnet4),
     ("signet", Network::Signet),
     ("regtest", Network::Regtest),
 ];
@@ -52,8 +55,8 @@ pub const SCRIPT_REFERENCE: &str = "kassiber-script:";
 /// A named value read as an address.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Resolved {
-    /// The book networks it is valid for (`main`, `test`, `signet`,
-    /// `regtest`).
+    /// The book networks it is valid for (`main`, `test`, `testnet4`,
+    /// `signet`, `regtest`).
     pub networks: Vec<&'static str>,
     /// Its output script, lowercase hex.
     pub script: String,
@@ -252,6 +255,22 @@ mod tests {
         // Agreeing fields are one address.
         let both = row("binance", json!({"address": MAIN, MARKER: MAIN}));
         assert_eq!(named(&both, "main", true), script);
+    }
+
+    /// Test addresses share their prefixes across testnet3, testnet4 and
+    /// signet: the address keeps all three, and only the book's network
+    /// decides. A mainnet book still refuses it.
+    #[test]
+    fn a_test_address_stays_ambiguous_between_test_networks() {
+        let p2wpkh = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx";
+        let resolved = resolve(p2wpkh).unwrap();
+        assert_eq!(resolved.networks, vec!["test", "testnet4", "signet"]);
+        let marker = row("kraken", json!({MARKER: p2wpkh}));
+        let script = Named::Script(resolved.script.clone());
+        for network in ["test", "testnet4", "signet"] {
+            assert_eq!(named(&marker, network, true), script, "{network}");
+        }
+        assert_eq!(named(&marker, "main", true), Named::Contradiction);
     }
 
     #[test]

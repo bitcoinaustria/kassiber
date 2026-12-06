@@ -9,6 +9,7 @@ pub mod encryption;
 pub mod exchange_sync_errors;
 pub mod fee_reading;
 pub mod layout;
+pub mod network_bindings;
 pub mod observer;
 pub mod optional;
 pub mod pinned;

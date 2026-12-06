@@ -4,7 +4,7 @@
 //! Changes surfaces live in `tail` and `changes`; the `/logs` and `/activity` pages reuse their
 //! rows, filters and empty states.
 
-use rune::{Color, Cx, El, Icon, Shadow, Tx, col, row, text};
+use rune::{Color, Cx, El, Icon, Tx, col, row, text};
 
 use crate::app::App;
 use crate::assistant::Surface;
@@ -137,61 +137,37 @@ pub fn empty(
     c
 }
 
-/// The surfaces' segmented filter (`role="radiogroup"`, `rounded-md bg-muted/60 p-0.5 gap-0.5`;
-/// items `h-5 rounded-sm px-2 text-xs`, the checked one `bg-background shadow-xs`).
+/// The surfaces' segmented filter: the shared `ui::segmented` as a radio group (`role="radiogroup"`,
+/// one `radio` per option).
 pub fn segmented<T: Copy + PartialEq + 'static>(
     tk: &Tk,
     key: &str,
     label: String,
-    items: Vec<(T, Option<&'static Icon>, String)>,
+    items: Vec<(T, String)>,
     current: T,
     pick: fn(&mut App, T),
 ) -> El {
-    let mut g = row()
+    let items = items
+        .into_iter()
+        .enumerate()
+        .map(|(i, (value, name))| {
+            let on = value == current;
+            crate::ui::segment(tk, &format!("{key}-{i}"), name, on)
+                .role("radio")
+                .focus_selected(on)
+                .on_press_tx(move |a: &mut App, _: &mut Tx| pick(a, value))
+        })
+        .collect();
+    crate::ui::segmented(tk, items)
         .key(key.to_owned())
-        .gap(tk.r(0.125))
-        .padding(tk.r(0.125))
-        .center_y()
-        .radius(tk.r(0.375))
-        .fill(tk.muted.alpha(0.6))
         .role("radiogroup")
         .label(label)
-        .focus_group();
-    for (i, (value, glyph, name)) in items.into_iter().enumerate() {
-        let on = value == current;
-        let ink = if on { tk.fg } else { tk.muted_fg };
-        let mut b = row()
-            .key(format!("{key}-{i}"))
-            .h(tk.r(1.25))
-            .px(tk.r(0.5))
-            .gap(tk.r(0.25))
-            .center_y()
-            .radius(tk.r(0.25))
-            .role("radio")
-            .checked(on)
-            .label(name.clone())
-            .focusable(true)
-            .focus_selected(on)
-            .on_press_tx(move |a: &mut App, _: &mut Tx| pick(a, value));
-        if on {
-            b = b.fill(tk.background).box_shadow(Shadow {
-                y: 1.0,
-                blur: 2.0,
-                color: Color::BLACK.alpha(0.05),
-                ..Default::default()
-            });
-        }
-        if let Some(gl) = glyph {
-            b = b.child(ic(gl, tk.r(0.75), ink));
-        }
-        g = g.child(b.child(text(name).font(tk.txs(400.0)).color(ink)));
-    }
-    g
+        .focus_group()
 }
 
 /// `animate-spin` on a `Loader2`.
 pub fn spinner(tk: &Tk, size: f32) -> El {
-    ic(&crate::icons::LOADER_CIRCLE, size, tk.muted_fg).looping(rune::LoopSpec::rotation(1.0))
+    crate::ui::loading(size, tk.muted_fg)
 }
 
 /// Tailwind's `X-600 dark:X-300/400` text tone.

@@ -113,18 +113,15 @@ pub(crate) fn candidates(root: &Path) -> Result<Vec<Value>> {
     let mut seen = BTreeSet::new();
     for (network, port, cookie, aliases) in [
         ("main", 8332, ".cookie", &["main", "mainnet"][..]),
+        // `test` is testnet3; testnet4 has its own section, port and cookie
+        // directory and is never offered as `test`.
         (
             "test",
             18332,
             "testnet3/.cookie",
-            &["test", "testnet", "testnet3", "testnet4"][..],
+            &["test", "testnet", "testnet3"][..],
         ),
-        (
-            "test",
-            18332,
-            "testnet4/.cookie",
-            &["test", "testnet", "testnet3", "testnet4"][..],
-        ),
+        ("testnet4", 48332, "testnet4/.cookie", &["testnet4"][..]),
         ("regtest", 18443, "regtest/.cookie", &["regtest"][..]),
         ("signet", 38332, "signet/.cookie", &["signet"][..]),
     ] {

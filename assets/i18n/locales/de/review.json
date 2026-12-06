@@ -332,7 +332,10 @@
           "notes": "Notizen",
           "allocations": "Zuordnungen",
           "allocationEdge": "Leg {{source}} → Leg {{sink}}: {{sourceAmount}} → {{sinkAmount}}",
-          "issues": "Offene Validierungsprobleme"
+          "issues": "Offene Validierungsprobleme",
+          "compileFailures": "Kassiber wird diese Komponente nicht verbuchen können",
+          "compileUncheckedTitle": "Kassiber konnte diese Komponente nicht prüfen",
+          "compileUnchecked": "Kassiber konnte nicht prüfen, ob sich diese Komponente verbuchen lässt. Verarbeite nach dem Anwenden die Journale und prüfe sie unter Prüfen."
         }
       },
       "legCount_one": "{{count}} Leg",
@@ -1011,14 +1014,12 @@
     "maskAmounts": "Größenordnung ausblenden"
   },
   "imports": {
-    "description": "Füge Watch-only-Wallet-Quellen, Node-Integrationen, Börsen-Importe und lokale Dateien hinzu.",
     "connections": "Wallets & Quellen",
     "sourcesHeading": "Verbindungsquellen",
     "sourcesSubHeading": "Wähle den Quelltyp. Nur Watch-only- oder Read-only-Abläufe gehören hierher.",
     "actionConfigure": "Konfigurieren",
     "actionSetup": "Einrichten",
-    "actionPlanned": "Geplant",
-    "actionSelected": "Ausgewählt"
+    "actionPlanned": "Geplant"
   },
   "inbox": {
     "updating": "Bücher werden aktualisiert…",

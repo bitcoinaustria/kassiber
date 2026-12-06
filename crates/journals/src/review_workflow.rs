@@ -139,6 +139,28 @@ pub fn prepare_plan(
     })
 }
 
+/// A review or custody plan/apply failure the domain left uncoded (a database
+/// constraint its checks did not anticipate, an engine or build error),
+/// coded with a hint. Callers apply it at the book boundary, so the CLI, the
+/// desktop and the assistant never see such a failure as `internal_error`,
+/// which the assistant only receives as a bare `tool_error`. A busy or locked
+/// database keeps its code, so it is still retried as busy. The message stays.
+pub fn coded_failure(mut error: AppError) -> AppError {
+    let busy =
+        error.sqlite_origin && (error.message.contains("locked") || error.message.contains("busy"));
+    if !busy && (error.code.is_empty() || error.code == "internal_error") {
+        error.code = "review_operation_failed".into();
+        if error.hint.as_deref().is_none_or(str::is_empty) {
+            error.hint = Some(REVIEW_FAILURE_HINT.into());
+        }
+    }
+    error
+}
+
+const REVIEW_FAILURE_HINT: &str = "Kassiber could not evaluate this review and wrote nothing. \
+Plan each operation on its own to find the one that fails, and check its ids and amounts \
+against the current book.";
+
 /// The error a plan answers once `cancelled` holds at one of its steps.
 pub fn plan_cancelled() -> AppError {
     AppError::new(
@@ -522,5 +544,33 @@ pub fn execute(
             Ok(receipt)
         }
         _ => Err(AppError::new("validation", "Unsupported review command").into()),
+    }
+}
+
+#[cfg(test)]
+mod coded_failure_tests {
+    use super::*;
+
+    #[test]
+    fn an_uncoded_review_failure_is_coded_with_a_hint() {
+        for code in ["internal_error", ""] {
+            let error = coded_failure(AppError::new(code, "database operation failed"));
+            assert_eq!(error.code, "review_operation_failed");
+            assert_eq!(error.message, "database operation failed");
+            assert_eq!(error.hint.as_deref(), Some(REVIEW_FAILURE_HINT));
+        }
+        // A hint the domain gave is kept.
+        let error = coded_failure(AppError::new("internal_error", "x").with_hint("given"));
+        assert_eq!(error.hint.as_deref(), Some("given"));
+    }
+
+    #[test]
+    fn coded_and_busy_failures_keep_their_code() {
+        let coded = coded_failure(AppError::new("conflict", "taken"));
+        assert_eq!((coded.code.as_str(), coded.hint), ("conflict", None));
+        let busy = coded_failure(
+            AppError::new("internal_error", "database is locked").with_sqlite_origin(),
+        );
+        assert_eq!(busy.code, "internal_error");
     }
 }

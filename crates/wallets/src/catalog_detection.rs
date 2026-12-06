@@ -5,7 +5,10 @@
 //! once-only consent bound to that action, like Python's
 //! `detect_active_script_types`. Every backend or probe failure falls back to
 //! a manual `p2wpkh` choice with the failure as the reason.
-use crate::{descriptors as d, material, scan::script_hash};
+use crate::{
+    descriptors as d, material,
+    scan::{esplora_query_hash, script_hash},
+};
 use kassiber_chain::{Backend, ElectrumClient, HttpClient};
 use kassiber_envelope::{dict, s, AppError};
 use kassiber_net::{Consent, Gate};
@@ -181,7 +184,13 @@ impl Detection {
         let hashes = self
             .scripts
             .iter()
-            .map(|(_, script)| script_hash(script))
+            .map(|(_, script)| {
+                if self.electrum {
+                    script_hash(script)
+                } else {
+                    esplora_query_hash(script)
+                }
+            })
             .collect::<Result<Vec<_>>>()?;
         let histories = if self.electrum {
             let mut client = ElectrumClient::connect(
@@ -338,6 +347,22 @@ mod tests {
             )
             .is_err());
         assert_eq!(server.requests().len(), requests);
+    }
+
+    #[test]
+    fn detection_stops_probing_on_the_first_invalid_response() {
+        let server = FakeProvider::new("invalid JSON").unwrap();
+        let config =
+            json!({"name": "fake", "kind": "esplora", "url": server.base(), "batch_size": 8});
+        let action = Detection::new(XPUB, "bitcoin", None, &config).unwrap();
+        assert!(action
+            .run(
+                Some(&Grant::explicit(&action)),
+                gate(Offline::Online),
+                deadline()
+            )
+            .is_err());
+        assert_eq!(server.requests().len(), 1);
     }
 
     #[test]

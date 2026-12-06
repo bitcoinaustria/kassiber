@@ -85,6 +85,7 @@ pub fn network(chain: &str, original: &Value) -> Result<String, Error> {
         match v.as_str() {
             "" | "main" | "mainnet" | "bitcoin" => Some("main"),
             "test" | "testnet" => Some("test"),
+            "testnet4" => Some("testnet4"),
             "regtest" => Some("regtest"),
             "signet" => Some("signet"),
             _ => None,

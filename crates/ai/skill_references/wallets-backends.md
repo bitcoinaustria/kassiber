@@ -26,6 +26,13 @@ kassiber backends update core --clear username --clear password --clear cookiefi
 kassiber backends set-default my-esplora
 ```
 
+During one sync, public Electrum hosts default to one wallet at a time,
+public Esplora hosts to two, and private hosts or Bitcoin Core to six.
+Use `backends create` or `backends update` with `--parallel-wallets N` (1 to 21)
+to override the limit for a backend. Entries on the same host share the
+lowest participating limit. Use `backends update NAME --clear parallel-wallets`
+to restore the default.
+
 Behavior to remember:
 
 - read-only commands keep bootstrap-backed config in memory only; `kassiber init` and backend mutation commands that need canonical bootstrap rows are the explicit bootstrap-import flows

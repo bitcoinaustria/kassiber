@@ -325,7 +325,7 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             tk,
             format!("{key}-done"),
             Variant::Default,
-            Size::Default,
+            Size::Sm,
             None,
             &t("common:actions.close"),
             true,

@@ -1975,6 +1975,14 @@ supersedes the active revision atomically), `supersede`, `undo`, and
 input version moved. A revision spec from the model is validated against the
 create contract, and a conversion cannot activate or attest its own review.
 These are authored component mutations, not generic AI pairing shortcuts.
+An activating plan names every planned component the quantity compiler would
+refuse in `compile_failures` (rule code, ids and msat amounts), or says
+`compile_check_incomplete` when the check could not run, and a held row's
+`evidence.compile_failure` in `ui.journals.quarantine` says why an applied
+one failed, so the model fixes the named rule instead of retrying variants
+(see [custody resolution](custody-resolution.md#why-a-transaction-is-quarantined)).
+A review or custody plan/apply failure the domain did not code reaches the
+model as `review_operation_failed` with a hint, not as a bare `tool_error`.
 
 `ui_review_plan` is the what-if path and the batch path. It applies up to 50
 typed operations to an in-memory copy of the book and never persists, so it
@@ -2270,9 +2278,12 @@ removal marked destructive.
 A sync or connection failure `tls_certificate_untrusted` means the user's own
 server presents a certificate no trusted authority signed (often self-signed);
 `tls_certificate_changed` means a backend's pinned certificate no longer
-matches the server. Trusting a certificate is the user's decision, not an
-assistant tool: the assistant points them to **Check certificate…** in the
-backend's settings or on the wallet page, or to
+matches the server; `tls_certificate_expired` means the server's certificate
+has expired, which no trust step can fix (the server's operator has to renew
+it, or the user picks another server). Trusting a certificate is the user's
+decision, not an assistant tool: the assistant points them to **Check
+certificate…** in the backend's settings, in the Add backend form after a
+failed connection test, or on the wallet page, or to
 `kassiber backends trust-certificate <name>`, which shows the SHA-256
 fingerprint to compare first ([self-signed certificates](backends.md#self-signed-certificates)).
 

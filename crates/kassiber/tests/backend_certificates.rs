@@ -602,3 +602,329 @@ fn backends_whose_names_once_shared_a_pin_file_keep_their_own() {
         );
     }
 }
+
+/// A book with no backend at the fake: the Add backend form's candidate.
+fn add_form_desk() -> Desk {
+    let mut desk = Desk::new("backend_certificates");
+    desk.env.remove("KASSIBER_NO_EGRESS");
+    desk
+}
+
+fn candidate(server: &FakeTls, extra: &str) -> String {
+    format!(
+        r#"{{"kind": "esplora", "url": "https://localhost:{}/api"{extra}}}"#,
+        server.port()
+    )
+}
+
+#[test]
+fn the_add_form_pins_a_new_backends_certificate_only_after_confirmation() {
+    let server = server();
+    let desk = add_form_desk();
+    // Opening Settings and the Add backend form reads local state only.
+    for kind in ["ui.backends.list", "ui.backends.settings.list", "status"] {
+        assert_ne!(kind_of(&desk.ask(kind, "{}")), "error", "{kind}");
+    }
+    assert_eq!(
+        server.connections(),
+        0,
+        "no traffic before the explicit action"
+    );
+
+    // A saved backend's name and a candidate's endpoint never mix.
+    let mixed = desk.ask(
+        "ui.backends.certificate.fetch",
+        &candidate(&server, r#", "name": "home""#),
+    );
+    assert_eq!(code(&mixed), "validation", "{mixed:?}");
+    let kindless = desk.ask(
+        "ui.backends.certificate.fetch",
+        &format!(r#"{{"url": "https://localhost:{}/api"}}"#, server.port()),
+    );
+    assert_eq!(code(&kindless), "validation", "{kindless:?}");
+    assert_eq!(server.connections(), 0);
+
+    // Fetch certificate: shown for review, nothing written, no name echoed.
+    let fetched = desk.ask("ui.backends.certificate.fetch", &candidate(&server, ""));
+    assert_eq!(
+        kind_of(&fetched),
+        "ui.backends.certificate.fetch",
+        "{fetched:?}"
+    );
+    assert_eq!(
+        field(&fetched, &["data", "fingerprint_sha256"]),
+        FINGERPRINT
+    );
+    assert_eq!(field(&fetched, &["data", "host"]), "localhost");
+    assert_eq!(
+        path(&fetched, &["data", "self_signed"]),
+        Some(&Value::Bool(true))
+    );
+    assert!(matches!(
+        path(&fetched, &["data", "backend"]),
+        None | Some(Value::Null)
+    ));
+    assert!(path(&fetched, &["data", "url"]).is_none());
+    assert!(path(&fetched, &["data", "pem"]).is_none());
+    let revision = field(&fetched, &["data", "revision"]).to_owned();
+    assert_eq!(revision.len(), 64, "{fetched:?}");
+    assert_eq!(server.connections(), 1);
+    assert!(pins(&desk).is_empty());
+
+    let trust = |extra: &str| desk.ask("ui.backends.certificate.trust", &candidate(&server, extra));
+    // Trust needs the confirmed fingerprint and the reviewed revision.
+    assert_eq!(code(&trust("")), "validation");
+    assert_eq!(
+        code(&trust(&format!(r#", "fingerprint": "{FINGERPRINT}""#))),
+        "validation"
+    );
+
+    // The form now goes through a proxy the user never reviewed: refused
+    // before connecting to the server or the proxy.
+    let proxy = crate::server();
+    let refused = trust(&format!(
+        r#", "proxy": "127.0.0.1:{}", "fingerprint": "{FINGERPRINT}", "revision": "{revision}""#,
+        proxy.port()
+    ));
+    assert_eq!(
+        code(&refused),
+        "backend_certificate_config_changed",
+        "{refused:?}"
+    );
+    // Another URL is refused the same way.
+    let moved = desk.ask(
+        "ui.backends.certificate.trust",
+        &format!(
+            r#"{{"kind": "esplora", "url": "https://localhost:{}/other", "fingerprint": "{FINGERPRINT}", "revision": "{revision}"}}"#,
+            server.port()
+        ),
+    );
+    assert_eq!(code(&moved), "backend_certificate_config_changed");
+    assert_eq!(
+        server.connections(),
+        1,
+        "the server was not contacted again"
+    );
+    assert_eq!(proxy.connections(), 0, "nor the unreviewed proxy");
+
+    // A fingerprint the server does not present pins nothing.
+    let mismatch = trust(&format!(
+        r#", "fingerprint": "{OTHER}", "revision": "{revision}""#
+    ));
+    assert_eq!(
+        code(&mismatch),
+        "backend_certificate_mismatch",
+        "{mismatch:?}"
+    );
+    assert!(pins(&desk).is_empty(), "nothing was written");
+
+    // Confirmed: one owner-only pin, the path for the form, no backend row.
+    let trusted = trust(&format!(
+        r#", "fingerprint": "{FINGERPRINT}", "revision": "{revision}""#
+    ));
+    assert_eq!(
+        path(&trusted, &["data", "trusted"]),
+        Some(&Value::Bool(true)),
+        "{trusted:?}"
+    );
+    let pin = field(&trusted, &["data", "certificate"]).to_owned();
+    assert!(
+        std::path::Path::new(&pin).starts_with(pin_dir(&desk)),
+        "{pin}"
+    );
+    assert_eq!(pins(&desk).len(), 1);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&pin).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+    }
+    let rows: i64 = desk
+        .connection()
+        .query_row("SELECT COUNT(*) FROM backends", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(rows, 0, "trusting a candidate saves no backend");
+    assert!(
+        server.requests().is_empty(),
+        "a fetch or trust sends no application data"
+    );
+
+    // The form's connection test with the pin now passes.
+    let tested = desk.ask(
+        "ui.backends.http.test",
+        &format!(
+            r#"{{"url": "https://localhost:{}/api", "certificate": "{pin}"}}"#,
+            server.port()
+        ),
+    );
+    assert_eq!(
+        path(&tested, &["data", "ok"]),
+        Some(&Value::Bool(true)),
+        "{tested:?}"
+    );
+    // A candidate carries no certificate setting, so the same server shows
+    // its certificate again; trusting it again reuses the same pin file.
+    let again = desk.ask("ui.backends.certificate.fetch", &candidate(&server, ""));
+    let revision = field(&again, &["data", "revision"]).to_owned();
+    let reused = trust(&format!(
+        r#", "fingerprint": "{FINGERPRINT}", "revision": "{revision}""#
+    ));
+    assert_eq!(field(&reused, &["data", "certificate"]), pin);
+    assert_eq!(pins(&desk).len(), 1);
+
+    // Electrum over TLS works the same way.
+    let electrum = desk.ask(
+        "ui.backends.certificate.fetch",
+        &format!(
+            r#"{{"kind": "electrum", "url": "ssl://localhost:{}"}}"#,
+            server.port()
+        ),
+    );
+    assert_eq!(
+        field(&electrum, &["data", "fingerprint_sha256"]),
+        FINGERPRINT,
+        "{electrum:?}"
+    );
+    assert_ne!(field(&electrum, &["data", "revision"]), revision);
+    // Only the connection test sent application data.
+    assert_eq!(server.requests().len(), 1);
+}
+
+#[test]
+fn an_expired_certificate_is_named_and_never_pinned_for_a_new_backend() {
+    let server = FakeTls::start(fixtures::EXPIRED, |_| {
+        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok".to_vec()
+    })
+    .unwrap();
+    let desk = add_form_desk();
+    // The connection test names the expiry instead of a generic failure, and
+    // does not call it untrusted: trusting it could not help.
+    let tested = desk.ask(
+        "ui.backends.electrum.test",
+        &format!(r#"{{"url": "ssl://localhost:{}"}}"#, server.port()),
+    );
+    let logs = format!("{:?}", path(&tested, &["data", "logs"]));
+    assert!(logs.contains("certificate has expired"), "{logs}");
+    assert!(!logs.contains("not signed by an authority"), "{logs}");
+
+    let fetched = desk.ask("ui.backends.certificate.fetch", &candidate(&server, ""));
+    assert_eq!(
+        code(&fetched),
+        "backend_certificate_unpinnable",
+        "{fetched:?}"
+    );
+    assert_eq!(field(&fetched, &["error", "details", "reason"]), "expired");
+    assert_eq!(
+        field(&fetched, &["error", "details", "not_after"]),
+        "2021-01-01T00:00:00Z"
+    );
+    assert!(pins(&desk).is_empty());
+}
+
+#[test]
+fn offline_mode_refuses_a_new_backends_fetch_before_any_connection() {
+    let server = server();
+    let desk = add_form_desk();
+    assert_eq!(cli(&desk, &["offline", "on"]).0, 0);
+    let refused = desk.ask("ui.backends.certificate.fetch", &candidate(&server, ""));
+    assert_eq!(code(&refused), "network_egress_disabled", "{refused:?}");
+    assert_eq!(server.connections(), 0);
+    assert!(pins(&desk).is_empty());
+}
+
+/// A confirmed pin is that exact certificate: a leaf it signed is a changed
+/// certificate, whether the pin was trusted from the Add backend form or for
+/// a saved backend (whose pin keeps working for the certificate itself).
+#[test]
+fn a_confirmed_pin_never_accepts_a_leaf_the_confirmed_certificate_signed() {
+    let server = server();
+    let desk = desk(&server);
+    let fetched = desk.ask("ui.backends.certificate.fetch", &candidate(&server, ""));
+    let revision = field(&fetched, &["data", "revision"]).to_owned();
+    let trusted = desk.ask(
+        "ui.backends.certificate.trust",
+        &candidate(
+            &server,
+            &format!(r#", "fingerprint": "{FINGERPRINT}", "revision": "{revision}""#),
+        ),
+    );
+    let pin = field(&trusted, &["data", "certificate"]).to_owned();
+    assert!(!pin.is_empty(), "{trusted:?}");
+    // The saved backend pinned through its own flow uses the same file.
+    let (exit, envelope) = cli(
+        &desk,
+        &[
+            "backends",
+            "trust-certificate",
+            "home",
+            "--fingerprint",
+            FINGERPRINT,
+        ],
+    );
+    assert_eq!(exit, 0, "{envelope:?}");
+    assert_eq!(field(&envelope, &["data", "certificate"]), pin);
+    let test = || {
+        desk.ask(
+            "ui.backends.http.test",
+            &format!(
+                r#"{{"url": "https://localhost:{}/api", "certificate": "{pin}"}}"#,
+                server.port()
+            ),
+        )
+    };
+    assert_eq!(path(&test(), &["data", "ok"]), Some(&Value::Bool(true)));
+
+    // The server now presents a leaf the confirmed certificate issued.
+    server.set_identity(fixtures::LEAF_OF_SELF_SIGNED);
+    let tested = test();
+    assert_eq!(
+        path(&tested, &["data", "ok"]),
+        Some(&Value::Bool(false)),
+        "{tested:?}"
+    );
+    let logs = format!("{:?}", path(&tested, &["data", "logs"]));
+    assert!(logs.contains("certificate changed"), "{logs}");
+    // The saved backend sees it as a different certificate to review.
+    let (_, envelope) = cli(&desk, &["backends", "trust-certificate", "home"]);
+    assert_eq!(code(&envelope), "confirmation_required", "{envelope:?}");
+    assert_eq!(
+        field(
+            &envelope,
+            &["error", "details", "replaces_fingerprint_sha256"]
+        ),
+        FINGERPRINT
+    );
+}
+
+#[test]
+fn offline_mode_and_no_egress_refuse_a_new_backends_trust_before_any_connection() {
+    let server = server();
+    let mut desk = add_form_desk();
+    let fetched = desk.ask("ui.backends.certificate.fetch", &candidate(&server, ""));
+    let revision = field(&fetched, &["data", "revision"]).to_owned();
+    assert_eq!(server.connections(), 1);
+    let confirmed = format!(r#", "fingerprint": "{FINGERPRINT}", "revision": "{revision}""#);
+
+    assert_eq!(cli(&desk, &["offline", "on"]).0, 0);
+    let refused = desk.ask(
+        "ui.backends.certificate.trust",
+        &candidate(&server, &confirmed),
+    );
+    assert_eq!(code(&refused), "network_egress_disabled", "{refused:?}");
+    assert_eq!(cli(&desk, &["offline", "off"]).0, 0);
+
+    desk.env.insert("KASSIBER_NO_EGRESS".into(), "1".into());
+    for (kind, extra) in [
+        ("ui.backends.certificate.fetch", ""),
+        ("ui.backends.certificate.trust", confirmed.as_str()),
+    ] {
+        let refused = desk.ask(kind, &candidate(&server, extra));
+        assert_eq!(
+            code(&refused),
+            "network_egress_disabled",
+            "{kind}: {refused:?}"
+        );
+    }
+    assert_eq!(server.connections(), 1, "nothing after the first fetch");
+    assert!(pins(&desk).is_empty(), "no pin file");
+}

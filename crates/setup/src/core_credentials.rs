@@ -174,6 +174,7 @@ fn rpc_url(network: &str, settings: &BTreeMap<String, String>) -> String {
     };
     let default = match network {
         "test" => "18332",
+        "testnet4" => "48332",
         "regtest" => "18443",
         "signet" => "38332",
         _ => "8332",
@@ -206,16 +207,14 @@ pub fn candidates(home: &Path) -> Result<Vec<Value>> {
     let mut result = vec![];
     for (network, aliases, parts) in [
         ("main", &["main", "mainnet"][..], &[".cookie"][..]),
+        // `test` is testnet3; testnet4 has its own section, port and
+        // cookie directory and is never offered as `test`.
         (
             "test",
-            &["test", "testnet", "testnet3", "testnet4"][..],
+            &["test", "testnet", "testnet3"][..],
             &["testnet3", ".cookie"][..],
         ),
-        (
-            "test",
-            &["test", "testnet", "testnet3", "testnet4"][..],
-            &["testnet4", ".cookie"][..],
-        ),
+        ("testnet4", &["testnet4"][..], &["testnet4", ".cookie"][..]),
         ("regtest", &["regtest"][..], &["regtest", ".cookie"][..]),
         ("signet", &["signet"][..], &["signet", ".cookie"][..]),
     ] {
