@@ -1,23 +1,26 @@
-//! Exchange Lightning payouts and deposits, linked by their settled payment
-//! hash (docs/reference/custody-resolution.md#exchange-lightning-payments):
+//! Lightning payments between the owner's own accounts, linked by their
+//! settled payment hash
+//! (docs/reference/custody-resolution.md#exchange-lightning-payments):
 //! - a platform withdrawal row (a Strike, River or other custodial platform
 //!   row naming the payment hash) and the owner's Lightning wallet receiving
 //!   that payment;
 //! - the owner's Lightning wallet paying an invoice and the platform's
-//!   deposit row crediting it, without a fee of its own.
+//!   deposit row crediting it, without a fee of its own;
+//! - one of the owner's Lightning wallets paying another's invoice, the
+//!   receipt without a fee of its own.
 //!
 //! The owner's Lightning wallet is a stamped LND or Core Lightning record, a
 //! BTCPay Lightning ledger row, a Bark Lightning send or receipt, or a row of
 //! a Lightning wallet kind (Phoenix, NWC) naming the hash. Both rows must
 //! carry the same canonical hash on the same network, opposite directions,
-//! and exactly the same principal: the recipient's amount, the payer's
-//! routing or platform fee apart. The pair books only when the hash names
-//! exactly those two rows among the active rows; one platform row with
-//! several owned counterparts (or one counterpart with several platform rows)
-//! holds them all. A hash counts as an adapter's only from provenance a file
-//! cannot carry (`origin`); any other hash counts on one side only, and two
-//! such rows never link. Rows the owner decided, rows another rule pairs or
-//! holds, and rows with an on-chain scope never match.
+//! different wallets, and exactly the same principal: the recipient's
+//! amount, the payer's routing or platform fee apart. The pair books only
+//! when the hash names exactly those two rows among the active rows; a row
+//! with several counterparts holds them all. A hash counts as an adapter's
+//! only from provenance a file cannot carry (`origin`); any other hash counts
+//! on one side only, and two such rows never link. Two platform rows never
+//! link here. Rows the owner decided, rows another rule pairs or holds, and
+//! rows with an on-chain scope never match.
 use super::{
     amount_time::{self, DEPENDENT},
     anchor,
@@ -30,7 +33,7 @@ use crate::{
     evidence,
     fields::{Fields, Row},
     python_text::PythonText,
-    snapshot::{Record, Snapshot},
+    snapshot::Snapshot,
 };
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -46,7 +49,8 @@ const IMPORTER_FORMATS: [&str; 4] = [
     "strike_csv",
 ];
 
-/// A BTCPay-synced wallet's row no file import created.
+/// A BTCPay sync's own row: a payment-ledger or Bark row whose identity and
+/// hash the loader bound to the sync's records, no file import created.
 const BTCPAY_SYNC: &str = "btcpay_sync";
 
 /// Where a row's payment hash came from.
@@ -60,7 +64,8 @@ enum Origin {
 
 /// Where each row naming a payment hash came from (the loader's
 /// `payment_hash_provenance`): the formats of the file imports that created
-/// it, or `btcpay_sync`, by row id.
+/// it, or `btcpay_sync` for a row the loader bound to the BTCPay sync, by
+/// row id.
 pub(super) type Imports = BTreeMap<String, BTreeSet<String>>;
 
 pub(super) fn imports(snapshot: &Snapshot) -> Imports {
@@ -84,7 +89,7 @@ fn hash_source<R: Fields + ?Sized>(row: &R) -> String {
 /// never authority: a generic ledger or JSON file may write any label. An
 /// `importer` hash counts only from a platform or wallet importer's own file
 /// format; a `btcpay` or `btcpay_bark` hash only from the BTCPay sync (a
-/// synced wallet's row no file import created); a stamped LND or Core
+/// row the loader bound to the sync's own records); a stamped LND or Core
 /// Lightning record carries provenance no file import keeps.
 fn origin<R: Row + ?Sized>(row: &R, imports: &Imports) -> Origin {
     if recorded::lightning_row(row) {
@@ -159,45 +164,70 @@ fn domain(observation: &Value) -> &str {
     )
 }
 
-/// Whether a platform row and an owned Lightning row are one payment: opposite
-/// directions, different wallets, one network, exactly one principal, and
-/// for a deposit no platform fee.
-fn matched(platform: &Value, wallet: &Value) -> bool {
-    let withdrawal = platform["direction"] == "outbound";
-    observed(platform)
-        && observed(wallet)
-        && platform["direction"] != wallet["direction"]
-        && (withdrawal || platform["direction"] == "inbound")
-        && (withdrawal || platform["fee_msat"].as_i64() == Some(0))
-        && platform["wallet_id"] != wallet["wallet_id"]
-        && domain(platform) == domain(wallet)
-        && principal(platform) == principal(wallet)
+/// What a row naming a payment hash is to this rule.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Role {
+    /// A custodial platform's movement row.
+    Platform,
+    /// A row of one of the owner's Lightning wallets.
+    Wallet,
 }
 
-/// The pair id: the two rows, never the payment hash, which journals,
-/// lineage and AI projections would otherwise carry.
-fn pair_id(platform: &str, wallet: &str) -> String {
-    format!("exchange-lightning:{platform}:{wallet}")
+/// The row's role and hash origin, if it can take part in a link.
+fn side<R: Row + ?Sized>(row: &R, imports: &Imports) -> Option<(Role, Origin)> {
+    if let Some(origin) = platform(row, imports) {
+        return Some((Role::Platform, origin));
+    }
+    wallet(row, imports).map(|origin| (Role::Wallet, origin))
+}
+
+/// Whether the payer's and the recipient's rows are one payment: the payer
+/// outbound and the recipient inbound, different wallets, one network,
+/// exactly one principal, and a recipient without a fee of its own unless
+/// a platform paid (the owner's wallet receiving a platform withdrawal).
+fn matched(out: &Value, incoming: &Value, platform_payer: bool) -> bool {
+    observed(out)
+        && observed(incoming)
+        && out["direction"] == "outbound"
+        && incoming["direction"] == "inbound"
+        && (platform_payer || incoming["fee_msat"].as_i64() == Some(0))
+        && out["wallet_id"] != incoming["wallet_id"]
+        && domain(out) == domain(incoming)
+        && principal(out) == principal(incoming)
+}
+
+/// Whether two sides may link at all: not two platform rows, and not two
+/// self-reported hashes.
+fn eligible(out: (Role, Origin), incoming: (Role, Origin)) -> bool {
+    (out.0, incoming.0) != (Role::Platform, Role::Platform)
+        && (out.1, incoming.1) != (Origin::SelfReported, Origin::SelfReported)
+}
+
+/// The pair id: the two rows, the platform row first, else the payer's,
+/// never the payment hash, which journals, lineage and AI projections would
+/// otherwise carry.
+fn pair_id(out: &str, incoming: &str, incoming_role: Role) -> String {
+    let (first, second) = if incoming_role == Role::Platform {
+        (incoming, out)
+    } else {
+        (out, incoming)
+    };
+    format!("exchange-lightning:{first}:{second}")
 }
 
 /// The pair compiler's recheck of a linked pair: both rows' own facts and
 /// hash provenance, the one hash they share, and the pair id naming them.
 pub(super) fn exact(pair: &Value, source: &Value, target: &Value, imports: &Imports) -> bool {
     let (out, incoming) = (&pair["out"], &pair["in"]);
-    let (platform_row, wallet_row, platform_obs, wallet_obs) = if platform(out, imports).is_some() {
-        (out, incoming, source, target)
-    } else {
-        (incoming, out, target, source)
-    };
-    let (Some(a), Some(b)) = (platform(platform_row, imports), wallet(wallet_row, imports)) else {
+    let (Some(a), Some(b)) = (side(out, imports), side(incoming, imports)) else {
         return false;
     };
-    let hash = recorded::canonical_hash(platform_row.at("payment_hash"));
+    let hash = recorded::canonical_hash(out.at("payment_hash"));
     hash.is_some()
-        && hash == recorded::canonical_hash(wallet_row.at("payment_hash"))
-        && (a, b) != (Origin::SelfReported, Origin::SelfReported)
-        && pair["pair_id"] == pair_id(&anchor(platform_row), &anchor(wallet_row))
-        && matched(platform_obs, wallet_obs)
+        && hash == recorded::canonical_hash(incoming.at("payment_hash"))
+        && eligible(a, b)
+        && pair["pair_id"] == pair_id(&anchor(out), &anchor(incoming), b.0)
+        && matched(source, target, a.0 == Role::Platform)
 }
 
 /// Automatic moves and the holds of payment hashes with several candidates.
@@ -209,7 +239,8 @@ pub(super) struct Linked {
     pub held: Ids,
 }
 
-/// Link platform rows to the owner's Lightning wallet rows by payment hash.
+/// Link platform rows and the owner's Lightning wallet rows, and the owner's
+/// Lightning wallet rows among themselves, by payment hash.
 /// `taken` names every row another rule already pairs, holds, or a review
 /// covers.
 pub(super) fn link(
@@ -246,59 +277,61 @@ pub(super) fn link(
         if members.len() < 2 {
             continue;
         }
-        let free = |i: &usize| !taken.contains(&anchor(&rows[*i]));
-        let sides = |side: fn(&Record, &Imports) -> Option<Origin>| {
-            members
-                .iter()
-                .filter(|i| free(i))
-                .filter_map(|i| Some((*i, side(&rows[*i], &imports)?)))
-                .collect::<Vec<_>>()
-        };
-        let platforms = sides(platform::<Record>);
-        let wallets = sides(wallet::<Record>);
+        let sides: Vec<(usize, (Role, Origin))> = members
+            .iter()
+            .filter(|i| !taken.contains(&anchor(&rows[**i])))
+            .filter_map(|i| Some((*i, side(&rows[*i], &imports)?)))
+            .collect();
+        // Every payer and recipient that may be one payment, as (the row
+        // whose pick it is, its candidate, payer, recipient): the platform
+        // row's pick, else the payer's.
         let mut edges = Vec::new();
-        for (p, a) in &platforms {
-            for (w, b) in &wallets {
-                let (p_id, w_id) = (anchor(&rows[*p]), anchor(&rows[*w]));
-                let (p_obs, w_obs) = (&context.observations[&p_id], &context.observations[&w_id]);
-                let key = if p_obs["direction"] == "outbound" {
-                    (p_id.clone(), w_id.clone())
-                } else {
-                    (w_id.clone(), p_id.clone())
-                };
-                if (*a, *b) != (Origin::SelfReported, Origin::SelfReported)
-                    && !dismissed.contains(&key)
-                    && matched(p_obs, w_obs)
+        for (o, a) in &sides {
+            for (r, b) in &sides {
+                let (o_id, r_id) = (anchor(&rows[*o]), anchor(&rows[*r]));
+                let (o_obs, r_obs) = (&context.observations[&o_id], &context.observations[&r_id]);
+                if eligible(*a, *b)
+                    && !dismissed.contains(&(o_id.clone(), r_id.clone()))
+                    && matched(o_obs, r_obs, a.0 == Role::Platform)
                 {
-                    edges.push((*p, *w, key));
+                    let (pick, candidate) = if b.0 == Role::Platform {
+                        (*r, *o)
+                    } else {
+                        (*o, *r)
+                    };
+                    edges.push((pick, candidate, *o, *r, b.0));
                 }
             }
         }
         match edges.as_slice() {
             [] => {}
-            [(p, w, (out, incoming))] if members.len() == 2 => {
-                let (out_row, in_row) = if anchor(&rows[*p]) == *out {
-                    (&rows[*p], &rows[*w])
-                } else {
-                    (&rows[*w], &rows[*p])
-                };
-                linked.linked.extend([out.clone(), incoming.clone()]);
+            [(_, _, o, r, role)] if members.len() == 2 => {
+                let (out, incoming) = (anchor(&rows[*o]), anchor(&rows[*r]));
                 linked.pairs.push(json!({
-                    "out": out_row.json(),
-                    "in": in_row.json(),
+                    "out": rows[*o].json(),
+                    "in": rows[*r].json(),
                     "source": SOURCE,
-                    "pair_id": pair_id(&anchor(&rows[*p]), &anchor(&rows[*w])),
+                    "pair_id": pair_id(&out, &incoming, *role),
                 }));
+                linked.linked.extend([out, incoming]);
             }
-            // The hash names more rows than one payment between the platform
-            // and the owner: every candidate waits for the owner's pick.
+            // The hash names more rows than one payment between two of the
+            // owner's accounts: every candidate waits for the owner's pick.
             _ => {
                 let mut candidates: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
                 let mut roots: BTreeMap<usize, BTreeSet<String>> = BTreeMap::new();
-                for (p, w, _) in &edges {
-                    candidates.entry(*p).or_default().insert(anchor(&rows[*w]));
-                    roots.entry(*w).or_default().insert(anchor(&rows[*p]));
+                for (pick, candidate, ..) in &edges {
+                    candidates
+                        .entry(*pick)
+                        .or_default()
+                        .insert(anchor(&rows[*candidate]));
+                    roots
+                        .entry(*candidate)
+                        .or_default()
+                        .insert(anchor(&rows[*pick]));
                 }
+                // A row that is one payment's pick and another's candidate
+                // is held as the pick: its hold is pushed first.
                 for (p, ids) in candidates {
                     let row = &rows[p];
                     let id = anchor(row);
