@@ -1194,6 +1194,22 @@ memory. Kassiber sends no app attribution headers, such as OpenRouter's
   backend URLs, wallet config JSON, or raw wallet files. Wallet and backend
   tools return labels, kinds, URL presence flags, credential presence flags,
   and status-style metadata only.
+- **Compile-failure reasons are an allowlist, not error text.** A held row's
+  `evidence.compile_failure` and an activating component plan's
+  `compile_failures` (see [custody resolution](custody-resolution.md#why-a-transaction-is-quarantined))
+  carry a stable `rule` code with the compiler's fixed text for that code, the
+  issue code, the compared transaction's asset code, the component, gap,
+  transaction, allocation, leg and payout ids as stored, checked enumerations
+  (`role`, `drift_kind`, `effective_state`, `evidence_status`) and exact
+  integer amounts. The stored compiler message is never copied: a message
+  the rule table does not know (one that quotes an operand, say) reads as
+  `rule: "unlisted"` without text. A stranded route reports one total per
+  asset and unit, never the custody locations it is keyed by. Only the three compile-failure
+  issue types qualify, so an event or interpreter error never reaches a
+  provider this way. `compile_check_incomplete` carries only the check's
+  error code and a fixed hint, and `review_operation_failed` keeps the
+  domain's message under the same tool-result redaction as every other
+  error.
 - **Mutating AI tools require explicit consent.** The mutating surface covers
   maintenance, metadata, transfer, loan, source-of-funds, review, and
   accounting tools; each is classified in the tool catalog. Each call emits a redacted preview and waits

@@ -916,9 +916,9 @@
   },
   {
     "id": "W-fee-flag-explicit",
-    "file": "crates/wallets/src/file_import.rs",
-    "find": "\"\" | \"false\" | \"0\" | \"no\" => Ok(false),",
-    "replace": "\"\" => Ok(false),\n        _ if !value.trim().is_empty() => Ok(true),",
+    "file": "crates/wallets/src/file_import/fee_convention.rs",
+    "find": "\"false\" | \"0\" | \"no\" => Ok(Some(false)),",
+    "replace": "\"false\" | \"0\" | \"no\" => Ok(Some(false)),\n        _ if !value.trim().is_empty() => Ok(Some(true)),",
     "expect_failing": [
       "amount_includes_fee_is_an_explicit_true_or_false_in_csv_and_json"
     ],
@@ -949,8 +949,8 @@
   {
     "id": "W-fee-inclusive-repair-format",
     "file": "crates/wallets/src/file_import.rs",
-    "find": "&& stored_by_importer()?",
-    "replace": "&& true",
+    "find": "        && stored_by_importer()?\n        && !reviewed()?)",
+    "replace": "        && true\n        && !reviewed()?)",
     "expect_failing": [
       "ledgerlive_reimport_leaves_a_send_another_format_stored"
     ],
@@ -1230,8 +1230,8 @@
   {
     "id": "W-json-finite-derived",
     "file": "crates/wallets/src/file_import.rs",
-    "find": "r.multiply(&amount)?.finite(\"fiat_value\")",
-    "replace": "r.multiply(&amount)",
+    "find": "r.multiply(&priced_amount)?.finite(\"fiat_value\")",
+    "replace": "r.multiply(&priced_amount)",
     "expect_failing": [
       "python_file_import_vectors"
     ],
@@ -4129,8 +4129,8 @@
   {
     "id": "W-strike-reference",
     "file": "crates/wallets/src/file_import/strike.rs",
-    "find": "c.opt(&[\"Reference\"])",
-    "replace": "c.opt(&[\"absent\"])",
+    "find": "let reference = c.opt(&[\"Reference\"])",
+    "replace": "let reference = c.opt(&[\"absent\"])",
     "expect_failing": [
       "python_strike_import_vectors"
     ],
@@ -4159,8 +4159,8 @@
   {
     "id": "W-strike-amount",
     "file": "crates/wallets/src/file_import/strike.rs",
-    "find": "decimal(c.get(&[\"Amount BTC\"]))?",
-    "replace": "decimal(c.get(&[\"Amount EUR\"]))?",
+    "find": "let Some(amount_signed) = decimal(c.get(&[\"Amount BTC\"]))?",
+    "replace": "let Some(amount_signed) = decimal(c.get(&[\"Amount EUR\"]))?",
     "expect_failing": [
       "python_strike_import_vectors"
     ],
@@ -4209,8 +4209,8 @@
   {
     "id": "W-strike-fiat-amount",
     "file": "crates/wallets/src/file_import/strike.rs",
-    "find": "family(\"Amount\", false)?",
-    "replace": "family(\"missing\", false)?",
+    "find": "fiat_column(p, &fiat, \"Amount\", false)?",
+    "replace": "fiat_column(p, &fiat, \"missing\", false)?",
     "expect_failing": [
       "python_strike_import_vectors"
     ],
@@ -4219,8 +4219,8 @@
   {
     "id": "W-strike-fiat-fee",
     "file": "crates/wallets/src/file_import/strike.rs",
-    "find": "family(\"Fee\", false)?",
-    "replace": "family(\"missing\", false)?",
+    "find": "fiat_column(p, &fiat, \"Fee\", false)?",
+    "replace": "fiat_column(p, &fiat, \"missing\", false)?",
     "expect_failing": [
       "python_strike_import_vectors"
     ],
@@ -4229,8 +4229,8 @@
   {
     "id": "W-strike-fiat-cost-basis",
     "file": "crates/wallets/src/file_import/strike.rs",
-    "find": "family(\"Cost Basis\", true)?",
-    "replace": "family(\"missing\", true)?",
+    "find": "fiat_column(&c, &fiat, \"Cost Basis\", true)?",
+    "replace": "fiat_column(&c, &fiat, \"missing\", true)?",
     "expect_failing": [
       "python_strike_import_vectors"
     ],
@@ -4239,8 +4239,8 @@
   {
     "id": "W-strike-price",
     "file": "crates/wallets/src/file_import/strike.rs",
-    "find": "decimal(c.get(&[\"BTC Price\"]))?",
-    "replace": "decimal(c.get(&[\"missing-price\"]))?",
+    "find": "decimal(p.get(&[\"BTC Price\"]))?",
+    "replace": "decimal(p.get(&[\"missing-price\"]))?",
     "expect_failing": [
       "python_strike_import_vectors"
     ],
@@ -4299,8 +4299,8 @@
   {
     "id": "W-strike-kind-sell",
     "file": "crates/wallets/src/file_import/strike.rs",
-    "find": "\"sell\" => \"sell\".into()",
-    "replace": "\"sell\" => \"other\".into()",
+    "find": "\"sell\" | \"sale\" => \"sell\".into()",
+    "replace": "\"sell\" | \"sale\" => \"other\".into()",
     "expect_failing": [
       "python_strike_import_vectors"
     ],
@@ -4369,8 +4369,8 @@
   {
     "id": "W-strike-description",
     "file": "crates/wallets/src/file_import/strike.rs",
-    "find": "c.opt(&[\"Description\"])",
-    "replace": "c.opt(&[\"absent-description\"])",
+    "find": "p.opt(&[\"Description\"])",
+    "replace": "p.opt(&[\"absent-description\"])",
     "expect_failing": [
       "python_strike_import_vectors"
     ],
@@ -4449,28 +4449,29 @@
   {
     "id": "W-strike-buy-fiat-fee",
     "file": "crates/wallets/src/file_import/strike.rs",
-    "find": "arithmetic(&abs(value)?, &fee_fiat, '+')?",
-    "replace": "arithmetic(&abs(value)?, &fee_fiat, '-')?",
+    "find": "_ => arithmetic(&cash, &fee_fiat, '+')?,",
+    "replace": "_ => arithmetic(&cash, &fee_fiat, '-')?,",
     "expect_failing": [
-      "python_strike_import_vectors"
+      "python_strike_import_vectors",
+      "strike_sale_and_buy_fiat_read_the_fee_their_price_shows"
     ],
     "rule": "Fiat acquisition values include fiat fees."
   },
   {
     "id": "W-strike-sell-fiat-fee",
     "file": "crates/wallets/src/file_import/strike.rs",
-    "find": "nonnegative(arithmetic(&abs(value)?, &fee_fiat, '-')?)?",
-    "replace": "nonnegative(arithmetic(&abs(value)?, &fee_fiat, '+')?)?",
+    "find": "nonnegative(arithmetic(&cash, &fee_fiat, '-')?)?\n                }",
+    "replace": "nonnegative(arithmetic(&cash, &fee_fiat, '+')?)?\n                }",
     "expect_failing": [
-      "python_strike_import_vectors"
+      "strike_sale_and_buy_fiat_read_the_fee_their_price_shows"
     ],
-    "rule": "Fiat disposal proceeds deduct fiat fees and floor at zero."
+    "rule": "A sale whose fiat column the price shows before the fee deducts the fiat fee."
   },
   {
     "id": "W-strike-other-fiat",
     "file": "crates/wallets/src/file_import/strike.rs",
-    "find": "abs(value)?\n        })",
-    "replace": "zero()\n        })",
+    "find": "        } else {\n            cash\n        })",
+    "replace": "        } else {\n            zero()\n        })",
     "expect_failing": [
       "python_strike_import_vectors"
     ],
@@ -4479,12 +4480,12 @@
   {
     "id": "W-strike-rate-value",
     "file": "crates/wallets/src/file_import/strike.rs",
-    "find": "arithmetic(&amount, rate, '*')?",
-    "replace": "arithmetic(&amount, rate, '+')?",
+    "find": "arithmetic(&principal, rate, '*')?",
+    "replace": "arithmetic(&principal, rate, '+')?",
     "expect_failing": [
       "python_strike_import_vectors"
     ],
-    "rule": "Rate-only rows derive value by multiplying exact BTC quantity."
+    "rule": "Rate-only rows derive value by multiplying the exact BTC principal."
   },
   {
     "id": "W-strike-cost-value",
@@ -4499,12 +4500,12 @@
   {
     "id": "W-strike-derive-rate",
     "file": "crates/wallets/src/file_import/strike.rs",
-    "find": "arithmetic(value, &amount, '/')?",
-    "replace": "arithmetic(value, &amount, '*')?",
+    "find": "arithmetic(value, &principal, '/')?",
+    "replace": "arithmetic(value, &principal, '*')?",
     "expect_failing": [
       "python_strike_import_vectors"
     ],
-    "rule": "Missing rate derives from exact fiat value divided by BTC quantity."
+    "rule": "Missing rate derives from exact fiat value divided by the BTC principal."
   },
   {
     "id": "W-strike-priced",
@@ -4539,7 +4540,7 @@
   {
     "id": "W-strike-date",
     "file": "crates/wallets/src/file_import/strike.rs",
-    "find": "date(c.get(&[\"Date & Time (UTC)\"]))",
+    "find": "date(p.get(&[\"Date & Time (UTC)\"]))",
     "replace": "Some(\"2025-01-01\".to_owned())",
     "expect_failing": [
       "python_strike_import_vectors"
@@ -9391,6 +9392,171 @@
     "rule": "Import prices bound the valuation they imply for the row quantity before any write (f823b4729)."
   },
   {
+    "id": "W-strike-cancelled-order",
+    "file": "crates/wallets/src/file_import/strike.rs",
+    "find": "                        roles[reservation.at] = Role::Held;\n                        roles[then.at] = Role::Held;",
+    "replace": "                        let _ = (reservation, then);",
+    "expect_failing": [
+      "strike_activity_export_books_sales_once_and_sends_fee_inclusive"
+    ],
+    "rule": "A cancelled Strike target order's reservation and release book nothing."
+  },
+  {
+    "id": "W-strike-executed-order",
+    "file": "crates/wallets/src/file_import/strike.rs",
+    "find": "roles[reservation.at] = Role::Executed(then.at);",
+    "replace": "roles[reservation.at] = Role::Row;",
+    "expect_failing": [
+      "strike_activity_export_books_sales_once_and_sends_fee_inclusive"
+    ],
+    "rule": "An executed Strike target order is one sale priced by its execution."
+  },
+  {
+    "id": "W-strike-fee-inclusive",
+    "file": "crates/wallets/src/file_import/strike.rs",
+    "find": "let includes_fee = direction == \"outbound\" && truth(&fee);",
+    "replace": "let includes_fee = false;",
+    "expect_failing": [
+      "strike_activity_export_books_sales_once_and_sends_fee_inclusive",
+      "python_strike_import_vectors"
+    ],
+    "rule": "Strike's BTC amount already holds the row's BTC fee."
+  },
+  {
+    "id": "W-strike-sale-proceeds",
+    "file": "crates/wallets/src/file_import/strike.rs",
+    "find": "                _ => cash,\n            }\n        } else {",
+    "replace": "                _ => nonnegative(arithmetic(&cash, &fee_fiat, '-')?)?,\n            }\n        } else {",
+    "expect_failing": [
+      "strike_activity_export_books_sales_once_and_sends_fee_inclusive",
+      "python_strike_import_vectors"
+    ],
+    "rule": "A Strike sale's fiat is the proceeds it credited after its fee, not reduced by the fee again."
+  },
+  {
+    "id": "W-strike-month-first",
+    "file": "crates/wallets/src/file_import/strike.rs",
+    "find": "    month_first(&rows)?;\n",
+    "replace": "",
+    "expect_failing": [
+      "strike_activity_export_refuses_day_first_dates_and_orphan_executions"
+    ],
+    "rule": "A Strike export dated day first is refused rather than misdated."
+  },
+  {
+    "id": "W-strike-stage-cancelled",
+    "file": "crates/wallets/src/file_import/strike.rs",
+    "find": "if text.contains(\"cancel\") || text.contains(\"expire\") {",
+    "replace": "if text.starts_with(\"cancelled/expired\") {",
+    "expect_failing": [
+      "strike_target_order_stages_come_from_descriptions_not_amounts"
+    ],
+    "rule": "A Strike sale row whose description names a cancellation anywhere never completes a sale."
+  },
+  {
+    "id": "W-strike-stage-instant",
+    "file": "crates/wallets/src/file_import/strike.rs",
+    "find": "[sale] if sale.stage == Stage::Instant && sale.btc.is_some() => {",
+    "replace": "[sale] if false => {",
+    "expect_failing": [
+      "strike_target_order_stages_come_from_descriptions_not_amounts"
+    ],
+    "rule": "A Strike sale naming no target order books as an instant sale, even priced only by BTC Price."
+  },
+  {
+    "id": "W-strike-wrong-way-sale",
+    "file": "crates/wallets/src/file_import/strike.rs",
+    "find": "if sale.credits()? {",
+    "replace": "if false {",
+    "expect_failing": [
+      "strike_refuses_buys_and_sales_that_move_bitcoin_the_wrong_way",
+      "python_strike_import_vectors"
+    ],
+    "rule": "A Strike sale whose bitcoin arrives is refused."
+  },
+  {
+    "id": "W-strike-wrong-way-buy",
+    "file": "crates/wallets/src/file_import/strike.rs",
+    "find": "if leg.debits()? {",
+    "replace": "if false {",
+    "expect_failing": [
+      "strike_refuses_buys_and_sales_that_move_bitcoin_the_wrong_way",
+      "python_strike_import_vectors"
+    ],
+    "rule": "A Strike buy whose bitcoin leaves is refused."
+  },
+  {
+    "id": "W-strike-held-validated",
+    "file": "crates/wallets/src/file_import/strike.rs",
+    "find": "            Role::Held => {\n                record(row, None)?;\n            }",
+    "replace": "            Role::Held => {\n                let _ = row;\n            }",
+    "expect_failing": [
+      "strike_held_target_orders_still_have_their_fees_checked"
+    ],
+    "rule": "Held Strike target-order rows are validated like booked rows."
+  },
+  {
+    "id": "W-strike-fiat-fee-finite",
+    "file": "crates/wallets/src/file_import/strike.rs",
+    "find": "if kind == \"sell\" && !finite(&fee_fiat) {",
+    "replace": "if false {",
+    "expect_failing": [
+      "strike_held_target_orders_still_have_their_fees_checked"
+    ],
+    "rule": "A Strike sale's fiat fee that is not a finite number is refused."
+  },
+  {
+    "id": "W-strike-two-fees",
+    "file": "crates/wallets/src/file_import/strike.rs",
+    "find": "        && truth(&fee)\n        && (truth(&fee_fiat) || own_fiat_fee.is_some())",
+    "replace": "        && truth(&fee)\n        && false",
+    "expect_failing": [
+      "strike_refuses_fees_it_cannot_place",
+      "python_strike_import_vectors"
+    ],
+    "rule": "A Strike sale with both a bitcoin fee and a fiat fee is refused."
+  },
+  {
+    "id": "W-strike-reading-tie",
+    "file": "crates/wallets/src/file_import/strike.rs",
+    "find": "if !truth(&closer) {",
+    "replace": "if false {",
+    "expect_failing": [
+      "strike_refuses_fees_it_cannot_place"
+    ],
+    "rule": "Equally near readings of a Strike fiat column are refused."
+  },
+  {
+    "id": "W-strike-reading-nearer",
+    "file": "crates/wallets/src/file_import/strike.rs",
+    "find": "            positive(&closer)",
+    "replace": "            Ok(false)",
+    "expect_failing": [
+      "strike_refuses_fees_it_cannot_place"
+    ],
+    "rule": "When both readings of a Strike fiat column fit the price, the nearer one is taken."
+  },
+  {
+    "id": "W-strike-redate-repair",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "redate_repair: row.get(REDATE_REPAIR) == Some(&Json::Bool(true)),",
+    "replace": "redate_repair: false,",
+    "expect_failing": [
+      "strike_reimport_repairs_rows_stored_before_import_runs_and_legacy_reservations"
+    ],
+    "rule": "Re-importing moves an executed Strike target order stored as its reservation to the execution."
+  },
+  {
+    "id": "W-strike-record-of",
+    "file": "crates/store/src/fee_reading.rs",
+    "find": "\"strike_csv\" => strike_record(&raw),",
+    "replace": "\"strike_csv\" => false,",
+    "expect_failing": [
+      "strike_reimport_repairs_rows_stored_before_import_runs_and_legacy_reservations"
+    ],
+    "rule": "A Strike row stored before import runs were recorded is proven the importer's by its raw record."
+  },
+  {
     "id": "W-r58a-routing-merge-bound",
     "file": "crates/wallets/src/file_import.rs",
     "find": "                .multiply(&r.amount)?\n                .finite(\"fiat_value\")?;",
@@ -10173,5 +10339,167 @@
       "a_platform_binds_only_a_generic_import_wallet"
     ],
     "rule": "A platform binding never changes the wallet's sync identity."
+  },
+  {
+    "id": "W-fee-convention-unstated",
+    "file": "crates/wallets/src/file_import/fee_convention.rs",
+    "find": "            !r.fee_stated\n                && string(&r.fields, \"direction\") == \"outbound\"",
+    "replace": "            false\n                && string(&r.fields, \"direction\") == \"outbound\"",
+    "expect_failing": [
+      "a_fee_bearing_send_without_a_statement_is_refused_and_nothing_is_stored",
+      "a_template_or_mapped_ledger_must_state_it_too",
+      "amount_includes_fee_is_an_explicit_true_or_false_in_csv_and_json"
+    ],
+    "rule": "A generic file's fee-bearing send without a statement of its fee reading is refused, never read with the fee on top."
+  },
+  {
+    "id": "W-fee-convention-fee-only",
+    "file": "crates/wallets/src/file_import/fee_convention.rs",
+    "find": "                && integer_or_zero(r.fields.get(\"amount\")) > 0\n",
+    "replace": "",
+    "expect_failing": [
+      "a_fee_bearing_send_without_a_statement_is_refused_and_nothing_is_stored"
+    ],
+    "rule": "A fee-only row reads the same either way and needs no statement."
+  },
+  {
+    "id": "W-fee-convention-row-wins",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "        Ok(own) => own.or(file_statement),",
+    "replace": "        Ok(own) => file_statement.or(*own),",
+    "expect_failing": [
+      "the_file_statement_fills_blank_cells_and_a_rows_own_value_wins"
+    ],
+    "rule": "A row's own amount_includes_fee wins over the file-wide statement."
+  },
+  {
+    "id": "W-fee-convention-sends-only",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "direction == \"outbound\" && !amount.is_zero())",
+    "replace": "!amount.is_zero())",
+    "expect_failing": [
+      "the_file_statement_fills_blank_cells_and_a_rows_own_value_wins"
+    ],
+    "rule": "The file-wide statement is about sends; a receipt keeps its own reading."
+  },
+  {
+    "id": "W-fee-convention-priced-principal",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "                r.multiply(&priced_amount)?.finite(\"fiat_value\")",
+    "replace": "                r.multiply(&amount)?.finite(\"fiat_value\")",
+    "expect_failing": [
+      "the_file_statement_fills_blank_cells_and_a_rows_own_value_wins"
+    ],
+    "rule": "A fee-inclusive send's derived value prices what it moved, the amount less the fee."
+  },
+  {
+    "id": "W-fee-convention-stamp",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "        (Ok(None), Some(stated)) => fee_convention::stamp(raw_json, raw, stated)?,",
+    "replace": "        (Ok(None), Some(_)) => (raw_json, raw),",
+    "expect_failing": [
+      "the_file_statement_fills_blank_cells_and_a_rows_own_value_wins"
+    ],
+    "rule": "A row that took the file-wide statement keeps it in its stored raw record."
+  },
+  {
+    "id": "W-fee-convention-fee-exceeds",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "    if includes_fee == Some(true) && direction == \"outbound\" && fee > amount {",
+    "replace": "    if false {",
+    "expect_failing": [
+      "an_inclusive_fee_larger_than_its_amount_is_refused_and_other_formats_refuse_the_option"
+    ],
+    "rule": "A fee-inclusive send's fee may not exceed its amount."
+  },
+  {
+    "id": "W-fee-convention-dedicated-refuse",
+    "file": "crates/wallets/src/file_import/fee_convention.rs",
+    "find": "    if !required(format) {\n        return Err(",
+    "replace": "    if false {\n        return Err(",
+    "expect_failing": [
+      "an_inclusive_fee_larger_than_its_amount_is_refused_and_other_formats_refuse_the_option"
+    ],
+    "rule": "A dedicated importer reads its own export's fees and refuses the file-wide statement."
+  },
+  {
+    "id": "W-fee-convention-stated-on-top",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "        && !fee_convention::stated_on_top(&string(existing, \"raw_json\"))\n",
+    "replace": "",
+    "expect_failing": [
+      "a_stated_true_repairs_the_old_default_but_never_a_stated_reading"
+    ],
+    "rule": "A re-import never flips a send whose stored record stated the fee on top."
+  },
+  {
+    "id": "W-fee-convention-repair",
+    "file": "crates/wallets/src/file_import/fee_convention.rs",
+    "find": "                record.fee_inclusive_repair = true;",
+    "replace": "",
+    "expect_failing": [
+      "a_stated_true_repairs_the_old_default_but_never_a_stated_reading"
+    ],
+    "rule": "A generic re-import stating true repairs the copy an earlier run stored with the old default."
+  },
+  {
+    "id": "W-fee-convention-saved-format",
+    "file": "crates/wallets/src/file_import/fee_convention.rs",
+    "find": "    if config.get(\"source_format\").and_then(Json::as_str) != Some(format.name()) {",
+    "replace": "    if false {",
+    "expect_failing": [
+      "a_file_wallet_keeps_the_answer_for_its_own_format_only"
+    ],
+    "rule": "A file wallet's saved fee reading applies to its own source format only."
+  },
+  {
+    "id": "W-fee-convention-mapped-rate",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "if row.get(\"ledger_rate_given\").and_then(Json::as_bool) == Some(true) {",
+    "replace": "if false {",
+    "expect_failing": [
+      "a_mapped_unit_rate_stays_and_reprices_the_principal"
+    ],
+    "rule": "A mapped unit rate stays the stated price of a fee-inclusive send; its total reprices the principal."
+  },
+  {
+    "id": "W-fee-convention-ledger-rate",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "            if text(row, \"pricing_method\") == \"generic_ledger\"\n",
+    "replace": "            if false\n",
+    "expect_failing": [
+      "a_fee_inclusive_ledger_sale_prices_its_principal"
+    ],
+    "rule": "A fee-inclusive generic-ledger send stores the rate of the principal it moved."
+  },
+  {
+    "id": "W-fee-convention-kept-reading",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "        && !convention_kept\n",
+    "replace": "",
+    "expect_failing": [
+      "a_stated_true_repairs_the_old_default_but_never_a_stated_reading"
+    ],
+    "rule": "A re-import whose fee reading the stored row keeps does not take the price derived from the other reading."
+  },
+  {
+    "id": "W-fee-convention-fee-only-file",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "direction == \"outbound\" && !amount.is_zero())",
+    "replace": "direction == \"outbound\")",
+    "expect_failing": [
+      "a_file_statement_leaves_fee_only_rows_alone"
+    ],
+    "rule": "The file-wide fee statement does not apply to fee-only rows."
+  },
+  {
+    "id": "W-fee-convention-saved",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "        (None, Some(wallet)) => fee_convention::saved(conn, &wallet.id, request.format)?,",
+    "replace": "        (None, Some(_)) => None,",
+    "expect_failing": [
+      "a_file_wallet_keeps_the_answer_for_its_own_format_only"
+    ],
+    "rule": "A file wallet's saved fee reading applies to every import of its own source format."
   }
 ]

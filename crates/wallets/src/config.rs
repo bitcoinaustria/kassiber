@@ -61,6 +61,7 @@ const SAFE: &[&str] = &[
     "source_format",
     "source_companion_file",
     "source_timezone",
+    "source_amount_includes_fee",
     "altbestand",
     "wasabi_metadata",
     "samourai",

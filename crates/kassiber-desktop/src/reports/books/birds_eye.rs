@@ -687,7 +687,7 @@ fn refresh_button(tk: &Tk, running: bool) -> El {
     let label = t("overview:birdsEye.refresh");
     let side = tk.r(2.0);
     let glyph = if running {
-        ic(&I::LOADER_CIRCLE, tk.r(1.0), tk.muted_fg).looping(rune::LoopSpec::rotation(0.9))
+        crate::ui::loading(tk.r(1.0), tk.muted_fg)
     } else {
         ic(&I::REFRESH_CW, tk.r(1.0), tk.muted_fg)
     };

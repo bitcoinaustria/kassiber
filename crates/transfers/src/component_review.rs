@@ -680,6 +680,52 @@ struct Batch {
     prepared: Vec<(bool, Value, Value)>,
     activate: bool,
 }
+/// A supplied leg or allocation id names a book-wide row, not a
+/// component-local alias: one another component already stores (a
+/// superseded revision included) or an earlier component of this batch
+/// claims would fail the insert as an uncoded database error.
+fn reserve_row_ids(
+    c: &Connection,
+    index: usize,
+    legs: &[Value],
+    allocations: &[Value],
+    reserved: &mut BTreeSet<(&'static str, String)>,
+) -> Result<()> {
+    for (kind, table, items) in [
+        ("leg", "custody_component_legs", legs),
+        ("allocation", "custody_component_allocations", allocations),
+    ] {
+        for (ordinal, item) in items.iter().enumerate() {
+            let Value::Str(_) = field(item, "id") else {
+                continue;
+            };
+            let id = py_str(field(item, "id"));
+            let taken = !reserved.insert((kind, id.clone()))
+                || !rows(
+                    c,
+                    &format!("SELECT 1 FROM {table} WHERE id=? LIMIT 1"),
+                    [&id],
+                )?
+                .is_empty();
+            if taken {
+                return Err(refuse(
+                    format!("Custody component {kind} id '{id}' is already used"),
+                    "conflict",
+                    vec![
+                        ("component_index", int(index)),
+                        (if kind == "leg" { "leg_id" } else { "allocation_id" }, s(&id)),
+                        ("ordinal", int(ordinal)),
+                    ],
+                )
+                .with_hint(format!(
+                    "{} ids are unique across the book and stay with superseded revisions; give this component fresh {kind} ids (or omit them) and point its allocations at the new ids.",
+                    if kind == "leg" { "Leg" } else { "Allocation" }
+                )));
+            }
+        }
+    }
+    Ok(())
+}
 fn plan_batch(
     c: &Connection,
     scope: &Scope<'_>,
@@ -712,6 +758,7 @@ fn plan_batch(
     let snapshot = store::snapshot(c, scope)?;
     let mut planned: Planned = Vec::new();
     let mut prepared = Vec::new();
+    let mut reserved: BTreeSet<(&'static str, String)> = BTreeSet::new();
     let (mut total_legs, mut total_allocations) = (0, 0);
     for (index, spec) in specs.iter().enumerate() {
         if !matches!(spec, Value::Dict(_)) {
@@ -819,6 +866,7 @@ fn plan_batch(
             &planned_ids(&planned),
             sources,
         )?;
+        reserve_row_ids(c, index, &check.legs, &check.allocations, &mut reserved)?;
         if activate && !activatable(&check.validation) {
             return Err(refuse(
                 "Custody component plan cannot activate",
