@@ -126,13 +126,14 @@ pub fn unexplained(
     wanted.sort();
     wanted.dedup();
     let mut owned = std::collections::BTreeSet::new();
-    // One query per few hundred txids, each an indexable equality.
+    // One query per few hundred txids. Imports may store a txid in its
+    // original case, so compare lowercased like every other txid lookup.
     for chunk in wanted.chunks(500) {
         let marks = vec!["?"; chunk.len()].join(",");
         let mut statement = conn
             .prepare(&format!(
-                "SELECT DISTINCT t.external_id FROM transactions t JOIN wallets w ON w.id=t.wallet_id
-                 WHERE t.profile_id=? AND t.external_id IN ({marks})
+                "SELECT DISTINCT lower(t.external_id) FROM transactions t JOIN wallets w ON w.id=t.wallet_id
+                 WHERE t.profile_id=? AND lower(t.external_id) IN ({marks})
                  AND lower(trim(w.kind)) NOT IN ('coinos','coinosv3')"
             ))
             .map_err(database_error)?;
@@ -311,8 +312,8 @@ mod tests {
         assert_eq!(savings_config(&conn, "q", ZPUB).unwrap()["network"], "main");
     }
 
-    /// Only a wallet that is not a Coinos import explains a txid, and each
-    /// txid is listed once.
+    /// Only a wallet that is not a Coinos import explains a txid, in any
+    /// case it was stored in, and each txid is listed once.
     #[test]
     fn counterparts_are_the_txids_no_owned_wallet_observes() {
         let conn = Connection::open_in_memory().unwrap();
@@ -320,7 +321,7 @@ mod tests {
             "CREATE TABLE wallets(id,profile_id,kind);
              CREATE TABLE transactions(profile_id,wallet_id,external_id);
              INSERT INTO wallets VALUES('savings','p','descriptor'),('v3','p','coinosv3'),('other','q','descriptor');
-             INSERT INTO transactions VALUES('p','savings','aa'),('p','v3','bb'),('q','other','cc');",
+             INSERT INTO transactions VALUES('p','savings','aa'),('p','v3','bb'),('q','other','cc'),('p','savings','DD');",
         )
         .unwrap();
         let item = |txid: &str| ChainRef {
@@ -334,7 +335,7 @@ mod tests {
         let kept = unexplained(
             &conn,
             "p",
-            vec![item("AA"), item("bb"), item("cc"), item("bb")],
+            vec![item("AA"), item("bb"), item("cc"), item("bb"), item("dd")],
         )
         .unwrap();
         let txids: Vec<&str> = kept.iter().map(|k| k.txid.as_str()).collect();

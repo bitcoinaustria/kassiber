@@ -4069,5 +4069,15 @@
       "a_savings_key_must_match_the_books_network"
     ],
     "rule": "The Savings wallet takes the book's own network (regtest, signet, ...), not the key's family."
+  },
+  {
+    "id": "coinos-setup-counterpart-case",
+    "file": "crates/wallets/src/coinos_setup.rs",
+    "find": "AND lower(t.external_id) IN ({marks})",
+    "replace": "AND t.external_id IN ({marks})",
+    "expect_failing": [
+      "counterparts_are_the_txids_no_owned_wallet_observes"
+    ],
+    "rule": "A txid stored in upper case by an import still explains a Coinos counterpart."
   }
 ]
