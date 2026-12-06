@@ -547,6 +547,11 @@ fn store<O: storage::WriteObserver>(
     {
         writer.observer.wrote("schema_migration_audits")?;
     }
+    if kassiber_store::semantics::mark_bark_custody_parity_current(writer.conn, &pid)
+        .map_err(|e| Refusal::new("DatabaseError", e.message))?
+    {
+        writer.observer.wrote("schema_migration_audits")?;
+    }
     writer.observer.phase("filed");
     let filed_report_impacts_resolved = if !truth(state.custody_component_blockers)
         && quarantines.is_empty()

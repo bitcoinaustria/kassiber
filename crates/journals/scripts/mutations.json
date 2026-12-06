@@ -5976,8 +5976,8 @@
   {
     "id": "exchange-recorded-platform-side",
     "file": "crates/custody/src/interpretation/counterpart.rs",
-    "find": "    (from == Side::Platform || to == Side::Platform)\n",
-    "replace": "    true\n",
+    "find": "        (Side::File, Side::File) => false,",
+    "replace": "        (Side::File, Side::File) => true,",
     "expect_failing": [
       "a_file_row_without_a_txid_or_exact_amount_never_counts"
     ],

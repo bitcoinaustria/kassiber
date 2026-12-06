@@ -640,8 +640,11 @@ a send (`send-onchain`, `offboard`, `onchain-send`) whose `transactionHash`
 names owned watch-only wallets' observed receipts whose owned outputs add up
 to exactly its principal, in one wallet or split across several, and an
 `onchain-receive` an owned wallet's observed send paid exactly, book as
-`bark_txid_exact` transfers, Bark's or the miner's fee as the transfer fee.
-Only rows the Bark sync wrote count (it stamps them with its provenance; a file
+`bark_txid_exact` transfers, Bark's or the miner's fee as the transfer fee; a
+send to or receive from an exchange or a file-imported own wallet naming the
+same txid for exactly the principal books as a
+[recorded counterpart](custody-resolution.md#recorded-counterparts). Only
+rows the Bark sync wrote count (it stamps them with its provenance; a file
 claiming the Bark payload links nothing), never a row the owner set a kind
 or taxability on. Anything less exact holds for review, off-chain
 `ark-receive` VTXO hashes stay unscoped, and Ark payments between two of the

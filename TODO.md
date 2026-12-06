@@ -2395,6 +2395,18 @@ See [tax countries](docs/reference/tax-countries.md) and
   from forming its row match (pre-existing: `recorded::detect` needs one
   row per side).
 
+- [ ] Follow-ups to BTCPay Bark links under the exchange rules
+  ([custody resolution](docs/reference/custody-resolution.md#exchange-withdrawals-that-name-their-txid),
+  2026-12-05): Ark payments between two of the owner's Bark stores
+  (`ark-send` names no outpoint, txid or payment hash) stay unlinked until
+  Bark exposes an exact key; an on-chain send between two Bark stores, and
+  a Bark row against a platform row naming no txid (amount and time), stay
+  held or unlinked by design; Bark Lightning payments to or from the
+  owner's own Lightning node (same payment hash) still book as a disposal
+  and an acquisition (exchange Lightning links match platform rows only);
+  describe `bark_txid_exact` deposits and splits in the AI reference with a
+  reviewed re-record.
+
 - [ ] [Platform bindings](docs/reference/custody-resolution.md#platform-bindings)
   (2026-12-02): the binding is set with `wallets update` and the daemon's
   `ui.wallets.update` only. The root rule puts new book functionality in

@@ -90,6 +90,7 @@ pub fn verify(conn: &Connection) -> Result<()> {
                     "fee-inclusive-sends-v1",
                     "coinbase-network-scope-v1",
                     "exchange-lightning-hash-v1",
+                    "bark-custody-parity-v1",
                     crate::semantics::WALLET_DISPOSAL_SLICES,
                 ]
                 .contains(&id.as_str()))

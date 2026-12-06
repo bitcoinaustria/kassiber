@@ -674,8 +674,9 @@ fn bark_duplicate_legs_other_kinds_and_network_or_authority_gaps_refuse_promotio
     let (q, p) = network_mismatch.run();
     assert!(!has_bark_move(&q, &p));
 
-    // Non-authoritative target (e.g. BTCPay BTC-CHAIN wallet_source):
-    // refuses automatic promotion and holds BOTH legs so neither books standalone.
+    // Non-authoritative target (e.g. BTCPay BTC-CHAIN wallet_source) naming
+    // the txid for exactly the send's principal: a recorded counterpart
+    // (2026-12-05), like a platform row's.
     let mut non_auth = Case::exact("send-onchain", 30_000_000, 2_802_000);
     let raw = non_auth.transactions[1]["raw_json"]
         .as_str()
@@ -683,6 +684,27 @@ fn bark_duplicate_legs_other_kinds_and_network_or_authority_gaps_refuse_promotio
         .to_owned();
     non_auth.transactions[1] =
         multisig_receipt_row("in-multi", "w-multi", "main", TXID, 30_000_000, raw, false);
+    let (q, p) = non_auth.run();
+    assert!(!has_bark_move(&q, &p));
+    assert!(
+        p["intra_pairs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|pair| pair["source"] == "exchange_recorded_counterpart"),
+        "an exact statement-only Bark match is a recorded counterpart: {p}"
+    );
+    assert!(quarantines(&p).is_empty(), "{p}");
+
+    // One that is not exact refuses automatic promotion and holds BOTH legs
+    // so neither books standalone.
+    let mut non_auth = Case::exact("send-onchain", 30_000_000, 2_802_000);
+    let raw = non_auth.transactions[1]["raw_json"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    non_auth.transactions[1] =
+        multisig_receipt_row("in-multi", "w-multi", "main", TXID, 29_000_000, raw, false);
     let (q, p) = non_auth.run();
     assert!(!has_bark_move(&q, &p));
     assert!(
@@ -1274,6 +1296,69 @@ fn bark_send_split_across_two_owned_wallets_books_two_moves() {
     assert_eq!(moves, 2, "{q}");
 }
 
+/// The Bark send and a Kraken deposit row naming its txid.
+fn platform_case(deposit_msat: i64) -> Case {
+    let mut case = Case::exact("send-onchain", 30_000_000, 2_802_000);
+    case.wallets[1] = json!({
+        "id": "w-kraken",
+        "label": "Kraken",
+        "kind": "kraken",
+        "config_json": json!({"chain": "bitcoin", "network": "main"}).to_string(),
+    });
+    case.transactions[1] = json!({
+        "id": "in-kraken",
+        "profile_id": "p",
+        "workspace_id": "w",
+        "wallet_id": "w-kraken",
+        "wallet_kind": "kraken",
+        "config_json": json!({"chain": "bitcoin", "network": "main"}).to_string(),
+        "external_id": TXID,
+        "external_id_kind": "txid",
+        "occurred_at": "2026-11-13T11:52:02Z",
+        "confirmed_at": "2026-11-13T11:52:02Z",
+        "direction": "inbound",
+        "asset": "BTC",
+        "amount": deposit_msat,
+        "fee": 0,
+        "amount_includes_fee": false,
+        "kind": "deposit",
+        "fingerprint": "fp-in-kraken",
+        "raw_json": json!({"type": "deposit", "txid": TXID}).to_string(),
+    });
+    case.owned_index = owned_index("main", &[]);
+    case
+}
+
+fn has_recorded_move(projection: &Value) -> bool {
+    projection["intra_pairs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|p| p["source"] == "exchange_recorded_counterpart")
+}
+
+#[test]
+fn bark_send_to_a_platform_deposit_of_its_txid_is_a_recorded_counterpart() {
+    let (_, p) = platform_case(30_000_000).run();
+    assert!(has_recorded_move(&p), "{p}");
+    assert!(quarantines(&p).is_empty(), "{p}");
+
+    // Credited short, or without the Bark sync's provenance: both held.
+    for case in [platform_case(29_000_000), {
+        let mut unsynced = platform_case(30_000_000);
+        unsynced.bark_sync_provenance = Some(vec![]);
+        unsynced
+    }] {
+        let (_, p) = case.run();
+        assert!(!has_recorded_move(&p), "{p}");
+        assert!(has_authority_conflict(&p, "out-bark"), "{p}");
+        assert!(
+            has_quarantine(&p, "in-kraken", "transfer_pair_dependency_blocked"),
+            "{p}"
+        );
+    }
+}
+
 #[test]
 fn bark_rows_the_owner_decided_about_never_link_automatically() {
     for (key, value) in [
@@ -1281,8 +1366,13 @@ fn bark_rows_the_owner_decided_about_never_link_automatically() {
         ("taxability_override", json!(1)),
     ] {
         let mut decided = Case::exact("send-onchain", 30_000_000, 2_802_000);
-        decided.transactions[0][key] = value;
+        decided.transactions[0][key] = value.clone();
         let (q, p) = decided.run();
         assert!(!has_bark_move(&q, &p), "{key}: {p}");
+
+        let mut decided = platform_case(30_000_000);
+        decided.transactions[0][key] = value;
+        let (_, p) = decided.run();
+        assert!(!has_recorded_move(&p), "{key}: {p}");
     }
 }

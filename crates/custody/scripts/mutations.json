@@ -26317,5 +26317,25 @@
       "bark_rows_the_owner_decided_about_never_link_automatically"
     ],
     "rule": "A Bark row the owner set a kind or taxability on is never linked automatically."
+  },
+  {
+    "id": "bark-recorded-side",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "        return (bark::shaped(row) && amount_time::chain_event(observation)).then_some(Side::Bark);",
+    "replace": "        return None;",
+    "expect_failing": [
+      "bark_send_to_a_platform_deposit_of_its_txid_is_a_recorded_counterpart"
+    ],
+    "rule": "A synced Bark on-chain row is the recorded counterpart of a platform row of its txid."
+  },
+  {
+    "id": "bark-recorded-provenance",
+    "file": "crates/custody/src/interpretation/counterpart.rs",
+    "find": "    let admitted = |id: &str, side: Side| side != Side::Bark || synced.contains(id);",
+    "replace": "    let admitted = |_: &str, _: Side| true;",
+    "expect_failing": [
+      "bark_send_to_a_platform_deposit_of_its_txid_is_a_recorded_counterpart"
+    ],
+    "rule": "Only a Bark row the Bark sync wrote counts as a recorded counterpart."
   }
 ]

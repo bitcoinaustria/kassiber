@@ -1,9 +1,10 @@
 //! BTCPay Bark (`BTC-ARK`) on-chain movements under the exchange rules
 //! (docs/reference/custody-resolution.md#exchange-withdrawals-that-name-their-txid),
 //! through SQLite and journal processing: an own wallet funding the Bark
-//! wallet's `onchain-receive` and one Bark send split across two own wallets
-//! book as transfers on exact proof; anything less exact and a row the
-//! owner decided about stay held.
+//! wallet's `onchain-receive`, one Bark send split across two own wallets,
+//! Bark to and from Kraken, and Bark to a file-imported Ledger Live wallet
+//! book as transfers on exact proof; anything less exact, a row the owner
+//! decided about, and a file claiming to be the Bark sync stay held.
 #[path = "support/exchange_book.rs"]
 mod book;
 
@@ -13,6 +14,7 @@ use serde_json::json;
 
 const SEED: &str = "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e";
 const TXID: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+const TXID_2: &str = "2222222222222222222222222222222222222222222222222222222222222222";
 /// The script the Bark wallet's on-chain address pays: the book owns none.
 const BARK_SCRIPT: &str = "0014bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const AT: &str = "2026-02-01T10:00:00Z";
@@ -333,6 +335,118 @@ fn one_bark_send_split_across_two_own_wallets_books_two_transfers() {
 }
 
 #[test]
+fn bark_sends_to_kraken_and_kraken_withdraws_to_bark_as_recorded_counterparts() {
+    let conn = book();
+    bark_row(
+        &conn,
+        "bark-out",
+        "send-onchain",
+        Some(TXID),
+        "outbound",
+        BTC / 5,
+        BARK_FEE,
+    );
+    insert_tx(
+        &conn,
+        "k-dep",
+        "w-k",
+        TXID,
+        true,
+        LATER,
+        "inbound",
+        BTC / 5,
+        0,
+        "deposit",
+        &json!({"type": "deposit", "txid": TXID}).to_string(),
+    );
+    insert_tx(
+        &conn,
+        "k-wd",
+        "w-k",
+        TXID_2,
+        true,
+        AT,
+        "outbound",
+        BTC / 10,
+        BTC / 10_000,
+        "withdrawal",
+        &json!({"type": "withdrawal", "txid": TXID_2}).to_string(),
+    );
+    bark_row(
+        &conn,
+        "bark-in",
+        "onchain-receive",
+        Some(TXID_2),
+        "inbound",
+        BTC / 10,
+        0,
+    );
+
+    run_journals(&conn);
+
+    assert_eq!(held(&conn), vec![]);
+    assert_eq!(
+        decisions(&conn),
+        vec![
+            decision("bark-out", "k-dep", "exchange_recorded_counterpart"),
+            decision("k-wd", "bark-in", "exchange_recorded_counterpart"),
+        ]
+    );
+    assert_eq!(disposals(&conn), vec![]);
+    assert_eq!(transfer_fees(&conn), BARK_FEE + BTC / 10_000);
+}
+
+#[test]
+fn bark_send_to_a_ledger_live_wallet_is_a_recorded_counterpart() {
+    let conn = book();
+    bark_row(
+        &conn,
+        "bark-out",
+        "send-onchain",
+        Some(TXID),
+        "outbound",
+        BTC / 20,
+        BARK_FEE,
+    );
+    insert_tx(
+        &conn,
+        "f-in",
+        "w-f",
+        TXID,
+        true,
+        LATER,
+        "inbound",
+        BTC / 20,
+        0,
+        "deposit",
+        &json!({"Operation Type": "IN", "Operation Hash": TXID}).to_string(),
+    );
+
+    run_journals(&conn);
+
+    assert_eq!(held(&conn), vec![]);
+    assert_eq!(
+        decisions(&conn),
+        vec![decision(
+            "bark-out",
+            "f-in",
+            "exchange_recorded_counterpart"
+        )]
+    );
+
+    // One sat short keeps both legs held.
+    conn.execute(
+        "UPDATE transactions SET amount = amount - 1000 WHERE id = 'f-in'",
+        [],
+    )
+    .unwrap();
+    run_journals(&conn);
+    assert_eq!(decisions(&conn), vec![]);
+    let ids: Vec<_> = held(&conn).into_iter().map(|h| h.0).collect();
+    assert_eq!(ids, vec!["bark-out".to_owned(), "f-in".to_owned()]);
+}
+
+#[test]
 fn a_bark_send_the_owner_decided_about_is_never_linked_automatically() {
     for (column, value) in [
         ("kind_override", json!("spend")),
@@ -363,5 +477,69 @@ fn a_bark_send_the_owner_decided_about_is_never_linked_automatically() {
         .unwrap();
         run_journals(&conn);
         assert_eq!(decisions(&conn), vec![], "{column}");
+    }
+}
+
+#[test]
+fn a_file_claiming_to_be_the_bark_sync_links_nothing() {
+    let conn = book();
+    // Rows a generic import put into the Bark wallet, with the Bark payload
+    // (an import strips any `_kassiber_provenance` it is given).
+    for (id, kind, txid, direction, amount, fee) in [
+        (
+            "bark-out",
+            "send-onchain",
+            TXID,
+            "outbound",
+            BTC / 5,
+            BARK_FEE,
+        ),
+        ("bark-in", "onchain-receive", TXID_2, "inbound", BTC / 10, 0),
+    ] {
+        bark_row(&conn, id, kind, Some(txid), direction, amount, fee);
+        conn.execute(
+            "UPDATE transactions SET raw_json = json_remove(raw_json, '$._kassiber_provenance') WHERE id = ?",
+            [id],
+        )
+        .unwrap();
+    }
+    conn.execute_batch(
+        "INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,imported_at) VALUES('batch','w','p','w-bark','json','2026-02-02T00:00:00Z');
+         INSERT INTO import_batch_transactions(batch_id,transaction_id) VALUES('batch','bark-out'),('batch','bark-in');",
+    )
+    .unwrap();
+    insert_tx(
+        &conn,
+        "k-dep",
+        "w-k",
+        TXID,
+        true,
+        LATER,
+        "inbound",
+        BTC / 5,
+        0,
+        "deposit",
+        &json!({"type": "deposit", "txid": TXID}).to_string(),
+    );
+    insert_tx(
+        &conn,
+        "k-wd",
+        "w-k",
+        TXID_2,
+        true,
+        AT,
+        "outbound",
+        BTC / 10,
+        0,
+        "withdrawal",
+        &json!({"type": "withdrawal", "txid": TXID_2}).to_string(),
+    );
+
+    run_journals(&conn);
+
+    assert_eq!(decisions(&conn), vec![]);
+    let ids: Vec<_> = held(&conn).into_iter().map(|h| h.0).collect();
+    for id in ["bark-in", "bark-out", "k-dep", "k-wd"] {
+        assert!(ids.contains(&id.to_owned()), "{id} must be held: {ids:?}");
     }
 }
