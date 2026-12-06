@@ -81,9 +81,10 @@ pub struct StageSnapshot {
     /// read as its transaction's only row; present only while there are some.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub excluded_txids: Option<Vec<String>>,
-    /// Row-bound provenance for BTCPay Bark synced on-chain sends
-    /// (`{"transaction_id", "observed_hash"}`); present only while the book
-    /// holds synced Bark sends outside file import batches.
+    /// Row-bound provenance for rows the BTCPay sync wrote outside file
+    /// import batches (`{"transaction_id", "observed_hash", "graph_hash"}`):
+    /// Bark on-chain sends and on-chain wallet-history rows; present only
+    /// while the book holds one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bark_sync_provenance: Option<Vec<Record>>,
     /// Where active rows naming a payment hash came from
@@ -256,12 +257,20 @@ impl StageSnapshot {
                     "chain_instance_id",
                     "samourai",
                     crate::interpretation::platforms::BINDING,
+                    crate::interpretation::btcpay_chain::WALLET_SOURCE,
                 ]
                 .contains(&key.as_str())
             }) {
                 return Err(
                     "custody configuration contains fields outside normalized facts".into(),
                 );
+            }
+            // The BTCPay wallet-source fact crosses only as `true`.
+            if config
+                .get(crate::interpretation::btcpay_chain::WALLET_SOURCE)
+                .is_some_and(|v| *v != Value::Bool(true))
+            {
+                return Err("custody BTCPay wallet-source fact is not true".into());
             }
             // A binding crosses only in its canonical form.
             if config
