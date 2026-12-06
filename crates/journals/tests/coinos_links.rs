@@ -213,17 +213,22 @@ fn coinos_lightning_send_to_a_coinosv3_ln_receive_books_a_transfer() {
 
 /// The Coinos sync's hash counts as an adapter's, like Strike's importer's:
 /// it links with a counterpart whose hash is only self-reported (a generic
-/// file in an NWC wallet). The same Coinos row from a generic file (an
-/// import run in the `coinos` wallet) is self-reported too, and two
-/// self-reported hashes never link.
+/// file in an NWC wallet). The same row from a generic file (an import run
+/// in the `coinos` wallet), or without an import run in another platform's
+/// wallet, is self-reported too, and two self-reported hashes never link.
 #[test]
 fn the_coinos_sync_hash_is_an_adapters_and_a_generic_files_is_not() {
-    for generic_coinos in [false, true] {
+    for case in ["sync", "generic file", "other platform"] {
         let conn = book();
         insert_wallet(&conn, "w-nwc", "Wallet", "nwc", json!({}));
         coinos_send(&conn, BTC / 200);
-        if generic_coinos {
-            imported(&conn, "co-out", "generic_ledger");
+        match case {
+            "generic file" => imported(&conn, "co-out", "generic_ledger"),
+            "other platform" => {
+                conn.execute("UPDATE wallets SET kind = 'kraken' WHERE id = 'w-co'", [])
+                    .unwrap();
+            }
+            _ => {}
         }
         hashed_row(
             &conn,
@@ -239,11 +244,18 @@ fn the_coinos_sync_hash_is_an_adapters_and_a_generic_files_is_not() {
         );
         imported(&conn, "nwc-in", "generic_ledger");
         run_journals(&conn);
-        if generic_coinos {
-            assert!(decisions(&conn).is_empty(), "{:?}", decisions(&conn));
-            assert!(entries(&conn).contains(&e("disposal", "co-out", BTC / 200 + 131 * SAT)));
-        } else {
+        if case == "sync" {
             assert_eq!(decisions(&conn), linked("co-out", "nwc-in"));
+        } else {
+            assert!(
+                decisions(&conn).is_empty(),
+                "{case}: {:?}",
+                decisions(&conn)
+            );
+            assert!(
+                entries(&conn).contains(&e("disposal", "co-out", BTC / 200 + 131 * SAT)),
+                "{case}"
+            );
         }
     }
 }

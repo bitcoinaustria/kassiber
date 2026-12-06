@@ -358,7 +358,7 @@ fn lightning_hash(row: &Py, kind: &str, id: &str) -> Result<Option<PaymentHash>,
     let invoice = lossy(&text(at(row, "hash")));
     let invoice = kassiber_pytext::strip(&invoice);
     let folded = invoice.to_ascii_lowercase();
-    let decoded = if kind != "lightning"
+    let decoded = if kind == "bolt12"
         || invoice.is_empty()
         || folded.starts_with("lni1")
         || hex64(invoice).is_some()

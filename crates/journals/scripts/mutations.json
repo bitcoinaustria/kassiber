@@ -5692,7 +5692,7 @@
   {
     "id": "exchange-lightning-importer-authority",
     "file": "crates/custody/src/interpretation/exchange_lightning.rs",
-    "find": "        \"importer\" => only(&IMPORTER_FORMATS),\n",
+    "find": "        \"importer\" => only(&IMPORTER_FORMATS) || only(&[COINOS_API]),\n",
     "replace": "        \"importer\" => true,\n",
     "expect_failing": [
       "inexact_or_self_reported_hashes_stay_a_disposal"
@@ -6493,5 +6493,45 @@
       "the_loader_proves_only_rows_the_btcpay_sync_stamped"
     ],
     "rule": "BTCPay on-chain sync provenance reaches custody."
+  },
+  {
+    "id": "coinos-api-importer-authority",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "        \"importer\" => only(&IMPORTER_FORMATS) || only(&[COINOS_API]),\n",
+    "replace": "        \"importer\" => only(&IMPORTER_FORMATS),\n",
+    "expect_failing": [
+      "the_coinos_sync_hash_is_an_adapters_and_a_generic_files_is_not"
+    ],
+    "rule": "The Coinos API sync's importer hash counts as an adapter's, as Strike's importer's does."
+  },
+  {
+    "id": "coinos-api-only-unbatched",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": " || only(&[COINOS_API]),\n",
+    "replace": " || true,\n",
+    "expect_failing": [
+      "the_coinos_sync_hash_is_an_adapters_and_a_generic_files_is_not"
+    ],
+    "rule": "An importer hash on a row a generic file import created stays self-reported, also in a coinos wallet."
+  },
+  {
+    "id": "coinos-api-provenance",
+    "file": "crates/journals/src/loader/direct.rs",
+    "find": "                    vec![\"coinos_api\".to_owned()]\n",
+    "replace": "                    Vec::new()\n",
+    "expect_failing": [
+      "the_coinos_sync_hash_is_an_adapters_and_a_generic_files_is_not"
+    ],
+    "rule": "The loader names a coinos wallet's row no file import created as the Coinos sync's."
+  },
+  {
+    "id": "coinos-api-provenance-kind",
+    "file": "crates/journals/src/loader/direct.rs",
+    "find": "                } else if kind.as_deref() == Some(\"coinos\") {\n",
+    "replace": "                } else if kind.is_some() {\n",
+    "expect_failing": [
+      "the_coinos_sync_hash_is_an_adapters_and_a_generic_files_is_not"
+    ],
+    "rule": "Only a coinos wallet's rows without an import run are the Coinos sync's; another platform's stay self-reported."
   }
 ]

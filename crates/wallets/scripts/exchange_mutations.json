@@ -3633,5 +3633,115 @@
       "unknown_types_and_inexact_amounts_refuse_the_sync"
     ],
     "rule": "A negative non-internal Coinos row with a tip (an old send or unclamped receipt, direction unknown) is refused."
+  },
+  {
+    "id": "exchange-payment-hash-stored",
+    "file": "crates/wallets/src/file_import/exchange_api/contract.rs",
+    "find": "            kassiber_envelope::set(&mut record, \"payment_hash\", s(hash));\n",
+    "replace": "            let _ = hash;\n",
+    "expect_failing": [
+      "lightning_payments_store_their_payment_hash"
+    ],
+    "rule": "An event's payment hash is stored in the record's typed payment_hash."
+  },
+  {
+    "id": "exchange-payment-hash-network-guard",
+    "file": "crates/wallets/src/file_import/exchange_api.rs",
+    "find": "        .and_then(|()| guard_networks(conn, profile, label, &networks))\n",
+    "replace": "",
+    "expect_failing": [
+      "unreadable_or_contradicting_lightning_payments_refuse_the_sync"
+    ],
+    "rule": "A sync refuses a payment hash read from an invoice of another network than the book's."
+  },
+  {
+    "id": "exchange-payment-hash-network-testnet",
+    "file": "crates/wallets/src/file_import/exchange_api.rs",
+    "find": "        Some(\"test\" | \"testnet4\") => \"test\",\n",
+    "replace": "        Some(\"test\" | \"testnet4\") => \"regtest\",\n",
+    "expect_failing": [
+      "unreadable_or_contradicting_lightning_payments_refuse_the_sync"
+    ],
+    "rule": "A testnet book reads a regtest invoice as another network."
+  },
+  {
+    "id": "coinos-internal-no-payment-hash",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "        \"lightning\" | \"bolt12\" => lightning_hash(row, &kind, &id)?,\n",
+    "replace": "        \"lightning\" | \"bolt12\" | \"internal\" => lightning_hash(row, &kind, &id)?,\n",
+    "expect_failing": [
+      "the_regtest_history_imports_to_the_accounts_balance"
+    ],
+    "rule": "An internal Coinos payment never takes the payment hash of the bolt11 Coinos minted for it."
+  },
+  {
+    "id": "coinos-undecodable-invoice-refuses",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "        || hex64(invoice).is_some()\n    {\n",
+    "replace": "        || hex64(invoice).is_some()\n        || crate::identify::decode_invoice(invoice).is_none()\n    {\n",
+    "expect_failing": [
+      "unreadable_or_contradicting_lightning_payments_refuse_the_sync"
+    ],
+    "rule": "A Coinos Lightning payment whose bolt11 Kassiber cannot read refuses the sync."
+  },
+  {
+    "id": "coinos-bolt12-send-not-decoded",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "        || folded.starts_with(\"lni1\")\n",
+    "replace": "",
+    "expect_failing": [
+      "bolt12_and_keysend_sends_take_the_hash_their_preimage_proves"
+    ],
+    "rule": "A BOLT12 send's invoice is not read as a bolt11."
+  },
+  {
+    "id": "coinos-keysend-not-decoded",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "        || hex64(invoice).is_some()\n    {\n",
+    "replace": "    {\n",
+    "expect_failing": [
+      "bolt12_and_keysend_sends_take_the_hash_their_preimage_proves"
+    ],
+    "rule": "A keysend's 64-hex label is not read as a bolt11."
+  },
+  {
+    "id": "coinos-send-hash-from-invoice",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "        decoded.as_ref().map(|invoice| invoice.payment_hash.clone()),\n",
+    "replace": "        None,\n",
+    "expect_failing": [
+      "unreadable_or_contradicting_lightning_payments_refuse_the_sync"
+    ],
+    "rule": "A Lightning send's payment hash is the one its bolt11 names."
+  },
+  {
+    "id": "coinos-preimage-proves-hash",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "        proven,\n    ];\n",
+    "replace": "        None,\n    ];\n",
+    "expect_failing": [
+      "bolt12_and_keysend_sends_take_the_hash_their_preimage_proves"
+    ],
+    "rule": "A BOLT12 or keysend send takes the payment hash its preimage proves."
+  },
+  {
+    "id": "coinos-payment-hashes-agree",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "    if hashes.any(|other| other != hash) {\n",
+    "replace": "    if false {\n",
+    "expect_failing": [
+      "unreadable_or_contradicting_lightning_payments_refuse_the_sync"
+    ],
+    "rule": "Every payment hash a Coinos record names must agree."
+  },
+  {
+    "id": "coinos-stated-hash-shape",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "            hex64(&lossy(&text)).ok_or_else(|| bad(\"a payment hash that is not 64 hex digits\"))?,\n",
+    "replace": "            hex64(&lossy(&text)).unwrap_or_default(),\n",
+    "expect_failing": [
+      "unreadable_or_contradicting_lightning_payments_refuse_the_sync"
+    ],
+    "rule": "A stated payment hash that is not 64 hex digits refuses the sync."
   }
 ]
