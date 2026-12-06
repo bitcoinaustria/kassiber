@@ -10807,8 +10807,8 @@
   {
     "id": "W-coinosv3-import-mark-stripped",
     "file": "crates/wallets/src/file_import/generic_json.rs",
-    "find": "\n                || s.as_str() == Some(kassiber_custody::evidence::COINOSV3_IMPORT_MARK))",
-    "replace": ")",
+    "find": "\n                || s.as_str() == Some(kassiber_custody::evidence::COINOSV3_IMPORT_MARK)\n",
+    "replace": "\n",
     "expect_failing": [
       "coinosv3_rows_carry_the_import_mark_a_generic_file_cannot"
     ],

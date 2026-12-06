@@ -3667,8 +3667,8 @@
   {
     "id": "coinos-internal-no-payment-hash",
     "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
-    "find": "        \"lightning\" | \"bolt12\" => lightning_hash(row, &kind, &id)?,\n",
-    "replace": "        \"lightning\" | \"bolt12\" | \"internal\" => lightning_hash(row, &kind, &id)?,\n",
+    "find": "        \"lightning\" | \"bolt12\" => lightning_hash(row, &kind, &id, inbound)?,\n",
+    "replace": "        \"lightning\" | \"bolt12\" | \"internal\" => lightning_hash(row, &kind, &id, inbound)?,\n",
     "expect_failing": [
       "the_regtest_history_imports_to_the_accounts_balance"
     ],
@@ -3743,5 +3743,85 @@
       "unreadable_or_contradicting_lightning_payments_refuse_the_sync"
     ],
     "rule": "A stated payment hash that is not 64 hex digits refuses the sync."
+  },
+  {
+    "id": "coinos-wallet-refuses-file-imports",
+    "file": "crates/wallets/src/file_import/exchange.rs",
+    "find": "    if !API_ONLY_KINDS.contains(&actual.as_str()) {\n",
+    "replace": "    if true {\n",
+    "expect_failing": [
+      "no_file_imports_into_a_coinos_wallet"
+    ],
+    "rule": "No file imports into a coinos wallet, which only its API sync writes."
+  },
+  {
+    "id": "coinos-wallet-file-import-guard-runs",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "        exchange::refuse_api_only(conn, wallet)?;\n",
+    "replace": "",
+    "expect_failing": [
+      "no_file_imports_into_a_coinos_wallet"
+    ],
+    "rule": "Every file import checks its wallet is not API-only before reading rows into it."
+  },
+  {
+    "id": "sync-payment-hash-mark-stripped",
+    "file": "crates/wallets/src/file_import/generic_json.rs",
+    "find": "\n                || s.as_str() == Some(kassiber_custody::evidence::SYNC_PAYMENT_HASH_MARK))",
+    "replace": ")",
+    "expect_failing": [
+      "the_sync_marks_the_hashes_it_wrote_and_no_file_can"
+    ],
+    "rule": "No input but an exchange sync can supply its payment-hash mark."
+  },
+  {
+    "id": "sync-payment-hash-mark-stamped",
+    "file": "crates/wallets/src/file_import/exchange_api.rs",
+    "find": "        if matches!(record.fields.get(\"payment_hash\"), Some(Sql::Text(_))) {\n",
+    "replace": "        if false {\n",
+    "expect_failing": [
+      "the_sync_marks_the_hashes_it_wrote_and_no_file_can"
+    ],
+    "rule": "An exchange sync marks every row whose payment hash it wrote."
+  },
+  {
+    "id": "coinos-wallet-takes-book-network",
+    "file": "crates/wallets/src/network.rs",
+    "find": "                \"coinosv3\",\n                \"coinos\",\n",
+    "replace": "                \"coinosv3\",\n",
+    "expect_failing": [
+      "the_coinos_wallet_takes_the_books_network"
+    ],
+    "rule": "A new coinos wallet takes the book's chain and network, as a Phoenix wallet does."
+  },
+  {
+    "id": "coinos-sync-fills-wallet-network",
+    "file": "crates/wallets/src/file_import/exchange_api.rs",
+    "find": "            if crate::network::fill_scope(conn, profile, &wallet.id, &kind)? {\n",
+    "replace": "            if false && crate::network::fill_scope(conn, profile, &wallet.id, &kind)? {\n",
+    "expect_failing": [
+      "the_coinos_wallet_takes_the_books_network"
+    ],
+    "rule": "A sync gives a wallet an earlier build created without the book's network that network."
+  },
+  {
+    "id": "coinos-ref-must-be-a-preimage",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "                .ok_or_else(|| bad(\"a preimage that is not 64 hex digits\"))?,\n",
+    "replace": "                .unwrap_or_default(),\n",
+    "expect_failing": [
+      "unreadable_or_contradicting_lightning_payments_refuse_the_sync"
+    ],
+    "rule": "A Coinos Lightning payment whose ref is not a 64-hex preimage refuses the sync."
+  },
+  {
+    "id": "coinos-undecoded-send-needs-preimage",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "    if !inbound && decoded.is_none() && proven.is_none() {\n",
+    "replace": "    if false {\n",
+    "expect_failing": [
+      "bolt12_and_keysend_sends_take_the_hash_their_preimage_proves"
+    ],
+    "rule": "A BOLT12 or keysend send takes a payment hash only from its preimage, never from a stated one alone."
   }
 ]

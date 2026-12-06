@@ -17,8 +17,9 @@ const HASH: &str = "111111111111111111111111111111111111111111111111111111111111
 const SAT: i64 = 1_000;
 const PAID: &str = "2026-02-01T10:00:00Z";
 const SETTLED: &str = "2026-02-01T10:00:02Z";
-/// A Coinos Lightning row's evidence, as the sync stores it.
-const COINOS_LN: &str = r#"{"type": "lightning", "normalized_network": "lightning"}"#;
+/// A Coinos Lightning row's evidence, as the sync stores it: its own mark
+/// on the hash it wrote.
+const COINOS_LN: &str = r#"{"type": "lightning", "normalized_network": "lightning", "_kassiber_payment_hash_by": "coinos_api"}"#;
 
 /// A Coinos account funded with 0.01 BTC.
 fn book() -> Connection {
@@ -214,16 +215,36 @@ fn coinos_lightning_send_to_a_coinosv3_ln_receive_books_a_transfer() {
 /// The Coinos sync's hash counts as an adapter's, like Strike's importer's:
 /// it links with a counterpart whose hash is only self-reported (a generic
 /// file in an NWC wallet). The same row from a generic file (an import run
-/// in the `coinos` wallet), or without an import run in another platform's
-/// wallet, is self-reported too, and two self-reported hashes never link.
+/// in the `coinos` wallet), without the sync's mark (a hash another input
+/// filled onto a hashless sync row), with another writer's mark, or
+/// without an import run in another platform's wallet, is self-reported
+/// too, and two self-reported hashes never link.
 #[test]
 fn the_coinos_sync_hash_is_an_adapters_and_a_generic_files_is_not() {
-    for case in ["sync", "generic file", "other platform"] {
+    for case in [
+        "sync",
+        "generic file",
+        "unmarked",
+        "other mark",
+        "other platform",
+    ] {
         let conn = book();
         insert_wallet(&conn, "w-nwc", "Wallet", "nwc", json!({}));
         coinos_send(&conn, BTC / 200);
         match case {
             "generic file" => imported(&conn, "co-out", "generic_ledger"),
+            "unmarked" | "other mark" => {
+                let raw = if case == "unmarked" {
+                    r#"{"type": "lightning", "normalized_network": "lightning"}"#
+                } else {
+                    r#"{"type": "lightning", "normalized_network": "lightning", "_kassiber_payment_hash_by": "kraken_api"}"#
+                };
+                conn.execute(
+                    "UPDATE transactions SET raw_json = ? WHERE id = 'co-out'",
+                    [raw],
+                )
+                .unwrap();
+            }
             "other platform" => {
                 conn.execute("UPDATE wallets SET kind = 'kraken' WHERE id = 'w-co'", [])
                     .unwrap();
@@ -391,4 +412,50 @@ fn a_coinos_send_to_a_coinosv3_ark_receive_is_suggested_by_amount_and_time() {
             "strong".to_owned()
         )]
     );
+}
+
+/// In a regtest book the sync gives the Coinos wallet the book's chain and
+/// network, as a new Phoenix wallet takes them: the send and the receipt
+/// meet on one network and link. A Coinos wallet that names no network
+/// reads as mainnet and never meets the regtest receipt.
+#[test]
+fn a_coinos_send_links_to_phoenix_in_a_regtest_book() {
+    for scoped in [true, false] {
+        let conn = book();
+        conn.execute(
+            "INSERT INTO book_network_bindings(profile_id,environment_id,environment,domains_json,acknowledgements_json,inventory_digest,created_at) VALUES('p','env','regtest','[]','[]','','2026-01-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        let regtest = json!({"chain": "bitcoin", "network": "regtest"});
+        if scoped {
+            let config = json!({"backend": "coinos", "chain": "bitcoin", "network": "regtest"});
+            conn.execute(
+                "UPDATE wallets SET config_json = ? WHERE id = 'w-co'",
+                [config.to_string()],
+            )
+            .unwrap();
+        }
+        insert_wallet(&conn, "w-ph", "Phoenix", "phoenix", regtest);
+        coinos_send(&conn, BTC / 200);
+        hashed_row(
+            &conn,
+            "ph-in",
+            "w-ph",
+            SETTLED,
+            "inbound",
+            BTC / 200,
+            0,
+            "lightning_received",
+            r#"{"type": "lightning_received"}"#,
+            "importer",
+        );
+        imported(&conn, "ph-in", "phoenix_csv");
+        run_journals(&conn);
+        if scoped {
+            assert_eq!(decisions(&conn), linked("co-out", "ph-in"));
+        } else {
+            assert!(decisions(&conn).is_empty(), "{:?}", decisions(&conn));
+        }
+    }
 }

@@ -74,7 +74,10 @@ if any). The mapper stores it in the record's typed `payment_hash` with the
 the other side's Lightning row
 ([exchange Lightning payments](custody-resolution.md#exchange-lightning-payments));
 the text label alone is not authority, custody also needs the row's
-provenance (today only the Coinos sync's, `coinos_api`). The sync refuses,
+provenance (today only the Coinos sync's, `coinos_api`). The sync marks
+each such row with the reserved raw key `_kassiber_payment_hash_by`
+(`<kind>_api`), which the import strips from every input, so the loader can
+tell the sync's hash from one another input filled. The sync refuses,
 naming the payment, a hash whose invoice names another network than the
 book's (mainnet in a book without a network binding), inside the same
 write as the rows; a file export that sets an invoice network is refused

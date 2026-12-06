@@ -316,7 +316,7 @@ fn payment(row: &Py) -> Result<Option<Event>, AppError> {
     let raw =
         raw(row, &kind, rail, inbound).ok_or_else(|| bad("no transaction id Kassiber can read"))?;
     let payment_hash = match kind.as_str() {
-        "lightning" | "bolt12" => lightning_hash(row, &kind, &id)?,
+        "lightning" | "bolt12" => lightning_hash(row, &kind, &id, inbound)?,
         // An internal transfer stays inside Coinos, also when it carries the
         // bolt11 Coinos minted for it: no other wallet saw that payment.
         _ => None,
@@ -344,10 +344,17 @@ fn payment(row: &Py) -> Result<Option<Event>, AppError> {
 /// checked against the book's) and the SHA-256 of the preimage in `ref`.
 /// The preimage proves the hash where Kassiber decodes no invoice: a BOLT12
 /// invoice (`lni1…`; Coinos books a BOLT12 send as `lightning`, a receipt
-/// as `bolt12`) or a keysend (`hash` is its 64-hex label). Any other
-/// `hash` on a `lightning` row must decode as a bolt11, or the payment is
-/// refused. The invoice and the preimage are never kept.
-fn lightning_hash(row: &Py, kind: &str, id: &str) -> Result<Option<PaymentHash>, AppError> {
+/// as `bolt12`) or a keysend (`hash` is its 64-hex label); such a send
+/// takes a hash only from its preimage, never from a stated one alone. Any
+/// other `hash` on a `lightning` row must decode as a bolt11, and a `ref`
+/// must be a 64-hex preimage, or the payment is refused. The invoice and
+/// the preimage are never kept.
+fn lightning_hash(
+    row: &Py,
+    kind: &str,
+    id: &str,
+    inbound: bool,
+) -> Result<Option<PaymentHash>, AppError> {
     let bad = |what: &str| malformed("Coinos", id, what);
     let stated = match str_or_none(at(row, "payment_hash")) {
         None => None,
@@ -370,10 +377,21 @@ fn lightning_hash(row: &Py, kind: &str, id: &str) -> Result<Option<PaymentHash>,
                 .ok_or_else(|| bad("a Lightning invoice Kassiber cannot read"))?,
         )
     };
-    let proven = str_or_none(at(row, "ref"))
-        .and_then(|preimage| hex64(&lossy(&preimage)))
-        .and_then(|preimage| <[u8; 32] as bitcoin::hex::FromHex>::from_hex(&preimage).ok())
-        .map(|preimage| sha256::Hash::hash(&preimage).to_string());
+    let proven = match str_or_none(at(row, "ref")).map(|preimage| lossy(&preimage)) {
+        None => None,
+        Some(preimage) if preimage.is_empty() => None,
+        Some(preimage) => Some(
+            hex64(&preimage)
+                .and_then(|preimage| <[u8; 32] as bitcoin::hex::FromHex>::from_hex(&preimage).ok())
+                .map(|preimage| sha256::Hash::hash(&preimage).to_string())
+                .ok_or_else(|| bad("a preimage that is not 64 hex digits"))?,
+        ),
+    };
+    // A send whose invoice Kassiber does not decode: only the preimage
+    // proves which payment it was.
+    if !inbound && decoded.is_none() && proven.is_none() {
+        return Ok(None);
+    }
     let named = [
         stated,
         decoded.as_ref().map(|invoice| invoice.payment_hash.clone()),

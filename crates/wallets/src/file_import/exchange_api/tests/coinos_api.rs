@@ -876,7 +876,7 @@ fn lightning_payments_store_their_payment_hash() {
 /// `hash`, and a keysend with its 64-hex label there: Kassiber decodes
 /// neither, so the hash is the one the preimage proves, with no invoice
 /// network to check (also in a mainnet book). Without a preimage there is
-/// no hash.
+/// no hash, also when the record states one.
 #[test]
 fn bolt12_and_keysend_sends_take_the_hash_their_preimage_proves() {
     let send = |n: u32, hash: J, preimage: J| {
@@ -888,7 +888,10 @@ fn bolt12_and_keysend_sends_take_the_hash_their_preimage_proves() {
             json!({"fee": 0, "ourfee": 1, "hash": hash, "ref": preimage}),
         )
     };
+    let mut stated = send(4, json!(TX_OUT), J::Null);
+    stated["payment_hash"] = json!(SEND_HASH);
     let rows = vec![
+        stated,
         send(3, recorded(OFFER, "hash"), J::Null),
         send(2, json!(TX_IN), recorded(SEND, "ref")),
         send(1, recorded(OFFER, "hash"), recorded(OFFER, "ref")),
@@ -908,7 +911,8 @@ fn bolt12_and_keysend_sends_take_the_hash_their_preimage_proves() {
         vec![
             paid(1, Some(OFFER_HASH)),
             paid(2, Some(SEND_HASH)),
-            paid(3, None)
+            paid(3, None),
+            paid(4, None)
         ]
     );
 }
@@ -943,6 +947,10 @@ fn unreadable_or_contradicting_lightning_payments_refuse_the_sync() {
         (
             with(1, "payment_hash", json!("f694")),
             "a payment hash that is not 64 hex digits",
+        ),
+        (
+            with(2, "ref", json!("not-a-preimage")),
+            "a preimage that is not 64 hex digits",
         ),
     ];
     for (rows, said) in cases {
@@ -997,7 +1005,7 @@ fn a_sync_fills_the_payment_hash_an_earlier_build_left_out() {
     first
         .conn
         .execute(
-            "UPDATE transactions SET payment_hash = NULL, payment_hash_source = NULL",
+            "UPDATE transactions SET payment_hash = NULL, payment_hash_source = NULL, raw_json = json_remove(raw_json, '$._kassiber_payment_hash_by')",
             [],
         )
         .unwrap();
@@ -1016,5 +1024,162 @@ fn a_sync_fills_the_payment_hash_an_earlier_build_left_out() {
             "SELECT count(*) FROM transactions WHERE payment_hash_source = 'importer'"
         ),
         3
+    );
+    // The sync's mark comes with the hash it fills.
+    assert_eq!(
+        count(
+            &first.conn,
+            "SELECT count(*) FROM transactions WHERE json_extract(raw_json, '$._kassiber_payment_hash_by') = 'coinos_api' AND payment_hash IS NOT NULL"
+        ),
+        3
+    );
+}
+
+/// No file imports into a `coinos` wallet: only the sync writes it, so a
+/// Phoenix export cannot fill an `importer` hash onto a hashless sync row
+/// (an internal payment), and a generic file cannot add rows beside the
+/// sync's. Nothing changes.
+#[test]
+fn no_file_imports_into_a_coinos_wallet() {
+    let (_, run) = sync_with(payments());
+    run.result.unwrap();
+    let before = hashes(&run.conn);
+    let internal = format!("coinos:{}", id(7));
+    let phoenix = format!(
+        "date,id,type,amount_msat,mining_fee_sat,service_fee_msat,payment_hash\n2024-12-05T12:07:00Z,{internal},lightning_received,1050000,0,0,{SEND_HASH}\n"
+    );
+    let generic = format!(
+        "id,occurred_at,direction,asset,amount,fee,kind\r\n{internal},2024-12-05T12:07:00Z,inbound,BTC,0.0000105,0,deposit\r\n"
+    );
+    for (content, format) in [
+        (phoenix.as_str(), crate::file_import::Format::Phoenix),
+        (generic.as_str(), crate::file_import::Format::Csv),
+    ] {
+        let error =
+            crate::file_import::tests::import_with(&run.conn, content, format, "Coinos", None)
+                .unwrap_err();
+        assert_eq!(error.code, "wallet_kind_mismatch", "{}", error.message);
+        assert!(
+            error.message.contains("only its API sync writes"),
+            "{}",
+            error.message
+        );
+    }
+    assert_eq!(hashes(&run.conn), before);
+}
+
+/// The sync marks each row whose payment hash it wrote with its own reserved
+/// key, which custody's loader reads as the hash's provenance; a row without
+/// a hash has none. A file that brings the key along is stripped of it.
+#[test]
+fn the_sync_marks_the_hashes_it_wrote_and_no_file_can() {
+    let (_, run) = sync_with(payments());
+    run.result.unwrap();
+    for n in 1..=12 {
+        let marked = raw_of(&run.conn, n)
+            .get("_kassiber_payment_hash_by")
+            .cloned();
+        let expected = [1, 2, 9].contains(&n).then(|| json!("coinos_api"));
+        assert_eq!(marked, expected, "payment {n}");
+    }
+    let forged = "id,occurred_at,direction,asset,amount,fee,kind,payment_hash,payment_hash_source,raw_json\r\nforged,2024-12-05T12:00:00Z,inbound,BTC,0.0001,0,deposit,5555555555555555555555555555555555555555555555555555555555555555,importer,\"{\"\"_kassiber_payment_hash_by\"\": \"\"coinos_api\"\", \"\"type\"\": \"\"lightning\"\"}\"\r\n";
+    crate::file_import::tests::import_with(
+        &run.conn,
+        forged,
+        crate::file_import::Format::Csv,
+        "Source",
+        None,
+    )
+    .unwrap();
+    let raw: String = run
+        .conn
+        .query_row(
+            "SELECT raw_json FROM transactions WHERE external_id='forged'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let raw: J = serde_json::from_str(&raw).unwrap();
+    assert_eq!(raw["type"], json!("lightning"));
+    assert_eq!(raw.get("_kassiber_payment_hash_by"), None, "{raw}");
+}
+
+/// The wallet a sync creates takes the book's chain and network, as a new
+/// Phoenix wallet does; a wallet an earlier build created with its backend
+/// alone takes them on the next sync, and a stored value is never
+/// overwritten. A book without a network binding adds nothing.
+#[test]
+fn the_coinos_wallet_takes_the_books_network() {
+    let config = |conn: &Connection| -> J {
+        let text: String = conn
+            .query_row(
+                "SELECT config_json FROM wallets WHERE label='Coinos'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        serde_json::from_str(&text).unwrap()
+    };
+    let (server, synced) = sync_with(payments());
+    synced.result.unwrap();
+    let created = config(&synced.conn);
+    assert_eq!(
+        (&created["chain"], &created["network"]),
+        (&json!("bitcoin"), &json!("regtest"))
+    );
+    // An earlier build's wallet: the backend alone, then the chain alone.
+    for stored in [
+        json!({"backend": created["backend"]}),
+        json!({"backend": created["backend"], "chain": "bitcoin", "note": "kept"}),
+    ] {
+        synced
+            .conn
+            .execute(
+                "UPDATE wallets SET config_json=? WHERE label='Coinos'",
+                [stored.to_string()],
+            )
+            .unwrap();
+        loopback::sync(
+            &synced.conn,
+            &backend("coinos", &server.url),
+            "coinos",
+            "",
+            true,
+            online(),
+        )
+        .unwrap();
+        let filled = config(&synced.conn);
+        assert_eq!(
+            (&filled["chain"], &filled["network"]),
+            (&json!("bitcoin"), &json!("regtest")),
+            "{stored}"
+        );
+        assert_eq!(
+            filled["note"],
+            stored.get("note").cloned().unwrap_or(J::Null)
+        );
+    }
+    let unbound = {
+        let server = fake(
+            sample(REGTEST_IN_FLIGHT)
+                .into_iter()
+                .filter(|row| row["type"] != "lightning")
+                .collect(),
+            401,
+        );
+        run(
+            &backend("coinos", &server.url),
+            "coinos",
+            "",
+            true,
+            online(),
+        )
+    };
+    unbound.result.unwrap();
+    let plain = config(&unbound.conn);
+    assert_eq!(
+        (plain.get("chain"), plain.get("network")),
+        (None, None),
+        "{plain}"
     );
 }

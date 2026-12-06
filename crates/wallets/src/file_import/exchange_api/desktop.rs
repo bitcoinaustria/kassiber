@@ -138,7 +138,7 @@ pub fn preview(
             let mapped = read(assets::Scope::Bitcoin)?;
             let mut preview = assets::Preview::from_tally(&mapped.tally);
             preview.crypto_refused = Some(error.message.clone());
-            let (_, normalized) = normalized_rows(mapped.records.clone())?;
+            let (_, normalized) = normalized_rows(mapped.records.clone(), exchange.kind)?;
             let token = history_token(&book_id(conn)?, &kind, &normalized);
             let mut envelope = preview.envelope(source);
             kassiber_envelope::set(&mut envelope, "preview_token", s(token));
@@ -148,7 +148,7 @@ pub fn preview(
     };
     let mut preview = assets::Preview::from_tally(&mapped.tally);
     // The sync after the answer imports only this history (`check_history`).
-    let (_, normalized) = normalized_rows(mapped.records.clone())?;
+    let (_, normalized) = normalized_rows(mapped.records.clone(), exchange.kind)?;
     let token = history_token(&book_id(conn)?, &kind, &normalized);
     let field = |record: &Py, key: &str| {
         kassiber_envelope::get(record, key)

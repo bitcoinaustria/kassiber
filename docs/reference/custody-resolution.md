@@ -624,7 +624,9 @@ ledger, CSV or JSON file may write any label. The journal loader reads each
 hashed row's provenance (`payment_hash_provenance`): the format of every
 file import that created it, or for a row no file import created,
 `btcpay_sync` in a BTCPay-synced wallet and `coinos_api` in a `coinos`
-wallet (the Coinos API sync's). An `importer` hash is an adapter's only when
+wallet whose raw object carries the Coinos sync's own mark
+(`_kassiber_payment_hash_by`; every input has it stripped, and no file
+imports into a `coinos` wallet). An `importer` hash is an adapter's only when
 every import of its row was Strike's, River's, Phoenix's, the Bull Bitcoin
 wallet's or coinos v3's own CSV format, or the row is the Coinos sync's; a
 `btcpay` or `btcpay_bark` hash only from

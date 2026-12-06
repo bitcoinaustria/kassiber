@@ -193,7 +193,7 @@ pub fn execute_recording(
         return Err(echo_refusal(label));
     }
     let fetched = records.len();
-    let (mut rows, mut normalized) = normalized_rows(records)?;
+    let (mut rows, mut normalized) = normalized_rows(records, exchange.kind)?;
     if exchange.kind == "kraken" {
         reversed(&rows, &mut normalized)?;
     }
@@ -219,6 +219,13 @@ pub fn execute_recording(
     // stored-id errors leave scrubbed.
     let result = guard_voided(conn, &wallet.id, &voided)
         .and_then(|()| guard_networks(conn, profile, label, &networks))
+        .and_then(|()| {
+            // A wallet an earlier build created without the book's network.
+            if crate::network::fill_scope(conn, profile, &wallet.id, &kind)? {
+                invalidate_journals(conn, profile)?;
+            }
+            Ok(())
+        })
         .and_then(|()| stored_ids(exchange, conn, &wallet.id, &mut rows, &mut normalized))
         .and_then(|()| match exchange.stored_ids {
             Some(settle) => {
@@ -883,7 +890,7 @@ fn stored_ids(
         .map(|row| row.original.clone().unwrap_or(Py::Null))
         .collect();
     if binance::stored_ids(conn, wallet, &mut records)? {
-        (*rows, *normalized) = normalized_rows(records)?;
+        (*rows, *normalized) = normalized_rows(records, exchange.kind)?;
     }
     Ok(())
 }
@@ -913,8 +920,12 @@ fn reversed(rows: &[csv::Row], normalized: &mut [Record]) -> Result<(), AppError
     Ok(())
 }
 
-/// Fetched records as import rows and normalized records.
-fn normalized_rows(records: Vec<Py>) -> Result<(Vec<csv::Row>, Vec<Record>), AppError> {
+/// Fetched records of exchange `kind` as import rows and normalized
+/// records. A record whose payment hash the sync wrote is marked with the
+/// writer (`SYNC_PAYMENT_HASH_MARK`, `<kind>_api`), which `normalize` strips
+/// from every input.
+fn normalized_rows(records: Vec<Py>, kind: &str) -> Result<(Vec<csv::Row>, Vec<Record>), AppError> {
+    use kassiber_custody::evidence::SYNC_PAYMENT_HASH_MARK;
     let rows: Vec<csv::Row> = records
         .into_iter()
         .map(|record| csv::Row {
@@ -924,7 +935,19 @@ fn normalized_rows(records: Vec<Py>) -> Result<(Vec<csv::Row>, Vec<Record>), App
             original: Some(record),
         })
         .collect();
-    let normalized = rows.iter().map(normalize).collect::<Result<Vec<_>, _>>()?;
+    let mut normalized = rows.iter().map(normalize).collect::<Result<Vec<_>, _>>()?;
+    let writer = json!({ SYNC_PAYMENT_HASH_MARK: format!("{kind}_api") });
+    for record in &mut normalized {
+        if matches!(record.fields.get("payment_hash"), Some(Sql::Text(_))) {
+            let raw = with_learned(
+                &string(&record.fields, "raw_json"),
+                &writer,
+                &[SYNC_PAYMENT_HASH_MARK],
+                &[],
+            )?;
+            record.fields.insert("raw_json".into(), Sql::Text(raw));
+        }
+    }
     Ok((rows, normalized))
 }
 

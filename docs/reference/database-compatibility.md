@@ -541,7 +541,11 @@ binding `coinos`, so no stored book holds a row the wider registry decides
 differently, and a Coinos sync marks the journals stale like any import.
 An older build that reopens a book holding a `coinos` wallet reads it as an
 ordinary wallet: its withdrawals do not link to the owner's wallets. Use the
-current binary for such books.
+current binary for such books. The same holds for the Coinos Lightning
+payment hashes (2026-12-06, [Coinos](coinos.md#lightning-payment-hashes)):
+an older development build of the Coinos stack reads them as self-reported,
+so a book whose journals it rebuilds after a sync filled them loses the
+links; use the current binary.
 
 ## BTCPay Bark on-chain settlements
 

@@ -57,7 +57,16 @@ pub fn new_config(
         ]
         .iter()
         .any(|k| value.get(k).is_some_and(descriptors::truthy))
-            || ["coreln", "lnd", "lightning", "nwc", "phoenix", "coinosv3"].contains(&kind)
+            || [
+                "coreln",
+                "lnd",
+                "lightning",
+                "nwc",
+                "phoenix",
+                "coinosv3",
+                "coinos",
+            ]
+            .contains(&kind)
         {
             let chain = if ["liquid", "lbtc", "elements"]
                 .contains(&descriptors::field(&value, "chain").as_str())
@@ -78,6 +87,37 @@ pub fn new_config(
         }
     }
     Ok(value)
+}
+/// Gives a stored wallet of `kind` the chain and network a new one would
+/// take in this book ([`new_config`]), where it names none: the Coinos sync
+/// fills a wallet an earlier build created with its backend alone, so its
+/// Lightning rows meet the owner's wallets on the book's network. Never
+/// overwrites a stored value. Returns whether the configuration changed.
+pub fn fill_scope(
+    conn: &Connection,
+    profile: &str,
+    wallet: &str,
+    kind: &str,
+) -> Result<bool, AppError> {
+    let stored: String = conn
+        .query_row(
+            "SELECT config_json FROM wallets WHERE id=?",
+            [wallet],
+            |r| r.get(0),
+        )
+        .map_err(database_error)?;
+    let config: Value = serde_json::from_str(&stored).unwrap_or_else(|_| json!({}));
+    let filled = new_config(conn, profile, kind, config.clone())?;
+    if filled == config {
+        return Ok(false);
+    }
+    guard(conn, profile, &filled, Some(&config))?;
+    conn.execute(
+        "UPDATE wallets SET config_json=? WHERE id=?",
+        [config::stored_json(&filled).as_str(), wallet],
+    )
+    .map_err(database_error)?;
+    Ok(true)
 }
 #[derive(PartialEq)]
 struct Evidence {

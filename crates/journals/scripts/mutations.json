@@ -6527,11 +6527,31 @@
   {
     "id": "coinos-api-provenance-kind",
     "file": "crates/journals/src/loader/direct.rs",
-    "find": "                } else if kind.as_deref() == Some(\"coinos\") {\n",
-    "replace": "                } else if kind.is_some() {\n",
+    "find": "                } else if kind.as_deref() == Some(\"coinos\") && coinos_sync_hash(raw.as_deref()) {\n",
+    "replace": "                } else if kind.is_some() && coinos_sync_hash(raw.as_deref()) {\n",
     "expect_failing": [
       "the_coinos_sync_hash_is_an_adapters_and_a_generic_files_is_not"
     ],
     "rule": "Only a coinos wallet's rows without an import run are the Coinos sync's; another platform's stay self-reported."
+  },
+  {
+    "id": "coinos-api-provenance-needs-mark",
+    "file": "crates/journals/src/loader/direct.rs",
+    "find": "                } else if kind.as_deref() == Some(\"coinos\") && coinos_sync_hash(raw.as_deref()) {\n",
+    "replace": "                } else if kind.as_deref() == Some(\"coinos\") {\n",
+    "expect_failing": [
+      "the_coinos_sync_hash_is_an_adapters_and_a_generic_files_is_not"
+    ],
+    "rule": "A coinos wallet's hash counts as the sync's only with the sync's own raw mark, not by the wallet kind alone."
+  },
+  {
+    "id": "coinos-api-provenance-mark-value",
+    "file": "crates/journals/src/loader/direct.rs",
+    "find": "                == Some(\"coinos_api\")\n",
+    "replace": "                .is_some()\n",
+    "expect_failing": [
+      "the_coinos_sync_hash_is_an_adapters_and_a_generic_files_is_not"
+    ],
+    "rule": "Only the Coinos sync's mark value names its hash; another writer's mark does not."
   }
 ]
