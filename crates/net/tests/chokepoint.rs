@@ -12,7 +12,9 @@ use toml_edit::{DocumentMut, Item, TableLike};
 fn compact(source: &str) -> String {
     let mut out = String::with_capacity(source.len());
     if source.is_ascii() {
-        for chunk in source.split_ascii_whitespace() {
+        // Include vertical tab (U+000B), which Rust treats as whitespace but
+        // `str::split_ascii_whitespace` leaves intact.
+        for chunk in source.split(|c: char| c.is_ascii_whitespace() || c == '\u{000B}') {
             out.push_str(chunk);
         }
     } else {

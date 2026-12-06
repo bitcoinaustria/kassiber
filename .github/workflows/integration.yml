@@ -94,7 +94,9 @@ jobs:
 
       - name: Fetch pinned test data
         shell: bash
-        run: scripts/fetch-test-data.sh --only tests/data/sessions
+        # Building the wallet examples embeds non-session test fixtures via
+        # include_str!, and `pack` reads sessions.tar.gz to list examples.
+        run: scripts/fetch-test-data.sh
 
       - name: Set up Rust
         uses: ./.github/actions/setup-rust

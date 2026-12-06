@@ -27,6 +27,8 @@ remote=${KASSIBER_TEST_DATA_REMOTE:-origin}
 mode=fetch
 only_prefixes=()
 exclude_prefixes=()
+only_count=0
+exclude_count=0
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --check) mode=check; shift ;;
@@ -35,11 +37,13 @@ while [ "$#" -gt 0 ]; do
     --only)
       [ "$#" -ge 2 ] || { echo "--only requires a prefix" >&2; exit 2; }
       only_prefixes+=("${2%/}")
+      only_count=$((only_count + 1))
       shift 2
       ;;
     --exclude)
       [ "$#" -ge 2 ] || { echo "--exclude requires a prefix" >&2; exit 2; }
       exclude_prefixes+=("${2%/}")
+      exclude_count=$((exclude_count + 1))
       shift 2
       ;;
     -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
@@ -58,7 +62,7 @@ filter_entries() {
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     path=${line#* }
-    if [ "${#only_prefixes[@]}" -gt 0 ]; then
+    if [ "$only_count" -gt 0 ]; then
       keep=0
       for prefix in "${only_prefixes[@]}"; do
         case "$path" in
@@ -67,7 +71,7 @@ filter_entries() {
       done
       [ "$keep" -eq 1 ] || continue
     fi
-    if [ "${#exclude_prefixes[@]}" -gt 0 ]; then
+    if [ "$exclude_count" -gt 0 ]; then
       keep=1
       for prefix in "${exclude_prefixes[@]}"; do
         case "$path" in
@@ -81,7 +85,7 @@ filter_entries() {
 }
 
 filtered=0
-if [ "${#only_prefixes[@]}" -gt 0 ] || [ "${#exclude_prefixes[@]}" -gt 0 ]; then
+if [ "$only_count" -gt 0 ] || [ "$exclude_count" -gt 0 ]; then
   filtered=1
   entries=$(filter_entries)
 else
@@ -198,12 +202,15 @@ if [ -n "$missing" ]; then
     exit 1
   fi
   paths=()
+  total=0
   while IFS= read -r path; do
-    [ -n "$path" ] && paths+=("$path")
+    if [ -n "$path" ]; then
+      paths+=("$path")
+      total=$((total + 1))
+    fi
   done <<< "$missing"
   # Chunk pathspec arguments so Windows MSYS2 command-line limits stay safe.
   i=0
-  total=${#paths[@]}
   while [ "$i" -lt "$total" ]; do
     git -c core.autocrlf=false archive --format=tar "$commit" -- "${paths[@]:i:100}" | tar -xf -
     i=$((i + 100))

@@ -73,7 +73,7 @@ jobs:
   tax-engine:
     name: Rust crates
     if: github.event_name == 'push' || contains(fromJSON('["ci","ci-full"]'), github.event.label.name)
-    runs-on: blacksmith-4vcpu-ubuntu-2604
+    runs-on: ${{ github.event_name == 'pull_request' && 'blacksmith-4vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     # With every backend crate the workspace's test binaries alone run about
     # 18 minutes on the build machine (4 test threads), before this job's
     # builds and clippy.
@@ -175,7 +175,7 @@ jobs:
   chain-observers:
     name: Chain observers (Linux Docker)
     if: github.event_name == 'push' || github.event.label.name == 'ci-full'
-    runs-on: blacksmith-4vcpu-ubuntu-2604
+    runs-on: ${{ github.event_name == 'pull_request' && 'blacksmith-4vcpu-ubuntu-2604' || 'ubuntu-latest' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5

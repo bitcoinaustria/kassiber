@@ -392,6 +392,26 @@ impl Blobs {
         self.write_compressed(&path, bytes)
     }
 
+    fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
+        let suffix = format!(
+            "tmp{}-{}",
+            std::process::id(),
+            NEXT_TMP.fetch_add(1, Ordering::Relaxed)
+        );
+        let tmp = path.with_extension(suffix);
+        match fs::write(&tmp, bytes) {
+            Ok(()) => {}
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                fs::create_dir_all(path.parent().unwrap())?;
+                fs::write(&tmp, bytes)?;
+            }
+            Err(err) => return Err(err),
+        }
+        fs::rename(&tmp, path)
+    }
+
     fn write_compressed_level(
         &self,
         path: &Path,
@@ -399,12 +419,9 @@ impl Blobs {
         level: flate2::Compression,
     ) -> io::Result<()> {
         use flate2::write::GzEncoder;
-        fs::create_dir_all(path.parent().unwrap())?;
-        let tmp = path.with_extension(format!("tmp{}", std::process::id()));
         let mut encoder = GzEncoder::new(Vec::new(), level);
         io::Write::write_all(&mut encoder, bytes)?;
-        fs::write(&tmp, encoder.finish()?)?;
-        fs::rename(&tmp, path)
+        Self::write_atomic(path, &encoder.finish()?)
     }
 
     fn write_compressed(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -495,14 +512,7 @@ impl Blobs {
         if path.exists() || path.with_extension("gz").exists() {
             return Ok(());
         }
-        match fs::write(&path, bytes) {
-            Ok(()) => Ok(()),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                fs::create_dir_all(path.parent().unwrap())?;
-                fs::write(&path, bytes)
-            }
-            Err(err) => Err(err),
-        }
+        Self::write_atomic(&path, bytes)
     }
 
     /// The stored (compressed) size of a blob.
