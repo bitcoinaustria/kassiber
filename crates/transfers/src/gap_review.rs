@@ -368,17 +368,49 @@ const CLASSIFICATIONS: &[&str] = &[
     "external_gift",
     "external_loss",
     "external_payment",
+    "network_fee",
     "retained_custody",
     "suspense_continuation",
 ];
 fn custody(classification: &str) -> &'static str {
-    if classification.starts_with("external_") {
+    if classification.starts_with("external_") || classification == "network_fee" {
         "external_confirmed"
     } else if classification == "retained_custody" {
         "internal_reviewed"
     } else {
         "custody_suspense"
     }
+}
+/// The rail, chain and network of the observed source that feeds a suspense
+/// leg: a network fee belongs to the rail that paid it, so every source of
+/// the residual must share one scope (a bridge's suspense may carry the
+/// `untracked` rail of its route).
+fn fee_scope(component: &Value, suspense: &str) -> Result<(Value, Value, Value)> {
+    let legs = cs::list(component, "legs");
+    let mut scopes: Vec<(Value, Value, Value)> = Vec::new();
+    for allocation in cs::list(component, "allocations") {
+        if text(allocation, "sink_leg_id") != suspense {
+            continue;
+        }
+        let source_id = text(allocation, "source_leg_id");
+        if let Some(source) = legs.iter().find(|l| text(l, "id") == source_id) {
+            let scope = (
+                value(source, "rail"),
+                value(source, "chain"),
+                value(source, "network"),
+            );
+            if !scopes.contains(&scope) {
+                scopes.push(scope);
+            }
+        }
+    }
+    if scopes.len() != 1 {
+        return Err(fail(
+            "custody_gap_residual_fee_scope",
+            "A network-fee residual must come from sources on one rail and network",
+        ));
+    }
+    Ok(scopes.remove(0))
 }
 fn residual(context: &Value, classification: &str, source: &Value) -> Result<(Value, BigInt)> {
     let old = field(context, "component");
@@ -416,6 +448,24 @@ fn residual(context: &Value, classification: &str, source: &Value) -> Result<(Va
             );
             if classification.starts_with("external_") {
                 set(&mut leg, "role", s("external"));
+            }
+            // Network fees the owner attests: a fee of the source's own asset
+            // and rail (the suspense leg already matches it exactly) that
+            // consumes principal, never an observed-fee claim.
+            if classification == "network_fee" {
+                let (rail, chain, network) = fee_scope(old, &text(&leg, "id"))?;
+                set(&mut leg, "rail", rail);
+                set(&mut leg, "chain", chain);
+                set(&mut leg, "network", network);
+                set(&mut leg, "role", s("fee"));
+                set(
+                    &mut leg,
+                    "location_ref",
+                    s(format!(
+                        "network-fee:{}",
+                        text(field(context, "review"), "gap_id")
+                    )),
+                );
             }
             if classification == "retained_custody" {
                 set(&mut leg, "role", s("retained"));

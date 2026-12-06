@@ -15,6 +15,7 @@ pub mod document;
 pub mod document_chat;
 mod exchange;
 pub use exchange::WALLET_KIND_MISMATCH;
+mod fee_convention;
 mod fee_reading;
 pub use fee_reading::{
     quarantines as fee_reading_quarantines, HOLD_REASON as FEE_READING_HOLD_REASON,
@@ -67,6 +68,10 @@ pub struct Request {
     /// What to do with rows that look like a stored row under another id
     /// or amount (`changed::Conflict`); `None` refuses such an import.
     pub changed_rows: Option<ChangedRows>,
+    /// The file's own statement of whether a send's amount includes its
+    /// fee, for rows whose `amount_includes_fee` is blank; only generic
+    /// imports take it (`fee_convention`).
+    pub amount_includes_fee: Option<bool>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
@@ -203,7 +208,7 @@ impl Format {
                 &mut Default::default(),
             ),
             Self::TwentyOne => twentyone::parse(csv::load(file)?),
-            Self::Strike => strike::parse(csv::load(file)?),
+            Self::Strike => strike::parse(csv::rows(&csv::read_sig(file)?)?),
             Self::Pocket => pocket::parse(csv::load(file)?),
             Self::LedgerLive => ledgerlive::parse(
                 csv::rows(&csv::read_sig(file)?)?,
@@ -371,23 +376,12 @@ fn text(row: &Json, key: &str) -> String {
 /// an export marks the same row stored by an earlier run of that format,
 /// which kept the fee on top, fee-inclusive (`merge`).
 const FEE_INCLUSIVE_REPAIR: &str = "_fee_inclusive_repair";
-/// `amount_includes_fee` from a file row: an explicit true or false. A blank
-/// or absent value is false. Anything else is refused, so a spelled-out
-/// "false" or "0" never moves the fee into the amount.
-fn fee_flag(value: &str) -> Result<bool, AppError> {
-    match kassiber_pytext::lower(kassiber_pytext::strip(value)).as_str() {
-        "" | "false" | "0" | "no" => Ok(false),
-        "true" | "1" | "yes" => Ok(true),
-        _ => Err(AppError::new(
-            "validation",
-            format!(
-                "amount_includes_fee must be true or false, not '{}'",
-                kassiber_pytext::strip(value)
-            ),
-        )
-        .with_hint("Write true, false, 1, 0, yes or no, or leave the column blank for false.")),
-    }
-}
+/// A file row booked at a later moment of the same order than an earlier
+/// run of its format stored it: Strike's executed target order, which that
+/// run stored as the reservation, at its initiation and under the `Sale`
+/// kind. Re-importing the export moves such a stored row to the row's date
+/// and kind (`merge`).
+const REDATE_REPAIR: &str = "_redate_repair";
 fn optional(row: &Json, key: &str) -> Option<String> {
     let text = text(row, key);
     let text = kassiber_pytext::strip(&text);
@@ -666,6 +660,12 @@ struct Record {
     /// [`FEE_INCLUSIVE_REPAIR`]: a stored copy from this format may take the
     /// row's fee inclusion.
     fee_inclusive_repair: bool,
+    /// The row's file says whether its amount includes the fee: its own
+    /// `amount_includes_fee` or the file-wide statement (`fee_convention`).
+    fee_stated: bool,
+    /// [`REDATE_REPAIR`]: a stored copy from this format may take the row's
+    /// date and kind.
+    redate_repair: bool,
 }
 /// How a Bull Bitcoin wallet-history row books: it matches a transaction of
 /// the wallet by txid whatever its amounts, because an observation's own
@@ -731,7 +731,13 @@ fn normalize(input: &csv::Row) -> Result<Record, AppError> {
 /// inferred from the source label when the row names none.
 fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> {
     if let Some(original) = &input.original {
-        let prepared = generic_json::prepare(original)?;
+        let mut prepared = generic_json::prepare(original)?;
+        if let (Some(stated), Some(object)) = (
+            input.data.get(fee_convention::FILE_STATEMENT),
+            prepared.data.as_object_mut(),
+        ) {
+            object.insert(fee_convention::FILE_STATEMENT.into(), stated.clone());
+        }
         let mut record = normalize_labeled(&prepared, label)?;
         for key in ["kind", "description", "counterparty"] {
             match generic_json::metadata(original, key) {
@@ -804,6 +810,26 @@ fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> 
         dec(&text(row, "fee"))?.copy_abs()
     };
     let fee = parsed_fee.abs(&CTX).map_err(decimal_error)?;
+    // The row's own statement wins over the file's; its error keeps its
+    // place below.
+    let own_statement = fee_convention::statement(&text(row, "amount_includes_fee"));
+    // The file-wide statement is about sends that move an amount; a receipt
+    // keeps its own, and a fee-only row (no amount) reads the same either way.
+    let file_statement = row
+        .get(fee_convention::FILE_STATEMENT)
+        .and_then(Json::as_bool)
+        .filter(|_| direction == "outbound" && !amount.is_zero());
+    let includes_fee = match &own_statement {
+        Ok(own) => own.or(file_statement),
+        Err(_) => None,
+    };
+    // What a fee-inclusive send moved: a derived value prices it, not the
+    // fee in its amount.
+    let priced_amount = if includes_fee == Some(true) && direction == "outbound" && fee <= amount {
+        amount.sub(&fee, &CTX).map_err(decimal_error)?
+    } else {
+        amount.clone()
+    };
     let rate = (!text(row, "fiat_rate").is_empty())
         .then(|| PriceNumber::import_price(&text(row, "fiat_rate"), "fiat_rate"))
         .transpose()?;
@@ -824,9 +850,29 @@ fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> 
                         "fiat_value must be a finite decimal number",
                     ));
                 }
-                r.multiply(&amount)?.finite("fiat_value")
+                r.multiply(&priced_amount)?.finite("fiat_value")
             })
             .transpose()?,
+    };
+    // The generic ledger pairs a rate and a total over the whole debit; a
+    // fee-inclusive send prices the principal it moved. A stated total (a
+    // cash leg) keeps its value and takes the principal's rate; a stated unit
+    // rate (a mapped rate column) keeps its rate and reprices the principal.
+    let (rate, value) = match (&rate, &value) {
+        (Some(unit), Some(PriceNumber::Finite(total)))
+            if text(row, "pricing_method") == "generic_ledger"
+                && priced_amount != amount
+                && !priced_amount.is_zero() =>
+        {
+            if row.get("ledger_rate_given").and_then(Json::as_bool) == Some(true) {
+                let repriced = unit.multiply(&priced_amount)?.finite("fiat_value")?;
+                (rate, Some(repriced))
+            } else {
+                let unit = total.div(&priced_amount, &CTX).map_err(decimal_error)?;
+                (Some(PriceNumber::Finite(unit)), value)
+            }
+        }
+        _ => (rate, value),
     };
     // A value-only price stays a total assertion: its unit rate is validated
     // but not stored, so a later amount correction cannot rescale it.
@@ -840,8 +886,8 @@ fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> 
                 ));
             }
         }
-        (None, Some(PriceNumber::Finite(value))) if !amount.is_zero() => {
-            let rate = value.div(&amount, &CTX).map_err(decimal_error)?;
+        (None, Some(PriceNumber::Finite(value))) if !priced_amount.is_zero() => {
+            let rate = value.div(&priced_amount, &CTX).map_err(decimal_error)?;
             PriceNumber::Finite(rate).finite("fiat_rate")?;
         }
         _ => (),
@@ -860,6 +906,9 @@ fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> 
         raw.clone()
     } else {
         let mut raw = row.clone();
+        raw.as_object_mut()
+            .unwrap()
+            .remove(fee_convention::FILE_STATEMENT);
         if let Some(rest) = &input.rest {
             raw.as_object_mut()
                 .unwrap()
@@ -872,6 +921,10 @@ fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> 
         .map_or_else(|| config::stored_json(&supplied_raw), str::to_owned);
     let (raw_json, raw) = generic_json::raw(&Py::from(supplied_raw.as_str()))?;
     let (raw_json, raw) = generic_json::stamp_provenance(label, raw_json, raw)?;
+    let (raw_json, raw) = match (&own_statement, file_statement) {
+        (Ok(None), Some(stated)) => fee_convention::stamp(raw_json, raw, stated)?,
+        _ => (raw_json, raw),
+    };
     let occurred = timestamp(row, &["occurred_at", "timestamp", "date"], true)?.unwrap();
     let confirmed = timestamp(row, &["confirmed_at"], false)?;
     let pricing_timestamp = timestamp(row, &["pricing_timestamp"], false)?
@@ -996,9 +1049,17 @@ fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> 
         Sql::Integer(units("amount", &amount, &parsed_amount)?),
     );
     fields.insert("fee".into(), Sql::Integer(units("fee", &fee, &parsed_fee)?));
+    own_statement?;
+    if includes_fee == Some(true) && direction == "outbound" && fee > amount {
+        return Err(AppError::new(
+            "validation",
+            "A send's fee exceeds its amount, which amount_includes_fee says contains the fee",
+        )
+        .with_hint("Check the row's amount and fee, or state amount_includes_fee false if the fee was paid on top."));
+    }
     fields.insert(
         "amount_includes_fee".into(),
-        Sql::Integer(i64::from(fee_flag(&text(row, "amount_includes_fee"))?)),
+        Sql::Integer(i64::from(includes_fee.unwrap_or(false))),
     );
     fields.insert(
         "fiat_currency".into(),
@@ -1093,6 +1154,8 @@ fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> 
         bark_sync: label.starts_with("btcpay-bark:"),
         reversed_by: None,
         fee_inclusive_repair: row.get(FEE_INCLUSIVE_REPAIR) == Some(&Json::Bool(true)),
+        fee_stated: includes_fee.is_some(),
+        redate_repair: row.get(REDATE_REPAIR) == Some(&Json::Bool(true)),
     })
 }
 /// `_validate_import_price_currency(profile, normalized)`.
@@ -1358,7 +1421,8 @@ fn stored_row(conn: &Connection, id: &str) -> Result<Option<Fields>, AppError> {
 
 /// Whether a stored send `existing` takes the fee inclusion of the incoming
 /// `r` (`FEE_INCLUSIVE_REPAIR`): same direction, amount and fee, stored by
-/// this importer, and not anchored by an authored custody review.
+/// this importer from a record that did not state the fee on top, and not
+/// anchored by an authored custody review.
 fn repairs_fee_inclusion(
     existing: &Fields,
     r: &Record,
@@ -1373,6 +1437,7 @@ fn repairs_fee_inclusion(
         && ["amount", "fee"]
             .iter()
             .all(|key| integer_or_zero(existing.get(*key)) == integer_or_zero(incoming.get(*key)))
+        && !fee_convention::stated_on_top(&string(existing, "raw_json"))
         && stored_by_importer()?
         && !reviewed()?)
 }
@@ -1482,6 +1547,29 @@ fn merge(
     if repairs_fee_inclusion(existing, r, stored_by_importer, reviewed)? {
         updates.insert("amount_includes_fee".into(), Sql::Integer(1));
     }
+    // A fee reading the stored row keeps (its correction is ignored) keeps
+    // the valuation and the raw statement that go with it: the incoming
+    // price was derived from the other reading's principal, and a stored
+    // statement taken from the file would flip the reading on the next run.
+    let convention_kept = integer_or_zero(
+        updates
+            .get("amount_includes_fee")
+            .or(existing.get("amount_includes_fee")),
+    ) != integer_or_zero(incoming.get("amount_includes_fee"));
+    // A row an earlier run of this format stored at another moment of the
+    // same order (`REDATE_REPAIR`) takes the row's date and kind, under the
+    // same guards; the fingerprint follows the date below.
+    if r.redate_repair {
+        let moved = ["occurred_at", "kind"]
+            .into_iter()
+            .filter(|key| truthy(incoming.get(*key)) && existing.get(*key) != incoming.get(*key))
+            .collect::<Vec<_>>();
+        if !moved.is_empty() && stored_by_importer()? && !reviewed()? {
+            for key in moved {
+                updates.insert(key.into(), incoming[key].clone());
+            }
+        }
+    }
     // A Bull row matched by txid keeps the stored quantities unless it just
     // corrected them, so the stored fingerprint must keep hashing them.
     let same_quantities = r.bull.is_none()
@@ -1532,6 +1620,7 @@ fn merge(
     .iter()
     .any(|k| existing.get(*k).is_some_and(|v| v != &Sql::Null));
     if price
+        && !convention_kept
         && (!had_price
             || priority(&string(incoming, "pricing_source_kind"), "")
                 >= priority(
@@ -1722,6 +1811,12 @@ fn merge(
                 _ => (&[], &[]),
             };
             Some(with_learned(&text, &raw, add, remove)?).filter(|t| *t != stored_text)
+        }
+        other => other,
+    };
+    let written = match written {
+        Some(text) if convention_kept => {
+            Some(fee_convention::keep_statement(&text, &stored_text)?).filter(|t| *t != stored_text)
         }
         other => other,
     };
@@ -2230,6 +2325,12 @@ fn run(
     } else {
         (rows, None)
     };
+    let mut rows = rows;
+    let stated = match (request.amount_includes_fee, &wallet) {
+        (None, Some(wallet)) => fee_convention::saved(conn, &wallet.id, request.format)?,
+        (stated, _) => stated,
+    };
+    fee_convention::apply(request.format, stated, &mut rows)?;
     // Relevant mode normalizes and validates each row in reference order;
     // a matched price refusal precedes normalization of any later row.
     let mut records = if mode == Some("relevant") {
@@ -2237,6 +2338,7 @@ fn run(
     } else {
         rows.iter().map(normalize).collect::<Result<Vec<_>, _>>()?
     };
+    fee_convention::settle(request.format, &mut records)?;
     own_hash_sources(request.format, &mut records);
     // Identical ID-less rows of a generic file stay separate rows.
     if matches!(
@@ -2552,6 +2654,8 @@ fn lookup(
         bark_sync: r.bark_sync,
         reversed_by: r.reversed_by.clone(),
         fee_inclusive_repair: r.fee_inclusive_repair,
+        fee_stated: r.fee_stated,
+        redate_repair: r.redate_repair,
     };
     idless
         .fields

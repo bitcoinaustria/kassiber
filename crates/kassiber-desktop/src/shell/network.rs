@@ -364,11 +364,10 @@ fn panel(app: &App, tk: &Tk) -> El {
     .opacity(if is_offline { 0.5 } else { 1.0 })
     .on_press(check_connections)
     .child({
-        let g = ic(&I::REFRESH_CW, tk.r(0.875), tk.muted_fg);
         if app.shell.probing {
-            g.looping(rune::LoopSpec::rotation(1.0))
+            crate::ui::loading(tk.r(0.875), tk.muted_fg)
         } else {
-            g
+            ic(&I::REFRESH_CW, tk.r(0.875), tk.muted_fg)
         }
     });
     // The glass header: the title, then a `gap-3` group of the switch (with its `text-xs

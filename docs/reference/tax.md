@@ -225,7 +225,7 @@ Important behavior:
 - cost basis is currently pooled per asset across all wallets in one set of
   books; narrower scopes fail closed unless that country policy explicitly
   advertises and implements them
-- self-transfers between user-owned wallets become same-asset moves (`transfer_out`/`transfer_in` journal legs, and a `transfer_fee` entry for a fee) when Kassiber can prove the relationship
+- self-transfers between user-owned wallets become same-asset moves (`transfer_out`/`transfer_in` journal legs, and a `transfer_fee` entry for a fee) when Kassiber can prove the relationship; a shortfall the owner attested as network fees on a reviewed pair (a channel close the source row states without its fee) is the same `transfer_fee` as an observed fee ([custody components](custody-components.md#a-channel-close-to-your-own-wallet))
 - explicit inbound `kind` values such as `income`, `interest`, `staking`, `mining`, `airdrop`, `hardfork`, `lending_interest`, and `routing_income` are promoted into earn-like receipts; valued `wages` preserve their source provenance but process as an ordinary `BUY` acquisition with the reviewed EUR value as basis, while wage-tax reporting remains outside Kassiber; unlabeled inbound rows stay conservative and process as `BUY`
 - missing or ambiguous tax inputs quarantine instead of being silently guessed
 
@@ -539,7 +539,13 @@ Inspect quarantined transactions:
 ```bash
 kassiber journals quarantined
 kassiber journals quarantine show --transaction <TRANSACTION_ID>
+kassiber journals quarantine explain --transaction <TRANSACTION_ID>
 ```
+
+`explain` adds the causal chain: the row's msat effect left out of its wallet's
+book balance, its pair and components, unresolved msat and any component
+compile failure, the rows waiting on it, and the review steps that would
+resolve it ([explaining one quarantined row](custody-resolution.md#explaining-one-quarantined-row)).
 
 Typed resolution paths:
 

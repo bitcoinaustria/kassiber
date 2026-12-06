@@ -167,7 +167,7 @@ pub fn segmented<T: Copy + PartialEq + 'static>(
 
 /// `animate-spin` on a `Loader2`.
 pub fn spinner(tk: &Tk, size: f32) -> El {
-    ic(&crate::icons::LOADER_CIRCLE, size, tk.muted_fg).looping(rune::LoopSpec::rotation(1.0))
+    crate::ui::loading(size, tk.muted_fg)
 }
 
 /// Tailwind's `X-600 dark:X-300/400` text tone.

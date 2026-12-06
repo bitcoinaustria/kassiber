@@ -436,7 +436,7 @@ pub fn tag(app: &App, tk: &Tk) -> Option<El> {
     app.demo.active.as_ref()?;
     let amber = amber(tk);
     let glyph = if app.demo.busy() {
-        ic(&I::LOADER_CIRCLE, tk.r(0.75), amber).looping(rune::LoopSpec::rotation(1.0))
+        crate::ui::loading(tk.r(0.75), amber)
     } else {
         ic(&I::FLASK_CONICAL, tk.r(0.75), amber)
     };
@@ -529,7 +529,7 @@ fn switcher_row(app: &App, tk: &Tk) -> El {
         .label(label.clone())
         .disabled(busy)
         .child(if busy {
-            ic(&I::LOADER_CIRCLE, tk.r(1.0), tk.muted_fg).looping(rune::LoopSpec::rotation(1.0))
+            crate::ui::loading(tk.r(1.0), tk.muted_fg)
         } else {
             ic(glyph, tk.r(1.0), tk.muted_fg)
         })

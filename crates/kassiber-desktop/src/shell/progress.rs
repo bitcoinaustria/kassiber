@@ -41,9 +41,8 @@ pub struct Progress {
     /// The share the cells show (0–1): it follows the job's in cell steps rather than jumping
     /// with each progress report; None while the job reports none.
     shown: Option<f32>,
-    /// The refresh card's and the notifications' running-job bar widths as last laid out.
+    /// The refresh card's bar width as last laid out.
     pub card_w: f32,
-    pub note_w: f32,
 }
 
 fn job_running(app: &App) -> bool {

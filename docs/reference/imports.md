@@ -208,12 +208,12 @@ Generic wallet imports accept JSON arrays or CSV files with these fields:
 - `asset`
 - `amount`
 - `fee`
-- `amount_includes_fee` (optional): for an outgoing row, whether `amount`
-  already contains `fee` (the wallet debit) rather than being sent on top of
-  it. `true`, `1` or `yes`, or `false`, `0` or `no` (any case); blank or
-  absent is false; JSON also takes `true`/`false`, `1`/`0` and `null`. Any
-  other value refuses the import, in CSV and JSON alike, so a spelled-out
-  `false` never moves the fee into the amount
+- `amount_includes_fee`: for an outgoing row, whether `amount` already
+  contains `fee` (the wallet debit) rather than being sent on top of it.
+  `true`, `1` or `yes`, or `false`, `0` or `no` (any case); JSON also takes
+  `true`/`false`, `1`/`0`. Blank, absent or JSON `null` says nothing: see
+  [fees on sends](#fees-on-sends). Any other value refuses the import, in CSV
+  and JSON alike, so a spelled-out `false` never moves the fee into the amount
 - `fiat_rate`
 - `fiat_value`
 - `pricing_source_kind`
@@ -233,6 +233,51 @@ Generic wallet imports accept JSON arrays or CSV files with these fields:
   ([plan 24](../plan/24-crypto-assets.md))
 
 `amount` should be positive. If you pass a negative amount, Kassiber normalizes it and infers direction when possible.
+
+### Fees on sends
+
+A send's amount and fee fit two readings: 25,418 sat with a 418 sat fee is
+either the whole debit (25,000 sat left the wallet) or what was sent with the
+fee on top (25,836 sat left). Dedicated importers know their export's reading.
+The generic routes cannot: generic CSV and JSON, the
+[generic ledger](#generic-ledger-import) (template or mapped columns, also from
+the assistant) and [document drafts](#local-ai-photopdf-ocr-drafts). Since
+2026-12-05 a file on these routes must say it for every outgoing row with a
+fee in its own asset (`BTC`, `LBTC`, another crypto asset), with a positive
+amount; a receipt, a fee-free send or a fee-only row reads the same either way.
+Earlier builds read a blank as "fee on top", which counted the fee twice for
+every export that writes the whole debit, as most wallet exports do.
+
+- A row's own `amount_includes_fee` states it for that row.
+- The file states it for its blank rows: `--amount-includes-fee true|false` on
+  `wallets import-csv`, `import-json`, `import-ledger` and `import-document`,
+  `amount_includes_fee` on `ui.wallets.import_file`, the document import and
+  the assistant's import plans, and the desktop's "Fees on sends" choice. A
+  row's own value wins. Rows that took the file's statement keep it in their
+  stored record (`_kassiber_amount_includes_fee`).
+- A file wallet keeps the desktop's answer in its configuration
+  (`source_amount_includes_fee`); every sync and import of a file of the
+  wallet's own source format reads its sends that way. A file of another format
+  asks again.
+- Without either, the import refuses and stores nothing
+  (`fee_convention_unstated`, naming the count and the first row);
+  `wallets analyze-file` and the ledger preview report `sends_with_fee` and
+  `fee_convention_needed` first, and the assistant's plan blocks with
+  `fee_convention_unconfirmed` until the user answers. A plan whose explicit
+  column map leaves out the file's fee column blocks with
+  `fee_column_unmapped`.
+- A send that includes its fee is valued at what it moved: a `fiat_rate`
+  alone prices the amount less the fee, and a value-only row's rate check
+  divides by it. Its fee may not exceed its amount.
+- Importing the file again with `true` repairs the copy an earlier run of the
+  same format stored with the old default: same direction, amount and fee, no
+  authored custody review anchoring it, and no stored statement that the fee
+  was on top. A stated reading is never flipped; the import names such rows in
+  `corrections_ignored` (`field` `amount_includes_fee`). The repaired send
+  invalidates the journals, as in [re-importing a newer export](#re-importing-a-newer-export).
+
+CoinTracking and Blockpit define their own reading; their importers do not
+take the option.
 
 A row without `txid`/`id` is identified by its date, direction, asset, amount
 and fee, plus its occurrence among identical rows of the file (River's
@@ -709,7 +754,7 @@ the AI-assisted path (below) is allowed to propose a plan at all.
 | `Date` | `YYYY-MM-DD`, a full timestamp, or `DD.MM.YYYY`. Required. |
 | `Received Amount` / `Received Asset` | What came in. For a Buy: the Bitcoin you bought. |
 | `Sent Amount` / `Sent Asset` | What went out. For a Buy: the fiat you paid. |
-| `Fee Amount` / `Fee Asset` | Optional. A blank `Fee Asset` means the fee is in Bitcoin (on-chain/network fee). A fiat fee must be in the same currency as the row's fiat amount. |
+| `Fee Amount` / `Fee Asset` | Optional. A blank `Fee Asset` means the fee is in Bitcoin (on-chain/network fee). A fiat fee must be in the same currency as the row's fiat amount. Whether `Sent Amount` includes a Bitcoin fee is the file's to say ([fees on sends](#fees-on-sends)). |
 | `Fiat Value` | Fair-market value in the book currency. Use it for Income/Mining/Spend/Gift rows that have no cash leg. |
 | `Counterparty` | Optional. Exchange, merchant, or person. |
 | `Note` | Optional free text, stored as the transaction description. |
@@ -829,7 +874,9 @@ per-populated-field confidence, every financial field, evidence text, source
 regions when the model provides them, and a normalized `import_record`.
 Missing/low cell confidence, invalid fee/fiat numbers, currency-less prices,
 and prices outside the active book currency remain quarantined. Negative fiat
-values are never converted to positive values.
+values are never converted to positive values. A selected send with a fee
+needs the document's statement of whether its amount includes the fee
+(`--amount-includes-fee`, `amount_includes_fee`; [fees on sends](#fees-on-sends)).
 
 The desktop selects no rows by default and displays date, direction, asset,
 amount, fee, fiat currency/value/rate, counterparty, description, per-cell
@@ -1196,7 +1243,7 @@ and is not marked:
 | Generic CSV, JSON and ledger | UTC |
 | River | UTC (the export names no zone) |
 | 21bitcoin | UTC (the export names no zone) |
-| Strike | UTC (`Date & Time (UTC)`) |
+| Strike | UTC (`Date & Time (UTC)`; month first in the Activity export) |
 | CoinTracking, Blockpit | UTC (`Date (UTC)`) |
 | Bitcoin.de CSV | Europe/Berlin; a time the clock change skips or repeats is refused |
 | Bitvavo CSV | Europe/Amsterdam or UTC as the export states |
@@ -1258,8 +1305,12 @@ recognized, a row would be rejected, the first row is a preamble, the amount
 unit is unstated and implausible as BTC (`amount_units_unconfirmed`; the unit
 is set in the desktop or CLI import), no Type or direction column exists and
 the user has not confirmed the file is transfers only
-(`transfers_only_confirmed`), or no row is new (an import with no new row
-leaves no run to roll back). Re-pricing rows the wallet already holds is
+(`transfers_only_confirmed`), sends carry a fee and the user has not said
+whether their amounts include it (`fee_convention_unconfirmed`, answered with
+`amount_includes_fee`, which the plan, its digest and the approval show), the
+explicit column map leaves out the file's fee column (`fee_column_unmapped`),
+or no row is new (an import with no new row leaves no run to roll back). An
+apply checks the book's input version again under the write reservation. Re-pricing rows the wallet already holds is
 reported as `updates_existing_rows_not_rolled_back`. Errors are
 `attachment_changed`, `import_plan_stale` and `import_plan_blocked`.
 
@@ -2214,10 +2265,60 @@ kassiber wallets import-strike \
   --file /path/to/strike-export.csv
 ```
 
+Strike's API cannot replace the export: it lists no outgoing payments and no
+currency exchanges (each is readable only by an id already known), and its
+receives cover only receive requests created through the API.
+
 Behavior:
 
+- the Activity export (`Date & Time (UTC)` as `M/D/YYYY H:MM`, seconds
+  optional) and the older `Mon DD YYYY HH:MM:SS` layout are both read; a
+  file with a byte-order mark is read like one without; a file whose first
+  date field passes 12 was written day first and is refused, because rows
+  whose day is 12 or less could not be told apart. Slash dates are read
+  month first as Strike writes them, so a file whose every date has both
+  fields 12 or less (`4/6/2026` is 6 April) is read month first, not refused
 - positive `Amount BTC` rows become inbound transactions
 - negative `Amount BTC` rows become outbound transactions
+- `Amount BTC` is the whole balance change: an outbound row with a `Fee BTC`
+  is stored fee-inclusive (`amount_includes_fee`), its principal the amount
+  less the fee, and a fee larger than the amount is refused. Strike's
+  numbers show it: an executed target order credits the amount less the fee
+  at its price, and a cancelled one gives back exactly the amount
+- `Sale` and `Sell` rows are sales, `Buy` and `Purchase` rows buys; a sale
+  whose bitcoin arrives, or a buy whose bitcoin leaves, is refused. A sale's
+  fiat value is the proceeds Strike credited after its fiat fee (its `Amount`
+  and `Fee` add up to the bitcoin at `BTC Price`); a buy's is its `Amount`
+  plus the fee. When `BTC Price` shows that the `Amount` column already
+  states the other side of the fee (a sale before it, a buy with it), the
+  fee is taken off, or not added, accordingly. A fee of a few cents can fit
+  both readings within the cent rounding of Strike's figures: the reading
+  nearer the price is taken, and equally near ones are refused. A sale with
+  both a `Fee BTC` and a fiat fee is refused, because the export does not
+  show whether they are one fee or two, and so is a sale whose fiat fee is
+  not a number
+- a target (limit) sale spans two rows under one `Reference`: `Initiated
+  target order` reserves the bitcoin with the fee in it, then `Executed
+  target order` credits the fiat or `Cancelled/expired target order` returns
+  the bitcoin. Each row's stage comes from its `Description`, never from its
+  amounts: a sale row that names no target order is an instant sale (one
+  priced only by `BTC Price` books at that price), and a row that names a
+  cancellation or expiry never completes a sale. An executed pair is one
+  sale at the execution's time and price, sold for the fiat it credited,
+  with both rows in its `raw_json` (`_strike_execution`); a cancelled pair
+  and an open order (only the reservation, the bitcoin still the owner's)
+  book nothing, though their fees are checked like a booked row's. An
+  execution without the row that reserved its bitcoin, a stage Kassiber
+  does not know, and any other set of sale rows under one reference, is
+  refused: export the complete history
+- importing the export again repairs what an earlier build stored from it,
+  also for rows stored before import runs were recorded, unless a custody
+  review anchors the row: a send or sale stored with its `Fee BTC` on top
+  becomes fee-inclusive, and an executed target order stored as its
+  reservation (at the initiation, kind `sale`) moves to the execution's
+  date, kind `sell`, price and fiat. What an earlier build booked for a
+  cancelled order (a sale and a receive) or an open one (a sale) stays
+  until it is excluded by hand
 - buy and sell rows preserve exact exchange execution pricing when the export
   includes `BTC Price` or fiat amount columns
 - Lightning rows (a Lightning type or invoice `Destination`, or a payment to a
@@ -2230,12 +2331,12 @@ Behavior:
   ([exchange Lightning payments](custody-resolution.md#exchange-lightning-payments))
 - on-chain rows use `Transaction Hash` as the transaction id when Strike
   provides one
-- `Amount BTC` is the amount sent on chain and `Fee BTC` Strike's charge on
-  top; a withdrawal whose amount is exactly an owned wallet's observed output
-  in that transaction books as an
+- a withdrawal whose principal (`Amount BTC` less `Fee BTC`) is exactly an
+  owned wallet's observed output in that transaction books as an
   [automatic own-account transfer](custody-resolution.md#exchange-withdrawals-that-name-their-txid)
 - `BTC Price` is used as the exact CSV rate when present; fiat amount columns
   and buy-row cost basis can fill pricing when Strike does not export a price
+  (a rate derived from fiat is per bitcoin of principal)
 - fiat-only deposit and reversal rows are ignored by the importer
 - a withdrawal's Bitcoin `Destination` is kept as `_kassiber_address`; a row
   without a `Transaction Hash` whose `Destination` is a Lightning address,

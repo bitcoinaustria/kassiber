@@ -45,7 +45,7 @@ fn effects_ok(v: &Value) -> bool {
         && v["quarantines"].is_array()
 }
 
-const OPERATION_TYPES: [&str; 10] = [
+const OPERATION_TYPES: [&str; 12] = [
     "price_override",
     "exclude",
     "custody_component",
@@ -56,6 +56,8 @@ const OPERATION_TYPES: [&str; 10] = [
     "custody_gap",
     "kind_override",
     "accept_coarse_prices",
+    "classify_pair_residual",
+    "channel_close",
 ];
 
 /// `reviewArtifact`: a well-formed plan, or `None`.
@@ -491,7 +493,17 @@ fn effects_view(tk: &Tk, before: Option<&Value>, after: &Value) -> El {
         .child(dl)
 }
 
-fn operation_view(tk: &Tk, op: &Value, hide: bool) -> El {
+/// The plan's `after.attested_fees` entry for operation `index`: the exact network fee the
+/// owner attests there, as the daemon computed it for this preview.
+fn attested_fee(artifact: &Value, index: usize) -> Option<Value> {
+    artifact["after"]["attested_fees"]
+        .as_array()?
+        .iter()
+        .find(|e| e["operation"].as_u64() == Some(index as u64))
+        .cloned()
+}
+
+fn operation_view(tk: &Tk, op: &Value, attested: Option<&Value>, hide: bool) -> El {
     let ty = op["type"].as_str().unwrap_or("custody_component");
     let key = format!("assistant:review.op.{ty}");
     let title = if OPERATION_TYPES.contains(&ty) {
@@ -537,6 +549,8 @@ fn operation_view(tk: &Tk, op: &Value, hide: bool) -> El {
             Some(ids) => tc("assistant:review.op.transactions", ids.len(), &[]),
             None => t("assistant:review.op.allCoarse"),
         }],
+        "classify_pair_residual" => vec![],
+        "channel_close" => vec![],
         _ => vec![
             text_of(&op["pair_kind"]),
             text_of(&op["policy"]),
@@ -557,6 +571,47 @@ fn operation_view(tk: &Tk, op: &Value, hide: bool) -> El {
     }
     if op["pair_id"].is_string() {
         li = li.child(mono(text_of(&op["pair_id"])));
+    }
+    // The close fee the owner stated, hidden like every amount when amounts are.
+    if !op["close_fee_msat"].is_null() {
+        let asset = attested.and_then(|e| e["asset"].as_str()).unwrap_or("BTC");
+        li = li.child(
+            row()
+                .flex_wrap()
+                .child(
+                    text(format!("{}: ", t("assistant:review.op.closeFee")))
+                        .font(tk.txs(400.0))
+                        .color(tk.fg),
+                )
+                .child(crate::ui::sensitive(
+                    custody_msat(&op["close_fee_msat"], asset),
+                    tk.txs(400.0).mono(),
+                    tk.fg,
+                    hide,
+                )),
+        );
+    }
+    // The exact network fee the owner attests, only where the plan books one.
+    if let Some(fee) = attested.filter(|e| !e["network_fee_msat"].is_null()) {
+        let amount = custody_msat(
+            &fee["network_fee_msat"],
+            fee["asset"].as_str().unwrap_or("BTC"),
+        );
+        li = li.child(
+            row()
+                .flex_wrap()
+                .child(
+                    text(format!("{}: ", t("assistant:review.op.residualNetworkFee")))
+                        .font(tk.txs(400.0))
+                        .color(tk.fg),
+                )
+                .child(crate::ui::sensitive(
+                    amount,
+                    tk.txs(400.0).mono(),
+                    tk.fg,
+                    hide,
+                )),
+        );
     }
     for (field, label) in [
         ("fiat_rate", "assistant:review.op.rate"),
@@ -634,16 +689,15 @@ pub(super) fn disclosure(tk: &Tk, key: String, label: &str, open: bool) -> El {
 
 fn raw_json(app: &App, tk: &Tk, key: String, v: &Value) -> El {
     let body = serde_json::to_string_pretty(v).unwrap_or_default();
+    // The raw call names every amount it books (fees included): hidden like any amount.
+    let hide = app.prefs.hide_sensitive();
     details(app, tk, key, t("assistant:review.rawJson"), || {
         super::nested_scroll(col().w_full().max_h(tk.r(16.0)))
             .radius(tk.r(0.375))
             .fill(tk.muted)
             .padding(tk.r(0.75))
             .child(
-                text(body)
-                    .font(tk.txs(400.0).mono())
-                    .color(tk.muted_fg)
-                    .wrap_anywhere(),
+                crate::ui::sensitive(body, tk.txs(400.0).mono(), tk.muted_fg, hide).wrap_anywhere(),
             )
     })
 }
@@ -810,11 +864,15 @@ pub fn proposal_view(app: &App, tk: &Tk, key: &str, a: &Value, wide: bool) -> El
         .w_full()
         .label(tc("assistant:review.operations", ops.len(), &[]))
         .child(h4(tk, tc("assistant:review.operations", ops.len(), &[])));
-    for op in ops.iter().take(6) {
-        list = list.child(operation_view(tk, op, hide));
+    for (i, op) in ops.iter().enumerate().take(6) {
+        list = list.child(operation_view(tk, op, attested_fee(a, i).as_ref(), hide));
     }
     if ops.len() > 6 {
-        let rest: Vec<Value> = ops[6..].to_vec();
+        let rest: Vec<(Value, Option<Value>)> = ops[6..]
+            .iter()
+            .enumerate()
+            .map(|(i, op)| (op.clone(), attested_fee(a, i + 6)))
+            .collect();
         list = list.child(details(
             app,
             tk,
@@ -822,8 +880,8 @@ pub fn proposal_view(app: &App, tk: &Tk, key: &str, a: &Value, wide: bool) -> El
             tc("assistant:review.more", ops.len() - 6, &[]),
             move || {
                 let mut c = col().w_full();
-                for op in &rest {
-                    c = c.child(operation_view(tk, op, hide));
+                for (op, fee) in &rest {
+                    c = c.child(operation_view(tk, op, fee.as_ref(), hide));
                 }
                 c
             },
@@ -1286,7 +1344,8 @@ pub fn pending_row(app: &App, tk: &Tk, r: &Consent, layer: &mut Vec<El>) -> El {
                 Some("applied") => review_receipt(&p["receipt"]).is_some(),
                 _ => false,
             }),
-        "tool" => true,
+        // A pair attesting its shortfall waits for the exact fee it would book.
+        "tool" => super::action::attested_fee_ready(app, &r.name, &r.arguments_preview),
         _ => r.arguments_preview["status"].as_str() == Some("ready"),
     };
     let can_session = can_approve && r.can_allow_session;
@@ -1527,6 +1586,22 @@ pub fn wallet_request_card(app: &App, tk: &Tk, c: &ToolCall) -> Option<El> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn an_operation_finds_the_fee_its_plan_attests() {
+        let a = json!({"after": {"attested_fees": [
+            {"operation": 0, "asset": "BTC", "network_fee_msat": 359_000},
+            {"operation": 2, "asset": "BTC", "network_fee_msat": null}
+        ]}});
+        assert_eq!(
+            attested_fee(&a, 0).unwrap()["network_fee_msat"],
+            json!(359_000)
+        );
+        assert!(attested_fee(&a, 1).is_none());
+        // A close with no shortfall is listed without an amount: no fee is shown.
+        assert!(attested_fee(&a, 2).unwrap()["network_fee_msat"].is_null());
+        assert_eq!(custody_msat(&json!(359_000), "BTC"), "0.00000359 BTC");
+    }
 
     #[test]
     fn custody_amounts_are_exact() {

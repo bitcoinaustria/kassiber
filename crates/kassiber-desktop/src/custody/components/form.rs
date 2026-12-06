@@ -1764,9 +1764,41 @@ pub fn server_preview(app: &App, tk: &Tk, result: &Value, activates: bool) -> El
                 ),
         );
     for comp in &comps {
-        c = c.child(component_preview(app, tk, comp));
+        c = c
+            .child(component_preview(app, tk, comp))
+            .children(compile_findings(app, tk, result, comp));
     }
     c
+}
+
+/// What the plan's compile check found for one planned component: why the compiler would
+/// refuse it (`compile_failures`, rule and exact amounts), or that the check could not run
+/// (`compile_check_incomplete`). Shown before the owner confirms; nothing when it compiles.
+pub fn compile_findings(app: &App, tk: &Tk, plan: &Value, comp: &Value) -> Option<El> {
+    let hidden = app.prefs.hide_sensitive();
+    let id = comp["id"].as_str().unwrap_or("");
+    let lines: Vec<(String, bool)> = plan["compile_failures"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|f| f["component_id"].as_str() == Some(id))
+        .filter_map(crate::review::model::compile_failure_fact)
+        .map(|f| (f.text, hidden && f.amounts))
+        .collect();
+    if !lines.is_empty() {
+        return Some(super::issue_box_masked(
+            tk,
+            &t("review:swap.components.form.review.compileFailures"),
+            lines,
+        ));
+    }
+    plan["compile_check_incomplete"].is_object().then(|| {
+        super::issue_box(
+            tk,
+            &t("review:swap.components.form.review.compileUncheckedTitle"),
+            vec![t("review:swap.components.form.review.compileUnchecked")],
+        )
+    })
 }
 
 /// One planned component as the daemon resolved it: type and mode, evidence, policy, notes,

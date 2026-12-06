@@ -1189,11 +1189,36 @@ memory. Kassiber sends no app attribution headers, such as OpenRouter's
   workspace health, next-action guidance, capital-gains reports, and allowlisted
   skill references. If the selected provider is remote or TEE, those tool
   results are sent to that provider as chat context.
+- **Failed tool calls can be read back by the same chat.**
+  `ui_diagnostics_recent_failures` sends the selected provider, or an MCP
+  agent, this chat's (or this MCP server's) recorded failures for the open
+  book. A record holds the tool, its argument key names (never values), the
+  error code and hint, and id-level details only where the failed result had
+  them. A restricted provider sees a full-access-only tool's record without
+  its code, hint or details. The records are in RAM, per process, and other books' and chats'
+  records are never sent
+  ([AI tool failures](logging.md#ai-tool-failures)).
 - **AI read tools use redacted daemon surfaces.** They must not expose secrets,
   descriptors, xpub material, API keys, tokens, cookies, auth headers, exact
   backend URLs, wallet config JSON, or raw wallet files. Wallet and backend
   tools return labels, kinds, URL presence flags, credential presence flags,
   and status-style metadata only.
+- **Compile-failure reasons are an allowlist, not error text.** A held row's
+  `evidence.compile_failure` and an activating component plan's
+  `compile_failures` (see [custody resolution](custody-resolution.md#why-a-transaction-is-quarantined))
+  carry a stable `rule` code with the compiler's fixed text for that code, the
+  issue code, the compared transaction's asset code, the component, gap,
+  transaction, allocation, leg and payout ids as stored, checked enumerations
+  (`role`, `drift_kind`, `effective_state`, `evidence_status`) and exact
+  integer amounts. The stored compiler message is never copied: a message
+  the rule table does not know (one that quotes an operand, say) reads as
+  `rule: "unlisted"` without text. A stranded route reports one total per
+  asset and unit, never the custody locations it is keyed by. Only the three compile-failure
+  issue types qualify, so an event or interpreter error never reaches a
+  provider this way. `compile_check_incomplete` carries only the check's
+  error code and a fixed hint, and `review_operation_failed` keeps the
+  domain's message under the same tool-result redaction as every other
+  error.
 - **Mutating AI tools require explicit consent.** The mutating surface covers
   maintenance, metadata, transfer, loan, source-of-funds, review, and
   accounting tools; each is classified in the tool catalog. Each call emits a redacted preview and waits
