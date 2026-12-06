@@ -57,6 +57,8 @@ fn tables_match_python() {
         ("wallets.sync-bitcoinde", "wallets.sync-binance"),
         ("wallets.import-bitcoinde", "wallets.import-strike"),
         ("wallets.sync-coinos", "wallets.sync-binance"),
+        // Merchant evidence (docs/reference/coinos.md#merchant-invoices).
+        ("wallets.merchant-evidence", "btcpay.provenance.list"),
         // Source coverage (docs/reference/desktop.md#sources-live-sync-and-file-snapshots).
         ("wallets.coverage", "wallets.list"),
         ("wallets.attest-coverage", "loans.mark"),

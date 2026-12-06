@@ -35,6 +35,7 @@ const RUST_ONLY_SIBLINGS: &[(&str, &str)] = &[
 const RUST_ONLY_OWN: &[(&str, &str)] = &[
     ("import-bisq", "import-strike"),
     ("import-coinosv3", "import-phoenix"),
+    ("merchant-evidence", "sync-coinos"),
 ];
 
 /// Rust-only leaves with no Python sibling to be described like, each with

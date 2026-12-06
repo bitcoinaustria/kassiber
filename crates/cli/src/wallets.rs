@@ -45,6 +45,14 @@ pub fn execute(
         );
         return book.service(&format!("wallets.{command}"), &args);
     }
+    if namespace.text("wallets_command") == Some("merchant-evidence") {
+        // Merchant evidence (docs/reference/coinos.md#merchant-invoices).
+        let args = dict(
+            ["workspace", "profile", "wallet", "transaction", "limit"]
+                .map(|key| (key, namespace.get(key).cloned().unwrap_or(Value::Null))),
+        );
+        return book.service("wallets.merchant-evidence", &args);
+    }
     if namespace.text("wallets_command") == Some("checkpoints") {
         // Only the leaf's own arguments; the service refuses anything else.
         let leaf = namespace.text("checkpoints_command").unwrap_or_default();

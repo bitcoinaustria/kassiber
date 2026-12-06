@@ -36,6 +36,7 @@ pub const IMPLEMENTED: &[&str] = &[
     "wallets.sync-bitfinex",
     "wallets.sync-bitcoinde",
     "wallets.sync-coinos",
+    "wallets.merchant-evidence",
     "wallets.coverage",
     "wallets.attest-coverage",
     "wallets.checkpoints.list",

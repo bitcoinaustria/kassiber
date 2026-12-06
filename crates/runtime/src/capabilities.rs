@@ -42,6 +42,7 @@ const CLI_READ_PATHS: &str = "
     workspaces.list profiles.list profiles.get profiles.settings accounts.list wallets.list
     wallets.kinds wallets.get wallets.preview-document wallets.identify
     wallets.analyze-file wallets.coverage wallets.checkpoints.list wallets.checkpoints.trace
+    wallets.merchant-evidence
     transactions.list transactions.verify transfers.dismissals.list attachments.list attachments.verify metadata.tags.list
     metadata.bip329.preview metadata.bip329.list metadata.records.list
     metadata.records.get metadata.records.history.list

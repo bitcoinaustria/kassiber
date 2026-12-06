@@ -1592,6 +1592,47 @@ impl Book for RealBook {
             );
             return kassiber_workspace::balance_checks::execute(conn, &profile, leaf, args, cli);
         }
+        // Merchant evidence (docs/reference/coinos.md#merchant-invoices):
+        // a local read of what syncs stored; evidence only.
+        if operation == "wallets.merchant-evidence" {
+            let conn = self.conn()?;
+            let field = |key: &str| kassiber_envelope::get(args, key).cloned();
+            let scope =
+                dict(["workspace", "profile"].map(|key| (key, field(key).unwrap_or(Value::Null))));
+            let (_, profile) = kassiber_setup::references::scope(conn, &scope)?;
+            let profile = kassiber_envelope::py_str(
+                kassiber_envelope::get(&profile, "id").unwrap_or(&Value::Null),
+            );
+            let text = |key: &str| match field(key) {
+                Some(value @ Value::Str(_)) => Some(kassiber_envelope::py_str(&value)),
+                _ => None,
+            };
+            let wallet = match text("wallet") {
+                Some(reference) => Some(kassiber_wallets::resolve(conn, &profile, &reference)?.id),
+                None => None,
+            };
+            let transaction = match text("transaction") {
+                Some(reference) => Some(kassiber_transactions::lookup::row_id(
+                    &kassiber_transactions::lookup::resolve_transaction_str(
+                        conn, &profile, &reference, None,
+                    )?,
+                )),
+                None => None,
+            };
+            let limit = match field("limit") {
+                Some(Value::Int(n)) => i64::try_from(n).unwrap_or(1000),
+                _ => 100,
+            };
+            return kassiber_transactions::merchant_evidence::list(
+                conn,
+                &profile,
+                kassiber_transactions::merchant_evidence::Filter {
+                    wallet_id: wallet.as_deref(),
+                    transaction_id: transaction.as_deref(),
+                    limit,
+                },
+            );
+        }
         if operation == "ui.secrets.migrate_credentials" {
             // `migrate_dotenv_credentials(conn, env_file)`, then reload and
             // merge the rewritten runtime configuration.
