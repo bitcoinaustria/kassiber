@@ -1,7 +1,7 @@
 //! Coinos invoices as merchant evidence (`GET /invoices`): stored apart
 //! from the rows, linked to the payments that paid them, never with a
 //! secret, invoice string or zap request (docs/reference/coinos.md).
-use super::coinos_api::{fake_with, id, payments, record, sample, shown, targets, REGTEST};
+use super::coinos_api::{bind, fake_with, id, payments, record, sample, shown, targets, REGTEST};
 use super::*;
 use kassiber_transactions::merchant_evidence::{self, Filter};
 use serde_json::Value as J;
@@ -72,6 +72,20 @@ fn invoices() -> Vec<J> {
             json!({"pending": 20_000, "rate": null}),
         ),
     ]
+}
+
+/// A sync into a fresh regtest book: the fixtures' Lightning invoices are
+/// regtest ones, which a mainnet book refuses.
+fn run(
+    backend: &Json,
+    expected: &str,
+    wallet: &str,
+    consent: bool,
+    offline: Arc<AtomicBool>,
+) -> loopback::Run {
+    loopback::run_prepared(backend, expected, wallet, consent, offline, &|conn| {
+        bind(conn, "regtest")
+    })
 }
 
 fn sync(payments: Vec<J>, invoices: Vec<J>) -> (loopback::Fake, loopback::Run) {

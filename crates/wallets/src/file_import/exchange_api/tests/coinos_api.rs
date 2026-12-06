@@ -215,7 +215,7 @@ pub(super) fn targets(fake: &loopback::Fake) -> Vec<String> {
 }
 
 /// Binds the book to `environment`, as the regtest invoices need.
-fn bind(conn: &Connection, environment: &str) {
+pub(super) fn bind(conn: &Connection, environment: &str) {
     conn.execute("INSERT INTO book_network_bindings(profile_id,environment_id,environment,domains_json,acknowledgements_json,inventory_digest,created_at) VALUES('p','env',?,'[]','[]','','2025-01-01')", [environment]).unwrap();
 }
 
