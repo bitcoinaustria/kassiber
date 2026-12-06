@@ -1,7 +1,7 @@
 //! Shell overlays: the lock screen, toasts, the book-refresh sync card, the route progress
 //! line and the docked side panel.
 
-use rune::{Color, El, LoopSpec, TextEdit, TextStyle, col, el, row, text};
+use rune::{Color, El, TextEdit, TextStyle, col, el, row, text};
 use rune_kit::TextInput;
 use serde_json::Value;
 
@@ -104,7 +104,7 @@ pub fn lock_screen(app: &App, tk: &Tk) -> El {
     });
     let go_icon = |submitting: bool| {
         if submitting {
-            ic(&I::LOADER_CIRCLE, tk.r(1.0), tk.primary_fg).looping(LoopSpec::rotation(1.0))
+            crate::ui::loading(tk.r(1.0), tk.primary_fg)
         } else {
             ic(&I::ARROW_RIGHT, tk.r(1.0), tk.primary_fg)
         }

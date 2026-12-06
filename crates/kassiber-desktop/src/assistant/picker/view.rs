@@ -545,15 +545,10 @@ fn check_button(app: &App, tk: &Tk, p: &Provider) -> El {
         t("assistant:modelPicker.checkModels")
     };
     let enabled = !checking && app.assistant.checks.acks.is_empty() && app.prefs.ai_features;
-    let glyph = ic(
-        &I::REFRESH_CW,
-        tk.r(0.875),
-        if checking { tk.fg } else { tk.muted_fg },
-    );
     let glyph = if checking {
-        glyph.looping(rune::LoopSpec::rotation(1.0))
+        crate::ui::loading(tk.r(0.875), tk.fg)
     } else {
-        glyph
+        ic(&I::REFRESH_CW, tk.r(0.875), tk.muted_fg)
     };
     let name = p.name.clone();
     // The shared ghost icon surface; its glyph spins while the check runs, which

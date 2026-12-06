@@ -1,8 +1,8 @@
 name: linux-packaging
 
 on:
-  # Pull requests run only on request: adding the `ci` label (see the note in
-  # ci.yml and docs/reference/testing.md#pull-request-ci).
+  # Pull requests run only on request: adding the `ci-full` label (see the
+  # note in ci.yml and docs/reference/testing.md#pull-request-ci).
   pull_request:
     types: [labeled]
     paths:
@@ -34,7 +34,7 @@ permissions:
 jobs:
   apt:
     name: Signed APT and Debian lifecycle
-    if: github.event_name != 'pull_request' || github.event.label.name == 'ci'
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-full'
     runs-on: ubuntu-22.04
     timeout-minutes: 15
     steps:
@@ -53,7 +53,7 @@ jobs:
 
   rpm:
     name: RPM and DNF lifecycle — Fedora ${{ matrix.fedora }}
-    if: github.event_name != 'pull_request' || github.event.label.name == 'ci'
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-full'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
@@ -91,7 +91,7 @@ jobs:
 
   aur:
     name: AUR recipes
-    if: github.event_name != 'pull_request' || github.event.label.name == 'ci'
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-full'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -133,7 +133,7 @@ jobs:
 
   nix:
     name: Nix flake evaluation
-    if: github.event_name != 'pull_request' || github.event.label.name == 'ci'
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-full'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -159,7 +159,7 @@ jobs:
 
   renderers:
     name: Channel renderer unit tests
-    if: github.event_name != 'pull_request' || github.event.label.name == 'ci'
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-full'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

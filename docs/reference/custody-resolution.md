@@ -196,7 +196,7 @@ deletes the dismissal (`ui.transfers.dismissals.delete`) and recalculates.
 
 | Source | Withdrawal txid | Amount and fee convention |
 | --- | --- | --- |
-| Strike CSV | `Transaction Hash` | `Amount BTC` is what leaves on chain; `Fee BTC` is Strike's charge on top. |
+| Strike CSV | `Transaction Hash` | `Amount BTC` is the whole debit with `Fee BTC` in it (stored fee-inclusive since 2026-12-05); its principal, `Amount BTC` less `Fee BTC`, is what leaves on chain ([Strike](imports.md#strike)). |
 | River CSV | `Transaction ID` (Account Activity) | `Sent Amount` is what leaves on chain; `Fee Amount` is River's charge, and `Total Amount` is their sum. |
 | Bitfinex API and Reports CSV | movement `TRANSACTION ID`, lowercased into `raw_json.txid` | `AMOUNT` is what leaves on chain; `FEES` is Bitfinex's charge apart, cross-checked against the ledger's withdrawal and fee entries ([Bitfinex](bitfinex.md#mapping)). Deposit fees are refused at import. |
 | Bitcoin.de API and statement CSV | 64-hex payout or deposit reference, lowercased into `raw_json.txid` | The payout booking is what leaves on chain; the network-fee booking next to it becomes the fee ([Bitcoin.de](bitcoinde.md#mapping)). |

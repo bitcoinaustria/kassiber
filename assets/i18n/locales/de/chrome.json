@@ -50,6 +50,7 @@
       "title": "Extras",
       "exitCalculator": "Exit-Calculator",
       "privacyMirror": "Privacy Mirror",
+      "keyExposure": "Key Exposure",
       "egress": "Network Monitor",
       "chainAnalysis": "Chain-Analyse"
     },
@@ -166,6 +167,10 @@
     "privacyMirror": {
       "label": "Privacy Mirror durchsuchen",
       "placeholder": "Linkage, Gegner, Evidenz suchen…"
+    },
+    "keyExposure": {
+      "label": "Kassiber durchsuchen",
+      "placeholder": "Seiten, Aktionen, Transaktionen suchen…"
     },
     "exitTax": {
       "label": "Wegzugsbesteuerung durchsuchen",

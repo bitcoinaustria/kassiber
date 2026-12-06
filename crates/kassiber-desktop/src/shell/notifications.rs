@@ -1,7 +1,7 @@
 //! The notification center (NotificationCenter.tsx): live conditions rebuilt from local reads
 //! (`ui.review.badges`, `ui.freshness.status`), running jobs, and a RAM-only recent list.
 
-use rune::{Color, El, col, el, row, text};
+use rune::{Color, El, col, row, text};
 use rune_kit::Placement;
 
 use super::Popup;
@@ -827,23 +827,6 @@ fn job_row(app: &App, tk: &Tk) -> El {
             }
             _ => Some(p),
         });
-    // The progress cells, as the route seam and the refresh card draw them, over a faint track.
-    let w = app.shell.progress.note_w;
-    let mut bar = el()
-        .key("sh-note-running-bar")
-        .w_full()
-        .h(super::progress::HEIGHT)
-        .clip_rounded(0.0)
-        .on_layout(|a: &mut App, r: [f32; 4]| a.shell.progress.note_w = r[2])
-        .a11y_hidden();
-    if w > 0.0 {
-        bar = bar.child(super::progress::cells(
-            app,
-            tk,
-            w,
-            super::progress::shown(app),
-        ));
-    }
     let mut head = row().gap(tk.r(0.25)).center_y().child(
         text(title.clone())
             .font(tk.tsm(500.0))
@@ -869,14 +852,14 @@ fn job_row(app: &App, tk: &Tk) -> El {
     } else {
         words = words.child(head);
     }
-    let mut progress = col().w_full().pt(tk.r(0.375)).child(bar);
+    // The phase only: the bar lives in the refresh card, one press away, and the seam.
     if let Some(p) = phase {
-        progress = progress.child(
+        words = words.child(
             text(p)
                 .font(tk.txs(400.0))
                 .color(tk.muted_fg)
                 .wrap_anywhere()
-                .mt(tk.r(0.25)),
+                .mt(tk.r(0.125)),
         );
     }
     row()
@@ -888,12 +871,8 @@ fn job_row(app: &App, tk: &Tk) -> El {
         .radius(tk.r(0.375))
         .items_start()
         .hover(tk.accent.alpha(tk.accent.a * 0.4))
-        .child(
-            ic(&I::LOADER_CIRCLE, tk.r(1.0), tk.muted_fg)
-                .looping(rune::LoopSpec::rotation(1.0))
-                .mt(tk.r(0.125)),
-        )
-        .child(words.child(progress))
+        .child(crate::ui::loading(tk.r(1.0), tk.muted_fg).mt(tk.r(0.125)))
+        .child(words)
 }
 
 #[cfg(test)]
