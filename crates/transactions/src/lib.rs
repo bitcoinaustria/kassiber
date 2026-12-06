@@ -8,6 +8,7 @@ pub mod documents;
 pub mod listing;
 pub mod loans;
 pub mod lookup;
+pub mod merchant_evidence;
 pub mod metadata;
 mod mime;
 mod sql;

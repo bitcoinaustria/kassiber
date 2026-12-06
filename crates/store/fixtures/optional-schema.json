@@ -57,5 +57,31 @@
       "provider_trade_holds",
       "CREATE TABLE provider_trade_holds (\n    id TEXT PRIMARY KEY,\n    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,\n    profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,\n    provider TEXT NOT NULL,\n    trade_id TEXT NOT NULL,\n    trade_status TEXT NOT NULL,\n    reason TEXT NOT NULL,\n    state TEXT NOT NULL CHECK(state IN ('held', 'cleared')),\n    txids_json TEXT NOT NULL DEFAULT '[]',\n    cleared_reason TEXT,\n    created_at TEXT NOT NULL,\n    updated_at TEXT NOT NULL,\n    UNIQUE (profile_id, provider, trade_id)\n)"
     ]
+  ],
+  "merchant_evidence": [
+    [
+      "index",
+      "idx_merchant_evidence_links_transaction",
+      "merchant_evidence_links",
+      "CREATE INDEX idx_merchant_evidence_links_transaction\n    ON merchant_evidence_links(transaction_external_id)"
+    ],
+    [
+      "index",
+      "idx_merchant_evidence_records_profile",
+      "merchant_evidence_records",
+      "CREATE INDEX idx_merchant_evidence_records_profile\n    ON merchant_evidence_records(profile_id, occurred_at)"
+    ],
+    [
+      "table",
+      "merchant_evidence_links",
+      "merchant_evidence_links",
+      "CREATE TABLE merchant_evidence_links (\n    record_id TEXT NOT NULL REFERENCES merchant_evidence_records(id) ON DELETE CASCADE,\n    transaction_external_id TEXT NOT NULL,\n    PRIMARY KEY (record_id, transaction_external_id)\n)"
+    ],
+    [
+      "table",
+      "merchant_evidence_records",
+      "merchant_evidence_records",
+      "CREATE TABLE merchant_evidence_records (\n    id TEXT PRIMARY KEY,\n    workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,\n    profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,\n    wallet_id TEXT NOT NULL REFERENCES wallets(id) ON DELETE CASCADE,\n    source TEXT NOT NULL,\n    record_type TEXT NOT NULL,\n    external_id TEXT NOT NULL,\n    account_ref TEXT,\n    rail TEXT,\n    status TEXT NOT NULL CHECK(status IN ('open', 'pending', 'partial', 'paid')),\n    occurred_at TEXT NOT NULL,\n    amount_msat INTEGER CHECK(amount_msat IS NULL OR (typeof(amount_msat) = 'integer' AND amount_msat > 0)),\n    tip_msat INTEGER NOT NULL CHECK(typeof(tip_msat) = 'integer' AND tip_msat >= 0),\n    received_msat INTEGER NOT NULL CHECK(typeof(received_msat) = 'integer' AND received_msat >= 0),\n    pending_msat INTEGER NOT NULL CHECK(typeof(pending_msat) = 'integer' AND pending_msat >= 0),\n    fiat_currency TEXT,\n    fiat_amount TEXT,\n    fiat_amount_basis TEXT CHECK(fiat_amount_basis IN ('exact', 'derived')),\n    fiat_rate TEXT,\n    memo TEXT,\n    items_json TEXT NOT NULL DEFAULT '[]',\n    created_at TEXT NOT NULL,\n    updated_at TEXT NOT NULL,\n    CHECK((fiat_amount IS NULL) = (fiat_amount_basis IS NULL)),\n    UNIQUE (wallet_id, source, record_type, external_id)\n)"
+    ]
   ]
 }
