@@ -152,7 +152,7 @@ wait_for_lnd_funds() {
 peer_connected() {
   local service="$1"
   local peer_id="$2"
-  cln "$service" listpeers "$peer_id" | python3 -c 'import json, sys
+  cln "$service" listpeers "$peer_id" | python3 -I -c 'import json, sys
 data = json.load(sys.stdin)
 for peer in data.get("peers", []):
     if peer.get("connected"):
@@ -173,7 +173,7 @@ ensure_cln_channel_to_lnd() {
     lnd connect "$from_id@$from_service:9735" >/dev/null || true
   fi
   result="$(cln "$from_service" connect "$peer_id" lnd_merchant_backup 9735 2>&1 || true)"
-  if ! printf '%s\n' "$result" | python3 -c 'import json, sys
+  if ! printf '%s\n' "$result" | python3 -I -c 'import json, sys
 try:
     data = json.load(sys.stdin)
 except json.JSONDecodeError:
@@ -199,7 +199,7 @@ sys.exit(1 if "code" in data else 0)'; then
     announce=false \
       minconf=1
   )"
-  if ! printf '%s\n' "$result" | python3 -c 'import json, sys
+  if ! printf '%s\n' "$result" | python3 -I -c 'import json, sys
 data = json.load(sys.stdin)
 sys.exit(1 if "code" in data else 0)'; then
     printf '%s\n' "$result" >&2
@@ -234,7 +234,7 @@ ensure_lnd_channel_to_cln() {
       --push_amt="$((CHANNEL_PUSH_MSAT / 1000))" \
       --private
   )"
-  if ! printf '%s\n' "$result" | python3 -c 'import json, sys
+  if ! printf '%s\n' "$result" | python3 -I -c 'import json, sys
 data = json.load(sys.stdin)
 sys.exit(1 if data.get("code") or data.get("error") else 0)'; then
     printf '%s\n' "$result" >&2
@@ -281,7 +281,7 @@ ensure_channel() {
     announce=true \
       minconf=1
   )"
-  if ! printf '%s\n' "$result" | python3 -c 'import json, sys
+  if ! printf '%s\n' "$result" | python3 -I -c 'import json, sys
 data = json.load(sys.stdin)
 sys.exit(1 if "code" in data else 0)'; then
     printf '%s\n' "$result" >&2

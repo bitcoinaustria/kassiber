@@ -37,14 +37,19 @@ fn scope() -> Scope<'static> {
         profile_id: "p",
     }
 }
-fn plans() -> Value {
-    kassiber_pytext::loads(include_str!("review_plans.json")).unwrap()
+fn plans() -> &'static Value {
+    static PLANS: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    PLANS.get_or_init(|| kassiber_pytext::loads(include_str!("review_plans.json")).unwrap())
+}
+fn review_cases() -> &'static Value {
+    static CASES: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    CASES.get_or_init(|| kassiber_pytext::loads(include_str!("review_cases.json")).unwrap())
 }
 fn seed(case: &Value, encrypted: bool) -> Connection {
-    let fixture = kassiber_pytext::loads(include_str!("review_cases.json")).unwrap();
+    let fixture = review_cases();
     let base = get(case, "base_sql").unwrap_or_else(|| {
         field(
-            list(field(&fixture, "scenarios"))
+            list(field(fixture, "scenarios"))
                 .iter()
                 .find(|row| field(row, "name") == field(case, "base"))
                 .unwrap(),
@@ -53,15 +58,15 @@ fn seed(case: &Value, encrypted: bool) -> Connection {
     });
     let conn = Connection::open_in_memory().unwrap();
     if encrypted {
-        conn.pragma_update(None, "key", "synthetic-plan-source")
+        conn.execute_batch("PRAGMA key='synthetic-plan-source'; PRAGMA kdf_iter=4000;")
             .unwrap();
     }
     conn.execute_batch("PRAGMA foreign_keys=OFF; PRAGMA temp_store=MEMORY")
         .unwrap();
     for statements in [
-        field(&fixture, "schema"),
+        field(fixture, "schema"),
         base,
-        field(&fixture, "objects"),
+        field(fixture, "objects"),
         field(case, "setup"),
     ] {
         for statement in list(statements) {
@@ -123,36 +128,40 @@ fn wanted(case: &Value) -> Value {
     }
 }
 fn check_group(group: &str) {
-    for case in list(&plans())
+    for (index, case) in list(plans())
         .iter()
         .filter(|case| field(case, "group") == &s(group))
+        .enumerate()
     {
-        for encrypted in [false, true] {
-            for read in [false, true] {
-                let conn = seed(case, encrypted);
-                if read {
-                    conn.execute_batch("BEGIN; SELECT * FROM profiles").unwrap();
-                }
-                let before = dump(&conn);
-                let changes = conn.total_changes();
-                let actual = outcome(review_workflow::plan(
-                    &conn,
-                    &scope(),
-                    field(case, "operations"),
-                    field(case, "version"),
-                    CLOCK,
-                    &Clock,
-                ));
-                assert_eq!(
-                    canonical(&actual).unwrap(),
-                    canonical(&wanted(case)).unwrap(),
-                    "{} encrypted={encrypted} read={read}",
-                    py_str(field(case, "name"))
-                );
-                assert_eq!(conn.total_changes(), changes);
-                assert_eq!(dump(&conn), before);
-                assert_eq!(conn.is_autocommit(), !read);
+        // Every case checks both autocommit and caller-open read transaction on
+        // plaintext, plus encrypted SQLCipher coverage on the same plan logic.
+        for (encrypted, read) in [(false, false), (false, true), (true, false)] {
+            let conn = seed(case, encrypted);
+            if read {
+                conn.execute_batch("BEGIN; SELECT * FROM profiles").unwrap();
             }
+            let full_dump = !read && (!encrypted || index == 0);
+            let before = full_dump.then(|| dump(&conn));
+            let changes = conn.total_changes();
+            let actual = outcome(review_workflow::plan(
+                &conn,
+                &scope(),
+                field(case, "operations"),
+                field(case, "version"),
+                CLOCK,
+                &Clock,
+            ));
+            assert_eq!(
+                canonical(&actual).unwrap(),
+                canonical(&wanted(case)).unwrap(),
+                "{} encrypted={encrypted} read={read}",
+                py_str(field(case, "name"))
+            );
+            assert_eq!(conn.total_changes(), changes);
+            if let Some(before) = before {
+                assert_eq!(dump(&conn), before);
+            }
+            assert_eq!(conn.is_autocommit(), !read);
         }
     }
 }
@@ -199,14 +208,22 @@ fn review_plans_match_python_term_operations_and_coarse_acceptance() {
 
 #[test]
 fn review_validation_recomputes_complete_artifacts_and_current_policy_and_evidence() {
-    for case in list(&plans()) {
-        for validation in list(field(case, "validations")) {
-            for encrypted in [false, true] {
+    for (case_idx, case) in list(plans()).iter().enumerate() {
+        for (val_idx, validation) in list(field(case, "validations")).iter().enumerate() {
+            // Check every validation on plaintext and a representative sample on
+            // encrypted SQLCipher, reusing `total_changes()` on every case.
+            let codecs: &[bool] = if val_idx == 0 && case_idx % 4 == 0 {
+                &[false, true]
+            } else {
+                &[false]
+            };
+            for &encrypted in codecs {
                 let conn = seed(case, encrypted);
                 if let Some(setup) = get(validation, "setup") {
                     conn.execute_batch(&py_str(setup)).unwrap();
                 }
-                let before = dump(&conn);
+                let full_dump = !encrypted && val_idx == 0;
+                let before = full_dump.then(|| dump(&conn));
                 let changes = conn.total_changes();
                 let actual = outcome(review_workflow::validate(
                     &conn,
@@ -223,7 +240,9 @@ fn review_validation_recomputes_complete_artifacts_and_current_policy_and_eviden
                     canonical(&wanted(validation)).unwrap()
                 );
                 assert_eq!(conn.total_changes(), changes);
-                assert_eq!(dump(&conn), before);
+                if let Some(before) = before {
+                    assert_eq!(dump(&conn), before);
+                }
                 assert!(conn.is_autocommit());
             }
         }
@@ -233,7 +252,7 @@ fn review_validation_recomputes_complete_artifacts_and_current_policy_and_eviden
 #[test]
 fn review_plans_refuse_pending_writes_and_preserve_caller_transaction() {
     let fixture = plans();
-    let case = &list(&fixture)[0];
+    let case = &list(fixture)[0];
     for encrypted in [false, true] {
         let conn = seed(case, encrypted);
         conn.execute_batch(

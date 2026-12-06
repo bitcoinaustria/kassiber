@@ -194,12 +194,18 @@ fn difference(expected: &Value, actual: &Value) -> Option<String> {
     (!found.is_empty()).then(|| found.join("\n"))
 }
 
+fn ensure_sqlcipher_initialized() {
+    static INIT: std::sync::Once = std::sync::Once::new();
+    INIT.call_once(|| {
+        let _ = Connection::open_in_memory();
+    });
+}
+
 fn encrypt(plain: &Path, cipher: &Path) {
+    ensure_sqlcipher_initialized();
     // SQLCipher registers sqlcipher_export only after SQLite already counts
     // as initialized (sqlite3_initialize runs SQLITE_EXTRA_INIT last), so a
-    // connection another thread opens in that window lacks the function. The
-    // vectors run four at a time beside other tests, so retry with a fresh
-    // connection on exactly that error.
+    // connection another thread opens in that window lacks the function.
     for _ in 0..50 {
         match try_encrypt(plain, cipher) {
             Err(error) if format!("{error:?}").contains("no such function: sqlcipher_export") => {
@@ -260,10 +266,10 @@ fn newer_than(expected: &Value, conn: &Connection) -> Vec<&'static str> {
     newer
 }
 
-/// The book's dump; compared with `like`, without what is newer than that
-/// frozen dump, removed in a transaction that is rolled back so the book
-/// itself keeps it.
-fn open_dump(database: &Path, passphrase: Option<&str>, like: Option<&Value>) -> Value {
+/// Open the migrated book once, verify integrity and foreign keys, and return
+/// both the full dump and (when `like` predates newer schema additions) the
+/// comparable dump without those newer additions.
+fn open_dumps(database: &Path, passphrase: Option<&str>, like: Option<&Value>) -> (Value, Value) {
     let conn = Connection::open(database).unwrap();
     if let Some(passphrase) = passphrase {
         conn.execute_batch(&format!(
@@ -282,17 +288,22 @@ fn open_dump(database: &Path, passphrase: Option<&str>, like: Option<&Value>) ->
         .unwrap()
         .exists([])
         .unwrap());
+    let full = dump(&conn);
     let newer = like
         .map(|expected| newer_than(expected, &conn))
         .unwrap_or_default();
     if newer.is_empty() {
-        return dump(&conn);
+        return (full.clone(), full);
     }
     conn.execute_batch(&format!("BEGIN; {};", newer.join(";")))
         .unwrap();
-    let dump = dump(&conn);
+    let compared = dump(&conn);
     conn.execute_batch("ROLLBACK").unwrap();
-    dump
+    (compared, full)
+}
+
+fn open_dump(database: &Path, passphrase: Option<&str>, like: Option<&Value>) -> Value {
+    open_dumps(database, passphrase, like).0
 }
 
 fn migrate(root: &Path, passphrase: Option<&str>) -> Result<(), String> {
@@ -351,12 +362,11 @@ fn check(name: &str, encrypted: bool) -> Option<String> {
             "{name} (encrypted={encrypted}): open refused: {error}"
         ));
     }
-    let compared = open_dump(&database, passphrase, Some(&expected));
+    let (compared, first) = open_dumps(&database, passphrase, Some(&expected));
     if let Some(diff) = difference(&expected, &compared) {
         return Some(format!("{name} (encrypted={encrypted}): {diff}"));
     }
     // A migrated book opens again without any change, its newer columns too.
-    let first = open_dump(&database, passphrase, None);
     if let Err(error) = migrate(&root, passphrase) {
         return Some(format!(
             "{name} reopen (encrypted={encrypted}): refused: {error}"
@@ -364,6 +374,25 @@ fn check(name: &str, encrypted: bool) -> Option<String> {
     }
     let again = open_dump(&database, passphrase, None);
     difference(&first, &again).map(|diff| format!("{name} reopen (encrypted={encrypted}): {diff}"))
+}
+
+/// One representative vector per distinct migration prefix, so SQLCipher
+/// exercises every legacy migration path without running 256,000-iteration
+/// PBKDF2 five times on every duplicate historical snapshot.
+fn sqlcipher_representative_names(all: &[String]) -> Vec<String> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut picked = Vec::new();
+    for name in all {
+        let family = name
+            .rsplit_once('_')
+            .filter(|(_, tail)| tail.len() == 8 && tail.bytes().all(|b| b.is_ascii_hexdigit()))
+            .map(|(prefix, _)| prefix)
+            .unwrap_or(name.as_str());
+        if seen.insert(family.to_owned()) {
+            picked.push(name.clone());
+        }
+    }
+    picked
 }
 
 #[test]
@@ -460,12 +489,18 @@ fn every_product_open_installs_the_custody_migrations() {
     assert!(install < dispatch, "install before any command runs");
 }
 
-/// Every vector, four at a time (SQLCipher's key derivation dominates).
+/// Every vector (or one per migration family on SQLCipher), four at a time.
 fn check_all(encrypted: bool) {
-    let names = names();
+    ensure_sqlcipher_initialized();
+    let all = names();
+    let selected = if encrypted {
+        sqlcipher_representative_names(&all)
+    } else {
+        all
+    };
     let failures: Vec<String> = std::thread::scope(|scope| {
-        names
-            .chunks(names.len().div_ceil(4))
+        selected
+            .chunks(selected.len().div_ceil(4).max(1))
             .map(|chunk| {
                 scope.spawn(move || {
                     chunk

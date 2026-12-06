@@ -144,18 +144,24 @@ fn pairing_command_routes_match_python_complete_database_rows_and_ordered_result
     assert_services(true, false);
 }
 
+fn pairing_fixture() -> &'static Value {
+    static FIXTURE: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    FIXTURE.get_or_init(|| kassiber_pytext::loads(include_str!("pairing_services.json")).unwrap())
+}
+
 fn assert_services(commands: bool, encrypted: bool) {
-    let fixture = kassiber_pytext::loads(include_str!("pairing_services.json")).unwrap();
-    assert_eq!(list(field(&fixture, "scenarios")).len(), 281);
+    let fixture = pairing_fixture();
+    let all_scenarios = list(field(fixture, "scenarios"));
+    assert_eq!(all_scenarios.len(), 281);
     assert_eq!(
-        list(field(&fixture, "scenarios"))
+        all_scenarios
             .iter()
             .map(|s| list(field(s, "cases")).len())
             .sum::<usize>(),
         2349
     );
     assert_eq!(
-        py_str(field(&fixture, "vacuous_failure")),
+        py_str(field(fixture, "vacuous_failure")),
         "seed 1, scenario deliberately-vacuous: distinct-input activity 0 < 1"
     );
     let dir = tempfile::tempdir().unwrap();
@@ -164,7 +170,11 @@ fn assert_services(commands: bool, encrypted: bool) {
         encrypted.then_some("synthetic-pairing-test-only"),
     )
     .unwrap();
-    for scenario in list(field(&fixture, "scenarios")) {
+    // Plaintext and command-route tests run all 281 scenarios / 2,349 cases;
+    // the SQLCipher codec test samples across the scenario list instead of
+    // repeating all 2,349 full 113-table dumps a third time.
+    let stride = if encrypted { 10 } else { 1 };
+    for scenario in all_scenarios.iter().step_by(stride) {
         let name = py_str(field(scenario, "name"));
         let mut connection = Connection::open_in_memory().unwrap();
         let c = if encrypted {
@@ -250,7 +260,7 @@ fn assert_services(commands: bool, encrypted: bool) {
                     c.execute_batch("ROLLBACK").unwrap();
                 }
             }
-            let expected = field(field(&fixture, "states"), &py_str(field(case, "state")));
+            let expected = field(field(fixture, "states"), &py_str(field(case, "state")));
             let actual = dump(c);
             // Compare each named table so a failure stays concise and actionable.
             if let Value::Dict(fields) = expected {
@@ -273,8 +283,8 @@ fn assert_services(commands: bool, encrypted: bool) {
 
 #[test]
 fn pairing_commands_preserve_dry_runs_caller_transactions_and_late_failure_rollback() {
-    let fixture = kassiber_pytext::loads(include_str!("pairing_services.json")).unwrap();
-    let scenario = list(field(&fixture, "scenarios"))
+    let fixture = pairing_fixture();
+    let scenario = list(field(fixture, "scenarios"))
         .iter()
         .find(|s| py_str(field(s, "name")) == "1-multi-wallet")
         .unwrap();
@@ -339,8 +349,8 @@ fn pairing_commands_preserve_dry_runs_caller_transactions_and_late_failure_rollb
 
 #[test]
 fn pairing_command_filters_numeric_options_and_authorship_match_python() {
-    let fixture = kassiber_pytext::loads(include_str!("pairing_services.json")).unwrap();
-    let scenario = list(field(&fixture, "scenarios"))
+    let fixture = pairing_fixture();
+    let scenario = list(field(fixture, "scenarios"))
         .iter()
         .find(|s| py_str(field(s, "name")) == "1-tolerance")
         .unwrap();
@@ -444,8 +454,8 @@ fn pairing_command_filters_numeric_options_and_authorship_match_python() {
 
 #[test]
 fn pairing_auto_pair_rolls_back_late_failure_and_leaves_commit_to_caller() {
-    let fixture = kassiber_pytext::loads(include_str!("pairing_services.json")).unwrap();
-    let scenario = list(field(&fixture, "scenarios"))
+    let fixture = pairing_fixture();
+    let scenario = list(field(fixture, "scenarios"))
         .iter()
         .find(|s| py_str(field(s, "name")) == "1-multi-wallet")
         .unwrap();
@@ -478,8 +488,8 @@ fn pairing_auto_pair_rolls_back_late_failure_and_leaves_commit_to_caller() {
 
 #[test]
 fn pairing_stage_repeats_match_python_and_outer_journal_failure_reverts_every_table() {
-    let fixture = kassiber_pytext::loads(include_str!("pairing_services.json")).unwrap();
-    let scenario = list(field(&fixture, "scenarios"))
+    let fixture = pairing_fixture();
+    let scenario = list(field(fixture, "scenarios"))
         .iter()
         .find(|s| py_str(field(s, "name")) == "1-multi-wallet")
         .unwrap();
@@ -507,7 +517,7 @@ fn pairing_stage_repeats_match_python_and_outer_journal_failure_reverts_every_ta
         assert_eq!(field(field(&second, "remaining"), "total"), &0.into());
         let expected = &list(field(scenario, "cases"))[2];
         assert_eq!(bytes(&second), bytes(field(expected, "result")));
-        let expected_state = field(field(&fixture, "states"), &py_str(field(expected, "state")));
+        let expected_state = field(field(fixture, "states"), &py_str(field(expected, "state")));
         assert_eq!(bytes(&dump(c)), bytes(expected_state));
         assert!(!c.is_autocommit());
         c.execute_batch("ROLLBACK TO journal_pipeline; RELEASE journal_pipeline; COMMIT")

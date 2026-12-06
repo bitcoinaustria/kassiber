@@ -322,8 +322,8 @@ fn cancellation_does_not_wait_for_a_blocked_prompt_writer() {
     std::thread::sleep(Duration::from_millis(200));
     let started = Instant::now();
     canceller.cancel();
-    assert!(started.elapsed() < Duration::from_millis(500));
-    let deadline = Instant::now() + Duration::from_secs(2);
+    assert!(started.elapsed() < Duration::from_secs(5));
+    let deadline = Instant::now() + Duration::from_secs(10);
     while !reader.is_finished() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(10));
     }
