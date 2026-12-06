@@ -11,15 +11,17 @@ tax output.
 - Speed up wallet sync, set how many wallets sync at once per backend, and tidy the backend settings ([#870](https://github.com/bitcoinaustria/kassiber/pull/870)).
 - Offer public Electrum servers per book network and check the server's chain ([#930](https://github.com/bitcoinaustria/kassiber/pull/930)).
 - Trust a new backend's self-signed certificate before saving it ([#931](https://github.com/bitcoinaustria/kassiber/pull/931)).
-- Add a key exposure report for address reuse and public keys on chain ([#927](https://github.com/bitcoinaustria/kassiber/pull/927)).
+- Add a key exposure report for address reuse and public keys on chain, with its own desktop page ([#927](https://github.com/bitcoinaustria/kassiber/pull/927), [#928](https://github.com/bitcoinaustria/kassiber/pull/928)).
 - Give the lock, unlock, setup and start screens the dawn light, use one assistant setup everywhere, and adopt the website's app icon ([#910](https://github.com/bitcoinaustria/kassiber/pull/910), [#914](https://github.com/bitcoinaustria/kassiber/pull/914)).
 - Offer the demo book on Welcome and the lock screen without developer tools, with sample connections in its network dropdown ([#913](https://github.com/bitcoinaustria/kassiber/pull/913), [#929](https://github.com/bitcoinaustria/kassiber/pull/929)).
 - Make buttons soft pills and move every screen onto the shared buttons ([#944](https://github.com/bitcoinaustria/kassiber/pull/944), [#945](https://github.com/bitcoinaustria/kassiber/pull/945), [#946](https://github.com/bitcoinaustria/kassiber/pull/946), [#947](https://github.com/bitcoinaustria/kassiber/pull/947), [#948](https://github.com/bitcoinaustria/kassiber/pull/948), [#949](https://github.com/bitcoinaustria/kassiber/pull/949), [#950](https://github.com/bitcoinaustria/kassiber/pull/950), [#951](https://github.com/bitcoinaustria/kassiber/pull/951)).
 - Lay the Imports page out as a grid of source tiles ([#952](https://github.com/bitcoinaustria/kassiber/pull/952)).
 - Draw progress as square cells and give the refresh card the same look ([`d76e1b42`](https://github.com/bitcoinaustria/kassiber/commit/d76e1b423a311f6d692799f7d0670ae98275f3ca)).
+- Show every loading state with the assistant's reading dots and drop the running job's name from the title bar ([`f36517eb`](https://github.com/bitcoinaustria/kassiber/commit/f36517eb58976a0e7e85916d7518956564561e98)).
 
 ### Fixed
 
+- Read Strike's current activity export: month-first dates, target orders and fees inside the BTC amount ([#935](https://github.com/bitcoinaustria/kassiber/pull/935)).
 - Keep each book's assistant model its own, offer removed apps again and center confirmations ([#915](https://github.com/bitcoinaustria/kassiber/pull/915)).
 - Fix the assistant's cash-flow chart and largest-transactions list, and keep its labels whole in narrow charts ([#916](https://github.com/bitcoinaustria/kassiber/pull/916), [#917](https://github.com/bitcoinaustria/kassiber/pull/917)).
 - Stop a finished assistant answer from keeping the progress line on ([#936](https://github.com/bitcoinaustria/kassiber/pull/936)).
