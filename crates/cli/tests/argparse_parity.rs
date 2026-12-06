@@ -124,10 +124,10 @@ fn rust_only(got: String, expected: String) -> (String, String) {
     (collapse(&got), collapse(&expected))
 }
 
-/// Rust-only flags (`--changed-rows`, `mcp serve --desktop`, `backends
-/// create|update --parallel-wallets`): their usage and help, and the
-/// `parallel-wallets` `--clear` choice, are dropped from the Rust text,
-/// whitespace collapsed, and the rest must still match Python's.
+/// Rust-only flags (`--changed-rows`, `--amount-includes-fee`, `mcp serve
+/// --desktop`, `backends create|update --parallel-wallets`): their usage and
+/// help, and the `parallel-wallets` `--clear` choice, are dropped from the Rust
+/// text, whitespace collapsed, and the rest must still match Python's.
 fn rust_only_flag(got: String, expected: String) -> (String, String) {
     let collapse = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut changed = false;
@@ -137,6 +137,13 @@ fn rust_only_flag(got: String, expected: String) -> (String, String) {
         out = collapse(&out)
             .replace(&format!(" --changed-rows {{skip,import}} {help}"), "")
             .replace(" [--changed-rows {skip,import}]", "");
+        changed = true;
+    }
+    if out.contains("--amount-includes-fee") && !expected.contains("--amount-includes-fee") {
+        let help = collapse(kassiber_cli::spec::AMOUNT_INCLUDES_FEE_HELP);
+        out = collapse(&out)
+            .replace(&format!(" --amount-includes-fee {{true,false}} {help}"), "")
+            .replace(" [--amount-includes-fee {true,false}]", "");
         changed = true;
     }
     if out.contains("--parallel-wallets") && !expected.contains("--parallel-wallets") {
@@ -279,10 +286,11 @@ fn matches_python_argparse() {
                                 .collect(),
                         );
                         let got = dumps(&dict, &Options::new().compact().sort_keys(true)).unwrap();
-                        // The Rust-only `--changed-rows` and `--parallel-wallets`
-                        // default to null, and `mcp serve --desktop` to false.
+                        // The Rust-only `--changed-rows`, `--parallel-wallets`
+                        // and `--amount-includes-fee` default to null, and
+                        // `mcp serve --desktop` to false.
                         let mut got = got;
-                        for dest in ["changed_rows", "parallel_wallets"] {
+                        for dest in ["changed_rows", "parallel_wallets", "amount_includes_fee"] {
                             if !text(ok).contains(dest) {
                                 got = got.replace(&format!("\"{dest}\":null,"), "");
                             }
