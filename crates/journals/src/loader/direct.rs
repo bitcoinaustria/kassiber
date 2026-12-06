@@ -1116,7 +1116,7 @@ fn btcpay_chain_provenance(conn: &Connection, profile_id: &str) -> Result<Vec<Va
         let method = field("payment_method_id")
             .to_ascii_uppercase()
             .replace('_', "-");
-        if field("sync_source").to_ascii_lowercase() != "btcpay"
+        if !field("sync_source").eq_ignore_ascii_case("btcpay")
             || kassiber_custody::interpretation::btcpay_chain::LEDGER_MODES
                 .contains(&field("source_mode").to_ascii_lowercase().as_str())
             || !matches!(method.as_str(), "BTC-CHAIN" | "BTC")
