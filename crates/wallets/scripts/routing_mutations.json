@@ -589,7 +589,7 @@
   {
     "id": "routing-core-sinceblock",
     "file": "crates/wallets/src/fetch/core.rs",
-    "find": "    let since = (imported == 0 && current).then_some(checkpoint);",
+    "find": "    let since = (imported == 0 && current && !refill).then_some(checkpoint);",
     "replace": "    let since = None::<&Value>;",
     "expect_failing": [
       "test_descriptor_wallet_rounds_match_python"

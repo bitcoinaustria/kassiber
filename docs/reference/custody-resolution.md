@@ -146,6 +146,8 @@ between the owner's own accounts when all of these hold:
   fetched bytes against the txid it asked for) is bound by the row's typed
   txid, and a float `value_sats` counts only as an exact copy of the
   output's integer `value`, so every backend books alike;
+  a Bitcoin Core receipt gets its input values from Core's block undo data
+  when such a send names it ([Core RPC](backends.md#bitcoin-core-rpc));
 - the wallets owning those outputs are exactly the receiving wallets, each
   receipt equals the sum of its own wallet's owned outputs in msat, and all
   owned outputs together equal the platform or Bark row's principal, by the
@@ -332,7 +334,9 @@ candidate pair when all of these hold:
   msat (the amount, or the amount less the fee when the row says
   `amount_includes_fee`; the platform's fee is apart), and its complete,
   fully valued graph has no input owned by the book and owned outputs only
-  of the receiving wallet, adding up to the receipt;
+  of the receiving wallet, adding up to the receipt (a Bitcoin Core receipt
+  gets its input values from Core's block undo data when such a withdrawal
+  is in the book, [Core RPC](backends.md#bitcoin-core-rpc));
 - **fee-inclusive withdrawal** (2026-12-01): a row whose importer marks its
   amount as the gross debit including a fee the source does not state
   (`"_kassiber_fee_included": true`, fee stored as 0) also matches a receipt

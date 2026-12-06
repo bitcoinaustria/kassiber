@@ -753,5 +753,55 @@
       "other_failures_are_never_retried"
     ],
     "rule": "Only Core's range refusal over a smaller range is retried."
+  },
+  {
+    "id": "fetch-core-named-window-amount",
+    "file": "crates/wallets/src/fetch/core.rs",
+    "find": "(from..=to).contains(&at) && msat <= most",
+    "replace": "(from..=to).contains(&at) && msat < most",
+    "expect_failing": [
+      "receipts_around_a_withdrawal_naming_no_txid_are_named_too"
+    ],
+    "rule": "A receipt of at most a txid-less platform withdrawal's amount, inside its window, gets its Core inputs valued."
+  },
+  {
+    "id": "fetch-core-named-window-platform",
+    "file": "crates/wallets/src/fetch/core.rs",
+    "find": "           AND t.excluded=0 THEN 1 ELSE 0 END",
+    "replace": "           THEN 1 ELSE 0 END",
+    "expect_failing": [
+      "receipts_around_a_withdrawal_naming_no_txid_are_named_too"
+    ],
+    "rule": "Only active platform BTC movement rows open an amount-and-time window."
+  },
+  {
+    "id": "fetch-core-named-confirmed-only",
+    "file": "crates/wallets/src/fetch/core.rs",
+    "find": "                   AND trim(coalesce(confirmed_at,''))<>''",
+    "replace": "",
+    "expect_failing": [
+      "receipts_around_a_withdrawal_naming_no_txid_are_named_too"
+    ],
+    "rule": "Only a confirmed stored receipt triggers a history replay; an unconfirmed one is listed again when it confirms."
+  },
+  {
+    "id": "fetch-core-named-txid-only-receipt",
+    "file": "crates/wallets/src/fetch/core.rs",
+    "find": "        if let (true, true, Some(at), Some(msat)) = (platform, txids.len() == before, at, msat) {",
+    "replace": "        if let (true, _, Some(at), Some(msat)) = (platform, txids.len() == before, at, msat) {",
+    "expect_failing": [
+      "receipts_around_a_withdrawal_naming_no_txid_are_named_too"
+    ],
+    "rule": "A withdrawal naming its txid names only that receipt, never a window."
+  },
+  {
+    "id": "publication-core-inputs-same-outputs",
+    "file": "crates/wallets/src/publication/insert.rs",
+    "find": "        || !same(\"txid\")\n        || !same(\"vout\")",
+    "replace": "        || !same(\"txid\")",
+    "expect_failing": [
+      "a_core_receipt_takes_the_inputs_core_valued_and_nothing_else"
+    ],
+    "rule": "A valued Core receipt replaces the stored one only with the same outputs."
   }
 ]
