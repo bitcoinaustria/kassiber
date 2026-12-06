@@ -237,7 +237,9 @@ pub(crate) const OWN_LIGHTNING_HASH: &str = "own-lightning-hash-v1";
 /// payment hash: since 2026-12-05 custody links one of the owner's Lightning
 /// wallets paying another's invoice by that hash (`kassiber_custody`
 /// `exchange_lightning`), where earlier builds booked a disposal and a new
-/// acquisition. Wider than the matcher (any wallet kind, hash source, direction or amount),
+/// acquisition, and a BTCPay ledger or Bark row lends the hash an adapter's
+/// authority only when the loader binds it to the sync's own records. Wider
+/// than the matcher (any wallet kind, hash source, direction or amount),
 /// never narrower; grouped so a book with many hashes is read once.
 const OWN_LIGHTNING_HASH_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions t \
     WHERE t.profile_id = ?1 \
@@ -834,7 +836,7 @@ const OWN_LIGHTNING_HASH_LINKS: OneTime = OneTime {
     name: OWN_LIGHTNING_HASH,
     requires: None,
     row_sql: OWN_LIGHTNING_HASH_ROW_SQL,
-    explanation: "Marks previously processed books with active BTC rows of two wallets naming one Lightning payment hash stale so journals rebuild with payment-hash links between the owner's own Lightning wallets: one exact payment becomes a transfer, several candidates a hold.",
+    explanation: "Marks previously processed books with active BTC rows of two wallets naming one Lightning payment hash stale so journals rebuild with payment-hash links between the owner's own Lightning wallets: one exact payment becomes a transfer, several candidates a hold, and a BTCPay ledger or Bark hash counts as the sync's only when bound to its records.",
     current_explanation: "Recorded after rebuilding journals with payment-hash links between the owner's own Lightning wallets.",
 };
 
@@ -938,8 +940,10 @@ pub(crate) fn exchange_lightning_hash(
 /// rows of two wallets naming one payment hash (`OWN_LIGHTNING_HASH_ROW_SQL`),
 /// run after `exchange_lightning_hash`. Earlier builds booked a payment
 /// between two of the owner's Lightning wallets as a disposal and a new
-/// acquisition; this build links one exact payment as a transfer and holds
-/// several candidates. Like `binance_onchain_scope`.
+/// acquisition, and read a BTCPay ledger or Bark hash as the sync's from the
+/// wallet's configuration alone; this build links one exact payment as a
+/// transfer, holds several candidates, and binds the sync's hash to its
+/// records. Like `binance_onchain_scope`.
 pub(crate) fn own_lightning_hash(
     conn: &mut Connection,
     observer: &mut impl FnMut(&str) -> Result<()>,

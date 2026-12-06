@@ -1022,8 +1022,10 @@ const STORE: &str = "store-1";
 const LND_RAW: &str = r#"{"chain": "lightning", "network": "main", "_kassiber_provenance": {"import_source": "lnd"}}"#;
 const CLN_RAW: &str = r#"{"chain": "lightning", "network": "main", "_kassiber_provenance": {"import_source": "core-lightning"}}"#;
 
-/// The owner's BTCPay store's Lightning payment ledger and, with `record`,
-/// the stored provenance record of `id`, which only the BTCPay sync writes.
+/// The owner's BTCPay store's Lightning payment ledger and the stored
+/// provenance record of `id`, which only the BTCPay sync writes; `record`
+/// false leaves the row without one (a file import of an earlier build
+/// before import batches were recorded, claiming the sync's label).
 fn ledger_payment(
     conn: &Connection,
     id: &str,
@@ -1330,11 +1332,13 @@ fn an_own_payment_hash_on_three_rows_holds_them() {
 
 /// Rows that are not one exact payment between two of the owner's wallets
 /// stay as before: two self-reported hashes, both rows in one wallet, a
-/// principal one satoshi short, a receipt with a fee of its own, and a row
-/// the owner classified.
+/// principal one satoshi short, a receipt with a fee of its own, a row the
+/// owner classified, and BTCPay- or Bark-labelled rows the sync provably
+/// did not write (no stored record, a record naming another hash, a Bark
+/// row whose raw hash differs) beside a self-reported counterpart.
 #[test]
-fn inexact_own_payments_stay_apart() {
-    let cases: [Case; 5] = [
+fn inexact_or_unproven_own_payments_stay_apart() {
+    let cases: [Case; 9] = [
         ("two self-reported", |conn| {
             nwc(conn, "out", "w-nwc", "outbound", BTC / 200, SAT);
             nwc(conn, "in", "w-nwc2", "inbound", BTC / 200, 0);
@@ -1365,6 +1369,37 @@ fn inexact_own_payments_stay_apart() {
             )
             .unwrap();
         }),
+        ("btcpay label without a record", |conn| {
+            nwc(conn, "out", "w-nwc", "outbound", BTC / 200, SAT);
+            ledger_payment(conn, "in", "inbound", BTC / 200, HASH, false);
+        }),
+        ("btcpay record of another hash", |conn| {
+            nwc(conn, "out", "w-nwc", "outbound", BTC / 200, SAT);
+            ledger_payment(conn, "in", "inbound", BTC / 200, HASH, true);
+            conn.execute(
+                "UPDATE btcpay_provenance_records SET payment_hash = ?",
+                [OTHER_HASH],
+            )
+            .unwrap();
+        }),
+        ("btcpay record of another store", |conn| {
+            nwc(conn, "out", "w-nwc", "outbound", BTC / 200, SAT);
+            ledger_payment(conn, "in", "inbound", BTC / 200, HASH, true);
+            conn.execute(
+                "UPDATE wallets SET config_json = json_set(config_json, '$.store_id', 'other') WHERE id = 'w-pay'",
+                [],
+            )
+            .unwrap();
+        }),
+        ("bark raw names another hash", |conn| {
+            nwc(conn, "in", "w-nwc", "inbound", BTC / 200, 0);
+            bark_lightning(conn, "out", "outbound", BTC / 200, 2 * SAT, HASH);
+            conn.execute(
+                "UPDATE transactions SET raw_json = json_set(raw_json, '$.bark_payment_hash', ?) WHERE id = 'out'",
+                [OTHER_HASH],
+            )
+            .unwrap();
+        }),
     ];
     for (case, setup) in cases {
         let conn = own_book();
@@ -1385,6 +1420,38 @@ fn inexact_own_payments_stay_apart() {
             held(&conn)
         );
     }
+}
+
+/// The controls of the unproven BTCPay rows above: with the sync's own
+/// record (or Bark raw hash) the same rows link with the self-reported
+/// counterpart.
+#[test]
+fn proven_btcpay_rows_link_with_a_self_reported_counterpart() {
+    let conn = own_book();
+    nwc(&conn, "out", "w-nwc", "outbound", BTC / 200, SAT);
+    ledger_payment(&conn, "in", "inbound", BTC / 200, HASH, true);
+    run_journals(&conn);
+    assert_eq!(decisions(&conn), linked("out", "in"));
+
+    let conn = own_book();
+    nwc(&conn, "in", "w-nwc", "inbound", BTC / 200, 0);
+    bark_lightning(&conn, "out", "outbound", BTC / 200, 2 * SAT, HASH);
+    run_journals(&conn);
+    assert_eq!(decisions(&conn), linked("out", "in"));
+}
+
+/// A file import into the BTCPay-synced wallet whose rows copy the sync's
+/// labels, raw shape and identity is the file's report: its import batch
+/// outranks the shape, so with a self-reported counterpart nothing links.
+#[test]
+fn a_file_import_claiming_btcpay_provenance_has_no_adapter_authority() {
+    let conn = own_book();
+    nwc(&conn, "out", "w-nwc", "outbound", BTC / 200, SAT);
+    ledger_payment(&conn, "in", "inbound", BTC / 200, HASH, true);
+    imported(&conn, "in", "json");
+    run_journals(&conn);
+    assert!(decisions(&conn).is_empty(), "{:?}", decisions(&conn));
+    assert!(own_entries(&conn).contains(&e("disposal", "out", BTC / 200 + SAT)));
 }
 
 /// Opening a processed book whose own Core Lightning payment and Bark

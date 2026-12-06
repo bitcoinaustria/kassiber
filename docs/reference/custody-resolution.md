@@ -523,7 +523,8 @@ evidence reason). A pair links when all of these hold:
   owner's Lightning wallet naming a payment hash: a row of a Lightning
   wallet kind (`phoenix`, `nwc`, `lnd`, `coreln`), a stamped LND or Core
   Lightning record, or a BTCPay Lightning ledger row or Bark Lightning send
-  or receipt the BTCPay sync wrote; two platform rows never link here;
+  or receipt the BTCPay sync provably wrote; two platform rows never link
+  here;
 - both name the same canonical hash on the same network, in opposite
   directions, in different wallets, with no on-chain scope, without the
   owner's own decision on either row (the overrides of the amount-and-time
@@ -541,22 +542,31 @@ evidence reason). A pair links when all of these hold:
 A row's `payment_hash_source` is never authority by itself: a generic
 ledger, CSV or JSON file may write any label. The journal loader reads each
 hashed row's provenance (`payment_hash_provenance`): the format of every
-file import that created it, or `btcpay_sync` for a BTCPay-synced wallet's
-row no file import created. An `importer` hash is an adapter's only when
+file import that created it, or `btcpay_sync` for a row no file import
+created that the loader binds to the BTCPay sync itself
+(`kassiber_wallets::btcpay::synced`). The wallet's `sync_source` alone is
+configuration, not provenance: a payment-ledger row counts only when its
+wallet is the store's payment ledger, its raw payload names that store and
+its own stable key, and the stored BTCPay provenance record of that key
+(which only the sync writes) has its record type and names the same
+payment hash; a Bark Lightning row only when its wallet is the store's
+`BTC-ARK` wallet and its raw payload is the Bark sync's principal row of
+that store, a `lightning-send` or `lightning-receive` naming the same hash,
+under the sync's identity for that Bark row (or a stored BTCPay record's
+key a migrated row kept). An `importer` hash is an adapter's only when
 every import of its row was Strike's, River's, Phoenix's or the Bull
-Bitcoin wallet's own CSV format; a `btcpay` or `btcpay_bark` hash only from
-the BTCPay sync; an LND or Core Lightning record by the provenance its
-adapter stamps (which file imports strip). Every other hash, including a
-generic file claiming `importer` or `btcpay`, rows imported before import
-batches were recorded, and Kraken or Binance rows (whose importers write no
-hash today), counts as self-reported: on one side only, so two such rows
-never link. A file import of any other format stores an `importer`,
+Bitcoin wallet's own CSV format; an LND or Core Lightning record by the
+provenance its adapter stamps (which file imports strip). Every other hash,
+including a generic file claiming `importer` or `btcpay`, a `btcpay` row a
+pre-batch file import wrote into a BTCPay-synced wallet, rows imported
+before import batches were recorded, and Kraken or Binance rows (whose
+importers write no hash today), counts as self-reported: on one side only,
+so two such rows never link. A file import of any other format stores an `importer`,
 `btcpay` or `btcpay_bark` label as `generic_ledger`, so a hash a generic
 file fills onto an existing adapter row (one it matches by id, direction,
 asset and amount) stays the file's own report. A hash a generic import of
-an earlier build already filled onto an adapter row, or a `btcpay` row a
-pre-batch file import wrote into a BTCPay-synced wallet, keeps the label
-it was stored with.
+an earlier build already filled onto an adapter row keeps the label it was
+stored with.
 
 The decision is `internal_verified` with the reason `exchange_lightning_hash`
 (pair id `exchange-lightning:<platform row>:<wallet row>`, or

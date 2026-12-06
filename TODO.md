@@ -2344,9 +2344,9 @@ See [tax countries](docs/reference/tax-countries.md) and
   once its importer stores the net amount (#894; add a real-format Phoenix
   send integration test, one transfer plus one payer fee, once both are
   stacked); a hash a generic file import of an earlier build filled onto
-  an adapter's row, or a `btcpay`-labelled row a pre-batch file import wrote
-  into a BTCPay-synced wallet, still reads as the adapter's (no stored
-  provenance says otherwise; R2-SPEC-01/R2-SPEC-02 residue); a BTCPay
+  an adapter's row still reads as the adapter's (no stored provenance says
+  otherwise; R2-SPEC-01 residue; BTCPay ledger and Bark hashes are
+  row-bound since 2026-12-05); a BTCPay
   CSV/JSON-imported row the sync later fills reads as self-reported
   (R2-BUG-01, fails closed); Kraken and Binance importers write no payment
   hash (their Lightning rows carry only `normalized_network`), and 21bitcoin
