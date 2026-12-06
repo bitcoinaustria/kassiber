@@ -95,7 +95,15 @@ fn fetch(client: &Client<'_>, mapper: &mut Mapper) -> Result<Option<Balance>, Ap
     // The invoices are evidence the sync adds; the desktop's setup preview
     // reads the payments only.
     if mapper.enriches() {
-        mapper.merchant(invoices::read_all(client, &paid)?);
+        mapper.merchant(match invoices::read_all(client, &paid) {
+            Ok(batch) => batch,
+            // An error answer or a broken list never blocks the payments
+            // (owner, 2026-12-06): no evidence this sync, said why. A refused
+            // token, consent, the offline gate or a transport failure still
+            // stops the sync.
+            Err(error) if invoices::unreadable(&error) => invoices::unavailable(&error),
+            Err(error) => return Err(error),
+        });
     }
     Ok(None)
 }

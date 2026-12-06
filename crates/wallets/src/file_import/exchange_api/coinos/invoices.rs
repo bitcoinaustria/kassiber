@@ -72,6 +72,33 @@ pub(super) fn read_all(client: &Client<'_>, paid: &Paid) -> Result<Batch, AppErr
     Ok(batch)
 }
 
+/// Whether a failed invoice read only skips the evidence: an error answer
+/// (reported by its status), a rate limit, or an answer that is not a list
+/// of invoices. Anything else (a refused token, consent, the offline gate,
+/// a transport failure) stops the sync.
+pub(super) fn unreadable(error: &AppError) -> bool {
+    match error.code.as_str() {
+        "protocol_error" | "rate_limited" => true,
+        "app_error" => error
+            .details
+            .as_ref()
+            .is_some_and(|details| at(details, "http_status") != &Py::Null),
+        _ => false,
+    }
+}
+
+/// No invoice evidence this sync, and why.
+pub(super) fn unavailable(error: &AppError) -> Batch {
+    Batch {
+        unavailable: true,
+        warnings: vec![format!(
+            "{}; no invoice evidence was stored this sync",
+            error.message
+        )],
+        ..Batch::default()
+    }
+}
+
 fn bad(id: &str, what: &str) -> AppError {
     AppError::new("validation", format!("Coinos invoice '{id}' has {what}"))
 }

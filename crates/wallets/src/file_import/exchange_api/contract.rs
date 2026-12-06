@@ -445,6 +445,7 @@ impl Mapper {
         let kept = self.merchant.get_or_insert_with(Default::default);
         kept.records.extend(batch.records);
         kept.skipped += batch.skipped;
+        kept.unavailable |= batch.unavailable;
         kept.warnings.extend(batch.warnings);
     }
 

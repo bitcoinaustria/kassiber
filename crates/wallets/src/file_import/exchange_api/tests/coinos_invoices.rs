@@ -110,7 +110,7 @@ fn coinos_stores_its_invoices_as_evidence_linked_to_their_payments() {
     assert_eq!(targets(&fake), ["/payments", "/invoices"]);
     assert_eq!(
         dump(at(&result, "merchant_evidence")),
-        r#"{"inserted": 5, "updated": 0, "unchanged": 0, "skipped": 0, "ambiguous_links": 0, "warnings": []}"#
+        r#"{"inserted": 5, "updated": 0, "unchanged": 0, "skipped": 0, "ambiguous_links": 0, "unavailable": false, "warnings": []}"#
     );
     // Evidence changes no row: the same 12 payments, unpriced.
     assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 12);
@@ -250,7 +250,7 @@ fn a_second_sync_keeps_unchanged_invoices_and_updates_changed_ones() {
     .unwrap();
     assert_eq!(
         dump(at(&again, "merchant_evidence")),
-        r#"{"inserted": 0, "updated": 0, "unchanged": 5, "skipped": 0, "ambiguous_links": 0, "warnings": []}"#
+        r#"{"inserted": 0, "updated": 0, "unchanged": 5, "skipped": 0, "ambiguous_links": 0, "unavailable": false, "warnings": []}"#
     );
     // The partial invoice was paid in full, by a payment not yet confirmed.
     let mut later = invoices();
@@ -267,7 +267,7 @@ fn a_second_sync_keeps_unchanged_invoices_and_updates_changed_ones() {
     .unwrap();
     assert_eq!(
         dump(at(&third, "merchant_evidence")),
-        r#"{"inserted": 0, "updated": 1, "unchanged": 4, "skipped": 0, "ambiguous_links": 0, "warnings": []}"#
+        r#"{"inserted": 0, "updated": 1, "unchanged": 4, "skipped": 0, "ambiguous_links": 0, "unavailable": false, "warnings": []}"#
     );
     let records = list(&first.conn, Filter::default());
     assert_eq!(at(&by_id(&records, &id(96)), "status"), &s("paid"));
@@ -477,21 +477,65 @@ fn malformed_invoices_are_skipped_and_the_payments_stored() {
     );
 }
 
-/// An answer that is not an invoice list refuses the sync; no consent, or
-/// offline, sends no request; nothing is stored either way.
+/// A failing `/invoices` (an error answer, or one that is not a list) never
+/// blocks the payments: no evidence this sync, `unavailable` and a warning
+/// that quotes no part of the body. A refused token still stops the sync;
+/// no consent, or offline, sends no request; nothing is stored either way.
 #[test]
-fn a_broken_invoice_list_refuses_and_no_consent_reads_nothing() {
+fn a_failing_invoice_list_skips_the_evidence_and_keeps_the_payments() {
+    const SENTINEL: &str = "https://hooks.example/webhook-in-an-error-body";
+    for (status, body) in [
+        (200, json!({"invoices": []}).to_string()),
+        (200, "not json".to_owned()),
+        (500, format!("{{\"error\": \"broken at {SENTINEL}\"}}")),
+        (404, format!("no route {SENTINEL}")),
+    ] {
+        let answer = body.clone();
+        let fake = serve("coinos", move |_, _, target| match target {
+            "/payments" => (
+                200,
+                json!({"payments": payments(), "count": 14}).to_string(),
+            ),
+            _ => (status, answer.clone()),
+        });
+        let outcome = run(&backend("coinos", &fake.url), "coinos", "", true, online());
+        let result = outcome.result.unwrap();
+        let evidence = at(&result, "merchant_evidence");
+        assert_eq!(
+            at(evidence, "unavailable"),
+            &Py::Bool(true),
+            "{status} {body}"
+        );
+        assert_eq!(at(evidence, "inserted"), &Py::from(0));
+        let warnings = dump(at(evidence, "warnings"));
+        assert!(
+            warnings.contains("no invoice evidence was stored"),
+            "{warnings}"
+        );
+        assert!(!dump(&result).contains("hooks.example"), "{warnings}");
+        if status != 200 {
+            assert!(
+                warnings.contains(&format!("HTTP {status} for /invoices")),
+                "{warnings}"
+            );
+        }
+        assert_eq!(
+            count(&outcome.conn, "SELECT count(*) FROM transactions"),
+            12
+        );
+        assert!(!tables_present(&outcome.conn));
+    }
+    // A refused token on /invoices still stops the sync.
     let fake = serve("coinos", |_, _, target| match target {
         "/payments" => (
             200,
             json!({"payments": payments(), "count": 14}).to_string(),
         ),
-        _ => (200, json!({"invoices": []}).to_string()),
+        _ => (401, "Unauthorized".into()),
     });
     let outcome = run(&backend("coinos", &fake.url), "coinos", "", true, online());
-    assert_eq!(outcome.result.unwrap_err().code, "protocol_error");
+    assert_eq!(outcome.result.unwrap_err().code, "auth_error");
     assert_eq!(count(&outcome.conn, "SELECT count(*) FROM transactions"), 0);
-    assert!(!tables_present(&outcome.conn));
     let fake = fake_with(payments(), invoices(), 401);
     let refused = run(&backend("coinos", &fake.url), "coinos", "", false, online());
     assert_eq!(refused.result.unwrap_err().code, "interaction_required");
@@ -502,30 +546,31 @@ fn a_broken_invoice_list_refuses_and_no_consent_reads_nothing() {
     assert!(!tables_present(&refused.conn) && !tables_present(&blocked.conn));
 }
 
-/// A Coinos error answer is reported by its status alone: no part of its
-/// body (which could name a webhook) reaches the error.
+/// A failing `/payments` answer is reported by its status alone: no part of
+/// its body (which could name a webhook) reaches the error.
 #[test]
 fn coinos_errors_quote_no_part_of_the_body() {
     const SENTINEL: &str = "https://hooks.example/webhook-in-an-error-body";
-    for failing in ["/payments", "/invoices"] {
-        let fake = serve("coinos", move |_, _, target| {
-            if target == failing {
-                (500, format!("{{\"error\": \"broken at {SENTINEL}\"}}"))
-            } else {
-                (200, json!({"payments": [], "count": 0}).to_string())
-            }
-        });
-        let outcome = run(&backend("coinos", &fake.url), "coinos", "", true, online());
-        let error = outcome.result.unwrap_err();
-        let shown = dump(&error.envelope(None));
-        assert!(!shown.contains("hooks.example"), "{shown}");
-        assert!(error.message.contains("HTTP 500"), "{}", error.message);
-        assert!(error.message.contains(failing), "{}", error.message);
-        assert_eq!(
-            at(error.details.as_ref().unwrap(), "http_status"),
-            &Py::from(500)
-        );
-    }
+    let fake = serve("coinos", move |_, _, target| {
+        if target == "/payments" {
+            (500, format!("{{\"error\": \"broken at {SENTINEL}\"}}"))
+        } else {
+            (200, "[]".to_owned())
+        }
+    });
+    let outcome = run(&backend("coinos", &fake.url), "coinos", "", true, online());
+    let error = outcome.result.unwrap_err();
+    let shown = dump(&error.envelope(None));
+    assert!(!shown.contains("hooks.example"), "{shown}");
+    assert!(
+        error.message.contains("HTTP 500 for /payments"),
+        "{}",
+        error.message
+    );
+    assert_eq!(
+        at(error.details.as_ref().unwrap(), "http_status"),
+        &Py::from(500)
+    );
 }
 
 fn link_of(conn: &Connection, invoice: &str) -> Py {
@@ -689,7 +734,7 @@ fn an_account_without_invoices_gets_no_merchant_table() {
     let result = run.result.unwrap();
     assert_eq!(
         dump(at(&result, "merchant_evidence")),
-        r#"{"inserted": 0, "updated": 0, "unchanged": 0, "skipped": 0, "ambiguous_links": 0, "warnings": []}"#
+        r#"{"inserted": 0, "updated": 0, "unchanged": 0, "skipped": 0, "ambiguous_links": 0, "unavailable": false, "warnings": []}"#
     );
     assert!(!tables_present(&run.conn));
     assert_eq!(list(&run.conn, Filter::default()), Vec::<Py>::new());

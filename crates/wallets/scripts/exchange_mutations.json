@@ -3969,5 +3969,15 @@
       "an_external_id_two_rows_share_is_never_linked"
     ],
     "rule": "The merchant reader resolves a link only to the one included row with its external id, never one of several."
+  },
+  {
+    "id": "coinos-failing-invoice-list-skips-evidence",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "            Err(error) if invoices::unreadable(&error) => invoices::unavailable(&error),",
+    "replace": "            Err(error) if false => invoices::unavailable(&error),",
+    "expect_failing": [
+      "a_failing_invoice_list_skips_the_evidence_and_keeps_the_payments"
+    ],
+    "rule": "An error answer or a non-list answer on Coinos /invoices skips the evidence for that sync; the payments are stored."
   }
 ]

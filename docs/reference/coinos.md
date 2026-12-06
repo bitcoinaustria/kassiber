@@ -217,12 +217,19 @@ is an invoice without a readable id; whose `type` is not one of
 is not a positive number; or whose items are not a list of objects with a
 name, a price of zero or more and a whole quantity above zero. An invoice
 listed twice (some older accounts list one repeatedly) is kept once; two
-different records under one id are both skipped and warned about. Only an
-answer that is not a JSON list (or an HTTP error) stops the sync.
+different records under one id are both skipped and warned about. A
+failing `/invoices` never stops the sync either: an error answer (reported
+by its status, never its body), a rate limit, or an answer that is not a
+JSON list of invoices stores no evidence that sync, sets
+`merchant_evidence.unavailable` and warns; the payments are stored as
+usual. A refused token (401/403), refused consent, the offline gate or a
+transport failure still stops the sync.
 Invoices of a second account are not listed by Coinos and so not read.
 
 The sync's envelope reports `merchant_evidence`: `inserted`, `updated`,
-`unchanged`, `skipped`, `ambiguous_links` and `warnings`.
+`unchanged`, `skipped`, `ambiguous_links`, `unavailable` and `warnings`.
+The warnings stay inside `merchant_evidence`: exchange syncs have no
+top-level warnings the desktop shows.
 
 "Wipe everything" deletes the book's merchant records and their links;
 "Reset book data" keeps them, like BTCPay provenance, so the resync names

@@ -103,6 +103,9 @@ pub struct Record {
 pub struct Batch {
     pub records: Vec<Record>,
     pub skipped: i64,
+    /// The source's evidence could not be read at all this sync (an error
+    /// answer, or one that is not a list); its rows were still stored.
+    pub unavailable: bool,
     pub warnings: Vec<String>,
 }
 
@@ -115,6 +118,7 @@ pub struct Stored {
     pub unchanged: i64,
     pub skipped: i64,
     pub ambiguous_links: i64,
+    pub unavailable: bool,
     pub warnings: Vec<String>,
 }
 
@@ -126,6 +130,7 @@ impl Stored {
             ("unchanged", Value::Int(self.unchanged.into())),
             ("skipped", Value::Int(self.skipped.into())),
             ("ambiguous_links", Value::Int(self.ambiguous_links.into())),
+            ("unavailable", Value::Bool(self.unavailable)),
             (
                 "warnings",
                 Value::List(self.warnings.iter().map(|w| s(w.as_str())).collect()),
@@ -217,6 +222,7 @@ pub fn store(
 ) -> Result<Stored> {
     let mut stored = Stored {
         skipped: batch.skipped,
+        unavailable: batch.unavailable,
         warnings: batch.warnings.clone(),
         ..Stored::default()
     };
