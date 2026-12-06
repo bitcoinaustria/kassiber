@@ -38,7 +38,7 @@ jobs:
   finalize:
     name: Verify and publish existing signed draft
     environment: release-production
-    runs-on: macos-15
+    runs-on: blacksmith-6vcpu-macos-15
     timeout-minutes: 30
     steps:
       - name: Require the trusted main workflow ref

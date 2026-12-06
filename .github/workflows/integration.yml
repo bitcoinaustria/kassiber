@@ -33,9 +33,9 @@ jobs:
     # The nightly schedule runs the fast lane; on manual dispatch it runs only
     # when "fast" is chosen (the docker-lane job covers the heavier lanes).
     if: (github.event_name == 'schedule' && github.event.schedule == '17 3 * * *') || github.event.inputs.lane == 'fast'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: useblacksmith/checkout@v1 # v4
 
       - name: Fetch pinned test data
         shell: bash
@@ -61,9 +61,9 @@ jobs:
     # ubuntu-latest; the harness starts disposable Bitcoin + Liquid regtest
     # services and tears them down when the lane exits.
     if: github.event_name == 'schedule' && github.event.schedule == '47 3 * * 0'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: useblacksmith/checkout@v1 # v4
 
       - name: Fetch pinned test data
         shell: bash
@@ -87,9 +87,9 @@ jobs:
     # the harness generates disposable regtest RPC credentials per run and sets
     # KASSIBER_INTEGRATION=1 itself.
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.lane != 'fast'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: useblacksmith/checkout@v1 # v4
 
       - name: Fetch pinned test data
         shell: bash

@@ -35,10 +35,10 @@ jobs:
   apt:
     name: Signed APT and Debian lifecycle
     if: github.event_name != 'pull_request' || github.event.label.name == 'ci-full'
-    runs-on: ubuntu-22.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: useblacksmith/checkout@v1
         with:
           persist-credentials: false
       - name: Install APT repository tooling
@@ -54,7 +54,7 @@ jobs:
   rpm:
     name: RPM and DNF lifecycle — Fedora ${{ matrix.fedora }}
     if: github.event_name != 'pull_request' || github.event.label.name == 'ci-full'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 25
     strategy:
       fail-fast: false
@@ -65,7 +65,7 @@ jobs:
           - fedora: 44
             image: fedora:44@sha256:89f61a124414261868224666aa7fb8df1b78397a53623774bdfb105d1612b48b
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: useblacksmith/checkout@v1
         with:
           persist-credentials: false
       - name: Build, sign, install, swap, and remove RPM packages
@@ -92,10 +92,10 @@ jobs:
   aur:
     name: AUR recipes
     if: github.event_name != 'pull_request' || github.event.label.name == 'ci-full'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: useblacksmith/checkout@v1
         with:
           persist-credentials: false
       - name: Build the release tool
@@ -134,10 +134,10 @@ jobs:
   nix:
     name: Nix flake evaluation
     if: github.event_name != 'pull_request' || github.event.label.name == 'ci-full'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: useblacksmith/checkout@v1
         with:
           persist-credentials: false
       - name: Build the release tool
@@ -160,10 +160,10 @@ jobs:
   renderers:
     name: Channel renderer unit tests
     if: github.event_name != 'pull_request' || github.event.label.name == 'ci-full'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: useblacksmith/checkout@v1
         with:
           persist-credentials: false
       # The AUR and Nix renderers are the release tool's render-aur and

@@ -40,7 +40,7 @@ concurrency:
 jobs:
   notarize:
     environment: macos-notarization
-    runs-on: macos-15
+    runs-on: blacksmith-6vcpu-macos-15
     timeout-minutes: 60
     steps:
       - name: Require trusted workflow
