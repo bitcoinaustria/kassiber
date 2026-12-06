@@ -2577,7 +2577,11 @@ See [tax countries](docs/reference/tax-countries.md) and
   re-record (R1-STD-07). Round 2: group own-wallet rows by their resolved
   network (row, else the bound book's) so an explicit-signet wallet and a
   networkless one in a signet-bound book link (R1-SPEC-03/R2-STD-01); share
-  one predicate between the edge and rival scans (R2-STD-03).
+  one predicate between the edge and rival scans (R2-STD-03). Codex on
+  #964 (P2): a stamped LND or Core Lightning row a loan leg reserves still
+  counts as a rival, so a matching receipt elsewhere is held as
+  `exchange_lightning_hash_ambiguous` (fails closed, blocks reports); track
+  the recorded node rule's own pairs separately from `taken`.
 
 - [ ] Follow-ups to the [transfer markers](docs/reference/imports.md#transfer-markers)
   (2026-12-01): pass Bitvavo's CSV `Address` and Bitfinex's `DESCRIPTION`
