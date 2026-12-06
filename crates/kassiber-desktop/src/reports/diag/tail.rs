@@ -197,13 +197,9 @@ pub fn level_filter(tk: &Tk, key: &str, current: Level, pick: fn(&mut App, Level
         key,
         t("assistant:panel.logs.level"),
         vec![
-            (Level::All, None, t("assistant:panel.logs.levels.all")),
-            (
-                Level::Warning,
-                None,
-                t("assistant:panel.logs.levels.warning"),
-            ),
-            (Level::Error, None, t("assistant:panel.logs.levels.error")),
+            (Level::All, t("assistant:panel.logs.levels.all")),
+            (Level::Warning, t("assistant:panel.logs.levels.warning")),
+            (Level::Error, t("assistant:panel.logs.levels.error")),
         ],
         current,
         pick,
@@ -273,28 +269,17 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
                 .truncate(),
         )
         .child(
-            row()
-                .key("tail-open-page")
-                .h(tk.r(1.5))
-                .px(tk.r(0.5))
-                .gap(tk.r(0.25))
-                .center_y()
-                .radius(tk.r(0.375))
-                .hover(if tk.dark {
-                    tk.accent.alpha(0.5)
-                } else {
-                    tk.accent
-                })
-                .role("button")
-                .label(t("assistant:panel.logs.openPage"))
-                .focusable(true)
-                .on_press(|a: &mut App| a.navigate("/logs"))
-                .child(
-                    text(t("assistant:panel.logs.openPage"))
-                        .font(tk.txs(500.0))
-                        .color(tk.muted_fg),
-                )
-                .child(ic(&I::ARROW_UP_RIGHT, tk.r(0.75), tk.muted_fg)),
+            crate::ui::button::button_trailing(
+                tk,
+                "tail-open-page",
+                crate::ui::button::Variant::Link,
+                crate::ui::button::Size::Xs,
+                None,
+                &t("assistant:panel.logs.openPage"),
+                &I::ARROW_UP_RIGHT,
+                true,
+            )
+            .on_press(|a: &mut App| a.navigate("/logs")),
         );
     let body = if lines.is_empty() {
         let title = t(if total > 0 {
@@ -342,14 +327,17 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
         if !s.following {
             let label = t("assistant:panel.logs.follow");
             let [vw, vh] = cx.layout_size("tail-log").unwrap_or([400.0, 400.0]);
-            // An `Xs` button with a glyph: 0.375 rem padding, the 0.75 rem glyph, a 0.25 rem gap.
-            let bw = tk.r(0.375) * 2.0
+            // An `Xs` button with a glyph: 0.5 rem padding, the 0.75 rem glyph, a 0.25 rem gap.
+            let bw = tk.r(0.5) * 2.0
                 + tk.r(0.75)
                 + tk.r(0.25)
                 + rune::text::measure(&label, &[], tk.txs(500.0), None).0;
             wrap = wrap.child(
                 row()
                     .absolute(vw - bw - tk.r(0.75), vh - tk.r(1.75) - tk.r(0.75))
+                    // An opaque backing under the soft button, so the log does not show through.
+                    .radius(tk.r(0.875))
+                    .fill(tk.background)
                     .child(
                         crate::ui::button::button(
                             tk,
@@ -360,12 +348,6 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk) -> El {
                             &label,
                             true,
                         )
-                        .box_shadow(rune::Shadow {
-                            y: 1.0,
-                            blur: 3.0,
-                            color: Color::BLACK.alpha(0.1),
-                            ..Default::default()
-                        })
                         .on_press(|a: &mut App| {
                             a.reports.diag.tail.following = true;
                             a.reports.diag.tail.scroll_end = true;

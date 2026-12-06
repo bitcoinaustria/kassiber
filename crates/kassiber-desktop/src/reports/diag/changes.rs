@@ -340,6 +340,7 @@ pub fn change_row(tk: &Tk, ev: &Value, c: &RowCtx) -> El {
                 .min_w(0.0)
                 .shrink()
                 .radius(tk.r(0.125))
+                .hover_group()
                 .role("link")
                 .label(t("assistant:panel.changes.openTransaction"))
                 .help(t("assistant:panel.changes.openTransaction"))
@@ -351,12 +352,12 @@ pub fn change_row(tk: &Tk, ev: &Value, c: &RowCtx) -> El {
                     revealed_sensitive(
                         tx_label(ev),
                         Cut::Middle,
-                        rune::TextStyle::new(tk.r(0.6875), 400.0)
-                            .lh(tk.r(1.0))
-                            .mono(),
+                        tk.t2xs(400.0).mono(),
                         tk.muted_fg,
                         c.hide,
                     )
+                    // A link's hover: muted ink that turns to the foreground.
+                    .group_color(tk.fg)
                     .max_w(tk.r(8.5))
                     .shrink(),
                 ),
@@ -460,27 +461,22 @@ pub(super) fn field_diff(tk: &Tk, ev: &Value, f: &Value, c: &RowCtx) -> El {
     let confirm = c.confirm;
     let hover = c.hover;
     let aria = tr("transactions:history.revertFieldAria", &[("label", &label)]);
-    let mut revert = row()
-        .key(format!("{}-frevert-{fid}", c.key))
-        .size(tk.r(1.5), tk.r(1.5))
-        .center()
-        .radius(tk.r(0.375))
-        .hover(if tk.dark {
-            tk.accent.alpha(0.5)
-        } else {
-            tk.accent
-        })
-        .role("button")
-        .label(aria.clone())
-        .help(aria)
-        .focusable(!c.reverting)
-        .disabled(c.reverting)
-        .opacity(if shown {
-            if c.reverting { 0.5 } else { 1.0 }
-        } else {
-            0.0
-        })
-        .child(ic(&I::ROTATE_CCW, tk.r(0.75), tk.muted_fg));
+    let mut revert = crate::ui::button::icon_button(
+        tk,
+        format!("{}-frevert-{fid}", c.key),
+        Variant::Ghost,
+        tk.r(1.75),
+        &I::ROTATE_CCW,
+        tk.r(0.75),
+        aria,
+    )
+    .focusable(!c.reverting)
+    .disabled(c.reverting)
+    .opacity(if shown {
+        if c.reverting { 0.5 } else { 1.0 }
+    } else {
+        0.0
+    });
     if !c.reverting {
         revert = revert.on_press(move |a: &mut App| confirm(a, e2.clone(), Some(f2.clone())));
     }
@@ -701,12 +697,8 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             "chg-source",
             t("assistant:panel.changes.filter"),
             vec![
-                (Source::All, None, t("assistant:panel.changes.all")),
-                (
-                    Source::Ai,
-                    Some(&I::BOT),
-                    t("assistant:panel.changes.byAssistant"),
-                ),
+                (Source::All, t("assistant:panel.changes.all")),
+                (Source::Ai, t("assistant:panel.changes.byAssistant")),
             ],
             st.source(),
             |a, v| a.reports.diag.chg.source = Some(v),
@@ -779,7 +771,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             let mut b = button(
                 tk,
                 "chg-more",
-                Variant::Ghost,
+                Variant::Link,
                 Size::Xs,
                 None,
                 &t(if busy {

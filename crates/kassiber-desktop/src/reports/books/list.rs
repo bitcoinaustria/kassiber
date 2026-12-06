@@ -12,7 +12,7 @@ use crate::app::{App, Reply};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant, button, button_surface, form_kit, spinner};
+use crate::txdetail::widgets::{Size, Variant, button, form_kit, icon_button, spinner};
 use crate::ui::{ic, surface};
 
 /// `openBook`: switch at once and land on its Overview (nothing for the open book, or while a
@@ -186,7 +186,6 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
             &t("onboarding:books.newBookSet"),
             true,
         )
-        .px(tk.r(0.75))
         .on_press(|a: &mut App| dialogs::request_create_workspace(a)),
     );
     // What a book is, on the left; the set actions on the right (they floated alone before).
@@ -261,19 +260,15 @@ fn workspace_section(app: &App, tk: &Tk, active: &str, w: &Workspace, layer: &mu
     let menu_key = format!("books-ws-actions-{}", w.id);
     let ws_id = w.id.clone();
     let actions_label = tr("onboarding:books.workspace.actions", &[("name", &w.name)]);
-    let more = button_surface(
+    let more = icon_button(
         tk,
-        row()
-            .key(menu_key.clone())
-            .size(tk.r(2.0), tk.r(2.0))
-            .center(),
+        menu_key.clone(),
         Variant::Ghost,
         tk.r(2.0),
-    )
-    .role("button")
-    .label(actions_label.clone())
-    .focusable(true)
-    .child(ic(&I::ELLIPSIS, tk.r(1.0), tk.fg));
+        &I::ELLIPSIS,
+        tk.r(1.0),
+        actions_label.clone(),
+    );
     let ws_open = app.reports.books.popup.as_deref() == Some(&format!("ws:{}", w.id));
     let more = crate::ui::popup::trigger(
         more,
@@ -612,19 +607,15 @@ fn row_menu(app: &App, tk: &Tk, layer: &mut Vec<El>, p: &Profile, w: &Workspace)
     let menu_key = format!("books-row-actions-{}", p.id);
     let pop = format!("book:{}", p.id);
     let is_open = app.reports.books.popup.as_deref() == Some(pop.as_str());
-    let more = button_surface(
+    let more = icon_button(
         tk,
-        row()
-            .key(menu_key.clone())
-            .size(tk.r(1.75), tk.r(1.75))
-            .center(),
+        menu_key.clone(),
         Variant::Ghost,
         tk.r(1.75),
-    )
-    .role("button")
-    .label(tr("onboarding:books.row.actions", &[("name", &p.name)]))
-    .focusable(true)
-    .child(ic(&I::ELLIPSIS, tk.r(1.0), tk.fg));
+        &I::ELLIPSIS,
+        tk.r(0.875),
+        tr("onboarding:books.row.actions", &[("name", &p.name)]),
+    );
     let toggle_key = pop.clone();
     let more = crate::ui::popup::trigger(
         more,

@@ -206,11 +206,7 @@ pub fn view(app: &App, tk: &Tk) -> Option<El> {
                 .border(1.0, tk.border)
                 .border_layout()
                 .busy(true)
-                .child(
-                    ic(&I::LOADER_CIRCLE, tk.r(1.0), tk.muted_fg)
-                        .looping(rune::LoopSpec::rotation(0.9))
-                        .a11y_hidden(),
-                )
+                .child(crate::ui::loading(tk.r(1.0), tk.muted_fg).a11y_hidden())
                 .child(
                     text(t("connections:add.genericLedger.preview.loading"))
                         .font(tk.txs(400.0))

@@ -324,6 +324,11 @@
         "why": "Coins haben {{wallet}} verlassen und ein ähnlicher Betrag kam später zurück, aber die Wallet dazwischen ist nicht verbunden.",
         "provide": "Verbinde die Wallet, über die die Coins gelaufen sind (ihren xpub oder Descriptor). Hast du sie nicht mehr, bestätige den Weg in der Prüfung der Verwahrungslücken."
       },
+      "gapCompile": {
+        "title": "Eine von Kassiber gefundene Verwahrungslücke kann nicht gehalten werden",
+        "why": "Kassiber hat eine Lücke in der Historie dieser Wallet gefunden und vorgeschlagen, ihre Beträge zu halten. Dieser Vorschlag passt aber nicht mehr zu den Transaktionen, daher bleiben sie offen.",
+        "provide": "Synchronisiere oder importiere die fehlende Wallet-Historie, oder prüfe die Lücke in den Werkzeugen für Verwahrungslücken."
+      },
       "implicitDelta": {
         "title": "Wallet-Saldo änderte sich ohne erfasste Transaktion",
         "why": "Der beobachtete Saldo von {{wallet}} weicht von ihren erfassten Transaktionen ab.",
@@ -348,6 +353,11 @@
         "title": "Ein geprüfter Verwahrungsweg passt nicht mehr",
         "why": "Ein früher geprüfter Verwahrungsweg passt nicht mehr zu den aktuellen Transaktionen (z. B. nach einem neuen Sync).",
         "provide": "Prüfe die Verwahrungskomponente und lege eine neue Revision an."
+      },
+      "componentCompile": {
+        "title": "Ein geprüfter Verwahrungsweg geht nicht auf",
+        "why": "Kassiber kann die Verwahrungskomponente, die du für diese Transaktion geprüft hast, nicht verbuchen. Die Beträge, die sie bewegt, bleiben daher offen.",
+        "provide": "Überarbeite die Verwahrungskomponente, sodass ihre Teile zu den erfassten Beträgen passen. Der Hinweis unten nennt, was nicht passt."
       },
       "reviewedSuspense": {
         "title": "Ein Teil eines geprüften Transfers ist ungeklärt",
@@ -617,7 +627,38 @@
     },
     "fact": {
       "pairTxidsDiffer": "Die beiden Seiten sind verschiedene On-chain-Transaktionen. Eine direkte Bewegung zwischen deinen Wallets hat eine, eine Bewegung über eine Wallet, die Kassiber nicht kennt, aber zwei. Das allein macht die Verknüpfung also nicht falsch.",
-      "pairReceiptFirst": "Der Eingang ist früher datiert als die Zahlung, mit der er verknüpft ist."
+      "pairReceiptFirst": "Der Eingang ist früher datiert als die Zahlung, mit der er verknüpft ist.",
+      "compileFee": "Die Komponente verbucht {{claimed}} als Gebühr dieser Ausgabe, die erfasste Gebühr der Ausgabe ist aber {{observed}}. Ein Gebührenteil muss der erfassten Gebühr entsprechen.",
+      "compileClaim": "Die Komponente beansprucht {{claimed}} aus einer Transaktion, die {{principal}} bewegt hat.",
+      "compileStranded": "{{amount}} auf einem Weg über eine nicht erfasste Wallet erreichen nie eine erfasste Transaktion.",
+      "baseUnits": "{{amount}} Basiseinheiten"
+    },
+    "compileRule": {
+      "component_id_required": "Die Komponente hat keine ID.",
+      "component_not_effective": "Die Komponente ist nicht wirksam: Sie ist ein Entwurf, ersetzt oder nicht mehr gültig.",
+      "evidence_drift": "Die Transaktionen, auf die die Komponente aktiviert wurde, haben sich seither geändert.",
+      "explicit_allocations_required": "Die Komponente braucht ausdrückliche Zuordnungen von jeder Quelle zu jedem Ziel.",
+      "allocation_endpoints_invalid": "Eine Zuordnung verweist auf einen Teil, der keine Quelle ist oder nicht zur Komponente gehört.",
+      "observation_unavailable": "Eine Zuordnung verweist auf eine Transaktion, die nicht mehr im Buch ist.",
+      "source_principal_exceeded": "Die Komponente beansprucht mehr, als die Quelltransaktion gesendet hat.",
+      "target_principal_exceeded": "Die Komponente weist mehr zu, als die empfangende Transaktion erhalten hat.",
+      "source_principal_unclaimed": "Die Komponente erfasst nicht alles, was die Quelltransaktion gesendet hat.",
+      "fee_mismatch": "Der Gebührenteil entspricht nicht der Gebühr, die bei der Quelltransaktion erfasst ist.",
+      "sink_role_unsupported": "Die Rolle eines Teils kann keinen Betrag aufnehmen.",
+      "fee_not_conserved": "Eine Gebührenzuordnung nimmt einen anderen Betrag, als sie weitergibt.",
+      "source_not_observed": "Ein Quellteil ist an keine Transaktion gebunden.",
+      "target_not_observed": "Ein Zielteil ist weder an eine Transaktion noch an eine behaltene Wallet gebunden.",
+      "allocation_not_conserved": "Eine Zuordnung sendet und empfängt unterschiedliche Beträge.",
+      "source_not_outbound": "Ein Quellteil ist an eine eingehende Transaktion gebunden.",
+      "target_not_inbound": "Ein Zielteil ist an eine ausgehende Transaktion gebunden.",
+      "route_unterminated": "Ein Weg über eine nicht erfasste Wallet endet weder in einer erfassten Transaktion noch in einem eingeordneten Teil.",
+      "route_ambiguous": "Ein Weg über eine nicht erfasste Wallet ist unvollständig oder mehrdeutig.",
+      "conversion_source_unobserved": "Die Quelle eines Tauschs ist an keine Transaktion gebunden.",
+      "route_location_missing": "Ein Teil auf einem Weg über eine nicht erfasste Wallet nennt keine Wallet.",
+      "quantity_slice_invalid": "Eine Zuordnung umfasst keinen Betrag ihrer Transaktion.",
+      "retained_custody_invalid": "Ein behaltener Teil nennt zusätzlich eine empfangende Transaktion.",
+      "gap_hold_invalid": "Die Transaktionen der Lücke passen nicht mehr zum Buch: Beträge, Wallets, Netzwerk oder Richtung weichen ab.",
+      "unlisted": "Die Komponente verletzt eine der Buchungsregeln von Kassiber."
     },
     "pair": {
       "title_one": "Die Verknüpfung",

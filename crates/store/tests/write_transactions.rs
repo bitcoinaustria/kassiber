@@ -233,6 +233,11 @@ const DEFERRED_ALLOWED: &[(&str, &str, &str)] = &[
         "read-only snapshot",
     ),
     (
+        "crates/wallets/src/key_exposure.rs",
+        "report",
+        "read-only snapshot: one consistent read of history and inventory, released without writes",
+    ),
+    (
         "crates/reports/src/source_funds_review.rs",
         "review_context",
         "read-only snapshot, rolled back",

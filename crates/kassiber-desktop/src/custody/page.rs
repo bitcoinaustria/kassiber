@@ -9,11 +9,11 @@
 
 use std::collections::HashSet;
 
-use rune::{Color, Cx, El, Tx, col, el, row, text};
+use rune::{Cx, El, Tx, col, el, row, text};
 use rune_kit::Placement;
 use serde_json::{Value, json};
 
-use super::kit::{self, Entry, Var};
+use super::kit::{self, Entry};
 use super::link::{self, LinkStart, LinkedResult, Preset};
 use super::link_model::{self, Parts, date_part, date_time, has_open_part, kind_key, time_part};
 use super::model::{self, Dismissal, Filter, Lineage, LinkedMove, Pair, Source, Unlinked, Verdict};
@@ -24,6 +24,7 @@ use crate::app::{App, Currency, Reply};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::button::{self as btn, Size, Variant};
 use crate::ui::popup::TriggerExt;
 use crate::ui::{ic, sensitive};
 
@@ -1210,10 +1211,11 @@ fn advanced(
     tab: Tab,
     gap: Option<&str>,
 ) -> El {
-    let back = kit::btn35(
+    let back = btn::button(
         tk,
         "tp-back",
-        Var::Ghost,
+        Variant::Ghost,
+        Size::Sm,
         Some(&I::ARROW_LEFT),
         &t("review:transfersPage.back"),
         true,
@@ -1246,69 +1248,30 @@ fn advanced(
                 .wrap()
                 .max_w(tk.r(48.0)),
         );
-    // shadcn `TabsList`: `bg-muted h-9 rounded-lg p-[3px]`, the active trigger `bg-background`.
-    let mut tabs = row()
-        .h(tk.r(2.25))
-        .padding(3.0)
-        .radius(tk.r(0.5))
-        .fill(tk.muted)
-        .role("tablist");
+    // The shared segmented track, keeping the tab semantics.
+    let mut items = Vec::new();
     for (tb, key) in [
         (Tab::Gaps, "gaps"),
         (Tab::Components, "components"),
         (Tab::Coverage, "coverage"),
     ] {
-        let active = tb == tab;
         let label = t(&format!("review:transfersPage.advanced.tabs.{key}"));
-        let mut b = row()
-            .key(format!("tp-adv-{key}"))
-            .h_full()
-            .px(tk.r(0.5))
-            .center()
-            .radius(tk.r(0.375))
-            .role("tab")
-            .checked(active)
-            .label(label.clone())
-            .focusable(true)
-            .on_press(move |a: &mut App| {
-                super::select(
-                    a,
-                    Search {
-                        advanced: true,
-                        tab: Some(tb),
-                        ..Search::default()
-                    },
-                )
-            })
-            .child(
-                text(label)
-                    .font(tk.tsm(500.0))
-                    .color(if active { tk.fg } else { tk.muted_fg }),
-            );
-        if active {
-            b = b
-                .fill(if tk.dark {
-                    tk.input.alpha(tk.input.a * 0.3)
-                } else {
-                    tk.background
-                })
-                .border(
-                    1.0,
-                    if tk.dark {
-                        tk.input
-                    } else {
-                        Color::TRANSPARENT
-                    },
-                )
-                .box_shadow(rune::Shadow {
-                    y: 1.0,
-                    blur: 3.0,
-                    color: Color::BLACK.alpha(0.1),
-                    ..Default::default()
-                });
-        }
-        tabs = tabs.child(b);
+        items.push(
+            crate::ui::segment(tk, &format!("tp-adv-{key}"), label, tb == tab)
+                .role("tab")
+                .on_press(move |a: &mut App| {
+                    super::select(
+                        a,
+                        Search {
+                            advanced: true,
+                            tab: Some(tb),
+                            ..Search::default()
+                        },
+                    )
+                }),
+        );
     }
+    let tabs = crate::ui::segmented(tk, items).role("tablist");
     let body = match tab {
         Tab::Components => components::resolver(app, cx, tk, layer),
         Tab::Coverage => gaps::coverage(app, cx, tk, layer),
@@ -1463,28 +1426,24 @@ fn header(app: &App, tk: &Tk, layer: &mut Vec<El>, v: Verdict, tab: StatusTab) -
             .live_region(rune::LiveRegion::Polite),
     );
     left = left.child(match v {
-        Verdict::Stale => kit::readiness_pill(
+        Verdict::Stale => kit::readiness_action(
             tk,
             "tp-recalc",
-            kit::PillTone::Warning,
-            &I::REFRESH_CW,
             &t("review:transfersPage.verdict.recalculate"),
             &t("review:transfersPage.verdict.staleBody"),
             updating,
             Some(&t("review:transfersPage.verdict.updating")),
-        )
-        .on_press(super::request_refresh),
-        Verdict::Unavailable => kit::readiness_pill(
+            super::request_refresh,
+        ),
+        Verdict::Unavailable => kit::readiness_action(
             tk,
             "tp-retry-pill",
-            kit::PillTone::Warning,
-            &I::TRIANGLE_ALERT,
             &t("review:transfersPage.verdict.unavailableTitle"),
             &t("review:transfersPage.verdict.unavailableBody"),
             false,
             None,
-        )
-        .on_press(retry_reads),
+            retry_reads,
+        ),
         _ if updating => row()
             .gap(tk.r(0.375))
             .center_y()
@@ -1519,20 +1478,20 @@ fn header(app: &App, tk: &Tk, layer: &mut Vec<El>, v: Verdict, tab: StatusTab) -
                     .child(ic(&I::CIRCLE_HELP, tk.r(0.875), tk.muted_fg).group_color(tk.fg)),
             ),
     });
-    let link_btn = kit::btn(
+    let link_btn = btn::button(
         tk,
         "tp-link-manually",
-        Var::Outline,
+        Variant::Outline,
+        Size::Sm,
         Some(&I::LINK_2),
         &t("review:transfersPage.linkManually"),
         true,
     )
-    .gap(tk.r(0.5))
     .on_press(|a: &mut App| open_link(a, None));
-    let menu_btn = kit::icon_btn(
+    let menu_btn = btn::icon_button(
         tk,
         "tp-menu",
-        Var::Outline,
+        Variant::Ghost,
         tk.r(2.0),
         &I::ELLIPSIS,
         tk.r(1.0),
@@ -1652,71 +1611,34 @@ impl State {
 /// `StatusTabs`: one track, the chosen segment raised; a list with nothing in it keeps no tab
 /// (except the first two).
 fn status_tabs(app: &App, tk: &Tk, tab: StatusTab) -> El {
-    let mut track = row()
-        .key("transfers-tabs")
-        .h(tk.r(2.0))
-        .padding(tk.r(0.125))
-        .gap(tk.r(0.25))
-        .center_y()
-        .radius(tk.r(0.5))
-        .fill(tk.muted)
-        .role("group")
-        .label(t("review:transfersPage.tabs.label"));
+    let mut items = Vec::new();
     for key in StatusTab::ALL {
         let count = tab_count(app, key);
         if !(key == StatusTab::Needs || key == StatusTab::Linked || count > 0) {
             continue;
         }
         let active = tab == key;
-        let attention = key == StatusTab::Needs && count > 0;
         let label = t(&format!("review:transfersPage.tabs.{}", key.key()));
-        let mut chip = row().px(tk.r(0.375)).radius(999.0).child(
-            text(crate::format::count(count))
-                .font(tk.t2xs(400.0).features("'tnum' 1"))
-                .color(if attention {
-                    kit::tw(if tk.dark { "amber-200" } else { "amber-800" })
-                } else if active {
-                    tk.fg
-                } else {
-                    tk.muted_fg
-                }),
-        );
-        if attention {
-            chip = chip.fill(kit::tw("amber-500").alpha(0.2));
-        } else if active {
-            chip = chip.fill(tk.muted);
-        }
-        let mut b = row()
-            .key(format!("tp-tab-{}", key.key()))
-            .h(tk.r(1.75))
-            .px(tk.r(0.75))
-            .gap(tk.r(0.375))
-            .center_y()
-            .radius(tk.r(0.375))
-            .role("button")
-            .checked(active)
-            .label(format!("{label} {}", crate::format::count(count)))
-            .focusable(true)
-            .on_press(move |a: &mut App| choose_tab(a, key))
-            .child(
-                text(label)
-                    .font(tk.tsm(500.0))
-                    .color(if active { tk.fg } else { tk.muted_fg }),
-            )
-            .child(chip);
-        if active {
-            b = b.fill(tk.card).box_shadow(rune::Shadow {
-                y: 1.0,
-                blur: 2.0,
-                color: Color::BLACK.alpha(0.05),
-                ..Default::default()
-            });
+        let figure = crate::format::count(count);
+        // Open questions put their colour on the count (a tag), never on the segment.
+        let count_el = if key == StatusTab::Needs && count > 0 {
+            crate::ui::tag(tk, kit::amber_icon(tk), None, figure.clone())
         } else {
-            b = b.hover_group();
-        }
-        track = track.child(b);
+            text(figure.clone())
+                .font(tk.txs(400.0).features("'tnum' 1"))
+                .color(tk.muted_fg)
+        };
+        items.push(
+            crate::ui::segment(tk, &format!("tp-tab-{}", key.key()), label.clone(), active)
+                .gap(tk.r(0.375))
+                .label(format!("{label} {figure}"))
+                .on_press(move |a: &mut App| choose_tab(a, key))
+                .child(count_el),
+        );
     }
-    track
+    crate::ui::segmented(tk, items)
+        .key("transfers-tabs")
+        .label(t("review:transfersPage.tabs.label"))
 }
 
 /// `movedTotals`: bitcoin on both sides, the moves whose amounts add up to "moved".
@@ -1858,10 +1780,11 @@ fn held_unavailable_card(tk: &Tk, incomplete: bool) -> El {
         );
     if !incomplete {
         r = r.child(
-            kit::btn_xs(
+            btn::button(
                 tk,
                 "tp-held-retry",
-                Var::Ghost,
+                Variant::Ghost,
+                Size::Xs,
                 Some(&I::REFRESH_CW),
                 &t("review:transfersPage.verdict.retry"),
                 true,
@@ -1879,34 +1802,17 @@ fn held_unavailable_card(tk: &Tk, incomplete: bool) -> El {
 /// Nothing to confirm (`SuggestionsEmpty`), as the shared all-clear state.
 fn suggestions_empty(app: &App, tk: &Tk) -> El {
     let updating = super::updating(app);
-    let mut glyph = ic(&I::REFRESH_CW, tk.r(0.875), tk.muted_fg);
-    if updating {
-        glyph = glyph.looping(rune::LoopSpec::rotation(0.9));
-    }
-    let check = row()
-        .key("tp-check-again")
-        .h(tk.r(1.75))
-        .px(tk.r(0.625))
-        .gap(tk.r(0.375))
-        .center_y()
-        .radius(tk.r(0.375))
-        .role("button")
-        .label(t("review:transfersPage.empty.checkAgain"))
-        .focusable(!updating)
-        .disabled(updating)
-        .opacity(if updating { 0.5 } else { 1.0 })
-        .hover(if tk.dark {
-            tk.accent.alpha(0.5)
-        } else {
-            tk.accent
-        })
-        .on_press(super::request_refresh)
-        .child(glyph)
-        .child(
-            text(t("review:transfersPage.empty.checkAgain"))
-                .font(tk.txs(500.0))
-                .color(tk.fg),
-        );
+    let check = btn::button_busy(
+        tk,
+        "tp-check-again",
+        Variant::Ghost,
+        Size::Xs,
+        updating,
+        Some(&I::REFRESH_CW),
+        &t("review:transfersPage.empty.checkAgain"),
+        !updating,
+    )
+    .on_press(super::request_refresh);
     let action = row()
         .gap(tk.r(0.25))
         .center_y()
@@ -2022,13 +1928,13 @@ fn row_menu_with(
         );
     }
     let k = key.clone();
-    kit::icon_btn(
+    btn::icon_button(
         tk,
         anchor,
-        Var::Ghost,
+        Variant::Ghost,
         tk.r(1.75),
         &I::ELLIPSIS,
-        tk.r(1.0),
+        tk.r(0.875),
         tr(
             "review:transfersPage.rowMenu.label",
             &[("route", route_text)],
@@ -2119,10 +2025,11 @@ fn held_question(app: &App, tk: &Tk, layer: &mut Vec<El>, d: &Dismissal) -> El {
         .role("group")
         .label(t("review:transfersPage.held.answers"))
         .child(
-            kit::btn(
+            btn::button(
                 tk,
                 format!("tp-held-back-{}", d.id),
-                Var::Default,
+                Variant::Outline,
+                Size::Xs,
                 Some(&I::LINK_2),
                 &tr(
                     "review:transfersPage.held.linkBack",
@@ -2130,32 +2037,31 @@ fn held_question(app: &App, tk: &Tk, layer: &mut Vec<El>, d: &Dismissal) -> El {
                 ),
                 !pending,
             )
-            .gap(tk.r(0.5))
             .on_press(move |a: &mut App| link_back(a, Some(id.clone()), None)),
         )
         .child(
-            kit::btn(
+            btn::button(
                 tk,
                 format!("tp-held-diff-{}", d.id),
-                Var::Outline,
+                Variant::Outline,
+                Size::Xs,
                 Some(&I::ARROW_LEFT_RIGHT),
                 &t("review:transfersPage.held.linkDifferently"),
                 !pending,
             )
-            .gap(tk.r(0.5))
             .on_press(move |a: &mut App| open_link(a, Some(id2.clone()))),
         );
     if app.prefs.developer_tools {
         answers = answers.child(
-            kit::btn(
+            btn::button(
                 tk,
                 format!("tp-held-desc-{}", d.id),
-                Var::Ghost,
+                Variant::Ghost,
+                Size::Xs,
                 Some(&I::WRENCH),
                 &t("review:transfersPage.held.describe"),
                 true,
             )
-            .gap(tk.r(0.5))
             .child(kit::dev_badge(tk))
             .on_press(|a: &mut App| {
                 super::select(
@@ -2294,42 +2200,42 @@ fn rest_hold(
         .role("group")
         .label(t("review:transfersPage.held.answers"))
         .child(
-            kit::btn(
+            btn::button(
                 tk,
                 format!("tp-rest-link-{}", pair.id),
-                Var::Default,
+                Variant::Outline,
+                Size::Xs,
                 Some(&I::LINK_2),
                 &t("review:transfersPage.restHold.linkRest"),
                 true,
             )
-            .gap(tk.r(0.5))
             .on_press(move |a: &mut App| open_link(a, Some(send.clone()))),
         );
     if let Some(m) = mv {
         answers = answers.child(
-            kit::btn(
+            btn::button(
                 tk,
                 format!("tp-rest-show-{}", pair.id),
-                Var::Outline,
+                Variant::Outline,
+                Size::Xs,
                 Some(&I::INFO),
                 &t("review:transfersPage.restHold.show"),
                 true,
             )
-            .gap(tk.r(0.5))
             .on_press(move |a: &mut App| open_move(a, m.clone(), Intent::Details)),
         );
     }
     if dev && let Some(g) = gap {
         answers = answers.child(
-            kit::btn(
+            btn::button(
                 tk,
                 format!("tp-rest-review-{}", pair.id),
-                Var::Ghost,
+                Variant::Ghost,
+                Size::Xs,
                 Some(&I::WRENCH),
                 &t("review:transfersPage.gapHold.review"),
                 true,
             )
-            .gap(tk.r(0.5))
             .child(kit::dev_badge(tk))
             .on_press(move |a: &mut App| {
                 super::select(
@@ -2418,15 +2324,15 @@ fn gap_hold(app: &App, tk: &Tk, item: &Value) -> El {
     );
     let gap = gap_of(item);
     let action = if app.prefs.developer_tools {
-        kit::btn(
+        btn::button(
             tk,
             format!("tp-gap-review-{}", model::s(item, "transaction_id")),
-            Var::Outline,
+            Variant::Outline,
+            Size::Xs,
             Some(&I::WRENCH),
             &t("review:transfersPage.gapHold.review"),
             true,
         )
-        .gap(tk.r(0.5))
         .child(kit::dev_badge(tk))
         .on_press(move |a: &mut App| {
             super::select(
@@ -2532,10 +2438,11 @@ fn unlinked_card(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, lw: 
             .center_y()
             .justify_end()
             .child(
-                kit::btn35(
+                btn::button(
                     tk,
                     format!("tp-unl-again-{}", r.key.replace('\u{0}', "-")),
-                    Var::Default,
+                    Variant::Outline,
+                    Size::Xs,
                     Some(&I::LINK_2),
                     &t(if r.pair.is_some() {
                         "review:transfersPage.unlinked.linkAgain"
@@ -2760,10 +2667,11 @@ fn set_aside_card(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, lw:
             .center_y()
             .justify_end()
             .child(
-                kit::btn35(
+                btn::button(
                     tk,
                     format!("tp-restore-{}", d.id),
-                    Var::Ghost,
+                    Variant::Ghost,
+                    Size::Sm,
                     Some(&I::ROTATE_CCW),
                     &t("review:transfersPage.setAside.restore"),
                     !pending,
@@ -2914,10 +2822,11 @@ fn linked_card(
 
     // The filter menu.
     let filter_open = s.popup == Some(Popup::Filter);
-    let mut fbtn = kit::btn35(
+    let mut fbtn = btn::button(
         tk,
         "tp-filter",
-        Var::Outline,
+        Variant::Outline,
+        Size::Sm,
         Some(&I::SLIDERS_HORIZONTAL),
         &t("review:transfersPage.linked.filter.label"),
         true,
@@ -3026,7 +2935,7 @@ fn linked_card(
                 filter.key()
             ));
             chips = chips.child(
-                kit::filter_chip(
+                crate::ui::filter_chip(
                     tk,
                     "tp-chip-filter",
                     &name,
@@ -3043,7 +2952,7 @@ fn linked_card(
         }
         if let Some(y) = s.year {
             chips = chips.child(
-                kit::filter_chip(
+                crate::ui::filter_chip(
                     tk,
                     "tp-chip-year",
                     &y.to_string(),
@@ -3079,10 +2988,11 @@ fn linked_card(
                         .wrap(),
                 )
                 .child(
-                    kit::btn_xs(
+                    btn::button(
                         tk,
                         "tp-linked-retry",
-                        Var::Ghost,
+                        Variant::Ghost,
+                        Size::Xs,
                         Some(&I::REFRESH_CW),
                         &t("review:transfersPage.verdict.retry"),
                         true,
@@ -3236,10 +3146,11 @@ fn linked_card(
                         .wrap(),
                 )
                 .child(
-                    kit::btn35(
+                    btn::button(
                         tk,
                         "tp-empty-link",
-                        Var::Outline,
+                        Variant::Outline,
+                        Size::Sm,
                         Some(&I::LINK_2),
                         &t("review:transfersPage.linkManually"),
                         true,
@@ -3665,13 +3576,13 @@ fn linked_row(
         Some(c.actions),
         true,
         tb::PY_COMPACT,
-        kit::icon_btn(
+        btn::icon_button(
             tk,
             menu_key,
-            Var::Ghost,
+            Variant::Ghost,
             tk.r(1.75),
             &I::ELLIPSIS,
-            tk.r(1.0),
+            tk.r(0.875),
             tr(
                 "review:transfersPage.linked.actions.label",
                 &[("route", &route_text)],
@@ -3769,13 +3680,6 @@ fn note_view(app: &App, tk: &Tk, n: &Note, compact: bool) -> El {
         ic(&I::CHECK, tk.r(1.0), kit::emerald_icon(tk))
     };
     let words = note_text(app, n, compact);
-    let size_btn = |b: El| {
-        if compact {
-            b.h(tk.r(1.5)).px(tk.r(0.5))
-        } else {
-            b.h(tk.r(1.75))
-        }
-    };
     // The strip's sentence reads at body weight; the toast's like every toast's title.
     let font = if compact {
         tk.tsm(400.0)
@@ -3797,11 +3701,8 @@ fn note_view(app: &App, tk: &Tk, n: &Note, compact: bool) -> El {
     };
     let mut buttons: Vec<El> = vec![];
     let k = if compact { "strip" } else { "toast" };
-    let size = crate::txdetail::widgets::Size::Xs;
-    let mk = |key: String, v: Var, label: String, enabled: bool| {
-        size_btn(crate::txdetail::widgets::button(
-            tk, key, v, size, None, &label, enabled,
-        ))
+    let mk = |key: String, v: Variant, label: String, enabled: bool| {
+        btn::button(tk, key, v, Size::Xs, None, &label, enabled)
     };
     match &n.kind {
         NoteKind::Linked { pair_id, send_id } => {
@@ -3810,7 +3711,7 @@ fn note_view(app: &App, tk: &Tk, n: &Note, compact: bool) -> El {
                 buttons.push(
                     mk(
                         format!("tp-{k}-linkrest"),
-                        Var::Default,
+                        Variant::Default,
                         t("review:transfersPage.strip.linkRest"),
                         true,
                     )
@@ -3822,7 +3723,7 @@ fn note_view(app: &App, tk: &Tk, n: &Note, compact: bool) -> El {
                 buttons.push(
                     mk(
                         format!("tp-{k}-undo"),
-                        Var::Outline,
+                        Variant::Outline,
                         t("review:transfersPage.toast.undo"),
                         !pending,
                     )
@@ -3839,7 +3740,7 @@ fn note_view(app: &App, tk: &Tk, n: &Note, compact: bool) -> El {
             buttons.push(
                 mk(
                     format!("tp-{k}-undo"),
-                    Var::Outline,
+                    Variant::Outline,
                     t("review:transfersPage.toast.undo"),
                     !pending,
                 )
@@ -3854,7 +3755,7 @@ fn note_view(app: &App, tk: &Tk, n: &Note, compact: bool) -> El {
             };
             let kind = n.kind.clone();
             buttons.push(
-                mk(format!("tp-{k}-undo"), Var::Outline, label, !pending)
+                mk(format!("tp-{k}-undo"), Variant::Outline, label, !pending)
                     .on_press(move |a: &mut App| undo_unpair(a, &kind)),
             );
         }
@@ -3869,7 +3770,7 @@ fn note_view(app: &App, tk: &Tk, n: &Note, compact: bool) -> El {
         buttons.push(
             mk(
                 format!("tp-{k}-diff"),
-                Var::Ghost,
+                Variant::Ghost,
                 t("review:transfersPage.toast.linkDifferently"),
                 true,
             )
@@ -3879,11 +3780,11 @@ fn note_view(app: &App, tk: &Tk, n: &Note, compact: bool) -> El {
             }),
         );
     }
-    let close = kit::icon_btn(
+    let close = btn::icon_button(
         tk,
         format!("tp-{k}-close"),
-        Var::Ghost,
-        if compact { tk.r(1.5) } else { tk.r(1.25) },
+        Variant::Ghost,
+        tk.r(1.75),
         &I::X,
         tk.r(0.875),
         t("review:transfersPage.toast.close"),

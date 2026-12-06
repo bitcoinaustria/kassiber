@@ -1072,3 +1072,95 @@ fn bdk_identities_follow_python_source_keys() {
     );
     assert!(keys(json!({"xpub":"x","script_types":[]})).is_empty());
 }
+
+/// A Core backend saved for one testnet that reaches a node on the other is
+/// refused before Core watches anything or a record is published, in both
+/// directions. The check reads the `getblockchaininfo` the import already
+/// needed, so a matching node costs no extra request.
+#[test]
+fn core_sync_refuses_a_node_on_another_testnet_before_publication() {
+    let address = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx";
+    for (wallet, node, refused) in [
+        ("test", "testnet4", true),
+        ("testnet4", "test", true),
+        ("testnet4", "testnet4", false),
+    ] {
+        let conn = book();
+        conn.execute(
+            "UPDATE wallets SET config_json=? WHERE id='a'",
+            [json!({"addresses":[address],"network":wallet,"backend":"fixture"}).to_string()],
+        )
+        .unwrap();
+        let reply = |v: Value| {
+            (
+                200,
+                json!({"result": v, "error": null, "id": null}).to_string(),
+            )
+        };
+        let server = kassiber_net::test_support::FakeProvider::replies(vec![
+            reply(json!(["w"])),
+            reply(json!({"iswatchonly": false, "ismine": false})),
+            reply(json!({"descriptor": format!("addr({address})#00000000")})),
+            reply(json!({"chain": node, "blocks": 1, "headers": 1, "pruned": false})),
+            // A matching node goes on to import the address.
+            reply(json!([{"success": true}])),
+        ])
+        .unwrap();
+        let config = json!({"name":"fixture","kind":"bitcoinrpc","url":server.base(),
+            "username":"u","password":"p","wallet":"w"});
+        let action = Fetch::new(&conn, "p", "a", &config, false, "fixture").unwrap();
+        let grant = FetchConsent::explicit_trigger(&action);
+        let gate = Gate::new(|| Offline::Online, Ledger::default());
+        let before = snapshot(&conn);
+        let result = action.run(
+            &gate,
+            action.scope(),
+            Some(&grant),
+            Instant::now() + Duration::from_secs(10),
+            &Cancellation::default(),
+            100,
+        );
+        let methods: Vec<String> = server
+            .requests()
+            .iter()
+            .filter_map(|r| {
+                r.split("\"method\":\"")
+                    .nth(1)?
+                    .split('"')
+                    .next()
+                    .map(str::to_owned)
+            })
+            .collect();
+        if refused {
+            let error = result.unwrap_err();
+            assert_eq!(
+                error.code, "backend_network_mismatch",
+                "{wallet} on {node}: {} {methods:?}",
+                error.message
+            );
+            assert_eq!(
+                methods,
+                [
+                    "listwallets",
+                    "getaddressinfo",
+                    "getdescriptorinfo",
+                    "getblockchaininfo"
+                ],
+                "{wallet} on {node}"
+            );
+        } else {
+            if let Err(error) = &result {
+                assert_ne!(error.code, "backend_network_mismatch");
+            }
+            assert!(
+                methods.iter().any(|m| m == "importdescriptors"),
+                "{methods:?}"
+            );
+        }
+        assert_eq!(
+            snapshot(&conn),
+            before,
+            "{wallet} on {node}: nothing published"
+        );
+    }
+}

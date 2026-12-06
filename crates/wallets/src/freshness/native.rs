@@ -21,7 +21,7 @@ mod jobs;
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        mpsc, Arc, Mutex,
     },
     time::Instant,
 };
@@ -418,13 +418,44 @@ impl<'a, B: FnMut(&Connection, &str) -> Result<Json>> Native<'a, B> {
         })
     }
 
-    /// Run `fetch` (the job's own or its widened repair) under the batch's
-    /// checks. Between requests they fence cancellation, consent, the job,
-    /// the book, the wallet row, its backend and the book's network scope;
-    /// all cheap reads. The full `Fetch::revalidate` rebuilds the observer
-    /// plan (key derivation and a BDK wallet), so it runs once before
-    /// publication in `run`, not here: the transport calls this per request
-    /// and per record.
+    fn check_source_state(
+        &mut self,
+        conn: &Connection,
+        id: &str,
+        selected: &Source,
+        fetch: &Fetch,
+        last_db_stamp: &mut Option<(i64, u64)>,
+    ) -> Result<()> {
+        self.cancel.check(self.deadline)?;
+        self.proof.check()?;
+        let data_version = conn
+            .prepare_cached("PRAGMA data_version")
+            .and_then(|mut statement| statement.query_row([], |row| row.get(0)))
+            .map_err(crate::database_error)?;
+        let stamp = (data_version, conn.total_changes());
+        if *last_db_stamp != Some(stamp) {
+            check(
+                conn,
+                &self.context,
+                self.proof,
+                self.cancel,
+                self.deadline,
+                id,
+            )?;
+            check_wallet_row(conn, selected)?;
+            fetch.check_network(conn, &or_text(field(&selected.wallet, "kind")))?;
+            self.proof.permitted(conn, &selected.profile)?;
+            *last_db_stamp = Some(stamp);
+        }
+        if selected.backend != (self.backend)(conn, &selected.backend_name) {
+            return Err(AppError::new(
+                "stale_context",
+                "Wallet sync backend changed",
+            ));
+        }
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn run_fetch(
         &mut self,
@@ -435,60 +466,180 @@ impl<'a, B: FnMut(&Connection, &str) -> Result<Json>> Native<'a, B> {
         grant: &FetchConsent,
         emit: &mut dyn FnMut(&Value) -> Result<()>,
     ) -> Result<Json> {
-        let wallet_id = or_text(field(&selected.wallet, "id"));
-        let label = field(&selected.wallet, "label");
-        let resolver = std::cell::RefCell::new(&mut self.backend);
-        let check_batch = || {
-            check(
-                conn,
-                &self.context,
-                self.proof,
-                self.cancel,
-                self.deadline,
+        if !kassiber_net::is_taped() {
+            let job = FetchJob {
                 id,
-            )?;
-            let current = first(
-                conn,
-                "SELECT kind,config_json FROM wallets WHERE id=? AND profile_id=?",
-                [&wallet_id, &selected.profile],
-            )?;
-            if current.as_ref().is_none_or(|wallet| {
-                ["kind", "config_json"]
-                    .iter()
-                    .any(|key| field(wallet, key) != field(&selected.wallet, key))
-            }) {
-                return Err(AppError::new(
-                    "stale_context",
-                    "Wallet sync selection changed",
-                ));
-            }
-            if resolver.borrow_mut()(conn, &selected.backend_name) != selected.backend {
-                return Err(AppError::new(
-                    "stale_context",
-                    "Wallet sync backend changed",
-                ));
-            }
-            fetch.check_network(conn, &or_text(field(&selected.wallet, "kind")))?;
-            self.proof.permitted(conn, &selected.profile)
+                selected,
+                action: fetch,
+                grant,
+            };
+            return self
+                .fetch_wave(conn, &[job], emit)
+                .pop()
+                .expect("one fetch result");
+        }
+        let label = field(&selected.wallet, "label");
+        let gate = self.gate;
+        let cancel = self.cancel;
+        let deadline = self.deadline;
+        let start = self.start_time;
+        let state = std::cell::RefCell::new((self, None));
+        let check = || {
+            let mut state = state.borrow_mut();
+            let (native, stamp) = &mut *state;
+            native.check_source_state(conn, id, selected, fetch, stamp)
         };
         let control = Checked {
-            cancel: self.cancel,
-            check: &check_batch,
+            cancel,
+            check: &check,
         };
         fetch.run_with_progress(
-            self.gate,
+            gate,
             fetch.scope(),
             Some(grant),
-            self.deadline,
+            deadline,
             &control,
-            self.start_time,
-            &mut |event| {
-                let mut event = kassiber_pytext::loads(&event.to_string())
-                    .map_err(|_| AppError::new("internal_error", "Invalid wallet progress JSON"))?;
-                put(&mut event, "wallet", label.clone());
-                emit(&event)
-            },
+            start,
+            &mut |event| emit_wallet_progress(&event, label, emit),
         )
+    }
+
+    /// Keep SQLite authority checks on the caller thread even when one wallet's
+    /// discovery fans out across several Esplora workers.
+    fn fetch_wave(
+        &mut self,
+        conn: &Connection,
+        jobs: &[FetchJob<'_>],
+        observer: &mut dyn FnMut(&Value) -> Result<()>,
+    ) -> Vec<Result<Json>> {
+        let gate = self.gate;
+        let cancel = self.cancel;
+        let deadline = self.deadline;
+        let start_time = self.start_time;
+        std::thread::scope(|threads| {
+            let (coordinator, requests) = mpsc::channel();
+            let handles: Vec<_> = jobs
+                .iter()
+                .enumerate()
+                .map(|(job, found)| {
+                    let coordinator = coordinator.clone();
+                    threads.spawn(move || {
+                        let control = ConcurrentControl {
+                            cancel,
+                            job,
+                            coordinator,
+                        };
+                        found.action.run_with_progress(
+                            gate,
+                            found.action.scope(),
+                            Some(found.grant),
+                            deadline,
+                            &control,
+                            start_time,
+                            &mut |event| control.request(FetchMessage::Progress(event), deadline),
+                        )
+                    })
+                })
+                .collect();
+            drop(coordinator);
+            let mut stamps = vec![None; jobs.len()];
+            for (job, message, reply) in requests {
+                let found = &jobs[job];
+                let checked = match message {
+                    FetchMessage::Check => self.check_source_state(
+                        conn,
+                        found.id,
+                        found.selected,
+                        found.action,
+                        &mut stamps[job],
+                    ),
+                    FetchMessage::Progress(event) => {
+                        let label = field(&found.selected.wallet, "label");
+                        emit_wallet_progress(&event, label, observer)
+                    }
+                };
+                // The worker propagates its callback failure through its own
+                // fetch result, just as a sequential fetch does.
+                let _ = reply.send(checked);
+            }
+            handles
+                .into_iter()
+                .map(|h| h.join().unwrap_or_else(|p| std::panic::resume_unwind(p)))
+                .collect()
+        })
+    }
+}
+
+fn check_wallet_row(conn: &Connection, selected: &Source) -> Result<()> {
+    let wallet_id = or_text(field(&selected.wallet, "id"));
+    let current = first(
+        conn,
+        "SELECT kind,config_json FROM wallets WHERE id=? AND profile_id=?",
+        [&wallet_id, &selected.profile],
+    )?;
+    if current.as_ref().is_none_or(|wallet| {
+        ["kind", "config_json"]
+            .iter()
+            .any(|key| field(wallet, key) != field(&selected.wallet, key))
+    }) {
+        return Err(AppError::new(
+            "stale_context",
+            "Wallet sync selection changed",
+        ));
+    }
+    Ok(())
+}
+
+fn emit_wallet_progress(
+    event: &Json,
+    label: &Value,
+    emit: &mut dyn FnMut(&Value) -> Result<()>,
+) -> Result<()> {
+    let mut event = kassiber_pytext::loads(&event.to_string())
+        .map_err(|_| AppError::new("internal_error", "Invalid wallet progress JSON"))?;
+    put(&mut event, "wallet", label.clone());
+    emit(&event)
+}
+
+struct FetchJob<'a> {
+    id: &'a str,
+    selected: &'a Source,
+    action: &'a Fetch,
+    grant: &'a FetchConsent,
+}
+
+enum FetchMessage {
+    Check,
+    Progress(Json),
+}
+
+struct ConcurrentControl<'a> {
+    cancel: &'a Cancellation,
+    job: usize,
+    coordinator: mpsc::Sender<(usize, FetchMessage, mpsc::SyncSender<Result<()>>)>,
+}
+
+impl ConcurrentControl<'_> {
+    fn request(&self, message: FetchMessage, deadline: Instant) -> Result<()> {
+        self.cancel.check(deadline)?;
+        let stopped = || AppError::new("cancelled", "Freshness fetch coordinator stopped");
+        let (reply, result) = mpsc::sync_channel(1);
+        self.coordinator
+            .send((self.job, message, reply))
+            .map_err(|_| stopped())?;
+        result
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .map_err(|_| stopped())??;
+        self.cancel.check(deadline)
+    }
+}
+
+impl crate::scan::Control for ConcurrentControl<'_> {
+    fn check(&self, deadline: Instant) -> Result<()> {
+        self.request(FetchMessage::Check, deadline)
+    }
+    fn parallel(&self) -> Option<&(dyn crate::scan::Control + Sync)> {
+        Some(self)
     }
 }
 
@@ -596,12 +747,90 @@ impl<B: FnMut(&Connection, &str) -> Result<Json>> Handler for Native<'_, B> {
                 ));
             }
         }
-        let mut fetched = Vec::new();
-        for (id, result) in discovered {
-            fetched.push((
-                id,
-                result.and_then(|found| self.fetch(conn, found, observer)),
-            ));
+        let ok_count = discovered.iter().filter(|(_, r)| r.is_ok()).count();
+        let mut fetched: Vec<(String, Result<Prepared>)> = Vec::with_capacity(discovered.len());
+        if ok_count <= 1 || kassiber_net::is_taped() {
+            for (id, result) in discovered {
+                fetched.push((
+                    id,
+                    result.and_then(|found| self.fetch(conn, found, observer)),
+                ));
+            }
+        } else {
+            // Prefetch in waves: at most six wallets at once, and per backend
+            // host at most its parallel-wallet limit (`fetch::parallel_waves`).
+            // Workers synchronously ask the SQLite-owning thread to check each
+            // job's authority between requests.
+            let mut slots: Vec<Option<(String, Result<Prepared>)>> =
+                (0..discovered.len()).map(|_| None).collect();
+            let mut ready: Vec<(usize, String, Discovered)> = Vec::new();
+            for (idx, (id, result)) in discovered.into_iter().enumerate() {
+                match result {
+                    Ok(found) => ready.push((idx, id, found)),
+                    Err(err) => slots[idx] = Some((id, Err(err))),
+                }
+            }
+            let lanes: Vec<_> = ready
+                .iter()
+                .map(|(_, _, found)| found.action.parallel_lane())
+                .collect();
+            let mut queued: Vec<Option<(usize, String, Discovered)>> =
+                ready.into_iter().map(Some).collect();
+            for positions in crate::fetch::parallel_waves(&lanes) {
+                let wave: Vec<_> = positions
+                    .into_iter()
+                    .map(|position| queued[position].take().expect("scheduled once"))
+                    .collect();
+                let mut runnable: Vec<(usize, String, Discovered)> = Vec::new();
+                for (idx, id, found) in wave {
+                    match self.check_source_state(
+                        conn,
+                        &found.id,
+                        &found.selected,
+                        &found.action,
+                        &mut None,
+                    ) {
+                        Ok(()) => runnable.push((idx, id, found)),
+                        Err(err) => slots[idx] = Some((id, Err(err))),
+                    }
+                }
+                if runnable.is_empty() {
+                    continue;
+                }
+                let jobs: Vec<_> = runnable
+                    .iter()
+                    .map(|(_, _, found)| FetchJob {
+                        id: &found.id,
+                        selected: &found.selected,
+                        action: &found.action,
+                        grant: &found.grant,
+                    })
+                    .collect();
+                let wave_results = self.fetch_wave(conn, &jobs, observer);
+                for ((idx, id, found), res) in runnable.into_iter().zip(wave_results) {
+                    let outcome = res.and_then(|fetch| {
+                        self.check_source_state(
+                            conn,
+                            &found.id,
+                            &found.selected,
+                            &found.action,
+                            &mut None,
+                        )?;
+                        Ok(Prepared {
+                            id: found.id,
+                            selected: found.selected,
+                            action: found.action,
+                            grant: found.grant,
+                            fetch,
+                            graph: found.graph,
+                        })
+                    });
+                    slots[idx] = Some((id, outcome));
+                }
+            }
+            for slot in slots {
+                fetched.push(slot.expect("every discovered job filled"));
+            }
         }
         for (id, result) in fetched {
             let result = result.and_then(|prepared| self.repair(conn, prepared, observer));

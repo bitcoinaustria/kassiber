@@ -8,11 +8,12 @@ use serde_json::Value;
 
 use super::{PAIR_KIND_OPTIONS, PAIR_POLICY_OPTIONS, WALLET_KIND_OPTIONS};
 use crate::app::{App, ThemeMode};
-use crate::custody::kit::{self, Var};
+use crate::custody::kit;
 use crate::i18n::{Lang, t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::txdetail::widgets::form_kit;
+use crate::ui::button::{self as btn, Size, Variant};
 use crate::ui::ic;
 
 fn rule_name(r: &Value) -> String {
@@ -60,10 +61,11 @@ fn sheet_view(app: &App, _cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
     );
 
     // Rules.
-    let new_btn = kit::btn35(
+    let new_btn = btn::button(
         tk,
         "tp-rules-new",
-        Var::Outline,
+        Variant::Outline,
+        Size::Sm,
         Some(&I::PLUS),
         &t("review:swap.rules.new"),
         true,
@@ -171,18 +173,23 @@ fn sheet_view(app: &App, _cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
                         .gap(tk.r(0.25))
                         .center_y()
                         .child(
-                            destructive_btn(
+                            btn::button(
                                 tk,
                                 format!("tp-rule-delete-yes-{id}"),
+                                Variant::Destructive,
+                                Size::Sm,
+                                None,
                                 &t("review:swap.rules.deleteConfirm"),
+                                true,
                             )
                             .on_press(move |a: &mut App| super::delete_rule(a, &id2)),
                         )
                         .child(
-                            kit::btn(
+                            btn::button(
                                 tk,
                                 format!("tp-rule-delete-no-{id}"),
-                                Var::Ghost,
+                                Variant::Ghost,
+                                Size::Sm,
                                 None,
                                 &t("common:actions.cancel"),
                                 true,
@@ -192,10 +199,10 @@ fn sheet_view(app: &App, _cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
                 );
             } else {
                 li = li.child(
-                    kit::icon_btn(
+                    btn::icon_button(
                         tk,
                         format!("tp-rule-delete-{id}"),
-                        Var::Ghost,
+                        Variant::Ghost,
                         tk.r(2.0),
                         &I::TRASH_2,
                         tk.r(0.875),
@@ -263,10 +270,10 @@ fn sheet_view(app: &App, _cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
                         ),
                 )
                 .child(
-                    kit::icon_btn(
+                    btn::icon_button(
                         tk,
                         format!("tp-view-delete-{id}"),
-                        Var::Ghost,
+                        Variant::Ghost,
                         tk.r(2.0),
                         &I::TRASH_2,
                         tk.r(0.875),
@@ -326,18 +333,17 @@ fn sheet_view(app: &App, _cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
                 .color(tk.muted_fg)
                 .wrap(),
         );
-    let close = row()
-        .key("tp-rules-close")
-        .size(tk.r(1.25), tk.r(1.25))
-        .center()
-        .radius(tk.r(0.125))
-        .opacity(0.7)
-        .role("button")
-        .label(t("common:actions.close"))
-        .focusable(true)
-        .on_press(super::close)
-        .child(ic(&I::X, tk.r(1.0), tk.fg))
-        .pin(None, Some(tk.r(1.0)), Some(tk.r(1.0)), None);
+    let close = btn::icon_button(
+        tk,
+        "tp-rules-close",
+        Variant::Ghost,
+        tk.r(1.75),
+        &I::X,
+        tk.r(1.0),
+        t("common:actions.close"),
+    )
+    .on_press(super::close)
+    .pin(None, Some(tk.r(0.75)), Some(tk.r(0.75)), None);
     let surface = col()
         .key("tp-rules-sheet")
         .w(w)
@@ -369,19 +375,6 @@ fn sheet_view(app: &App, _cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) {
 
 fn model_s(v: &Value, k: &str) -> String {
     v[k].as_str().map(str::to_owned).unwrap_or_default()
-}
-
-/// `Button variant="destructive" size="sm"` (`h-8`).
-fn destructive_btn(tk: &Tk, key: String, label: &str) -> El {
-    crate::ui::button::button(
-        tk,
-        key,
-        crate::ui::button::Variant::Destructive,
-        crate::ui::button::Size::Sm,
-        None,
-        label,
-        true,
-    )
 }
 
 // ---- The create dialog -------------------------------------------------------------------------
@@ -747,22 +740,22 @@ fn create_dialog(app: &App, tk: &Tk, out: &mut Vec<El>) {
         .child(half(max_fee, conf))
         .child(half(kind, policy));
     let mut create = if st.creating {
-        kit::btn_busy(
+        btn::button_busy(
             tk,
             "tp-rule-create",
-            Var::Default,
+            Variant::Default,
+            Size::Sm,
             true,
             None,
             &t("review:swap.createRule.createButton"),
             false,
         )
-        .h(tk.r(2.25))
-        .px(tk.r(1.0))
     } else {
-        kit::btn_md(
+        btn::button(
             tk,
             "tp-rule-create",
-            Var::Default,
+            Variant::Default,
+            Size::Sm,
             None,
             &t("review:swap.createRule.createButton"),
             true,
@@ -773,10 +766,11 @@ fn create_dialog(app: &App, tk: &Tk, out: &mut Vec<El>) {
     }
     let footer = kit::dialog_footer(tk)
         .child(
-            kit::btn_md(
+            btn::button(
                 tk,
                 "tp-rule-cancel",
-                Var::Outline,
+                Variant::Outline,
+                Size::Sm,
                 None,
                 &t("common:actions.cancel"),
                 true,

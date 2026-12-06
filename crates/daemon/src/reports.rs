@@ -16,6 +16,7 @@ pub const KINDS: &[&str] = &[
     "ui.reports.balance_history",
     "ui.reports.privacy_hygiene",
     "ui.reports.privacy_mirror",
+    "ui.reports.key_exposure",
     "ui.reports.psbt_privacy",
     "ui.reports.exit_tax_preview",
     "ui.reports.wealth_preview",
@@ -85,6 +86,9 @@ pub fn execute(book: &mut dyn Book, kind: &str, raw: Option<&Value>) -> Result<V
         "ui.reports.privacy_hygiene" | "ui.reports.privacy_mirror"
     ) {
         return book.reports(kind, &privacy_args(kind, raw)?);
+    }
+    if kind == "ui.reports.key_exposure" {
+        return book.reports(kind, &key_exposure_args(raw)?);
     }
     if matches!(
         kind,
@@ -302,6 +306,61 @@ fn privacy_args(kind: &str, raw: Option<&Value>) -> Result<Value, AppError> {
         .with_details(dict([("unknown", Value::List(unknown))])));
     }
     Ok(empty)
+}
+
+/// `ui.reports.key_exposure`: the whole book, or one wallet by id or label; `taproot_hidden`
+/// counts a Taproot key as exposed only once spent from.
+fn key_exposure_args(raw: Option<&Value>) -> Result<Value, AppError> {
+    let empty = dict::<&str>([]);
+    let args = raw.filter(|v| !matches!(v, Value::Null)).unwrap_or(&empty);
+    let Value::Dict(fields) = args else {
+        return Err(AppError::new("validation", "daemon args must be an object")
+            .with_details(dict([("type", s(type_name(args)))])));
+    };
+    let mut unknown: Vec<Value> = fields
+        .iter()
+        .filter_map(|(k, _)| match k {
+            kassiber_pyjson::Key::Str(k)
+                if !matches!(k.as_str(), Some("wallet" | "taproot_hidden")) =>
+            {
+                Some(Value::Str(k.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    if !unknown.is_empty() {
+        unknown.sort_by(|a, b| match (a, b) {
+            (Value::Str(a), Value::Str(b)) => a.cmp(b),
+            _ => std::cmp::Ordering::Equal,
+        });
+        return Err(AppError::new(
+            "validation",
+            "ui.reports.key_exposure received unsupported arguments",
+        )
+        .with_details(dict([("unknown", Value::List(unknown))])));
+    }
+    let wallet = get(args, "wallet").cloned().unwrap_or(Value::Null);
+    if !matches!(wallet, Value::Null | Value::Str(_)) {
+        return Err(AppError::new(
+            "validation",
+            "ui.reports.key_exposure wallet must be a string",
+        )
+        .with_details(dict([("type", s(type_name(&wallet)))])));
+    }
+    let taproot_hidden = get(args, "taproot_hidden")
+        .cloned()
+        .unwrap_or(Value::Bool(false));
+    if !matches!(taproot_hidden, Value::Bool(_)) {
+        return Err(AppError::new(
+            "validation",
+            "ui.reports.key_exposure taproot_hidden must be a boolean",
+        )
+        .with_details(dict([("type", s(type_name(&taproot_hidden)))])));
+    }
+    Ok(dict([
+        ("wallet", wallet),
+        ("taproot_hidden", taproot_hidden),
+    ]))
 }
 
 fn history_args(raw: Option<&Value>) -> Result<Value, AppError> {
@@ -900,6 +959,7 @@ mod tests {
                 "ui.reports.export_audit_package",
                 "ui.reports.lightning_profitability",
                 "ui.reports.cross_check",
+                "ui.reports.key_exposure",
                 "ui.reports.wealth_preview",
                 "ui.reports.export_wealth_pdf",
                 "ui.reports.export_wealth_xlsx",
@@ -983,6 +1043,45 @@ mod tests {
         assert!(KINDS.contains(&"ui.reports.privacy_mirror"));
         assert!(KINDS.contains(&"ui.reports.export_audit_package"));
         assert!(KINDS.contains(&"ui.reports.psbt_privacy"));
+    }
+    #[test]
+    fn key_exposure_daemon_accepts_a_wallet_and_the_taproot_option() {
+        assert_eq!(
+            key_exposure_args(None).unwrap(),
+            dict([
+                ("wallet", Value::Null),
+                ("taproot_hidden", Value::Bool(false))
+            ])
+        );
+        assert_eq!(
+            key_exposure_args(Some(&dict([
+                ("wallet", s("Hot")),
+                ("taproot_hidden", Value::Bool(true)),
+            ])))
+            .unwrap(),
+            dict([("wallet", s("Hot")), ("taproot_hidden", Value::Bool(true))])
+        );
+        let error = key_exposure_args(Some(&dict([("taproot_hidden", s("yes"))]))).unwrap_err();
+        assert_eq!(error.code, "validation");
+        let error = key_exposure_args(Some(&Value::List(vec![]))).unwrap_err();
+        assert_eq!(error.message, "daemon args must be an object");
+        let error = key_exposure_args(Some(&dict([("wallet", Value::Int(1.into()))]))).unwrap_err();
+        assert_eq!(error.code, "validation");
+        let error = key_exposure_args(Some(&dict([
+            ("wallet", Value::Null),
+            ("text", Value::Bool(true)),
+            ("csv", Value::Bool(true)),
+        ])))
+        .unwrap_err();
+        assert_eq!(
+            error.message,
+            "ui.reports.key_exposure received unsupported arguments"
+        );
+        assert_eq!(
+            error.details,
+            Some(dict([("unknown", Value::List(vec![s("csv"), s("text")]))]))
+        );
+        assert!(KINDS.contains(&"ui.reports.key_exposure"));
     }
     #[test]
     fn lightning_daemon_preserves_alias_scope_window_and_registration() {

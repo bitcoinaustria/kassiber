@@ -222,6 +222,14 @@ contents must not be exposed to AI. See
 [`privacy-mirror.md`](privacy-mirror.md) for methodology, degraded states,
 redaction, and non-goals.
 
+`ui.reports.key_exposure` (read, Rust only and listed in
+`kassiber_daemon::RUST_ONLY_KINDS`) checks the book's own Bitcoin addresses for
+address reuse and public keys already on chain, from stored history and the
+output inventory only; it accepts an optional `wallet` (id or label) and
+`taproot_hidden` (boolean) and nothing else. Unlike the privacy reports it carries addresses, outpoints and
+on-chain public keys for the owner; it is not an assistant tool yet (that
+needs a redacted projection). See [key exposure](key-exposure.md).
+
 `ui.transactions.resolve` is the narrow local lookup used by deep links and
 global search: it accepts a Kassiber transaction id or external transaction id
 scoped to the active profile and returns at most one safe transaction display
@@ -1350,6 +1358,17 @@ itself; trust refuses a `revision` the backend no longer has with
 `certificate` path. Fetch is `operator` like the connection tests; trust is
 `admin`. Neither is an AI or MCP tool, and no read, status or listing reaches
 them.
+
+For a backend the Add backend form describes but has not saved, both take
+the candidate instead of `name`: `{kind, url, proxy?}` for fetch and
+`{kind, url, proxy?, fingerprint, revision}` for trust (`name` together with
+any of these is a `validation` error). The `revision` is then a digest of the
+candidate's kind, URL and proxy, checked against the trust request's own
+values before connecting; `backend` is null in both replies. Trust writes the
+same pin file and returns its `certificate` path without saving or changing
+any backend row; the form saves it with the new backend. An unpinnable
+certificate's error details carry `reason` (`expired`, `not_yet_valid`,
+`unsupported`), `host`, `names`, `not_before` and `not_after`.
 
 ## Lightning node kinds
 

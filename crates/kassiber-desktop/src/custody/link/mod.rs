@@ -15,7 +15,7 @@ mod strings;
 use rune::{Cx, El, Tx, col, el, row, text};
 use serde_json::{Value, json};
 
-use super::kit::{self, Var};
+use super::kit;
 use super::link_model::{
     self, Difference, FeeCheck, LegSide, LinkLeg, LinkQuestion, PairWarning, RelinkPortion,
     RelinkTerms, bps_text,
@@ -26,6 +26,7 @@ use crate::app::{App, Reply};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::button::{self as btn, Size, Variant};
 use crate::ui::{ic, sensitive};
 
 /// Stored with the pair; the book keeps one language.
@@ -842,11 +843,11 @@ fn content(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, wide: bool
             None
         } else {
             Some(
-                crate::txdetail::widgets::button(
+                btn::button(
                     tk,
                     format!("link-change-{sk}"),
-                    Var::Outline,
-                    crate::txdetail::widgets::Size::Xs,
+                    Variant::Outline,
+                    Size::Xs,
                     None,
                     &t("review:transfersPage.link.change"),
                     true,
@@ -960,10 +961,11 @@ fn content(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, wide: bool
         let mut foot = row().w_full().gap(tk.r(0.5)).center_y().justify_between();
         if s.send_id.is_some() && s.receipt_id.is_some() {
             foot = foot.child(
-                kit::btn_md(
+                btn::button(
                     tk,
                     "link-keep",
-                    Var::Ghost,
+                    Variant::Ghost,
+                    Size::Sm,
                     None,
                     &t(if side == LegSide::Send {
                         "review:transfersPage.link.keepSend"
@@ -979,10 +981,11 @@ fn content(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, wide: bool
         }
         out.push(
             foot.child(
-                kit::btn_md(
+                btn::button(
                     tk,
                     "link-cancel",
-                    Var::Outline,
+                    Variant::Outline,
+                    Size::Sm,
                     None,
                     &t("review:transfersPage.link.cancel"),
                     true,
@@ -1394,16 +1397,26 @@ fn check_view(app: &App, tk: &Tk, send: &LinkLeg, receipt: &LinkLeg, wide: bool)
     });
     let enabled = !busy && !updating && matches!(s.preview.status, PStatus::Ready { .. });
     let go = if anyway {
-        common::destructive_btn(tk, "link-confirm", &label, enabled, busy)
-    } else {
-        common::md_btn(
+        btn::button_busy(
             tk,
             "link-confirm",
-            Var::Default,
+            Variant::Destructive,
+            Size::Sm,
+            busy,
             None,
             &label,
             enabled,
+        )
+    } else {
+        btn::button_busy(
+            tk,
+            "link-confirm",
+            Variant::Default,
+            Size::Sm,
             busy,
+            None,
+            &label,
+            enabled,
         )
     }
     .on_press(confirm);
@@ -1413,10 +1426,11 @@ fn check_view(app: &App, tk: &Tk, send: &LinkLeg, receipt: &LinkLeg, wide: bool)
             .justify_end()
             .gap(tk.r(0.5))
             .child(
-                kit::btn_md(
+                btn::button(
                     tk,
                     "link-check-cancel",
-                    Var::Outline,
+                    Variant::Outline,
+                    Size::Sm,
                     None,
                     &t("review:transfersPage.link.cancel"),
                     !busy,

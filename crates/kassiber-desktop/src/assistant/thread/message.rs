@@ -11,6 +11,7 @@ use crate::assistant::model::{Msg, MsgStatus, ToolCall, ToolStatus};
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
+use crate::ui::button::{self, Size, Variant};
 use crate::ui::{Cut, ic, oneline};
 
 /// `bg-message`: the page background mixed 8 % toward white (dark), `#ebebed` (light).
@@ -18,7 +19,7 @@ fn message_fill(tk: &Tk) -> Color {
     rune::color::hex(if tk.dark { "#1e1e1e" } else { "#ebebed" }).unwrap_or(tk.muted)
 }
 
-/// A ghost `icon-xs` round action (`size-6 rounded-full`, a `size-3.5` glyph).
+/// A message's ghost icon action (1.75 rem), dimmed and inert unless `enabled`.
 fn round_action(
     tk: &Tk,
     key: String,
@@ -26,27 +27,20 @@ fn round_action(
     label: String,
     enabled: bool,
 ) -> El {
-    let mut b = row()
-        .key(key)
-        .size(tk.r(1.5), tk.r(1.5))
-        .center()
-        .radius(999.0)
-        .role("button")
-        .label(label.clone())
-        .child(ic(glyph, tk.r(0.875), tk.muted_fg).a11y_hidden());
+    let b = button::icon_button(
+        tk,
+        key,
+        Variant::Ghost,
+        tk.r(1.75),
+        glyph,
+        tk.r(0.875),
+        label,
+    );
     if enabled {
-        b = b
-            .hover(if tk.dark {
-                tk.accent.alpha(0.5)
-            } else {
-                tk.accent
-            })
-            .help(label)
-            .focusable(true);
+        b
     } else {
-        b = b.disabled(true).opacity(0.5);
+        b.focusable(false).disabled(true).opacity(0.5)
     }
-    b
 }
 
 const COLLAPSE_CHARS: usize = 600;
@@ -186,23 +180,17 @@ pub fn user(app: &App, tk: &Tk, m: &Msg, page: bool) -> El {
             };
             let k = expanded_key.clone();
             actions = actions.child(
-                row()
-                    .key(format!("{key}-collapse"))
-                    .h(tk.r(1.5))
-                    .px(tk.r(0.375))
-                    .center_y()
-                    .radius(tk.r(0.375))
-                    .hover(if tk.dark {
-                        tk.accent.alpha(0.5)
-                    } else {
-                        tk.accent
-                    })
-                    .role("button")
-                    .expanded(!collapsed)
-                    .label(label.clone())
-                    .focusable(true)
-                    .on_press(move |a: &mut App| super::toggle(a, &k, false))
-                    .child(text(label).font(tk.txs(400.0)).color(tk.muted_fg)),
+                button::button(
+                    tk,
+                    format!("{key}-collapse"),
+                    Variant::Link,
+                    Size::Xs,
+                    None,
+                    &label,
+                    true,
+                )
+                .expanded(!collapsed)
+                .on_press(move |a: &mut App| super::toggle(a, &k, false)),
             );
         }
         if can_edit {
@@ -795,33 +783,15 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
             let open = super::is_open(app, &dk, false);
             let dk2 = dk.clone();
             let mut d = col().w_full().mt(tk.r(0.75)).child(
-                row()
-                    .key(format!("{dk}-summary"))
-                    .gap(tk.r(0.25))
-                    .py(tk.r(0.5))
-                    .center_y()
-                    .role("button")
-                    .expanded(open)
-                    .label(t("assistant:review.continuationDetails"))
-                    .focusable(true)
-                    .on_press(move |a: &mut App| super::toggle(a, &dk2, false))
-                    .child(
-                        ic(
-                            if open {
-                                &I::CHEVRON_DOWN
-                            } else {
-                                &I::CHEVRON_RIGHT
-                            },
-                            tk.r(0.75),
-                            tk.muted_fg,
-                        )
-                        .a11y_hidden(),
+                row().py(tk.r(0.125)).child(
+                    approval::disclosure(
+                        tk,
+                        format!("{dk}-summary"),
+                        &t("assistant:review.continuationDetails"),
+                        open,
                     )
-                    .child(
-                        text(t("assistant:review.continuationDetails"))
-                            .font(tk.txs(400.0))
-                            .color(tk.muted_fg),
-                    ),
+                    .on_press(move |a: &mut App| super::toggle(a, &dk2, false)),
+                ),
             );
             if open {
                 d = d.child(
@@ -1002,35 +972,25 @@ pub fn assistant(app: &App, tk: &Tk, m: &Msg, _page: bool, layer: &mut Vec<El>) 
     }
     if has_answer && !streaming {
         let copy_key = format!("{key}-copy");
-        let copied = app
-            .assistant
-            .thread
-            .copied
-            .as_ref()
-            .is_some_and(|(k, until)| *k == copy_key && *until > app.clock);
-        let content = m.content.clone();
+        let copied = button::copied(&app.assistant.thread.copied, &copy_key, app.clock);
+        let mark_key = copy_key.clone();
         let mut actions = row()
             .mt(tk.r(0.375))
             .gap(tk.r(0.375))
             .center_y()
             .group_opacity(0.0, 1.0)
-            .child(
-                round_action(
-                    tk,
-                    copy_key.clone(),
-                    if copied { &I::CHECK } else { &I::COPY },
-                    t(if copied {
-                        "assistant:message.copied"
-                    } else {
-                        "assistant:message.copy"
-                    }),
-                    true,
-                )
-                .on_press_tx(move |a: &mut App, tx: &mut Tx| {
-                    crate::settings::effects::copy(a, tx, content.clone());
-                    super::mark_copied(a, tx, &copy_key);
-                }),
-            );
+            .child(button::copy_button(
+                tk,
+                copy_key,
+                Variant::Ghost,
+                tk.r(1.75),
+                t("assistant:message.copy"),
+                copied,
+                m.content.clone(),
+                move |a: &mut App, until| {
+                    a.assistant.thread.copied = Some((mark_key.clone(), until))
+                },
+            ));
         actions = actions.child(read_aloud(app, tk, &key, &m.content));
         let id = m.id.clone();
         actions = actions.child(
