@@ -512,6 +512,26 @@ then records `btcpay_row_provenance`) and stamps the rows it reads again in
 place; until then they cannot be linked and stay held as above. Older
 builds keep the marker in the raw object and ignore it.
 
+## Platform Lightning rows off chain
+
+Before 2026-12-06 a Strike or River Lightning row, and a platform row on a
+`lightning` or `internal` network without a typed txid, took a chain
+identity from its hash column, so it could match or contradict an on-chain
+transaction, and the released `exchange-lightning-hash-v1` audit kept such
+books from rebuilding. This build keeps those rows off chain
+([exchange Lightning payments](custody-resolution.md)).
+
+Opening a processed book runs the one-time
+`platform-lightning-off-chain-v1` invalidation (`crates/store/src/semantics.rs`,
+via `Book::open_migrating`, after `btcpay-chain-links-v1`) when it holds an
+active BTC row of a platform wallet or a `custom` wallet (an exchange
+binding can make it River) whose raw object mentions Lightning or an
+internal move, or that names a payment hash. The selection is wider than the
+rule, so some books merely rebuild to the same figures. Audit, report block,
+self-recording (`mark_platform_lightning_off_chain_current`), older builds
+and the unchanged semantics version work as for `btcpay-chain-links-v1`
+above (`platform_lightning_off_chain_invalidates_books_with_lightning_platform_rows_once`).
+
 ## BTCPay Bark on-chain settlements
 
 [BTCPay Bark on-chain sends](custody-resolution.md#exchange-withdrawals-that-name-their-txid)
