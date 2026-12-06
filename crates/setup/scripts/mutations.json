@@ -700,5 +700,15 @@
       "partition_refuses_a_book_that_holds_bisq_trades"
     ],
     "rule": "A network partition refuses a book with held Bisq trades instead of dropping the holds."
+  },
+  {
+    "id": "partition-refuses-merchant-evidence",
+    "file": "crates/setup/src/network_partition.rs",
+    "find": "    if kassiber_store::optional::present(conn, merchant)\n",
+    "replace": "    if false && kassiber_store::optional::present(conn, merchant)\n",
+    "expect_failing": [
+      "partition_refuses_a_book_that_holds_merchant_invoices"
+    ],
+    "rule": "A network partition refuses a book with merchant invoices instead of dropping them."
   }
 ]

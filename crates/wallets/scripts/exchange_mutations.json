@@ -3833,5 +3833,68 @@
       "bolt12_and_keysend_sends_take_the_hash_their_preimage_proves"
     ],
     "rule": "A BOLT12 or keysend send takes a payment hash only from its preimage, never from a stated one alone."
+  },
+  {
+    "id": "coinos-invoice-zap-memo-dropped",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos/invoices.rs",
+    "find": "    (!memo.is_empty() && !structured && !control).then(|| memo.to_owned())",
+    "replace": "    (!memo.is_empty() && !control).then(|| memo.to_owned())",
+    "expect_failing": [
+      "coinos_never_stores_an_invoice_secret_webhook_preimage_or_invoice_string",
+      "coinos_stores_its_invoices_as_evidence_linked_to_their_payments"
+    ],
+    "rule": "A Coinos invoice memo that is JSON (a zap request naming pubkeys) is never stored."
+  },
+  {
+    "id": "coinos-invoice-fiat-derived",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos/invoices.rs",
+    "find": "            Some((value, Basis::Derived))",
+    "replace": "            Some((value, Basis::Exact))",
+    "expect_failing": [
+      "coinos_stores_its_invoices_as_evidence_linked_to_their_payments",
+      "the_regtest_invoices_link_to_their_payments"
+    ],
+    "rule": "A Coinos invoice's fiat price is amount x rate, marked derived: Coinos stores no exact fiat amount."
+  },
+  {
+    "id": "coinos-invoice-unknown-type-refused",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos/invoices.rs",
+    "find": "        \"ecash\" => \"ecash\",\n        _ => return None,",
+    "replace": "        \"ecash\" => \"ecash\",\n        _ => \"lightning\",",
+    "expect_failing": [
+      "malformed_invoices_refuse_the_sync_and_store_nothing"
+    ],
+    "rule": "A Coinos invoice of a type Kassiber does not read refuses the sync, naming the invoice."
+  },
+  {
+    "id": "coinos-invoice-links-its-payments",
+    "file": "crates/wallets/src/file_import/exchange_api/coinos.rs",
+    "find": "                if let Some(invoice) = identifier(at(row, \"iid\")) {",
+    "replace": "                if let Some(invoice) = identifier(at(row, \"iid\")).filter(|_| false) {",
+    "expect_failing": [
+      "coinos_stores_its_invoices_as_evidence_linked_to_their_payments",
+      "the_regtest_invoices_link_to_their_payments"
+    ],
+    "rule": "A Coinos invoice names the stored payments whose iid is its id."
+  },
+  {
+    "id": "merchant-evidence-unchanged-kept",
+    "file": "crates/transactions/src/merchant_evidence.rs",
+    "find": "                if current == values && links == record.transactions {",
+    "replace": "                if false {",
+    "expect_failing": [
+      "a_second_sync_keeps_unchanged_invoices_and_updates_changed_ones"
+    ],
+    "rule": "A re-sync leaves an unchanged merchant record (and its updated_at) as it is."
+  },
+  {
+    "id": "merchant-evidence-tables-opt-in",
+    "file": "crates/transactions/src/merchant_evidence.rs",
+    "find": "    if records.is_empty() {\n        return Ok(stored);\n    }",
+    "replace": "",
+    "expect_failing": [
+      "an_account_without_invoices_gets_no_merchant_table"
+    ],
+    "rule": "A sync with no merchant record creates no merchant tables."
   }
 ]
