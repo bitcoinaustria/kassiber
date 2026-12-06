@@ -21,7 +21,10 @@ HEADERS = ["Reference", "Date & Time (UTC)", "Transaction Type", "Amount EUR", "
            "Amount BTC", "Fee BTC", "BTC Price", "Cost Basis (EUR)", "Destination",
            "Description", "Transaction Hash", "Note"]
 # Independent arithmetic: buy 0.01 for 1001; withdraw 0.006 + 0.0001 charge;
-# return 0.002 + 0.00001 network fee; sell 0.001 for 150 - 1 EUR.
+# return 0.002 + 0.00001 network fee; sell 0.001 for 150 - 1 EUR. Strike's
+# `Amount BTC` is the whole debit with `Fee BTC` in it, and a sale's
+# `Amount EUR` is the proceeds it credited after `Fee EUR`
+# (docs/reference/imports.md#strike).
 EXPECTED = {
     "platform_quantity_msat": 490_000_000,
     "self_custody_quantity_msat": 399_000_000,
@@ -51,7 +54,7 @@ def write_exports(
         },
         {
             "Reference": "demo-withdraw", "Date & Time (UTC)": times["withdrawal_time"],
-            "Transaction Type": "Send", "Amount BTC": "-0.00600000",
+            "Transaction Type": "Send", "Amount BTC": "-0.00610000",
             "Fee BTC": "0.00010000", "BTC Price": "100100",
             "Transaction Hash": txids["withdrawal"],
         },
@@ -62,7 +65,7 @@ def write_exports(
         },
         {
             "Reference": "demo-sell", "Date & Time (UTC)": times["sell_time"],
-            "Transaction Type": "Sell", "Amount EUR": "150",
+            "Transaction Type": "Sell", "Amount EUR": "149",
             "Fee EUR": "1", "Amount BTC": "-0.00100000",
         },
     ]

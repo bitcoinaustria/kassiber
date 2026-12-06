@@ -24,6 +24,7 @@ pub const APP_ROUTE_PATHS: &[&str] = &[
     "/activity",
     "/reports",
     "/privacy-mirror",
+    "/key-exposure",
     "/chain-analysis",
     "/exit-tax",
     "/source-of-funds",

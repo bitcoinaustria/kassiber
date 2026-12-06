@@ -208,7 +208,7 @@ impl Format {
                 &mut Default::default(),
             ),
             Self::TwentyOne => twentyone::parse(csv::load(file)?),
-            Self::Strike => strike::parse(csv::load(file)?),
+            Self::Strike => strike::parse(csv::rows(&csv::read_sig(file)?)?),
             Self::Pocket => pocket::parse(csv::load(file)?),
             Self::LedgerLive => ledgerlive::parse(
                 csv::rows(&csv::read_sig(file)?)?,
@@ -376,6 +376,12 @@ fn text(row: &Json, key: &str) -> String {
 /// an export marks the same row stored by an earlier run of that format,
 /// which kept the fee on top, fee-inclusive (`merge`).
 const FEE_INCLUSIVE_REPAIR: &str = "_fee_inclusive_repair";
+/// A file row booked at a later moment of the same order than an earlier
+/// run of its format stored it: Strike's executed target order, which that
+/// run stored as the reservation, at its initiation and under the `Sale`
+/// kind. Re-importing the export moves such a stored row to the row's date
+/// and kind (`merge`).
+const REDATE_REPAIR: &str = "_redate_repair";
 fn optional(row: &Json, key: &str) -> Option<String> {
     let text = text(row, key);
     let text = kassiber_pytext::strip(&text);
@@ -657,6 +663,9 @@ struct Record {
     /// The row's file says whether its amount includes the fee: its own
     /// `amount_includes_fee` or the file-wide statement (`fee_convention`).
     fee_stated: bool,
+    /// [`REDATE_REPAIR`]: a stored copy from this format may take the row's
+    /// date and kind.
+    redate_repair: bool,
 }
 /// How a Bull Bitcoin wallet-history row books: it matches a transaction of
 /// the wallet by txid whatever its amounts, because an observation's own
@@ -1146,6 +1155,7 @@ fn normalize_labeled(input: &csv::Row, label: &str) -> Result<Record, AppError> 
         reversed_by: None,
         fee_inclusive_repair: row.get(FEE_INCLUSIVE_REPAIR) == Some(&Json::Bool(true)),
         fee_stated: includes_fee.is_some(),
+        redate_repair: row.get(REDATE_REPAIR) == Some(&Json::Bool(true)),
     })
 }
 /// `_validate_import_price_currency(profile, normalized)`.
@@ -1546,6 +1556,20 @@ fn merge(
             .get("amount_includes_fee")
             .or(existing.get("amount_includes_fee")),
     ) != integer_or_zero(incoming.get("amount_includes_fee"));
+    // A row an earlier run of this format stored at another moment of the
+    // same order (`REDATE_REPAIR`) takes the row's date and kind, under the
+    // same guards; the fingerprint follows the date below.
+    if r.redate_repair {
+        let moved = ["occurred_at", "kind"]
+            .into_iter()
+            .filter(|key| truthy(incoming.get(*key)) && existing.get(*key) != incoming.get(*key))
+            .collect::<Vec<_>>();
+        if !moved.is_empty() && stored_by_importer()? && !reviewed()? {
+            for key in moved {
+                updates.insert(key.into(), incoming[key].clone());
+            }
+        }
+    }
     // A Bull row matched by txid keeps the stored quantities unless it just
     // corrected them, so the stored fingerprint must keep hashing them.
     let same_quantities = r.bull.is_none()
@@ -2631,6 +2655,7 @@ fn lookup(
         reversed_by: r.reversed_by.clone(),
         fee_inclusive_repair: r.fee_inclusive_repair,
         fee_stated: r.fee_stated,
+        redate_repair: r.redate_repair,
     };
     idless
         .fields
