@@ -547,6 +547,16 @@ fn store<O: storage::WriteObserver>(
     {
         writer.observer.wrote("schema_migration_audits")?;
     }
+    if kassiber_store::semantics::mark_btcpay_chain_links_current(writer.conn, &pid)
+        .map_err(|e| Refusal::new("DatabaseError", e.message))?
+    {
+        writer.observer.wrote("schema_migration_audits")?;
+    }
+    if kassiber_store::semantics::mark_platform_lightning_off_chain_current(writer.conn, &pid)
+        .map_err(|e| Refusal::new("DatabaseError", e.message))?
+    {
+        writer.observer.wrote("schema_migration_audits")?;
+    }
     if kassiber_store::semantics::mark_bark_custody_parity_current(writer.conn, &pid)
         .map_err(|e| Refusal::new("DatabaseError", e.message))?
     {
