@@ -2,7 +2,7 @@
 # scripts/fetch-test-data.sh; never edit by hand (see
 # docs/reference/testing.md#generated-test-data). <git blob id> <path>
 branch t3code/test-data
-commit 7c4c2a20c4dc42aa74d5e9871c5126d7edefc013
+commit 789bcd24deeaede340f3d9bd69be0562ea12041d
 ab2bfbb90cc8996dcee6933efaf1a0fd9ea88f89 crates/ai/tests/data/vectors.json
 b02df587ab3b14801a923c1049f1ce4062b1188e crates/chain/fixtures/python_btcpay.json
 76906734c1ea7bd4f09690ad90894cfcadf9f333 crates/chain/fixtures/python_cln.json
@@ -525,8 +525,8 @@ a3d85d1b1eaf99117b5a29226a4939fe59c86f37 tests/fixtures/custody_graph_cases.json
 ecb336f3480d7433ca82ec505731e0a510ac5751 tests/fixtures/custody_hash_vectors/gap_fingerprints.jsonl
 a9edecbab45e6b2728827b38beec82087b24da1c tests/fixtures/custody_hash_vectors/graph_hash.jsonl
 3670e7100aae843e8688d927b0336ee216ebaacb tests/fixtures/custody_hash_vectors/reconciled_observation.jsonl
-c2dc7586f89b6766b40ea571bd94adb54cfd60f6 tests/fixtures/custody_interpretation_cases.json
-72a345d47b57a33804f3c237ae1d935acbcb0971 tests/fixtures/custody_interpretation_stages.json
+61d826de449f8183b24f483436dc5d2122d1bf02 tests/fixtures/custody_interpretation_cases.json
+dfd19e46894fa63fddb7e92b54f10ad7e18367dd tests/fixtures/custody_interpretation_stages.json
 0198ac7137e0f55f13c62ffb01c14e8dd5ef6c2b tests/fixtures/custody_interpretation_wrappers.json
 40dba86eab86ac44d8f1db1b401b58aafd23939d tests/fixtures/custody_liquid_cases.json
 cf0e33159e938b4c6ca16985427798ca38ad5f38 tests/fixtures/custody_native_helpers.json
