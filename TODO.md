@@ -947,7 +947,9 @@ projections stay Python. Progress and remaining work for this slice:
     records for a transaction in the desktop's transaction detail and the
     daemon's `ui.transactions.commercial_context`, and give the assistant a
     redacted read behind the usual plan/consent gates (memos are personal
-    data); let a network partition carry them instead of refusing.
+    data); let a network partition carry them instead of refusing; decide
+    whether an HTTP error or a non-list answer on Coinos `/invoices` should
+    skip the evidence instead of stopping the sync (it stops it today).
   - D: a BTCPay-style Coinos onboarding in the desktop replacing the plain
     token dialog.
   - Confirm ecash, fund, reconcile and BOLT12 payments with real records

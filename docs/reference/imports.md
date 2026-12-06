@@ -2798,7 +2798,8 @@ transactions, memos and the counterparty are never stored, and there is no
 provider balance. The same sync stores the account's invoices (amounts,
 tip, status, fiat price derived from the rate, POS items, plain-text memo
 and the payments that paid them) as source-neutral merchant evidence that
-never changes a row; `wallets merchant-evidence` lists them
+never changes a row (an invoice it cannot read is skipped with a warning,
+never stopping the payments); `wallets merchant-evidence` lists them
 ([merchant invoices](coinos.md#merchant-invoices)). [Coinos](coinos.md)
 records the token, requests, mapping and refusals.
 
