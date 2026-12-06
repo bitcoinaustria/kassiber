@@ -1853,40 +1853,15 @@ fn real_strike_csv_lightning_with_transaction_hash_links_to_phoenix_and_bark() {
     assert_eq!(decs[0].2, "exchange_lightning_hash");
 
     // 2. Strike CSV -> BTCPay Bark Lightning receive.
+    // The Bark receipt as the BTCPay Bark sync stores it, with its stamp.
     let conn = book();
-    insert_wallet(
-        &conn,
-        "w-bark",
-        "Bark",
-        "custom",
-        json!({
-            "sync_source": "btcpay",
-            "backend": "merchant",
-            "store_id": "shop",
-            "payment_method_id": "BTC-ARK",
-            "chain": "bitcoin",
-            "network": "main",
-        }),
-    );
     file_import(
         &conn,
         "Strike",
         &strike_csv,
         kassiber_wallets::file_import::Format::Strike,
     );
-    lightning(
-        &conn,
-        "bark-ln-in",
-        "w-bark",
-        SETTLED,
-        "inbound",
-        BTC / 200,
-        0,
-        "deposit",
-        r#"{"source":"btcpay_bark_wallet","part":"principal","kind":"lightning-receive","bark_payment_hash":"1111111111111111111111111111111111111111111111111111111111111111"}"#,
-        HASH,
-        "btcpay_bark",
-    );
+    bark_lightning(&conn, "bark-ln-in", "inbound", BTC / 200, 0, HASH);
     price_unpriced(&conn);
     run_journals(&conn);
     assert!(held(&conn).is_empty(), "{:?}", held(&conn));
