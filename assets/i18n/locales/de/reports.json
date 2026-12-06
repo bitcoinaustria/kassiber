@@ -35,14 +35,14 @@
     "174": "Realisierte Wertsteigerungen aus Kryptowährungen (ausländisch)",
     "176": "Realisierte Verluste aus Kryptowährungen (ausländisch)",
     "801": "Einkünfte aus Spekulationsgeschäften (Altbestand)",
-    "801Note": "Mit deinem Einkommensteuertarif besteuert"
+    "801Note": "Zum Einkommensteuertarif besteuert"
   },
   "breakdown": {
     "titleAt": "Kennzahlen",
     "titleGeneric": "Gewinne und Einkünfte",
-    "yearLink": "Ganz {{year}} in Transaktionen",
-    "empty": "Keine Veräußerungen oder Einkünfte in {{year}}.",
-    "showExact": "Diese {{n}} in Transaktionen zeigen",
+    "yearLink": "Gesamtes Jahr {{year}} in Transaktionen",
+    "empty": "Keine Veräußerungen oder Einkünfte im Jahr {{year}}.",
+    "showExact": "Diese {{n}} in Transaktionen anzeigen",
     "showYear": "Das Jahr in Transaktionen öffnen; {{n}} sind zu viele, um sie einzeln aufzulisten",
     "about": "Hinweis zu {{label}}",
     "column": {
@@ -72,7 +72,7 @@
     "sourcesBlocking_other": "{{count}} Quellen konnten nicht aktualisiert werden; Berichte warten, bis sie aktuell sind.",
     "processLedger": {
       "title": "Journale verarbeiten",
-      "detail": "Die Berichtssummen brauchen vor dem Export eine frische Journalverarbeitung."
+      "detail": "Für die Berichtssummen müssen die Journale vor dem Export neu verarbeitet werden."
     },
     "reviewQueue_one": "{{count}} Eintrag in Quarantäne sollte vor der Einreichung geklärt werden.",
     "reviewQueue_other": "{{count}} Einträge in Quarantäne sollten vor der Einreichung geklärt werden.",
@@ -90,8 +90,8 @@
     "noFields": {
       "title": "Keine Krypto-Kennzahlen vor {{year}}",
       "detail": "Die österreichischen Krypto-Kennzahlen (KZ 172, 174, 176) gelten ab 1. März {{first}}, daher weist {{year}} nur KZ 801 und keine Schätzung mit 27,5 % aus.",
-      "tail_one": "{{count}} Zeile hat in diesem Jahr keine Kennzahl; lass sie von einer Steuerberaterin oder einem Steuerberater erklären.",
-      "tail_other": "{{count}} Zeilen haben in diesem Jahr keine Kennzahl; lass sie von einer Steuerberaterin oder einem Steuerberater erklären."
+      "tail_one": "{{count}} Zeile hat in diesem Jahr keine Kennzahl; lass sie von einer Steuerberaterin oder einem Steuerberater in der Steuererklärung erfassen.",
+      "tail_other": "{{count}} Zeilen haben in diesem Jahr keine Kennzahl; lass sie von einer Steuerberaterin oder einem Steuerberater in der Steuererklärung erfassen."
     },
     "unassigned": {
       "title": "Zeilen ohne Kennzahl",
@@ -104,15 +104,15 @@
     },
     "coreBlocked": {
       "title": "Noch nicht bereit für Berichte",
-      "detail": "Kassibers Berichtsprüfung hat vor der Einreichung etwas zu klären gefunden.",
+      "detail": "Kassibers Berichtsprüfung hat offene Punkte gefunden, die vor der Einreichung geklärt werden müssen.",
       "more_one": "{{count}} weiterer Hinderungsgrund.",
       "more_other": "{{count}} weitere Hinderungsgründe."
     },
     "coreUnknown": {
-      "title": "Bereitschaft unbekannt",
-      "detail": "Kassiber konnte seine Berichtsprüfung nicht lesen; die Zahlen sind vorläufig."
+      "title": "Berichtsstatus unbekannt",
+      "detail": "Kassiber konnte den Status der Berichtsprüfung nicht abrufen; die Zahlen sind vorläufig."
     },
-    "ready": "Das Hauptbuch ist aktuell und die Prüfwarteschlange ist leer."
+    "ready": "Das Hauptbuch ist aktuell und die Prüfliste ist leer."
   },
   "metrics": {
     "label": "Berichtszahlen",
@@ -123,7 +123,7 @@
     "taxFree": "{{amount}} steuerfrei (Altbestand)",
     "realised": "Im Zeitraum realisiert",
     "includes": "Enthält {{parts}}",
-    "indicativeTaxRate": "Indikative Steuer · {{rate}}",
+    "indicativeTaxRate": "Voraussichtliche Steuer · {{rate}}",
     "taxSub": "KZ 172 + 174 − 176",
     "taxSubWithout801": "KZ 172 + 174 − 176, ohne KZ 801"
   },
@@ -154,10 +154,10 @@
   "files": {
     "title": "Dateien",
     "noSecrets": "Keine Datei enthält Schlüssel oder Zugangsdaten",
-    "exclusions": "Keine Datei enthält Wallet-Descriptors, xpubs, Backend-Zugangsdaten, rohe Wallet-Konfiguration, AI-Einstellungen, Logs oder fremde Bücher.",
+    "exclusions": "Keine Datei enthält Wallet-Descriptors, xpubs, Backend-Zugangsdaten, Wallet-Rohkonfiguration, AI-Einstellungen, Logs oder andere Bücher.",
     "privacyMode": "Datensparsam",
     "privacyModeDetail": "Eigenverwahrung, ohne Tx-IDs",
-    "privacyModeHint": "Ersetzt Wallet-Namen durch „Eigenverwahrung“ und lässt Transaktions-IDs weg — exportiert werden nur Daten, Beträge, Kurse und Steuerkennzahlen.",
+    "privacyModeHint": "Ersetzt Wallet-Namen durch „Eigenverwahrung“ und lässt Transaktions-IDs weg – exportiert werden nur Datumsangaben, Beträge, Kurse und Steuerkennzahlen.",
     "export": "Exportieren",
     "exportDraft": "Als Entwurf exportieren",
     "draftHint": "Erstellt einen Entwurf mit Wasserzeichen, ohne einen eingereichten Bericht zu speichern.",
@@ -207,7 +207,7 @@
       "walletsOff": "Nur Gesamtsumme",
       "wallets": "Wallets",
       "selectAll": "Alle auswählen",
-      "neverBlockedNote": "Auch bei offenen Prüfungen verfügbar — fällt bei Bedarf auf einen markierten Entwurf zurück."
+      "neverBlockedNote": "Auch bei offenen Prüfungen verfügbar – fällt bei Bedarf auf einen Entwurf mit Wasserzeichen zurück."
     },
     "tax": {
       "title": "Steuerbericht",

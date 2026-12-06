@@ -766,7 +766,7 @@ fn voice_for(lang: crate::i18n::Lang) -> Option<String> {
     });
     // Plain reading voices only: the list also holds novelty voices (Bad News, Bells, Zarvox),
     // so only these names are picked; none installed leaves the system default voice.
-    let (locale, preferred): (&str, &[&str]) = if lang == crate::i18n::Lang::De {
+    let (locale, preferred): (&str, &[&str]) = if lang.is_german() {
         ("de_", &["Anna", "Sandy", "Shelley", "Flo", "Reed", "Eddy"])
     } else {
         (

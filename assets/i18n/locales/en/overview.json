@@ -554,6 +554,137 @@
       "spent": "Spent",
       "fees": "Fees",
       "fiatIncomplete": "Some of these are not valued in {{currency}}, so the totals are in bitcoin."
+    },
+    "age": {
+      "title": "Coins by holding age",
+      "description": "How long the stack has been held, in four age bands.",
+      "band0": "Under 1 year",
+      "band1": "1–2 years",
+      "band2": "2–4 years",
+      "band3": "4 years and more",
+      "olderThanYear": "held 1 year or longer",
+      "noneHeld": "No bitcoin held yet.",
+      "ruleDays": "Long-term after {{days}} days under the book's rule · per lot in the gains report",
+      "ruleOverOneYear": "Long-term after more than 1 year under the book's rule · per lot in the gains report"
+    },
+    "attention": {
+      "description": "Only what waits on you: review, failed sources, journals, blocked reports.",
+      "calm": "Nothing needs attention.",
+      "more": "+{{count}} more"
+    },
+    "goal": {
+      "title": "Stack goal",
+      "description": "Progress to a stack size you set, and the pace to get there.",
+      "editGoal": "Edit goal…",
+      "setGoal": "Set goal…",
+      "noGoal": "Set a target for your stack.",
+      "ofGoal": "of {{goal}}",
+      "toGo": "{{amount}} to go",
+      "reached": "Goal reached",
+      "paceLine": "{{amount}} in the last 12 months",
+      "etaMonths_one": "≈ {{count}} month at this pace",
+      "etaMonths_other": "≈ {{count}} months at this pace",
+      "etaYears_one": "≈ {{count}} year at this pace",
+      "etaYears_other": "≈ {{count}} years at this pace",
+      "etaYearsMonths": "≈ {{years}} yr {{months}} mo at this pace",
+      "noPace": "No net acquisitions in the last 12 months",
+      "progressAria": "Progress {{percent}}",
+      "sheetHint": "The stack size to aim for, in bitcoin. Saved on this device.",
+      "fieldLabel": "Target (BTC)",
+      "removeGoal": "Remove goal",
+      "error": {
+        "empty": "Enter a target.",
+        "notANumber": "Enter an amount like 1 or 0.5.",
+        "tooPrecise": "Use at most eight decimals (1 sat).",
+        "zero": "The target must be more than zero.",
+        "tooLarge": "The target cannot exceed 21 million BTC."
+      },
+      "saved": "Stack goal saved.",
+      "removed": "Stack goal removed."
+    },
+    "grid": {
+      "statsTitle": "Key figures",
+      "gridAria": "Overview widgets",
+      "edit": "Edit",
+      "editHome": "Edit Home Screen",
+      "editing": "Editing widgets. Drag a widget to move it.",
+      "editDone": "Finished editing widgets.",
+      "addWidget": "Add widget",
+      "addWidgetMore": "Add widget…",
+      "changeSize": "Change size",
+      "reset": "Reset to default",
+      "resetDone": "Widgets reset to the default.",
+      "sizeLabel": "Size",
+      "size": {
+        "small": "Small",
+        "medium": "Medium",
+        "large": "Large",
+        "xlarge": "Extra large"
+      },
+      "remove": "Remove widget",
+      "removeNamed": "Remove {{name}}",
+      "removed": "{{name}} removed.",
+      "added": "{{name}} added, {{size}}.",
+      "moved": "{{name}} moved, position {{pos}} of {{of}}.",
+      "sized": "{{name}}: size {{size}}.",
+      "oneSize": "{{name}} has only this size.",
+      "edge": "{{name}} cannot move further.",
+      "tile": "{{name}}, {{size}}, position {{pos}} of {{of}}",
+      "keys": "Arrow keys move it, S changes its size, Delete removes it, Escape finishes.",
+      "sizeOf": "Change size of {{name}}: {{size}}",
+      "galleryTitle": "Widgets",
+      "galleryHint": "Pick a widget and a size.",
+      "onHome": "Added",
+      "previewOf": "Preview: {{name}}, {{size}}",
+      "emptyHome": "No widgets on the Overview.",
+      "flowsEmpty": "No money moved in the last twelve months.",
+      "clearGoal": "Remove goal",
+      "desc": {
+        "stats": "Bitcoin balance, price and portfolio value at a glance.",
+        "chart": "Balance and activity over time, with zoom and range.",
+        "recent": "The newest transactions.",
+        "holdings": "Where the bitcoin sits, by wallet and source.",
+        "taxYear": "Realized and unrealized gains this year.",
+        "flows": "Received and spent, month by month.",
+        "assets": "What the book holds, by asset and layer."
+      }
+    }
+  },
+  "chartTools": {
+    "resetZoom": "Reset zoom",
+    "toolsGroup": "Zoom and tools",
+    "crosshair": "Crosshair",
+    "measure": "Measure",
+    "measureShortcut": "⇧ drag",
+    "percentTitle": "Percent change from the start of the visible range",
+    "plotLabel": "Chart area",
+    "plotKeys": "Drag to zoom into a time range, Shift-drag to measure, Option-drag or the arrow keys to pan. Plus and minus zoom, 0 resets the zoom, Escape cancels.",
+    "days_one": "{{count}} day",
+    "days_other": "{{count}} days",
+    "measureBalance": "Balance",
+    "measureValue": "Value",
+    "measureHint": "Drag across the chart to measure",
+    "brushStart": "Timeline start",
+    "brushEnd": "Timeline end",
+    "brushWindow": "Timeline window"
+  },
+  "holdingsByAsset": {
+    "title": "Holdings by Asset",
+    "aria": "Holdings by asset",
+    "empty": "No wallet holds an asset yet.",
+    "noPrice": "No price",
+    "noPriceHint": "No market price for this asset, so Kassiber shows no value rather than a guess.",
+    "synthetic": "Synthetic sample",
+    "group": {
+      "bitcoin": "Bitcoin",
+      "fiat": "Fiat · {{code}}",
+      "other": "Other assets"
+    },
+    "row": {
+      "onchain": "On-chain",
+      "lightning": "Lightning",
+      "liquid": "Liquid",
+      "cash": "Cash"
     }
   }
 }

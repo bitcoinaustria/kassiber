@@ -577,19 +577,16 @@ pub fn date_label(iso: &str) -> String {
     let day = crate::format::Day::from_epoch_days((local / 86_400.0).floor() as i64);
     let tod = local.rem_euclid(86_400.0) as i64;
     let (hh, mm) = (tod / 3600, (tod % 3600) / 60);
-    match crate::i18n::lang() {
-        crate::i18n::Lang::De => {
-            format!("{:02}.{:02}.{}, {:02}:{:02}", day.d, day.m, day.y, hh, mm)
-        }
-        crate::i18n::Lang::En => {
-            let (h12, ampm) = match hh {
-                0 => (12, "AM"),
-                1..=11 => (hh, "AM"),
-                12 => (12, "PM"),
-                _ => (hh - 12, "PM"),
-            };
-            format!("{}, {}:{:02}\u{202f}{ampm}", day.long(), h12, mm)
-        }
+    if crate::i18n::lang().is_german() {
+        format!("{:02}.{:02}.{}, {:02}:{:02}", day.d, day.m, day.y, hh, mm)
+    } else {
+        let (h12, ampm) = match hh {
+            0 => (12, "AM"),
+            1..=11 => (hh, "AM"),
+            12 => (12, "PM"),
+            _ => (hh - 12, "PM"),
+        };
+        format!("{}, {}:{:02}\u{202f}{ampm}", day.long(), h12, mm)
     }
 }
 

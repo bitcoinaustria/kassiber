@@ -31,9 +31,10 @@ pub fn day(value: Option<&str>) -> Option<String> {
 pub fn format_day(value: Option<&str>) -> Option<String> {
     let d = day(value)?;
     let parsed = crate::format::Day::parse(&d)?;
-    Some(match crate::i18n::lang() {
-        crate::i18n::Lang::De => format!("{}.{}.{}", &d[8..10], &d[5..7], &d[0..4]),
-        crate::i18n::Lang::En => parsed.long(),
+    Some(if crate::i18n::lang().is_german() {
+        format!("{}.{}.{}", &d[8..10], &d[5..7], &d[0..4])
+    } else {
+        parsed.long()
     })
 }
 

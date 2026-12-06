@@ -638,7 +638,7 @@ owner's other Lightning wallets or a platform
 ([exchange Lightning payments](custody-resolution.md#exchange-lightning-payments))
 only with the `_kassiber_bark_sync` stamp the sync writes on it, which file
 imports strip; the first sync with a build that stamps reads the wallet's
-whole history once when earlier Lightning rows lack it (its outcome reports
+whole history once when earlier Lightning or on-chain rows lack it (its outcome reports
 `provenance_reread: true`). On-chain rows link under the exchange rules (2026-12-05; see
 [custody resolution](custody-resolution.md#exchange-withdrawals-that-name-their-txid)):
 a send (`send-onchain`, `offboard`, `onchain-send`) whose `transactionHash`
