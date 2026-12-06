@@ -35,6 +35,7 @@
       "exchangeLightning": "Lightning-Zahlung der Börse nennt denselben Payment-Hash",
       "exchangeRecorded": "Börsenauszahlung oder -einzahlung passt zu einem deiner Einträge, den kein Wallet-Backend gesehen hat",
       "barkTxid": "Bark-Sendung nennt diese Transaktion",
+      "btcpayTxid": "Eine BTCPay-Wallet-Zahlung oder -Eingang nennt diese Transaktion, und die Chain-Daten belegen sie",
       "reviewedTransfer": "Von dir verknüpft",
       "reviewedGapBridge": "Du hast einen Weg über eine fehlende Wallet bestätigt",
       "channelLifecycle": "Lightning-Kanal geöffnet oder geschlossen",

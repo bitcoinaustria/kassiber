@@ -392,6 +392,7 @@ pub fn can_undo_automatic(item: &Lineage) -> bool {
                 | "exchange_lightning_hash"
                 | "exchange_recorded_counterpart"
                 | "bark_txid_exact"
+                | "btcpay_txid_exact"
         )
 }
 
@@ -969,6 +970,7 @@ pub fn automatic_link_kind(evidence: Option<&str>) -> &'static str {
         "exchange_lightning_hash" => "exchangeLightning",
         "exchange_recorded_counterpart" => "exchangeRecorded",
         "bark_txid_exact" => "bark",
+        "btcpay_txid_exact" => "btcpay",
         _ => "chain",
     }
 }
@@ -976,7 +978,8 @@ pub fn automatic_link_kind(evidence: Option<&str>) -> &'static str {
 /// `fixedLinkKind`.
 pub fn fixed_link_kind(evidence: Option<&str>) -> &'static str {
     match automatic_link_kind(evidence) {
-        "exchange" | "exchangeAmountTime" | "exchangeLightning" | "exchangeRecorded" | "bark" => {
+        "exchange" | "exchangeAmountTime" | "exchangeLightning" | "exchangeRecorded" | "bark"
+        | "btcpay" => {
             "chain"
         }
         k => k,
@@ -1006,6 +1009,7 @@ pub fn lineage_evidence_key(evidence: &str, custody_state: &str) -> &'static str
         "exchange_lightning_hash" => "custodyGaps:lineage.evidence.exchangeLightning",
         "exchange_recorded_counterpart" => "custodyGaps:lineage.evidence.exchangeRecorded",
         "bark_txid_exact" => "custodyGaps:lineage.evidence.barkTxid",
+        "btcpay_txid_exact" => "custodyGaps:lineage.evidence.btcpayTxid",
         "reviewed_transfer_pair" | "manual" | "bulk_exact" | "bulk_selected" | "rule_auto" => {
             "custodyGaps:lineage.evidence.reviewedTransfer"
         }

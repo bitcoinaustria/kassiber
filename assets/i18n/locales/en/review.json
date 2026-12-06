@@ -1252,6 +1252,7 @@
         "exchangeLightning": "Exchange Lightning hash",
         "exchangeRecorded": "Exchange record",
         "bark": "Bark txid",
+        "btcpay": "BTCPay txid",
         "chain": "Automatic"
       },
       "fixed": {

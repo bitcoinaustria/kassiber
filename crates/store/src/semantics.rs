@@ -878,7 +878,7 @@ const BTCPAY_CHAIN: OneTime = OneTime {
     name: BTCPAY_CHAIN_LINKS,
     requires: None,
     row_sql: BTCPAY_CHAIN_LINKS_ROW_SQL,
-    explanation: "Marks previously processed books with an active BTCPay on-chain wallet-source row whose txid another wallet's row names stale so journals rebuild: a BTCPay send no rule links is held, with the rows naming its transaction, instead of booking a disposal beside them.",
+    explanation: "Marks previously processed books with an active BTCPay on-chain wallet-source row whose txid another wallet's row names stale so journals rebuild: a BTCPay row the sync wrote that an owned wallet's observed graph proves exactly books as a move, and a BTCPay send no rule links is held, with the rows naming its transaction, instead of booking a disposal beside them.",
     current_explanation: "Recorded after rebuilding journals with the BTCPay on-chain wallet-source rule.",
 };
 
