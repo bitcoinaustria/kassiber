@@ -2582,6 +2582,12 @@ See [tax countries](docs/reference/tax-countries.md) and
   counts as a rival, so a matching receipt elsewhere is held as
   `exchange_lightning_hash_ambiguous` (fails closed, blocks reports); track
   the recorded node rule's own pairs separately from `taken`.
+  Codex on #965 (P2): a BTCPay provenance refresh
+  (`btcpay::provenance::sync`, `btcpay_records::upsert_record`) that
+  changes or drops an already-booked payout's payment hash flips
+  `owns_payment_hash` without touching the transaction, so processed
+  journals stay current; mark the profile stale when a provenance write
+  changes that predicate, with a refresh-after-processing regression.
 
 - [ ] Follow-ups to the [transfer markers](docs/reference/imports.md#transfer-markers)
   (2026-12-01): pass Bitvavo's CSV `Address` and Bitfinex's `DESCRIPTION`
