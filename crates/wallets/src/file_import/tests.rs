@@ -7624,57 +7624,63 @@ fn only_the_bark_sync_stamps_a_lightning_row_it_owns() {
     .unwrap();
     assert!(!owned(&conn));
 
-    // The Bark sync reading the row again stamps it in place.
-    let api_row = kassiber_pytext::loads(
-        &json!({
-            "id": "ln-1",
-            "kind": "lightning-send",
-            "amount": "-0.0003",
-            "fee": "0",
-            "timestamp": 1794391200,
-            "status": "Confirmed",
-            "transactionHash": null,
-            "outpoint": null,
-            "movementId": null,
-            "paymentHash": hash,
-            "labels": {}
-        })
-        .to_string(),
-    )
-    .unwrap();
-    let mut rec = crate::btcpay::bark::records(&api_row, "shop")
-        .unwrap()
-        .into_iter()
-        .find(|rec| rec.part == crate::btcpay::bark::PART_PRINCIPAL)
-        .unwrap();
-    rec.set_identity(&crate::btcpay::bark::fallback_identity(
-        "shop",
-        "ln-1",
-        "principal",
-    ));
-    import_records(
-        &conn,
-        &RecordImport {
-            profile_id: "p",
-            wallet_id: "wallet",
-            label: "btcpay-bark:Store:shop",
-            match_existing_only: false,
-            report_updates: false,
-            btcpay: true,
-            settlement_ids: &[],
-        },
-        &record_rows(vec![rec.record]),
-    )
-    .unwrap();
-    assert_eq!(scalar(&conn, "SELECT count(*) FROM transactions"), 1);
-    let dbg: (String, String) = conn
-        .query_row(
-            "SELECT payment_hash_source, raw_json FROM transactions",
-            [],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+    // The Bark sync writes the row with its stamp.
+    conn.execute("DELETE FROM transactions", []).unwrap();
+    let sync = |conn: &Connection| {
+        let api_row = kassiber_pytext::loads(
+            &json!({
+                "id": "ln-1",
+                "kind": "lightning-send",
+                "amount": "-0.0003",
+                "fee": "0",
+                "timestamp": 1794391200,
+                "status": "Confirmed",
+                "transactionHash": null,
+                "outpoint": null,
+                "movementId": null,
+                "paymentHash": hash,
+                "labels": {}
+            })
+            .to_string(),
         )
         .unwrap();
-    eprintln!("DBG {dbg:?}");
+        let mut rec = crate::btcpay::bark::records(&api_row, "shop")
+            .unwrap()
+            .into_iter()
+            .find(|rec| rec.part == crate::btcpay::bark::PART_PRINCIPAL)
+            .unwrap();
+        rec.set_identity(&crate::btcpay::bark::fallback_identity(
+            "shop",
+            "ln-1",
+            "principal",
+        ));
+        import_records(
+            conn,
+            &RecordImport {
+                profile_id: "p",
+                wallet_id: "wallet",
+                label: "btcpay-bark:Store:shop",
+                match_existing_only: false,
+                report_updates: false,
+                btcpay: true,
+                settlement_ids: &[],
+            },
+            &record_rows(vec![rec.record]),
+        )
+        .unwrap();
+        assert_eq!(scalar(conn, "SELECT count(*) FROM transactions"), 1);
+    };
+    sync(&conn);
+    assert!(owned(&conn));
+    // The same row as an earlier build's sync stored it, without the stamp,
+    // proves nothing until the sync reads it again and stamps it in place.
+    conn.execute(
+        "UPDATE transactions SET raw_json = json_remove(raw_json, '$._kassiber_bark_sync')",
+        [],
+    )
+    .unwrap();
+    assert!(!owned(&conn));
+    sync(&conn);
     assert!(owned(&conn));
 }
 
