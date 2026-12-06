@@ -297,6 +297,8 @@ pub(super) fn compile_with_scopes(
             let name = source_name(pair);
             let expected = if name == exchange::SOURCE {
                 exchange::ProofSource::Exchange
+            } else if name == bark::SOURCE {
+                exchange::ProofSource::Bark
             } else if name == amount_time::SOURCE {
                 exchange::ProofSource::AmountTime
             } else {
@@ -370,6 +372,7 @@ pub(super) fn compile_with_scopes(
                 });
         let exact_bark = name == bark::SOURCE
             && !inconsistent.contains(&out_id)
+            && !failed.contains(&out_id)
             && exchange_proofs
                 .get(&(out_id.clone(), in_id.clone()))
                 .is_some_and(|p| {
@@ -398,7 +401,8 @@ pub(super) fn compile_with_scopes(
         // An exchange move whose proof fails, alone or as a group, keeps the
         // hold of the row match it was promoted from.
         let chain_candidate = (matches!(name.as_str(), "row_matched" | "recorded_fanout")
-            || (name == exchange::SOURCE && !exact_exchange))
+            || (name == exchange::SOURCE && !exact_exchange)
+            || (name == bark::SOURCE && !exact_bark))
             && source["event_key"] == target["event_key"]
             && source["event_key"]["native_namespace"] == "chain"
             && matches!(

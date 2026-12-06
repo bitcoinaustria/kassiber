@@ -130,7 +130,9 @@ pub(super) fn stamp_provenance(
 ) -> Result<(String, Json), AppError> {
     let label = kassiber_pytext::lower(kassiber_pytext::strip(label)).replace('_', "-");
     if label.starts_with("btcpay-bark:") {
-        let is_bark_onchain_send = raw
+        // The Bark on-chain principal rows custody can link by their txid:
+        // the sends and, since 2026-12-05, the on-chain receives.
+        let is_bark_onchain = raw
             .get("source")
             .and_then(Json::as_str)
             .is_some_and(|s| s.trim().eq_ignore_ascii_case("btcpay_bark_wallet"))
@@ -141,10 +143,10 @@ pub(super) fn stamp_provenance(
             && raw.get("kind").and_then(Json::as_str).is_some_and(|s| {
                 matches!(
                     s.trim().to_ascii_lowercase().as_str(),
-                    "send-onchain" | "offboard" | "onchain-send"
+                    "send-onchain" | "offboard" | "onchain-send" | "onchain-receive"
                 )
             });
-        if !is_bark_onchain_send {
+        if !is_bark_onchain {
             return Ok((raw_json, raw));
         }
         let Ok(Py::Dict(mut items)) = kassiber_pytext::loads(&raw_json) else {

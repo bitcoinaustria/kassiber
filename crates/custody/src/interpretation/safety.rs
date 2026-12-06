@@ -81,7 +81,9 @@ fn compose_impl(
         } else {
             exchange::promote(auto, context, snapshot, &native::dismissed(snapshot)?)?
         };
-        let (auto, bark_proofs) = if auto.is_empty() {
+        // A split Bark send forms no row-matched pair, so a book with Bark
+        // sync rows is searched even without same-txid candidates.
+        let (auto, bark_proofs) = if auto.is_empty() && !bark::applies(snapshot) {
             (auto, exchange::Proofs::new())
         } else {
             bark::promote(auto, context, snapshot, &native::dismissed(snapshot)?)?

@@ -509,7 +509,8 @@ fn bark_graph_and_ownership_mismatches_refuse_promotion() {
     assert!(!has_bark_move(&q, &p));
     assert!(has_authority_conflict(&p, "out-bark"));
 
-    // Two owned outputs.
+    // Two owned outputs of the receiving wallet adding up to the send book
+    // as one move naming both (the exchange rule's `receipt_outputs`).
     let mut two_outputs = Case::exact("send-onchain", 30_000_000, 2_802_000);
     let raw = receipt_raw(
         TXID,
@@ -526,8 +527,18 @@ fn bark_graph_and_ownership_mismatches_refuse_promotion() {
         &[(OWNED_SCRIPT, "w-multi"), (SECOND_OWNED_SCRIPT, "w-multi")],
     );
     let (q, p) = two_outputs.run();
-    assert!(!has_bark_move(&q, &p));
-    assert!(has_authority_conflict(&p, "out-bark"));
+    assert!(has_bark_move(&q, &p), "{p}");
+    assert!(
+        p["intra_pairs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|pair| pair["pair_id"]
+                .as_str()
+                .is_some_and(|id| id.contains(&format!("bark-txid:{TXID}:0,1")))),
+        "{p}"
+    );
+    assert!(quarantines(&p).is_empty(), "{p}");
 
     // Foreign owner on the matched output script.
     let mut foreign_owner = Case::exact("send-onchain", 30_000_000, 2_802_000);
@@ -809,31 +820,36 @@ fn bark_onchain_receive_from_owned_wallet_keeps_authority_conflict_hold() {
         0,
         Some(TXID)
     ));
-    let case = Case {
-        wallets: vec![
-            bark_wallet("w-bark", "custom", "main"),
-            multisig_wallet("w-multi", "main"),
-        ],
-        transactions: vec![owned_send, bark_receive],
-        owned_index: owned_index("main", &[(OWNED_SCRIPT, "w-multi")]),
-        pair_dismissals: vec![],
-        components: vec![],
-        bark_sync_provenance: Some(vec![]),
-    };
-    let (q, p) = case.run();
-    assert!(!has_bark_move(&q, &p));
-    assert!(
-        has_authority_conflict(&p, "in-bark"),
-        "owned send into Bark onchain-receive should hold in-bark for review: {p}"
-    );
-    assert!(
-        has_quarantine(&p, "out-multi", "transfer_pair_dependency_blocked"),
-        "owned send into Bark must also hold out-multi so it cannot book as a disposal: {p}"
-    );
-    assert!(
-        projected_row_ids(&p).is_empty(),
-        "held owned send into Bark must not emit standalone disposal or acquisition rows: {p}"
-    );
+    // Without the Bark sync's provenance, and with it while the send also
+    // paid an output the book does not own besides the Bark receive.
+    let with_provenance = vec![provenance_entry(&bark_receive)];
+    for provenance in [vec![], with_provenance] {
+        let case = Case {
+            wallets: vec![
+                bark_wallet("w-bark", "custom", "main"),
+                multisig_wallet("w-multi", "main"),
+            ],
+            transactions: vec![owned_send.clone(), bark_receive.clone()],
+            owned_index: owned_index("main", &[(OWNED_SCRIPT, "w-multi")]),
+            pair_dismissals: vec![],
+            components: vec![],
+            bark_sync_provenance: Some(provenance),
+        };
+        let (q, p) = case.run();
+        assert!(!has_bark_move(&q, &p));
+        assert!(
+            has_authority_conflict(&p, "in-bark"),
+            "owned send into Bark onchain-receive should hold in-bark for review: {p}"
+        );
+        assert!(
+            has_quarantine(&p, "out-multi", "transfer_pair_dependency_blocked"),
+            "owned send into Bark must also hold out-multi so it cannot book as a disposal: {p}"
+        );
+        assert!(
+            projected_row_ids(&p).is_empty(),
+            "held owned send into Bark must not emit standalone disposal or acquisition rows: {p}"
+        );
+    }
 }
 
 #[test]
@@ -1128,4 +1144,145 @@ fn bark_event_key_rejects_vtxo_and_fee_hashes_and_accepts_onchain_principal() {
         key.native_namespace, "chain",
         "conflicting Bark txid vs transaction_hash must not get a chain event key: {key:?}"
     );
+}
+
+/// Wallet A's observed send of 30,000 sat (1,000 sat miner fee) paying only
+/// the Bark wallet's on-chain address, and the Bark `onchain-receive` the
+/// sync wrote for it.
+fn funding_case(outputs: Value) -> Case {
+    let raw = receipt_raw(
+        TXID,
+        json!([{"txid": FOREIGN_INPUT_TXID, "vout": 0,
+                "prevout": {"scriptpubkey": OWNED_SCRIPT, "value": 31_000}}]),
+        outputs,
+    );
+    let mut send =
+        multisig_receipt_row("out-multi", "w-multi", "main", TXID, 30_000_000, raw, false);
+    send["direction"] = json!("outbound");
+    send["kind"] = json!("withdrawal");
+    send["fee"] = json!(1_000_000);
+    send["occurred_at"] = json!("2026-11-13T11:50:00Z");
+    let send = stamp_authoritative(send);
+    let mut receive = bark_send_row(
+        "in-bark",
+        "w-bark",
+        "custom",
+        "main",
+        "onchain-receive",
+        "principal",
+        30_000_000,
+        0,
+        false,
+        Some(TXID),
+    );
+    receive["direction"] = json!("inbound");
+    receive["kind"] = json!("deposit");
+    receive["raw_json"] = json!(bark_raw(
+        "onchain-receive",
+        "principal",
+        30_000_000,
+        0,
+        Some(TXID)
+    ));
+    let provenance = vec![provenance_entry(&receive)];
+    Case {
+        wallets: vec![
+            bark_wallet("w-bark", "custom", "main"),
+            multisig_wallet("w-multi", "main"),
+        ],
+        transactions: vec![send, receive],
+        owned_index: owned_index("main", &[(OWNED_SCRIPT, "w-multi")]),
+        pair_dismissals: vec![],
+        components: vec![],
+        bark_sync_provenance: Some(provenance),
+    }
+}
+
+#[test]
+fn bark_onchain_receive_funded_exactly_by_an_owned_send_books_a_transfer() {
+    let (q, p) = funding_case(json!([{"scriptpubkey": FOREIGN_SCRIPT, "value": 30_000}])).run();
+    assert!(has_bark_move(&q, &p), "{p}");
+    assert!(quarantines(&p).is_empty(), "{p}");
+
+    // A receive the send credits one sat short, or one with a fee of its own,
+    // keeps both holds.
+    let mut short = funding_case(json!([{"scriptpubkey": FOREIGN_SCRIPT, "value": 29_999}]));
+    short.transactions[0]["amount"] = json!(29_999_000);
+    short.transactions[0] = stamp_authoritative(short.transactions[0].clone());
+    let (q, p) = short.run();
+    assert!(!has_bark_move(&q, &p));
+    assert!(has_authority_conflict(&p, "in-bark"), "{p}");
+
+    let mut with_fee = funding_case(json!([{"scriptpubkey": FOREIGN_SCRIPT, "value": 30_000}]));
+    with_fee.transactions[1]["raw_json"] = json!(bark_raw(
+        "onchain-receive",
+        "principal",
+        30_000_000,
+        1_000,
+        Some(TXID)
+    ));
+    with_fee.bark_sync_provenance = Some(vec![provenance_entry(&with_fee.transactions[1])]);
+    let (q, p) = with_fee.run();
+    assert!(!has_bark_move(&q, &p));
+    assert!(has_authority_conflict(&p, "in-bark"), "{p}");
+}
+
+#[test]
+fn bark_send_split_across_two_owned_wallets_books_two_moves() {
+    let mut split = Case::exact("send-onchain", 30_000_000, 2_802_000);
+    split.wallets.push(multisig_wallet("w-multi-2", "main"));
+    let raw = receipt_raw(
+        TXID,
+        default_inputs(INPUT_SCRIPT),
+        json!([
+            {"scriptpubkey": OWNED_SCRIPT, "value": 10_000},
+            {"scriptpubkey": FOREIGN_SCRIPT, "value": 60_000},
+            {"scriptpubkey": SECOND_OWNED_SCRIPT, "value": 20_000}
+        ]),
+    );
+    split.transactions[1] = multisig_receipt_row(
+        "in-multi",
+        "w-multi",
+        "main",
+        TXID,
+        10_000_000,
+        raw.clone(),
+        true,
+    );
+    split.transactions.push(multisig_receipt_row(
+        "in-multi-2",
+        "w-multi-2",
+        "main",
+        TXID,
+        20_000_000,
+        raw,
+        true,
+    ));
+    split.owned_index = owned_index(
+        "main",
+        &[
+            (OWNED_SCRIPT, "w-multi"),
+            (SECOND_OWNED_SCRIPT, "w-multi-2"),
+        ],
+    );
+    let (q, p) = split.run();
+    assert!(quarantines(&p).is_empty(), "{p}");
+    let moves = decisions(&q)
+        .iter()
+        .filter(|d| d["reason"] == "bark_txid_exact")
+        .count();
+    assert_eq!(moves, 2, "{q}");
+}
+
+#[test]
+fn bark_rows_the_owner_decided_about_never_link_automatically() {
+    for (key, value) in [
+        ("kind_override", json!("spend")),
+        ("taxability_override", json!(1)),
+    ] {
+        let mut decided = Case::exact("send-onchain", 30_000_000, 2_802_000);
+        decided.transactions[0][key] = value;
+        let (q, p) = decided.run();
+        assert!(!has_bark_move(&q, &p), "{key}: {p}");
+    }
 }

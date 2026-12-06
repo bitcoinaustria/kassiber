@@ -634,13 +634,19 @@ payment's provenance key, so it links exactly; other rows are booked as
 `btcpay-bark:{store}:{row id}` and move to the provenance key once BTCPay
 reports the payment. Bark payment hashes (`payment_hash_source =
 btcpay_bark`) never pair automatically with another wallet; review such
-transfers. On-chain sends (`send-onchain`, `offboard`, `onchain-send`) whose
-`transactionHash` names an owned watch-only wallet's observed receipt for
-exactly its one owned output book automatically as `bark_txid_exact` transfers
-with Bark's fee as a transfer fee (see
-[custody resolution](custody-resolution.md#exchange-withdrawals-that-name-their-txid));
-less exact sends and `onchain-receive` rows matching another owned wallet hold
-for review, and off-chain `ark-receive` VTXO hashes stay unscoped.
+transfers. On-chain rows link under the exchange rules (2026-12-05; see
+[custody resolution](custody-resolution.md#exchange-withdrawals-that-name-their-txid)):
+a send (`send-onchain`, `offboard`, `onchain-send`) whose `transactionHash`
+names owned watch-only wallets' observed receipts whose owned outputs add up
+to exactly its principal, in one wallet or split across several, and an
+`onchain-receive` an owned wallet's observed send paid exactly, book as
+`bark_txid_exact` transfers, Bark's or the miner's fee as the transfer fee.
+Only rows the Bark sync wrote count (it stamps them with its provenance; a file
+claiming the Bark payload links nothing), never a row the owner set a kind
+or taxability on. Anything less exact holds for review, off-chain
+`ark-receive` VTXO hashes stay unscoped, and Ark payments between two of the
+owner's Bark stores are never linked: the sending row names no outpoint,
+txid or payment hash, so there is no exact key.
 
 Switching from a ledger. When the plugin of a store booked as a `BTC-ARK`
 payment ledger starts serving wallet history, the next sync switches that
