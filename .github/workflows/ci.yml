@@ -53,7 +53,7 @@ jobs:
   ci-label:
     name: Take the CI label off
     if: contains(fromJSON('["ci","ci-full"]'), github.event.label.name)
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 5
     permissions:
       issues: write
@@ -77,7 +77,7 @@ jobs:
   tax-engine:
     name: Rust crates
     if: github.event_name == 'push' || contains(fromJSON('["ci","ci-full"]'), github.event.label.name)
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     # With every backend crate the workspace's test binaries alone run about
     # 18 minutes on the build machine (4 test threads), before this job's
     # builds and clippy.
@@ -89,7 +89,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: useblacksmith/checkout@v1
 
       - name: Fetch pinned test data
         shell: bash
@@ -160,10 +160,10 @@ jobs:
   tooling:
     name: Tooling scripts
     if: github.event_name == 'push' || contains(fromJSON('["ci","ci-full"]'), github.event.label.name)
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: useblacksmith/checkout@v1
 
       # Standard-library tests of the packaging, publishing and harness
       # scripts, run isolated like the regtest harness (plan 22, D2); the
@@ -176,12 +176,12 @@ jobs:
   changes:
     name: Detect replay-relevant changes
     if: github.event_name == 'push' || github.event.label.name == 'ci-full'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 5
     outputs:
       replay: ${{ steps.paths.outputs.replay }}
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: useblacksmith/checkout@v1
         with:
           fetch-depth: 0
 
@@ -213,14 +213,14 @@ jobs:
     name: Recorded sessions (build)
     needs: changes
     if: needs.changes.outputs.replay == 'true'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 60
     env:
       # The binary and every example the recordings name, built without debug
       # info so the build fits the runner's disk and the artifact stays small.
       CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: useblacksmith/checkout@v1
 
       - name: Fetch pinned test data
         shell: bash
@@ -250,7 +250,7 @@ jobs:
     name: Recorded sessions (${{ matrix.part }})
     needs: session-replay-build
     if: github.event_name == 'push' || github.event.label.name == 'ci-full'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     # About 24,000 sessions take hours on one 4-core runner. Each part
     # replays every 32nd session (session-replay --part K/N): about 760
     # sessions, 16 minutes with 4 jobs locally, about 20-25 on a runner.
@@ -264,7 +264,7 @@ jobs:
                "24/32", "25/32", "26/32", "27/32", "28/32", "29/32", "30/32",
                "31/32", "32/32"]
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: useblacksmith/checkout@v1
 
       - name: Fetch pinned test data
         shell: bash
@@ -328,10 +328,10 @@ jobs:
   chain-observers:
     name: Chain observers (Linux Docker)
     if: github.event_name == 'push' || github.event.label.name == 'ci-full'
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - uses: useblacksmith/checkout@v1
         with:
           fetch-depth: 0
 
@@ -464,7 +464,7 @@ jobs:
       - tooling
       - chain-observers
       - desktop
-    runs-on: ubuntu-latest
+    runs-on: blacksmith-4vcpu-ubuntu-2604
     timeout-minutes: 5
     steps:
       - name: Refuse a run nobody requested
