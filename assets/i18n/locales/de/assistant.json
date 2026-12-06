@@ -1168,7 +1168,8 @@
       "residual": "Von dir bestätigte Netzwerkgebühr",
       "residualLoading": "Exakter Betrag wird gelesen …",
       "residualNone": "Keine Differenz zu verbuchen: Kassiber lehnt das ab",
-      "residualFailed": "Der exakte Betrag ließ sich nicht lesen; bestätige, sobald er angezeigt wird"
+      "residualFailed": "Der exakte Betrag ließ sich nicht lesen; bestätige, sobald er angezeigt wird",
+      "residualMismatch": "Der Assistent hat nicht genau diese Gebühr angegeben: Kassiber lehnt das ab, lass ihn das Paar neu lesen"
     },
     "dismiss": {
       "title": "Diese zwei nicht mehr als Übertragung vorschlagen",

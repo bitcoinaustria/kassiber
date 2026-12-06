@@ -3128,7 +3128,12 @@
       "enum": [
        "network_fee"
       ],
-      "description": "Book this single pair's shortfall as network fees the user attests (same-asset carrying-value transfer only); requires notes stating the reason. The pair then keeps that shape: unpair it to change it."
+      "description": "Book this single pair's shortfall as network fees the user attests (same-asset carrying-value transfer only); requires notes stating the reason and expected_network_fee_msat. The pair then keeps that shape: unpair it to change it."
+     },
+     "expected_network_fee_msat": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Required with residual: the exact fee the user approves, the attestable_network_fee_msat ui.transfers.pair_options reads for the pair's legs; refused (pair_residual_changed) if the shortfall is different."
      }
     }
    },
@@ -3228,12 +3233,12 @@
       "enum": [
        "network_fee"
       ],
-      "description": "Same-asset carrying-value transfer only (kind manual, coinjoin or whirlpool): book the shortfall (the outbound debit beyond the receipt and its observed fee) as network fees the user attests, e.g. a Lightning channel close and sweep the source row does not state. Requires notes stating the reason; refused when there is no shortfall. Omit to keep the shortfall a reviewed suspense."
+      "description": "Same-asset carrying-value transfer only (kind manual, coinjoin or whirlpool): book the shortfall (the outbound debit beyond the receipt and its observed fee) as network fees the user attests, e.g. a Lightning channel close and sweep the source row does not state. Requires notes stating the reason and expected_network_fee_msat; refused when there is no shortfall. Omit to keep the shortfall a reviewed suspense."
      },
      "expected_network_fee_msat": {
       "type": "integer",
       "minimum": 1,
-      "description": "With residual only: the exact fee the user attested before (an undo restores it); the pair is refused (pair_residual_changed) if the shortfall is now different."
+      "description": "Required with residual: the exact fee the user approves, the attestable_network_fee_msat ui.transfers.pair_options reads for these legs (an undo restores the one attested before); the pair is refused (pair_residual_changed) if the shortfall is now different."
      }
     }
    },
