@@ -1,0 +1,462 @@
+//! The one Coinos setup in Add connection (docs/reference/coinos.md#desktop-setup), mirroring
+//! BTCPay's guide → check → plan → create: the user pastes a read-only token, picks a coinos v3
+//! history export, or both; the daemon recognizes each and plans the wallets.
+//!
+//! Contract with the dialog (`wallets::add`):
+//! - `reset` when the setup step opens; it asks for the local guide (`key_guide`, no egress).
+//! - `panel` draws it with the dialog's `footer` (sync after create).
+//! - `submit` returns the `ui.connections.coinos.create` args once the plan matches the inputs.
+//! - `created` turns the create reply into the labels to refresh and the toast.
+//!
+//! Check (`ui.connections.coinos.discover`) contacts Coinos only when a token is pasted, and
+//! only from its button. Tags `"wallets.coinos.…"`.
+
+use rune::{Cx, El, TextEdit, Tx, col, row, text};
+use serde_json::{Map, Value, json};
+
+use super::btcpay::form::{self, input, setup_field, xs};
+use super::btcpay::model::Tone;
+use super::exchange::model::ErrorInfo;
+use crate::app::{App, Reply, ToastTone};
+use crate::i18n::{t, tc, tr};
+use crate::icons as I;
+use crate::theme::Tk;
+use crate::ui::button::{Size, Variant, button, button_busy};
+use crate::ui::{field_error, ic};
+
+const DOCS: &str = "https://coinos.io/docs";
+
+#[derive(Default)]
+pub struct State {
+    pub token: TextEdit,
+    pub file: TextEdit,
+    pub savings_key: TextEdit,
+    /// The guide's docs page (`key_guide`), until it answers the public one.
+    pub docs_url: Option<String>,
+    /// The last plan and the inputs (token, file) it was made for.
+    pub plan: Option<(Value, (String, String))>,
+    pub error: Option<ErrorInfo>,
+    /// Each check in flight: the form it was sent from and its inputs. Kept across a reset, so
+    /// a closed form's answer is recognized.
+    pub checks: std::collections::VecDeque<(u64, (String, String))>,
+    pub form: u64,
+    pub show_errors: bool,
+    pub link_error: Option<String>,
+}
+
+fn st(app: &App) -> &State {
+    &app.wallets.add.coinos
+}
+
+fn stm(app: &mut App) -> &mut State {
+    &mut app.wallets.add.coinos
+}
+
+fn inputs(s: &State) -> (String, String) {
+    (s.token.text.trim().to_owned(), s.file.text.trim().to_owned())
+}
+
+/// The plan, when it was made for the current inputs.
+fn plan(s: &State) -> Option<&Value> {
+    s.plan.as_ref().filter(|(_, at)| *at == inputs(s)).map(|(p, _)| p)
+}
+
+pub fn reset(app: &mut App) {
+    let s = stm(app);
+    let checks = std::mem::take(&mut s.checks);
+    let form = s.form + 1;
+    *s = State {
+        checks,
+        form,
+        ..State::default()
+    };
+    // Local: the guide names the server's docs page; nothing leaves the machine.
+    app.send(
+        "ui.connections.coinos.key_guide",
+        json!({}),
+        "wallets.coinos.guide",
+    );
+}
+
+fn args(inputs: &(String, String)) -> Map<String, Value> {
+    let mut args = Map::new();
+    if !inputs.0.is_empty() {
+        args.insert("token".into(), json!(inputs.0));
+    }
+    if !inputs.1.is_empty() {
+        args.insert("file".into(), json!(inputs.1));
+    }
+    args
+}
+
+fn run_check(a: &mut App) {
+    let at = inputs(st(a));
+    if (at.0.is_empty() && at.1.is_empty()) || !st(a).checks.is_empty() {
+        return;
+    }
+    if a.send(
+        "ui.connections.coinos.discover",
+        Value::Object(args(&at)),
+        "wallets.coinos.discover",
+    )
+    .is_some()
+    {
+        let s = stm(a);
+        s.error = None;
+        let form = s.form;
+        s.checks.push_back((form, at));
+    }
+}
+
+pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
+    match tag {
+        "wallets.coinos.guide" => {
+            stm(app).docs_url = r.data["docs_url"].as_str().map(str::to_owned);
+        }
+        "wallets.coinos.discover" => {
+            let s = stm(app);
+            let Some((form, at)) = s.checks.pop_front() else {
+                return;
+            };
+            if form != s.form {
+                return;
+            }
+            match &r.error {
+                None => s.plan = Some((r.data.clone(), at)),
+                Some(m) => {
+                    s.plan = None;
+                    s.error = Some(ErrorInfo::from_reply(&r.error_detail, Some(m)));
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+pub fn submit(app: &mut App, sync: bool) -> Result<Value, String> {
+    stm(app).show_errors = true;
+    let s = st(app);
+    let at = inputs(s);
+    if at.0.is_empty() && at.1.is_empty() {
+        return Err(t("connections:coinos.issue.empty"));
+    }
+    let Some(plan) = plan(s) else {
+        return Err(t("connections:coinos.issue.checkFirst"));
+    };
+    let mut args = args(&at);
+    let key = s.savings_key.text.trim();
+    let mut labels = Map::new();
+    for w in plan["wallets"].as_array().into_iter().flatten() {
+        let role = w["role"].as_str().unwrap_or_default();
+        if role != "savings" || !key.is_empty() {
+            labels.insert(role.into(), w["label"].clone());
+        }
+    }
+    if !key.is_empty() {
+        args.insert("savings_key".into(), json!(key));
+    }
+    args.insert("labels".into(), Value::Object(labels));
+    args.insert("sync".into(), json!(sync));
+    Ok(Value::Object(args))
+}
+
+/// The labels to refresh after the create, and its toast.
+pub fn created(data: &Value) -> (Vec<String>, String, String, ToastTone) {
+    let refresh = data["refresh"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|l| l.as_str().map(str::to_owned))
+        .collect();
+    let n = data["wallets"].as_array().map_or(0, Vec::len);
+    let mut body = tc("connections:coinos.added.body", n, &[]);
+    let mut tone = ToastTone::Success;
+    if let Some(m) = data["sync_error"]["message"].as_str() {
+        body = format!("{body} {}", tr("connections:coinos.added.syncFailed", &[("message", m)]));
+        tone = ToastTone::Warning;
+    } else if data["sync"].is_object() {
+        let label = data["wallets"][0]["label"].as_str().unwrap_or("Coinos");
+        body = format!("{body} {}", crate::wallets::reimport::toast_body(label, &data["sync"]));
+    }
+    (refresh, t("connections:coinos.added.title"), body, tone)
+}
+
+fn set_file(a: &mut App, path: String) {
+    stm(a).file = TextEdit::new(&path);
+}
+
+// ---- view ---------------------------------------------------------------------------------
+
+fn steps(tk: &Tk, title: String, prefix: &str, n: usize) -> El {
+    let mut c = col()
+        .min_w(0.0)
+        .gap(tk.r(0.25))
+        .child(text(title).font(tk.txs(500.0)).color(tk.fg));
+    for i in 1..=n {
+        let body = xs(tk, t(&format!("{prefix}{i}")), tk.muted_fg);
+        c = c.child(form::list_item(tk, &format!("{i}."), body));
+    }
+    c
+}
+
+fn guide(app: &App, tk: &Tk) -> El {
+    let s = st(app);
+    let url = s.docs_url.clone().unwrap_or_else(|| DOCS.to_owned());
+    let mut c = col()
+        .w_full()
+        .padding(tk.r(0.75))
+        .gap(tk.r(0.75))
+        .radius(tk.r(0.375))
+        .border(1.0, tk.border)
+        .border_layout()
+        .fill(tk.muted.alpha(0.3))
+        .role("region")
+        .label(t("connections:coinos.guide.title"))
+        .child(
+            row()
+                .gap(tk.r(0.5))
+                .center_y()
+                .child(ic(&I::KEY_ROUND, tk.r(1.0), tk.fg))
+                .child(
+                    text(t("connections:coinos.guide.title"))
+                        .font(tk.tsm(500.0))
+                        .color(tk.fg)
+                        .role("heading"),
+                ),
+        )
+        .child(steps(tk, t("connections:coinos.guide.tokenTitle"), "connections:coinos.guide.token", 3))
+        .child(
+            row().child(
+                button(
+                    tk,
+                    "coinos-docs-page",
+                    Variant::Link,
+                    Size::Xs,
+                    Some(&I::EXTERNAL_LINK),
+                    &t("connections:coinos.guide.open"),
+                    true,
+                )
+                .on_press_tx(move |a: &mut App, tx: &mut Tx| {
+                    stm(a).link_error = tx.open_url(&url).err().map(|e| format!("{e:?}"));
+                }),
+            ),
+        )
+        .child(steps(tk, t("connections:coinos.guide.exportTitle"), "connections:coinos.guide.export", 2));
+    if let Some(e) = &s.link_error {
+        c = c.child(field_error(tk, e.clone(), false));
+    }
+    c
+}
+
+fn plan_view(app: &App, tk: &Tk, plan: &Value) -> El {
+    let n = |v: &Value| v.as_u64().unwrap_or(0) as usize;
+    let mut c = col().key("coinos-plan").w_full().gap(tk.r(0.75)).role("status");
+    let mut lines: Vec<String> = Vec::new();
+    if plan["account"].is_object() {
+        let a = &plan["account"];
+        lines.push(tc("connections:coinos.plan.account", n(&a["rows"]), &[]));
+        if let Some(p) = a["skipped"]["unconfirmed_payments"].as_u64().filter(|p| *p > 0) {
+            lines.push(tc("connections:coinos.plan.unconfirmed", p as usize, &[]));
+        }
+    }
+    if plan["file"].is_object() {
+        let f = &plan["file"];
+        lines.push(tc("connections:coinos.plan.file", n(&f["rows"]), &[]));
+        for (key, count) in [("held", &f["held"]), ("savingsRows", &f["savings_rows"])] {
+            if n(count) > 0 {
+                lines.push(tc(&format!("connections:coinos.plan.{key}"), n(count), &[]));
+            }
+        }
+    }
+    let wallets: Vec<String> = plan["wallets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|w| {
+            let label = w["label"].as_str().unwrap_or_default();
+            match w["optional"].as_bool() {
+                Some(true) => tr("connections:coinos.plan.optional", &[("label", label)]),
+                _ => label.to_owned(),
+            }
+        })
+        .collect();
+    lines.push(tr("connections:coinos.plan.creates", &[("list", &wallets.join(", "))]));
+    c = c.child(form::notice_with(
+        tk,
+        Tone::Good,
+        lines.into_iter().map(|l| xs(tk, l, form::tone_colors(tk, Tone::Good).2)).collect(),
+    ));
+    c = c.child(setup_field(
+        tk,
+        &t("connections:coinos.field.savingsKey"),
+        input(
+            tk,
+            "coinos-savings-key",
+            &st(app).savings_key,
+            |a: &mut App| &mut a.wallets.add.coinos.savings_key,
+            &t("connections:coinos.field.savingsKey"),
+            Some("zpub…"),
+            false,
+            |_| {},
+        ),
+        None,
+        Some(t("connections:coinos.field.savingsHelper")),
+    ));
+    let others = plan["counterparts"].as_array().cloned().unwrap_or_default();
+    if !others.is_empty() {
+        let mut list = col()
+            .w_full()
+            .gap(tk.r(0.25))
+            .role("list")
+            .label(t("connections:coinos.counterparts.title"))
+            .child(xs(tk, tc("connections:coinos.counterparts.body", others.len(), &[]), tk.fg));
+        for o in others.iter().take(8) {
+            let txid = o["txid"].as_str().unwrap_or_default();
+            let short = format!("{}…{}", &txid[..txid.len().min(10)], &txid[txid.len().saturating_sub(6)..]);
+            let key = if o["direction"] == "inbound" { "from" } else { "to" };
+            let line = tr(
+                &format!("connections:coinos.counterparts.{key}"),
+                &[
+                    ("txid", &short),
+                    ("amount", o["amount"].as_str().unwrap_or_default()),
+                    ("network", o["network"].as_str().unwrap_or_default()),
+                ],
+            );
+            list = list.child(form::list_item(tk, "•", xs(tk, line, tk.muted_fg)));
+        }
+        c = c.child(form::notice_with(tk, Tone::Warning, vec![list]));
+    }
+    c
+}
+
+/// The Coinos setup panel.
+pub fn panel(app: &App, _cx: &mut Cx<App>, tk: &Tk, browse: El, footer: El) -> El {
+    let s = st(app);
+    let at = inputs(s);
+    let pending = !s.checks.is_empty();
+    let empty = at.0.is_empty() && at.1.is_empty();
+    let mut check = button_busy(
+        tk,
+        "coinos-check",
+        Variant::Outline,
+        Size::Sm,
+        pending,
+        None,
+        &t(if pending {
+            "connections:coinos.check.pending"
+        } else {
+            "connections:coinos.check.button"
+        }),
+        !empty && !pending,
+    );
+    if !empty && !pending {
+        check = check.on_press(run_check);
+    }
+    let file_row = row()
+        .w_full()
+        .gap(tk.r(0.5))
+        .child(
+            col().grow(1.0).min_w(0.0).child(input(
+                tk,
+                "coinos-file",
+                &s.file,
+                |a: &mut App| &mut a.wallets.add.coinos.file,
+                &t("connections:coinos.field.file"),
+                None,
+                false,
+                |_| {},
+            )),
+        )
+        .child(browse);
+    let mut out = col()
+        .key("coinos-setup")
+        .w_full()
+        .min_w(0.0)
+        .gap(tk.r(1.0))
+        .child(xs(tk, t("connections:coinos.intro"), tk.muted_fg))
+        .child(guide(app, tk))
+        .child(setup_field(
+            tk,
+            &t("connections:coinos.field.token"),
+            input(
+                tk,
+                "coinos-token",
+                &s.token,
+                |a: &mut App| &mut a.wallets.add.coinos.token,
+                &t("connections:coinos.field.token"),
+                None,
+                true,
+                |_| {},
+            ),
+            None,
+            Some(t("connections:coinos.field.tokenHelper")),
+        ))
+        .child(setup_field(
+            tk,
+            &t("connections:coinos.field.file"),
+            file_row,
+            None,
+            Some(t("connections:coinos.field.fileHelper")),
+        ))
+        .child(xs(tk, t("connections:coinos.check.explain"), tk.muted_fg))
+        .child(row().child(check));
+    if let Some(e) = &s.error {
+        out = out.child(super::exchange::error_notice(tk, "Coinos", e));
+    }
+    match plan(s) {
+        Some(p) => out = out.child(plan_view(app, tk, p)),
+        None if s.show_errors => {
+            let key = if empty { "empty" } else { "checkFirst" };
+            out = out.child(field_error(tk, t(&format!("connections:coinos.issue.{key}")), false));
+        }
+        None => {}
+    }
+    out.child(footer)
+}
+
+/// The export picker's answer.
+pub fn pick(a: &mut App, path: String) {
+    set_file(a, path);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The create sends the plan's labels, the Savings label only with a key, and the answer
+    /// to sync after create.
+    #[test]
+    fn submit_needs_a_plan_for_the_current_inputs() {
+        let mut app = crate::app::tests::quiet_app();
+        assert!(submit(&mut app, false).is_err());
+        stm(&mut app).file = TextEdit::new("/tmp/coinos-history.csv");
+        assert!(submit(&mut app, false).is_err());
+        let plan = json!({"wallets": [
+            {"role": "coinosv3", "kind": "coinosv3", "label": "coinos v3 Spending"},
+            {"role": "savings", "kind": "descriptor", "label": "coinos Savings", "optional": true},
+        ]});
+        stm(&mut app).plan = Some((plan, inputs(st(&app))));
+        let args = submit(&mut app, true).unwrap();
+        assert_eq!(
+            args,
+            json!({"file": "/tmp/coinos-history.csv", "labels": {"coinosv3": "coinos v3 Spending"}, "sync": true})
+        );
+        stm(&mut app).savings_key = TextEdit::new(" zpub6r ");
+        let args = submit(&mut app, false).unwrap();
+        assert_eq!(args["savings_key"], "zpub6r");
+        assert_eq!(args["labels"]["savings"], "coinos Savings");
+        // Another file since the check: check again.
+        stm(&mut app).file = TextEdit::new("/tmp/other.csv");
+        assert!(submit(&mut app, false).is_err());
+    }
+
+    /// Opening the setup asks only the local guide; Check is the one request that may leave
+    /// the machine, and only from its press.
+    #[test]
+    fn opening_the_setup_sends_only_the_local_guide() {
+        let mut app = crate::app::tests::quiet_app();
+        reset(&mut app);
+        let kinds: Vec<&str> = app.sent.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(kinds, ["ui.connections.coinos.key_guide"]);
+    }
+}

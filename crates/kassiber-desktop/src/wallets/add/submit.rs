@@ -112,6 +112,7 @@ pub enum Stage {
     PriorReport,
     BullCreate,
     BtcpayCreate,
+    CoinosCreate,
     ExchangeCreate,
     ExchangeSync,
     Bip329Preview,
@@ -477,6 +478,8 @@ pub fn submit_label(app: &App) -> String {
         "add.submit.saving"
     } else if k == SetupKind::Btcpay {
         "add.submit.setupBtcpayAccount"
+    } else if k == SetupKind::Coinos {
+        "coinos.submit"
     } else if k == SetupKind::Descriptor && f.sync_after {
         "add.submit.createAndScan"
     } else if k == SetupKind::BullbitcoinWallet && f.bull_mode == "existing_wallets" {
@@ -821,6 +824,12 @@ pub fn validate(app: &mut App) -> Vec<(&'static str, String)> {
                 e.push(("backend", msg));
             }
         }
+        SetupKind::Coinos => {
+            let sync = form(app).sync_after;
+            if let Err(msg) = super::coinos::submit(app, sync) {
+                e.push(("backend", msg));
+            }
+        }
         SetupKind::Bip329 if txt(&f.bip329_file).is_empty() => {
             e.push(("bip329File", t("connections:add.bip329.errorPickFile")));
         }
@@ -1088,6 +1097,18 @@ pub fn submit(app: &mut App) {
                 "ui.connections.bullbitcoin_wallet.create",
                 args,
             );
+        }
+        SetupKind::Coinos => {
+            let sync = form(app).sync_after;
+            if let Ok(args) = super::coinos::submit(app, sync) {
+                start(app, &label);
+                send_job(
+                    app,
+                    Stage::CoinosCreate,
+                    "ui.connections.coinos.create",
+                    args,
+                );
+            }
         }
         SetupKind::Btcpay => {
             if let Ok(args) = super::btcpay::submit(app, &label) {
@@ -2216,6 +2237,14 @@ fn on_job(app: &mut App, r: &Reply) {
                 job.syncs.extend(labels);
             }
             job.done = Some((title, tc(key, n, &[]), ToastTone::Success));
+            next_sync_job(app, job);
+        }
+        Stage::CoinosCreate => {
+            let (refresh, title, body, tone) = super::coinos::created(d);
+            if job.form.sync_after {
+                job.syncs.extend(refresh);
+            }
+            job.done = Some((title, body, tone));
             next_sync_job(app, job);
         }
         Stage::BtcpayCreate => {

@@ -17,6 +17,7 @@ pub mod bbqr;
 pub mod bisq;
 pub mod btcpay;
 pub mod camera;
+pub mod coinos;
 pub mod exchange;
 pub mod ledger_preview;
 pub mod libs;
@@ -273,6 +274,7 @@ pub struct PendingSave {
 #[derive(Default)]
 pub struct State {
     pub btcpay: btcpay::State,
+    pub coinos: coinos::State,
     pub exchange: exchange::State,
     pub ledger: ledger_preview::State,
     pub scanner: scanner::State,
@@ -620,7 +622,9 @@ pub fn reset_form(app: &mut App, src: &'static Source) {
     s.focus_required = None;
     ledger_preview::set_source(app, None);
     btcpay::reset(app);
-    if let Some(ex) = meta(src.id).exchange {
+    if meta(src.id).kind() == SetupKind::Coinos {
+        coinos::reset(app);
+    } else if let Some(ex) = meta(src.id).exchange {
         exchange::reset(app, ex);
     }
     submit::apply_default_backend(app);
@@ -1064,6 +1068,7 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     btcpay::on_reply(app, tag, r);
+    coinos::on_reply(app, tag, r);
     exchange::on_reply(app, tag, r);
     ledger_preview::on_reply(app, tag, r);
     if tag.starts_with("wallets.add.") {
