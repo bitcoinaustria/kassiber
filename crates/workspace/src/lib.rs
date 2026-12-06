@@ -3,6 +3,7 @@
 //! Every read is local: none processes journals, runs a matcher, infers
 //! custody, writes the book or initiates network traffic.
 pub mod balance_checks;
+pub mod balance_trace;
 pub mod overview;
 pub mod readiness;
 

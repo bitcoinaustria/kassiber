@@ -477,6 +477,7 @@ fn cause_category(key: &str) -> &'static str {
         | "channelOpen"
         | "channelClose"
         | "gapHold"
+        | "gapCompile"
         | "implicitDelta" => "missing_wallet_history",
         "ownershipFeeEvidence"
         | "ownershipAssetEvidence"
@@ -514,6 +515,18 @@ pub fn cause_key(reason: &str, evidence: &Value, detail: &Value) -> Option<&'sta
         }
         if let Some(k) = blocker_cause(blocker) {
             return Some(k);
+        }
+        // A refused compilation the backend names: an owner-authored component, or a gap
+        // hold Kassiber proposed itself (which the owner never authored).
+        let failure = &evidence["compile_failure"];
+        if failure["rule"].is_string() {
+            let gap = failure["code"] == "custody_gap_hold_compile"
+                || (!failure["component_id"].is_string() && failure["gap_id"].is_string());
+            return Some(if gap {
+                "gapCompile"
+            } else {
+                "componentCompile"
+            });
         }
         if blocker.starts_with("custody_component_") {
             return Some("componentProblem");
@@ -675,16 +688,175 @@ pub fn cause_copy_full(
     }
 }
 
+/// One observed fact the user can check; `amounts` when it quotes amounts, so Hide amounts
+/// masks it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fact {
+    pub text: String,
+    pub amounts: bool,
+}
+
+impl Fact {
+    fn plain(text: String) -> Self {
+        Fact {
+            text,
+            amounts: false,
+        }
+    }
+}
+
 /// `causeFacts`: observed facts the user can check.
-pub fn cause_facts(evidence: &Value) -> Vec<String> {
+pub fn cause_facts(evidence: &Value) -> Vec<Fact> {
     let mut f = vec![];
+    if let Some(fact) = compile_failure_fact(&evidence["compile_failure"]) {
+        f.push(fact);
+    }
     if evidence["pair_txids_differ"].as_bool() == Some(true) {
-        f.push(t("journals:quarantine.fact.pairTxidsDiffer"));
+        f.push(Fact::plain(t("journals:quarantine.fact.pairTxidsDiffer")));
     }
     if evidence["pair_receipt_before_spend"].as_bool() == Some(true) {
-        f.push(t("journals:quarantine.fact.pairReceiptFirst"));
+        f.push(Fact::plain(t("journals:quarantine.fact.pairReceiptFirst")));
     }
     f
+}
+
+/// An exact integer as the daemon sends it: a JSON number, or a decimal string above
+/// JavaScript's safe-integer range. Digits only, so nothing is rounded.
+pub fn integer_text(v: &Value) -> Option<String> {
+    let text = match v {
+        Value::Number(n) => n.to_string(),
+        Value::String(s) => s.clone(),
+        _ => return None,
+    };
+    let (sign, digits) = match text.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", text.as_str()),
+    };
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let digits = digits.trim_start_matches('0');
+    Some(if digits.is_empty() {
+        "0".into()
+    } else {
+        format!("{sign}{digits}")
+    })
+}
+
+fn grouped(digits: &str) -> String {
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// An exact integer amount (see [`integer_text`]) in its asset: msat as sats and the msat
+/// remainder for Bitcoin, other assets in their 10^-11 unit as an exact decimal with the
+/// asset's code (a Liquid asset id shortened). Without an asset it reads as base units,
+/// never as sats.
+pub fn exact_amount(units: &str, asset: Option<&str>) -> String {
+    let (lead, digits) = match units.strip_prefix('-') {
+        Some(rest) => ("\u{2212} ", rest),
+        None => ("", units),
+    };
+    let Some(asset) = asset.filter(|a| !a.is_empty()) else {
+        return format!(
+            "{lead}{}",
+            tr(
+                "journals:quarantine.fact.baseUnits",
+                &[("amount", &grouped(digits))]
+            )
+        );
+    };
+    let upper = asset.to_ascii_uppercase();
+    let split = |places: usize| {
+        let padded = format!("{digits:0>width$}", width = places + 1);
+        let (whole, fraction) = padded.split_at(padded.len() - places);
+        (whole.to_owned(), fraction.to_owned())
+    };
+    if matches!(upper.as_str(), "BTC" | "LBTC") {
+        let (sats, msat) = split(3);
+        let msat = msat.trim_start_matches('0');
+        return if msat.is_empty() {
+            format!("{lead}{} sats", grouped(&sats))
+        } else {
+            format!("{lead}{} sats {msat} msat", grouped(&sats))
+        };
+    }
+    let label = if upper.len() == 64 {
+        crate::format::compact_id(asset)
+    } else {
+        upper
+    };
+    let (whole, fraction) = split(11);
+    let fraction = fraction.trim_end_matches('0');
+    if fraction.is_empty() {
+        format!("{lead}{} {label}", grouped(&whole))
+    } else {
+        format!("{lead}{}.{fraction} {label}", grouped(&whole))
+    }
+}
+
+/// Why a reviewed component (or a gap hold) does not compile, from the rule code and exact
+/// amounts the backend names (`compile_failure`). Never the backend's English text.
+pub fn compile_failure_fact(failure: &Value) -> Option<Fact> {
+    let rule = failure["rule"].as_str()?;
+    let asset = failure["asset"].as_str();
+    let amount = |k: &str| integer_text(&failure[k]).map(|n| exact_amount(&n, asset));
+    let quoting = |key: &str, args: &[(&str, &str)]| {
+        Some(Fact {
+            text: tr(key, args),
+            amounts: true,
+        })
+    };
+    if let (Some(claimed), Some(observed)) =
+        (amount("claimed_fee_msat"), amount("observed_fee_msat"))
+    {
+        return quoting(
+            "journals:quarantine.fact.compileFee",
+            &[("claimed", &claimed), ("observed", &observed)],
+        );
+    }
+    if let (Some(claimed), Some(principal)) = (amount("claimed_msat"), amount("principal_msat")) {
+        return quoting(
+            "journals:quarantine.fact.compileClaim",
+            &[("claimed", &claimed), ("principal", &principal)],
+        );
+    }
+    // A stranded route: one exact total per asset and unit, never summed across them.
+    let stranded: Vec<String> = failure["stranded"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let units = integer_text(&entry["amount"])?;
+            Some(if entry["unit"] == "msat" {
+                exact_amount(&units, entry["asset"].as_str())
+            } else {
+                format!(
+                    "{} {}",
+                    grouped(units.trim_start_matches('-')),
+                    entry["unit"].as_str()?
+                )
+            })
+        })
+        .collect();
+    if !stranded.is_empty() {
+        return quoting(
+            "journals:quarantine.fact.compileStranded",
+            &[("amount", &stranded.join(", "))],
+        );
+    }
+    let key = format!("journals:quarantine.compileRule.{rule}");
+    Some(Fact::plain(t(if crate::i18n::has(&key) {
+        &key
+    } else {
+        "journals:quarantine.compileRule.unlisted"
+    })))
 }
 
 /// `exclusionFitsReason`: excluding is an answer for prices and explicit classification
@@ -1381,6 +1553,106 @@ mod tests {
         ));
     }
     use super::*;
+
+    #[test]
+    fn a_compile_failure_names_its_rule_and_amounts() {
+        let fee = serde_json::json!({
+            "blocker_code": "custody_component_claim_compile",
+            "compile_failure": {
+                "rule": "fee_mismatch",
+                "component_id": "c-1",
+                "asset": "BTC",
+                "claimed_fee_msat": 359_001,
+                "observed_fee_msat": 359_000,
+            }
+        });
+        assert_eq!(
+            cause_key("custody_quantity_unresolved", &fee, &Value::Null),
+            Some("componentCompile")
+        );
+        let facts = cause_facts(&fee);
+        assert_eq!(facts.len(), 1);
+        // Exact: one msat apart reads as different amounts, and Hide amounts masks it.
+        assert!(facts[0].amounts);
+        assert!(facts[0].text.contains("359 sats 1 msat"), "{facts:?}");
+        assert!(facts[0].text.contains("359 sats."), "{facts:?}");
+        assert_eq!(exact_amount("1", Some("BTC")), "0 sats 1 msat");
+        assert_eq!(exact_amount("0", Some("BTC")), "0 sats");
+        assert_eq!(exact_amount("150000000000", Some("usdt")), "1.5 USDT");
+        assert_eq!(exact_amount("7", Some("USDT")), "0.00000000007 USDT");
+        // Past JavaScript's safe range the daemon sends a decimal string, read exactly.
+        let big = serde_json::json!("9007199254740993001");
+        assert_eq!(integer_text(&big).as_deref(), Some("9007199254740993001"));
+        assert_eq!(
+            exact_amount("9007199254740993001", Some("BTC")),
+            "9,007,199,254,740,993 sats 1 msat"
+        );
+        let large = serde_json::json!({"rule": "fee_mismatch", "component_id": "c",
+            "asset": "BTC", "claimed_fee_msat": "9007199254740993001", "observed_fee_msat": 0});
+        let fact = compile_failure_fact(&large).unwrap();
+        assert!(
+            fact.text.contains("9,007,199,254,740,993 sats 1 msat"),
+            "{fact:?}"
+        );
+        // No asset never defaults to sats; a Liquid asset id reads in its own unit.
+        assert_eq!(
+            exact_amount("5", None),
+            tr("journals:quarantine.fact.baseUnits", &[("amount", "5")])
+        );
+        let liquid = "ab".repeat(32);
+        assert!(exact_amount("100000000000", Some(&liquid)).starts_with("1 "));
+        assert!(!exact_amount("100000000000", Some(&liquid)).contains("sats"));
+        // A stranded route lists each asset's total apart.
+        let stranded = serde_json::json!({"rule": "route_unterminated", "component_id": "c",
+            "stranded": [{"asset": "BTC", "unit": "msat", "amount": 2000},
+                {"asset": "USDT", "unit": "msat", "amount": 100000000000_i64}]});
+        let fact = compile_failure_fact(&stranded).unwrap();
+        assert!(fact.amounts);
+        assert!(fact.text.contains("2 sats, 1 USDT"), "{fact:?}");
+        // A rule without amounts reads in the UI language from its code, never as English
+        // backend text.
+        let rule = serde_json::json!({"rule": "allocation_endpoints_invalid",
+            "message": "component allocation endpoints are invalid"});
+        let fact = compile_failure_fact(&rule).unwrap();
+        assert!(!fact.amounts);
+        assert_eq!(
+            fact.text,
+            t("journals:quarantine.compileRule.allocation_endpoints_invalid")
+        );
+        let unknown = serde_json::json!({"rule": "something_new"});
+        assert_eq!(
+            compile_failure_fact(&unknown).unwrap().text,
+            t("journals:quarantine.compileRule.unlisted")
+        );
+        // A long authored component is still a component, and a gap hold is a gap by its
+        // code even if an id is missing.
+        let long = serde_json::json!({"blocker_code": "custody_component_claim_compile",
+            "compile_failure": {"rule": "fee_mismatch", "code": "custody_component_claim_compile",
+                "component_id": "c".repeat(300)}});
+        assert_eq!(
+            cause_key("custody_quantity_unresolved", &long, &Value::Null),
+            Some("componentCompile")
+        );
+        // A gap hold Kassiber proposed is not described as an owner-authored component.
+        let gap = serde_json::json!({"blocker_code": "custody_gap_hold_compile",
+            "compile_failure": {"rule": "gap_hold_invalid", "code": "custody_gap_hold_compile",
+                "gap_id": "g-1"}});
+        assert_eq!(
+            cause_key("custody_quantity_unresolved", &gap, &Value::Null),
+            Some("gapCompile")
+        );
+        assert_eq!(
+            category_for_reason("custody_quantity_unresolved", &gap, &Value::Null),
+            "missing_wallet_history"
+        );
+        // Without the backend's reason, the stored-blocker copy stays.
+        let bare = serde_json::json!({"blocker_code": "custody_component_claim_compile"});
+        assert_eq!(
+            cause_key("custody_quantity_unresolved", &bare, &Value::Null),
+            Some("componentProblem")
+        );
+        assert!(cause_facts(&bare).is_empty());
+    }
 
     #[test]
     fn typed_prices_read_like_the_web() {

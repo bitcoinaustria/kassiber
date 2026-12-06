@@ -772,8 +772,8 @@
   {
     "id": "pair-service-atomic",
     "file": "crates/transfers/src/pair_authoring.rs",
-    "find": "    atomic(c, || match operation {\n        \"transfers.pair\" => create(c, scope, args, sources, false),\n        \"transfers.update\" => update(c, scope, args, sources),\n        _ => delete(c, scope, args, sources),\n    })",
-    "replace": "    (|| match operation {\n        \"transfers.pair\" => create(c, scope, args, sources, false),\n        \"transfers.update\" => update(c, scope, args, sources),\n        _ => delete(c, scope, args, sources),\n    })()",
+    "find": "    atomic(c, || match operation {\n        \"transfers.pair\" => create(c, scope, args, sources, false, false),\n        \"transfers.update\" => update(c, scope, args, sources),\n        _ => delete(c, scope, args, sources),\n    })",
+    "replace": "    (|| match operation {\n        \"transfers.pair\" => create(c, scope, args, sources, false, false),\n        \"transfers.update\" => update(c, scope, args, sources),\n        _ => delete(c, scope, args, sources),\n    })()",
     "expect_failing": [
       "pair_revisions_keep_immutability_triggers_and_outer_transaction_ownership",
       "pair_final_invalidation_refusals_are_atomic"
@@ -1895,8 +1895,8 @@
   {
     "id": "gap-residual-custody",
     "file": "crates/transfers/src/gap_review.rs",
-    "find": "if classification.starts_with(\"external_\") {\n        \"external_confirmed\"",
-    "replace": "if classification.starts_with(\"external_\") {\n        \"internal_reviewed\"",
+    "find": "if classification.starts_with(\"external_\") || classification == \"network_fee\" {\n        \"external_confirmed\"",
+    "replace": "if classification.starts_with(\"external_\") || classification == \"network_fee\" {\n        \"internal_reviewed\"",
     "expect_failing": [
       "gap_reviews_match_python_complete_database_rows_and_refusals"
     ],

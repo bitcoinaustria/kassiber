@@ -207,6 +207,7 @@ pub fn execute_recording(
         timezone: None,
         mode: None,
         changed_rows,
+        amount_includes_fee: None,
     };
     kassiber_store::begin_write_savepoint(conn, "exchange_api_import").map_err(database_error)?;
     let mut selected = vec![];

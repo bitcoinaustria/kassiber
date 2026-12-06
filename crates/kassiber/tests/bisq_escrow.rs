@@ -71,7 +71,8 @@ fn a_bisq_buy_and_sell_book_through_their_escrow_and_a_held_trade_stays_quaranti
     }
     std::fs::write(root.join("onchain.csv"), onchain).unwrap();
     run("wallets create --label Watch --kind custom");
-    run("wallets import-csv --wallet Watch --file ONCHAIN");
+    // The watch-only wallet's fees were paid on top of the amounts sent.
+    run("wallets import-csv --wallet Watch --file ONCHAIN --amount-includes-fee false");
     let imported =
         run("wallets import-bisq --file TRADES --transactions TRANSACTIONS --timezone UTC");
     let data = &imported["data"];

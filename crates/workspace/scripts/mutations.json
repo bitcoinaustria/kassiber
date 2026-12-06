@@ -1,0 +1,52 @@
+[
+  {
+    "id": "W-trace-excluded-never-counts",
+    "file": "crates/workspace/src/balance_trace.rs",
+    "find": "                should: if excluded { 0 } else { raw },\n",
+    "replace": "                should: raw,\n",
+    "expect_failing": [
+      "the_walk_follows_the_stored_postings"
+    ],
+    "rule": "An excluded row should move nothing; a stale posting it still has is reported as left out."
+  },
+  {
+    "id": "W-trace-quarantine-counts-postings",
+    "file": "crates/workspace/src/balance_trace.rs",
+    "find": "                counted,\n",
+    "replace": "                counted: if quarantine.is_some() { 0 } else { counted },\n",
+    "expect_failing": [
+      "the_walk_follows_the_stored_postings"
+    ],
+    "rule": "A quarantined row counts the wallet posting the book actually made for it."
+  },
+  {
+    "id": "W-trace-undated-outside-windows",
+    "file": "crates/workspace/src/balance_trace.rs",
+    "find": "        if windowed && at.is_none() {\n",
+    "replace": "        if false {\n",
+    "expect_failing": [
+      "the_walk_follows_the_stored_postings"
+    ],
+    "rule": "A row without a known time belongs to no bounded window."
+  },
+  {
+    "id": "W-trace-other-row-leg",
+    "file": "crates/workspace/src/balance_trace.rs",
+    "find": "                raw = counted;\n",
+    "replace": "",
+    "expect_failing": [
+      "a_channel_close_leg_and_same_time_rows_walk_as_the_book_posts_them"
+    ],
+    "rule": "A posting anchored on another wallet's row (a channel close's leg) is that wallet's movement, with nothing left out."
+  },
+  {
+    "id": "W-trace-source-order",
+    "file": "crates/workspace/src/balance_trace.rs",
+    "find": "                 ORDER BY {}\",",
+    "replace": "                 ORDER BY t.id, {}\",",
+    "expect_failing": [
+      "a_channel_close_leg_and_same_time_rows_walk_as_the_book_posts_them"
+    ],
+    "rule": "Same-time rows walk in the source order."
+  }
+]

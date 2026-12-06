@@ -1112,10 +1112,21 @@ fn undo_unpair(app: &mut App, n: &NoteKind) {
             "tx_in": mv.in_transaction_id,
             "kind": p.kind,
             "policy": p.policy,
-            "pair_source": p.pair_source.clone().unwrap_or_else(|| "manual".into()),
+            // A source only an intent sets (a channel close) is restored as the owner's own pair.
+            "pair_source": p
+                .pair_source
+                .clone()
+                .filter(|s| s != "channel_close")
+                .unwrap_or_else(|| "manual".into()),
         });
         if let Some(notes) = &p.notes {
             args["notes"] = json!(notes);
+        }
+        // Restored with the network fee its owner attested, not as suspense, and only while
+        // the shortfall is still exactly that fee (the daemon refuses a changed one).
+        if p.raw["swap_fee_kind"].as_str() == Some(link_model::ATTESTED_FEE_KIND) {
+            args["residual"] = json!("network_fee");
+            args["expected_network_fee_msat"] = p.raw["swap_fee_msat"].clone();
         }
         let spot = Some(spot_of(&mv.out_transaction_id, &mv.in_transaction_id));
         mutate(

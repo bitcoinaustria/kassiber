@@ -436,6 +436,11 @@ fn badge(tk: &Tk, label: String, variant: &str) -> El {
 
 /// The amber box of backend validation issues (`validationIssues`, the review's issues).
 pub fn issue_box(tk: &Tk, title: &str, lines: Vec<String>) -> El {
+    issue_box_masked(tk, title, lines.into_iter().map(|l| (l, false)).collect())
+}
+
+/// [`issue_box`] whose lines each say whether Hide amounts masks them.
+pub fn issue_box_masked(tk: &Tk, title: &str, lines: Vec<(String, bool)>) -> El {
     let (fg, bg, border) = if tk.dark {
         (
             tw("amber-100"),
@@ -446,7 +451,7 @@ pub fn issue_box(tk: &Tk, title: &str, lines: Vec<String>) -> El {
         (tw("amber-950"), tw("amber-50"), tw("amber-300").alpha(0.6))
     };
     let mut list = col().w_full().gap(tk.r(0.25)).pl(tk.r(1.0)).mt(tk.r(0.25));
-    for l in lines {
+    for (l, masked) in lines {
         list = list.child(
             row()
                 .w_full()
@@ -454,9 +459,7 @@ pub fn issue_box(tk: &Tk, title: &str, lines: Vec<String>) -> El {
                 .items_start()
                 .child(text("•").font(tk.txs(400.0)).color(fg).a11y_hidden())
                 .child(
-                    text(l)
-                        .font(tk.txs(400.0))
-                        .color(fg)
+                    crate::ui::sensitive(l, tk.txs(400.0), fg, masked)
                         .wrap()
                         .grow(1.0)
                         .min_w(0.0),
@@ -1196,7 +1199,8 @@ fn confirm_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
         })
-        .child(form::component_preview(app, tk, comp));
+        .child(form::component_preview(app, tk, comp))
+        .children(form::compile_findings(app, tk, &c.plan, comp));
     let confirm_label = t(match c.action {
         Action::Activate => "review:swap.components.form.confirmActivation",
         Action::Retire => "review:swap.components.confirmAction.button.retire",

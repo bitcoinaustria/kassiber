@@ -195,7 +195,7 @@ pub fn parse_custody(o: &Map<String, Value>) -> Option<Custody> {
 
 /// `custody(classification)` in `kassiber_transfers::gap_review`: where the residual ends up.
 fn custody_state(classification: &str) -> &'static str {
-    if classification.starts_with("external_") {
+    if classification.starts_with("external_") || classification == "network_fee" {
         "external_confirmed"
     } else if classification == "retained_custody" {
         "internal_reviewed"

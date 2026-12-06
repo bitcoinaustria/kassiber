@@ -848,6 +848,49 @@ projections stay Python. Progress and remaining work for this slice:
   mix coins; the CSV names other-coin statements and rows it skips); a cross-process
   nonce lock if concurrent CLI and desktop syncs of one key turn out common
   (a refused nonce asks to sync again meanwhile).
+- [ ] CoinTracking and Blockpit fee readings: CoinTracking's developer and
+  support say its CSV amounts already include the fee (a sell's amount is
+  the gross spent, a buy's the net received), but the importer stores a
+  same-asset send fee on top and nets a buy's fee from its amount again.
+  Verify against CoinTracking's current CSV help and a real export, find
+  Blockpit's documented reading, then declare both in their importers
+  (stored fee-inclusive with `FEE_INCLUSIVE_REPAIR`) with a golden departure.
+  Generic imports must state the reading since 2026-12-05
+  (imports.md#fees-on-sends); these two were left out because their formats
+  define it.
+- [ ] Dedicated importers on the implicit fee-on-top default: River,
+  21bitcoin, Coinfinity, the Bull wallet CSV and the exchange contract's
+  `push` store a send's fee with `amount_includes_fee` absent. Confirm each
+  export's reading on chain, as Strike's was, and state it explicitly.
+- [ ] Fee-convention hint from the chain: when the exchange txid matcher's
+  withdrawal shape holds but the principals differ, and the owned outputs
+  equal the amount less the fee (or the amount for a fee-inclusive row), add
+  "the receipt matches the other fee reading" as detail on the
+  `recorded_transfer_authority_conflict` hold (positive fee, a unique
+  withdrawal, the complete owned-output sum, any named destination agreeing).
+  Advisory only: never rewrite the observation or add a report block. The
+  Lightning payment-hash equivalent stays a suggestion (a routing fee and a
+  receiver deduction can coincide).
+- [ ] The invalid `amount_includes_fee` cell hint still says "leave the column
+  blank for false"; a blank cell now falls back to the file's
+  `--amount-includes-fee` statement. The text is pinned by the frozen Python
+  import vectors, so reword it with a reviewed vector rewrite.
+- [ ] With the next reviewed session re-record, tell the assistant in
+  `crates/ai/skill_references/wallets-backends.md` (after
+  `transfers_only_confirmed`) to ask about `fee_convention_unconfirmed` /
+  `fee_convention_unstated` and pass `amount_includes_fee`, never guessing.
+  Until then the blocker's hint carries it.
+- [ ] A generic JSON row with its own `amount_includes_fee` and a supplied
+  `raw_json` object that does not repeat it stores no trace of the explicit
+  reading, so a re-import with the opposite own value can flip it (Codex on
+  #953). Stamping the row's own statement changes stored bytes the frozen
+  Python import vectors pin (BTCPay, Ledger Live, generic rows), so it waits
+  for a reviewed vector rewrite.
+- [ ] A legacy send (old default, no statement) re-imported unchanged with
+  `--amount-includes-fee false` does not store the statement (`merge` writes
+  no raw payload without field updates, and the stamp is not a learned
+  marker), so a later `true` still repairs it (Codex on #953). Persist a newly
+  supplied statement on unchanged rows.
 - [ ] Strike fee-inclusive repair on open: Strike sends and sales with a
   `Fee BTC` are stored fee-inclusive since 2026-12-05, but rows an earlier
   build stored are repaired only when the export is imported again (which
@@ -2035,7 +2078,123 @@ See [tax countries](docs/reference/tax-countries.md) and
   shared-design reports do, and a notice row would break those files'
   parsers.
 
+## AI tool failure follow-ups
+
+- [ ] Carry MCP tool-failure records from operator-broker child processes
+  (paired desktop calls, `mcp serve --desktop`) to the desktop's log ring and
+  to later calls on the same connection. Records are per-process RAM today
+  (docs/reference/logging.md#ai-tool-failures). This needs an owner decision
+  on a broker-to-desktop channel; logs must stay RAM-only.
+- [ ] Mention `ui_diagnostics_recent_failures` (and the later read tools) in the
+  bundled skill references (`journal-processing.md`, `troubleshooting.md`)
+  once a reviewed session re-record can follow. Recorded sessions read those
+  references verbatim, so new text needs owner sign-off.
+- [ ] Deferred (edge case): a plan preview whose target is past the
+  100-row effects cut produces no failure record; detecting it needs the
+  full after-state from the planner.
+- [ ] Deferred (edge case): MCP refusals the stdio server or the protocol
+  answer before the daemon (a known tool above the grant, an unknown name)
+  are not recorded and carry no trace; the refusal text names the cause.
+- [ ] Deferred (off-topic): the daemon ring's ordinary request records
+  (`request started`/`finished`) carry the caller's request id unfloored;
+  failure records already pass it through the secret floor.
+
+- [ ] Deferred (edge case): `ui_journals_quarantine_explain` selects the
+  active profile after the turn's book check, like the other journal reads;
+  a broker switching books in between could explain the other book's row.
+  Passing the frozen scope into journal reads would cover all of them.
+- [ ] Deferred (edge case): the explanation bounds its top-level lists but
+  not nested compiler details or missing-wallet evidence; no realistic book
+  has produced an oversized one.
+- [ ] Deferred (performance, unmeasured): explaining a root still computes
+  pair guidance for every paired dependent, including those past the
+  25-row display limit.
+
+- [ ] Deferred (edge case): the balance trace dates a row by its first
+  posting; several postings on one anchor at different times move the
+  balance together at the first.
+- [ ] Deferred (heuristic): the assistant's checkpoint projection keeps its
+  own copy of `checkpoints::PRIVATE_FIELDS` (kassiber-ai does not depend on
+  kassiber-wallets); both list the same two fields.
+- [ ] Deferred (performance, unmeasured): a narrow balance trace still
+  reads the profile's pair contexts, the wallet's checkpoint history and
+  chain checkpoints for every wallet.
+
 ## Quarantine follow-ups
+
+- [ ] Teach the assistant the owner-attested network-fee residual
+  (`pair` with `residual`, `classify_pair_residual`, guided gap
+  `classify_residual` with `network_fee`, and the `channel_close` intent;
+  [a channel close to your own wallet](docs/reference/custody-components.md#a-channel-close-to-your-own-wallet)).
+  The catalog schemas describe them, but
+  `crates/ai/skill_references/journal-processing.md` still lacks them: an
+  edit changes the verbatim read-tools output, so it waits for a reviewed
+  re-record of the affected sessions and a test-data lock bump. The text
+  should prefer these, and `channel_close` for a Lightning channel closed
+  to an own wallet, to a hand-authored `manual_bridge`.
+- [ ] List `classify_pair_residual` among a pair suspense case's
+  `supported_operations`. The frozen review-case vectors pin the list, so
+  it needs the reviewed regeneration flow and owner sign-off; until then
+  the docs say such a case accepts it.
+- [ ] Accept a Bull Bitcoin self-custodial wallet's on-chain receipt as a
+  `channel_close` sweep. Deferred (edge case): the `bullbitcoin` kind is a
+  platform for every row, and telling its wallet export from its exchange
+  ledger needs the import's own route evidence.
+- [ ] Reuse one active-reference read for a `channel_close`'s shared-leg
+  check and its pair authoring. Deferred (off-topic): a performance change
+  without a measured problem.
+- [ ] Include a gap's attested network fee in the transfer audit
+  (`journals transfers list`). A gap's `classify_residual` with
+  `network_fee` books a component fee leg, not a pair term with
+  `owner_attested_network_fee`, so the audit's fee and `sent_msat` leave it
+  out while journal processing books it. Read the reviewed fee allocations
+  of gap components there too (Codex review on #937).
+- [ ] Give a pair edit's consent card (`ui.transfers.update` with
+  `residual`) its own read of the pair's fee, as the pair card has; today
+  it shows the stated `expected_network_fee_msat` among the raw arguments,
+  which Kassiber holds the write to.
+- [ ] Send the assistant consent card's attestable-fee read
+  (`ui.transfers.pair_options`) with `App::send_ticket`. Deferred (edge
+  case): a book reset clears the read and its id, and no wrong amount
+  reaching a card was shown; the card already blocks approval until the
+  exact fee is read.
+- [ ] Name a refused component compilation in review cases and review-plan
+  effects. Held rows (`evidence.compile_failure`) and activating component
+  plans (`compile_failures`) already do
+  ([why a transaction is quarantined](docs/reference/custody-resolution.md#why-a-transaction-is-quarantined));
+  `review cases` and the plan's `before`/`after` do not, because adding the
+  key changes frozen Python goldens: `crates/transfers/tests/review_cases.json`,
+  `review_plans.json` and the review effects and apply vectors all contain
+  compile-failure scenarios. Implementation: project
+  `state.custody_quantity["issues"]` through
+  `kassiber_custody::quantity::compile_failure` in
+  `review_workflow::cases` (per quarantine, by `quarantine_issue_ids`) and in
+  `review_effects::effects_without_tax` (outside the economic digest). Done
+  when the owner signs off the additive golden diff, the goldens are rewritten
+  through their write mode with a test-data lock bump, and
+  `crates/kassiber/tests/component_compile_reason.rs` asserts both surfaces.
+- [ ] Run the activating component plan's compile check off the daemon request
+  loop. `transfers.components.plan` with activation builds the journals of an
+  in-memory copy synchronously, so the desktop's daemon serves nothing else
+  meanwhile. Measured on 2026-12-05 with a debug build on a synthetic book:
+  2,000 rows, draft plan 0.15 s against activating plan 1.0 s; 10,000 rows,
+  0.45 s against 4.6 s (a `journals process` there took 3.2 s). Move it onto
+  the review worker path (`ReviewPlanJob`, cancellable by a newer preview) as
+  `ui.review.plan` does. Done when a status request queued behind an
+  activating component preview answers without waiting for the build.
+- [ ] Teach the assistant's static texts compile failures, book-wide leg ids
+  and `review_operation_failed`. `crates/ai/skill_references/journal-processing.md`
+  should say: read `compile_failure(s)` before retrying a component; a plain
+  `fee` leg equals the source's recorded fee, and an unrecorded network fee
+  the owner confirms is a `reviewed_residual:network_fee` leg; a replacement
+  created beside a supersede needs fresh leg ids. The AI catalog's leg `id`
+  description ("Stable component-local leg id") invites models to reuse the
+  superseded component's ids. Recorded sessions pin the skill-reference text
+  and the catalog is the recorded Python registry, so both change with a
+  reviewed session re-record and a test-data lock bump. Alternatively, `create`
+  could map supplied leg ids onto derived ones as `revise` does, which changes
+  stored ids for every create that supplies them (frozen book fixtures name
+  explicit ids).
 
 - [ ] Resolve outbound collaborative rows without excluding them. A received
   Payjoin now clears through its acquisition kind
