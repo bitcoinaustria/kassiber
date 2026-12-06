@@ -248,7 +248,7 @@ pub(super) fn compile_with_proofs(
             &BTreeMap::new(),
             proofs,
             exchange_proofs,
-            &BTreeMap::new(),
+            &Default::default(),
         );
     }
     let endpoints: BTreeSet<_> = pairs
@@ -794,7 +794,7 @@ mod tests {
             &scopes,
             &proofs,
             &BTreeMap::new(),
-            &BTreeMap::new(),
+            &Default::default(),
         )
         .unwrap_or_else(|code| json!({"error_code":code}));
         assert_eq!(compiled, vector["expected"], "{case}");
