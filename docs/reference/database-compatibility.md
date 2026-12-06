@@ -25,6 +25,7 @@ and asserts the resulting behavior, not merely that schema creation succeeds.
 | Exchange links before the hardening (txid rows of platforms outside the txid list held, notes deciding the rail, no named-address veto) | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/journals/tests/exchange_amount_time.rs` | `exchange-link-hardening-v1` invalidates, once, every processed book with an active platform BTC row beside an observed BTC row of another wallet, also one `exchange-amount-time-v1` already rebuilt; no audit row in other books and no semantics bump ([exchange link hardening](#exchange-link-hardening)). |
 | Platform rows beside a file-imported own-wallet row or a second platform account booked as a disposal and a new buy | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and by opening a processed book in `crates/journals/tests/exchange_recorded_counterpart.rs` | `exchange-recorded-counterpart-v1` invalidates, once, every processed book with an active platform BTC movement row beside another wallet's active BTC row that no backend observed, so the next rebuild applies the [recorded counterparts](custody-resolution.md#recorded-counterparts); no audit row in other books and no semantics bump ([recorded exchange counterparts](#recorded-exchange-counterparts)). |
 | Platform Lightning payouts or deposits booked as a disposal and a new acquisition beside the owner's Lightning wallet row naming the same payment hash | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/journals/tests/exchange_lightning.rs` | `exchange-lightning-hash-v1` invalidates, once, every processed book with an active platform BTC row naming a 64-character payment hash that an active row of another wallet names too, so the next rebuild applies the [exchange Lightning links](custody-resolution.md#exchange-lightning-payments); no audit row in other books and no semantics bump ([exchange Lightning payments](#exchange-lightning-payments)). |
+| Payments between two of the owner's own Lightning wallets (Bark, BTCPay Lightning ledger, LND, Core Lightning, Phoenix, NWC) booked as a disposal and a new acquisition | Not applicable | Not applicable | Tested in `crates/store/src/semantics.rs` and `crates/journals/tests/exchange_lightning.rs` | `own-lightning-hash-v1` invalidates, once, every processed book with active BTC rows of two wallets naming one 64-character payment hash, so the next rebuild applies the [own-wallet payment-hash links](custody-resolution.md#exchange-lightning-payments); no audit row in other books and no semantics bump ([own Lightning payments](#own-lightning-payments)). |
 | Journals built with a random same-time lot order | Not applicable | Not applicable | Tested in `test_lot_order_determinism.py` | `same-time-source-order-v1` requires calculation semantics version 8 of every processed book, once, so the next (automatic) rebuild orders same-time rows by the [source order](tax.md#same-time-order). Input markers, retained journals and filed snapshots are unchanged until then. |
 | Ancient REAL BTC to INTEGER msat rebuild | Tested with a focused legacy transaction/holdings fixture | Same migration path | Not applicable to a fresh current database | Amounts convert exactly and all later transaction metadata columns survive the rebuild. |
 | Credentials repeated in stored error text | Not applicable | Not applicable | Tested in `test_credential_echo.py` and `test_rust_store_migrations.py` | `stored-error-credentials-v1` withholds, once, every credential the book holds from the freshness, BTCPay store-sync, Lightning-sync and AI provider-check error columns; JSON columns are rewritten compactly. Python and the Rust store's migrating open produce the same bytes and audit. A credential no longer in the book cannot be recognized ([credential echoes](credential-echo.md)). |
@@ -471,6 +472,35 @@ The same build lets native HTLC claims and refunds reserve their rows
 before amount-and-time links. No released build carried amount-and-time
 links, so no stored journal needs that ordering repaired; a book a
 development build of them processed is covered by rebuilding it.
+
+## Own Lightning payments
+
+Before 2026-12-05 a Lightning payment between two of the owner's own
+wallets (a Bark Lightning send paying the owner's Core Lightning node, LND
+paying the owner's BTCPay store invoice, NWC paying Phoenix) never linked
+unless both rows were stamped LND or Core Lightning records: the payer
+booked a presumed disposal and the recipient a new acquisition, and those
+journals passed freshness checks. The payment-hash rule now links one
+exact payment between two own wallets as `exchange_lightning_hash` and
+holds a hash naming more rows ([exchange Lightning
+payments](custody-resolution.md#exchange-lightning-payments)).
+
+Opening a processed book runs the one-time `own-lightning-hash-v1`
+invalidation (`crates/store/src/semantics.rs`, via `Book::open_migrating`,
+after `exchange-lightning-hash-v1`) when it holds active BTC rows of two
+wallets naming one 64-character `payment_hash` (compared
+case-insensitively, one grouped read per book). The selection is wider
+than the rows the rule links (wallet kinds, hash sources, directions and
+amounts are not compared), so some books, such as those whose LND and Core
+Lightning records the recorded hash rule already pairs, merely rebuild to
+the same figures. Its audit row and cleared processing markers block
+reports until `journals process` rebuilds; a book this build processes
+records the audit itself, so reopening it changes nothing, and other books
+get no audit row. Older Rust builds refuse a book with the audit row
+(`schema::verify`); the released Python app (v0.22.78) opens it and would
+rebuild it with the old figures, like every correction since its release.
+The calculation semantics version is not bumped, for the reason given for
+`binance-onchain-scope-v1` above.
 
 ## BTCPay Bark on-chain settlements
 

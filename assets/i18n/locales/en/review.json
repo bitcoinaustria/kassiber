@@ -1249,7 +1249,7 @@
         "channel": "Lightning channel",
         "exchange": "Exchange txid",
         "exchangeAmountTime": "Exchange amount and time",
-        "exchangeLightning": "Exchange Lightning hash",
+        "exchangeLightning": "Lightning payment hash",
         "exchangeRecorded": "Exchange record",
         "bark": "Bark txid",
         "chain": "Automatic"

@@ -2356,7 +2356,13 @@ See [tax countries](docs/reference/tax-countries.md) and
   amount-and-time and payment-hash rules (PR #888 R1-STD-05); the
   `exchange-lightning-hash-v1` selection compares `lower(trim(...))` hashes,
   which the raw `payment_hash` index cannot serve, and a book it does not
-  select runs it again on every open (R1-BUG-01).
+  select runs it again on every open (R1-BUG-01; `own-lightning-hash-v1`
+  groups its read but also reruns in an unselected book). Own-wallet links
+  (2026-12-05): the evidence reason stays `exchange_lightning_hash` for
+  stored decisions; the bark on-chain provenance loader
+  (`bark_sync_provenance` in `crates/journals/src/loader/direct.rs`) still
+  skips `source_mode == "payment_ledger"` while BTCPay stores `"payments"`
+  (left to the Bark worker).
 
 - [ ] Follow-ups to the [transfer markers](docs/reference/imports.md#transfer-markers)
   (2026-12-01): pass Bitvavo's CSV `Address` and Bitfinex's `DESCRIPTION`

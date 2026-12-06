@@ -67,7 +67,7 @@ establish an external origin.
 | An owned wallet's observed send names the txid of one such platform's deposit row, and the deposit credits exactly everything the send moved out of the book | Automatic MOVE with the `exchange_txid_exact` evidence; see [exchange deposits](#exchange-deposits). Anything less exact keeps today's hold. |
 | A custodial platform's withdrawal or deposit row names no usable txid, and exactly one owned observed row matches it by exact amount and time (and that row matches no other platform row) | Automatic MOVE with the `exchange_amount_time_unique` evidence; several candidates hold the platform row as `exchange_transfer_ambiguous`; none leaves today's presumed disposal or acquisition. See [exchange movements without a txid](#exchange-movements-without-a-txid). |
 | A platform row's counterpart is a record, not an observation: an own wallet's file-imported row (Ledger Live, Wasabi, BTCPay export, Bull wallet, generic import) naming a valid txid, or another platform wallet's movement row; both name the same txid and the exact principal, or the platform row names none and the record is its only exact amount-and-time candidate | Automatic MOVE with the `exchange_recorded_counterpart` evidence, after the observer-backed rules and only among the rows they left free; several candidates hold as `exchange_transfer_ambiguous`. See [recorded counterparts](#recorded-counterparts). |
-| A custodial platform's Lightning withdrawal or deposit row and one of the owner's Lightning wallet rows (LND, Core Lightning, Phoenix, NWC, BTCPay Lightning ledger, Bark) name the same settled payment hash, in opposite directions, for exactly the same principal, and at least one hash comes from an adapter | Automatic MOVE with the `exchange_lightning_hash` evidence; a hash naming more rows holds them as `exchange_lightning_hash_ambiguous`. See [exchange Lightning payments](#exchange-lightning-payments). |
+| A custodial platform's Lightning withdrawal or deposit row and one of the owner's Lightning wallet rows (LND, Core Lightning, Phoenix, NWC, BTCPay Lightning ledger, Bark), or two of the owner's Lightning wallet rows in different wallets, name the same settled payment hash, in opposite directions, for exactly the same principal (the receipt without a fee of its own unless a platform paid it), and at least one hash comes from an adapter | Automatic MOVE with the `exchange_lightning_hash` evidence; a hash naming more rows holds them as `exchange_lightning_hash_ambiguous`. See [exchange Lightning payments](#exchange-lightning-payments). |
 | A BTCPay Bark on-chain send (`send-onchain`, `offboard`, or `onchain-send`) names the txid of an owned wallet's observed receipt, and its principal is exactly that receipt's one owned output | Automatic MOVE with the `bark_txid_exact` evidence; see [exchange withdrawals and Bark sends](#exchange-withdrawals-that-name-their-txid). Anything less exact keeps today's hold or candidate. |
 | The recipient synced first and its native inputs imply a missing debit from another connected wallet | `ownership_transfer_source_missing` holds the receipt until the sender's history is available. It does not invent a new acquisition or an absent debit. |
 | A collaborative transaction returns a wallet's entire contribution while another participant funds the recipient or pays the fee | Complete native wallet-net evidence rules out a missing debit. A proven zero-movement observer row is non-economic; foreign-paid fees are not attributed to the owner. |
@@ -510,25 +510,30 @@ imports, which keep the payment hash) names no txid, and its payment hash
 alone never linked to the owner's wallet: the recorded hash rule needs two
 stamped LND or Core Lightning records. The owner decided (2026-12-01) that
 a payment between a platform and the owner's own Lightning wallet links by
-its settled payment hash
-(`crates/custody/src/interpretation/exchange_lightning.rs`). A pair links
-when all of these hold:
+its settled payment hash, and (2026-12-05) that a payment between two of
+the owner's own Lightning wallets links the same way: a Bark Lightning
+send paying the owner's Core Lightning node, LND paying the owner's
+BTCPay store invoice, NWC paying Phoenix
+(`crates/custody/src/interpretation/exchange_lightning.rs`; one rule, one
+evidence reason). A pair links when all of these hold:
 
-- one row is a movement row of a custodial platform (the
+- each row is either a movement row of a custodial platform (the
   [platform kinds and movement kinds](#exchange-movements-without-a-txid)
-  of the amount-and-time rule) naming a payment hash;
-- the other is a row of the owner's Lightning wallet naming a payment
-  hash: a row of a Lightning wallet kind (`phoenix`, `nwc`, `lnd`,
-  `coreln`), a stamped LND or Core Lightning record, or a BTCPay Lightning
-  ledger row or Bark Lightning send or receipt the BTCPay sync wrote;
+  of the amount-and-time rule) naming a payment hash, or a row of the
+  owner's Lightning wallet naming a payment hash: a row of a Lightning
+  wallet kind (`phoenix`, `nwc`, `lnd`, `coreln`), a stamped LND or Core
+  Lightning record, or a BTCPay Lightning ledger row or Bark Lightning send
+  or receipt the BTCPay sync wrote; two platform rows never link here;
 - both name the same canonical hash on the same network, in opposite
   directions, in different wallets, with no on-chain scope, without the
   owner's own decision on either row (the overrides of the amount-and-time
   rule), and the pair has no active dismissal;
 - the recipient's principal equals the payer's exactly in msat. The payer's
   fee (Strike's withdrawal fee, the wallet's routing fee) stays the payer's
-  fee: a platform withdrawal's fee books as the transfer fee, a deposit row
-  carries no fee of its own;
+  fee and books as the transfer fee; the receiving row carries no fee of
+  its own (a platform deposit, or an own wallet paid by another own
+  wallet), except the owner's wallet receiving a platform withdrawal, which
+  keeps the rule's original reading;
 - the hash names only these two rows among the active rows with a positive
   principal on that network;
 - at least one side's hash comes from one of Kassiber's own adapters.
@@ -554,29 +559,32 @@ pre-batch file import wrote into a BTCPay-synced wallet, keeps the label
 it was stored with.
 
 The decision is `internal_verified` with the reason `exchange_lightning_hash`
-(pair id `exchange-lightning:<platform row>:<wallet row>`; no pair id,
-journal row, lineage entry or AI projection carries the payment hash),
-booked at carrying value: the platform row reads as Bitcoin and the
-Lightning row as Lightning, so the move crosses rails like a native HTLC
-transition. The pair compiler rechecks both rows, their hash provenance,
+(pair id `exchange-lightning:<platform row>:<wallet row>`, or
+`exchange-lightning:<payer row>:<recipient row>` between two own wallets;
+no pair id, journal row, lineage entry or AI projection carries the
+payment hash), booked at carrying value: a platform row reads as Bitcoin
+and a Lightning row as Lightning, so the move may cross rails like a
+native HTLC transition. The pair compiler rechecks both rows, their hash provenance,
 the shared hash, the principals, the network and the pair id. Dismissing
 the pair undoes it, like an amount-and-time link.
 
 When the hash names more rows (one payout recorded by two of the owner's
 wallets, a duplicate platform row, or any third row naming the hash),
-every platform row with a candidate is held as
-`exchange_lightning_hash_ambiguous` (report-blocking; "several rows share
-this payment hash") with `matched_by` `payment_hash` and its
-`candidate_transaction_ids`, and every candidate as
-`transfer_pair_dependency_blocked`. A principal that differs by any amount,
+every platform row with a candidate (between two own wallets, every payer
+with a candidate) is held as `exchange_lightning_hash_ambiguous`
+(report-blocking; "several rows share this payment hash") with
+`matched_by` `payment_hash` and its `candidate_transaction_ids`, and every
+other candidate as `transfer_pair_dependency_blocked`. A principal that differs by any amount,
 a payment to someone else, or a hash only on one side leaves the rows as
 before: a presumed disposal or acquisition. Phoenix's outgoing payments
 link only once its importer stores the amount without the fees (the
 recipient's principal; PR #894); earlier imports refresh on re-import.
 
-This rule runs before native HTLC production and amount-and-time links;
-rows another rule already pairs (the recorded LND/Core Lightning hash rule,
-same-txid moves) are not candidates.
+This rule runs before native HTLC production and amount-and-time links,
+in every book naming a payment hash (with or without a platform wallet);
+rows another rule already pairs or holds (the recorded LND/Core Lightning
+hash rule, same-txid moves, Samourai, channel and loan rows) or a custody
+review covers are not candidates.
 
 ## CoinJoin, Payjoin and intermediate wallets
 

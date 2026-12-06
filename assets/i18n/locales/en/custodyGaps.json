@@ -32,7 +32,7 @@
       "nativeTransfer": "The same transaction in both wallets",
       "exchangeTxid": "Exchange withdrawal or deposit names this transaction",
       "exchangeAmountTime": "Only matching amount and time for an exchange withdrawal or deposit",
-      "exchangeLightning": "Exchange Lightning payment names the same payment hash",
+      "exchangeLightning": "Both Lightning payments name the same payment hash",
       "exchangeRecorded": "Exchange withdrawal or deposit matches a record of yours, not seen by a wallet backend",
       "barkTxid": "Bark send names this transaction",
       "reviewedTransfer": "You linked these",
