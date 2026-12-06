@@ -378,7 +378,7 @@ fn checked_http_refuses_before_transport_and_rechecks_before_retry() {
 fn checked_http_cancellation_interrupts_retry_backoff() {
     let server = FakeProvider::script(vec![(
         503,
-        vec![("Retry-After".into(), "2".into())],
+        vec![("Retry-After".into(), "10".into())],
         "retry".into(),
     )])
     .unwrap();
@@ -395,12 +395,17 @@ fn checked_http_cancellation_interrupts_retry_backoff() {
     };
     assert_eq!(
         client
-            .get_json_checked("tx/reference", Some(&proof), deadline(), &check)
+            .get_json_checked(
+                "tx/reference",
+                Some(&proof),
+                Instant::now() + Duration::from_secs(15),
+                &check,
+            )
             .unwrap_err()
             .code,
         "cancelled"
     );
-    assert!(started.elapsed() < Duration::from_secs(1));
+    assert!(started.elapsed() < Duration::from_secs(5));
     assert_eq!(server.requests().len(), 1);
 }
 

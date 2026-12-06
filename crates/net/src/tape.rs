@@ -26,14 +26,16 @@
 //! held a request to act while it was in flight:
 //! `KASSIBER_TEST_NET_TAPE_HOLD=<dir>` arms the hold when `<dir>/arm`
 //! exists. The first replayed write that contains the arm file's bytes (any
-//! write when it is empty) fires it: the hold creates `<dir>/held`, and
-//! every replayed read from then on waits until `<dir>/release` exists (at
-//! most a minute), as a server that answers nothing while it holds one
-//! request. It fires once per process. When `<dir>/release-on-revoke`
-//! exists, revoking any network consent in the process (a cancelled or
-//! stopped request) releases it too: the recording's server answered only
-//! after the test saw the product stop, so the answer replays after the
-//! stop, never before it (a timer could release it first under load).
+//! write when it is empty) fires it; once the replayed read begins waiting
+//! (after the connection's pre-read consent check), the hold creates
+//! `<dir>/held` and every replayed read from then on waits until
+//! `<dir>/release` exists (at most a minute), as a server that answers
+//! nothing while it holds one request. It fires once per process. When
+//! `<dir>/release-on-revoke` exists, revoking any network consent in the
+//! process (a cancelled or stopped request) releases it too: the recording's
+//! server answered only after the test saw the product stop, so the answer
+//! replays after the stop, never before it (a timer could release it first
+//! under load).
 //!
 //! `KASSIBER_TEST_NET_TAPE_WRITES=<file>` appends every replayed write to
 //! the file, one base64 line each, so a test can count the requests a replay
@@ -144,7 +146,6 @@ fn fires(dir: &std::path::Path, bytes: &[u8]) -> bool {
     if !matches || HOLD_FIRED.swap(true, Ordering::SeqCst) {
         return false;
     }
-    let _ = std::fs::write(dir.join("held"), b"");
     true
 }
 
@@ -155,7 +156,15 @@ fn wait_for_release(dir: &std::path::Path) {
 
 /// [`wait_for_release`] against a given revocation flag, so unit tests don't
 /// share the process-wide one other tests' `Consent::revoke` calls set.
+///
+/// `<dir>/held` is written here rather than during `Stream::write` so callers
+/// waiting for `held` only proceed once the worker has passed
+/// `Transport::prepare_read` and is actually blocked on the response read.
 fn wait_for_release_or_revoked(dir: &std::path::Path, revoked: &AtomicBool) {
+    let held = dir.join("held");
+    if !held.exists() {
+        let _ = std::fs::write(&held, b"");
+    }
     let deadline = std::time::Instant::now() + Duration::from_secs(60);
     let on_revoke = dir.join("release-on-revoke").exists();
     while !dir.join("release").exists()
@@ -902,10 +911,14 @@ mod tests {
         std::fs::write(dir.join("arm"), b"/scripthash/").unwrap();
         assert!(!fires(&dir, b"GET /blocks/tip/height"));
         assert!(fires(&dir, b"GET /scripthash/ab/txs"));
-        assert!(dir.join("held").exists());
+        assert!(
+            !dir.join("held").exists(),
+            "held waits until the read blocks"
+        );
         assert!(!fires(&dir, b"GET /scripthash/cd/txs"), "once per process");
         std::fs::write(dir.join("release"), b"").unwrap();
         wait_for_release(&dir);
+        assert!(dir.join("held").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
