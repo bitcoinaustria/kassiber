@@ -2093,6 +2093,16 @@ See [tax countries](docs/reference/tax-countries.md) and
   `supported_operations`. The frozen review-case vectors pin the list, so
   it needs the reviewed regeneration flow and owner sign-off; until then
   the docs say such a case accepts it.
+- [ ] Include a gap's attested network fee in the transfer audit
+  (`journals transfers list`). A gap's `classify_residual` with
+  `network_fee` books a component fee leg, not a pair term with
+  `owner_attested_network_fee`, so the audit's fee and `sent_msat` leave it
+  out while journal processing books it. Read the reviewed fee allocations
+  of gap components there too (Codex review on #937).
+- [ ] Give a pair edit's consent card (`ui.transfers.update` with
+  `residual`) its own read of the pair's fee, as the pair card has; today
+  it shows the stated `expected_network_fee_msat` among the raw arguments,
+  which Kassiber holds the write to.
 - [ ] Send the assistant consent card's attestable-fee read
   (`ui.transfers.pair_options`) with `App::send_ticket`. Deferred (edge
   case): a book reset clears the read and its id, and no wrong amount

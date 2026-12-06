@@ -80,6 +80,9 @@ pub enum Action {
         notes: Option<String>,
         /// `residual` `network_fee`: the shortfall booked as network fees the owner attests.
         residual: bool,
+        /// `expected_network_fee_msat`: the exact fee the assistant says the owner attests;
+        /// Kassiber refuses the pair if the shortfall is different when it runs.
+        expected_fee: Option<u64>,
     },
     Dismiss {
         out: String,
@@ -202,6 +205,7 @@ pub fn parse(name: &str, args: &Value) -> Option<Action> {
                 "notes",
                 "out_amount",
                 "residual",
+                "expected_network_fee_msat",
             ]) {
                 return None;
             }
@@ -209,6 +213,10 @@ pub fn parse(name: &str, args: &Value) -> Option<Action> {
                 Value::Null => false,
                 v if v.as_str() == Some("network_fee") => true,
                 _ => return None,
+            };
+            let expected_fee = match &args["expected_network_fee_msat"] {
+                Value::Null => None,
+                v => Some(v.as_u64().filter(|n| *n > 0)?),
             };
             let kind = opt_str(&args["kind"])?;
             let policy = opt_str(&args["policy"])?;
@@ -227,6 +235,7 @@ pub fn parse(name: &str, args: &Value) -> Option<Action> {
                 out_amount,
                 notes: opt_str(&args["notes"])?.filter(|n| !n.trim().is_empty()),
                 residual,
+                expected_fee,
             })
         }
         "ui.transfers.dismiss" => {
@@ -376,24 +385,33 @@ pub struct State {
     pub fee_ids: Vec<(String, String)>,
 }
 
-/// Whether a consent may be approved as far as an attested fee goes: a pair with `residual`
-/// waits until its exact fee is read, and a pair with no fee to attest is never approved
-/// (Kassiber would refuse it). Every other call is unaffected.
+/// Whether a consent may be approved as far as an attested fee goes. A pair or pair edit
+/// with `residual` must state the exact fee (`expected_network_fee_msat`, which Kassiber
+/// holds the write to); a pair's card also waits until it has read that fee and approves
+/// only when the two agree, so the owner never attests an amount they were not shown. A
+/// call the card cannot parse shows its raw arguments, the stated fee among them. Every
+/// other call is unaffected.
 pub fn attested_fee_ready(app: &App, name: &str, args: &Value) -> bool {
+    if !matches!(name, "ui.transfers.pair" | "ui.transfers.update")
+        || args["residual"].as_str() != Some("network_fee")
+    {
+        return true;
+    }
+    let Some(stated) = args["expected_network_fee_msat"]
+        .as_u64()
+        .filter(|n| *n > 0)
+    else {
+        return false;
+    };
     match parse(name, args) {
-        Some(Action::Pair {
-            out,
-            inn,
-            residual: true,
-            ..
-        }) => app
+        Some(Action::Pair { out, inn, .. }) => app
             .assistant
             .thread
             .actions
             .fees
             .get(&fee_key(&out, &inn))
             .and_then(|r| r.tx.as_ref())
-            .is_some_and(|d| !d["attestable_network_fee_msat"].is_null()),
+            .is_some_and(|d| d["attestable_network_fee_msat"].as_u64() == Some(stated)),
         _ => true,
     }
 }
@@ -870,6 +888,7 @@ pub fn body(app: &App, tk: &Tk, a: &Action, pending: bool) -> El {
             out_amount,
             notes,
             residual,
+            expected_fee,
         } => {
             c = c
                 .child(leg_view(
@@ -921,6 +940,14 @@ pub fn body(app: &App, tk: &Tk, a: &Action, pending: bool) -> El {
                     .and_then(|r| r.tx.as_ref())
                     .filter(|d| !d["attestable_network_fee_msat"].is_null());
                 let shown = match (read, fee) {
+                    // The assistant must state the fee it read; another amount (or none)
+                    // is refused, so it is not shown as the one being attested.
+                    (_, Some(d))
+                        if pending
+                            && d["attestable_network_fee_msat"].as_u64() != *expected_fee =>
+                    {
+                        value_text(tk, t("assistant:action.pair.residualMismatch"))
+                    }
                     (_, Some(d)) => crate::ui::sensitive(
                         super::approval::custody_msat(
                             &d["attestable_network_fee_msat"],
@@ -1214,6 +1241,63 @@ mod tests {
                 elapsed: Default::default(),
             },
         );
+    }
+
+    #[test]
+    fn an_attested_fee_is_approved_only_at_the_amount_the_owner_is_shown() {
+        let mut app = quiet_app();
+        let pair = |stated: Value| {
+            json!({"tx_out": "close", "tx_in": "sweep", "policy": "carrying-value",
+                   "residual": "network_fee", "notes": "Channel close fees",
+                   "expected_network_fee_msat": stated})
+        };
+        // No stated fee: Kassiber would refuse it, and nothing binds the card's amount.
+        assert!(!attested_fee_ready(
+            &app,
+            "ui.transfers.pair",
+            &pair(Value::Null)
+        ));
+        assert!(!attested_fee_ready(
+            &app,
+            "ui.transfers.update",
+            &json!({"pair_id": "p1", "residual": "network_fee", "notes": "fees"})
+        ));
+        // Stated but not read yet.
+        assert!(!attested_fee_ready(
+            &app,
+            "ui.transfers.pair",
+            &pair(json!(359_000))
+        ));
+        app.assistant.thread.actions.fees.insert(
+            fee_key("close", "sweep"),
+            Leg {
+                tx: Some(json!({"attestable_network_fee_msat": 359_000, "asset": "BTC"})),
+                ..Leg::default()
+            },
+        );
+        assert!(attested_fee_ready(
+            &app,
+            "ui.transfers.pair",
+            &pair(json!(359_000))
+        ));
+        // The read shortfall is not what the assistant stated.
+        assert!(!attested_fee_ready(
+            &app,
+            "ui.transfers.pair",
+            &pair(json!(360_000))
+        ));
+        // A pair edit has no read; its raw card shows the stated fee Kassiber holds it to.
+        assert!(attested_fee_ready(
+            &app,
+            "ui.transfers.update",
+            &json!({"pair_id": "p1", "residual": "network_fee", "notes": "fees",
+                    "expected_network_fee_msat": 359_000})
+        ));
+        assert!(attested_fee_ready(
+            &app,
+            "ui.transfers.pair",
+            &json!({"tx_out": "a", "tx_in": "b"})
+        ));
     }
 
     #[test]

@@ -269,8 +269,8 @@ never an import or a migration. A review plan's `before`/`after` effects
 list each attested fee under `attested_fees` (operation index, the pair's
 legs or the gap, asset, `network_fee_msat`), so the consent preview shows
 the exact amount; the transfer list counts it as linked, the transfer audit
-(`journals transfers list`) reports it in the move's fee beside the observed
-one, and the desktop's linked move shows both together.
+(`journals transfers list`) reports a pair's attested fee in the move's fee
+beside the observed one, and the desktop's linked move shows both together.
 
 The same choice is a review operation: `pair` with `residual`
 `network_fee`, or `classify_pair_residual` (`pair_id`,
@@ -281,6 +281,15 @@ review: `classify_residual` with classification `network_fee` turns the
 suspense leg into a fee leg on the rail of the source that fed it. The
 assistant uses these instead of a hand-authored `manual_bridge` component,
 under the usual plan and consent.
+
+An attested fee is an amount the owner signs off on, so the assistant's
+direct `ui.transfers.pair` or `ui.transfers.update` call with `residual`
+states it: `expected_network_fee_msat`, the `attestable_network_fee_msat`
+that `ui.transfers.pair_options` reads for the legs. Without it the call is
+refused (`pair_residual_fee_unstated`); with it the write is refused if the
+shortfall has changed since (`pair_residual_changed`). The desktop's consent
+card for a pair shows the fee it read itself and approves only when the two
+agree; a pair edit's card shows the stated fee among its arguments.
 
 ## Missing historical wallets
 
