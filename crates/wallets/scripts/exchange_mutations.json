@@ -3979,5 +3979,75 @@
       "a_failing_invoice_list_skips_the_evidence_and_keeps_the_payments"
     ],
     "rule": "An error answer or a non-list answer on Coinos /invoices skips the evidence for that sync; the payments are stored."
+  },
+  {
+    "id": "coinos-setup-main-token-refused-locally",
+    "file": "crates/wallets/src/file_import/exchange_api/desktop.rs",
+    "find": "    coinos::read_only_token(token, now()?.as_secs())\n",
+    "replace": "    let _ = (token, now()?);\n    Ok(())\n",
+    "expect_failing": [
+      "coinos_history_reads_the_list_once_and_never_with_the_main_token"
+    ],
+    "rule": "The Coinos setup refuses anything but a current read-only token locally, before any request."
+  },
+  {
+    "id": "coinos-setup-owned-txid-explains",
+    "file": "crates/wallets/src/coinos_setup.rs",
+    "find": "        if !owned && !kept.iter()",
+    "replace": "        if !kept.iter()",
+    "expect_failing": [
+      "counterparts_are_the_txids_no_owned_wallet_observes"
+    ],
+    "rule": "A txid an owned wallet observes is no counterpart prompt."
+  },
+  {
+    "id": "coinos-setup-coinos-rows-explain-nothing",
+    "file": "crates/wallets/src/coinos_setup.rs",
+    "find": "NOT IN ('coinos','coinosv3')",
+    "replace": "NOT IN ('coinos')",
+    "expect_failing": [
+      "counterparts_are_the_txids_no_owned_wallet_observes"
+    ],
+    "rule": "A Coinos import's own row never explains its counterpart."
+  },
+  {
+    "id": "coinos-setup-savings-bip84-only",
+    "file": "crates/wallets/src/coinos_setup.rs",
+    "find": "        \"xpub\" | \"tpub\" => json!({\"script_type\": \"p2wpkh\"}),\n",
+    "replace": "        \"xpub\" | \"tpub\" | \"ypub\" => json!({\"script_type\": \"p2wpkh\"}),\n",
+    "expect_failing": [
+      "a_savings_key_is_a_bip84_descriptor_wallet"
+    ],
+    "rule": "A Savings key is BIP84: a zpub/vpub, or an xpub/tpub read as BIP84; any other key is refused."
+  },
+  {
+    "id": "coinos-setup-liquid-network",
+    "file": "crates/wallets/src/coinos_setup.rs",
+    "find": "                (None, Some(txid)) => (txid, \"liquid\"),\n",
+    "replace": "                (None, Some(txid)) => (txid, \"bitcoin\"),\n",
+    "expect_failing": [
+      "api_records_name_their_chain_transactions"
+    ],
+    "rule": "A Coinos Liquid payment's counterpart is named on Liquid, never as a Bitcoin transaction."
+  },
+  {
+    "id": "coinos-setup-plan-checks-network",
+    "file": "crates/wallets/src/file_import/coinosv3.rs",
+    "find": "    check_networks(markers::book_network(conn, profile)?, &rows)?;\n    let text =",
+    "replace": "    let _ = markers::book_network(conn, profile)?;\n    let text =",
+    "expect_failing": [
+      "coinosv3_plan_counts_the_import_and_names_its_onchain_rows"
+    ],
+    "rule": "The Coinos setup plan checks an export against the book's network as the import does."
+  },
+  {
+    "id": "coinos-setup-plan-counts-holds",
+    "file": "crates/wallets/src/file_import/coinosv3.rs",
+    "find": "        held: rows.iter().filter(|row| hold(&row.data).is_some()).count() as i64,\n",
+    "replace": "        held: 0,\n",
+    "expect_failing": [
+      "coinosv3_plan_counts_the_import_and_names_its_onchain_rows"
+    ],
+    "rule": "The Coinos setup plan counts the rows an import would hold for review."
   }
 ]
