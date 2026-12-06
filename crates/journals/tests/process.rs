@@ -240,7 +240,7 @@ fn process_refuses_tax_policy_before_prebuild_and_rolls_back_fusion_refusals() {
         if tax {
             hooks.profile["tax_country"] = Value::from("unsupported");
         } else {
-            hooks.profile["cost_basis_pool_scope"] = Value::from("wallet");
+            hooks.profile["cost_basis_pool_scope"] = Value::from("global_then_wallet");
         }
         let mut phases = Vec::new();
         let result = process::process(

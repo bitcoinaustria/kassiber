@@ -2,7 +2,7 @@
 //! native `<select>`, drawn as a trigger and a listbox), `<details>` disclosures, `Fact`,
 //! `EvidenceDetails`, `StructuredValue` and `CodeList`, plus the shadcn buttons the panels use.
 
-use rune::{Color, El, Icon, LineCap, Shape, TextEdit, Tx, canvas, col, el, row, text};
+use rune::{Color, El, LineCap, Shape, TextEdit, Tx, canvas, col, el, row, text};
 use rune_kit::{Placement, TextInput};
 use serde_json::Value;
 
@@ -10,8 +10,10 @@ use crate::app::App;
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{self as w, Size, Variant};
+use crate::txdetail::widgets as w;
+use crate::ui::button::{self, Size, Variant, button};
 use crate::ui::ic;
+use crate::ui::oneline::{Cut, revealed};
 
 use super::model::readable;
 
@@ -221,6 +223,48 @@ pub fn select(
     trigger
 }
 
+/// `select` in a toolbar: the shared menu trigger (a secondary button, its chevron after the
+/// current option) with the select's semantics. Inside a form, use `select`.
+#[allow(clippy::too_many_arguments)]
+pub fn menu_select(
+    app: &App,
+    tk: &Tk,
+    layer: &mut Vec<El>,
+    k: &str,
+    label: &str,
+    current: &str,
+    options: Vec<Opt>,
+    choose: impl Fn(&mut App, &str) + Clone + 'static,
+) -> El {
+    let shown = options
+        .iter()
+        .find(|o| o.value == current)
+        .map(|o| o.label.clone())
+        .unwrap_or_default();
+    let open = app.provenance.chain.popup.as_deref() == Some(k);
+    let key = k.to_owned();
+    let trigger = button::trigger(tk, k.to_owned(), None, &shown, true)
+        .role("combobox")
+        .label(label.to_owned())
+        .a11y_value(shown.clone());
+    if open {
+        menu(tk, layer, k, options, current, choose);
+    }
+    crate::ui::popup::trigger(
+        trigger,
+        crate::ui::popup::Kind::Listbox,
+        open,
+        move |a: &mut App| {
+            let p = &mut a.provenance.chain.popup;
+            *p = if p.as_deref() == Some(key.as_str()) {
+                None
+            } else {
+                Some(key.clone())
+            };
+        },
+    )
+}
+
 pub fn close_popup(a: &mut App) {
     a.provenance.chain.popup = None;
 }
@@ -249,10 +293,9 @@ fn menu(
             .checked(checked)
             .label(o.label.clone())
             .child(
-                text(o.label.clone())
+                revealed(o.label.clone(), Cut::of(&o.label))
                     .font(tk.tsm(400.0))
-                    .color(tk.fg)
-                    .grow(1.0),
+                    .color(tk.fg),
             )
             .child(
                 row()
@@ -301,17 +344,15 @@ fn menu(
     );
 }
 
-/// A `<details>` disclosure marker (the browser's ▸ / ▾ triangle).
+/// A disclosure's marker: the chevron every disclosure in the app shares, pointing right while
+/// closed and down while open.
 pub fn marker(open: bool, color: Color, size: f32) -> El {
-    let s = size;
-    let pts = if open {
-        vec![[0.0, s * 0.2], [s, s * 0.2], [s * 0.5, s * 0.9]]
+    let glyph = if open {
+        &I::CHEVRON_DOWN
     } else {
-        vec![[s * 0.2, 0.0], [s * 0.9, s * 0.5], [s * 0.2, s]]
+        &I::CHEVRON_RIGHT
     };
-    canvas(Shape::new().fill(pts, color))
-        .size(s, s)
-        .a11y_hidden()
+    ic(glyph, size, color).a11y_hidden()
 }
 
 /// A `<summary>` row keyed `k` (pressing toggles it): the marker, then `content`.
@@ -329,7 +370,7 @@ pub fn summary(tk: &Tk, app: &App, k: &str, content: El, pad: [f32; 2]) -> El {
         .expanded(open)
         .focusable(true)
         .on_press(move |a: &mut App| toggle_open(a, &key))
-        .child(marker(open, tk.fg, 8.0))
+        .child(marker(open, tk.muted_fg, tk.r(0.875)))
         .child(content.min_w(0.0))
 }
 
@@ -364,6 +405,7 @@ pub fn detail_key(tk: &Tk, label: &str) -> El {
     text(label.to_uppercase())
         .font(tk.px(10.0, 400.0).tracking(0.6))
         .color(tk.muted_fg)
+        .truncate()
 }
 
 /// `EvidenceDetails`: a `.ca-evidence` disclosure of the value's JSON.
@@ -415,7 +457,7 @@ pub fn summary_plain(tk: &Tk, app: &App, k: &str, content: El) -> El {
         .expanded(open)
         .focusable(true)
         .on_press(move |a: &mut App| toggle_open(a, &key))
-        .child(marker(open, tk.muted_fg, 7.0))
+        .child(marker(open, tk.muted_fg, tk.r(0.75)))
         .child(content)
 }
 
@@ -498,37 +540,15 @@ pub fn code_list(tk: &Tk, title: &str, values: Option<&Value>) -> Option<El> {
     Some(c)
 }
 
-/// shadcn `Button size="sm"` (enabled or dimmed), `glyph` at 0.875 rem.
-pub fn btn(
-    tk: &Tk,
-    k: impl Into<String>,
-    variant: Variant,
-    glyph: Option<&'static Icon>,
-    label: &str,
-    enabled: bool,
-) -> El {
-    w::button(tk, k, variant, Size::Sm, glyph, label, enabled)
+/// A text link: the shared `Link` button `size`, keeping the `link` role (it navigates).
+/// Attach its `on_press`.
+pub fn text_link(tk: &Tk, k: impl Into<String>, label: &str, size: Size) -> El {
+    button(tk, k, Variant::Link, size, None, label, true).role("link")
 }
 
-/// `Button variant="destructive" size="sm"`.
-pub fn btn_destructive(tk: &Tk, k: impl Into<String>, label: &str, enabled: bool) -> El {
-    w::button(tk, k, Variant::Destructive, Size::Sm, None, label, enabled)
-}
-
-/// An underlined link (`underline underline-offset-4`).
-pub fn link(
-    tk: &Tk,
-    k: impl Into<String>,
-    label: &str,
-    style: rune::TextStyle,
-    to: &'static str,
-) -> El {
-    underlined(label, style, tk.fg)
-        .key(k.into())
-        .role("link")
-        .label(label.to_owned())
-        .focusable(true)
-        .on_press(move |a: &mut App| crate::shell::go(a, to))
+/// `text_link` to the route `to`, in a row of its own so a column does not stretch it.
+pub fn link(tk: &Tk, k: impl Into<String>, label: &str, size: Size, to: &'static str) -> El {
+    row().child(text_link(tk, k, label, size).on_press(move |a: &mut App| crate::shell::go(a, to)))
 }
 
 /// `rounded-md border` (an inset card) with its padding.
@@ -566,7 +586,8 @@ pub fn swatch(color: Color, dashed: bool, w: f32) -> El {
     canvas(s).size(w, 2.0).a11y_hidden()
 }
 
-/// Text underlined in its own ink (`underline`).
+/// Text underlined in its own ink (`underline`). Stays special: the pressable node and edge ids
+/// it draws are monospaced and wrap anywhere, which a `Link` button (one line of UI text) cannot.
 pub fn underlined(s: &str, style: rune::TextStyle, color: Color) -> El {
     let n = s.len();
     rune::rich(s.to_owned(), vec![rune::Span::new(0, n).underline(color)])

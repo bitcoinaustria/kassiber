@@ -250,12 +250,9 @@ fn status_errors_are_typed() {
         out.contains("\"reason\": \"operator_lease_required\""),
         "{out}"
     );
-    assert_eq!(
-        std::fs::read_dir(runtime.path().join("run"))
-            .unwrap()
-            .count(),
-        0,
-        "no broker was started"
+    assert!(
+        !runtime.path().join("run").exists(),
+        "no broker was started and probing did not create the runtime directory"
     );
     let direct = Environment {
         operator_direct: Some("1".into()),

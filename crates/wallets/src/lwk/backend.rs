@@ -8,15 +8,13 @@ use kassiber_chain::ElectrumClient;
 use kassiber_envelope::AppError;
 use lwk_wollet::{
     clients::blocking::BlockchainBackend,
-    elements::{
-        encode::deserialize, hex::FromHex, BlockHash, BlockHeader, Script, Transaction, Txid,
-    },
+    elements::{encode::deserialize, hex, BlockHash, BlockHeader, Script, Transaction, Txid},
     Error, History,
 };
 use serde_json::{json, Value};
 use std::{cell::RefCell, collections::HashMap, str::FromStr, time::Instant};
 
-/// The Electrum methods LWK 0.18.0's own client issues, one at a time or as
+/// The Electrum methods LWK's own client issues, one at a time or as
 /// one batch per call site.
 pub trait Rpc {
     fn call(&mut self, method: &str, params: Value) -> Result<Value>;
@@ -104,12 +102,12 @@ impl<'a, R: Rpc> Backend<'a, R> {
 }
 
 fn decode<T: lwk_wollet::elements::encode::Decodable>(value: &Value) -> Result<T> {
-    let bytes = Vec::<u8>::from_hex(value.as_str().ok_or_else(invalid)?).map_err(|_| invalid())?;
+    let bytes = hex::decode_to_vec(value.as_str().ok_or_else(invalid)?).map_err(|_| invalid())?;
     deserialize(&bytes).map_err(|_| invalid())
 }
 
 fn script_hash(script: &Script) -> Result<String> {
-    crate::scan::script_hash(&lwk_wollet::elements::hex::ToHex::to_hex(script.as_bytes()))
+    Ok(crate::scan::script_hash_bytes(script.as_bytes()))
 }
 
 impl<R: Rpc> BlockchainBackend for Backend<'_, R> {

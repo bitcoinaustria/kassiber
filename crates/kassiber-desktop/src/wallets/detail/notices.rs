@@ -11,7 +11,7 @@ use crate::app::App;
 use crate::i18n::{t, tc};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant, button};
+use crate::ui::button::{Size, Variant, button};
 use crate::ui::{ic, sensitive};
 use crate::wallets::conn::Conn;
 
@@ -188,26 +188,15 @@ pub fn all(app: &App, tk: &Tk, c: &Conn) -> Vec<El> {
         let label = c.label.clone();
         let mut actions = row().gap(tk.r(0.5)).flex_wrap();
         let small = |key: &str, l: String, quick: &'static str, label: String| {
-            // The notice's ink carries into its buttons (`text-amber-900 dark:text-amber-200`).
-            crate::txdetail::widgets::button_surface(
-                tk,
-                row()
-                    .key(key.to_owned())
-                    .h(tk.r(1.75))
-                    .px(tk.r(0.625))
-                    .center(),
-                Variant::Outline,
-            )
-            .role("link")
-            .label(l.clone())
-            .focusable(true)
-            .on_press(move |a: &mut App| {
-                a.navigate(&format!(
-                    "/transactions?wallet={}&quick={quick}",
-                    enc(&label)
-                ))
-            })
-            .child(text(l).font(tk.tsm(500.0)).color(ink))
+            // Plain row actions: the notice's amber stays on its icon and text, not the buttons.
+            button(tk, key, Variant::Outline, Size::Xs, None, &l, true)
+                .role("link")
+                .on_press(move |a: &mut App| {
+                    a.navigate(&format!(
+                        "/transactions?wallet={}&quick={quick}",
+                        enc(&label)
+                    ))
+                })
         };
         if review > 0.0 {
             actions = actions.child(small(
@@ -356,12 +345,14 @@ fn reconcile_card(tk: &Tk, imported: i64, utxo: i64, delta: i64, hide: bool) -> 
                             )),
                     ),
             )
+            // The gap and its cause wrap beside the figures rather than run past the card.
             .child(
                 col()
                     .items_end()
-                    .min_w(0.0)
+                    .shrink()
                     .child(
                         row()
+                            .shrink()
                             .gap(tk.r(0.375))
                             .px(tk.r(0.625))
                             .py(tk.r(0.25))
@@ -370,7 +361,13 @@ fn reconcile_card(tk: &Tk, imported: i64, utxo: i64, delta: i64, hide: bool) -> 
                             .border(1.0, h("#d97706").alpha(0.2))
                             .center_y()
                             .child(ic(&I::TRIANGLE_ALERT, tk.r(0.875), pill_ink))
-                            .child(text(pill).font(tk.txs(500.0)).color(pill_ink)),
+                            .child(
+                                text(pill)
+                                    .font(tk.txs(500.0))
+                                    .color(pill_ink)
+                                    .wrap()
+                                    .shrink(),
+                            ),
                     )
                     .child(
                         text(hint)

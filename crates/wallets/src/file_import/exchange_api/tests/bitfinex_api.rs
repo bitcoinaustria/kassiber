@@ -162,7 +162,7 @@ fn all_three() -> Vec<u8> {
 fn import(conn: &Connection, content: &[u8]) -> Result<Py, AppError> {
     let file = std::env::temp_dir().join(format!("kassiber-bitfinex-{}-{:?}.zip", std::process::id(), std::thread::current().id()));
     std::fs::write(&file, content).unwrap();
-    let request = Request { profile_id: "p".into(), wallet: String::new(), file: file.to_str().unwrap().into(), format: Format::Bitfinex, mode: None, companion: None, timezone: None, changed_rows: None };
+    let request = Request { profile_id: "p".into(), wallet: String::new(), file: file.to_str().unwrap().into(), format: Format::Bitfinex, mode: None, companion: None, timezone: None, changed_rows: None, amount_includes_fee: None };
     let result = crate::file_import::execute(conn, request, None);
     std::fs::remove_file(file).unwrap();
     result
@@ -379,7 +379,7 @@ fn bitfinex_refuses_what_it_cannot_book_by_name() {
         (|s| s.trades[1][10] = json!("LEO"), "fee in LEO"),
         (|s| s.trades[1][9] = n("0.4"), "rebate"),
         (|s| s.movements[0][13] = json!("-0.0001"), "deposit fee"),
-        (|s| s.movements[0][2] = json!("LNX"), "not the Bitcoin network"),
+        (|s| s.movements[0][2] = json!("TETHERUSE"), "not the Bitcoin network"),
         (|s| s.trades.push(trade(104, "tBTCUSD", JAN1 + 2 * DAY + 5000, "-0.005", "40000.0", "EXCHANGE MARKET", "-0.4", "USD")), "fits 2 (104, 102)"),
         (|s| s.ledger.push(ledger(20, "exchange", JAN1 + 2 * DAY, "-0.005", "Exchange -0.005 BTC for USD @ 40000.0 on wallet exchange")), "books what ledger entry 4 books"),
         (|s| { s.ledger.remove(8); }, "has a fee the ledger does not show"),
@@ -634,4 +634,114 @@ fn bitfinex_refuses_an_echoed_signature_before_quoting_a_mapping_error() {
     for signature in signatures.lock().unwrap().iter() {
         assert!(!shown.contains(&signature[..16]), "{shown}");
     }
+}
+
+fn raw_of(conn: &Connection, id: &str) -> J {
+    let raw: String = conn.query_row("SELECT raw_json FROM transactions WHERE external_id=?", [id], |r| r.get(0)).unwrap();
+    serde_json::from_str(&raw).unwrap()
+}
+fn stored(conn: &Connection, id: &str) -> (String, i64, i64) {
+    let sql = "SELECT kind, amount, fee FROM transactions WHERE external_id=?";
+    conn.query_row(sql, [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap()
+}
+
+/// Bitfinex gives the funding wallet its own deposit addresses: a deposit
+/// to it, or a withdrawal from it, is proven by its movement as in the
+/// exchange wallet and imports.
+#[test]
+fn bitfinex_funding_wallet_deposits_and_withdrawals_import() {
+    let mut script = Script::new();
+    script.movements.push(movement(306, JAN1 + 10 * DAY, "COMPLETED", "0.03", "0", Some(DEPOSIT_TX)));
+    script.movements.push(movement(307, JAN1 + 11 * DAY, "COMPLETED", "-0.01", "-0.0004", None));
+    script.ledger.extend([
+        ledger(30, "funding", JAN1 + 10 * DAY, "0.03", "Deposit (BITCOIN) #306 on wallet funding"),
+        ledger(31, "funding", JAN1 + 11 * DAY, "-0.01", "Bitcoin Withdrawal #307 on wallet funding"),
+        ledger(32, "funding", JAN1 + 11 * DAY, "-0.0004", "Crypto Withdrawal fee on wallet funding"),
+    ]);
+    let (_, run) = sync(script);
+    run.result.unwrap();
+    assert_eq!(stored(&run.conn, "bitfinex:movement:306"), ("deposit".into(), 3_000_000_000, 0));
+    assert_eq!(stored(&run.conn, "bitfinex:movement:307"), ("withdrawal".into(), 1_000_000_000, 40_000_000));
+}
+
+/// Two completed withdrawals with the same fee close together: each fee
+/// entry fits both, but as many entries as withdrawals charge each the same
+/// fee, so the group reconciles. One entry more, or one fewer, does not.
+#[test]
+fn bitfinex_indistinguishable_withdrawal_fees_reconcile_as_a_group() {
+    let script = || {
+        let mut script = Script::new();
+        script.movements.push(movement(310, JAN1 + 10 * DAY, "COMPLETED", "-0.003", "-0.0004", None));
+        script.movements.push(movement(311, JAN1 + 10 * DAY + 3_600_000, "COMPLETED", "-0.002", "-0.0004", None));
+        script.ledger.extend([
+            ledger(40, "exchange", JAN1 + 10 * DAY - 600_000, "-0.003", "Bitcoin Withdrawal #310 on wallet exchange"),
+            ledger(41, "exchange", JAN1 + 10 * DAY - 600_000, "-0.0004", "Crypto Withdrawal fee on wallet exchange"),
+            ledger(42, "exchange", JAN1 + 10 * DAY + 3_000_000, "-0.002", "Bitcoin Withdrawal #311 on wallet exchange"),
+            ledger(43, "exchange", JAN1 + 10 * DAY + 3_000_000, "-0.0004", "Crypto Withdrawal fee on wallet exchange"),
+        ]);
+        script
+    };
+    let (_, run) = sync(script());
+    run.result.unwrap();
+    assert_eq!(stored(&run.conn, "bitfinex:movement:310"), ("withdrawal".into(), 300_000_000, 40_000_000));
+    assert_eq!(stored(&run.conn, "bitfinex:movement:311"), ("withdrawal".into(), 200_000_000, 40_000_000));
+    let mut extra = script();
+    extra.ledger.push(ledger(44, "exchange", JAN1 + 10 * DAY, "-0.0004", "Crypto Withdrawal fee on wallet exchange"));
+    let error = refusal(extra);
+    assert!(error.message.contains("is one of 3 fee entries for 2 withdrawals (310, 311) with that fee"), "{}", error.message);
+    let mut missing = script();
+    missing.ledger.remove(missing.ledger.len() - 1);
+    let error = refusal(missing);
+    assert!(error.message.contains("fits 2 (310, 311); Kassiber cannot tell which"), "{}", error.message);
+}
+
+/// A Lightning movement (the LNX rail, or an invoice as its destination)
+/// imports marked off chain, so no Bitcoin receipt matches it by amount. A
+/// payout names its destination address in the shared marker; a deposit's
+/// destination is Bitfinex's own address.
+#[test]
+fn bitfinex_marks_lightning_movements_and_payout_addresses() {
+    let mut script = Script::new();
+    script.movements[0][2] = json!("LNX");
+    script.movements[2][16] = json!("lnbc10u1psyntheticinvoice");
+    let (_, run) = sync(script);
+    run.result.unwrap();
+    let deposit = raw_of(&run.conn, "bitfinex:movement:301");
+    assert_eq!((deposit["normalized_network"].as_str(), deposit.get("txid"), deposit.get("_kassiber_address")), (Some("lightning"), None, None));
+    let invoice = raw_of(&run.conn, "bitfinex:movement:303");
+    assert_eq!((invoice["normalized_network"].as_str(), invoice.get("_kassiber_address")), (Some("lightning"), None));
+    // The invoice (its payment secret, the payee's route hints) is not kept.
+    assert!(!invoice.to_string().to_lowercase().contains("lnbc"), "{invoice}");
+    assert_eq!(invoice["movement"][16], J::Null);
+    let payout = raw_of(&run.conn, "bitfinex:movement:302");
+    assert_eq!((payout.get("normalized_network"), payout["_kassiber_address"].as_str()), (None, Some("bc1qsyntheticdestination")));
+    // The Reports export writes the destination as DESCRIPTION; a file
+    // import keeps it only as an address of the book's network.
+    let conn = usd_book();
+    let movements = MOVEMENTS_CSV.replace("bc1qsyntheticdestination", "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4");
+    import(&conn, &zip(&[("trades_FROM_x.csv", TRADES_CSV), ("movements_FROM_x.csv", &movements), ("ledgers_FROM_x.csv", LEDGERS_CSV)])).unwrap();
+    assert_eq!(raw_of(&conn, "bitfinex:movement:302")["_kassiber_address"], "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4");
+    assert!(raw_of(&conn, "bitfinex:movement:301").get("_kassiber_address").is_none());
+    let lightning = MOVEMENTS_CSV.replace("-0.001,0,bc1qsyntheticdestination", "-0.001,0,LNBC10U1PSYNTHETICINVOICE");
+    let conn = usd_book();
+    import(&conn, &zip(&[("t.csv", TRADES_CSV), ("m.csv", &lightning), ("l.csv", LEDGERS_CSV)])).unwrap();
+    let invoice = raw_of(&conn, "bitfinex:movement:303");
+    assert_eq!(invoice["normalized_network"], "lightning");
+    assert!(!invoice.to_string().to_lowercase().contains("lnbc"), "{invoice}");
+}
+
+/// A funding-wallet entry never proves an exchange-wallet withdrawal: its
+/// fee entry charges only a withdrawal whose own entries are in its wallet,
+/// and one movement's entries stay in one wallet.
+#[test]
+fn bitfinex_funding_wallet_entries_never_prove_an_exchange_withdrawal() {
+    let mut script = Script::new();
+    // 302's own fee entry moves to the funding wallet.
+    script.ledger[8] = ledger(9, "funding", JAN1 + 4 * DAY, "-0.0004", "Crypto Withdrawal fee on wallet funding");
+    let error = refusal(script);
+    assert!(error.message.contains("'ledger entry 9'") && error.message.contains("fits no completed withdrawal with that fee"), "{}", error.message);
+    let mut script = Script::new();
+    script.ledger.push(ledger(30, "funding", JAN1 + 4 * DAY, "0", "Bitcoin Withdrawal #302 on wallet funding"));
+    let error = refusal(script);
+    assert!(error.message.contains("books movement #302 in a second wallet"), "{}", error.message);
 }

@@ -6,14 +6,15 @@ use rune::{El, FileDialogOptions, TextEdit, Tx, col, row, text};
 use serde_json::{Value, json};
 
 use super::controls::{
-    Btn, PressIf, amber, btn, desc, emerald, error_line, group, input, opt, select, srow, srow_a,
-    switch,
+    PressIf, amber, desc, emerald, group, input, opt, select, srow, srow_a, switch,
 };
 use super::model;
 use super::send;
 use crate::app::{App, Reply, ToastTone};
 use crate::i18n::{t, tc, tr};
 use crate::theme::Tk;
+use crate::ui::button::{Size, Variant, button};
+use crate::ui::error_line;
 
 #[derive(Default)]
 pub struct Market {
@@ -65,8 +66,6 @@ pub fn active_pair(app: &App) -> String {
 enum Change {
     Live(bool),
     Provider,
-    Coarse(bool),
-    Rails(bool),
 }
 
 fn configure(app: &mut App, args: Value, change: Change) {
@@ -74,12 +73,18 @@ fn configure(app: &mut App, args: Value, change: Change) {
     send(app, "ui.maintenance.configure", args, "settings.configure");
 }
 
+/// One toast key per setting, so a repeat merges and a different setting's toast stays.
+fn toast_key(what: &str) -> &'static str {
+    match what {
+        "live" => "market-data.live",
+        _ => "market-data.provider",
+    }
+}
+
 fn change_tag(c: Change) -> (&'static str, bool) {
     match c {
         Change::Live(on) => ("live", on),
         Change::Provider => ("provider", true),
-        Change::Coarse(on) => ("coarse", on),
-        Change::Rails(on) => ("rails", on),
     }
 }
 
@@ -98,7 +103,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                             t("settings:marketData.autoDisabledTitle"),
                             t("settings:marketData.autoDisabledBody"),
                         ),
-                        ("provider", _) => {
+                        _ => {
                             let p = r.data["settings"]["market_rate_provider"]
                                 .as_str()
                                 .map(model::provider_label)
@@ -111,38 +116,25 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                                 ),
                             )
                         }
-                        ("coarse", true) => (
-                            t("settings:marketData.coarse.heldTitle"),
-                            t("settings:marketData.coarse.heldBody"),
-                        ),
-                        ("coarse", false) => (
-                            t("settings:marketData.coarse.acceptedTitle"),
-                            t("settings:marketData.coarse.acceptedBody"),
-                        ),
-                        ("rails", true) => (
-                            t("settings:marketData.bitcoinRails.enabledTitle"),
-                            t("settings:marketData.bitcoinRails.enabledBody"),
-                        ),
-                        _ => (
-                            t("settings:marketData.bitcoinRails.disabledTitle"),
-                            t("settings:marketData.bitcoinRails.disabledBody"),
-                        ),
                     };
-                    app.toast(ToastTone::Success, &title, Some(body), None);
-                    // These two change how the book's rows are priced and held: its reads
-                    // (readiness, journals state) refresh.
-                    if matches!(what, "coarse" | "rails") {
-                        app.refresh_reads();
-                    }
+                    app.toast(
+                        ToastTone::Success,
+                        &title,
+                        Some(body),
+                        Some(toast_key(what)),
+                    );
                 }
                 (Some(e), Some((what, _))) => {
                     let title = match what {
                         "live" => t("settings:marketData.autoFailedTitle"),
-                        "provider" => t("settings:marketData.providerFailedTitle"),
-                        "coarse" => t("settings:marketData.coarse.errorTitle"),
-                        _ => t("settings:marketData.bitcoinRails.errorTitle"),
+                        _ => t("settings:marketData.providerFailedTitle"),
                     };
-                    app.toast(ToastTone::Error, &title, Some(e.clone()), None);
+                    app.toast(
+                        ToastTone::Error,
+                        &title,
+                        Some(e.clone()),
+                        Some(toast_key(what)),
+                    );
                 }
                 _ => {}
             }
@@ -336,15 +328,17 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         },
     );
     let can_rebuild = !rebuilding && !importing && live;
-    let rebuild_btn = btn(
+    let rebuild_btn = button(
         tk,
         "set-market-rebuild",
+        Variant::Outline,
+        Size::Sm,
+        None,
         &t(if rebuilding {
             "settings:marketData.rebuildDialogPending"
         } else {
             "settings:marketData.rebuildButton"
         }),
-        Btn::Outline,
         can_rebuild,
     )
     .press_if(can_rebuild, |a| {
@@ -426,68 +420,30 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         ));
     }
 
-    let coarse = settings(app)
-        .and_then(|s| s["require_coarse_review"].as_bool())
-        .unwrap_or(false);
-    let rails = settings(app)
-        .and_then(|s| s["bitcoin_rail_carrying_value"].as_bool())
-        .unwrap_or(true);
-    let coarse_count = settings(app)
-        .and_then(|s| s["coarse_priced_count"].as_u64())
-        .unwrap_or(0) as usize;
-    let mut policy = group()
+    // Daily-rate review and the BTC/L-BTC carrying value are each book's own settings: they
+    // live in Settings › Book, with the review every book setting gets.
+    let policy = group()
         .title(t("settings:marketData.policyHeading"))
-        .row(srow_a(
+        .row(srow(
             app,
             tk,
-            t("settings:marketData.coarse.reviewToggleLabel"),
-            desc(tk, t("settings:marketData.coarse.reviewToggleDescription")),
-            vec![switch(
-                tk,
-                "set-market-coarse",
-                coarse,
-                &t("settings:marketData.coarse.reviewToggleLabel"),
-                !busy,
-                move |a, on| {
-                    if on != coarse {
-                        configure(a, json!({"require_coarse_review": on}), Change::Coarse(on));
-                    }
-                },
-            )],
-            Some("coarsePricingReview"),
+            t("settings:bookPage.pricingMoved"),
+            None,
+            vec![
+                crate::txdetail::widgets::button(
+                    tk,
+                    "set-market-open-book",
+                    crate::txdetail::widgets::Variant::Outline,
+                    crate::txdetail::widgets::Size::Sm,
+                    None,
+                    &t("settings:bookPage.openBook"),
+                    true,
+                )
+                .on_press(|a: &mut App| {
+                    super::open_index(a, super::BOOK);
+                }),
+            ],
         ));
-    if coarse_count > 0 && !coarse {
-        policy = policy.row(srow(
-            app,
-            tk,
-            tc("settings:marketData.coarse.countNotice", coarse_count, &[]),
-            desc(tk, t("settings:marketData.coarse.countDescription")),
-            vec![],
-        ));
-    }
-    policy = policy.row(srow_a(
-        app,
-        tk,
-        t("settings:marketData.bitcoinRails.toggleLabel"),
-        desc(tk, t("settings:marketData.bitcoinRails.toggleDescription")),
-        vec![switch(
-            tk,
-            "set-market-rails",
-            rails,
-            &t("settings:marketData.bitcoinRails.toggleLabel"),
-            !busy,
-            move |a, on| {
-                if on != rails {
-                    configure(
-                        a,
-                        json!({"bitcoin_rail_carrying_value": on}),
-                        Change::Rails(on),
-                    );
-                }
-            },
-        )],
-        Some("bitcoinRails"),
-    ));
 
     let backends = model::backends(
         app.read("ui.backends.settings.list"),
@@ -522,7 +478,7 @@ pub fn view(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                     text(format!("{role} · {}", b.url))
                         .font(tk.tsm(400.0))
                         .color(tk.muted_fg)
-                        .truncate(),
+                        .truncate_middle(),
                 ),
                 vec![
                     text(b.health.clone())
@@ -601,10 +557,10 @@ fn rebuild_result(tk: &Tk, res: &Value, pair: &str) -> El {
                 } else {
                     emerald(tk)
                 })
-                .wrap(),
+                .wrap_anywhere(),
         );
     if let Some(b) = blocker {
-        col_ = col_.child(text(b).font(tk.tsm(400.0)).color(amber(tk)).wrap());
+        col_ = col_.child(text(b).font(tk.tsm(400.0)).color(amber(tk)).wrap_anywhere());
     }
     let rows = tr(
         "settings:marketData.resultRowsFetched",
@@ -628,26 +584,21 @@ fn rebuild_result(tk: &Tk, res: &Value, pair: &str) -> El {
         text(format!("{rows} · {removed}"))
             .font(tk.tsm(400.0))
             .color(tk.muted_fg)
-            .wrap(),
+            .wrap_anywhere(),
     )
 }
 
 /// Opens a market-data link in the browser (an explicit press; the web opens it externally).
 fn link(tk: &Tk, key: &str, label: String, url: &'static str) -> El {
-    text(label.clone())
-        .font(tk.txs(400.0))
-        .color(tk.muted_fg)
-        .key(key.to_owned())
+    button(tk, key, Variant::Link, Size::Xs, None, &label, true)
         .role("link")
-        .label(label)
-        .focusable(true)
         .on_press_tx(move |a: &mut App, tx: &mut Tx| {
             if tx.open_url(url).is_err() {
                 a.toast(
                     ToastTone::Warning,
                     &t("settings:marketData.openLinkErrorTitle"),
                     Some(t("settings:marketData.openLinkErrorBody")),
-                    None,
+                    Some("open-link"),
                 );
             }
         })
@@ -663,18 +614,22 @@ fn kraken(app: &App, tk: &Tk) -> El {
             t(normal)
         }
     };
-    let full = btn(
+    let full = button(
         tk,
         "set-kraken-full",
+        Variant::Outline,
+        Size::Sm,
+        None,
         &label_for("full", "settings:marketData.fullMinuteHistory"),
-        Btn::Outline,
         !importing,
     );
-    let inc = btn(
+    let inc = button(
         tk,
         "set-kraken-inc",
+        Variant::Outline,
+        Size::Sm,
+        None,
         &label_for("incremental", "settings:marketData.incrementalMinuteUpdate"),
-        Btn::Outline,
         !importing,
     );
     let (full, inc) = if importing {
@@ -699,10 +654,10 @@ fn kraken(app: &App, tk: &Tk) -> El {
     )
     .grow(1.0)
     .min_w(0.0);
-    let pick = |key: &str, label: String, title: String, folder: bool| {
-        let b = btn(tk, key, &label, Btn::Outline, !importing).help(title.clone());
+    let pick = |key: &str, glyph: &'static rune::Icon, label: String, folder: bool| {
+        let b = crate::ui::icon_button(tk, key, glyph, &label);
         if importing {
-            return b;
+            return b.disabled(true).focusable(false).opacity(0.5);
         }
         b.on_press_tx(move |a: &mut App, tx: &mut Tx| {
             a.settings.market.import_error = None;
@@ -743,13 +698,13 @@ fn kraken(app: &App, tk: &Tk) -> El {
         .child(path)
         .child(pick(
             "set-kraken-file",
-            t("settings:marketData.chooseFile"),
+            &crate::icons::FILE,
             t("settings:marketData.chooseFileTitle"),
             false,
         ))
         .child(pick(
             "set-kraken-folder",
-            t("settings:marketData.chooseFolder"),
+            &crate::icons::FOLDER_OPEN,
             t("settings:marketData.chooseFolderTitle"),
             true,
         ));
@@ -758,11 +713,13 @@ fn kraken(app: &App, tk: &Tk) -> El {
     } else {
         t("settings:marketData.importDailyValues")
     };
-    let bundled = btn(
+    let bundled = button(
         tk,
         "set-kraken-bundled",
+        Variant::Outline,
+        Size::Sm,
+        None,
         &bundled_label,
-        Btn::Outline,
         !importing,
     )
     .press_if(!importing, |a| run_import(a, "full", true));
@@ -892,7 +849,7 @@ fn kraken(app: &App, tk: &Tk) -> El {
 
 /// The rebuild confirmation (`Dialog` in the panel). Rebuilding contacts the selected provider.
 pub fn rebuild_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
-    use super::controls::{btn_lg, dialog, dialog_title, muted};
+    use super::controls::{dialog, dialog_title, muted};
     let m = &app.settings.market;
     let rebuilding = app.settings.is_busy("settings.rebuild");
     let live = live_enabled(app);
@@ -936,25 +893,29 @@ pub fn rebuild_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             .gap(tk.r(0.5))
             .justify_end()
             .child(
-                btn_lg(
+                button(
                     tk,
                     "set-rebuild-cancel",
+                    Variant::Outline,
+                    Size::Sm,
+                    None,
                     &t("common:actions.cancel"),
-                    Btn::Outline,
                     !rebuilding,
                 )
                 .press_if(!rebuilding, |a| a.settings.market.rebuild_open = false),
             )
             .child(
-                btn_lg(
+                button(
                     tk,
                     "set-rebuild-go",
+                    Variant::Default,
+                    Size::Sm,
+                    None,
                     &t(if rebuilding {
                         "settings:marketData.rebuildDialogPending"
                     } else {
                         "settings:marketData.rebuildDialogSubmit"
                     }),
-                    Btn::Primary,
                     ok,
                 )
                 .press_if(ok, |a| {

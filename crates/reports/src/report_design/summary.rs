@@ -871,7 +871,9 @@ pub fn summary_model(
                 text(timeframe, "end")[..4].parse().unwrap_or(0),
             ),
         };
-        for year in first..=last {
+        // The crypto Kennzahlen begin with 2022; a range reaching back further lists the years
+        // that have them rather than refusing the whole summary.
+        for year in (first..=last).filter(|y| crate::austrian::e1kv_applies(*y)) {
             let annual = crate::austrian::report(
                 conn,
                 &workspace,

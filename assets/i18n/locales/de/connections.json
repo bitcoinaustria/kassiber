@@ -1,6 +1,6 @@
 {
   "dashboard": {
-    "eyebrow": "Wallets und Quellen",
+    "eyebrow": "Wallets & Quellen",
     "title": "Wallets",
     "addWallet": "Wallet hinzufügen"
   },
@@ -36,7 +36,7 @@
     "balanceNoMarketRate": "Kein Marktkurs · Fiat-Wert nicht verfügbar"
   },
   "filters": {
-    "heading": "Wallets und Quellen",
+    "heading": "Wallets & Quellen",
     "menu": "Filter",
     "filterByStatus": "Nach Status filtern",
     "filterByKind": "Nach Typ filtern",
@@ -870,7 +870,8 @@
       "url": "RPC-URL",
       "network": "Netzwerk",
       "networkMain": "Mainnet",
-      "networkTest": "Testnet",
+      "networkTest": "Testnet3",
+      "networkTestnet4": "Testnet4",
       "networkSignet": "Signet",
       "networkRegtest": "Regtest",
       "authMode": "Authentifizierung",
@@ -1019,6 +1020,13 @@
       "errorYear": "Das Steuerjahr muss vierstellig sein.",
       "archivedTitle": "Früherer Bericht archiviert",
       "archivedBody": "{{label}} wurde als lokaler Nachweis gespeichert."
+    },
+    "feeConvention": {
+      "label": "Gebühren bei Ausgängen",
+      "included": "Im Betrag enthalten",
+      "onTop": "Zusätzlich bezahlt",
+      "requiredHelper": "Einige Ausgänge in dieser Datei haben eine Gebühr. Gib an, ob der Betrag die ganze Abbuchung samt Gebühr ist (so schreiben es die meisten Wallet-Exporte) oder ob die Gebühr zusätzlich bezahlt wurde; die falsche Wahl zählt jede Gebühr doppelt oder gar nicht.",
+      "optionalHelper": "Nur nötig, wenn Ausgänge in der Datei eine Gebühr haben: Ist der Betrag die ganze Abbuchung samt Gebühr (so schreiben es die meisten Wallet-Exporte), oder wurde die Gebühr zusätzlich bezahlt? Eine Datei mit solchen Ausgängen ohne Antwort wird nicht importiert."
     },
     "genericLedger": {
       "templateHint": "Neu hier? Lade die Vorlage herunter, trag deine Transaktionen ein und importier die Datei.",
@@ -1494,9 +1502,9 @@
     },
     "dismissed": {
       "scanStoppedTitle": "Verbindung gespeichert; Scan gestoppt",
-      "savedScanStopped": "{{label}} wurde gespeichert. Der Scan wurde gestoppt – du kannst die Verbindung später unter Verbindungen synchronisieren.",
+      "savedScanStopped": "{{label}} wurde gespeichert. Der Scan wurde gestoppt – du kannst sie später unter Wallets & Quellen synchronisieren.",
       "savedScanSkippedTitle": "Verbindung gespeichert; Scan übersprungen",
-      "savedScanSkippedBody": "{{label}} wurde im Hintergrund gespeichert. Der erste Scan wurde übersprungen, weil der Dialog geschlossen wurde – du kannst die Verbindung unter Verbindungen synchronisieren.",
+      "savedScanSkippedBody": "{{label}} wurde im Hintergrund gespeichert. Der erste Scan wurde übersprungen, weil der Dialog geschlossen wurde – du kannst sie unter Wallets & Quellen synchronisieren.",
       "failedTitle": "Verbindungseinrichtung fehlgeschlagen",
       "failedBody": "Einrichtung von {{label}} konnte nicht abgeschlossen werden: {{error}}",
       "bisqHeldTitle": "Mit zurückgehaltenen Bisq-Trades importiert",
@@ -1578,6 +1586,8 @@
       "http": "{{provider}} hat mit einem Fehler geantwortet.",
       "conflict": "In diesem Buch gibt es schon eine Wallet mit diesem Namen. Wähle einen anderen Namen.",
       "needsRust": "Börsenverbindungen brauchen eine neuere Kassiber-Version. Aktualisiere Kassiber oder synchronisiere über die Kommandozeile.",
+      "walletKind": "Die gewählte Wallet ist keine {{provider}}-Wallet, deshalb würden ihre Zeilen nie mit deinen eigenen Wallets verknüpft. Es wurde nichts importiert. Wähle eine {{provider}}-Verbindung oder benenne die andere Wallet um, damit Kassiber eine anlegen kann.",
+      "walletKindImport": "„{{wallet}}“ ist eine {{actual}}-Wallet, diese Zeilen gehören aber in eine {{kind}}-Wallet: Nur dort lassen sie sich mit deinen eigenen Wallets verknüpfen. Es wurde nichts importiert. Importiere in eine {{kind}}-Wallet oder benenne „{{wallet}}“ um, damit Kassiber eine anlegen kann.",
       "unknown": "Die Anfrage ist fehlgeschlagen.",
       "permissions": "Noch eingeschaltete Rechte: {{list}}",
       "serverSaid": "Details: {{message}}"
@@ -1714,8 +1724,10 @@
     },
     "report": {
       "title": "Quellen im Rückstand für diesen Zeitraum",
-      "body": "Diese Quellen reichen nicht bis zum Periodenende, daher ist dieser Bericht vorläufig:",
-      "action": "Verbindungen öffnen",
+      "body": "Diese Quellen reichen nicht bis zum Periodenende, daher ist dieser Bericht vorläufig.",
+      "action": "Wallets & Quellen öffnen",
+      "more_one": "+ {{count}} weitere Quelle",
+      "more_other": "+ {{count}} weitere Quellen",
       "unknownTitle": "Abdeckung der Quellen unbekannt",
       "unknownBody": "Kassiber konnte nicht lesen, wie weit die Quellen für diesen Zeitraum reichen; dieser Bericht ist daher möglicherweise vorläufig."
     },
@@ -2250,6 +2262,8 @@
     "excluded_other": "Nicht importiert: {{tickers}} ({{rows}} Einträge). Aktien, ETFs und Edelmetalle bleiben außerhalb des Buchs.",
     "unread_one": "Nicht importiert: {{tickers}} ({{rows}} Eintrag). Kassiber liest von dieser Börse nur Bitcoin; andere Coins erfasst du selbst mit einem allgemeinen CSV- oder JSON-Import.",
     "unread_other": "Nicht importiert: {{tickers}} ({{rows}} Einträge). Kassiber liest von dieser Börse nur Bitcoin; andere Coins erfasst du selbst mit einem allgemeinen CSV- oder JSON-Import.",
+    "otherNetwork_one": "Nicht importiert: {{rows}} BTC-Ein- oder -Auszahlung über ein anderes Netzwerk, auf dem BTC ein Token und kein Bitcoin ist. Sie hat trotzdem BTC auf das Konto oder davon bewegt; erfasse sie selbst mit einem allgemeinen CSV- oder JSON-Import.",
+    "otherNetwork_other": "Nicht importiert: {{rows}} BTC-Ein- und -Auszahlungen über ein anderes Netzwerk, auf dem BTC ein Token und kein Bitcoin ist. Sie haben trotzdem BTC auf das Konto oder davon bewegt; erfasse sie selbst mit einem allgemeinen CSV- oder JSON-Import.",
     "swapPairs_one": "Krypto-zu-Krypto-Tausch: {{pairs}} Paar verknüpft",
     "swapPairs_other": "Krypto-zu-Krypto-Tausch: {{pairs}} Paare verknüpft",
     "confirm": {

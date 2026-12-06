@@ -1,6 +1,6 @@
 {
   "dashboard": {
-    "eyebrow": "Wallets and sources",
+    "eyebrow": "Wallets & sources",
     "title": "Wallets",
     "addWallet": "Add wallet"
   },
@@ -36,7 +36,7 @@
     "balanceNoMarketRate": "No market rate · fiat value unavailable"
   },
   "filters": {
-    "heading": "Wallets and sources",
+    "heading": "Wallets & sources",
     "menu": "Filters",
     "filterByStatus": "Filter by status",
     "filterByKind": "Filter by kind",
@@ -870,7 +870,8 @@
       "url": "RPC URL",
       "network": "Network",
       "networkMain": "Mainnet",
-      "networkTest": "Testnet",
+      "networkTest": "Testnet3",
+      "networkTestnet4": "Testnet4",
       "networkSignet": "Signet",
       "networkRegtest": "Regtest",
       "authMode": "Authentication",
@@ -1019,6 +1020,13 @@
       "errorYear": "Tax year must be four digits.",
       "archivedTitle": "Prior report archived",
       "archivedBody": "{{label}} is preserved as local evidence."
+    },
+    "feeConvention": {
+      "label": "Fees on sends",
+      "included": "Included in the amount",
+      "onTop": "Paid on top",
+      "requiredHelper": "Some sends in this file carry a fee. Say whether the amount is the whole debit with the fee in it (most wallet exports write it so) or whether the fee was paid on top; the wrong choice counts every fee twice or not at all.",
+      "optionalHelper": "Only needed when sends in the file carry a fee: is the amount the whole debit with the fee in it (most wallet exports write it so), or was the fee paid on top? A file with such sends and no answer is not imported."
     },
     "genericLedger": {
       "templateHint": "New here? Download the template, fill in your transactions, then import the file.",
@@ -1494,9 +1502,9 @@
     },
     "dismissed": {
       "scanStoppedTitle": "Connection saved; scan stopped",
-      "savedScanStopped": "{{label}} was saved. Its scan was stopped — you can sync it from Connections later.",
+      "savedScanStopped": "{{label}} was saved. Its scan was stopped — you can sync it from Wallets & sources later.",
       "savedScanSkippedTitle": "Connection saved; scan skipped",
-      "savedScanSkippedBody": "{{label}} was saved in the background. Initial scanning was skipped because the dialog was closed — you can sync it from Connections.",
+      "savedScanSkippedBody": "{{label}} was saved in the background. Initial scanning was skipped because the dialog was closed — you can sync it from Wallets & sources.",
       "failedTitle": "Connection setup failed",
       "failedBody": "Could not finish setting up {{label}}: {{error}}",
       "bisqHeldTitle": "Imported with held Bisq trades",
@@ -1578,6 +1586,8 @@
       "http": "{{provider}} answered with an error.",
       "conflict": "A wallet with this name already exists in this book. Choose another name.",
       "needsRust": "Exchange connections need a newer Kassiber version. Update Kassiber, or sync from the command line.",
+      "walletKind": "The chosen wallet is not a {{provider}} wallet, so its rows would never be linked to your own wallets. Nothing was imported. Pick a {{provider}} connection, or rename the other wallet so Kassiber can create one.",
+      "walletKindImport": "“{{wallet}}” is a {{actual}} wallet, but these rows belong in a {{kind}} wallet, where they can be linked to your own wallets. Nothing was imported. Import into a {{kind}} wallet, or rename “{{wallet}}” so Kassiber can create one.",
       "unknown": "The request failed.",
       "permissions": "Permissions still on: {{list}}",
       "serverSaid": "Details: {{message}}"
@@ -1714,8 +1724,10 @@
     },
     "report": {
       "title": "Sources behind for this period",
-      "body": "These sources do not reach the period end, so this report is provisional:",
-      "action": "Open connections",
+      "body": "These sources do not reach the period end, so this report is provisional.",
+      "action": "Open Wallets & sources",
+      "more_one": "+ {{count}} more source",
+      "more_other": "+ {{count}} more sources",
       "unknownTitle": "Source coverage unknown",
       "unknownBody": "Kassiber could not read how far the sources reach for this period, so this report may be provisional."
     },
@@ -2250,6 +2262,8 @@
     "excluded_other": "Not imported: {{tickers}} ({{rows}} entries). Stocks, ETFs and metals stay out of the book.",
     "unread_one": "Not imported: {{tickers}} ({{rows}} entry). Kassiber reads only Bitcoin from this exchange; record other coins yourself with a generic CSV or JSON import.",
     "unread_other": "Not imported: {{tickers}} ({{rows}} entries). Kassiber reads only Bitcoin from this exchange; record other coins yourself with a generic CSV or JSON import.",
+    "otherNetwork_one": "Not imported: {{rows}} BTC deposit or withdrawal on another network, where BTC is a token and not bitcoin. It still moved BTC into or out of the account; record it yourself with a generic CSV or JSON import.",
+    "otherNetwork_other": "Not imported: {{rows}} BTC deposits and withdrawals on another network, where BTC is a token and not bitcoin. They still moved BTC into or out of the account; record them yourself with a generic CSV or JSON import.",
     "swapPairs_one": "{{pairs}} crypto-to-crypto swap paired",
     "swapPairs_other": "{{pairs}} crypto-to-crypto swaps paired",
     "confirm": {

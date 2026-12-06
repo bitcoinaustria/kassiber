@@ -367,8 +367,20 @@ pub fn all(app: &App) -> Vec<Conn> {
     app.read("ui.overview.snapshot")
         .and_then(|d| d.get("connections"))
         .and_then(Value::as_array)
-        .map(|a| a.iter().map(Conn::parse).collect())
+        .map(|a| a.iter().map(|v| shown(app, v)).collect())
         .unwrap_or_default()
+}
+
+/// A snapshot row as this book shows it: in the demo, coverage as of the sample's end
+/// (`coverage::freeze`).
+fn shown(app: &App, v: &Value) -> Conn {
+    let mut c = Conn::parse(v);
+    if crate::wallets::coverage::frozen(app)
+        && let Some(cov) = c.coverage.as_mut()
+    {
+        crate::wallets::coverage::freeze(cov);
+    }
+    c
 }
 
 /// The connection with `id`, from the current snapshot.
@@ -378,7 +390,7 @@ pub fn find(app: &App, id: &str) -> Option<Conn> {
         .as_array()?
         .iter()
         .find(|c| c.get("id").and_then(Value::as_str) == Some(id))
-        .map(Conn::parse)
+        .map(|v| shown(app, v))
 }
 
 /// The raw overview snapshot (`data`), if loaded.

@@ -199,12 +199,20 @@ fn acquisition(state: &JournalState<'_>, conn: &Connection, scope: &Scope<'_>) -
     .into_iter()
     .next()
     .ok_or_else(|| AppError::new("not_found", "Profile was not found"))?;
+    // Historical review commitments omit the country default, including migrated NULLs.
+    let default_order = get(&current, "tax_country")
+        .map(kassiber_envelope::py_str)
+        .and_then(|code| kassiber_tax_countries::lookup(&code))
+        .and_then(|country| country.disposal_orders.first().copied());
+    let binds_order = get(&current, "disposal_order").is_some_and(|value| {
+        *value != Value::Null && Some(kassiber_envelope::py_str(value).as_str()) != default_order
+    });
     let Value::Dict(fields) = current else {
         unreachable!("profile row")
     };
     let policy = Value::Dict(fields.into_iter().filter(|(key, _)| {
         matches!(key, kassiber_pyjson::Key::Str(key) if key.as_str().is_some_and(|key| {
-            key.starts_with("tax_") || ["gains_algorithm", "fiat_currency", "cost_basis_pool_scope",
+            key.starts_with("tax_") || (key == "disposal_order" && binds_order) || ["gains_algorithm", "fiat_currency", "cost_basis_pool_scope",
                 "require_coarse_review", "bitcoin_rail_carrying_value"].contains(&key)
         }))
     }).collect());
@@ -345,6 +353,103 @@ fn pair_terms(pairs: &[Value], components: &[serde_json::Value], pair_id: &str) 
     ]))
 }
 
+/// The network fees an owner attests in this batch, as the book holds them:
+/// one entry per operation that books one (`pair` with `residual`,
+/// `classify_pair_residual`, `channel_close`), keyed by its index in the
+/// batch and its legs, never by a pair id a plan and its apply draw apart.
+/// The consent preview shows each exact amount; apply recomputes it.
+fn attested_fees(conn: &Connection, scope: &Scope<'_>, operations: &Value) -> Result<Vec<Value>> {
+    let Value::List(ops) = operations else {
+        return Ok(vec![]);
+    };
+    let attests = |op: &Value| match get(op, "type") {
+        Some(Value::Str(kind)) => {
+            kind.is("channel_close")
+                || kind.is("classify_pair_residual")
+                || (kind.is("pair") && get(op, "residual").is_some())
+                || (kind.is("custody_gap") && get(op, "classification") == Some(&s("network_fee")))
+        }
+        _ => false,
+    };
+    if !ops.iter().any(attests) {
+        return Ok(vec![]);
+    }
+    let pairs = kassiber_transfers::review_cases::current_pairs(conn, scope)?;
+    let text = |v: Option<&Value>| v.map(kassiber_envelope::py_str).unwrap_or_default();
+    let mut out = Vec::new();
+    for (index, op) in ops.iter().enumerate() {
+        if !attests(op) {
+            continue;
+        }
+        if get(op, "type") == Some(&s("custody_gap")) {
+            // The fee leg guided gap review wrote for this gap, as the book holds it.
+            let gap = text(get(op, "gap_id"));
+            let (asset, fee): (Option<String>, Option<i64>) = conn
+                .query_row(
+                    "SELECT MIN(leg.asset), SUM(leg.amount_msat) FROM custody_component_legs leg
+                     JOIN custody_components c ON c.id=leg.component_id
+                     WHERE c.profile_id=? AND c.state='active' AND leg.role='fee'
+                       AND leg.notes='reviewed_residual:network_fee' AND leg.location_ref=?",
+                    kassiber_store::rusqlite::params![
+                        scope.profile_id,
+                        format!("network-fee:{gap}")
+                    ],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .map_err(|e| AppError::new("internal_error", e.to_string()))?;
+            out.push(dict([
+                ("operation", Value::Int(index.into())),
+                ("gap_id", s(gap.as_str())),
+                ("asset", asset.map_or(Value::Null, |a| s(a.as_str()))),
+                (
+                    "network_fee_msat",
+                    fee.map_or(Value::Null, |f| Value::Int(f.into())),
+                ),
+            ]));
+            continue;
+        }
+        let pair = if get(op, "type") == Some(&s("classify_pair_residual")) {
+            let id = text(get(op, "pair_id"));
+            pairs.iter().find(|p| text(get(p, "id")) == id)
+        } else {
+            let (o, i) = (
+                text(get(op, "out_transaction_id")),
+                text(get(op, "in_transaction_id")),
+            );
+            pairs.iter().find(|p| {
+                text(get(p, "out_transaction_id")) == o && text(get(p, "in_transaction_id")) == i
+            })
+        };
+        let Some(pair) = pair else { continue };
+        let fee = if text(get(pair, "swap_fee_kind")) == "owner_attested_network_fee" {
+            get(pair, "swap_fee_msat").cloned().unwrap_or(Value::Null)
+        } else {
+            Value::Null
+        };
+        out.push(dict([
+            ("operation", Value::Int(index.into())),
+            (
+                "out_transaction_id",
+                get(pair, "out_transaction_id")
+                    .cloned()
+                    .unwrap_or(Value::Null),
+            ),
+            (
+                "in_transaction_id",
+                get(pair, "in_transaction_id")
+                    .cloned()
+                    .unwrap_or(Value::Null),
+            ),
+            (
+                "asset",
+                get(pair, "out_asset").cloned().unwrap_or(Value::Null),
+            ),
+            ("network_fee_msat", fee),
+        ]));
+    }
+    Ok(out)
+}
+
 /// Include live policy-bound acquisition totals only when the batch classifies
 /// an inbound. Everything a plan commits to except the per-year tax figures,
 /// which need the state stored (see [`effects`]).
@@ -369,6 +474,10 @@ pub fn effects_without_tax(
                 }
             }
         }
+    }
+    let attested = attested_fees(conn, scope, operations)?;
+    if !attested.is_empty() {
+        set(&mut effects, "attested_fees", Value::List(attested));
     }
     if !pair_ids.is_empty() {
         // A legacy repair revises authored amounts: show them, not a digest.

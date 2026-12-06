@@ -9,7 +9,7 @@ use super::data::Payload;
 use crate::app::App;
 use crate::i18n::{has, t};
 use crate::icons as I;
-use crate::ui::{ic, outline_button};
+use crate::ui::ic;
 
 /// The caption under the title, for partial graphs only.
 pub fn support_caption(p: &Payload) -> Option<String> {
@@ -54,11 +54,15 @@ fn diagnostic(p: Option<&Payload>) -> Option<(&'static str, &'static str)> {
 }
 
 fn action_button(c: &Ctx, target: &'static str, key: &'static str) -> El {
-    outline_button(
+    crate::ui::button::button_trailing(
         c.tk,
-        &format!("graph-backend-{target}"),
-        Some(&crate::icons::ARROW_RIGHT),
+        format!("graph-backend-{target}"),
+        crate::ui::button::Variant::Outline,
+        crate::ui::button::Size::Sm,
+        None,
         &t(key),
+        &crate::icons::ARROW_RIGHT,
+        true,
     )
     .on_press(move |a: &mut App| {
         // The web also hands Settings a deferred setup reason ("Transaction graph needs a …
@@ -107,7 +111,7 @@ pub fn warnings(c: &Ctx, p: Option<&Payload>) -> Option<El> {
                     text(code_text(&w.code, &w.message))
                         .font(tk.tsm(400.0))
                         .color(tk.fg)
-                        .wrap()
+                        .wrap_anywhere()
                         .grow(1.0)
                         .min_w(0.0),
                 ),
@@ -259,24 +263,16 @@ pub fn technical(c: &Ctx, p: &Payload) -> Option<El> {
                 id.to_lowercase()
             );
             Some(
-                row()
-                    .key("graph-investigate")
-                    .h(tk.r(1.75))
-                    .px(tk.r(0.5))
-                    .gap(tk.r(0.375))
-                    .center_y()
-                    .radius(tk.r(0.375))
-                    .hover(tk.accent)
-                    .role("button")
-                    .label(t("privacyMirror:investigateTransaction"))
-                    .focusable(true)
-                    .on_press(move |a: &mut App| a.navigate(&href))
-                    .child(ic(&I::EYE, tk.r(0.875), tk.fg))
-                    .child(
-                        text(t("privacyMirror:investigateTransaction"))
-                            .font(tk.txs(400.0))
-                            .color(tk.fg),
-                    ),
+                crate::ui::button::button(
+                    tk,
+                    "graph-investigate",
+                    crate::ui::button::Variant::Ghost,
+                    crate::ui::button::Size::Xs,
+                    Some(&I::EYE),
+                    &t("privacyMirror:investigateTransaction"),
+                    true,
+                )
+                .on_press(move |a: &mut App| a.navigate(&href)),
             )
         }
         _ => None,

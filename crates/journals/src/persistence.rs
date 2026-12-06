@@ -512,6 +512,56 @@ fn store<O: storage::WriteObserver>(
     {
         writer.observer.wrote("schema_migration_audits")?;
     }
+    if kassiber_store::semantics::mark_binance_onchain_scope_current(writer.conn, &pid)
+        .map_err(|e| Refusal::new("DatabaseError", e.message))?
+    {
+        writer.observer.wrote("schema_migration_audits")?;
+    }
+    if kassiber_store::semantics::mark_binance_bitcoin_rails_current(writer.conn, &pid)
+        .map_err(|e| Refusal::new("DatabaseError", e.message))?
+    {
+        writer.observer.wrote("schema_migration_audits")?;
+    }
+    if kassiber_store::semantics::mark_exchange_amount_time_current(writer.conn, &pid)
+        .map_err(|e| Refusal::new("DatabaseError", e.message))?
+    {
+        writer.observer.wrote("schema_migration_audits")?;
+    }
+    if kassiber_store::semantics::mark_exchange_link_hardening_current(writer.conn, &pid)
+        .map_err(|e| Refusal::new("DatabaseError", e.message))?
+    {
+        writer.observer.wrote("schema_migration_audits")?;
+    }
+    if kassiber_store::semantics::mark_exchange_recorded_counterpart_current(writer.conn, &pid)
+        .map_err(|e| Refusal::new("DatabaseError", e.message))?
+    {
+        writer.observer.wrote("schema_migration_audits")?;
+    }
+    if kassiber_store::semantics::mark_coinbase_network_scope_current(writer.conn, &pid)
+        .map_err(|e| Refusal::new("DatabaseError", e.message))?
+    {
+        writer.observer.wrote("schema_migration_audits")?;
+    }
+    if kassiber_store::semantics::mark_exchange_lightning_hash_current(writer.conn, &pid)
+        .map_err(|e| Refusal::new("DatabaseError", e.message))?
+    {
+        writer.observer.wrote("schema_migration_audits")?;
+    }
+    if kassiber_store::semantics::mark_btcpay_chain_links_current(writer.conn, &pid)
+        .map_err(|e| Refusal::new("DatabaseError", e.message))?
+    {
+        writer.observer.wrote("schema_migration_audits")?;
+    }
+    if kassiber_store::semantics::mark_platform_lightning_off_chain_current(writer.conn, &pid)
+        .map_err(|e| Refusal::new("DatabaseError", e.message))?
+    {
+        writer.observer.wrote("schema_migration_audits")?;
+    }
+    if kassiber_store::semantics::mark_own_lightning_hash_current(writer.conn, &pid)
+        .map_err(|e| Refusal::new("DatabaseError", e.message))?
+    {
+        writer.observer.wrote("schema_migration_audits")?;
+    }
     writer.observer.phase("filed");
     let filed_report_impacts_resolved = if !truth(state.custody_component_blockers)
         && quarantines.is_empty()

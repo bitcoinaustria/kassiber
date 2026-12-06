@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::actions::{attachment_id, parse_links, rail_label};
 use super::draft::{self, opt_s};
-use super::widgets::{select_menu, select_trigger, small_button, toggle_select};
+use super::widgets::{select_menu, select_trigger, toggle_select};
 use super::{Open, Select};
 use crate::app::App;
 use crate::i18n::{t, tc, tr};
@@ -143,7 +143,10 @@ fn title(tk: &Tk, s: String) -> El {
 
 /// `DialogDescription`: `text-sm text-muted-foreground`.
 fn desc(tk: &Tk, s: String) -> El {
-    text(s).font(tk.tsm(400.0)).color(tk.muted_fg).wrap()
+    text(s)
+        .font(tk.tsm(400.0))
+        .color(tk.muted_fg)
+        .wrap_anywhere()
 }
 
 pub fn mount(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
@@ -334,7 +337,7 @@ fn links(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
                 .font(tk.txs(400.0))
                 .color(tk.destructive)
                 .role("alert")
-                .wrap()
+                .wrap_anywhere()
                 .shrink()
                 .min_w(0.0),
         );
@@ -351,11 +354,12 @@ fn links(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
         t("transactions:attachments.linksDialog.attachOne")
     };
     let ok = !busy && !urls.is_empty() && errors.is_empty();
-    let mut submit = button(
+    let mut submit = crate::ui::button::button_busy(
         tk,
         "txd-links-submit",
         Variant::Default,
-        Size::Default,
+        Size::Sm,
+        busy,
         None,
         &submit_label,
         ok,
@@ -400,7 +404,7 @@ fn links(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
                         tk,
                         "txd-links-cancel",
                         Variant::Outline,
-                        Size::Default,
+                        Size::Sm,
                         None,
                         &t("common:actions.cancel"),
                         !busy,
@@ -557,11 +561,12 @@ fn reuse(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
         }
     }
     let ok = !re.selected.is_empty() && !o.busy.reuse;
-    let mut copy = super::widgets::button(
+    let mut copy = crate::ui::button::button_busy(
         tk,
         "txd-reuse-copy",
         super::widgets::Variant::Default,
-        super::widgets::Size::Default,
+        super::widgets::Size::Sm,
+        o.busy.reuse,
         Some(&I::CHECK),
         &t("transactions:evidenceReuse.copyEvidence"),
         ok,
@@ -668,7 +673,7 @@ fn reuse(app: &App, tk: &Tk, o: &Open, layer: &mut Vec<El>) {
                         tk,
                         "txd-reuse-cancel",
                         super::widgets::Variant::Outline,
-                        super::widgets::Size::Default,
+                        super::widgets::Size::Sm,
                         None,
                         &t("common:actions.cancel"),
                         true,
@@ -857,16 +862,18 @@ pub fn split_card(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) 
         && !app.detail.split_out.text.trim().is_empty()
         && !app.detail.split_payout.text.trim().is_empty();
     let ok = valid && !o.busy.split;
-    let mut submit = small_button(
+    let mut submit = crate::ui::button::button_busy(
         tk,
         "txd-split-submit",
+        super::widgets::Variant::Outline,
+        super::widgets::Size::Xs,
+        o.busy.split,
         None,
         &t(if o.busy.split {
             "common:state.saving"
         } else {
             "transactions:splitPayout.submit"
         }),
-        true,
         ok,
     );
     if ok {
@@ -974,7 +981,7 @@ pub fn split_card(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) 
                 .font(tk.txs(400.0))
                 .color(tk.destructive)
                 .role("alert")
-                .wrap(),
+                .wrap_anywhere(),
         );
     }
     if let Some(m) = &o.split_msg {

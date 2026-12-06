@@ -51,6 +51,11 @@ const NATIVE_AUTH_HINT: &str =
 /// What the client needs from the process around it. [`SystemHost`] is the
 /// real one; tests script connections, launches, entropy and time.
 pub trait Host: Send + Sync {
+    /// Side-effect-free check whether a broker endpoint already exists on this
+    /// machine (never creates directories or starts a broker).
+    fn endpoint_exists(&self) -> bool {
+        true
+    }
     fn connect(
         &self,
         timeout: Duration,
@@ -114,6 +119,16 @@ pub struct SubmitOptions<'a> {
     pub require_caller_context: bool,
     pub require_same_build: bool,
     pub agent_session_token: Option<&'a str>,
+}
+
+/// Additional options for `BrokerClient::unlock_desktop_agent`.
+#[derive(Clone, Debug, Default)]
+pub struct DesktopAgentUnlockOptions<'a> {
+    pub preserve_unlock_mode: bool,
+    pub workspace: Option<&'a str>,
+    pub profile: Option<&'a str>,
+    pub preference_env: &'a [(String, String)],
+    pub no_egress: bool,
 }
 
 impl SubmitOptions<'_> {
@@ -317,6 +332,283 @@ impl<H: Host> BrokerClient<H> {
             }
             receive_data(channel)
         })
+    }
+
+    /// Open a desktop-owned agent session on an encrypted or plaintext book.
+    /// Always checks `require_same_build` because secrets (`passphrase` and/or
+    /// `agent_control`) cross the connection.
+    #[allow(clippy::too_many_arguments)]
+    pub fn unlock_desktop_agent(
+        &self,
+        data_root: &str,
+        passphrase: Option<&[u8]>,
+        duration_seconds: Option<BigInt>,
+        capability: &str,
+        only_if_locked: bool,
+        agent_control: &[u8],
+        idle_timeout_seconds: Option<i64>,
+        options: &DesktopAgentUnlockOptions<'_>,
+    ) -> Result<Value> {
+        let (data, _) = self.unlock_desktop_agent_inner(
+            data_root,
+            passphrase,
+            duration_seconds,
+            capability,
+            only_if_locked,
+            agent_control,
+            idle_timeout_seconds,
+            options,
+            false,
+        )?;
+        Ok(data)
+    }
+
+    /// Open a desktop-owned agent session bound to a live owner heartbeat
+    /// connection: if the returned [`DesktopLeaseWatch`] drops or this process
+    /// exits/crashes, the broker immediately revokes the lease.
+    #[allow(clippy::too_many_arguments)]
+    pub fn unlock_desktop_agent_watched(
+        &self,
+        data_root: &str,
+        passphrase: Option<&[u8]>,
+        duration_seconds: Option<BigInt>,
+        capability: &str,
+        only_if_locked: bool,
+        agent_control: &[u8],
+        idle_timeout_seconds: Option<i64>,
+        options: &DesktopAgentUnlockOptions<'_>,
+    ) -> Result<(Value, DesktopLeaseWatch)> {
+        let (data, watch) = self.unlock_desktop_agent_inner(
+            data_root,
+            passphrase,
+            duration_seconds,
+            capability,
+            only_if_locked,
+            agent_control,
+            idle_timeout_seconds,
+            options,
+            true,
+        )?;
+        Ok((data, watch.expect("watched unlock returns a guard")))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn unlock_desktop_agent_inner(
+        &self,
+        data_root: &str,
+        passphrase: Option<&[u8]>,
+        duration_seconds: Option<BigInt>,
+        capability: &str,
+        only_if_locked: bool,
+        agent_control: &[u8],
+        idle_timeout_seconds: Option<i64>,
+        options: &DesktopAgentUnlockOptions<'_>,
+        watch: bool,
+    ) -> Result<(Value, Option<DesktopLeaseWatch>)> {
+        self.require_same_build(&self.ensure_running()?)?;
+        let method = if passphrase.is_some() {
+            "password"
+        } else {
+            "desktop_plaintext"
+        };
+        let mut fields = vec![
+            ("data_root", s(data_root)),
+            (
+                "duration_seconds",
+                duration_seconds.map_or(Value::Null, Value::Int),
+            ),
+            ("capability", s(capability)),
+            ("authentication_method", s(method)),
+        ];
+        if only_if_locked {
+            fields.push(("only_if_locked", Value::Bool(true)));
+        }
+        fields.push(("agent_scope", Value::Bool(true)));
+        fields.push(("idle_timeout_seconds", optional_int(idle_timeout_seconds)));
+        if options.preserve_unlock_mode || passphrase.is_none() {
+            fields.push(("preserve_unlock_mode", Value::Bool(true)));
+        }
+        if options.no_egress || self.caller_disables_egress() {
+            fields.push(("no_egress", Value::Bool(true)));
+        }
+        if watch {
+            fields.push(("desktop_owner_watch", Value::Bool(true)));
+        }
+        if let (Some(workspace), Some(profile)) = (options.workspace, options.profile) {
+            fields.push(("workspace", s(workspace)));
+            fields.push(("profile", s(profile)));
+        }
+        if !options.preference_env.is_empty() {
+            fields.push((
+                "preference_env",
+                Value::Dict(
+                    options
+                        .preference_env
+                        .iter()
+                        .map(|(k, v)| (Key::from(k.as_str()), s(v.as_str())))
+                        .collect(),
+                ),
+            ));
+        }
+        let io_timeout = watch.then_some(AGENT_IO_TIMEOUT);
+        let mut channel = self.host.connect(CONNECT_TIMEOUT, io_timeout)?;
+        let outcome = (|| -> Result<Value> {
+            channel.send_json(&request("unlock", fields))?;
+            let continuation = receive(channel.as_mut())?;
+            let challenge = secret_challenge(&continuation, "invalid broker unlock challenge")?;
+            self.require_same_build(&continuation)?;
+            if let Some(passphrase) = passphrase {
+                let control_challenge = get(&continuation, "agent_control_challenge");
+                if as_str(control_challenge).is_none() {
+                    return Err(protocol("invalid broker unlock challenge"));
+                }
+                send_secret(channel.as_mut(), &challenge, passphrase)?;
+                let control_challenge = py_str_value(control_challenge.unwrap_or(&Value::Null));
+                send_secret(channel.as_mut(), &control_challenge, agent_control)?;
+            } else {
+                send_secret(channel.as_mut(), &challenge, agent_control)?;
+            }
+            receive_data(channel.as_mut())
+        })();
+        match outcome {
+            Ok(data) if watch => Ok((data, Some(DesktopLeaseWatch::start(channel)))),
+            Ok(data) => {
+                channel.close();
+                Ok((data, None))
+            }
+            Err(error) => {
+                channel.close();
+                Err(error)
+            }
+        }
+    }
+
+    /// Query the running broker's active desktop agent MCP tool descriptor
+    /// without starting a broker or requiring the same build.
+    pub fn desktop_agent_descriptor(&self) -> Result<Value> {
+        if !self.host.endpoint_exists() {
+            return Ok(dict([("active", Value::Bool(false))]));
+        }
+        match self.simple_request("desktop_agent_descriptor", vec![]) {
+            Err(error) if error.is_connection() => Ok(dict([("active", Value::Bool(false))])),
+            other => other,
+        }
+    }
+
+    /// Open an agent session bound to the single active desktop agent session,
+    /// without knowing or supplying a `data_root` and without starting a broker.
+    pub fn open_desktop_agent_session(&self) -> Result<AgentSessionHandle> {
+        let mut channel = match self.host.connect(CONNECT_TIMEOUT, Some(AGENT_IO_TIMEOUT)) {
+            Ok(channel) => channel,
+            Err(error) if error.is_connection() => {
+                return Err(Error::App(
+                    crate::service::OperatorService::desktop_session_required_error(),
+                ));
+            }
+            Err(error) => return Err(error),
+        };
+        let opened = (|| {
+            channel.send_json(&request(
+                "agent_session_open",
+                vec![("desktop", Value::Bool(true))],
+            ))?;
+            receive_data(channel.as_mut())
+        })();
+        let opened = match opened {
+            Ok(opened) => opened,
+            Err(error) => {
+                channel.close();
+                return Err(error);
+            }
+        };
+        match (
+            as_str(get(&opened, "session_id")),
+            as_str(get(&opened, "token")),
+        ) {
+            (Some(session_id), Some(token)) => Ok(AgentSessionHandle::start(
+                channel,
+                session_id.clone(),
+                token.clone(),
+            )),
+            _ => {
+                channel.close();
+                Err(protocol("broker did not return an agent session"))
+            }
+        }
+    }
+
+    /// Submit one forward-only desktop MCP tool call. Never starts a broker and
+    /// does not require the same build: the broker validates the tool and runs
+    /// the worker using its own build.
+    pub fn submit_desktop_mcp_call(
+        &self,
+        tool: &str,
+        arguments: &Value,
+        client_name: Option<&str>,
+        agent_session_token: &str,
+    ) -> Result<Value> {
+        let broker = match self.ping() {
+            Ok(broker) => broker,
+            Err(Error::App(error)) => {
+                self.raise_if_other_protocol(&error)?;
+                return Err(Error::App(
+                    crate::service::OperatorService::desktop_session_required_error(),
+                ));
+            }
+            Err(error) if error.is_connection() => {
+                return Err(Error::App(
+                    crate::service::OperatorService::desktop_session_required_error(),
+                ));
+            }
+            Err(error) => return Err(error),
+        };
+        let Some(generation) = as_str(get(&broker, "generation")) else {
+            return Err(protocol("broker generation is unavailable"));
+        };
+        let token = self.host.token_hex(16)?;
+        let operation_id = PyStr::from_code_points(
+            generation
+                .code_points()
+                .chain(".client.".chars().map(u32::from))
+                .chain(token.chars().map(u32::from)),
+        )
+        .map_err(|error| Error::Value(error.to_string()))?;
+        let send = || {
+            let mut fields = vec![
+                ("operation_id", Value::Str(operation_id.clone())),
+                ("agent_session_token", s(agent_session_token)),
+                ("tool", s(tool)),
+                ("arguments", arguments.clone()),
+                ("no_egress", Value::Bool(self.caller_disables_egress())),
+            ];
+            if let Some(client_name) = client_name.filter(|name| !name.is_empty()) {
+                fields.push(("client_name", s(client_name)));
+            }
+            self.with_channel(CONNECT_TIMEOUT, None, |channel| {
+                channel.send_json(&request("desktop_mcp_call", fields))?;
+                receive_data(channel)
+            })
+        };
+        match send() {
+            Ok(accepted) => self.accepted(
+                accepted,
+                &operation_id,
+                false,
+                get_or_null(&broker, "build"),
+            ),
+            Err(error) if error.is_connection() => {
+                match send()
+                    .and_then(|accepted| self.accepted(accepted, &operation_id, false, Value::Null))
+                {
+                    Ok(accepted) => Ok(accepted),
+                    Err(error) if error.is_connection() || error.app().is_some() => {
+                        self.reconcile(&operation_id)
+                    }
+                    Err(error) => Err(error),
+                }
+            }
+            Err(error) => Err(error),
+        }
     }
 
     /// `decide_agent_session`: allow or deny an agent process, proving the
@@ -1042,7 +1334,7 @@ impl AgentSessionHandle {
         let shared = Arc::clone(&state);
         let thread = std::thread::Builder::new()
             .name("kassiber-agent-session".into())
-            .spawn(move || beat(channel, shared))
+            .spawn(move || beat(channel, shared, "agent_session_heartbeat"))
             .ok();
         AgentSessionHandle {
             session_id,
@@ -1082,7 +1374,56 @@ impl Drop for AgentSessionHandle {
     }
 }
 
-fn beat(mut channel: Box<dyn FrameChannel>, state: Arc<(Mutex<SessionState>, Condvar)>) {
+/// Keeps a desktop-owned agent lease tied to the live desktop daemon process:
+/// closing or dropping this guard (or killing the daemon) drops the connection
+/// and causes the broker to revoke the lease immediately.
+pub struct DesktopLeaseWatch {
+    state: Arc<(Mutex<SessionState>, Condvar)>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl DesktopLeaseWatch {
+    fn start(channel: Box<dyn FrameChannel>) -> Self {
+        let state = Arc::new((Mutex::new(SessionState { closed: false }), Condvar::new()));
+        let shared = Arc::clone(&state);
+        let thread = std::thread::Builder::new()
+            .name("kassiber-desktop-lease".into())
+            .spawn(move || beat(channel, shared, "desktop_owner_heartbeat"))
+            .ok();
+        DesktopLeaseWatch { state, thread }
+    }
+
+    pub fn close(&mut self) {
+        {
+            let (lock, wake) = &*self.state;
+            if let Ok(mut state) = lock.lock() {
+                state.closed = true;
+            }
+            wake.notify_all();
+        }
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl std::fmt::Debug for DesktopLeaseWatch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DesktopLeaseWatch").finish_non_exhaustive()
+    }
+}
+
+impl Drop for DesktopLeaseWatch {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+fn beat(
+    mut channel: Box<dyn FrameChannel>,
+    state: Arc<(Mutex<SessionState>, Condvar)>,
+    action: &'static str,
+) {
     let (lock, wake) = &*state;
     loop {
         let Ok(guard) = lock.lock() else { break };
@@ -1095,10 +1436,7 @@ fn beat(mut channel: Box<dyn FrameChannel>, state: Arc<(Mutex<SessionState>, Con
             break;
         }
         drop(guard);
-        if channel
-            .send_json(&request("agent_session_heartbeat", vec![]))
-            .is_err()
-        {
+        if channel.send_json(&request(action, vec![])).is_err() {
             break;
         }
     }
@@ -1127,6 +1465,10 @@ impl SystemHost {
 }
 
 impl Host for SystemHost {
+    fn endpoint_exists(&self) -> bool {
+        matches!(self.runtime.existing_endpoint(), Ok(Some(_)))
+    }
+
     fn connect(
         &self,
         timeout: Duration,
@@ -1151,6 +1493,14 @@ impl Host for SystemHost {
             .stdout(kassiber_ipc::process::Stdio::Null)
             .stderr(kassiber_ipc::process::Stdio::Null)
             .detach(true);
+        if !self.runtime.has_test_override() {
+            // Never inherit temporary Demo preference overrides into the
+            // shared per-user broker process; each desktop agent lease carries
+            // its own resolved preference paths explicitly.
+            for key in crate::service::ALLOWED_PREFERENCE_ENV_KEYS {
+                command.env_remove(key);
+            }
+        }
         command.spawn()?;
         Ok(())
     }

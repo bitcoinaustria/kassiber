@@ -48,9 +48,11 @@
     "stopGenerating": "Generierung stoppen",
     "sendMessage": "Nachricht senden",
     "loadingProviderSettings": "Die KI-Anbieter-Einstellungen dieses Buchs werden geladen…",
+    "providerSettingsFailed": "Die KI-Anbieter-Einstellungen dieses Buchs konnten nicht geladen werden. Öffne Einstellungen › Assistent, um sie erneut zu laden.",
     "loadingBook": "Dieses Buch wird geladen…",
     "queueMessage": "Nachricht in Warteschlange stellen",
     "attach": "Datei anhängen",
+    "sharePage": "{{page}} mit der nächsten Frage teilen",
     "removeAttachment": "Anhang entfernen",
     "removeAttachmentNamed": "{{filename}} entfernen",
     "dropToAttach": "Zum Anhängen loslassen",
@@ -132,7 +134,13 @@
       "title_other": "{{count}} angehängte Dateien sind abgelaufen",
       "body_one": "{{filenames}} wurde vor zu langer Zeit angehängt und war für den Assistenten nicht mehr lesbar, deshalb ist sie nicht mehr in diesem Chat. Hänge sie erneut an, falls sie noch gebraucht wird.",
       "body_other": "{{filenames}} wurden vor zu langer Zeit angehängt und waren für den Assistenten nicht mehr lesbar, deshalb sind sie nicht mehr in diesem Chat. Hänge sie erneut an, falls sie noch gebraucht werden."
-    }
+    },
+    "contextLabel": "Mit der nächsten Frage geteilt",
+    "contextPage": "Diese Seite",
+    "contextPinned": "Gefragt nach",
+    "contextOpen": "Gerade geöffnet",
+    "contextChart": "Diagrammauswahl",
+    "contextLeftOut": "Ausgelassen · zum Teilen klicken"
   },
   "prompts": {
     "reviewQuarantine": {
@@ -182,6 +190,59 @@
     "toolGroup_other": "{{count}} Tools verwendet",
     "toolGroupRunning_one": "Verwendet {{count}} Tool",
     "toolGroupRunning_other": "Verwendet {{count}} Tools"
+  },
+  "work": {
+    "thinking": "Denkt nach",
+    "thought": "Nachgedacht",
+    "workedFor": "{{duration}} gearbeitet",
+    "worked_one": "{{count}} Arbeitsschritt",
+    "worked_other": "{{count}} Arbeitsschritte",
+    "reading": "Liest {{area}}",
+    "read": "{{area}} gelesen",
+    "updating": "Aktualisiert {{area}}",
+    "updated": "{{area}} aktualisiert",
+    "drawing": "Zeichnet eine Darstellung",
+    "drew": "Darstellung gezeichnet",
+    "loadingTools": "Lädt Tools",
+    "loadedTools": "Tools geladen",
+    "using": "Verwendet {{tool}}",
+    "used": "{{tool}} verwendet",
+    "seconds": "{{value}} s",
+    "minutes": "{{minutes}} min {{seconds}} s",
+    "stepWithDuration": "{{label}}, {{duration}}",
+    "steps": "Arbeitsschritte",
+    "area": {
+      "transactions": "Transaktionen",
+      "reports": "Berichte",
+      "report": "Bereitschaft der Berichte",
+      "wallets": "Wallets",
+      "journals": "Journale",
+      "review": "Prüffälle",
+      "custody": "Verwahrung",
+      "source_funds": "Mittelherkunft",
+      "transfers": "Übertragungen",
+      "chain_analysis": "Chain-Analyse",
+      "rates": "Kurse",
+      "loans": "Darlehen",
+      "btcpay": "BTCPay",
+      "attachments": "Anhänge",
+      "saved_views": "gespeicherte Ansichten",
+      "maintenance": "Wartung",
+      "imports": "Importe",
+      "workspace": "Workspace",
+      "sources": "Quellen",
+      "documents": "Dokumente",
+      "audit": "Änderungen",
+      "activity": "Aktivität",
+      "profiles": "Bücher",
+      "overview": "Übersicht",
+      "egress": "Netzwerkaktivität",
+      "connections": "Verbindungen",
+      "backends": "Backends",
+      "next_actions": "nächste Schritte"
+    },
+    "allowed": "Erlaubt: {{action}}",
+    "denied": "Abgelehnt: {{action}}"
   },
   "facts": {
     "asset": "Asset",
@@ -424,6 +485,7 @@
   "modelPicker": {
     "cliDefault": "CLI-Standard",
     "selectModel": "Modell wählen",
+    "addProvider": "Anbieter hinzufügen",
     "noProviderConfigured": "Kein Anbieter konfiguriert",
     "selectAModel": "Ein Modell wählen",
     "models": "Modelle",
@@ -520,7 +582,11 @@
       "accept_coarse_prices": "Ungefähre Kurse übernehmen",
       "transactions_one": "{{count}} Transaktion",
       "transactions_other": "{{count}} Transaktionen",
-      "allCoarse": "jede Transaktion, die auf ihren ungefähren Kurs wartet"
+      "allCoarse": "jede Transaktion, die auf ihren ungefähren Kurs wartet",
+      "classify_pair_residual": "Differenz als Netzwerkgebühr verbuchen",
+      "residualNetworkFee": "Von dir bestätigte Netzwerkgebühr",
+      "channel_close": "Kanalschließung ins eigene Wallet verbuchen",
+      "closeFee": "Von dir angegebene Schließungsgebühr"
     },
     "tax": {
       "title": "Steuerliche Änderung je Jahr",
@@ -634,7 +700,9 @@
       "waiting_other": "{{count}} Freigaben ausstehend:",
       "review": "Ansehen"
     },
-    "announce": "Freigabe nötig: {{summary}}"
+    "announce": "Freigabe nötig: {{summary}}",
+    "allow": "Erlauben",
+    "deny": "Ablehnen"
   },
   "evidence": {
     "label": "Fehlender Nachweis",
@@ -697,10 +765,6 @@
     "focusTransaction": "Transaktion · {{date}}",
     "focusQuarantine": "Transaktion in Quarantäne · {{date}}",
     "focusGap": "Verwahrungslücke · {{date}}",
-    "seesLabel": "Der Assistent sieht:",
-    "contextOpen": "Geöffnet · {{label}}",
-    "contextPage": "Seite · {{page}}",
-    "contextPageItem": "Seite · {{page}} und die angezeigte Transaktion",
     "removeContext": "{{label}} nicht teilen",
     "askAbout": "Dazu fragen",
     "askAboutTransactionPrompt": "Erkläre diese Transaktion und ob ich mich um etwas davon kümmern muss.",
@@ -785,6 +849,7 @@
     },
     "drawing": "{{source}} wird aus deinen Büchern gezeichnet…",
     "provenance": "Von Kassiber aus deinen lokalen Büchern gezeichnet, nicht aus dem Text des Modells.",
+    "provenanceShort": "Von Kassiber aus deinen Büchern gezeichnet",
     "asOf": "Stand {{date}}",
     "unknownValue": "unbekannt",
     "measure": {
@@ -835,7 +900,8 @@
       "copyCsv": "Als CSV kopieren",
       "copied": "Kopiert",
       "expand": "Größer öffnen",
-      "openInApp": "In Kassiber öffnen"
+      "openInApp": "In Kassiber öffnen",
+      "more": "Weitere Aktionen"
     },
     "followUp": {
       "balanceOverTime": "Zeig meinen Saldo im Zeitverlauf",
@@ -1076,15 +1142,6 @@
       "binance": "Eine Binance-API-Verbindung wird benötigt."
     }
   },
-  "modelSetup": {
-    "title": "Wähle ein Modell aus",
-    "body": "Am besten ein Coding-Agent, bei dem du schon angemeldet bist. Kontaktiert wird erst, wenn du einen auswählst.",
-    "use": "Verwenden",
-    "retry": "Erneut prüfen",
-    "useAria": "{{name}} verwenden",
-    "other": "Lokale Modelle, Server und API-Schlüssel richtest du in den Einstellungen ein.",
-    "openSettings": "Einstellungen öffnen"
-  },
   "action": {
     "proposed": "Vom Assistenten vorgeschlagen",
     "applied": "Mit dem Assistenten angewendet",
@@ -1107,7 +1164,12 @@
       "policy": "Steuerliche Behandlung",
       "policyDefault": "Kassibers Standard für diese Art",
       "partial": "Verknüpfter Betrag",
-      "notes": "Notiz"
+      "notes": "Notiz",
+      "residual": "Von dir bestätigte Netzwerkgebühr",
+      "residualLoading": "Exakter Betrag wird gelesen …",
+      "residualNone": "Keine Differenz zu verbuchen: Kassiber lehnt das ab",
+      "residualFailed": "Der exakte Betrag ließ sich nicht lesen; bestätige, sobald er angezeigt wird",
+      "residualMismatch": "Der Assistent hat nicht genau diese Gebühr angegeben: Kassiber lehnt das ab, lass ihn das Paar neu lesen"
     },
     "dismiss": {
       "title": "Diese zwei nicht mehr als Übertragung vorschlagen",
@@ -1197,5 +1259,38 @@
       "classified": "Eingeordneter Betrag",
       "statusNow": "Status der Lücke"
     }
+  },
+  "setup": {
+    "title": "Assistent einrichten",
+    "body": "Wähle, wie Kassiber ein Modell erreicht. Kontaktiert wird erst, wenn du eines testest oder verwendest.",
+    "way": {
+      "local": {
+        "title": "Auf diesem Computer",
+        "body": "Ein Modellserver, der hier läuft, etwa Ollama oder LM Studio. Prompts bleiben auf diesem Computer.",
+        "which": "Welcher Server?"
+      },
+      "app": {
+        "title": "Über dein Abo",
+        "body": "Die Claude-, Codex-, Copilot- oder OpenCode-App, bei der du schon angemeldet bist.",
+        "which": "Welche App?"
+      },
+      "api": {
+        "title": "Mit einem API-Schlüssel",
+        "body": "Ein gehosteter Modelldienst, für den du einen API-Schlüssel hast.",
+        "which": "Welcher Dienst?"
+      }
+    },
+    "offline": "Nicht verfügbar, solange der Offline-Modus an ist.",
+    "use": "Verwenden",
+    "retry": "Erneut prüfen",
+    "useAria": "{{name}} verwenden",
+    "setUp": "Einrichten",
+    "proxyLine": "Eine Adresse für die Abos, die bei einem CLIProxyAPI-Server angemeldet sind.",
+    "chooseModel": "Modell wählen",
+    "useModel": "{{model}} verwenden",
+    "useModelEmpty": "Zuerst ein Modell wählen",
+    "testLater": "Jetzt wird nichts kontaktiert. Nach dem Setup testest du die Verbindung und wählst ein Modell im Assistenten.",
+    "checkLater": "Jetzt wird nichts kontaktiert. Kassiber prüft die App, wenn du den Assistenten zum ersten Mal verwendest.",
+    "savedUpdates": "{{name}} ist schon einer deiner Provider; Speichern aktualisiert ihn."
   }
 }

@@ -16,10 +16,13 @@ fn instant(raw: &str) -> Result<i64> {
         })
 }
 
-/// Whether `raw` precedes 1 March 2022 in Europe/Vienna (CET, so
-/// 2022-02-28T23:00:00Z), when the E 1kv's crypto Kennzahlen begin.
+/// Whether `raw` precedes 1 January 2022 in Europe/Vienna (CET, so
+/// 2021-12-31T23:00:00Z), when Kassiber starts the E 1kv's crypto
+/// Kennzahlen. The new rules took effect on 1 March 2022; Kassiber assumes
+/// the taxpayer opted to apply them to January and February 2022 as well
+/// (§ 124b Z 384 lit. c EStG), as Blockpit does.
 pub fn before_crypto_kennzahlen(raw: &str) -> Result<bool> {
-    Ok(instant(raw)? < time::parse("2022-02-28T23:00:00Z").unwrap())
+    Ok(instant(raw)? < time::parse("2021-12-31T23:00:00Z").unwrap())
 }
 
 pub fn vienna(raw: &str) -> Result<(i64, String)> {
@@ -131,14 +134,16 @@ mod tests {
         }
         assert!(vienna(" 2024-01-01 ").is_err());
         assert!(vienna("bad").is_err());
-        // 23:59:59 on 28 February in Vienna is still the old rules.
-        assert!(before_crypto_kennzahlen("2022-02-28T22:59:59Z").unwrap());
-        assert!(!before_crypto_kennzahlen("2022-02-28T23:00:00Z").unwrap());
-        assert!(before_crypto_kennzahlen("2022-03-01T00:59:59+02:00").unwrap());
-        assert!(!before_crypto_kennzahlen("2022-03-01T00:00:00+01:00").unwrap());
+        // 23:59:59 on 31 December 2021 in Vienna is still the old rules;
+        // January and February 2022 are under the option's new ones.
+        assert!(before_crypto_kennzahlen("2021-12-31T22:59:59Z").unwrap());
+        assert!(!before_crypto_kennzahlen("2021-12-31T23:00:00Z").unwrap());
+        assert!(before_crypto_kennzahlen("2022-01-01T00:59:59+02:00").unwrap());
+        assert!(!before_crypto_kennzahlen("2022-01-01T00:00:00+01:00").unwrap());
+        assert!(!before_crypto_kennzahlen("2022-02-28T22:59:59Z").unwrap());
         // A naive timestamp is UTC.
-        assert!(before_crypto_kennzahlen("2022-02-28T22:59:59").unwrap());
-        assert!(!before_crypto_kennzahlen("2022-03-01").unwrap());
+        assert!(before_crypto_kennzahlen("2021-12-31T22:59:59").unwrap());
+        assert!(!before_crypto_kennzahlen("2022-01-01").unwrap());
         assert!(before_crypto_kennzahlen("bad").is_err());
         assert_eq!(
             window(2025),

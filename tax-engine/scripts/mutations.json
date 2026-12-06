@@ -254,8 +254,8 @@
   {
     "id": "walk-sale-skips-the-priced-gate",
     "file": "tax-engine/core/src/ledger/walk.rs",
-    "find": "        if self.priced < needed && !marked {",
-    "replace": "        if false && self.priced < needed && !marked {",
+    "find": "        if self.priced < needed {",
+    "replace": "        if false && self.priced < needed {",
     "expect_failing": [
       "ledger::walk::tests::a_marked_swap_out_skips_the_gates_and_can_overdraw"
     ],
@@ -807,8 +807,8 @@
   {
     "id": "regimes-alt-fallback-disabled",
     "file": "tax-engine/core/src/ledger/regimes.rs",
-    "find": "                        regime = Regime::Alt;",
-    "replace": "                        regime = Regime::Neu;",
+    "find": "} else if self.alt.get(key) > 0 {\n                        Regime::Alt",
+    "replace": "} else if self.alt.get(key) > 0 {\n                        Regime::Neu",
     "expect_failing": [
       "ledger::regimes::tests::a_post_cutoff_sale_from_an_alt_only_wallet_is_alt"
     ],
@@ -817,8 +817,8 @@
   {
     "id": "regimes-alt-fallback-always",
     "file": "tax-engine/core/src/ledger/regimes.rs",
-    "find": "                    if self.neu.get(key) == 0 {",
-    "replace": "                    if true {",
+    "find": "if mixed {\n                        first",
+    "replace": "if mixed {\n                        Regime::Alt",
     "expect_failing": [
       "ledger::regimes::tests::a_sale_from_a_mixed_wallet_elects_neu"
     ],
@@ -827,7 +827,7 @@
   {
     "id": "regimes-election-not-recorded",
     "file": "tax-engine/core/src/ledger/regimes.rs",
-    "find": "                        self.out.elected.insert(index);",
+    "find": "                    self.out.elected.insert(index);",
     "replace": "",
     "expect_failing": [
       "ledger::regimes::tests::a_sale_from_a_mixed_wallet_elects_neu",
@@ -839,8 +839,8 @@
   {
     "id": "regimes-election-without-alt",
     "file": "tax-engine/core/src/ledger/regimes.rs",
-    "find": "                } else if regime == Regime::Neu && self.alt.get(key) > 0 {",
-    "replace": "                } else if regime == Regime::Neu {",
+    "find": "let mixed = self.alt.get(key) > 0 && self.neu.get(key) > 0;",
+    "replace": "let mixed = self.neu.get(key) > 0;",
     "expect_failing": [
       "ledger::regimes::tests::a_sale_from_a_neu_only_wallet_is_forced_neu"
     ],
@@ -849,8 +849,8 @@
   {
     "id": "regimes-override-depletes-the-time-regime",
     "file": "tax-engine/core/src/ledger/regimes.rs",
-    "find": "                    regime = chosen;\n",
-    "replace": "                    let _ = chosen;\n",
+    "find": "let regime = row.regime_override.unwrap_or_else(|| {",
+    "replace": "let regime = None::<Regime>.unwrap_or_else(|| {",
     "expect_failing": [
       "a_reviewed_alt_sale_leaves_neu_inventory_for_the_next_sale",
       "ledger::normalize::tests::austrian_events_and_moves_take_the_trackers_regimes_and_their_overrides"
@@ -881,8 +881,8 @@
   {
     "id": "regimes-move-draws-alt-first",
     "file": "tax-engine/core/src/ledger/regimes.rs",
-    "find": "            Regime::Neu => [Regime::Neu, Regime::Alt],",
-    "replace": "            Regime::Neu => [Regime::Alt, Regime::Neu],",
+    "find": "        Regime::Neu => [Regime::Neu, Regime::Alt],",
+    "replace": "        Regime::Neu => [Regime::Alt, Regime::Neu],",
     "expect_failing": [
       "ledger::regimes::tests::a_move_carries_regimes_spills_and_pays_its_fee_first"
     ],
@@ -901,7 +901,7 @@
   {
     "id": "regimes-move-fee-from-last-regime",
     "file": "tax-engine/core/src/ledger/regimes.rs",
-    "find": "        for regime in order {\n            let fee_slice = moved[slot(regime)].min(remaining_fee);",
+    "find": "        for regime in disposal_order(out_row.regime_override.unwrap_or(preferred)) {\n            let fee_slice = moved[slot(regime)].min(remaining_fee);",
     "replace": "        for regime in [order[1], order[0]] {\n            let fee_slice = moved[slot(regime)].min(remaining_fee);",
     "expect_failing": [
       "ledger::regimes::tests::a_move_carries_regimes_spills_and_pays_its_fee_first"
@@ -954,7 +954,7 @@
     "id": "normalize-override-keeps-election",
     "file": "tax-engine/core/src/ledger/normalize.rs",
     "find": "            Some(chosen) => (Some(chosen), None),",
-    "replace": "            Some(chosen) => (Some(chosen), basis),",
+    "replace": "            Some(chosen) => (Some(chosen), Some(REGIME_BASIS_ELECTION)),",
     "expect_failing": [
       "ledger::normalize::tests::austrian_events_and_moves_take_the_trackers_regimes_and_their_overrides"
     ],
@@ -966,8 +966,7 @@
     "find": "        Ok(match row.regime_override {",
     "replace": "        Ok(match None::<Regime> {",
     "expect_failing": [
-      "ledger::normalize::tests::austrian_events_and_moves_take_the_trackers_regimes_and_their_overrides",
-      "the_ledger_operation_reproduces_every_stored_response"
+      "ledger::normalize::tests::austrian_events_and_moves_take_the_trackers_regimes_and_their_overrides"
     ],
     "rule": "A reviewed regime override is the event's regime."
   },
@@ -975,11 +974,9 @@
     "id": "normalize-move-override-ignored",
     "file": "tax-engine/core/src/ledger/normalize.rs",
     "find": "                out_row\n                    .regime_override\n                    .or_else(|| self.tracked.regimes.get(&pair.out).copied()),",
-    "replace": "                self.tracked.regimes.get(&pair.out).copied(),",
+    "replace": "                if out_row.regime_override.is_some() { Some(regimes::timestamp_regime(out_row)?) } else { self.tracked.regimes.get(&pair.out).copied() },",
     "expect_failing": [
-      "ledger::normalize::tests::austrian_events_and_moves_take_the_trackers_regimes_and_their_overrides",
-      "ledger::walk::tests::austrian_moves_carry_the_pool_in_their_notes_and_audit",
-      "the_ledger_operation_reproduces_every_stored_response"
+      "ledger::normalize::tests::austrian_events_and_moves_take_the_trackers_regimes_and_their_overrides"
     ],
     "rule": "A regime override on a move's out leg is the move's regime."
   },
@@ -1303,7 +1300,7 @@
   {
     "id": "carry-austrian-books-carried",
     "file": "tax-engine/core/src/ledger/carry.rs",
-    "find": "    if matches!(book.request.policy.country, Country::At {}) {\n        return Ok(carry);\n    }",
+    "find": "    if matches!(book.request.policy.country, Country::At { .. }) {\n        return Ok(carry);\n    }",
     "replace": "    if false {\n        return Ok(carry);\n    }",
     "expect_failing": [
       "the_ledger_operation_reproduces_every_stored_response",
@@ -2442,5 +2439,25 @@
       "a_generic_books_own_tax_year_cuts_in_its_zone"
     ],
     "rule": "A generic book's own tax year groups its yearly totals by the year that starts on its chosen day."
+  },
+  {
+    "id": "mixed-fee-rounded-up",
+    "file": "tax-engine/core/src/ledger/walk.rs",
+    "find": "first * total_fee / gross",
+    "replace": "(first * total_fee).div_ceil(gross)",
+    "expect_failing": [
+      "ledger::compose::tests::mixed_disposal_keeps_its_row_and_splits_the_wallets_fee_and_proceeds"
+    ],
+    "rule": "The elected slice rounds its proportional fee down to integer msat."
+  },
+  {
+    "id": "mixed-proceeds-duplicated",
+    "file": "tax-engine/core/src/ledger/walk.rs",
+    "find": "rest.fiat_value = Fiat::Finite(num::sub(total, &value)?);",
+    "replace": "rest.fiat_value = Fiat::Finite(total.clone());",
+    "expect_failing": [
+      "ledger::compose::tests::mixed_disposal_keeps_its_row_and_splits_the_wallets_fee_and_proceeds"
+    ],
+    "rule": "The second slice receives the exact proceeds remaining after the elected slice."
   }
 ]

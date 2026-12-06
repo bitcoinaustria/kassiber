@@ -120,6 +120,11 @@ pub fn restore(app: &mut App) {
         }
         store.written = Some(Value::Object(doc));
     }
+    // A launch that can remember counts toward the one-time star hint (after `written`, so the
+    // new count is saved). Tooling runs and tests have no file and never count.
+    if l.path.is_some() && !l.read_only {
+        crate::star::count_launch(app);
+    }
     app.persist = store;
 }
 
@@ -175,6 +180,7 @@ fn apply(app: &mut App, p: &UiPrefs) {
     s.closed_bar = p.closed_bar;
     s.dock_position = p.dock_position;
     s.permission_mode = p.permission_mode;
+    s.agent_host = p.agent_host;
     s.tool_profiles = p
         .tool_profiles
         .iter()
@@ -183,6 +189,16 @@ fn apply(app: &mut App, p: &UiPrefs) {
     app.detail.width = p.side_panel_width;
     app.assistant.tab_open = p.assistant_panel_open;
     app.assistant.selection = p.model_selection.clone();
+    app.assistant.selection_row = p.model_selection.as_ref().and_then(|(name, _)| {
+        let (kind, base_url) = p.model_selection_row.clone()?;
+        Some(crate::assistant::model::RowId {
+            name: name.clone(),
+            kind,
+            base_url,
+        })
+    });
+    // Checked against the open book's rows once they arrive (`picker::carry_selection`).
+    app.assistant.selection_settled = false;
     app.assistant.picker.favorites = p.model_favorites.clone();
     // A new chat starts in the default mode (`assistantDefaultPermissionMode`).
     if let Some(m) = crate::assistant::PermissionMode::ALL
@@ -208,6 +224,7 @@ fn apply(app: &mut App, p: &UiPrefs) {
     }
     app.ov.holdings = p.holdings_view.clone();
     app.ov.layout = p.overview_layout.clone();
+    app.star.prompt = p.star_prompt.clone();
 }
 
 fn apply_sort(app: &mut App, table: &str, sort: Option<&Sort>) {
@@ -343,6 +360,7 @@ fn capture(app: &App, store: &mut Store) -> UiPrefs {
             desc: app.reports.ledger.journals.table.desc,
         }),
     );
+    let selection = crate::demo::persisted_selection(app);
     UiPrefs {
         lang: a.lang,
         currency: a.currency,
@@ -366,7 +384,11 @@ fn capture(app: &App, store: &mut Store) -> UiPrefs {
         developer_tools: a.developer_tools,
         alpha_visible: a.alpha_visible,
         nav_collapsed: a.nav_collapsed,
-        model_selection: app.assistant.selection.clone(),
+        model_selection: selection.clone().map(|(p, m, _)| (p, m)),
+        model_selection_row: selection.and_then(|(_, _, row)| {
+            let r = row?;
+            Some((r.kind, r.base_url))
+        }),
         model_favorites: app.assistant.picker.favorites.clone(),
         dock_position: s.dock_position,
         closed_bar: s.closed_bar,
@@ -377,6 +399,7 @@ fn capture(app: &App, store: &mut Store) -> UiPrefs {
             .width
             .clamp(model::SIDE_PANEL_MIN_WIDTH, model::SIDE_PANEL_MAX_WIDTH),
         permission_mode: s.permission_mode,
+        agent_host: s.agent_host,
         tool_profiles: s
             .tool_profiles
             .iter()
@@ -408,6 +431,7 @@ fn capture(app: &App, store: &mut Store) -> UiPrefs {
             }
             m
         },
+        star_prompt: app.star.prompt.clone(),
     }
 }
 
@@ -530,6 +554,104 @@ mod tests {
     use super::*;
     use crate::transactions::model::{Period, Range};
     use std::path::Path;
+
+    #[test]
+    fn the_agent_host_survives_a_book_reset() {
+        let mut app = crate::app::tests::quiet_app();
+        let mut store = Store::default();
+        apply(
+            &mut app,
+            &UiPrefs {
+                agent_host: "vscode",
+                ..UiPrefs::default()
+            },
+        );
+        // A lock, unlock or book switch resets the book's state; the pick is not the book's.
+        app.reset_book_state();
+        assert_eq!(capture(&app, &mut store).agent_host, "vscode");
+    }
+
+    fn book_rows(
+        rows: serde_json::Value,
+    ) -> crate::app::Load<Vec<crate::assistant::model::Provider>> {
+        crate::app::Load::Ready(crate::assistant::model::Provider::parse_list(
+            &serde_json::json!({ "providers": rows }),
+        ))
+    }
+
+    fn launched_with(selection: serde_json::Value) -> App {
+        let doc =
+            serde_json::json!({"schemaVersion": 1, "ui": {"assistantModelSelection": selection}});
+        let mut app = crate::app::tests::quiet_app();
+        apply(&mut app, &UiPrefs::read(&doc));
+        app
+    }
+
+    fn sel(app: &App) -> Option<(&str, &str)> {
+        app.assistant
+            .selection
+            .as_ref()
+            .map(|(p, m)| (p.as_str(), m.as_str()))
+    }
+
+    /// The model choice is saved with the row it was made on (kind and endpoint) and, after a
+    /// restart, holds only on that row: a same-named row at another endpoint or of another
+    /// kind does not take it, and the book's default does.
+    #[test]
+    fn a_restart_keeps_the_choice_bound_to_its_row() {
+        let saved = serde_json::json!({"provider": "work", "model": "m",
+            "kind": "remote", "baseUrl": "https://a.example/v1"});
+        let ollama = serde_json::json!({"name": "ollama", "base_url": "http://localhost:11434/v1",
+            "kind": "local", "enabled": true, "is_default": true, "default_model": "llama"});
+        let work = |url: &str, kind: &str| {
+            serde_json::json!({"name": "work", "base_url": url, "kind": kind, "enabled": true,
+                "acknowledged_at": "2026-12-01T00:00:00Z"})
+        };
+        for (row, kept) in [
+            (work("https://a.example/v1", "remote"), true),
+            (work("https://b.example/v1", "remote"), false),
+            (work("https://a.example/v1", "tee"), false),
+            (work("codex-cli://default", "remote"), false),
+        ] {
+            let mut app = launched_with(saved.clone());
+            app.assistant.providers = book_rows(serde_json::json!([ollama.clone(), row.clone()]));
+            crate::assistant::picker::poll(&mut app, &mut rune::Tx::default());
+            let want = if kept {
+                ("work", "m")
+            } else {
+                ("ollama", "llama")
+            };
+            assert_eq!(sel(&app), Some(want), "{row}");
+        }
+        // Saved again with its row.
+        let app = launched_with(saved);
+        let p = capture(&app, &mut Store::default());
+        assert_eq!(
+            p.model_selection_row,
+            Some(("remote".into(), "https://a.example/v1".into()))
+        );
+    }
+
+    /// A choice saved by a build that kept only the name (no kind or endpoint) is read without
+    /// a row: a server that happens to be called `codex` never takes a Codex model, while this
+    /// book's Codex app does.
+    #[test]
+    fn a_choice_saved_without_its_row_never_lands_on_a_server_by_name() {
+        let saved = serde_json::json!({"provider": "codex", "model": "gpt-6.2-sol"});
+        let server = serde_json::json!({"name": "codex", "base_url": "https://llm.example.net/v1",
+            "kind": "remote", "enabled": true, "acknowledged_at": "2026-12-01T00:00:00Z"});
+        let mut app = launched_with(saved.clone());
+        assert_eq!(app.assistant.selection_row, None);
+        app.assistant.providers = book_rows(serde_json::json!([server.clone()]));
+        crate::assistant::picker::poll(&mut app, &mut rune::Tx::default());
+        assert_eq!(sel(&app), None);
+        let app_row = serde_json::json!({"name": "codex-cli", "base_url": "codex-cli://default",
+            "kind": "remote", "enabled": true, "acknowledged_at": "2026-12-01T00:00:00Z"});
+        let mut app = launched_with(saved);
+        app.assistant.providers = book_rows(serde_json::json!([server, app_row]));
+        crate::assistant::picker::poll(&mut app, &mut rune::Tx::default());
+        assert_eq!(sel(&app), Some(("codex-cli", "gpt-6.2-sol")));
+    }
 
     #[test]
     fn the_period_is_filed_under_the_book_that_is_open() {

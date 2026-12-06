@@ -110,6 +110,13 @@ pub fn protocol_scope(row: &Value) -> (String, Option<String>, Option<String>) {
     }
 }
 
+/// Whether a row is a custodial platform's (an exchange or broker wallet, or
+/// a wallet the owner bound to one): its credits are the platform's ledger,
+/// not an owned on-chain receipt.
+pub fn is_platform_row(row: &Value) -> bool {
+    crate::interpretation::platforms::is_platform_row(row)
+}
+
 /// Read-only matching adapters reuse the custody identity and timestamp rules.
 pub fn matching_scope(row: &Value) -> Option<(String, String, String, String)> {
     crate::graph::onchain_scope(row)

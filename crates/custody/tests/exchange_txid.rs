@@ -1,9 +1,62 @@
 //! Real-writer Strike and River books (tests/test_exchange_txid_transfer.py):
 //! an exact exchange withdrawal books an exchange_txid_exact move, and every
-//! less exact variant keeps its hold. Whole finalized stage, compared with
-//! Python (crates/custody/scripts/gen_exchange_txid_vectors.py).
+//! less exact variant keeps its hold. Whole finalized stage, frozen from
+//! Python (crates/custody/scripts/gen_exchange_txid_vectors.py); the split
+//! payouts (`*_two_outputs`, `*_two_wallets`) were rewritten when they began
+//! to book (docs/reference/custody-resolution.md#exchange-withdrawals-that-name-their-txid).
+//!
+//! `KASSIBER_GOLDEN_WRITE=1` rewrites each mismatching case's `expected`
+//! from the current output instead of failing and prints the changed fields
+//! (docs/plan/22-python-removal.md#generators-become-frozen-goldens).
+//! Refused under `CI`.
 use kassiber_custody::codec;
 use kassiber_pyjson::{Key, Value as Py};
+use std::sync::Mutex;
+
+const FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../tests/fixtures/custody_exchange_txid_stage.json"
+);
+/// Cases whose expected stage books the automatic move.
+const BOOKED: [&str; 3] = ["_exact", "_two_outputs", "_two_wallets"];
+
+fn golden_write() -> bool {
+    let write = std::env::var_os("KASSIBER_GOLDEN_WRITE").is_some_and(|v| v == "1");
+    assert!(
+        !(write && std::env::var_os("CI").is_some()),
+        "KASSIBER_GOLDEN_WRITE is refused in CI"
+    );
+    write
+}
+
+/// Every field that differs between two documents, as `path: old -> new`.
+fn structural_diff(
+    path: &str,
+    old: &serde_json::Value,
+    new: &serde_json::Value,
+    out: &mut Vec<String>,
+) {
+    use serde_json::Value as J;
+    match (old, new) {
+        (J::Object(a), J::Object(b)) => {
+            let keys: std::collections::BTreeSet<&String> = a.keys().chain(b.keys()).collect();
+            for key in keys {
+                let at = format!("{path}.{key}");
+                match (a.get(key), b.get(key)) {
+                    (Some(x), Some(y)) => structural_diff(&at, x, y, out),
+                    (x, y) => out.push(format!("{at}: {x:?} -> {y:?}")),
+                }
+            }
+        }
+        (J::Array(a), J::Array(b)) if a.len() == b.len() => {
+            for (i, (x, y)) in a.iter().zip(b).enumerate() {
+                structural_diff(&format!("{path}[{i}]"), x, y, out);
+            }
+        }
+        _ if old != new => out.push(format!("{path}: {old} -> {new}")),
+        _ => {}
+    }
+}
 
 fn get<'a>(v: &'a Py, name: &str) -> &'a Py {
     match v {
@@ -18,11 +71,49 @@ fn get<'a>(v: &'a Py, name: &str) -> &'a Py {
     }
 }
 
+/// Serializes golden rewrites across the parallel test threads.
+static WRITE: Mutex<()> = Mutex::new(());
+
+fn rewrite(name: &str, actual: Py) {
+    let _guard = WRITE.lock().unwrap();
+    let text = std::fs::read_to_string(FIXTURE).unwrap();
+    let Py::List(mut cases) = codec::loads(&text).unwrap() else {
+        panic!("cases")
+    };
+    let case = cases
+        .iter_mut()
+        .find(|case| get(case, "case") == &Py::Str(name.into()))
+        .expect(name);
+    let Py::Dict(entries) = case else {
+        panic!("case")
+    };
+    let slot = entries
+        .iter_mut()
+        .find(|(k, _)| *k == Key::Str("expected".into()))
+        .expect("expected");
+    let json = |v: &Py| -> serde_json::Value {
+        serde_json::from_str(&codec::dumps(v, true).unwrap()).unwrap()
+    };
+    let mut changed = Vec::new();
+    structural_diff("", &json(&slot.1), &json(&actual), &mut changed);
+    eprintln!("{name}: {} changed field(s)", changed.len());
+    for line in &changed {
+        eprintln!("  {line}");
+    }
+    slot.1 = actual;
+    let options = kassiber_pyjson::Options::new().sort_keys(true);
+    let mut out = kassiber_pyjson::dumps(&Py::List(cases), &options).unwrap();
+    out.push('\n');
+    // Atomically: another case's `check` reads the fixture without the
+    // lock, so it must see the old file or the new one, never a partial
+    // write. The temporary file sits beside the fixture (one filesystem).
+    let temporary = format!("{FIXTURE}.{}.tmp", std::process::id());
+    std::fs::write(&temporary, out).unwrap();
+    std::fs::rename(&temporary, FIXTURE).unwrap();
+}
+
 fn check(name: &str) {
-    let Py::List(cases) = codec::loads(include_str!(
-        "../../../tests/fixtures/custody_exchange_txid_stage.json"
-    ))
-    .unwrap() else {
+    let Py::List(cases) = codec::loads(&std::fs::read_to_string(FIXTURE).unwrap()).unwrap() else {
         panic!("cases")
     };
     let case = cases
@@ -37,16 +128,20 @@ fn check(name: &str) {
         .unwrap()
         .py(&rows.transactions)
         .unwrap();
-    let projection = codec::dumps(&projection, true).unwrap();
+    let text = codec::dumps(&projection, true).unwrap();
+    if text != codec::dumps(get(case, "expected"), true).unwrap() && golden_write() {
+        rewrite(name, projection);
+    } else {
+        assert_eq!(
+            text,
+            codec::dumps(get(case, "expected"), true).unwrap(),
+            "{name}"
+        );
+    }
+    // Only the exact single and split payouts book the move.
     assert_eq!(
-        projection,
-        codec::dumps(get(case, "expected"), true).unwrap(),
-        "{name}"
-    );
-    // The frozen Python result itself books the exact match only.
-    assert_eq!(
-        projection.contains("exchange_txid_exact"),
-        name.ends_with("_exact"),
+        text.contains("exchange_txid_exact"),
+        BOOKED.iter().any(|suffix| name.ends_with(suffix)),
         "{name}"
     );
 }

@@ -7,8 +7,7 @@ use serde_json::Value;
 
 use super::draft::{self, f, opt_s, s};
 use super::widgets::{
-    dirty_dot, fact, field_label, hint, select_menu, select_trigger, small_button, toggle_select,
-    value,
+    dirty_dot, fact, field_label, hint, select_menu, select_trigger, toggle_select, value,
 };
 use super::{Open, Select, Tab};
 use crate::app::App;
@@ -58,11 +57,11 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
     )
     .truncate();
     let copy_txid = copy_button(
+        app,
         tk,
         "txd-copy-txid",
         &t("transactions:details.transactionId"),
         copy_full,
-        true,
     );
     let price = if o.draft.pricing_source_kind.as_deref() == Some("manual_override")
         && !o.draft.manual_price.is_empty()
@@ -96,23 +95,26 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
         type_label(&source_type)
     );
     let explorer: El = match super::dialogs::explorer_target(app, r) {
-        Some((label, _)) => row()
-            .key("txd-details-explorer")
-            .gap(tk.r(0.25))
-            .center_y()
-            .role("link")
-            .label(tr(
-                "transactions:sourceRecord.openOn",
-                &[("txid", &draft::short_txid(&id_full)), ("explorer", &label)],
-            ))
-            .focusable(true)
-            .on_press(|a: &mut App| {
-                if let Some(o) = a.detail.open.as_mut() {
-                    o.explorer_open = true;
-                }
-            })
-            .child(text(label).font(tk.tsm(500.0)).color(tk.fg))
-            .child(ic(&I::EXTERNAL_LINK, tk.r(0.75), tk.fg)),
+        Some((label, _)) => crate::ui::button::button_trailing(
+            tk,
+            "txd-details-explorer",
+            super::widgets::Variant::Link,
+            super::widgets::Size::Xs,
+            None,
+            &label,
+            &I::EXTERNAL_LINK,
+            true,
+        )
+        .role("link")
+        .label(tr(
+            "transactions:sourceRecord.openOn",
+            &[("txid", &draft::short_txid(&id_full)), ("explorer", &label)],
+        ))
+        .on_press(|a: &mut App| {
+            if let Some(o) = a.detail.open.as_mut() {
+                o.explorer_open = true;
+            }
+        }),
         None => value(tk, t("transactions:sourceRecord.noExplorer")).color(tk.muted_fg),
     };
     let tags: El = if o.draft.tags.is_empty() {
@@ -161,15 +163,15 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
         tk.fg,
         hide && !ext_differs,
     )
-    .truncate();
-    let copy_ext = (!ext_differs)
-        .then(|| copy_button(tk, "txd-copy-ext", &ext_label, ext_value.clone(), true));
+    .truncate_middle();
+    let copy_ext =
+        (!ext_differs).then(|| copy_button(app, tk, "txd-copy-ext", &ext_label, ext_value.clone()));
     let note: El = if o.draft.note.trim().is_empty() {
         value(tk, t("transactions:details.noteNone")).color(tk.muted_fg)
     } else {
         super::widgets::sens(tk, o.draft.note.clone(), tk.tsm(500.0), tk.fg, hide)
             .max_lines(2)
-            .wrap()
+            .wrap_anywhere()
     };
     let cells = vec![
         super::widgets::fact_with(
@@ -188,7 +190,9 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
             super::widgets::sens(tk, price, tk.tsm(500.0), tk.fg, hide),
         ),
         fact(tk, &t("transactions:sourceRecord.source"), None, false, {
-            let e = super::widgets::sens(tk, source.clone(), tk.tsm(500.0), tk.fg, hide).truncate();
+            // "Wallet · kind": both ends tell sources apart.
+            let e = super::widgets::sens(tk, source.clone(), tk.tsm(500.0), tk.fg, hide)
+                .truncate_middle();
             if hide {
                 e
             } else {
@@ -247,26 +251,20 @@ pub fn details(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) -> 
         .children(super::rail::commercial(app, tk, o))
 }
 
-/// The label-row copy button (`rounded-sm text-muted-foreground`, Copy 0.75 rem, no padding).
-fn copy_button(tk: &Tk, key: &str, label: &str, payload: String, enabled: bool) -> El {
-    let name = tr("transactions:infoHint.copy", &[("label", label)]);
-    let mut b = row()
-        .key(key.to_owned())
-        .center()
-        .radius(tk.r(0.25))
-        .role("button")
-        .label(name.clone())
-        .help(name)
-        .focusable(true)
-        .child(ic(&I::COPY, tk.r(0.75), tk.muted_fg));
-    if enabled {
-        b = b.on_press_tx(move |a: &mut App, tx: &mut Tx| {
-            crate::settings::effects::copy(a, tx, payload.clone())
-        });
-    } else {
-        b = b.disabled(true).opacity(0.4);
-    }
-    b
+/// The label-row copy button: `crate::ui::copy_button`, a 1 rem ghost square that fits the label
+/// row, keeping its check in `detail.copied`.
+fn copy_button(app: &App, tk: &Tk, key: &str, label: &str, payload: String) -> El {
+    let k = key.to_owned();
+    crate::ui::copy_button(
+        tk,
+        key,
+        crate::ui::button::Variant::Ghost,
+        tk.r(1.0),
+        tr("transactions:infoHint.copy", &[("label", label)]),
+        crate::ui::copied(&app.detail.copied, key, app.clock),
+        payload,
+        move |a, until| a.detail.copied = Some((k.clone(), until)),
+    )
 }
 
 /// `typeLabel(sourceType)`.
@@ -411,15 +409,20 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
     }
     for (i, tag) in o.draft.tags.iter().enumerate() {
         let tg = tag.clone();
+        // `ui::filter_chip`'s look, built here because the privacy modes blur the tag's name.
+        let h = tk.r(1.5);
         chips = chips.child(
             row()
                 .key(format!("txd-tag-{i}"))
-                .px(tk.r(0.5))
-                .py(tk.r(0.25))
+                .h(h)
+                .pl(tk.r(0.625))
+                .pr(tk.r(0.375))
                 .gap(tk.r(0.25))
                 .center_y()
-                .radius(tk.r(0.375))
-                .fill(tk.muted)
+                .radius(h / 2.0)
+                .fill(crate::ui::button::soft_fill(tk))
+                .hover(tk.fg.alpha(if tk.dark { 0.06 } else { 0.05 }))
+                .hover_group()
                 .role("button")
                 .label(tr("transactions:classify.removeTagAria", &[("tag", tag)]))
                 .focusable(true)
@@ -435,7 +438,11 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
                     tk.fg,
                     hide,
                 ))
-                .child(ic(&I::X, tk.r(0.75), tk.muted_fg)),
+                .child(
+                    ic(&I::X, tk.r(0.75), tk.muted_fg)
+                        .group_color(tk.fg)
+                        .a11y_hidden(),
+                ),
         );
     }
     let input = TextInput::new(&app.detail.tag)
@@ -457,8 +464,8 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
     let add = super::widgets::icon_button(
         tk,
         "txd-tag-add",
-        super::widgets::Variant::Outline,
-        tk.r(2.25),
+        super::widgets::Variant::Ghost,
+        tk.r(2.0),
         &I::PLUS,
         tk.r(1.0),
         t("transactions:classify.addTagAria"),
@@ -473,29 +480,16 @@ pub fn classify(app: &App, tk: &Tk, o: &Open, r: &Value, layer: &mut Vec<El>) ->
         let name = key.map(t).unwrap_or_else(|| code.to_string());
         let code = code.to_string();
         sugg = sugg.child(
-            row()
-                .key(format!("txd-sugg-{code}"))
-                .px(tk.r(0.5))
-                .py(tk.r(0.25))
-                .center_y()
-                .radius(tk.r(0.375))
-                .border(1.0, tk.border)
-                .hover(tk.muted)
-                .role("button")
-                .label(tr(
-                    "transactions:classify.suggestionPrefix",
-                    &[("tag", &name)],
-                ))
-                .focusable(true)
-                .on_press(move |a: &mut App| add_tag(a, &code))
-                .child(
-                    text(tr(
-                        "transactions:classify.suggestionPrefix",
-                        &[("tag", &name)],
-                    ))
-                    .font(tk.txs(400.0))
-                    .color(tk.muted_fg),
-                ),
+            super::widgets::button(
+                tk,
+                format!("txd-sugg-{code}"),
+                super::widgets::Variant::Ghost,
+                super::widgets::Size::Xs,
+                None,
+                &tr("transactions:classify.suggestionPrefix", &[("tag", &name)]),
+                true,
+            )
+            .on_press(move |a: &mut App| add_tag(a, &code)),
         );
     }
     // "(press <kbd>t</kbd> anywhere to focus)" (`text-xs font-normal text-muted-foreground`).
@@ -670,7 +664,15 @@ fn loan_role(app: &App, tk: &Tk, o: &Open, r: &Value) -> Option<El> {
         .border(1.0, tk.border);
     for (i, (key, as_)) in items.into_iter().enumerate() {
         let a2 = as_;
-        let mut b = small_button(tk, format!("txd-loan-{i}"), None, &t(key), true, !busy);
+        let mut b = super::widgets::button(
+            tk,
+            format!("txd-loan-{i}"),
+            super::widgets::Variant::Outline,
+            super::widgets::Size::Xs,
+            None,
+            &t(key),
+            !busy,
+        );
         if !busy {
             b = b.on_press(move |a: &mut App| super::actions::loan_mark(a, a2));
         }
@@ -1237,13 +1239,12 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                 )
             };
             let mut buttons = row().gap(tk.r(0.5)).flex_wrap().child(
-                super::widgets::button_with(
+                super::widgets::button(
                     tk,
                     "txd-exact-manual",
                     super::widgets::Variant::Outline,
                     super::widgets::Size::Sm,
                     Some(&I::SAVE),
-                    Some(tk.r(0.875)),
                     &t("transactions:pricing.exactManualPrice"),
                     true,
                 )
@@ -1251,13 +1252,12 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
             );
             if host_settings {
                 buttons = buttons.child(
-                    super::widgets::button_with(
+                    super::widgets::button(
                         tk,
                         "txd-rate-settings",
                         super::widgets::Variant::Outline,
                         super::widgets::Size::Sm,
                         Some(&I::SLIDERS_HORIZONTAL),
-                        Some(tk.r(0.875)),
                         &t("transactions:pricing.openRateSettings"),
                         true,
                     )
@@ -1289,7 +1289,7 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
                                 text(body_text)
                                     .font(tk.txs(400.0))
                                     .color(tk.muted_fg)
-                                    .wrap(),
+                                    .wrap_anywhere(),
                             ),
                     )
                     .child(buttons),
@@ -1325,13 +1325,12 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
         let mut buttons = row().gap(tk.r(0.5)).mt(tk.r(0.75)).flex_wrap();
         if host_settings {
             buttons = buttons.child(
-                super::widgets::button_with(
+                super::widgets::button(
                     tk,
                     "txd-rate-settings-2",
                     super::widgets::Variant::Outline,
                     super::widgets::Size::Sm,
                     Some(&I::SLIDERS_HORIZONTAL),
-                    Some(tk.r(0.875)),
                     &t("transactions:pricing.openRateSettings"),
                     true,
                 )
@@ -1339,13 +1338,12 @@ pub fn pricing(app: &App, tk: &Tk, o: &Open, r: &Value) -> El {
             );
         }
         buttons = buttons.child(
-            super::widgets::button_with(
+            super::widgets::button(
                 tk,
                 "txd-manual-exact-2",
                 super::widgets::Variant::Outline,
                 super::widgets::Size::Sm,
                 Some(&I::SAVE),
-                Some(tk.r(0.875)),
                 &t("transactions:pricing.manualExactPrice"),
                 true,
             )

@@ -51,8 +51,17 @@ pub fn request_create_profile(app: &mut App, ws: &Workspace, source: Option<&Pro
     });
 }
 
-/// Book settings for `p` (`requestRenameProfile`).
+/// Book settings for `p` (`requestRenameProfile`): the open book's in Settings › Book, another
+/// book's in the dialog.
 pub fn request_book_settings(app: &mut App, ws: &Workspace, p: &Profile) {
+    let profiles = super::model::parse(app.read("ui.profiles.snapshot").unwrap_or(&Value::Null));
+    if profiles.active_workspace == ws.id && profiles.active_profile == p.id {
+        app.reports.books.popup = None;
+        if crate::settings::open_index(app, crate::settings::BOOK) {
+            super::settings::open_page(app, &ws.id, &p.id, &p.name);
+        }
+        return;
+    }
     super::settings::open(app, &ws.id, &p.id, &p.name);
 }
 
@@ -192,6 +201,11 @@ fn send(app: &mut App, kind: &str, args: Value, tag: &'static str) {
 
 /// A successful save: close, and re-read what the book list and the shell show.
 fn finish(app: &mut App) {
+    // Settings › Book stays open on the book it saved.
+    let page = (app.reports.books.form.page).then(|| {
+        let f = &app.reports.books.form;
+        (f.ws.clone(), f.profile_id.clone())
+    });
     if matches!(app.reports.books.dialog, Some(Dialog::Settings { .. })) {
         super::settings::applied(app);
     }
@@ -205,6 +219,9 @@ fn finish(app: &mut App) {
     b.form = super::settings::Form::default();
     app.refresh_reads();
     app.send("ui.projects.list", Value::Null, "app.projects");
+    if let Some((ws, id)) = page {
+        super::settings::reopen_page(app, &ws, &id);
+    }
 }
 
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
@@ -292,7 +309,7 @@ fn footer(
                 tk,
                 format!("{key}-cancel"),
                 Variant::Outline,
-                Size::Default,
+                Size::Sm,
                 None,
                 secondary,
                 !busy,
@@ -308,7 +325,7 @@ fn footer(
                 tk,
                 format!("{key}-submit"),
                 Variant::Default,
-                Size::Default,
+                Size::Sm,
                 None,
                 primary,
                 !busy,
@@ -419,6 +436,10 @@ pub fn mount(app: &App, tk: &Tk, profiles: &model::Profiles, layer: &mut Vec<El>
     let b = &app.reports.books;
     let Some(d) = &b.dialog else { return };
     if matches!(d, Dialog::Settings { .. }) {
+        // Settings › Book draws the same form in the Settings page.
+        if b.form.page {
+            return;
+        }
         return super::settings::mount(app, tk, layer);
     }
     let busy = b.submitting;

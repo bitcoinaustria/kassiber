@@ -128,7 +128,7 @@
      },
      {
       "click": {
-       "textIncludes": "Regtest Treasury",
+       "textIncludes": "Treasury",
        "sel": "button",
        "nth": 0
       }

@@ -34,7 +34,9 @@ Every package-manager channel must fail closed unless all of these checks pass:
 
 1. The release tag without its leading `v`, the product version
    (`crates/kassiber/Cargo.toml`), the desktop package version, every native package version, and the embedded
-   `BUILD_INFO.json` version are identical.
+   `BUILD_INFO.json` version are identical. The one mapping: Debian and RPM
+   spell a SemVer pre-release with `~` (`1.0.0-alpha.0` becomes
+   `1.0.0~alpha.0`) so the stable `1.0.0` sorts above it.
 2. Every artifact is built from the tag commit, has a published SHA-256, and
    has build provenance. Repository metadata is generated only after the
    complete artifact matrix succeeds.

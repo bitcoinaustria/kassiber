@@ -566,6 +566,39 @@
       "title": "Evidence reused",
       "body_one": "{{count}} evidence item copied to this transaction.",
       "body_other": "{{count}} evidence items copied to this transaction."
+    },
+    "pairRemoveFailed": {
+      "title": "Could not remove pair"
+    },
+    "filesAttachFailed": {
+      "title": "Could not attach files"
+    },
+    "linksAttachFailed": {
+      "title": "Could not attach links"
+    },
+    "linkTextUpdateFailed": {
+      "title": "Could not update link text"
+    },
+    "attachmentRemoveFailed": {
+      "title": "Could not remove attachment"
+    },
+    "attachmentOpenFailed": {
+      "title": "Could not open attachment"
+    },
+    "evidenceReuseFailed": {
+      "title": "Could not reuse evidence"
+    },
+    "editRevertFailed": {
+      "title": "Could not revert edit"
+    },
+    "commercialReviewFailed": {
+      "title": "Could not update commercial provenance"
+    },
+    "acquisitionReviewFailed": {
+      "title": "Could not review acquisition classification"
+    },
+    "splitPayoutFailed": {
+      "title": "Could not record split payout"
     }
   },
   "save": {

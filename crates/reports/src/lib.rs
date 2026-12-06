@@ -42,6 +42,7 @@ pub use holdings::holding_rates;
 pub mod ie_tax;
 mod journal;
 pub mod jp_tax;
+mod key_exposure;
 mod layer_reads;
 pub mod legacy_privacy;
 mod legacy_privacy_wire;
@@ -293,6 +294,9 @@ pub fn execute_with_sources(
                     report
                 },
             );
+        }
+        if matches!(command, "reports.key-exposure" | "ui.reports.key_exposure") {
+            return key_exposure::execute(conn, &profile, args);
         }
         if command == "reports.explain-capital-gain" {
             let reference = kassiber_pytext::loads(&text(args, "reference"))
@@ -549,7 +553,7 @@ fn capital_gains(conn: &Connection, profile: &Value) -> Result<Value> {
             ("entry_id", value(row, "journal_entry_id").clone()),
         ]);
         let quantity = int(row, "quantity");
-        // No crypto field before 1 March 2022, as Reports states it.
+        // No crypto field before 2022, as Reports states it.
         let stated =
             austrian::stated_kennzahl(value(row, "at_kennzahl"), &text(row, "occurred_at"))?;
         replace(row, "at_kennzahl", stated);

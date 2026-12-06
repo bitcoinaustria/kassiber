@@ -14,50 +14,21 @@ use crate::icons as I;
 use crate::overview::grid::stat::{Stat, row_of};
 use crate::theme::Tk;
 use crate::ui::popup::TriggerExt;
-use crate::ui::{ic, sensitive, surface};
+use crate::ui::{sensitive, surface};
 
 // ---- Period nav ---------------------------------------------------------------------------
 
-/// `chipClass`: `h-7 rounded-md px-3 text-sm font-medium` (the page is always past `@4xl`),
-/// active `bg-card text-foreground shadow-sm`.
+/// One period of the range picker: a `ui::segment`; a range with no transactions stays a named
+/// control but is not offered (`aria-disabled` + `opacity-40`).
 fn period_chip(tk: &Tk, key: String, label: String, active: bool, empty: bool) -> El {
-    let mut c = row()
-        .key(key)
-        .h(tk.r(1.75))
-        .px(tk.r(0.75))
-        .center()
-        .radius(tk.r(0.375))
-        .role("button")
-        .checked(active)
-        .label(label.clone())
-        .focusable(!empty)
-        .child(
-            text(label)
-                .font(tk.tsm(500.0))
-                .color(if active { tk.fg } else { tk.muted_fg }),
-        );
-    if active {
-        c = c
-            .fill(tk.card)
-            .box_shadow(Shadow {
-                y: 1.0,
-                blur: 3.0,
-                color: Color::BLACK.alpha(0.1),
-                ..Shadow::default()
-            })
-            .box_shadow(Shadow {
-                y: 1.0,
-                blur: 2.0,
-                spread: -1.0,
-                color: Color::BLACK.alpha(0.1),
-                ..Shadow::default()
-            });
-    }
+    let c = crate::ui::segment(tk, &key, label, active);
     if empty {
-        // `aria-disabled` + `opacity-40`: still a named control, just not offered.
-        c = c.opacity(0.4).help(t("transactions:period.emptyRange"));
+        c.focusable(false)
+            .opacity(0.4)
+            .help(t("transactions:period.emptyRange"))
+    } else {
+        c
     }
-    c
 }
 
 /// The sticky row over the page: period chips and year menu left, Export (or, expanded, the
@@ -78,15 +49,8 @@ pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         ranges.push(r);
         ranges.sort_by_key(|x| Range::ALL.iter().position(|y| y == x));
     }
-    // `flex h-8 items-center gap-1 rounded-lg bg-muted p-0.5`.
-    let mut pill = row()
-        .h(tk.r(2.0))
-        .padding(tk.r(0.125))
-        .gap(tk.r(0.25))
-        .center_y()
-        .radius(tk.r(0.5))
-        .fill(tk.muted)
-        .focus_group();
+    // The ranges in one segmented control, the year menu beside it.
+    let mut segments = Vec::new();
     for r in ranges {
         let active = resolved == Period::Range(r);
         let empty = !active
@@ -109,64 +73,28 @@ pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 changed(a);
             });
         }
-        pill = pill.child(chip);
+        segments.push(chip);
     }
+    let mut pill = row()
+        .gap(tk.r(0.5))
+        .center_y()
+        .child(crate::ui::segmented(tk, segments).focus_group());
     let years = ui.years();
     if !years.is_empty() || matches!(ui.period, Period::Year(_)) {
-        pill = pill.child(el().w(1.0).h(tk.r(1.0)).fill(tk.border));
-        let year_active = matches!(resolved, Period::Year(_));
         let label = match resolved {
             Period::Year(y) => y.to_string(),
             _ => t("common:period.year"),
         };
-        // PeriodYearMenu: the chip class plus `inline-flex gap-1` and a 0.875 rem chevron at 70 %.
-        let mut trigger = row()
-            .key("txs-year-trigger")
-            .h(tk.r(1.75))
-            .px(tk.r(0.75))
-            .gap(tk.r(0.25))
-            .center_y()
-            .radius(tk.r(0.375))
-            .role("button")
+        // PeriodYearMenu: a toolbar menu trigger; the chosen year is its label.
+        let trigger = crate::ui::button::trigger(tk, "txs-year-trigger", None, &label, true)
             .label(t("common:period.yearMenuAria"))
-            .focusable(true)
             .menu_trigger(ui.popup == Some(Popup::Year), |a: &mut App| {
                 a.txs.popup = if a.txs.popup == Some(Popup::Year) {
                     None
                 } else {
                     Some(Popup::Year)
                 }
-            })
-            .child(
-                text(label)
-                    .font(tk.tsm(500.0).features("'tnum' 1"))
-                    .color(if year_active { tk.fg } else { tk.muted_fg }),
-            )
-            .child(
-                ic(
-                    &I::CHEVRON_DOWN,
-                    tk.r(0.875),
-                    if year_active { tk.fg } else { tk.muted_fg },
-                )
-                .opacity(0.7),
-            );
-        if year_active {
-            trigger = trigger
-                .fill(tk.card)
-                .box_shadow(Shadow {
-                    y: 1.0,
-                    blur: 3.0,
-                    color: Color::BLACK.alpha(0.1),
-                    ..Shadow::default()
-                })
-                .box_shadow(Shadow {
-                    y: 1.0,
-                    blur: 2.0,
-                    spread: -1.0,
-                    color: Color::BLACK.alpha(0.1),
-                    ..Shadow::default()
-                });
-        }
+            });
         let this_year = today().y;
         if ui.popup == Some(Popup::Year) {
             // PeriodYearMenu: `DropdownMenuContent align="start" max-h-72 min-w-44` of radio items.
@@ -198,7 +126,8 @@ pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
                 "txs-year-menu",
                 "txs-year-trigger",
                 Placement::BottomStart,
-                tk.r(11.0),
+                // `min-w-44`, widened so German's "bis heute · 1 234 Tx" fits beside the year.
+                tk.r(13.0),
                 Some(tk.r(18.0)),
                 None,
                 entries,
@@ -210,38 +139,23 @@ pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         super::table::actions(app, tk, layer)
     } else {
         let busy = ui.export.busy;
-        // Button variant="outline" size="sm": `h-8 gap-1.5 px-3`, `dark:bg-input/30 dark:border-input`.
-        row()
-            .key("txs-export")
-            .h(tk.r(2.0))
-            .px(tk.r(0.75) + 1.0)
-            .gap(tk.r(0.375))
-            .center_y()
-            .radius(tk.r(0.375))
-            .fill(if tk.dark {
-                tk.input.alpha(tk.input.a * 0.3)
-            } else {
-                tk.background
-            })
-            .border(1.0, if tk.dark { tk.input } else { tk.border })
-            .hover(if tk.dark {
-                tk.input.alpha(tk.input.a * 0.5)
-            } else {
-                tk.accent
-            })
-            .role("button")
-            .label(t("transactions:dashboard.export.label"))
-            .disabled(busy)
-            .focusable(!busy)
-            .opacity(if busy { 0.5 } else { 1.0 })
-            .on_press(super::export::open)
-            .child(ic(&I::DOWNLOAD, tk.r(1.0), tk.fg))
-            .child(
-                text(t("transactions:dashboard.export.label"))
-                    .font(tk.tsm(500.0))
-                    .color(tk.fg),
-            )
+        let b = crate::ui::button::button_busy(
+            tk,
+            "txs-export",
+            crate::ui::button::Variant::Outline,
+            crate::ui::button::Size::Sm,
+            busy,
+            Some(&I::DOWNLOAD),
+            &t("transactions:dashboard.export.label"),
+            !busy,
+        );
+        if busy {
+            b
+        } else {
+            b.on_press(super::export::open)
+        }
     };
+
     row()
         .key("transactions-period-nav")
         .w_full()
@@ -260,7 +174,17 @@ pub fn period_nav(app: &App, tk: &Tk, layer: &mut Vec<El>) -> El {
         })
         .role("toolbar")
         .label(t("transactions:period.auto"))
-        .child(pill)
+        // A page narrowed by the detail panel scrolls the chips sideways rather than pushing
+        // Export (or the expanded table's actions) out of the page.
+        .child(
+            row()
+                .key("txs-period-scroll")
+                .min_w(0.0)
+                .shrink()
+                .scroll_x()
+                .scroll_edge_fade(tk.r(1.5))
+                .child(pill),
+        )
         .child(right)
 }
 
@@ -700,23 +624,26 @@ fn chart(app: &App, cx: &mut Cx<App>, tk: &Tk, d: &super::Dash, layer: &mut Vec<
         .center_y()
         .flex_wrap()
         .justify_end();
+    // Each legend entry filters the chart to its segment: `ui::chip`'s look with the segment's
+    // swatch before the label (the swatch is why it is built here).
+    let chip_h = tk.r(1.5);
     for s in &segs {
         let s = *s;
         let active_leg = sel.is_some_and(|x| x.bucket_key.is_none() && x.segment == Some(s));
         legend = legend.child(
             row()
                 .key(format!("txs-legend-{}", s.param()))
+                .h(chip_h)
                 .gap(tk.r(0.375))
-                .px(tk.r(0.375))
-                .py(tk.r(0.125))
+                .px(tk.r(0.625))
                 .center_y()
-                .radius(tk.r(0.375))
+                .radius(chip_h / 2.0)
                 .fill(if active_leg {
-                    tk.muted
+                    crate::ui::button::soft_fill(tk)
                 } else {
                     Color::TRANSPARENT
                 })
-                .hover(tk.muted)
+                .hover(crate::ui::button::soft_fill(tk))
                 .role("button")
                 .label(s.label())
                 .focusable(true)
@@ -726,7 +653,7 @@ fn chart(app: &App, cx: &mut Cx<App>, tk: &Tk, d: &super::Dash, layer: &mut Vec<
                         .radius(tk.r(0.25))
                         .fill(seg_color(tk, s)),
                 )
-                .child(text(s.label()).font(tk.txs(400.0)).color(if active_leg {
+                .child(text(s.label()).font(tk.txs(500.0)).color(if active_leg {
                     tk.fg
                 } else {
                     tk.muted_fg
@@ -984,13 +911,25 @@ fn chart(app: &App, cx: &mut Cx<App>, tk: &Tk, d: &super::Dash, layer: &mut Vec<
                 .justify_between()
                 .items_start()
                 .gap(tk.r(0.75))
+                // A narrow page (the detail panel open) puts the legend and toggles under the
+                // title, where they wrap in turn.
+                .flex_wrap()
                 .child(
                     col()
-                        .child(text(title).font(tk.tsm(600.0)).color(tk.fg))
-                        .child(text(subtitle).font(tk.txs(400.0)).color(tk.muted_fg)),
+                        .min_w(0.0)
+                        .shrink()
+                        .child(text(title).font(tk.tsm(600.0)).color(tk.fg).truncate())
+                        .child(
+                            text(subtitle)
+                                .font(tk.txs(400.0))
+                                .color(tk.muted_fg)
+                                .truncate(),
+                        ),
                 )
                 .child(
                     col()
+                        .min_w(0.0)
+                        .shrink()
                         .items_end()
                         .gap(tk.r(0.5))
                         .child(legend)

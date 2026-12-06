@@ -2,7 +2,7 @@
 //! text and select fields, option cards, check rows, settings-style groups and rows, the step
 //! footer and the step track.
 
-use rune::{Color, El, LoopSpec, TextEdit, TextStyle, col, el, row, text};
+use rune::{Color, El, TextEdit, TextStyle, col, el, row, text};
 use rune_kit::Placement;
 use rune_kit::TextInput;
 
@@ -10,8 +10,10 @@ use crate::app::App;
 use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant, button_surface, button_with, field, form_kit};
+use crate::txdetail::widgets::{field, form_kit};
+use crate::ui::button::{Size, Variant, button, button_busy, button_trailing};
 use crate::ui::ic;
+use crate::ui::oneline::{Cut, revealed};
 
 use super::model::{Network, Reach};
 
@@ -136,32 +138,25 @@ impl<'a> Text<'a> {
             input = input.secure().revealed(self.revealed);
             let key = self.key;
             let show = t("common:passphraseReveal.show");
-            let reveal = row()
-                .key(format!("{key}-reveal"))
-                .size(tk.r(2.0), tk.r(2.0))
-                .center()
-                .radius(tk.r(0.375))
-                .hover(tk.accent)
-                .role("button")
-                .label(show)
-                .help(t(if self.revealed {
-                    "common:passphraseReveal.hide"
-                } else {
-                    "common:passphraseReveal.show"
-                }))
-                .checked(self.revealed)
-                .focusable(!self.disabled)
-                .disabled(self.disabled)
-                .on_press(move |a: &mut App| {
-                    if !a.onboarding.reveal.remove(key) {
-                        a.onboarding.reveal.insert(key);
-                    }
-                })
-                .child(ic(
-                    if self.revealed { &I::EYE_OFF } else { &I::EYE },
-                    tk.r(1.0),
-                    tk.muted_fg,
-                ));
+            let reveal = crate::ui::icon_button(
+                tk,
+                &format!("{key}-reveal"),
+                if self.revealed { &I::EYE_OFF } else { &I::EYE },
+                &show,
+            )
+            .help(t(if self.revealed {
+                "common:passphraseReveal.hide"
+            } else {
+                "common:passphraseReveal.show"
+            }))
+            .checked(self.revealed)
+            .focusable(!self.disabled)
+            .disabled(self.disabled)
+            .on_press(move |a: &mut App| {
+                if !a.onboarding.reveal.remove(key) {
+                    a.onboarding.reveal.insert(key);
+                }
+            });
             input = input.trailing(row().pr(tk.r(0.125)).child(reveal));
         }
         let mut f = field(tk, input.build(&k).key(self.key.to_owned())).border(
@@ -222,6 +217,11 @@ fn badge(tk: &Tk, s: &str) -> El {
         .child(text(s.to_owned()).font(tk.txs(500.0)).color(tk.fg))
 }
 
+/// The width `badge` takes beside its label.
+fn badge_w(tk: &Tk, s: &str) -> f32 {
+    tk.r(0.375) + 2.0 * tk.r(0.5) + 2.0 + rune::text::measure(s, &[], tk.txs(500.0), None).0
+}
+
 /// A `SelectField`: the label, a full-width trigger (`h-9 rounded-md border-line`), the list in
 /// `layer` while open, then an optional description.
 #[allow(clippy::too_many_arguments)]
@@ -250,11 +250,12 @@ pub fn select(
         .as_ref()
         .map(|o| o.label.clone())
         .unwrap_or_else(|| current.to_owned());
-    let mut value = row().gap(tk.r(0.5)).center_y().min_w(0.0).child(
-        text(value_text.clone())
+    // The value gives way to the chevron: a long method name cuts instead of pushing the
+    // chevron out of the trigger.
+    let mut value = row().gap(tk.r(0.5)).center_y().shrink().child(
+        revealed(value_text.clone(), Cut::End)
             .font(tk.tsm(400.0))
-            .color(tk.fg)
-            .truncate(),
+            .color(tk.fg),
     );
     if let Some(b) = shown.as_ref().and_then(|o| o.badge.as_deref()) {
         value = value.child(badge(tk, b));
@@ -291,7 +292,15 @@ pub fn select(
         },
     );
     if open {
-        menu(tk, layer, key, options, current, choose);
+        // The room the window leaves the list: Rune keeps an anchored popup 8 pt inside the
+        // window, and the glass surface adds a 1 pt border on each side.
+        let win_w = if app.shell.window_w > 0.0 {
+            app.shell.window_w
+        } else {
+            1440.0
+        };
+        let room = win_w - 2.0 * 8.0 - 2.0;
+        menu(tk, layer, key, options, current, room, choose);
     }
     let mut c = col()
         .w_full()
@@ -311,21 +320,33 @@ fn menu(
     anchor: &str,
     options: Vec<Opt>,
     current: &str,
+    room: f32,
     choose: impl Fn(&mut App, &str) + Clone + 'static,
 ) {
     // Radix `position="item-aligned"`: the chosen option opens over the trigger's value.
     let idx = options.iter().position(|o| o.value == current).unwrap_or(0) as f32;
     let gap = -tk.r(2.25) - tk.r(0.25) - 1.0 - idx * tk.r(2.0) + tk.r(0.125);
     let mut p = crate::ui::popup::Popup::listbox(anchor, |a: &mut App| a.onboarding.select = None);
+    let widest = options
+        .iter()
+        .map(|o| {
+            rune::text::measure(&o.label, &[], tk.tsm(400.0), None).0
+                + o.badge.as_deref().map_or(0.0, |b| badge_w(tk, b))
+                + tk.r(0.5)
+                + tk.r(2.0)
+                + 2.0 * tk.r(0.25)
+                + 1.0
+        })
+        .fold(0.0, f32::max);
     for o in options {
         let checked = o.value == current;
         let pick = choose.clone();
         let val = o.value.clone();
-        let mut name = row()
-            .gap(0.0)
-            .center_y()
-            .grow(1.0)
-            .child(text(o.label.clone()).font(tk.tsm(400.0)).color(tk.fg));
+        let mut name = row().gap(0.0).center_y().grow(1.0).shrink().child(
+            revealed(o.label.clone(), Cut::End)
+                .font(tk.tsm(400.0))
+                .color(tk.fg),
+        );
         if let Some(b) = o.badge.as_deref() {
             name = name.child(badge(tk, b));
         }
@@ -369,8 +390,13 @@ fn menu(
             checked,
         );
     }
+    // The popup's scroller sizes the list to its minimum width, not its widest option: ask
+    // for the widest option (label, badge, the check's gutter) so no badge is cut, but no
+    // wider than the window leaves it (`room`): a longer option is then cut and revealed on
+    // hover instead of running out of the window.
     let list = col()
-        .min_w(tk.r(12.0))
+        .min_w(widest.max(tk.r(12.0)).min(room))
+        .max_w(room)
         .padding(tk.r(0.25))
         .label(anchor.to_owned());
     let p = p.max_h(tk.r(24.0));
@@ -537,11 +563,13 @@ pub fn choice(tk: &Tk, c: Choice, children: Vec<El>) -> El {
             let mut hosts = col().mt(tk.r(0.375)).gap(tk.r(0.125));
             for (h, l) in &n.hosts {
                 let mut r = row().w_full().gap(tk.r(1.0)).child(
+                    // A host is one unbreakable token (a 63-character DNS label fits in
+                    // one): it breaks anywhere rather than run past its 15 rem box.
                     text(h.clone())
                         .font(tk.t2xs(400.0).mono().lh(tk.r(1.25)))
                         .color(i.ink2)
                         .w(tk.r(15.0))
-                        .wrap(),
+                        .wrap_anywhere(),
                 );
                 if let Some(l) = l {
                     r = r.child(
@@ -736,22 +764,16 @@ pub fn step_actions(
     if let Some(b) = back {
         let back_label = t("common:actions.back");
         right = right.child(
-            button_surface(
+            button(
                 tk,
-                row()
-                    .key("onb-back")
-                    .h(tk.r(2.25))
-                    .px(tk.r(0.75))
-                    .gap(tk.r(0.5))
-                    .center(),
+                "onb-back",
                 Variant::Ghost,
+                Size::Sm,
+                Some(&I::ARROW_LEFT),
+                &back_label,
+                true,
             )
-            .role("button")
-            .label(back_label.clone())
-            .focusable(true)
-            .on_press(b)
-            .child(ic(&I::ARROW_LEFT, tk.r(0.875), i.ink2))
-            .child(text(back_label).font(tk.tsm(500.0)).color(i.ink2)),
+            .on_press(b),
         );
     }
     let enabled = !disabled && !busy;
@@ -760,34 +782,33 @@ pub fn step_actions(
     } else {
         label_text.unwrap_or_else(|| t("common:actions.continue"))
     };
-    let mut primary = button_surface(
-        tk,
-        row()
-            .key("onb-continue")
-            .h(tk.r(2.25))
-            .px(tk.r(0.75))
-            .gap(tk.r(0.5))
-            .center(),
-        Variant::Default,
-    )
-    .role("button")
-    .label(text_label.clone())
-    .focusable(enabled)
-    .disabled(!enabled)
+    // The step's one primary: a forward arrow after the label, the spinner before it while busy.
+    let mut primary = if busy {
+        button_busy(
+            tk,
+            "onb-continue",
+            Variant::Default,
+            Size::Sm,
+            true,
+            None,
+            &text_label,
+            enabled,
+        )
+    } else {
+        button_trailing(
+            tk,
+            "onb-continue",
+            Variant::Default,
+            Size::Sm,
+            None,
+            &text_label,
+            &I::ARROW_RIGHT,
+            enabled,
+        )
+    }
     .default_button();
     if enabled {
         primary = primary.on_press(submit);
-    } else {
-        primary = primary.opacity(0.5);
-    }
-    if busy {
-        primary = primary
-            .child(ic(&I::LOADER_CIRCLE, tk.r(1.0), tk.primary_fg).looping(LoopSpec::rotation(1.0)))
-            .child(text(text_label).font(tk.tsm(500.0)).color(tk.primary_fg));
-    } else {
-        primary = primary
-            .child(text(text_label).font(tk.tsm(500.0)).color(tk.primary_fg))
-            .child(ic(&I::ARROW_RIGHT, tk.r(0.875), tk.primary_fg));
     }
     right = right.child(primary);
     row()
@@ -855,8 +876,17 @@ pub fn stepper(
         };
         let mut b = row()
             .key(format!("onb-step-{n}"))
-            .w(0.0)
-            .grow(1.0)
+            // Steps share the track in proportion to their own widths (`grow` sizes from 0): a
+            // long German label takes room the short ones ("KI", "Sync") don't need, and is
+            // cut only when the labels together can't fit.
+            .grow(if narrow {
+                1.0
+            } else {
+                tk.r(1.25)
+                    + tk.r(0.5)
+                    + 2.0 * tk.r(0.625)
+                    + rune::text::measure(label_text, &[], tk.tsm(500.0), None).0
+            })
             .min_w(0.0)
             .px(if narrow { tk.r(0.5) } else { tk.r(0.625) })
             .py(tk.r(0.5))
@@ -873,10 +903,9 @@ pub fn stepper(
             b = b.justify_center();
         } else {
             b = b.child(
-                text(label_text.clone())
+                revealed(label_text.clone(), Cut::End)
                     .font(tk.tsm(500.0))
-                    .color(if active { i.ink } else { i.ink3 })
-                    .truncate(),
+                    .color(if active { i.ink } else { i.ink3 }),
             );
         }
         if active {
@@ -916,90 +945,10 @@ pub fn error_banner(tk: &Tk, msg: &str) -> El {
         )
 }
 
-/// A small icon + text note (`flex items-start gap-2 text-xs leading-5 text-ink-3`).
+/// A small icon + text note in `text-ink-3` (`crate::ui::icon_note`).
 pub fn note(tk: &Tk, glyph: &'static rune::Icon, s: &str) -> El {
     let c = ink(tk).ink3;
-    row()
-        .w_full()
-        .gap(tk.r(0.5))
-        .items_start()
-        .child(ic(glyph, tk.r(0.875), c).mt(tk.r(0.125)))
-        .child(
-            text(s.to_owned())
-                .font(tk.txs(400.0).lh(tk.r(1.25)))
-                .color(c)
-                .wrap()
-                .grow(1.0)
-                .min_w(0.0),
-        )
-}
-
-/// `Button size="lg"` (h-10, px-6 / px-4 with an icon).
-pub fn button_lg(
-    tk: &Tk,
-    key: &str,
-    variant: Variant,
-    glyph: Option<&'static rune::Icon>,
-    label_text: &str,
-    trailing: Option<&'static rune::Icon>,
-    enabled: bool,
-) -> El {
-    let fg = if variant == Variant::Default {
-        tk.primary_fg
-    } else {
-        tk.fg
-    };
-    let mut b = button_surface(
-        tk,
-        row()
-            .key(key.to_owned())
-            .h(tk.r(2.5))
-            .px(if glyph.is_some() {
-                tk.r(1.0)
-            } else {
-                tk.r(1.5)
-            })
-            .gap(tk.r(0.5))
-            .center(),
-        variant,
-    )
-    .role("button")
-    .label(label_text.to_owned())
-    .focusable(enabled)
-    .disabled(!enabled);
-    if !enabled {
-        b = b.opacity(0.5);
-    }
-    if let Some(g) = glyph {
-        b = b.child(ic(g, tk.r(1.0), fg));
-    }
-    b = b.child(text(label_text.to_owned()).font(tk.tsm(500.0)).color(fg));
-    if let Some(g) = trailing {
-        b = b.child(ic(g, tk.r(1.0), fg));
-    }
-    b
-}
-
-/// A plain shadcn button (re-export for the views).
-pub fn button(
-    tk: &Tk,
-    key: &str,
-    variant: Variant,
-    size: Size,
-    glyph: Option<&'static rune::Icon>,
-    label_text: &str,
-    enabled: bool,
-) -> El {
-    button_with(
-        tk,
-        key.to_owned(),
-        variant,
-        size,
-        glyph,
-        None,
-        label_text,
-        enabled,
-    )
+    crate::ui::icon_note(tk, glyph, c, c, s)
 }
 
 /// `t("network.label", …)` for a reach and moment.

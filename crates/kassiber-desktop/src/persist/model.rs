@@ -89,6 +89,10 @@ pub struct UiPrefs {
     pub nav_collapsed: bool,
     /// `assistantModelSelection`: (provider row name, model id).
     pub model_selection: Option<(String, String)>,
+    /// Rune only (`assistantModelSelection.kind` / `.baseUrl`): the kind and endpoint of the
+    /// row the choice was made on, so it holds only on that row (`picker::carry_selection`).
+    /// `None` for a choice saved without them.
+    pub model_selection_row: Option<(String, String)>,
     pub model_favorites: Vec<(String, String)>,
     pub dock_position: &'static str,
     pub closed_bar: &'static str,
@@ -96,6 +100,9 @@ pub struct UiPrefs {
     pub right_panel_open: bool,
     pub side_panel_width: f32,
     pub permission_mode: &'static str,
+    /// Rune only (`externalAgentHost`): the MCP host Settings shows the agent setup for
+    /// (`settings::model::AGENT_HOSTS`).
+    pub agent_host: &'static str,
     pub tool_profiles: BTreeMap<String, String>,
     /// `assistantChatPermissionModes`: saved chat id → the permission mode it last used.
     pub chat_modes: BTreeMap<String, &'static str>,
@@ -117,12 +124,16 @@ pub struct UiPrefs {
     pub identity: Option<crate::onboarding::model::Identity>,
     /// `firstSyncDone`: book identity key → its first sync finished.
     pub first_sync_done: BTreeMap<String, bool>,
+    /// Rune only (`githubStarPrompt`): launch days counted for the one-time star hint, and
+    /// whether it was shown (`crate::star`).
+    pub star_prompt: crate::star::Prompt,
 }
 
 pub const SIDE_PANEL_DEFAULT_WIDTH: f32 = 600.0;
 pub const SIDE_PANEL_MIN_WIDTH: f32 = 480.0;
 pub const SIDE_PANEL_MAX_WIDTH: f32 = 1680.0;
 const MAX_NAME: usize = 200;
+const MAX_URL: usize = 2048;
 const MAX_FAVORITES: usize = 200;
 const MAX_PROFILES: usize = 200;
 /// `ASSISTANT_CHAT_PERMISSION_MODES_LIMIT`.
@@ -149,6 +160,7 @@ impl Default for UiPrefs {
             alpha_visible: true,
             nav_collapsed: false,
             model_selection: None,
+            model_selection_row: None,
             model_favorites: vec![],
             dock_position: "right",
             closed_bar: "hidden",
@@ -156,6 +168,7 @@ impl Default for UiPrefs {
             right_panel_open: false,
             side_panel_width: SIDE_PANEL_DEFAULT_WIDTH,
             permission_mode: "auto",
+            agent_host: crate::settings::model::AGENT_HOSTS[0],
             tool_profiles: BTreeMap::new(),
             chat_modes: BTreeMap::new(),
             book_periods: BTreeMap::new(),
@@ -165,6 +178,7 @@ impl Default for UiPrefs {
             last_route: None,
             identity: None,
             first_sync_done: BTreeMap::new(),
+            star_prompt: Default::default(),
         }
     }
 }
@@ -217,6 +231,16 @@ fn name(v: &Value) -> Option<String> {
 
 fn pair(v: &Value) -> Option<(String, String)> {
     Some((name(&v["provider"])?, name(&v["model"])?))
+}
+
+/// The row a saved choice names (its kind and endpoint), only beside a valid choice and only
+/// whole.
+fn selection_row(v: &Value) -> Option<(String, String)> {
+    pair(v)?;
+    let url = v["baseUrl"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty() && s.chars().count() <= MAX_URL)?;
+    Some((name(&v["kind"])?, url.to_owned()))
 }
 
 fn pick(v: &Value, options: &[&'static str]) -> Option<&'static str> {
@@ -348,6 +372,7 @@ impl UiPrefs {
             alpha_visible: bool_or("preAlphaBannerVisible", d.alpha_visible),
             nav_collapsed: ui["navCollapsed"].as_bool() == Some(true),
             model_selection: pair(&ui["assistantModelSelection"]),
+            model_selection_row: selection_row(&ui["assistantModelSelection"]),
             model_favorites: favorites,
             dock_position: pick(&ui["assistantDockPosition"], &["left", "center", "right"])
                 .unwrap_or(d.dock_position),
@@ -356,6 +381,11 @@ impl UiPrefs {
                 &["composer", "launcher", "hidden"],
             )
             .unwrap_or(d.closed_bar),
+            agent_host: pick(
+                &ui["externalAgentHost"],
+                &crate::settings::model::AGENT_HOSTS,
+            )
+            .unwrap_or(d.agent_host),
             assistant_panel_open: ui["assistantPanelOpen"].as_bool() == Some(true),
             // Saved before the panel held more than the assistant: open exactly when it was.
             right_panel_open: ui["rightPanelOpen"]
@@ -392,6 +422,7 @@ impl UiPrefs {
                 .map(|(k, _)| (k.clone(), true))
                 .take(MAX_BOOKS)
                 .collect(),
+            star_prompt: crate::star::Prompt::from_json(&ui["githubStarPrompt"]),
         }
     }
 
@@ -463,9 +494,14 @@ impl UiPrefs {
         ui.insert("navCollapsed".into(), self.nav_collapsed.into());
         ui.insert(
             "assistantModelSelection".into(),
-            self.model_selection
-                .as_ref()
-                .map_or(Value::Null, |(p, m)| json!({"provider": p, "model": m})),
+            self.model_selection.as_ref().map_or(Value::Null, |(p, m)| {
+                let mut v = json!({"provider": p, "model": m});
+                if let Some((kind, url)) = &self.model_selection_row {
+                    v["kind"] = json!(kind);
+                    v["baseUrl"] = json!(url);
+                }
+                v
+            }),
         );
         ui.insert(
             "assistantModelFavorites".into(),
@@ -478,6 +514,7 @@ impl UiPrefs {
         );
         ui.insert("assistantDockPosition".into(), s(self.dock_position));
         ui.insert("assistantClosedBar".into(), s(self.closed_bar));
+        ui.insert("externalAgentHost".into(), s(self.agent_host));
         ui.insert(
             "assistantPanelOpen".into(),
             self.assistant_panel_open.into(),
@@ -514,6 +551,7 @@ impl UiPrefs {
             self.identity.as_ref().map_or(Value::Null, |i| i.to_json()),
         );
         ui.insert("firstSyncDone".into(), json!(self.first_sync_done));
+        ui.insert("githubStarPrompt".into(), self.star_prompt.to_json());
         ui.insert("holdingsView".into(), self.holdings_view.to_json());
         ui.insert("overviewLayout".into(), self.overview_layout.to_json());
         doc.insert("ui".into(), Value::Object(ui));
@@ -708,6 +746,7 @@ mod tests {
             alpha_visible: false,
             nav_collapsed: true,
             model_selection: Some(("ollama".into(), "qwen3.6:35b".into())),
+            model_selection_row: Some(("local".into(), "http://localhost:11434/v1".into())),
             model_favorites: vec![("claude".into(), "default".into())],
             dock_position: "center",
             closed_bar: "launcher",
@@ -715,6 +754,7 @@ mod tests {
             right_panel_open: true,
             side_panel_width: 720.0,
             permission_mode: "approval",
+            agent_host: "vscode",
             tool_profiles: [("ollama".to_owned(), "core".to_owned())].into(),
             chat_modes: [("chat-1".to_owned(), "full_access")].into(),
             book_periods: [(
@@ -750,6 +790,11 @@ mod tests {
                 ..Default::default()
             }),
             first_sync_done: [("id:My Books/Private".to_owned(), true)].into(),
+            star_prompt: crate::star::Prompt {
+                days: 6,
+                last_day: Some(20_419),
+                done: true,
+            },
         };
         p.table_sorts.insert(
             "wallets",
@@ -769,12 +814,44 @@ mod tests {
         assert_eq!(roundtrip(&p), p);
     }
 
+    /// The model choice's row (kind and endpoint) is read only whole and only beside a valid
+    /// choice; a choice saved without one (an earlier build) keeps its name and model.
+    #[test]
+    fn the_choice_s_row_is_read_only_whole() {
+        let read = |sel: Value| {
+            let p =
+                UiPrefs::read(&json!({"schemaVersion": 1, "ui": {"assistantModelSelection": sel}}));
+            (p.model_selection, p.model_selection_row)
+        };
+        let pair = Some(("work".to_owned(), "m".to_owned()));
+        assert_eq!(
+            read(json!({"provider": "work", "model": "m"})),
+            (pair.clone(), None)
+        );
+        assert_eq!(
+            read(json!({"provider": "work", "model": "m", "kind": "remote",
+                "baseUrl": "https://a.example/v1"})),
+            (
+                pair.clone(),
+                Some(("remote".to_owned(), "https://a.example/v1".to_owned()))
+            )
+        );
+        assert_eq!(
+            read(json!({"provider": "work", "model": "m", "kind": "remote"})),
+            (pair, None)
+        );
+        assert_eq!(
+            read(json!({"provider": "", "model": "m", "kind": "remote", "baseUrl": "https://a"})),
+            (None, None)
+        );
+    }
+
     #[test]
     fn invalid_fields_fall_back_alone() {
         let doc = json!({"schemaVersion": 1, "ui": {
             "theme": "purple", "lang": "fr", "currency": 3, "appScale": 7, "privacyMode": "everything",
             "clearClipboard": "yes", "desktopNotifications": "true", "navCollapsed": 1,
-            "sidePanelWidth": 99999, "assistantDockPosition": "top", "assistantClosedBar": null,
+            "sidePanelWidth": 99999, "assistantDockPosition": "top", "assistantClosedBar": null, "externalAgentHost": "zed",
             "assistantDefaultPermissionMode": "root", "assistantModelSelection": {"provider": "", "model": "m"},
             "assistantModelFavorites": [{"provider": "a", "model": "b"}, {"provider": "a", "model": "b"}, 5, {"provider": "x"}],
             "assistantProviderToolProfiles": {"a": "full", "b": "everything", "": "core"},
@@ -799,8 +876,13 @@ mod tests {
         assert!(p.clear_clipboard && !p.desktop_notifications && !p.nav_collapsed);
         assert_eq!(p.side_panel_width, SIDE_PANEL_MAX_WIDTH);
         assert_eq!(
-            (p.dock_position, p.closed_bar, p.permission_mode),
-            ("right", "hidden", "auto")
+            (
+                p.dock_position,
+                p.closed_bar,
+                p.permission_mode,
+                p.agent_host
+            ),
+            ("right", "hidden", "auto", "claude_code")
         );
         assert_eq!(p.model_selection, None);
         assert_eq!(p.model_favorites, vec![("a".to_owned(), "b".to_owned())]);

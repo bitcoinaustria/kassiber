@@ -2,6 +2,7 @@
   "actions": {
     "save": "Speichern",
     "cancel": "Abbrechen",
+    "ok": "OK",
     "close": "Schließen",
     "reset": "Zurücksetzen",
     "retry": "Erneut versuchen",
@@ -76,7 +77,8 @@
   },
   "privacy": {
     "hiddenAmount": "Betrag verborgen",
-    "hiddenShare": "Anteil verborgen"
+    "hiddenShare": "Anteil verborgen",
+    "hiddenAddress": "Adresse verborgen"
   },
   "passphraseReveal": {
     "show": "Passphrase anzeigen",

@@ -31,6 +31,10 @@ pub struct Item {
     pub disabled: bool,
     pub on: Option<Act>,
     pub sub: Option<Sub>,
+    /// How a label too long for the menu is cut, and whether it then shows in full on hover.
+    pub reveal: Option<crate::ui::oneline::Cut>,
+    /// The same for the description.
+    pub reveal_description: Option<crate::ui::oneline::Cut>,
 }
 
 pub struct Sub {
@@ -53,7 +57,20 @@ impl Item {
             disabled: false,
             on: None,
             sub: None,
+            reveal: None,
+            reveal_description: None,
         }
+    }
+    /// Cuts a label too long for the menu as `how` says (rather than at its end) and shows it
+    /// in full on hover while cut, as a wallet name needs ([`crate::ui::oneline`]).
+    pub fn revealed(mut self, how: crate::ui::oneline::Cut) -> Self {
+        self.reveal = Some(how);
+        self
+    }
+    /// [`Item::revealed`] for the description: a selected wallet a submenu item names.
+    pub fn description_revealed(mut self, how: crate::ui::oneline::Cut) -> Self {
+        self.reveal_description = Some(how);
+        self
     }
     pub fn checked(mut self, on: bool) -> Self {
         self.checked = Some(on);
@@ -181,9 +198,11 @@ fn mount_level(
                 let ikey = format!("{key}-item{i}");
                 let disabled = it.disabled;
                 let sub_open = it.sub.as_ref().is_some_and(|s| s.open);
+                // The content keeps its own width (a `grow` would ask for none, and the menu,
+                // sized to its rows above `min_width`, would cut it); the spacer after it pushes
+                // the shortcut, badge, check or chevron to the end.
                 let mut content = row()
                     .key("content")
-                    .grow(1.0)
                     .shrink()
                     .gap(8.0)
                     .center_y()
@@ -194,24 +213,28 @@ fn mount_level(
                 let label = text(it.label.clone())
                     .key("label")
                     .font(k.ty.ui_compact)
-                    .color(c.text_base)
-                    .truncate();
+                    .color(c.text_base);
+                let label = match it.reveal {
+                    Some(how) => crate::ui::oneline::cut(label, how)
+                        .min_w(0.0)
+                        .help_when_truncated(it.label.clone()),
+                    None => label.truncate(),
+                };
                 content = match &it.description {
-                    Some(d) => content.child(
-                        col()
-                            .key("text")
-                            .grow(1.0)
-                            .shrink()
-                            .gap(2.0)
-                            .child(label)
-                            .child(
-                                text(d.clone())
-                                    .key("description")
-                                    .font(k.ty.small)
-                                    .color(c.text_faint)
-                                    .truncate(),
-                            ),
-                    ),
+                    Some(d) => {
+                        content.child(col().key("text").shrink().gap(2.0).child(label).child({
+                            let desc = text(d.clone())
+                                .key("description")
+                                .font(k.ty.small)
+                                .color(c.text_faint);
+                            match it.reveal_description {
+                                Some(how) => crate::ui::oneline::cut(desc, how)
+                                    .min_w(0.0)
+                                    .help_when_truncated(d.clone()),
+                                None => desc.truncate(),
+                            }
+                        }))
+                    }
                     None => content.child(label),
                 };
                 let mut e = row()
@@ -221,8 +244,8 @@ fn mount_level(
                         "menuitem"
                     })
                     .label(it.label.clone())
-                    .radius(4.0)
-                    .gap(8.0)
+                    .radius(tk.r(0.25))
+                    .gap(tk.r(0.5))
                     .center_y();
                 if let Some(on) = it.checked {
                     e = e.checked(on);
@@ -236,9 +259,12 @@ fn mount_level(
                     (None, None) => {}
                 }
                 e = if it.description.is_some() {
-                    e.min_h(28.0).py(6.0).pl(12.0).pr(6.0)
+                    e.min_h(tk.r(1.75))
+                        .py(tk.r(0.375))
+                        .pl(tk.r(0.75))
+                        .pr(tk.r(0.375))
                 } else {
-                    e.h(28.0).pl(12.0).pr(6.0)
+                    e.h(tk.r(1.75)).pl(tk.r(0.75)).pr(tk.r(0.375))
                 };
                 e = if sub_open {
                     e.fill(c.hover)
@@ -247,7 +273,9 @@ fn mount_level(
                 } else {
                     e
                 };
-                e = e.child(content);
+                e = e
+                    .child(content)
+                    .child(el().key("fill").grow(1.0).a11y_hidden());
                 if let Some(s) = it.shortcut {
                     e = e.child(
                         text(s)
@@ -370,5 +398,63 @@ fn mount_level(
             s.entries,
             close.clone(),
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use super::{Entry, Item, mount};
+    use crate::theme::Tk;
+    use crate::ui::oneline::Cut;
+    use crate::ui::oneline::probe::{elements, hovers};
+
+    /// The laid-out elements of a menu with one item described by `desc`, cut by `how`.
+    fn menu(desc: &'static str, how: Option<Cut>) -> Vec<rune::ElementInfo> {
+        elements(300.0, move || {
+            let tk = Tk::new(true, 1.0);
+            let mut item = Item::new("Wallet").description(desc);
+            if let Some(how) = how {
+                item = item.description_revealed(how);
+            }
+            let mut layer = Vec::new();
+            mount(
+                &tk,
+                &mut layer,
+                "m",
+                "anchor",
+                rune_kit::Placement::BottomStart,
+                4.0,
+                160.0,
+                vec![Entry::Item(item)],
+                Rc::new(|_| {}),
+            );
+            let mut c = rune::col().child(rune::el().key("anchor").size(10.0, 10.0));
+            for e in layer {
+                c = c.child(e);
+            }
+            c
+        })
+    }
+
+    /// A description that opts in is cut as asked and shows in full on hover while cut; one
+    /// that does not keeps its end cut and has no hover.
+    #[test]
+    fn a_revealed_description_shows_in_full_on_hover() {
+        const NAME: &str = "Family Foundation Treasury Multisig Vault Spending Wallet Number Two \
+             Held With The Regional Custodian Under The Second Signing Agreement 2024";
+        let els = menu(NAME, Some(Cut::Middle));
+        let d = els
+            .iter()
+            .find(|e| e.text.as_deref() == Some(NAME))
+            .expect("the description");
+        assert!(
+            d.rect[0] + d.rect[2] <= 300.5,
+            "cut inside the menu: {:?}",
+            d.rect
+        );
+        assert_eq!(hovers(&els), [NAME.to_owned()]);
+        assert!(hovers(&menu(NAME, None)).is_empty());
     }
 }

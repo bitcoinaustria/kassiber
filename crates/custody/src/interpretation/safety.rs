@@ -1,7 +1,7 @@
 //! Composed comparison seam through privacy, raw holds and dependency closure.
 //! Native HTLC production is composed before graph derivation and reconciliation.
 use super::{
-    array, bark, channels, exchange,
+    amount_time, array, bark, btcpay_chain, channels, counterpart, exchange, exchange_lightning,
     holds::{self, Ids},
     native, pairs, pipeline, privacy, reconciliation, recorded, samourai, Context,
 };
@@ -74,7 +74,9 @@ fn compose_impl(
         } else {
             Vec::new()
         };
-        let (auto, mut exchange_proofs) = if auto.is_empty() {
+        // Split exchange payouts are not row-matched pairs, so a book with
+        // platform rows is searched even without same-txid candidates.
+        let (auto, mut exchange_proofs) = if !exchange::applies(&auto, snapshot) {
             (auto, exchange::Proofs::new())
         } else {
             exchange::promote(auto, context, snapshot, &native::dismissed(snapshot)?)?
@@ -85,35 +87,147 @@ fn compose_impl(
             bark::promote(auto, context, snapshot, &native::dismissed(snapshot)?)?
         };
         exchange_proofs.extend(bark_proofs);
-        let exchange_ids: Ids = exchange_proofs
-            .keys()
-            .flat_map(|(a, b)| [a.clone(), b.clone()])
-            .collect();
-        let mut occupied = context.excluded.clone();
-        occupied.extend(ids(&samourai["touched_ids"]));
-        occupied.extend(channel_roles.keys().cloned());
-        occupied.extend(recorded::resolved_ids(&auto, context, true));
-        occupied.extend(exchange_ids.iter().cloned());
-        occupied.extend(array(&channel["pairs"]).iter().flat_map(holds::anchors));
-        occupied.extend(
+        // BTCPay wallet-source rows the sync wrote, proven by an owned
+        // observed row of the same transaction.
+        let (auto, btcpay_proofs) =
+            btcpay_chain::promote(auto, context, snapshot, &native::dismissed(snapshot)?)?;
+        exchange_proofs.extend(btcpay_proofs);
+        let mut auto = auto;
+        let loan_ids = || {
             snapshot
                 .loan_legs
                 .iter()
                 .filter_map(|leg| leg.get("transaction_id"))
                 .filter(|&id| codec::truth(id))
-                .map(codec::pystr),
-        );
+                .map(codec::pystr)
+        };
+        // Rows another rule pairs, holds or covers; the exchange and
+        // payment-hash rules below take none of them. `outright` names the
+        // rows other rules own outright: Samourai, channel and loan rows.
+        let platforms = amount_time::applies(snapshot);
+        let mut outright: Ids = Ids::new();
+        let mut taken: Ids = Ids::new();
+        if platforms || has_hashes {
+            outright.extend(ids(&samourai["touched_ids"]));
+            outright.extend(channel_roles.keys().cloned());
+            outright.extend(array(&channel["pairs"]).iter().flat_map(holds::anchors));
+            outright.extend(loan_ids());
+            taken.extend(auto.iter().flat_map(holds::anchors));
+            taken.extend(outright.iter().cloned());
+        }
+        // A platform's Lightning payout or deposit and the owner's Lightning
+        // wallet, or two of the owner's Lightning wallets, naming one settled
+        // payment hash.
+        let mut lightning = exchange_lightning::Linked::default();
+        if has_hashes {
+            lightning =
+                exchange_lightning::link(context, snapshot, &native::dismissed(snapshot)?, &taken)?;
+            taken.extend(lightning.linked.iter().cloned());
+            taken.extend(lightning.held.iter().cloned());
+            outright.extend(lightning.linked.iter().cloned());
+            outright.extend(lightning.held.iter().cloned());
+            auto.append(&mut lightning.pairs);
+        }
+        let mut exchange_ids: Ids = exchange_proofs
+            .keys()
+            .flat_map(|(a, b)| [a.clone(), b.clone()])
+            .collect();
+        exchange_ids.extend(lightning.linked.iter().cloned());
+        // Native HTLC proofs bind a payment hash to both legs; they reserve
+        // their rows before an amount-and-time match could take one.
+        let mut occupied = context.excluded.clone();
+        occupied.extend(ids(&samourai["touched_ids"]));
+        occupied.extend(channel_roles.keys().cloned());
+        occupied.extend(recorded::resolved_ids(&auto, context, true));
+        occupied.extend(exchange_ids.iter().cloned());
+        occupied.extend(lightning.held.iter().cloned());
+        occupied.extend(array(&channel["pairs"]).iter().flat_map(holds::anchors));
+        occupied.extend(loan_ids());
         let native = native::compute(snapshot, context, &occupied)?;
-        let native_trace = diagnostics.then(|| json!({"occupied_ids":occupied,"pairs":native.pairs,"proofs":native.proof_values,"quarantines":native.quarantines}));
         let native_ids: Ids = native
             .proofs
             .keys()
             .flat_map(|(a, b)| [a.clone(), b.clone()])
             .collect();
         let native_blocked = blocked(&native.quarantines);
+        // Platform rows without a usable txid, by exact amount and time,
+        // among the rows no rule above claims.
+        let mut window = amount_time::Linked::default();
+        if platforms {
+            taken.extend(native_ids.iter().cloned());
+            taken.extend(native_blocked.iter().cloned());
+            outright.extend(native_ids.iter().cloned());
+            outright.extend(native_blocked.iter().cloned());
+            window = amount_time::link(context, snapshot, &native::dismissed(snapshot)?, &taken)?;
+            auto.append(&mut window.pairs);
+            exchange_ids.extend(
+                window
+                    .proofs
+                    .keys()
+                    .flat_map(|(a, b)| [a.clone(), b.clone()]),
+            );
+            exchange_proofs.append(&mut window.proofs);
+            // Recorded counterparts (a file-imported own-wallet row naming
+            // its txid, another platform's row), among the rows the
+            // observer-backed rules above left free.
+            outright.extend(window.held.iter().cloned());
+            taken.extend(window.held.iter().cloned());
+            let mut recorded = counterpart::link(
+                context,
+                snapshot,
+                &native::dismissed(snapshot)?,
+                &mut auto,
+                &outright,
+                &taken,
+            )?;
+            auto.append(&mut recorded.pairs);
+            exchange_ids.extend(
+                recorded
+                    .proofs
+                    .keys()
+                    .flat_map(|(a, b)| [a.clone(), b.clone()]),
+            );
+            exchange_proofs.append(&mut recorded.proofs);
+            window.quarantines.append(&mut recorded.quarantines);
+            window.held.append(&mut recorded.held);
+        }
+        window.held.extend(lightning.held);
+        window.quarantines.append(&mut lightning.quarantines);
+        // A BTCPay wallet-source send whose transaction another wallet
+        // names, left free by every rule above: held, never a disposal.
+        // A same-txid row match between two unobserved rows neither moves
+        // nor holds, so it claims nothing.
+        let observed = |id: String| {
+            context
+                .observations
+                .get(&id)
+                .is_some_and(|o| codec::truth(&o["authoritative_chain_observation"]))
+        };
+        let mut claimed: Ids = auto
+            .iter()
+            .filter(|pair| {
+                pairs::source_name(pair) != "row_matched"
+                    || observed(super::anchor(&pair["out"]))
+                    || observed(super::anchor(&pair["in"]))
+            })
+            .flat_map(holds::anchors)
+            .collect();
+        claimed.extend(exchange_ids.iter().cloned());
+        claimed.extend(native_ids.iter().cloned());
+        claimed.extend(native_blocked.iter().cloned());
+        claimed.extend(window.held.iter().cloned());
+        claimed.extend(ids(&samourai["touched_ids"]));
+        claimed.extend(channel_roles.keys().cloned());
+        claimed.extend(array(&channel["pairs"]).iter().flat_map(holds::anchors));
+        claimed.extend(loan_ids());
+        let mut unproven = btcpay_chain::hold(context, snapshot, &claimed)?;
+        window.held.append(&mut unproven.held);
+        window.quarantines.append(&mut unproven.quarantines);
+        let native_trace = diagnostics.then(|| json!({"occupied_ids":occupied,"pairs":native.pairs,"proofs":native.proof_values,"quarantines":native.quarantines}));
         let mut reserved = native_ids.clone();
         reserved.extend(native_blocked.iter().cloned());
         reserved.extend(exchange_ids.iter().cloned());
+        reserved.extend(window.held.iter().cloned());
         let mut prepared =
             pipeline::prepare_with_samourai(snapshot, context, rows, auto, &reserved, &samourai)?;
         prepared
@@ -169,6 +283,7 @@ fn compose_impl(
         other_blocked.extend(native_blocked);
         other_blocked.extend(ids(&privacy["blocked_transaction_ids"]));
         other_blocked.extend(ids(&samourai["blocked_transaction_ids"]));
+        other_blocked.extend(window.held.iter().cloned());
         let mut resolved = context.excluded.clone();
         resolved.extend(exchange_ids);
         resolved.extend(native_ids);
@@ -305,6 +420,7 @@ fn compose_impl(
         quarantines.extend(array(&samourai["quarantines"]).iter().cloned());
         quarantines.extend(native.quarantines);
         quarantines.extend(holds.quarantines.iter().cloned());
+        quarantines.append(&mut window.quarantines);
         let mut result = json!({"non_event_transaction_ids":non_events,"native_audits":pairs::native_audits(&derived,context)?,"blocked_transaction_ids":all_blocked,"transient_blocked_transaction_ids":transient});
         // The lists move into the result; `json!` would copy them.
         result["claims"] = Value::Array(claims);

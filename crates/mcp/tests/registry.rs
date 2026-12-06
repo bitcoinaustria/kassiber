@@ -35,10 +35,13 @@ fn list(value: &Value) -> &[Value] {
 /// Rust-only tools (docs/reference/desktop.md#sources-live-sync-and-file-snapshots):
 /// Python's registry lacks them, so they are compared to their own
 /// classification here and left out of the Python comparison.
-const RUST_ONLY: [(&str, &str); 4] = [
+const RUST_ONLY: [(&str, &str); 7] = [
     ("ui.sources.coverage", "read"),
     ("ui.sources.attest_coverage", "accounting_decisions"),
     ("ui.reports.wealth_preview", "operator"),
+    ("ui.diagnostics.recent_failures", "read"),
+    ("ui.journals.quarantine_explain", "read"),
+    ("ui.wallets.balance_trace", "read"),
     ("ui.sources.groups", "read"),
 ];
 
@@ -49,6 +52,7 @@ const JOURNAL_CHECK: &str = "ui.journals.verify";
 fn rust_only(entry: &str) -> bool {
     entry == JOURNAL_CHECK
         || RUST_ONLY.iter().any(|(name, _)| *name == entry)
+        || CHECKPOINT_TOOLS.iter().any(|(name, ..)| *name == entry)
         || bank_statement_tool(entry)
 }
 
@@ -70,6 +74,32 @@ fn rust_only_tools_are_exposed_at_their_grant() {
         assert_eq!(tool.required.as_str(), required, "{entry}");
         assert!(
             !tool.egress && !tool.destructive && tool.idempotent,
+            "{entry}"
+        );
+    }
+}
+
+/// The balance checkpoint tools (docs/reference/balance-checkpoints.md), Rust
+/// only: `(entry, grant, destructive, idempotent)`. The read is listed at every
+/// grant, the consented writes from operator up.
+const CHECKPOINT_TOOLS: [(&str, &str, bool, bool); 3] = [
+    ("ui.wallets.checkpoints.list", "read", false, true),
+    ("ui.wallets.checkpoints.add", "operator", false, false),
+    ("ui.wallets.checkpoints.remove", "operator", true, true),
+];
+
+#[test]
+fn balance_checkpoint_tools_are_exposed_at_their_grant() {
+    for (entry, required, destructive, idempotent) in CHECKPOINT_TOOLS {
+        let tool = mcp_tools()
+            .iter()
+            .find(|tool| tool.entry.name == entry)
+            .unwrap_or_else(|| panic!("{entry} not exposed"));
+        assert_eq!(tool.required.as_str(), required, "{entry}");
+        assert!(!tool.egress, "{entry}");
+        assert_eq!(
+            (tool.destructive, tool.idempotent),
+            (destructive, idempotent),
             "{entry}"
         );
     }
@@ -97,6 +127,80 @@ fn every_tool_is_classified_as_python_classifies_it() {
         })
         .collect();
     assert_eq!(have, list(field(&vectors, "tools")));
+}
+
+/// The Rust-only owner-attested network-fee residual
+/// (docs/reference/custody-components.md#a-channel-close-to-your-own-wallet)
+/// leaves the Python definitions as they were: a `residual` property on
+/// `transfers_pair`, `transfers_update` and `review_plan`'s operations, the
+/// `classify_pair_residual` and `channel_close` operations (with its
+/// `close_fee_msat`) and the `network_fee` classification.
+fn frozen_residuals(definition: &mut Value) {
+    fn at<'a>(value: &'a mut Value, key: &str) -> Option<&'a mut Value> {
+        match value {
+            Value::Dict(fields) => fields
+                .iter_mut()
+                .find(|(k, _)| *k == Key::from(key))
+                .map(|(_, v)| v),
+            _ => None,
+        }
+    }
+    fn drop_choice(properties: &mut Value, key: &str, choice: &str) {
+        if let Some(Value::List(choices)) = at(properties, key).and_then(|p| at(p, "enum")) {
+            choices.retain(|v| *v != s(choice));
+        }
+    }
+    let name = match get(definition, "name") {
+        Some(Value::Str(name)) => name.as_str().unwrap_or_default().to_owned(),
+        _ => return,
+    };
+    let Some(properties) = at(definition, "inputSchema").and_then(|v| at(v, "properties")) else {
+        return;
+    };
+    let properties = if name == "review_plan" {
+        match at(properties, "operations")
+            .and_then(|v| at(v, "items"))
+            .and_then(|v| at(v, "properties"))
+        {
+            Some(items) => {
+                drop_choice(items, "type", "classify_pair_residual");
+                drop_choice(items, "type", "channel_close");
+                if let Value::Dict(fields) = items {
+                    fields.retain(|(k, _)| *k != Key::from("close_fee_msat"));
+                }
+                drop_choice(items, "classification", "network_fee");
+                items
+            }
+            None => return,
+        }
+    } else {
+        properties
+    };
+    match name.as_str() {
+        "transfers_pair" | "transfers_update" | "review_plan" => {
+            if let Value::Dict(fields) = properties {
+                fields.retain(|(k, _)| {
+                    *k != Key::from("residual") && *k != Key::from("expected_network_fee_msat")
+                });
+            }
+        }
+        // The preview's attested fees, passed back unchanged.
+        "review_apply" => {
+            if let Some(artifact) = at(properties, "artifact").and_then(|v| at(v, "properties")) {
+                for side in ["before", "after"] {
+                    if let Some(Value::Dict(fields)) =
+                        at(artifact, side).and_then(|v| at(v, "properties"))
+                    {
+                        fields.retain(|(k, _)| *k != Key::from("attested_fees"));
+                    }
+                }
+            }
+        }
+        "custody_review_plan" | "custody_review_apply" => {
+            drop_choice(properties, "classification", "network_fee")
+        }
+        _ => (),
+    }
 }
 
 #[test]
@@ -160,6 +264,7 @@ fn listings_and_definitions_follow_the_grant() {
                     }
                 }
             }
+            frozen_residuals(&mut definition);
             definition
         })
         .collect();

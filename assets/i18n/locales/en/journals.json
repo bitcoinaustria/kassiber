@@ -324,6 +324,11 @@
         "why": "Coins left {{wallet}} and a similar amount came back later, but the wallet in between is not connected.",
         "provide": "Connect the wallet the coins went through (its xpub or descriptor). If you no longer have it, confirm the route in the custody-gap review."
       },
+      "gapCompile": {
+        "title": "A custody gap Kassiber found cannot be held",
+        "why": "Kassiber found a gap in this wallet's history and proposed to hold its amounts, but that hold no longer matches the transactions, so they stay unresolved.",
+        "provide": "Sync or import the missing wallet history, or review the gap in the custody gap tools."
+      },
       "implicitDelta": {
         "title": "Wallet balance changed without a recorded transaction",
         "why": "The observed balance of {{wallet}} differs from its recorded transactions.",
@@ -348,6 +353,11 @@
         "title": "A reviewed custody route no longer matches",
         "why": "A custody route you reviewed earlier no longer matches the current transactions (for example after a new sync).",
         "provide": "Review the custody component and create a new revision."
+      },
+      "componentCompile": {
+        "title": "A reviewed custody route does not add up",
+        "why": "Kassiber cannot book the custody component you reviewed for this transaction, so the amounts it moves stay unresolved.",
+        "provide": "Revise the custody component so its legs match the recorded amounts. The fact below names what does not match."
       },
       "reviewedSuspense": {
         "title": "Part of a reviewed transfer is unexplained",
@@ -510,6 +520,31 @@
         "title": "A Bisq trade waits for your review",
         "why": "The Bisq import held trade {{trade}}: {{holdReason}}. Kassiber does not book the transactions Bisq names for it, so a security deposit cannot count as a disposal.",
         "provide": "Record what the trade actually moved: review this transaction with a custody component or link, or exclude it if it is not yours."
+      },
+      "exchangeLightningHashAmbiguous": {
+        "title": "Several rows share this Lightning payment's hash",
+        "why": "This Lightning payment names a payment hash that more than one other row in your book also names. One payment links exactly two rows, so Kassiber does not guess which one it was; tax reports wait until you choose.",
+        "provide": "Link it to the right transaction in the matching tools. If a row is a duplicate import, exclude it; if none of them is it, dismiss the suggestions."
+      },
+      "feeReadingReimport": {
+        "title": "This send's fee may be counted twice",
+        "why": "An earlier version of Kassiber stored this send's amount with its fee added on top, and the upgrade could not prove the correct reading from the stored export row. Reports stay blocked until it is corrected.",
+        "provide": "Import the same export again so Kassiber can mark the send correctly. If a custody review covers this transaction, revert that review first; if the export no longer imports, exclude the transaction and record it yourself."
+      },
+      "exchangeTransferAmbiguous": {
+        "title": "Several of your transactions match this exchange transfer",
+        "why": "More than one of your transactions could be this exchange movement: its exact amount and time fit several transactions in your wallets or other exchange accounts, another exchange row fits the same transaction, or the transaction it names reached several of your imported wallets. Kassiber does not guess which one it was, so tax reports wait until you choose.",
+        "provide": "Link it to the right transaction in the matching tools. If none of them is it, dismiss the suggestions."
+      },
+      "coinbaseMovementRepair": {
+        "title": "This Coinbase transfer was stored wrongly by an earlier version",
+        "why": "An earlier Kassiber version stored this Coinbase deposit or withdrawal before Coinbase had completed it, or stored a send with its network fee still inside the amount. Kassiber does not book it, so tax reports wait until it is corrected.",
+        "provide": "Sync the Coinbase wallet again to correct it. If Coinbase never completed it, exclude this transaction."
+      },
+      "btcpaySendUnproven": {
+        "title": "BTCPay does not say where this send went",
+        "why": "BTCPay's wallet history gives only the total that left the wallet, not the outputs and often not the network fee. Another of your wallets names the same transaction, so this may be a move between your own wallets rather than a payment. Kassiber books neither until it can tell; tax reports wait.",
+        "provide": "Sync the wallet that received it so its chain data can prove the move, or link it to the matching receipt in the matching tools. If it paid someone else, set its kind on the transaction."
       }
     },
     "category": {
@@ -597,7 +632,38 @@
     },
     "fact": {
       "pairTxidsDiffer": "The two sides are different on-chain transactions. A direct move between your wallets has one, but a move through a wallet Kassiber doesn't track has two, so this alone doesn't make the link wrong.",
-      "pairReceiptFirst": "The receipt is dated before the payment it is linked to."
+      "pairReceiptFirst": "The receipt is dated before the payment it is linked to.",
+      "compileFee": "The component books {{claimed}} as the fee of this send, but the send's recorded fee is {{observed}}. A fee leg must equal the recorded fee.",
+      "compileClaim": "The component claims {{claimed}} from a transaction that moved {{principal}}.",
+      "compileStranded": "{{amount}} on a route through an untracked wallet never reach a recorded transaction.",
+      "baseUnits": "{{amount}} base units"
+    },
+    "compileRule": {
+      "component_id_required": "The component has no id.",
+      "component_not_effective": "The component is not in effect: it is a draft, superseded or no longer valid.",
+      "evidence_drift": "The transactions the component was activated on have changed since.",
+      "explicit_allocations_required": "The component needs explicit allocations from each source to each destination.",
+      "allocation_endpoints_invalid": "An allocation points at a leg that is not a source or not part of the component.",
+      "observation_unavailable": "An allocation refers to a transaction that is no longer in the book.",
+      "source_principal_exceeded": "The component claims more than the source transaction sent.",
+      "target_principal_exceeded": "The component assigns more than the receiving transaction received.",
+      "source_principal_unclaimed": "The component does not account for everything the source transaction sent.",
+      "fee_mismatch": "The fee leg does not match the fee recorded on the source transaction.",
+      "sink_role_unsupported": "A leg's role cannot receive an amount.",
+      "fee_not_conserved": "A fee allocation takes a different amount than it gives.",
+      "source_not_observed": "A source leg is not anchored to a transaction.",
+      "target_not_observed": "A destination leg is anchored neither to a transaction nor to a retained wallet.",
+      "allocation_not_conserved": "An allocation sends and receives different amounts.",
+      "source_not_outbound": "A source leg is anchored to an incoming transaction.",
+      "target_not_inbound": "A destination leg is anchored to an outgoing transaction.",
+      "route_unterminated": "A route through an untracked wallet does not end in a recorded transaction or a classified leg.",
+      "route_ambiguous": "A route through an untracked wallet is incomplete or can be read more than one way.",
+      "conversion_source_unobserved": "A conversion's source is not anchored to a transaction.",
+      "route_location_missing": "A leg on a route through an untracked wallet names no wallet.",
+      "quantity_slice_invalid": "An allocation covers no amount of its transaction.",
+      "retained_custody_invalid": "A retained leg also names a receiving transaction.",
+      "gap_hold_invalid": "The gap's transactions no longer match the book: amounts, wallets, network or direction differ.",
+      "unlisted": "The component breaks one of Kassiber's booking rules."
     },
     "pair": {
       "title_one": "The linked transfer",

@@ -5,13 +5,15 @@
 use rune::{El, TextEdit, col, row, text};
 use serde_json::{Value, json};
 
-use super::controls::{Btn, PressIf, btn_lg, checkbox, dialog, error_line, input, labelled, muted};
+use super::controls::{PressIf, checkbox, input, labelled, muted};
 use super::model::{PLAINTEXT_DELETE_ACK, WIPE_EVERYTHING_ACK, passphrase_issue};
 use super::send;
 use super::subpage::{Parts, cancel_button};
 use crate::app::{App, Reply, ToastTone};
 use crate::i18n::{t, tr};
 use crate::theme::Tk;
+use crate::ui::button::{Size, Variant, button};
+use crate::ui::error_line;
 
 /// What a confirmation runs once accepted.
 #[derive(Clone, Debug, PartialEq)]
@@ -47,10 +49,10 @@ pub struct Dialogs {
     pub touch_open: bool,
     pub touch_pass: TextEdit,
     pub touch_error: Option<String>,
-    pub confirm: Option<(String, Confirmed)>,
+    pub confirm: Option<(super::controls::Ask, Confirmed)>,
 }
 
-pub fn confirm(app: &mut App, message: String, action: Confirmed) {
+pub fn confirm(app: &mut App, message: super::controls::Ask, action: Confirmed) {
     app.settings.dialog.confirm = Some((message, action));
 }
 
@@ -158,15 +160,6 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     if let Some((msg, _)) = &app.settings.dialog.confirm {
         confirm_dialog(app, tk, layer, msg);
     }
-}
-
-fn footer(tk: &Tk, cancel: El, submit: El) -> El {
-    row()
-        .w_full()
-        .gap(tk.r(0.5))
-        .justify_end()
-        .child(cancel)
-        .child(submit)
 }
 
 /// Reset book data as a Settings sub-page (was a dialog over the modal).
@@ -346,11 +339,13 @@ pub fn reset_page(app: &App, tk: &Tk) -> Parts {
         footer_left: None,
         actions: vec![
             cancel_button(tk, "set-reset-cancel", true),
-            btn_lg(
+            button(
                 tk,
                 "set-reset-submit",
+                Variant::Destructive,
+                Size::Sm,
+                None,
                 &submit_label,
-                Btn::Destructive,
                 !pending,
             )
             .press_if(!pending, submit_reset),
@@ -475,15 +470,17 @@ pub fn delete_page(app: &App, tk: &Tk) -> Parts {
         footer_left: None,
         actions: vec![
             cancel_button(tk, "set-delete-cancel", true),
-            btn_lg(
+            button(
                 tk,
                 "set-delete-submit",
+                Variant::Destructive,
+                Size::Sm,
+                None,
                 &t(if pending {
                     "settings:deleteBooks.submitPending"
                 } else {
                     "settings:deleteBooks.submit"
                 }),
-                Btn::Destructive,
                 !pending,
             )
             .press_if(!pending, submit_delete),
@@ -586,7 +583,12 @@ pub fn pass_page(app: &App, tk: &Tk) -> Parts {
     if let Some(e) = &d.pass_error {
         c = c.child(error_line(tk, e.clone()));
     }
-    let submit = btn_lg(tk, "set-pass-submit", &t(if pending { "settings:changePassphrase.submitPending" } else { "settings:changePassphrase.submit" }), Btn::Primary, !pending).press_if(!pending, |a| {
+    let submit_label = t(if pending {
+        "settings:changePassphrase.submitPending"
+    } else {
+        "settings:changePassphrase.submit"
+    });
+    let submit = button(tk, "set-pass-submit", Variant::Default, Size::Sm, None, &submit_label, !pending).press_if(!pending, |a| {
             let d = &mut a.settings.dialog;
             d.pass_error = None;
             if d.pass_current.text.is_empty() {
@@ -639,15 +641,17 @@ pub fn touch_page(app: &App, tk: &Tk) -> Parts {
     if let Some(e) = &d.touch_error {
         c = c.child(error_line(tk, e.clone()));
     }
-    let submit = btn_lg(
+    let submit = button(
         tk,
         "set-touch-submit",
+        Variant::Default,
+        Size::Sm,
+        None,
         &t(if pending {
             "settings:touchIdEnroll.submitPending"
         } else {
             "settings:touchIdEnroll.submit"
         }),
-        Btn::Primary,
         !pending,
     )
     .press_if(!pending, |a| {
@@ -671,39 +675,41 @@ pub fn touch_page(app: &App, tk: &Tk) -> Parts {
     }
 }
 
-/// `window.confirm` as an in-app dialog: the message, Cancel and OK.
-fn confirm_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>, msg: &str) {
-    let c = col()
-        .w_full()
-        .gap(tk.r(1.0))
-        .role("alertdialog")
-        .label(msg.lines().next().unwrap_or("").to_owned())
-        .child(text(msg.to_owned()).font(tk.tsm(400.0)).color(tk.fg).wrap())
-        .child(footer(
-            tk,
-            btn_lg(
-                tk,
-                "set-confirm-cancel",
-                &t("common:actions.cancel"),
-                Btn::Outline,
-                true,
-            )
-            .on_press(cancel_confirm),
-            btn_lg(tk, "set-confirm-ok", "OK", Btn::Primary, true).on_press(|a: &mut App| {
-                if let Some((_, action)) = a.settings.dialog.confirm.take() {
-                    run_confirmed(a, action);
-                }
-            }),
-        ));
-    dialog(
+/// `window.confirm` as an in-app dialog: the question, Cancel and OK.
+fn confirm_dialog(app: &App, tk: &Tk, layer: &mut Vec<El>, msg: &super::controls::Ask) {
+    super::controls::confirm_dialog(
         app,
         tk,
         layer,
         "set-confirm-dialog",
-        tk.r(26.0),
-        c,
+        msg,
+        button(
+            tk,
+            "set-confirm-cancel",
+            Variant::Outline,
+            Size::Sm,
+            None,
+            &t("common:actions.cancel"),
+            true,
+        )
+        .on_press(cancel_confirm),
+        // No initial focus on OK, as before: Settings asks before deleting a backend or a
+        // provider and forgetting remembered unlock, where Enter must not approve.
+        button(
+            tk,
+            "set-confirm-ok",
+            Variant::Default,
+            Size::Sm,
+            None,
+            &t("common:actions.ok"),
+            true,
+        )
+        .on_press(|a: &mut App| {
+            if let Some((_, action)) = a.settings.dialog.confirm.take() {
+                run_confirmed(a, action);
+            }
+        }),
         cancel_confirm,
-        true,
     );
 }
 
@@ -813,7 +819,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     ToastTone::Success,
                     &t("settings:resetBook.notifyTitle"),
                     Some(body),
-                    None,
+                    Some("book-reset"),
                 );
                 app.settings.dialog.reset_open = false;
                 app.refresh_reads();

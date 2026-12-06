@@ -662,8 +662,8 @@
   {
     "id": "provenance-conflicting-id",
     "file": "crates/wallets/src/publication/provenance.rs",
-    "find": "Some((_, previous)) if *previous != id",
-    "replace": "Some((_, previous)) if false && *previous != id",
+    "find": "Some(previous) if *previous != id",
+    "replace": "Some(previous) if false && *previous != id",
     "expect_failing": [
       "provenance_and_accounting_inputs_match_python_oracle"
     ],
@@ -692,8 +692,8 @@
   {
     "id": "provenance-promote-txid",
     "file": "crates/wallets/src/publication/provenance.rs",
-    "find": "if canonical.is_some() && or_text(field(&row, \"external_id_kind\")) != \"txid\" {",
-    "replace": "if false && canonical.is_some() && or_text(field(&row, \"external_id_kind\")) != \"txid\" {",
+    "find": "if canonical.is_some() && or_text(field(row, \"external_id_kind\")) != \"txid\" {",
+    "replace": "if false && canonical.is_some() && or_text(field(row, \"external_id_kind\")) != \"txid\" {",
     "expect_failing": [
       "provenance_and_accounting_inputs_match_python_oracle"
     ],
@@ -712,7 +712,7 @@
   {
     "id": "provenance-quantity",
     "file": "crates/wallets/src/publication/provenance.rs",
-    "find": "Sql::Text(crate::observer_state::quantity_hash(&row)?),",
+    "find": "Sql::Text(crate::observer_state::quantity_hash(row)?),",
     "replace": "Sql::Text(String::new()),",
     "expect_failing": [
       "provenance_and_accounting_inputs_match_python_oracle"
@@ -722,7 +722,7 @@
   {
     "id": "provenance-graph",
     "file": "crates/wallets/src/publication/provenance.rs",
-    "find": "Sql::Text(graph_hash(field(&row, \"raw_json\"))?),",
+    "find": "Sql::Text(graph),",
     "replace": "Sql::Text(String::new()),",
     "expect_failing": [
       "provenance_and_accounting_inputs_match_python_oracle"
@@ -782,8 +782,8 @@
   {
     "id": "inventory-active",
     "file": "crates/wallets/src/publication/inventory.rs",
-    "find": "AND outpoint NOT IN ({})",
-    "replace": "AND outpoint IN ({})",
+    "find": "if !active_set.contains(outpoint.as_str()) {",
+    "replace": "if active_set.contains(outpoint.as_str()) {",
     "expect_failing": [
       "inventory_matches_python_oracle_cases"
     ],
@@ -1073,8 +1073,8 @@
   {
     "id": "fetch-overlap-skip",
     "file": "crates/wallets/src/fetch.rs",
-    "find": "if preflight == Preflight::Skipped || (kept.is_empty() && !targets.is_empty()) {",
-    "replace": "if preflight == Preflight::Skipped {",
+    "find": "if kept.is_empty() && !targets.is_empty() {",
+    "replace": "if false {",
     "expect_failing": [
       "fetch::tests::fetch_overlap_skip_makes_no_request_even_offline"
     ],
@@ -1359,5 +1359,45 @@
       "fetch::tests::address_lists_prepare_their_targets_without_a_request"
     ],
     "rule": "An address list's backend must serve its chain and network."
+  },
+  {
+    "id": "btcpay-chain-sync-stamp",
+    "file": "crates/wallets/src/file_import/generic_json.rs",
+    "find": "    if label.starts_with(\"btcpay:\") {\n",
+    "replace": "    if false {\n",
+    "expect_failing": [
+      "btcpay_wallet_sync_stamps_and_upgrades_provenance_while_file_import_cannot"
+    ],
+    "rule": "The BTCPay on-chain wallet sync stamps its rows with its provenance marker."
+  },
+  {
+    "id": "btcpay-chain-sync-stamp-upgrade",
+    "file": "crates/wallets/src/file_import.rs",
+    "find": "        || btcpay_provenance_upgrade\n",
+    "replace": "",
+    "expect_failing": [
+      "btcpay_wallet_sync_stamps_and_upgrades_provenance_while_file_import_cannot"
+    ],
+    "rule": "A BTCPay wallet-history row stored before the stamp takes it when the sync reads it again."
+  },
+  {
+    "id": "btcpay-chain-sync-full-read",
+    "file": "crates/wallets/src/sync/btcpay.rs",
+    "find": "            [scope.profile_id, scope.wallet_id().as_str()],\n            |row| row.get(0),\n        )\n        .map_err(crate::database_error)?;\n    if !unstamped {\n",
+    "replace": "            [scope.profile_id, scope.wallet_id().as_str()],\n            |row| row.get(0),\n        )\n        .map_err(crate::database_error)?;\n    if true {\n",
+    "expect_failing": [
+      "unstamped_history_rows_make_one_full_read"
+    ],
+    "rule": "Unstamped BTCPay wallet-history rows make the next sync read the whole history once."
+  },
+  {
+    "id": "btcpay-chain-sync-full-read-once",
+    "file": "crates/wallets/src/sync/btcpay.rs",
+    "find": "    if truthy(&page_field(checkpoint, ROW_PROVENANCE)) {\n",
+    "replace": "    if false {\n",
+    "expect_failing": [
+      "unstamped_history_rows_make_one_full_read"
+    ],
+    "rule": "The full BTCPay wallet-history read happens once per wallet."
   }
 ]

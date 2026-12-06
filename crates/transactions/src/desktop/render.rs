@@ -195,6 +195,7 @@ fn chain_network(row: &Value) -> (String, String) {
     let network = if chain == "bitcoin" {
         match raw.as_str() {
             "test" | "testnet" => "test",
+            "testnet4" => "testnet4",
             "regtest" => "regtest",
             "signet" => "signet",
             _ => "main",

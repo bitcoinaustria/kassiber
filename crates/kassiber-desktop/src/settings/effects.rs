@@ -210,6 +210,14 @@ pub fn set_update_checks(app: &mut App, enabled: bool) {
         Some(p) => write_update_checks_at(&p, enabled),
         None => Err("no preference file".into()),
     };
+    apply_update_checks(app, enabled, result);
+}
+
+/// The key of the toast a failed update-check save shows; onboarding drops it
+/// ([`forget_update_save_failure`]) because its finish error says the same.
+pub const UPDATE_SAVE_FAILED: &str = "update-checks-save";
+
+fn apply_update_checks(app: &mut App, enabled: bool, result: Result<(), String>) {
     match result {
         Ok(()) => app.settings.prefs.update_checks = enabled,
         Err(_) => {
@@ -218,10 +226,15 @@ pub fn set_update_checks(app: &mut App, enabled: bool) {
                 ToastTone::Error,
                 &title,
                 Some(t("settings:privacy.updatesSaveFailedBody")),
-                None,
+                Some(UPDATE_SAVE_FAILED),
             );
         }
     }
+}
+
+/// Drops the failed-save toast [`set_update_checks`] showed (onboarding shows the failure inline).
+pub fn forget_update_save_failure(app: &mut App) {
+    app.toasts.retain(|t| t.key != Some(UPDATE_SAVE_FAILED));
 }
 
 // ---- Desktop (OS) notifications -----------------------------------------------------------------
@@ -350,6 +363,25 @@ pub fn window_focus(app: &mut App, focused: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Onboarding's finish drops exactly the failed-save toast (its own error says the same) and
+    /// keeps every other toast, keyed or not.
+    #[test]
+    fn onboarding_drops_only_the_failed_update_save_toast() {
+        let mut app = crate::app::tests::quiet_app();
+        app.toast(ToastTone::Info, "other", None, Some("stale-book"));
+        app.toast(ToastTone::Error, "keyless", None, None);
+        let before = app.settings.prefs.update_checks;
+        apply_update_checks(&mut app, !before, Err("read-only".into()));
+        assert_eq!(app.settings.prefs.update_checks, before);
+        assert_eq!(app.toasts.len(), 3);
+        let failed = app.toasts.last().unwrap();
+        assert_eq!(failed.key, Some(UPDATE_SAVE_FAILED));
+        assert_eq!(failed.title, t("settings:privacy.updatesSaveFailedTitle"));
+        forget_update_save_failure(&mut app);
+        let left: Vec<_> = app.toasts.iter().map(|t| t.title.as_str()).collect();
+        assert_eq!(left, ["other", "keyless"]);
+    }
 
     #[test]
     fn notifications_follow_the_web_rules() {

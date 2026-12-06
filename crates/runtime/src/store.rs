@@ -222,6 +222,9 @@ pub struct ReviewedDocument<'a> {
     pub source_sha256: &'a str,
     pub include_quarantined: bool,
     pub confidence_threshold: &'a Value,
+    /// Whether the document's send amounts include their fee
+    /// (`--amount-includes-fee`).
+    pub amount_includes_fee: Option<bool>,
 }
 
 /// An open, unlocked book.

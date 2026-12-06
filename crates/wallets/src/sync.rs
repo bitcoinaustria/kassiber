@@ -515,6 +515,7 @@ impl Sync {
             sources,
             &mut backend,
             btcpay,
+            Some(start_time),
             |action, grant| {
                 action.emit_silent_progress();
                 action.run(
@@ -545,7 +546,7 @@ impl Sync {
         stage: impl FnMut(&str) -> Result<()>,
     ) -> Result<Vec<Value>> {
         self.execute_with(
-            conn, gate, consent, cancel, deadline, sources, backend, None, fetch, stage,
+            conn, gate, consent, cancel, deadline, sources, backend, None, None, fetch, stage,
         )
     }
 
@@ -560,6 +561,7 @@ impl Sync {
         sources: &mut dyn Sources,
         backend: &mut impl FnMut(&Connection, &str) -> Result<Json>,
         btcpay: Option<&btcpay::Context<'_>>,
+        parallel_start_time: Option<u64>,
         mut fetch_with: impl FnMut(&Fetch, &FetchConsent) -> Result<Json>,
         mut stage: impl FnMut(&str) -> Result<()>,
     ) -> Result<Vec<Value>> {
@@ -590,22 +592,109 @@ impl Sync {
                 "Wallet sync consent was already used",
             ));
         }
-        let mut prepared = Vec::new();
-        for (wallet, grant) in self.selected.iter().zip(&proof.grants) {
-            cancel.check(deadline)?;
-            self.validate(conn, backend, None)?;
-            let result = match &wallet.fetch {
-                Ok(Some(action)) => {
-                    let grant = grant.as_ref().expect("matching service grant");
-                    action
-                        .check_permission(gate, Some(grant))
-                        .and_then(|()| fetch_with(action, grant))
-                        .map(Some)
+        let mut prepared = Vec::with_capacity(self.selected.len());
+        let runnable_count = self
+            .selected
+            .iter()
+            .filter(|wallet| matches!(&wallet.fetch, Ok(Some(_))))
+            .count();
+        if let (Some(start_time), true) = (
+            parallel_start_time,
+            runnable_count > 1 && !kassiber_net::is_taped(),
+        ) {
+            // Prefetch in waves: at most six wallets at once, and per backend
+            // host at most its parallel-wallet limit (`fetch::parallel_waves`).
+            // Database authority, permission checks, and silent-progress
+            // emissions stay on the caller thread before/after each wave; each
+            // worker enforces its own cancellation, consent, and offline gate.
+            let pairs: Vec<_> = self.selected.iter().zip(&proof.grants).collect();
+            let mut results: Vec<Option<Result<Option<Json>>>> =
+                (0..pairs.len()).map(|_| None).collect();
+            let mut runnable = Vec::new();
+            for (index, (wallet, _)) in pairs.iter().enumerate() {
+                match &wallet.fetch {
+                    Ok(Some(action)) => runnable.push((index, action.parallel_lane())),
+                    Ok(None) => results[index] = Some(Ok(None)),
+                    Err(e) => results[index] = Some(Err(e.clone())),
                 }
-                Ok(None) => Ok(None),
-                Err(e) => Err(e.clone()),
-            };
-            prepared.push(result);
+            }
+            let lanes: Vec<_> = runnable.iter().map(|(_, lane)| lane.clone()).collect();
+            for wave in crate::fetch::parallel_waves(&lanes) {
+                cancel.check(deadline)?;
+                self.validate(conn, backend, None)?;
+                let mut ready = Vec::with_capacity(wave.len());
+                for position in wave {
+                    let index = runnable[position].0;
+                    let (wallet, grant) = pairs[index];
+                    let Ok(Some(action)) = &wallet.fetch else {
+                        unreachable!("only runnable wallets are scheduled")
+                    };
+                    let grant = grant.as_ref().expect("matching service grant");
+                    match action.check_permission(gate, Some(grant)) {
+                        Ok(()) => {
+                            Fetch::emit_silent_progress(action);
+                            ready.push((index, action, grant));
+                        }
+                        Err(err) => results[index] = Some(Err(err)),
+                    }
+                }
+                let wave_results: Vec<(usize, Result<Option<Json>>)> =
+                    std::thread::scope(|threads| {
+                        let handles: Vec<_> = ready
+                            .into_iter()
+                            .map(|(index, action, grant)| {
+                                let handle = threads.spawn(move || {
+                                    action
+                                        .run(
+                                            gate,
+                                            action.scope(),
+                                            Some(grant),
+                                            deadline,
+                                            cancel,
+                                            start_time,
+                                        )
+                                        .map(Some)
+                                });
+                                (index, handle)
+                            })
+                            .collect();
+                        handles
+                            .into_iter()
+                            .map(|(index, handle)| {
+                                let result = handle
+                                    .join()
+                                    .unwrap_or_else(|p| std::panic::resume_unwind(p));
+                                (index, result)
+                            })
+                            .collect()
+                    });
+                for (index, result) in wave_results {
+                    results[index] = Some(result);
+                }
+                self.validate(conn, backend, None)?;
+            }
+            prepared.extend(
+                results
+                    .into_iter()
+                    .map(|result| result.expect("every selected wallet has a result")),
+            );
+        } else {
+            for (wallet, grant) in self.selected.iter().zip(&proof.grants) {
+                cancel.check(deadline)?;
+                self.validate(conn, backend, None)?;
+                let result = match &wallet.fetch {
+                    Ok(Some(action)) => {
+                        let grant = grant.as_ref().expect("matching service grant");
+                        action
+                            .check_permission(gate, Some(grant))
+                            .and_then(|()| fetch_with(action, grant))
+                            .map(Some)
+                    }
+                    Ok(None) => Ok(None),
+                    Err(e) => Err(e.clone()),
+                };
+                prepared.push(result);
+            }
         }
         // `_prepare_negative_balance_repairs`, after every wallet's fetch.
         for ((wallet, grant), result) in self.selected.iter().zip(&proof.grants).zip(&mut prepared)

@@ -8,6 +8,20 @@ use crate::i18n::{Lang, t};
 
 /// (section index, anchor, label key in `settings:`).
 pub const ENTRIES: &[(usize, &str, &str)] = &[
+    (super::BOOK, "bookCountry", "bookPage.country"),
+    (super::BOOK, "bookTaxYear", "bookPage.taxYear"),
+    (super::BOOK, "bookCostBasis", "bookPage.costBasis"),
+    (super::BOOK, "bookHolding", "bookPage.holding"),
+    (
+        super::BOOK,
+        "coarsePricingReview",
+        "marketData.coarse.reviewToggleLabel",
+    ),
+    (
+        super::BOOK,
+        "bitcoinRails",
+        "marketData.bitcoinRails.toggleLabel",
+    ),
     (super::APPEARANCE, "theme", "appearance.theme.title"),
     (
         super::APPEARANCE,
@@ -28,16 +42,6 @@ pub const ENTRIES: &[(usize, &str, &str)] = &[
     (super::MARKET, "liveRates", "marketData.autoRefreshLabel"),
     (super::MARKET, "priceSource", "marketData.priceSourceLabel"),
     (super::MARKET, "rebuildPricing", "marketData.rebuildHeading"),
-    (
-        super::MARKET,
-        "coarsePricingReview",
-        "marketData.coarse.reviewToggleLabel",
-    ),
-    (
-        super::MARKET,
-        "bitcoinRails",
-        "marketData.bitcoinRails.toggleLabel",
-    ),
     (super::MARKET, "krakenHistory", "marketData.krakenHeading"),
     (super::MARKET, "bundledRates", "marketData.bundledHeading"),
     (super::BITCOIN, "bookNetwork", "bookNetwork.title"),
@@ -138,6 +142,12 @@ pub fn anchor_ready(app: &App, anchor: &str) -> bool {
         "bookNetwork" => app.read("ui.networks.binding").is_some(),
         "aiModels" | "externalAgents" | "chatHistory" => app.read("ai.providers.list").is_some(),
         "assistantDock" => app.prefs.ai_features,
+        "bookCountry"
+        | "bookTaxYear"
+        | "bookCostBasis"
+        | "bookHolding"
+        | "coarsePricingReview"
+        | "bitcoinRails" => app.reports.books.form.page && app.reports.books.form.base.is_some(),
         _ => true,
     }
 }

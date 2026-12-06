@@ -13,6 +13,7 @@ use crate::i18n::{t, tr};
 use crate::icons as I;
 use crate::theme::Tk;
 use crate::ui::ic;
+use crate::ui::oneline::{Cut, revealed};
 use crate::ui::popup::TriggerExt;
 
 pub fn sheet_mode(app: &App) -> bool {
@@ -143,7 +144,7 @@ fn panel_tab(app: &App, tk: &Tk, i: usize, label: String, active: bool, preview:
     let mut name = row()
         .key(format!("txd-tab-label-{i}"))
         .h_full()
-        .min_w(0.0)
+        .shrink()
         .center_y()
         .radius(tk.r(0.25))
         .role("tab")
@@ -170,6 +171,8 @@ fn panel_tab(app: &App, tk: &Tk, i: usize, label: String, active: bool, preview:
         .key(format!("txd-tab-{i}"))
         .h(tk.r(1.5))
         .max_w(tk.r(11.0))
+        // Several tabs share a narrow bar: each gives way, its label cut.
+        .shrink()
         .pl(tk.r(0.25))
         .pr(tk.r(0.5))
         .gap(tk.r(0.125))
@@ -205,7 +208,7 @@ fn tab_bar(app: &App, tk: &Tk, o: &Open, sheet: bool, layer: &mut Vec<El>) -> El
     let mut tabs = row()
         .gap(tk.r(0.25))
         .center_y()
-        .min_w(0.0)
+        .shrink()
         .role("tablist")
         .label(t("assistant:panel.tabs"))
         .children(crate::assistant::panel::detail_bar_tab(app, tk));
@@ -397,11 +400,11 @@ fn add_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             .opacity(if ok { 1.0 } else { 0.5 })
             .child(ic(glyph, tk.r(1.0), tk.muted_fg))
             .child(
-                text(label.clone())
+                revealed(label.clone(), Cut::of(&label))
                     .font(tk.tsm(400.0))
-                    .color(tk.fg)
-                    .grow(1.0),
+                    .color(tk.fg),
             )
+            .child(el().grow(1.0))
             .child(
                 text(key.to_owned())
                     .font(tk.txs(400.0).tracking(1.0))
@@ -460,9 +463,9 @@ fn add_menu(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     );
 }
 
-/// The record's tabs (`TabsList`: `h-9 p-[3px] rounded-lg bg-muted`; triggers `flex-auto px-2
-/// rounded-md border text-sm font-medium`, the active one `bg-background` / dark
-/// `bg-input/30 border-input` with `shadow-sm`).
+/// The record's tabs (`TabsList: h-9 p-[3px]`): the triggers share the width (`flex-auto`) in a
+/// soft pill track, the active one raised like a `ui::segment`. Stays its own control: tabs with
+/// a dirty dot and a count that fill the panel's width (`ui::segmented` sizes to its content).
 fn tab_strip(cx: &mut Cx<App>, tk: &Tk, o: &Open, linked_count: usize) -> El {
     let d = o.dirty();
     // `flex-auto`: each trigger is its content plus an equal share of the free width.
@@ -473,7 +476,6 @@ fn tab_strip(cx: &mut Cx<App>, tk: &Tk, o: &Open, linked_count: usize) -> El {
             let extra = if *tab == Tab::Linked && linked_count > 0 {
                 tk.r(0.375)
                     + rune::text::measure(&linked_count.to_string(), &[], tk.t2xs(400.0), None).0
-                    + tk.r(0.75)
             } else {
                 0.0
             };
@@ -488,8 +490,8 @@ fn tab_strip(cx: &mut Cx<App>, tk: &Tk, o: &Open, linked_count: usize) -> El {
         .h(tk.r(2.25))
         .padding(3.0)
         .center_y()
-        .radius(tk.r(0.5))
-        .fill(tk.muted)
+        .radius(tk.r(2.25) / 2.0)
+        .fill(crate::ui::button::soft_fill(tk))
         .role("tablist")
         .label(
             Tab::ALL
@@ -501,12 +503,12 @@ fn tab_strip(cx: &mut Cx<App>, tk: &Tk, o: &Open, linked_count: usize) -> El {
     for tab in Tab::ALL {
         let active = o.tab == tab;
         let idx = Tab::ALL.iter().position(|t| *t == tab).unwrap_or(0);
-        let (fill, border) = if !active {
-            (Color::TRANSPARENT, Color::TRANSPARENT)
+        let fill = if !active {
+            Color::TRANSPARENT
         } else if tk.dark {
-            (tk.input.alpha(tk.input.a * 0.3), tk.input)
+            tk.muted
         } else {
-            (tk.background, Color::TRANSPARENT)
+            tk.card
         };
         let mut b = row()
             .key(format!("txd-tab-{}", tab.code()))
@@ -514,9 +516,8 @@ fn tab_strip(cx: &mut Cx<App>, tk: &Tk, o: &Open, linked_count: usize) -> El {
             .px(tk.r(0.5))
             .center()
             .gap(tk.r(0.375))
-            .radius(tk.r(0.375))
+            .radius((tk.r(2.25) - 6.0) / 2.0)
             .fill(fill)
-            .border(1.0, border)
             .role("tab")
             .checked(active)
             .label(tab.label())
@@ -539,9 +540,11 @@ fn tab_strip(cx: &mut Cx<App>, tk: &Tk, o: &Open, linked_count: usize) -> El {
             b = b.box_shadow(rune::Shadow {
                 y: 1.0,
                 blur: 2.0,
-                color: Color::BLACK.alpha(0.05),
+                color: Color::BLACK.alpha(if tk.dark { 0.3 } else { 0.08 }),
                 ..Default::default()
             });
+        } else {
+            b = b.hover(tk.fg.alpha(0.05));
         }
         let dirty = match tab {
             Tab::Classify => d.label || d.tags || d.note || d.review_status,
@@ -553,18 +556,8 @@ fn tab_strip(cx: &mut Cx<App>, tk: &Tk, o: &Open, linked_count: usize) -> El {
             b = b.child(dirty_dot(tk));
         }
         if tab == Tab::Linked && linked_count > 0 {
-            // `rounded-full bg-muted px-1.5 text-2xs tabular-nums text-muted-foreground`.
-            b = b.child(
-                row()
-                    .px(tk.r(0.375))
-                    .radius(tk.r(0.5))
-                    .fill(tk.muted)
-                    .child(
-                        text(linked_count.to_string())
-                            .font(tk.t2xs(400.0))
-                            .color(tk.muted_fg),
-                    ),
-            );
+            // The count: plain muted figures, no box (`ui::count`).
+            b = b.child(crate::ui::count(tk, linked_count, tk.t2xs(400.0)));
         }
         strip = strip.child(b);
     }
@@ -585,11 +578,14 @@ fn footer(app: &App, tk: &Tk, o: &Open) -> El {
             row()
                 .gap(tk.r(0.375))
                 .center_y()
+                .min_w(0.0)
+                .shrink()
                 .child(el().size(6.0, 6.0).radius(3.0).fill(tk.warn.solid))
                 .child(
                     text(super::unsaved_label(dirt.count))
                         .font(tk.txs(500.0))
-                        .color(tk.warn.text),
+                        .color(tk.warn.text)
+                        .truncate(),
                 ),
         );
     }
@@ -597,10 +593,14 @@ fn footer(app: &App, tk: &Tk, o: &Open) -> El {
     if wide {
         // `<kbd>⌘S</kbd> save · <kbd>1-5</kbd> tabs · <kbd>e</kbd> exclude` (text-xs, gap-1.5).
         let words = |s: String| text(s).font(tk.txs(400.0)).color(tk.muted_fg);
+        // German hints outgrow a narrow panel: they wrap within the footer.
         left = left.child(
             row()
                 .gap(tk.r(0.375))
                 .center_y()
+                .min_w(0.0)
+                .shrink()
+                .flex_wrap()
                 .child(kbd(tk, "⌘S"))
                 .child(words(format!(
                     "{} ·",
@@ -630,7 +630,7 @@ fn footer(app: &App, tk: &Tk, o: &Open) -> El {
         tk,
         "txd-cancel",
         super::widgets::Variant::Outline,
-        super::widgets::Size::Default,
+        super::widgets::Size::Sm,
         None,
         &t("common:actions.cancel"),
         !o.saving,
@@ -644,12 +644,11 @@ fn footer(app: &App, tk: &Tk, o: &Open) -> El {
             tk,
             "txd-discard",
             super::widgets::Variant::Ghost,
-            super::widgets::Size::Default,
+            super::widgets::Size::Sm,
             Some(&I::ROTATE_CCW),
             &t("transactions:sheet.footer.discard"),
             !o.saving,
-        )
-        .gap(tk.r(0.375));
+        );
         if !o.saving {
             discard = discard.on_press(super::actions::discard);
         }
@@ -664,18 +663,29 @@ fn footer(app: &App, tk: &Tk, o: &Open) -> El {
         t("transactions:sheet.footer.save")
     };
     let ok = dirt.count > 0 && !o.saving;
-    let mut save = super::widgets::button(
-        tk,
-        "txd-save",
-        super::widgets::Variant::Default,
-        super::widgets::Size::Default,
-        Some(&I::SAVE),
-        &label,
-        ok,
-    );
-    if next && !o.saving {
-        save = save.child(ic(&I::ARROW_RIGHT, tk.r(1.0), tk.primary_fg));
-    }
+    let mut save = if next && !o.saving {
+        crate::ui::button::button_trailing(
+            tk,
+            "txd-save",
+            super::widgets::Variant::Default,
+            super::widgets::Size::Sm,
+            Some(&I::SAVE),
+            &label,
+            &I::ARROW_RIGHT,
+            ok,
+        )
+    } else {
+        crate::ui::button::button_busy(
+            tk,
+            "txd-save",
+            super::widgets::Variant::Default,
+            super::widgets::Size::Sm,
+            o.saving,
+            Some(&I::SAVE),
+            &label,
+            ok,
+        )
+    };
     if ok {
         save = save.on_press(move |a: &mut App| super::actions::save(a, !next, next));
     }
@@ -732,17 +742,18 @@ fn status_body(tk: &Tk, o: &Open) -> El {
                 text(e.clone())
                     .font(tk.txs(400.0))
                     .color(tk.muted_fg)
-                    .wrap(),
+                    .wrap_anywhere(),
             );
         }
         c = c.child(
             row().child(
-                super::widgets::small_button(
+                super::widgets::button(
                     tk,
                     "txd-retry",
+                    super::widgets::Variant::Outline,
+                    super::widgets::Size::Xs,
                     Some(&I::REFRESH_CW),
                     &t("common:actions.retry"),
-                    true,
                     true,
                 )
                 .on_press(super::retry),

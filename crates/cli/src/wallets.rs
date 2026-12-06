@@ -45,6 +45,28 @@ pub fn execute(
         );
         return book.service(&format!("wallets.{command}"), &args);
     }
+    if namespace.text("wallets_command") == Some("checkpoints") {
+        // Only the leaf's own arguments; the service refuses anything else.
+        let leaf = namespace.text("checkpoints_command").unwrap_or_default();
+        let args = dict(
+            [
+                "workspace",
+                "profile",
+                "wallet",
+                "history",
+                "btc",
+                "date",
+                "asset",
+                "note",
+                "attachment",
+                "id",
+                "file",
+            ]
+            .into_iter()
+            .filter_map(|key| namespace.get(key).map(|value| (key, value.clone()))),
+        );
+        return book.service(&format!("wallets.checkpoints.{leaf}"), &args);
+    }
     if namespace.text("wallets_command") == Some("import-samourai") {
         return book.import_samourai(kassiber_wallets::file_import::samourai::Request {
             workspace: namespace.get("workspace").cloned(),
@@ -130,6 +152,7 @@ pub fn execute(
                     companion: None,
                     timezone: None,
                     changed_rows: changed_rows(namespace)?,
+                    amount_includes_fee: amount_includes_fee(namespace),
                 },
                 column_map,
             )
@@ -164,6 +187,7 @@ pub fn execute(
                 companion: namespace.text("transactions").map(str::to_owned),
                 timezone: namespace.text("timezone").map(str::to_owned),
                 changed_rows: changed_rows(namespace)?,
+                amount_includes_fee: amount_includes_fee(namespace),
                 file: namespace.text("file").unwrap_or_default().into(),
                 format: match namespace.text("wallets_command") {
                     Some("import-wasabi") => kassiber_wallets::file_import::Format::Wasabi,
@@ -275,6 +299,14 @@ fn column_map(
 /// `wallets identify` arguments; an absent repeatable flag is no input.
 /// `--changed-rows`: the answer to rows that look like a stored row
 /// (docs/reference/imports.md#re-importing-a-newer-export).
+/// `--amount-includes-fee true|false`: the file's statement of whether a
+/// send's amount includes its fee.
+fn amount_includes_fee(namespace: &Namespace) -> Option<bool> {
+    namespace
+        .text("amount_includes_fee")
+        .map(|value| value == "true")
+}
+
 fn changed_rows(
     namespace: &Namespace,
 ) -> Result<Option<kassiber_wallets::file_import::ChangedRows>, AppError> {
@@ -452,6 +484,7 @@ fn document(
         source_sha256: &source_sha256,
         include_quarantined: include,
         confidence_threshold: &value("confidence_threshold"),
+        amount_includes_fee: amount_includes_fee(namespace),
     })
 }
 

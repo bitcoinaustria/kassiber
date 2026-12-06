@@ -54,10 +54,12 @@ impl Runtime {
             .filter(|dir| !dir.is_empty() && gate && !self.frozen)
     }
 
-    /// `operator_runtime_dir()`: the private directory, created if missing,
-    /// resolved.
-    pub fn runtime_dir(&self) -> Result<PathBuf> {
-        let selected = if let Some(dir) = self.override_admitted() {
+    pub(crate) fn has_test_override(&self) -> bool {
+        self.override_admitted().is_some()
+    }
+
+    fn selected_runtime_dir(&self) -> Result<PathBuf> {
+        if let Some(dir) = self.override_admitted() {
             kassiber_paths::Context::from_env()
                 .and_then(|context| context.expand_user(Path::new(dir)))
                 .map_err(|_| {
@@ -65,7 +67,7 @@ impl Runtime {
                         "operator_runtime_unavailable",
                         "operator runtime directory is unavailable",
                     ))
-                })?
+                })
         } else {
             let Some(home) = &self.account_home else {
                 return Err(Error::App(app(
@@ -79,8 +81,14 @@ impl Runtime {
                     "the operator account home is unsafe",
                 )));
             }
-            home.join(".kassiber").join("run")
-        };
+            Ok(home.join(".kassiber").join("run"))
+        }
+    }
+
+    /// `operator_runtime_dir()`: the private directory, created if missing,
+    /// resolved.
+    pub fn runtime_dir(&self) -> Result<PathBuf> {
+        let selected = self.selected_runtime_dir()?;
         ensure_private_directory(&selected)?;
         Ok(std::fs::canonicalize(&selected)?)
     }
@@ -96,6 +104,37 @@ impl Runtime {
         #[cfg(unix)]
         {
             Ok(Endpoint::Socket(self.runtime_dir()?.join(SOCKET_FILENAME)))
+        }
+    }
+
+    /// Resolve an already-existing broker endpoint without creating the
+    /// runtime directory on disk (used by read-only client connects).
+    pub fn existing_endpoint(&self) -> Result<Option<Endpoint>> {
+        #[cfg(windows)]
+        {
+            let pipe = windows_pipe_name(&kassiber_ipc::windows::current_sid()?);
+            if kassiber_ipc::windows::pipe::pipe_exists(&pipe) {
+                Ok(Some(Endpoint::Pipe(pipe)))
+            } else {
+                Ok(None)
+            }
+        }
+        #[cfg(unix)]
+        {
+            let selected = self.selected_runtime_dir()?;
+            match std::fs::symlink_metadata(&selected) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+                Err(_) => return Err(unavailable()),
+                Ok(_) => {}
+            }
+            verify_private_directory(&selected)?;
+            let canonical = std::fs::canonicalize(&selected)?;
+            let socket = canonical.join(SOCKET_FILENAME);
+            match std::fs::symlink_metadata(&socket) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+                Err(_) => Err(unavailable()),
+                Ok(_) => Ok(Some(Endpoint::Socket(socket))),
+            }
         }
     }
 }
@@ -174,15 +213,19 @@ fn make_directory(path: &Path) -> io::Result<()> {
     }
 }
 
-/// `_ensure_private_directory`: no symlink, a directory, this user's, and
-/// (POSIX) no group or other permission bits.
-pub fn ensure_private_directory(path: &Path) -> Result<()> {
+fn reject_symlink(path: &Path) -> Result<()> {
     if std::fs::symlink_metadata(path).is_ok_and(|info| info.file_type().is_symlink()) {
         return Err(unsafe_directory(
             "operator runtime directory may not be a symlink",
         ));
     }
-    make_directory(path).map_err(|_| unavailable())?;
+    Ok(())
+}
+
+/// Verify an existing runtime directory without creating it: no symlink, a
+/// directory, this user's, and (POSIX) no group or other permission bits.
+fn verify_private_directory(path: &Path) -> Result<()> {
+    reject_symlink(path)?;
     let info = std::fs::metadata(path).map_err(|_| unavailable())?;
     if !info.is_dir() {
         return Err(unsafe_directory("operator runtime path is not a directory"));
@@ -206,6 +249,14 @@ pub fn ensure_private_directory(path: &Path) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// `_ensure_private_directory`: no symlink, a directory, this user's, and
+/// (POSIX) no group or other permission bits.
+pub fn ensure_private_directory(path: &Path) -> Result<()> {
+    reject_symlink(path)?;
+    make_directory(path).map_err(|_| unavailable())?;
+    verify_private_directory(path)
 }
 
 /// The peer must be this OS user (`_verify_unix_peer`); returns its pid.
@@ -361,7 +412,13 @@ pub fn connect(
     timeout: Duration,
     io_timeout: Option<Duration>,
 ) -> Result<Box<dyn FrameChannel>> {
-    match runtime.endpoint()? {
+    let Some(endpoint) = runtime.existing_endpoint()? else {
+        return Err(Error::Io(io::Error::new(
+            io::ErrorKind::NotFound,
+            "operator broker is not running",
+        )));
+    };
+    match endpoint {
         #[cfg(unix)]
         Endpoint::Socket(path) => {
             let stream = kassiber_ipc::unix::connect(&path, Some(timeout))?;

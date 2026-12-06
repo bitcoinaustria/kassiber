@@ -84,6 +84,7 @@ pub(super) fn network_scope(leg: &Value) -> Value {
             "main" | "liquidv1" => Some("main"),
             "test" | "liquidtestnet" => Some("test"),
             "regtest" | "elementsregtest" => Some("regtest"),
+            "testnet4" => Some("testnet4"),
             "signet" => Some("signet"),
             _ => None,
         };
@@ -93,6 +94,7 @@ pub(super) fn network_scope(leg: &Value) -> Value {
         "bitcoin" | "liquid" | "liquidv1" | "main" | "mainnet" => Some("main"),
         "test" | "testnet" | "liquidtestnet" => Some("test"),
         "elements" | "elementsregtest" | "regtest" => Some("regtest"),
+        "testnet4" => Some("testnet4"),
         "signet" => Some("signet"),
         _ => None,
     };

@@ -497,7 +497,9 @@ fn test_attachment_import_flow_matches_python() {
             "label": "Exchange ledger", "kind": "delimited", "new": true, "token": "t"}]});
         let local = state(LOCAL, fixture, files.clone());
         let remote = state(REMOTE, fixture, files);
-        let target = json!({"new_wallet": {"label": "Exchange import"}});
+        // The user answered that the export's send amounts include their fee.
+        let target =
+            json!({"new_wallet": {"label": "Exchange import"}, "amount_includes_fee": true});
         let before = sandbox.dump();
         let mut live = Live::start(&sandbox);
         let restricted = live.send(
@@ -586,7 +588,7 @@ fn test_attachment_import_flow_matches_python() {
             &sandbox,
             tool(
                 "ui_wallets_import_attachment_plan",
-                json!({"wallet": "Exchange import"}),
+                json!({"wallet": "Exchange import", "amount_includes_fee": true}),
                 "call_present",
                 local.clone(),
             ),
@@ -596,7 +598,7 @@ fn test_attachment_import_flow_matches_python() {
             &sandbox,
             tool(
                 "ui_wallets_import_attachment_plan",
-                json!({"wallet": "Exchange import"}),
+                json!({"wallet": "Exchange import", "amount_includes_fee": true}),
                 "call_present_r",
                 remote,
             ),
@@ -642,4 +644,267 @@ fn test_attachment_import_flow_matches_python() {
         }
     }
     t.finish();
+}
+
+/// The Rust-only balance checkpoint tools (docs/reference/ai.md#balance-checkpoints):
+/// the read projects away import references, the writes need consent and
+/// the input version the read returned, and a stale version or another book
+/// writes nothing.
+#[test]
+fn test_balance_checkpoint_tools_bind_the_book_and_project_the_read() {
+    let sandbox = sandbox("desktop");
+    sandbox.sql(
+        "INSERT INTO balance_checkpoints(id,workspace_id,profile_id,wallet_id,asset,as_of,amount_msat,origin,scope,origin_ref,note,created_at)
+         VALUES('cp-csv','w','p','exchange','BTC','2025-01-31T23:59:59.999999Z',5,'manual',NULL,'csv:/home/user/statements.csv','January','2025');",
+    );
+    let remote = state(REMOTE, "desktop", json!({}));
+    let call = |name: &str, arguments: Value, id: &str, state: Value| {
+        let mut request = tool(name, arguments, id, state);
+        request["request_id"] = json!(id);
+        request
+    };
+    let send = |requests: &[Value]| -> Vec<Value> {
+        sandbox
+            .daemon(requests)
+            .iter()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|record| record["request_id"] != "stop")
+            .collect()
+    };
+    let read = send(&[call(
+        "ui_wallets_checkpoints_list",
+        json!({}),
+        "list",
+        remote.clone(),
+    )]);
+    let listed = output(read.last().unwrap());
+    assert_eq!(listed["ok"], true, "{listed}");
+    let data = &listed["envelope"]["data"];
+    let version = data["journals"]["input_version"].clone();
+    assert!(version.is_i64(), "{data}");
+    let text = data.to_string();
+    assert!(text.contains("cp-csv"), "{text}");
+    assert!(
+        !text.contains("origin_ref") && !text.contains("statements.csv"),
+        "{text}"
+    );
+    // A write bound to another input version or another book writes nothing.
+    let stale = send(&[call(
+        "ui_wallets_checkpoints_add",
+        json!({"wallet": "exchange", "btc": "0.001", "date": "2025-02-01",
+               "expected_input_version": version.as_i64().unwrap() + 1}),
+        "stale",
+        remote.clone(),
+    )]);
+    assert_eq!(output(stale.last().unwrap())["reason"], "stale_context");
+    let elsewhere = send(&[call(
+        "ui_wallets_checkpoints_add",
+        json!({"wallet": "exchange", "btc": "0.001", "date": "2025-02-01",
+               "expected_input_version": version}),
+        "elsewhere",
+        json!({"provider_kind": "remote", "provider_on_device": false,
+               "scope_workspace_id": "w", "scope_profile_id": "other"}),
+    )]);
+    assert_eq!(output(elsewhere.last().unwrap())["reason"], "stale_context");
+    // Without the version the call is refused before it runs.
+    let unbound = send(&[call(
+        "ui_wallets_checkpoints_add",
+        json!({"wallet": "exchange", "btc": "0.001", "date": "2025-02-01"}),
+        "unbound",
+        remote.clone(),
+    )]);
+    assert_eq!(output(unbound.last().unwrap())["ok"], false);
+    assert_eq!(
+        sandbox.query_strings("SELECT id FROM balance_checkpoints"),
+        ["cp-csv"]
+    );
+    // The same balance again returns the existing row: projected like the
+    // list, so the write never shows what the read hides.
+    let repeated = send(&[call(
+        "ui_wallets_checkpoints_add",
+        json!({"wallet": "exchange", "btc": "0.00000000005", "date": "2025-01-31",
+               "note": "January", "expected_input_version": version}),
+        "repeat",
+        remote.clone(),
+    )]);
+    let repeated = output(repeated.last().unwrap());
+    assert_eq!(repeated["ok"], true, "{repeated}");
+    assert_eq!(repeated["envelope"]["data"]["id"], "cp-csv", "{repeated}");
+    assert_eq!(repeated["envelope"]["data"]["created"], false);
+    let text = repeated.to_string();
+    assert!(
+        !text.contains("origin_ref")
+            && !text.contains("statements.csv")
+            && !text.contains("attachment_id"),
+        "{text}"
+    );
+    // Consented and bound: added, then removed.
+    let added = send(&[call(
+        "ui_wallets_checkpoints_add",
+        json!({"wallet": "exchange", "btc": "0.001", "date": "2025-02-01",
+               "note": "February statement", "expected_input_version": version}),
+        "add",
+        remote.clone(),
+    )]);
+    let added = output(added.last().unwrap());
+    assert_eq!(added["ok"], true, "{added}");
+    let id = added["envelope"]["data"]["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        sandbox.query_strings(
+            "SELECT origin||'|'||amount_msat FROM balance_checkpoints WHERE id NOT IN ('cp-csv')"
+        ),
+        ["manual|100000000"]
+    );
+    let removed = send(&[call(
+        "ui_wallets_checkpoints_remove",
+        json!({"id": id, "expected_input_version": version}),
+        "remove",
+        remote,
+    )]);
+    assert_eq!(output(removed.last().unwrap())["ok"], true);
+    assert_eq!(
+        sandbox.query_strings("SELECT id FROM balance_checkpoints"),
+        ["cp-csv"]
+    );
+}
+
+/// `ui_journals_quarantine_explain` (docs/reference/ai.md#explaining-a-quarantined-row):
+/// one held row's reason, its signed msat effect left out of the wallet's
+/// book balance, and next steps naming existing tools; the read is bound to
+/// the turn's book, and another book's scope refuses.
+#[test]
+fn test_quarantine_explain_reads_one_row_of_the_turns_book() {
+    let sandbox = sandbox("desktop");
+    let remote = state(REMOTE, "desktop", json!({}));
+    let send = |name: &str, arguments: Value, id: &str, state: Value| -> Value {
+        let mut request = tool(name, arguments, id, state);
+        request["request_id"] = json!(id);
+        let records: Vec<Value> = sandbox
+            .daemon(&[request])
+            .iter()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|record| record["request_id"] != "stop")
+            .collect();
+        output(records.last().unwrap())
+    };
+    let explained = send(
+        "ui_journals_quarantine_explain",
+        json!({"transaction": "c"}),
+        "explain",
+        remote.clone(),
+    );
+    assert_eq!(explained["ok"], true, "{explained}");
+    let data = &explained["envelope"]["data"];
+    assert_eq!(data["transaction"]["transaction_id"], "c", "{data}");
+    assert!(data["journals"]["input_version"].is_i64(), "{data}");
+    // The fixture's journals were never processed: the assistant gets the
+    // quarantine reads' unavailable marker, no figures, and the step that
+    // processes the journals.
+    assert_eq!(data["status"], "unavailable", "{data}");
+    assert!(data.get("balance_effect").is_none(), "{data}");
+    assert_eq!(
+        data["next_steps"],
+        json!([{"tool": "ui_journals_process", "arguments": {}, "required": [],
+                "why": "The stored journals are not current, so this explanation may be out of date; processing them (with consent) rebuilds the quarantine first."}]),
+        "{data}"
+    );
+    // The CLI leaf shows the whole explanation for its scope.
+    let out = sandbox.machine(&["journals", "quarantine", "explain", "--transaction", "c"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let cli: Value = serde_json::from_str(&out.text()).unwrap();
+    assert_eq!(cli["kind"], "journals.quarantine.explain", "{cli}");
+    let cli = &cli["data"];
+    assert_eq!(cli["quarantine"]["reason"], "missing_fee_price", "{cli}");
+    // Outbound 100001 msat plus a 1 msat fee, not in the book balance.
+    assert_eq!(cli["balance_effect"]["wallet_msat"], -100_002, "{cli}");
+    assert_eq!(cli["balance_effect"]["counted_in_book_balance"], false);
+    let steps = cli["next_steps"].as_array().unwrap();
+    assert_eq!(steps[0]["tool"], "ui_journals_process", "{cli}");
+    assert!(
+        steps.iter().all(|step| step["tool"]
+            .as_str()
+            .is_some_and(|tool| { kassiber_ai::get_tool(tool).is_some() })),
+        "every next step names a catalog tool: {cli}"
+    );
+    let unknown = send(
+        "ui_journals_quarantine_explain",
+        json!({"transaction": "no-such-row"}),
+        "unknown",
+        remote,
+    );
+    assert_eq!(unknown["ok"], false, "{unknown}");
+    let elsewhere = send(
+        "ui_journals_quarantine_explain",
+        json!({"transaction": "c"}),
+        "elsewhere",
+        json!({"provider_kind": "remote", "provider_on_device": false,
+               "scope_workspace_id": "w", "scope_profile_id": "other"}),
+    );
+    assert_eq!(elsewhere["reason"], "stale_context", "{elsewhere}");
+}
+
+/// `ui_wallets_balance_trace` (docs/reference/balance-checkpoints.md#balance-trace):
+/// a wallet's rows with what the book counted, a quarantined row counting
+/// nothing; the CLI leaf reads the same walk; another book's scope refuses.
+#[test]
+fn test_balance_trace_shows_left_out_rows_of_the_turns_book() {
+    let sandbox = sandbox("desktop");
+    let remote = state(REMOTE, "desktop", json!({}));
+    let send = |arguments: Value, id: &str, state: Value| -> Value {
+        let mut request = tool("ui_wallets_balance_trace", arguments, id, state);
+        request["request_id"] = json!(id);
+        let records: Vec<Value> = sandbox
+            .daemon(&[request])
+            .iter()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|record| record["request_id"] != "stop")
+            .collect();
+        output(records.last().unwrap())
+    };
+    let traced = send(json!({"wallet": "exchange"}), "trace", remote.clone());
+    assert_eq!(traced["ok"], true, "{traced}");
+    let data = &traced["envelope"]["data"];
+    let held = data["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["transaction_id"] == "c")
+        .unwrap_or_else(|| panic!("{data}"));
+    assert_eq!(held["status"], "quarantined", "{held}");
+    assert_eq!(held["effect_msat"], -100_002);
+    assert_eq!(held["counted_msat"], 0);
+    assert_eq!(held["left_out_msat"], -100_002);
+    assert!(data["journals"]["input_version"].is_i64(), "{data}");
+    let out = sandbox.machine(&["wallets", "checkpoints", "trace", "--wallet", "exchange"]);
+    assert_eq!(out.code, 0, "{}", out.text());
+    let cli: Value = serde_json::from_str(&out.text()).unwrap();
+    assert_eq!(cli["kind"], "wallets.checkpoints.trace", "{cli}");
+    assert_eq!(cli["data"]["rows"], data["rows"]);
+    assert_eq!(cli["data"]["closing"], data["closing"]);
+    // A pair made through the CLI (an effective component) shows on both
+    // legs, read from the current pair reviews.
+    let paired = sandbox.machine(&["transfers", "pair", "--tx-out", "c", "--tx-in", "b"]);
+    assert_eq!(paired.code, 0, "{}", paired.text());
+    let pairs_of = |wallet: &str, row: &str| -> Value {
+        let traced = send(json!({"wallet": wallet}), "pairs", remote.clone());
+        traced["envelope"]["data"]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["transaction_id"] == row)
+            .unwrap_or_else(|| panic!("{traced}"))["pairs"]
+            .clone()
+    };
+    assert_eq!(
+        pairs_of("exchange", "c")[0]["counterpart_transaction_id"],
+        "b"
+    );
+    assert_eq!(pairs_of("ln", "b")[0]["counterpart_transaction_id"], "c");
+    let elsewhere = send(
+        json!({"wallet": "exchange"}),
+        "elsewhere",
+        json!({"provider_kind": "remote", "provider_on_device": false,
+               "scope_workspace_id": "w", "scope_profile_id": "other"}),
+    );
+    assert_eq!(elsewhere["reason"], "stale_context", "{elsewhere}");
 }

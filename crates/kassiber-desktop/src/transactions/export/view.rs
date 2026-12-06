@@ -891,7 +891,7 @@ fn wallet_editor(app: &App, tk: &Tk) -> El {
         w::button(
             tk,
             key.to_owned(),
-            Variant::Ghost,
+            Variant::Link,
             Size::Xs,
             None,
             &text_,
@@ -901,9 +901,8 @@ fn wallet_editor(app: &App, tk: &Tk) -> El {
     };
     c = c.child(
         row()
-            .gap(tk.r(0.25))
+            .gap(tk.r(0.75))
             .center_y()
-            .ml(-tk.r(0.5))
             .child(small(
                 "txs-export-wallets-all",
                 t("transactions:dashboard.export.selectAll"),
@@ -967,7 +966,7 @@ fn wallet_editor(app: &App, tk: &Tk) -> El {
                     .color(if on { tk.fg } else { tk.muted_fg })
                     .grow(1.0)
                     .single_line()
-                    .truncate()
+                    .truncate_middle()
                     .min_w(0.0)
                     .help_when_truncated(wl.label.clone()),
             )
@@ -1047,7 +1046,7 @@ fn preview_pane(app: &App, tk: &Tk) -> El {
                     text(err["message"].as_str().unwrap_or("").to_owned())
                         .font(tk.txs(400.0))
                         .color(tk.muted_fg)
-                        .wrap()
+                        .wrap_anywhere()
                         .w_full(),
                 ),
         );
@@ -1107,7 +1106,7 @@ fn preview_pane(app: &App, tk: &Tk) -> El {
                         .font(tk.txs(400.0).mono())
                         .color(tk.muted_fg)
                         .single_line()
-                        .truncate()
+                        .truncate_middle()
                         .min_w(0.0)
                         .help_when_truncated(file),
                 ),
@@ -1161,7 +1160,7 @@ fn preview_pane(app: &App, tk: &Tk) -> El {
         let toggle = w::button(
             tk,
             "txs-export-columns",
-            Variant::Ghost,
+            Variant::Link,
             Size::Xs,
             Some(if all {
                 &I::CHEVRON_UP
@@ -1177,11 +1176,7 @@ fn preview_pane(app: &App, tk: &Tk) -> El {
         )
         .expanded(all)
         .on_press(|a: &mut App| a.txs.export.all_columns = !a.txs.export.all_columns);
-        let mut bar = row()
-            .w_full()
-            .gap(tk.r(0.75))
-            .center_y()
-            .child(toggle.ml(-tk.r(0.5)));
+        let mut bar = row().w_full().gap(tk.r(0.75)).center_y().child(toggle);
         if !all && rows_n > SUMMARY_ROWS {
             bar = bar.child(el().grow(1.0)).child(
                 text(s::first_rows(SUMMARY_ROWS.min(shown)))
@@ -1241,7 +1236,7 @@ fn preview_pane(app: &App, tk: &Tk) -> El {
                         text(w)
                             .font(tk.txs(400.0))
                             .color(tk.fg)
-                            .wrap()
+                            .wrap_anywhere()
                             .grow(1.0)
                             .min_w(0.0),
                     ),
@@ -1676,7 +1671,7 @@ fn quarantine_notice(tk: &Tk, err: &Value) -> El {
                                 .font(tk.txs(500.0))
                                 .color(tk.fg)
                                 .single_line()
-                                .truncate()
+                                .truncate_middle()
                                 .min_w(0.0)
                                 .help_when_truncated(wallet),
                         )
@@ -1868,17 +1863,18 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         tk,
         "txs-export-cancel",
         Variant::Outline,
-        Size::Default,
+        Size::Sm,
         None,
         &t("common:actions.cancel"),
         !e.busy,
     )
     .on_press(close);
-    let submit = w::button(
+    let submit = crate::ui::button::button_busy(
         tk,
         "txs-export-submit",
         Variant::Default,
-        Size::Default,
+        Size::Sm,
+        e.busy,
         Some(&I::DOWNLOAD),
         &submit_label,
         can,

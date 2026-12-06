@@ -17,8 +17,9 @@ use crate::app::App;
 use crate::i18n::{t, tc, tr};
 use crate::icons as I;
 use crate::theme::Tk;
-use crate::txdetail::widgets::{Size, Variant};
+use crate::ui::button::{Size, Variant, button};
 use crate::ui::ic;
+use crate::ui::oneline::{Cut, revealed};
 use crate::wallets::conn::Conn;
 
 fn close_menu(a: &mut App) {
@@ -233,20 +234,28 @@ fn edit(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
     ));
     if live_backend_source(app, c) && kind != Some("btcpay") {
         let opts = live_backends(app, c);
-        let mut choices: Vec<(String, String)> = vec![(
-            String::new(),
-            match &backend_name {
-                Some(n) => tr(
+        // Instructions cut at the end, backend names in the middle; "Keep current backend
+        // (name)" in the middle too, so both the instruction and the name's end stay.
+        let mut choices: Vec<(String, String, Cut)> = vec![match &backend_name {
+            Some(n) => (
+                String::new(),
+                tr(
                     "connections:detail.edit.keepCurrentBackendNamed",
                     &[("name", n)],
                 ),
-                None => t("connections:detail.edit.keepCurrentBackend"),
-            },
-        )];
+                Cut::Middle,
+            ),
+            None => (
+                String::new(),
+                t("connections:detail.edit.keepCurrentBackend"),
+                Cut::End,
+            ),
+        }];
         if can_clear_backend(app, c) {
             choices.push((
                 CLEAR_BACKEND.into(),
                 t("connections:detail.edit.useDefaultBitcoinBackend"),
+                Cut::End,
             ));
         }
         for b in &opts {
@@ -257,21 +266,21 @@ fn edit(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
             if b.get("is_default").and_then(Value::as_bool) == Some(true) {
                 l.push_str(&t("connections:detail.edit.backendOptionDefault"));
             }
-            choices.push((s(b, "name").unwrap_or("").to_owned(), l));
+            choices.push((s(b, "name").unwrap_or("").to_owned(), l, Cut::Middle));
         }
         let name = t("connections:detail.edit.syncBackend");
         let current = choices
             .iter()
-            .find(|(v, _)| *v == e.backend)
-            .map(|(_, l)| l.clone())
-            .unwrap_or_default();
+            .find(|(v, _, _)| *v == e.backend)
+            .map(|(_, l, cut)| (l.clone(), *cut))
+            .unwrap_or((String::new(), Cut::End));
         let open = app.wallets.detail.select == Some(Select::Backend);
         items.push(ui::group(
             tk,
             vec![
                 ui::label(tk, &name),
                 crate::ui::popup::trigger(
-                    ui::select_trigger(tk, "wd-edit-backend", &name, &current, open),
+                    ui::select_trigger(tk, "wd-edit-backend", &name, &current.0, current.1, open),
                     crate::ui::popup::Kind::Listbox,
                     open,
                     |a: &mut App| {
@@ -434,30 +443,31 @@ fn edit(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
         ));
     }
     if kind == Some("btcpay") {
-        let mut choices: Vec<(String, String)> = vec![(
+        let mut choices: Vec<(String, String, Cut)> = vec![(
             String::new(),
             t("connections:detail.edit.keepCurrentInstance"),
+            Cut::End,
         )];
         for b in btcpay_backends(app) {
             let mut l = backend_label(&b);
             if b.get("is_default").and_then(Value::as_bool) == Some(true) {
                 l.push_str(&t("connections:detail.edit.backendOptionDefault"));
             }
-            choices.push((s(&b, "name").unwrap_or("").to_owned(), l));
+            choices.push((s(&b, "name").unwrap_or("").to_owned(), l, Cut::Middle));
         }
         let name = t("connections:detail.edit.btcpayInstance");
         let current = choices
             .iter()
-            .find(|(v, _)| *v == e.backend)
-            .map(|(_, l)| l.clone())
-            .unwrap_or_default();
+            .find(|(v, _, _)| *v == e.backend)
+            .map(|(_, l, cut)| (l.clone(), *cut))
+            .unwrap_or((String::new(), Cut::End));
         let open = app.wallets.detail.select == Some(Select::BtcpayInstance);
         items.push(ui::group(
             tk,
             vec![
                 ui::label(tk, &name),
                 crate::ui::popup::trigger(
-                    ui::select_trigger(tk, "wd-edit-instance", &name, &current, open),
+                    ui::select_trigger(tk, "wd-edit-instance", &name, &current.0, current.1, open),
                     crate::ui::popup::Kind::Listbox,
                     open,
                     |a: &mut App| {
@@ -524,11 +534,11 @@ fn edit(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
     if kind == Some("file-wallet") {
         let name = t("connections:detail.edit.sourceFile");
         let label = c.label.clone();
-        let browse = ui::btn(
+        let browse = button(
             tk,
             "wd-edit-browse",
             Variant::Outline,
-            Size::Default,
+            Size::Sm,
             None,
             &t("connections:detail.edit.browse"),
             true,
@@ -591,17 +601,18 @@ fn edit(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
             );
             let content = col()
                 .grow(1.0)
-                .min_w(0.0)
+                .shrink()
                 .child(
                     text(t("connections:detail.edit.keepProvenanceRoute"))
                         .font(tk.tsm(500.0))
                         .color(tk.fg),
                 )
+                // Backend, store id and payment method id: cut in the middle (two routes whose
+                // store ids differ only at the end stay told apart), whole on hover.
                 .child(
-                    text(sub.clone())
+                    revealed(sub.clone(), Cut::Middle)
                         .font(tk.txs(400.0))
-                        .color(tk.muted_fg)
-                        .truncate(),
+                        .color(tk.muted_fg),
                 );
             let k2 = key.clone();
             list = list.child(
@@ -629,8 +640,11 @@ fn edit(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
                 .border_layout(),
             );
         }
+        // A child of the checkbox row: it shrinks so its sentence wraps inside the dialog.
         let clear_content = col()
             .gap(tk.r(0.125))
+            .grow(1.0)
+            .shrink()
             .child(
                 text(t("connections:detail.edit.clearProvenance"))
                     .font(tk.tsm(400.0))
@@ -689,7 +703,7 @@ fn edit(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
     let dep = col()
         .gap(tk.r(0.125))
         .grow(1.0)
-        .min_w(0.0)
+        .shrink()
         .child(
             text(t("connections:detail.edit.deprecated"))
                 .font(tk.tsm(400.0))
@@ -774,13 +788,13 @@ fn edit(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
         ));
     }
     if let Some(err) = &e.error {
-        items.push(ui::error_line(tk, err));
+        items.push(crate::ui::error_line(tk, err));
     }
-    let save = ui::btn(
+    let save = button(
         tk,
         "wd-edit-save",
         Variant::Default,
-        Size::Default,
+        Size::Sm,
         None,
         &t(if e.pending {
             "connections:detail.edit.saving"
@@ -793,11 +807,11 @@ fn edit(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
     items.push(ui::dialog_footer(
         tk,
         vec![
-            ui::btn(
+            button(
                 tk,
                 "wd-edit-cancel",
                 Variant::Outline,
-                Size::Default,
+                Size::Sm,
                 None,
                 &t("common:actions.cancel"),
                 true,
@@ -825,7 +839,7 @@ fn select_menu(
     tk: &Tk,
     layer: &mut Vec<El>,
     anchor: &str,
-    options: Vec<(String, String)>,
+    options: Vec<(String, String, Cut)>,
     current: &str,
 ) {
     let close = |a: &mut App| a.wallets.detail.select = None;
@@ -834,7 +848,7 @@ fn select_menu(
         .w(tk.r(26.5))
         .padding(tk.r(0.25))
         .label(anchor.to_owned());
-    for (v, label) in options {
+    for (v, label, cut) in options {
         let checked = v == current;
         let val = v.clone();
         p.item(
@@ -863,11 +877,14 @@ fn select_menu(
                 } else {
                     el().size(1.0, 1.0)
                 }))
+                // Cut as its kind says in the fixed-width list (a backend name in the middle),
+                // whole on hover.
                 .child(
-                    text(label.clone())
+                    revealed(label.clone(), cut)
                         .font(tk.tsm(400.0))
                         .color(tk.fg)
-                        .grow(1.0),
+                        .grow(1.0)
+                        .shrink(),
                 ),
             format!("{anchor}-opt-{v}"),
             label,
@@ -983,7 +1000,7 @@ fn reveal(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
         ));
     }
     if let Some(e) = &r.error {
-        items.push(ui::error_line(tk, e));
+        items.push(crate::ui::error_line(tk, e));
     }
     if r.copied {
         items.push(
@@ -1006,11 +1023,11 @@ fn reveal(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
         "connections:detail.reveal.copy"
     });
     let enabled = !r.pending && !r.copied;
-    let mut copy = ui::btn(
+    let mut copy = button(
         tk,
         "wd-reveal-copy",
         Variant::Default,
-        Size::Default,
+        Size::Sm,
         Some(if r.copied { &I::CIRCLE_CHECK } else { &I::COPY }),
         &label,
         enabled,
@@ -1021,11 +1038,11 @@ fn reveal(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
     items.push(ui::dialog_footer(
         tk,
         vec![
-            ui::btn(
+            button(
                 tk,
                 "wd-reveal-cancel",
                 Variant::Outline,
-                Size::Default,
+                Size::Sm,
                 None,
                 &t("common:actions.cancel"),
                 true,
@@ -1142,11 +1159,14 @@ fn delete(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
         ],
     ));
     if let Some(e) = &d.error {
-        items.push(ui::error_line(tk, e));
+        items.push(crate::ui::error_line(tk, e));
     }
-    let mut remove = ui::destructive_button(
+    let mut remove = button(
         tk,
         "wd-delete-submit",
+        Variant::Destructive,
+        Size::Sm,
+        None,
         &t(if d.pending {
             "connections:detail.delete.removing"
         } else {
@@ -1160,11 +1180,11 @@ fn delete(app: &App, tk: &Tk, layer: &mut Vec<El>, c: &Conn) {
     items.push(ui::dialog_footer(
         tk,
         vec![
-            ui::btn(
+            button(
                 tk,
                 "wd-delete-cancel",
                 Variant::Outline,
-                Size::Default,
+                Size::Sm,
                 None,
                 &t("common:actions.cancel"),
                 true,
@@ -1243,12 +1263,15 @@ fn rollback(app: &App, tk: &Tk, layer: &mut Vec<El>) {
         );
     }
     if let Some(e) = &r.error {
-        items.push(ui::error_line(tk, e));
+        items.push(crate::ui::error_line(tk, e));
     }
     let enabled = !r.pending && !r.plan_pending && r.plan.is_some();
-    let mut ok = ui::destructive_button(
+    let mut ok = button(
         tk,
         "wd-rollback-confirm",
+        Variant::Destructive,
+        Size::Sm,
+        None,
         &t(if r.plan_pending {
             "connections:detail.imports.loadingPlan"
         } else {
@@ -1262,11 +1285,11 @@ fn rollback(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     items.push(ui::dialog_footer(
         tk,
         vec![
-            ui::btn(
+            button(
                 tk,
                 "wd-rollback-cancel",
-                Variant::Ghost,
-                Size::Default,
+                Variant::Outline,
+                Size::Sm,
                 None,
                 &t("connections:detail.imports.cancel"),
                 true,

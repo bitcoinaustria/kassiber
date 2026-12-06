@@ -114,6 +114,89 @@ fn python_catalog() -> Value {
         };
         arguments.push(flag.clone());
     }
+    // So is `--amount-includes-fee`, after it on the generic imports
+    // (docs/reference/imports.md#fees-on-sends).
+    let fee_flag = kassiber_pytext::loads(&format!(
+        r#"{{"name":"amount_includes_fee","flags":["--amount-includes-fee"],"positional":false,"required":false,"repeatable":false,"choices":["true","false"],"secret_input":false,"help":{}}}"#,
+        dumps(&Value::Str(kassiber_cli::spec::AMOUNT_INCLUDES_FEE_HELP.into()), &Options::new()).unwrap()
+    ))
+    .unwrap();
+    for command in commands.iter_mut() {
+        let Some(Value::Str(kind)) = get(command, "kind").cloned() else {
+            continue;
+        };
+        if !kassiber_cli::spec::AMOUNT_INCLUDES_FEE_LEAVES.contains(&kind.as_str().unwrap()) {
+            continue;
+        }
+        let Value::List(arguments) = field(command, "arguments") else {
+            panic!("arguments")
+        };
+        arguments.push(fee_flag.clone());
+    }
+    for command in commands.iter_mut() {
+        if matches!(get(command, "kind"), Some(Value::Str(kind)) if matches!(kind.as_str(), Some("profiles.create" | "profiles.set")))
+        {
+            let Value::List(arguments) = field(command, "arguments") else {
+                panic!("arguments")
+            };
+            arguments.push(kassiber_pytext::loads(r#"{"name":"disposal_order","flags":["--disposal-order"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":"Which holdings to dispose of first when the country allows an election"}"#).unwrap());
+        }
+        if matches!(get(command, "kind"), Some(Value::Str(kind)) if kind.as_str() == Some("mcp.serve"))
+        {
+            let Value::List(arguments) = field(command, "arguments") else {
+                panic!("arguments")
+            };
+            arguments.push(
+                kassiber_pytext::loads(&format!(
+                    r#"{{"name":"desktop","flags":["--desktop"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":{}}}"#,
+                    dumps(
+                        &Value::Str(kassiber_cli::spec::MCP_SERVE_DESKTOP_HELP.into()),
+                        &Options::new()
+                    )
+                    .unwrap()
+                ))
+                .unwrap(),
+            );
+        }
+    }
+    // `transfers pair|update --residual` (last argument) and the
+    // `network_fee` classification of `transfers gaps plan|apply`, sorted
+    // among Python's (docs/reference/custody-components.md#a-channel-close-to-your-own-wallet).
+    let residual = kassiber_pytext::loads(&format!(
+        r#"{{"name":"residual","flags":["--residual"],"positional":false,"required":false,"repeatable":false,"choices":["network_fee"],"secret_input":false,"help":{}}}"#,
+        dumps(&Value::Str(kassiber_cli::spec::PAIR_RESIDUAL_HELP.into()), &Options::new()).unwrap()
+    ))
+    .unwrap();
+    for command in commands.iter_mut() {
+        let Some(Value::Str(kind)) = get(command, "kind").cloned() else {
+            continue;
+        };
+        let kind = kind.as_str().unwrap().to_owned();
+        if matches!(kind.as_str(), "transfers.pair" | "transfers.update") {
+            let Value::List(arguments) = field(command, "arguments") else {
+                panic!("arguments")
+            };
+            arguments.push(residual.clone());
+        }
+        if matches!(
+            kind.as_str(),
+            "transfers.gaps.plan" | "transfers.gaps.apply"
+        ) {
+            let Value::List(arguments) = field(command, "arguments") else {
+                panic!("arguments")
+            };
+            for argument in arguments.iter_mut() {
+                if get(argument, "name") != Some(&Value::Str("classification".into())) {
+                    continue;
+                }
+                let Value::List(choices) = field(argument, "choices") else {
+                    panic!("classification choices")
+                };
+                choices.push(Value::Str("network_fee".into()));
+                choices.sort_by_key(compact);
+            }
+        }
+    }
     // The Rust-only backend kinds are extra, sorted `--kind` choices.
     for command in commands.iter_mut() {
         let Some(Value::List(arguments)) = get(command, "arguments").cloned() else {
@@ -138,6 +221,36 @@ fn python_catalog() -> Value {
             choices.sort_by_key(compact);
         }
         *field(command, "arguments") = Value::List(arguments);
+    }
+    // `--parallel-wallets` is a Rust-only flag, the last argument of
+    // `backends create` and `backends update`, and a `--clear` choice of the
+    // latter (docs/reference/backends.md#parallel-wallet-syncs).
+    let parallel = kassiber_pytext::loads(&format!(
+        r#"{{"name":"parallel_wallets","flags":["--parallel-wallets"],"positional":false,"required":false,"repeatable":false,"choices":null,"secret_input":false,"help":{}}}"#,
+        dumps(&Value::Str(kassiber_cli::spec::PARALLEL_WALLETS_HELP.into()), &Options::new()).unwrap()
+    ))
+    .unwrap();
+    for command in commands.iter_mut() {
+        let Some(Value::Str(kind)) = get(command, "kind").cloned() else {
+            continue;
+        };
+        if !["backends.create", "backends.update"].contains(&kind.as_str().unwrap()) {
+            continue;
+        }
+        let Value::List(arguments) = field(command, "arguments") else {
+            panic!("arguments")
+        };
+        for argument in arguments.iter_mut() {
+            if get(argument, "name") != Some(&Value::Str("clear".into())) {
+                continue;
+            }
+            let Value::List(choices) = field(argument, "choices") else {
+                panic!("clear choices")
+            };
+            choices.push(Value::Str("parallel-wallets".into()));
+            choices.sort_by_key(compact);
+        }
+        arguments.push(parallel.clone());
     }
     // Rust-only leaves without a Python sibling are described by their own
     // reviewed entry (`data/rust_only_describe.jsonl`), placed after the last
@@ -194,6 +307,14 @@ fn registry_catalog() -> Value {
         2,
         "the provider kind choices"
     );
+    // The book environment gained `testnet4` (docs/reference/book-networks.md#testnet3-and-testnet4);
+    // chain-analysis `--network` choices stay as Python listed them.
+    let environment_choices = "\"name\": \"environment\",\n            \"flags\": [\n              \"--environment\"\n            ],\n            \"positional\": false,\n            \"required\": true,\n            \"repeatable\": false,\n            \"choices\": [\n              \"main\",\n              \"test\",\n              \"signet\",";
+    assert_eq!(
+        text.matches(environment_choices).count(),
+        4,
+        "the book environment choices"
+    );
     let text = text
         .replace(
             "Tax country for the book (CLI profile; currently supported: generic, at)",
@@ -206,6 +327,10 @@ fn registry_catalog() -> Value {
         .replace(
             kind_choices,
             "\"choices\": [\"local\", \"remote\", \"tee\", \"cli_proxy\"],",
+        )
+        .replace(
+            environment_choices,
+            &environment_choices.replace("\"test\",", "\"test\", \"testnet4\","),
         )
         .replace(
             "local = on-machine, remote = data leaves the device, tee = encrypted attestation provider. Default: local for a loopback URL, else remote (tee is never inferred; remote still needs --acknowledge)",

@@ -301,7 +301,15 @@ fn page_synonyms(href: &str) -> (&'static str, &'static [&'static str]) {
         ),
         "/connections" => (
             "Wallets",
-            &["connections", "wallets", "xpub", "backend", "sync"],
+            &[
+                "connections",
+                "wallets",
+                "sources",
+                "exchange",
+                "xpub",
+                "backend",
+                "sync",
+            ],
         ),
         "/books" => (
             "Books",
@@ -383,6 +391,22 @@ fn page_synonyms(href: &str) -> (&'static str, &'static [&'static str]) {
         ),
         "/logs" => ("Logs", &["log", "logs", "error", "daemon", "download"]),
         "/assistant" => ("Assistant", &["chat", "ai", "tools"]),
+        "/key-exposure" => (
+            "Key exposure",
+            &[
+                "keyhole",
+                "address reuse",
+                "reuse",
+                "public key",
+                "pubkey",
+                "quantum",
+                "q-day",
+                "qday",
+                "taproot",
+                "adresse",
+                "wiederverwendung",
+            ],
+        ),
         "/chain-analysis" => (
             "Chain Analysis",
             &[
@@ -719,7 +743,7 @@ pub fn results(app: &App) -> Vec<Item> {
 /// `chrome:routeMeta.<id>` for the palette's placeholder and label on each route: AppShell's
 /// `ROUTE_META`, the first prefix the path starts with.
 pub(crate) fn route_meta(path: &str) -> Option<&'static str> {
-    const META: [(&str, &str); 22] = [
+    const META: [(&str, &str); 23] = [
         ("/activity", "activity"),
         ("/connections/", "walletDetail"),
         ("/connections", "wallets"),
@@ -733,6 +757,7 @@ pub(crate) fn route_meta(path: &str) -> Option<&'static str> {
         ("/reports", "reports"),
         ("/chain-analysis", "chainAnalysis"),
         ("/privacy-mirror", "privacyMirror"),
+        ("/key-exposure", "keyExposure"),
         ("/exit-tax", "exitTax"),
         ("/source-of-funds", "sourceOfFunds"),
         ("/review", "review"),
@@ -1044,6 +1069,7 @@ fn page_icon(href: &str) -> &'static Icon {
         "/settings" => &I::SETTINGS,
         "/logs" | "/diagnostics" => &I::SQUARE_TERMINAL,
         "/assistant" => &I::MESSAGE_SQUARE_TEXT,
+        "/key-exposure" => &I::KEY_ROUND,
         _ => &I::SEARCH,
     }
 }
@@ -1127,6 +1153,28 @@ mod tests {
         assert!(best_score(&de, &terms(&format!("gehe zu {localized}"))) > 0);
         // The English phrases keep working in German.
         assert!(best_score(&de, &terms("open overview")) > 0);
+        set_lang(Lang::En);
+    }
+
+    #[test]
+    fn the_wallets_page_answers_to_its_old_and_new_names() {
+        for lang in [Lang::En, Lang::De] {
+            set_lang(lang);
+            let f = page_fields(
+                "/connections",
+                &t("nav:book.wallets"),
+                page_subtitle("/connections").as_deref(),
+            );
+            for q in [
+                "wallets",
+                "open wallets",
+                "connections",
+                "sources",
+                "exchange",
+            ] {
+                assert!(best_score(&f, &terms(q)) > 0, "{lang:?} {q}");
+            }
+        }
         set_lang(Lang::En);
     }
 

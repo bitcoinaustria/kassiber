@@ -41,6 +41,7 @@ pub mod fetch;
 pub mod freshness;
 pub mod identify;
 pub mod import_identity;
+pub mod key_exposure;
 pub mod material;
 pub mod observer_apply;
 pub mod observer_state;
@@ -261,6 +262,8 @@ pub fn invalidate_journals(conn: &Connection, profile_id: &str) -> Result<(), Ap
     Ok(())
 }
 
+#[cfg(test)]
+mod testnet4_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

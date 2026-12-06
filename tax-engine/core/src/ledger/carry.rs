@@ -138,7 +138,7 @@ impl CarryFailure {
 /// The carry over `book`. A pass that fails fails the run, at its stage.
 pub(crate) fn carry(book: &Book, config: &ConfigSpec) -> Result<Carry, CarryFailure> {
     let mut carry = Carry::default();
-    if matches!(book.request.policy.country, Country::At {}) {
+    if matches!(book.request.policy.country, Country::At { .. }) {
         return Ok(carry);
     }
     // The carrying-value Bitcoin rail pairs whose legs are both rows.

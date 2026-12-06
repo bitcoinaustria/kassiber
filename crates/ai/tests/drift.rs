@@ -127,15 +127,21 @@ fn constants_match_python() {
 #[test]
 fn embedded_catalog_has_every_definition() {
     // Python's 176, ui.journals.verify, the three bank-line tools, the two
-    // source coverage tools, ui.reports.wealth_preview, and ui.sources.groups.
-    assert_eq!(tools().len(), 184);
+    // source coverage tools, ui.reports.wealth_preview, the three balance
+    // checkpoint tools, ui.diagnostics.recent_failures,
+    // ui.journals.quarantine_explain, ui.wallets.balance_trace and
+    // ui.sources.groups.
+    assert_eq!(tools().len(), 190);
     let reads = tools()
         .iter()
         .filter(|tool| tool.kind_class == KindClass::ReadOnly)
         .count();
     // Python's 110, ui.journals.verify, the bank-line suggestions,
-    // ui.sources.coverage, ui.reports.wealth_preview, and ui.sources.groups.
-    assert_eq!(reads, 115);
+    // ui.sources.coverage, ui.reports.wealth_preview,
+    // ui.wallets.checkpoints.list, ui.diagnostics.recent_failures,
+    // ui.journals.quarantine_explain, ui.wallets.balance_trace and
+    // ui.sources.groups.
+    assert_eq!(reads, 119);
     let egressing: Vec<&str> = tools()
         .iter()
         .filter(|tool| tool.egresses)
