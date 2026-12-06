@@ -6352,11 +6352,21 @@
   {
     "id": "own-lightning-recorded-competitor-held",
     "file": "crates/custody/src/interpretation/exchange_lightning.rs",
-    "find": "            if partners.is_empty() {\n",
-    "replace": "            if true {\n",
+    "find": "            if !reserved\n",
+    "replace": "            if true || !reserved\n",
     "expect_failing": [
       "a_receipt_competing_with_a_recorded_node_pair_is_held"
     ],
     "rule": "A row as exact against a pair another rule made is held as a second candidate, never booked apart."
+  },
+  {
+    "id": "own-lightning-rivals-only-recorded",
+    "file": "crates/custody/src/interpretation/exchange_lightning.rs",
+    "find": "taken.contains(&anchor(&rows[**i])) && recorded::lightning_row(&rows[**i])",
+    "replace": "taken.contains(&anchor(&rows[**i]))",
+    "expect_failing": [
+      "a_loan_leg_keeps_its_rule"
+    ],
+    "rule": "Only the recorded node rule's stamped records can make a leftover row a rival; loan, channel and Samourai legs never do."
   }
 ]

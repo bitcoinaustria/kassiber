@@ -409,13 +409,15 @@ pub(super) fn link(
                 }
             }
         }
-        // A row another rule already paired (the recorded node rule) still
+        // A stamped node record the recorded node rule already took still
         // names this payment: a counterpart left here that is equally exact
-        // against it is a second candidate, held for the owner's pick rather
-        // than booked as a separate disposal or acquisition.
+        // against it is a second candidate, held for the owner's pick (with
+        // every such record as its candidates) rather than booked as a
+        // separate disposal or acquisition. Rows other rules own outright
+        // (loan, channel, Samourai legs) are never rivals.
         let reserved: Vec<(usize, (Role, Origin))> = members
             .iter()
-            .filter(|i| taken.contains(&anchor(&rows[**i])))
+            .filter(|i| taken.contains(&anchor(&rows[**i])) && recorded::lightning_row(&rows[**i]))
             .filter_map(|i| Some((*i, side(&rows[*i], &imports)?)))
             .collect();
         for (u, a) in &sides {
@@ -435,14 +437,14 @@ pub(super) fn link(
                         oa.0 == Role::Platform,
                     )
             };
-            let partners: BTreeSet<String> = reserved
+            if !reserved
                 .iter()
-                .filter(|(t, b)| one_payment((*u, *a), (*t, *b)) || one_payment((*t, *b), (*u, *a)))
-                .map(|(t, _)| anchor(&rows[*t]))
-                .collect();
-            if partners.is_empty() {
+                .any(|(t, b)| one_payment((*u, *a), (*t, *b)) || one_payment((*t, *b), (*u, *a)))
+            {
                 continue;
             }
+            let partners: BTreeSet<String> =
+                reserved.iter().map(|(t, _)| anchor(&rows[*t])).collect();
             let withdrawal = context.observations[&u_id]["direction"] == "outbound";
             linked.quarantines.push(pairs::quarantine(
                 &rows[*u].json(),

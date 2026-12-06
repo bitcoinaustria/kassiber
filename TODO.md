@@ -2481,7 +2481,10 @@ See [tax countries](docs/reference/tax-countries.md) and
   `own-lightning-hash-v1` selection SQL (R1-STD-03); avoid the quadratic
   edge scan for one hash on many rows (R1-STD-04); the AI journal-processing
   reference's dismissal guidance for own-wallet links, with a session
-  re-record (R1-STD-07).
+  re-record (R1-STD-07). Round 2: group own-wallet rows by their resolved
+  network (row, else the bound book's) so an explicit-signet wallet and a
+  networkless one in a signet-bound book link (R1-SPEC-03/R2-STD-01); share
+  one predicate between the edge and rival scans (R2-STD-03).
 
 - [ ] Follow-ups to the [transfer markers](docs/reference/imports.md#transfer-markers)
   (2026-12-01): pass Bitvavo's CSV `Address` and Bitfinex's `DESCRIPTION`

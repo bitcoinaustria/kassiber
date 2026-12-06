@@ -1387,6 +1387,25 @@ fn a_receipt_competing_with_a_recorded_node_pair_is_held() {
     assert!(own_entries(&conn)
         .iter()
         .all(|entry| !(entry.1 == "bark-in" && entry.0 == "acquisition")));
+    let detail: String = conn
+        .query_row(
+            "SELECT detail_json FROM journal_quarantines WHERE transaction_id = 'bark-in'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let detail: serde_json::Value = serde_json::from_str(&detail).unwrap();
+    assert_eq!(
+        detail["candidate_transaction_ids"],
+        json!(["cln-in", "lnd-out"])
+    );
+    assert_eq!(
+        rows(
+            &conn,
+            "SELECT source_transaction_id, reason, 0 FROM journal_custody_decisions WHERE state = 'internal_verified'"
+        ),
+        vec![("lnd-out".into(), "lightning_payment_hash".into(), 0)]
+    );
 }
 
 /// Rows that are not one exact payment between two of the owner's wallets
@@ -1676,5 +1695,14 @@ fn a_loan_leg_keeps_its_rule() {
             .any(|d| d.2 == "exchange_lightning_hash"),
         "{:?}",
         decisions(&conn)
+    );
+    // Nor is the loan leg a rival of a pair another rule made: the receipt
+    // takes no payment-hash hold.
+    assert!(
+        held(&conn)
+            .iter()
+            .all(|h| h.1 != "exchange_lightning_hash_ambiguous"),
+        "{:?}",
+        held(&conn)
     );
 }
