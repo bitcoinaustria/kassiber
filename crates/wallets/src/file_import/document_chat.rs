@@ -167,6 +167,19 @@ fn record_batch(
     Ok(Some(batch))
 }
 
+/// The user's answer to whether the document's send amounts include their
+/// fee (`amount_includes_fee`: true, false or absent).
+fn statement(request: &Py) -> Result<Option<bool>, AppError> {
+    match get(request, "amount_includes_fee") {
+        None | Some(Py::Null) => Ok(None),
+        Some(Py::Bool(stated)) => Ok(Some(*stated)),
+        Some(_) => Err(AppError::new(
+            "validation",
+            "amount_includes_fee must be true, false or null",
+        )),
+    }
+}
+
 /// `_import(...)`: the draft's ready rows and the run that records them; the
 /// caller's savepoint holds both.
 fn import(
@@ -203,6 +216,7 @@ fn import(
             // The plan runs without copying the document, but must still
             // refuse what the apply would refuse.
             check_evidence_budget: true,
+            amount_includes_fee: statement(request.request)?,
         },
         identities.import,
     )?;
@@ -377,6 +391,10 @@ pub fn plan_or_apply(
             (
                 "row_ids",
                 Py::List(ready.iter().map(|id| s(id.as_str())).collect()),
+            ),
+            (
+                "amount_includes_fee",
+                statement(request.request)?.map_or(Py::Null, Py::Bool),
             ),
             ("target", described.clone()),
             ("rows", dict(rows.clone())),
