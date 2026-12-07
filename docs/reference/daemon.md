@@ -1428,8 +1428,10 @@ attach-btcpay`, one payment method per request, and it makes no network
 request. An on-chain method appends a `btcpay_provenance` route as before. A
 Lightning method (`BTC-LN`, `BTC-LNURL`) needs an LND, Core Lightning, NWC or
 Phoenix wallet: it appends a `btcpay_lightning` link to that wallet and keeps
-the store's invoices as records (a `provenance_only` route), linked to the
-wallet's payments by payment hash. It refuses with `conflict` (`reason:
+the store's invoices as records (a `provenance_only` route; attach fetches
+nothing). A later provenance sync suggests a link from an invoice payment to
+one of the wallet's transactions only when exactly one transaction matches,
+and the suggestion stays unreviewed until the user accepts it. It refuses with `conflict` (`reason:
 payment_ledger_books_lightning`) while a payment ledger books the same store's
 Lightning, which would count those payments twice, and BTCPay setup refuses a
 payment ledger for a store whose Lightning a wallet already takes
@@ -1453,9 +1455,11 @@ archived ledgers and checks every saved key of the same server, a link to
 either Lightning method guards the whole `lightning` group, and a payment
 ledger refuses to sync (`conflict`, `lightning_linked_to_wallet`, before any
 request) while its store's Lightning is linked to a wallet. Attach and detach
-read and replace the link list under one write lock, and `btcpay provenance
-sync --all` fetches a store's invoices only through its invoice routes, not
-through a Lightning link alone.
+read and replace the link list under one write lock. `btcpay provenance sync
+--all` selects a store through its invoice routes, wallet sources, payment
+ledgers and `btcpay_provenance` mappings, not through a Lightning link alone:
+removing a store's invoice route stops its invoice fetches only when no other
+route selects that store.
 
 The Transactions list's `paymentMethod` (and its network filter) reads a
 BTCPay wallet's rows by what each row was, not by the wallet's name: a Bark
