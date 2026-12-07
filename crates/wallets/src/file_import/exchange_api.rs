@@ -1252,9 +1252,9 @@ fn prepare(backend: &Py, exchange: &Descriptor, name: &PyStr) -> Result<Prepared
         };
         return Err(AppError::new(
             "plain_http_refused",
-            format!("{label} backend URL uses plain http:// {route}; Kassiber sends exchange keys only over https://"),
+            format!("{label} backend URL uses plain http:// {route}; Kassiber did not send the key"),
         )
-        .with_hint("Use the server's https:// address, or reach it as a .onion address through a Tor proxy on this computer. Plain http:// is accepted only for this computer (localhost)."));
+        .with_hint("Use the server's https:// address. Plain http:// is accepted only to this computer (localhost) or to a .onion address, and only through a proxy on this computer."));
     }
     let timeout = timeout(backend)?;
     // Python's opener uses system trust and only `tor_proxy`; chain-backend

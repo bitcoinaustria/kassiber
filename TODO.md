@@ -979,6 +979,11 @@ projections stay Python. Progress and remaining work for this slice:
   confirmed trust-on-first-use `certificate`) for a self-hosted server such
   as Coinos; until then plain `http://` to another machine is refused and
   `https://` needs system trust ([privacy and security](docs/reference/privacy-and-security.md)).
+- [ ] Exchange plain-HTTP guard: move the `tor_proxy` parsing into one
+  `kassiber_net` function that both `plain_http_hop` and the chain
+  transport's `parse_proxy` call (today the guard mirrors the `HOST:PORT` →
+  `socks5h://` rule and tests pin the agreement), and run the allowed routes
+  through the sync `run` as well as the desktop check (PR #990 review).
 - [ ] Exchange connection create: the shared desktop create commits the
   backend (with its key or token) before it creates or attaches the wallet,
   and a failed wallet step only tries to delete the backend; an interrupted
