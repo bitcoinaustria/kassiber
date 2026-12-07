@@ -370,7 +370,7 @@
         "provide": "Öffne die Transaktion; die fehlende Wallet zu verbinden oder den Weg zu prüfen löst das."
       },
       "basisBarrier": {
-        "title": "Wartet auf eine frühere Transaktion",
+        "title": "Zuerst muss eine frühere Transaktion geprüft werden",
         "why": "Eine frühere Transaktion ({{root}}) ist ungeklärt, daher sind die Anschaffungskosten ab dort nicht endgültig.",
         "provide": "Hier ist nichts zu tun. Das löst sich, sobald die frühere Transaktion geklärt ist."
       },

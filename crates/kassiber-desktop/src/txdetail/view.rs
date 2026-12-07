@@ -612,7 +612,11 @@ fn footer(app: &App, tk: &Tk, o: &Open) -> El {
                     t("transactions:sheet.footer.shortcutTabs")
                 )))
                 .child(kbd(tk, "e"))
-                .child(words(t("transactions:sheet.footer.shortcutExclude"))),
+                .child(words(t(if o.draft.excluded {
+                    "transactions:sheet.footer.shortcutInclude"
+                } else {
+                    "transactions:sheet.footer.shortcutExclude"
+                }))),
         );
     }
     if let Some(e) = &o.save_error {
