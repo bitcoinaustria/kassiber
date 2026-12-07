@@ -341,7 +341,7 @@ fn offer(app: &mut App, category: Category, key: &str) {
     {
         return;
     }
-    let text = body(category, app.prefs.lang == crate::i18n::Lang::De);
+    let text = body(category, app.prefs.lang.is_german());
     let os = &mut app.settings.fx.os;
     os.last_at = Some(now);
     os.by_key.insert(key.to_owned(), now);

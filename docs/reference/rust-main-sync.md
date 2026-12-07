@@ -37,7 +37,7 @@ Books:
   commands; the Rust CLI serves all of them).
 
 Before S1, Python-built books could not be compared at all: see
-[S1](#s1-store-schema-and-command-registry). After S1, the Python-built
+[S1](#after-s1). After S1, the Python-built
 `austria` book (built by `report_design_books.py`'s steps with this
 checkout's Python CLI) compares 113 kinds with 101 the same, 12 differing
 and none refused; see [after S1](#after-s1).

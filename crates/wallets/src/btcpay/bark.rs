@@ -20,6 +20,14 @@ pub const PAYMENT_HASH_SOURCE: &str = "btcpay_bark";
 const FALLBACK_PREFIX: &str = "btcpay-bark";
 pub const PART_PRINCIPAL: &str = "principal";
 pub const PART_FEE: &str = "fee";
+
+/// Whether a stored raw object carries the Bark sync's Lightning stamp
+/// (`file_import::BARK_SYNC`), which file imports strip, so no
+/// file can carry it.
+pub fn sync_stamped(raw: &serde_json::Map<String, serde_json::Value>) -> bool {
+    raw.get(file_import::BARK_SYNC) == Some(&serde_json::Value::Bool(true))
+}
+
 /// No row can move more than every bitcoin there will be.
 const MAX_MSAT: u128 = 21_000_000 * 100_000_000 * 1000;
 
@@ -895,7 +903,9 @@ fn conflict(message: String, reason: &str, hint: &str, details: Vec<(&str, Value
         .with_details(dict(pairs))
 }
 
-/// `_stamp`: keep `row` as `record`: its id, notes and reviews stay; Bark's fee and evidence apply.
+/// `_stamp`: keep `row` as `record`: its id, notes and reviews stay; Bark's
+/// fee and evidence apply, with the Bark sync's provenance a synced row
+/// carries (`file_import::bark_sync_raw`), so custody can link it.
 fn stamp(conn: &Connection, row: &Value, record: &Record, wallet_id: &str) -> Result<()> {
     let hash = record
         .payment_hash
@@ -925,7 +935,7 @@ fn stamp(conn: &Connection, row: &Value, record: &Record, wallet_id: &str) -> Re
         params![
             wallet_id,
             record.fee_msat,
-            py_str(field(&record.record, "raw_json")),
+            file_import::bark_sync_raw(&py_str(field(&record.record, "raw_json")))?,
             text_or_null(&hash),
             text_or_null(&hash_source),
             fingerprint,

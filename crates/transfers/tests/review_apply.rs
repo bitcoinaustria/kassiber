@@ -95,12 +95,24 @@ fn first(fixture: &Value) -> &Value {
         .unwrap()
 }
 fn seed(case: &Value, encrypted: bool) -> Connection {
-    seed_connection(Connection::open_in_memory().unwrap(), case, encrypted)
+    seed_connection_with_kdf(Connection::open_in_memory().unwrap(), case, encrypted, true)
 }
 fn seed_connection(conn: Connection, case: &Value, encrypted: bool) -> Connection {
+    seed_connection_with_kdf(conn, case, encrypted, false)
+}
+fn seed_connection_with_kdf(
+    conn: Connection,
+    case: &Value,
+    encrypted: bool,
+    fast_memory_kdf: bool,
+) -> Connection {
     if encrypted {
-        conn.pragma_update(None, "key", "synthetic-apply-source")
-            .unwrap();
+        let sql = if fast_memory_kdf {
+            "PRAGMA key='synthetic-apply-source'; PRAGMA kdf_iter=4000;"
+        } else {
+            "PRAGMA key='synthetic-apply-source'"
+        };
+        conn.execute_batch(sql).unwrap();
     }
     conn.execute_batch("PRAGMA foreign_keys=OFF; PRAGMA temp_store=MEMORY; PRAGMA cache_size=73; PRAGMA cache_spill=OFF").unwrap();
     let fixture = fixtures();

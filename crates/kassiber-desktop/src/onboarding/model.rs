@@ -207,34 +207,17 @@ pub fn set_text(e: &mut TextEdit, s: &str) {
 
 /// `requiredFiatCurrency`: the currency a country fixes (generic chooses its own).
 pub fn required_fiat(country: &str) -> Option<&'static str> {
-    match country {
-        "at" | "de" | "ie" | "es" => Some("EUR"),
-        "us" => Some("USD"),
-        "ch" => Some("CHF"),
-        "gb" => Some("GBP"),
-        "jp" => Some("JPY"),
-        _ => None,
-    }
+    reg::country(country).and_then(|c| c.fiat)
 }
 
-/// `usesLongTermDays`: only the generic country takes the book's day count.
+/// `usesLongTermDays`: only countries with profile-configured day counts take the day field.
 pub fn uses_long_term_days(country: &str) -> bool {
-    country == "generic"
+    reg::country(country).is_some_and(|c| c.long_term == reg::LongTerm::Days)
 }
 
 /// The registry's ISO code for the legacy `Identity.country` field.
 pub fn iso(country: &str) -> Option<&'static str> {
-    match country {
-        "at" => Some("AT"),
-        "us" => Some("US"),
-        "de" => Some("DE"),
-        "ch" => Some("CH"),
-        "ie" => Some("IE"),
-        "gb" => Some("GB"),
-        "es" => Some("ES"),
-        "jp" => Some("JP"),
-        _ => None,
-    }
+    reg::country(country).and_then(|c| c.iso)
 }
 
 /// `onboardingRegionLabel`.

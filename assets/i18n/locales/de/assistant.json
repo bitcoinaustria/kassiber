@@ -3,35 +3,35 @@
     "heading": "Was muss heute überprüft werden?",
     "conversationLabel": "Assistenten-Unterhaltung",
     "generating": "Wird generiert",
-    "generatingQueued": "Wird generiert - {{count}} in Warteschlange",
+    "generatingQueued": "Wird generiert – {{count}} in der Warteschlange",
     "messageCount_one": "{{count}} Nachricht",
     "messageCount_other": "{{count}} Nachrichten",
-    "incognito": "Incognito",
-    "incognitoTitle": "Incognito: Diese Unterhaltung wird nicht gespeichert.",
+    "incognito": "Inkognito",
+    "incognitoTitle": "Inkognito: Diese Unterhaltung wird nicht gespeichert.",
     "exportChat": "Exportieren",
     "clearChat": "Chat leeren",
     "moreActions": "Weitere Aktionen",
-    "incognitoActiveTitle": "Incognito ist aktiv - diese Unterhaltung wird nicht gespeichert.",
-    "incognitoTurnOff": "Klicken zum Ausschalten.",
+    "incognitoActiveTitle": "Inkognito ist aktiv – diese Unterhaltung wird nicht gespeichert.",
+    "incognitoTurnOff": "Zum Ausschalten klicken.",
     "incognitoScope": {
       "local": "Kassiber speichert sie nicht, die eigene Protokollierung deines lokalen Servers gilt aber weiterhin.",
-      "cli": "Auch die CLI des Anbieters speichert sie nicht.",
-      "copilot": "GitHub Copilot behält sie nur für den aktuellen Durchgang, in einem temporären Ordner.",
-      "opencodeWindows": "Incognito ist für OpenCode unter Windows nicht verfügbar; wähle einen anderen Anbieter.",
-      "remote": "Die eigene Aufbewahrung des Anbieters gilt weiterhin."
+      "cli": "Auch die CLI des Providers speichert sie nicht.",
+      "copilot": "GitHub Copilot behält sie nur für den aktuellen Durchgang in einem temporären Ordner.",
+      "opencodeWindows": "Inkognito ist für OpenCode unter Windows nicht verfügbar; wähle einen anderen Provider.",
+      "remote": "Die eigene Speicherrichtlinie des Providers gilt weiterhin."
     },
-    "recentChats": "Letzte Unterhaltungen"
+    "recentChats": "Letzte Chats"
   },
   "dock": {
     "label": "Kassiber-Assistent",
     "conversation": "Unterhaltung",
     "working": "Arbeitet",
-    "workingQueued": "Arbeitet · {{count}} in Warteschlange"
+    "workingQueued": "Arbeitet · {{count}} in der Warteschlange"
   },
   "queue": {
     "bookSwitched": {
       "title": "Nicht gesendet: Buch gewechselt",
-      "bodyReturned": "Du hast das Buch gewechselt, bevor sie gesendet wurde. Dein Text steht wieder im Eingabefeld.",
+      "bodyReturned": "Du hast das Buch gewechselt, bevor deine Nachricht gesendet wurde. Dein Text steht wieder im Eingabefeld.",
       "bodyCleared": "Die Anfrage kam von einer Seite des anderen Buchs und bezog sich auf dessen Daten, deshalb wurde sie verworfen.",
       "bodyBoth": "Dein eigener Text steht wieder im Eingabefeld. Anfragen von Seiten des anderen Buchs bezogen sich auf dessen Daten und wurden verworfen.",
       "bodyAttachment": "Die Datei, die du im anderen Buch angehängt hast, wurde aus diesem Chat entfernt."
@@ -47,10 +47,10 @@
     "followUpPlaceholder": "Nachfrage hinzufügen…",
     "stopGenerating": "Generierung stoppen",
     "sendMessage": "Nachricht senden",
-    "loadingProviderSettings": "Die KI-Anbieter-Einstellungen dieses Buchs werden geladen…",
-    "providerSettingsFailed": "Die KI-Anbieter-Einstellungen dieses Buchs konnten nicht geladen werden. Öffne Einstellungen › Assistent, um sie erneut zu laden.",
+    "loadingProviderSettings": "Die AI-Provider-Einstellungen dieses Buchs werden geladen…",
+    "providerSettingsFailed": "Die AI-Provider-Einstellungen dieses Buchs konnten nicht geladen werden. Öffne Einstellungen › Assistent, um sie erneut zu laden.",
     "loadingBook": "Dieses Buch wird geladen…",
-    "queueMessage": "Nachricht in Warteschlange stellen",
+    "queueMessage": "Nachricht in die Warteschlange stellen",
     "attach": "Datei anhängen",
     "sharePage": "{{page}} mit der nächsten Frage teilen",
     "removeAttachment": "Anhang entfernen",
@@ -117,16 +117,16 @@
     },
     "toolProfile": {
       "full": {
-        "label": "Alle Werkzeuge",
-        "description": "Bietet bei jeder Frage alle Kassiber-Werkzeuge an."
+        "label": "Alle Tools",
+        "description": "Bietet bei jeder Frage alle Kassiber-Tools an."
       },
       "scoped": {
         "label": "Fokussiert",
-        "description": "Wählt die Werkzeuge pro Frage aus; das Modell kann weitere Bereiche nachladen. Passt zu kleinen lokalen Modellen."
+        "description": "Wählt die Tools pro Frage aus; das Modell kann weitere Bereiche nachladen. Passt zu kleinen lokalen Modellen."
       },
       "core": {
         "label": "Minimal",
-        "description": "Nur die Kernwerkzeuge, für die kleinsten Kontextfenster."
+        "description": "Nur die Kern-Tools, für die kleinsten Kontextfenster."
       }
     },
     "attachmentExpired": {
@@ -145,7 +145,7 @@
   "prompts": {
     "reviewQuarantine": {
       "text": "Quarantäne prüfen",
-      "prompt": "Liste die Transaktionen in Quarantäne oder mit unzureichenden Angaben auf und sag mir, welche Kurs-, Transfer- oder Wallet-Nachweise zur Klärung nötig sind."
+      "prompt": "Liste die Transaktionen in Quarantäne oder mit unzureichenden Angaben auf und sag mir, welche Kurs-, Übertragungs- oder Wallet-Nachweise zur Klärung nötig sind."
     },
     "reprocessJournals": {
       "text": "Journale neu verarbeiten",
@@ -153,7 +153,7 @@
     },
     "prepareTaxExport": {
       "text": "Steuer-Export vorbereiten",
-      "prompt": "Bereite die Checkliste für den österreichischen Steuer-Export vor und weise auf fehlende Journal-, Kurs- oder Bericht-Voraussetzungen hin."
+      "prompt": "Bereite die Checkliste für den österreichischen Steuer-Export vor und weise auf fehlende Journal-, Kurs- oder Berichtsvoraussetzungen hin."
     }
   },
   "thread": {
@@ -164,9 +164,9 @@
     "imageReference": "Bildverweis",
     "openImage": "Bild öffnen: {{name}}",
     "imageOpenFailed": "Das Bild konnte nicht geöffnet werden.",
-    "thinking": "Wird nachgedacht",
+    "thinking": "Denkt nach",
     "thoughts": "Gedanken",
-    "thoughtFor": "Nachgedacht für {{duration}}",
+    "thoughtFor": "{{duration}} nachgedacht",
     "generating": "Wird generiert",
     "chatFailed": "Chat fehlgeschlagen",
     "stoppedByUser": "Von dir gestoppt.",
@@ -175,7 +175,7 @@
     "readAloud": "Vorlesen",
     "stopReading": "Vorlesen stoppen",
     "moreOptions": "Weitere Optionen",
-    "branch": "In neuem Chat verzweigen",
+    "branch": "Ab hier neuen Chat starten",
     "edit": "Nachricht bearbeiten",
     "showFullMessage": "Ganze Nachricht anzeigen",
     "showLess": "Weniger anzeigen",
@@ -214,7 +214,7 @@
     "area": {
       "transactions": "Transaktionen",
       "reports": "Berichte",
-      "report": "Bereitschaft der Berichte",
+      "report": "Berichtsbereitschaft",
       "wallets": "Wallets",
       "journals": "Journale",
       "review": "Prüffälle",
@@ -229,7 +229,7 @@
       "saved_views": "gespeicherte Ansichten",
       "maintenance": "Wartung",
       "imports": "Importe",
-      "workspace": "Workspace",
+      "workspace": "das Bücher-Set",
       "sources": "Quellen",
       "documents": "Dokumente",
       "audit": "Änderungen",
@@ -246,19 +246,19 @@
   },
   "facts": {
     "asset": "Asset",
-    "reportReadiness": "Bericht-Bereitschaft",
+    "reportReadiness": "Berichtsbereitschaft",
     "ready": "Bereit",
     "blockers_one": "{{count}} Blocker",
     "blockers_other": "{{count}} Blocker",
     "summary": "Zusammenfassung",
     "activeTx": "{{count}} aktive Tx",
     "assetFlow": "{{asset}} ein {{inbound}}, aus {{outbound}}",
-    "balanceSheet": "Bilanz",
+    "balanceSheet": "Saldenübersicht",
     "portfolio": "Portfolio",
     "assetTotals_one": "{{count}} Asset-Summe",
     "assetTotals_other": "{{count}} Asset-Summen",
     "assetTotalDetail": "{{asset}} {{quantity}}",
-    "taxSummary": "Steuer-Zusammenfassung",
+    "taxSummary": "Steuerübersicht",
     "rows_one": "{{count}} Zeile",
     "rows_other": "{{count}} Zeilen",
     "gainLoss": "Gewinn/Verlust {{value}}",
@@ -285,13 +285,13 @@
     "journalsAt": "Journale {{time}}",
     "syncFailed": "Sync fehlgeschlagen",
     "syncChecked": "Sync geprüft",
-    "localProvider": "lokaler Anbieter",
-    "remoteProvider": "Remote-Anbieter",
+    "localProvider": "lokaler Provider",
+    "remoteProvider": "Remote-Provider",
     "advertisedTools_one": "{{count}} Tool-Schema",
     "advertisedTools_other": "{{count}} Tool-Schemas",
     "deniedTools_one": "{{count}} abgelehntes Tool",
     "deniedTools_other": "{{count}} abgelehnte Tools",
-    "crossBookRead": "Buchset-Daten geteilt",
+    "crossBookRead": "Bücher-Set-Daten geteilt",
     "egressReceipt": "{{records}} ausgehende Ereignisse / {{bytes}} Bytes",
     "answeredAt": "beantwortet {{time}}"
   },
@@ -313,12 +313,12 @@
       "noMarketRate": "kein Marktkurs"
     },
     "loadTools": {
-      "summary_one": "{{count}} Werkzeug für {{areas}} geladen",
-      "summary_other": "{{count}} Werkzeuge für {{areas}} geladen"
+      "summary_one": "{{count}} Tool für {{areas}} geladen",
+      "summary_other": "{{count}} Tools für {{areas}} geladen"
     },
     "workspaceHealth": {
-      "noBooksSet": "Kein Workspace gesetzt",
-      "noBook": "Kein Profil",
+      "noBooksSet": "Kein Bücher-Set gewählt",
+      "noBook": "Kein Buch",
       "statusUnknown": "unbekannt",
       "summary": "{{booksSet}} / {{books}}: Journale {{journals}}, Berichte {{reports}}.",
       "reportsReady": "bereit",
@@ -347,10 +347,10 @@
       "summary_other": "{{count}} Transaktionen in Quarantäne."
     },
     "transfersList": {
-      "pairs_one": "{{count}} Paar",
-      "pairs_other": "{{count}} Paare",
-      "summary_one": "{{pairs}}, {{transferEntries}} Journal-Transfereintrag.",
-      "summary_other": "{{pairs}}, {{transferEntries}} Journal-Transfereinträge."
+      "pairs_one": "{{count}} Verknüpfung",
+      "pairs_other": "{{count}} Verknüpfungen",
+      "summary_one": "{{pairs}}, {{transferEntries}} Übertragungseintrag im Journal.",
+      "summary_other": "{{pairs}}, {{transferEntries}} Übertragungseinträge im Journal."
     },
     "ratesSummary": {
       "pairs_one": "{{count}} gecachtes Kurspaar.",
@@ -362,8 +362,8 @@
     },
     "reportBlockers": {
       "ready": "Berichte sind bereit.",
-      "blockers_one": "{{count}} Bericht-Blocker.",
-      "blockers_other": "{{count}} Bericht-Blocker."
+      "blockers_one": "{{count}} Berichtsblocker.",
+      "blockers_other": "{{count}} Berichtsblocker."
     },
     "changesSince": {
       "baselineRequired": "Keine Baseline der vorigen Antwort verfügbar.",
@@ -407,13 +407,13 @@
       "assetFlowRows_other": "{{count}} Asset-Fluss-Zeilen",
       "walletFlowRows_one": "{{count}} Wallet-Fluss-Zeile",
       "walletFlowRows_other": "{{count}} Wallet-Fluss-Zeilen",
-      "transferPairs_one": "{{count}} geprüftes Transfer-/Swap-Paar",
-      "transferPairs_other": "{{count}} geprüfte Transfer-/Swap-Paare",
+      "transferPairs_one": "{{count}} geprüfte Übertragungs-/Swap-Verknüpfung",
+      "transferPairs_other": "{{count}} geprüfte Übertragungs-/Swap-Verknüpfungen",
       "summary": "{{activeTransactions}}, {{assetFlowRows}}, {{walletFlowRows}}, {{transferPairs}}."
     },
     "balanceSheet": {
-      "balanceRows_one": "{{count}} Saldo-Zeile",
-      "balanceRows_other": "{{count}} Saldo-Zeilen",
+      "balanceRows_one": "{{count}} Saldenzeile",
+      "balanceRows_other": "{{count}} Saldenzeilen",
       "assetTotals_one": "{{count}} Asset-Summe",
       "assetTotals_other": "{{count}} Asset-Summen",
       "summary": "{{balanceRows}}, {{assetTotals}}."
@@ -426,15 +426,15 @@
       "summary": "{{holdingRows}}, {{assetTotals}}."
     },
     "taxSummary": {
-      "taxRows_one": "{{count}} Steuer-Zeile",
-      "taxRows_other": "{{count}} Steuer-Zeilen",
+      "taxRows_one": "{{count}} Steuerzeile",
+      "taxRows_other": "{{count}} Steuerzeilen",
       "years_one": "{{count}} Jahr",
       "years_other": "{{count}} Jahre",
       "summary": "{{taxRows}}, {{years}}."
     },
     "balanceHistory": {
-      "buckets_one": "{{count}} {{interval}} Saldo-Bucket.",
-      "buckets_other": "{{count}} {{interval}} Saldo-Buckets.",
+      "buckets_one": "{{count}} Saldo-Zeitraum ({{interval}}).",
+      "buckets_other": "{{count}} Saldo-Zeiträume ({{interval}}).",
       "intervalFallback": "Verlauf"
     },
     "visual": {
@@ -475,7 +475,7 @@
     "savedChats": "Gespeicherte Chats",
     "loading": "Wird geladen…",
     "empty": "Noch keine gespeicherten Chats.",
-    "disabled": "Der Chat-Verlauf ist für dieses Profil deaktiviert - siehe Einstellungen, KI-Assistent.",
+    "disabled": "Der Chat-Verlauf ist für dieses Buch deaktiviert – siehe Einstellungen → Assistent.",
     "current": "(aktuell)",
     "messageCount_one": "{{count}} Nachricht",
     "messageCount_other": "{{count}} Nachrichten",
@@ -485,41 +485,41 @@
   "modelPicker": {
     "cliDefault": "CLI-Standard",
     "selectModel": "Modell wählen",
-    "addProvider": "Anbieter hinzufügen",
-    "noProviderConfigured": "Kein Anbieter konfiguriert",
+    "addProvider": "Provider hinzufügen",
+    "noProviderConfigured": "Kein Provider konfiguriert",
     "selectAModel": "Ein Modell wählen",
     "models": "Modelle",
-    "noProviders": "Keine KI-Anbieter konfiguriert",
+    "noProviders": "Keine AI-Provider konfiguriert",
     "noModels": "Keine Modelle gefunden",
     "noMatchingModels": "Keine passenden Modelle",
     "checkModels": "Modelle prüfen",
     "checkingModels": "Wird geprüft…",
     "searchModels": "Modelle suchen…",
-    "checkingProvider": "Status des lokalen Anbieters wird geprüft…",
+    "checkingProvider": "Status des lokalen Providers wird geprüft…",
     "staleModels": "Letzte bekannte Modelle werden angezeigt · {{error}}",
     "unusableModelsHidden_one": "{{count}} Modell ausgeblendet, das keine Tools nutzen oder nicht in Text antworten kann.",
     "unusableModelsHidden_other": "{{count}} Modelle ausgeblendet, die keine Tools nutzen oder nicht in Text antworten können.",
     "unusableModelsShown_one": "{{count}} Modell wird angezeigt, das keine Tools nutzen oder nicht in Text antworten kann.",
     "unusableModelsShown_other": "{{count}} Modelle werden angezeigt, die keine Tools nutzen oder nicht in Text antworten können.",
     "showAllModels": "Alle Modelle anzeigen",
-    "showAllModelsHint": "Ausgeblendet sind Modelle, die laut Modellliste keine Tools nehmen oder keine Textantwort geben, und Modelle ohne solche Angaben, deren Name sie als Embedding-, Sprach-, Bild-, Moderations- oder Realtime-Modelle ausweist. Dein gewähltes Modell, das Standardmodell und deine Favoriten bleiben immer sichtbar.",
-    "remoteConfirm": "{{provider}} für den Chat verwenden? Die vorhandene lokale CLI-Anmeldung/-Konfiguration wird wiederverwendet, Prompts und ausgewählte Kassiber-Daten können dieses Gerät aber verlassen. Kassibers typisierte Tools bleiben fähigkeitsbeschränkt; Änderungen und Netzwerkzugriffe erfordern Zustimmung. Anbieter-eigene Coding-Tools sind deaktiviert.",
-    "remoteDiscoveryConfirm": "Modelle von {{provider}} prüfen? Dadurch wird der Anbieter jetzt kontaktiert.",
+    "showAllModelsHint": "Ausgeblendet sind Modelle, die laut Modellliste keine Tools unterstützen oder keine Textantwort geben, und Modelle ohne solche Angaben, deren Name sie als Embedding-, Sprach-, Bild-, Moderations- oder Realtime-Modelle ausweist. Dein gewähltes Modell, das Standardmodell und deine Favoriten bleiben immer sichtbar.",
+    "remoteConfirm": "{{provider}} für den Chat verwenden? Die vorhandene lokale CLI-Anmeldung/-Konfiguration wird wiederverwendet, Prompts und ausgewählte Kassiber-Daten können dieses Gerät aber verlassen. Kassibers typisierte Tools bleiben auf ihre Berechtigungen beschränkt; Änderungen und Netzwerkzugriffe erfordern deine Freigabe. Provider-eigene Coding-Tools sind deaktiviert.",
+    "remoteDiscoveryConfirm": "Modelle von {{provider}} prüfen? Dadurch wird der Provider jetzt kontaktiert.",
     "cliChatOnly": "Lokaler CLI-Broker · Kassiber-Tools verfügbar · native Coding-Tools deaktiviert",
-    "providers": "Anbieter",
+    "providers": "Provider",
     "favorites": "Favoriten",
     "addFavorite": "Zu Favoriten hinzufügen",
     "removeFavorite": "Aus Favoriten entfernen",
     "noFavorites": "Noch keine Favoriten",
-    "noFavoritesHint": "Markiere ein Modell mit dem Stern oder drücke {{shortcut}} beim hervorgehobenen, dann findest du es hier – egal, welcher Anbieter es bereitstellt.",
+    "noFavoritesHint": "Markiere ein Modell mit dem Stern oder drücke {{shortcut}} beim hervorgehobenen, dann findest du es hier – egal, welcher Provider es bereitstellt.",
     "noModelsHint": "Mit „Modelle prüfen“ fragst du {{provider}}, welche Modelle verfügbar sind.",
-    "noUsableModels": "Kein Modell dieses Anbieters eignet sich für den Assistenten.",
+    "noUsableModels": "Kein Modell dieses Providers eignet sich für den Assistenten.",
     "noUsableModelsHint": "Wähle über „Alle Modelle anzeigen“ trotzdem eines aus.",
     "checkModelsHint": "{{provider}} jetzt nach seinen Modellen fragen. Ohne Klick wird nichts geprüft.",
     "staleShort": "letzte Prüfung fehlgeschlagen",
     "posture": {
       "local": "lokal",
-      "remote": "entfernt",
+      "remote": "Remote",
       "tee": "TEE"
     },
     "postureHint": {
@@ -528,7 +528,15 @@
       "tee": "Prompts verlassen dieses Gerät in Richtung einer vertrauenswürdigen Enklave"
     },
     "favoriteShortcutHint": "Drücke {{shortcut}}, um das hervorgehobene Modell zu den Favoriten hinzuzufügen oder daraus zu entfernen.",
-    "prefixTitle": "Nur vom Proxy-Konto mit dem Präfix {{prefix}} bedient"
+    "prefixTitle": "Nur vom Proxy-Konto mit dem Präfix {{prefix}} bedient",
+    "where": {
+      "thisMac": "Läuft auf diesem Mac",
+      "network": "In deinem Netzwerk",
+      "host": "Läuft auf {{host}}",
+      "vendor": "Sendet Prompts an {{vendor}}",
+      "openCode": "Sendet Prompts an die Modelldienste, die OpenCode nutzt",
+      "checkFailed": "Letzte Prüfung fehlgeschlagen"
+    }
   },
   "review": {
     "seedPrompt": "Behebe die {{count}} Quarantäne-Ursachen in diesem Buch; Zeilen, die nur auf eine Ursache warten, lösen sich mit ihr. Geh alle Fälle seitenweise durch, sammle verfügbare Belege und fasse jede Korrektur, die die Belege stützen, in einem vom Server geprüften Plan mit Begründungen zusammen, damit ich einmal bestätige. Ändere nichts ohne Freigabe. Liste danach kurz auf, was noch Belege oder eine Entscheidung von mir braucht.",
@@ -562,23 +570,23 @@
       "proposed": "Vorgeschlagen"
     },
     "op": {
-      "price_override": "Preis setzen",
+      "price_override": "Kurs festlegen",
       "exclude": "Aus dem Journal ausschließen",
       "custody_component": "Verwahrung einordnen",
-      "unpair": "Transfer-Paar entkoppeln",
+      "unpair": "Übertragungs-Verknüpfung aufheben",
       "rate": "Kurs in der Fiat-Währung des Buchs pro BTC",
       "value": "Wert in der Fiat-Währung des Buchs",
       "activate": "Aktivieren",
       "draft": "Als Entwurf speichern",
       "assetFromReference": "Asset wird aus der Referenz ermittelt",
-      "pair": "Transfer koppeln",
-      "dismiss_pair": "Paar-Vorschlag verwerfen",
+      "pair": "Übertragung verknüpfen",
+      "dismiss_pair": "Verknüpfungsvorschlag verwerfen",
       "custody_gap": "Verwahrungslücke prüfen",
-      "kind_override": "Zugang einordnen",
+      "kind_override": "Anschaffung einordnen",
       "kindCleared": "importierte Einordnung",
       "expiresDays_one": "für {{count}} Tag",
       "expiresDays_other": "für {{count}} Tage",
-      "undismiss_pair": "Paar-Vorschlag wiederherstellen",
+      "undismiss_pair": "Verknüpfungsvorschlag wiederherstellen",
       "accept_coarse_prices": "Ungefähre Kurse übernehmen",
       "transactions_one": "{{count}} Transaktion",
       "transactions_other": "{{count}} Transaktionen",
@@ -593,9 +601,9 @@
       "unchanged": "Keine Änderung der Steuerzahlen",
       "realized": "Gewinn/Verlust",
       "income": "Einkünfte",
-      "indicative": "Indikative Steuer",
-      "indicativeAfter": "Indikative Steuer danach {{amount}}",
-      "withheld": "Indikative Steuer zurückgehalten, bis Berichte bereit sind"
+      "indicative": "Voraussichtliche Steuer",
+      "indicativeAfter": "Voraussichtliche Steuer danach {{amount}}",
+      "withheld": "Voraussichtliche Steuer zurückgehalten, bis Berichte bereit sind"
     },
     "receipt": {
       "title": "Geprüfter Review-Beleg",
@@ -631,9 +639,9 @@
       "existingWallet": "{{label}}",
       "rowsToImport": "Neue Transaktionen",
       "rowsPresent": "Bereits in dieser Verbindung",
-      "rowsUpdated": "Bestehende Transaktionen neu bepreist",
+      "rowsUpdated": "Bestehende Transaktionen neu bewertet",
       "dateRange": "Zeitraum",
-      "withheld": "Für diesen Anbieter nicht angezeigt",
+      "withheld": "Für diesen Provider nicht angezeigt",
       "overlapRange": "Bestehende Transaktionen im selben Zeitraum",
       "overlapOther": "Transaktions-IDs auch in anderen Verbindungen",
       "totals": "Summen",
@@ -646,13 +654,13 @@
       },
       "warnings": "Vor der Freigabe prüfen",
       "warning": {
-        "type_map_decides_tax_kind": "Die Zuordnung übersetzt die Typen der Datei in steuerliche Typen. Prüfe jeden einzelnen.",
+        "type_map_decides_tax_kind": "Die Zuordnung übersetzt die Typen der Datei in steuerliche Kategorien. Prüfe jede einzelne.",
         "transfers_only_confirmed": "Jede Zeile wird wie bestätigt als Einzahlung oder Auszahlung importiert.",
         "rows_already_present": "Einige Zeilen sind bereits in dieser Verbindung und werden übersprungen.",
         "updates_existing_rows_not_rolled_back": "Bestehende Transaktionen erhalten die Preise aus der Datei. Ein Zurücknehmen macht das nicht rückgängig.",
         "overlaps_existing_history": "Diese Verbindung hat im selben Zeitraum bereits Transaktionen.",
         "external_ids_in_other_wallets": "Einige Transaktions-IDs gibt es auch in anderen Verbindungen. Prüfe, ob die Verbindung stimmt.",
-        "history_starts_after_first_funding": "Danach gibt die Verbindung mehr aus, als sie erhalten hat: Frühere Historie fehlt.",
+        "history_starts_after_first_funding": "Danach weist die Verbindung mehr Abgänge als Zugänge auf: Frühere Historie fehlt.",
         "rows_held_for_review": "Zeilen, bei denen sich die Erkennung unsicher war, werden ausgelassen. Prüfe sie mit OCR (Aus Foto oder PDF importieren) auf der Transaktionsseite."
       },
       "blockers": "Kann nicht freigegeben werden",
@@ -666,7 +674,7 @@
         "columns_not_recognized": "Die Spalten wurden nicht erkannt.",
         "header_is_preamble": "Die erste Zeile ist nicht die Kopfzeile. Entferne die Zeilen darüber.",
         "attachment_not_tabular": "Fotos und PDFs laufen über den Dokumentimport auf diesem Gerät.",
-        "rollback_removes_reviewed_work": "Das Zurücknehmen würde auch geprüfte Arbeit an diesen Transaktionen löschen.",
+        "rollback_removes_reviewed_work": "Das Zurücknehmen würde auch deine geprüften Änderungen an diesen Transaktionen löschen.",
         "nothing_to_roll_back": "Dieser Import hat keine Transaktionen mehr.",
         "nothing_ready": "Die Erkennung war sich bei keiner Zeile sicher. Prüfe das Dokument mit OCR (Aus Foto oder PDF importieren) auf der Transaktionsseite."
       },
@@ -727,17 +735,17 @@
     "failed": "Der Nachweis konnte nicht bereitgestellt werden.",
     "status": {
       "idle": "Fehlt",
-      "opening": "Warte auf deine Eingabe…",
+      "opening": "Wartet auf deine Eingabe…",
       "received": "Erhalten. Bereit zur Prüfung mit den aktuellen Buchdaten.",
-      "partial": "Einige Änderungen wurden gespeichert, aber Einrichtung oder Synchronisierung sind nicht abgeschlossen. Prüfe, was bereits vorliegt.",
+      "partial": "Einige Änderungen wurden gespeichert, aber Setup oder Sync sind nicht abgeschlossen. Prüfe, was bereits vorliegt.",
       "continuing": "Bereitgestellt. Die weitere Prüfung folgt im Gespräch; ein Nachweis allein klärt den Fall noch nicht.",
       "stale": "Diese Anfrage gehört zu einem früheren Buch oder Gespräch.",
       "error": "Die Aktion wurde nicht abgeschlossen.",
       "unavailable": "Die Lücke bleibt sichtbar. Weitere Nachweise können geprüft werden."
     },
     "outcome": {
-      "received": "Die lokale Einrichtung oder der Import ist abgeschlossen; prüfe, welche Daten jetzt vorliegen.",
-      "partial": "Einige lokale Änderungen wurden gespeichert, aber Einrichtung oder Synchronisierung sind nicht abgeschlossen. Prüfe die vorhandenen Daten und verbleibenden Hindernisse.",
+      "received": "Das lokale Setup oder der Import ist abgeschlossen; prüfe, welche Daten jetzt vorliegen.",
+      "partial": "Einige lokale Änderungen wurden gespeichert, aber Setup oder Sync sind nicht abgeschlossen. Prüfe die vorhandenen Daten und verbleibenden Hindernisse.",
       "attached": "Die ausgewählte Datei wurde als Nachweis zu dieser Transaktion gespeichert und steht zur Analyse bereit. Es wurde kein Transaktionsverlauf importiert; der Fall ist damit noch nicht zwingend geklärt.",
       "unavailable": "Ich habe den angefragten Nachweis nicht. Halte die Lücke offen und prüfe alternative Nachweise.",
       "attachedNotInChat": "Die ausgewählte Datei wurde als Nachweis zu dieser Transaktion gespeichert, aber dieser Chat hat bereits die maximale Anzahl an Dateien, daher steht sie hier nicht zur Analyse bereit. Es wurde kein Transaktionsverlauf importiert; der Fall ist damit noch nicht zwingend geklärt."
@@ -783,8 +791,8 @@
     "assistantUnavailable": "Die Assistenten-Seite ist bereits offen.",
     "surfaceReview": "Prüfliste",
     "surfaceChanges": "Änderungen",
-    "surfaceLogs": "Protokoll",
-    "developerOnly": "Aktivieren Sie die Entwicklerwerkzeuge, um das hier zu öffnen.",
+    "surfaceLogs": "Logs",
+    "developerOnly": "Aktiviere die Entwicklerwerkzeuge, um das hier zu öffnen.",
     "pin": "Geöffnet lassen",
     "pinHint": "Diese Transaktion in einem eigenen Tab geöffnet lassen",
     "previewHint": "Vorschau, wird von der nächsten geöffneten Transaktion ersetzt; Doppelklick behält sie",
@@ -793,17 +801,17 @@
       "loading": "Prüfliste wird geladen",
       "error": "Die Prüfliste konnte nicht gelesen werden.",
       "emptyTitle": "Nichts zu prüfen",
-      "emptyBody": "Keine Transaktion ist zurückgehalten, und alle Transfers sind zugeordnet.",
+      "emptyBody": "Keine Transaktion ist zurückgehalten, und alle Übertragungen sind zugeordnet.",
       "reportsBlocked": "Berichte sind gesperrt, bis diese Punkte gelöst sind.",
-      "causes": "Braucht Sie",
+      "causes": "Braucht dich",
       "alsoOpen": "Außerdem offen",
-      "transfers_one": "{{count}} Transfer zuzuordnen",
-      "transfers_other": "{{count}} Transfers zuzuordnen",
+      "transfers_one": "{{count}} Übertragung zuzuordnen",
+      "transfers_other": "{{count}} Übertragungen zuzuordnen",
       "journals": "Journale müssen verarbeitet werden",
       "process": "Verarbeiten",
       "waiting_one": "{{count}} wartet",
       "waiting_other": "{{count}} warten",
-      "openPage": "Review öffnen"
+      "openPage": "Prüfung öffnen"
     },
     "changes": {
       "loading": "Letzte Änderungen werden geladen",
@@ -828,9 +836,9 @@
       },
       "search": "Zeilen filtern",
       "redacted": "Geschwärzt, nur im Speicher",
-      "openPage": "Protokoll öffnen",
+      "openPage": "Logs öffnen",
       "follow": "Neuen Zeilen folgen",
-      "emptyTitle": "Noch keine Protokollzeilen",
+      "emptyTitle": "Noch keine Log-Zeilen",
       "emptyBody": "Was die App tut, erscheint hier, sobald es passiert.",
       "noMatch": "Keine Zeilen passen"
     }
@@ -844,7 +852,7 @@
       "cash_flow": "Zu- und Abflüsse",
       "transactions": "Transaktionen",
       "transaction_flow": "Transaktionsfluss",
-      "readiness": "Bereitschaft der Berichte",
+      "readiness": "Berichtsbereitschaft",
       "generic": "eine Darstellung"
     },
     "drawing": "{{source}} wird aus deinen Büchern gezeichnet…",
@@ -968,12 +976,12 @@
       "receivedCount_other": "erhalten · {{count}}",
       "sentCount_one": "gesendet · {{count}}",
       "sentCount_other": "gesendet · {{count}}",
-      "transfers_one": "Übertrag",
-      "transfers_other": "Überträge",
+      "transfers_one": "Übertragung",
+      "transfers_other": "Übertragungen",
       "unpriced_one": "{{count}} ohne Kurs",
       "unpriced_other": "{{count}} ohne Kurs",
-      "transfersExcluded_one": "{{count}} Übertrag zwischen deinen Wallets nicht gezählt",
-      "transfersExcluded_other": "{{count}} Überträge zwischen deinen Wallets nicht gezählt",
+      "transfersExcluded_one": "{{count}} Übertragung zwischen deinen Wallets nicht gezählt",
+      "transfersExcluded_other": "{{count}} Übertragungen zwischen deinen Wallets nicht gezählt",
       "swapsExcluded_one": "{{count}} Swap nicht gezählt",
       "swapsExcluded_other": "{{count}} Swaps nicht gezählt"
     },
@@ -996,18 +1004,18 @@
       "fee": "Miner-Gebühr",
       "overflow_one": "+{{count}} weiterer",
       "overflow_other": "+{{count}} weitere",
-      "input": "Eingang {{position}}",
-      "output": "Ausgang {{position}}",
-      "yourChange": "Änderung deiner Wallets",
+      "input": "Input {{position}}",
+      "output": "Output {{position}}",
+      "yourChange": "Wechselgeld an deine Wallets",
       "moved": "Insgesamt bewegt",
-      "aria": "Transaktionsfluss von {{inputs}} Eingängen zu {{outputs}} Ausgängen",
+      "aria": "Transaktionsfluss von {{inputs}} Inputs zu {{outputs}} Outputs",
       "yours": "Deine Wallets",
       "others": "Andere Parteien",
-      "fiatValue": "Wert zum Zeitpunkt",
+      "fiatValue": "Wert zum Transaktionszeitpunkt",
       "counterparty": "Gegenpartei",
       "side": {
-        "input": "Eingang",
-        "output": "Ausgang",
+        "input": "Input",
+        "output": "Output",
         "fee": "Gebühr"
       }
     },
@@ -1046,8 +1054,8 @@
           "blocked_one": "{{count}} Transaktion in Quarantäne",
           "blocked_other": "{{count}} Transaktionen in Quarantäne"
         },
-        "prices_one": "{{count}} Transaktion ohne Kurs ({{coverable}} aus zwischengespeicherten Kursen ergänzbar)",
-        "prices_other": "{{count}} Transaktionen ohne Kurs ({{coverable}} aus zwischengespeicherten Kursen ergänzbar)",
+        "prices_one": "{{count}} Transaktion ohne Kurs ({{coverable}} aus dem Kurs-Cache ergänzbar)",
+        "prices_other": "{{count}} Transaktionen ohne Kurs ({{coverable}} aus dem Kurs-Cache ergänzbar)",
         "custody": {
           "ok": "Keine bekannten Verwahrungslücken",
           "blocked_one": "{{count}} offene Verwahrungslücke",
@@ -1071,7 +1079,7 @@
       "prompt": {
         "process_journals": "Verarbeite meine Journale, damit die Berichte aktuell sind.",
         "review_quarantine": "Hilf mir, die Transaktionen in Quarantäne zu prüfen.",
-        "fill_prices": "Ergänze fehlende Kurse aus zwischengespeicherten Kursen, wo möglich.",
+        "fill_prices": "Ergänze fehlende Kurse nach Möglichkeit aus dem Kurs-Cache.",
         "review_custody": "Hilf mir, die Verwahrungslücken zwischen meinen Wallets zu klären.",
         "open_review": "Zeig die Transaktionen, die zu prüfen sind.",
         "import": "Wie importiere ich meine Transaktionen?"
@@ -1103,7 +1111,7 @@
       "truncated": "Nur der jüngste Teil der Daten wird angezeigt.",
       "truncated_one": "{{count}} weiterer Eintrag wird nicht angezeigt.",
       "truncated_other": "{{count}} weitere Einträge werden nicht angezeigt.",
-      "graph_unavailable": "Für diese Transaktion gibt es keine Ein- und Ausgangsdaten, daher kann ihr Fluss nicht gezeichnet werden.",
+      "graph_unavailable": "Für diese Transaktion gibt es keine Input- und Output-Daten, daher kann ihr Fluss nicht gezeichnet werden.",
       "amounts_hidden_one": "{{count}} Betrag ist vertraulich oder unbekannt.",
       "amounts_hidden_other": "{{count}} Beträge sind vertraulich oder unbekannt.",
       "transaction_quarantined": "Diese Transaktion ist in Quarantäne.",
@@ -1115,7 +1123,7 @@
       "other": "Hinweis: {{code}}",
       "unpriced_transactions_one": "{{count}} Transaktion hat keinen Kurs; Anschaffungskosten und Gewinne können unvollständig sein.",
       "unpriced_transactions_other": "{{count}} Transaktionen haben keinen Kurs; Anschaffungskosten und Gewinne können unvollständig sein.",
-      "sync_failed": "Die letzte Wallet-Synchronisierung ist fehlgeschlagen; neuere Transaktionen können fehlen."
+      "sync_failed": "Der letzte Wallet-Sync ist fehlgeschlagen; neuere Transaktionen können fehlen."
     }
   },
   "walletRequest": {
@@ -1125,7 +1133,7 @@
     "otherBook": "Diese Anfrage gehört zu einem anderen Buch.",
     "status": {
       "idle": "Noch nicht verbunden",
-      "open": "Warte auf dein Setup…",
+      "open": "Wartet auf dein Setup…",
       "connected": "Verbunden. Bitte den Assistenten, fortzufahren."
     },
     "source": {
@@ -1244,24 +1252,24 @@
       "missing": "Diese Verwahrungslücke ist nicht im offenen Buch.",
       "decision": {
         "create": "Dieselben Bitcoin, weiterhin deine",
-        "dismiss": "Nicht dasselbe Bitcoin",
+        "dismiss": "Nicht dieselben Bitcoin",
         "revise": "Korrigierte Brücke aktivieren",
         "reopen": "Zur Korrektur wieder öffnen"
       },
       "effect": {
-        "create": "Kassiber behandelt den übertragenen Betrag als weiterhin deinen, daher behält er seine Anschaffungskosten. Was im Verwahrungs-Suspense bleibt, blockiert die endgültigen Anschaffungskosten, bis du es einordnest.",
+        "create": "Kassiber behandelt den weitergeführten Betrag weiterhin als deinen, daher behält er seine Anschaffungskosten. Was als Schwebeposten offen bleibt, blockiert die endgültigen Anschaffungskosten, bis du es einordnest.",
         "dismiss": "Kassiber schlägt diese Lücke für ihre aktuellen Nachweise nicht mehr vor; geänderte Nachweise öffnen sie wieder. Über die Lücke wird kein Bitcoin übertragen.",
-        "revise": "Die korrigierte Brücke ersetzt die wieder geöffnete im selben Verlauf; die frühere Version bleibt erhalten und wird nicht gelöscht. Was im Verwahrungs-Suspense bleibt, blockiert die endgültigen Anschaffungskosten, bis du es einordnest.",
+        "revise": "Die korrigierte Brücke ersetzt die wieder geöffnete im selben Verlauf; die frühere Version bleibt erhalten und wird nicht gelöscht. Was als Schwebeposten offen bleibt, blockiert die endgültigen Anschaffungskosten, bis du es einordnest.",
         "reopen": "Die aktuelle Brücke wird ersetzt, nicht gelöscht. Die Berichte bleiben blockiert, bis du eine überarbeitete Brücke aktivierst."
       },
-      "retained": "Als deine übertragen",
-      "suspense": "Bleibt im Verwahrungs-Suspense",
+      "retained": "Weiterhin als deine geführt",
+      "suspense": "Bleibt als Schwebeposten offen",
       "classified": "Eingeordneter Betrag",
       "statusNow": "Status der Lücke"
     }
   },
   "setup": {
-    "title": "Assistent einrichten",
+    "title": "Assistenten einrichten",
     "body": "Wähle, wie Kassiber ein Modell erreicht. Kontaktiert wird erst, wenn du eines testest oder verwendest.",
     "way": {
       "local": {

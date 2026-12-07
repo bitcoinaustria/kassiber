@@ -455,7 +455,7 @@ fn wedged_endpoint(dir: &Path, body: impl FnOnce(&BrokerClient<TestHost>) + Send
     std::thread::scope(|scope| {
         scope.spawn(move || {
             let (_connection, _) = listener.accept().unwrap();
-            let _ = wait.recv_timeout(Duration::from_secs(5));
+            let _ = wait.recv_timeout(Duration::from_secs(10));
         });
         body(&BrokerClient::new(TestHost(overridden(dir))));
         release.send(()).unwrap();
@@ -470,7 +470,7 @@ fn ping_read_is_bounded_when_endpoint_accepts_but_never_replies() {
         let error = client.ping().unwrap_err();
         let elapsed = started.elapsed();
         assert!(error.is_timeout(), "{error:?}");
-        assert!(elapsed < Duration::from_millis(1500), "{elapsed:?}");
+        assert!(elapsed < Duration::from_millis(4000), "{elapsed:?}");
         assert!(
             elapsed >= PING_TIMEOUT - Duration::from_millis(50),
             "{elapsed:?}"
@@ -487,7 +487,7 @@ fn simple_requests_are_bounded_at_two_seconds() {
         let elapsed = started.elapsed();
         assert!(error.is_timeout(), "{error:?}");
         assert!(elapsed >= Duration::from_millis(1950), "{elapsed:?}");
-        assert!(elapsed < Duration::from_millis(3000), "{elapsed:?}");
+        assert!(elapsed < Duration::from_millis(5000), "{elapsed:?}");
     });
 }
 

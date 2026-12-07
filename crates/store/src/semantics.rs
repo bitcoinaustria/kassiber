@@ -210,6 +210,12 @@ const EXCHANGE_RECORDED_COUNTERPART_ROW_SQL: &str = concat!(
           WHERE c.transaction_id = o.id))))"
 );
 const EXCHANGE_LIGHTNING_HASH: &str = "exchange-lightning-hash-v1";
+/// Since 2026-12-05 the Bark sync's on-chain rows link under the exchange
+/// rules (`kassiber_custody::interpretation::bark`, `counterpart`): an own
+/// wallet funding the Bark `onchain-receive`, a Bark send split across own
+/// wallets or paying several outputs of one, and Bark to or from a platform
+/// or a file-imported own wallet. Earlier builds held them all.
+const BARK_CUSTODY_PARITY: &str = "bark-custody-parity-v1";
 /// Profile `?1` holds an active BTC row of a custodial platform naming a
 /// 64-character payment hash that an active row of another wallet names
 /// too: since 2026-12-01 custody links a platform's Lightning payout or
@@ -232,6 +238,22 @@ const EXCHANGE_LIGHTNING_HASH_ROW_SQL: &str = concat!(
           AND o.wallet_id != t.wallet_id \
           AND lower(trim(coalesce(o.payment_hash, ''))) = lower(trim(t.payment_hash))))"
 );
+pub(crate) const OWN_LIGHTNING_HASH: &str = "own-lightning-hash-v1";
+/// Profile `?1` holds active BTC rows of two wallets naming one 64-character
+/// payment hash: since 2026-12-05 custody links one of the owner's Lightning
+/// wallets paying another's invoice by that hash (`kassiber_custody`
+/// `exchange_lightning`), where earlier builds booked a disposal and a new
+/// acquisition, and a BTCPay ledger or Bark row lends the hash an adapter's
+/// authority only when the loader binds it to the sync's own records. Wider
+/// than the matcher (any wallet kind, hash source, direction or amount),
+/// never narrower; grouped so a book with many hashes is read once.
+const OWN_LIGHTNING_HASH_ROW_SQL: &str = "EXISTS (SELECT 1 FROM transactions t \
+    WHERE t.profile_id = ?1 \
+      AND t.excluded = 0 \
+      AND upper(trim(coalesce(t.asset, ''))) = 'BTC' \
+      AND length(trim(coalesce(t.payment_hash, ''))) = 64 \
+    GROUP BY lower(trim(t.payment_hash)) \
+    HAVING COUNT(DISTINCT t.wallet_id) > 1)";
 const PLATFORM_LIGHTNING_OFF_CHAIN: &str = "platform-lightning-off-chain-v1";
 /// Profile `?1` holds an active BTC row of a custodial platform (or a
 /// `custom` wallet, which an exchange binding can make River) whose raw
@@ -365,6 +387,8 @@ pub(crate) fn migrate_with_observer(
     exchange_lightning_hash(conn, observer)?;
     btcpay_chain_links(conn, observer)?;
     platform_lightning_off_chain(conn, observer)?;
+    own_lightning_hash(conn, observer)?;
+    bark_custody_parity(conn, observer)?;
     crate::stored_errors::migrate(conn, observer)
 }
 
@@ -865,6 +889,14 @@ const EXCHANGE_LIGHTNING_HASH_LINKS: OneTime = OneTime {
     current_explanation: "Recorded after rebuilding journals with exchange Lightning payment-hash links.",
 };
 
+const OWN_LIGHTNING_HASH_LINKS: OneTime = OneTime {
+    name: OWN_LIGHTNING_HASH,
+    requires: None,
+    row_sql: OWN_LIGHTNING_HASH_ROW_SQL,
+    explanation: "Marks previously processed books with active BTC rows of two wallets naming one Lightning payment hash stale so journals rebuild with payment-hash links between the owner's own Lightning wallets: one exact payment becomes a transfer, several candidates a hold, and a BTCPay ledger or Bark hash counts as the sync's only when bound to its records.",
+    current_explanation: "Recorded after rebuilding journals with payment-hash links between the owner's own Lightning wallets.",
+};
+
 const BINANCE_RAILS: OneTime = OneTime {
     name: BINANCE_BITCOIN_RAILS,
     requires: None,
@@ -911,6 +943,14 @@ const PLATFORM_LIGHTNING: OneTime = OneTime {
     row_sql: PLATFORM_LIGHTNING_OFF_CHAIN_ROW_SQL,
     explanation: "Marks previously processed books with an active platform BTC row that mentions Lightning or an internal move, or names a payment hash, stale so journals rebuild with Strike and River Lightning rows and off-chain platform rows kept off chain: their hash column is a payment hash, never a transaction id, so they no longer match or contradict an on-chain transaction.",
     current_explanation: "Recorded after rebuilding journals with platform Lightning rows kept off chain.",
+};
+
+const BARK_CUSTODY_PARITY_LINKS: OneTime = OneTime {
+    name: BARK_CUSTODY_PARITY,
+    requires: None,
+    row_sql: BARK_ACTIVE_ONCHAIN_ROW_SQL,
+    explanation: "Marks previously processed books with active BTCPay Bark on-chain rows stale so journals rebuild with Bark links under the exchange rules: an own wallet funding the Bark wallet, a Bark send split across own wallets, and Bark to or from an exchange or a file-imported own wallet become transfers on exact proof; anything less exact stays held.",
+    current_explanation: "Recorded after rebuilding journals with Bark links under the exchange rules.",
 };
 
 const COINBASE_NETWORK: OneTime = OneTime {
@@ -975,6 +1015,41 @@ pub(crate) fn exchange_lightning_hash(
     observer: &mut impl FnMut(&str) -> Result<()>,
 ) -> Result<()> {
     invalidate_once(conn, observer, &EXCHANGE_LIGHTNING_HASH_LINKS)
+}
+
+/// One-time invalidation for previously processed books holding active BTC
+/// rows of two wallets naming one payment hash (`OWN_LIGHTNING_HASH_ROW_SQL`),
+/// run after `exchange_lightning_hash`. Earlier builds booked a payment
+/// between two of the owner's Lightning wallets as a disposal and a new
+/// acquisition, and read a BTCPay ledger or Bark hash as the sync's from the
+/// wallet's configuration alone; this build links one exact payment as a
+/// transfer, holds several candidates, and binds the sync's hash to its
+/// records. Like `binance_onchain_scope`.
+pub(crate) fn own_lightning_hash(
+    conn: &mut Connection,
+    observer: &mut impl FnMut(&str) -> Result<()>,
+) -> Result<()> {
+    invalidate_once(conn, observer, &OWN_LIGHTNING_HASH_LINKS)
+}
+
+/// One-time invalidation for previously processed books holding an active
+/// BTCPay Bark on-chain principal row (`BARK_ACTIVE_ONCHAIN_ROW_SQL`), under
+/// its own name so a book `bark-onchain-settlement-v1` already rebuilt
+/// rebuilds again. Earlier builds held an own wallet's funding of the Bark
+/// wallet, a split Bark send, and Bark to or from a platform or a
+/// file-imported own wallet; this build links the exact ones. Like
+/// `binance_onchain_scope`.
+pub(crate) fn bark_custody_parity(
+    conn: &mut Connection,
+    observer: &mut impl FnMut(&str) -> Result<()>,
+) -> Result<()> {
+    invalidate_once(conn, observer, &BARK_CUSTODY_PARITY_LINKS)
+}
+
+/// Record `bark-custody-parity-v1` when a current build finishes processing
+/// a profile it selects, like `mark_binance_onchain_scope_current`.
+pub fn mark_bark_custody_parity_current(conn: &Connection, profile_id: &str) -> Result<bool> {
+    mark_current(conn, profile_id, &BARK_CUSTODY_PARITY_LINKS)
 }
 
 /// One-time invalidation for previously processed books holding an active
@@ -1162,6 +1237,12 @@ pub fn mark_exchange_amount_time_current(conn: &Connection, profile_id: &str) ->
 /// processing a profile it selects, like `mark_binance_onchain_scope_current`.
 pub fn mark_exchange_lightning_hash_current(conn: &Connection, profile_id: &str) -> Result<bool> {
     mark_current(conn, profile_id, &EXCHANGE_LIGHTNING_HASH_LINKS)
+}
+
+/// Record `own-lightning-hash-v1` when a current build finishes processing a
+/// profile it selects, like `mark_binance_onchain_scope_current`.
+pub fn mark_own_lightning_hash_current(conn: &Connection, profile_id: &str) -> Result<bool> {
+    mark_current(conn, profile_id, &OWN_LIGHTNING_HASH_LINKS)
 }
 
 /// Record `coinbase-network-scope-v1` when a current build finishes
@@ -2082,6 +2163,103 @@ mod tests {
         assert_eq!(stale, ["bound", "hash", "internal", "strike"]);
         crate::schema::verify(&book.connection).unwrap();
         assert!(!mark_platform_lightning_off_chain_current(&book.connection, "strike").unwrap());
+    }
+
+    /// Only processed books holding active BTC rows of two wallets naming
+    /// one payment hash (any wallet kind, compared case-insensitively) are
+    /// invalidated, once.
+    #[test]
+    fn own_lightning_hash_invalidates_books_with_a_hash_in_two_wallets_once() {
+        let current = JOURNAL_CALCULATION_SEMANTICS_VERSION;
+        let hash = "a".repeat(64);
+        let upper = hash.to_uppercase();
+        let (_root, mut book) = book();
+        let mut sql = String::from("INSERT INTO workspaces VALUES('ws','synthetic','fixed');");
+        // (profile, first row's hash, the second row's hash, its excluded
+        // flag, whether it sits in the first row's wallet, its asset).
+        for (profile, first, second, excluded, same_wallet, asset) in [
+            ("affected", &*hash, &*upper, 0, false, "BTC"),
+            ("lonely", &*hash, "", 0, false, "BTC"),
+            ("other", &*hash, &*"b".repeat(64), 0, false, "BTC"),
+            ("excluded", &*hash, &*hash, 1, false, "BTC"),
+            ("same", &*hash, &*hash, 0, true, "BTC"),
+            ("short", "abc", "abc", 0, false, "BTC"),
+            ("liquid", &*hash, &*hash, 0, false, "LBTC"),
+        ] {
+            sql.push_str(&format!(
+                "INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,gains_algorithm,last_processed_at,last_processed_tx_count,journal_semantics_version,required_journal_semantics_version,created_at) VALUES('{profile}','ws','{profile}','EUR','generic','FIFO','fixed',1,{current},{current},'fixed');
+                 INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('a-{profile}','ws','{profile}','Node','coreln','fixed');
+                 INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('b-{profile}','ws','{profile}','Shop','custom','fixed');
+                 INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,payment_hash,excluded,created_at) VALUES('ta-{profile}','ws','{profile}','a-{profile}','fa-{profile}','fixed','outbound','BTC',1,'{first}',0,'fixed');
+                 INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,payment_hash,excluded,created_at) VALUES('tb-{profile}','ws','{profile}','{}-{profile}','fb-{profile}','fixed','inbound','{asset}',1,NULLIF('{second}',''),{excluded},'fixed');",
+                if same_wallet { "a" } else { "b" }
+            ));
+        }
+        book.connection.execute_batch(&sql).unwrap();
+        own_lightning_hash(&mut book.connection, &mut |_| Ok(())).unwrap();
+        let after_first = book.connection.total_changes();
+        own_lightning_hash(&mut book.connection, &mut |_| Ok(())).unwrap();
+        assert_eq!(book.connection.total_changes(), after_first);
+        let stale: Vec<String> = book
+            .connection
+            .prepare("SELECT id FROM profiles WHERE last_processed_at IS NULL ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert_eq!(stale, ["affected"]);
+        crate::schema::verify(&book.connection).unwrap();
+        assert!(!mark_own_lightning_hash_current(&book.connection, "affected").unwrap());
+        assert!(!mark_own_lightning_hash_current(&book.connection, "lonely").unwrap());
+    }
+
+    /// Only processed books holding an active Bark on-chain principal row
+    /// are invalidated, once, also when `bark-onchain-settlement-v1` already
+    /// rebuilt them.
+    #[test]
+    fn bark_custody_parity_invalidates_books_with_bark_onchain_rows_once() {
+        let current = JOURNAL_CALCULATION_SEMANTICS_VERSION;
+        let txid = "a".repeat(64);
+        let (_root, mut book) = book();
+        let mut sql = String::from(
+            "INSERT INTO workspaces VALUES('ws','synthetic','fixed');
+             INSERT INTO schema_migration_audits(id,migration_name,schema_version,impact_json,created_at) VALUES('bark-onchain-settlement-v1','bark-onchain-settlement-v1',1,'{}','fixed');",
+        );
+        // (profile, raw kind, part, transaction hash, excluded flag).
+        for (profile, kind, part, hash, excluded) in [
+            ("affected", "onchain-receive", "principal", &*txid, 0),
+            ("send", "send-onchain", "principal", &*txid, 0),
+            ("ark", "ark-send", "principal", &*txid, 0),
+            ("fee", "send-onchain", "fee", &*txid, 0),
+            ("pending", "offboard", "principal", "", 0),
+            ("excluded", "offboard", "principal", &*txid, 1),
+        ] {
+            let raw = format!(
+                r#"{{"source":"btcpay_bark_wallet","part":"{part}","kind":"{kind}","transaction_hash":"{hash}"}}"#
+            );
+            sql.push_str(&format!(
+                "INSERT INTO profiles(id,workspace_id,label,fiat_currency,tax_country,gains_algorithm,last_processed_at,last_processed_tx_count,journal_semantics_version,required_journal_semantics_version,created_at) VALUES('{profile}','ws','{profile}','EUR','generic','FIFO','fixed',1,{current},{current},'fixed');
+                 INSERT INTO wallets(id,workspace_id,profile_id,label,kind,created_at) VALUES('b-{profile}','ws','{profile}','Bark','custom','fixed');
+                 INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,fingerprint,occurred_at,direction,asset,amount,raw_json,excluded,created_at) VALUES('tx-{profile}','ws','{profile}','b-{profile}','f-{profile}','fixed','inbound','BTC',1,'{raw}',{excluded},'fixed');"
+            ));
+        }
+        book.connection.execute_batch(&sql).unwrap();
+        bark_custody_parity(&mut book.connection, &mut |_| Ok(())).unwrap();
+        let after_first = book.connection.total_changes();
+        bark_custody_parity(&mut book.connection, &mut |_| Ok(())).unwrap();
+        assert_eq!(book.connection.total_changes(), after_first);
+        let stale: Vec<String> = book
+            .connection
+            .prepare("SELECT id FROM profiles WHERE last_processed_at IS NULL ORDER BY id")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<std::result::Result<_, _>>()
+            .unwrap();
+        assert_eq!(stale, ["affected", "send"]);
+        crate::schema::verify(&book.connection).unwrap();
+        assert!(!mark_bark_custody_parity_current(&book.connection, "affected").unwrap());
     }
 
     /// `exchange-link-hardening-v1` invalidates, once, every processed book

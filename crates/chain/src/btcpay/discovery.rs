@@ -272,7 +272,40 @@ fn inspect_store(
         }
         result.methods.push(method);
     }
+    bark_network(&mut result.methods);
     Ok(result)
+}
+
+/// No Bark field names the network, so a store's `BTC-ARK` method takes the
+/// one its own on-chain Bitcoin methods' addresses prove: exactly one network
+/// among them, and not `test` (a `tb1` prefix testnet3, testnet4 and signet
+/// share). Anything else leaves it unknown (`None`), as before; the Bark sync
+/// still checks the store's Ark addresses against the book's network.
+pub(super) fn bark_network(methods_list: &mut [Value]) {
+    let mut peers: Vec<Value> = Vec::new();
+    for method in methods_list.iter() {
+        let network = field(method, "network");
+        if field(method, "chain") == &s("bitcoin")
+            && field(method, "payment_method_id") != &s(methods::BARK_PAYMENT_METHOD_ID)
+            && truthy(network)
+            && !peers.contains(network)
+        {
+            peers.push(network.clone());
+        }
+    }
+    let [network] = peers.as_slice() else {
+        return;
+    };
+    if network == &s("test") {
+        return;
+    }
+    for method in methods_list.iter_mut() {
+        if field(method, "payment_method_id") == &s(methods::BARK_PAYMENT_METHOD_ID)
+            && !truthy(field(method, "network"))
+        {
+            set(method, "network", network.clone());
+        }
+    }
 }
 
 /// `inspect_btcpay_connection(client)`.

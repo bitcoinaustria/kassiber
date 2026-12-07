@@ -653,42 +653,44 @@ fn unsafe_stored_output_cells_refuse_the_export_without_values() {
 /// one `journals process` runs) and verifies identical.
 #[test]
 fn every_registered_country_default_exports_and_reproduces() {
-    for country in kassiber_tax_countries::COUNTRIES {
-        let fiat = match country.fiat {
-            kassiber_tax_countries::Fiat::Fixed(code) => code,
-            kassiber_tax_countries::Fiat::Profile => "EUR",
-        };
-        let seed = format!(
-            "UPDATE profiles SET tax_country='{}', gains_algorithm='{}', cost_basis_pool_scope='{}', fiat_currency='{fiat}';",
-            country.code, country.default_method, country.default_pool_scope
-        );
-        let (root, book) = book("paired-fee-processed", &seed);
-        let exported = kassiber_replay::export(
-            book.connection(),
-            None,
-            None,
-            PASSPHRASE,
-            "2026-11-14T00:00:00+00:00",
-            "0.0.0-test",
-            &kassiber_transfers::SystemSources,
-        )
-        .unwrap_or_else(|error| panic!("{}: {error:?}", country.code));
-        let manifest = &exported.manifest;
-        assert_eq!(manifest["tax"]["country"], country.code, "{manifest}");
-        assert_eq!(
-            manifest["tax"]["gains_algorithm"], country.default_method,
-            "{manifest}"
-        );
-        assert_eq!(
-            manifest["stored_check"]["status"], "identical",
-            "{}: the bundle's recomputation is not the book's: {manifest}",
-            country.code
-        );
-        let report = kassiber_replay::verify(&exported.sealed, PASSPHRASE, 5).unwrap();
-        assert_eq!(report["status"], "identical", "{}: {report}", country.code);
-        drop(book);
-        std::fs::remove_dir_all(root).unwrap();
-    }
+    kassiber_backup::with_test_work_factor(10, || {
+        for country in kassiber_tax_countries::COUNTRIES {
+            let fiat = match country.fiat {
+                kassiber_tax_countries::Fiat::Fixed(code) => code,
+                kassiber_tax_countries::Fiat::Profile => "EUR",
+            };
+            let seed = format!(
+                "UPDATE profiles SET tax_country='{}', gains_algorithm='{}', cost_basis_pool_scope='{}', fiat_currency='{fiat}';",
+                country.code, country.default_method, country.default_pool_scope
+            );
+            let (root, book) = book("paired-fee-processed", &seed);
+            let exported = kassiber_replay::export(
+                book.connection(),
+                None,
+                None,
+                PASSPHRASE,
+                "2026-11-14T00:00:00+00:00",
+                "0.0.0-test",
+                &kassiber_transfers::SystemSources,
+            )
+            .unwrap_or_else(|error| panic!("{}: {error:?}", country.code));
+            let manifest = &exported.manifest;
+            assert_eq!(manifest["tax"]["country"], country.code, "{manifest}");
+            assert_eq!(
+                manifest["tax"]["gains_algorithm"], country.default_method,
+                "{manifest}"
+            );
+            assert_eq!(
+                manifest["stored_check"]["status"], "identical",
+                "{}: the bundle's recomputation is not the book's: {manifest}",
+                country.code
+            );
+            let report = kassiber_replay::verify(&exported.sealed, PASSPHRASE, 5).unwrap();
+            assert_eq!(report["status"], "identical", "{}: {report}", country.code);
+            drop(book);
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    });
 }
 
 /// Fifth review: a `status` held in `raw_json` text keeps both shapes. An
@@ -889,15 +891,17 @@ fn projected_ids_keep_the_original_order() {
 }
 
 /// A Bitstamp Lightning withdrawal whose hash a generic file reported, and
-/// the BTCPay-synced payment naming the same hash: the link survives
-/// pseudonymization, so the projected book books the same transfer.
+/// the BTCPay payment ledger's payment naming the same hash (bound to the
+/// sync's stored record): the link survives pseudonymization, so the
+/// projected book books the same transfer.
 const LIGHTNING_PAIR: &str = "INSERT INTO wallets(id,workspace_id,profile_id,label,kind,config_json,created_at) VALUES
     ('w-x','w','p','Exchange','bitstamp','{}','2020'),
-    ('w-pay','w','p','Shop','custom','{\"sync_source\": \"btcpay\"}','2020');
+    ('w-pay','w','p','Shop','custom','{\"sync_source\": \"btcpay\", \"store_id\": \"shop\", \"source_mode\": \"payments\", \"payment_method_ids\": [\"BTC-LN\"]}','2020');
 INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,fingerprint,occurred_at,confirmed_at,direction,asset,amount,fee,amount_includes_fee,fiat_currency,fiat_rate,fiat_value,fiat_price_source,fiat_rate_exact,fiat_value_exact,kind,raw_json,payment_hash,payment_hash_source,created_at) VALUES
     ('x-buy','w','p','w-x','bitstamp:buy','fp-x-buy','2024-03-01T10:00:00Z','2024-03-01T10:00:00Z','inbound','BTC',1000000000,0,0,'EUR',50000,500,'manual','50000','500','buy','{}',NULL,NULL,'2020'),
     ('x-out','w','p','w-x','bitstamp:out','fp-x-out','2024-03-02T10:00:00Z','2024-03-02T10:00:00Z','outbound','BTC',500000000,0,0,'EUR',50000,250,'manual','50000','250','withdrawal','{}','ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12','generic_ledger','2020'),
-    ('pay-in','w','p','w-pay','btcpay:shop:pay','fp-pay-in','2024-03-02T10:00:01Z','2024-03-02T10:00:01Z','inbound','BTC',500000000,0,0,'EUR',50000,250,'manual','50000','250','deposit','{}','ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12','btcpay','2020');
+    ('pay-in','w','p','w-pay','btcpay:shop:pay','fp-pay-in','2024-03-02T10:00:01Z','2024-03-02T10:00:01Z','inbound','BTC',500000000,0,0,'EUR',50000,250,'manual','50000','250','deposit','{\"record_type\": \"payment\", \"source\": \"btcpay_payment_ledger\", \"stable_key\": \"btcpay:shop:pay\", \"store_id\": \"shop\"}','ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12','btcpay','2020');
+INSERT INTO btcpay_provenance_records(id,workspace_id,profile_id,store_id,record_type,stable_key,payment_hash,created_at,updated_at) VALUES('rec-pay','w','p','shop','payment','btcpay:shop:pay','ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12','2020','2020');
 INSERT INTO import_batches(id,workspace_id,profile_id,wallet_id,source_format,imported_at) VALUES('b-x','w','p','w-x','generic_ledger','2020');
 INSERT INTO import_batch_transactions(batch_id,transaction_id) VALUES('b-x','x-buy'),('b-x','x-out');";
 
@@ -1270,42 +1274,44 @@ fn platform_rails_and_columns_decide_alike_in_the_bundle() {
         ("river", serde_json::json!({"DESTINATION": other}), false),
         ("river", serde_json::json!({"destination": ADDRESS}), true),
     ];
-    for (kind, platform, links) in cases {
-        let case = format!("{kind} {platform}");
-        let (root, book) = book("plain-unchanged", &platform_rows(kind, &platform));
-        let linked: i64 = book
-            .connection()
-            .query_row(
-                "SELECT COUNT(*) FROM journal_custody_decisions WHERE source_transaction_id = 'x-out' AND reason IN ('exchange_amount_time_unique', 'exchange_txid_exact')",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(
-            linked == 1,
-            links,
-            "{case}: {:?}",
-            quarantine_reasons(book.connection())
-        );
-        let exported = export(book.connection());
-        let manifest = &exported.manifest;
-        assert_eq!(
-            manifest["pseudonymization"]["faithful"], true,
-            "{case}: {manifest:#}"
-        );
-        assert_eq!(manifest["stored_check"]["status"], "identical", "{case}");
-        assert_eq!(
-            kassiber_replay::verify(&exported.sealed, PASSPHRASE, 3).unwrap()["status"],
-            "identical",
-            "{case}"
-        );
-        let document = open(&exported.sealed);
-        let inputs = document["parts"]["inputs"].as_str().unwrap();
-        assert!(
-            !inputs.contains(ADDRESS) && !inputs.contains(other),
-            "{case}"
-        );
-        drop(book);
-        std::fs::remove_dir_all(root).unwrap();
-    }
+    kassiber_backup::with_test_work_factor(10, || {
+        for (kind, platform, links) in cases {
+            let case = format!("{kind} {platform}");
+            let (root, book) = book("plain-unchanged", &platform_rows(kind, &platform));
+            let linked: i64 = book
+                .connection()
+                .query_row(
+                    "SELECT COUNT(*) FROM journal_custody_decisions WHERE source_transaction_id = 'x-out' AND reason IN ('exchange_amount_time_unique', 'exchange_txid_exact')",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(
+                linked == 1,
+                links,
+                "{case}: {:?}",
+                quarantine_reasons(book.connection())
+            );
+            let exported = export(book.connection());
+            let manifest = &exported.manifest;
+            assert_eq!(
+                manifest["pseudonymization"]["faithful"], true,
+                "{case}: {manifest:#}"
+            );
+            assert_eq!(manifest["stored_check"]["status"], "identical", "{case}");
+            assert_eq!(
+                kassiber_replay::verify(&exported.sealed, PASSPHRASE, 3).unwrap()["status"],
+                "identical",
+                "{case}"
+            );
+            let document = open(&exported.sealed);
+            let inputs = document["parts"]["inputs"].as_str().unwrap();
+            assert!(
+                !inputs.contains(ADDRESS) && !inputs.contains(other),
+                "{case}"
+            );
+            drop(book);
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    });
 }

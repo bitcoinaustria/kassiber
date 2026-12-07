@@ -700,9 +700,28 @@ fn session_passphrases(session: &Session, blobs: &Blobs) -> Vec<String> {
     found
 }
 
+type EncryptedBookKey = (String, String, u32, u64);
+
+const MAX_ENCRYPTED_CACHE_BYTES: usize = 256 * 1024 * 1024;
+
+#[derive(Default)]
+struct EncryptedBookCache {
+    bytes: usize,
+    entries: std::collections::HashMap<EncryptedBookKey, Vec<u8>>,
+}
+
+/// Re-encrypted starting books cached by `(plaintext_blob, passphrase, page_size, page_count)`
+/// so sessions sharing the same recorded book skip repeated 256,000-iteration PBKDF2 work,
+/// capped in total memory to stay bounded across thousands of sessions.
+fn encrypted_book_cache() -> &'static std::sync::Mutex<EncryptedBookCache> {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<EncryptedBookCache>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(EncryptedBookCache::default()))
+}
+
 /// Encrypt the restored books again (decision B): with their original
 /// ciphertext where the recording kept it, otherwise through the product's
-/// encryption, verified (`encrypted::encrypt`). A failure fails the replay.
+/// encryption, cached per `(plaintext_blob, passphrase)`. A failure fails the replay.
 fn encrypt_books(
     root: &Path,
     file: bool,
@@ -732,9 +751,36 @@ fn encrypt_books(
         {
             Some(ciphertext) => ciphertext,
             None => {
-                let plaintext = blobs.get(blob).map_err(|e| format!("{path}: {e}"))?;
-                crate::encrypted::encrypt(&plaintext, encryption, scratch)
-                    .map_err(|e| format!("{path}: {e}"))?
+                let key = (
+                    blob.clone(),
+                    encryption.passphrase.clone(),
+                    encryption.page_size,
+                    encryption.page_count,
+                );
+                let cached = encrypted_book_cache()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .entries
+                    .get(&key)
+                    .cloned();
+                if let Some(cached) = cached {
+                    cached
+                } else {
+                    let plaintext = blobs.get(blob).map_err(|e| format!("{path}: {e}"))?;
+                    let encrypted =
+                        crate::encrypted::encrypt_for_replay(&plaintext, encryption, scratch)
+                            .map_err(|e| format!("{path}: {e}"))?;
+                    let mut cache = encrypted_book_cache()
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner());
+                    if !cache.entries.contains_key(&key)
+                        && cache.bytes.saturating_add(encrypted.len()) <= MAX_ENCRYPTED_CACHE_BYTES
+                    {
+                        cache.bytes += encrypted.len();
+                        cache.entries.insert(key, encrypted.clone());
+                    }
+                    encrypted
+                }
             }
         };
         fs::write(&target, bytes).map_err(|e| format!("{path}: {e}"))?;
@@ -1269,7 +1315,7 @@ pub fn replay(
     if a != b {
         differences.push(first_difference("stderr", &a, &b));
     }
-    let scan_blobs = Blobs::new(&scratch.join("after-store"));
+    let scan_blobs = Blobs::uncompressed(&scratch.join("after-store"));
     let passphrases = session_passphrases(session, blobs);
     let mut all_after = Vec::new();
     for (index, root) in session.roots.iter().enumerate() {

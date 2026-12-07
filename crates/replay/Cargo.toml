@@ -30,6 +30,7 @@ bitcoin_hashes = "0.14"
 getrandom = "=0.4.3"
 
 [dev-dependencies]
+kassiber-backup = { path = "../backup", features = ["test-hooks"] }
 kassiber-store = { path = "../store", features = ["test-hooks"] }
 
 [lints.rust]

@@ -81,9 +81,13 @@ def child_env(home: Path, *, rust_bin: str | None = None) -> dict[str, str]:
         }
     )
     if rust_bin is not None and rust_guard_capable(rust_bin):
+        owner_root = home / "owner-locks"
+        owner_root.mkdir(parents=True, exist_ok=True)
         env["KASSIBER_TEST_NO_EGRESS"] = "1"
+        env["KASSIBER_RUST_TEST_OWNER_ROOT"] = str(owner_root)
     else:
         env.pop("KASSIBER_TEST_NO_EGRESS", None)
+        env.pop("KASSIBER_RUST_TEST_OWNER_ROOT", None)
     return env
 
 
@@ -243,8 +247,15 @@ def dump(root: Path) -> dict:
 
 
 def book_identities(root: Path) -> set[str]:
+    conn = sqlite3.connect((root / "kassiber.sqlite3").as_uri() + "?mode=ro", uri=True)
+    try:
+        tables = normalized_tables(conn)
+    finally:
+        conn.close()
     found: set[str] = set()
-    for _, (_, rows) in dump(root).items():
+    for name, (_, rows) in tables.items():
+        if name.startswith("sqlite_"):
+            continue
         for row in rows:
             for _, value in row:
                 if isinstance(value, str):

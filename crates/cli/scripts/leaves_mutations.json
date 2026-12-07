@@ -513,5 +513,15 @@
       "kassiber/black_box:an_unshipped_ledger_trigger_is_refused_by_name_without_a_write"
     ],
     "rule": "A book holding the unshipped gl_lines_no_delete trigger is refused, never purged."
+  },
+  {
+    "id": "cli-bark-network-required",
+    "file": "crates/cli/src/wallets.rs",
+    "find": "        .is_none_or(|network| network.trim().is_empty())",
+    "replace": "        .is_some_and(|_| false)",
+    "expect_failing": [
+      "cli_config_creates_a_bark_wallet_source_with_setups_checks"
+    ],
+    "rule": "A CLI-created Bark wallet names its Bitcoin network."
   }
 ]

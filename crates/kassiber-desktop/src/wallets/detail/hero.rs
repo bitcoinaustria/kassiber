@@ -209,19 +209,7 @@ pub fn month_year(iso: &str) -> String {
 }
 
 pub fn month_year_of(y: i32, m: u32) -> String {
-    const EN: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    const DE: [&str; 12] = [
-        "Jän.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sep.", "Okt.", "Nov.",
-        "Dez.",
-    ];
-    let names = if crate::i18n::lang() == crate::i18n::Lang::De {
-        DE
-    } else {
-        EN
-    };
-    format!("{} {}", names[(m.clamp(1, 12) - 1) as usize], y)
+    format!("{} {}", crate::format::short_month_ui(m), y)
 }
 
 /// `WalletFact`: label left, value and its context right, a hairline below (not the last).

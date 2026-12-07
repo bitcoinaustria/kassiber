@@ -177,6 +177,7 @@ fn witness_argv(leaf: &kassiber_cli::describe::Leaf) -> Vec<&'static str> {
     argv
 }
 
+#[cfg(feature = "test-harness")]
 fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
     std::fs::create_dir_all(to).unwrap();
     for entry in std::fs::read_dir(from).unwrap() {
@@ -202,6 +203,10 @@ fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
 /// builds also arm the strict attempt observer, which aborts on any socket.
 /// The book has no default AI provider, so nothing names a local endpoint.
 /// `operator unlock` alone is not run: it may launch a detached broker.
+/// Runs under `test-harness` (where `KASSIBER_TEST_NO_EGRESS=strict` is armed)
+/// so CI executes the stricter check once instead of twice, and fans out the
+/// independent per-leaf subprocesses across worker threads.
+#[cfg(feature = "test-harness")]
 #[test]
 fn every_leaf_but_gated_chat_and_mcp_runs_natively() {
     let base = tempfile::tempdir().unwrap();
@@ -212,7 +217,7 @@ fn every_leaf_but_gated_chat_and_mcp_runs_natively() {
     let offline = base.path().join("offline-mode.json");
     std::fs::write(&offline, r#"{"schema_version": 1, "enabled": true}"#).unwrap();
     let book = base.path().join("book");
-    let command = |cwd: &std::path::Path, args: &[&str]| {
+    let make_command = |cwd: &std::path::Path, args: &[&str]| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_kassiber"));
         command
             .env_clear()
@@ -230,13 +235,11 @@ fn every_leaf_but_gated_chat_and_mcp_runs_natively() {
             .env("KASSIBER_OFFLINE_PREFERENCE_FILE", &offline)
             .env("KASSIBER_NO_EGRESS", "1")
             .env("KASSIBER_DISABLE_UPDATE_CHECK", "1")
+            .env("KASSIBER_TEST_NO_EGRESS", "strict")
             .stdin(Stdio::null());
-        if cfg!(feature = "test-harness") {
-            command.env("KASSIBER_TEST_NO_EGRESS", "strict");
-        }
         command
     };
-    let init = command(
+    let init = make_command(
         base.path(),
         &["--machine", "--data-root", book.to_str().unwrap(), "init"],
     )
@@ -245,7 +248,7 @@ fn every_leaf_but_gated_chat_and_mcp_runs_natively() {
     assert!(init.status.success(), "{init:?}");
     // The seeded default AI provider is a loopback endpoint; without a
     // default, `ai models` and the like name no provider to contact.
-    let cleared = command(
+    let cleared = make_command(
         base.path(),
         &[
             "--machine",
@@ -259,53 +262,78 @@ fn every_leaf_but_gated_chat_and_mcp_runs_natively() {
     .output()
     .unwrap();
     assert!(cleared.status.success(), "{cleared:?}");
-    let mut ran = 0;
-    for (index, leaf) in kassiber_cli::describe::leaves().iter().enumerate() {
-        let dotted = leaf.dotted();
-        assert!(leaf.implemented(), "{dotted} is not native");
-        if dotted == "operator.unlock" {
-            continue;
+    let leaves = kassiber_cli::describe::leaves();
+    let work: Vec<(usize, &_)> = leaves
+        .iter()
+        .enumerate()
+        .filter(|(_, leaf)| {
+            let dotted = leaf.dotted();
+            assert!(leaf.implemented(), "{dotted} is not native");
+            dotted != "operator.unlock"
+        })
+        .collect();
+    let workers = std::thread::available_parallelism()
+        .map(|n| n.get().min(8))
+        .unwrap_or(4);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let ran = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        let mut handles = Vec::new();
+        for _ in 0..workers {
+            handles.push(scope.spawn(|| {
+                while let Some(&(index, leaf)) =
+                    work.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+                {
+                    let dotted = leaf.dotted();
+                    let data = base.path().join(format!("book-{index}"));
+                    let cwd = base.path().join(format!("cwd-{index}"));
+                    copy_tree(&book, &data);
+                    std::fs::create_dir_all(&cwd).unwrap();
+                    let mut args = vec!["--machine", "--data-root", data.to_str().unwrap()];
+                    args.extend(witness_argv(leaf));
+                    // Files, not pipes: a large catalog would fill an undrained pipe.
+                    let (out, err) = (cwd.join("stdout"), cwd.join("stderr"));
+                    let mut child = make_command(&cwd, &args)
+                        .stdout(std::fs::File::create(&out).unwrap())
+                        .stderr(std::fs::File::create(&err).unwrap())
+                        .spawn()
+                        .unwrap();
+                    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+                    while child.try_wait().unwrap().is_none() {
+                        if std::time::Instant::now() > deadline {
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            panic!("{dotted} did not finish");
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(5));
+                    }
+                    let status = child.wait().unwrap();
+                    let stdout = std::fs::read_to_string(&out).unwrap();
+                    let stderr = std::fs::read_to_string(&err).unwrap();
+                    // Exit 101 is a panic, including the strict egress observer's.
+                    assert!(
+                        matches!(status.code(), Some(0..=2)),
+                        "{dotted}: {status:?} {stdout} {stderr}"
+                    );
+                    assert!(
+                        !stdout.contains("\"code\": \"not_implemented\""),
+                        "{dotted} answered not_implemented: {stdout}"
+                    );
+                    ran.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let _ = std::fs::remove_dir_all(&data);
+                    let _ = std::fs::remove_dir_all(&cwd);
+                }
+            }));
         }
-        let data = base.path().join(format!("book-{index}"));
-        let cwd = base.path().join(format!("cwd-{index}"));
-        copy_tree(&book, &data);
-        std::fs::create_dir_all(&cwd).unwrap();
-        let mut args = vec!["--machine", "--data-root", data.to_str().unwrap()];
-        args.extend(witness_argv(leaf));
-        // Files, not pipes: a large catalog would fill an undrained pipe.
-        let (out, err) = (cwd.join("stdout"), cwd.join("stderr"));
-        let mut child = command(&cwd, &args)
-            .stdout(std::fs::File::create(&out).unwrap())
-            .stderr(std::fs::File::create(&err).unwrap())
-            .spawn()
-            .unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
-        while child.try_wait().unwrap().is_none() {
-            if std::time::Instant::now() > deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("{dotted} did not finish");
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
+        for handle in handles {
+            handle.join().unwrap();
         }
-        let status = child.wait().unwrap();
-        let stdout = std::fs::read_to_string(&out).unwrap();
-        let stderr = std::fs::read_to_string(&err).unwrap();
-        // Exit 101 is a panic, including the strict egress observer's.
-        assert!(
-            matches!(status.code(), Some(0..=2)),
-            "{dotted}: {status:?} {stdout} {stderr}"
-        );
-        assert!(
-            !stdout.contains("\"code\": \"not_implemented\""),
-            "{dotted} answered not_implemented: {stdout}"
-        );
-        ran += 1;
-        let _ = std::fs::remove_dir_all(&data);
-        let _ = std::fs::remove_dir_all(&cwd);
-    }
+    });
     // Every leaf but `operator unlock` ran.
-    assert!(ran + 1 == kassiber_cli::describe::leaves().len());
+    assert_eq!(
+        ran.load(std::sync::atomic::Ordering::Relaxed) + 1,
+        leaves.len()
+    );
 }
 
 #[test]

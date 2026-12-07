@@ -1383,8 +1383,8 @@
   {
     "id": "btcpay-chain-sync-full-read",
     "file": "crates/wallets/src/sync/btcpay.rs",
-    "find": "    if !unstamped {\n",
-    "replace": "    if true {\n",
+    "find": "            [scope.profile_id, scope.wallet_id().as_str()],\n            |row| row.get(0),\n        )\n        .map_err(crate::database_error)?;\n    if !unstamped {\n",
+    "replace": "            [scope.profile_id, scope.wallet_id().as_str()],\n            |row| row.get(0),\n        )\n        .map_err(crate::database_error)?;\n    if true {\n",
     "expect_failing": [
       "unstamped_history_rows_make_one_full_read"
     ],
