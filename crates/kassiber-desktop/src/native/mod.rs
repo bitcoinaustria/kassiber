@@ -264,6 +264,13 @@ pub static SCENES: &[crate::app::Scene] = &[
             body: crate::i18n::tr("chrome:shell.version.current", &[("version", "0.99.0")]),
         });
     }),
+    ("native-update-env-disabled", |a| {
+        a.native.update.dialog = Some(update::Dialog::Message {
+            tone: update::Tone::Warn,
+            title: crate::i18n::t("chrome:shell.version.envDisabledTitle"),
+            body: crate::i18n::t("chrome:shell.version.envDisabled"),
+        });
+    }),
     ("native-update-failed", |a| {
         consent_scene(a);
         a.native.update.dialog = Some(update::Dialog::Message {

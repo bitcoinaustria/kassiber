@@ -577,8 +577,8 @@ fn version_line(app: &App, tk: &Tk) -> El {
             tr("chrome:shell.version.devTitle", &[("commit", &short)]),
         ),
     };
-    // The line checks GitHub when pressed (`runManualAppUpdateCheck`): with automatic checks
-    // off it is a one-off check (`kassiber update --once`).
+    // The line checks GitHub when pressed (`runManualAppUpdateCheck`): every press is a one-off
+    // check (`kassiber update --once`).
     let title = tr("chrome:shell.version.checkTitle", &[("build", &title)]);
     // `inline-flex w-full items-center justify-center gap-1 px-2 pb-1 text-xs leading-none`; the
     // link's name is its text without the aria-hidden `·`, its title the build line.

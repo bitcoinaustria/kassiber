@@ -284,8 +284,9 @@ yourself. Kassiber never downloads or installs an update on its own.
   Failures stay silent. A newer release shows the sidebar pill **Update
   available · vX**, which opens the update dialog.
 - **Check for Updates.** The macOS menu item and the sidebar version line
-  always check, as a one-off `kassiber update --once` when automatic checks are
-  off; the answer shows in a dialog, and without consent no result is kept.
+  always check, each press a one-off `kassiber update --once`; the answer
+  shows in a dialog, and consent decides only whether the result is kept for
+  the sidebar pill.
   Offline mode stops it (the CLI gets the daemon's offline preference, so a
   demo session's offline mode counts), and `KASSIBER_DISABLE_UPDATE_CHECK`
   stops it before the CLI starts.

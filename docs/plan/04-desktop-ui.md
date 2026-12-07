@@ -638,10 +638,12 @@ Per [01-stack-decision.md](01-stack-decision.md) and
   always downloaded manually in the default browser; Kassiber never downloads
   an asset, and opens a verified installer only when the user presses Install.
 - The native command and packaged CLI independently read the same owner-only
-  global consent file and fail closed when it is missing, malformed, or false.
+  global consent file, and scheduled checks fail closed when it is missing,
+  malformed, or false; a pressed check is a one-off that needs no consent.
   A shared advisory lock serializes checks with consent writes so revocation
   cannot return while an authorized request is still in flight.
-- The update announcement relies on HTTPS plus GitHub repository control.
+- Since 2026-12-07 an update is believed only when its release notes carry
+  the manifest signed by the release key built into Kassiber.
   Release builds carry a versioned SHA-256 manifest; signed releases add a
   detached OpenSSH signature verified against Kassiber's independently
   published SHA256 release-key fingerprint.
