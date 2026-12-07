@@ -75,16 +75,21 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> Option
     };
     if sheet {
         layer.push(
-            crate::shell::window_backdrop("asst-sheet-scrim", tk.background.alpha(0.6))
-                .backdrop_blur(4.0)
+            crate::shell::sheet_backdrop(tk, "asst-sheet-scrim")
                 .on_press(super::hide_panel)
                 .role("none"),
         );
         let w = clamp(app.detail.width, window).min((window - 48.0).max(0.0));
-        // Its own layer root on the right edge, so it slides in and out itself.
+        // Its own layer root on the right edge below the title bar, so it slides in and out
+        // itself.
         layer.push(
             panel
-                .pin(None, Some(0.0), Some(0.0), Some(0.0))
+                .pin(
+                    None,
+                    Some(crate::shell::window_top_inset()),
+                    Some(0.0),
+                    Some(0.0),
+                )
                 .w(w)
                 .min_w(w.min(MIN_WIDTH))
                 .border_sides([0.0, 0.0, 0.0, 1.0], tk.border)

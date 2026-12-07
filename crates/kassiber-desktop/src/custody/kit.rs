@@ -722,7 +722,7 @@ fn menu_of(
 // ---- Dialogs -----------------------------------------------------------------------------------
 
 /// `DialogContent` at `max_w` (rem): a faint backdrop, then the glass dialog surface at
-/// `top: max(1rem, 8vh)` with the `top-3 right-3` close button.
+/// vertically centred (`shell::dialog_top_centered`) with the `top-3 right-3` close button.
 pub fn dialog(
     app: &App,
     tk: &Tk,
@@ -732,27 +732,19 @@ pub fn dialog(
     content: El,
     close: fn(&mut App),
 ) {
-    let wash = if tk.dark {
-        Color::BLACK.alpha(0.22)
-    } else {
-        tk.fg.alpha(0.06)
-    };
+    let wash = crate::shell::dialog_wash(tk);
     layer.push(
         crate::shell::window_backdrop(format!("{key}-scrim"), wash)
             .on_press(close)
             .role("none"),
     );
-    let win_h = if app.shell.window_h > 0.0 {
-        app.shell.window_h
-    } else {
-        900.0
-    };
+    let win_h = crate::shell::window_h(app);
     let win_w = if app.shell.window_w > 0.0 {
         app.shell.window_w
     } else {
         1440.0
     };
-    let top = crate::shell::dialog_top(tk, win_h);
+    let top = crate::shell::dialog_top_centered(tk, win_h, key);
     let (border, shadows) = if tk.dark {
         (
             Color::WHITE.alpha(0.08),
@@ -799,12 +791,12 @@ pub fn dialog(
         .key(key.to_owned())
         .role("dialog")
         .w(tk.r(max_w).min(win_w - tk.r(2.0)))
-        .max_h(win_h - top - tk.r(1.0))
+        .max_h(crate::shell::dialog_max_h(tk, win_h))
         .padding(tk.r(1.25))
         .gap(tk.r(1.0))
         .radius(tk.r(1.0))
         .fill(tk.background.alpha(0.8))
-        .backdrop_blur(6.0)
+        .backdrop_blur(crate::shell::dialog_blur(tk))
         .transition(crate::shell::dialog_enter())
         .border(1.0, border)
         .modal(true, close)

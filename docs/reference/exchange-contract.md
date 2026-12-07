@@ -65,6 +65,26 @@ pairs both legs), and a `Fee` in a third asset as a fee-only `fee` row. A
 sync's envelope always carries `assets` and `swap_pairs`, and `skipped` where
 the exchange reports it.
 
+## Payment hash
+
+An event may name the Lightning payment it settled (`Event::payment_hash`:
+64 lowercase hex digits, and the network of the invoice it was read from,
+if any). The mapper stores it in the record's typed `payment_hash` with the
+`importer` source Strike's importer writes, so custody can link the row to
+the other side's Lightning row
+([exchange Lightning payments](custody-resolution.md#exchange-lightning-payments));
+the text label alone is not authority, custody also needs the row's
+provenance (today only the Coinos sync's, `coinos_api`). The sync marks
+each such row with the reserved raw key `_kassiber_payment_hash_by`
+(`<kind>_api`), which the import strips from every input, so the loader can
+tell the sync's hash from one another input filled. The sync refuses,
+naming the payment, a hash whose invoice names another network than the
+book's (mainnet in a book without a network binding), inside the same
+write as the rows; a file export that sets an invoice network is refused
+until it checks one too. A row an earlier sync stored without a hash takes
+it on the next sync. Only Coinos sets one today
+([Coinos](coinos.md#lightning-payment-hashes)).
+
 ## Balances
 
 An exchange that states its own BTC balance returns it from `fetch` as a

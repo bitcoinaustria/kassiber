@@ -17,6 +17,7 @@ written.
 - BTCPay Greenfield confirmed wallet history
 - Wasabi Wallet sanitized RPC/export bundles
 - Phoenix CSV exports
+- coinos v3 history CSV exports (Spending; Savings is a descriptor wallet)
 - River Bitcoin Activity / Account Activity CSV exports
 - Bull Bitcoin order CSV exports
 - Bull Bitcoin unified wallet transaction CSV exports
@@ -28,6 +29,7 @@ written.
 - Bitvavo transaction-history CSV exports and the Bitvavo read-only API sync
 - Bitfinex Reports trades, movements and ledgers CSV exports and the Bitfinex read-only API sync
 - Bitcoin.de BTC account statement CSV exports and the Bitcoin.de read-only API sync
+- the Coinos (coinos.io) custodial account through its read-only API token
 - CoinTracking transaction CSV exports with complete history (Bitcoin rows;
   other crypto assets with the wallet's `asset_scope` set to `crypto`)
 - Blockpit transaction CSV exports with filters cleared (Bitcoin rows; other
@@ -42,6 +44,7 @@ Format references used by the dedicated importers:
 
 - BTCPay Greenfield API: <https://docs.btcpayserver.org/Development/GreenFieldExample/>
 - Wasabi RPC export methods: <https://docs.wasabiwallet.io/using-wasabi/RPC.html>
+- coinos v3 history CSV, pinned from the app's source at git.coinos.io (`coinos/v3` `8249966`): `src/app.js` (`historyCsv`), `src/features/ark.js` (`arkCsvRow`, `ONCHAIN_ARK`), `src/ark/manager.js` (movement types), `src/i18n.js` and `src/locales/*.json` (`savingLabel`, `spendingLabel`) ([spec](../exchanges/coinosv3.md))
 - River Account Activity CSV: <https://support.river.com/hc/en-us/articles/45513824178963-How-do-I-download-my-account-activity>
 - Bull Bitcoin order CSV export from the Bull account order history
 - Bull Bitcoin wallet CSV export from the Bull mobile wallet transaction-history export
@@ -53,6 +56,7 @@ Format references used by the dedicated importers:
 - Bitvavo transaction-history CSV export (Transaction history → Export), layout pinned by public samples: <https://support.bitvavo.com/hc/en-us/articles/44936625205137-How-can-I-download-my-tax-report>; Bitvavo REST API: <https://docs.bitvavo.com/docs/rest-api/introduction/>
 - Bitfinex Reports CSV columns: `bfx-report` (<https://github.com/bitfinexcom/bfx-report>); API v2: <https://docs.bitfinex.com/docs/rest-auth>
 - Bitcoin.de BTC account statement CSV (mein Bitcoin.de → Kontoauszug), layout pinned by public samples; Trading API v4 as archived: <https://web.archive.org/web/20201202191159/https://www.bitcoin.de/de/api/tapi/v4/docu>
+- Coinos REST API: the server source on git.coinos.io (`routes/payments.ts`, `lib/payments.ts`, `lib/auth.ts`) and the signed-in <https://coinos.io/docs> page ([spec](../exchanges/coinos.md))
 - CoinTracking transaction CSV export: <https://cointracking.freshdesk.com/en/support/solutions/articles/29000031008-create-backup-restore-or-export-your-account-data>
 - CoinTracking transaction types: <https://cointracking.freshdesk.com/en/support/solutions/articles/29000042783>
 - Blockpit transaction CSV export: <https://intercom.help/blockpit/en/articles/12137149-how-to-export-my-blockpit-transactions-as-a-csv-file>
@@ -1820,6 +1824,43 @@ kassiber wallets create \
   --source-format phoenix_csv
 ```
 
+## coinos v3
+
+```bash
+kassiber wallets create --label "coinos Spending" --kind coinosv3
+kassiber wallets import-coinosv3 \
+  --wallet "coinos Spending" \
+  --file /path/to/coinos-history-2026-01-15.csv
+```
+
+The self-custodial coinos v3 app exports one history for its two balances.
+Only **Spending** (Ark) rows are booked, into a `coinosv3` wallet (another
+kind is refused); **Savings** rows are counted in `coinosv3_skipped` and the
+result's `next_step` asks for the Savings zpub as a descriptor wallet. In
+short:
+
+- every Spending type maps to a plain movement (`receive`, `send`, `deposit`
+  for a board, `withdrawal` for an offboard or exit, `fee` for a renewal);
+  an unknown label, type, rail or status, a non-integer amount, or Amount,
+  Fee and Net that do not add up refuses the file, naming the row
+- `pending` rows are skipped; a coin the app lists as spent elsewhere
+  ("details not synced") is stored excluded and tagged `coinosv3-review`
+  for review, never a guessed disposal; so is a newer export's Lightning
+  receipt that may be an earlier export's Ark receive told again
+  (`coinosv3_possible_duplicates`), never merged
+- ids are `coinosv3:<type>:<reference>` (a renewal adds its date, fee and
+  number, as one round can hold several paid renewals), so a newer export
+  adds only new rows
+- an invoice or on-chain `To` of another network than the book's refuses
+  the file, naming the row
+- board, offboard and exit keep their on-chain txid (`raw_json.txid`);
+  Lightning rows keep a typed `payment_hash` that links to a platform's
+  Lightning row naming the same hash
+- the invoice, the fiat column, the note and every `To` that is not an
+  on-chain address are dropped
+
+Details: [coinos v3](coinosv3.md).
+
 ## River
 
 Kassiber supports River's Bitcoin Activity and Account Activity CSV exports.
@@ -2463,7 +2504,7 @@ depending on DALI at runtime. Exchange/order evidence stays separate from later
 self-custody wallet sync evidence.
 
 In the desktop (Rust backend), Add connection → Exchanges sets up Kraken,
-Coinbase, Binance, Bitpanda, Bitvavo, Bitstamp, Bitfinex and Bitcoin.de with a read-only key, a Test connection and
+Coinbase, Binance, Bitpanda, Bitvavo, Bitstamp, Bitfinex, Bitcoin.de and Coinos with a read-only key, a Test connection and
 Sync now, storing the same backend and wallet the commands below do; see
 [exchange connections in the desktop](exchange-desktop.md).
 
@@ -2778,6 +2819,29 @@ scope the CSV skips another coin's statement or row and names it in
 sync before any request, the CSV naming the coin). Unmapped types and
 anything Kassiber cannot book exactly refuse the whole import by name. [Bitcoin.de](bitcoinde.md) records the key setup,
 API, CSV layout, mapping and every refusal.
+
+### Coinos API
+
+Rust backend only. `wallets sync-coinos` reads the custodial coinos.io
+account with its read-only token (a `coinos` backend, the token in `token`;
+Kassiber decodes the token locally and refuses the main token, which can
+spend, before any request) into one `coinos` wallet. Every payment is a BTC
+`deposit` or `withdrawal` with no price: Lightning and BOLT12, Liquid,
+internal, fund, ecash and balance-correction payments carry their rail in
+`raw_json.normalized_network` and never link to an on-chain row by amount and
+time; on-chain payments keep their txid and link by it. A receipt stores its
+amount plus tip, a send its amount with the routing or network fee plus
+Coinos's fee. Unconfirmed payments are counted in
+`skipped.unconfirmed_payments` and read by a later sync; an unknown type or
+an inexact amount refuses the sync by payment. Preimages, invoices, raw
+transactions, memos and the counterparty are never stored, and there is no
+provider balance. The same sync stores the account's invoices (amounts,
+tip, status, fiat price derived from the rate, POS items, plain-text memo
+and the payments that paid them) as source-neutral merchant evidence that
+never changes a row (an invoice it cannot read is skipped with a warning,
+never stopping the payments); `wallets merchant-evidence` lists them
+([merchant invoices](coinos.md#merchant-invoices)). [Coinos](coinos.md)
+records the token, requests, mapping and refusals.
 
 ### Binance API and Supplemental CSV
 

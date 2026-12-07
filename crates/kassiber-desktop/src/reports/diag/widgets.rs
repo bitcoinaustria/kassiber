@@ -412,11 +412,14 @@ pub fn confirm(
         row()
             .key(format!("{key}-wrap"))
             .label(crate::i18n::t("common:actions.cancel"))
-            .absolute(0.0, 0.0)
-            .w_full()
-            .h_full()
+            .pin(
+                Some(0.0),
+                Some(crate::shell::window_top_inset()),
+                Some(0.0),
+                Some(0.0),
+            )
             .center()
-            .fill(Color::BLACK.alpha(if tk.dark { 0.5 } else { 0.25 }))
+            .fill(crate::shell::dialog_wash(tk))
             .on_press(on_cancel)
             .child(dialog),
     );

@@ -46,6 +46,7 @@ fn tables_match_python() {
     let rust_only = [
         ("wallets.sync-bitpanda", "wallets.sync-binance"),
         ("wallets.import-bisq", "wallets.import-strike"),
+        ("wallets.import-coinosv3", "wallets.import-phoenix"),
         ("wallets.import-binance-history", "wallets.import-river"),
         ("wallets.sync-bitvavo", "wallets.sync-binance"),
         ("wallets.import-bitvavo", "wallets.import-strike"),
@@ -55,6 +56,9 @@ fn tables_match_python() {
         ("wallets.import-bitfinex", "wallets.import-strike"),
         ("wallets.sync-bitcoinde", "wallets.sync-binance"),
         ("wallets.import-bitcoinde", "wallets.import-strike"),
+        ("wallets.sync-coinos", "wallets.sync-binance"),
+        // Merchant evidence (docs/reference/coinos.md#merchant-invoices).
+        ("wallets.merchant-evidence", "btcpay.provenance.list"),
         // Source coverage (docs/reference/desktop.md#sources-live-sync-and-file-snapshots).
         ("wallets.coverage", "wallets.list"),
         ("wallets.attest-coverage", "loans.mark"),
@@ -137,6 +141,20 @@ fn tables_match_python() {
             "ui.connections.btcpay.create",
         ),
         ("ui.connections.exchange.sync", "ui.connections.btcpay.test"),
+        // The one Coinos setup mirrors BTCPay's.
+        (
+            "ui.connections.coinos.key_guide",
+            "ui.connections.btcpay.key_guide",
+        ),
+        ("ui.connections.coinos.test", "ui.connections.btcpay.test"),
+        (
+            "ui.connections.coinos.discover",
+            "ui.connections.btcpay.discover",
+        ),
+        (
+            "ui.connections.coinos.create",
+            "ui.connections.btcpay.create",
+        ),
         ("ui.sources.coverage", "ui.wallets.list"),
         ("ui.sources.groups", "ui.wallets.list"),
         ("ui.sources.attest_coverage", "ui.loans.mark"),

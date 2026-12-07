@@ -365,6 +365,23 @@ transactions anywhere in the current book and do not create standalone rows.
 Use `--mode full` only when the shared provider export itself should be kept as
 excluded evidence with matched / wallet-gap / ambiguous reconciliation tags.
 
+coinos v3 (self-custodial; Savings is a descriptor wallet from the zpub the
+app shows under Savings → Show public key, Spending is Ark):
+
+```bash
+kassiber wallets create --label "coinos Spending" --kind coinosv3
+kassiber wallets import-coinosv3 --wallet "coinos Spending" \
+  --file /path/to/coinos-history-2026-01-15.csv
+```
+
+Only Spending rows book; Savings rows are counted in `coinosv3_skipped`.
+Board, offboard and exit keep their txid, Lightning rows their payment hash.
+Rows the app lists as spent elsewhere are held excluded for review
+(`coinosv3_held`, tag `coinosv3-review`), and so is a newer export's
+Lightning receipt that may repeat an earlier export's Ark receive
+(`coinosv3_possible_duplicates`). Unknown types, labels or sums that do not
+add up, and invoices or addresses of another network, refuse the file.
+
 Bisq 1 trades (an escrow ledger; sync the watch-only Bisq wallet first, from
 the xpubs Bisq shows under Account > Wallet info):
 
@@ -465,6 +482,15 @@ exactly, refuses the whole file by name: record it through the generic
 ledger. The user's own `wallets sync-bitcoinde` (a read-only key in a
 `bitcoinde` backend) maps the same bookings to the same records. The
 assistant cannot run exchange API syncs.
+
+Coinos (coinos.io custodial account) has no file import: the user runs
+`wallets sync-coinos` with the read-only token from coinos.io/docs in a
+`coinos` backend (Kassiber refuses the main token, which can spend). Every
+payment books as a BTC deposit or withdrawal without a price; Lightning,
+Liquid, internal and ecash payments carry their rail and never pair with an
+on-chain row by amount and time, on-chain payments pair by txid. Unconfirmed
+payments wait for a later sync. Coinos Savings is an on-chain wallet: add it
+as a descriptor wallet, not through the Coinos sync.
 
 CoinTracking / Blockpit migration history:
 

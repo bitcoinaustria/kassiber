@@ -367,7 +367,7 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                 Some(0.0),
             )
             .center()
-            .fill(Color::BLACK.alpha(0.5))
+            .fill(crate::shell::dialog_wash(tk))
             .on_press(close)
             .child(d),
     );

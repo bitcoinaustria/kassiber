@@ -45,6 +45,14 @@ pub fn execute(
         );
         return book.service(&format!("wallets.{command}"), &args);
     }
+    if namespace.text("wallets_command") == Some("merchant-evidence") {
+        // Merchant evidence (docs/reference/coinos.md#merchant-invoices).
+        let args = dict(
+            ["workspace", "profile", "wallet", "transaction", "limit"]
+                .map(|key| (key, namespace.get(key).cloned().unwrap_or(Value::Null))),
+        );
+        return book.service("wallets.merchant-evidence", &args);
+    }
     if namespace.text("wallets_command") == Some("checkpoints") {
         // Only the leaf's own arguments; the service refuses anything else.
         let leaf = namespace.text("checkpoints_command").unwrap_or_default();
@@ -125,7 +133,8 @@ pub fn execute(
     }
     let operation = match namespace.text("wallets_command").unwrap_or_default() {
         command @ ("sync-kraken" | "sync-coinbase" | "sync-binance" | "sync-bitpanda"
-        | "sync-bitvavo" | "sync-bitstamp" | "sync-bitfinex" | "sync-bitcoinde") => {
+        | "sync-bitvavo" | "sync-bitstamp" | "sync-bitfinex" | "sync-bitcoinde"
+        | "sync-coinos") => {
             return book.import_exchange_api(
                 &profile_id,
                 &wallet,
@@ -161,6 +170,7 @@ pub fn execute(
         "import-csv"
         | "import-json"
         | "import-phoenix"
+        | "import-coinosv3"
         | "import-river"
         | "import-bull"
         | "import-bullbitcoin"
@@ -220,6 +230,7 @@ pub fn execute(
                         kassiber_wallets::file_import::Format::Pocket
                     }
                     Some("import-phoenix") => kassiber_wallets::file_import::Format::Phoenix,
+                    Some("import-coinosv3") => kassiber_wallets::file_import::Format::CoinosV3,
                     Some("import-btcpay") => {
                         if namespace.text("input_format") == Some("json") {
                             kassiber_wallets::file_import::Format::BtcpayJson

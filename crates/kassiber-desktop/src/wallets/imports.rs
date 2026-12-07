@@ -30,6 +30,7 @@ fn items(app: &App) -> Vec<&'static Source> {
     SOURCES
         .iter()
         .filter(|s| app.prefs.developer_tools || !s.dev_only)
+        .filter(|s| !crate::wallets::add::meta::history_only(s.id))
         .collect()
 }
 
@@ -78,15 +79,11 @@ fn artwork(app: &App, cx: &Cx<App>, tk: &Tk, src: &'static Source) -> El {
     let side = tk.r(2.5);
     let content: El = match &src.art {
         Art::Icon(i) => {
-            return row()
-                .size(side, side)
-                .center()
-                .radius(tk.r(0.375))
-                .border(1.0, tk.border)
-                .border_layout()
-                .fill(tk.background)
-                .a11y_hidden()
-                .child(ic(i, tk.r(1.25), tk.muted_fg));
+            return row().size(side, side).center().a11y_hidden().child(ic(
+                i,
+                tk.r(1.25),
+                tk.muted_fg,
+            ));
         }
         _ => picker::art(
             app,

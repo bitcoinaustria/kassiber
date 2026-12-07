@@ -1015,6 +1015,34 @@ pub fn scene_sample(a: &mut App, attest: bool) {
 mod tests {
     use super::*;
 
+    /// Codex review B2: an existing coinos v3 wallet still finds its file source (a newer export,
+    /// the refresh hint), while Add connection offers the Coinos setup for new ones.
+    #[test]
+    fn a_coinos_v3_wallet_keeps_its_file_source() {
+        let wallet = |kind: &str, format: Option<&str>| crate::wallets::conn::Conn {
+            kind: kind.into(),
+            source_format: format.map(str::to_owned),
+            ..Default::default()
+        };
+        for c in [
+            wallet("coinosv3", Some("coinosv3_csv")),
+            wallet("coinosv3", None),
+        ] {
+            let src = file_source(&c).map(|s| s.id);
+            assert_eq!(src, Some("coinosv3"), "{:?}", c.source_format);
+            assert_eq!(
+                refresh_hint_key(file_source(&c), true).as_deref(),
+                Some("connections:coverage.refreshHints.coinosv3")
+            );
+        }
+        assert_eq!(
+            crate::wallets::add::known_wallet_import_source(Some("coinosv3")).map(|s| s.id),
+            Some("coinosv3")
+        );
+        assert!(crate::wallets::add::meta::history_only("coinosv3"));
+        assert!(!crate::wallets::add::meta::history_only("coinos"));
+    }
+
     /// Codex 4660315088: a content check started on wallet A that answers after the page moved
     /// to wallet B is not shown on B's card; B's own check is.
     #[test]

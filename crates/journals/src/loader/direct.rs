@@ -807,9 +807,12 @@ pub fn load_read_snapshot(
 /// `btcpay_sync` for a row no file import created that the BTCPay sync
 /// provably wrote (`kassiber_wallets::btcpay::synced`: a payment-ledger row
 /// bound to its stored BTCPay record and hash, or a Bark Lightning row with
-/// the sync's shape and identity). A row's `payment_hash_source` and a
-/// wallet's `sync_source` are text a file or the user may write; neither
-/// alone is provenance.
+/// the sync's shape and identity), or `coinos_api` for a row no file import
+/// created in a `coinos` wallet whose raw object carries the sync's own mark
+/// (`SYNC_PAYMENT_HASH_MARK`, which every input has stripped; no file imports
+/// into a `coinos` wallet). A row's `payment_hash_source` and a wallet's
+/// `sync_source` are text a file or the user may write; neither alone is
+/// provenance.
 fn payment_hash_provenance(conn: &Connection, profile_id: &str) -> Result<Vec<Value>> {
     let batches = table_exists(conn, "import_batch_transactions")?;
     let formats = if batches {
@@ -820,7 +823,7 @@ fn payment_hash_provenance(conn: &Connection, profile_id: &str) -> Result<Vec<Va
     };
     let mut statement = conn.prepare(&format!(
         "SELECT t.id, {formats}, w.config_json, t.external_id, t.direction, t.payment_hash, \
-         t.payment_hash_source, t.raw_json FROM transactions t \
+         t.payment_hash_source, t.raw_json, w.kind FROM transactions t \
          JOIN wallets w ON w.id = t.wallet_id \
          WHERE t.profile_id = ? AND t.excluded = 0 \
            AND t.payment_hash IS NOT NULL AND t.payment_hash != '' \
@@ -835,12 +838,12 @@ fn payment_hash_provenance(conn: &Connection, profile_id: &str) -> Result<Vec<Va
                 row.get::<_, String>(0)?,
                 row.get::<_, Option<String>>(1)?,
                 row.get::<_, Option<String>>(2)?,
-                [text(3)?, text(4)?, text(5)?, text(6)?, text(7)?],
+                [text(3)?, text(4)?, text(5)?, text(6)?, text(7)?, text(8)?],
             ))
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let mut out = Vec::new();
-    for (id, formats, config, [external_id, direction, hash, hash_source, raw_json]) in rows {
+    for (id, formats, config, [external_id, direction, hash, hash_source, raw_json, kind]) in rows {
         let mut sources: Vec<String> = match formats {
             Some(formats) => formats.split('\u{1f}').map(str::to_owned).collect(),
             None => {
@@ -862,6 +865,8 @@ fn payment_hash_provenance(conn: &Connection, profile_id: &str) -> Result<Vec<Va
                 .map_err(app_refusal)?;
                 if synced {
                     vec!["btcpay_sync".to_owned()]
+                } else if kind == "coinos" && coinos_sync_hash(&raw_json) {
+                    vec!["coinos_api".to_owned()]
                 } else {
                     Vec::new()
                 }
@@ -877,6 +882,16 @@ fn payment_hash_provenance(conn: &Connection, profile_id: &str) -> Result<Vec<Va
         }
     }
     Ok(out)
+}
+
+/// Whether a row's raw object carries the Coinos API sync's payment-hash
+/// mark.
+fn coinos_sync_hash(raw: &str) -> bool {
+    serde_json::from_str::<J>(raw).ok().is_some_and(|raw| {
+        raw.get(kassiber_custody::evidence::SYNC_PAYMENT_HASH_MARK)
+            .and_then(J::as_str)
+            == Some("coinos_api")
+    })
 }
 
 fn bark_sync_provenance(conn: &Connection, profile_id: &str) -> Result<Vec<Value>> {
