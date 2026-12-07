@@ -1562,9 +1562,15 @@ run_btcpay_bark() (
   bark_stack record --state "$state" --out "$out"
   echo "btcpay-bark: fixtures recorded in $out"
   # After recording: Ark checkout off, a Lightning sale and a sweep to an own
-  # descriptor wallet, booked by $KASSIBER_RUST_BIN.
-  bark_stack checkout-off --state "$state" > "$scratch/checkout-off.json"
-  echo "btcpay-bark: Ark checkout off booked as expected ($scratch/checkout-off.json)"
+  # descriptor wallet, booked by $KASSIBER_RUST_BIN. Plugins before 0.10 serve
+  # no wallet history, so there is no Bark wallet to offer.
+  case "$plugin" in
+    0.[0-9].*) echo "btcpay-bark: plugin $plugin serves no wallet history; Ark checkout off step skipped" ;;
+    *)
+      bark_stack checkout-off --state "$state" > "$scratch/checkout-off.json"
+      echo "btcpay-bark: Ark checkout off booked as expected ($scratch/checkout-off.json)"
+      ;;
+  esac
 )
 
 run_silent_payments() {
