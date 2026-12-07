@@ -535,7 +535,8 @@ fn account(book: &mut Book<'_>, args: &Value, label: &str) -> Result<Value> {
     let empty = dict::<&str>([]);
     let (workspace, profile, profile_label) = scope(book.conn, &empty)?;
     let candidate = resolve(book, args, false)?;
-    setup::fill_declared_network(&mut routes, candidate.backend["network"].as_str());
+    let declared = setup::unbound_declaration(book.conn, &profile, &candidate.backend)?;
+    setup::fill_declared_network(&mut routes, declared.as_deref());
     let server = candidate.backend["url"]
         .as_str()
         .map(kassiber_pytext::strip)
@@ -847,7 +848,8 @@ pub fn setup_cli(book: &mut Book<'_>, args: &Value) -> Result<Value> {
     let server = backend["url"].as_str().map(str::to_owned);
     let routes = setup::routes_from_plan(&plan, &overrides, recommended)?;
     let mut routes = setup::normalize_routes(&Value::List(routes), true)?;
-    setup::fill_declared_network(&mut routes, backend["network"].as_str());
+    let declared = setup::unbound_declaration(book.conn, &profile, &backend)?;
+    setup::fill_declared_network(&mut routes, declared.as_deref());
     setup::validate_routes(
         book.conn,
         &profile,

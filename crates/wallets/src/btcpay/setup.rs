@@ -1211,9 +1211,9 @@ pub fn normalize_routes(raw: &Value, allow_only_skips: bool) -> Result<Vec<Value
 
 /// A payment ledger or Bark wallet route names no network when no on-chain
 /// address of the server proves one (a Lightning-only store): Lightning and
-/// Bark expose no addresses. The Bitcoin network declared on the BTCPay
-/// backend then stands in, so a regtest server's payments do not book on
-/// `main` in a book with no network. A route that names a network keeps it:
+/// Bark expose no addresses. In a book with no network, the Bitcoin network
+/// declared on the BTCPay backend then stands in ([`unbound_declaration`]),
+/// so a regtest server's payments do not book on `main`. A route that names a network keeps it:
 /// address evidence wins over the declaration. With neither, the route stays
 /// without one, as before (docs/reference/backends.md, Network). Runs after
 /// [`normalize_routes`]: its testnet refusal is about BTCPay's `tb1` label,
@@ -1233,6 +1233,21 @@ pub fn fill_declared_network(routes: &mut [Value], declared: Option<&str>) {
         }
         set(route, "network", s(declared));
     }
+}
+
+/// The network a BTCPay backend declares, for [`fill_declared_network`],
+/// only in a book with no network. A bound book already gives a route that
+/// names none its own network (`network::new_config`), and a declaration may
+/// be no more than the `main` a setup-created instance saves by default.
+pub fn unbound_declaration(
+    conn: &Connection,
+    profile_id: &str,
+    backend: &serde_json::Value,
+) -> Result<Option<String>> {
+    if field(&book_network(conn, profile_id)?, "state") == &s("bound") {
+        return Ok(None);
+    }
+    Ok(backend["network"].as_str().map(str::to_owned))
 }
 
 /// The Bitcoin networks a BTCPay backend can declare (`backends create

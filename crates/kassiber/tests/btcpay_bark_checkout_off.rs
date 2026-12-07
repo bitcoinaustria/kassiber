@@ -262,31 +262,60 @@ fn an_undeclared_backend_keeps_the_mainnet_default() {
     );
 }
 
-/// The desktop's path (`ui.connections.btcpay.create`, account mode) with a
-/// new instance: the instance is saved on the network the request names, and
-/// the Lightning-only store's routes take it.
-#[test]
-fn the_desktop_setup_gives_routes_the_new_instance_network() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path();
-    let server = btcpay(Arc::new(Mutex::new(Vec::new())));
-    init(root);
+/// Binds the book to a regtest instance.
+fn bind_regtest(root: &Path) {
+    let instance = "7f3b4d13-0000-4000-8000-000000000998";
+    let plan = kassiber(
+        root,
+        &[
+            "networks",
+            "plan",
+            "--environment",
+            "regtest",
+            "--chain-instance-id",
+            instance,
+        ],
+        None,
+    );
+    kassiber(
+        root,
+        &[
+            "networks",
+            "bind",
+            "--environment",
+            "regtest",
+            "--chain-instance-id",
+            instance,
+            "--plan-id",
+            plan["plan_id"].as_str().unwrap(),
+        ],
+        None,
+    );
+}
+
+/// The desktop's path (`ui.connections.btcpay.create`, account mode): a new
+/// instance, named `network` when given, and the Bark wallet and Lightning
+/// ledger of the Lightning-only store `bark`.
+fn desktop_setup(root: &Path, server: &str, network: Option<&str>) -> Value {
+    let mut args = json!({
+        "mode": "account",
+        "label": "Shop",
+        "backend_label": "shop",
+        "server_url": server,
+        "api_key": KEY,
+        "sync_provenance": false,
+        "routes": [
+            {"store_id": "bark", "payment_method_id": "BTC-ARK", "action": "wallet_source"},
+            {"store_id": "bark", "payment_method_id": "BTC-LN", "action": "payment_ledger"}
+        ]
+    });
+    if let Some(network) = network {
+        args["network"] = json!(network);
+    }
     let request = json!({
         "request_id": "1",
         "kind": "ui.connections.btcpay.create",
-        "args": {
-            "mode": "account",
-            "label": "Shop",
-            "backend_label": "shop",
-            "server_url": server.base(),
-            "api_key": KEY,
-            "network": "regtest",
-            "sync_provenance": false,
-            "routes": [
-                {"store_id": "bark", "payment_method_id": "BTC-ARK", "action": "wallet_source"},
-                {"store_id": "bark", "payment_method_id": "BTC-LN", "action": "payment_ledger"}
-            ]
-        }
+        "args": args,
     });
     let mut child = command(root, &["daemon"])
         .spawn()
@@ -303,12 +332,59 @@ fn the_desktop_setup_gives_routes_the_new_instance_network() {
         .find(|record| record["request_id"] == "1")
         .unwrap_or_else(|| panic!("{stdout}{}", String::from_utf8_lossy(&output.stderr)));
     assert_eq!(answer["kind"], "ui.connections.btcpay.create", "{answer}");
+    answer["data"].clone()
+}
+
+/// In a book with no network, a new instance's network reaches the
+/// Lightning-only store's routes.
+#[test]
+fn the_desktop_setup_gives_routes_the_new_instance_network() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let server = btcpay(Arc::new(Mutex::new(Vec::new())));
+    init(root);
+    let applied = desktop_setup(root, server.base(), Some("regtest"));
     assert_eq!(
-        networks(&answer["data"]),
+        networks(&applied),
         [
             ("BTC-ARK".to_owned(), "regtest".to_owned()),
             ("BTC-LN".to_owned(), "regtest".to_owned())
         ],
-        "{answer}"
+        "{applied}"
+    );
+}
+
+/// A book bound to a network gives it to routes no address proves, as
+/// before: neither the `main` a new instance saves by default nor a saved
+/// backend's `main` overrides it.
+#[test]
+fn a_bound_book_keeps_giving_its_network() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let server = btcpay(Arc::new(Mutex::new(Vec::new())));
+    init(root);
+    bind_regtest(root);
+    let applied = desktop_setup(root, server.base(), None);
+    assert_eq!(
+        networks(&applied),
+        [
+            ("BTC-ARK".to_owned(), "regtest".to_owned()),
+            ("BTC-LN".to_owned(), "regtest".to_owned())
+        ],
+        "{applied}"
+    );
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    book(root, server.base(), Some("main"));
+    bind_regtest(root);
+    let applied = setup_bark_and_lightning(root);
+    assert_eq!(
+        networks(&applied),
+        [
+            ("BTC-ARK".to_owned(), "regtest".to_owned()),
+            ("BTC-LN".to_owned(), "regtest".to_owned())
+        ],
+        "{applied}"
     );
 }

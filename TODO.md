@@ -2689,7 +2689,8 @@ See [tax countries](docs/reference/tax-countries.md) and
 
 - [ ] BTCPay setup of a store without an on-chain method (Lightning and Bark
   only) now takes the network declared on the BTCPay backend for its Bark
-  wallet and payment ledgers (2026-12-07). A backend saved without one (the
+  wallet and payment ledgers in a book with no network (2026-12-07; a bound
+  book gives its own, as before). A backend saved without one (the
   documented `backends create --kind btcpay` flow) still creates them on
   `main` in a book with no network, so an undeclared test server's payments
   can book there. Refusing that setup would break mainnet Lightning-only
@@ -2697,7 +2698,13 @@ See [tax countries](docs/reference/tax-countries.md) and
   sync-time check of each payment's destination prefix (`ark1`/`tark1`,
   BOLT11 `lnbc`/`lntb`/`lntbs`/`lnbcrt`) against the wallet's own network,
   refusing before anything is booked, as `bark::require_book_network` does
-  for a bound book.
+  for a bound book. Review follow-ups on #998: the desktop's account routes
+  (`wallets/add/btcpay/model.rs`) give a Bark wallet source no
+  `detected_network`, unlike `routes_from_plan`, so in a book with no network
+  a Lightning-only store beside a store with on-chain addresses takes the
+  backend's declaration instead; and the `btcpay-bark` lane's
+  `createwallet("owner")` fails on a retry after a bitcoind restart (load an
+  existing wallet first).
 
 - [ ] [Platform bindings](docs/reference/custody-resolution.md#platform-bindings)
   (2026-12-02): the binding is set with `wallets update` and the daemon's
