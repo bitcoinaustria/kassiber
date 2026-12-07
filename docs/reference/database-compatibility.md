@@ -589,7 +589,10 @@ binding `coinos`, so no stored book holds a row the wider registry decides
 differently, and a Coinos sync marks the journals stale like any import.
 An older build that reopens a book holding a `coinos` wallet reads it as an
 ordinary wallet: its withdrawals do not link to the owner's wallets. Use the
-current binary for such books.
+current binary for such books. If an older build has processed one, run
+`journals process` with the current binary afterwards: both builds share
+semantics version 10, so the current binary does not mark those journals
+stale on its own.
 
 ## BTCPay Bark on-chain settlements
 
