@@ -13,6 +13,7 @@
 //! - `ui`: shadcn pieces drawn locally.
 
 mod actions;
+mod archive;
 mod coins;
 mod dialogs;
 mod hero;
@@ -144,7 +145,6 @@ pub struct EditForm {
     pub payment_method: TextEdit,
     pub backend: String,
     pub source_file: TextEdit,
-    pub deprecated: bool,
     pub clear_provenance: bool,
     pub removed_routes: Vec<String>,
     pub error: Option<String>,
@@ -251,6 +251,7 @@ pub struct State {
     pub edit: Option<EditForm>,
     pub delete: Option<DeleteForm>,
     pub reveal: Option<RevealForm>,
+    pub archive: Option<archive::ArchiveForm>,
     pub rollback: Option<Rollback>,
     /// `ui.wallets.sync` in flight (a user's Refresh / Full rescan).
     pub syncing: bool,
@@ -347,7 +348,7 @@ pub fn sync_running(app: &App) -> bool {
         || crate::wallets::add::exchange::sync_pending(app)
 }
 
-/// The Coverage card's Sync now (network egress, only from a press): an exchange wallet syncs
+/// The Status card's Sync now (network egress, only from a press): an exchange wallet syncs
 /// through its exchange request, as its sync card does (Codex 4660315085); every other
 /// live source through the page's Refresh.
 pub fn sync_now(app: &mut App) {
@@ -610,6 +611,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             })
         }
         "wallets.detail.dash" => d.dash = read_of(r, Value::clone),
+        "wallets.detail.archive" => archive::on_reply(app, r),
         "wallets.detail.history" => d.history = read_of(r, Value::clone),
         "wallets.detail.utxos" => d.utxos = read_of(r, Value::clone),
         "wallets.detail.imports" if r.error.is_none() => {
@@ -650,6 +652,8 @@ pub fn on_key(app: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             dialogs::close_edit(app);
         } else if d.delete.is_some() {
             d.delete = None;
+        } else if d.archive.is_some() {
+            d.archive = None;
         } else if d.reveal.is_some() {
             d.reveal = None;
         } else {
@@ -683,9 +687,33 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
     page = page
         .child(hero::header(app, cx, tk, layer, c))
         .child(hero::hero(app, tk, c, width));
-    // Coverage: how far the source reaches and the one action that fixes it.
-    if let Some(card) = super::sources::card(app, tk, c) {
-        page = page.child(card);
+    // Status: how far the source reaches and the one action that fixes it, then each item that
+    // needs attention (no backend, the sync error, a balance check, review and prices) as one
+    // row; a matching stored balance check adds a quiet row. Only the reconciliation's figures
+    // keep a card of their own.
+    let archived = actions::is_deprecated(app, c);
+    let notes = notices::all(app, tk, c, archived);
+    let mut rows: Vec<El> = Vec::new();
+    let coverage =
+        super::sources::section(app, tk, c, !notes.backend_missing && !archived, archived);
+    let header = coverage.map(|(header, row)| {
+        rows.push(row);
+        header
+    });
+    // With nothing to act on (a current source, no row below it) the card stays away; the
+    // panel above already says when the wallet last synced.
+    let quiet =
+        rows.len() == usize::from(header.is_some()) && !super::sources::needs_attention(app, c);
+    rows.extend(archive::status_rows(app, tk, c));
+    rows.extend(notes.sync_rows);
+    rows.extend(
+        super::checks::notice(app, tk, c, show_checks)
+            .or_else(|| super::checks::confirmed(app, tk, c, show_checks)),
+    );
+    rows.extend(notes.attention_rows);
+    let quiet = quiet && rows.len() == usize::from(header.is_some());
+    if !rows.is_empty() && !quiet {
+        page = page.child(status_card(tk, header, rows));
     }
     if exchange_kind(app, c).is_some() {
         page = page.child(crate::wallets::add::exchange::sync_card(
@@ -696,8 +724,7 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
             sync_running(app) && !crate::wallets::add::exchange::sync_pending(app),
         ));
     }
-    page = page.child(super::checks::card(app, tk, c));
-    for n in notices::all(app, tk, c) {
+    for n in notes.cards {
         page = page.child(n);
     }
     page = page.child(txs::tabs(app, tk, c));
@@ -707,9 +734,33 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
         Tab::Details => page.children(info::panel(app, tk, c, width)),
     };
     dialogs::mount(app, tk, layer, c);
+    archive::mount(app, tk, layer, c);
     super::sources::mount(app, tk, layer);
     super::checks::mount(app, tk, layer);
     page
+}
+
+/// The Status card: its header strip (once coverage is read), then its rows divided by rules.
+fn status_card(tk: &Tk, header: Option<El>, rows: Vec<El>) -> El {
+    let mut card = ui::card(tk)
+        .key("wd-status")
+        .role("region")
+        .label(t("connections:detail.status.title"))
+        .children(header);
+    for (i, r) in rows.into_iter().enumerate() {
+        card = card.child(if i == 0 {
+            r
+        } else {
+            r.border_sides([1.0, 0.0, 0.0, 0.0], tk.border)
+                .border_layout()
+        });
+    }
+    card
+}
+
+/// Where the Status card's balance rows lead: the Details tab lists every check.
+fn show_checks(a: &mut App) {
+    a.wallets.detail.tab = Tab::Details;
 }
 
 /// `ScreenSkeleton titleWidth="w-44"` while the snapshot loads.
@@ -1207,15 +1258,70 @@ pub const SCENES: &[crate::app::Scene] = &[
         long_values(a);
     }),
     // SYNTHETIC balance checks (`checks::scene_sample`): a differing manual balance, a matching
-    // chain one; the history with Remove; the Add balance dialog; the Needs attention row.
+    // chain one (the page's warning); a matching manual one (the Coverage card's quiet line);
+    // the Details tab's list, its history with Remove; the menu's Add balance; the Add balance
+    // dialog; the Needs attention row.
     ("wallets-detail-checks", |a| {
         open_by_label(a, SPENDING);
+        scene_live_coverage(a);
         super::checks::scene_sample(a, false);
+    }),
+    ("wallets-detail-checks-confirmed", |a| {
+        open_by_label(a, SPENDING);
+        scene_live_coverage(a);
+        super::checks::scene_sample_matching(a);
+    }),
+    // SYNTHETIC: everything in order: a current live source with a backend, nothing to review,
+    // no balance check worth a row. The Status card is its header and coverage row alone.
+    ("wallets-detail-status-ok", |a| {
+        open_by_label(a, SPENDING);
+        scene_live_coverage(a);
+        if let Read::Ready(v) = &mut a.wallets.sources.read
+            && let Some(cov) = v["sources"].get_mut(0)
+        {
+            cov["freshness_state"] = json!("current");
+            cov["action"] = json!("");
+            cov["needs_action"] = json!(false);
+            cov["covered_through"] = json!("2026-12-07");
+            cov["live"]["last_sync_at"] = json!("2026-12-07T09:00:00Z");
+        }
+        let id = a.wallets.detail.wallet.clone();
+        if let Read::Ready(ws) = &mut a.wallets.detail.wallets {
+            for w in ws.iter_mut().filter(|w| w["id"] == id.as_str()) {
+                w["backend"] = json!({"name": "home-node", "kind": "electrum"});
+            }
+        }
+        a.wallets.detail.dash = Read::Ready(json!({"summary": {}}));
+        a.wallets.detail.sync_error = None;
+        let card = &mut a.wallets.checks.card;
+        card.wallet = id;
+        card.generation = a.book_generation;
+        card.read = Read::Ready(json!({"journals": {"status": "current"}, "checkpoints": []}));
+    }),
+    // The Archive confirmation (More menu → Archive wallet…). Nothing is sent.
+    ("wallets-detail-archive", |a| {
+        open_by_label(a, SPENDING);
+        a.wallets.detail.dialogs += 1;
+        a.wallets.detail.archive = Some(archive::ArchiveForm {
+            serial: a.wallets.detail.dialogs,
+            ..Default::default()
+        });
+    }),
+    ("wallets-detail-checks-details", |a| {
+        open_by_label(a, SPENDING);
+        super::checks::scene_sample(a, false);
+        a.wallets.detail.tab = Tab::Details;
     }),
     ("wallets-detail-checks-history-de", |a| {
         a.prefs.lang = crate::i18n::Lang::De;
         open_by_label(a, SPENDING);
         super::checks::scene_sample(a, true);
+        a.wallets.detail.tab = Tab::Details;
+    }),
+    ("wallets-detail-checks-menu", |a| {
+        open_by_label(a, SPENDING);
+        super::checks::scene_sample_matching(a);
+        a.wallets.detail.menu = true;
     }),
     ("wallets-detail-checks-add", |a| {
         open_by_label(a, SPENDING);
@@ -1231,6 +1337,26 @@ pub const SCENES: &[crate::app::Scene] = &[
         super::scene_route(a, "/connections/does-not-exist")
     }),
 ];
+
+/// SYNTHETIC: the open wallet's coverage as a live source last synced four days before the demo
+/// book's end, so the Status card shows its first section as a real address wallet does.
+fn scene_live_coverage(a: &mut App) {
+    super::sources::scene_sample(a, false);
+    if let Read::Ready(v) = &mut a.wallets.sources.read
+        && let Some(cov) = v["sources"].get_mut(0)
+    {
+        *cov = json!({
+            "wallet_id": cov["wallet_id"], "wallet": cov["wallet"], "kind": "address",
+            "completeness_class": "live", "source_mode": "live",
+            "covered_from": "2017-08-31", "covered_through": "2026-12-02",
+            "freshness_state": "behind", "reason": "", "action": "sync", "needs_action": true,
+            "live": {"last_sync_at": "2026-12-02T18:05:00Z", "last_sync_status": "ok",
+                     "last_sync_error_code": null, "api_history_limit": null},
+            "transactions": {"count": 341, "first_at": "2017-09-01", "last_at": "2026-11-03"},
+        });
+    }
+    a.wallets.sources.file_check = None;
+}
 
 /// URL-encodes a query value (the transactions route's codec).
 pub fn notices_enc(s: &str) -> String {

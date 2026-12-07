@@ -943,7 +943,12 @@ Both kinds are sensitive local-state changes: encrypted databases require
 `args.auth_response.passphrase_secret`, verified with the same throwaway
 SQLCipher round-trip used by reveal requests; plaintext databases require an
 explicit acknowledgement (`CHANGE LOCAL DATA` for updates, `DELETE LOCAL DATA`
-for deletes).
+for deletes). One update needs neither: `{"wallet":"...","deprecated":true|false}`
+with no other field archives or restores the wallet. Archiving only takes it out
+of Refresh all and background refresh (see [backends](backends.md)); it opens no
+connection, changes no accounting and is undone the same way, so the desktop
+asks for one confirmation instead. Any other field beside `deprecated` makes it
+an ordinary update with the usual re-authentication.
 
 ## Desktop invoke contract
 

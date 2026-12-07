@@ -40,10 +40,12 @@ pub fn header(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Con
         .center_y()
         .flex_wrap()
         .child(text(sub).font(tk.txs(400.0)).color(tk.muted_fg).truncate());
-    if let Some(p) = crate::wallets::common::status_pill(tk, &c.status, false) {
+    let archived = super::actions::is_deprecated(app, c);
+    // An archived wallet is not expected to keep up: no Behind beside its name.
+    if !archived && let Some(p) = crate::wallets::common::status_pill(tk, &c.status, false) {
         meta = meta.child(p);
     }
-    if super::actions::is_deprecated(app, c) {
+    if archived {
         meta = meta.child(
             row()
                 .h(tk.r(1.25))

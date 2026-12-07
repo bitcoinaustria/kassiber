@@ -241,6 +241,39 @@ fn card_rows(card: &Card) -> Vec<&Value> {
         .unwrap_or_default()
 }
 
+/// The card's latest checks of its own wallet (with View history on, older ones are listed too).
+fn latest_rows(card: &Card) -> impl Iterator<Item = &Value> {
+    card_rows(card)
+        .into_iter()
+        .filter(|c| c.get("latest").and_then(Value::as_bool) != Some(false))
+}
+
+/// Whether a check waits for the next sync to compare (`wallet_diffs` counts it too).
+fn waits(c: &Value) -> bool {
+    str_of(c, "status") != "differs" && str_of(c, "reason") == "after_last_sync"
+}
+
+/// The latest checks the page warns about: those that differ or wait for the next sync, the
+/// same ones the wallets list marks and Needs attention names.
+pub fn attention_rows(card: &Card) -> Vec<&Value> {
+    latest_rows(card)
+        .filter(|c| str_of(c, "status") == "differs" || waits(c))
+        .collect()
+}
+
+/// The latest stored check that matches, when none needs attention: the one quiet line the page
+/// shows. A derived check (the chain's or a node's last sync) compares the book with the data it
+/// was built from, so it matching says nothing; it shows only on the Details tab, or here when
+/// it differs.
+pub fn confirmed_row(card: &Card) -> Option<&Value> {
+    if !attention_rows(card).is_empty() {
+        return None;
+    }
+    latest_rows(card)
+        .filter(|c| c["stored"] == true && str_of(c, "status") == "matches")
+        .max_by(|a, b| str_of(a, "as_of").cmp(str_of(b, "as_of")))
+}
+
 /// The asset of a manual balance on connection `c`: LBTC on Liquid, BTC everywhere else (a
 /// Lightning node's balance is BTC). Decided by the connection's chain, or its asset when it
 /// names no chain, never by the user's label (`Conn::asset_label` also reads the label, which
@@ -329,7 +362,7 @@ fn toggle_history(a: &mut App) {
     read_card(a, &wallet);
 }
 
-fn open_add(a: &mut App) {
+pub(crate) fn open_add(a: &mut App) {
     a.wallets.checks.card.add = Some(AddForm::default());
 }
 
@@ -526,21 +559,41 @@ fn fact(tk: &Tk, label: String, value: String, strong: bool) -> El {
         )
 }
 
+/// A checkpoint's origin as a label ("Exchange API", "Entered by you").
+fn origin_label(c: &Value) -> String {
+    let origin = str_of(c, "origin");
+    let key = format!("connections:balanceChecks.origin.{origin}");
+    if has(&key) {
+        t(&key)
+    } else {
+        origin.to_owned()
+    }
+}
+
+/// A checkpoint's time in the app's language and local time.
+fn as_of_text(c: &Value) -> String {
+    crate::settings::certtrust::date_time(str_of(c, "as_of"), crate::i18n::lang(), |s| {
+        crate::localtime::offset_secs(s as i64)
+    })
+}
+
+/// What a difference means, with what the source's figure covers when the scope says.
+fn differs_hint(c: &Value) -> String {
+    let mut hint = t("connections:balanceChecks.differsHint");
+    let scope_key = format!("connections:balanceChecks.scope.{}", str_of(c, "scope"));
+    if !str_of(c, "scope").is_empty() && has(&scope_key) {
+        hint.push(' ');
+        hint.push_str(&t(&scope_key));
+    }
+    hint
+}
+
 fn checkpoint_row(app: &App, tk: &Tk, i: usize, c: &Value, removable: bool, last: bool) -> El {
     let hidden = app.prefs.hide_sensitive();
     let status = str_of(c, "status");
     let asset = str_of(c, "asset");
-    let origin = str_of(c, "origin");
-    let origin_key = format!("connections:balanceChecks.origin.{origin}");
-    let origin_label = if has(&origin_key) {
-        t(&origin_key)
-    } else {
-        origin.to_owned()
-    };
-    let as_of =
-        crate::settings::certtrust::date_time(str_of(c, "as_of"), crate::i18n::lang(), |s| {
-            crate::localtime::offset_secs(s as i64)
-        });
+    let origin_label = origin_label(c);
+    let as_of = as_of_text(c);
     let head = row()
         .w_full()
         .gap(tk.r(0.5))
@@ -585,13 +638,7 @@ fn checkpoint_row(app: &App, tk: &Tk, i: usize, c: &Value, removable: bool, last
         .child(head)
         .child(facts);
     if status == "differs" {
-        let mut hint = t("connections:balanceChecks.differsHint");
-        let scope_key = format!("connections:balanceChecks.scope.{}", str_of(c, "scope"));
-        if !str_of(c, "scope").is_empty() && has(&scope_key) {
-            hint.push(' ');
-            hint.push_str(&t(&scope_key));
-        }
-        words = words.child(line(tk, hint));
+        words = words.child(line(tk, differs_hint(c)));
         let notes_wait = c
             .get("notes")
             .and_then(Value::as_array)
@@ -659,15 +706,17 @@ fn checkpoint_row(app: &App, tk: &Tk, i: usize, c: &Value, removable: bool, last
     r
 }
 
-/// `BalanceChecksCard`: below the hero (and an exchange's sync card), above the notices.
-pub fn card(app: &App, tk: &Tk, c: &Conn) -> El {
+/// Every balance check of the connection, with View history and Add balance: on the Details
+/// tab of a wallet's page, the Accounting tab of a Lightning node's. The rest of the page shows
+/// only `notice` or `confirmed`.
+pub fn section(app: &App, tk: &Tk, c: &Conn) -> El {
     let card = &app.wallets.checks.card;
     let history = card.history;
     let mut history_btn = button(
         tk,
         "wd-checks-history",
         Variant::Outline,
-        Size::Sm,
+        Size::Xs,
         Some(&I::HISTORY),
         &t(if history {
             "connections:balanceChecks.latestOnly"
@@ -688,12 +737,12 @@ pub fn card(app: &App, tk: &Tk, c: &Conn) -> El {
                 .grow(1.0)
                 .min_w(0.0)
                 .gap(tk.r(0.25))
+                // The Details tab's card heading (Connection details beside it).
                 .child(
-                    row()
-                        .gap(tk.r(0.5))
-                        .center_y()
-                        .child(ic(&I::SCALE, tk.r(1.0), tk.fg))
-                        .child(dui::card_title(tk, &t("connections:balanceChecks.title"))),
+                    text(t("connections:balanceChecks.title"))
+                        .font(tk.tsm(500.0))
+                        .color(tk.fg)
+                        .role("heading"),
                 )
                 .child(line(tk, t("connections:balanceChecks.description"))),
         )
@@ -703,7 +752,7 @@ pub fn card(app: &App, tk: &Tk, c: &Conn) -> El {
                     tk,
                     "wd-checks-add",
                     Variant::Default,
-                    Size::Sm,
+                    Size::Xs,
                     Some(&I::PLUS),
                     &t("connections:balanceChecks.addButton"),
                     true,
@@ -753,6 +802,130 @@ pub fn card(app: &App, tk: &Tk, c: &Conn) -> El {
         .label(t("connections:balanceChecks.title"))
         .child(head)
         .child(body)
+}
+
+/// The Status card's balance warning: each latest check that differs (or waits for the next
+/// sync) with its reported, booked and difference amounts, and one action to where every check
+/// is listed (`show`). Nothing when no check needs attention.
+pub fn notice(app: &App, tk: &Tk, c: &Conn, show: fn(&mut App)) -> Option<El> {
+    let card = &app.wallets.checks.card;
+    if card.wallet != c.id {
+        return None;
+    }
+    let rows = attention_rows(card);
+    if rows.is_empty() {
+        return None;
+    }
+    let hidden = app.prefs.hide_sensitive();
+    let (_, _, ink) = amber(tk);
+    let waits_only = rows.iter().all(|r| waits(r));
+    let title = text(t(if waits_only {
+        "connections:balanceChecks.notice.waitsTitle"
+    } else {
+        "connections:balanceChecks.notice.differsTitle"
+    }))
+    .font(tk.tsm(500.0))
+    .color(ink)
+    .wrap()
+    .w_full();
+    let mut details = Vec::new();
+    for r in &rows {
+        let asset = str_of(r, "asset");
+        if waits(r) {
+            details.push(dui::status_detail(
+                tk,
+                format!(
+                    "{}, {}: {}",
+                    origin_label(r),
+                    as_of_text(r),
+                    t("connections:balanceChecks.reason.after_last_sync")
+                ),
+                tk.fg,
+            ));
+            continue;
+        }
+        details.push(dui::status_detail(
+            tk,
+            tr(
+                "connections:balanceChecks.notice.line",
+                &[
+                    ("origin", &origin_label(r)),
+                    ("date", &as_of_text(r)),
+                    (
+                        "reported",
+                        &amount(r["reported_btc"].as_str(), asset, false, hidden),
+                    ),
+                    (
+                        "book",
+                        &amount(r["book_btc"].as_str(), asset, false, hidden),
+                    ),
+                    (
+                        "difference",
+                        &amount(r["difference_btc"].as_str(), asset, true, hidden),
+                    ),
+                ],
+            ),
+            tk.fg,
+        ));
+        details.push(dui::status_detail(tk, differs_hint(r), tk.muted_fg));
+    }
+    let show = button(
+        tk,
+        "wd-checks-show",
+        Variant::Outline,
+        Size::Xs,
+        None,
+        &t("connections:balanceChecks.notice.show"),
+        true,
+    )
+    .on_press(show);
+    Some(
+        dui::status_row(
+            tk,
+            "wd-checks-notice",
+            &I::TRIANGLE_ALERT,
+            ink,
+            title,
+            details,
+            vec![show],
+        )
+        .role("status"),
+    )
+}
+
+/// The Status card's quiet row for a matching stored check (`confirmed_row`): "Reported balance
+/// matches the book", where it came from and when, and a link to every check (`show`).
+pub fn confirmed(app: &App, tk: &Tk, c: &Conn, show: fn(&mut App)) -> Option<El> {
+    let card = &app.wallets.checks.card;
+    if card.wallet != c.id {
+        return None;
+    }
+    let r = confirmed_row(card)?;
+    let show = button(
+        tk,
+        "wd-checks-show",
+        Variant::Ghost,
+        Size::Xs,
+        None,
+        &t("connections:balanceChecks.notice.show"),
+        true,
+    )
+    .on_press(show);
+    Some(dui::status_row(
+        tk,
+        "wd-checks-confirmed",
+        &I::CIRCLE_CHECK,
+        emerald_text(tk),
+        text(t("connections:balanceChecks.confirmed"))
+            .font(tk.tsm(400.0))
+            .color(tk.fg),
+        vec![dui::status_detail(
+            tk,
+            format!("{} · {}", origin_label(r), as_of_text(r)),
+            tk.muted_fg,
+        )],
+        vec![show],
+    ))
 }
 
 /// The Add balance dialog.
@@ -909,6 +1082,21 @@ pub fn scene_sample(a: &mut App, history: bool) {
     card.generation = a.book_generation;
     card.read = Read::Ready(report.clone());
     a.wallets.checks.book = Some(report);
+}
+
+/// SYNTHETIC: a matching balance entered from a statement and the matching chain check: the
+/// Status card's quiet row. Nothing is written to the book.
+pub fn scene_sample_matching(a: &mut App) {
+    scene_sample(a, false);
+    let card = &mut a.wallets.checks.card;
+    if let Read::Ready(report) = &mut card.read
+        && let Some(first) = report["checkpoints"].get_mut(0)
+    {
+        first["reported_btc"] = json!("0.4");
+        first["difference_btc"] = json!("0");
+        first["status"] = json!("matches");
+        a.wallets.checks.book = Some(report.clone());
+    }
 }
 
 #[cfg(test)]
@@ -1090,6 +1278,63 @@ mod tests {
         ])));
         app.prefs.privacy = Privacy::HideAll;
         assert_eq!(readiness_diffs(&app)[0].wallet, crate::theme::MASK);
+    }
+
+    /// The page warns about a latest check that differs or waits for the next sync, and
+    /// otherwise shows one quiet line only for a stored match: a derived chain or node check
+    /// compares the book with the data it came from, so its match is not worth a line.
+    #[test]
+    fn the_page_warns_on_differences_and_confirms_only_stored_matches() {
+        let card = |rows: Value| Card {
+            wallet: "w1".into(),
+            read: Read::Ready(report(rows)),
+            ..Card::default()
+        };
+        let chain = json!({"wallet_id": "w1", "stored": false, "status": "matches",
+                           "as_of": "2026-12-02T18:05:00Z", "latest": true});
+        let only_chain = card(json!([chain.clone()]));
+        assert!(attention_rows(&only_chain).is_empty());
+        assert!(
+            confirmed_row(&only_chain).is_none(),
+            "a derived match shows no line"
+        );
+
+        let manual = |as_of: &str| json!({"wallet_id": "w1", "stored": true, "status": "matches", "as_of": as_of});
+        let both = card(json!([
+            chain.clone(),
+            manual("2026-10-31T23:59:59Z"),
+            manual("2026-11-30T23:59:59Z"),
+            {"wallet_id": "w2", "stored": true, "status": "matches", "as_of": "2026-12-01T00:00:00Z"},
+        ]));
+        assert_eq!(
+            confirmed_row(&both).map(|r| str_of(r, "as_of")),
+            Some("2026-11-30T23:59:59Z"),
+            "the latest stored match of this wallet"
+        );
+
+        let differs = card(json!([
+            chain.clone(),
+            manual("2026-11-30T23:59:59Z"),
+            {"wallet_id": "w1", "stored": true, "status": "differs", "as_of": "2026-11-01T00:00:00Z"},
+            {"wallet_id": "w1", "stored": true, "status": "differs", "latest": false},
+        ]));
+        assert_eq!(
+            attention_rows(&differs).len(),
+            1,
+            "older history rows stay out"
+        );
+        assert!(
+            confirmed_row(&differs).is_none(),
+            "no all-clear beside a warning"
+        );
+
+        let waiting = card(json!([
+            {"wallet_id": "w1", "stored": false, "status": "unknown", "reason": "after_last_sync"},
+            {"wallet_id": "w1", "stored": false, "status": "unknown", "reason": "journals_stale"},
+        ]));
+        let rows = attention_rows(&waiting);
+        assert_eq!(rows.len(), 1);
+        assert!(waits(rows[0]));
     }
 
     #[test]

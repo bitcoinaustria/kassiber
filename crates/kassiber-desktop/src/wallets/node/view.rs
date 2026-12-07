@@ -386,8 +386,18 @@ pub fn page(
         .gap(tk.section_gap())
         .fill(tk.background);
     let header = header(app, cx, tk, c, node.as_ref(), busy, sm);
-    // The balance checks (local reads; a node's balance warning leads here) and their dialog.
-    let checks = crate::wallets::checks::card(app, tk, c);
+    // The balance checks (local reads; a node's balance warning leads here): a warning or one
+    // quiet line above the tabs, every check on the Accounting tab, and the Add balance dialog.
+    fn show_checks(a: &mut App) {
+        a.wallets.node.tab = Tab::Accounting;
+    }
+    let checks = crate::wallets::checks::notice(app, tk, c, show_checks)
+        .or_else(|| crate::wallets::checks::confirmed(app, tk, c, show_checks))
+        .map(|r| {
+            crate::wallets::detail::ui::card(tk)
+                .key("node-checks")
+                .child(r)
+        });
     crate::wallets::checks::mount(app, tk, layer);
     let Some(node) = node else {
         let title = t(if snapshot_loading {
@@ -429,13 +439,13 @@ pub fn page(
                 Some(card_desc(tk, desc)),
                 Some(body),
             ))
-            .child(checks);
+            .child(crate::wallets::checks::section(app, tk, c));
     };
     let xl = w >= 1280.0;
-    let mut out = shell
-        .child(header)
-        .child(hero(app, tk, c, &node, busy, w))
-        .child(checks);
+    let mut out = shell.child(header).child(hero(app, tk, c, &node, busy, w));
+    if let Some(checks) = checks {
+        out = out.child(checks);
+    }
     out = out.child(tabs(tk, sm, st.tab));
     let content = match st.tab {
         Tab::Overview => col()
@@ -469,12 +479,16 @@ pub fn page(
             }
             col_.child(economics_card(app, cx, tk, sm, &node.channels))
         }
-        Tab::Accounting => col().w_full().gap(tk.r(0.75)).child(split(
-            tk,
-            xl,
-            accounting_card(tk, sm, c, &node),
-            details_cards(app, tk, sm, c, &node),
-        )),
+        Tab::Accounting => col()
+            .w_full()
+            .gap(tk.r(0.75))
+            .child(split(
+                tk,
+                xl,
+                accounting_card(tk, sm, c, &node),
+                details_cards(app, tk, sm, c, &node),
+            ))
+            .child(crate::wallets::checks::section(app, tk, c)),
     };
     // `<Tabs className="gap-3">`: the panel sits 0.75 rem under the list.
     out.child(content.role("tabpanel").label(tab_label(st.tab)))

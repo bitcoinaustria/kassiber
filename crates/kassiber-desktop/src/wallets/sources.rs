@@ -1,5 +1,6 @@
-//! The Coverage card on a wallet connection's page (SourceCoverageCard.tsx;
-//! docs/reference/desktop.md#sources-live-sync-and-file-snapshots): live sync or file snapshot,
+//! The Status card's coverage (its header and first row) on a wallet connection's page
+//! (SourceCoverageCard.tsx; docs/reference/desktop.md#sources-live-sync-and-file-snapshots):
+//! live sync or file snapshot,
 //! how far the source reaches, whether it is current, and the one action that fixes it.
 //!
 //! It reads `ui.sources.coverage` for this wallet only, a local read. Check file contents hashes
@@ -312,7 +313,36 @@ fn import(a: &mut App, c: &Conn) {
     crate::wallets::add::open_history_on(a, c.id.clone(), file_source(c));
 }
 
-fn open_attest(a: &mut App) {
+/// Whether the coverage itself asks for something: the source is behind, failed or never
+/// imported, a fact warns, the remembered file changed, or a file check or import just
+/// answered. Otherwise the wallet page leaves the Status card away when nothing else needs
+/// attention.
+pub fn needs_attention(app: &App, c: &Conn) -> bool {
+    let st = &app.wallets.sources;
+    if st.wallet != c.id {
+        return false;
+    }
+    let Some(cov) = coverage_of(st, &c.id) else {
+        return false;
+    };
+    matches!(
+        coverage::tone(cov),
+        coverage::Tone::Warning | coverage::Tone::Error
+    ) || cov["file"]["source_file_changed"] == true
+        || st.import_result.is_some()
+        || st.file_check.is_some()
+        || facts(cov, crate::format::now_secs())
+            .iter()
+            .any(|(_, warn)| *warn)
+}
+
+/// Whether the wallet's coverage can take "No activity after…" (every source but a manual one).
+pub fn attestable(app: &App, c: &Conn) -> bool {
+    let st = &app.wallets.sources;
+    st.wallet == c.id && coverage_of(st, &c.id).is_some_and(|cov| coverage::mode(cov) != "manual")
+}
+
+pub(crate) fn open_attest(a: &mut App) {
     let wallet = a.wallets.sources.wallet.clone();
     let cov = coverage_of(&a.wallets.sources, &wallet).cloned();
     let current = cov
@@ -501,9 +531,12 @@ fn small(tk: &Tk, s: String, color: Color) -> El {
     text(s).font(tk.txs(400.0)).color(color).wrap().w_full()
 }
 
-/// `SourceCoverageView`, above the exchange sync card and the notices. Nothing until the read
+/// `SourceCoverageView`: the top of the wallet page's Status card: its header strip (Status, the
+/// source's mode and state) and its first row (how far the source reaches, and the actions that
+/// extend it). Sync now only when the wallet can sync
+/// (`can_sync`; without a backend the card's own row offers Add backend). Nothing until the read
 /// answered with this wallet.
-pub fn card(app: &App, tk: &Tk, c: &Conn) -> Option<El> {
+pub fn section(app: &App, tk: &Tk, c: &Conn, can_sync: bool, archived: bool) -> Option<(El, El)> {
     let st = &app.wallets.sources;
     if st.wallet != c.id {
         return None;
@@ -516,49 +549,48 @@ pub fn card(app: &App, tk: &Tk, c: &Conn) -> Option<El> {
     let (_, ink) = super::list::coverage_glyph(tk, coverage::tone(cov));
     let mode_key = format!("connections:coverage.modeLong.{mode}");
     let state_key = format!("connections:coverage.state.{state}");
-    let head = row()
-        .w_full()
-        .gap(tk.r(0.75))
-        .items_start()
+    // The card's header strip: Status, the source's mode, and its state.
+    let header = dui::strip(tk)
+        .key("wd-status-head")
         .child(
-            col()
+            row()
                 .grow(1.0)
                 .min_w(0.0)
-                .gap(tk.r(0.25))
+                .gap(tk.r(0.5))
+                .center_y()
+                .flex_wrap()
                 .child(
-                    row()
-                        .gap(tk.r(0.5))
-                        .center_y()
-                        .flex_wrap()
-                        .child(
-                            text(t("connections:coverage.card.title"))
-                                .font(tk.tsm(500.0))
-                                .color(tk.fg)
-                                .role("heading")
-                                .level(2),
-                        )
-                        .child(
-                            text(if has(&mode_key) {
-                                t(&mode_key)
-                            } else {
-                                mode.to_owned()
-                            })
-                            .font(tk.tsm(400.0))
-                            .color(tk.muted_fg),
-                        ),
+                    text(t("connections:detail.status.title"))
+                        .font(tk.tsm(500.0))
+                        .color(tk.fg)
+                        .role("heading")
+                        .level(2),
                 )
-                .child(small(tk, window_text(cov), tk.muted_fg)),
+                .child(
+                    text(if has(&mode_key) {
+                        t(&mode_key)
+                    } else {
+                        mode.to_owned()
+                    })
+                    .font(tk.tsm(400.0))
+                    .color(tk.muted_fg),
+                ),
         )
-        .child(
+        // An archived wallet is not expected to keep up: its state says so instead.
+        .child(if archived {
+            text(t("connections:detail.deprecatedBadge"))
+                .font(tk.txs(500.0))
+                .color(tk.muted_fg)
+        } else {
             text(if has(&state_key) {
                 t(&state_key)
             } else {
                 state.to_owned()
             })
             .font(tk.txs(500.0))
-            .color(ink),
-        );
-    let mut body = col().w_full().gap(tk.r(0.75)).child(head);
+            .color(ink)
+        });
+    let mut details: Vec<El> = Vec::new();
     let lines = facts(cov, crate::format::now_secs());
     if !lines.is_empty() {
         let (_, _, warn_ink) = amber(tk);
@@ -567,12 +599,12 @@ pub fn card(app: &App, tk: &Tk, c: &Conn) -> Option<El> {
             list = list
                 .child(small(tk, line, if warn { warn_ink } else { tk.muted_fg }).role("listitem"));
         }
-        body = body.child(list);
+        details.push(list);
     }
     if cov["file"]["source_file_changed"] == true {
         // Metadata only (size, modification time): advisory, not proof.
         let (fill, _, ink) = amber(tk);
-        body = body.child(
+        details.push(
             col()
                 .w_full()
                 .px(tk.r(0.75))
@@ -612,10 +644,10 @@ pub fn card(app: &App, tk: &Tk, c: &Conn) -> Option<El> {
                     .role("status"),
             );
         }
-        body = body.child(r);
+        details.push(r);
     }
     if let Some(result) = &st.import_result {
-        body = body.child(
+        details.push(
             text(result.clone())
                 .font(tk.txs(500.0))
                 .color(tk.fg)
@@ -625,8 +657,8 @@ pub fn card(app: &App, tk: &Tk, c: &Conn) -> Option<El> {
         );
     }
     let action = cov["action"].as_str().unwrap_or("");
-    let mut actions = row().gap(tk.r(0.5)).center_y().flex_wrap();
-    if live {
+    let mut actions: Vec<El> = Vec::new();
+    if live && can_sync {
         let syncing = super::detail::sync_running(app);
         let mut b = button(
             tk,
@@ -636,7 +668,7 @@ pub fn card(app: &App, tk: &Tk, c: &Conn) -> Option<El> {
             } else {
                 Variant::Outline
             },
-            Size::Sm,
+            Size::Xs,
             Some(&I::REFRESH_CW),
             &t("connections:coverage.card.syncNow"),
             !syncing,
@@ -646,14 +678,14 @@ pub fn card(app: &App, tk: &Tk, c: &Conn) -> Option<El> {
             // The page's own Refresh (network egress, only ever from this press).
             b = b.on_press(|a: &mut App| super::detail::sync_now(a));
         }
-        actions = actions.child(b);
+        actions.push(b);
     }
     if file {
         // At most one primary: Sync now keeps it when the card asks for a sync.
         let primary = (action == "import_newer_file" || cov["file"]["source_file_changed"] == true)
             && !(live && action == "sync");
         let conn = c.clone();
-        actions = actions.child(
+        actions.push(
             button(
                 tk,
                 "wd-coverage-import",
@@ -662,7 +694,7 @@ pub fn card(app: &App, tk: &Tk, c: &Conn) -> Option<El> {
                 } else {
                     Variant::Outline
                 },
-                Size::Sm,
+                Size::Xs,
                 Some(&I::FILE_UP),
                 &t(if mode == "hybrid" {
                     "connections:coverage.card.importOlder"
@@ -676,12 +708,12 @@ pub fn card(app: &App, tk: &Tk, c: &Conn) -> Option<El> {
     }
     let attested = cov.get("attestation").is_some_and(Value::is_object);
     if mode != "manual" {
-        actions = actions.child(
+        actions.push(
             button(
                 tk,
                 "wd-coverage-attest",
                 Variant::Ghost,
-                Size::Sm,
+                Size::Xs,
                 Some(&I::CALENDAR_DAYS),
                 &t(if attested {
                     "connections:coverage.card.attestEdit"
@@ -694,12 +726,12 @@ pub fn card(app: &App, tk: &Tk, c: &Conn) -> Option<El> {
         );
     }
     if attested {
-        actions = actions.child(
+        actions.push(
             button(
                 tk,
                 "wd-coverage-clear",
                 Variant::Ghost,
-                Size::Sm,
+                Size::Xs,
                 None,
                 &t("connections:coverage.card.attestClear"),
                 true,
@@ -707,7 +739,6 @@ pub fn card(app: &App, tk: &Tk, c: &Conn) -> Option<El> {
             .on_press(|a: &mut App| a.wallets.sources.clear = Some(ClearForm::default())),
         );
     }
-    body = body.child(actions);
     let src = file_source(c);
     if file && let Some(key) = refresh_hint_key(src, file) {
         let mut hint = row()
@@ -741,15 +772,24 @@ pub fn card(app: &App, tk: &Tk, c: &Conn) -> Option<El> {
                 }),
             );
         }
-        body = body.child(hint);
+        details.push(hint);
     }
-    Some(
-        dui::card(tk)
-            .key("wd-coverage")
-            .role("region")
-            .label(t("connections:coverage.card.title"))
-            .child(col().w_full().padding(tk.r(1.0)).child(body)),
-    )
+    // How far the source reaches, as the card's first row, with the actions that extend it.
+    let title = text(window_text(cov))
+        .font(tk.tsm(400.0))
+        .color(tk.fg)
+        .wrap()
+        .w_full();
+    let row = dui::status_row(
+        tk,
+        "wd-coverage",
+        &I::CALENDAR_DAYS,
+        ink,
+        title,
+        details,
+        actions,
+    );
+    Some((header, row))
 }
 
 fn radio(tk: &Tk, key: &str, label: String, checked: bool, pick: &'static str) -> El {
