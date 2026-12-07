@@ -349,7 +349,7 @@ fn spawn(app: &mut App, job: Job) {
 }
 
 fn spawn_for(app: &mut App, root: Option<String>, job: Job) {
-    // Which book the daemon serves is not known yet: ask the catalog first, then run.
+    // Which book the daemon serves is not known yet: ask the daemon first, then run.
     let root = root.or_else(|| book_root(app));
     if root.is_none() && !matches!(job, Job::Status) && ask_for_root(app) {
         app.secrets.deferred.push(job);
@@ -555,8 +555,8 @@ pub fn refresh_status(app: &mut App) {
         return;
     }
     app.secrets.status_pending = true;
-    // Which book the daemon opened is the catalog's answer (a local read that works while
-    // locked); the read starts with it (`on_reply`).
+    // Which book the daemon serves is its own answer (`status` answers locked or not); the
+    // read starts with it (`on_reply`).
     if book_root(app).is_none() && ask_for_root(app) {
         return;
     }
@@ -1404,7 +1404,7 @@ fn auto_prompt(app: &mut App) -> bool {
     false
 }
 
-/// Every reply; acts on the unlock and on the catalog's answer, nothing else.
+/// Every reply; acts on the unlock and on the root lookup's answer, nothing else.
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     if tag == TAG_ROOT {
         let answered = book_root(app).is_some();
@@ -2242,9 +2242,9 @@ mod tests {
         assert_eq!(app.secrets.touch_off, Some(t("settings:touchId.notSaved")));
     }
 
-    /// The catalog could not name the book: a passphrase is not saved under the default one.
+    /// Nobody could name the book: a passphrase is not saved under the default one.
     #[test]
-    fn an_unanswered_catalog_drops_keychain_writes() {
+    fn an_unanswered_root_lookup_drops_keychain_writes() {
         let mut app = App::new();
         app.secrets.awaiting_root = true;
         app.secrets.deferred.push(Job::Forget {
