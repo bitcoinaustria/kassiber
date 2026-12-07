@@ -1072,7 +1072,7 @@
     "noCachedSpotBody": "Neuere Transaktionen können neuer sein als der lokale Kurs-Cache. Importiere oder rufe Kurse ab oder gib einen exakten geprüften Wert ein.",
     "manualExactPrice": "Manueller exakter Preis",
     "manualPricePlaceholder": "69.453,46",
-    "manualValuePlaceholder": "17.086,29",
+    "manualValuePlaceholder": "17086,29",
     "noSign": "Gib Preis und Wert ohne Minuszeichen ein. Die Transaktion hält bereits fest, ob die Bitcoin gesendet oder empfangen wurden."
   },
   "tax": {
