@@ -13,12 +13,14 @@ tax output.
 - Link, unlink and remove BTCPay stores from the Wallets list, say which wallet a store's Lightning settles in, and rename or archive a wallet from its row menu ([#1000](https://github.com/bitcoinaustria/kassiber/pull/1000), [#1002](https://github.com/bitcoinaustria/kassiber/pull/1002)).
 - Rework the Exit tax page and add a what-if BTC price ([#992](https://github.com/bitcoinaustria/kassiber/pull/992)).
 - Gather a wallet page's coverage, sync, balance check and review notices in one Status card, and archive a wallet from it ([#999](https://github.com/bitcoinaustria/kassiber/pull/999), [#1003](https://github.com/bitcoinaustria/kassiber/pull/1003)).
+- Make the transaction detail panel less tall: a compact graph area and transfer card, a calmer header, one-line quarantine and exclusion banners with Include again, and only filled-in detail fields ([#1004](https://github.com/bitcoinaustria/kassiber/pull/1004), [#1005](https://github.com/bitcoinaustria/kassiber/pull/1005), [#1006](https://github.com/bitcoinaustria/kassiber/pull/1006)).
 - Load long lists, including a wallet's transactions, as they scroll instead of behind Show more buttons ([`86dda583`](https://github.com/bitcoinaustria/kassiber/commit/86dda58312494dce07ae3ad7560dec77eda31e5b), [`b1bf1c50`](https://github.com/bitcoinaustria/kassiber/commit/b1bf1c50ded5713499a366acb515663fe9ef6cb5)).
 
 ### Fixed
 
 - Enroll and unlock with Touch ID on macOS again, following the saved credential instead of leftover markers ([#985](https://github.com/bitcoinaustria/kassiber/pull/985)).
 - Recognise the signed release at runtime, so new AI provider keys go to the Keychain by default, and keep re-entered keys in place ([#991](https://github.com/bitcoinaustria/kassiber/pull/991)).
+- Prefill an outgoing row's manual price with its magnitude, so saving it no longer fails with a negative-value error ([#1005](https://github.com/bitcoinaustria/kassiber/pull/1005)).
 - Refuse to send exchange keys over plain `http://` to another machine ([#990](https://github.com/bitcoinaustria/kassiber/pull/990)).
 - Show BTCPay transactions as Ark, Lightning or On-chain instead of always On-chain ([#1001](https://github.com/bitcoinaustria/kassiber/pull/1001)).
 - Show and change the offline-mode preference in the connections switch when `KASSIBER_NO_EGRESS` blocks connections ([#988](https://github.com/bitcoinaustria/kassiber/pull/988)).
