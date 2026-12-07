@@ -230,7 +230,7 @@ fn method_block(app: &App, tk: &Tk, g: &Group, method: &Method, busy: bool) -> E
             let (key, id, w) = (g.key.clone(), method.id.clone(), m.wallet_id.clone());
             let b = button(
                 tk,
-                &format!("store-methods-unlink-{}-{}", method.id, m.wallet_id),
+                format!("store-methods-unlink-{}-{}", method.id, m.wallet_id),
                 Variant::Outline,
                 Size::Xs,
                 None,
@@ -246,7 +246,7 @@ fn method_block(app: &App, tk: &Tk, g: &Group, method: &Method, busy: bool) -> E
             let w = m.wallet_id.clone();
             button(
                 tk,
-                &format!("store-methods-open-{}-{}", method.id, m.wallet_id),
+                format!("store-methods-open-{}-{}", method.id, m.wallet_id),
                 Variant::Ghost,
                 Size::Xs,
                 None,
@@ -270,7 +270,7 @@ fn method_block(app: &App, tk: &Tk, g: &Group, method: &Method, busy: bool) -> E
         let (key, id) = (g.key.clone(), method.id.clone());
         let b = button(
             tk,
-            &format!("store-methods-stop-{}", method.id),
+            format!("store-methods-stop-{}", method.id),
             Variant::Outline,
             Size::Xs,
             None,
@@ -311,8 +311,7 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     let name = g.name();
     let mut items: Vec<El> = Vec::new();
     let title;
-    let footer;
-    match d.kind {
+    let footer = match d.kind {
         Kind::Methods => {
             title = tr("connections:storeMethods.title", &[("store", &name)]);
             items.push(dialog_header(
@@ -324,7 +323,7 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                 items.push(method_block(app, tk, &g, m, busy));
             }
             let key = g.key.clone();
-            footer = vec![
+            vec![
                 button(
                     tk,
                     "store-methods-link",
@@ -348,7 +347,7 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                     !busy,
                 )
                 .on_press(close),
-            ];
+            ]
         }
         Kind::Remove => {
             title = tr("connections:storeMethods.removeTitle", &[("store", &name)]);
@@ -396,7 +395,7 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             if !busy {
                 ok = ok.on_press(remove_all);
             }
-            footer = vec![
+            vec![
                 button(
                     tk,
                     "store-remove-cancel",
@@ -408,9 +407,9 @@ pub fn mount(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                 )
                 .on_press(close),
                 ok,
-            ];
+            ]
         }
-    }
+    };
     if let Some(e) = &d.error {
         items.push(crate::ui::error_line(tk, e));
     }
