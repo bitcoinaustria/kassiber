@@ -35,7 +35,7 @@ fn list(value: &Value) -> &[Value] {
 /// Rust-only tools (docs/reference/desktop.md#sources-live-sync-and-file-snapshots):
 /// Python's registry lacks them, so they are compared to their own
 /// classification here and left out of the Python comparison.
-const RUST_ONLY: [(&str, &str); 7] = [
+const RUST_ONLY: [(&str, &str); 8] = [
     ("ui.sources.coverage", "read"),
     ("ui.sources.attest_coverage", "accounting_decisions"),
     ("ui.reports.wealth_preview", "operator"),
@@ -43,6 +43,7 @@ const RUST_ONLY: [(&str, &str); 7] = [
     ("ui.journals.quarantine_explain", "read"),
     ("ui.wallets.balance_trace", "read"),
     ("ui.sources.groups", "read"),
+    ("ui.reports.key_exposure", "read"),
 ];
 
 /// The reproducibility check, also Rust only (`docs/reference/rust-shell.md#rust-only-commands`),
