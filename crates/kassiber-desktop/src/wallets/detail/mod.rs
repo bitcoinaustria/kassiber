@@ -241,6 +241,11 @@ pub struct State {
     pub backends: Vec<Value>,
     pub encrypted: bool,
     pub tx_visible: usize,
+    /// The daemon's cursor past the last row in `txs`, while the wallet has more.
+    pub tx_cursor: Option<String>,
+    /// The read of the next page after `tx_cursor`, while it is out: its answer is this
+    /// wallet's only while the page state holds the ticket (a wallet change drops it).
+    pub tx_fetch: Option<crate::app::Ticket>,
     pub utxo_visible: usize,
     pub utxo_sort: Sort,
     pub range: Range,
@@ -416,6 +421,8 @@ impl State {
             wallet: k.wallet,
             generation: k.generation,
             txs: k.txs,
+            tx_cursor: k.tx_cursor,
+            tx_fetch: k.tx_fetch,
             dash: k.dash,
             utxos: k.utxos,
             history: k.history,
@@ -565,6 +572,18 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
     changed
 }
 
+/// The cursor to the next page of a `ui.transactions.list` answer, while there is one.
+fn next_cursor(r: &Reply) -> Option<String> {
+    if r.error.is_some() || r.data.get("hasMore").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    r.data
+        .get("nextCursor")
+        .and_then(Value::as_str)
+        .filter(|c| !c.is_empty())
+        .map(str::to_owned)
+}
+
 fn read_of<T>(r: &Reply, ok: impl FnOnce(&Value) -> T) -> Read<T> {
     match &r.error {
         Some(e) => Read::Failed(e.clone()),
@@ -607,8 +626,12 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
                     .and_then(Value::as_array)
                     .cloned()
                     .unwrap_or_default()
-            })
+            });
+            d.tx_cursor = next_cursor(r);
+            // A page asked for after the rows this read replaced would follow the old ones.
+            d.tx_fetch = None;
         }
+        "wallets.detail.txs_more" => txs::on_more(app, r),
         "wallets.detail.dash" => d.dash = read_of(r, Value::clone),
         "wallets.detail.history" => d.history = read_of(r, Value::clone),
         "wallets.detail.utxos" => d.utxos = read_of(r, Value::clone),
