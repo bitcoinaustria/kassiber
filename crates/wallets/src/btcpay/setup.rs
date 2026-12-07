@@ -930,7 +930,9 @@ pub fn plan(
             (action, why) = ("skip", "configured_via_other_key");
         } else if !truthy(field(method, "bitcoin_asset")) {
             (action, why) = ("skip", "non_bitcoin_asset");
-        } else if get(method, "enabled").is_some_and(|v| !truthy(v)) {
+        } else if get(method, "enabled").is_some_and(|v| !truthy(v)) && !bark_method {
+            // A Bark wallet's balance does not depend on Ark checkout: the
+            // inspection offers one with checkout off only when the store has it.
             (action, why) = ("skip", "disabled");
         } else if lightning_rail {
             (action, why) = if has_lightning {
