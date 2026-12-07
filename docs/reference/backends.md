@@ -638,20 +638,37 @@ owner's other Lightning wallets or a platform
 ([exchange Lightning payments](custody-resolution.md#exchange-lightning-payments))
 only with the `_kassiber_bark_sync` stamp the sync writes on it, which file
 imports strip; the first sync with a build that stamps reads the wallet's
-whole history once when earlier Lightning rows lack it (its outcome reports
-`provenance_reread: true`). On-chain sends (`send-onchain`, `offboard`, `onchain-send`) whose
-`transactionHash` names an owned watch-only wallet's observed receipt for
-exactly its one owned output book automatically as `bark_txid_exact` transfers
-with Bark's fee as a transfer fee (see
-[custody resolution](custody-resolution.md#exchange-withdrawals-that-name-their-txid));
-less exact sends and `onchain-receive` rows matching another owned wallet hold
-for review, and off-chain `ark-receive` VTXO hashes stay unscoped.
+whole history once when an earlier Lightning row lacks `_kassiber_bark_sync`
+or an earlier on-chain principal row naming its 64-character transaction hash
+lacks `_kassiber_provenance` (its outcome reports `provenance_reread: true`). On-chain rows link under the exchange rules (2026-12-05; see
+[custody resolution](custody-resolution.md#exchange-withdrawals-that-name-their-txid)):
+a send (`send-onchain`, `offboard`, `onchain-send`) whose `transactionHash`
+names owned watch-only wallets' observed receipts whose owned outputs add up
+to exactly its principal, in one wallet or split across several, and an
+`onchain-receive` an owned wallet's observed send paid exactly, book as
+`bark_txid_exact` transfers, Bark's or the miner's fee as the transfer fee; a
+send to or receive from an exchange or a file-imported own wallet naming the
+same txid for exactly the principal books as a
+[recorded counterpart](custody-resolution.md#recorded-counterparts). Only
+rows the Bark sync wrote count (it stamps on-chain rows with
+`_kassiber_provenance`; a file claiming the Bark payload links nothing), never
+a row the owner decided about: a kind, a taxability, an Austrian regime or
+category, or an applied commercial document. Anything less exact holds for review, off-chain
+`ark-receive` VTXO hashes stay unscoped, and Ark payments between two of the
+owner's Bark stores are never linked: the sending row names no outpoint,
+txid or payment hash, so there is no exact key.
+
+Pending on-chain sends. The plugin lists an offboard (or another on-chain
+send) before its transaction exists, without a `transactionHash`. Such a row
+is not booked until a later sync reads it with the hash (2026-12-05): booked
+earlier it could not link to the receipt and would read as a payment out.
 
 Switching from a ledger. When the plugin of a store booked as a `BTC-ARK`
 payment ledger starts serving wallet history, the next sync switches that
 wallet to the Bark import. Every active row the ledger booked must match
 exactly one Bark row of the same direction and amount; it is kept with its id,
-notes, tags and reviews, and takes Bark's fee. If any cannot be matched, the
+notes, tags and reviews, and takes Bark's fee, and an on-chain row takes the
+provenance a synced one carries, so it links like one (2026-12-05). If any cannot be matched, the
 sync stops with `bark_migration_conflict` (reason `unmatched_ledger_rows`,
 listing each payment) and the book stays unchanged; excluding a payment that
 was booked by mistake lets the switch go ahead. A row whose fee would change
@@ -668,8 +685,12 @@ from the start. Another wallet booking the same payment in the same direction
 `bark_migration_conflict` (`booked_by_other_wallet`) until one copy is
 excluded.
 
-Network. No Bark field names the network; setup takes the server's on-chain
-network for the wallet, as for ledgers, and every sync checks the Ark
+Network. No Bark field names the network; `btcpay inspect` shows a store's
+`BTC-ARK` method with the network its own on-chain Bitcoin methods' addresses
+prove when they name exactly one that a prefix fixes (`main` or `regtest`;
+2026-12-05), and none otherwise. Setup takes the server's on-chain
+network for the wallet, as for ledgers; `wallets create --kind custom
+--payment-method-id BTC-ARK` needs `--network`. Every sync checks the Ark
 addresses the store's Bark payments went to (`ark1…` mainnet, `tark1…` any
 test network). A book bound to another network refuses the import with
 `book_network_mismatch` before anything is booked. A server whose on-chain
@@ -819,6 +840,27 @@ Use this when you run your own node.
   over a smaller range. Kassiber then imports that descriptor again over the
   range Core reports and keeps scanning its own range; any other import
   failure still stops the sync
+- Core's wallet RPCs describe only the inputs the wallet itself spent, and
+  custody pairs a receipt with another wallet's send only when every input
+  of the receipt is valued. So the sync asks Core for a receipt's inputs
+  from the block's undo data (`getrawtransaction txid 2 blockhash`, no
+  transaction index needed) when another wallet's send in the book may pair
+  with it:
+  - the send names the receipt's txid: a BTCPay Bark on-chain send's
+    `transaction_hash`, an exchange withdrawal's txid (`txid`, Coinbase's
+    `network.hash`, a typed external id), another wallet's own send
+    ([exact txid links](custody-resolution.md#exchange-withdrawals-that-name-their-txid));
+  - a platform withdrawal names no txid, and the receipt is at most its
+    amount and falls between one day before and four days after it, a
+    superset of the [amount and time](custody-resolution.md#exchange-movements-without-a-txid)
+    window.
+
+  Books without such sends make no extra request. The Core wallet has to
+  sync after the send is in the book: a confirmed receipt it stored earlier
+  is refreshed once by replaying the wallet's history, and an unconfirmed
+  one when a block confirms it. When Core cannot supply the inputs (a pruned
+  block), the receipt stays as it was and is not asked for again; review
+  that pair by hand
 - local desktop detection understands default cookie files plus `bitcoin.conf`
   RPC auth/ports, and the health probe reports peers, sync state, wallet RPC
   support, pruning, IBD, and BIP158 filter-index availability

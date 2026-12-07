@@ -17,7 +17,7 @@ use super::holdings_model as hm;
 use super::stats::mask;
 use crate::app::App;
 use crate::format;
-use crate::i18n::{Lang, lang, t};
+use crate::i18n::t;
 use crate::icons as I;
 use crate::model::Snapshot;
 use crate::settings::controls;
@@ -172,126 +172,75 @@ pub fn months_to_go(remaining_btc: f64, pace_per_year: f64) -> Option<u32> {
     (m.is_finite() && m < 12_000.0).then_some(m.max(1.0) as u32)
 }
 
-// ---- Copy (the web has no goal; English and German here) ---------------------------------------
-
-fn l(en: &str, de: &str) -> String {
-    match lang() {
-        Lang::De => de.to_owned(),
-        Lang::En => en.to_owned(),
-    }
-}
+// ---- Copy (backed by `overview:widgets.goal.*`) ------------------------------------------------
 
 pub fn title() -> String {
-    l("Stack goal", "Stapelziel")
+    t("overview:widgets.goal.title")
 }
 pub fn description() -> String {
-    l(
-        "Progress to a stack size you set, and the pace to get there.",
-        "Fortschritt zu einem selbst gesetzten Bestandsziel und das Tempo dorthin.",
-    )
+    t("overview:widgets.goal.description")
 }
 pub fn edit_goal() -> String {
-    l("Edit goal…", "Ziel bearbeiten …")
+    t("overview:widgets.goal.editGoal")
 }
 pub fn set_goal() -> String {
-    l("Set goal…", "Ziel festlegen …")
+    t("overview:widgets.goal.setGoal")
 }
 fn no_goal() -> String {
-    l(
-        "Set a target for your stack.",
-        "Lege ein Ziel für deinen Bestand fest.",
-    )
+    t("overview:widgets.goal.noGoal")
 }
 fn of_goal(goal: &str) -> String {
-    match lang() {
-        Lang::De => format!("von {goal}"),
-        Lang::En => format!("of {goal}"),
-    }
+    crate::i18n::tr("overview:widgets.goal.ofGoal", &[("goal", goal)])
 }
 fn to_go(amount: &str) -> String {
-    match lang() {
-        Lang::De => format!("noch {amount}"),
-        Lang::En => format!("{amount} to go"),
-    }
+    crate::i18n::tr("overview:widgets.goal.toGo", &[("amount", amount)])
 }
 fn reached() -> String {
-    l("Goal reached", "Ziel erreicht")
+    t("overview:widgets.goal.reached")
 }
 fn pace_line(amount: &str) -> String {
-    match lang() {
-        Lang::De => format!("{amount} in den letzten 12 Monaten"),
-        Lang::En => format!("{amount} in the last 12 months"),
-    }
+    crate::i18n::tr("overview:widgets.goal.paceLine", &[("amount", amount)])
 }
 fn eta(months: u32) -> String {
     let (y, m) = (months / 12, months % 12);
-    match lang() {
-        Lang::De => match (y, m) {
-            (0, 1) => "≈ 1 Monat in diesem Tempo".into(),
-            (0, m) => format!("≈ {m} Monate in diesem Tempo"),
-            (1, 0) => "≈ 1 Jahr in diesem Tempo".into(),
-            (y, 0) => format!("≈ {y} Jahre in diesem Tempo"),
-            (y, m) => format!("≈ {y} J. {m} M. in diesem Tempo"),
-        },
-        Lang::En => match (y, m) {
-            (0, 1) => "≈ 1 month at this pace".into(),
-            (0, m) => format!("≈ {m} months at this pace"),
-            (1, 0) => "≈ 1 year at this pace".into(),
-            (y, 0) => format!("≈ {y} years at this pace"),
-            (y, m) => format!("≈ {y} yr {m} mo at this pace"),
-        },
+    match (y, m) {
+        (0, m) => crate::i18n::tc("overview:widgets.goal.etaMonths", m as usize, &[]),
+        (y, 0) => crate::i18n::tc("overview:widgets.goal.etaYears", y as usize, &[]),
+        (y, m) => crate::i18n::tr(
+            "overview:widgets.goal.etaYearsMonths",
+            &[("years", &y.to_string()), ("months", &m.to_string())],
+        ),
     }
 }
 fn no_pace() -> String {
-    l(
-        "No net acquisitions in the last 12 months",
-        "Keine Nettozukäufe in den letzten 12 Monaten",
-    )
+    t("overview:widgets.goal.noPace")
 }
 fn progress_aria(p: &str) -> String {
-    match lang() {
-        Lang::De => format!("Fortschritt {p}"),
-        Lang::En => format!("Progress {p}"),
-    }
+    crate::i18n::tr("overview:widgets.goal.progressAria", &[("percent", p)])
 }
 fn sheet_hint() -> String {
-    l(
-        "The stack size to aim for, in bitcoin. Saved on this device.",
-        "Die angestrebte Bestandsgröße in Bitcoin. Wird auf diesem Gerät gespeichert.",
-    )
+    t("overview:widgets.goal.sheetHint")
 }
 fn field_label() -> String {
-    l("Target (BTC)", "Ziel (BTC)")
+    t("overview:widgets.goal.fieldLabel")
 }
 fn remove_goal() -> String {
-    l("Remove goal", "Ziel entfernen")
+    t("overview:widgets.goal.removeGoal")
 }
 pub fn error_text(e: GoalError) -> String {
-    match e {
-        GoalError::Empty => l("Enter a target.", "Gib ein Ziel ein."),
-        GoalError::NotANumber => l(
-            "Enter an amount like 1 or 0.5.",
-            "Gib einen Betrag wie 1 oder 0,5 ein.",
-        ),
-        GoalError::TooPrecise => l(
-            "Use at most eight decimals (1 sat).",
-            "Höchstens acht Nachkommastellen (1 Sat).",
-        ),
-        GoalError::Zero => l(
-            "The target must be more than zero.",
-            "Das Ziel muss größer als null sein.",
-        ),
-        GoalError::TooLarge => l(
-            "The target cannot exceed 21 million BTC.",
-            "Das Ziel kann 21 Millionen BTC nicht übersteigen.",
-        ),
-    }
+    t(match e {
+        GoalError::Empty => "overview:widgets.goal.error.empty",
+        GoalError::NotANumber => "overview:widgets.goal.error.notANumber",
+        GoalError::TooPrecise => "overview:widgets.goal.error.tooPrecise",
+        GoalError::Zero => "overview:widgets.goal.error.zero",
+        GoalError::TooLarge => "overview:widgets.goal.error.tooLarge",
+    })
 }
 fn saved() -> String {
-    l("Stack goal saved.", "Stapelziel gespeichert.")
+    t("overview:widgets.goal.saved")
 }
 fn removed() -> String {
-    l("Stack goal removed.", "Stapelziel entfernt.")
+    t("overview:widgets.goal.removed")
 }
 
 /// An amount still to go: sats below 0.1 BTC (`12,345 sats`), bitcoin above.
@@ -329,7 +278,10 @@ fn pct(p: f64) -> String {
 pub(super) fn percent(v: f64, decimals: usize) -> String {
     let n = format!("{v:.decimals$}");
     match crate::i18n::lang() {
-        crate::i18n::Lang::De => format!("{}\u{a0}%", n.replace('.', ",")),
+        crate::i18n::Lang::De | crate::i18n::Lang::DeDe => {
+            format!("{}\u{a0}%", n.replace('.', ","))
+        }
+        crate::i18n::Lang::DeCh => format!("{n}\u{a0}%"),
         crate::i18n::Lang::En => format!("{n}%"),
     }
 }

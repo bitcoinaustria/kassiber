@@ -1,74 +1,53 @@
-//! NEW STRINGS — not in the web i18n bundles.
-//!
-//! The export dialog's redesign (owner request: a short summary preview, a wallet list behind
-//! an Edit button) needs a few words the Tauri dialog never shows, so
-//! `assets/i18n/locales/*/transactions.json` has no keys for them. Their English and German
-//! copy lives here until the bundles gain keys; everything else goes through `t("ns:key")`.
+//! Export dialog strings, backed by `transactions:exportDialog.*`.
 
-use crate::i18n::{Lang, lang};
-
-fn pick(en: &str, de: &str) -> String {
-    match lang() {
-        Lang::De => de.to_owned(),
-        _ => en.to_owned(),
-    }
-}
+use crate::i18n::{t, tc, tr};
 
 /// `992 rows · 23 columns · Excel workbook`'s middle part.
 pub fn columns(n: usize) -> String {
-    let f = crate::format::count(n);
-    match (lang(), n) {
-        (Lang::De, 1) => format!("{f} Spalte"),
-        (Lang::De, _) => format!("{f} Spalten"),
-        (_, 1) => format!("{f} column"),
-        _ => format!("{f} columns"),
-    }
+    tc("transactions:exportDialog.columns", n, &[])
 }
 
 pub fn show_all_columns() -> String {
-    pick("Show all columns", "Alle Spalten anzeigen")
+    t("transactions:exportDialog.showAllColumns")
 }
 
 pub fn show_summary() -> String {
-    pick("Show summary", "Zusammenfassung anzeigen")
+    t("transactions:exportDialog.showSummary")
 }
 
 pub fn value() -> String {
-    pick("Value", "Wert")
+    t("transactions:exportDialog.value")
 }
 
 pub fn wallet() -> String {
-    pick("Wallet", "Wallet")
+    t("transactions:exportDialog.wallet")
 }
 
 pub fn direction() -> String {
-    pick("Direction", "Richtung")
+    t("transactions:exportDialog.direction")
 }
 
 pub fn reference() -> String {
-    pick("Reference", "Referenz")
+    t("transactions:exportDialog.reference")
 }
 
 pub fn summary_table() -> String {
-    pick("Export preview", "Exportvorschau")
+    t("transactions:exportDialog.summaryTable")
 }
 
 pub fn edit_wallets() -> String {
-    pick("Edit wallets", "Wallets bearbeiten")
+    t("transactions:exportDialog.editWallets")
 }
 
 pub fn timezone_of(zone: &str) -> String {
-    pick(&format!("Timezone: {zone}"), &format!("Zeitzone: {zone}"))
+    tr("transactions:exportDialog.timezoneOf", &[("zone", zone)])
 }
 
 pub fn invalid_range() -> String {
-    pick(
-        "Enter two dates as YYYY-MM-DD, the first not after the second.",
-        "Gib zwei Daten als JJJJ-MM-TT ein, das erste nicht nach dem zweiten.",
-    )
+    t("transactions:exportDialog.invalidRange")
 }
 
 pub fn first_rows(n: usize) -> String {
     let f = crate::format::count(n);
-    pick(&format!("First {f} rows"), &format!("Erste {f} Zeilen"))
+    tr("transactions:exportDialog.firstRows", &[("count", &f)])
 }

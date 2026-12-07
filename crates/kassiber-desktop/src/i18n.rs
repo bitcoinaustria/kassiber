@@ -1,12 +1,15 @@
 //! Localization from the shared i18next bundles (`assets/i18n/locales/{en,de}` at the repository
-//! root), embedded at build time, so the web UI and this app share one source of truth.
+//! root) plus thin regional overlays (`assets/i18n/overlays/{de-DE,de-CH}.json`), embedded at
+//! build time.
 //!
 //! The subset of i18next the bundles use: namespaces (`"transactions:table.title"`, default
-//! `common`), nested keys, `{{name}}` interpolation, and `_zero` / `_one` / `_other` plurals
-//! picked by a `count` argument (English and German share the one/other rule). A key missing in
-//! German falls back to English, as `fallbackLng: "en"` does; a key missing in both renders as
-//! the key itself, so gaps stay visible. Every miss is recorded (`missing()`), and
-//! `--i18n-report <file>` writes them out on exit.
+//! `common`), nested keys, `{{name}}` interpolation, and CLDR cardinal plurals (`_zero` / `_one` /
+//! `_two` / `_few` / `_many` / `_other`) picked by a `count` argument. Regional German variants
+//! (`de-DE`, `de-CH`) layer their vocabulary overrides on top of the Austrian German base (`de`),
+//! and `de-CH` additionally converts `ß`/`ẞ` to `ss`/`SS`. A key missing in a non-English locale
+//! falls back to English, as `fallbackLng: "en"` does; a key missing in both renders as the key
+//! itself, so gaps stay visible. Every miss is recorded (`missing()`), and `--i18n-report <file>`
+//! writes them out on exit.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
@@ -14,27 +17,134 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 
+/// CLDR cardinal plural categories matching i18next v4 key suffixes.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PluralCategory {
+    Zero,
+    One,
+    Two,
+    Few,
+    Many,
+    Other,
+}
+
+impl PluralCategory {
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub const ALL_SUFFIXES: [&'static str; 6] =
+        ["_zero", "_one", "_two", "_few", "_many", "_other"];
+
+    pub const fn suffix(self) -> &'static str {
+        match self {
+            PluralCategory::Zero => "_zero",
+            PluralCategory::One => "_one",
+            PluralCategory::Two => "_two",
+            PluralCategory::Few => "_few",
+            PluralCategory::Many => "_many",
+            PluralCategory::Other => "_other",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Lang {
     En,
+    /// Austrian German (`de-AT`), stored as `"de"` for backward compatibility.
     De,
+    /// German (Germany, `de-DE`): thin regional overlay on top of `De`.
+    DeDe,
+    /// Swiss High German (`de-CH`): thin regional overlay on top of `De`, without `ß`.
+    DeCh,
 }
 
 impl Lang {
+    /// Stored preference / CLI code (`"en"`, `"de"`, `"de-DE"`, `"de-CH"`).
     pub fn code(self) -> &'static str {
         match self {
             Lang::En => "en",
             Lang::De => "de",
+            Lang::DeDe => "de-DE",
+            Lang::DeCh => "de-CH",
         }
     }
+
+    /// BCP 47 tag (`"en"`, `"de-AT"`, `"de-DE"`, `"de-CH"`).
+    #[allow(dead_code)]
+    pub fn bcp47(self) -> &'static str {
+        match self {
+            Lang::En => "en",
+            Lang::De => "de-AT",
+            Lang::DeDe => "de-DE",
+            Lang::DeCh => "de-CH",
+        }
+    }
+
+    /// Parses a stored code or BCP 47 tag (case-insensitive, `-` or `_`).
+    pub fn parse(code: &str) -> Option<Lang> {
+        let normalized = code.trim().replace('_', "-").to_ascii_lowercase();
+        match normalized.as_str() {
+            "en" | "en-us" | "en-gb" => Some(Lang::En),
+            "de" | "de-at" => Some(Lang::De),
+            "de-de" => Some(Lang::DeDe),
+            "de-ch" => Some(Lang::DeCh),
+            _ => None,
+        }
+    }
+
     /// The native label the language switcher shows (`SUPPORTED_LANGUAGES`).
     pub fn label(self) -> &'static str {
         match self {
             Lang::En => "English",
-            Lang::De => "Deutsch",
+            Lang::De => "Deutsch (Österreich)",
+            Lang::DeDe => "Deutsch (Deutschland)",
+            Lang::DeCh => "Deutsch (Schweiz)",
         }
     }
-    pub const ALL: [Lang; 2] = [Lang::En, Lang::De];
+
+    /// Whether this language is any German variant (`de-AT`, `de-DE`, or `de-CH`).
+    pub const fn is_german(self) -> bool {
+        matches!(self, Lang::De | Lang::DeDe | Lang::DeCh)
+    }
+
+    /// The full-bundle base language (`DeDe` and `DeCh` layer over `De`).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub const fn base(self) -> Lang {
+        match self {
+            Lang::En => Lang::En,
+            Lang::De | Lang::DeDe | Lang::DeCh => Lang::De,
+        }
+    }
+
+    /// CLDR cardinal plural category for `count`.
+    /// Adding a language with additional categories (e.g. French `0..=1`, Slavic `few`/`many`,
+    /// Japanese `other`-only) only requires extending this match and `required_plural_categories`.
+    pub fn plural_category(self, count: f64) -> PluralCategory {
+        match self {
+            Lang::En | Lang::De | Lang::DeDe | Lang::DeCh => {
+                if count == 1.0 {
+                    PluralCategory::One
+                } else {
+                    PluralCategory::Other
+                }
+            }
+        }
+    }
+
+    /// Cardinal plural categories required for every plural stem in this language's bundles.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub const fn required_plural_categories(self) -> &'static [PluralCategory] {
+        match self {
+            Lang::En | Lang::De | Lang::DeDe | Lang::DeCh => {
+                &[PluralCategory::One, PluralCategory::Other]
+            }
+        }
+    }
+
+    /// All languages offered in the UI switcher.
+    pub const ALL: [Lang; 4] = [Lang::En, Lang::De, Lang::DeDe, Lang::DeCh];
+    /// Base languages that ship full namespace directories under `assets/i18n/locales/`.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub const BASE: [Lang; 2] = [Lang::En, Lang::De];
 }
 
 macro_rules! bundles {
@@ -45,6 +155,14 @@ macro_rules! bundles {
 
 const EN: &[(&str, &str)] = bundles!("en": "assistant", "chainAnalysis", "chrome", "common", "connections", "custodyGaps", "journals", "keyExposure", "nav", "onboarding", "overview", "privacyMirror", "reports", "review", "search", "settings", "sourceFunds", "transactions");
 const DE: &[(&str, &str)] = bundles!("de": "assistant", "chainAnalysis", "chrome", "common", "connections", "custodyGaps", "journals", "keyExposure", "nav", "onboarding", "overview", "privacyMirror", "reports", "review", "search", "settings", "sourceFunds", "transactions");
+const DE_DE_OVERLAY: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../assets/i18n/overlays/de-DE.json"
+));
+const DE_CH_OVERLAY: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../assets/i18n/overlays/de-CH.json"
+));
 
 type Table = HashMap<String, String>;
 
@@ -87,12 +205,44 @@ fn load(bundles: &[(&str, &str)]) -> Table {
     t
 }
 
+fn apply_overlay(src: &str, name: &str, out: &mut Table) {
+    let v: Value =
+        serde_json::from_str(src).unwrap_or_else(|e| panic!("locale overlay {name}: {e}"));
+    let obj = v
+        .as_object()
+        .unwrap_or_else(|| panic!("locale overlay {name}: expected JSON object"));
+    for (k, val) in obj {
+        let s = val
+            .as_str()
+            .unwrap_or_else(|| panic!("locale overlay {name} key {k}: expected string"));
+        out.insert(k.clone(), s.to_owned());
+    }
+}
+
 fn table(lang: Lang) -> &'static Table {
     static EN_T: OnceLock<Table> = OnceLock::new();
     static DE_T: OnceLock<Table> = OnceLock::new();
+    static DE_DE_T: OnceLock<Table> = OnceLock::new();
+    static DE_CH_T: OnceLock<Table> = OnceLock::new();
     match lang {
         Lang::En => EN_T.get_or_init(|| load(EN)),
         Lang::De => DE_T.get_or_init(|| load(DE)),
+        Lang::DeDe => DE_DE_T.get_or_init(|| {
+            let mut t = load(DE);
+            apply_overlay(DE_DE_OVERLAY, "de-DE", &mut t);
+            t
+        }),
+        Lang::DeCh => DE_CH_T.get_or_init(|| {
+            let mut t = load(DE);
+            apply_overlay(DE_DE_OVERLAY, "de-DE", &mut t);
+            apply_overlay(DE_CH_OVERLAY, "de-CH", &mut t);
+            for val in t.values_mut() {
+                if val.contains('ß') || val.contains('ẞ') {
+                    *val = val.replace('ß', "ss").replace('ẞ', "SS");
+                }
+            }
+            t
+        }),
     }
 }
 
@@ -144,16 +294,22 @@ fn lookup(key: &str) -> Option<&'static str> {
     lookup_in(key, lang())
 }
 
-/// Plural key for `count` (i18next v4 suffixes; English and German: 1 → one, else other;
-/// `_zero` wins for 0 when the bundle has it).
+/// Plural key for `count` using CLDR cardinal categories (`_zero` exact-zero override when the
+/// bundle ships one, then `lang.plural_category(count)`, then `_other` fallback).
 fn plural_key_in(key: &str, count: f64, lang: Lang) -> Option<&'static str> {
     if count == 0.0
         && let Some(s) = lookup_in(&format!("{key}_zero"), lang)
     {
         return Some(s);
     }
-    let suffix = if count == 1.0 { "_one" } else { "_other" };
-    lookup_in(&format!("{key}{suffix}"), lang)
+    let cat = lang.plural_category(count);
+    if let Some(s) = lookup_in(&format!("{key}{}", cat.suffix()), lang) {
+        return Some(s);
+    }
+    if cat != PluralCategory::Other {
+        return lookup_in(&format!("{key}_other"), lang);
+    }
+    None
 }
 
 fn plural_key(key: &str, count: f64) -> Option<&'static str> {

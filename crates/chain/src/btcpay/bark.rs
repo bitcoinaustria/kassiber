@@ -64,3 +64,26 @@ pub fn page_fingerprint(page: &[Value]) -> Result<String> {
     let rows = Value::List(rows.into_iter().map(|(_, row)| row).collect());
     Ok(sha256_hex(&sorted_dumps(&rows)?))
 }
+
+/// The Bark kinds that move coins on chain: their row settles only with
+/// the transaction's hash.
+const ONCHAIN_SEND_KINDS: [&str; 3] = ["send-onchain", "offboard", "onchain-send"];
+
+/// Whether a confirmed Bark row may be booked now. An on-chain send the
+/// plugin lists before its transaction exists (an offboard still waiting for
+/// its round, upstream's pending offboard) names no `transactionHash` yet;
+/// booked now it could never link to the receipt and would read as a
+/// payment out. It is left for a later sync: its page fingerprint covers the
+/// hash, so the page is read again once the hash appears.
+pub fn settled(row: &Value) -> bool {
+    let kind = stripped(field(row, "kind"))
+        .map(|kind| kassiber_pytext::lower(&super::url::from_py(&kind)))
+        .unwrap_or_default();
+    if !ONCHAIN_SEND_KINDS.contains(&kind.as_str()) {
+        return true;
+    }
+    stripped(field(row, "transactionHash")).is_some_and(|hash| {
+        let hash = super::url::from_py(&hash);
+        hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit())
+    })
+}

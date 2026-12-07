@@ -29,13 +29,13 @@
       "subtitle": "Mehrdeutige Zeilen prüfen"
     },
     "swaps-transfers": {
-      "subtitle": "Mögliche Swap- und Übertragungs-Paarungen prüfen"
+      "subtitle": "Mögliche Swap- und Übertragungs-Verknüpfungen prüfen"
     },
     "settings": {
       "subtitle": "Einstellungen, Integrationen, lokale Daten"
     },
     "logs": {
-      "subtitle": "Typisierter lokaler Log-Stream und redigierter Troubleshooting-Export"
+      "subtitle": "Typisierter lokaler Log-Stream und geschwärzter Diagnose-Export"
     },
     "assistant": {
       "subtitle": "Kassiber fragen"
@@ -62,8 +62,8 @@
       "subtitle": "BTCPay-API-Sync und Store-Zuordnung öffnen"
     },
     "import-btcpay": {
-      "title": "BTCPay CSV importieren",
-      "subtitle": "Manuellen BTCPay-Wallet-Export-Import öffnen"
+      "title": "BTCPay-CSV importieren",
+      "subtitle": "Manuellen Import eines BTCPay-Wallet-Exports öffnen"
     },
     "export-report": {
       "title": "Bericht exportieren",
@@ -71,7 +71,7 @@
     },
     "open-logs": {
       "title": "Logs öffnen",
-      "subtitle": "Redigierte lokale Troubleshooting-Logs öffnen"
+      "subtitle": "Geschwärzte lokale Diagnose-Logs öffnen"
     },
     "lock-app": {
       "title": "Kassiber sperren",
@@ -79,7 +79,7 @@
     },
     "change-passphrase": {
       "title": "Passphrase ändern",
-      "subtitle": "Einstellungen für Lock und Verschlüsselung öffnen"
+      "subtitle": "Einstellungen für Sperre & Verschlüsselung öffnen"
     }
   },
   "settings": {
@@ -121,7 +121,7 @@
       "action": "Journale verarbeiten"
     },
     "queue": {
-      "title": "Review",
+      "title": "Prüfung",
       "subtitle_one": "{{count}} offen zum Prüfen",
       "subtitle_other": "{{count}} offen zum Prüfen"
     }
