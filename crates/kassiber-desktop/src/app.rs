@@ -373,7 +373,7 @@ struct RootSwitch {
 /// Tags whose callers keep their state across a lock and a book switch: their requests are not
 /// orphaned, so they must always hear an answer.
 fn kept_tag(tag: &str) -> bool {
-    matches!(tag, "app.lock" | "app.unlock" | crate::secrets::TAG_ROOT)
+    matches!(tag, "app.lock" | "app.unlock")
         || tag.starts_with("settings.fx")
         || (tag.starts_with("reports.diag.")
             && !tag.starts_with("reports.diag.act.")
