@@ -288,26 +288,13 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>) -> El {
         );
     }
     out = out.child(picker(app, tk, layer, ww, &target_label));
-    if c.next_cursor.is_some() {
-        let label = t(if c.pages_loading {
-            "sourceFunds:case.loading"
-        } else {
-            "sourceFunds:case.loadMore"
-        });
-        let b = button(
-            tk,
-            "sof-load-more",
-            Variant::Outline,
-            Size::Sm,
-            None,
-            &label,
-            !c.pages_loading,
+    if c.next_cursor.is_some() && c.pages_loading {
+        out = out.child(
+            text(t("sourceFunds:case.loading"))
+                .font(tk.txs(400.0))
+                .color(tk.muted_fg)
+                .role("status"),
         );
-        out = out.child(row().child(if c.pages_loading {
-            b
-        } else {
-            b.on_press(super::load_more)
-        }));
     }
     // Historical inbound coverage.
     let cov = sof.coverage.data();
@@ -591,17 +578,33 @@ fn picker(app: &App, tk: &Tk, layer: &mut Vec<El>, ww: f32, target_label: &str) 
                 i + 1 == n,
             ));
         }
+        if c.next_cursor.is_some() {
+            // The next transactions load as the list's end scrolls into view.
+            rows = rows.child(crate::ui::more::end_in(
+                "sof-targets",
+                n,
+                targets_at_end,
+                super::load_more,
+            ));
+        }
         rows
     };
-    list.child(
-        col()
-            .w_full()
-            .max_h(430.0)
-            .scroll(rune::ScrollSpec {
-                stick_bottom: false,
-            })
-            .child(body),
-    )
+    let scroll = col()
+        .w_full()
+        .max_h(430.0)
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(body);
+    list.child(if c.next_cursor.is_some() {
+        crate::ui::more::watch(scroll, targets_at_end, super::load_more)
+    } else {
+        scroll
+    })
+}
+
+fn targets_at_end(a: &mut App) -> &mut bool {
+    &mut a.provenance.sof.targets_at_end
 }
 
 fn filter_grid(app: &App, tk: &Tk, layer: &mut Vec<El>, ww: f32) -> El {

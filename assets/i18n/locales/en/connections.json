@@ -292,8 +292,6 @@
       "value": "Value",
       "status": "Status",
       "showing": "Showing {{shown}} of {{total}}",
-      "showMore_one": "Show {{count}} more",
-      "showMore_other": "Show {{count}} more",
       "openAll": "Open in Transactions"
     },
     "coins": {
@@ -745,8 +743,6 @@
     "openExplorer": "Open UTXO transaction on {{explorer}}",
     "transportedRows": "Showing {{returned}} transported rows of {{total}} total active UTXOs.",
     "loadedRows": "Loaded {{loaded}} of {{total}} active UTXOs.",
-    "showMore_one": "Show {{count}} more",
-    "showMore_other": "Show {{count}} more",
     "refresh": "Refresh",
     "refreshing": "Refreshing",
     "dialog": {

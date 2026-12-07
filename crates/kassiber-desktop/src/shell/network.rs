@@ -16,9 +16,35 @@ use crate::theme::Tk;
 use crate::ui::button;
 use crate::ui::{dot, ic};
 
+/// Nothing leaves this device for a backend: offline mode, or `KASSIBER_NO_EGRESS`.
 fn offline(app: &App) -> bool {
+    offline_mode(app) || environment_blocked(app)
+}
+
+/// The user's offline-mode preference, the one the switch shows and writes. It also blocks AI
+/// providers and update checks, which `KASSIBER_NO_EGRESS` leaves alone, so it still matters
+/// while the environment blocks backends.
+fn offline_mode(app: &App) -> bool {
     app.read("ui.network.offline")
-        .is_some_and(|v| v["offline"] == true || v["environment_blocked"] == true)
+        .is_some_and(|v| v["offline"] == true)
+}
+
+/// `KASSIBER_NO_EGRESS` blocks wallet and backend connections for this process, whatever the
+/// switch says.
+fn environment_blocked(app: &App) -> bool {
+    app.read("ui.network.offline")
+        .is_some_and(|v| v["environment_blocked"] == true)
+}
+
+/// The footer note that says why nothing connects, if anything blocks it.
+fn offline_note(app: &App) -> Option<&'static str> {
+    if offline_mode(app) {
+        Some("chrome:network.offlineMode.on")
+    } else if environment_blocked(app) {
+        Some("chrome:network.offlineMode.environment")
+    } else {
+        None
+    }
 }
 
 fn demo(app: &App) -> bool {
@@ -325,10 +351,12 @@ fn panel(app: &App, tk: &Tk) -> El {
     } else {
         tk.r(64.0)
     };
+    // The switch is the preference: drawing the combined state made it read "off" under
+    // KASSIBER_NO_EGRESS, and a press then wrote the preference it already had.
     let online_switch = crate::ui::switch(
         tk,
         "sh-online",
-        !is_offline,
+        !offline_mode(app),
         &t("chrome:network.offlineMode.label"),
     )
     // While the daemon switches books (opening or leaving the demo), a write would land in
@@ -340,10 +368,9 @@ fn panel(app: &App, tk: &Tk) -> El {
         if s.switching() || s.demo.preview {
             return;
         }
-        let now_offline = offline(s);
         s.send(
             "ui.network.offline.set",
-            json!({"enabled": !now_offline}),
+            json!({"enabled": !offline_mode(s)}),
             "shell.offline_set",
         );
     });
@@ -624,8 +651,8 @@ fn panel(app: &App, tk: &Tk) -> El {
             )
     };
     // Offline first, so a demo panel still ends with its sample note.
-    if is_offline {
-        out = out.child(note("chrome:network.offlineMode.on"));
+    if let Some(key) = offline_note(app) {
+        out = out.child(note(key));
     }
     if in_demo {
         out = out.child(note("chrome:network.sample.note").key("sh-net-sample-note"));
@@ -809,5 +836,44 @@ mod demo_tests {
         assert_eq!(listed(&app).len(), 3);
         app.demo.preview = false;
         assert_eq!(listed(&app).len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod offline_switch_tests {
+    use super::*;
+
+    fn with_offline(offline: bool, environment_blocked: bool) -> App {
+        let mut app = App::new();
+        app.reads.insert(
+            "ui.network.offline".into(),
+            Reply {
+                kind: "ui.network.offline".into(),
+                data: json!({"offline": offline, "environment_blocked": environment_blocked}),
+                error: None,
+                error_detail: Value::Null,
+                elapsed: std::time::Duration::ZERO,
+            },
+        );
+        app
+    }
+
+    /// Under KASSIBER_NO_EGRESS with offline mode off, the switch shows the preference (on) and
+    /// the note names the environment; a press turns offline mode on, not "off" again.
+    #[test]
+    fn the_switch_follows_the_preference_while_the_environment_blocks_backends() {
+        let app = with_offline(false, true);
+        assert!(offline(&app));
+        assert!(!offline_mode(&app));
+        assert_eq!(
+            offline_note(&app),
+            Some("chrome:network.offlineMode.environment")
+        );
+        let app = with_offline(true, true);
+        assert!(offline_mode(&app));
+        assert_eq!(offline_note(&app), Some("chrome:network.offlineMode.on"));
+        let app = with_offline(false, false);
+        assert!(!offline(&app));
+        assert_eq!(offline_note(&app), None);
     }
 }

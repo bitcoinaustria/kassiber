@@ -163,6 +163,23 @@ While the native Touch ID prompt is open, the field gives way to a single
 waiting status and Touch ID guidance. Cancelling or failing that prompt restores
 the passphrase field and keyboard focus.
 
+Touch ID belongs to a book: each encrypted book has its own saved passphrase,
+and there is no app-wide Touch ID switch. A book saved for Touch ID shows the
+Touch ID button and prompts by itself at launch and when another book is opened
+from the switcher; cancelling the prompt just returns to the field, and Forget
+in Settings → Lock & encryption removes it. A book never saved offers "Use
+Touch ID next time" under the field once: the next passphrase unlock saves the
+passphrase if it is switched on, and either way the lock screen does not ask
+that book again (Settings sets it up later). The app remembers which books were
+saved (hashed book keys, `touchIdSaved`), so a saved passphrase that stopped
+working (changed elsewhere, refused, or gone with a fingerprint change, even
+across launches) is offered again, already switched on; declining that removes
+the stale credential. Only the signed app offers Touch ID (development and
+unsigned builds do not; see [privacy and security](privacy-and-security.md)).
+Nothing about Touch ID shows for a book never saved while the Mac cannot use
+it; a saved book says why it cannot be used now. Setup's "Use Touch ID" saves
+the new book's passphrase the same way.
+
 The lock screen, the unlock, setup and the start screen sit over the website's
 dawn light (`src/art/`): a planet's limb catching orange light, quantised to four
 inks by a 4×4 Bayer dither on a 3 pt grid, with the glass surfaces blurring it.
@@ -817,6 +834,37 @@ page shows reaches the assistant: asked from this page, it gets the
 redacted counts through `ui_reports_key_exposure`
 ([key exposure](key-exposure.md#assistant-and-mcp)).
 
+Exit tax (Extras, `/exit-tax`, an early-stage page) reads `ui.reports.exit_tax_preview` and
+follows Reports' layout. Its header holds the two inputs as toolbar controls: the departure day
+(a menu button over the shared month and year calendar; empty means the core's current day)
+and the destination as a segmented EU/EEA or third-country choice, then an "Estimate" tag
+whose hover says what the page is. Stat tiles show the estimated tax with its rate, the taxable
+(Neubestand) gain with the method, the Altbestand or excluded holdings at market value, and
+when the tax is collected. While the core reports unprocessed journals, quarantines or missing
+prices, a notice lists each cause with its one action (Journals, Review; for a missing BTC price on
+the current day "Fetch current price", which asks `ui.rates.latest` only from that click, never
+during a sync, and re-reads the estimate; otherwise a link to Settings' market data) and the
+money tiles say "Provisional". A "Market value at departure" card splits the total into one bar:
+the tax-free Altbestand in emerald, the Neubestand cost basis neutral, its gain in bitcoin orange
+with the estimated tax a deeper band at its end, and a legend with each amount (the bar goes
+when shares are hidden; it is left out while a total is unpriced). Under it a what-if row sets
+the preview's `assumed_btc_price`: "Market", a share of the day's market price (−25 %, +25 %,
++50 %, ×2, rounded to a whole thousand, a hundred below 10,000) or a typed price (Enter applies
+it; `150.000`, `150,000` and `150000,50` all read). While one is set, a header tag, the tiles
+and a line under the row name the price, the Basis card shows it as "Your what-if price",
+the readiness notice still names a missing market price, and the handoff card says exports keep
+market prices ([what-if price](tax.md#exit-tax-what-if-price)); leaving the
+page clears it. The lots and wallet holdings follow as tables, each asset led by its rail logo
+and each lot tagged by regime in the same orange (taxable) or emerald (tax-free). A lot row
+opens Transactions on the incoming rows of its regime's acquisition window in the departure
+zone (Altbestand up to 28 February 2021, Neubestand from 1 March 2021 through the departure
+day; a lot pools its asset, so every asset bought in the window shows). A side column carries the
+Steuerberater handoff (PDF and XLSX rows, each with one Export, then the native Save As; the
+last outcome stays at the top of the card), the Basis card (country, method, departure day
+and zone, destination, the collection rule, and each price with its source and time), and the
+core's assumptions with its review gate. The page does no tax math
+([tax](tax.md#exit-tax-departure-day-and-timezone)).
+
 Settings -> AI providers displays each provider's API-key presence plus storage
 location/state. Saving provider metadata does not include the raw key in the
 create/update request; when the API-key field is filled, the form sends the
@@ -1310,6 +1358,16 @@ tax year on Reports shows a placeholder until that year's report arrives,
 because the previous year's figures under the new heading would be wrong.
 Filter and period changes on Transactions keep the previous rows dimmed while
 the new ones load.
+
+Long lists load more as their end scrolls into view, with no Show more or
+Load more button: rows already read show first, then the daemon's next page.
+A list shorter than the window keeps filling until the window can scroll.
+Transactions, a wallet's Transactions and Coins tabs, custody gaps, linked
+transfers, swap components, Key Exposure, Activity, Changes, the
+source-of-funds target picker and the reconcile tool rows work this way
+(`src/ui/more.rs`; a list inside its own scroll area loads only at that
+area's end). Short previews that expand in place, such as a quarantine
+cause's rows, keep their button.
 
 A sync, a journal run, a market-rate refresh, a background freshness event,
 or a mutation that changes the book starts a book refresh cycle

@@ -395,6 +395,8 @@ pub struct Sof {
     /// that case's form or summary only while it is still the one on screen.
     pub sent_from: HashMap<&'static str, std::collections::VecDeque<Option<String>>>,
     pub case: Option<Case>,
+    /// The target list's scroll stands at its end (`crate::ui::more::watch`).
+    pub targets_at_end: bool,
     pub drafts: HashMap<String, Draft>,
     pub auto_assembled: HashSet<String>,
     pub popup: Option<Popup>,

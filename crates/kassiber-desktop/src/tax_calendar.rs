@@ -43,6 +43,18 @@ pub fn tax_year_window(
     Some((utc_text(start), utc_text(end - 1_000_000)))
 }
 
+/// The local days `first..=last` (`YYYY-MM-DD`) in `zone` as the transaction list's inclusive
+/// `since`/`until` bounds: `first`'s local midnight and the last whole second before the
+/// midnight after `last`. None for an unknown zone or a day the calendar does not cover.
+pub fn days_window(zone: &str, first: &str, last: &str) -> Option<(String, String)> {
+    let zone = calendar::zone(zone)?;
+    let first = Date::parse(first)?;
+    let next = Date::from_days(Date::parse(last)?.to_days() + 1);
+    let start = zone.local_midnight(first).ok()?;
+    let end = zone.local_midnight(next).ok()?;
+    Some((utc_text(start), utc_text(end - 1_000_000)))
+}
+
 /// The local date (`YYYY-MM-DD`) in `zone` of a `YYYY-MM-DDTHH:MM:SSZ` instant.
 pub fn local_day(zone: &str, instant: &str) -> Option<String> {
     let zone = calendar::zone(zone)?;

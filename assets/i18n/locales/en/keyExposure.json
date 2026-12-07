@@ -40,8 +40,6 @@
     "title": "Addresses",
     "emptyFilter": "No addresses of this kind.",
     "shown": "{{shown}} of {{total}} shown",
-    "showMore_one": "Show {{count}} more",
-    "showMore_other": "Show {{count}} more",
     "noneFunded": "None of these addresses holds coins right now.",
     "showEmpty_one": "Show {{count}} empty address",
     "showEmpty_other": "Show {{count}} empty addresses",

@@ -2995,6 +2995,10 @@ Remaining:
   reporting surfaces, shared enum-to-label helpers, and locale-aware number/date
   formatting. Follow [i18n](docs/reference/i18n.md) and the Austrian glossary;
   keep CLI/daemon output machine-deterministic.
+- [ ] Have the exit-tax preview name the Alt/Neu boundary (behind an opt-in
+  argument, as recorded sessions pin its shape) so the desktop's lot links to
+  Transactions stop repeating the 2021-03-01 cutoff the tax engine owns
+  (`lot_link` in `reports/ledger/exit_tax.rs`).
 - [ ] Add a book-set treasury CSV/PDF export with BTC holdings/activity,
   per-book fiat rows, and a readiness manifest. Keep tax lots, transfers,
   capital gains, and mixed-fiat semantics book-scoped.
