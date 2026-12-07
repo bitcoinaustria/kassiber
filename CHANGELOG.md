@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.0.0-alpha.2
+
+The third 1.0 pre-release. Expect breaking changes and verify accounting and
+tax output.
+
+### Added
+
+- Ask one of your Bitcoin backends (Bitcoin Core, Esplora or Electrum) about the network: tip, sync status, fees, mempool, a block, a transaction's status and fee-bump advice, from the assistant, MCP, the CLI and the desktop ([#981](https://github.com/bitcoinaustria/kassiber/pull/981)).
+- Check a wallet's coins against your own node, and let the assistant estimate what spending them would cost ([#982](https://github.com/bitcoinaustria/kassiber/pull/982)).
+- Show balance checks on wallet connection and Lightning node pages, with a mark in the wallets list, a Needs attention row and a Reports readiness notice ([#869](https://github.com/bitcoinaustria/kassiber/pull/869)).
+- Group the Wallets list by BTCPay store, with each store's payment methods underneath ([#874](https://github.com/bitcoinaustria/kassiber/pull/874)).
+- Let the assistant and MCP agents read the key exposure report, redacted ([#956](https://github.com/bitcoinaustria/kassiber/pull/956)).
+- Polish the Austrian German translation, add German and Swiss German variants, and format currencies, months and large amounts by language ([#976](https://github.com/bitcoinaustria/kassiber/pull/976)).
+
+### Fixed
+
+- Never book one exchange account twice when its API sync and its export, or the same export, land in two wallets ([#877](https://github.com/bitcoinaustria/kassiber/pull/877)).
+- Sync descriptor and xpub wallets from Esplora and mempool servers, which came back empty ([#872](https://github.com/bitcoinaustria/kassiber/pull/872)).
+- Keep Strike and River Lightning rows off chain, and link Lightning payments between your own wallets by payment hash ([#960](https://github.com/bitcoinaustria/kassiber/pull/960), [#964](https://github.com/bitcoinaustria/kassiber/pull/964), [#965](https://github.com/bitcoinaustria/kassiber/pull/965)).
+- Link Bark on-chain movements to your own wallets, exchanges and file-imported wallets, keep their link after a switch from the payment ledger, and wait for pending Bark sends ([#958](https://github.com/bitcoinaustria/kassiber/pull/958), [#959](https://github.com/bitcoinaustria/kassiber/pull/959), [#961](https://github.com/bitcoinaustria/kassiber/pull/961)).
+- Pair a Bitcoin Core watch-only receipt with another wallet's send by valuing its inputs ([#957](https://github.com/bitcoinaustria/kassiber/pull/957)).
+
 ## 1.0.0-alpha.1
 
 The second 1.0 pre-release. Expect breaking changes and verify accounting and
