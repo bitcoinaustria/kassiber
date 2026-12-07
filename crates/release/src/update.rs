@@ -337,6 +337,10 @@ fn result(
         ("install_method", s(method)),
         ("update_command", command),
         ("signature_status", s(signature_status)),
+        (
+            "newer_release_unverified",
+            Value::Bool(signature_status != "verified" && is_newer(&latest, &current)),
+        ),
     ])
 }
 
@@ -631,6 +635,10 @@ mod tests {
             );
             assert!(render(&unsigned, false)
                 .starts_with("Kassiber 1.0.0-alpha.2 is listed on GitHub, but"));
+            assert_eq!(
+                get(&unsigned, "newer_release_unverified"),
+                Some(&Value::Bool(true))
+            );
         }
         let current = Build {
             version: "1.0.0-alpha.2",
@@ -640,6 +648,10 @@ mod tests {
         assert_eq!(
             render(&same, false),
             "Kassiber 1.0.0-alpha.2 is current (latest: 1.0.0-alpha.2).\n"
+        );
+        assert_eq!(
+            get(&same, "newer_release_unverified"),
+            Some(&Value::Bool(false))
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
