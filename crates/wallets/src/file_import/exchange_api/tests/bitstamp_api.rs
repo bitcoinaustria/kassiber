@@ -561,6 +561,186 @@ fn bitstamp_crypto_scope_refuses_what_it_cannot_place() {
     }
 }
 
+/// One account in two wallets: the second source goes to the wallet that
+/// already holds the account, in either order, so every row is stored once
+/// and the shared ones enrich the stored copies. A sync that lands there
+/// gives that wallet the key; the empty wallet it named keeps none.
+#[test]
+fn bitstamp_sends_the_same_account_to_the_wallet_that_holds_it() {
+    for csv_first in [true, false] {
+        let (conn, fake) = (book(), serve_script(Script::new()).0);
+        conn.execute_batch("INSERT INTO wallets(id,workspace_id,profile_id,account_id,label,kind,config_json,created_at) VALUES('w2','ws','p','treasury','Bitstamp 2023','bitstamp','{}','fixed');").unwrap();
+        let (home, other) = if csv_first { ("Bitstamp 2023", "Bitstamp") } else { ("Bitstamp", "Bitstamp 2023") };
+        let second = if csv_first {
+            import_into(&conn, CSV, crate::file_import::Format::Bitstamp, "Bitstamp 2023").unwrap();
+            sync_into(&conn, &fake)
+        } else {
+            sync_into(&conn, &fake);
+            import_into(&conn, CSV, crate::file_import::Format::Bitstamp, "Bitstamp 2023").unwrap()
+        };
+        let merged = at(&second, "merged_into");
+        assert_eq!((at(merged, "wallet"), at(merged, "requested_wallet")), (&Py::from(home), &Py::from(other)), "csv first: {csv_first}");
+        assert_eq!(at(merged, "duplicates_left_in_requested_wallet"), &Py::from(0), "csv first: {csv_first}");
+        assert_eq!(rows(&conn), expected(), "csv first: {csv_first}");
+        let held = |label: &str| count(&conn, &format!("SELECT count(*) FROM transactions t JOIN wallets w ON w.id=t.wallet_id WHERE w.label='{label}'"));
+        assert_eq!((held(home), held(other)), (8, 0), "csv first: {csv_first}");
+        let backend = |label: &str| -> Option<String> { conn.query_row("SELECT json_extract(config_json,'$.backend') FROM wallets WHERE label=?", [label], |r| r.get(0)).unwrap() };
+        if csv_first {
+            assert_eq!((backend(home).is_some(), backend(other)), (true, None));
+            assert_eq!(at(merged, "key_moved"), &Py::from(true));
+        }
+        // A sync or import again changes nothing.
+        let again = if csv_first { sync_into(&conn, &fake) } else { import_into(&conn, CSV, crate::file_import::Format::Bitstamp, "Bitstamp 2023").unwrap() };
+        assert_eq!(at(&again, "imported"), &Py::from(0), "csv first: {csv_first}");
+        assert_eq!(rows(&conn), expected(), "csv first: {csv_first}");
+    }
+}
+
+/// A sync whose rows another wallet of a different asset scope holds is
+/// refused before it writes anything: no row, and the key stays off that
+/// wallet; once the scopes
+/// match it goes there.
+#[test]
+fn bitstamp_sync_refused_for_another_scope_writes_nothing() {
+    let (conn, fake) = (book(), serve_script(Script::new()).0);
+    conn.execute_batch("INSERT INTO wallets(id,workspace_id,profile_id,account_id,label,kind,config_json,created_at) VALUES('w2','ws','p','treasury','Bitstamp 2023','bitstamp','{}','fixed');").unwrap();
+    import_into(&conn, CSV, crate::file_import::Format::Bitstamp, "Bitstamp 2023").unwrap();
+    conn.execute("UPDATE wallets SET config_json=json_set(config_json,'$.asset_scope','crypto') WHERE id='w2'", []).unwrap();
+    let before = (rows(&conn), count(&conn, "SELECT count(*) FROM wallets WHERE id='w2' AND json_extract(config_json,'$.backend') IS NOT NULL"));
+    let gate = Gate::new(|| kassiber_net::Offline::Online, kassiber_net::Ledger::default());
+    let consent = &mut |route: &Route| Some(Consent::explicit_trigger(route.request()));
+    let error = execute(&conn, "p", "", &backend("bitstamp", &fake.url), "bitstamp", &gate, "test", consent, None).unwrap_err();
+    assert_eq!(error.code, "conflict", "{error:?}");
+    assert_eq!((rows(&conn), count(&conn, "SELECT count(*) FROM wallets WHERE id='w2' AND json_extract(config_json,'$.backend') IS NOT NULL")), before);
+    conn.execute("UPDATE wallets SET config_json=json_remove(config_json,'$.asset_scope') WHERE id='w2'", []).unwrap();
+    let result = sync_into(&conn, &fake);
+    assert_eq!(at(at(&result, "merged_into"), "wallet"), &Py::from("Bitstamp 2023"));
+    assert_eq!(rows(&conn), expected());
+}
+
+/// A row under the same id in a wallet of another kind that does not name
+/// the exchange (a receiving wallet holding a withdrawal's txid) is not one
+/// of the account's rows: the import goes ahead.
+#[test]
+fn bitstamp_ignores_the_same_id_in_another_kind_of_wallet() {
+    let conn = book();
+    conn.execute_batch("INSERT INTO wallets(id,workspace_id,profile_id,account_id,label,kind,config_json,created_at) VALUES('cold','ws','p','treasury','Cold','descriptor','{}','fixed');
+        INSERT INTO transactions(id,workspace_id,profile_id,wallet_id,external_id,fingerprint,occurred_at,direction,asset,amount,created_at)
+        VALUES('t','ws','p','cold','bitstamp:00000000000000000004','fp','2024-01-04T12:30:45Z','outbound','BTC',400000000,'fixed');").unwrap();
+    import_into(&conn, CSV, crate::file_import::Format::Bitstamp, "").unwrap();
+}
+
+/// One account's rows split over two wallets: an import naming one of them
+/// enriches every row the other already holds where it is, so no row is
+/// stored twice. New rows go to the wallet holding most of the account, the
+/// named one on a tie.
+#[test]
+fn bitstamp_split_account_rows_are_never_stored_twice() {
+    let wallets = "INSERT INTO wallets(id,workspace_id,profile_id,account_id,label,kind,config_json,created_at) VALUES
+        ('w1','ws','p','treasury','Bitstamp A','bitstamp','{}','fixed'),
+        ('w2','ws','p','treasury','Bitstamp 2023','bitstamp','{}','fixed');";
+    let baseline = {
+        let conn = book();
+        conn.execute_batch(wallets).unwrap();
+        import_into(&conn, CSV, crate::file_import::Format::Bitstamp, "Bitstamp 2023").unwrap();
+        rows(&conn)
+    };
+    let id = |n: &str| format!("bitstamp:{n:0>20}");
+    // (ids the named wallet holds, ids the other holds, rows each then holds)
+    for (named, other, held_after) in [
+        (&["2"][..], &["3", "4", "5"][..], (1, 4)),
+        (&["2", "3"][..], &["4", "5"][..], (3, 2)),
+    ] {
+        let conn = book();
+        conn.execute_batch(wallets).unwrap();
+        import_into(&conn, CSV, crate::file_import::Format::Bitstamp, "Bitstamp 2023").unwrap();
+        for n in named {
+            // As an import into that wallet stored it: its own fingerprint.
+            conn.execute("UPDATE transactions SET wallet_id='w1', fingerprint='w1:'||external_id WHERE external_id=?", [id(n)]).unwrap();
+        }
+        let kept: Vec<String> = named.iter().chain(other).map(|n| id(n)).collect();
+        conn.execute(
+            &format!("DELETE FROM transactions WHERE external_id NOT IN ('{}')", kept.join("','")),
+            [],
+        )
+        .unwrap();
+        let result = import_into(&conn, CSV, crate::file_import::Format::Bitstamp, "Bitstamp A").unwrap();
+        let elsewhere = if held_after.0 < held_after.1 { named.len() } else { other.len() };
+        assert_eq!(rows(&conn), baseline, "{named:?}");
+        assert_eq!(at(&result, "already_in_other_wallets"), &Py::from(elsewhere as i64), "{named:?}");
+        let held = |w: &str| count(&conn, &format!("SELECT count(*) FROM transactions WHERE wallet_id='{w}'"));
+        assert_eq!((held("w1"), held("w2")), held_after, "{named:?}");
+        // Again: nothing new anywhere.
+        let again = import_into(&conn, CSV, crate::file_import::Format::Bitstamp, "Bitstamp A").unwrap();
+        assert_eq!(at(&again, "imported"), &Py::from(0), "{named:?}");
+        assert_eq!(rows(&conn), baseline, "{named:?}");
+    }
+}
+
+/// A chain transaction hash is not an account's id: one batched withdrawal
+/// can pay out of two accounts of one exchange.
+#[test]
+fn a_chain_hash_never_identifies_an_exchange_account() {
+    let hash = "4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b";
+    assert!(chain_hash(hash));
+    assert!(chain_hash(&format!("0x{hash}")));
+    for id in ["bitstamp:00000000000000000004", "LXXXXX-XXXXX-XXXXXX", "123456789", &hash[1..]] {
+        assert!(!chain_hash(id), "{id}");
+    }
+}
+
+/// Nor is an id built from the row's time, pair, amount or balances: two
+/// accounts can trade the same amount in the same second.
+#[test]
+fn an_id_built_from_the_rows_content_never_identifies_an_exchange_account() {
+    for id in [
+        "binance:csv:2024-01-02 10:00:00:Spot:BTC-EUR",
+        "binance:2024-01-02T10:00:00+00:00:BTC:0.01",
+        "coinbase:2024-01-02T10:00:00Z:BTC:0.01",
+        "bitcoinde:20240104T123045Z:1.5:1.4",
+        "coinbase:None:BTC:0.01",
+        "binance-supplemental:autoinvest:economic:00ff:1",
+    ] {
+        assert!(derived_id(id), "{id}");
+    }
+    // Binance builds most of its ids from row content (a dividend's bare
+    // epoch looks like any id), so it never matches across wallets.
+    assert!(account(crate::file_import::Format::Binance, None).is_none());
+    assert!(account(crate::file_import::Format::Json, Some("binance:api:b")).is_none());
+    assert!(account(crate::file_import::Format::Json, Some("bitstamp:api:b")).is_some());
+    for id in [
+        "bitstamp:00000000000000000004",
+        "coinbase:5f2b1c8e-2024-4a1b-9c3d-0123456789ab",
+        "kraken:LXXXXX-XXXXX-XXXXXX",
+        "bitfinex:trade:20240104",
+        "binance:convert:123456789",
+    ] {
+        assert!(!derived_id(id), "{id}");
+    }
+}
+
+/// The key moves only to a wallet of the exchange's kind, which can sync
+/// with it; a generic file wallet holding the account's rows gets the rows.
+#[test]
+fn bitstamp_key_moves_only_to_a_wallet_that_can_sync_with_it() {
+    let (conn, fake) = (book(), serve_script(Script::new()).0);
+    conn.execute_batch("INSERT INTO wallets(id,workspace_id,profile_id,account_id,label,kind,config_json,created_at) VALUES('w2','ws','p','treasury','Bitstamp file','custom','{}','fixed');").unwrap();
+    import_into(&conn, CSV, crate::file_import::Format::Bitstamp, "Bitstamp file").unwrap();
+    let gate = Gate::new(|| kassiber_net::Offline::Online, kassiber_net::Ledger::default());
+    let consent = &mut |route: &Route| Some(Consent::explicit_trigger(route.request()));
+    let mut recorded = None;
+    let result = execute_recording(&conn, "p", "", &backend("bitstamp", &fake.url), "bitstamp", &gate, "test", consent, None, None, None, &mut recorded).unwrap();
+    let merged = at(&result, "merged_into");
+    assert_eq!((at(merged, "wallet"), at(merged, "key_moved")), (&Py::from("Bitstamp file"), &Py::from(false)));
+    // The sync's outcome stays on the wallet holding the key, whose card shows it.
+    let keyed: String = conn.query_row("SELECT id FROM wallets WHERE label='Bitstamp'", [], |r| r.get(0)).unwrap();
+    assert_eq!(recorded, Some(keyed));
+    let backend = |label: &str| -> Option<String> { conn.query_row("SELECT json_extract(config_json,'$.backend') FROM wallets WHERE label=?", [label], |r| r.get(0)).unwrap() };
+    assert_eq!(backend("Bitstamp file"), None);
+    assert!(backend("Bitstamp").is_some());
+    assert_eq!(rows(&conn), expected());
+}
+
 const TX_DEPOSIT: &str = "AB01AB01AB01AB01AB01AB01AB01AB01AB01AB01AB01AB01AB01AB01AB01AB01";
 const TX_PAYOUT: &str = "cd02cd02cd02cd02cd02cd02cd02cd02cd02cd02cd02cd02cd02cd02cd02cd02";
 const PAYOUT_TO: &str = "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq";
@@ -870,4 +1050,125 @@ fn a_failed_or_unpublished_sync_stores_no_checkpoint() {
     assert_eq!(run.result.unwrap_err().code, "network_egress_disabled");
     assert!(checkpoints(&run.conn).is_empty());
     assert_eq!(count(&run.conn, "SELECT count(*) FROM transactions"), 0);
+}
+
+/// An unbound custom wallet that once received Bitstamp rows and was later
+/// bound to another platform (Kraken) must never receive redirected Bitstamp
+/// imports or enrichments.
+#[test]
+fn bitstamp_never_redirects_into_wallet_bound_to_another_platform() {
+    let conn = book();
+    conn.execute_batch(
+        "INSERT INTO wallets(id,workspace_id,profile_id,account_id,label,kind,config_json,created_at) VALUES
+         ('w1','ws','p','treasury','Mixed','custom','{}','fixed'),
+         ('w2','ws','p','treasury','Bitstamp B','bitstamp','{}','fixed');",
+    )
+    .unwrap();
+    import_into(&conn, CSV, crate::file_import::Format::Bitstamp, "Mixed").unwrap();
+    conn.execute(
+        "UPDATE wallets SET config_json='{\"exchange_platform_binding\":\"kraken\"}' WHERE id='w1'",
+        [],
+    )
+    .unwrap();
+    let result = import_into(&conn, CSV, crate::file_import::Format::Bitstamp, "Bitstamp B").unwrap();
+    assert_eq!(at(&result, "merged_into"), &Py::Null);
+    assert_eq!(at(&result, "wallet"), &Py::from("Bitstamp B"));
+    assert_eq!(at(&result, "imported"), &Py::from(5));
+    assert_eq!(count(&conn, "SELECT count(*) FROM transactions WHERE wallet_id='w2'"), 5);
+}
+
+/// On a tie between a Bitcoin-only wallet and a crypto-scope wallet, enriching
+/// a matching row held by the crypto-scope wallet must still refuse with
+/// `conflict` rather than crossing asset scopes or duplicating the row.
+#[test]
+fn bitstamp_tie_refuses_enriching_across_incompatible_asset_scopes() {
+    let conn = book();
+    conn.execute_batch(
+        "INSERT INTO wallets(id,workspace_id,profile_id,account_id,label,kind,config_json,created_at) VALUES
+         ('w1','ws','p','treasury','Bitstamp BTC','bitstamp','{}','fixed'),
+         ('w2','ws','p','treasury','Bitstamp Crypto','bitstamp','{\"asset_scope\":\"crypto\"}','fixed');",
+    )
+    .unwrap();
+    let fake_a = serve_script(Script::with(vec![history()[1].clone()])).0;
+    let fake_b = serve_script(Script::with(vec![history()[2].clone()])).0;
+    let gate = Gate::new(|| kassiber_net::Offline::Online, kassiber_net::Ledger::default());
+    let consent = &mut |route: &Route| Some(Consent::explicit_trigger(route.request()));
+    execute(&conn, "p", "Bitstamp BTC", &backend("bitstamp", &fake_a.url), "bitstamp", &gate, "test", consent, None).unwrap();
+    execute(&conn, "p", "Bitstamp Crypto", &backend("bitstamp", &fake_b.url), "bitstamp", &gate, "test", consent, None).unwrap();
+    let before = count(&conn, "SELECT count(*) FROM transactions");
+    // Both wallets hold 1 row from the CSV (tie -> stays on Bitstamp BTC);
+    // touching w2's row must refuse with `conflict` and write nothing.
+    let err = import_into(&conn, CSV, crate::file_import::Format::Bitstamp, "Bitstamp BTC").unwrap_err();
+    assert_eq!(err.code, "conflict", "{err:?}");
+    assert_eq!(count(&conn, "SELECT count(*) FROM transactions"), before);
+}
+
+/// When an import redirects to wallet B (holding more rows), a corrected row
+/// still held in requested wallet A must trigger `changed_rows` refusal
+/// instead of silently inserting a duplicate in B.
+#[test]
+fn bitstamp_redirect_screens_changed_rows_in_holding_wallet() {
+    let conn = book();
+    conn.execute_batch(
+        "INSERT INTO wallets(id,workspace_id,profile_id,account_id,label,kind,config_json,created_at) VALUES
+         ('w1','ws','p','treasury','Bitstamp A','bitstamp','{}','fixed'),
+         ('w2','ws','p','treasury','Bitstamp B','bitstamp','{}','fixed');",
+    )
+    .unwrap();
+    let gate = Gate::new(|| kassiber_net::Offline::Online, kassiber_net::Ledger::default());
+    let consent = &mut |route: &Route| Some(Consent::explicit_trigger(route.request()));
+    // w1 holds deposit id 3 (0.005 BTC); w2 holds trades 2 and 5.
+    let fake_a = serve_script(Script::with(vec![history()[2].clone()])).0;
+    let fake_b = serve_script(Script::with(vec![history()[1].clone(), history()[4].clone()])).0;
+    execute(&conn, "p", "Bitstamp A", &backend("bitstamp", &fake_a.url), "bitstamp", &gate, "test", consent, None).unwrap();
+    execute(&conn, "p", "Bitstamp B", &backend("bitstamp", &fake_b.url), "bitstamp", &gate, "test", consent, None).unwrap();
+    let before = count(&conn, "SELECT count(*) FROM transactions");
+    // Incoming sync into A has B's 2 rows (so it redirects to B) plus a
+    // corrected amount on id 3 (0.006 instead of 0.005) held in A.
+    let mut changed_deposit = history()[2].clone();
+    changed_deposit["btc"] = json!("0.00600000");
+    let fake_all = serve_script(Script::with(vec![history()[1].clone(), changed_deposit, history()[4].clone()])).0;
+    let err = execute(&conn, "p", "Bitstamp A", &backend("bitstamp", &fake_all.url), "bitstamp", &gate, "test", consent, None).unwrap_err();
+    assert_eq!(err.code, "import_changed_rows", "{err:?}");
+    assert_eq!(count(&conn, "SELECT count(*) FROM transactions"), before);
+
+    // An unchanged sync into A redirects to B, enriches A's deposit in place,
+    // and reports `already_in_other_wallets` on the API sync envelope.
+    let fake_same = serve_script(Script::with(vec![history()[1].clone(), history()[2].clone(), history()[4].clone()])).0;
+    let ok = execute(&conn, "p", "Bitstamp A", &backend("bitstamp", &fake_same.url), "bitstamp", &gate, "test", consent, None).unwrap();
+    assert_eq!(at(at(&ok, "merged_into"), "wallet"), &Py::from("Bitstamp B"));
+    assert_eq!(at(&ok, "already_in_other_wallets"), &Py::from(1));
+    assert_eq!(count(&conn, "SELECT count(*) FROM transactions"), before);
+}
+
+/// An unpriced withdrawal whose fee differs cannot be matched in the other
+/// wallet, so it must not vote to redirect unrelated new rows there (and must
+/// refuse on `changed_rows` instead of booking a second copy).
+#[test]
+fn bitstamp_unmatchable_fee_discrepancy_does_not_vote_for_redirect() {
+    let conn = book();
+    conn.execute_batch(
+        "INSERT INTO wallets(id,workspace_id,profile_id,account_id,label,kind,config_json,created_at) VALUES
+         ('w1','ws','p','treasury','Bitstamp A','bitstamp','{}','fixed'),
+         ('w2','ws','p','treasury','Bitstamp B','bitstamp','{}','fixed');",
+    )
+    .unwrap();
+    let gate = Gate::new(|| kassiber_net::Offline::Online, kassiber_net::Ledger::default());
+    let consent = &mut |route: &Route| Some(Consent::explicit_trigger(route.request()));
+    // w2 holds withdrawal id 4 with fee 0.
+    let mut no_fee = history()[3].clone();
+    no_fee["fee"] = json!("0.00000000");
+    let fake_b = serve_script(Script::with(vec![no_fee])).0;
+    execute(&conn, "p", "Bitstamp B", &backend("bitstamp", &fake_b.url), "bitstamp", &gate, "test", consent, None).unwrap();
+    // Incoming sync into A has withdrawal id 4 with fee 0.0001 + new deposit id 3.
+    let fake_a = serve_script(Script::with(vec![history()[2].clone(), history()[3].clone()])).0;
+    let err = execute(&conn, "p", "Bitstamp A", &backend("bitstamp", &fake_a.url), "bitstamp", &gate, "test", consent, None).unwrap_err();
+    assert_eq!(err.code, "import_changed_rows", "{err:?}");
+    // With `skip`, the mismatched withdrawal is skipped and the new deposit
+    // stays in requested wallet A (not redirected into B!).
+    let ok = execute_with(&conn, "p", "Bitstamp A", &backend("bitstamp", &fake_a.url), "bitstamp", &gate, "test", consent, None, Some(ChangedRows::Skip), None).unwrap();
+    assert_eq!(at(&ok, "merged_into"), &Py::Null);
+    assert_eq!(at(&ok, "wallet"), &Py::from("Bitstamp A"));
+    assert_eq!(count(&conn, "SELECT count(*) FROM transactions WHERE wallet_id='w1'"), 1);
+    assert_eq!(count(&conn, "SELECT count(*) FROM transactions WHERE wallet_id='w2'"), 1);
 }

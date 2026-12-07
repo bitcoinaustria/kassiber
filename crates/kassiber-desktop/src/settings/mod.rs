@@ -20,6 +20,7 @@ pub mod effects;
 pub mod market;
 pub mod model;
 pub mod network;
+pub mod nodecard;
 pub mod prefpath;
 pub mod privacy;
 pub mod search;
@@ -550,6 +551,7 @@ pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
             network::on_reply(app, tag, r);
             market::on_reply(app, tag, r);
             backend::on_reply(app, tag, r);
+            nodecard::on_reply(app, tag, r);
             ai::on_reply(app, tag, r);
             aiform::on_reply(app, tag, r);
             data::on_reply(app, tag, r);

@@ -1210,6 +1210,245 @@ fn wallet_identity() -> Option<kassiber_wallets::CreationIdentity> {
 }
 
 impl RealBook {
+    /// `ui.backends.query`: one fixed network question for one Bitcoin
+    /// backend (the named one, else the book's default). Reached only for one
+    /// explicit registered daemon request (the desktop's action, or a
+    /// consented AI or MCP tool call), so the request is granted here; the
+    /// gate still refuses it in offline mode and under `KASSIBER_NO_EGRESS`.
+    fn backend_query(&mut self, args: &Value) -> Result<Value, AppError> {
+        use kassiber_net::{Gate, Ledger};
+        use kassiber_wallets::backend_query;
+        let args = serde_json::from_str::<serde_json::Value>(
+            &kassiber_pyjson::dumps(args, &Default::default())
+                .map_err(|_| AppError::new("validation", "Invalid backend question"))?,
+        )
+        .map_err(|_| AppError::new("validation", "Invalid backend question"))?;
+        let question = backend_query::parse(&args)?;
+        let name = match args.get("backend") {
+            None | Some(serde_json::Value::Null) => "",
+            Some(serde_json::Value::String(name)) => name.as_str(),
+            Some(_) => return Err(AppError::new("validation", "backend must be a string")),
+        };
+        let backend = kassiber_wallets::sync::resolve_backend(self.conn()?, &self.backends, name)?;
+        let gate = Gate::new(live_offline_state, Ledger::process());
+        let value = backend_query::run(
+            &backend,
+            &question,
+            &gate,
+            crate::version::current(),
+            std::time::Instant::now() + backend_query::BUDGET,
+        )?;
+        kassiber_pytext::loads(&value.to_string())
+            .map_err(|_| AppError::new("internal_error", "Invalid backend answer"))
+    }
+
+    /// `wallets checkpoints check` / `ui.wallets.checkpoints.check`: ask one
+    /// Bitcoin backend (the named one, else the book's default) which of a
+    /// chain-synced wallet's coins are unspent at its tip, and store the total
+    /// as a `node` balance checkpoint
+    /// (docs/reference/balance-checkpoints.md#checking-against-a-backend).
+    /// One explicit request; the gate still refuses it offline and under
+    /// `KASSIBER_NO_EGRESS`. No write lock is held while the backend answers.
+    fn holdings_check(&mut self, args: &Value, cli: bool) -> Result<Value, AppError> {
+        use kassiber_envelope::{get, py_str};
+        use kassiber_net::{Gate, Ledger};
+        use kassiber_wallets::backend_query::holdings;
+        let allowed: &[&str] = if cli {
+            &["wallet", "backend", "workspace", "profile"]
+        } else {
+            &["wallet", "backend", "expected_input_version"]
+        };
+        if let Value::Dict(fields) = args {
+            for (key, value) in fields {
+                let key = py_str(&match key {
+                    kassiber_pyjson::Key::Str(key) => Value::Str(key.clone()),
+                    _ => Value::Null,
+                });
+                let ignored = cli && matches!(value, Value::Null);
+                if !allowed.contains(&key.as_str()) && !ignored {
+                    return Err(AppError::new(
+                        "validation",
+                        "checkpoints check received unsupported arguments",
+                    ));
+                }
+            }
+        }
+        let text = |key: &str| -> Result<Option<String>, AppError> {
+            match get(args, key) {
+                None | Some(Value::Null) => Ok(None),
+                Some(Value::Str(v)) => Ok(v
+                    .as_str()
+                    .map(|v| v.trim().to_owned())
+                    .filter(|v| !v.is_empty())),
+                Some(_) => Err(AppError::new(
+                    "validation",
+                    format!("{key} must be a string"),
+                )),
+            }
+        };
+        let wallet_ref = text("wallet")?
+            .ok_or_else(|| AppError::new("validation", "checkpoints check requires wallet"))?;
+        let backend_name = text("backend")?.unwrap_or_default();
+        let scope = if cli {
+            dict(
+                ["workspace", "profile"]
+                    .map(|key| (key, get(args, key).cloned().unwrap_or(Value::Null))),
+            )
+        } else {
+            dict::<&str>([])
+        };
+        let conn = self.conn()?;
+        let (_, profile) = kassiber_setup::references::scope(conn, &scope)?;
+        let profile = py_str(get(&profile, "id").unwrap_or(&Value::Null));
+        let wallet = kassiber_wallets::resolve(conn, &profile, &wallet_ref)?;
+        let Some(kassiber_workspace::overview::ChainCoins {
+            known, networks, ..
+        }) = kassiber_workspace::overview::chain_coins(conn, &profile, &wallet.id)?
+        else {
+            return Err(AppError::new(
+                "validation",
+                format!("'{}' is not a chain-synced Bitcoin wallet", wallet.label),
+            )
+            .with_hint("Only wallets synced from a Bitcoin backend (descriptor or addresses) can be checked."));
+        };
+        let backend = kassiber_wallets::sync::resolve_backend(conn, &self.backends, &backend_name)?;
+        let backend_network = backend
+            .get("network")
+            .and_then(|n| n.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        if !networks.is_empty()
+            && !networks
+                .iter()
+                .any(|n| n.trim().to_ascii_lowercase() == backend_network)
+        {
+            return Err(AppError::new(
+                "validation",
+                format!(
+                    "Backend '{}' is on {backend_network}, not the wallet's network",
+                    backend.get("name").and_then(|n| n.as_str()).unwrap_or("")
+                ),
+            )
+            .with_hint("Choose a backend on the same Bitcoin network as the wallet."));
+        }
+        let gate = Gate::new(live_offline_state, Ledger::process());
+        let asked_at = kassiber_rates::time::now();
+        let observed = holdings::observe(
+            &backend,
+            &known,
+            &gate,
+            crate::version::current(),
+            std::time::Instant::now() + holdings::BUDGET,
+        )?;
+        let kind = backend.get("kind").and_then(|k| k.as_str()).unwrap_or("");
+        let name = backend.get("name").and_then(|n| n.as_str()).unwrap_or("");
+        let mut value = kassiber_workspace::balance_checks::record_check(
+            conn,
+            &profile,
+            args,
+            &kassiber_wallets::checkpoints::Check {
+                wallet_id: &wallet.id,
+                as_of_us: asked_at,
+                amount_msat: observed.balance_msat(),
+                coverage: observed.coverage,
+                backend_kind: kind,
+                backend_name: name,
+                tip_height: observed.tip_height,
+                tip_hash: &observed.tip_hash,
+            },
+        )?;
+        let differences =
+            kassiber_pytext::loads(&holdings::differences(&known, &observed).to_string())
+                .map_err(|_| AppError::new("internal_error", "Invalid holdings check"))?;
+        kassiber_envelope::set(
+            &mut value,
+            "check",
+            dict([
+                ("backend", s(name)),
+                ("backend_kind", s(kind)),
+                ("tip_height", Value::Int(observed.tip_height.into())),
+                ("tip_hash", s(observed.tip_hash.as_str())),
+                ("coverage", s(observed.coverage)),
+                (
+                    "coins_asked",
+                    Value::Int(
+                        (if observed.coverage == "known_outputs" {
+                            known.unspent.len()
+                        } else {
+                            known.scripts.len()
+                        } as i64)
+                            .into(),
+                    ),
+                ),
+                ("differences", differences),
+                ("note", s(kassiber_wallets::backend_query::NOTE)),
+            ]),
+        );
+        Ok(value)
+    }
+
+    /// `ui.wallets.spend_cost`: what spending a chain-synced wallet's stored
+    /// coins would cost at the given fee rates (docs/reference/ai.md#spending-cost).
+    /// Local: it contacts nothing and writes nothing.
+    fn spend_cost(&mut self, args: &Value) -> Result<Value, AppError> {
+        use kassiber_envelope::{get, py_str};
+        let invalid = |m: &str| AppError::new("validation", m.to_owned());
+        if let Value::Dict(fields) = args {
+            for (key, _) in fields {
+                let key = match key {
+                    kassiber_pyjson::Key::Str(k) => py_str(&Value::Str(k.clone())),
+                    _ => String::new(),
+                };
+                if !["wallet", "sat_per_vb"].contains(&key.as_str()) {
+                    return Err(invalid("spend_cost received unsupported arguments"));
+                }
+            }
+        }
+        let wallet_ref = match get(args, "wallet") {
+            Some(Value::Str(w)) => w.as_str().unwrap_or_default().trim().to_owned(),
+            _ => String::new(),
+        };
+        if wallet_ref.is_empty() {
+            return Err(invalid("spend_cost requires wallet"));
+        }
+        let number = |v: &Value| match v {
+            Value::Int(n) => i64::try_from(n.clone()).ok().map(|n| n as f64),
+            Value::Float(f) => Some(*f),
+            _ => None,
+        };
+        let rates: Vec<f64> = match get(args, "sat_per_vb") {
+            Some(Value::List(list)) => list.iter().map(number).collect::<Option<_>>(),
+            Some(value) => number(value).map(|r| vec![r]),
+            None => None,
+        }
+        .filter(|rates: &Vec<f64>| {
+            !rates.is_empty()
+                && rates.len() <= kassiber_wallets::spend_cost::MAX_RATES
+                && rates
+                    .iter()
+                    .all(|r| r.is_finite() && *r > 0.0 && *r <= 10_000.0)
+        })
+        .ok_or_else(|| {
+            invalid("sat_per_vb must be a fee rate or a list of up to 6 (0 to 10000 sat/vB)")
+        })?;
+        let conn = self.conn()?;
+        let (_, profile) = kassiber_setup::references::scope(conn, &dict::<&str>([]))?;
+        let profile = py_str(get(&profile, "id").unwrap_or(&Value::Null));
+        let wallet = kassiber_wallets::resolve(conn, &profile, &wallet_ref)?;
+        let Some(coins) = kassiber_workspace::overview::chain_coins(conn, &profile, &wallet.id)?
+        else {
+            return Err(AppError::new(
+                "validation",
+                format!("'{}' is not a chain-synced Bitcoin wallet", wallet.label),
+            ));
+        };
+        let mut out = kassiber_wallets::spend_cost::estimate(&coins.coins, &rates);
+        out["wallet"] = serde_json::json!(wallet.label);
+        kassiber_pytext::loads(&out.to_string())
+            .map_err(|_| AppError::new("internal_error", "Invalid spending estimate"))
+    }
+
     /// Workspace shell reads (`kassiber-workspace`); `None` for other operations.
     fn workspace_read(&self, operation: &str, args: &Value) -> Option<Result<Value, AppError>> {
         use kassiber_envelope::{get, truthy};
@@ -1674,6 +1913,29 @@ impl Book for RealBook {
         }
         if certificates::COMMANDS.contains(&operation) {
             return self.backend_certificate(operation, args);
+        }
+        if operation == "ui.backends.query" {
+            return self.backend_query(args);
+        }
+        if operation == "ui.wallets.spend_cost" {
+            return self.spend_cost(args);
+        }
+        if matches!(
+            operation,
+            "wallets.checkpoints.check" | "ui.wallets.checkpoints.check"
+        ) {
+            return self.holdings_check(args, operation.starts_with("wallets."));
+        }
+        if operation == "backends.query" {
+            // `kassiber backends query`: the same questions from the CLI, an
+            // explicit user command. Only the question's own arguments pass.
+            let keys = ["question", "backend", "height", "hash", "txid"];
+            let picked = kassiber_envelope::dict(keys.iter().filter_map(|key| {
+                kassiber_envelope::get(args, key)
+                    .filter(|value| !matches!(value, Value::Null))
+                    .map(|value| (*key, value.clone()))
+            }));
+            return self.backend_query(&picked);
         }
         if operation == "ui.backends.lightning.test" {
             // One explicit desktop request for one configured backend.

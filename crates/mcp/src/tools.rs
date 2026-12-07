@@ -90,6 +90,8 @@ fn registry_aliases(name: &str) -> Option<&'static [&'static str]> {
         "ui.journals.quarantine_explain" => &["daemon:ui.journals.quarantine"],
         // Rust only: a wallet's balance walk beside its checkpoints.
         "ui.wallets.balance_trace" => &["daemon:ui.wallets.checkpoints.list"],
+        // Rust only: a local spending estimate from the stored coins.
+        "ui.wallets.spend_cost" => &["daemon:ui.wallets.utxos"],
         "ui.transactions.verify" => &["cli:transactions.verify"],
         // Rust only: the server's own failed calls for its book, read from
         // RAM like the desktop's log snapshot.
@@ -117,12 +119,14 @@ const EGRESS_WITHOUT_FLAG: [&str; 6] = [
 /// `MUTATING_TOOL_HINTS`: `(destructiveHint, idempotentHint)` for every
 /// mutating tool MCP exposes. A mutating tool missing here is not exposed
 /// until a reviewer classifies it.
-pub const MUTATING_TOOL_HINTS: [(&str, bool, bool); 64] = [
+pub const MUTATING_TOOL_HINTS: [(&str, bool, bool); 65] = [
     // Rust only: a coverage statement, set or cleared, replaces the last one.
     ("ui.sources.attest_coverage", false, true),
     // Rust only (docs/reference/balance-checkpoints.md); removing deletes.
     ("ui.wallets.checkpoints.add", false, false),
     ("ui.wallets.checkpoints.remove", true, true),
+    // A holdings check stores one more backend checkpoint each time.
+    ("ui.wallets.checkpoints.check", false, false),
     ("ui.wallets.sync", false, true),
     ("ui.journals.process", false, true),
     ("ui.maintenance.configure", false, true),
