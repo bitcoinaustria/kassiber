@@ -90,7 +90,10 @@ and per-disposal cost basis are RP2's, read back off the journal entries.
 (originally in `kassiber/core/exit_tax.py`, now `crates/reports/src/exit_tax.rs`) is the keystone. `report_exit_tax()` resolves
 scope, requires processed journals, fetches the ledger `state`, and calls it.
 The output is the frozen `ui.reports.exit_tax_preview` payload (camelCase),
-reused verbatim by the CLI JSON output.
+reused verbatim by the CLI JSON output. An opt-in `assumed_btc_price` (Rust
+only) values Bitcoin at a what-if price and adds `assumedBtcPrice` to that
+payload; without it the payload is unchanged, and exports refuse it
+([what-if price](../reference/tax.md#exit-tax-what-if-price)).
 
 - **Austria:** exclude Altbestand (tax-free), apply 27.5% to net Neubestand
   gains, set the collection-timing flag from `destination`.

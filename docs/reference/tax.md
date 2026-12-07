@@ -731,6 +731,24 @@ For departure 2024-12-31, a receipt at 2025-01-01 00:30 Europe/Vienna
 from departure 2024-03-31. The FMV age limit remains 24 elapsed hours;
 it does not expand to cover a 25-hour autumn departure day.
 
+### Exit-tax what-if price
+
+The preview (`reports exit-tax --assumed-btc-price`,
+`ui.reports.exit_tax_preview` and its AI/MCP tool `assumed_btc_price`) takes an
+optional what-if price for one BTC in the book's currency: a positive amount in
+plain notation with at most two decimals (a string; the daemon also takes an
+integer). Every BTC and Liquid BTC holding is then valued at it instead of a
+market quote. The inventory, cost basis, Alt/Neu split, rate and every other
+rule stay the core's; other crypto assets keep their market quotes. The answer
+says it is a what-if: a top-level `assumedBtcPrice`, `fmvSource` rows with
+source `assumed` and no `asOf`, and the EXIT-012 assumption line. Without the
+argument the preview and its shape are unchanged.
+
+The price is a planning figure only. The PDF and XLSX handoffs always rest on
+market quotes: their models ignore the argument, and
+`ui.reports.export_exit_tax_pdf`/`_xlsx` refuse it with a `validation` error,
+so a document for the Steuerberater never carries an assumed price.
+
 ## Rates and tax input quality
 
 CSV exports stage ordinary files in the destination directory, preserve file

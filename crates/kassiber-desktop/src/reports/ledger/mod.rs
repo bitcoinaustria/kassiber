@@ -4,8 +4,8 @@
 //!
 //! - `journals`: the State tab (metrics, entry mix, latest rows);
 //! - `reportable`: the Ledger entries tab (the `ReviewDataTable` "journal-events" worklist);
-//! - `exit_tax`: the Wegzugsbesteuerung estimate, its date picker, destination select and the
-//!   PDF/XLSX handoff with the native Save As;
+//! - `exit_tax`: the Wegzugsbesteuerung estimate, its departure day and destination controls
+//!   and the PDF/XLSX handoff with the native Save As;
 //! - `common`: the page frame, tables, tabs, tones and skeleton both screens draw with.
 //!
 //! Reads (local only, on mount, as the web's `useDaemon` hooks): `ui.journals.snapshot`,
@@ -276,6 +276,11 @@ pub const SCENES: &[super::Scene] = &[
         open(a, "/exit-tax");
         exit_tax::scene_set_date(a, "2025-11-10");
     }),
+    ("reports-exit-tax-whatif", |a| {
+        open(a, "/exit-tax");
+        exit_tax::scene_set_date(a, "2025-11-10");
+        exit_tax::scene_set_assumed(a, "150000");
+    }),
     ("reports-exit-tax-picker", |a| {
         open(a, "/exit-tax");
         exit_tax::scene_open_picker(a);
@@ -284,9 +289,15 @@ pub const SCENES: &[super::Scene] = &[
         open(a, "/exit-tax");
         exit_tax::scene_set_destination(a, "third_country");
     }),
-    ("reports-exit-tax-select", |a| {
+    ("reports-exit-tax-hidden", |a| {
+        a.prefs.privacy = crate::app::Privacy::HideAmounts;
         open(a, "/exit-tax");
-        a.reports.ledger.exit.popup = Some(exit_tax::Popup::Destination);
+        exit_tax::scene_set_date(a, "2025-11-10");
+    }),
+    ("reports-exit-tax-filled-light", |a| {
+        a.prefs.theme = crate::app::ThemeMode::Light;
+        open(a, "/exit-tax");
+        exit_tax::scene_set_date(a, "2025-11-10");
     }),
     ("reports-exit-tax-exported", |a| {
         open(a, "/exit-tax");

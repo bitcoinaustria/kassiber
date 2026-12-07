@@ -447,57 +447,62 @@
     }
   },
   "exitTaxFmv": {
-    "title": "Fair market value",
-    "asOf": "As of:",
     "unavailable": "Unavailable",
     "source": {
       "cache": "Cache",
       "transaction": "Transaction",
-      "missing": "Missing"
+      "missing": "Missing",
+      "assumed": "What-if"
     },
-    "incomplete": "Estimate incomplete: no usable FMV quote for {{assets}}."
+    "price": "{{asset}} price",
+    "sourceAsOf": "{{source}} · as of {{asOf}}",
+    "assumed": "Your what-if price"
   },
   "exitTaxDepartureTimezone": "Departure timezone: {{timezone}}",
   "exitTaxReadiness": {
     "title": "This estimate is incomplete.",
     "journals": "Journals are not processed yet.",
-    "quarantines_one": "{{count}} quarantined transaction is excluded. Resolve it in the <queue>quarantine queue</queue> before relying on the number.",
-    "quarantines_other": "{{count}} quarantined transactions are excluded. Resolve them in the <queue>quarantine queue</queue> before relying on the number.",
-    "exportDraft": "Incomplete draft — exports remain available for review."
+    "exportDraft": "Incomplete draft — exports remain available for review.",
+    "body": "Its figures can still change until these are resolved.",
+    "quarantined_one": "{{count}} quarantined transaction is left out.",
+    "quarantined_other": "{{count}} quarantined transactions are left out.",
+    "openJournals": "Open Journals",
+    "openReview": "Review",
+    "prices": "No usable market price for {{assets}} on the departure day.",
+    "fetchPrice": "Fetch current price",
+    "fetchPriceHelp": "Asks your price provider for today's BTC price (an online request).",
+    "openMarketData": "Market data"
   },
   "exitTax": {
     "description": "Estimate the Austrian Wegzugsbesteuerung on your Bitcoin if you give up tax residence — a deemed disposal at fair market value. Hand the draft to your Steuerberater.",
     "departureDate": "Departure date",
     "pickDate": "Pick a date",
-    "calendar": {
-      "previousMonth": "Previous month",
-      "nextMonth": "Next month"
-    },
     "destination": {
       "label": "Destination",
       "euEea": "EU / EEA member state",
-      "thirdCountry": "Third country (non-EU/EEA)"
+      "thirdCountry": "Third country (non-EU/EEA)",
+      "euEeaShort": "EU / EEA",
+      "thirdCountryShort": "Third country"
     },
     "loadFailed": "Could not load the exit-tax estimate",
     "unknownError": "Unknown error.",
     "headline": {
       "title": "Estimated exit tax",
-      "rate": "{{rate}} of {{gain}} taxable gain",
-      "rateNeu": "{{rate}} of {{gain}} taxable Neubestand gain",
-      "on": "on {{gain}} taxable gain",
-      "onNeu": "on {{gain}} taxable Neubestand gain",
       "neuGain": "Neubestand gain",
       "taxableGain": "Taxable gain",
       "altExcluded": "Altbestand (excluded)",
       "excludedHoldings": "Excluded holdings",
-      "method": "Method",
-      "jurisdiction": "Jurisdiction"
+      "method": "Method"
     },
     "timing": {
       "deferredTitle": "Assessed but deferred until you sell",
       "deferredBody": "For an EU/EEA move the tax is assessed but, on application, not collected until you actually dispose of the assets (Nichtfestsetzung, § 27 Abs 6 Z 1 lit a).",
       "dueTitle": "Due immediately on departure",
-      "dueBody": "For a third-country (non-EU/EEA) move the deemed-disposal tax falls due at departure."
+      "dueBody": "For a third-country (non-EU/EEA) move the deemed-disposal tax falls due at departure.",
+      "deferredShort": "Deferred",
+      "deferredLine": "Until you sell, on application",
+      "dueShort": "On departure",
+      "dueLine": "Third-country move"
     },
     "columns": {
       "asset": "Asset",
@@ -515,23 +520,72 @@
       "taxable": "Taxable",
       "altTaxFree": "Altbestand · tax-free",
       "taxFree": "Tax-free",
-      "excluded": "excluded"
+      "excluded": "excluded",
+      "description": "Each lot as if sold at market value on the departure day.",
+      "openAlt": "Show the acquisitions up to 28 February 2021 in Transactions",
+      "openNeu": "Show the acquisitions from 1 March 2021 to departure in Transactions",
+      "openAll": "Show the acquisitions up to departure in Transactions"
     },
     "holdings": {
-      "title": "Wallet holdings (context)"
+      "title": "Wallet holdings",
+      "description": "For context: the lots above carry the tax."
     },
     "handoff": {
       "title": "Steuerberater handoff",
       "body": "Export the estimate for your tax adviser to review and stamp.",
       "exportPdf": "Export PDF",
       "exportXlsx": "Export XLSX",
-      "saved": "Saved {{format}} handoff — {{file}}"
+      "saved": "Saved {{format}} handoff — {{file}}",
+      "pdfTitle": "Handoff PDF",
+      "pdfDetail": "The estimate, its lots and assumptions",
+      "xlsxTitle": "Workbook",
+      "xlsxDetail": "Overview and lots as XLSX"
     },
     "exportFailed": "Export failed.",
     "assumptions": {
       "title": "Assumptions & review"
     },
-    "historicalNote": "Historical note. Exit taxation has a dark lineage: the “Reichsfluchtsteuer” (Reich flight tax) began in 1931 as a Weimar-era capital-flight levy, but from 1933 the Nazi regime turned it into an instrument to strip Jews and others of their assets as they fled persecution."
+    "historicalNote": "Historical note. Exit taxation has a dark lineage: the “Reichsfluchtsteuer” (Reich flight tax) began in 1931 as a Weimar-era capital-flight levy, but from 1933 the Nazi regime turned it into an instrument to strip Jews and others of their assets as they fled persecution.",
+    "estimate": "Estimate",
+    "retry": "Try again",
+    "loading": "Loading the estimate…",
+    "metrics": {
+      "label": "Exit tax figures",
+      "provisional": "Provisional",
+      "provisionalHelp": "The estimate is incomplete, so this figure can still change.",
+      "taxRate": "{{rate}} of the taxable gain",
+      "taxNoRate": "On the taxable gain",
+      "atMarketValue": "At market value",
+      "collection": "Collection"
+    },
+    "basis": {
+      "title": "Basis"
+    },
+    "split": {
+      "title": "Market value at departure",
+      "description": "What stays tax-free, the cost basis, and the gain the tax is levied on.",
+      "taxNote": "Part of the gain"
+    },
+    "whatIf": {
+      "label": "What-if BTC price",
+      "market": "Market",
+      "marketHelp": "The market price on the departure day",
+      "preset": {
+        "down25": "−25%",
+        "up25": "+25%",
+        "up50": "+50%",
+        "double": "×2"
+      },
+      "custom": "Custom BTC price",
+      "placeholder": "Custom price",
+      "customHelp": "Type a price for one BTC and press Enter",
+      "invalid": "Enter a positive amount, e.g. 150000 or 98500.50.",
+      "active": "Every BTC and Liquid BTC holding is valued at {{price}}: a planning figure. Exports keep market prices.",
+      "tag": "What-if · BTC {{price}}",
+      "tagHelp": "A planning figure at the price you set, not the market price. Exports keep market prices.",
+      "atPrice": "At {{price}} per BTC",
+      "exportsUseMarket": "Exports use market prices, not your what-if price."
+    }
   },
   "widgets": {
     "tax": {

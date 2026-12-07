@@ -257,6 +257,8 @@ pub(crate) fn fmv(
     Ok((found, row))
 }
 
+/// The estimate at market prices: what every export and the PDF model use. An
+/// `assumed_btc_price` in `args` is ignored here; only [`preview`] reads it.
 pub(super) fn report(
     conn: &Connection,
     workspace: &Value,
@@ -264,7 +266,65 @@ pub(super) fn report(
     args: &Value,
     sources: &dyn kassiber_setup::Sources,
 ) -> Result<Value> {
-    inventory(conn, workspace, profile, args, sources, None)
+    inventory(conn, workspace, profile, args, sources, None, None)
+}
+
+/// The preview read (`reports exit-tax`, `ui.reports.exit_tax_preview`): as [`report`],
+/// or with every Bitcoin holding (BTC and Liquid BTC) valued at `assumed_btc_price`, a
+/// what-if price in the book's currency, when the caller gives one. Such an answer names
+/// the price (`assumedBtcPrice`, quote source `assumed`, an assumption line); exports
+/// refuse the argument, so a filed document always rests on market quotes.
+pub(super) fn preview(
+    conn: &Connection,
+    workspace: &Value,
+    profile: &Value,
+    args: &Value,
+    sources: &dyn kassiber_setup::Sources,
+) -> Result<Value> {
+    let assumed = assumed_price(args)?;
+    inventory(
+        conn,
+        workspace,
+        profile,
+        args,
+        sources,
+        None,
+        assumed.as_ref(),
+    )
+}
+
+/// `assumed_btc_price`: absent, null or empty for market prices, else a positive amount in
+/// the book's currency (a decimal string or an integer), at most cent precision and below
+/// a trillion.
+pub(crate) fn assumed_price(args: &Value) -> Result<Option<Decimal>> {
+    let raw = value(args, "assumed_btc_price");
+    let invalid = || {
+        AppError::new("validation", "Invalid assumed BTC price")
+            .with_hint("Give a positive amount in the book's currency, e.g. 120000 or 98500.50.")
+    };
+    let price = match raw {
+        Value::Null => return Ok(None),
+        Value::Int(_) => decimal(raw).map_err(|_| invalid())?,
+        Value::Str(t) => {
+            let t = t.as_str().ok_or_else(invalid)?.trim();
+            if t.is_empty() {
+                return Ok(None);
+            }
+            // Plain notation only (no exponent, sign or spaces inside), as the AI schema's.
+            if !t.chars().all(|c| c.is_ascii_digit() || c == '.') {
+                return Err(invalid());
+            }
+            t.parse::<Decimal>().map_err(|_| invalid())?
+        }
+        _ => return Err(invalid()),
+    };
+    let cents = price
+        .quantize(-2, &Context::new(32, Rounding::HalfUp))
+        .map_err(|_| invalid())?;
+    if !price.is_positive() || cents != price || price.adjusted() >= 12 {
+        return Err(invalid());
+    }
+    Ok(Some(price))
 }
 
 /// `compute_deemed_disposal` over a caller's BTC/L-BTC journal entries with
@@ -277,7 +337,7 @@ pub fn overview_inventory(
     sources: &dyn kassiber_setup::Sources,
 ) -> Result<Value> {
     let empty = dict::<&str>([]);
-    inventory(conn, &empty, profile, &empty, sources, Some(entries))
+    inventory(conn, &empty, profile, &empty, sources, Some(entries), None)
 }
 
 fn inventory(
@@ -287,6 +347,7 @@ fn inventory(
     args: &Value,
     sources: &dyn kassiber_setup::Sources,
     supplied: Option<Vec<Value>>,
+    assumed: Option<&Decimal>,
 ) -> Result<Value> {
     let is_at = crate::country::austrian(
         &kassiber_pytext::strip(&text(profile, "tax_country")).to_lowercase(),
@@ -439,7 +500,24 @@ fn inventory(
         )
         .collect();
     for asset in &held_assets {
-        let (rate, source) = fmv(conn, asset, &fiat, cutoff, &fallback)?;
+        let (rate, source) = match assumed.filter(|_| kassiber_store::assets::is_bitcoin(asset)) {
+            // A what-if price stands in for the market quote; no quote is looked up.
+            Some(price) => (
+                Some(price.clone()),
+                dict([
+                    ("asset", s(asset.as_str())),
+                    ("rate", float(price)?),
+                    (
+                        "pair",
+                        s(kassiber_rates::transaction_rate_pair(asset, &fiat)
+                            .unwrap_or_else(|| format!("{asset}-{fiat}"))),
+                    ),
+                    ("asOf", Value::Null),
+                    ("source", s("assumed")),
+                ]),
+            ),
+            None => fmv(conn, asset, &fiat, cutoff, &fallback)?,
+        };
         rates.insert(asset.clone(), rate);
         sources_out.push(source);
     }
@@ -585,6 +663,9 @@ fn inventory(
     {
         assumptions.push(note("missing"));
     }
+    if assumed.is_some() {
+        assumptions.push(note("_ASSUMPTION_ASSUMED_PRICE"));
+    }
     let quarantines: i64 = conn
         .query_row(
             "SELECT COUNT(*) FROM journal_quarantines WHERE profile_id=?",
@@ -592,7 +673,7 @@ fn inventory(
             |r| r.get(0),
         )
         .map_err(sql_error)?;
-    Ok(dict([
+    let mut out = dict([
         (
             "workspace",
             if truthy(value(workspace, "label")) {
@@ -676,7 +757,12 @@ fn inventory(
                 ("missingFmvAssets", Value::List(missing)),
             ]),
         ),
-    ]))
+    ]);
+    // Only a what-if answer carries the field, so a market-price answer keeps its shape.
+    if let (Some(price), Value::Dict(fields)) = (assumed, &mut out) {
+        fields.push(("assumedBtcPrice".into(), float(price)?));
+    }
+    Ok(out)
 }
 fn add_optional(a: Option<Decimal>, b: Option<&Decimal>) -> Result<Option<Decimal>> {
     a.zip(b)
@@ -1054,6 +1140,105 @@ mod tests {
                 .unwrap();
         }
     }
+    #[test]
+    fn assumed_prices_are_positive_cents_or_absent() {
+        let args = |v: Value| dict([("assumed_btc_price", v)]);
+        for ok in ["150000", "98500.5", "98500.50", " 7 ", "0.01"] {
+            assert!(assumed_price(&args(s(ok))).unwrap().is_some(), "{ok}");
+        }
+        assert!(assumed_price(&args(Value::from(120_000)))
+            .unwrap()
+            .is_some());
+        for absent in [Value::Null, s(""), s("  ")] {
+            assert!(assumed_price(&args(absent)).unwrap().is_none());
+        }
+        assert!(assumed_price(&dict::<&str>([])).unwrap().is_none());
+        for bad in [
+            s("0"),
+            s("-1"),
+            s("1.234"),
+            s("NaN"),
+            s("Infinity"),
+            s("1e3"),
+            s("abc"),
+            s("1000000000000"),
+            Value::Bool(true),
+            Value::from(0),
+        ] {
+            let err = assumed_price(&args(bad.clone())).unwrap_err();
+            assert_eq!(err.code, "validation", "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn an_assumed_price_values_bitcoin_in_the_preview_only() {
+        let mut cases: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/data/exit_tax.json")).unwrap();
+        normalize_numbers(&mut cases);
+        let root = tempfile::tempdir().unwrap();
+        let book = kassiber_store::Book::create(&root.path().join("data"), None).unwrap();
+        let conn = book.connection();
+        conn.execute_batch(include_str!("../tests/data/book.sql"))
+            .unwrap();
+        let mut checked = 0usize;
+        for case in cases.as_array().unwrap() {
+            if case["expected"].get("error").is_some() {
+                continue;
+            }
+            conn.execute_batch("SAVEPOINT exit_assumed").unwrap();
+            conn.execute_batch(case["sql"].as_str().unwrap()).unwrap();
+            let args = kassiber_pytext::loads(case["args_json"].as_str().unwrap()).unwrap();
+            let market = execute_with_sources(conn, "reports.exit-tax", &args, &Fixed).unwrap();
+            let mut what_if_args = args.clone();
+            kassiber_envelope::set(&mut what_if_args, "assumed_btc_price", s("150000"));
+            let what_if =
+                execute_with_sources(conn, "reports.exit-tax", &what_if_args, &Fixed).unwrap();
+            // The market answer never names an assumed price.
+            assert!(
+                kassiber_envelope::get(&market, "assumedBtcPrice").is_none(),
+                "{}",
+                case["name"]
+            );
+            assert_eq!(
+                value(&what_if, "assumedBtcPrice"),
+                &float(&"150000".parse().unwrap()).unwrap()
+            );
+            for quote in artifact_csv::list(value(&what_if, "fmvSource")) {
+                let bitcoin = kassiber_store::assets::is_bitcoin(&text(quote, "asset"));
+                assert_eq!(
+                    text(quote, "source") == "assumed",
+                    bitcoin,
+                    "{} {}",
+                    case["name"],
+                    text(quote, "asset")
+                );
+                if bitcoin {
+                    assert_eq!(value(quote, "asOf"), &Value::Null);
+                }
+            }
+            assert!(
+                artifact_csv::list(value(&what_if, "assumptions"))
+                    .iter()
+                    .any(|n| py_str(n).starts_with("EXIT-012")),
+                "{}",
+                case["name"]
+            );
+            // Exports and their models rest on market quotes whatever the args say.
+            let model = exit_pdf::model(conn, &what_if_args, &Fixed).unwrap();
+            let plain = exit_pdf::model(conn, &args, &Fixed).unwrap();
+            assert_eq!(
+                encoded(value(&model, "report")),
+                encoded(value(&plain, "report")),
+                "{} pdf model",
+                case["name"]
+            );
+            conn.execute_batch("ROLLBACK TO exit_assumed; RELEASE exit_assumed")
+                .unwrap();
+            checked += 1;
+        }
+        assert!(checked > 0);
+    }
+
     #[test]
     fn exit_departure_errors_distinguish_malformed_days_from_naive_times() {
         let conn = Connection::open_in_memory().unwrap();

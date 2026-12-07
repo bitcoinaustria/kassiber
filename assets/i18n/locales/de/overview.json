@@ -447,57 +447,62 @@
     }
   },
   "exitTaxFmv": {
-    "title": "Marktwert",
-    "asOf": "Stand:",
     "unavailable": "Nicht verfügbar",
     "source": {
       "cache": "Cache",
       "transaction": "Transaktion",
-      "missing": "Fehlend"
+      "missing": "Fehlend",
+      "assumed": "Annahme"
     },
-    "incomplete": "Schätzung unvollständig: kein verwendbarer Marktkurs für {{assets}}."
+    "price": "Kurs {{asset}}",
+    "sourceAsOf": "{{source}} · Stand {{asOf}}",
+    "assumed": "Dein angenommener Kurs"
   },
   "exitTaxDepartureTimezone": "Zeitzone des Wegzugs: {{timezone}}",
   "exitTaxReadiness": {
     "title": "Diese Schätzung ist unvollständig.",
     "journals": "Die Journale wurden noch nicht verarbeitet.",
-    "quarantines_one": "{{count}} Transaktion in Quarantäne ist ausgeschlossen. Kläre sie in der <queue>Quarantäneliste</queue>, bevor du dich auf den Betrag verlässt.",
-    "quarantines_other": "{{count}} Transaktionen in Quarantäne sind ausgeschlossen. Kläre sie in der <queue>Quarantäneliste</queue>, bevor du dich auf den Betrag verlässt.",
-    "exportDraft": "Unvollständiger Entwurf — Exporte bleiben zur Prüfung verfügbar."
+    "exportDraft": "Unvollständiger Entwurf — Exporte bleiben zur Prüfung verfügbar.",
+    "body": "Bis dahin können sich die Beträge noch ändern.",
+    "quarantined_one": "{{count}} Transaktion in Quarantäne ist nicht enthalten.",
+    "quarantined_other": "{{count}} Transaktionen in Quarantäne sind nicht enthalten.",
+    "openJournals": "Journale öffnen",
+    "openReview": "Prüfen",
+    "prices": "Kein verwendbarer Marktkurs für {{assets}} am Wegzugstag.",
+    "fetchPrice": "Aktuellen Kurs abrufen",
+    "fetchPriceHelp": "Fragt deinen Kursanbieter nach dem heutigen BTC-Kurs (eine Online-Anfrage).",
+    "openMarketData": "Marktdaten"
   },
   "exitTax": {
     "description": "Wegzugsbesteuerung für deine Bitcoin bei Aufgabe der österreichischen steuerlichen Ansässigkeit (§ 27 Abs 6 EStG). Schätzung zum Marktwert am gewählten Wegzugsdatum.",
     "departureDate": "Wegzugsdatum",
     "pickDate": "Datum wählen",
-    "calendar": {
-      "previousMonth": "Vorheriger Monat",
-      "nextMonth": "Nächster Monat"
-    },
     "destination": {
       "label": "Zielstaat",
       "euEea": "EU-/EWR-Mitgliedstaat",
-      "thirdCountry": "Drittstaat (nicht EU/EWR)"
+      "thirdCountry": "Drittstaat (nicht EU/EWR)",
+      "euEeaShort": "EU/EWR",
+      "thirdCountryShort": "Drittstaat"
     },
     "loadFailed": "Die Schätzung der Wegzugsbesteuerung konnte nicht geladen werden",
     "unknownError": "Unbekannter Fehler.",
     "headline": {
       "title": "Geschätzte Wegzugsbesteuerung",
-      "rate": "{{rate}} auf {{gain}} steuerpflichtigen Gewinn",
-      "rateNeu": "{{rate}} auf {{gain}} steuerpflichtigen Gewinn aus Neubestand",
-      "on": "auf {{gain}} steuerpflichtigen Gewinn",
-      "onNeu": "auf {{gain}} steuerpflichtigen Gewinn aus Neubestand",
       "neuGain": "Gewinn Neubestand",
       "taxableGain": "Steuerpflichtiger Gewinn",
       "altExcluded": "Altbestand (ausgenommen)",
       "excludedHoldings": "Ausgenommene Bestände",
-      "method": "Methode",
-      "jurisdiction": "Steuergebiet"
+      "method": "Methode"
     },
     "timing": {
       "deferredTitle": "Ermittelt, aber bis zur Veräußerung aufgeschoben",
       "deferredBody": "Bei einem Wegzug in einen EU-/EWR-Staat wird die Steuer ermittelt, auf Antrag aber erst festgesetzt und erhoben, wenn du die Wirtschaftsgüter tatsächlich veräußerst (Nichtfestsetzung, § 27 Abs 6 Z 1 lit a EStG).",
       "dueTitle": "Sofort mit dem Wegzug fällig",
-      "dueBody": "Bei einem Wegzug in einen Drittstaat (nicht EU/EWR) wird die Steuer auf die fiktive Veräußerung mit dem Wegzug fällig."
+      "dueBody": "Bei einem Wegzug in einen Drittstaat (nicht EU/EWR) wird die Steuer auf die fiktive Veräußerung mit dem Wegzug fällig.",
+      "deferredShort": "Aufgeschoben",
+      "deferredLine": "Bis zur Veräußerung, auf Antrag",
+      "dueShort": "Mit dem Wegzug",
+      "dueLine": "Wegzug in einen Drittstaat"
     },
     "columns": {
       "asset": "Asset",
@@ -515,23 +520,72 @@
       "taxable": "Steuerpflichtig",
       "altTaxFree": "Altbestand · steuerfrei",
       "taxFree": "Steuerfrei",
-      "excluded": "ausgenommen"
+      "excluded": "ausgenommen",
+      "description": "Jeder Bestand, als würde er am Wegzugstag zum Marktwert veräußert.",
+      "openAlt": "Anschaffungen bis 28. Februar 2021 in Transaktionen anzeigen",
+      "openNeu": "Anschaffungen ab 1. März 2021 bis zum Wegzug in Transaktionen anzeigen",
+      "openAll": "Anschaffungen bis zum Wegzug in Transaktionen anzeigen"
     },
     "holdings": {
-      "title": "Wallet-Bestände (Übersicht)"
+      "title": "Wallet-Bestände",
+      "description": "Zur Übersicht: maßgeblich sind die Bestände oben."
     },
     "handoff": {
       "title": "Übergabe an die Steuerberatung",
       "body": "Exportiere die Schätzung, damit deine Steuerberatung sie prüfen und bestätigen kann.",
       "exportPdf": "PDF exportieren",
       "exportXlsx": "XLSX exportieren",
-      "saved": "{{format}}-Übergabe gespeichert — {{file}}"
+      "saved": "{{format}}-Übergabe gespeichert — {{file}}",
+      "pdfTitle": "Übergabe-PDF",
+      "pdfDetail": "Schätzung, Bestände und Annahmen",
+      "xlsxTitle": "Arbeitsmappe",
+      "xlsxDetail": "Übersicht und Bestände als XLSX"
     },
     "exportFailed": "Export fehlgeschlagen.",
     "assumptions": {
       "title": "Annahmen & Prüfung"
     },
-    "historicalNote": "Historischer Hinweis. Die Wegzugsbesteuerung hat eine dunkle Vorgeschichte: Die „Reichsfluchtsteuer“ entstand 1931 in der Weimarer Republik als Abgabe gegen Kapitalflucht, ab 1933 machte das NS-Regime sie zu einem Instrument, um Jüdinnen und Juden und andere Verfolgte bei ihrer Flucht ihres Vermögens zu berauben."
+    "historicalNote": "Historischer Hinweis. Die Wegzugsbesteuerung hat eine dunkle Vorgeschichte: Die „Reichsfluchtsteuer“ entstand 1931 in der Weimarer Republik als Abgabe gegen Kapitalflucht, ab 1933 machte das NS-Regime sie zu einem Instrument, um Jüdinnen und Juden und andere Verfolgte bei ihrer Flucht ihres Vermögens zu berauben.",
+    "estimate": "Schätzung",
+    "retry": "Erneut versuchen",
+    "loading": "Schätzung wird geladen …",
+    "metrics": {
+      "label": "Kennzahlen der Wegzugsbesteuerung",
+      "provisional": "Vorläufig",
+      "provisionalHelp": "Die Schätzung ist unvollständig, dieser Betrag kann sich noch ändern.",
+      "taxRate": "{{rate}} auf den steuerpflichtigen Gewinn",
+      "taxNoRate": "Auf den steuerpflichtigen Gewinn",
+      "atMarketValue": "Zum Marktwert",
+      "collection": "Fälligkeit"
+    },
+    "basis": {
+      "title": "Grundlagen"
+    },
+    "split": {
+      "title": "Marktwert beim Wegzug",
+      "description": "Was steuerfrei bleibt, die Anschaffungskosten und der Gewinn, auf den die Steuer anfällt.",
+      "taxNote": "Teil des Gewinns"
+    },
+    "whatIf": {
+      "label": "Angenommener BTC-Kurs",
+      "market": "Marktkurs",
+      "marketHelp": "Der Marktkurs am Wegzugstag",
+      "preset": {
+        "down25": "−25 %",
+        "up25": "+25 %",
+        "up50": "+50 %",
+        "double": "×2"
+      },
+      "custom": "Eigener BTC-Kurs",
+      "placeholder": "Eigener Kurs",
+      "customHelp": "Kurs für einen BTC eingeben und mit Enter übernehmen",
+      "invalid": "Gib einen positiven Betrag ein, z. B. 150000 oder 98500,50.",
+      "active": "Alle BTC- und Liquid-BTC-Bestände sind zu {{price}} bewertet: eine Planungszahl. Exporte verwenden weiterhin Marktkurse.",
+      "tag": "Annahme · BTC {{price}}",
+      "tagHelp": "Eine Planungszahl zum angenommenen Kurs, nicht zum Marktkurs. Exporte verwenden weiterhin Marktkurse.",
+      "atPrice": "Bei {{price}} je BTC",
+      "exportsUseMarket": "Exporte verwenden Marktkurse, nicht deinen angenommenen Kurs."
+    }
   },
   "widgets": {
     "tax": {
