@@ -372,8 +372,8 @@
   {
     "id": "wire-verify-nofollow",
     "file": "crates/release/src/verify.rs",
-    "find": "        options.custom_flags(nix::libc::O_NOFOLLOW);",
-    "replace": "",
+    "find": "options.custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK);",
+    "replace": "options.custom_flags(nix::libc::O_NONBLOCK);",
     "expect_failing": [
       "kassiber/black_box:test_verify_download_matches_python_for_success_and_every_refusal"
     ],
