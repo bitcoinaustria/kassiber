@@ -7,7 +7,8 @@
 //! - `cli` + `terminal`: the app binary doubling as the `kassiber` CLI, and the terminal
 //!   command it installs;
 //! - `notify`: OS notifications through the platform's API, fixed texts only;
-//! - `update`: the consent-gated update check through the CLI, its dialogs and the sidebar pill.
+//! - `update`: the consent-gated update check through the CLI, its dialogs and the sidebar pill;
+//! - `verify`: Verify download, the local check of a downloaded release file.
 //!
 //! `main` wires it: [`early_exit`] and [`claim_instance`] before anything starts, [`install`] on
 //! the `rune::App`, [`setup`], [`poll`], [`overlay`] and [`on_key`] in the app's hooks.
@@ -20,6 +21,7 @@ pub mod menu;
 pub mod notify;
 pub mod terminal;
 pub mod update;
+pub mod verify;
 
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -41,6 +43,7 @@ pub struct Ui {
     pub pending: Vec<Intent>,
     pub pending_since: Option<f64>,
     pub update: update::State,
+    pub verify: verify::State,
 }
 
 static HANDLE: OnceLock<rune::AppHandle<App>> = OnceLock::new();
@@ -214,12 +217,14 @@ pub fn poll(app: &mut App, tx: &mut Tx) -> bool {
         }
     }
     changed |= update::poll(app, tx);
+    changed |= verify::poll(app, tx);
     changed
 }
 
-/// Overlays: the update dialog.
+/// Overlays: the update dialog and Verify download.
 pub fn overlay(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     update::dialog(app, tk, layer);
+    verify::dialog(app, tk, layer);
 }
 
 /// The end of the key chain: menu accelerators nothing else took.
@@ -237,31 +242,137 @@ pub static SCENES: &[crate::app::Scene] = &[
     ("native-update-dialog", |a| {
         consent_scene(a);
         a.native.update.update = Some(synthetic_update());
-        a.native.update.dialog = Some(update::Dialog {
-            body: crate::i18n::tr(
-                "chrome:shell.version.availablePrompt",
-                &[("version", "0.99.0")],
-            ),
-            error: false,
-            open_url: Some(
-                "https://github.com/bitcoinaustria/kassiber/releases/tag/v0.99.0".into(),
-            ),
+        a.native.update.dialog = Some(update::Dialog::Available {
+            current: "0.22.78".into(),
+            latest: "0.99.0".into(),
+            url: "https://github.com/bitcoinaustria/kassiber/releases/tag/v0.99.0".into(),
         });
     }),
-    ("native-update-disabled", |a| {
-        a.native.update.dialog = Some(update::Dialog {
-            body: crate::i18n::t("chrome:shell.version.disabled"),
-            error: false,
-            open_url: None,
+    ("native-update-unverified", |a| {
+        consent_scene(a);
+        a.native.update.dialog = Some(update::Dialog::Message {
+            tone: update::Tone::Warn,
+            title: crate::i18n::t("chrome:shell.version.unverifiedTitle"),
+            body: crate::i18n::tr("chrome:shell.version.unverified", &[("version", "0.99.0")]),
+        });
+    }),
+    ("native-update-current", |a| {
+        consent_scene(a);
+        a.native.update.dialog = Some(update::Dialog::Message {
+            tone: update::Tone::Good,
+            title: crate::i18n::t("chrome:shell.version.currentTitle"),
+            body: crate::i18n::tr("chrome:shell.version.current", &[("version", "0.99.0")]),
+        });
+    }),
+    ("native-update-env-disabled", |a| {
+        a.native.update.dialog = Some(update::Dialog::Message {
+            tone: update::Tone::Warn,
+            title: crate::i18n::t("chrome:shell.version.envDisabledTitle"),
+            body: crate::i18n::t("chrome:shell.version.envDisabled"),
+        });
+    }),
+    ("native-update-failed", |a| {
+        consent_scene(a);
+        a.native.update.dialog = Some(update::Dialog::Message {
+            tone: update::Tone::Error,
+            title: crate::i18n::t("chrome:shell.version.failedTitle"),
+            body: crate::i18n::t("chrome:shell.version.checkFailed"),
+        });
+    }),
+    ("native-verify-empty", |a| verify::open(a)),
+    ("native-verify-running", |a| {
+        verify::open(a);
+        a.native.verify.file = Some(synthetic_download());
+        // A check that never answers: the scene shows it running.
+        let (send, rx) = std::sync::mpsc::channel();
+        std::mem::forget(send);
+        a.native.verify.job = Some(rx);
+    }),
+    ("native-verify-verified", |a| {
+        verify::open(a);
+        a.native.verify.file = Some(synthetic_download());
+        a.native.verify.outcome = Some(verify::Outcome::Verified(verify::Verified {
+            artifact: verify::scene_installer().into(),
+            file: verify::scene_installer().replace('.', " (1)."),
+            sha256: "b46be99a55a9c9d0c6d21acf2cf81ea20e819e4ca0fcafa57f75d8009abe1786".into(),
+            version: "0.99.0".into(),
+            signer_fingerprint: verify::RELEASE_FINGERPRINT.into(),
+            built_in_key: true,
+            manifest_source: "update_check".into(),
+            newer_than_running: true,
+        }));
+    }),
+    ("native-verify-mismatch", |a| {
+        verify::open(a);
+        a.native.verify.file = Some(synthetic_download());
+        a.native.verify.outcome = Some(verify::Outcome::Refused {
+            code: "release_artifact_hash_mismatch".into(),
+            message: "SHA-256 mismatch".into(),
+        });
+    }),
+    ("native-verify-install-confirm", |a| {
+        scene(a, "native-verify-verified");
+        a.native.verify.confirm_install = true;
+    }),
+    ("native-verify-manual", |a| {
+        consent_scene(a);
+        a.native.update.update = Some(synthetic_update());
+        verify::open(a);
+        a.native.verify.manual = Some(verify::Os::Macos);
+    }),
+    ("native-verify-manual-windows", |a| {
+        consent_scene(a);
+        a.native.update.update = Some(synthetic_update());
+        verify::open(a);
+        a.native.verify.manual = Some(verify::Os::Windows);
+    }),
+    ("native-verify-installer-opened", |a| {
+        scene(a, "native-verify-verified");
+        a.native.verify.installer_opened = true;
+    }),
+    ("native-verify-older", |a| {
+        scene(a, "native-verify-verified");
+        if let Some(verify::Outcome::Verified(v)) = &mut a.native.verify.outcome {
+            v.newer_than_running = false;
+        }
+    }),
+    ("native-verify-timed-out", |a| {
+        verify::open(a);
+        a.native.verify.file = Some(synthetic_download());
+        a.native.verify.outcome = Some(verify::Outcome::Refused {
+            code: "timed_out".into(),
+            message: String::new(),
+        });
+    }),
+    ("native-verify-no-manifest", |a| {
+        verify::open(a);
+        a.native.verify.file = Some(synthetic_download());
+        a.native.verify.outcome = Some(verify::Outcome::Refused {
+            code: "release_manifest_not_found".into(),
+            message: String::new(),
         });
     }),
 ];
+
+/// Another scene's state, as the base of a variant.
+fn scene(a: &mut App, name: &str) {
+    SCENES
+        .iter()
+        .find(|(n, _)| *n == name)
+        .expect("base scene")
+        .1(a);
+}
 
 /// Consent as the scene's: effects' first-poll read of the consent file is skipped, so the
 /// isolated preference file stays untouched.
 fn consent_scene(a: &mut App) {
     a.settings.fx.started = true;
     a.settings.prefs.update_checks = true;
+}
+
+fn synthetic_download() -> std::path::PathBuf {
+    std::path::PathBuf::from("/Users/satoshi/Downloads")
+        .join(verify::scene_installer().replace('.', " (1)."))
 }
 
 fn synthetic_update() -> update::AppUpdate {
@@ -272,5 +383,6 @@ fn synthetic_update() -> update::AppUpdate {
         update_available: true,
         prerelease: false,
         checked_at: 0,
+        newer_unverified: false,
     }
 }

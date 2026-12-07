@@ -56,9 +56,9 @@ pub struct Notices {
     pub cards: Vec<El>,
 }
 
-/// `archived`: an archived wallet is not asked for a backend (`archive::status_rows` says what
-/// archiving means instead).
-pub fn all(app: &App, tk: &Tk, c: &Conn, archived: bool) -> Notices {
+/// `retired`: an archived wallet Refresh all skips (it has synced) is not asked for a backend
+/// (`archive::status_rows` says what archiving means instead).
+pub fn all(app: &App, tk: &Tk, c: &Conn, retired: bool) -> Notices {
     let mut out = Notices {
         backend_missing: super::backend_required(app, c),
         sync_rows: vec![],
@@ -66,7 +66,7 @@ pub fn all(app: &App, tk: &Tk, c: &Conn, archived: bool) -> Notices {
         cards: vec![],
     };
     let hide = app.prefs.hide_sensitive();
-    if out.backend_missing && !archived {
+    if out.backend_missing && !retired {
         let (_, _, ink) = amber(tk);
         let route = if super::wallet_chain(app, c) == "liquid" {
             "/settings/liquid"

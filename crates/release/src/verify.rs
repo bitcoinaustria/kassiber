@@ -26,14 +26,16 @@ fn file_error(message: String, path: &Path, label: &str) -> AppError {
     ]))
 }
 
-/// `_open_regular_file`: no final symlink, regular files only.
+/// `_open_regular_file`: no final symlink, regular files only. `O_NONBLOCK` lets a FIFO open
+/// at once (and fail the regular-file check) instead of waiting for a writer; it changes
+/// nothing for a regular file.
 pub(crate) fn open_regular(path: &Path, label: &str) -> Result<(std::fs::File, u64)> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(nix::libc::O_NOFOLLOW);
+        options.custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_NONBLOCK);
     }
     let file = options.open(path).map_err(|_| {
         file_error(

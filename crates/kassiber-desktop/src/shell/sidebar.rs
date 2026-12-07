@@ -577,13 +577,9 @@ fn version_line(app: &App, tk: &Tk) -> El {
             tr("chrome:shell.version.devTitle", &[("commit", &short)]),
         ),
     };
-    // With update-check consent the line asks GitHub (`runManualAppUpdateCheck`); without it it
-    // stays a plain link, so the click never reaches GitHub's API.
-    let title = if crate::native::update::can_check(app) {
-        tr("chrome:shell.version.checkTitle", &[("build", &title)])
-    } else {
-        title
-    };
+    // The line checks GitHub when pressed (`runManualAppUpdateCheck`): every press is a one-off
+    // check (`kassiber update --once`).
+    let title = tr("chrome:shell.version.checkTitle", &[("build", &title)]);
     // `inline-flex w-full items-center justify-center gap-1 px-2 pb-1 text-xs leading-none`; the
     // link's name is its text without the aria-hidden `·`, its title the build line.
     let leading_none = |s: rune::TextStyle| s.lh(tk.r(0.75));
@@ -598,13 +594,7 @@ fn version_line(app: &App, tk: &Tk) -> El {
         .role("link")
         .label(format!("{version} · {short}"))
         .help(title)
-        .on_press_tx(|a: &mut App, tx| {
-            if crate::native::update::can_check(a) {
-                crate::native::update::run_manual(a);
-            } else {
-                let _ = tx.open_url("https://github.com/bitcoinaustria/kassiber");
-            }
-        })
+        .on_press(crate::native::update::run_manual)
         .child(
             text(version.clone())
                 .font(leading_none(tk.txs(400.0)))

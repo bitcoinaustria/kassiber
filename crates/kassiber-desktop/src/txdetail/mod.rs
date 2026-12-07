@@ -1056,7 +1056,7 @@ pub fn docked_width(app: &App) -> f32 {
 
 /// Opens an external target (attachment URL or file) with the system handler. Headless runs
 /// never open anything.
-pub fn open_external(target: &str) -> bool {
+pub fn open_external(target: impl AsRef<std::ffi::OsStr>) -> bool {
     // Tooling (snapshots, scenes, the scene check, tests) never hands a link to the browser.
     if rune::tooling::headless_run().is_some() || crate::persist::file::tooling_run() {
         return true;

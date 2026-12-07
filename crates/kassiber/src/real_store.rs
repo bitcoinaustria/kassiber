@@ -384,16 +384,52 @@ impl BookStore for RealStore {
             return replay::verify_bundle(args);
         }
         if operation == "verify-download" {
-            let field = |key| {
-                kassiber_envelope::py_str(kassiber_envelope::get(args, key).unwrap_or(&Value::Null))
+            let field = |key| match kassiber_envelope::get(args, key) {
+                None | Some(Value::Null) => None,
+                Some(value) => Some(kassiber_envelope::py_str(value)),
             };
-            return kassiber_release::verify::verify_download(
-                &field("artifact"),
-                &field("manifest"),
-                &field("signature"),
-                &field("public_key"),
-                &field("fingerprint"),
-            );
+            let artifact = field("artifact").unwrap_or_default();
+            let given = ["manifest", "signature", "public_key", "fingerprint"].map(field);
+            // Every input named: exactly the original verification.
+            if let [Some(manifest), Some(signature), Some(public_key), Some(fingerprint)] = &given {
+                return kassiber_release::verify::verify_download(
+                    &artifact,
+                    manifest,
+                    signature,
+                    public_key,
+                    fingerprint,
+                );
+            }
+            let [manifest, signature, public_key, fingerprint] = &given;
+            // The last update check's manifest only stands in for a missing `--manifest`.
+            let update_check = match (manifest, context()) {
+                (None, Ok(context)) => kassiber_release::update::cached_manifest(&context),
+                _ => None,
+            };
+            let mut verified = kassiber_release::signed::verify_download_auto(
+                &artifact,
+                kassiber_release::signed::Inputs {
+                    manifest: manifest.as_deref(),
+                    signature: signature.as_deref(),
+                    public_key: public_key.as_deref(),
+                    fingerprint: fingerprint.as_deref(),
+                    update_check,
+                },
+            )?;
+            // Whether the verified release is newer than this build: the desktop offers
+            // Install only then, never a downgrade to an older signed release.
+            let running = field("running_version").unwrap_or_default();
+            let running = running.strip_prefix('v').unwrap_or(&running);
+            let version = kassiber_envelope::get(&verified, "version")
+                .map(kassiber_envelope::py_str)
+                .unwrap_or_default();
+            if let Value::Dict(items) = &mut verified {
+                items.push((
+                    kassiber_pyjson::Key::Str("newer_than_running".into()),
+                    Value::Bool(kassiber_release::update::is_newer(&version, running)),
+                ));
+            }
+            return Ok(verified);
         }
         if let Some(action) = operation.strip_prefix("update.") {
             use kassiber_release::update;
@@ -414,7 +450,11 @@ impl BookStore for RealStore {
                     update::set_enabled(&context, action == "enable").map(|_| Value::Null)
                 }
                 "status" => update::preference(&context),
-                "check" => update::check(&context, &build),
+                "check" => update::check(
+                    &context,
+                    &build,
+                    kassiber_envelope::get(args, "once").is_some_and(kassiber_envelope::truthy),
+                ),
                 _ => Err(not_implemented("update", operation)),
             };
         }

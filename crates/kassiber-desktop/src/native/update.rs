@@ -7,16 +7,23 @@
 //!
 //! - Automatic (`useAppUpdateScheduler`): with consent and an open book, 10 s after it arms,
 //!   then once a day. Quiet: failures are dropped.
-//! - Manual (`runManualAppUpdateCheck`): always answers in a dialog (disabled, failed with the
-//!   CLI's reason, a newer version with Open GitHub / Not now, or up to date).
+//! - Manual (`runManualAppUpdateCheck`): a pressed check is its own trigger, a one-off
+//!   `kassiber update --once` with or without automatic checks, and always answers in a dialog
+//!   (failed with the CLI's reason, the guided update for a signed newer version, a newer
+//!   version whose announcement is not signed, up to date, or turned off on this computer by
+//!   `KASSIBER_DISABLE_UPDATE_CHECK`).
+//!
+//! The CLI offers a release only when its notes carry a manifest the built-in release key
+//! signed (`kassiber_release::signed`); this side only shows what it found.
 //! - The sidebar pill (`SidebarUpdatePill`) offers a newer release until dismissed this launch.
 
+use std::ffi::OsStr;
 use std::io::Read;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::Duration;
 
-use rune::{El, Tx, col, row, text};
+use rune::{Color, El, Tx, col, el, row, text};
 use serde::Deserialize;
 
 use crate::app::App;
@@ -86,6 +93,8 @@ pub struct AppUpdate {
     pub update_available: bool,
     pub prerelease: bool,
     pub checked_at: u64,
+    /// A newer release is listed, but its notes carry no manifest the release key signed.
+    pub newer_unverified: bool,
 }
 
 #[derive(Deserialize)]
@@ -102,6 +111,8 @@ struct CliData {
     update_available: bool,
     prerelease: bool,
     release_url: String,
+    #[serde(default)]
+    newer_release_unverified: bool,
 }
 
 #[derive(Deserialize)]
@@ -152,6 +163,7 @@ pub fn from_envelope(body: &[u8]) -> Result<AppUpdate, UpdateError> {
         update_available: d.update_available,
         prerelease: d.prerelease,
         checked_at: now_secs(),
+        newer_unverified: d.newer_release_unverified && !d.update_available,
     })
 }
 
@@ -162,13 +174,38 @@ pub fn run_cli_check(
     program: &std::path::Path,
     cwd: &std::path::Path,
     preference: Option<&std::path::Path>,
+    env: &[(String, String)],
+    once: bool,
 ) -> Result<AppUpdate, UpdateError> {
+    let mut args = ["--format", "json", "update"].map(OsStr::new).to_vec();
+    if once {
+        args.push(OsStr::new("--once"));
+    }
+    let body = run_cli_json(program, cwd, &args, preference, env, SIDECAR_UPDATE_TIMEOUT)?;
+    from_envelope(&body)
+}
+
+/// The bundled CLI with `args` (fixed words and, for a download check, the path the user
+/// picked), under `deadline`, stdout read through a hard cap, stderr discarded. `env` is the
+/// daemon's preference environment (a demo's own offline file), so the CLI honours the same
+/// offline mode the app shows.
+pub fn run_cli_json(
+    program: &std::path::Path,
+    cwd: &std::path::Path,
+    args: &[&OsStr],
+    preference: Option<&std::path::Path>,
+    env: &[(String, String)],
+    deadline: Duration,
+) -> Result<Vec<u8>, UpdateError> {
     let mut cmd = Command::new(program);
     if let Some(p) = preference {
         cmd.env(crate::settings::prefpath::UPDATE_CHECKS.env, p);
     }
+    for (key, value) in env {
+        cmd.env(key, value);
+    }
     let mut child = cmd
-        .args(["--format", "json", "update"])
+        .args(args)
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -185,7 +222,7 @@ pub fn run_cli_check(
             .map(|_| body);
         let _ = send.send(r);
     });
-    let body = match recv.recv_timeout(SIDECAR_UPDATE_TIMEOUT) {
+    let body = match recv.recv_timeout(deadline) {
         Ok(Ok(body)) => body,
         Ok(Err(_)) => {
             let _ = child.kill();
@@ -204,18 +241,31 @@ pub fn run_cli_check(
         return Err(UpdateError::TooLarge);
     }
     child.wait().map_err(|_| UpdateError::RunFailed)?;
-    from_envelope(&body)
+    Ok(body)
 }
 
 /// `check_app_update`: the fail-closed consent gate before anything is spawned (the CLI reads
-/// the same file again before it connects).
-fn check_blocking() -> Result<AppUpdate, UpdateError> {
-    if !crate::settings::effects::read_update_checks() {
+/// the same file again before it connects). `once` is a pressed Check for Updates: its own
+/// explicit trigger (`kassiber update --once`), which needs no standing consent but still stops
+/// in offline mode (`env` carries a demo's own offline file).
+fn check_blocking(env: &[(String, String)], once: bool) -> Result<AppUpdate, UpdateError> {
+    if !once && !crate::settings::effects::read_update_checks() {
         return Err(UpdateError::Disabled);
     }
     let preference = crate::settings::effects::update_preference_path();
     let cmd = super::cli::kassiber_command().map_err(|(m, _)| UpdateError::Failed(m))?;
-    run_cli_check(&cmd.program, &cmd.cwd, preference.as_deref())
+    run_cli_check(&cmd.program, &cmd.cwd, preference.as_deref(), env, once)
+}
+
+/// The daemon's offline preference (a demo session has its own), for the CLI a check starts.
+pub fn offline_env(app: &App) -> Vec<(String, String)> {
+    app.daemon
+        .launch
+        .env
+        .iter()
+        .filter(|(key, _)| key == "KASSIBER_OFFLINE_PREFERENCE_FILE")
+        .cloned()
+        .collect()
 }
 
 pub struct Job {
@@ -224,13 +274,38 @@ pub struct Job {
     rx: Receiver<Result<AppUpdate, UpdateError>>,
 }
 
-/// A message box the web shows through the native dialog plugin (`showDialog`).
+/// What the update dialog shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Dialog {
-    pub body: String,
-    pub error: bool,
-    /// The newer release's page: the dialog asks Open GitHub / Not now.
-    pub open_url: Option<String>,
+pub enum Dialog {
+    /// A newer release the release key signed: the guided Download, Verify and Install steps.
+    Available {
+        current: String,
+        latest: String,
+        url: String,
+    },
+    /// Any other answer: a titled message in its tone.
+    Message {
+        tone: Tone,
+        title: String,
+        body: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Good,
+    Warn,
+    Error,
+}
+
+impl Dialog {
+    fn message(tone: Tone, title_key: &str, body: String) -> Dialog {
+        Dialog::Message {
+            tone,
+            title: t(title_key),
+            body,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -271,6 +346,9 @@ fn set_update(app: &mut App, u: AppUpdate) {
 fn start(app: &mut App, manual: bool) {
     let (send, rx) = channel();
     let generation = app.native.update.generation;
+    let env = offline_env(app);
+    // A pressed check is always a one-off (consent may change under it); the schedule never is.
+    let once = manual;
     if rune::is_headless() || cfg!(test) {
         // Never from agent tooling or tests: no process, no network.
         let _ = send.send(Err(UpdateError::Headless));
@@ -278,7 +356,7 @@ fn start(app: &mut App, manual: bool) {
         std::thread::Builder::new()
             .name("kassiber-update-check".into())
             .spawn(move || {
-                let _ = send.send(check_blocking());
+                let _ = send.send(check_blocking(&env, once));
             })
             .ok();
     }
@@ -294,20 +372,19 @@ pub fn run_manual(app: &mut App) {
     if app.native.update.job.as_ref().is_some_and(|j| j.manual) {
         return;
     }
-    if !sync_consent(app) {
-        app.native.update.dialog = Some(Dialog {
-            body: t("chrome:shell.version.disabled"),
-            error: false,
-            open_url: None,
-        });
+    // KASSIBER_DISABLE_UPDATE_CHECK stops every check; say so instead of starting the CLI, whose
+    // refusal would point at a setting that cannot help.
+    if crate::settings::effects::env_disables_update_checks() {
+        app.native.update.dialog = Some(Dialog::message(
+            Tone::Warn,
+            "chrome:shell.version.envDisabledTitle",
+            t("chrome:shell.version.envDisabled"),
+        ));
         return;
     }
+    // Mirror the consent file first: it decides only whether the result stays for the pill.
+    sync_consent(app);
     start(app, true);
-}
-
-/// Whether the version line checks (consent given; the desktop app can check).
-pub fn can_check(app: &App) -> bool {
-    consent(app)
 }
 
 /// Every frame: arm or disarm the schedule, run what's due, take finished checks.
@@ -383,36 +460,38 @@ fn finish(app: &mut App, job: &Job, r: Result<AppUpdate, UpdateError>) {
             } else {
                 reason.trim().to_owned()
             };
-            app.native.update.dialog = Some(Dialog {
+            app.native.update.dialog = Some(Dialog::message(
+                Tone::Error,
+                "chrome:shell.version.failedTitle",
                 body,
-                error: true,
-                open_url: None,
-            });
+            ));
             return;
         }
     };
-    // Consent can be revoked from another CLI process while the check runs.
-    if !sync_consent(app) {
-        return;
+    // The user asked: answer even without standing consent, but keep the result (the sidebar
+    // pill) only while automatic checks are on, re-read as another CLI may have changed it.
+    if sync_consent(app) {
+        set_update(app, u.clone());
     }
-    set_update(app, u.clone());
     app.native.update.dialog = Some(match (&u.latest_version, &u.release_url) {
-        (Some(latest), Some(url)) if u.update_available => Dialog {
-            body: tr(
-                "chrome:shell.version.availablePrompt",
-                &[("version", latest)],
-            ),
-            error: false,
-            open_url: Some(url.clone()),
+        (Some(latest), _) if u.newer_unverified => Dialog::message(
+            Tone::Warn,
+            "chrome:shell.version.unverifiedTitle",
+            tr("chrome:shell.version.unverified", &[("version", latest)]),
+        ),
+        (Some(latest), Some(url)) if u.update_available => Dialog::Available {
+            current: u.current_version.clone(),
+            latest: latest.clone(),
+            url: url.clone(),
         },
-        _ => Dialog {
-            body: tr(
+        _ => Dialog::message(
+            Tone::Good,
+            "chrome:shell.version.currentTitle",
+            tr(
                 "chrome:shell.version.current",
                 &[("version", &u.current_version)],
             ),
-            error: false,
-            open_url: None,
-        },
+        ),
     });
 }
 
@@ -420,65 +499,266 @@ fn close_dialog(app: &mut App) {
     app.native.update.dialog = None;
 }
 
-/// The message box, as an in-app alert dialog (Rune has no native message box).
+/// The app's own icon (`packaging/icons`), as the update dialog's lead.
+const APP_ICON: &[u8] = include_bytes!("../../packaging/icons/128x128@2x.png");
+
+thread_local! {
+    static APP_ICON_PIXELS: std::cell::OnceCell<rune::Pixels> = const { std::cell::OnceCell::new() };
+}
+
+fn app_icon(app: &App, tk: &Tk, size: f32) -> El {
+    let px = APP_ICON_PIXELS.with(|cell| {
+        cell.get_or_init(|| {
+            let img = app.ov.images().load(APP_ICON);
+            // A 256 px PNG decodes in about a millisecond; waiting keeps the first frame whole.
+            if !img.is_ready() {
+                let _ = img.wait();
+            }
+            img.pixels().clone()
+        })
+        .clone()
+    });
+    el().size(size, size)
+        .radius(tk.r(0.75))
+        .pixels(&px)
+        .a11y_hidden()
+}
+
+/// A round glyph badge in its tone, as the dialog's lead.
+fn badge(tk: &Tk, glyph: &'static rune::Icon, ink: Color) -> El {
+    let size = tk.r(2.25);
+    row()
+        .w(size)
+        .h(size)
+        .radius(size / 2.0)
+        .center()
+        .fill(ink.alpha(0.14))
+        .child(ic(glyph, tk.r(1.125), ink).a11y_hidden())
+}
+
+/// The dialog as an in-app modal (Rune has no native message box): the guided update for a
+/// verified release, a titled message otherwise.
 pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
     let Some(d) = &app.native.update.dialog else {
         return;
     };
-    let mut buttons = row().w_full().justify_end().gap(tk.r(0.5));
-    if let Some(url) = d.open_url.clone() {
-        buttons = buttons
-            .child(
-                outline_button(
-                    tk,
-                    "native-update-not-now",
-                    None,
-                    &t("chrome:shell.version.notNow"),
-                )
-                .on_press(close_dialog),
-            )
-            .child(
-                primary_button(
-                    tk,
-                    "native-update-open",
-                    None,
-                    &t("chrome:shell.version.openGitHub"),
-                )
-                .autofocus()
-                .on_press_tx(move |a: &mut App, tx| {
-                    a.native.update.dialog = None;
-                    // The user chose to open the trusted release page.
-                    let _ = tx.open_url(&url);
-                }),
-            );
-    } else {
-        buttons = buttons.child(
-            primary_button(tk, "native-update-ok", None, &t("chrome:shell.version.ok"))
-                .autofocus()
-                .on_press(close_dialog),
-        );
-    }
-    let card = col()
+    let mut card = col()
         .key("native-update-dialog")
-        .w(420.0)
-        .padding(tk.r(1.25))
-        .gap(tk.r(1.0))
+        .padding(tk.r(1.5))
+        .gap(tk.r(1.25))
         .radius(tk.r(0.75))
         .fill(tk.popover)
         .border(1.0, tk.border)
-        .role("alertdialog")
-        .label("Kassiber")
         .modal(true, close_dialog)
-        .on_press(|_: &mut App| {})
-        .child(text("Kassiber").font(tk.tbase(600.0)).color(tk.fg))
-        .child(
-            text(d.body.clone())
-                .font(tk.tsm(400.0))
-                .color(if d.error { tk.destructive } else { tk.muted_fg })
-                .wrap_anywhere()
-                .w_full(),
-        )
-        .child(buttons);
+        .on_press(|_: &mut App| {});
+    match d {
+        Dialog::Available {
+            current,
+            latest,
+            url,
+        } => {
+            let title = tr(
+                "chrome:shell.version.availableTitle",
+                &[("version", latest)],
+            );
+            let good = crate::custody::kit::emerald_icon(tk);
+            let url = url.clone();
+            // The version jump: where you are, muted; where you can go, in full ink.
+            let jump = row()
+                .gap(tk.r(0.5))
+                .center_y()
+                .child(
+                    text(format!("v{current}"))
+                        .font(tk.tsm(400.0).mono())
+                        .color(tk.muted_fg),
+                )
+                .child(ic(&I::ARROW_RIGHT, tk.r(0.875), tk.muted_fg).a11y_hidden())
+                .child(
+                    text(format!("v{latest}"))
+                        .font(tk.tsm(600.0).mono())
+                        .color(tk.fg),
+                );
+            let trust = row()
+                .key("native-update-signed")
+                .gap(tk.r(0.375))
+                .center_y()
+                .help(t("chrome:shell.version.signedHelp"))
+                .child(ic(&I::SHIELD_CHECK, tk.r(0.875), good).a11y_hidden())
+                .child(
+                    text(t("chrome:shell.version.signed"))
+                        .font(tk.txs(500.0))
+                        .color(good),
+                );
+            // How updating works: three equal columns, each number on one track, so the steps
+            // sit at equal distances whatever their labels' lengths.
+            let mut steps = row().w_full();
+            let keys = [
+                "chrome:shell.version.stepDownload",
+                "chrome:shell.version.stepVerify",
+                "chrome:shell.version.stepInstall",
+            ];
+            for (i, key) in keys.iter().enumerate() {
+                let dot = tk.r(1.5);
+                let rail = |on: bool| {
+                    el().grow(1.0)
+                        .h(1.0)
+                        .fill(if on { tk.border } else { Color::TRANSPARENT })
+                        .a11y_hidden()
+                };
+                steps = steps.child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(tk.r(0.5))
+                        .items_center()
+                        .child(
+                            row()
+                                .w_full()
+                                .center_y()
+                                .child(rail(i > 0))
+                                .child(
+                                    row()
+                                        .w(dot)
+                                        .h(dot)
+                                        .radius(dot / 2.0)
+                                        .center()
+                                        .fill(tk.popover)
+                                        .border(1.0, tk.border)
+                                        .child(
+                                            text((i + 1).to_string())
+                                                .font(tk.txs(600.0))
+                                                .color(tk.fg),
+                                        )
+                                        .a11y_hidden(),
+                                )
+                                .child(rail(i + 1 < keys.len())),
+                        )
+                        .child(text(t(key)).font(tk.txs(500.0)).color(tk.fg)),
+                );
+            }
+            let wide = |b: El| b.grow(1.0).min_w(0.0).justify_center();
+            card = card
+                .w(480.0)
+                .role("dialog")
+                .label(title.clone())
+                .child(
+                    crate::ui::button::icon_button(
+                        tk,
+                        "native-update-close",
+                        crate::ui::button::Variant::Ghost,
+                        tk.r(1.75),
+                        &I::X,
+                        tk.r(1.0),
+                        t("chrome:shell.version.notNow"),
+                    )
+                    .pin(None, Some(tk.r(0.75)), Some(tk.r(0.75)), None)
+                    .on_press(close_dialog),
+                )
+                .child(
+                    col()
+                        .w_full()
+                        .gap(tk.r(0.5))
+                        .items_center()
+                        .child(app_icon(app, tk, tk.r(3.5)))
+                        .child(
+                            text(title)
+                                .font(tk.tlg(600.0))
+                                .color(tk.fg)
+                                .align(rune::Align::Center)
+                                .wrap()
+                                .w_full(),
+                        )
+                        .child(jump)
+                        .child(trust),
+                )
+                .child(
+                    col()
+                        .w_full()
+                        .gap(tk.r(1.0))
+                        .padding(tk.r(1.0))
+                        .radius(tk.r(0.625))
+                        .fill(tk.muted.alpha(0.45))
+                        .child(
+                            text(t("chrome:shell.version.howItWorks"))
+                                .font(tk.tsm(400.0))
+                                .color(tk.muted_fg)
+                                .align(rune::Align::Center)
+                                .wrap()
+                                .w_full(),
+                        )
+                        .child(steps),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .gap(tk.r(0.5))
+                        .child(wide(
+                            outline_button(
+                                tk,
+                                "native-update-verify",
+                                Some(&I::SHIELD_CHECK),
+                                &t("chrome:shell.version.checkDownload"),
+                            )
+                            .on_press(|a: &mut App| {
+                                a.native.update.dialog = None;
+                                super::verify::open(a);
+                            }),
+                        ))
+                        .child(wide(
+                            primary_button(
+                                tk,
+                                "native-update-open",
+                                Some(&I::DOWNLOAD),
+                                &t("chrome:shell.version.download"),
+                            )
+                            .autofocus()
+                            .on_press_tx(move |_: &mut App, tx| {
+                                // The user chose to open the trusted release page; the dialog
+                                // stays for the check that follows.
+                                let _ = tx.open_url(&url);
+                            }),
+                        )),
+                );
+        }
+        Dialog::Message { tone, title, body } => {
+            let (glyph, ink): (&'static rune::Icon, Color) = match tone {
+                Tone::Good => (&I::CIRCLE_CHECK, crate::custody::kit::emerald_icon(tk)),
+                Tone::Warn => (&I::SHIELD_ALERT, crate::custody::kit::amber_icon(tk)),
+                Tone::Error => (&I::CIRCLE_ALERT, tk.destructive),
+            };
+            card = card
+                .w(440.0)
+                .role("alertdialog")
+                .label(title.clone())
+                .child(
+                    row()
+                        .w_full()
+                        .gap(tk.r(0.875))
+                        .child(badge(tk, glyph, ink))
+                        .child(
+                            col()
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .gap(tk.r(0.375))
+                                .child(text(title.clone()).font(tk.tbase(600.0)).color(tk.fg))
+                                .child(
+                                    text(body.clone())
+                                        .font(tk.tsm(400.0))
+                                        .color(tk.muted_fg)
+                                        .wrap_anywhere()
+                                        .w_full(),
+                                ),
+                        ),
+                )
+                .child(
+                    row().w_full().justify_end().child(
+                        primary_button(tk, "native-update-ok", None, &t("chrome:shell.version.ok"))
+                            .autofocus()
+                            .on_press(close_dialog),
+                    ),
+                );
+        }
+    }
     layer.push(
         row()
             .key("native-update-scrim")
@@ -490,8 +770,8 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                 Some(0.0),
             )
             .center()
+            // Not `.a11y_hidden()`: the card is this backdrop's child and would be hidden too.
             .fill(crate::shell::dialog_wash(tk))
-            .a11y_hidden()
             .child(card),
     );
 }
@@ -505,6 +785,7 @@ pub fn pill(app: &App, tk: &Tk) -> Option<El> {
     } else {
         return None;
     };
+    let current = u.current_version.clone();
     let latest = u.latest_version.clone()?;
     if st.dismissed {
         return None;
@@ -534,8 +815,16 @@ pub fn pill(app: &App, tk: &Tk) -> Option<El> {
     .label(tooltip.clone())
     .help(tooltip)
     .focusable(true)
-    .on_press_tx(move |_: &mut App, tx| {
-        let _ = tx.open_url(&url);
+    .on_press({
+        let latest = latest.clone();
+        // The guided steps, as Check for Updates shows them.
+        move |a: &mut App| {
+            a.native.update.dialog = Some(Dialog::Available {
+                current: current.clone(),
+                latest: latest.clone(),
+                url: url.clone(),
+            });
+        }
     })
     .child(ic(&I::DOWNLOAD, tk.r(0.75), tk.fg).a11y_hidden())
     .child(text(label).font(tk.txs(500.0)).color(tk.fg).truncate());
@@ -584,6 +873,47 @@ mod tests {
         assert!(from_envelope(br#"{"kind":"update","schema_version":1,"data":{"current_version":"1","latest_version":"2","update_available":true,"prerelease":false,"release_url":"https://example.com/kassiber"}}"#).is_err());
     }
 
+    /// A pressed check without consent answers in the dialog but keeps no result: the sidebar
+    /// pill only follows automatic checks.
+    #[test]
+    fn a_pressed_check_without_consent_answers_but_keeps_no_pill() {
+        crate::i18n::set_lang(crate::i18n::Lang::En);
+        let mut app = crate::app::tests::quiet_app();
+        app.settings.prefs.update_checks = false;
+        let (_, rx) = channel();
+        let job = Job {
+            manual: true,
+            generation: 0,
+            rx,
+        };
+        let found = AppUpdate {
+            current_version: "1.0.0".into(),
+            latest_version: Some("1.1.0".into()),
+            release_url: Some(format!("{TRUSTED_RELEASE_URL_PREFIX}tag/v1.1.0")),
+            update_available: true,
+            prerelease: false,
+            checked_at: 0,
+            newer_unverified: false,
+        };
+        finish(&mut app, &job, Ok(found.clone()));
+        assert!(matches!(
+            app.native.update.dialog,
+            Some(Dialog::Available { ref latest, .. }) if latest == "1.1.0"
+        ));
+        assert!(app.native.update.update.is_none());
+        assert!(pill(&app, &crate::theme::Tk::new(true, 1.0)).is_none());
+        // The schedule's quiet answer without consent is dropped entirely.
+        app.native.update.dialog = None;
+        let (_, rx) = channel();
+        let scheduled = Job {
+            manual: false,
+            generation: app.native.update.generation,
+            rx,
+        };
+        finish(&mut app, &scheduled, Ok(found));
+        assert!(app.native.update.dialog.is_none() && app.native.update.update.is_none());
+    }
+
     #[test]
     fn rejects_unexpected_kinds_and_maps_cli_errors() {
         assert!(from_envelope(b"not json").is_err());
@@ -620,17 +950,19 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let fake = dir.join("kassiber");
         write_executable(&fake, "#!/bin/sh\n[ \"$1 $2 $3\" = \"--format json update\" ] || exit 9\nprintf '%s' '{\"kind\":\"update\",\"data\":{\"current_version\":\"0.22.55\",\"latest_version\":\"0.22.56\",\"update_available\":true,\"prerelease\":false,\"release_url\":\"https://github.com/bitcoinaustria/kassiber/releases/tag/v0.22.56\"}}'\n").unwrap();
-        let r = run_cli_check(&fake, &dir, None).unwrap();
+        let r = run_cli_check(&fake, &dir, None, &[], false).unwrap();
         assert_eq!(r.latest_version.as_deref(), Some("0.22.56"));
         let big = dir.join("big");
         write_executable(&big, "#!/bin/sh\nhead -c 300000 /dev/zero\n").unwrap();
         crate::i18n::set_lang(crate::i18n::Lang::En);
         assert_eq!(
-            run_cli_check(&big, &dir, None).unwrap_err().message(),
+            run_cli_check(&big, &dir, None, &[], false)
+                .unwrap_err()
+                .message(),
             "The Kassiber CLI returned an unexpectedly large update response."
         );
         assert_eq!(
-            run_cli_check(&dir.join("missing"), &dir, None)
+            run_cli_check(&dir.join("missing"), &dir, None, &[], false)
                 .unwrap_err()
                 .message(),
             "Could not start the Kassiber CLI to check for updates."
@@ -642,10 +974,26 @@ mod tests {
             run_cli_check(
                 &named,
                 &dir,
-                Some(std::path::Path::new("/x/config/update-checks.json"))
+                Some(std::path::Path::new("/x/config/update-checks.json")),
+                &[],
+                false
             )
             .is_ok()
         );
+        // A demo's offline file reaches the CLI, which then refuses before any request.
+        let demo = dir.join("demo");
+        write_executable(&demo, "#!/bin/sh\n[ \"$KASSIBER_OFFLINE_PREFERENCE_FILE\" = /d/offline.json ] || exit 9\nprintf '%s' '{\"kind\":\"update\",\"data\":{\"current_version\":\"1\",\"latest_version\":\"1\",\"update_available\":false,\"prerelease\":false,\"release_url\":\"\"}}'\n").unwrap();
+        let env = [(
+            "KASSIBER_OFFLINE_PREFERENCE_FILE".to_owned(),
+            "/d/offline.json".to_owned(),
+        )];
+        assert!(run_cli_check(&demo, &dir, None, &env, false).is_ok());
+        assert!(run_cli_check(&demo, &dir, None, &[], false).is_err());
+        // A pressed check without consent asks the CLI for a one-off check.
+        let once = dir.join("once");
+        write_executable(&once, "#!/bin/sh\n[ \"$1 $2 $3 $4\" = \"--format json update --once\" ] || exit 9\nprintf '%s' '{\"kind\":\"update\",\"data\":{\"current_version\":\"1\",\"latest_version\":\"1\",\"update_available\":false,\"prerelease\":false,\"release_url\":\"\"}}'\n").unwrap();
+        assert!(run_cli_check(&once, &dir, None, &[], true).is_ok());
+        assert!(run_cli_check(&once, &dir, None, &[], false).is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

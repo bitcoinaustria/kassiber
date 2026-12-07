@@ -3278,12 +3278,13 @@ on the CLI, daemon and desktop.
   and Linux repository/artifact signatures.
 - [ ] Publish the SSH release-key fingerprint
   `SHA256:UzYeHzOEIbanmYDAylIaGhI6dGFvhNOkszPXwUgzo9M` on the Kassiber website
-  and through one independent Bitcoin Austria channel, compare them with this
-  repository, and only then embed the key in packaged builds. Add two-person
+  and through one independent Bitcoin Austria channel and compare them with this
+  repository (the owner approved embedding the key in builds on 2026-12-07, for
+  signed update notices and `verify-download`). Add two-person
   finalization once a second operator exists, and consider moving the key to
   an `ed25519-sk` hardware key; see [release signing](docs/reference/release-signing.md).
-  Keep it separate from the CI-held Linux archive key. GitHub update notices
-  remain a separate notification-only HTTPS trust path.
+  Keep it separate from the CI-held Linux archive key. Update notices are
+  believed only with the manifest block this key signed in the release notes.
 
 ## Deferred product decisions
 
@@ -3325,3 +3326,18 @@ demo** ([demo book](docs/reference/demo.md)).
 - [ ] `kassiber projects demo` leaves an older copy that is still open on
       Windows for the next start to remove; add a startup sweep if copies
       pile up.
+
+## Update checks follow-ups
+
+- [ ] Show the last update-check result (the CLI cache) at desktop launch,
+  without a request, so the sidebar pill appears before the first check. The
+  cache's `latest_version` alone is not enough: store and read the signature
+  status too, or an unsigned newer release would be announced.
+- [ ] Show a bundled "What's new" sheet once after an update (release notes
+  shipped with the app, no request), as Cake Wallet does.
+- [ ] Loopback release-server test for a successful `update` check that
+  exercises the signed release-notes block end to end.
+- [ ] Linux Install reports "installer opened" once `xdg-open` starts, even
+  when no program handles the `.deb`/`.rpm` and `xdg-open` then fails. Wait
+  for its exit status off the UI thread and show `open_failed` when it is not
+  zero (Codex review on #996).

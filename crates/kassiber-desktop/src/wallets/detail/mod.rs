@@ -764,10 +764,13 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
     // row; a matching stored balance check adds a quiet row. Only the reconciliation's figures
     // keep a card of their own.
     let archived = actions::is_deprecated(app, c);
-    let notes = notices::all(app, tk, c, archived);
+    // Refresh all still includes an archived wallet until its first sync (and after a book
+    // reset clears it): until then it keeps the no-backend row and Sync now.
+    let retired = archived && retired_from_sync(c);
+    let notes = notices::all(app, tk, c, retired);
     let mut rows: Vec<El> = Vec::new();
     let coverage =
-        super::sources::section(app, tk, c, !notes.backend_missing && !archived, archived);
+        super::sources::section(app, tk, c, !notes.backend_missing && !retired, archived);
     let header = coverage.map(|(header, row)| {
         rows.push(row);
         header
@@ -810,6 +813,14 @@ pub fn view(app: &App, cx: &mut Cx<App>, tk: &Tk, layer: &mut Vec<El>, c: &Conn)
     super::sources::mount(app, tk, layer);
     super::checks::mount(app, tk, layer);
     page
+}
+
+/// Whether Refresh all skips an archived wallet: only once it has synced
+/// (`kassiber_wallets::config::in_sync_all`).
+fn retired_from_sync(c: &Conn) -> bool {
+    c.last_sync_at
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty())
 }
 
 /// The Status card: its header strip (once coverage is read), then its rows divided by rules.
@@ -1475,6 +1486,27 @@ mod transient_tests {
         let form = app.wallets.detail.edit.as_ref().expect("the Edit form");
         assert_eq!(form.birthday.text, "2024-03-01");
         assert!(app.wallets.detail.open_when_loaded.is_none());
+    }
+
+    /// CodeRabbit on #999: Refresh all still includes an archived wallet until its first sync,
+    /// so only one that has synced counts as retired (and loses the no-backend row).
+    #[test]
+    fn an_archived_wallet_is_retired_only_once_it_has_synced() {
+        let never = Conn {
+            last_sync_at: None,
+            ..Default::default()
+        };
+        let blank = Conn {
+            last_sync_at: Some(" ".into()),
+            ..Default::default()
+        };
+        let synced = Conn {
+            last_sync_at: Some("2026-12-02T18:05:00Z".into()),
+            ..Default::default()
+        };
+        assert!(!retired_from_sync(&never));
+        assert!(!retired_from_sync(&blank));
+        assert!(retired_from_sync(&synced));
     }
 
     /// Codex 4660315085: Sync now on an exchange wallet's Coverage card sends its exchange

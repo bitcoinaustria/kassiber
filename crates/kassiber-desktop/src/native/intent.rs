@@ -8,7 +8,8 @@ use crate::app::{App, Privacy};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Intent {
-    /// `lock-app`, `toggle-sensitive`, `check-for-updates`, `ui-scale-{decrease,increase,reset}`,
+    /// `lock-app`, `toggle-sensitive`, `check-for-updates`, `verify-download`,
+    /// `ui-scale-{decrease,increase,reset}`,
     /// `add-wallet`, `sync-all-wallets`, `process-journals`.
     Action(&'static str),
     /// `open-settings` with an allowlisted section slug (or none).
@@ -54,6 +55,7 @@ fn global(intent: &Intent) -> bool {
                 | "ui-scale-increase"
                 | "ui-scale-reset"
                 | "check-for-updates"
+                | "verify-download"
         ),
     }
 }
@@ -127,6 +129,7 @@ pub fn dispatch(app: &mut App, intent: &Intent) {
         Intent::Action("ui-scale-increase") => set_scale(app, app.prefs.scale + 0.05),
         Intent::Action("ui-scale-reset") => set_scale(app, crate::app::DEFAULT_SCALE),
         Intent::Action("check-for-updates") => super::update::run_manual(app),
+        Intent::Action("verify-download") => super::verify::open(app),
         Intent::Action("add-wallet") => add_wallet(app),
         Intent::Action("sync-all-wallets") => wallet_sync(app),
         Intent::Action("process-journals") => app.process_journals(),
