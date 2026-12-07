@@ -80,8 +80,6 @@ pub fn mark(app: &App, tk: &Tk, f: Format, size: f32) -> El {
     };
     let inner = size - 2.0 - 2.0 * tk.r(0.125);
     tile.fill(Color::WHITE)
-        .border(1.0, tk.border)
-        .border_layout()
         .clip_rounded(tk.r(0.375))
         .child(crate::logos::fitted_at(app, 2.0, logo, inner, inner))
 }
