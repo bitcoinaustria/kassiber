@@ -341,6 +341,23 @@ const KEYWORD_GROUPS: [(&str, &[&str]); 10] = [
             "boerse",
             "node",
             "channel",
+            // Network questions for a backend (`ui.backends.query`).
+            "mempool",
+            "fee rate",
+            "feerate",
+            "fee estimate",
+            "sat/vb",
+            "block height",
+            "blockheight",
+            "difficulty",
+            "hashrate",
+            // Spending estimates (`ui.wallets.spend_cost`) and stuck
+            // transactions (`fee_bump`).
+            "consolidate",
+            "consolidation",
+            "stuck",
+            "rbf",
+            "cpfp",
         ],
     ),
     (
@@ -372,6 +389,19 @@ const KEYWORD_GROUPS: [(&str, &[&str]); 10] = [
             "entropy",
             "clustering",
             "payjoin",
+            // Rust only: the key-exposure check (address reuse, public keys
+            // on chain, Q-day preparation).
+            "key exposure",
+            "key-exposure",
+            "exposed key",
+            "public key",
+            "address reuse",
+            "reused address",
+            "q-day",
+            "qday",
+            "quantum",
+            "wiederverwend",
+            "schlüssel",
         ],
     ),
     (
@@ -514,6 +544,7 @@ pub fn tool_capabilities(tool: &ToolEntry) -> BTreeSet<&'static str> {
     }
     if name.contains("privacy")
         || name == "ui.egress.snapshot"
+        || name == "ui.reports.key_exposure"
         || name.starts_with("ui.chain_analysis.")
     {
         capabilities.insert("privacy");

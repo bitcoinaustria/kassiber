@@ -26,6 +26,7 @@ pub mod executor;
 pub mod failures;
 pub mod file_analysis;
 pub mod import_runs;
+pub mod key_exposure;
 pub mod mutate;
 pub mod planner;
 pub mod previews;

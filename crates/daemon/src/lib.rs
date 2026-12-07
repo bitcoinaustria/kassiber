@@ -144,6 +144,8 @@ pub const RUST_ONLY_KINDS: &[&str] = &[
     "ui.wallets.checkpoints.import",
     "ui.wallets.checkpoints.export",
     "ui.reports.key_exposure",
+    "ui.backends.query",
+    "ui.wallets.checkpoints.check",
 ];
 
 /// Every kind `daemon.ready` advertises.
@@ -202,6 +204,7 @@ pub fn supported_kinds() -> Vec<&'static str> {
                 "ui.backends.electrum.test",
                 "ui.backends.http.test",
                 "ui.backends.lightning.test",
+                "ui.backends.query",
                 "ui.backends.certificate.fetch",
                 "ui.backends.certificate.trust",
             ]

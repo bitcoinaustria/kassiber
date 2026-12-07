@@ -1864,7 +1864,17 @@ fn import_result_from_sync(result: &Value) -> Option<Value> {
 /// An import result for the summary, with the replay of the job that produced it; the asset
 /// scope notice under it starts over.
 fn set_last_import(app: &mut App, job: &mut Job, result: Value) {
-    let replay = job.replay.take();
+    let mut replay = job.replay.take();
+    // The rows went to the wallet holding the exchange account: a replay goes there too, so
+    // tracking more assets re-scopes and re-imports the same wallet.
+    if let (Some(r), Some(home)) = (
+        replay.as_mut(),
+        result["merged_into"]["wallet_id"]
+            .as_str()
+            .or_else(|| result["merged_into"]["wallet"].as_str()),
+    ) {
+        r.wallet = home.to_owned();
+    }
     let s = stm(app);
     s.last_import = Some(result);
     s.last_import_replay = replay;

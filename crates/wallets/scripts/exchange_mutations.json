@@ -3002,8 +3002,8 @@
   {
     "id": "bitcoinde-reimport-keeps-price",
     "file": "crates/wallets/src/file_import/exchange_api/bitcoinde.rs",
-    "find": "        if !dec(&old)?\n            .sub(&dec(&value)?, &CTX)",
-    "replace": "        if false && !dec(&old)?\n            .sub(&dec(&value)?, &CTX)",
+    "find": "    if !dec(&old)?\n        .sub(&dec(&value)?, &CTX)",
+    "replace": "    if false && !dec(&old)?\n        .sub(&dec(&value)?, &CTX)",
     "expect_failing": [
       "bitcoinde_reimport_refuses_a_changed_fiat_value"
     ],

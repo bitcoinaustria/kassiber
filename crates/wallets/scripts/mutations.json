@@ -10283,7 +10283,7 @@
   {
     "id": "RI-remember-skip",
     "file": "crates/wallets/src/file_import.rs",
-    "find": "    changed::remember(conn, &wallet.id, &answered, batch.as_deref())?;",
+    "find": "    for (owner, items) in &answered {\n        changed::remember(conn, owner, items, batch.as_deref())?;\n    }",
     "replace": "    let _ = (&answered, &batch);",
     "expect_failing": [
       "a_kept_difference_does_not_ask_again_but_a_new_difference_does"

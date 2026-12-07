@@ -227,8 +227,27 @@ redaction, and non-goals.
 address reuse and public keys already on chain, from stored history and the
 output inventory only; it accepts an optional `wallet` (id or label) and
 `taproot_hidden` (boolean) and nothing else. Unlike the privacy reports it carries addresses, outpoints and
-on-chain public keys for the owner; it is not an assistant tool yet (that
-needs a redacted projection). See [key exposure](key-exposure.md).
+on-chain public keys for the owner; the assistant and MCP read only its
+redacted counts through `ui_reports_key_exposure`. See
+[key exposure](key-exposure.md#assistant-and-mcp).
+
+`ui.backends.query` (operator, Rust only and listed in
+`kassiber_daemon::RUST_ONLY_KINDS`) asks one Bitcoin backend one fixed
+network question. It accepts `question`, an optional `backend` name, and
+`height`, `hash` or `txid` where the question takes one, and refuses every
+other key. Each request is a user action that contacts that backend: offline
+mode and `KASSIBER_NO_EGRESS` refuse it, and an unsupported question answers
+`supported: false` without contacting anything. It is an assistant and MCP
+tool, and the desktop sends it from the **Ask this backend** card of a saved
+Bitcoin backend's settings page, one request per press. See
+[asking a backend](backends.md#asking-a-backend).
+
+`ui.wallets.checkpoints.check` (operator, Rust only) asks one Bitcoin backend
+which of a chain-synced wallet's coins are unspent at its tip and stores the
+total as a `node` balance checkpoint. It accepts `wallet`, an optional
+`backend` and `expected_input_version`, holds no write lock while the backend
+answers, and is refused offline and under `KASSIBER_NO_EGRESS`. See
+[checking against a backend](balance-checkpoints.md#checking-against-a-backend).
 
 `ui.transactions.resolve` is the narrow local lookup used by deep links and
 global search: it accepts a Kassiber transaction id or external transaction id
