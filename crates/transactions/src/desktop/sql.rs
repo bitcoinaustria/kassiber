@@ -91,7 +91,7 @@ pub(super) const PAYMENT: &str = r#"CASE
               WHEN lower(COALESCE(json_extract(t.raw_json, '$.kind'), '')) LIKE 'lightning%'
                 THEN 'Lightning'
               WHEN lower(COALESCE(json_extract(t.raw_json, '$.kind'), '')) LIKE '%onchain%'
-                OR lower(COALESCE(json_extract(t.raw_json, '$.kind'), '')) IN ('offboard', 'board', 'exit')
+                OR lower(COALESCE(json_extract(t.raw_json, '$.kind'), '')) IN ('offboard', 'board', 'exit', 'exit-fee', 'exit-claim')
                 THEN 'On-chain'
               ELSE 'Ark'
             END
