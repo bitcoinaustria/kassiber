@@ -496,7 +496,7 @@ fn failed_status(reason: String) -> TouchIdPassphraseStatus {
         protection: None,
         reason: Some(reason),
         stale_generation: None,
-        retained_copy: false,
+        retained_copy: None,
     }
 }
 
@@ -549,22 +549,85 @@ fn recover_orphaned_lookup(app: &mut App) -> bool {
     app.secrets.awaiting_root = false;
     app.secrets.projects_request = None;
     if !ask_for_root(app) {
-        root_answered(app);
+        root_answered(app, false);
     }
     true
 }
 
-/// The catalog answered (or could not): the status read and the deferred commands run, for the
-/// book it named (else the default project's root, as before the catalog existed).
-fn root_answered(app: &mut App) {
+/// The catalog answered (`answered`), or could not: the status read and the deferred commands
+/// run for the book it named. When it named none (a daemon serving no catalog project) the
+/// default project's root stands in, as before the catalog existed. When it could not answer,
+/// only the status read falls back that way: a passphrase is never saved, read or removed for a
+/// book nobody named.
+fn root_answered(app: &mut App, answered: bool) {
     app.secrets.awaiting_root = false;
     app.secrets.projects_request = None;
     let root = book_root(app);
     for job in std::mem::take(&mut app.secrets.deferred) {
-        spawn_now(app, root.clone(), job);
+        if answered || root.is_some() {
+            spawn_now(app, root.clone(), job);
+        } else {
+            dropped(app, job);
+        }
     }
     if app.secrets.status_pending {
         spawn_now(app, root, Job::Status);
+    }
+}
+
+/// A command that cannot run for the book it was meant for (the books changed, or nobody could
+/// name them): only what the screen waits on ends, said as "the books changed".
+fn dropped(app: &mut App, job: Job) {
+    let changed = t("settings:touchId.bookChanged");
+    match job {
+        Job::Status => {}
+        Job::Store { origin, .. } => match origin {
+            StoreOrigin::Enroll => {
+                app.secrets.enroll_pending = false;
+                app.settings.dialog.touch_error = Some(changed);
+            }
+            _ => log_warning(
+                app,
+                "touch-id: a save was dropped, the books changed".into(),
+            ),
+        },
+        Job::Forget { origin } => match origin {
+            ForgetOrigin::ForgetAll => {
+                let mut errors = app.secrets.forget_all_errors.take().unwrap_or_default();
+                errors.push(changed);
+                record_credential_remains(app, errors);
+            }
+            ForgetOrigin::Settings => record_credential_remains(app, vec![changed]),
+            ForgetOrigin::Cleanup(Then::EnrollError(error)) => {
+                app.secrets.enroll_pending = false;
+                app.settings.dialog.touch_error = Some(error);
+            }
+            ForgetOrigin::Cleanup(Then::Nothing) => {}
+        },
+        Job::Unlock => {
+            if app.lock.touch_submitting {
+                app.lock.touch_submitting = false;
+                app.lock.error = Some(t("chrome:lock.touchIdFailed"));
+                app.lock.passphrase.focused = true;
+            }
+        }
+        Job::Migrate { .. } => log_warning(
+            app,
+            "touch-id: a migration was dropped, the books changed".into(),
+        ),
+    }
+}
+
+/// `App::reset_book_state`: requests in flight for the books just left are orphaned, so what
+/// waits on them ends here. Passphrases submitted for those books (a passphrase change whose
+/// answer will never come) are dropped, never applied to the next books; deferred commands are
+/// dropped too; an enrollment waiting for its verification ends.
+pub fn book_reset(app: &mut App) {
+    app.secrets.changing_to.clear();
+    // Its verification (`settings.touch_unlock`) was orphaned with the rest.
+    app.secrets.enroll_pending = false;
+    for job in std::mem::take(&mut app.secrets.deferred) {
+        dropped(app, job);
     }
 }
 
@@ -834,12 +897,12 @@ pub fn forget_all_done(app: &mut App, r: &Reply) {
 fn stored(app: &mut App, origin: StoreOrigin, r: Result<TouchIdPassphraseStatus, String>) {
     // Enrolled, but an older login-Keychain copy another build owns could not be removed: the
     // single-copy rule is surfaced rather than failing an enrollment that works.
-    if r.as_ref().is_ok_and(|s| s.retained_copy) {
+    if let Some(entry) = r.as_ref().ok().and_then(|s| s.retained_copy) {
         record_credential_remains(
             app,
             vec![
                 t("settings:touchId.fallbackCopyRemains"),
-                t("settings:touchId.keychainAccessHint"),
+                keychain_access_hint(entry),
             ],
         );
     }
@@ -961,6 +1024,11 @@ fn store_error(e: String) -> String {
     }
 }
 
+/// "Delete the … entry in Keychain Access", for the entry that remains.
+fn keychain_access_hint(entry: &str) -> String {
+    tr("settings:touchId.keychainAccessHint", &[("entry", entry)])
+}
+
 fn not_set_up(reason: Option<String>) -> String {
     match reason {
         Some(reason) => tr(
@@ -987,7 +1055,7 @@ fn forgotten(app: &mut App, origin: ForgetOrigin, r: Result<TouchIdPassphraseSta
                     } else {
                         e
                     },
-                    t("settings:touchId.keychainAccessHint"),
+                    keychain_access_hint(touch::DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE),
                 ],
             ),
         },
@@ -995,7 +1063,9 @@ fn forgotten(app: &mut App, origin: ForgetOrigin, r: Result<TouchIdPassphraseSta
             if let Err(e) = r {
                 let errors = app.secrets.forget_all_errors.get_or_insert_with(Vec::new);
                 errors.push(e);
-                errors.push(t("settings:touchId.keychainAccessHint"));
+                errors.push(keychain_access_hint(
+                    touch::DESKTOP_BIOMETRIC_PASSPHRASE_SERVICE,
+                ));
             }
             forget_cli(app);
         }
@@ -1114,6 +1184,7 @@ pub fn start_touch_unlock(app: &mut App) {
     app.lock.touch_submitting = true;
     app.lock.attempt += 1;
     app.session += 1;
+    biometric::set_prompt(t("chrome:lock.touchIdPrompt"));
     spawn(app, Job::Unlock);
 }
 
@@ -1198,8 +1269,7 @@ fn auto_prompt(app: &mut App) -> bool {
 pub fn on_reply(app: &mut App, tag: &str, r: &Reply) {
     learn_selected_root(app, r);
     if tag == TAG_PROJECTS {
-        // Answered (or refused: the default project's root stands in).
-        root_answered(app);
+        root_answered(app, r.error.is_none());
         return;
     }
     if tag != "app.unlock" {
@@ -1512,7 +1582,7 @@ mod tests {
             protection: configured.then_some(TouchIdProtection::BiometryCurrentSet),
             reason: None,
             stale_generation: None,
-            retained_copy: false,
+            retained_copy: None,
         }
     }
 
@@ -1689,6 +1759,49 @@ mod tests {
             t("settings:touchIdEnroll.errorProtectedElsewhere")
         );
         assert_eq!(store_error("Keychain said no".into()), "Keychain said no");
+    }
+
+    /// A book reset orphans a passphrase change's answer: its submitted passphrase is dropped,
+    /// never written for the next books, and work waiting on the book ends.
+    #[test]
+    fn a_book_reset_drops_what_waited_on_the_old_books() {
+        let mut app = App::new();
+        app.secrets
+            .changing_to
+            .push_back(Zeroizing::new("book-a-new-passphrase".into()));
+        app.secrets.enroll_pending = true;
+        app.secrets.deferred.push(Job::Store {
+            passphrase: Zeroizing::new("p".into()),
+            stale_generation: None,
+            origin: StoreOrigin::Enroll,
+        });
+        app.reset_book_state();
+        assert!(app.secrets.changing_to.is_empty());
+        assert!(app.secrets.deferred.is_empty());
+        // The enrollment page goes with the rest of the books' screen state.
+        assert!(!app.secrets.enroll_pending);
+        assert_eq!(
+            app.secrets.running, 0,
+            "nothing ran for the books just left"
+        );
+    }
+
+    /// The catalog could not name the book: a passphrase is not saved under the default one.
+    #[test]
+    fn an_unanswered_catalog_drops_keychain_writes() {
+        let mut app = App::new();
+        app.secrets.awaiting_root = true;
+        app.secrets.deferred.push(Job::Forget {
+            origin: ForgetOrigin::Settings,
+        });
+        root_answered(&mut app, false);
+        assert!(app.secrets.deferred.is_empty());
+        assert_eq!(app.secrets.running, 0);
+        assert!(
+            app.secrets
+                .credential_remains
+                .contains(&t("settings:touchId.bookChanged"))
+        );
     }
 
     #[test]
