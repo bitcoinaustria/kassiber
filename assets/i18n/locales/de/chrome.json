@@ -122,6 +122,7 @@
       "savedAs": "Gespeichert als {{file}}",
       "ready": "Bereit zur Installation",
       "readyBody": "Installieren schließt Kassiber und startet den Installer. Warnt dein System vor der Datei, hör auf und frag in den Kassiber-Kanälen nach.",
+      "readyBodyLinux": "Installieren öffnet sie mit dem Paket-Installer deines Systems; Kassiber bleibt offen. Warnt dein System vor der Datei, hör auf und frag in den Kassiber-Kanälen nach.",
       "showFolder": "Im Ordner zeigen",
       "close": "Schließen",
       "refused": {
@@ -200,8 +201,8 @@
         "back": "Zurück"
       },
       "verified": "Geprüft",
-      "installerOpened": "Installer geöffnet",
-      "installerOpenedBody": "Folge dem Installer deines Systems. Starte Kassiber neu, wenn er fertig ist.",
+      "installerOpened": "An den Installer deines Systems übergeben",
+      "installerOpenedBody": "Hat sich kein Installer geöffnet, öffne die Datei aus ihrem Ordner. Starte Kassiber neu, wenn die Installation fertig ist.",
       "installConfirmTitleLinux": "Installer öffnen?",
       "installConfirmBodyLinux": "Kassiber prüft die Datei noch einmal und öffnet sie mit dem Paket-Installer deines Systems. Starte Kassiber neu, wenn der Installer fertig ist.",
       "installConfirmLinux": "Installer öffnen"

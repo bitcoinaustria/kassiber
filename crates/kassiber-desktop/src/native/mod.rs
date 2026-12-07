@@ -304,11 +304,7 @@ pub static SCENES: &[crate::app::Scene] = &[
         });
     }),
     ("native-verify-install-confirm", |a| {
-        SCENES
-            .iter()
-            .find(|(name, _)| *name == "native-verify-verified")
-            .expect("verified scene")
-            .1(a);
+        scene(a, "native-verify-verified");
         a.native.verify.confirm_install = true;
     }),
     ("native-verify-manual", |a| {
@@ -323,6 +319,24 @@ pub static SCENES: &[crate::app::Scene] = &[
         verify::open(a);
         a.native.verify.manual = Some(verify::Os::Windows);
     }),
+    ("native-verify-installer-opened", |a| {
+        scene(a, "native-verify-verified");
+        a.native.verify.installer_opened = true;
+    }),
+    ("native-verify-older", |a| {
+        scene(a, "native-verify-verified");
+        if let Some(verify::Outcome::Verified(v)) = &mut a.native.verify.outcome {
+            v.newer_than_running = false;
+        }
+    }),
+    ("native-verify-timed-out", |a| {
+        verify::open(a);
+        a.native.verify.file = Some(synthetic_download());
+        a.native.verify.outcome = Some(verify::Outcome::Refused {
+            code: "timed_out".into(),
+            message: String::new(),
+        });
+    }),
     ("native-verify-no-manifest", |a| {
         verify::open(a);
         a.native.verify.file = Some(synthetic_download());
@@ -332,6 +346,15 @@ pub static SCENES: &[crate::app::Scene] = &[
         });
     }),
 ];
+
+/// Another scene's state, as the base of a variant.
+fn scene(a: &mut App, name: &str) {
+    SCENES
+        .iter()
+        .find(|(n, _)| *n == name)
+        .expect("base scene")
+        .1(a);
+}
 
 /// Consent as the scene's: effects' first-poll read of the consent file is skipped, so the
 /// isolated preference file stays untouched.

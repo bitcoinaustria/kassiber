@@ -229,6 +229,31 @@ fn installers() -> &'static [&'static str] {
 /// Windows installers from replacing it; a Linux package manager does not need it closed.
 const QUIT_FOR_INSTALL: bool = !cfg!(target_os = "linux");
 
+/// This platform's Install wording, chosen in one place: the ready text, the confirm step's
+/// title, body and button.
+struct InstallWords {
+    ready_body: &'static str,
+    confirm_title: &'static str,
+    confirm_body: &'static str,
+    confirm: &'static str,
+}
+
+const INSTALL_WORDS: InstallWords = if QUIT_FOR_INSTALL {
+    InstallWords {
+        ready_body: "chrome:shell.verify.readyBody",
+        confirm_title: "chrome:shell.verify.installConfirmTitle",
+        confirm_body: "chrome:shell.verify.installConfirmBody",
+        confirm: "chrome:shell.verify.installConfirm",
+    }
+} else {
+    InstallWords {
+        ready_body: "chrome:shell.verify.readyBodyLinux",
+        confirm_title: "chrome:shell.verify.installConfirmTitleLinux",
+        confirm_body: "chrome:shell.verify.installConfirmBodyLinux",
+        confirm: "chrome:shell.verify.installConfirmLinux",
+    }
+};
+
 pub fn installable(artifact: &str) -> bool {
     installers().contains(&artifact)
 }
@@ -705,23 +730,25 @@ fn results(app: &App, tk: &Tk) -> Option<El> {
             } else {
                 "chrome:shell.verify.fromFolder"
             });
+            // The status title doubles as its accessible label, so both always agree.
+            let status = t(if st.installer_opened {
+                "chrome:shell.verify.installerOpened"
+            } else if can_install(v) {
+                "chrome:shell.verify.ready"
+            } else {
+                "chrome:shell.verify.verified"
+            });
             let ready = line(
                 tk,
                 &I::CIRCLE_CHECK,
                 good,
-                t(if st.installer_opened {
-                    "chrome:shell.verify.installerOpened"
-                } else if can_install(v) {
-                    "chrome:shell.verify.ready"
-                } else {
-                    "chrome:shell.verify.verified"
-                }),
+                status.clone(),
                 Some(muted(
                     tk,
                     t(if st.installer_opened {
                         "chrome:shell.verify.installerOpenedBody"
                     } else if can_install(v) {
-                        "chrome:shell.verify.readyBody"
+                        INSTALL_WORDS.ready_body
                     } else if installable(&v.artifact) {
                         "chrome:shell.verify.readyBodyOlder"
                     } else {
@@ -732,7 +759,7 @@ fn results(app: &App, tk: &Tk) -> Option<El> {
             col()
                 .key("native-verify-verified")
                 .role("status")
-                .label(t("chrome:shell.verify.ready"))
+                .label(status)
                 .w_full()
                 .gap(tk.r(0.75))
                 .child(line(
@@ -959,7 +986,7 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
             col()
                 .key("native-verify-confirm")
                 .role("alertdialog")
-                .label(t("chrome:shell.verify.installConfirmTitle"))
+                .label(t(INSTALL_WORDS.confirm_title))
                 .w_full()
                 .padding(tk.r(0.875))
                 .gap(tk.r(0.75))
@@ -970,19 +997,8 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                     tk,
                     &I::POWER,
                     amber,
-                    t(if QUIT_FOR_INSTALL {
-                        "chrome:shell.verify.installConfirmTitle"
-                    } else {
-                        "chrome:shell.verify.installConfirmTitleLinux"
-                    }),
-                    Some(muted(
-                        tk,
-                        t(if QUIT_FOR_INSTALL {
-                            "chrome:shell.verify.installConfirmBody"
-                        } else {
-                            "chrome:shell.verify.installConfirmBodyLinux"
-                        }),
-                    )),
+                    t(INSTALL_WORDS.confirm_title),
+                    Some(muted(tk, t(INSTALL_WORDS.confirm_body))),
                 ))
                 .child(
                     row()
@@ -1003,11 +1019,7 @@ pub fn dialog(app: &App, tk: &Tk, layer: &mut Vec<El>) {
                                 tk,
                                 "native-verify-install-confirm",
                                 Some(&I::POWER),
-                                &t(if QUIT_FOR_INSTALL {
-                                    "chrome:shell.verify.installConfirm"
-                                } else {
-                                    "chrome:shell.verify.installConfirmLinux"
-                                }),
+                                &t(INSTALL_WORDS.confirm),
                             )
                             .autofocus()
                             .on_press(install),

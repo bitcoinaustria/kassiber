@@ -122,6 +122,7 @@
       "savedAs": "Saved as {{file}}",
       "ready": "Ready to install",
       "readyBody": "Install closes Kassiber and starts the installer. If your system warns about the file, stop and ask in the Kassiber channels.",
+      "readyBodyLinux": "Install opens it with your system's package installer; Kassiber stays open. If your system warns about the file, stop and ask in the Kassiber channels.",
       "showFolder": "Show in folder",
       "close": "Close",
       "refused": {
@@ -200,8 +201,8 @@
         "back": "Back"
       },
       "verified": "Verified",
-      "installerOpened": "Installer opened",
-      "installerOpenedBody": "Follow your system's installer. Restart Kassiber when it is done.",
+      "installerOpened": "Handed to your system's installer",
+      "installerOpenedBody": "If no installer opened, open the file from its folder. Restart Kassiber when installing is done.",
       "installConfirmTitleLinux": "Open the installer?",
       "installConfirmBodyLinux": "Kassiber checks the file once more and opens it with your system's package installer. Restart Kassiber when the installer is done.",
       "installConfirmLinux": "Open installer"
