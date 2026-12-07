@@ -667,6 +667,23 @@ mod tests {
         );
     }
 
+    /// The operator helper prints its failures after `kassiber native auth: `, and the log's
+    /// secret floor lets only its known texts through (`NATIVE_AUTH_ERROR_MESSAGES`): a reworded
+    /// one would reach the log redacted.
+    #[test]
+    fn operator_helper_texts_pass_the_secret_floor() {
+        let allowed = include_str!("../../../envelope/src/redaction.rs");
+        for text in [
+            ProtectedError::MissingEntitlement.for_user(),
+            ProtectedError::NotFound.for_user(),
+            OPERATOR_DESKTOP_ONLY.to_string(),
+            validate_operator_touch_id_account("x").unwrap_err(),
+            "database passphrase must not be empty".to_string(),
+        ] {
+            assert!(allowed.contains(&format!("\"{text}\"")), "{text}");
+        }
+    }
+
     #[test]
     fn operator_touch_id_account_is_a_lowercase_sha256_digest() {
         assert!(validate_operator_touch_id_account(&"a".repeat(64)).is_ok());
