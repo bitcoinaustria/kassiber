@@ -197,8 +197,12 @@
     "disabledBody": "Die Passphrase wurde geändert, aber der macOS-Schlüsselbund hat die neue nicht für Touch ID übernommen. Richte Touch ID erneut ein.",
     "forgetAllTitle": "Gespeicherte Entsperrmethoden entfernt",
     "forgetAllBody": "Touch ID und die gespeicherte Entsperrmethode der CLI wurden für diese Bücher entfernt.",
+    "notSaved": "Touch ID wurde nicht gespeichert: Die Bücher wurden gewechselt oder gesperrt, bevor es fertig war. Richte es unter Einstellungen → Sperre & Verschlüsselung ein.",
+    "forgetAllBodyCli": "Das gespeicherte Entsperren der CLI wurde für diese Bücher entfernt. Touch ID wird in der signierten Kassiber-App verwaltet.",
     "forgetAllConfirm": "Alle gespeicherten Entsperrmethoden für diese Bücher entfernen? Beim nächsten Mal ist die Datenbank-Passphrase erforderlich.",
-    "forgetAllCredentialWarning": "Der System-Schlüsselbund hat nicht bestätigt, dass alle gespeicherten Einträge entfernt wurden."
+    "forgetAllCredentialWarning": "Der System-Schlüsselbund hat nicht bestätigt, dass alle gespeicherten Einträge entfernt wurden.",
+    "keychainAccessHint": "Lösche den Eintrag „{{entry}}“ in der Schlüsselbundverwaltung.",
+    "bookChanged": "Die Bücher haben gewechselt, während Touch ID gearbeitet hat; für die jetzt geöffneten Bücher wurde nichts übernommen. Versuche es erneut."
   },
   "resetWelcome": {
     "confirm": "Willkommensbildschirm erneut anzeigen?\n\nDas löscht nur den lokalen Setup-Status der App. Deine Bücher und Daten auf dem Datenträger bleiben unberührt."
@@ -356,12 +360,11 @@
     "biometricNotEnrolled": "Aus",
     "biometricLabel": "Touch ID",
     "biometricSavedProtected": "An deine aktuellen Fingerabdrücke gebunden. Fügst du einen hinzu oder entfernst ihn, musst du Touch ID neu einrichten.",
-    "biometricSavedAppGated": "Vorschau-Build: Kassiber verlangt Touch ID, bevor es die gespeicherte Passphrase liest, aber der Schlüsselbund-Eintrag selbst ist nicht an Touch ID gebunden.",
-    "biometricSavedLegacy": "Von einer älteren Version eingerichtet. Das nächste Entsperren mit Touch ID überträgt die Passphrase in den eigenen Schlüsselbund-Eintrag der App.",
     "biometricStale": "Die Passphrase wurde außerhalb der App geändert. Richte Touch ID erneut ein.",
     "biometricNotSetUpReason": "Nicht eingerichtet: {{reason}}",
     "biometricVerifyHint": "Gib deine Passphrase einmal ein, um sie im macOS-Schlüsselbund zu speichern.",
     "biometricAvailableMacos": "In der macOS-App verfügbar.",
+    "biometricSignedOnly": "Nur in der signierten Kassiber-App.",
     "biometricNeedsEncryption": "Verfügbar, sobald diese Bücher verschlüsselt sind.",
     "forget": "Entfernen",
     "setUp": "Einrichten",

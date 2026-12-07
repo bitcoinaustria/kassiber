@@ -197,8 +197,12 @@
     "disabledBody": "The passphrase changed, but the macOS Keychain did not accept the new one for Touch ID. Set up Touch ID again.",
     "forgetAllTitle": "Saved unlock methods removed",
     "forgetAllBody": "Touch ID and the CLI's saved unlock were removed for these books.",
+    "notSaved": "Touch ID was not saved: the books changed or locked before it finished. Set it up in Settings → Lock & encryption.",
+    "forgetAllBodyCli": "The CLI's saved unlock was removed for these books. Touch ID is managed in the signed Kassiber app.",
     "forgetAllConfirm": "Remove every saved unlock method for these books? You will need the database passphrase next time.",
-    "forgetAllCredentialWarning": "The system keychain did not confirm that every saved entry was removed."
+    "forgetAllCredentialWarning": "The system keychain did not confirm that every saved entry was removed.",
+    "keychainAccessHint": "Delete the “{{entry}}” entry in Keychain Access.",
+    "bookChanged": "The books changed while Touch ID was working; nothing was applied to the books now open. Try again."
   },
   "resetWelcome": {
     "confirm": "Show the Welcome screen again?\n\nThis clears only the app's local setup state. Your books and data on disk are not touched."
@@ -356,12 +360,11 @@
     "biometricNotEnrolled": "Off",
     "biometricLabel": "Touch ID",
     "biometricSavedProtected": "Tied to your current fingerprints. Adding or removing one means setting it up again.",
-    "biometricSavedAppGated": "Preview build: Kassiber asks for Touch ID before reading the saved passphrase, but the Keychain entry itself is not bound to Touch ID.",
-    "biometricSavedLegacy": "Set up by an older version. The next Touch ID unlock moves it to the app's own Keychain entry.",
     "biometricStale": "The passphrase was changed outside the app. Set up Touch ID again.",
     "biometricNotSetUpReason": "Not set up: {{reason}}",
     "biometricVerifyHint": "Enter your passphrase once to save it in the macOS Keychain.",
     "biometricAvailableMacos": "Available in the macOS app.",
+    "biometricSignedOnly": "Only in the signed Kassiber app.",
     "biometricNeedsEncryption": "Available once these books are encrypted.",
     "forget": "Forget",
     "setUp": "Set up",

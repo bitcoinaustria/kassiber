@@ -1408,6 +1408,9 @@ impl App {
             self.orphaned.insert(id, (kind, pgen));
         }
         self.tickets.retain(|id, _| self.pending.contains_key(id));
+        // Touch ID work that waited on those answers (a passphrase change's, an enrollment's
+        // verification) or on the books just left ends with them.
+        crate::secrets::book_reset(self);
         self.cycle = BookRefresh::default();
         self.last_change = None;
         self.reads.clear();

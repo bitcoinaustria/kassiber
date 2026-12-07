@@ -63,7 +63,7 @@ raw shell, raw filesystem, arbitrary CLI, or generic daemon-dispatch access.
 
 | Secret or sensitive artifact | Entry | Storage | Transport | Reveal | Logs/diagnostics | Backup/restore | Protection level | Gaps |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| SQLCipher DB passphrase | interactive prompt, `--db-passphrase-fd`, optional broker lease, optional desktop Touch ID, optional CLI `remember-unlock`, optional operator Touch ID | normally not stored; brokered copies are RAM-only; independent per-data-root desktop, CLI, and operator-native entries use supported OS stores; legacy shared entry is migration-only | fd/prompt into CLI; challenge-bound broker secret frames and anonymous child pipes; CLI credential read only in unattended mode; desktop uses item-level `biometryCurrentSet` when entitled and an explicit LocalAuthentication gate in previews; operator Touch ID is entitled/current-biometry only and its signed helper verifies the live bundled sidecar process against a fixed Developer ID requirement for the exact sidecar identifier and helper TeamIdentifier before writing to a broker-created inherited pipe | not revealed | diagnostics and broker RAM logs redact passphrase-shaped args and details | required to open backed-up encrypted DB; RAM/OS-store copies are not portable backup material | SQLCipher at-rest perimeter only; broker and remembered unlock are convenience | same-user processes can intentionally exercise an active broker grant; managed-runtime zeroization is best effort; CLI reads are not biometric-gated |
+| SQLCipher DB passphrase | interactive prompt, `--db-passphrase-fd`, optional broker lease, optional desktop Touch ID, optional CLI `remember-unlock`, optional operator Touch ID | normally not stored; brokered copies are RAM-only; independent per-data-root desktop, CLI, and operator-native entries use supported OS stores; legacy shared entry is migration-only | fd/prompt into CLI; challenge-bound broker secret frames and anonymous child pipes; CLI credential read only in unattended mode; desktop uses item-level `biometryCurrentSet` and only in the entitled (signed) app; operator Touch ID is entitled/current-biometry only and its signed helper verifies the live bundled sidecar process against a fixed Developer ID requirement for the exact sidecar identifier and helper TeamIdentifier before writing to a broker-created inherited pipe | not revealed | diagnostics and broker RAM logs redact passphrase-shaped args and details | required to open backed-up encrypted DB; RAM/OS-store copies are not portable backup material | SQLCipher at-rest perimeter only; broker and remembered unlock are convenience | same-user processes can intentionally exercise an active broker grant; managed-runtime zeroization is best effort; CLI reads are not biometric-gated |
 | Backup passphrase / age recipient material | backup CLI prompts/options | not stored by Kassiber | local CLI process | not revealed | diagnostics redaction applies to passphrase-shaped keys/text | user-supplied for each backup/import | external `age` or `pyrage` boundary | no recovery if lost |
 | Backend tokens/auth headers/cookies/basic-auth | backend create/update, dotenv migration | SQLCipher DB `backends` table; older dotenvs may still be migrated | daemon/CLI explicit backend flows | `backends.reveal_token` after passphrase round-trip, or explicit plaintext acknowledgement on plaintext DBs | safe backend views expose presence flags only; diagnostics aggregate credential presence | `.kassiber` SQLCipher backup includes values | SQLCipher at rest, unlocked daemon at runtime | not migrated to OS stores in this PR |
 | Descriptors, xpubs, blinding keys | wallet create/update/import | SQLCipher DB wallet config today | daemon/CLI wallet flows | `wallets.reveal_descriptor` after passphrase round-trip, or explicit plaintext acknowledgement on plaintext DBs | safe wallet views expose state flags only; diagnostics redacts xpub/xprv patterns | `.kassiber` SQLCipher backup includes values | SQLCipher at rest, unlocked daemon at runtime | still in generic wallet config blob |
@@ -150,10 +150,11 @@ descriptors, xpubs, blinding keys, passphrases, or reveal payloads.
 
 Desktop remember-unlock remains macOS-specific. It writes
 `Kassiber Desktop Biometric Passphrase`, scoped by normalized data-root path.
-Production-entitled builds use a protected-Keychain `biometryCurrentSet` item;
-unsigned/ad-hoc previews fall back to a desktop-only login-Keychain item and an
-explicit LocalAuthentication check. Status names the active protection mode so
-the UI does not overstate the preview fallback.
+Only the signed (entitled) app offers it: a protected-Keychain
+`biometryCurrentSet` item. Unsigned, ad-hoc and development builds offer no
+Touch ID and keep no fallback copy; saving and forgetting remove the
+login-Keychain items earlier previews wrote where this build may, and Forget
+reports a passphrase copy it could not remove.
 
 CLI `remember-unlock` is explicitly opt-in on macOS, Windows, and Linux. It
 verifies the database passphrase, stores `Kassiber CLI Database Passphrase`,
@@ -181,9 +182,9 @@ entry and re-enrollment instead of attempting a known-stale biometric item.
 
 Existing `Kassiber Database Passphrase` entries migrate conservatively. With a
 CLI marker, the CLI claims and removes the old shared entry; without that marker,
-the desktop claims it after a successful Touch ID unlock. Users who previously
-enabled both against the ambiguous shared entry may need to re-enroll the other
-surface once. Settings exposes **Saved unlock methods → Forget all** to delete
+the desktop no longer reads it but removes it when Touch ID is saved or
+forgotten. Users who previously relied on the shared entry set up the desktop's
+Touch ID again once. Settings exposes **Saved unlock methods → Forget all** to delete
 both current entries and any remaining legacy item.
 If deletion of a CLI-owned legacy item cannot be verified, managed settings
 atomically clear `cli_remembered_unlock` and set
@@ -293,9 +294,9 @@ Desktop:
 2. The user supplies the passphrase through the unlock UI or CLI fd path.
 3. The Python daemon holds the unlocked connection for runtime requests.
 4. If the user enabled Touch ID unlock, the desktop shell stores its own
-   per-data-root copy. Entitled builds let the protected Keychain enforce
-   `biometryCurrentSet`; previews explicitly run LocalAuthentication before
-   reading their desktop-only fallback. Passphrase rotation updates this copy.
+   per-data-root copy. Only the signed (entitled) app offers it; the protected
+   Keychain enforces `biometryCurrentSet`, and unsigned or development builds
+   have no fallback copy. Passphrase rotation updates this copy.
 5. A one-shot CLI invocation follows the selected project mode. Manual uses an
    explicit fd or controlling-terminal prompt; brokered routes eligible work to
    the per-user broker and never reads remembered unlock; unattended may read

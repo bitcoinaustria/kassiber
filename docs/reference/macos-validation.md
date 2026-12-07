@@ -143,6 +143,19 @@ The remaining gap is SQLite's own commits.
 
 ## B notes: Touch ID hardware run
 
+**Desktop protected items, 2026-12-07.** The Developer ID provisioning profile
+ships inside every release bundle (`Contents/embedded.provisionprofile`), so a
+local run no longer needs it supplied separately. Signed into a bundle with
+that profile, the alpha's entitlements and the local Developer ID identity, the
+ignored test `entitled_bundle_protected_lifecycle`
+(`crates/kassiber-desktop/src/secrets/biometric.rs`, steps in its comment)
+passed on this Mac: protected write, prompt-free existence check, re-enrolment,
+a real Touch ID read (with `KASSIBER_TOUCH_ID_READ=1`) and delete. A locally
+signed desktop build then enrolled a real book while a leftover marker another
+build owned was present. Unsigned, the same calls answer
+`errSecMissingEntitlement` (write, delete) or "not found" (read, attribute
+query). The operator steps below were not rerun.
+
 Setup:
 - Built from `t3code/rust-touch-id` and copied the Rust app to
   `target/macval/session/`.
